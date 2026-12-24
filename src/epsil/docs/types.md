@@ -720,8 +720,8 @@ On a record, a field that the type does not list is refused (see
 The accessor reads one named field through the type's definition; it does
 not make the value a collection — `first(p)`, `p["x"]` and destructuring
 keep rejecting. (The dot must touch the value it reads: `p.x` is a field
-access, `p .x` is not; and a number never takes a field — `2.x` is a
-multiplication.)
+access, `p .x` is not; and a bare number never takes a field — `2.x` is a
+multiplication, and `(2).x` is a field access.)
 
 The **spread** copies the fields of a value of a declared record type into
 a new record: `{...f, kind: "x"}`. The copy is a plain record, not a

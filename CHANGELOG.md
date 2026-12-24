@@ -63,6 +63,16 @@
 
 ### Resolved Issues
 
+- **In Epsil, a number in parentheses takes a member** (CE-3888, CE-3732). When
+  `integer` has the protocol property `norm`, `(-12).norm` and
+  `print((12).norm)` were syntax errors, and now read the property. The same
+  applies to a call, `(5).name()`. A bare number still takes no member: `5.x` is
+  `5 * x`. `serializeEpsil(["Field", 5, "'x'"])` was `5.x`, which reads as that
+  product, and is now `(5).x`.
+- **`serializeEpsil()` keeps the backticks of a name that is a glyph of a library
+  name, and the parentheses of a radical before a member or an index.** The name
+  `` `π` `` was written `π`, which reads as `Pi`. With `fancySymbols: true`, the
+  member `x` of `√y` was `√y.x`, the root of `y.x`, and is now `(√y).x`.
 - **Solving the expression `x` reads the type of `x` and the assumptions on it**
   (CE-4310). With `x > 0` assumed, `ce.parse('x').solve('x')` gave `[0]` and now
   gives `[]`, as `x = 0` does.

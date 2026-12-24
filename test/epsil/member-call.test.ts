@@ -407,10 +407,87 @@ let w = Wrap(area: x => 10 * x, r: 7)
 
   test('a number literal never takes a member: `5.name()` is not a call', () => {
     // The lexer folds the dot into the number (`5.` then `name()`), the
-    // same rule that makes `2.x` a multiplication. Bind the number to a
-    // symbol to call a member on it.
+    // same rule that makes `2.x` a multiplication. Parentheses, or a name
+    // bound to the number, take the member.
     expect(run('5.name()').value).not.toBe('"int"');
     expect(run('n.name()').value).toBe('"int"');
+    expect(run('(5).name()').value).toBe('"int"');
+    expect(run('(5).(Named.name)()').value).toBe('"int"');
+  });
+});
+
+describe('a member of a number in parentheses (CE-3888, CE-3732)', () => {
+  const PRIMAL = `
+protocol Dual { readonly primal: number }
+type integer is Dual { get primal(self) -> number { self } }
+`;
+  const NORMED = `
+protocol Normed { readonly norm: integer }
+type integer is Normed { get norm(self) -> integer { abs(self) } }
+`;
+
+  test('the witness `print((5).primal)` prints 5', () => {
+    const lines: string[] = [];
+    const log = jest
+      .spyOn(console, 'log')
+      .mockImplementation((line) => void lines.push(line));
+    try {
+      const result = executeEpsil(engine(PRIMAL), 'print((5).primal)');
+      expect(result.diagnostics).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+    expect(lines).toEqual(['5']);
+  });
+
+  test('the witness `(-12).norm` is 12', () => {
+    const { value, codes } = run(`${NORMED}(-12).norm\n`, '');
+    expect(codes).toEqual([]);
+    expect(value).toBe('12');
+    expect(run('(12).norm', NORMED).value).toBe('12');
+    expect(run('((12)).norm + 1', NORMED).value).toBe('13');
+  });
+
+  test('the parse is that of any other base in parentheses', () => {
+    const field = { fn: ['Field', { num: '5' }, { str: 'x' }] };
+    expect(parse('(5).x')).toEqual(field);
+    expect(parse('(5)\n  .x')).toEqual(field);
+    expect(parse('-(5).x')).toEqual({ fn: ['Negate', field] });
+    expect(parse('2(5).x')).toEqual({
+      fn: ['Multiply', { num: '2' }, field],
+    });
+    // Without the dot, a number in parentheses is still a coefficient.
+    expect(parse('(5)(x)')).toEqual({
+      fn: ['Multiply', { num: '5' }, { sym: 'x' }],
+    });
+  });
+
+  test('a bare number still takes no member', () => {
+    expect(parseEpsil('1.2.x')[1]).not.toEqual([]);
+    expect(parse('5.x')).toEqual({
+      fn: ['Multiply', { num: '5' }, { sym: 'x' }],
+    });
+  });
+
+  test.each([
+    '(5).x',
+    '(-5).x',
+    '(5).x(2)',
+    '(5).(P.x)',
+    '(5).(P.x)(2)',
+    // A glyph that the lexer reads as a library name keeps its quotes.
+    '(5).`π`()',
+    '(5).(`π`.x)',
+    'let `π` = 1',
+    // A radical is the base of the clause, not a prefix of it.
+    '(√2).x',
+    '(√y).x(2)',
+    '(√y)[1]',
+    '√(y.x)',
+  ])('`%s` serializes to itself', (source) => {
+    const [ast, diags] = parseEpsil(source);
+    expect(diags).toEqual([]);
+    expect(serializeEpsil(ast!, { fancySymbols: true })).toBe(source);
   });
 });
 
@@ -601,9 +678,9 @@ describe('the fixit of `dot-call-not-a-protocol-function`', () => {
     expect(message('let xs = [3, 1, 2]; sort(xs).reverse()')).toBe(
       '`reverse` is not a protocol function on a value of type `list<number>`: write `reverse(x)` or `x |> reverse` at `sort(xs)`'
     );
-    expect(
-      message('let xs = [3, 1, 2]; take(sort(xs), 2).reverse()')
-    ).toMatch(/ at `take\(sort\(xs\), 2\)`$/);
+    expect(message('let xs = [3, 1, 2]; take(sort(xs), 2).reverse()')).toMatch(
+      / at `take\(sort\(xs\), 2\)`$/
+    );
     expect(message('[3, 1, 2].reverse()')).toMatch(/ at `\[3, 1, 2\]`$/);
     expect(message('"abc".reverse()')).toMatch(/ at `"abc"`$/);
     expect(message('let xs = [3, 1, 2]; xs.reverse()')).toMatch(/ at `xs`$/);

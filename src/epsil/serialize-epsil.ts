@@ -25,6 +25,7 @@ import {
   SUPERSCRIPT_UNICODE,
   DIGITS,
   ESCAPED_CHARS,
+  fancySymbolAlias,
   isBreak,
   isInvisible,
   isSubscript,
@@ -631,6 +632,22 @@ export function serializeEpsil(
     return OPERATORS[name];
   };
 
+  // The base of a postfix clause (`base[i]`, `base.name`). An operator
+  // expression or a radical is parenthesized so that the clause applies to all
+  // of it: `√y.x` is the root of `y.x`.
+  const postfixBase = (base: MathJsonExpression): FormattingBlock =>
+    operatorInfo(base) !== undefined || radicalSign(base) !== null
+      ? fmt.line('(', serializeExpression(base), ')')
+      : serializeExpression(base);
+
+  // The base of a member (`base.name`, `base.(P.name)`). A number is
+  // parenthesized too, because the lexer reads `5.` as a number: `5.x` is
+  // `5. * x`.
+  const memberBase = (base: MathJsonExpression): FormattingBlock =>
+    isNumberLiteral(base)
+      ? fmt.line('(', serializeExpression(base), ')')
+      : postfixBase(base);
+
   // A negative number literal prints with a leading `-`, which the parser
   // reads as the prefix minus (precedence 90) and folds back into the literal
   // only when nothing tighter claims the digits first. Under an operator that
@@ -1117,14 +1134,8 @@ export function serializeEpsil(
       // A call introduces no selector scope. Rewriting At(_, _ > 2)
       // with brackets would change the second slot to an element.
       if (needsAtCall(expr)) return serializeGenericFunction(expr);
-      // Parenthesize a base that is itself an operator expression, so the
-      // postfix `[…]` binds to the whole thing.
-      const baseBlock =
-        operatorInfo(base) !== undefined
-          ? fmt.line('(', serializeExpression(base), ')')
-          : serializeExpression(base);
       return fmt.line(
-        baseBlock,
+        postfixBase(base),
         fmt.fencedList(
           '[',
           fmt.separator(','),
@@ -1255,13 +1266,7 @@ export function serializeEpsil(
         !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
       )
         return serializeGenericFunction(expr);
-      // Parenthesize a base that is itself an operator expression, so the
-      // postfix `.name` binds to the whole thing (mirrors `At`).
-      const baseBlock =
-        operatorInfo(base) !== undefined
-          ? fmt.line('(', serializeExpression(base), ')')
-          : serializeExpression(base);
-      return fmt.line(baseBlock, fmt.text('.' + name));
+      return fmt.line(memberBase(base), fmt.text('.' + name));
     },
 
     //
@@ -1290,12 +1295,8 @@ export function serializeEpsil(
       const base = operand(expr, 3);
       if (protocol === null || name === null || base === null)
         return serializeGenericFunction(expr);
-      const baseBlock =
-        operatorInfo(base) !== undefined
-          ? fmt.line('(', serializeExpression(base), ')')
-          : serializeExpression(base);
       return fmt.line(
-        baseBlock,
+        memberBase(base),
         fmt.text(`.(${escapeSymbol(protocol)}.${escapeSymbol(name)})`)
       );
     },
@@ -1309,16 +1310,9 @@ export function serializeEpsil(
     MemberCall: (expr: MathJsonExpression): FormattingBlock => {
       const base = operand(expr, 1);
       const name = stringValue(operand(expr, 2)) ?? symbol(operand(expr, 2));
-      // A number never takes a dot (the lexer folds `5.` into the number),
-      // so a numeric receiver keeps the generic call form, which parses.
-      if (base === null || name === null || isNumberLiteral(base))
-        return serializeGenericFunction(expr);
-      const baseBlock =
-        operatorInfo(base) !== undefined
-          ? fmt.line('(', serializeExpression(base), ')')
-          : serializeExpression(base);
+      if (base === null || name === null) return serializeGenericFunction(expr);
       return fmt.line(
-        baseBlock,
+        memberBase(base),
         fmt.text('.' + escapeSymbol(name)),
         fmt.fencedList(
           '(',
@@ -1341,20 +1335,10 @@ export function serializeEpsil(
         stringValue(operand(expr, 1)) ?? symbol(operand(expr, 1));
       const name = stringValue(operand(expr, 2)) ?? symbol(operand(expr, 2));
       const base = operand(expr, 3);
-      // A numeric receiver keeps the generic form, as for `MemberCall`.
-      if (
-        protocol === null ||
-        name === null ||
-        base === null ||
-        isNumberLiteral(base)
-      )
+      if (protocol === null || name === null || base === null)
         return serializeGenericFunction(expr);
-      const baseBlock =
-        operatorInfo(base) !== undefined
-          ? fmt.line('(', serializeExpression(base), ')')
-          : serializeExpression(base);
       return fmt.line(
-        baseBlock,
+        memberBase(base),
         fmt.text(`.(${escapeSymbol(protocol)}.${escapeSymbol(name)})`),
         fmt.fencedList(
           '(',
@@ -4101,6 +4085,9 @@ export function escapeSymbol(s: string): string {
 
   // Shortcut common case: all alphanumeric symbol => nothing to escape
   if (/^[a-zA-Z][a-zA-Z\d_]*$/.test(s)) return s;
+
+  // The lexer reads a plain `π` as `Pi`: the name `π` needs verbatim
+  if (fancySymbolAlias(s) !== undefined) return `\`${s}\``;
 
   // If starts with a digit: needs verbatim
   const code = s.codePointAt(0)!;
