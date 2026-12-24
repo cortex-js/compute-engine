@@ -48,6 +48,7 @@ import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
   isConstantExpression,
   isExactConstantExpression,
+  isExactOperand,
 } from '../boxed-expression/compare.js';
 import {
   type UnitExpression,
@@ -349,24 +350,36 @@ function quantityMultiplyFolds(
 }
 
 /**
- * The quantity `x` with an evaluated magnitude, when the magnitude is an
- * expression with no unknowns that is not a number literal, an exact
- * constant expression or a measurement: `Quantity(1.5 + 0.5, m)` is
+ * The operand `x` of a comparison, with an evaluated magnitude when it is a
+ * quantity whose magnitude is an expression with no unknowns that is not a
+ * number literal or an exact constant: `Quantity(1.5 + 0.5, m)` is
  * `Quantity(2, m)`, and `Quantity(k, m)` is `Quantity(2, m)` when the value
- * of `k` is `2`. Otherwise `x`.
+ * of `k` is `2`. The nominal value of a measured magnitude decides for the
+ * measurement. A constant expression that is not a quantity (the number beside
+ * `6 percent`) is evaluated in the same way. Otherwise `x`.
  */
 function withEvaluatedMagnitude(x: Expression): Expression {
-  if (!isQuantity(x)) return x;
+  if (!isQuantity(x))
+    return isConstantExpression(x) && !isExactConstant(x) ? x.evaluate() : x;
   const m = x.op1;
+  const nominal = isMeasurement(m) ? m.op1 : m;
   if (
-    isNumber(m) ||
-    m.unknowns.length > 0 ||
-    isExactConstantExpression(m) ||
-    isMeasurement(m)
+    isNumber(nominal) ||
+    nominal.unknowns.length > 0 ||
+    isExactConstant(nominal)
   )
     return x;
   const value = m.evaluate();
   return value === m ? x : x.engine._fn('Quantity', [value, x.op2]);
+}
+
+/**
+ * True when `x` is an exact constant expression whose value is exact too.
+ * `isExactConstantExpression()` reads only the leaves: `3·N(1/3)` has exact
+ * leaves, but its value is the float `0.999…`, which is less than 1.
+ */
+function isExactConstant(x: Expression): boolean {
+  return isExactConstantExpression(x) && isExactOperand(x);
 }
 
 /**

@@ -1105,6 +1105,24 @@ describe('a call of N is not an exact operand (CE-4123)', () => {
     expect(x.evaluate().isSame(0.5)).toBe(true);
   });
 
+  test('a constant whose value is a constant with a float value (CE-4367)', () => {
+    const ce = new ComputeEngine();
+    const float = ce.number({ num: '0.999999999999999999999' });
+    ce.declare('c', { type: 'real', isConstant: true, value: float });
+    ce.declare('d', {
+      type: 'real',
+      isConstant: true,
+      value: ce.symbol('c'),
+    });
+    const d = ce.symbol('d');
+    expect([d.isEqual(1), d.isLess(1)]).toEqual([false, true]);
+    expect(ce.function('Equal', [d, ce.One]).evaluate().symbol).toBe('False');
+    expect(ce.function('Less', [d, ce.One]).evaluate().symbol).toBe('True');
+    // The value of `Pi` is held until `N()`: it is not a float
+    ce.declare('p', { type: 'real', isConstant: true, value: ce.Pi });
+    expect(ce.symbol('p').isEqual(ce.Pi)).toBe(true);
+  });
+
   test('the float of an exact number is equal to that number', () => {
     const ce = new ComputeEngine();
     for (const x of [['Rational', 1, 7], 'Pi', ['Sqrt', 2], 3]) {

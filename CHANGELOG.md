@@ -601,6 +601,17 @@
   `[sqrt(c),-sqrt(c)]`. The `solve()` method, `explain("solve")` and `assume()`
   read such an exponent in the same way.
 
+- **`isEqual()`, `isLess()` and `isGreater()` compare a quantity whose magnitude
+  calls `N` by the value of that magnitude** (CE-4367), as the operators `Equal`
+  and `Less` do. With `q` the quantity `3 * N(1/3)` in meters, whose value is
+  `0.999999999999999999999 m`, `q.isEqual()` of 1 m was `true` and `q.isLess()`
+  was `false`. They are now `false` and `true`. The same applies when the
+  magnitude is a constant with a float value, or calls a function that you
+  define with a float in its body. Numbers without units had the same error for
+  a constant whose value is another constant: with `c` the constant
+  `0.999999999999999999999` and `d` the constant `c`, `d.isEqual(1)` was `true`
+  and is now `false`.
+
 - **`Solve` gives the condition of a root of a sum or a difference of two square
   roots with a parameter** (CE-4469). `Solve(sqrt(x) + sqrt(x + c) == c, x)` was
   `[1/4 * c^2 - 1/2 * c + 1/4]`, which is a root for `c >= 1` only, and is now

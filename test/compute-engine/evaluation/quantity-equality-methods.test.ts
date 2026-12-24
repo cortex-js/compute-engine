@@ -1583,6 +1583,95 @@ describe('A QUANTITY WHOSE MAGNITUDE IS AN EXPRESSION', () => {
   test('a magnitude with an unknown is not decided', () => {
     expect(q(['Add', 3, 'x'], 'm').isEqual(q(2, 'm'))).toBe(undefined);
   });
+
+  test('CE-4367: the witness as written', () => {
+    const ce = new ComputeEngine(); // 21 digits
+    const third: MathJsonExpression = ['N', ['Rational', 1, 3]];
+    const q = ce.box(['Quantity', ['Multiply', 3, third], 'm']);
+    const m = ce.box(['Quantity', 1, 'm']);
+    expect(q.evaluate().toString()).toBe('0.999999999999999999999 m');
+    expect([q.isEqual(m), q.isLess(m)]).toEqual([false, true]);
+    expect(ce.function('Equal', [q, m]).evaluate().symbol).toBe('False');
+    expect(ce.function('Less', [q, m]).evaluate().symbol).toBe('True');
+  });
+
+  // The leaves of these magnitudes are exact, and their values are floats: the
+  // methods compare the values, as the operators do.
+  describe('CE-4367: a float value from exact leaves', () => {
+    const ce = new ComputeEngine();
+    const below: MathJsonExpression = [
+      'Multiply',
+      3,
+      ['N', ['Rational', 1, 3]],
+    ];
+    ce.declare('floatConstant', {
+      type: 'real',
+      isConstant: true,
+      value: ce.number({ num: '0.999999999999999999999' }),
+    });
+    ce.declare('floatAlias', {
+      type: 'real',
+      isConstant: true,
+      value: ce.symbol('floatConstant'),
+    });
+    ce.assign(
+      'timesThird',
+      ce.box([
+        'Function',
+        ['Multiply', 'x', { num: '0.333333333333333333333' }],
+        'x',
+      ])
+    );
+
+    const methods = (a: MathJsonExpression, b: MathJsonExpression) => {
+      const [x, y] = [ce.box(a), ce.box(b)];
+      return [x.isEqual(y), x.isLess(y), x.isGreater(y)];
+    };
+    const operators = (a: MathJsonExpression, b: MathJsonExpression) =>
+      ['Equal', 'Less', 'Greater'].map(
+        (op) => ce.box([op, a, b]).evaluate().symbol === 'True'
+      );
+
+    test.each<[string, MathJsonExpression, MathJsonExpression]>([
+      ['two units', Q(below, 'm'), Q(100, 'cm')],
+      ['a constant with a float value', Q('floatConstant', 'm'), Q(1, 'm')],
+      ['a constant that names it', Q('floatAlias', 'm'), Q(1, 'm')],
+      ['a user function', Q(['timesThird', 3], 'm'), Q(1, 'm')],
+      ['a measurement', Q(['Measurement', below, 0.1], 'm'), Q(1, 'm')],
+      ['percent', Q(below, 'percent'), ['Rational', 1, 100]],
+      ['a number', ['Divide', below, 100], Q(1, 'percent')],
+    ])('%s: less', (_name, a, b) => {
+      expect(methods(a, b)).toEqual([false, true, false]);
+      expect(operators(a, b)).toEqual([false, true, false]);
+      expect(methods(b, a)).toEqual([false, false, true]);
+      // `.is()` keeps the tolerance
+      expect(ce.box(a).is(ce.box(b))).toBe(true);
+    });
+
+    test.each<[string, MathJsonExpression, MathJsonExpression]>([
+      [
+        'a rounded conversion',
+        Q(['N', ['Rational', 1, 3]], 'm'),
+        Q(['Rational', 100, 3], 'cm'),
+      ],
+      ['the float of π', Q(['N', 'Pi'], 'rad'), Q(180, 'deg')],
+      ['an exact constant', Q('Pi', 'm'), Q(['Multiply', 100, 'Pi'], 'cm')],
+    ])('%s: equal', (_name, a, b) => {
+      expect(methods(a, b)).toEqual([true, false, false]);
+      expect(operators(a, b)).toEqual([true, false, false]);
+      expect(methods(b, a)).toEqual([true, false, false]);
+    });
+
+    // The value of `N(5/2)/π` is `2.5/π`, a constant with a float leaf: its
+    // order is not known when the doubles do not separate the values.
+    test('a value that keeps a float beside π is not decided', () => {
+      const a = Q(['Divide', ['N', ['Rational', 5, 2]], 'Pi'], 'm');
+      const b = Q(['Divide', 5, ['Multiply', 2, 'Pi']], 'm');
+      expect(methods(a, b)).toEqual([undefined, undefined, undefined]);
+      expect(ce.box(['Equal', a, b]).evaluate().operator).toBe('Equal');
+      expect(methods(a, Q(1, 'm'))).toEqual([false, true, false]);
+    });
+  });
 });
 
 // A quantity whose compound unit cancels is the plain number of its
