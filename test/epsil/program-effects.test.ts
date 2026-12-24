@@ -16,14 +16,13 @@ function fixture(file: string) {
     join(__dirname, 'applications', file + '.epsil'),
     'utf8'
   );
-  const start = text.indexOf('let passed = 0');
-  const end = text.indexOf('function checkNear(');
+  // Stop at check's closing brace, regardless of which helper follows it.
+  const prefix = text.match(/^let passed = 0.*?^function check\(.*?^}\r?\n/ms)?.[0];
   const summary = text.match(
     /^"\{passed\} passed, \{length\(failures\)\} failed"$/m
   )?.[0];
-  if (start < 0 || end <= start || !summary)
-    throw Error('Expected check helpers');
-  return { prefix: text.slice(start, end), summary };
+  if (!prefix || !summary) throw Error('Expected check helpers');
+  return { prefix, summary };
 }
 
 function prepare(source: string, options?: Parameters<typeof compileEpsil>[1]) {
