@@ -301,6 +301,172 @@ describe('a derivative written in the operand of a transformer (CE-4072)', () =>
   });
 });
 
+describe("an integral, a limit or h'(x) written in the operand of a transformer (CE-4307)", () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value.toString();
+  };
+
+  test.each([
+    [
+      `let p = integrate(2x, x)
+[polynomialGCD(integrate(2x, x), x^2 + x, x), polynomialGCD(p, x^2 + x, x)]`,
+      '[x,x]',
+    ],
+    [
+      `h(x) = (x^2 - 1)^2
+let q = Apply(Derivative(h), x)
+[expand(Apply(Derivative(h), x)), expand(q)]`,
+      '[4x^3 - 4x,4x^3 - 4x]',
+    ],
+    [
+      `let r = limit((x + k)^2, k, 1)
+[expand(limit((x + k)^2, k, 1)), expand(r)]`,
+      '[x^2 + 2x + 1,x^2 + 2x + 1]',
+    ],
+  ])('%s: it is read as one that a variable holds', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('LaTeX', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.parse('x\\mapsto (x^2-1)^2'));
+    const value = (latex: string) => ce.parse(latex).evaluate().toString();
+    expect(value("\\mathrm{Expand}(h'(x))")).toBe('4x^3 - 4x');
+    expect(value('\\mathrm{Expand}(\\int 2x(x+1)\\,dx)')).toBe(
+      '2/3 * x^3 + x^2'
+    );
+    expect(value('\\mathrm{Expand}(\\lim_{k\\to 1}(x+k)^2)')).toBe(
+      'x^2 + 2x + 1'
+    );
+  });
+
+  test.each([
+    ['factor(integrate(2x + 2, x))', 'x * (x + 2)'],
+    ['coefficientList(integrate(2x + 1, x), x)', '[1,1,0]'],
+    ['cancel(integrate(2x, x) / x, x)', 'x'],
+    ['expand(integrate((x + a)^2, (x, 0, 1)))', 'a^2 + a + 1/3'],
+    ['polynomialGCD(limit((x + k)^2 - k^2, k, 0), x^2 + x, x)', 'x'],
+    [
+      'h(x, y) = (x^2 - y)^2\nexpand(Apply(Derivative(h, 0, 1), x, y))',
+      '-2x^2 + 2y',
+    ],
+    ['let a = 3\nexpand(integrate(a * x, x))', '3/2 * x^2'],
+    // The exponent has its value: `x^(n + 1) / (n + 1)` has none at -1.
+    ['let n = -1\nexpand(integrate(x^n, x))', 'ln(|x|)'],
+    [
+      'let integrate = (u, v) => u + v\nexpand(integrate((x + 1)^2, x))',
+      'x^2 + 3x + 1',
+    ],
+    ['expand(Hold(integrate(2x, x)))', 'Hold(int(2x))'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('the variable of the operator keeps no value, and another one does', () => {
+    expect(
+      run(`h(x) = (x^2 - 1)^2
+let x = 5
+[polynomialGCD(integrate(2x, x), x^2 + x, x), polynomialDegree(Apply(Derivative(h), x), x), expand(integrate(2x, x)), expand(Apply(Derivative(h), x))]`)
+    ).toBe('[x,3,25,480]');
+    // The bound and the point read `x`, the formula does not.
+    expect(
+      run(`let x = 5
+[expand(integrate(t^2, (t, 0, x))), expand(limit((t + x)^2, t, x))]`)
+    ).toBe('[125/3,100]');
+  });
+
+  // The variable does not occur in the written formula `p`, and it has a value.
+  test('a variable that is a parameter is the variable of the formula', () => {
+    const calls = '[f(t^2, t), f(x^2, x), f(x^2, t), f(t^2, 2)]';
+    expect(run(`f(p, x) = expand(integrate(p, x))\n${calls}`)).toBe(
+      '[t^3,1/3 * x^3,1/3 * t^3,2t^2]'
+    );
+    expect(run(`f(p, x) = expand(integrate(p, (x, 0, 1)))\n${calls}`)).toBe(
+      '[t^2,1/3,1/3,t^2]'
+    );
+    expect(run(`f(p, x) = expand(limit(p, x, 1))\n${calls}`)).toBe(
+      '[t^2,1,1,t^2]'
+    );
+  });
+
+  test('a limit that does not name its variable takes it from the formula', () => {
+    const ce = new ComputeEngine();
+    ce.assign('p', ce.parse('(x+k)^2'));
+    ce.assign('k', 3);
+    ce.assign('x', 5);
+    // The variable is `k`, the first symbol of the value of `p`.
+    expect(ce.expr(['Expand', ['Limit', 'p', 1]]).evaluate().re).toBe(36);
+    expect(ce.expr(['Expand', ['Limit', 'p', 1, -1]]).evaluate().re).toBe(36);
+  });
+
+  test('a call under a binder of a variable that it reads has the same value', () => {
+    const ce = new ComputeEngine();
+    const sum =
+      'sum(k * integrate(2t, (t, 0, k)) + limit(sin(k * t) / t, t, 0), k in 1..3)';
+    const source = `let k = 7\nexpand(${sum})`;
+    expect(executeEpsil(ce, source).value.evaluate().re).toBe(42);
+    expect(run('[expand(integrate(k * x, x)) for k in 1..3]')).toBe(
+      '[1/2 * x^2,x^2,3/2 * x^2]'
+    );
+  });
+
+  test('a call that has no closed form stays as it is', () => {
+    expect(run('expand(limit(1 / x, x, 0))')).toBe('lim_(x -> 0) {1 / x}');
+    // A divisor of an unknown function of the variable is not known.
+    for (const call of [
+      'integrate(f(x), x)',
+      'x * integrate(f(t), (t, 0, x))',
+      'D(f(x), x)',
+      'Apply(Derivative(f), x)',
+    ])
+      expect(run(`polynomialGCD(${call}, x^2 + x, x)`)).toMatch(
+        /^PolynomialGCD\(/
+      );
+    expect(run('polynomialGCD(y * integrate(f(x), x), y^2 + y, y)')).toBe('y');
+  });
+
+  test('the derivative of a function that calls another function', () => {
+    expect(
+      run(
+        'h(x) = w(x)\nexpand(Apply(Derivative(h), y) - Apply(Derivative(w), y))'
+      )
+    ).toBe('0');
+    expect(run('h(x) = w(x) + x\nexpand(Apply(Derivative(h), y))')).toBe(
+      'Apply(Derivative(w, 1), y) + 1'
+    );
+    // `w` is not declared: its call has no effect to run.
+    expect(run('h(x) = x^2\nexpand(Apply(Derivative(h), w(y)) - 2w(y))')).toBe(
+      '0'
+    );
+    expect(run('expand(integrate(2t, (t, 0, w(y))))')).toBe('w(y)^2');
+  });
+
+  test('a call with an effect is evaluated once for each term of a sum', () => {
+    const ce = new ComputeEngine();
+    let count = 0;
+    ce.declare('Tick', {
+      pure: false,
+      signature: '() -> integer',
+      evaluate: () => ce.number(++count),
+    });
+    const expanded = ce
+      .expr([
+        'Expand',
+        [
+          'Sum',
+          ['Multiply', 'k', ['Limit', 't', 't', ['Tick']]],
+          ['Limits', 'k', 1, 3],
+        ],
+      ])
+      .evaluate();
+    expect(count).toBe(0);
+    expect(expanded.evaluate().re).toBe(14);
+    expect(count).toBe(3);
+  });
+});
+
 // `distribute()` recombined the branches of a distributed sum with `f`
 // (`Multiply`) instead of `g` (`Add`), so `(a + b)·c` became `(a·c)·(b·c)`.
 // Every input it acted on came back with a different value. The operator had

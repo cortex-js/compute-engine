@@ -62,6 +62,7 @@ import {
 import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
+import { hasDefinedEffect } from './effects-of.js';
 import {
   isLibraryConstant,
   isLibraryOperator,
@@ -2158,12 +2159,12 @@ export function resolveBoundSymbols(
   // protect an earlier clause's collection or guard, where the name denotes
   // the enclosing binding.
   const ops = expr.ops;
-  // The variables of a derivative keep their names, also when they do not
-  // occur in the written formula and `D` binds nothing: a symbol of the
-  // formula can have a value that reads them. With
+  // The variables of a derivative, an integral or a limit keep their names,
+  // also when they do not occur in the written formula and the operator binds
+  // nothing: a symbol of the formula can have a value that reads them. With
   // `f(p, x) := Expand(D(p, x))`, `f(t³, 2)` is `D(t³, x)`, not `D(t³, 2)`.
   // They are not binder names: a symbol whose value reads them is replaced.
-  const kept = withDerivativeVariables(expr, protect);
+  const kept = withCalculusVariables(expr, protect);
   const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
     resolveBoundSymbols(op, kept, seen, names, onlyReadingProtected)
   );
@@ -2172,16 +2173,33 @@ export function resolveBoundSymbols(
 }
 
 /**
- * `names`, with the variables of `expr` when it is a call of the library `D`:
- * the symbols after the formula, and the symbol of an order pair (`[x, 2]`).
+ * `names`, with the variables of `expr` when it is a call of the library `D`,
+ * `Integrate` or `Limit`: the symbols after the formula, and the symbol of an
+ * order pair (`[x, 2]`) or of a clause with bounds (`(x, 0, 1)`). A `Limit`
+ * names its variable only in the form `Limit(p, x, a)`, where `p` is not a
+ * function literal: otherwise the second operand is the point. In the form
+ * `Limit(p, a)`, the variable is one of the symbols of the value of `p`, so all
+ * of them keep their names.
  */
-function withDerivativeVariables(
+function withCalculusVariables(
   expr: Expression & FunctionInterface,
   names: ReadonlySet<string>
 ): ReadonlySet<string> {
-  if (expr.operator !== 'D' || !isLibraryOperator(expr)) return names;
+  const isLimit = expr.operator === 'Limit';
+  if (!isLimit && expr.operator !== 'D' && expr.operator !== 'Integrate')
+    return names;
+  if (!isLibraryOperator(expr)) return names;
+  if (isLimit && isFunction(expr.op1, 'Function')) return names;
   const result = new Set(names);
-  for (const op of expr.ops.slice(1)) {
+  if (isLimit && (expr.nops === 2 || !isSymbol(expr.op2))) {
+    const value = isSymbol(expr.op1)
+      ? valueDefinitionOfOccurrence(expr.op1)?.value
+      : undefined;
+    if (value !== undefined) freeSymbolNames(value, result);
+    return result;
+  }
+  const variables = isLimit ? [expr.op2] : expr.ops.slice(1);
+  for (const op of variables) {
     const variable = isFunction(op) ? op.op1 : op;
     if (isSymbol(variable)) result.add(variable.symbol);
   }
@@ -2579,8 +2597,9 @@ const TRANSFORMER_OPERAND_HEADS = new Set([...TRANSFORMER_HEADS, 'ReplaceAll']);
  * (`reduceOrthogonalPolynomialCall()`): `Expand(x·HermiteH(2, x))` expands
  * `x·(4x² − 2)`.
  *
- * A derivative is replaced by its closed form, when it has one:
- * `Expand(D((x² − 1)², x))` expands `4x·(x² − 1)`.
+ * A derivative, an integral or a limit is replaced by its closed form, when it
+ * has one (`calculusCallValueUnder()`): `Expand(D((x² − 1)², x))` expands
+ * `4x·(x² − 1)`.
  *
  * The names of `protect` keep no value while the producers and the host calls
  * are evaluated (`withValueShield()`): with `x := 5`,
@@ -2729,11 +2748,89 @@ export function resolveToList(expr: Expression): Expression {
 }
 
 /**
+ * Whether `expr` is a call of the library that stands for a derivative, an
+ * integral or a limit: `D`, `Integrate`, `Limit`, or the application of a
+ * `Derivative` (`h'(x)`, which is `Apply(Derivative(h, 1), x)`).
+ */
+function isCalculusCall(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (expr.operator === 'Apply')
+    return (
+      isFunction(expr.op1, 'Derivative') &&
+      isLibraryOperator(expr.op1) &&
+      isLibraryOperator(expr)
+    );
+  return (
+    (expr.operator === 'D' ||
+      expr.operator === 'Integrate' ||
+      expr.operator === 'Limit') &&
+    isLibraryOperator(expr)
+  );
+}
+
+/**
+ * The closed form of `expr` when it is a derivative, an integral or a limit
+ * (`isCalculusCall()`); `undefined` for any other expression, when the
+ * evaluation keeps the call, and when a variable of an enclosing binder
+ * (`binderNames`) would capture a symbol of the closed form.
+ *
+ * `D`, `Integrate` and `Limit` give a formula in their variable, also when the
+ * variable has a value: with `x := 5`, `D(x^3, x)` is `3x²`. The caller
+ * resolves the symbols of that formula. `h'(x)` reads the value of `x`, so a
+ * caller that must keep `x` shields it (`withValueShield()`).
+ *
+ * An integral, a limit or `h'(x)` that reads a variable of an enclosing binder
+ * is not evaluated: outside the binder, the evaluation could read the value
+ * of another symbol with the same name (`Limit` replaces a coefficient by its
+ * value when it finds no closed form in the symbols). Neither is one that has
+ * an effect, for example in a bound or in the point: the preparation of an
+ * operand does not run an effect, as in `reduceHostCall()`.
+ */
+function calculusCallValueUnder(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  if (!isFunction(expr) || !isCalculusCall(expr)) return undefined;
+  if (expr.operator !== 'D') {
+    if (capturedUnder(expr, binderNames)) return undefined;
+    // `isPure` is false for a call of a function that is not declared, which
+    // has no effect to run: `h'(w(y))` has a closed form. The derivative of a
+    // function does not run the effects of the function, so only the arguments
+    // of `h'(x)` are tested.
+    const evaluated = expr.operator === 'Apply' ? expr.ops.slice(1) : [expr];
+    if (evaluated.some((op) => hasDefinedEffect(op))) return undefined;
+  }
+  const value = expr.evaluate();
+  // With `h(x) = w(x)`, `h'(y)` is `w'(y)`, which is an `Apply` too.
+  const isKept =
+    expr.operator === 'Apply'
+      ? value.isSame(expr)
+      : value.operator === expr.operator;
+  return isKept || capturedUnder(value, binderNames) ? undefined : value;
+}
+
+/**
+ * Whether `expr` holds a derivative, an integral or a limit in which the name
+ * `variable` occurs, free or bound. After `reduceTransformerOperand()`, such a
+ * call has no closed form, and `polynomialDegree()`, which tests names, does
+ * not read an expression that holds it as a polynomial in `variable`.
+ */
+export function holdsCalculusCallNaming(
+  expr: Expression,
+  variable: string
+): boolean {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  if (isCalculusCall(expr)) return expr.has(variable);
+  return expr.ops.some((op) => holdsCalculusCallNaming(op, variable));
+}
+
+/**
  * Evaluate each producer head of `expr` (`TRANSFORMER_OPERAND_HEADS`), each
  * closed-form call (`reduceClosedFormCall()`), each orthogonal polynomial of
- * a literal degree (`reduceOrthogonalPolynomialCall()`), each derivative (`D`)
- * and each host call (`reduceHostCall()`). The symbols of the value of a
- * derivative or of a host call are resolved as those of the operand are
+ * a literal degree (`reduceOrthogonalPolynomialCall()`), each derivative,
+ * integral and limit (`calculusCallValueUnder()`) and each host call
+ * (`reduceHostCall()`). The symbols of the value of a calculus call or of a
+ * host call are resolved as those of the operand are
  * (`resolveBoundSymbols()`), except the names of `protect`: with `x := 5`,
  * `Expand(x·Out(2))` reads the `x` of the value `3x² − 2x − 4` as `5` too. A
  * host call under a binder whose variable would capture a symbol of its value
@@ -2756,15 +2853,9 @@ function reduceProducerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  // The derivative is a formula in its variables, also when they have a
-  // value: with `x := 5`, `D(x^3, x)` is `3x²`. Its symbols are resolved as
-  // the other symbols of the operand are. A derivative that stays a `D` call,
-  // or that a binder would capture, is read as any other call below.
-  if (expr.operator === 'D' && isLibraryOperator(expr)) {
-    const value = expr.evaluate();
-    if (value.operator !== 'D' && !capturedUnder(value, binderNames))
-      return resolveBoundSymbols(value, protect, new Set(), binderNames);
-  }
+  const calculusValue = calculusCallValueUnder(expr, binderNames);
+  if (calculusValue !== undefined)
+    return resolveBoundSymbols(calculusValue, protect, new Set(), binderNames);
   const closedForm =
     reduceClosedFormCall(expr, binderNames) ??
     reduceOrthogonalPolynomialCall(expr, binderNames);

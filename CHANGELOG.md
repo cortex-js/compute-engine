@@ -212,6 +212,15 @@
   `quantity(2, sqrt(Hz))` printed `2 sqrt(Hz)` and now prints
   `quantity(2, sqrt(Hz))`.
 
+- **`Expand`, `Factor` and the polynomial operators read an integral, a limit or
+  a derivative `h'(x)` written in the call** (CE-4307), as they read one that a
+  variable holds. `polynomialGCD(integrate(2x, x), x^2 + x, x)` was `1` and is
+  now `x`. `expand(limit((x + k)^2, k, 1))` stayed a limit and is now
+  `x^2 + 2x + 1`. With `h(x) = (x^2 - 1)^2`, `$\mathrm{Expand}(h'(x))$` stayed
+  as it was and is now `4x^3 - 4x`. A call with no closed form stays as it is,
+  and `PolynomialGCD` then stays unevaluated when the call contains the
+  variable: `polynomialGCD(integrate(f(x), x), x^2 + x, x)` was `1`.
+
 - **`Solve` and `NSolve` find the roots of an equation that reads a constant of
   the program more than once** (CE-4283). With `const c = 2`,
   `Solve(x*c + c == 1, x)` was `[]`, which states that there is no solution, and
