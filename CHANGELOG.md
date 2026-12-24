@@ -126,6 +126,16 @@
 
 ### Resolved Issues
 
+- **`simplify()` of a function mapped over a variable ends after the variable is
+  assigned elements of another type** (CE-4285). With `L` a list of strings,
+  `n = ce.box(['Map', ['Function', 'x', 'x'], 'L'])` and then `L` assigned
+  `Set(1, 2, 3)`, `n.simplify()` never ended, and is now `Set(1, 2, 3)`. The same
+  applies to an expression that contains the `Map`, such as its `Sum` or its
+  `Count`. `simplify()` of a call `h("abc")` also uses the function that `h`
+  holds now, as `evaluate()` does: when it refuses a string, the result is the
+  `incompatible-type` error. Not fixed: a function that cannot take the first
+  elements, such as `x => x + 1` for strings, stays an error (CE-4287).
+
 - **A `limit` no longer reads the value of a local variable or of a parameter in
   place of a name of the argument of the function around it** (CE-4433). With
   `function g(p) { let k = 3; limit((p^2 - 9)/(t - 1), t, 1) }`, `g(k*t)` was

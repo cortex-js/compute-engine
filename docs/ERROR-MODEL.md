@@ -2770,9 +2770,9 @@ answer and the fix landed. An entry with no FIXED date is still open.
   ACCEPTED when it was boxed records the definition of its name and a
   change counter of that definition (`BoxedFunction._calleeStamp`; the
   counter is `_writeVersion` on the value or operator definition). When
-  the type of the call is read, or the call is evaluated, after the name
-  got another definition or the definition changed, the call is boxed
-  again against the definition as it is now, and the type and the value
+  the type of the call is read, or the call is evaluated or simplified,
+  after the name got another definition or the definition changed, the call
+  is boxed again against the definition as it is now, and the type and the value
   are those of the new call (`BoxedFunction._reboxedForCallee()`). With
   `h := (u) ↦ 1`, the call `h("abc")` is typed `integer`; after
   `h := (u: real) ↦ 7` the same call is typed `error` and evaluates to the

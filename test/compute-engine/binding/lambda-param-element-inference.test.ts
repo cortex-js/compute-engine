@@ -1332,3 +1332,114 @@ describe('the elements follow a new element type of the variable (CE-4085)', () 
     expect(e.count).toBe(count);
   });
 });
+
+describe('simplify() follows a new element type of the variable (CE-4285)', () => {
+  const identity = ['Function', 'x', 'x'];
+  const mapped = ['Map', identity, 'L'];
+  // A simplification that does not end is stopped, and fails its test.
+  const simplified = (e: Expression) =>
+    e.engine.withTimeLimit(20_000, () => e.simplify());
+
+  test('a name that held a list of strings is assigned a set of numbers', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'collection');
+    ce.assign('L', ce.box(['List', "'a'"]));
+    const n = ce.box(['Map', ['Function', 'x', 'x'], 'L']);
+    ce.assign('L', ce.box(['Set', 1, 2, 3]));
+    expect(simplified(n).toString()).toBe('Set(1, 2, 3)');
+    expect(simplified(n).evaluate().toString()).toBe('Set(1, 2, 3)');
+  });
+
+  // The same call boxed after the assignment is the reference.
+  const forms: [string, any, string][] = [
+    ['Map', mapped, 'Set(1, 2, 3)'],
+    ['Sum', ['Sum', mapped], '6'],
+    ['Count', ['Count', mapped], '3'],
+    ['Contains', ['Contains', mapped, 2], 'True'],
+    ['a term of a sum', ['Add', ['Count', mapped], 'z'], 'z + 3'],
+    ['a numerator', ['Divide', ['Sum', mapped], 'z'], '6 / z'],
+    ['a nested Map', ['Map', identity, mapped], 'Set(1, 2, 3)'],
+  ];
+  const firstValues: [string, any][] = [
+    ['strings', ['List', "'a'"]],
+    ['a dictionary', { dict: { a: 1, b: 6 } }],
+  ];
+  test.each(
+    firstValues.flatMap(([first, value]) =>
+      forms.map(([name, form, expected]) => [
+        name,
+        first,
+        value,
+        form,
+        expected,
+      ])
+    )
+  )(
+    '%s, over %s, then a set of numbers',
+    (_name, _first, value, form, expected) => {
+      const ce = new ComputeEngine();
+      ce.declare('L', 'collection');
+      ce.assign('L', ce.box(value as any));
+      const e = ce.box(form as any);
+      ce.assign('L', ce.box(['Set', 1, 2, 3]));
+      const fresh = ce.box(form as any);
+      const result = simplified(e);
+      expect(result.toString()).toBe(simplified(fresh).toString());
+      expect(result.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  // A set has no order, so `At` refuses it.
+  test.each(firstValues)('At, over %s, then a set of numbers', (_, value) => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'collection');
+    ce.assign('L', ce.box(value));
+    const form: any = ['At', mapped, 1];
+    const e = ce.box(form);
+    ce.assign('L', ce.box(['Set', 1, 2, 3]));
+    const fresh = ce.box(form);
+    const result = simplified(e);
+    expect(result.toString()).toBe(simplified(fresh).toString());
+    expect(result.evaluate().toString()).toBe(fresh.evaluate().toString());
+  });
+
+  test('At, over strings, then a list of numbers', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'collection');
+    ce.assign('L', ce.box(['List', "'a'"]));
+    const e = ce.box(['At', mapped, 1] as any);
+    ce.assign('L', ce.box(['List', 1.5, 2.5]));
+    expect(simplified(e).evaluate().toString()).toBe('1.5');
+  });
+
+  test('a callback that calls a function with the name of a library function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Sin', ce.box(['Function', ['List', 'u'], 'u']));
+    ce.declare('L', 'collection');
+    ce.assign('L', ce.box(['List', "'a'"]));
+    const form = ['Map', ['Function', ['Sin', 'x'], 'x'], 'L'];
+    const e = ce.box(form as any);
+    expect(e.isValid).toBe(true);
+    ce.assign('L', ce.box(['List', 1, 2]));
+    expect(simplified(e).evaluate().toString()).toBe('[[1],[2]]');
+  });
+
+  // The name `Sin` replaces a library function: its calls are simplified by
+  // another route.
+  test.each([
+    ['h', ['Sqrt', ['h', "'abc'"]]],
+    ['Sin', ['Sqrt', ['Sin', "'abc'"]]],
+    ['Sin', ['Sin', ['Sin', "'abc'"]]],
+    ['h', ['List', ['h', "'abc'"], ['Sin', 'z']]],
+    ['h', ['Sin', ['h', "'abc'"]]],
+  ])('a new function %s that refuses the operand: %j', (name, form: any) => {
+    const ce = new ComputeEngine();
+    ce.assign('Sin', ce.box(['Function', 1, 'u']));
+    ce.assign(name, ce.box(['Function', 1, 'u']));
+    const e = ce.box(form);
+    ce.assign(name, ce.box(['Function', 7, ['Typed', 'u', 'real']]));
+    const result = simplified(e);
+    expect(result.isValid).toBe(false);
+    expect(result.toString()).toBe(ce.box(form).toString());
+  });
+});
