@@ -117,3 +117,44 @@ test('variadic identities and collections', () => {
     compile('[gcd(),lcm(),gcd([6,9,12]),lcm(2,3,4)]').link().run()
   ).toEqual([0, 1, 3, 12]);
 });
+
+test('row reduction and kernel agree on the pivot columns and rank', () => {
+  const entry = compile(`
+let q = [[1,2,3,4],[2,4,1,3],[3,6,4,7],[1,2,-1,0]]
+let b = kernel(q)
+[rowReduce(q),b,matrixRank(q)+length(b),matrixRank(b)]
+`).link();
+  const expected = [
+    [
+      [1, 2, 0, 1],
+      [0, 0, 1, 1],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ],
+    [
+      [-2, 1, 0, 0],
+      [-1, 0, -1, 1],
+    ],
+    4,
+    2,
+  ];
+  expect(entry.run()).toEqual(expected);
+  expect(entry.run()).toEqual(expected);
+});
+
+test('modular and ordinary row reduction keep separate slots', () => {
+  const entry = compile(`
+let a = [[1,1],[1,-1]]
+[rowReduce(a),rowReduce(a,{modulus:2})]
+`).link();
+  expect(entry.run()).toEqual([
+    [
+      [1, 0],
+      [0, 1],
+    ],
+    [
+      [1, 1],
+      [0, 0],
+    ],
+  ]);
+});

@@ -11773,4 +11773,7 @@ function canonicalMatrix(
   return ce._fn(operator, [body]);
 }
 
-registerNumericServices(LINEAR_ALGEBRA_LIBRARY, { Kernel: [1, 1] });
+registerNumericServices(LINEAR_ALGEBRA_LIBRARY, {
+  Kernel: [1, 1],
+  RowReduce: [1, 1],
+});
