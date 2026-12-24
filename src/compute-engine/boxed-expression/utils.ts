@@ -83,6 +83,7 @@ import {
   functionLiteralArity,
   functionLiteralParameterName,
   isFunctionLiteralParameter,
+  isRestParameter,
   literalBroadcastElements,
   literalMappedParameters,
 } from './function-literal.js';
@@ -1094,10 +1095,12 @@ function betaReduceLambda(
   // function with no parameter called with no argument (`f := () ↦ 3x²`,
   // `f()`) is inlined as its body.
   const params = literal.ops.slice(1);
-  if (params.length !== args.length) return undefined;
-  // A rest parameter holds the list of its arguments: with `g := (...r) ↦ r`,
-  // `g(3)` is `[3]`.
-  if (functionLiteralArity(literal).variadic) return undefined;
+  const { fixed, variadic } = functionLiteralArity(literal);
+  if (variadic ? args.length < fixed : args.length !== params.length)
+    return undefined;
+  // The arguments that a spread `...xs` stands for are not known here, so the
+  // parameters cannot be matched to their arguments.
+  if (args.some((arg) => isFunction(arg, 'Spread'))) return undefined;
   // The error of an argument is the value of the call, also when the body does
   // not read the parameter.
   if (args.some((arg) => !arg.isValid)) return undefined;
@@ -1125,7 +1128,14 @@ function betaReduceLambda(
     // a typed function literal (`(x: real) ↦ …`) inlines like a bare one.
     const name = functionLiteralParameterName(params[i]);
     if (!name) return undefined;
-    substitution[name] = args[i];
+    // A rest parameter holds the list of the remaining arguments: with
+    // `g := (...r) ↦ r`, `g(3)` is `[3]`. The call evaluates each of them, and
+    // the body can read only one (`r[1]`): decline when one has an effect.
+    if (isRestParameter(params[i])) {
+      const rest = args.slice(i);
+      if (rest.some((arg) => hasDefinedEffect(arg))) return undefined;
+      substitution[name] = call.engine.function('List', rest);
+    } else substitution[name] = args[i];
   }
 
   // Canonicalization wraps a lambda body in a `Block`. A single-statement
@@ -1151,9 +1161,25 @@ function betaReduceLambda(
   let hasEffectfulArgument = false;
   for (const [name, arg] of Object.entries(substitution)) {
     if (!hasDefinedEffect(arg)) continue;
-    if (hasEffectfulArgument || hasDefinedEffect(body) || !readsOnce(body, name))
+    if (
+      hasEffectfulArgument ||
+      hasDefinedEffect(body) ||
+      !readsOnce(body, name)
+    )
       return undefined;
     hasEffectfulArgument = true;
+  }
+
+  // The value of a call is the error that the evaluation of an argument gives
+  // (`F(RuntimeError("bad"))`), and a body that does not evaluate the argument
+  // loses it: the body does not read it, or reads it in a branch of an `If`.
+  // The body can read a part of a rest parameter (`r[1]`).
+  for (const [i, param] of params.entries()) {
+    const isRest = isRestParameter(param);
+    if (!isRest && alwaysReads(body, functionLiteralParameterName(param)))
+      continue;
+    const skipped = isRest ? args.slice(i) : [args[i]];
+    if (skipped.some((arg) => canGiveError(arg))) return undefined;
   }
 
   // A parameter name that a binder inside the body binds again: decline
@@ -1161,7 +1187,9 @@ function betaReduceLambda(
   // A returned literal keeps the outer parameters in its block scope.
   // Other scoped bodies, including nested integrals, still need their
   // parameter bindings when they run at each sample.
-  const returned = isFunction(body, 'Function') ? bodyBinderNames(body) : undefined;
+  const returned = isFunction(body, 'Function')
+    ? bodyBinderNames(body)
+    : undefined;
   const binders = returned
     ? new Set([...returned.renamable, ...returned.points])
     : collectBinderNames(body);
@@ -1235,6 +1263,82 @@ function isScalarFormulaVariable(
   );
 }
 
+/** Whether the call `e` can evaluate an operand several times, or never. */
+function repeatsOrSkipsOperands(e: Expression): boolean {
+  const def = e.operatorDefinition;
+  return (
+    boundVariableNames(e).length > 0 ||
+    def?.collection?.isLazy !== undefined ||
+    (def?.lazy === true && !SCALAR_ARITHMETIC_HEADS.has(e.operator))
+  );
+}
+
+/** Whether each evaluation of `body` evaluates the name `name`. */
+function alwaysReads(body: Expression, name: string): boolean {
+  if (isSymbol(body, name)) return true;
+  if (!isFunction(body) || body._numericStore !== undefined) return false;
+  if (repeatsOrSkipsOperands(body)) return false;
+  return body.ops.some((op) => alwaysReads(op, name));
+}
+
+/** The library operators whose evaluation gives no error for valid operands:
+ * outside its domain, the value is `NaN`, `~oo` or `Missing`. `Root` is not in
+ * the list, because `Root(2, 0)` is an error. */
+const ERROR_FREE_HEADS: ReadonlySet<string> = new Set([
+  ...['Add', 'Subtract', 'Negate', 'Multiply', 'Divide', 'Power', 'Sqrt'],
+  ...['Sin', 'Cos', 'Tan', 'Cot', 'Sec', 'Csc', 'Arcsin', 'Arccos', 'Arctan'],
+  ...['Sinh', 'Cosh', 'Tanh', 'Arsinh', 'Arcosh', 'Artanh'],
+  ...[
+    'Ln',
+    'Log',
+    'Abs',
+    'Sign',
+    'Floor',
+    'Ceil',
+    'Round',
+    'Max',
+    'Min',
+    'Mod',
+  ],
+  ...['Gamma', 'GammaLn', 'Factorial', 'Erf'],
+  ...['Less', 'LessEqual', 'Greater', 'GreaterEqual', 'Equal', 'NotEqual'],
+  ...['Block', 'Function', 'If', 'List', 'Tuple'],
+]);
+
+/**
+ * Whether the evaluation of `expr`, now or with other values of its symbols,
+ * can give an error. The static type does not tell: `NumberFrom(s)` has the
+ * type `number`. So the answer is `false` only for symbols, literals, the
+ * operators of `ERROR_FREE_HEADS`, the access `xs[i]` with one index, and the
+ * calls of user functions with such a body.
+ *
+ * Nothing is evaluated: `expr` can be in a branch that is never taken, and it
+ * can depend on a parameter that has no value yet.
+ */
+function canGiveError(
+  expr: Expression,
+  known: Map<Expression, boolean> = new Map()
+): boolean {
+  if (!expr.isValid) return true;
+  if (!isFunction(expr)) return isDictionaryNode(expr);
+  if (expr._numericStore !== undefined) return false;
+  const seen = known.get(expr);
+  if (seen !== undefined) return seen;
+  // A recursive function can reach the recursion limit, which is an error.
+  known.set(expr, true);
+  const literal = userFunctionLiteral(expr);
+  const isErrorFree =
+    literal !== undefined
+      ? !canGiveError(literal, known)
+      : isLibraryOperator(expr) &&
+        (ERROR_FREE_HEADS.has(expr.operator) ||
+          // A second index of a list of numbers is an error.
+          (expr.operator === 'At' && expr.nops === 2));
+  const result = !isErrorFree || expr.ops.some((op) => canGiveError(op, known));
+  known.set(expr, result);
+  return result;
+}
+
 /** Whether `body` reads the name `name` at one place, outside an operator that
  * can evaluate its operand several times: one that binds names (a `Sum`, a
  * function literal), a lazy collection (`Repeat`), or a lazy operator that is
@@ -1245,12 +1349,7 @@ function readsOnce(body: Expression, name: string): boolean {
     if (count > 1) return;
     if (isSymbol(e, name)) count += 1;
     else if (isFunction(e) && e._numericStore === undefined) {
-      const def = e.operatorDefinition;
-      const repeats =
-        boundVariableNames(e).length > 0 ||
-        def?.collection?.isLazy !== undefined ||
-        (def?.lazy === true && !SCALAR_ARITHMETIC_HEADS.has(e.operator));
-      if (repeats && e.has(name)) count = 2;
+      if (repeatsOrSkipsOperands(e) && e.has(name)) count = 2;
       else e.ops.forEach(visit);
     } else if (isDictionaryNode(e) && e.has(name)) count = 2;
   };

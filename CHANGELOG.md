@@ -92,6 +92,16 @@
 
 ### Resolved Issues
 
+- **`Integrate` and `Solve` read the body of a function with a rest parameter**
+  (CE-4533). With `h(t, ...r) = t*r[1]`, `integrate(h(x, 2), x)` and
+  `solve(h(x, 2) == 8, x)` were `incompatible-type` errors, and are now `x^2`
+  and `[4]`. With `h(t, ...r) = Multiply(t, ...r)`, `integrate(h(x, x), x)` is
+  now `1/3 * x^3`. The same applies to `Expand`, `Factor` and the polynomial
+  operators. With `g(t) = t^2` and `ys` with no value, `integrate(g(...ys), x)`
+  squared the spread, and is now `x * g(...ys)`. With `let F = z => 42`,
+  `expand(F(RuntimeError("bad")))` was `42`, and now stays as it is: the value of
+  the call is the error.
+
 - **A product or a sum of the elements of a list, `Multiply(...xs)` or
   `Add(...xs)`, can be an operand of another product, sum or negation**
   (CE-4529). With `let xs = [3, 4]`, `2 * Multiply(...xs)` was `2 * 3 4` and is
@@ -306,7 +316,7 @@
   call of a function with a rest parameter or a `broadcastable` parameter**
   (CE-4267). With `let F = (...r) => length(r)`, `expand(F([1, 2]))` was `2`, and
   with `let G = (z: broadcastable<real>) => 7`, `expand(G([1, 2]))` was `7`. The
-  calls now stay as they are, and their values are `1` and `[7, 7]`.
+  first is now `1`. The second now stays as it is, and its value is `[7, 7]`.
 
 - **A product of 0 and a logarithm, a root or a sum of an infinite value is
   `NaN` when the infinite value is multiplied by a variable** (CE-4345).

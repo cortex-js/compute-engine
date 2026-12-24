@@ -309,27 +309,33 @@ describe('CE-4267: an operator that holds a formula applies a function literal i
     ['limit(f(x), x, f(0))', '14'],
     ['D(f(x)^2, x)', '56'],
     ['solve(f(x) == 3, x) + f(0)', '[17/2]'],
-  ])('CE-4577: %s keeps its variable in a deferred local function', (expr, expected) => {
-    const src = `function g(x) { let f = z => z + x; if q > 0 { ${expr} } else { 0 } }
+  ])(
+    'CE-4577: %s keeps its variable in a deferred local function',
+    (expr, expected) => {
+      const src = `function g(x) { let f = z => z + x; if q > 0 { ${expr} } else { 0 } }
 g(7)`;
-    expect(run(`let q = 1\n${src}`).value.toString()).toBe(expected);
-    const { engine, value } = run(src);
-    expect(value.operator).toBe('If');
-    engine.assign('q', 1);
-    expect(value.evaluate().toString()).toBe(expected);
-  });
+      expect(run(`let q = 1\n${src}`).value.toString()).toBe(expected);
+      const { engine, value } = run(src);
+      expect(value.operator).toBe('If');
+      engine.assign('q', 1);
+      expect(value.evaluate().toString()).toBe(expected);
+    }
+  );
 
   test.each([
     ['solve(f(x) == 3, x)', '[3/2]'],
     ['limit(f(x), x, 2)', '4'],
     ['D(f(x)^2, x)', '8x'],
-  ])('a formula argument supplies the variable in deferred %s', (expr, expected) => {
-    const { engine, value } = run(
-      `function g(a) { let f = z => z + a; if q > 0 { ${expr} } else { 0 } }\ng(x)`
-    );
-    engine.assign('q', 1);
-    expect(value.evaluate().simplify().toString()).toBe(expected);
-  });
+  ])(
+    'a formula argument supplies the variable in deferred %s',
+    (expr, expected) => {
+      const { engine, value } = run(
+        `function g(a) { let f = z => z + a; if q > 0 { ${expr} } else { 0 } }\ng(x)`
+      );
+      engine.assign('q', 1);
+      expect(value.evaluate().simplify().toString()).toBe(expected);
+    }
+  );
 
   test('the other parameters of the local function keep their values', () => {
     const { engine, value } = run(
@@ -342,9 +348,14 @@ g(7)`;
   test.each([
     ['solve(add(5)(x) == 2, x)', '[-3]'],
     ['expand(add(5)(x))', 'x + 5'],
-  ])('CE-4579: the returned function reads its enclosing parameter in %s', (expr, expected) => {
-    expect(run(`let add = a => b => a + b\n${expr}`).value.toString()).toBe(expected);
-  });
+  ])(
+    'CE-4579: the returned function reads its enclosing parameter in %s',
+    (expr, expected) => {
+      expect(run(`let add = a => b => a + b\n${expr}`).value.toString()).toBe(
+        expected
+      );
+    }
+  );
 
   test('a function that a call returns is applied', () => {
     expect(
@@ -403,8 +414,8 @@ g(7)`;
     expect(run(src).value.toString()).toBe('1');
   });
 
-  // The value of the call is not the body with the argument in place of the
-  // parameter.
+  // The value of the call is not the body with the argument itself in place of
+  // the parameter: a rest parameter is a list, and a mapped one is an element.
   test.each([
     ['a rest parameter', '(...r) => length(r)', '[1, 2]', '1'],
     [
@@ -419,7 +430,7 @@ g(7)`;
       '[1, 2]',
       '[7,7]',
     ],
-  ])('a literal with %s is not inlined', (_, f, args, expected) => {
+  ])('a literal with %s has the value of its call', (_, f, args, expected) => {
     expect(run(`(${f})(${args})`).value.toString()).toBe(expected);
     for (const src of [
       `expand((${f})(${args}))`,
@@ -464,6 +475,135 @@ g(7)`;
       'solve(x == ((z: string) => 5)(3), x)'
     );
     expect(value!.isValid).toBe(false);
+  });
+});
+
+describe('CE-4533: a call of a function with a rest parameter', () => {
+  const run = (src: string) =>
+    executeEpsil(new ComputeEngine(), src).value.toString();
+  const AT = 'h(t, ...r) = t*r[1]\n';
+  const PRODUCT = 'h(t, ...r) = Multiply(t, ...r)\n';
+
+  test.each([
+    [`${AT}integrate(h(x, 2), x)`, 'x^2'],
+    [`${AT}solve(h(x, 2) == 8, x)`, '[4]'],
+    [`${AT}D(h(x, 2), x)`, '2'],
+    [`${PRODUCT}integrate(h(x, x), x)`, '1/3 * x^3'],
+  ])('the witness %j', (src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  test.each([
+    ['the variable in the rest', `${AT}integrate(h(2, x), x)`, 'x^2'],
+    ['a free name in the rest', `${AT}solve(h(x, y) == 8, x)`, '[8 / y]'],
+    [
+      'an argument with the name of the rest',
+      `${AT}integrate(h(x, r), x)`,
+      '1/2 * r * x^2',
+    ],
+    [
+      'a list in the rest',
+      `${AT}integrate(h(x, [2, 3]), x)`,
+      '[x^2,3/2 * x^2]',
+    ],
+    ['a call in the rest', `${AT}integrate(h(x, h(x, 2)), x)`, '2/3 * x^3'],
+    ['an empty rest', `${PRODUCT}integrate(h(x), x)`, '1/2 * x^2'],
+    ['several arguments', `${PRODUCT}solve(h(x, x, 2) == 8, x)`, '[2,-2]'],
+    [
+      'a rest parameter alone',
+      'h(...r) = r[1]*r[2]\nintegrate(h(x, x), x)',
+      '1/3 * x^3',
+    ],
+    [
+      'the length of the rest',
+      'h(t, ...r) = t^length(r)\nintegrate(h(x, 1, 2), x)',
+      '1/3 * x^3',
+    ],
+    [
+      'a spread of a list',
+      `${AT}let xs = [2]\nintegrate(h(x, ...xs), x)`,
+      'x^2',
+    ],
+    ['a literal', 'integrate(((t, ...r) => t*r[1])(x, 2), x)', 'x^2'],
+  ])('%s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // The call evaluates both arguments, and the body reads one.
+  test('an argument of the rest with an effect is not dropped', () => {
+    expect(run('let F = (...r) => r[1]\nexpand(F(random(), random()))')).toBe(
+      'F(Random(), Random())'
+    );
+  });
+
+  // The value of a call with an argument that gives an error is that error.
+  test.each([
+    ['a rest parameter', '(...r) => 42', 'RuntimeError("bad")'],
+    ['a part of a rest parameter', '(...r) => r[1]', '2, RuntimeError("bad")'],
+    ['an ordinary parameter', 'z => 42', 'RuntimeError("bad")'],
+    [
+      'a parameter read in a branch',
+      '(n, z) => if n > 0 { z } else { 42 }',
+      '0, RuntimeError("bad")',
+    ],
+  ])(
+    'the error of an argument that the body does not evaluate stays, with %s',
+    (_, f, args) => {
+      const { value } = executeEpsil(
+        new ComputeEngine(),
+        `let F = ${f}\nexpand(F(${args}))`
+      );
+      expect(value.evaluate().toString()).toBe('Error("bad")');
+    }
+  );
+
+  // The argument gives an error only for a value that comes later.
+  test.each(['if t > 0 { RuntimeError("bad") } else { 1 }', 'G(t)'])(
+    'the later error of the argument %s stays',
+    (arg) => {
+      const { value } = executeEpsil(
+        new ComputeEngine(),
+        `let G = u => if u > 0 { RuntimeError("bad") } else { 1 }\nlet F = z => 42\nexpand(t => F(${arg}))(1)`
+      );
+      expect(value.evaluate().toString()).toBe('Error("bad")');
+    }
+  );
+
+  // The type of the argument is a number, and its value is an error.
+  test.each([
+    'correlation([1, 1, 1], [1, 2, 3])',
+    '[10, 20, 30][1, 2]',
+    'numberFrom("bad")',
+  ])('the error of the library call %s stays', (arg) => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      `let F = z => 42\nexpand(F(${arg}))`
+    );
+    expect(value.evaluate().isValid).toBe(false);
+  });
+
+  test('an unread argument that gives no error does not keep the call', () => {
+    expect(
+      run(
+        'let F = (t, ...r) => t*r[1]\nlet G = u => u^2 + 1\nlet xs = [3, 4]\nintegrate(F(x, 2, sin(x), G(x), xs[2], [x, 1]), x)'
+      )
+    ).toBe('x^2');
+  });
+
+  // The number of arguments that `...ys` stands for is not known.
+  test.each([
+    [
+      'a rest parameter',
+      `${AT}integrate(h(x, ...ys), x)`,
+      'int(h(x, Spread("ys")) dx)',
+    ],
+    [
+      'no rest parameter',
+      'h(t) = t^2\nintegrate(h(...ys), x)',
+      'x * h(Spread("ys"))',
+    ],
+  ])('a spread of a name with no value stays, with %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
   });
 });
 
