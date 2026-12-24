@@ -70,6 +70,14 @@ export function prepareCoreCalls(
   let dynamic = false;
   for (const n of references.keys()) {
     const head = op(n);
+    if (head === 'Integrate' && facts.library(n)) {
+      const result = closedIntegral(n, facts);
+      if (result) {
+        constants.set(n, result.value);
+        for (const x of result.locals) bound.add(x);
+      }
+      continue;
+    }
     if (head === 'N' && operands(n).length === 1) {
       const arg = operands(n)[0];
       const name = symbol(arg);
@@ -263,4 +271,95 @@ function realInput(n: Node, facts: KernelFacts) {
     return value !== undefined && finiteLiteral(value) !== undefined;
   };
   return real(n) || facts.parameterSources(facts.id(n))?.args.every(real);
+}
+
+// The integrand is held. Prove closure on the original occurrences before
+// canonicalization can cancel a read or hide a call with effects.
+function closedIntegral(n: Node, facts: KernelFacts) {
+  const { bindings, id, op, library } = facts;
+  const [body, ...limits] = operands(n);
+  if (!limits.length || limits.length > 2) return;
+  const locals = new Set<Node>();
+  const variables = new Set<number>();
+  const names = new Set<string>();
+  let remaining = 32;
+  function closed(x: Node, bound = false): boolean {
+    if (--remaining < 0) return false;
+    if (integerLiteral(x)) return true;
+    if (symbol(x)) {
+      if (symbol(x) === 'Pi' && bindings[id(x)]?.kind === 'library')
+        return true;
+      if (bound || !variables.has(id(x))) return false;
+      locals.add(x);
+      return true;
+    }
+    const args = operands(x);
+    const head = op(x);
+    if (!library(x)) return false;
+    if (head === 'Negate') return args.length === 1 && closed(args[0], bound);
+    if (
+      head === 'Multiply' ||
+      (!bound && (head === 'Add' || head === 'Subtract' || head === 'Divide'))
+    )
+      return args.length === 2 && args.every((a) => closed(a, bound));
+    if (bound) return false;
+    if (head === 'Power') {
+      if (args.length !== 2 || !integerLiteral(args[1])) return false;
+      const k = finiteLiteral(args[1])!;
+      const base = args[0];
+      return (
+        k >= 1 &&
+        k <= 8 &&
+        (!!symbol(base) || op(base) === 'Sin' || op(base) === 'Cos') &&
+        closed(base)
+      );
+    }
+    return (
+      (head === 'Exp' ||
+        head === 'Sin' ||
+        head === 'Cos' ||
+        head === 'Ln' ||
+        head === 'Sqrt') &&
+      args.length === 1 &&
+      closed(args[0])
+    );
+  }
+  function endpoint(x: Node): boolean {
+    if (typeof x === 'object' && 'num' in x && /^[+-]?Infinity$/.test(x.num))
+      return true;
+    if (op(x) === 'Negate' && library(x) && operands(x).length === 1)
+      return endpoint(operands(x)[0]);
+    return closed(x, true);
+  }
+  for (const limit of limits) {
+    const [variable, lo, hi] = operands(limit);
+    if (op(limit) !== 'Tuple' || operands(limit).length !== 3) return;
+    const name = symbol(variable);
+    if (
+      !name ||
+      names.has(name) ||
+      bindings[id(variable)]?.form !== 'parameter' ||
+      !endpoint(lo) ||
+      !endpoint(hi)
+    )
+      return;
+    names.add(name);
+    variables.add(id(variable));
+    locals.add(variable);
+  }
+  if (!closed(body)) return;
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  for (const name of names) if (ce.lookupDefinition(name)) return;
+  try {
+    // Never ask N to estimate a residual integral. That route can read
+    // the ambient random frame and belongs at the original call site.
+    const result = ce.box(n).evaluate();
+    if (result.has('Integrate')) return;
+    const value = result.N();
+    if (isNumber(value) && value.im === 0 && Number.isFinite(value.re))
+      return { value: value.re, locals };
+  } catch {
+    return;
+  }
 }

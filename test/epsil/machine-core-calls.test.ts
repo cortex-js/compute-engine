@@ -209,3 +209,66 @@ test('copies numerical service results without invoking their methods', () => {
   result[0] = 10;
   expect(entry.run({ a: 4 })).toEqual([2, -2]);
 });
+
+test.each([
+  ['integrate(exp(x),(x,0,1))', Math.E - 1],
+  ['simplify(integrate(x*exp(-x),(x,0,2)))', 1 - 3 * Math.exp(-2)],
+  ['integrate(sin(x),(x,0,pi))', 2],
+  ['let a=integrate(x^2*sin(x),(x,0,pi))\nsimplify(a)', Math.PI ** 2 - 4],
+  ['integrate(5*x^4-x^3+1,(x,-1,1))', 4],
+  ['integrate(sqrt(1-x^2),(x,0,1))', Math.PI / 4],
+  ['integrate(sin(x)^2,(x,0,pi))', Math.PI / 2],
+  ['integrate(x+y,(x,0,1),(y,0,1))', 1],
+  ['integrate(r,(r,0,1),(t,0,2pi))', Math.PI],
+  ['f(x)=integrate(x^2,(x,0,1))+x\nf(5)', 5 + 1 / 3],
+])('prepares a closed definite integral in %s', (source, expected) => {
+  expect(reference(source).N().re).toBeCloseTo(expected, 13);
+  const unit = program(source);
+  expect(unit.services).toEqual([]);
+  const entry = unit.link();
+  const box = jest.spyOn(ComputeEngine.prototype, 'box');
+  try {
+    expect(entry.run()).toBeCloseTo(expected, 13);
+    expect(entry.run()).toBeCloseTo(expected, 13);
+    expect(box).not.toHaveBeenCalled();
+  } finally {
+    box.mockRestore();
+  }
+});
+
+test.each([
+  'integrate(exp(x),x)',
+  'integrate(exp(exp(x)),(x,0,1))',
+  'integrate(sqrt(-x),(x,0,1))',
+  'integrate(x,(x,0,random()))',
+  'integrate(random()*x,(x,0,1))',
+  'integrate(x+y,(x,0,1),(y,0,x))',
+  'let a=2\nintegrate(a*x,(x,0,1))',
+  'sin(t)=t+1\nintegrate(sin(x),(x,0,1))',
+])('declines an unproven integral in %s', (source) => {
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test('closed definite integrals stay outside host policies', () => {
+  const source = 'integrate(exp(x),(x,0,1))';
+  expect(publicHost(source).kind).toBe('declined');
+  for (const policy of ['script', 'prelude'] as const)
+    expect(compileHostProgram(source, { policy }).kind).toBe('declined');
+});
+
+test('the seven consecutive definite integral checks in symbolic calculus', () => {
+  const source = readFileSync(
+    join(__dirname, 'applications', 'symbolic-calculus.epsil'),
+    'utf8'
+  );
+  const section =
+    source.slice(source.indexOf('let passed'), source.indexOf('function checkNear')) +
+    source.slice(source.indexOf('check("definite x^2"'), source.indexOf('// Numerical cross-check')) +
+    '\n[called, passed, length(failures)]';
+  expect(reference(section).toString()).toBe('[7,7,0]');
+  const logs: string[] = [];
+  const entry = program(section).link({ log: (line) => logs.push(line) });
+  expect(entry.run()).toEqual([7, 7, 0]);
+  expect(entry.run()).toEqual([7, 7, 0]);
+  expect(logs).toEqual([]);
+});
