@@ -509,6 +509,154 @@ describe('CE-4214: a function literal that the operand of a calculus operator ap
   });
 });
 
+describe('CE-4407: a block of several statements in a calculus operator', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { [limit(j => { let u = p; u*j }, 2) for i in 1..1] }',
+        'print(g(j))',
+        'print([limit(j => j*j, 2) for i in 1..1])',
+        'function b(p) { limit((j => { let q = j; q*t*p })(3), t, 2) }',
+        'print(b(t))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['[4]', '[4]', '12']);
+  });
+
+  test.each([
+    ['limit(j => { let u = p; u*j }, 2)', 'j', '4'],
+    ['limit(j => { let u = p; u*j }, 2)', 'k', '2k'],
+    ['limit(do { let u = p; u*j }, j, 2)', 'j', '4'],
+    ['limit(j => { let (a, b) = (p, 3); a*b*j }, 2)', 'j', '12'],
+    ['limit(j => { let u = do { let v = p; v*2 }; u*j }, 2)', 'j', '8'],
+    ['limit(j => { let u = p; if j > 0 { u*j } else { 0 } }, 2)', 'j', '4'],
+    ['limit(j => { function h(z) { z*3 }; h(p)*j }, 2)', 'j', '12'],
+    ['limit(t |> (j => { let q = j; q*t*p }), t, 2)', 't', '8'],
+    // A local does not capture a name of the argument.
+    ['limit(j => { let u = 3; u*p*j }, 2)', 'u*j', '12u'],
+    ['limit(j => { let u = p; u*j }, 2)', 'u*j', '4u'],
+    ['[limit(j => { let u = p; u*j }, 2) for i in 1..1]', 'u*i', '[2i * u]'],
+    ['limit(j => { let (a, b) = (p, 3); a*b*j }, 2)', 'a*j', '12a'],
+    ['limit(j => { function h(z) { z*3 }; h(2)*p }, 2)', 'h*j', '12h'],
+    // The initializer of a local reads the parameter that the local hides.
+    ['limit(j => { let p = 2*p; p*j }, 2)', 'j', '8'],
+    // A statement assigns a local.
+    ['limit(j => { let u = p; u = u + p; u*j }, 2)', 'j', '8'],
+    [
+      'limit(j => { let s = 0; for i in 1..3 { s = s + p*i }; s*j }, 2)',
+      'j*i*s',
+      '24i * s',
+    ],
+    [
+      'limit(j => { let s = 0; let n = 0; while n < 3 { s = s + p; n = n + 1 }; s }, 2)',
+      'j',
+      '6',
+    ],
+    [
+      'limit(j => { let s = 0; for i in 1..3 { s += p*i }; s*j }, 2)',
+      'j',
+      '24',
+    ],
+    ['limit(j => { let s = 1; s -= p; s*p*j }, 2)', 'j', '-4'],
+    ['limit(j => { let a = [p, 1]; a[1] += p; a[1]*j }, 2)', 'j', '8'],
+    // A local that hides the parameter is assigned: the reads of the parameter
+    // around the local do not change.
+    ['limit(j => { let p = 2*p; p = p + 1; p*j }, 2)', 'j', '10'],
+    ['limit(j => p*j + do { let p = 1; p = p + 1; p }, 2)', 'j', '6'],
+    [
+      'limit(j => p*j*reduce([1, 2], (a, b) => { let p = a; p = p + b; p }, 0), 2)',
+      'j',
+      '12',
+    ],
+    ['D(p*t*length(map(z => { let p = z; p += 1; p }, [1, 2])), t)', 't', '4t'],
+    [
+      'integrate(p*t*length(map(z => { let p = z; p = p + 1; p }, [1, 2])), (t, 0, 1))',
+      't',
+      '2/3',
+    ],
+    // A name of the argument that is also a parameter with a value.
+    ['(k => limit(j => { let u = p; u*k*j }, 2))(3)', 'k*j', '12k'],
+    // An operator in the block.
+    ['limit(j => { let u = limit(p*t*j, t, 3); u }, 2)', 't*j', '36'],
+    // The value leaves the call.
+    ['[limit(j => { let u = p; u*k*j }, 2) for k in 1..2]', 'j', '[4,8]'],
+    ['map(k => limit(j => { let u = p; u*k*j }, 2), [1, 2])', 'j', '[4,8]'],
+    ['limit(j => { let u = p; u*j }, 2)', '[j, 1]', '[4,2]'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('in a returned function', () => {
+    expect(
+      run('function g(p) { k => limit(j => { let u = p; u*j }, k) }\ng(j)(3)')
+    ).toBe('9');
+  });
+
+  // `row(p)[1] += 1` writes no name: `p` is read. The limit has no value, also
+  // with the formula written.
+  test('the write of an element of a computed value', () => {
+    const row = 'function row(q) { arrayFrom([1, 2]) }\n';
+    expect(
+      run(
+        `${row}function g(p) { limit(j => { row(p)[1] += 1; p*j }, 2) }\ng(j)`
+      )
+    ).toBe(run(`${row}limit(j => { row(j)[1] += 1; j*j }, 2)`));
+  });
+
+  // The key `value` of the attributes of a declaration is not a name.
+  test('names with the spelling of the key of a declaration', () => {
+    expect(
+      run('function g(value) { limit(j => { let u = value; u*j }, 2) }\ng(j)')
+    ).toBe('4');
+    expect(
+      run(
+        'function g(p) { limit(j => { let value = 3; let u = p*value; u*j }, 2) }\ng(j)'
+      )
+    ).toBe('12');
+  });
+
+  // These operators have no value for a block, also with the formula written.
+  test.each([
+    ['D(j => { let u = P; u*j }, j)', 'j'],
+    ['integrate(j => { let u = P; u*j }, (j, 0, 1))', 'j'],
+    ['D((j => { let q = j; q*t*P })(3), t)', 't'],
+  ])('%s is the same as with %s written', (body, argument) => {
+    expect(
+      run(`function g(p) { ${body.replace('P', 'p')} }\ng(${argument})`)
+    ).toBe(run(body.replace('P', argument)));
+  });
+
+  test.each([
+    [{ dict: { value: { sym: 'p' } } }],
+    [['Dictionary', ['KeyValuePair', 'value', 'p']]],
+  ])('a declaration given as MathJSON: %j', (attributes) => {
+    const ce = new ComputeEngine();
+    const block = [
+      'Block',
+      ['Declare', 'u', attributes],
+      ['Multiply', 'u', 'j'],
+    ];
+    const limit = ['Limit', ['Function', block, 'j'], 2];
+    ce.assign('g', ce.expr(['Function', limit, 'p'] as any));
+    expect(
+      ce
+        .expr(['g', ['Sin', 'j']])
+        .evaluate()
+        .toString()
+    ).toBe('2sin(2)');
+  });
+});
+
 describe('CE-4210: an index with the name of a program variable', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(

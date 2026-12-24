@@ -126,6 +126,18 @@
 
 ### Resolved Issues
 
+- **A `limit`, a derivative or an integral of a function literal with several
+  statements reads the argument of the function around it in the variable of the
+  operator** (CE-4407). With
+  `function g(p) { [limit(j => { let u = p; u*j }, 2) for i in 1..1] }`, `g(j)` was
+  `[2j]` and is now `[4]`. With
+  `function b(p) { limit((j => { let q = j; q*t*p })(3), t, 2) }`, `b(t)` was `6t`
+  and is now 12. A local does not capture a name of the argument: with
+  `function f(p) { limit(j => { let u = 3; u*p*j }, 2) }`, `f(u*j)` is `12u`. Not
+  fixed: a function that the literal declares, as in
+  `limit(j => { let h = z => z*p; h(j) }, 2)` (CE-4427), a record that holds the
+  argument (CE-4743), and `nIntegrate`, `nLimit` and `nd` of such a literal
+  (CE-4198).
 - **`nIntegrate`, `nLimit` and `nd` in a function no longer read a variable of the
   caller as their own variable when the argument is a `map`, a `filter` or a
   comprehension** (CE-4403). With `let t = 5` and
