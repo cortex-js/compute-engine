@@ -319,6 +319,18 @@ g(7)`;
     expect(value.evaluate().toString()).toBe(expected);
   });
 
+  test.each([
+    ['solve(f(x) == 3, x)', '[3/2]'],
+    ['limit(f(x), x, 2)', '4'],
+    ['D(f(x)^2, x)', '8x'],
+  ])('a formula argument supplies the variable in deferred %s', (expr, expected) => {
+    const { engine, value } = run(
+      `function g(a) { let f = z => z + a; if q > 0 { ${expr} } else { 0 } }\ng(x)`
+    );
+    engine.assign('q', 1);
+    expect(value.evaluate().simplify().toString()).toBe(expected);
+  });
+
   test('the other parameters of the local function keep their values', () => {
     const { engine, value } = run(
       'function g(x, a) { let f = z => z + x + a; if q > 0 { solve(f(x) == 3, x) } else { [0] } }\ng(7, 5)'

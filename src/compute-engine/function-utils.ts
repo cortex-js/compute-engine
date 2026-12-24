@@ -5602,23 +5602,29 @@ export function snapshotRunVariables(
     // A solver holds raw calls. closeFormula inserts their functions before
     // the operand walk reaches them. A name left in place by the formula
     // belongs to the solver and must not cause it to rename the unknown.
-    const callerNames = holdsFormula
+    const callerNames = isCalculus && isSolverHead(e.operator)
       ? new Map<Expression, ReadonlySet<string>>()
       : undefined;
     const over = (held: Expression): Expression => {
       const next = overScope(held);
       if (ownVariables.size === 0 || next === held) return next;
-      const free = freeNamesOf(next);
-      for (const name of free)
-        if (ownVariables.has(name)) return overScopeWithoutFormulas(held);
       if (callerNames && isFunction(held, 'Function')) {
         const local = overScope(
           held,
           new Set([...variablesAround, ...ownVariables])
         );
-        callerNames.set(local, free);
+        // In g(a) with f(z) = z + a, calling g(x) introduces x through a
+        // formula. In g(x) with f(z) = z + x, the ordinary closure replaces
+        // x. Only names free in both versions can belong to the caller.
+        const written = freeNamesOf(overScopeWithoutFormulas(held));
+        callerNames.set(
+          local,
+          new Set([...freeNamesOf(next)].filter((name) => written.has(name)))
+        );
         return local;
       }
+      for (const name of freeNamesOf(next))
+        if (ownVariables.has(name)) return overScopeWithoutFormulas(held);
       return next;
     };
     const renamed = atCapturingPoint(

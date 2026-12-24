@@ -1152,7 +1152,13 @@ function betaReduceLambda(
 
   // A parameter name that a binder inside the body binds again: decline
   // (leave the application opaque).
-  const binders = collectBinderNames(body);
+  // A returned literal keeps the outer parameters in its block scope.
+  // Other scoped bodies, including nested integrals, still need their
+  // parameter bindings when they run at each sample.
+  const returned = isFunction(body, 'Function') ? bodyBinderNames(body) : undefined;
+  const binders = returned
+    ? new Set([...returned.renamable, ...returned.points])
+    : collectBinderNames(body);
   if (Object.keys(substitution).some((name) => binders.has(name)))
     return undefined;
 
@@ -1172,7 +1178,7 @@ function betaReduceLambda(
   // with `dd := a ↦ D(a·x³, x)`, `dd(x)` written in place is `D(x·x³, x)`,
   // and the substitution gives the derivative at `a = x`.
   if (binders.size > 0) {
-    const { renamable, points } = bodyBinderNames(body);
+    const { renamable, points } = returned ?? bodyBinderNames(body);
     const clash = new Set<string>();
     for (const name of avoid) if (renamable.has(name)) clash.add(name);
     for (const arg of Object.values(substitution))
@@ -1257,7 +1263,7 @@ function appliedLiteral(call: Expression): Expression | undefined {
 }
 
 /**
- * The names that the binders of `body` bind (`collectBinderNames()`), split
+ * The names that the binders of `body` bind themselves, split
  * into the variables of a `D`, a `Series` or an indefinite `Integrate`
  * (`points`, `pointVariableNames()`) and the others (`renamable`).
  */
@@ -1917,7 +1923,7 @@ export function collectBinderNames(
   acc: Set<string> = new Set()
 ): Set<string> {
   if (!isFunction(expr)) return acc;
-  for (const n of ownBoundNames(expr)) acc.add(n);
+  for (const n of boundVariableNames(expr)) acc.add(n);
   for (const op of expr.ops) collectBinderNames(op, acc);
   return acc;
 }
