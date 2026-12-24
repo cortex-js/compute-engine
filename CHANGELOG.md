@@ -126,6 +126,19 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral of a function literal reads the argument of the
+  function around it in its variable, also when the parameter of the literal is
+  not the variable** (CE-4409). With `function g(p) { D(t => p*t, j) }`, `g(j)` was
+  0 and is now `t`, as with `D(t => j*t, j)`. With
+  `function h(p) { integrate(t => p*t, (j, 0, 1)) }`, `h(j)` was `j * t` and is now
+  `1/2 * t`. The parameter does not capture a name of the argument: it gets
+  another name, so `g(t*j)` is `t * t_1`. In a `solve` of a function literal whose
+  unknown has no domain, which stays unevaluated, the unknown keeps its name: with
+  `function s(p) { solve(j => p*j == 4, j) }`, `s(j)` is `solve(j => j*j == 4, j)`.
+  Not fixed: a literal whose parameter has the name of a parameter of the function
+  around it: with `function f(p, t) { D(t => p*t, j) }`, `f(j, 7)` is 7, not `t`
+  (CE-4749), a literal that calls a function whose body has the name of the
+  parameter (CE-4747), and a written `evaluate(p)` in the literal (CE-4417).
 - **A `limit`, a derivative or an integral of a function literal with several
   statements reads the argument of the function around it in the variable of the
   operator** (CE-4407). With

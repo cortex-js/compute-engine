@@ -220,9 +220,11 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 - The literal `x => …` is the operand of the operator only when it is written
   there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary function,
   and the integral is `NaN`. A symbolic operator reads the formula in the
-  parameters of the literal when they are variables that it names, or when it
-  names none and the literal has one parameter (`formulaLiteral()`,
-  `boxed-expression/quotation.ts`).
+  variables that it names, or in the parameter of the literal when it names none
+  and the literal has one parameter (`formulaLiteral()`,
+  `boxed-expression/quotation.ts`). A parameter that is not a variable of the
+  operator does not read the formula: with `g(p) = D(t => p*t, j)`, `g(j)` is `t`,
+  and in `g(t*j)` the parameter gets another name, so the value is `t*t_1`.
 - The variable of the operator can have the name of another parameter. The
   formula is still read in it, and a value that is a function of the variable is
   taken at the argument: with `f(p, x) = D(p*x, x)`, `f(x, 7)` is 14, and with
@@ -300,9 +302,11 @@ at a list of points with a parameter that is a list), CE-4417 (a
 written `evaluate` below an index or in an applied literal, in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4743 (a record in the operand of a symbolic
-operator), CE-4409 (a literal whose parameter is not the variable),
-CE-4411 (a list argument in a literal), CE-4413 (a `limit` that is a factor of
-an integrand), CE-4415 (a `limit` of a literal in a numerical operand).
+operator), CE-4411 (a list argument in a literal), CE-4413 (a `limit` that is a factor of
+an integrand), CE-4415 (a `limit` of a literal in a numerical operand), CE-4747
+(a literal that calls a function whose body has a name of its parameter), CE-4749
+(a literal whose parameter has the name of a parameter of the function around
+it).
 
 ## Macros
 

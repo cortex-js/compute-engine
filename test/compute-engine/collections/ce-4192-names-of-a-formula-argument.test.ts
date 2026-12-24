@@ -657,6 +657,161 @@ describe('CE-4407: a block of several statements in a calculus operator', () => 
   });
 });
 
+describe('CE-4409: a function literal whose parameter is not the variable of the operator', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { D(t => p*t, j) }',
+        'print(g(j))',
+        'print(D(t => j*t, j))',
+        'function h(p) { integrate(t => p*t, (j, 0, 1)) }',
+        'print(h(j))',
+        'print(integrate(t => j*t, (j, 0, 1)))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['t', 't', '1/2 * t', '1/2 * t']);
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns. `t_1` is the parameter `t` of the literal, with another name than
+  // the `t` of the caller.
+  test.each([
+    ['D(t => p, j)', 't*j^2', '2j * t'],
+    ['D(t => { p*t }, j)', 'j', 't'],
+    ['D(t => p*t, j, j)', 'j^3', '6j * t'],
+    ['D((t: real) => p*t, j)', 'j', 't'],
+    ['D((j, t) => p*j*t, j)', 'j', '2j * t'],
+    ['D(((a, b)) => p*a*b, j)', 'j*a', 'a * "a_1" * b'],
+    ['integrate(t => p*t, j)', 'j', '1/2 * t * j^2'],
+    ['integrate((j, t) => p*j*t, (j, 0, 1))', 'j', '1/3 * t'],
+    // The parameter does not capture a name of the argument.
+    ['D(t => p*t, j)', 't*j', 't * "t_1"'],
+    ['D(t => p*t, j)', 't', '0'],
+    ['integrate(t => p*t, (j, 0, 1))', 't*j', '1/2 * t * "t_1"'],
+    ['D((j, t) => p*j*t, j)', 't*j', '2j * t * "t_1"'],
+    ['D(t => sum(t*p, (x, 1, 2)), j)', 'j*x', '2t * x'],
+    ['D(t => sum(t*p, (x, 1, 2)), j)', 'j*t', '2t * "t_1"'],
+    ['D(t => (v => v*p*t)(3), j)', 'j*v*t', '3t * "t_1" * v'],
+    // An operator inside the literal, and a literal inside an operator.
+    ['D(t => D(u*t*p, u), j)', 'j*u', '2t * u'],
+    ['D(t => D(u*t*p, u), j)', 'j*t', 't * "t_1"'],
+    ['limit(k => D(t => k*t*p, j), 2)', 'j*k', '4t'],
+    ['limit(k => D(t => k*t*p, j), 2)', 'j*t', '2t * "t_1"'],
+    // The `t` of the argument is the variable of the outer operator.
+    ['D(D(t => t*p*j, j), t)', 't', '"t_1"'],
+    ['D(t => limit(t => t*p, 2), j)', 'j*t', '4'],
+    // The argument does not have the variable.
+    ['D(t => p*t, j)', '5', '0'],
+    ['integrate(t => p*t, (j, 0, 1))', 'm', 'm * t'],
+    ['D(t => p*t, j)', '[j, 1]', '[t,0]'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  test('the parameter of the literal has the name of another parameter', () => {
+    const source = 'function g(p, t) { D(t => p*t, j) }\n';
+    expect(run(`${source}g(t*j, 7)`)).toBe('t * "t_1"');
+  });
+
+  // The new name of the parameter has no value where the operator is evaluated.
+  test.each([
+    ['function g(p, t_1) { D(t => p*t, j) }\ng(t*j, 7)', 't * "t_2"'],
+    [
+      'function g(p, t_1) { integrate(t => p*t, (j, 0, 1)) }\ng(t*j, 7)',
+      '1/2 * t * "t_2"',
+    ],
+    ['let t_1 = 7\nfunction g(p) { D(t => p*t, j) }\ng(t*j)', 't * "t_2"'],
+    [
+      'function g(p) { D(t => p*t, j) }\n[g(t*j), g(t*j)]',
+      '[t * "t_1",t * "t_1"]',
+    ],
+  ])('the new name is not in use: %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a parameter or an index of the body with a value', () => {
+    expect(run('function g(p, t) { D(k => p*t*k, j) }\ng(k*t*j, 3)')).toBe(
+      '3k * "k_1" * t'
+    );
+    expect(
+      run('function g(p) { [D(t => k*t*p, j) for k in 1..2] }\ng(k*t*j)')
+    ).toBe('[k * t * "t_1",2k * t * "t_1"]');
+  });
+
+  // A computed name can be the name of the parameter: `D` does not read it.
+  test('a computed name stays a call', () => {
+    const literal = 'D(t => symbol(nm)*t*P, j)';
+    for (const nm of ['t', 'j'])
+      expect(
+        run(
+          `let nm = "${nm}"\nfunction g(p) { ${literal.replace('P', 'p')} }\ng(j)`
+        )
+      ).toBe(run(`let nm = "${nm}"\n${literal.replace('P', 'j')}`));
+  });
+
+  // A solver does not solve a literal. The equation still holds the formula in
+  // the unknown.
+  test.each([
+    ['solve(j => p*j == 4, j)', 'j', 'Solve((j) => j * j == 4, j)'],
+    ['solve(t => p*t == 4, j)', 'j', 'Solve((t) => j * t == 4, j)'],
+    [
+      'solve(t => p*t == 4, j)',
+      'j*t',
+      'Solve(("t_1") => j * t * "t_1" == 4, j)',
+    ],
+    ['nSolve(j => p*j == 4, j)', 'j', 'NSolve((j) => j * j == 4, j)'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+  });
+
+  // With a domain, a solver tests its elements in the literal, and none is a
+  // solution (CE-4751): the call must not get that empty list.
+  test('the unknown of a solver has a domain', () => {
+    expect(run('function s(p) { solve(x => p*x == 4, x in 1..5) }\ns(2)')).toBe(
+      'Solve((x) => 2x == 4, Element(x, 1..5))'
+    );
+  });
+
+  test('a written name follows the new name of the parameter', () => {
+    const source = 'function g(p) { D(t => symbol("t")*p, j) }\n';
+    expect(run(`${source}g(j)`)).toBe('t');
+    expect(run(`${source}g(t*j)`)).toBe('t * "t_1"');
+    // A new name is not a written name of the formula.
+    expect(
+      run(
+        'let x_1 = 7\nfunction g(p) { D(sum(p*symbol("x_2"), (x, 1, 2)), j) }\ng(j*x)'
+      )
+    ).toBe('2x * "x_2"');
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function g(p) { D(t => p*t, j) }\ng(t*j)'
+    );
+    expect(value!.toString()).toBe('t * "t_1"');
+  });
+});
+
 describe('CE-4210: an index with the name of a program variable', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(
