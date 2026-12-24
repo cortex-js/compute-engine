@@ -463,7 +463,8 @@ value and reports its error; a failed RHS does not overwrite a numeric slot.
 or `False`, in the interpreter and in every compiled target. An operand
 that does not decide it makes it `False`: `NaN`, an
 absent value (`Missing`, `Undefined`), a pole, a value with no order.
-`NotEqual` is `Not(Equal)`, so it is `True` there. A connective
+`NotEqual` is `Not(Equal)`, so it is `True` there. `ApproxEqual` and
+`NotApproxEqual` follow the same rule (2026-12-23). A connective
 (`And`, `Or`, `Not`, `Xor`, `Equivalent`, `Implies`, `Nand`, `Nor`) and
 a quantifier (`Any`, `All`, `Exists`, `ForAll`) read an absent value as
 `False`. The element-wise form of a comparison is a list of booleans. A

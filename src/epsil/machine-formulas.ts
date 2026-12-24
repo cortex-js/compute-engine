@@ -1,10 +1,19 @@
+import { polynomialPlan } from './machine-polynomial-plan.js';
+import { closedIdentities } from './machine-identities.js';
+import { recurrencePlans } from './machine-recurrences.js';
 import {
   formulaRecords,
   type FormulaRecord,
 } from './machine-formula-records.js';
 import { verifyRanks, type PointLayouts } from './machine-point.js';
 import { initializer } from './machine-facts.js';
-import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
+import {
+  ComputeEngine,
+  type Expression,
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../compute-engine.js';
 import {
   getPolynomialCoefficients,
   polynomialDegree,
@@ -24,6 +33,7 @@ import {
   simpleInitializer,
   type KernelFacts,
   finiteLiteral,
+  integerLiteral,
 } from './machine-kernels.js';
 import {
   indexedRules,
@@ -55,7 +65,12 @@ export function planFormulas(
   const prepared = new Map<Node, Map<string, Slice>>();
   const indexed = new Map<Node, IndexedRules>();
   const consumed = new Set<Node>();
+  const recurrences = recurrencePlans(statements, facts);
+  for (const [node, code] of recurrences.kernels)
+    slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
+    polynomials: undefined as ReturnType<typeof polynomialPlan>,
+    recurrences,
     slices,
     replacements,
     kernels,
@@ -71,7 +86,7 @@ export function planFormulas(
   const variables: number[] = [];
   const signatures = new Map<Node, number[]>();
   for (const n of candidates) {
-    if (op(n) !== 'ReplaceAll') continue;
+    if (op(n) !== 'ReplaceAll' || recurrences.points.has(n)) continue;
     const [target, rules, ...more] = operands(n);
     if (
       (more.length > 0 && op(rules) === 'List') ||
@@ -137,11 +152,21 @@ export function planFormulas(
   // may supply the missing coordinate for this comparison.
   const derivatives = new Map<
     Node,
-    { other: Node; index: number; name: string }
+    { use: Node; other: Node; index: number; name: string }
   >();
   for (const n of refs.keys()) {
     if (op(n) !== 'D') continue;
-    const call = parents.get(n);
+    let use = n;
+    const decl = statements.find((s) =>
+      operator(s) === 'Declare' && simpleInitializer(s) === n
+    );
+    if (decl) {
+      const name = operands(decl)[0];
+      const uses = facts.completeUses(name);
+      if (!immutable(name) || uses?.length !== 1 || !symbol(uses[0])) continue;
+      use = uses[0];
+    }
+    const call = parents.get(use);
     if (!call || (op(call) !== 'Equal' && typeof op(call) !== 'number'))
       continue;
     const [, formal, ...more] = operands(n);
@@ -164,14 +189,23 @@ export function planFormulas(
       return undefined;
     };
     for (const arg of operands(call)) {
-      if (arg === n) continue;
+      if (arg === use) continue;
       const i = coordinate(arg);
       if (i === undefined) continue;
       if (derivatives.has(n)) throw new UnsupportedProgram(n);
-      derivatives.set(n, { other: arg, index: i, name: 'epsilDerivative' + i });
+      derivatives.set(n, { use, other: arg, index: i, name: 'epsilDerivative' + i });
     }
   }
-  if (!variables.length && !derivatives.size) return result;
+  const equalities = closedIdentities(facts);
+  if (!candidates.length)
+    result.polynomials = polynomialPlan(statements, facts, new Set(
+      [...derivatives.values()].map(({ other }) => other)
+    ));
+  if (result.polynomials) {
+    const i = variables.indexOf(result.polynomials.variable);
+    if (i >= 0) variables.splice(i, 1);
+  }
+  if (!variables.length && !derivatives.size && !equalities.size) return result;
   const modelFunctions = new Set<number>();
   const partialSubstitutions = new Set<Node>();
   // A helper that solves coefficients and returns a partially substituted
@@ -183,6 +217,15 @@ export function planFormulas(
     if (operator(n) !== 'DefineFunction') continue;
     const [name, fn] = operands(n);
     if (containsSolve(fn)) solvers.add(id(name));
+  }
+  function include(n: Node) {
+    if (
+      symbol(n) &&
+      bindings[id(n)]?.kind === 'unresolved' &&
+      !variables.includes(id(n))
+    )
+      variables.push(id(n));
+    else operands(n).forEach(include);
   }
   if (solvers.size) {
     // Include substitution helpers supplying equations to a solver.
@@ -210,18 +253,30 @@ export function planFormulas(
       variables.includes(id(n)) ||
       modelFunctions.has(id(n)) ||
       operands(n).some(touches);
-    function include(n: Node) {
-      if (
-        symbol(n) &&
-        bindings[id(n)]?.kind === 'unresolved' &&
-        !variables.includes(id(n))
-      )
-        variables.push(id(n));
-      else operands(n).forEach(include);
-    }
     if (modelFunctions.size)
       for (const n of statements)
         if (operator(n) === 'Declare' && touches(n)) include(n);
+  }
+  // A formal substitution can leave free names until its enclosing
+  // Simplify. Only a fully reduced scalar may leave that expression.
+  const identities = new Set<Node>();
+  for (const [n, [target, rhs]] of replacements) {
+    const parent = parents.get(n);
+    if (
+      !parent ||
+      op(parent) !== 'Simplify' ||
+      operands(parent).length !== 1 ||
+      op(target) !== 'D' ||
+      signatures.get(n)?.length !== 1 ||
+      operands(target).length !== 2 ||
+      symbol(operands(target)[1]) !== bindings[signatures.get(n)![0]].name ||
+      !rhs ||
+      typeof op(rhs) !== 'number'
+    )
+      continue;
+    include(n);
+    identities.add(parent);
+    partialSubstitutions.add(n);
   }
   function inside(n: Node, check: (p: Node) => boolean) {
     for (let p: Node | undefined = n; p; p = parents.get(p))
@@ -254,6 +309,28 @@ export function planFormulas(
     if (tuples.has(xs)) tuples.add(result);
     return result;
   }
+  // A proof for a domain-sensitive operation must hold at every
+  // substitution, even when two helpers order the coordinates differently.
+  const points = [...replacements].filter(([n]) => !partialSubstitutions.has(n));
+  function positive(x: Expression): boolean {
+    if (isNumber(x)) return x.im === 0 && Number.isFinite(x.re) && x.re > 0;
+    if (isSymbol(x)) {
+      const i = variables[names.indexOf(x.symbol)];
+      if (i === undefined || !points.length) return false;
+      return points.every(([n, args]) => {
+        const k = signatures.get(n)?.indexOf(i) ?? -1;
+        return k >= 0 && (finiteLiteral(args[k + 1]) ?? 0) > 0;
+      });
+    }
+    return (
+      isFunction(x) &&
+      ['Multiply', 'Divide', 'Sqrt'].includes(x.operator) &&
+      x.ops.every(positive)
+    );
+  }
+  // The identity pass has no numeric callers. Core must eliminate
+  // every free name before the result can enter a machine program.
+  let formal = false;
   let visits = 0;
   function lower(n: Node, env = values, depth = 0): Formula {
     if (depth > 40 || ++visits > 20000) reject(n);
@@ -430,15 +507,60 @@ export function planFormulas(
         d = differentiate(d, name)?.simplify() ?? reject(n);
       return d;
     }
-    if (head === 'Exp' && args.length === 1)
-      return ce.function('Exp', [scalar(read(a), a)]);
+    if (
+      (head === 'Sin' || head === 'Cos' || head === 'Exp' || head === 'Sqrt' || head === 'Erf' || head === 'Ln') &&
+      args.length === 1
+    ) {
+      if (!facts.library(n)) return reject(n);
+      const x = scalar(read(a), a);
+      if ((head === 'Ln' || head === 'Sqrt') && !formal && !positive(x))
+        return reject(a);
+      return ce.function(head, [x]);
+    }
+    if (
+      head === 'Simplify' && args.length === 1 &&
+      op(a) === 'Sum' && operands(a).length === 2
+    ) {
+      const [body, range] = operands(a);
+      const [index, lo, hi] = operands(range);
+      const [base, degree] = operands(body);
+      if (
+        op(range) !== 'Tuple' || operands(range).length !== 3 ||
+        !symbol(index) || bindings[id(index)]?.kind !== 'local' ||
+        !symbol(hi) || bindings[id(hi)]?.kind !== 'unresolved' ||
+        !integerLiteral(lo) || ![0, 1].includes(machineValue(lo)!) ||
+        op(body) !== 'Power' || operands(body).length !== 2 ||
+        !symbol(base) || id(base) !== id(index) ||
+        !integerLiteral(degree) || ![1, 2, 3, 4, 5, 6].includes(machineValue(degree)!)
+      )
+        return reject(n);
+      // Core simplifies a sum with a free upper bound before the IR
+      // declares the substitution coordinate real. A residual Sum would
+      // introduce a runtime loop with a different domain.
+      const scratch = new ComputeEngine({ precision: 'machine' });
+      scratch.jit = 'off';
+      const name = variable(hi);
+      const sum = scratch.box([
+        'Sum',
+        ['Power', 'epsilIndex', machineValue(degree)!],
+        ['Tuple', 'epsilIndex', machineValue(lo)!, name],
+      ]);
+      const answer = sum.evaluate().simplify();
+      if (!getPolynomialCoefficients(answer, name)) return reject(n);
+      return ce.box(answer.json);
+    }
     if (head === 'Simplify' && args.length === 1) {
       const simplify = (x: Formula): Formula =>
-        Array.isArray(x) ? mapFormula(x, simplify) : x.simplify();
+        Array.isArray(x) ? mapFormula(x, simplify) : x.evaluate().simplify();
       return simplify(read(a));
     }
     if (head === 'Divide' && args.length === 2) {
       const divisor = machineValue(b);
+      if (divisor === null && !modelFunctions.size) {
+        const d = scalar(read(b), b);
+        if (!formal && !positive(d)) return reject(b);
+        return ce.function('Divide', [scalar(read(a), a), d]);
+      }
       if (divisor === null && modelFunctions.size) {
         const d = scalar(read(b), b);
         // Keep symbolic denominators independent of runtime substitutions.
@@ -626,11 +748,29 @@ export function planFormulas(
       functions.delete(index);
     } else if (!overloaded.has(index)) functions.set(index, fn);
   }
+  // Evaluate identities before introducing any stored values. A held
+  // coefficient must not silently acquire the value of a declaration.
+  for (const n of identities) {
+    formal = true;
+    const value = scalar(lower(n), n);
+    formal = false;
+    if (!isNumber(value) || value.im !== 0 || !Number.isFinite(value.re))
+      reject(n);
+    slices.set(n, value.re);
+  }
   // Prepare both sides before populating values. D holds its body:
   // a bare coefficient need not have its assigned numeric value here.
   // Keep this coordinate out of unrelated substitution signatures.
   const comparisons = new Set<Node>();
-  for (const [n, { other, index, name }] of derivatives) {
+  for (const [call, [left, right]] of equalities) {
+    // One private identity per proven pair. The use check below
+    // rejects an escape, including a print outside the failure arm.
+    const token = { kernel: kernels.push('Symbol()') - 1 };
+    slices.set(left, token);
+    slices.set(right, token);
+    comparisons.add(call);
+  }
+  for (const [n, { use, other, index, name }] of derivatives) {
     if (!vars[name]) {
       ce.declare(name, 'real');
       vars[name] = 'epsilCoordinate' + index;
@@ -643,8 +783,9 @@ export function planFormulas(
     if (!left.isSame(right) || !left.freeVariables.includes(name)) reject(n);
     const slice = emit(left, n, [], [name]);
     slices.set(n, slice);
+    slices.set(use, slice);
     slices.set(other, slice);
-    comparisons.add(parents.get(n)!);
+    comparisons.add(parents.get(use)!);
   }
   // A substitution helper consumes a formula but returns an ordinary
   // runtime value. Stop dependency propagation at its calls, including
@@ -689,6 +830,9 @@ export function planFormulas(
             'At',
             'Comprehension',
             'Integrate',
+            'Ln',
+            'Sqrt',
+            'Erf',
             'Add',
             'Subtract',
             'Multiply',
@@ -763,7 +907,11 @@ export function planFormulas(
     if (numericData(init)) {
       literal.add(id(name));
       values.set(id(name), lower(init));
-    } else if (formulaRoot(init)) {
+    } else if (
+      formulaRoot(init) ||
+      (op(init) === 'Simplify' && operands(init).length === 1 &&
+        op(operands(init)[0]) === 'Sum' && depends(init))
+    ) {
       const x = lower(init);
       values.set(id(name), x);
       slices.set(init, emit(x, init));
@@ -919,6 +1067,7 @@ export function planFormulas(
       p &&
       !slices.has(p) &&
       (modelFunctions.has(id(p)) ||
+        (functions.has(id(p)) && inside(p, (q) => op(q) === 'Simplify')) ||
         [
           'List',
           'Divide',
@@ -931,6 +1080,9 @@ export function planFormulas(
           'Simplify',
           'Expand',
           'Exp',
+          'Ln',
+          'Sqrt',
+          'Erf',
           'Dot',
           'Integrate',
         ].includes(String(op(p))))

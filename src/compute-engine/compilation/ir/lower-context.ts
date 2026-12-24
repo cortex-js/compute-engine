@@ -46,25 +46,27 @@ import { scalarType, sumArm, sumOf } from './ir.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import type { RealLaneFacts } from './dividends.js';
 import type { OperatorRow } from './operators.js';
+import type { Capabilities } from './capabilities.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
 import { referencesInForce } from '../references.js';
 import { literalOfBinding, replacedCallee } from '../replaced-callees.js';
 
 /** `fold: false` (the `constantFold: false` option of the profile `ir`):
- *  no closed sub-expression is evaluated with `N()`. `mode: 'complex'`: a
+ *  no closed sub-expression is evaluated with `N()`. `can.complex`: a
  *  row that can leave the reals takes its complex signature unless its
- *  operands prove a real value (`OperatorRow.leaves`). `mode: 'bigint'`:
- *  every number is an integer, exact at any size (a closed node is the
- *  exact value of `evaluate()`); a real or complex value declines.
- *  `mode: 'interval'`: `'strict'`, with a real literal whose double is not
- *  its value marked `inexact`, and `x^(p/q)` of a literal rational `p/q`
- *  lowered as `Root(x, q)^p`. `iterationBudget`:
+ *  operands prove a real value (`OperatorRow.leaves`). `can.numbers`:
+ *  `'bigint'`, every number is an integer, exact at any size (a closed node
+ *  is the exact value of `evaluate()`), and a real or complex value
+ *  declines; `'interval'`, a real literal whose double is not its value is
+ *  marked `inexact`, and `x^(p/q)` of a literal rational `p/q` is lowered as
+ *  `Root(x, q)^p`. `iterationBudget`:
  *  a `Sum` or a `Product` of more passes than it is NaN (a list of NaN of
  *  the term's length for a list term). */
 export type LowerOptions = {
   readonly fold?: boolean;
-  readonly mode?: 'strict' | 'complex' | 'bigint' | 'interval';
+  /** What the target can do in the mode of the compilation. */
+  readonly can: Capabilities;
   readonly iterationBudget?: number;
   /** The `vars` option: a name read as the host's text (`hostVarOp()`). */
   readonly vars?: readonly string[];
@@ -74,9 +76,6 @@ export type LowerOptions = {
   /** The text of each `vars` name, for the closed form of an integral
    *  (`integralClosedForm()`). */
   readonly varsTexts?: Readonly<Record<string, string>>;
-  /** `false` (GLSL): a list parameter of a user function of no stated
-   *  length takes the stated length of its argument at the first call. */
-  readonly runtimeLengths?: boolean;
   /** A `Sum` or a `Product` of constant bounds of at most this many passes
    *  is written out, its body lowered once per index (`aggregate()` of
    *  `lower-lists.ts`). Default 0: none. */
@@ -88,20 +87,6 @@ export type LowerOptions = {
   /** Called when a sum or a short list starts an attempt to be written
    *  out (`sliceProgram()` lowers the loops again only after one). */
   readonly attempted?: () => void;
-  /** The JavaScript target, not the interval mode: the lowerings that only
-   *  JavaScript spells, such as the numeric derivative of a derivative with
-   *  no closed form and the string lane. */
-  readonly javascript?: boolean;
-  /** The GLSL target: an array is an input that the code reads
-   *  (`lower-arrays.ts`). */
-  readonly glsl?: boolean;
-  /** JavaScript (not the interval mode) and GLSL: the closed form of a
-   *  definite integral in place of the quadrature. */
-  readonly closedIntegrals?: boolean;
-  /** JavaScript, whose runtime has a quadrature (GLSL has none): where the
-   *  closed form of an integral is NaN, the quadrature runs. Without it,
-   *  the closed form is the value alone. */
-  readonly quadrature?: boolean;
 };
 
 export type Fn = Expression & FunctionInterface;
@@ -1168,8 +1153,8 @@ export type Lowering = {
   /** The lane of an input of type `number`, `unknown` or none: complex in
    *  `mode: 'complex'`. */
   readonly wide: 'real' | 'complex';
-  /** The interval mode (`LowerOptions.mode`). */
-  readonly interval: boolean;
+  /** `LowerOptions.can`. */
+  readonly can: Capabilities;
   /** Constants are folded at lowering (`LowerOptions.fold` is not
    *  `false`). */
   readonly fold: boolean;
@@ -1186,10 +1171,6 @@ export type Lowering = {
   readonly bodies: Map<Expression, { nan: () => boolean; read: boolean }>;
   /** The `iterationBudget`: a `Sum` or a `Product` of more passes is NaN. */
   readonly budget?: number;
-  /** The target holds a list of a run-time length (`LowerOptions`). */
-  readonly runtimeLengths: boolean;
-  /** The `bigint` mode. */
-  readonly bigint: boolean;
   /** The most passes of a `Sum` or a `Product` of constant bounds that is
    *  written out (`LowerOptions`). */
   readonly unrollSums: number;

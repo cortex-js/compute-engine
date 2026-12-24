@@ -59,6 +59,8 @@ precedence (for example `+` and `-`, or `*` and `/`).
 | 60   | Equal                 | `==`   |       | infix  | n-ary chain   |
 | 60   | Same                  | `===`  |       | infix  | n-ary chain   |
 | 60   | NotEqual              | `!=`   | `≠`   | infix  | n-ary chain   |
+| 60   | ApproxEqual           | `~=`   | `≈`   | infix  | n-ary chain   |
+| 60   | NotApproxEqual        | `!~=`  | `≉`   | infix  | n-ary chain   |
 | 60   | Less                  | `<`    |       | infix  | n-ary chain   |
 | 60   | Greater               | `>`    |       | infix  | n-ary chain   |
 | 60   | LessEqual             | `<=`   | `⩽`   | infix  | n-ary chain   |
@@ -1024,6 +1026,52 @@ mathematical chained-comparison semantics. Both kinds also short-circuit like
 first adjacent pair that is false, so in `a < b < c` the operand `c` is not
 evaluated when `a < b` is false.
 
+## Approximate equality
+
+`==` compares two numbers exactly. `a ~= b` (or `a ≈ b`) is true when the
+difference of `a` and `b` is at most the tolerance of the engine, `1e-10` by
+default. `a !~= b` (or `a ≉ b`) is its negation.
+
+```epsil
+let s = sqrt(3.5) * sqrt(3.5)
+(s == 3.5, s ~= 3.5, s !~= 3.5)
+// ➔ (false, true, false)
+```
+
+`a ~= b` has the value of `chop(a - b) == 0`:
+
+- The tolerance is absolute, and a difference equal to it counts as close.
+  `1e-20 ~= 2e-20` is true, and `1e20 ~= 1e20 + 1e5` is false.
+- For complex numbers, the real part and the imaginary part of the difference
+  are each tested.
+- `NaN`, `missing` and `nothing` are not close to anything. Two infinities are
+  not close either, because their difference is `NaN`.
+- `~=` is not transitive: `a ~= b` and `b ~= c` do not give `a ~= c`.
+
+Two lists, or two tuples, give one boolean: they have the same length and each
+pair of elements is close, also in nested lists. A list and a number give a list
+of booleans, as with `==`.
+
+```epsil
+let r = [[cos(0.7), -sin(0.7)], [sin(0.7), cos(0.7)]]
+(matrixMultiply(r, transpose(r)) ~= [[1, 0], [0, 1]], [1, 2] ~= 1)
+// ➔ (true, [true,false])
+```
+
+In a chain, each adjacent pair is tested: `a !~= b !~= c` means
+`a !~= b and b !~= c`. A comparison with an unknown, and a comparison of
+strings, sets, records or quantities, stays unevaluated.
+
+To choose the tolerance, write the comparison. A relative tolerance needs a
+scale, which depends on the calculation:
+
+```epsil
+let a = 6.02e23
+let b = 6.03e23
+(abs(a - b) <= 1e22, abs(a - b) <= 0.001 * max(abs(a), abs(b)))
+// ➔ (true, false)
+```
+
 ## Logic operators
 
 Write `and`, `or` and `not` for logic, `x not in xs` for nonmembership
@@ -1088,6 +1136,8 @@ Three spellings, two meanings:
   `x == nothing` is one boolean, also when `x` is a list or a record that
   holds `missing`: `([1, missing] == nothing, {a: missing} == nothing)` is
   `(false, false)`. To test one element, compare the element.
+  `~=` compares with a tolerance (see
+  [Approximate equality](#approximate-equality)).
   The function `identicallyEqual` asks the prover whether the two sides are equal
   for **every** value of their free variables:
   `identicallyEqual(sin(t)^2 + cos(t)^2, 1)` is `True`, where `==` leaves

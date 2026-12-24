@@ -111,7 +111,8 @@ export type HostCompilation =
 // a callback hidden inside a kernel cannot run past the loop checks.
 const operations = new Set(
   `Add Subtract Multiply Divide Negate Power Abs Sqrt Sin Cos Floor Ceil Mod
-  Less LessEqual Greater GreaterEqual Equal NotEqual And Or Not`.split(/\s+/)
+  Less LessEqual Greater GreaterEqual Equal NotEqual ApproxEqual
+  NotApproxEqual And Or Not`.split(/\s+/)
 );
 
 const supported = new Set([

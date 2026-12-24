@@ -1,4 +1,11 @@
 import {
+  denseLength,
+  numericSort,
+  registerAlternatives,
+  registerListTransport,
+  registerResultStorage,
+} from './machine-alternatives.js';
+import {
   PER_ELEMENT_SUPPLY,
   BOOLEAN_PREDICATE,
   selectorError,
@@ -27136,6 +27143,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+registerListTransport(COLLECTIONS_LIBRARY);
+registerResultStorage([COLLECTIONS_LIBRARY], {
+  IsEmpty: 'boolean',
+  StartsWith: 'boolean',
+  EndsWith: 'boolean',
+  Rest: 'subsequence',
+  Most: 'subsequence',
+  Reverse: 'subsequence',
+  Take: 'subsequence',
+  Drop: 'subsequence',
+  Map: 'map',
+});
+registerAlternatives(COLLECTIONS_LIBRARY, 'Length', [denseLength]);
+registerAlternatives(COLLECTIONS_LIBRARY, 'Sort', [numericSort]);
 
 /**
  * The type of the dictionary merge `{...a, k -> v, ...b}`, which the

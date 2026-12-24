@@ -13,6 +13,7 @@ import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads } from './machine-math.js';
+import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { planPipes } from './machine-pipes.js';
 import { planPreviews } from './machine-previews.js';
@@ -36,7 +37,7 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
-import type { EpsilProgramSites } from './program-sites.js';
+import type { ProgramTreeSites } from './program-sites.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 // Type tests and protocol dispatch share a closed set of machine predicates.
@@ -69,6 +70,17 @@ export const relations = new Map([
   ['GreaterEqual', '>='],
   ['Equal', '==='],
   ['NotEqual', '!=='],
+  // `machine-program.ts` emits these two as a test of the difference.
+  ['ApproxEqual', '~='],
+  ['NotApproxEqual', '!~='],
+]);
+
+/** The relations that compare two collections as a whole. */
+const equalities = new Set([
+  'Equal',
+  'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
 ]);
 
 type Sites = {
@@ -157,7 +169,7 @@ function checkChain(raw: Node, node: Expression, sites: Sites) {
   )
     throw new UnsupportedProgram(raw, 'Cannot prove comparison chain order.');
 
-  const equality = head === 'Equal' || head === 'NotEqual';
+  const equality = equalities.has(head);
   const eager = node.ops.some(isCollectionShaped);
   // A list may be threaded before its elements are evaluated. Do
   // not move calls inside it ahead of a scalar comparison.
@@ -190,7 +202,12 @@ function checkChain(raw: Node, node: Expression, sites: Sites) {
 
 // Inspect types before erasure. A scalar short circuit would lose the
 // shape of an operand that it skips, and can skip effects of a vector If.
-function checkOperation(node: Expression, statement: Node, sites: Sites): void {
+function checkOperation(
+  node: Expression,
+  statement: Node,
+  sites: Sites,
+  raw = origin(node, sites)
+): void {
   if (isDictionary(node)) {
     for (const value of node.values) checkOperation(value, statement, sites);
     return;
@@ -204,7 +221,6 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
     node.nops > 2 &&
     ['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(node.operator)
   ) {
-    const raw = origin(node, sites);
     if (
       raw &&
       operator(raw) === node.operator &&
@@ -219,13 +235,22 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       });
   }
   if (node.isCanonical) {
-    const raw = origin(node, sites);
+    // The canonical form of `a !~= b` is the negation of one comparison,
+    // which has the operands of the source occurrence.
+    if (
+      raw &&
+      operator(raw) === 'NotApproxEqual' &&
+      isFunction(node, 'Not') &&
+      isLibraryOperator(node) &&
+      isFunction(node.op1, 'ApproxEqual')
+    )
+      return checkOperation(node.op1, statement, sites, raw);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
-    // NotEqual with pure middle terms canonicalizes to And. With
+    // A negated equality with pure middle terms canonicalizes to And. With
     // scalar leaves there is no intervening effect or hidden call.
     if (
       raw &&
-      operator(raw) === 'NotEqual' &&
+      ['NotEqual', 'NotApproxEqual'].includes(operator(raw)) &&
       node.operator === 'And' &&
       isLibraryOperator(node)
     ) {
@@ -411,12 +436,13 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
 }
 
 export function verifyMachinePlan(
-  resolution: EpsilProgramSites,
+  resolution: ProgramTreeSites,
   tree: Node,
   program: Expression,
   order: readonly number[],
   reportDirectErrors = false,
-  scalar?: ReturnType<ScalarCatalog['planner']>
+  scalar?: ReturnType<ScalarCatalog['planner']>,
+  listProviders = standardListProviders
 ) {
   // External inputs are snapshotted into immutable slots. Reject even
   // deferred writes before lowering any statement that could emit effects.
@@ -687,6 +713,13 @@ export function verifyMachinePlan(
       parallel = n;
     if (head === 'WithRandomSeed') seeded = true;
     if (head === 'FindRoot' || head === 'FindFit') hasSolver = true;
+    const read = resolution.islands?.references.get(n);
+    if (read !== undefined) {
+      references.set(n, read);
+      if (resolution.islands?.definitions.get(read) === n)
+        bindings[read].owner = owner;
+      else uses.push([owner, read]);
+    }
     if (range) {
       if (head) sites.origins.set(range, n);
       else if (!sites.origins.has(range)) sites.origins.set(range, n);
@@ -698,7 +731,7 @@ export function verifyMachinePlan(
         (spelling?.startsWith('___')
           ? occurrences.get(range[1] - spelling.length + 3)
           : undefined);
-      if (site && site.role !== 'reference') {
+      if (read === undefined && site && site.role !== 'reference') {
         const binding = bindings[site.binding];
         const name = head || symbol(n);
         if (
@@ -1274,6 +1307,7 @@ export function verifyMachinePlan(
           'TakeWhile',
           'DropWhile',
           'CountIf',
+          'GroupBy',
           'Filter',
         ].includes(op)
       )
@@ -1334,19 +1368,13 @@ export function verifyMachinePlan(
       message: 'Expected a scalar comparison operand.',
     });
   const calls = planServices([tree, ...parents.keys()], {
+    engine: program.engine,
     scalar,
+    listProviders,
     evaluation: sites.evaluation,
     checked: sites.checked,
     integerExponent: kernels.integerExpression,
-    numericSort: (n) => {
-      const checked = sites.checked.get(n);
-      return (
-        !!checked &&
-        isLibraryOperator(checked, 'Sort') &&
-        kernels.realListArgument(n, 0) &&
-        kernels.numericList(operands(n)[0])
-      );
-    },
+    kernels,
     references,
     derivatives,
     key,
@@ -1371,6 +1399,7 @@ export function verifyMachinePlan(
   }
   return {
     arrayType,
+    listProviders,
     fanout,
     pipes,
     typeTests,
@@ -1418,6 +1447,7 @@ export function verifyMachinePlan(
     captures,
     logs,
     calls,
+    tolerance: program.engine.tolerance,
   };
 }
 

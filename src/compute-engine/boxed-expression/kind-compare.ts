@@ -36,7 +36,7 @@ import {
   kindTypesOfHead,
 } from './value-kinds.js';
 import { isSameValueTree } from './number-values.js';
-import { isTransitivelyPure } from './transitive-purity.js';
+import { rereadSourceOf } from './constraint-subject.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 
@@ -110,8 +110,9 @@ export function kindsAmong(values: ReadonlyArray<Expression>): KindEntry[] {
 /**
  * The exact value of an operand: `value` outside `.N()`. Under `.N()`, the
  * operand as written evaluated again without the numeric approximation when
- * evaluating it again cannot run a side effect twice (`isTransitivelyPure()`),
- * else `value`. An operand with no written form (a value that a fold made)
+ * evaluating it again cannot run a side effect twice (`rereadSourceOf()`, which
+ * also reads the argument behind a parameter of a user function), else
+ * `value`. An operand with no written form (a value that a fold made)
  * is its value. A kind whose values are exact (a residue class) reads the
  * exact value, so that `(c + 1/3).N()` is a class and not a sum with
  * `0.333…`.
@@ -122,7 +123,7 @@ export function exactValue(
   numericApproximation: boolean
 ): Expression {
   if (!numericApproximation || written === undefined) return value;
-  return isTransitivelyPure(written) ? written.evaluate() : value;
+  return rereadSourceOf(written)?.evaluate() ?? value;
 }
 
 /**

@@ -1835,6 +1835,8 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Which',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Less',
   'LessEqual',
   'Greater',

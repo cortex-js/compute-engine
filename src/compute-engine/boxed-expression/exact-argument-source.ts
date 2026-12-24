@@ -1,5 +1,7 @@
 import type { Expression, Scope } from '../global-types.js';
-import { activationValuesOf } from './ambient-chain.js';
+import { activationValuesOf, isActivatedDefinition } from './ambient-chain.js';
+import { isTransitivelyPure } from './transitive-purity.js';
+import { isExpression, isFunction, isSymbol } from './type-guards.js';
 
 /**
  * The written argument behind the activation of a user function's
@@ -33,11 +35,56 @@ import { activationValuesOf } from './ambient-chain.js';
  * from recorded entries records the computed expression in its turn
  * (`setExactValueSource`), and so does a recursive call whose argument
  * computes from them (`exactArgumentSources`).
+ *
+ * A source can read a global variable (`a/200`), which the body can assign
+ * before the re-read. The entry holds the value of each variable that the
+ * source reads, also through the values of its variables, and stands for the
+ * parameter only while each of them still holds that value: with `a := 1` in
+ * the body, the argument `a/200` evaluated again is not the argument that the
+ * caller passed.
  */
-const EXACT_ARGUMENT_SOURCES = new WeakMap<
-  Scope,
-  Map<object, { source: Expression; bound: unknown }>
->();
+const EXACT_ARGUMENT_SOURCES = new WeakMap<Scope, Map<object, Entry>>();
+
+type Entry = {
+  source: Expression;
+  bound: unknown;
+  reads: ReadonlyArray<VariableRead> | undefined;
+  /** The exact value of `source`, once `exactArgumentValueOf()` computed it,
+   * and the precision of the engine at that time. */
+  exact?: { value: Expression; precision: number };
+};
+
+type VariableRead = [
+  def: { readonly value: Expression | undefined },
+  value: Expression | undefined,
+];
+
+/**
+ * The variables that an evaluation of `source` reads, each with the value
+ * that it holds now, or `undefined` when it reads none.
+ *
+ * The walk of `isTransitivelyPure()` finds them, also in the body of a user
+ * function (`h(0)` for `h := z ↦ a + z`) and in the value of a variable. A
+ * parameter or a local of a user function is not one of them: `source` reads
+ * no variable of the caller's frame (`exactArgumentSources()`), and the ones
+ * of a function that it calls get their values in that call.
+ */
+function variableReads(
+  source: Expression
+): ReadonlyArray<VariableRead> | undefined {
+  if (!isFunction(source) && !isSymbol(source)) return undefined;
+  const visited = new Set<unknown>();
+  isTransitivelyPure(source, visited);
+  const reads = new Map<VariableRead[0], Expression | undefined>();
+  for (const e of visited) {
+    if (!isExpression(e) || !(isSymbol(e) || isFunction(e))) continue;
+    const def = e.valueDefinition;
+    if (def === undefined || def.isConstant || isActivatedDefinition(def))
+      continue;
+    reads.set(def, def.value);
+  }
+  return reads.size === 0 ? undefined : [...reads];
+}
 
 /** Record `source` as the written argument behind the parameter `def` in
  * the call frame `frame`, whose activation holds the value bound to `def`. */
@@ -51,7 +98,11 @@ export function setExactArgumentSource(
   let sources = EXACT_ARGUMENT_SOURCES.get(frame);
   if (sources === undefined)
     EXACT_ARGUMENT_SOURCES.set(frame, (sources = new Map()));
-  sources.set(def, { source, bound: values.get(def) });
+  sources.set(def, {
+    source,
+    bound: values.get(def),
+    reads: variableReads(source),
+  });
 }
 
 /**
@@ -95,18 +146,44 @@ export function hasExactSourceEntries(from: Scope | null | undefined): boolean {
 
 /** The written argument behind the parameter `def` in the call frame that
  * the scope `from` is in, or `undefined`. `undefined` too when the body has
- * assigned the parameter a value other than the one it was bound to. */
+ * assigned the parameter a value other than the one it was bound to, or has
+ * assigned a variable that the argument reads. */
 export function exactArgumentSourceOf(
   def: object | undefined,
   from: Scope | null | undefined
 ): Expression | undefined {
+  return entryOf(def, from)?.source;
+}
+
+/** The exact value of `exactArgumentSourceOf()`, or `undefined` when there is
+ * no source. It is computed at the first read and kept in the entry: a
+ * function that reads its argument in a loop evaluates it once. */
+export function exactArgumentValueOf(
+  def: object | undefined,
+  from: Scope | null | undefined
+): Expression | undefined {
+  const entry = entryOf(def, from);
+  if (entry === undefined) return undefined;
+  const precision = entry.source.engine.precision;
+  if (entry.exact?.precision !== precision)
+    entry.exact = { value: entry.source.evaluate(), precision };
+  return entry.exact.value;
+}
+
+function entryOf(
+  def: object | undefined,
+  from: Scope | null | undefined
+): Entry | undefined {
   if (def === undefined) return undefined;
   for (let s = from; s != null; s = s.parent) {
     const values = activationValuesOf(s);
     if (values?.has(def)) {
       const entry = EXACT_ARGUMENT_SOURCES.get(s)?.get(def);
-      return entry !== undefined && values.get(def) === entry.bound
-        ? entry.source
+      return entry !== undefined &&
+        values.get(def) === entry.bound &&
+        (entry.reads === undefined ||
+          entry.reads.every(([read, value]) => read.value === value))
+        ? entry
         : undefined;
     }
   }

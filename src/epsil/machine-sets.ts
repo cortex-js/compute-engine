@@ -5,7 +5,7 @@ import {
 } from '../compute-engine/library/combinatorics.js';
 import { bellNumber } from '../compute-engine/numerics/integer-functions.js';
 import { REAL_FUNCTIONS } from '../compute-engine/compilation/javascript-runtime.js';
-import { tuple } from './machine-lists.js';
+import { elements, tuple } from './machine-lists.js';
 
 // These views are eager on the structured target. Bound exponential
 // materialization before allocating the product or the next arrangement.
@@ -18,15 +18,22 @@ function tag(xs: unknown[]) {
   return Object.defineProperty(xs, '_set', { value: true });
 }
 
-function arrangements(xs: unknown[], k: number, ordered: boolean) {
-  if (!Array.isArray(xs) || !Number.isSafeInteger(k))
-    throw TypeError('Expected a list and a size.');
+function arrangements(
+  source: unknown[] | string,
+  size: number | undefined,
+  ordered: boolean
+) {
+  const xs = elements(source);
+  const k = size === undefined && ordered ? xs.length : size;
+  if (k === undefined || !Number.isSafeInteger(k))
+    throw TypeError('Expected an integer size.');
   if (k < 0 || k > xs.length) return [];
-  if (!k) return [[]];
-  const result: unknown[][] = [];
+  const text = typeof source === 'string';
+  if (!k) return text ? [''] : [[]];
+  const result: (unknown[] | string)[] = [];
   for (const row of ordered ? permutationRows(xs, k) : combinationRows(xs, k)) {
     checkSize(result.length + 1);
-    result.push(row);
+    result.push(text ? row.join('') : row);
   }
   return result;
 }
@@ -68,15 +75,16 @@ export function machineSets(equal: (a: unknown, b: unknown) => boolean) {
       }
       return tag(rows.map((row) => tuple(...row)));
     },
-    Permutations(n: number | unknown[], k?: number) {
+    Permutations(n: number | string | unknown[], k?: number) {
       if (typeof n === 'number' && (!Number.isSafeInteger(n) || n < 0))
         throw RangeError('Invalid permutation size.');
       if (typeof n === 'number') checkSize(n);
       const xs =
         typeof n === 'number' ? Array.from({ length: n }, (_, i) => i + 1) : n;
-      return arrangements(xs, k ?? xs.length, true);
+      return arrangements(xs, k, true);
     },
-    Combinations: (xs: unknown[], k: number) => arrangements(xs, k, false),
+    Combinations: (xs: string | unknown[], k: number) =>
+      arrangements(xs, k, false),
     BellNumber(n: number) {
       if (!Number.isSafeInteger(n) || n < 0)
         throw RangeError('Invalid Bell number index.');

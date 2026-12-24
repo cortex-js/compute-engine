@@ -518,6 +518,8 @@ export function admittedOnlyThroughCarrier(
 const NEVER_APPLY_SITES = new Set([
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Less',
   'LessEqual',
   'Greater',

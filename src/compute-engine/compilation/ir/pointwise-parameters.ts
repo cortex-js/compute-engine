@@ -19,7 +19,7 @@
  *   (`broadcastable`, or a position of its per-position plan,
  *   `handlerBroadcastPlan()`), and whose other operands either hold a
  *   parameter of no stated type pointwise or have a static type that cannot
- *   hold a list. `Equal` and `NotEqual` compare two lists whole, so at most
+ *   hold a list. An equality (`==`, `~=`) compares two lists whole, so at most
  *   one of their operands may hold such a parameter;
  * - `If` and `Which` whose every condition holds such a parameter
  *   pointwise (a list condition maps the branches), each other operand as
@@ -439,7 +439,7 @@ function walkNode(
   // Another user function (a clause set) binds its own arguments.
   if (def === undefined || def.isUserFunctionDefinition) return 'whole';
   if (
-    (op === 'Equal' || op === 'NotEqual') &&
+    def.broadcastExemptions.includes('whole-collection-compare') &&
     uses.filter((u) => u !== 'absent').length > 1
   )
     return 'whole';

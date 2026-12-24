@@ -1,3 +1,4 @@
+import { hasBinaryIR } from '../compute-engine/library/machine-alternatives.js';
 import { Complex } from 'complex.js';
 import { isTuple, list, thread, tuple } from './machine-lists.js';
 import type { ComputeEngine, Expression } from '../compute-engine.js';
@@ -203,13 +204,20 @@ export function machineMath(
 ): Record<string, Operation> {
   const sys = createSysRuntime();
   const result: Record<string, Operation> = Object.create(null);
+  const binary = [...BINARY];
+  for (const head of required ?? []) {
+    if (mathHeads.has(head) || head.includes('/')) continue;
+    const binding = ce.lookupDefinition(head);
+    if (binding && 'operator' in binding && hasBinaryIR(binding.operator))
+      binary.push(head);
+  }
   const names = ['epsilLeft', 'epsilRight'];
   ce.pushScope();
   try {
     for (const name of names) ce.declare(name, 'real');
     for (const [arity, heads] of [
       [1, UNARY],
-      [2, BINARY],
+      [2, binary],
     ] as const) {
       const params = names.slice(0, arity);
       const vars = Object.fromEntries(params.map((name) => [name, name]));

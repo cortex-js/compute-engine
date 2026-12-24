@@ -102,6 +102,7 @@ import {
 import { replace } from './rules.js';
 import { simplifyValueBlind } from './simplify.js';
 import { explainExpression } from './explain.js';
+import { solveExpression, type Solution } from './solve-method.js';
 import { negate } from './negate.js';
 
 import { match } from './match.js';
@@ -112,7 +113,6 @@ import {
   hashCode,
   isOperatorDef,
   isValueDef,
-  normalizedUnknownsForSolve,
   updateDef,
   defIsCallableShaped,
   hasAssignedVariable,
@@ -1010,11 +1010,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
   solve(
     vars?: Iterable<string> | string | Expression | Iterable<Expression>
-  ): null | ReadonlyArray<Expression> {
-    const varNames = normalizedUnknownsForSolve(vars);
-    if (varNames.length !== 1) return null;
-    if (varNames.includes(this.symbol)) return [this.engine.Zero];
-    return null;
+  ): Solution {
+    return solveExpression(this.canonical, vars);
   }
 
   get complexity(): number {

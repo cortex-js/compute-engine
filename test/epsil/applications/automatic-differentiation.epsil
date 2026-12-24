@@ -139,11 +139,7 @@ function describe(y: T) -> string where T is Scalar & Show {
 // (`x: dual<T>` with `where T`) has one clause, so it cannot be one of the
 // clauses of `add`.
 
-// The clauses for two numbers come first: a call in a function body is
-// checked against the clauses declared above it.
-// workaround (CE-3886): with these clauses after the clauses for dual numbers,
-// `neg(x)` in a body where `x: real` is refused: "Expected `dual<any>`, got
-// `real`".
+// The clauses for two numbers.
 function add(x: number, y: number) -> number { x + y }
 function sub(x: number, y: number) -> number { x - y }
 function neg(x: number) -> number { -x }
@@ -181,6 +177,8 @@ function div(x: real, y: dual<any>) {
 }
 function div(x: dual<any>, y: real) { dual(div(x.v, y), div(x.d, y)) }
 
+// x^y = exp(y ln x)
+function pow(x: dual<any>, y: dual<any>) { exp(mul(y, ln(x))) }
 function pow(x: dual<any>, n: real) {
   dual(pow(x.v, n), mul(mul(n, pow(x.v, n - 1)), x.d))
 }
@@ -203,25 +201,22 @@ function tanh(x: dual<any>) {
   let th = tanh(x.v)
   dual(th, mul(sub(1, mul(th, th)), x.d))
 }
-// x^y = exp(y ln x), after the clauses of `exp` and `ln` (CE-3886).
-function pow(x: dual<any>, y: dual<any>) { exp(mul(y, ln(x))) }
 
 // ---------------------------------------------------------------------------
 // 3. The tape: reverse mode
 // ---------------------------------------------------------------------------
 
-// The tape records, for each node, the pairs (parent, ∂node/∂parent). A node
-// is its tape, the index of its entry and its value. The tape is an object:
-// every node that refers to it sees the entries added later.
-type Tape = object{parents: list<list<tuple<integer, real>>>}
+// The tape records, for each node, its value and the pairs
+// (parent, ∂node/∂parent). A node is its tape and the index of its entry. The
+// tape is an object: every node that refers to it sees the entries added later.
+type Tape = object{
+  values: list<real>,
+  parents: list<list<tuple<integer, real>>>
+}
 
-// workaround (CE-3892): the node carries its value. With
-// `type node = tuple<tape: Tape, id: integer>`, a tuple of two fields like
-// `dual`, a call such as `add(x, y)` for two nodes stays unevaluated: no
-// clause is chosen between `x: node` and `x: dual<any>`.
-type node = tuple<tape: Tape, id: integer, value: real>
+type node = tuple<tape: Tape, id: integer>
 
-function newTape() -> Tape { Tape(parents: []) }
+function newTape() -> Tape { Tape(values: [], parents: []) }
 
 /// Add an entry to the tape and return its node.
 function record(
@@ -229,91 +224,92 @@ function record(
   value: real,
   parents: list<tuple<integer, real>>,
 ) -> node {
+  t.values = [...t.values, value]
   t.parents = [...t.parents, parents]
-  node(t, length(t.parents), value)
+  node(t, length(t.parents))
 }
 
 /// A new independent variable on the tape.
 function variable(t: Tape, value: real) -> node { record(t, value, []) }
 
 type node is Scalar {
-  get primal(self) -> real { self.value }
+  get primal(self) -> real { self.tape.values[self.id] }
   function constant(self, c: real) -> node { record(self.tape, c, []) }
   get order(self) -> integer { 1 }
 }
 
 function add(x: node, y: node) -> node {
-  record(x.tape, x.value + y.value, [(x.id, 1), (y.id, 1)])
+  record(x.tape, x.primal + y.primal, [(x.id, 1), (y.id, 1)])
 }
 function add(x: real, y: node) -> node {
-  record(y.tape, x + y.value, [(y.id, 1)])
+  record(y.tape, x + y.primal, [(y.id, 1)])
 }
 function add(x: node, y: real) -> node {
-  record(x.tape, x.value + y, [(x.id, 1)])
+  record(x.tape, x.primal + y, [(x.id, 1)])
 }
 
 function sub(x: node, y: node) -> node {
-  record(x.tape, x.value - y.value, [(x.id, 1), (y.id, -1)])
+  record(x.tape, x.primal - y.primal, [(x.id, 1), (y.id, -1)])
 }
 function sub(x: real, y: node) -> node {
-  record(y.tape, x - y.value, [(y.id, -1)])
+  record(y.tape, x - y.primal, [(y.id, -1)])
 }
 function sub(x: node, y: real) -> node {
-  record(x.tape, x.value - y, [(x.id, 1)])
+  record(x.tape, x.primal - y, [(x.id, 1)])
 }
 
-function neg(x: node) -> node { record(x.tape, -x.value, [(x.id, -1)]) }
+function neg(x: node) -> node { record(x.tape, -x.primal, [(x.id, -1)]) }
 
 function mul(x: node, y: node) -> node {
   record(x.tape, x.primal * y.primal, [(x.id, y.primal), (y.id, x.primal)])
 }
 function mul(x: real, y: node) -> node {
-  record(y.tape, x * y.value, [(y.id, x)])
+  record(y.tape, x * y.primal, [(y.id, x)])
 }
 function mul(x: node, y: real) -> node {
-  record(x.tape, x.value * y, [(x.id, y)])
+  record(x.tape, x.primal * y, [(x.id, y)])
 }
 
 function div(x: node, y: node) -> node {
-  let (a, b) = (x.value, y.value)
+  let (a, b) = (x.primal, y.primal)
   record(x.tape, a / b, [(x.id, 1 / b), (y.id, -a / (b * b))])
 }
 function div(x: real, y: node) -> node {
-  let b = y.value
+  let b = y.primal
   record(y.tape, x / b, [(y.id, -x / (b * b))])
 }
 function div(x: node, y: real) -> node {
-  record(x.tape, x.value / y, [(x.id, 1 / y)])
+  record(x.tape, x.primal / y, [(x.id, 1 / y)])
 }
 
 function pow(x: node, n: real) -> node {
-  let a = x.value
+  let a = x.primal
   record(x.tape, a^n, [(x.id, n * a^(n - 1))])
 }
 function pow(a: real, y: node) -> node {
-  let p = a^y.value
+  let p = a^y.primal
   record(y.tape, p, [(y.id, ln(a) * p)])
 }
 
 function sin(x: node) -> node {
-  record(x.tape, sin(x.value), [(x.id, cos(x.value))])
+  record(x.tape, sin(x.primal), [(x.id, cos(x.primal))])
 }
 function cos(x: node) -> node {
-  record(x.tape, cos(x.value), [(x.id, -sin(x.value))])
+  record(x.tape, cos(x.primal), [(x.id, -sin(x.primal))])
 }
 function exp(x: node) -> node {
-  let ev = exp(x.value)
+  let ev = exp(x.primal)
   record(x.tape, ev, [(x.id, ev)])
 }
 function ln(x: node) -> node {
-  record(x.tape, ln(x.value), [(x.id, 1 / x.value)])
+  record(x.tape, ln(x.primal), [(x.id, 1 / x.primal)])
 }
 function sqrt(x: node) -> node {
-  let s = sqrt(x.value)
+  let s = sqrt(x.primal)
   record(x.tape, s, [(x.id, 1 / (2 * s))])
 }
 function tanh(x: node) -> node {
-  let th = tanh(x.value)
+  let th = tanh(x.primal)
   record(x.tape, th, [(x.id, 1 - th * th)])
 }
 function pow(x: node, y: node) -> node { exp(mul(y, ln(x))) }

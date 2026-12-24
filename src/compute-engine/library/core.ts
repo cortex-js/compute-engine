@@ -1,3 +1,4 @@
+import { registerResultStorage, registerValueFamily } from './machine-alternatives.js';
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
@@ -121,7 +122,6 @@ import {
 import { stackReadsNames } from '../boxed-expression/evaluation-epoch.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import { readsNoVariable } from '../boxed-expression/kind-compare.js';
 import {
   asBigint,
   asIndexInteger,
@@ -135,7 +135,7 @@ import {
   setDisplayDigits,
 } from '../numeric-value/big-numeric-value.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import { exactRealValueOf } from '../boxed-expression/constraint-subject.js';
+import { exactRealOperand } from '../boxed-expression/exact-operand.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { bitLength } from '../../big-decimal/utils.js';
 import {
@@ -16632,18 +16632,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // its exact value, not from its approximation, as `Round` does
         // (`exactRealValueOf()`). A constant such as `Pi` has no exact
         // value and is rounded from its approximation. The operand is read
-        // again only when it reads no variable (`readsNoVariable()`: a
-        // literal, `Pi`), or when every operand is pure: an effect in the
-        // count of digits (`Assign(x, 2)`) would change the value that the
-        // second evaluation of `x` reads. So a variable beside an operand
-        // with an effect is rounded from its approximation.
+        // again only when the count of digits cannot change it
+        // (`exactRealOperand()`): an effect in the count
+        // (`Assign(x, 2)`) would change the value that the second
+        // evaluation of `x` reads. A variable beside such a count is
+        // rounded from its approximation.
         const exactOperand =
           numericApproximation &&
           !x.isExact &&
           isFunction(expression) &&
-          (readsNoVariable(expression.ops[0]) ||
-            expression.ops.every((op) => isTransitivelyPure(op)))
-            ? exactRealValueOf(expression.ops[0])
+          expression.nops === 2
+            ? exactRealOperand(expression.ops, 0)
             : undefined;
         const value =
           exactOperand !== undefined && isNumber(exactOperand)
@@ -16975,6 +16974,39 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
+
+registerResultStorage(CORE_LIBRARY, {
+  IsMissing: 'boolean',
+  IsError: 'boolean',
+  StringRepeat: 'string',
+  StringReplace: 'string',
+  IntegerString: 'string',
+  StringSplit: 'list<string>',
+});
+
+// Total for proven string operands and flat lists of strings. The scalar
+// case mappings require no broadcasting on this restricted domain.
+registerValueFamily(CORE_LIBRARY, {
+  Trim: [
+    { args: ['  café  '], expected: 'café' },
+    { args: ['👩‍🔬a👩‍🔬', '👩‍🔬'], expected: 'a' },
+  ],
+  TrimStart: [
+    { args: ['  café  '], expected: 'café  ' },
+    { args: ['--a--', '-'], expected: 'a--' },
+  ],
+  TrimEnd: [
+    { args: ['  café  '], expected: '  café' },
+    { args: ['--a--', '-'], expected: '--a' },
+  ],
+  ToUpperCase: [{ args: ['straße'], expected: 'STRASSE' }],
+  ToLowerCase: [{ args: ['ΟΣ'], expected: 'ος' }],
+  CaseFold: [{ args: ['ΟΣ'], expected: 'οσ' }],
+  StringJoin: [
+    { args: [['a', 'b']], expected: 'ab' },
+    { args: [['a', 'b'], '-'], expected: 'a-b' },
+  ],
+});
 
 /**
  * Make the exact number literals in a result of `N` inexact.

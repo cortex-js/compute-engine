@@ -121,7 +121,8 @@ const READS_ELEMENTS = new Set([
   Contains Element Count CountIf All Any`.split(/\s+/),
 ]);
 const COMPARISONS = new Set(
-  `Less LessEqual Greater GreaterEqual Equal NotEqual Not And Or`.split(' ')
+  `Less LessEqual Greater GreaterEqual Equal NotEqual ApproxEqual
+  NotApproxEqual Not And Or`.split(/\s+/)
 );
 const REBUILDS = new Set(['Insert', 'DeleteAt', 'ReplaceAt']);
 const WINDOWS = new Set(['Partition', 'SlidingWindow', 'ChunkBy']);

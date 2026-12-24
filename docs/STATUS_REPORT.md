@@ -1,6 +1,6 @@
 # Internal Architecture Status
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-23.
 
 This report records the internal and architectural history that remains useful
 after an implementation initiative is complete. It is not a user-facing
@@ -35,6 +35,17 @@ Storage preserves constructed syntax and captures active reads in deferred
 quotations. Numerical callbacks retain their stored-formula lookup.
 See the [operand model](OPERAND-EVALUATION-MODEL.md) and
 [scoping model](SCOPING-MODEL.md#quotation-storage).
+
+### Compiler capability record — complete
+
+In December 2026 the lowering of the compiler stopped testing the names of modes
+and targets. It reads one record per configuration
+(`src/compute-engine/compilation/ir/capabilities.ts`), and
+`scripts/compile-emission.ts` compares the emitted code of the Epsil corpus before
+and after a change. A field for each reason that excludes the `bigint` mode was
+measured and not done; the
+[compiler's README](../src/compute-engine/compilation/ir/README.md#the-bigint-mode)
+has the result.
 
 ### Engine modularization and dependency direction — complete
 

@@ -269,6 +269,8 @@ const VALUE_OPERATORS = new Set([
   'List',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Less',
   'LessEqual',
   'Greater',

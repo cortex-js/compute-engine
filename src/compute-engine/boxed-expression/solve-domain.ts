@@ -14,6 +14,7 @@ import {
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
+  RuleSteps,
 } from '../global-types.js';
 import { isFunction, isNumber, isSymbol, sym } from './type-guards.js';
 import {
@@ -45,6 +46,7 @@ import {
   hasHostSolveRules,
   lambertWForm,
   realRootGuard,
+  rootsAsEquations,
   temporaryUnknownName,
   unknownType,
   withConstantValues,
@@ -65,6 +67,7 @@ import {
   withArbitraryIndexes,
 } from './arbitrary-constants.js';
 import { holdsKindValue } from './residue-class.js';
+import { congruenceResidue, solveCongruence } from './solve-congruence.js';
 import {
   isLibraryOperator,
   shadowsLibraryName,
@@ -382,7 +385,7 @@ function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
  * (`x: integer`).
  *
  * `expr.solve()`, `expr.explain('solve')` and the alternatives of an `Or`
- * (`solveOr()`) use the same answer: `undefined` there gives `null` (or an
+ * (`rootsOfAlternatives()`) use the same answer: `undefined` there gives `null` (or an
  * explanation with no answer), not an empty list.
  */
 export function emptyRootsAnswer(
@@ -1177,7 +1180,18 @@ function solveForSpecs(
         if (union === undefined) return undefined;
         roots = union;
       } else {
-        roots = rootsOfSolution(ceq.solve(names[0]), names[0]);
+        // For a `List` of equations, `ceq.solve()` uses the system solver,
+        // which can return a record (`{x: 1}` for `[x = 1, 2x = 2]`) or an
+        // array of records also for one unknown. Read the value of the
+        // unknown from each record. A record without the unknown leaves the
+        // unknown free, which a root list cannot show: stay inert.
+        const sol = ceq.solve(names[0]);
+        if (sol === null) roots = null;
+        else {
+          const values = valuesOfUnknown(sol, names[0]);
+          if (values === undefined) return undefined;
+          roots = values;
+        }
       }
       // `null`: the solver does not handle this input, which does not prove
       // that there is no solution.
@@ -1269,6 +1283,8 @@ const READS_ALL_OPERANDS = new Set([
   'Equal',
   ...INEQUALITY_OPERATORS,
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'List',
   'Set',
 ]);
@@ -1423,30 +1439,6 @@ function isExpression(x: unknown): x is Expression {
     x !== null &&
     typeof (x as any).operator === 'string'
   );
-}
-
-/**
- * The list of the values of `unknown` in `solution`, the result of
- * `expr.solve(unknown)`, or `null` when there is no answer.
- *
- * The system solver returns a record (`{x: 1}` for `[x = 1, 2x = 2]`) or an
- * array of records also for one unknown. A record without the unknown leaves
- * the unknown free, which a list of roots cannot show: there is no answer.
- */
-export function rootsOfSolution(
-  solution: ReturnType<Expression['solve']>,
-  unknown: string
-): ReadonlyArray<Expression> | null {
-  if (solution === null) return null;
-  const roots: Expression[] = [];
-  for (const item of Array.isArray(solution) ? solution : [solution]) {
-    const root = isExpression(item)
-      ? item
-      : (item as Record<string, Expression>)[unknown];
-    if (root === undefined) return null;
-    roots.push(root);
-  }
-  return roots;
 }
 
 /** Convert canonical `Solve` spec operands into `SolveSpec`s. */
@@ -4261,7 +4253,7 @@ function periodicCommonRoots(
  * `sin(x) = 0 ∨ x = 2` gives `[2, πt]`.
  *
  * Each alternative must be an equation whose roots are all known, as in
- * `solveOr()`. Returns `undefined` when there is no such answer.
+ * `rootsOfAlternatives()`. Returns `undefined` when there is no such answer.
  */
 function alternativeRootFamilies(
   ce: ComputeEngine,
@@ -6077,6 +6069,143 @@ export function guardedRealPolynomialRoots(
     condition,
     hasSideConditions
   );
+}
+
+/**
+ * The values of the one unknown `x` in a solution: the roots themselves, or
+ * the value of `x` in each record of a system (`{x: 1}` for
+ * `[x = 1, 2x = 2]`). A record without `x` leaves it free, which a list of
+ * roots cannot show: the result is then `undefined`.
+ */
+export function valuesOfUnknown(
+  solution:
+    | ReadonlyArray<Expression>
+    | Record<string, Expression>
+    | Array<Record<string, Expression>>,
+  x: string
+): Expression[] | undefined {
+  const values: Expression[] = [];
+  for (const item of Array.isArray(solution) ? solution : [solution]) {
+    const value = isExpression(item)
+      ? item
+      : (item as Record<string, Expression>)[x];
+    if (value === undefined) return undefined;
+    values.push(value);
+  }
+  return values;
+}
+
+/**
+ * Why there is no answer for an equation (`rootsOfEquation()`): a reason of
+ * `partialRootListReason()`, or `'no-roots'` when the root finder gave no
+ * root and the equation is not shown to have none (`emptyRootsAnswer()`).
+ */
+export type IncompleteReason =
+  'factor' | 'non-invertible' | 'undecided' | 'no-roots';
+
+/**
+ * The roots of the single equation `equation` in `x`, or the reason why there
+ * is no answer. A `Congruent` is a congruence, and another `equation` that
+ * is not an `Equal` is read as `equation = 0`.
+ *
+ * `expr.solve()` and `expr.explain('solve')` both use this function, so that
+ * an explanation has the roots that `solve()` gives. When there is a `trace`,
+ * the steps of the root finder and a step for each group of removed roots are
+ * added to it. The step that names the solutions is left to the caller.
+ */
+export function rootsOfEquation(
+  ce: ComputeEngine,
+  equation: Expression,
+  x: string,
+  trace?: RuleSteps
+): ReadonlyArray<Expression> | IncompleteReason {
+  const traceRemoved = (
+    because: string,
+    before: ReadonlyArray<Expression>,
+    after: ReadonlyArray<Expression>
+  ) => {
+    if (!trace || after.length >= before.length) return;
+    const removed = before.filter((r) => !after.some((a) => a.isSame(r)));
+    trace.push({ value: rootsAsEquations(ce, x, removed), because });
+  };
+
+  // A symbol or a literal that is not a number (`True`, a string) is not an
+  // equation.
+  if (
+    !isFunction(equation) &&
+    !isSymbol(equation, x) &&
+    !equation.type.isUnknown &&
+    !equation.type.matches('number')
+  )
+    return 'no-roots';
+
+  // A linear congruence gives one family of roots: `3x ≡ 2 (mod 7)` is
+  // `x ≡ 3 (mod 7)`, thus `3 + 7k`. A congruence that is not linear goes to
+  // the root finder, which gives no answer.
+  const residues = solveCongruence(ce, equation, x);
+  if (residues !== undefined) {
+    const residue = trace ? congruenceResidue(equation, x) : undefined;
+    if (residue === 'none')
+      trace!.push({
+        value: rootsAsEquations(ce, x, []),
+        because: 'solve.congruence-none',
+      });
+    else if (residue !== undefined)
+      trace!.push({
+        value: ce.function('Congruent', [
+          ce.symbol(x),
+          ce.number(residue.r),
+          ce.number(residue.m),
+        ]),
+        because: 'solve.congruence',
+      });
+    return filterRootsByAssumptions(ce, residues, x) ?? 'undecided';
+  }
+
+  const stats = { candidates: false, undecided: false };
+  const roots = findUnivariateRoots(equation, x, 0, trace, stats);
+
+  // For an unknown declared `real`, a polynomial root that is real for some
+  // values of a parameter only is kept with its condition, as the `Solve`
+  // operator does (`guardedRealPolynomialRoots()`).
+  const realRoots = stats.undecided
+    ? guardedRealPolynomialRoots(ce, equation, x, undefined, false)
+    : undefined;
+  if (realRoots !== undefined)
+    return filterRootsByAssumptions(ce, realRoots, x) ?? 'undecided';
+
+  // A list that is only a part of the roots is not an answer:
+  // `(x - 1)·BesselJ(0, x) = 0` gives only `1`, and `(x - 2)(x + e^x) = 0`
+  // gives only `2` (`partialRootListReason()`).
+  const reason = partialRootListReason(equation, x, roots, stats);
+  if (reason !== undefined) return reason;
+
+  // The assumptions on the unknown: `n > 0` removes the negative root of
+  // `n^2 = 16`. They are applied here and not in `findUnivariateRoots()`,
+  // which calls itself with other variables. There is no answer when an
+  // assumption is not decided at a root, or when it removes a root of a
+  // periodic equation whose family can hold other roots
+  // (`filterPeriodicRootsByAssumptions()`).
+  const kept = filterPeriodicRootsByAssumptions(ce, equation, x, roots);
+  if (kept === undefined) return 'undecided';
+  traceRemoved('solve.filter-domain', roots, kept);
+
+  // An empty list states that there is no root. It is the answer only when
+  // the `Solve` operator gives it too (`emptyRootsAnswer()`): `e^x = x + 2`
+  // has roots that the root finder cannot find. An identity (`x = x`) gives
+  // a list with one free parameter. When a test of a candidate was not
+  // decided (the type `real` at `±√a`), the reason is `'undecided'`.
+  if (kept.length === 0) {
+    const answer = emptyRootsAnswer(ce, equation, x, stats, false);
+    if (answer === undefined) return stats.undecided ? 'undecided' : 'no-roots';
+    return isFunction(answer) ? answer.ops : [];
+  }
+
+  // One root of each family of a periodic equation: `sin(x) = -1` gives
+  // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).
+  const unique = withoutPeriodicDuplicates(ce, equation, x, kept);
+  traceRemoved('solve.periodic-duplicate', kept, unique);
+  return unique;
 }
 
 /**

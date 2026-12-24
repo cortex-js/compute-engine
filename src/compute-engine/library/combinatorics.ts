@@ -1,3 +1,4 @@
+import { registerNumericServices } from './machine-alternatives.js';
 import { bellNumber, subfactorial } from '../numerics/integer-functions.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
@@ -2881,3 +2882,11 @@ function sameElementCount(
   for (const x of xs.each()) if (isSameValue(x, target)) n += 1;
   return n;
 }
+
+registerNumericServices(COMBINATORICS_LIBRARY, {
+  BellNumber: [2, 2],
+  Fibonacci: [1, 1, 'mod'],
+  IntegerPartitions: [1, 4],
+  Multinomial: [1, Infinity],
+  Pochhammer: [2, 2],
+});

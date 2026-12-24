@@ -280,6 +280,11 @@ a sequence rule.
   (`same-of-variable`). For example, `isSame(a, 1)` compares the name `a`
   to a number, even inside a function with parameter `a`.
 - `Equal` / `==` is cheap arithmetic equality and stays inert when undecided.
+- `ApproxEqual` / `~=` / `≈` is `Chop(a - b) = 0` at the engine's tolerance.
+  Lists and tuples compare as whole values. `NotApproxEqual` / `!~=` / `≉`
+  is its negation, applied to each adjacent pair of a chain. No other operator
+  or compiler pass uses this comparison
+  (`docs/plans/2026-12-23-epsil-approximate-equality.md`).
 - `IdenticallyEqual` is the free-variable prover and is three-valued.
 
 The host method `lhs.isSame(rhs)` compares the nodes it receives. The

@@ -43,6 +43,8 @@ export const JUMP_FUNCTIONS: ReadonlySet<string> = new Set([
   'GreaterEqual',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'IsPrime',
 ]);
 

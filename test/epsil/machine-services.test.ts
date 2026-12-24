@@ -148,3 +148,38 @@ test('scalar and prelude policies distinguish zero from an absent initializer', 
     snapshot: { values: { x: 0 } },
   });
 });
+
+test('binary extrema use the installed scalar IR kernels with list threading', () => {
+  const source = '[elementMax([1,-2],0),elementMin([3,1],[2,5]),elementMax(-Infinity,3),elementMin(1,NaN)]';
+  const unit = compileEpsil(source, { structured: true, inspectSelection: true });
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  expect(unit.program.selection?.math).toEqual(
+    expect.arrayContaining(['ElementMax', 'ElementMin'])
+  );
+  const entry = unit.program.link();
+  expect(entry.run()).toEqual([[1, 0], [2, 1], 3, NaN]);
+  expect(entry.run()).toEqual([[1, 0], [2, 1], 3, NaN]);
+  expect(scalar(source).kind).toBe('declined');
+  expect(compileEpsil('elementMax(1,2,3)', { structured: true }).kind).toBe('declined');
+  const mismatch = compileEpsil('elementMin([1,2],[3])', { structured: true });
+  if (mismatch.kind !== 'compiled') throw Error(mismatch.message);
+  expect(() => mismatch.program.link().run()).toThrow(/dimensions/);
+});
+
+test('a binary registration leaves lexical definitions and host policy intact', () => {
+  for (const source of ['elementMax(1,2)', 'elementMin([1,2],2)']) {
+    expect(scalar(source).kind).toBe('declined');
+    for (const policy of ['script', 'prelude'] as const)
+      expect(compileHostProgram(source, { policy }).kind).toBe('declined');
+  }
+  const unit = compileEpsil('elementMax(x,y)=x+y\nelementMax(2,3)', {
+    structured: true,
+    inspectSelection: true,
+  });
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  expect(unit.program.selection?.math).not.toContain('ElementMax');
+  expect(unit.program.link().run()).toBe(5);
+  expect(
+    compileEpsil('elementMax(...[1,2],3)', { structured: true }).kind
+  ).toBe('declined');
+});

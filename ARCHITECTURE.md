@@ -1005,6 +1005,17 @@ integer is rounded to the working precision first: `DigitSum(2^1000).N()` gave
 `LCM`, `IsPrime`, `IsEven`) is not covered by this rule; its handler reads the
 written operand itself (`exactIntegerOriginals()` in `library/arithmetic.ts`).
 
+A handler that evaluates a written operand again, exactly, uses
+`exactOperandUnderN()`, `exactOperandSource()` or `exactRealOperand()`
+(`boxed-expression/exact-operand.ts`). They test the conditions for a second
+evaluation to give the value of the first: the written and the received operands
+match one for one, the operand has no effect, no later operand can write a
+variable that it reads (the effect `scope`, or unknown effects), and a parameter
+of a user function is replaced by the argument that the call recorded. The handler decides when to read, since
+an exact evaluation can cost much more, and what to do when there is no exact
+value. A handler that receives the written operands without the call uses
+`readsSameAgain()` with `exactRealValueOf()`.
+
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21
 digits `(1/3)·3` is `0.999…`): the element cells are built from the exact

@@ -10,7 +10,7 @@ import {
   compileEpsil,
   compileHostProgram,
 } from '../../src/epsil/compile-program.js';
-import { coreNSolve } from '../../src/epsil/machine-core-calls.js';
+import { coreMonicSolve, coreNSolve } from '../../src/epsil/machine-core-calls.js';
 
 function program(source: string, inputs: Record<string, 'real'> = {}) {
   const result = compileEpsil(source, { structured: true, inputs });
@@ -208,4 +208,172 @@ test('copies numerical service results without invoking their methods', () => {
   expect(result).toEqual([2, -2]);
   result[0] = 10;
   expect(entry.run({ a: 4 })).toEqual([2, -2]);
+});
+
+test.each([
+  ['integrate(exp(x),(x,0,1))', Math.E - 1],
+  ['simplify(integrate(x*exp(-x),(x,0,2)))', 1 - 3 * Math.exp(-2)],
+  ['integrate(sin(x),(x,0,pi))', 2],
+  ['let a=integrate(x^2*sin(x),(x,0,pi))\nsimplify(a)', Math.PI ** 2 - 4],
+  ['integrate(5*x^4-x^3+1,(x,-1,1))', 4],
+  ['integrate(sqrt(1-x^2),(x,0,1))', Math.PI / 4],
+  ['integrate(sin(x)^2,(x,0,pi))', Math.PI / 2],
+  ['integrate(x+y,(x,0,1),(y,0,1))', 1],
+  ['integrate(r,(r,0,1),(t,0,2pi))', Math.PI],
+  ['f(x)=integrate(x^2,(x,0,1))+x\nf(5)', 5 + 1 / 3],
+])('prepares a closed definite integral in %s', (source, expected) => {
+  expect(reference(source).N().re).toBeCloseTo(expected, 13);
+  const unit = program(source);
+  expect(unit.services).toEqual([]);
+  const entry = unit.link();
+  const box = jest.spyOn(ComputeEngine.prototype, 'box');
+  try {
+    expect(entry.run()).toBeCloseTo(expected, 13);
+    expect(entry.run()).toBeCloseTo(expected, 13);
+    expect(box).not.toHaveBeenCalled();
+  } finally {
+    box.mockRestore();
+  }
+});
+
+test.each([
+  'integrate(exp(x),x)',
+  'integrate(exp(exp(x)),(x,0,1))',
+  'integrate(sqrt(-x),(x,0,1))',
+  'integrate(x,(x,0,random()))',
+  'integrate(random()*x,(x,0,1))',
+  'integrate(x+y,(x,0,1),(y,0,x))',
+  'let a=2\nintegrate(a*x,(x,0,1))',
+  'sin(t)=t+1\nintegrate(sin(x),(x,0,1))',
+])('declines an unproven integral in %s', (source) => {
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test('closed definite integrals stay outside host policies', () => {
+  const source = 'integrate(exp(x),(x,0,1))';
+  expect(publicHost(source).kind).toBe('declined');
+  for (const policy of ['script', 'prelude'] as const)
+    expect(compileHostProgram(source, { policy }).kind).toBe('declined');
+});
+
+test('the seven consecutive definite integral checks in symbolic calculus', () => {
+  const source = readFileSync(
+    join(__dirname, 'applications', 'symbolic-calculus.epsil'),
+    'utf8'
+  );
+  const section =
+    source.slice(source.indexOf('let passed'), source.indexOf('function checkNear')) +
+    source.slice(source.indexOf('check("definite x^2"'), source.indexOf('// Numerical cross-check')) +
+    '\n[called, passed, length(failures)]';
+  expect(reference(section).toString()).toBe('[7,7,0]');
+  const logs: string[] = [];
+  const entry = program(section).link({ log: (line) => logs.push(line) });
+  expect(entry.run()).toEqual([7, 7, 0]);
+  expect(entry.run()).toEqual([7, 7, 0]);
+  expect(logs).toEqual([]);
+});
+
+test('chemistry computes the acid concentration through the linked solver', () => {
+  const source = readFileSync(
+    join(__dirname, 'applications', 'chemistry.epsil'),
+    'utf8'
+  );
+  const section =
+    source.slice(source.indexOf('function weakAcidH'), source.indexOf('// Python: pH of')) +
+    '\n' + line('chemistry', 'pH(h) =') + '\npH(weakAcidH(1.8e-5, 0.1))';
+  const expected = reference(section).N().re;
+  expect(expected).toBeCloseTo(2.8752770615501357, 12);
+  const unit = program(section);
+  expect(unit.services).toEqual(['monicSolve']);
+  const monicSolve = jest.fn(coreMonicSolve);
+  const entry = unit.link({ monicSolve });
+  expect(monicSolve).not.toHaveBeenCalled();
+  expect(entry.run()).toBeCloseTo(expected, 12);
+  expect(entry.run()).toBeCloseTo(expected, 12);
+  expect(monicSolve.mock.calls).toEqual([
+    ['Solve', [1.8e-5, -(1.8e-5 * 0.1)]],
+    ['Solve', [1.8e-5, -(1.8e-5 * 0.1)]],
+  ]);
+});
+
+test.each([
+  'let v=3\nsolve(x-evaluate(v)==0,x)',
+  'let a=2\nsolve(x^2+evaluate(a)*x+1==0,x)',
+  'let a=1\nnSolve(x^2-evaluate(a)*x+2==0,x)',
+  'let b=6\nsolve(x^3-evaluate(b)*x^2+11*x-6==0,x)',
+  'let a=2\nnSolve(x^4+0*x^3-5*x^2+0*x+evaluate(a)==0,x)',
+  'let a=1\nnSolve(x^5+0*x^4+0*x^3+0*x^2-4*x+evaluate(a)==0,x)',
+])('keeps Core root order and multiplicity in %s', (source) => {
+  const roots = reference(source).N().ops!.map((x) =>
+    x.im === 0 ? x.re : new Complex(x.re, x.im)
+  );
+  const unit = program(source);
+  expect(unit.services).toEqual(['monicSolve']);
+  const entry = unit.link({ monicSolve: coreMonicSolve });
+  expect(entry.run()).toEqual(roots);
+  expect(entry.run()).toEqual(roots);
+});
+
+const livePolynomial = 'nSolve(x^2+evaluate(a)*x-evaluate(b)==0,x)';
+test('links both equation services and only invokes the chosen branch', () => {
+  const source = 'if a==0 {' + dynamic + '} else {' + livePolynomial + '}';
+  const unit = program(source, { a: 'real', b: 'real' });
+  const nSolve = jest.fn(coreNSolve);
+  const monicSolve = jest.fn(coreMonicSolve);
+  expect(() => unit.link({ nSolve })).toThrow(/monicSolve/);
+  expect(() => unit.link({ monicSolve })).toThrow(/nSolve/);
+  const entry = unit.link({ nSolve, monicSolve });
+  expect(entry.run({ a: 0, b: 2 })).toEqual([0]);
+  expect(monicSolve).not.toHaveBeenCalled();
+  expect(entry.run({ a: 1, b: 2 })).toEqual([1, -2]);
+  expect(entry.run({ a: 3, b: -2 })).toEqual([-1, -2]);
+  expect(nSolve).toHaveBeenCalledTimes(1);
+  expect(monicSolve.mock.calls).toEqual([
+    ['NSolve', [1, -2]],
+    ['NSolve', [3, 2]],
+  ]);
+});
+
+test('a polynomial provider fault preserves the prefix and the solver site', () => {
+  const source = 'print(1)\n' + livePolynomial;
+  const unit = program(source, { a: 'real', b: 'real' });
+  const log = jest.fn();
+  const monicSolve = jest.fn(() => [NaN]);
+  const entry = unit.link({ log, monicSolve });
+  expect(() => entry.run({ a: 1, b: 1 })).toThrow(
+    expect.objectContaining({ range: [source.indexOf(livePolynomial), source.length] })
+  );
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(monicSolve).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  'solve(x^2+a*x-evaluate(b)==0,x)',
+  'solve(x^2+evaluate(x)*x-evaluate(b)==0,x)',
+  'solve(x^2+evaluate(random())*x-evaluate(b)==0,x)',
+  'solve(evaluate(a)*x^2+x-evaluate(b)==0,x)',
+  'solve(x^2+evaluate(a)*x-evaluate(b)==0,x ∈ realNumbers)',
+  'solve(x^2+evaluate(a)*y-evaluate(b)==0,x)',
+])('declines an unverified live polynomial in %s', (source) => {
+  expect(compileEpsil(source, {
+    structured: true, inputs: { a: 'real', b: 'real' },
+  }).kind).toBe('declined');
+});
+
+test('overflow fails at the equation before invoking the service', () => {
+  const source = 'solve(x^2+evaluate(a)*x-evaluate(a*a)==0,x)';
+  const unit = program(source, { a: 'real' });
+  const monicSolve = jest.fn(coreMonicSolve);
+  const entry = unit.link({ monicSolve });
+  expect(() => entry.run({ a: 1e300 })).toThrow(
+    expect.objectContaining({ range: [0, source.length] })
+  );
+  expect(monicSolve).not.toHaveBeenCalled();
+});
+
+test('live polynomials stay outside the host policies', () => {
+  const source = 'let a=1\nlet b=2\n' + livePolynomial;
+  expect(publicHost(source).kind).toBe('declined');
+  for (const policy of ['script', 'prelude'] as const)
+    expect(compileHostProgram(source, { policy }).kind).toBe('declined');
 });

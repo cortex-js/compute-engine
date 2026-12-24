@@ -546,6 +546,8 @@ const COMPARISON_HEADS = new Set<string>([
   'GreaterEqual',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'And',
   'Or',
   'Not',

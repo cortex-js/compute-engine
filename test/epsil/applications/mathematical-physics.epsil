@@ -333,11 +333,15 @@ checkNear(
 )
 checkNear("norm of P3", nIntegrate(x => legendreP(3, x)^2, -1, 1), 2 / 7, 1e-14)
 // Rodrigues' formula, Pₗ(x) = 1/(2ˡ l!) dˡ/dxˡ (x² - 1)ˡ, at l = 2, as printed.
-// workaround (CE-4072): `expand` leaves the derivatives of the island
-// unevaluated, so the island is named first. The two polynomials are compared
-// by their difference: `==` of two forms of one polynomial is undecided.
-let rodrigues = $\frac{1}{2^2\, 2!}\frac{d^2}{dx^2}\left(x^2-1\right)^2$
-check("Rodrigues' formula", expand(rodrigues - legendreP(2, x)), 0)
+// The two polynomials are compared by their difference: `==` of two forms of
+// one polynomial is undecided.
+check(
+  "Rodrigues' formula",
+  expand(
+    $\frac{1}{2^2\, 2!}\frac{d^2}{dx^2}\left(x^2-1\right)^2$ - legendreP(2, x)
+  ),
+  0,
+)
 check("associated Legendre P21", legendreP(2, 1, x), -3x * √(1 - x^2)) // Condon-Shortley phase
 
 // The Rydberg energy E₁ = mₑ e⁴ / (8 ε₀² h²), with the units kept to the end.
@@ -543,17 +547,9 @@ checkRel(
   1e-12,
 ) // ref.py
 // The similarity solution satisfies the heat equation u_t = α u_yy. The
-// residual is checked at a point.
-// workaround (CE-3768): `simplify` of the residual stops at
-// `sqrt(a·s)/(a·s²) - 1/(s·sqrt(a·s))`, which is 0.
+// residual simplifies to 0.
 let u = erf(y / (2 * √(a * s)))
-let heatResidual = D(evaluate(u), s) - a * D(evaluate(u), y, y)
-checkNear(
-  "heat equation residual",
-  replaceAll(evaluate(heatResidual), [Rule(y, 0.3), Rule(a, 2), Rule(s, 0.7)]),
-  0,
-  1e-15,
-)
+check("heat equation residual", simplify(D(u, s) - a * D(u, y, y)), 0)
 
 // ---------------------------------------------------------------------------
 // 6. Statistical physics

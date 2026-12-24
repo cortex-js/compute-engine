@@ -1,6 +1,131 @@
 ## [Unreleased]
 
+### New Features
+
+- **Epsil has operators for approximate equality.** `a ~= b` (or `a ≈ b`) is
+  `ApproxEqual`, and `a !~= b` (or `a ≉ b`) is `NotApproxEqual`. `a ~= b` is true
+  when `chop(a - b)` is 0, with the tolerance of the engine (`1e-10` by
+  default): `sqrt(3.5) * sqrt(3.5) ~= 3.5` is `true`, where `==` gives `false`.
+  `==` and `!=` stay exact.
+- **`ApproxEqual` and `NotApproxEqual` compile** to JavaScript, GLSL, interval
+  code and standalone Epsil programs. The compiled code uses the tolerance that
+  the engine has at the compilation.
+
+### Behavior Changes
+
+- **`ApproxEqual` compares lists, tuples and absent values.** Each of these
+  cases stayed unevaluated before.
+  - `ApproxEqual([1, 2], [1, 2 + 1e-12])` is `True`: two lists or two tuples give
+    one boolean. A list and a number give a list of booleans, as `Equal` does.
+  - `ApproxEqual(Missing, 1)` and `ApproxEqual(Nothing, 1)` are `False`.
+- **`NotApproxEqual` with three or more operands tests each adjacent pair**, as
+  `NotEqual` does. `NotApproxEqual(1, 1, 2)` was `True` and is now `False`.
+- **`ApproxEqual` subtracts two exact numbers before it rounds.** Two integers of
+  200 digits that differ by 1 were approximately equal and are now different.
+- `toString()` writes `ApproxEqual(x, y)` as `x ~= y`.
+- **In a standalone compiled Epsil program, `[1, 2] == nothing` is `false`**, as
+  in the interpreter. It was `[false, false]`. `!=` had the same defect.
+- **`solve()` of a number or a symbol `f` solves `f = 0`**, as the `Solve`
+  operator does. It was `null` for each expression other than the unknown.
+  `ce.number(3).solve('x')` and `ce.symbol('Pi').solve('x')` are now `[]`,
+  because `3 = 0` has no solution, and so is the solution for a symbol whose
+  value is not zero. `ce.number(0).solve('x')` gives one arbitrary constant.
+  With `c := x - 2`, `ce.symbol('c').solve('x')` is `[2]`. A symbol with no
+  value still gives `null`. With no argument, `ce.symbol('x').solve()` is `[0]`.
+
+- **A structured compiled program prints a list computed from more than 100
+  elements as the interpreter does** (CE-4295): the first five elements, `...`,
+  and the last five. With `xs` a list of the integers from 1 to 110,
+  `print(insert(xs, 2, 5))` wrote every element in a program compiled with
+  `structured: true`, and now writes `[1,5,2,3,4,...,106,107,108,109,110]`. The
+  same applies to `deleteAt`, `replaceAt`, `partition`, `slidingWindow` and
+  `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
+  range. Use `print(listFrom(…))` to write every element.
+
+- **A structured compiled program prints a range inside a list, a tuple or a
+  record as `1..11`, as the interpreter does** (CE-4297). With
+  `function show(xs) { print(xs) }` and `let z = 1..11`, `show([z, z])` wrote
+  every element of both ranges in a program compiled with `structured: true`,
+  and now writes `[1..11,1..11]`. A range that a function reads from a list or a
+  record (`show(r[1])`) now prints its first and last elements. `print([z, z])`
+  and `print((1..11, 2))` did not compile, and now do. Not fixed: a `map` or a
+  `reverse` that comes from a function in a record still prints every element.
+
+- **`toString()` writes some quantities in another form** (CE-4257). The
+  reciprocal of a product of units has negative powers: `0.25 m^-1⋅s^-1`, not
+  `0.25 1/(m⋅s)`. A quantity whose unit has a root, or a power that is not an
+  integer, is a call: `quantity(2, sqrt(Hz))` and `quantity(2, m^(3/2))`, not
+  `2 sqrt(Hz)` and `2 m^(3/2)`. A root in a unit is `root(m, 3)`, not
+  `root(3)(m)`, and the unit `in` in a call is `inch`: `quantity(1/2, inch)`.
+
+- **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
+  (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
+
 ### Resolved Issues
+
+- **Solving the expression `x` reads the type of `x` and the assumptions on it**
+  (CE-4310). With `x > 0` assumed, `ce.parse('x').solve('x')` gave `[0]` and now
+  gives `[]`, as `x = 0` does.
+- **The explanation of a solution has the roots that `solve()` gives.**
+  `explain('solve')` now reads the symbols and the functions whose value holds
+  the unknown (CE-4098): with `G := 2x^2`, the explanation of `G + x = 3` gave
+  `-2x^2 + 3` and now gives `1` and `-3/2`, with a step that shows
+  `2x^2 + x = 3`. It also explains congruences (CE-4100), and works
+  where the program defines a function with the name of a library function such
+  as `Divide`. An equation that holds a residue class gives the unevaluated
+  `Solve`, not an empty list.
+- **Under `N()`, the mean, the variance and the standard deviation of a range
+  passed to a user function have every digit** (CE-4462). With
+  `f(p) = Mean(p)`, `f(Range(-17, 0, 1/3)).N()` gave `-8.50000000000000060577`
+  and now gives `-8.5`. `Congruent` in a function whose body is a block
+  also reads the exact argument: it stayed unevaluated for a large integer.
+- **Under `N()`, a matrix or a list passed to a user function gives the result of
+  the operation written without the function** (CE-4462). With
+  `f(p) = Inverse(p)`, `f([[1/3, 2/3], [1/7, 2/7]]).N()` stayed unevaluated and
+  now gives the error `singular-matrix`. `LinearSolve`, `PseudoInverse`,
+  `Determinant`, `MatrixExp`, fractional powers with `MatrixPower`, and
+  `MatrixRank`, `Kernel` and `RowReduce` with a modulus also read the exact
+  matrix. `Floor`, `Mod` and the other functions with a jump read the exact
+  elements of the list.
+- **A variable that holds a call with an effect is evaluated once** (CE-4464) by
+  `Mean`, `Variance`, `StandardDeviation` and `Quantile` under `N()`, and by the
+  inverse trigonometric functions under `evaluate()`. The call (`Random()`, a
+  function of the host) ran twice.
+- **Under `N()`, an operand is not read again after a later operand assigned one
+  of its variables** (part of CE-4466). With `x = 2^100`,
+  `LCM(x, Block(Assign(x, 9), 3)).N()` gave `9` and now gives `NaN`, as the
+  rounded value of `x` has no units digit. `ContinuedFraction` had the same
+  defect and now gives the terms of the first value, and `MatrixPower` with an
+  exponent of 1/2 no longer gives the root of the assigned matrix. A host
+  function declared `pure: false` can assign any variable, so a variable before
+  it in the same call is not read exactly: `LinearSolve(A, measure()).N()` with a
+  singular `A` stays unevaluated. A function that states its effects
+  (`() network -> list<number>`) does not have this limit.
+- **Under `N()`, a function reads its argument as it was before the body assigned
+  a variable of the argument.** With `f(p) = Block(Assign(a, 4), Floor(p))` and
+  `a = 3`, `f(a - 10^(-30)).N()` gave `3` and now gives `2`, as `evaluate()`
+  does.
+- **`digitGroup: 'lakh'` groups the digits of a number in twos after the last
+  three** (#723, contributed by
+  [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). `12345678` was
+  serialized as `12345\,678` and is now `1\,23\,45\,678`.
+- **`dmsFormat` keeps the minus sign of an angle between -1° and 0°** (#724,
+  contributed by [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). An
+  angle of -0.5° was serialized as `0°30'` and is now `-0°30'`.
+- **`dmsFormat` no longer writes 60 seconds** (#725, contributed by
+  [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). An angle of 9.999999°
+  was serialized as `9°59'60"` and is now `10°0'0"`. With
+  `angleNormalization: '0...360'`, an angle that rounds to 360° is now written
+  `0°0'0"`, not `360°0'0"`.
+
+- **A product of roots is multiplied out on the first evaluation** (#720, #721,
+  contributed by [enumeratio](https://github.com/enumeratio)). `∛2·∛5` gave
+  `Root(Multiply(2, 5), 3)` on the first `evaluate()` and `Root(10, 3)` on the
+  second, and now gives `Root(10, 3)` on the first. `3·∛12·∛18` is `18` on the
+  first. `3·∛2·∛y` alternated between `3·∛(2y)` and `3·∛2·∛y`, and is now always
+  `3·∛2·∛y`.
+- **A root of a product cancels with the product of the roots.**
+  `∛(16y) - 2∛(2y)` stayed a sum and is now `0`, and `∛(2y)/∛2` is now `∛y`.
 
 - **A typed declaration accepts a skipped `if` branch** (CE-4493). With
   `function h(v) { ln(v) }`, the check of
@@ -308,36 +433,6 @@
   (CE-4283). In a sum of two square roots, such as
   `Solve(a*sqrt(x) + sqrt(x + 5) == 5, x)`, the roots were those of the equation
   with no `a`. The equation now stays unevaluated.
-
-### Behavior Changes
-
-- **A structured compiled program prints a list computed from more than 100
-  elements as the interpreter does** (CE-4295): the first five elements, `...`,
-  and the last five. With `xs` a list of the integers from 1 to 110,
-  `print(insert(xs, 2, 5))` wrote every element in a program compiled with
-  `structured: true`, and now writes `[1,5,2,3,4,...,106,107,108,109,110]`. The
-  same applies to `deleteAt`, `replaceAt`, `partition`, `slidingWindow` and
-  `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
-  range. Use `print(listFrom(…))` to write every element.
-
-- **A structured compiled program prints a range inside a list, a tuple or a
-  record as `1..11`, as the interpreter does** (CE-4297). With
-  `function show(xs) { print(xs) }` and `let z = 1..11`, `show([z, z])` wrote
-  every element of both ranges in a program compiled with `structured: true`,
-  and now writes `[1..11,1..11]`. A range that a function reads from a list or a
-  record (`show(r[1])`) now prints its first and last elements. `print([z, z])`
-  and `print((1..11, 2))` did not compile, and now do. Not fixed: a `map` or a
-  `reverse` that comes from a function in a record still prints every element.
-
-- **`toString()` writes some quantities in another form** (CE-4257). The
-  reciprocal of a product of units has negative powers: `0.25 m^-1⋅s^-1`, not
-  `0.25 1/(m⋅s)`. A quantity whose unit has a root, or a power that is not an
-  integer, is a call: `quantity(2, sqrt(Hz))` and `quantity(2, m^(3/2))`, not
-  `2 sqrt(Hz)` and `2 m^(3/2)`. A root in a unit is `root(m, 3)`, not
-  `root(3)(m)`, and the unit `in` in a call is `inch`: `quantity(1/2, inch)`.
-
-- **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
-  (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
 
 ## 0.236.0 _2026-12-23_
 

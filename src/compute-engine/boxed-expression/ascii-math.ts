@@ -539,6 +539,8 @@ const OPERATORS: Record<
   // `Same`.
   Equal: ['==', 8],
   NotEqual: ['!=', 8],
+  ApproxEqual: ['~=', 8],
+  NotApproxEqual: ['!~=', 8],
   Same: ['===', 8],
   LessEqual: ['<=', 9],
   GreaterEqual: ['>=', 9],

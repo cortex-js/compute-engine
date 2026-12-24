@@ -21,6 +21,8 @@ import {
   hasFloatOperand,
 } from '../boxed-expression/float-result.js';
 import { flatten } from '../boxed-expression/flatten.js';
+import { exactOperandSource } from '../boxed-expression/exact-operand.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   checkArity,
   nonNumericOperandError,
@@ -1640,12 +1642,7 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
           // Only a pure operand: evaluating a call that is not pure again
           // (a host function that returns a new value at each call) would
           // call it a second time, and give the sinc of another value.
-          const raw =
-            isFunction(expression) &&
-            expression.nops === 1 &&
-            expression.op1.isPure === true
-              ? expression.op1
-              : x;
+          const raw = exactOperandSource(expression, 1, 0) ?? x;
           // Not at 0 (the evaluated operand): `sinc(0) = 1` below, where
           // sin(x)/x would be 0/0 — as when a bound index `n` is 0 in a sum.
           // `Sinc` does not depend on the angular unit: its operand is always
@@ -2760,7 +2757,7 @@ function trigFunction(
           constructibleValues(operator, x) ??
           (isFunction(expression) &&
           expression.nops === 1 &&
-          expression.op1.isPure
+          isTransitivelyPure(expression.op1)
             ? constructibleValues(operator, expression.op1)
             : undefined);
         if (a) return a;

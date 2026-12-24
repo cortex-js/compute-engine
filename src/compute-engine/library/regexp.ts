@@ -1,3 +1,4 @@
+import { registerResultStorage } from './machine-alternatives.js';
 import type { SymbolDefinitions, Expression } from '../global-types.js';
 import {
   isCharacter,
@@ -705,3 +706,5 @@ export const REGEXP_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+registerResultStorage([REGEXP_LIBRARY], { IsMatch: 'boolean' });

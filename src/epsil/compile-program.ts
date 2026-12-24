@@ -3,6 +3,7 @@
  * Each invocation owns its locals. The host supplies real inputs and
  * links the numerical, console and symbolic services the source needs.
  */
+import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog, ScalarProvider } from './machine-catalog.js';
 import { inputSlots } from './machine-scalar-boundary.js';
 import { writtenText } from '../common/program-names.js';
@@ -47,7 +48,12 @@ import {
 import { staticDiagnostics, type EffectSummary } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
-import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
+import type { Island } from './latex-islands.js';
+import {
+  parseEngineProgram,
+  programTreeSites,
+  type EpsilProgramSites,
+} from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
 import {
   hostPlan,
@@ -56,7 +62,7 @@ import {
   type HostCompilation,
 } from './machine-host.js';
 import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
-import type { NumericalSolve } from './machine-core-calls.js';
+import type { EquationServices } from './machine-core-calls.js';
 import { planWords } from './machine-words.js';
 import type { MachineSelection } from './machine-selection.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
@@ -71,9 +77,8 @@ import {
 
 type Values = Record<string, number>;
 type ProgramValue = SymbolicValue | string | string[];
-type Runtime = {
+type Runtime = EquationServices & {
   scalars?: ScalarProvider;
-  nSolve?: NumericalSolve;
   symbolic?: Partial<SymbolicServices>;
   print?: (value: number) => void;
   /** One formatted console line from a procedure. */
@@ -160,6 +165,7 @@ type ProgramOptions = {
 
 type StructuredOptions = {
   catalog?: ScalarCatalog;
+  listProviders?: ListProviders;
   experimentalWords?: boolean;
   inspectSelection?: boolean;
 };
@@ -191,6 +197,7 @@ function compileProgram(
     experimentalWords = false,
     inspectSelection = false,
     catalog,
+    listProviders,
   }: ProgramOptions & StructuredOptions & { structured?: boolean } = {}
 ): Compilation<unknown> {
   return compileUnit(
@@ -200,7 +207,7 @@ function compileProgram(
     undefined,
     structured,
     undefined,
-    { experimentalWords, inspectSelection, catalog }
+    { experimentalWords, inspectSelection, catalog, listProviders }
   );
 }
 
@@ -272,14 +279,14 @@ function compileUnit(
   cell: Cell | undefined,
   structured: boolean,
   host?: HostOptions,
-  { experimentalWords, inspectSelection, catalog }: StructuredOptions = {}
+  { experimentalWords, inspectSelection, catalog, listProviders }: StructuredOptions = {}
 ): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
   const ce = catalog?.engine() ?? new ComputeEngine({ precision: 'machine' });
   const names = Object.keys(inputs);
   for (const name of names) {
-    if ((host && ce.lookupDefinition(name)) || catalog?.has(name))
+    if ((host && ce.lookupDefinition(name)) || catalog?.reservesInput(name))
       return {
         kind: 'declined',
         message: 'An input shadows a library name.',
@@ -299,12 +306,53 @@ function compileUnit(
   const scalar = catalog?.planner(ce, names);
   let temporary: string | undefined;
   try {
-    const [parsed, diagnostics] = parseEpsil(source, undefined, {
-      isLibraryFunction: (name) =>
-        catalog?.has(name) || isUnownedLibraryFunction(ce, name),
-      typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
-    });
-    const sites = programTreeSites(ce, parsed, source, true);
+    const islands: Island[] = [];
+    // Host dependency analysis only tracks Epsil identifiers, so host
+    // programs keep the plain parser that rejects LaTeX islands.
+    const [parsed, diagnostics] =
+      structured && !host && !cell && !checkpoints
+        ? parseEngineProgram(
+            ce,
+            source,
+            { isLibraryFunction: (name) => !!catalog?.has(name) },
+            islands
+          )
+        : parseEpsil(source, undefined, {
+            isLibraryFunction: (name) =>
+              catalog?.has(name) || isUnownedLibraryFunction(ce, name),
+            typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
+          });
+    const sites = programTreeSites(ce, parsed, source, true, islands);
+    if (sites.islands && !diagnostics.some((d) => d.severity === 'error')) {
+      const { records } = sites.islands;
+      const invalid = records.find((i) => i.error);
+      if (invalid)
+        return {
+          kind: 'invalid',
+          message: invalid.error!,
+          range: invalid.range,
+        };
+      const unsupported = records.find(
+        (i) =>
+          i.unsupported ||
+          i.writes.length ||
+          i.reads.some((id) => {
+            const binding = sites.bindings[id];
+            return (
+              !binding ||
+              binding.kind === 'unresolved' ||
+              (binding.kind === 'library' && binding.name !== 'Pi') ||
+              binding.form === 'function'
+            );
+          })
+      );
+      if (unsupported)
+        return {
+          kind: 'declined',
+          message: 'Cannot compile this LaTeX expression.',
+          range: unsupported.range,
+        };
+    }
     let ast = resolveLibraryNames(parsed, source, ce);
     let reserved = new Set(sites.bindings.map((b) => b.name));
     if (cell && !diagnostics.some((d) => d.severity === 'error')) {
@@ -354,7 +402,8 @@ function compileUnit(
                   program,
                   order,
                   !!host,
-                  scalar
+                  scalar,
+                  listProviders
                 );
                 if (host) observation = hostPlan(plan, host);
                 const words =
@@ -395,7 +444,7 @@ function compileUnit(
       if (checkpoints)
         return decline('Structured programs do not support checkpoints.');
       if (!machine) return decline('Cannot prepare the program.');
-      const { code, logs, runtime, needsNSolve, scalarSites } = machine;
+      const { code, logs, runtime, equationServices, scalarSites } = machine;
       const run = twoStageRunner(
         createSysRuntime(),
         '',
@@ -416,12 +465,14 @@ function compileUnit(
           ...(machine.selection ? { selection: machine.selection } : {}),
           services: [
             ...(logs.length ? ['log'] : []),
-            ...(needsNSolve ? ['nSolve'] : []),
+            ...equationServices,
             ...(scalarSites.length ? ['scalars'] : []),
           ],
-          link({ log, check, nSolve, scalars }: Runtime = {}) {
-            if (needsNSolve && typeof nSolve !== 'function')
-              throw new TypeError('Expected an nSolve service.');
+          link({ log, check, nSolve, monicSolve, scalars }: Runtime = {}) {
+            const services = { nSolve, monicSolve };
+            for (const name of equationServices)
+              if (typeof services[name] !== 'function')
+                throw new TypeError('Expected a service for ' + name + '.');
             if (check)
               throw new TypeError(
                 'Compile with checkpoints to use this service.'
@@ -434,7 +485,7 @@ function compileUnit(
               run(values = {}) {
                 const slots = inputSlots(names, values, linked?.finite);
                 linked?.check();
-                return run(slots, write, runtime(nSolve, linked?.calls));
+                return run(slots, write, runtime(services, linked?.calls));
               },
             };
           },
@@ -957,6 +1008,8 @@ const NUMERICAL = new Set([
   'AddTo',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'LessEqual',
   'Greater',
   'GreaterEqual',

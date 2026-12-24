@@ -6,12 +6,8 @@ import {
   modularNullSpaceBasis,
 } from '../compute-engine/library/linear-algebra.js';
 import { isPrimeBigint } from '../compute-engine/numerics/primes.js';
-import { JS } from '../compute-engine/compilation/ir/print-js.js';
-import {
-  SYS_HELPERS,
-  createSysRuntime,
-  twoStageRunner,
-} from '../compute-engine/compilation/javascript-runtime.js';
+import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
+import { SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
 import { compile, type ComputeEngine } from '../compute-engine.js';
 
 export const tensors = new Set([
@@ -80,7 +76,8 @@ function rank(value: unknown): number {
  * entries because the result may be a scalar, vector or matrix. */
 export function machineTensors(
   engine: () => ComputeEngine,
-  required: ReadonlySet<string>
+  required: ReadonlySet<string>,
+  providers = standardListProviders
 ) {
   const vector = 'vector<real>';
   const matrix = 'matrix<real>';
@@ -99,15 +96,9 @@ export function machineTensors(
     }
   }
   const services: Record<string, (...args: Tensor[]) => unknown> = {};
-  if (required.has('Sort.numeric')) {
-    // Integer and real vectors use the same self-contained JS helper.
-    // Link it once without building a scratch engine for a fixed call.
-    services['Sort.numeric'] = twoStageRunner(
-      createSysRuntime(),
-      JS.helpers._sort,
-      ['xs'],
-      'return _sort(xs);'
-    );
+  for (const id of required) {
+    const provider = providers.create(id);
+    if (provider) services[id] = provider;
   }
   if (required.has('MatrixMultiply') || required.has('Dot')) {
     const products = [

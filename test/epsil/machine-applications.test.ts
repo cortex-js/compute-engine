@@ -34,9 +34,22 @@ describe('Standalone machine applications', () => {
   });
 });
 
-// Independent binary64 witnesses in the Phase G through I reports. These are failures
+// Independent binary64 witnesses in the Phase G through I and X reports. These are failures
 // of the original checks. Keep each label and value observable on both runs.
 const differences = {
+  'quantitative-finance': [
+    'half up: [2.68,2.67,-1,0.13]',
+    'exact cents: false',
+    'money format: ["$1,234,567.89.00000001490116","-$0.50","$1,000.00","€12.00"]',
+    'tvm exact inverse: -999.9999999999999',
+    'amortization last: {"k" -> 12, "interest" -> 4.28, "principal" -> 856.4200000000009, "balance" -> 0}',
+    'amortization total interest: 327.96000000000004',
+    'par bond: 100.00000000000009',
+    'mean return: -0.0010000000000000007',
+    'kelly even money: 0.19999999999999996',
+    'kelly exact: 0.32500000000000007',
+    'kelly continuous: 1.9999999999999996',
+  ],
   'pde-and-structures': [
     'FEM: f = 1, exact nodal values: [0.09375,0.12499999999999997,0.09374999999999999]',
     'FEM: f = x, exact nodal values: [0.0390625,0.062499999999999986,0.054687499999999986]',

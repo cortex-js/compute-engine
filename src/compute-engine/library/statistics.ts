@@ -49,6 +49,7 @@ import {
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import { exactOrder } from '../boxed-expression/compare.js';
+import { exactOperandSource } from '../boxed-expression/exact-operand.js';
 import { failedCellError } from '../boxed-expression/error-value.js';
 import {
   isFiniteWhenCounted,
@@ -176,18 +177,14 @@ function rangeClosedFormOfOperand(
   closedForm: (operand: Expression) => Expression | undefined
 ): Expression | undefined {
   if (ops.length !== 1) return undefined;
-  // The written operand is read only when it is pure. The evaluation of the
-  // operand has already run the effects of an impure bound
+  // The written operand is read only when it can be evaluated again. The
+  // evaluation of the operand has already run the effects of an impure bound
   // (`Range(1, next())`), and the closed form evaluates the bounds of the
   // written operand again, so it would run them a second time and read a
   // different value.
-  if (
-    numericApproximation &&
-    isFunction(expression) &&
-    expression.nops === 1 &&
-    expression.ops[0].isPure
-  ) {
-    const written = closedForm(expression.ops[0]);
+  if (numericApproximation) {
+    const source = exactOperandSource(expression, 1, 0);
+    const written = source === undefined ? undefined : closedForm(source);
     if (written !== undefined) return written;
   }
   return closedForm(ops[0]);

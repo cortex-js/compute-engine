@@ -1137,16 +1137,13 @@ function geodesicResidual(G: list, xs: list<symbol>, curve: list, s) -> list {
   let onCurve = [Rule(evaluate(xs[i]), curve[i]) for i in 1..n]
   let velocity = [D(evaluate(curve[i]), evaluate(s)) for i in 1..n]
   let acceleration = geodesicAcceleration(G, velocity)
-  // workaround (CE-3952): a comprehension returned from the function, whose
-  // body calls `replaceAll` with the local `onCurve`, can stay unevaluated;
-  // `listFrom` makes the list here.
-  listFrom([
+  [
     simplify(
       D(evaluate(curve[i]), evaluate(s), evaluate(s))
         - replaceAll(evaluate(acceleration[i]), onCurve)
     )
     for i in 1..n
-  ])
+  ]
 }
 
 // The sphere: theta'' = sin(theta) cos(theta) phi'^2 and

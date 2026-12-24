@@ -1372,6 +1372,8 @@ const WRITES = new Set([
 const ACCESSORS = new Set([
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Less',
   'LessEqual',
   'Greater',
@@ -1902,6 +1904,8 @@ function selectionSlot(text: string, lambda: MathJsonExpression) {
         'Mod',
         'Equal',
         'NotEqual',
+        'ApproxEqual',
+        'NotApproxEqual',
         'Greater',
         'GreaterEqual',
         'Less',

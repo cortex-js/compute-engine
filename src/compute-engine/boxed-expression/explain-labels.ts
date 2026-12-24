@@ -245,6 +245,11 @@ registerStepLabels({
 // ── Solve: algorithmic phase steps (`expr.explain('solve')`) ──
 //
 registerStepLabels({
+  'solve.read-values':
+    'Write the values of the symbols and functions that depend on the unknown',
+  'solve.congruence': 'Reduce the congruence to one residue of the unknown',
+  'solve.congruence-none':
+    'No solution: a common factor of the coefficient and the modulus does not divide the constant',
   'solve.move-terms': 'Move all terms to one side',
   'solve.simplify': 'Simplify the equation',
   'solve.apply-inverse': 'Apply the inverse function to both sides',
@@ -280,6 +285,10 @@ registerStepLabels({
     'No complete answer: the solver cannot decide whether a candidate is a solution',
   'solve.incomplete-no-roots':
     'No complete answer: the solver found no solution, and it cannot show that there is none',
+  'solve.incomplete-unread-value':
+    'No complete answer: the equation has a function that depends on the unknown, and the solver cannot read its definition',
+  'solve.incomplete-residue-class':
+    'No complete answer: the solver does not solve an equation that has a residue class',
   'solve.template': 'Solve the matched equation pattern',
   // System-of-equations phases
   'solve.system.eliminate': 'Eliminate a variable from the remaining equations',

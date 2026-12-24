@@ -737,6 +737,8 @@ const LAZY_VALUE_OPERATORS = new Set([
   'Or',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Less',
   'LessEqual',
   'Greater',

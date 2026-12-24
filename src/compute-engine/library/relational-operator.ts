@@ -32,6 +32,7 @@ import {
   isUnresolvedCollectionOperand,
   isTuple,
   isTupleOrTupleUnionShapedType,
+  tupleComponents,
 } from '../collection-utils.js';
 import { flatten } from '../boxed-expression/flatten.js';
 import {
@@ -88,6 +89,10 @@ import {
 } from '../boxed-expression/constraint-subject.js';
 import { hasExactSourceEntries } from '../boxed-expression/exact-argument-source.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import {
+  exactOperandUnderN,
+  readsSameAgain,
+} from '../boxed-expression/exact-operand.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
   isKindValue,
@@ -537,7 +542,13 @@ function exactPairAtNearTie(
   // An operand that is already an exact real number is its own exact value:
   // in a chain `a < b < c`, the middle operand is replaced by its exact
   // value for the first pair, and it is not evaluated again for the second.
-  const exactA = isExactRealLiteral(a) ? a : exactValueOrConstant(rawA);
+  // The first operand is not evaluated again when the second one has an
+  // effect that can change what it reads (`readsSameAgain()`).
+  const exactA = isExactRealLiteral(a)
+    ? a
+    : readsSameAgain([rawA, rawB], 0)
+      ? exactValueOrConstant(rawA)
+      : undefined;
   if (exactA === undefined) return undefined;
   const exactB = isExactRealLiteral(b) ? b : exactValueOrConstant(rawB);
   if (exactB === undefined) return undefined;
@@ -635,6 +646,10 @@ function chainKindOptions(
  * pairwise loop. `written` holds the two operands as written, for the
  * exact values of the kind values under `.N()`. */
 const CHAIN_PAIR_IS_FALSE = {
+  ApproxEqual: (ce: ComputeEngine) => (a: Expression, b: Expression) =>
+    approxEq(a, b, walkBudget(ce)) === false,
+  NotApproxEqual: (ce: ComputeEngine) => (a: Expression, b: Expression) =>
+    approxEq(a, b, walkBudget(ce)) === true,
   Equal:
     (_ce: ComputeEngine, numericApproximation: boolean | undefined) =>
     (
@@ -1284,6 +1299,51 @@ function decideNotEqual(
 }
 
 /**
+ * The verdict of `ApproxEqual` (`negate` false) or `NotApproxEqual` (`negate`
+ * true) over its evaluated operands. `chain` and `rawOps` are as for
+ * `decideEqual()`. Collections have the shapes of `Equal`: a list and a
+ * scalar thread, and two collections are compared as a whole.
+ */
+function decideApproxEqual(
+  ce: ComputeEngine,
+  rawOps: ReadonlyArray<Expression>,
+  chain: Expression[] | Expression,
+  numericApproximation: boolean | undefined,
+  negate = false
+): Expression | undefined {
+  if (!Array.isArray(chain)) return chain;
+  const ops = chain;
+  const op = negate ? 'NotApproxEqual' : 'ApproxEqual';
+  // Under `.N()`, exact operands are subtracted before they are rounded.
+  if (numericApproximation === true && rawOps.every(hasOnlyExactNumbers)) {
+    const exact = ce._fn(op, [...rawOps]).evaluate();
+    if (isDecided(exact)) return exact;
+  }
+  if (broadcastableComparisonOperands(ops)) {
+    const bc = broadcastComparison(ce, op, ops, numericApproximation);
+    if (bc) return bc;
+  }
+  const budget = walkBudget(ce);
+  let error: Expression | undefined;
+  let undecided = false;
+  for (let i = 1; i < ops.length; i++) {
+    const pair = [ops[i - 1], ops[i]];
+    const verdict = undecidedCollectionComparison(pair)
+      ? undefined
+      : approxEq(pair[0], pair[1], budget);
+    if (verdict === negate) return ce.False;
+    if (verdict === undefined) undecided = true;
+    else if (typeof verdict !== 'boolean') error ??= verdict;
+  }
+  // As in `failedCellComparison()`: a pair that the walk did not see could
+  // still decide the comparison.
+  if (error !== undefined && !budget.exhausted) return error;
+  return undecided || error !== undefined
+    ? inertRelation(ce, op, rawOps, ops)
+    : ce.True;
+}
+
+/**
  * Whether one of the evaluated operands `a` and `b` of an order comparison
  * may still be absent (`mayHoldRestriction()`): a restriction whose condition
  * is not decided, or a read such as `At(xs, i)` whose position is not known.
@@ -1516,19 +1576,12 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       // Under `.N()` the operands arrive as floats, whose digits after the
       // working precision are rounded, so their residues are not those of
       // the integers: `Congruent(2^2000, 4, 7).N()` gave False, and
-      // `Congruent(2^(3^20), 2, 7).N()` an internal error. When the three
-      // original operands are transitively pure, an inexact operand is
-      // read in its original form instead, as `.evaluate()` reads it. All
-      // three must be pure, because an operand that assigns a symbol
-      // (`Congruent(x, Assign(x, 1), 7)`) changes the value of its sibling
-      // between the first evaluation and a second one.
-      const originals =
-        numericApproximation &&
-        isFunction(expression) &&
-        expression.ops.length === ops.length &&
-        expression.ops.every((x) => isTransitivelyPure(x))
-          ? expression.ops
-          : undefined;
+      // `Congruent(2^(3^20), 2, 7).N()` an internal error. So an
+      // inexact operand is read in its original form, as `.evaluate()` reads
+      // it, when that gives the same value (`exactOperandUnderN()`): not when
+      // a later operand assigns a symbol that it reads
+      // (`Congruent(x, Assign(x, 1), 7)`).
+      //
       // The residue of `x` modulo `mAbs`, or the integer value of `x` when
       // `mAbs` is undefined. `toBigint` reads a concrete integer literal;
       // when it declines (e.g. `2^(3^20)`, whose value can't be
@@ -1553,10 +1606,10 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       // fallback when the exact value gives no residue.
       const readOperand = (i: number, mAbs?: bigint): bigint | null => {
         const x = ops[i];
-        const original = originals?.[i];
-        if (original === undefined || (isNumber(x) && x.isExact))
+        if (!numericApproximation || (isNumber(x) && x.isExact))
           return read(x, mAbs);
-        const exact = original.evaluate();
+        const exact = exactOperandUnderN(expression, ops.length, i);
+        if (exact === undefined) return read(x, mAbs);
         if (exact.isInteger === false) return null;
         const v = exact.isInteger === true ? read(exact, mAbs) : null;
         return v ?? read(x, mAbs);
@@ -2130,21 +2183,51 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   },
 
   ApproxEqual: {
-    description: 'Approximately-equal relation.',
+    description: [
+      'Approximate equality.',
+      'Two numbers are approximately equal when `Chop(a - b)` is 0: the real and the imaginary part of the difference are at most the tolerance of the engine (1e-10 by default).',
+      'Two lists or two tuples are approximately equal when they have the same length and corresponding elements are approximately equal.',
+    ],
+    examples: [
+      'ApproxEqual(0.1 + 0.2, 0.3)',
+      'ApproxEqual([1, 2], [1, 2 + 1e-12])',
+    ],
     complexity: 11100,
-    signature: '(any, any*) -> boolean',
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
+    broadcastExemptions: ['whole-collection-compare'],
+    // As for `Equal`: a `NaN` or an absent operand makes it `False`.
+    missingBehavior: 'handle',
+    type: (ops, { engine }) =>
+      BoxedType.forResult(comparisonResultType(ops), engine._typeResolver),
+    lazy: true,
+    operands: everyOperand(VALUE_ROLE),
     canonical: (args, { engine: ce }) =>
       canonicalRelational(ce, 'ApproxEqual', args),
-    evaluate: (ops, { engine: ce }) => evaluateApproxChain(ops, ce),
-  },
+    ...chainedRelationHandlers('ApproxEqual', decideApproxEqual),
+  } as OperatorDefinition,
 
   NotApproxEqual: {
-    description: 'Negated approximately-equal relation.',
-    signature: '(any, any*) -> boolean',
+    description: [
+      'Negated approximate equality.',
+      'In a chain, each adjacent pair is tested.',
+    ],
+    examples: ['NotApproxEqual(1, 1.001)'],
+    signature: '(broadcastable<any>, broadcastable<any>*) -> boolean',
+    broadcastExemptions: ['whole-collection-compare'],
     complexity: 11100,
+    missingBehavior: 'handle',
+    type: (ops, { engine }) =>
+      BoxedType.forResult(comparisonResultType(ops), engine._typeResolver),
+    lazy: true,
+    operands: everyOperand(VALUE_ROLE),
     canonical: (args, { engine: ce }) =>
-      ce._fn('Not', [canonicalRelational(ce, 'ApproxEqual', args)]),
-  },
+      canonicalRelational(ce, 'NotApproxEqual', args),
+    // Only a chain with an impure middle operand is evaluated here. The
+    // canonical form of the others is `Not(ApproxEqual(…))`.
+    ...chainedRelationHandlers('NotApproxEqual', (ce, rawOps, chain, n) =>
+      decideApproxEqual(ce, rawOps, chain, n, true)
+    ),
+  } as OperatorDefinition,
 
   ApproxNotEqual: {
     description: 'Approximately-not-equal relation.',
@@ -2676,7 +2759,7 @@ function failedCellComparison(
   negate: boolean
 ): Expression | 'undecided' | undefined {
   if (!ops.some(holdsFailedCell)) return undefined;
-  const budget: WalkBudget = { left: ce.maxCollectionSize, exhausted: false };
+  const budget = walkBudget(ce);
   let error: Expression | undefined;
   let undecided = false;
   for (let i = 1; i < ops.length; i++) {
@@ -2698,10 +2781,14 @@ function failedCellComparison(
   return ce.True;
 }
 
-/** The pairs of elements that the walks of one `failedCellComparison()`
- * may still compare, and whether a walk stopped because there were none
+/** The pairs of elements that the walks of one `failedCellComparison()` or
+ * one `decideApproxEqual()` may still compare, and whether a walk stopped because there were none
  * left. */
 type WalkBudget = { left: number; exhausted: boolean };
+
+function walkBudget(ce: ComputeEngine): WalkBudget {
+  return { left: ce.maxCollectionSize, exhausted: false };
+}
 
 /** True when `x` is a collection that holds a failed cell. */
 function holdsFailedCell(x: Expression): boolean {
@@ -2919,43 +3006,139 @@ function hasOnlyExactNumbers(x: Expression): boolean {
 }
 
 /**
- * Check if two expressions are approximately equal, i.e. their numeric
- * values differ by at most `ce.tolerance`.
- * Returns `true`, `false`, or `undefined` if the comparison can't be made.
+ * Whether `Chop(a - b)` is 0 at the engine's tolerance, for two evaluated
+ * operands. `undefined` when the comparison can't be made.
+ *
+ * Two indexed collections, or two tuples, are compared element by element: one
+ * pair that is `false` decides, also when another pair is undecided. Otherwise
+ * the verdict is the error of the first failed cell that the walk meets. `NaN`,
+ * `Nothing` and an absent operand are `false`, as for `Equal`. So are two equal
+ * infinities, whose difference is `NaN`.
  */
-function approxEq(a: Expression, b: Expression): boolean | undefined {
+function approxEq(
+  a: Expression,
+  b: Expression,
+  budget: WalkBudget
+): boolean | Expression | undefined {
   const ce = a.engine;
+  if (isAbsentScalarSymbol(a) || isAbsentScalarSymbol(b)) return false;
+  if (isLibraryNothing(a) || isLibraryNothing(b)) return false;
+  if ((isNumber(a) && a.isNaN) || (isNumber(b) && b.isNaN)) return false;
+
+  const [ta, tb] = [tupleComponents(a), tupleComponents(b)];
+  const isList = (x: Expression) => x.isIndexedCollection && !isTextAtom(x);
+  const [la, lb] = [!ta && isList(a), !tb && isList(b)];
+  // A failed cell, whatever is at the same position on the other side.
+  for (const [x, parts] of [
+    [a, ta],
+    [b, tb],
+  ] as const)
+    if (!x.isValid && !parts && !x.isCollection) return failedCellError(x);
+  if (ta || tb || la || lb) {
+    if (ta && tb)
+      return (
+        ta.length === tb.length && approxEqElements(ta, tb, ta.length, budget)
+      );
+    if (la && lb) {
+      const [ca, cb] = countsForComparison(a, b);
+      if (ca === undefined || cb === undefined) return undefined;
+      if (ca !== cb) return false;
+      if (!Number.isFinite(ca)) return undefined;
+      // The elements of two `List` nodes are in memory: only a walk that
+      // computes elements counts against the budget.
+      const stored = isFunction(a, 'List') && isFunction(b, 'List');
+      return approxEqElements(a.each(), b.each(), Number(ca), budget, !stored);
+    }
+    // A tuple is not a list, and neither is a number.
+    if ((ta || la) && (tb || lb)) return false;
+    return isNumber(a) || isNumber(b) ? false : undefined;
+  }
+
+  // Two exact values are subtracted before any rounding: `10^200 + π` and
+  // `10^200` differ past the working precision.
+  if (isNumber(a) && isNumber(b)) {
+    const verdict = isChopped(ce, a.sub(b));
+    if (verdict !== undefined) return verdict;
+  } else if (
+    a.type.matches('number') &&
+    b.type.matches('number') &&
+    hasOnlyExactNumbers(a) &&
+    hasOnlyExactNumbers(b)
+  ) {
+    const verdict = isChopped(ce, a.sub(b).evaluate().N());
+    if (verdict !== undefined) return verdict;
+  }
+
   // An operand with unknowns cannot numericize, so the `isNumber` test below
   // would reject it after an unbounded (exponential, for nested user-function
   // applications) traversal.
   if (a.unknowns.length > 0 || b.unknowns.length > 0) return undefined;
   const aN = a.N();
   const bN = b.N();
-
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
+  return isChopped(ce, aN.sub(bN));
+}
 
-  const diff = aN.sub(bN);
-  if (!isNumber(diff)) return undefined;
-
-  const n = diff.numericValue;
+/** Whether the real and the imaginary part of the number `x` both chop to 0.
+ * `undefined` when `x` is not a number literal. */
+function isChopped(ce: ComputeEngine, x: Expression): boolean | undefined {
+  if (!isNumber(x)) return undefined;
+  const n = x.numericValue;
   if (typeof n === 'number') return ce.chop(n) === 0;
-  return n.isZeroWithTolerance(ce.tolerance);
+  const re = n.bignumRe;
+  const im = n.bignumIm;
+  return (
+    (re === undefined ? ce.chop(n.re) : ce.chop(re)) === 0 &&
+    (im === undefined ? ce.chop(n.im) : ce.chop(im)) === 0
+  );
+}
+
+/** `approxEq()` of the elements of two sequences of `count` elements. The
+ * pairs count against `budget` when `counted` is true. */
+function approxEqElements(
+  xs: Iterable<Expression>,
+  ys: Iterable<Expression>,
+  count: number,
+  budget: WalkBudget,
+  counted = false
+): boolean | Expression | undefined {
+  let undecided = false;
+  let error: Expression | undefined;
+  const itX = xs[Symbol.iterator]();
+  const itY = ys[Symbol.iterator]();
+  for (let i = 0; i < count; i++) {
+    if (counted && --budget.left < 0) budget.exhausted = true;
+    if (budget.exhausted) return undefined;
+    const [x, y] = [itX.next(), itY.next()];
+    // A collection can know its count and have no computable elements.
+    if (x.done || y.done) return undefined;
+    const pair = approxEq(x.value, y.value, budget);
+    if (pair === false) return false;
+    if (pair === undefined) undecided = true;
+    else if (pair !== true) error ??= pair;
+  }
+  if (budget.exhausted) return undefined;
+  return error ?? (undecided ? undefined : true);
 }
 
 /**
  * Evaluate a chain of approximately-equal comparisons:
- * `a ≈ b ≈ c` means `a ≈ b` and `b ≈ c`.
+ * `a ≈ b ≈ c` means `a ≈ b` and `b ≈ c`. These operators compare numbers only:
+ * a list or a tuple leaves the chain unevaluated.
  */
 function evaluateApproxChain(
   ops: ReadonlyArray<Expression>,
   ce: ComputeEngine
 ): Expression | undefined {
   if (ops.length < 2) return ce.True;
+  if (ops.some((op) => op.isCollection || tupleComponents(op)))
+    return undefined;
+  const budget = walkBudget(ce);
   let prev = ops[0];
   for (let i = 1; i < ops.length; i++) {
-    const result = approxEq(prev, ops[i]);
+    const result = approxEq(prev, ops[i], budget);
     if (result === false) return ce.False;
-    if (result === undefined) return undefined;
+    if (result !== true) return undefined;
     prev = ops[i];
   }
   return ce.True;
@@ -2972,6 +3155,8 @@ const CHAINABLE_COMPARISON = new Set([
   'Equal',
   'NotEqual',
   'IdenticallyEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
 ]);
 
 function canonicalRelational(
@@ -3022,6 +3207,8 @@ function buildComparison(
   if (operator === 'Greater') return ce._fn('Less', [...terms].reverse());
   if (operator === 'GreaterEqual')
     return ce._fn('LessEqual', [...terms].reverse());
+  if (operator === 'NotApproxEqual' && terms.length <= 2)
+    return ce._fn('Not', [ce._fn('ApproxEqual', terms)]);
   return ce._fn(operator, terms);
 }
 
@@ -3029,8 +3216,8 @@ function buildComparison(
  * Canonicalize an n-ary comparison.
  *
  * A same-operator chain stays n-ary (`1 < 2 < 3` → `Less(1, 2, 3)`), except
- * `NotEqual`, which is decomposed into an `And` of its adjacent pairs. A
- * chain that mixes operators (`a ≤ b > c`) reaches this function already
+ * `NotEqual` and `NotApproxEqual`, which are decomposed into an `And` of their
+ * adjacent pairs. A chain that mixes operators (`a ≤ b > c`) reaches this function already
  * split by the parser into an `And` of its links, so each link is
  * canonicalized on its own. An operand that is itself a comparison is a
  * term, not a continuation of the chain:
@@ -3055,9 +3242,9 @@ function canonicalComparisonChain(
   // left to right, and decides the adjacent pairs. The test follows the
   // values that a middle operand reads (`isTransitivelyPure`): a symbol whose
   // stored value is `Random()` is pure to `isPure`, but each read of it
-  // draws.
+  // draws. `NotApproxEqual` follows the same rule.
   if (
-    operator === 'NotEqual' &&
+    (operator === 'NotEqual' || operator === 'NotApproxEqual') &&
     terms.length > 2 &&
     terms.slice(1, -1).every((t) => isTransitivelyPure(t))
   )

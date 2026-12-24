@@ -219,20 +219,15 @@ function settledList(
  *  (`withFunctions()`): the code holds the body of each one at each call. */
 const MAX_FIELD_FUNCTIONS = 16;
 
-/** `records`: the target holds records (JavaScript, the `bigint` mode
- *  included, not the interval mode). Elsewhere a constructor declines and a
- *  `Tuple` or a `List` of several lanes is lowered as before (user
- *  decision Q3 of the plan of CE-1652). `javascript`: the default mode of
- *  JavaScript, which also holds an opaque field and a table of rows.
- *  `vectors`: the target holds the records of a nominal tuple type of two
- *  to four real or integer numbers (`type P2 = tuple<x: real, y: real>`, a
- *  pixel) and no other (GLSL in the default mode, where such a record is a
- *  `vec2` to a `vec4`). */
+/** Records, on a target that holds them (`Capabilities.records`). Elsewhere a
+ *  constructor declines and a `Tuple` or a `List` of several lanes is lowered
+ *  as before (user decision Q3 of the plan of CE-1652). An opaque field and a
+ *  table of rows also need `fullRuntime`. With `shaderInputs`, the target
+ *  holds the records of a nominal tuple type of two to four real or integer
+ *  numbers (`type P2 = tuple<x: real, y: real>`, a pixel) and no other: such
+ *  a record is a `vec2` to a `vec4`. */
 export function recordLowering(
   cx: Lowering,
-  javascript: boolean,
-  vectors = false,
-  records = javascript,
   recordList?: (op: Expression, d: Type) => V | undefined
 ) {
   const { b, type, tuples } = cx;
@@ -246,7 +241,7 @@ export function recordLowering(
   // Neither a tuple mark nor an opaque field proves a numeric row.
   const tableLane = (t: FieldType): 'real' | 'integer' | undefined => {
     if (
-      !javascript ||
+      !cx.can.fullRuntime ||
       !isRecord(t) ||
       t.names ||
       t.nominal ||
@@ -298,7 +293,10 @@ export function recordLowering(
     // A positional result can carry a matrix as numeric rows, just as a
     // dictionary does. No length of the callee appears in the field type.
     const tuple =
-      javascript && isFunction(e, 'Tuple') && !nominal && !fields.length;
+      cx.can.fullRuntime &&
+      isFunction(e, 'Tuple') &&
+      !nominal &&
+      !fields.length;
     if (tuple)
       values = values.map((v) => (cx.freeMatrix(v) ? cx.rowsOfMatrix(v) : v));
     const types = values.map((v, k): FieldType => {
@@ -307,7 +305,7 @@ export function recordLowering(
       if (
         t.lane === 'rows' &&
         !(
-          (tuple || (javascript && head === 'Dictionary')) &&
+          (tuple || (cx.can.fullRuntime && head === 'Dictionary')) &&
           cx.rowsElements.has(v)
         )
       )
@@ -408,7 +406,7 @@ export function recordLowering(
     tuple: boolean,
     known = false
   ): V | undefined =>
-    !records || fitsList(elements, tuple)
+    !cx.can.records || fitsList(elements, tuple)
       ? undefined
       : make(
           e,
@@ -495,12 +493,12 @@ export function recordLowering(
    *  `nothing`. */
   const construct = (e: Fn): V => {
     const c = recordConstructor(e)!;
-    if (!records && !vectors)
+    if (!cx.can.records && !cx.can.shaderInputs)
       decline(
         e,
         `a value of the type \`${keyName(c.nominal)}\`, a record: records compile on javascript only`
       );
-    if (!records) {
+    if (!cx.can.records) {
       const why = notVector(c);
       if (why !== undefined)
         decline(
@@ -516,7 +514,8 @@ export function recordLowering(
       // opaque on JavaScript (`FieldType`): it holds the value of a few
       // lanes (`opaqueLane()`), whichever it is, and two records whose
       // values there differ are one type.
-      const opaque = javascript && typeof d === 'object' && d.kind === 'union';
+      const opaque =
+        cx.can.fullRuntime && typeof d === 'object' && d.kind === 'union';
       if (isSymbol(op, 'Nothing')) {
         if (!isSubtype('nothing', d))
           decline(op, `${what}: Nothing, not \`${engineTypeToString(d)}\``);
@@ -645,7 +644,7 @@ export function recordLowering(
     copies?: (key: string) => boolean,
     callback?: (literal: Fn) => V | undefined
   ): V => {
-    if (!records)
+    if (!cx.can.records)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tagged = isString(e.get('__tag'));
     if (tagged && e.hasKey('re') && e.hasKey('im'))
@@ -668,7 +667,7 @@ export function recordLowering(
         return cx.emptyList(x, 'real');
       return copies?.(e.keys[k])
         ? copying(x, () => cx.value(cx.initializer(x))!)
-        : javascript && !tagged
+        : cx.can.fullRuntime && !tagged
           ? cx.wholeRows(cx.initializer(x))
           : cx.value(cx.initializer(x))!;
     });
@@ -699,7 +698,7 @@ export function recordLowering(
     names: readonly string[],
     values: V[]
   ): V => {
-    if (!records)
+    if (!cx.can.records)
       decline(e, 'a dictionary, a record: records compile on javascript only');
     const tag = names.indexOf('__tag');
     if (
@@ -774,7 +773,7 @@ export function recordLowering(
       )
         return true;
       if (
-        !javascript ||
+        !cx.can.fullRuntime ||
         marked ||
         have === undefined ||
         !isSubtype(have, 'list')
@@ -839,7 +838,7 @@ export function recordLowering(
     def: TupleType
   ): V => {
     const what = `a value of the type \`${keyName(d.nominal)}\``;
-    if (!records)
+    if (!cx.can.records)
       decline(e, `${what}, a record: records compile on javascript only`);
     if (sumVariantInfo(e.engine, d.type) !== undefined)
       decline(e, `${what}, a variant of a sum`);
@@ -1023,7 +1022,7 @@ export function recordLowering(
       if (type(i).lane === 'string' && !type(i).shape.length) {
         const lane = dictionaryLane(t);
         if (lane) return b.op('lookup.' + lane, [r, i], scalarType(lane));
-        if (javascript) {
+        if (cx.can.fullRuntime) {
           const result = lookupVariant(
             t,
             t.fields?.length === 0

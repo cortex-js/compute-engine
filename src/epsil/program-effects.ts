@@ -241,6 +241,8 @@ return _ => ${plan.code};
         'Subtract',
         'Equal',
         'NotEqual',
+        'ApproxEqual',
+        'NotApproxEqual',
         'Less',
         'LessEqual',
         'Greater',

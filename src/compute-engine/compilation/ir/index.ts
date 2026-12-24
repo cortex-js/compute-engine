@@ -25,6 +25,7 @@ import {
   lower,
 } from './lower.js';
 import { UNSUPPORTED_MODE } from './lower-context.js';
+import { capabilitiesOf } from './capabilities.js';
 import {
   readsOnly,
   searchNeedle,
@@ -1378,7 +1379,8 @@ export function sliceProgram(
   const profile = TARGETS[options.target];
   const bigint = options.mode === 'bigint';
   const interval = options.mode === 'interval';
-  if ((bigint || interval) && options.target !== 'javascript')
+  const can = capabilitiesOf(options.target, options.mode);
+  if (can === undefined)
     throw new Decline(
       'program',
       `the ${options.mode} mode on ${options.target}`,
@@ -1393,16 +1395,11 @@ export function sliceProgram(
   let attempted = false;
   const lowering = {
     fold: options.constantFold,
-    mode: options.mode,
+    can,
     // The interval mode writes no NaN test of the budget (NaN reads as
     // `empty`, no value): a loop of more passes refuses to start
     // (`printInterval()`).
     iterationBudget: interval ? undefined : options.iterationBudget,
-    runtimeLengths: profile.runtimeLengths,
-    javascript: options.target === 'javascript' && !interval,
-    glsl: options.target === 'glsl',
-    closedIntegrals: !interval,
-    quadrature: options.target === 'javascript',
     // Not past the `iterationBudget`: such a loop is NaN, or refuses to
     // start in the interval mode. Not in the complex mode, where a real
     // term of a constant index is in a loop a complex one.

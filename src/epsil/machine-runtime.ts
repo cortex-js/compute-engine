@@ -1,3 +1,4 @@
+import { MachinePolynomial } from './machine-polynomials.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
@@ -21,6 +22,7 @@ import {
   variance,
 } from '../compute-engine/numerics/statistics.js';
 import { ComputeEngine } from '../compute-engine.js';
+import { DEFAULT_TOLERANCE } from '../compute-engine/numerics/numeric.js';
 import {
   MachineDistribution,
   machineDistributions,
@@ -84,6 +86,8 @@ function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
 function equal(a: unknown, b: unknown): boolean {
+  if (a instanceof MachinePolynomial) return a.same(b);
+  if (b instanceof MachinePolynomial) return false;
   if (a instanceof MachineColor || b instanceof MachineColor)
     return (
       a instanceof MachineColor &&
@@ -139,6 +143,47 @@ function equal(a: unknown, b: unknown): boolean {
   );
 }
 
+// The numerical test of ApproxEqual: each part of the difference chops to 0.
+// Two lists or two tuples compare their elements. NaN and an absent value
+// are not close to anything. A pair of other values is undecided: the engine
+// leaves it unevaluated, unless another pair of elements is not close.
+function approximately(tolerance: number) {
+  function verdict(a: unknown, b: unknown): boolean | undefined {
+    if (typeof a === 'number' && typeof b === 'number')
+      return Math.abs(a - b) <= tolerance;
+    if (a === undefined || a === null || b === undefined || b === null)
+      return false;
+    if (Number.isNaN(a) || Number.isNaN(b)) return false;
+    // The engine does not compare constructor values.
+    if (kind(a) !== undefined || kind(b) !== undefined) return undefined;
+    if ((list(a) && list(b)) || (isTuple(a) && isTuple(b))) {
+      if (a.length !== b.length) return false;
+      let result: boolean | undefined = true;
+      for (const [i, x] of a.entries()) {
+        const pair = verdict(x, b[i]);
+        if (pair === false) return false;
+        if (pair === undefined) result = undefined;
+      }
+      return result;
+    }
+    const [x, y] = [a, b].map((v) => list(v) || isTuple(v));
+    if (x && y) return false;
+    const [p, q] = [a, b].map(
+      (v) => typeof v === 'number' || v instanceof Complex
+    );
+    if ((x && q) || (y && p)) return false;
+    if (!p || !q) return undefined;
+    const d = new Complex(a as number | Complex).sub(b as number | Complex);
+    return Math.abs(d.re) <= tolerance && Math.abs(d.im) <= tolerance;
+  }
+  return (a: unknown, b: unknown): boolean => {
+    const result = verdict(a, b);
+    if (result === undefined)
+      throw new TypeError('Expected numbers to compare.');
+    return result;
+  };
+}
+
 // Pattern pins, captures and grouping always compare whole values.
 // Language equality maps only a list paired with a scalar.
 function comparison(
@@ -147,6 +192,8 @@ function comparison(
 ) {
   function apply(a: unknown, b: unknown): unknown {
     if (!list(a) && !list(b)) return test(a, b);
+    // `nothing` is not a scalar to pair with each element of a list.
+    if (equality && (a === null || b === null)) return test(a, b);
     const whole =
       equality &&
       typeof a === 'object' &&
@@ -294,6 +341,7 @@ function text(x: unknown, inView = false): string {
   const nested = (v: unknown) => nestedText(v, inView);
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
+  if (x instanceof MachinePolynomial) return x.toString();
   if (x instanceof MachineColor) return x.toString();
   if (x instanceof Quantity) return quantityText(text(x.value), x.unit);
   if (x instanceof MachineCharacter) return x.value;
@@ -551,8 +599,10 @@ function bitFold(fn: (x: number, y: number) => number) {
 
 export function machineRuntime(
   math = machineMath(new ComputeEngine({ precision: 'machine' })),
-  distinguishCharacters = false
+  distinguishCharacters = false,
+  tolerance = DEFAULT_TOLERANCE
 ) {
+  const close = approximately(tolerance);
   const { machineLists, machineGrouping } = distinguishCharacters
     ? characterCollections
     : ordinaryCollections;
@@ -1060,6 +1110,8 @@ export function machineRuntime(
     chainAnd: comparison((x, y) => condition(x) && condition(y)),
     Equal: comparison(equal, true),
     NotEqual: comparison((x, y) => !equal(x, y), true),
+    ApproxEqual: comparison(close, true),
+    NotApproxEqual: comparison((x, y) => !close(x, y), true),
     Less: comparison((x, y) => ordered(x) < ordered(y)),
     Greater: comparison((x, y) => ordered(x) > ordered(y)),
     LessEqual: comparison((x, y) => ordered(x) <= ordered(y)),

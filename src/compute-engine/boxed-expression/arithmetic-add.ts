@@ -1311,6 +1311,10 @@ export class Terms {
     coef: NumericValue[];
     term: Expression;
     original?: Expression;
+    /** The coefficient and the term as given, when `term` is the split form
+     * of a root (`splitNumericRoot()`). The constructor restores them when no
+     * like term was found. */
+    unsplit?: { coef: NumericValue; term: Expression };
   }[] = [];
   /** The indexes in `terms` of the entries whose `term` has a given hash, in
    * increasing order. `find` reads only the entries with the hash of its
@@ -1468,6 +1472,13 @@ export class Terms {
       // rational and a radical. We need to sum them separately.
       nvSum(ce, numericValues).forEach((x) => this._add(x, ce.One));
     }
+
+    // A root that merged with no other term is kept as it was given
+    for (const x of this.terms) {
+      if (x.unsplit === undefined || x.coef.length !== 1) continue;
+      x.coef = [x.unsplit.coef];
+      x.term = x.unsplit.term;
+    }
   }
 
   private _add(
@@ -1526,6 +1537,16 @@ export class Terms {
     if (isNumber(term))
       [coef, term] = normalizeRadicalSplit(this.engine, coef, term);
 
+    // `∛(2y)` and `∛2·∛y` are like terms: a product of roots has the split
+    // form, so the root is compared in that form.
+    let unsplit: { coef: NumericValue; term: Expression } | undefined;
+    const split = splitNumericRoot(term);
+    if (split !== undefined) {
+      unsplit = { coef, term };
+      coef = coef.mul(split[0], this.engine.precision);
+      term = split[1];
+    }
+
     // Try to find a like term, i.e. if "2x", look for "x". A term that draws
     // (`Random()`, a call of a function with the `random` effect) is not
     // merged with a like term: two draws are two independent values, and
@@ -1540,7 +1561,7 @@ export class Terms {
 
     // This is a new term: just add it
     console.assert(!isNumber(term) || term.isExact);
-    this.push({ coef: [coef], term, original });
+    this.push({ coef: [coef], term, original, unsplit });
   }
 
   /** Add an entry at the end of `terms`, and record its index in `index`. */
@@ -1548,6 +1569,7 @@ export class Terms {
     coef: NumericValue[];
     term: Expression;
     original?: Expression;
+    unsplit?: { coef: NumericValue; term: Expression };
   }): void {
     const h = entry.term.hash;
     const bucket = this.index.get(h);
@@ -1803,6 +1825,36 @@ function exactSplit(
   )
     return [coef, rest];
   return [ce._numericValue(1), term];
+}
+
+/**
+ * The coefficient and the rest of a root, or of a fractional power, of a
+ * product with a numeric factor, with that factor under its own root:
+ * `∛(2y)` is `∛2·∛y`, and `∛(16y)` is `2·∛2·∛y`. This is the form that
+ * `Product` gives to the root as a factor of a product. `undefined` when
+ * `term` is not such a root, or when it cannot be split exactly.
+ */
+function splitNumericRoot(
+  term: Expression
+): [NumericValue, Expression] | undefined {
+  if (!isFunction(term, 'Root') && !isFunction(term, 'Power')) return undefined;
+  if (callsLibraryReplacement(term, term.operator)) return undefined;
+  const base = term.op1;
+  if (!isFunction(base, 'Multiply') && !isFunction(base, 'Divide'))
+    return undefined;
+  const numbers = base.ops.filter((x) => isNumber(x));
+  if (!numbers.some((x) => x.isExact)) return undefined;
+  // `∛(i·x)` is not `∛i·∛x` for a negative `x`
+  if (numbers.some((x) => x.isComplex)) return undefined;
+  if (!isNumber(term.op2) || !term.op2.isExact) return undefined;
+  if (isFunction(term, 'Power') && term.op2.isInteger !== false)
+    return undefined;
+  if (!isMergeable(term) || !term.type.matches('number')) return undefined;
+  // The product with the number literal `1` goes through `Product`
+  const [coef, rest] = term.mul(term.engine.One).toNumericValue();
+  if (!(coef instanceof ExactNumericValue) || rest.isSame(term))
+    return undefined;
+  return [coef, rest];
 }
 
 /**

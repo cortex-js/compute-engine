@@ -608,7 +608,6 @@ function union(ds: DisjointSets, a: integer, b: integer) -> boolean {
 function kruskal(g: Graph) -> list<Edge> {
   let ds = disjointSets(g.n)
   let byWeight = sort(g.edges, (a, b) => a.w < b.w)
-  // The filter has an effect, so list it here: a returned value stays lazy
   filter(byWeight, e => union(ds, e.u, e.v))
 }
 

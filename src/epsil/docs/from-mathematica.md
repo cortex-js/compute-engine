@@ -87,7 +87,8 @@ such as `x == y`, which you can hand to `solve`. Like Wolfram's `SameQ`,
 Unlike Wolfram's `Equal`, `==` has no tolerance: two floats are equal only
 when they have the same value at the working precision, so
 `1e-11 == 1e-12` is `false` and `1e-11 > 1e-12` is `true`. To compare two
-computed values within a tolerance, write `abs(a - b) < eps`.
+computed values within the absolute tolerance `1e-10`, write `a ~= b`
+(or `a ≈ b`). For another tolerance, write `abs(a - b) < eps`.
 
 One caveat for Wolfram users: `SameQ[1, 1.]` is `False` there, because `1` and
 `1.` are different *kinds* of number. In Epsil `1 === 1.0` is `True` — the

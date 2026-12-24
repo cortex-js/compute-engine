@@ -333,7 +333,386 @@ cover entry and scalar service boundaries only. The adapter does not
 interrupt blocking handlers. Built-in replacements, extending an existing
 standard-library definition in place, computed arguments, named arguments
 and automatic spelling aliases remain outside this first contract.
-Sort still uses its Phase W route pending migration.
+
+## Gate 2 implementation
+
+The [collections table](../../src/compute-engine/library/collections.ts)
+registers the numeric Sort alternative beside its definitions. The
+[loader](../../src/compute-engine/library/library.ts) captures the
+[registration](../../src/compute-engine/library/machine-alternatives.ts)
+at installation and associates it with the actual operator when that
+operator materializes. A copied definition or a new binding with the
+same spelling cannot inherit the registration.
+
+For a direct positional call, [service planning](../../src/epsil/machine-services.ts)
+checks the supplied arity, the bound library definition and each argument's
+representation. A dense real list requires both a checked element type
+and evidence of dense storage. The [JavaScript provider](../../src/compute-engine/compilation/javascript-list-providers.ts)
+uses the shared IR's stable sorting helper. It accepts only the registered
+contract object. The ordinary Sort service still handles text, tuples,
+callbacks and calls without storage evidence. Qualified module calls
+retain their existing admission rules.
+
+The [integration tests](../../test/epsil/machine-sort.test.ts) install a
+fresh standard operator on the same build, with no general service entry.
+It reuses the numeric implementation and slot. When evidence is missing
+it declines. A semantic refusal still blocks selection even if an
+implementation exists. This first registration used one list contract
+and a fixed set of providers.
+
+Compared with `30c37c54a`, both arithmetic profiles selected the same
+five numeric and 60 general Sort services across the application corpus.
+Of 42 single-file programs, 26 compiled, 25 completed twice and ten
+passed all checks. The existing substitution error in optimization
+remained. Twelve declined and four were invalid. Two further applications
+require module linking. Selections, services, diagnostics, results and
+logs matched the baseline. Generated code also matched with the clock
+held fixed for the calendar program's `#time` literal.
+
+## Gate 3 implementation
+
+The private structured compiler accepts a [list provider set](../../src/compute-engine/compilation/javascript-list-providers.ts)
+per compilation. It defaults to the standard set, as do the host paths.
+An extension can add a provider to a copy or supply a separate set.
+The selected implementation must share the exact frozen contract object
+installed with the library. Qualified implementation IDs distinguish
+these slots from general services. Selection checks alternatives in
+order. If a provider is absent, another candidate can qualify. If the
+selected factory supplies no function, preparation fails before entry.
+
+List ABI 1 describes synchronous, dependency-free, pure kernels over
+dense real arrays. Each retained factory runs once during artifact
+preparation. All links and runs share its stateless kernel. It must
+neither mutate nor retain inputs. It must return a machine number or
+a fresh dense numeric array, according to the contract. It must handle
+signed zero, infinities and NaN like the operation it replaces. Throws
+are provider faults. Library tests check these promises outside timed
+runs. Each new contract needs conformance coverage. Identity alone
+cannot establish equivalent behavior.
+
+Length reuses the same argument evidence as Sort. The specialized
+kernel reads the array length. Text stays on the grapheme-aware path.
+The [tests](../../test/epsil/machine-length.test.ts) add a fresh standard
+definition and a new provider to the same compiler build. Only the
+compilation given that provider can use it. Three linked runs of
+`length([offset,2,3])` made three calls to the selected implementation
+in each configuration. Neither link nor execution called Core's
+`box` or `expr`.
+
+On 2026-12-23, compare `5ee44ca55` with Gate 3 on `0aa695571` using
+`node --import tsx benchmarks/epsil-sort.mts --length /Users/arno/dev/compute-engine/.claude/worktrees/wt-length-gate3-90d6`
+with the baseline checkout at the last argument. The same command with
+`--smoke` passed first. Node v26.13.0 ran on the shared 18-core machine
+with one-minute load 6.23 to 6.13. Medians below cover 11 alternating
+paired rounds after three warmups. Each round compiles, links, checks
+the first run and times 3,000 replays (300 for the large list).
+
+| Input | Compile ms before → after | Link µs | Replay µs | Body bytes both |
+| --- | --- | --- | --- | --- |
+| Two graphemes | 4.92 → 5.09 | 1.33 → 1.25 | 17.45 → 17.17 | 49 |
+| 8 numbers | 4.45 → 4.77 | 0.83 → 0.96 | 16.48 → 16.11 | 36 |
+| 256 numbers | 5.23 → 5.70 | 0.87 → 0.96 | 17.11 → 17.23 | 934 |
+
+Compilation took longer in all three cases, including the unchanged
+text route. The complete program timings include activation overhead
+and show no consistent replay speedup. These results establish reuse
+and unchanged body size. They do not isolate the cost of the kernel.
+
+In each arithmetic profile, 66 Length sites in 11 applications selected
+the new provider and 556 retained the general service. The 42 single-file
+programs matched Gate 2 on compilation outcomes, services, diagnostics,
+results, logs and replay. Of 26 compiled, 25 completed twice, ten passed
+all checks and optimization still threw on substitution. Emitted bodies
+differed only in service slot numbers and the calendar clock literal.
+The two module applications remain outside this comparison.
+
+## Gate 4 inventory
+
+Run `node --import tsx scripts/epsil-library.ts --coverage` to generate
+the JSON report. The original TSV remains the signature baseline.
+`--json` adds static evidence without compiling examples. The coverage
+command compiles each example separately for each policy and never
+enters the program. The [coverage tests](../../test/epsil/library-coverage.test.ts)
+check standalone results against JIT-off machine Core and replay the
+linked programs. Random examples run inside the same seed frame on
+both sides. Host observations in this inventory cover preparation only.
+
+On 2026-12-23 the 19 installed libraries supplied 738 operators and
+52 values. The 787 signature entries include two alternatives of
+Rational's union, which Core does not treat as an overload set.
+For each definition, `scalarV1` lists definition and arm barriers.
+The shared catalog checks cover operand and result representations,
+arity, generics, threading, scope and effects. The report also flags
+special handlers and operand roles for review. Only a trusted private
+catalog can attest the family and its cases. None is installed by the
+standard loader. No standard definition clears this initial screen.
+Only Degrees has the required scalar signature, and it has both a
+canonical handler and elementwise threading. This finding concerns
+scalar-v1 alone. The ordinary planner already lists 304 candidates,
+and the installed providers for Sort and Length are available. Their
+use still requires argument evidence at each call.
+
+The 95 example programs include 53 additional probes for overloads.
+Core attributed 86 examples to 79 signature entries, including 53 of
+the 77 entries of multi-signature definitions. Evidence distinguishes
+a single declared signature, a validated overload, Core's result typing
+and a decided value dispatch. Three examples changed head during
+canonicalization and six had undecided operand types. The report
+retains these nine with their results outside the arm totals.
+
+| Profile | Examples compiled / declined | Arms compiled only | Declined only | Mixed | Untested |
+| --- | --- | --- | --- | --- | --- |
+| Standalone | 82 / 13 | 73 | 4 | 2 | 708 |
+| Scalar host | 7 / 88 | 6 | 72 | 1 | 708 |
+| Script | 7 / 88 | 6 | 72 | 1 | 708 |
+| Prelude | 1 / 94 | 0 | 78 | 1 | 708 |
+
+Each status summarizes only the observed sources. A refusal can come
+from another operand or the host policy. For example, 25 prelude
+examples supply a live input and fail the self-contained rule. Use
+the recorded diagnostic and range to identify the actual barrier.
+Untested entries make no claim about implementation support.
+
+This gate removed zero operator-specific compiler branches and added
+zero provider registrations. Execution checks exposed a missing string
+conversion in the existing arrangements service. Permutations and
+Combinations now split text into graphemes and rejoin each row from
+Core's existing generators, including the single empty string at size
+zero. The list and integer forms keep their original representations.
+
+Compared with `84823f742`, all 42 unmodified single-file applications
+matched in each arithmetic profile on admission, diagnostics, service
+selection, first results, replay and logs. Generated code differed
+only in the calendar's clock literal. In each profile 26 compiled,
+25 completed twice and ten passed every check. The existing substitution
+error in optimization remained. Twelve declined and four were invalid.
+The two multi-file examples still need module linking.
+
+## Eager values after Gate 4
+
+The private standalone catalog accepts a second contract, `value-v1`.
+It is opt-in. The public compiler, host policies, precision settings
+and the original `scalar-v1` restrictions stay unchanged. The existing
+`scalars` link slot carries the provider for either contract. There is
+one selection plan, one site table and one runtime call per reached
+occurrence. Preparation and linking never run conformance examples.
+
+### Adding a member
+
+For a standard family, attach `registerValueFamily` to its definition
+tables, as in the [text library](../../src/compute-engine/library/core.ts).
+Supply input and expected output examples for every supported arity.
+The optional third argument gives ordered native alternatives for the
+same definitions. The library author promises a total, synchronous,
+effect-free value operation with no dependence on the caller's scope,
+evaluation time, exactness of an integer literal or hidden state.
+A list operation must depend only on the ordered elements. A literal
+and a view of the same elements must give the same answer.
+The catalog checks shapes and handlers. Its `validate()` method compares
+examples through ordinary Core evaluation and the machine value adapter,
+including exact integers where available. For each list argument it
+also passes the handler a reversed view of the reversed sample. This
+exercises the view even when ordinary evaluation would list it before
+dispatch. These examples cannot prove
+the author's promise for all operands.
+
+Use a private `ScalarCatalog` with `contract: 'value-v1'` and
+`standard: true` to include those families. New private definitions
+can also be supplied as a table with matching cases. The
+[integration tests](../../test/epsil/machine-value-catalog.test.ts)
+add operations after compiler import, exercise both routes on a single
+definition and verify repeated execution with live inputs. The
+[inventory](../../scripts/epsil-library.ts) reports the attached
+capability under `valueV1.attested` separately from scalar-v1 eligibility.
+Its `resultStorage` field records an explicit storage rule when present.
+
+### Selection and transport
+
+Semantic refusals precede selection. A proven native alternative wins,
+then an existing service of the right arity, then the Core value call.
+For differential testing only, `preferCore: true` moves a proven value
+call ahead of the existing service. Native alternatives keep priority.
+Missing providers fail at link. A stale standard definition declines
+when used and a replacement between preparation and link invalidates
+that link. A list call also checks the installed List handlers.
+Unrelated retained sites stay usable. There is no retry after entry.
+
+Core selects a signature before erasure. Arity must identify one
+layout, including an optional tail on a single signature. The slot key
+includes the supplied arity. An elementwise handler can participate
+only with proven scalar operands. Held expressions, callbacks, generics,
+variadic calls and uncertain representations remain outside this ABI.
+
+The [boundary proof](../../src/epsil/machine-value-boundary.ts) pairs
+source operands with checked expressions. It accepts finite machine
+reals from literals or snapshotted real inputs, boolean and string
+literals, and flat dense homogeneous lists of those values. A text
+parameter accepting either a character or a string can receive a proven
+string. Character identity, tagged arrays, tuples and sets cannot cross
+as ordinary values. Text that Core would change during normalization or
+surrogate repair lacks lossless input evidence. Nested calls require
+independent evidence for the same checked occurrence. Numeric results
+can be nonfinite, so nested real and real-list producers do not supply
+finite input evidence. List results are copied on every call.
+
+### Standard library inventory
+
+Run `node --import tsx scripts/epsil-library.ts --json` for one record
+per installed definition. The inventory and the loader share the
+[contract check](../../src/epsil/machine-value-contract.ts). For each
+operator, `valueV1` shows the first incompatible property, or the
+argument and result representations for every supported arity. The
+latter still require the author's registration, conformance examples
+and evidence at the call. A compatible signature alone grants no
+execution rights.
+
+On 2026-12-23 the inventory covered 738 operators and 52 separate
+value definitions. The 14 registered operators all have existing
+machine services. LatexString is the one compatible unregistered
+operator. Epsil reserves it for syntax. The other 723 operators fail
+at least one check. These counts describe the eager interface only.
+Many operators have other compilation routes.
+
+| First barrier in the contract check | Operators |
+| --- | ---: |
+| Operand roles or lazy evaluation | 199 |
+| Effects or asynchronous handler | 29 |
+| Conditional threading | 50 |
+| Canonical handler | 119 |
+| No evaluation handler | 37 |
+| Generic, variadic or overloaded optional arguments | 34 |
+| Unsupported result representation | 220 |
+| Unsupported operand representation | 35 |
+
+The initial text registrations cover ToUpperCase, ToLowerCase, CaseFold
+and StringJoin. Trim, TrimStart and TrimEnd also accept a proven string
+for each supplied argument. Their signatures allow wider domains, so
+the planner must prove that neither broadcasting nor a collection of
+trim characters is needed. The restricted route preserves grapheme
+clusters. The existing machine service still has a collection limitation
+(CE-4478).
+
+The [logic registrations](../../src/compute-engine/library/logic.ts)
+cover Not, ToCNF, ToDNF, MinimalCNF, MinimalDNF, IsSatisfiable and
+IsTautology. Their examples exhaust both concrete truth values.
+A symbolic proposition can have static type boolean and still require
+the separate formula route. Only proven boolean values can cross
+this interface. As with other registered names, the opt-in catalog
+declines external input slots named after these operators, such as
+`Not` and `Trim`. No default priority or host policy changed.
+
+### Local and computed values
+
+For an immutable local the planner follows its binding to a unique
+checked initializer. It rejects writes even in nested functions and
+stops on cycles. The proof retains the original input checks. It
+neither substitutes expressions nor repeats the producer at a use.
+
+A registered definition can supply result evidence even when the
+existing service wins. Inspecting that evidence does not select a
+different route. For a new eager value operator the checked signature
+and its validated result codec provide this evidence. The trialWords
+integration test installs a new list producer after compiler import
+and feeds the result to StringJoin through a local binding.
+
+For operations that already have a machine implementation, attach
+`registerResultStorage` to the library definition table. The
+[registration](../../src/compute-engine/library/machine-alternatives.ts)
+binds the guarantee to the exact installed definition. A copied entry
+or one whose handler changed before installation loses that evidence.
+This registration grants no permission to execute an operation.
+A new implementation or a new kind of evidence still needs support
+in the corresponding runtime or analysis.
+
+The [text definitions](../../src/compute-engine/library/core.ts) attach
+`string` to IntegerString, StringReplace and StringRepeat, and
+`list<string>` to StringSplit. All guarantee normalized text on success. In the
+[collection definitions](../../src/compute-engine/library/collections.ts),
+Rest, Most, Reverse, Take and Drop use `subsequence` to preserve element
+evidence for an already proven list. Map uses `map` to require separate
+source and callback proofs.
+
+The `boolean` result guarantee means a concrete truth value on every
+successful machine return. IsTrue, IsError, IsMissing, IsEmpty, StartsWith,
+EndsWith and IsMatch carry this guarantee. For example, the planner can
+pass the result of IsTrue to Not without proving anything about the
+representation of the value inspected by IsTrue.
+
+For immutable string and boolean parameters, the planner uses the shared
+[caller analysis](../../src/epsil/machine-kernels.ts). It checks every
+direct call of a unique named function, pairing the source argument with
+the checked operand at the same position. Forwarding and immutable aliases
+can preserve evidence. An omitted argument, a spread, an escaping function,
+a cycle in the proof or one unproven actual prevents selection. This is
+a proof about storage only. Arguments still run once at their original
+call sites, including when the function reads a parameter repeatedly.
+
+For a single-source Map the planner requires a numeric list established
+by the shared kernel analysis, directly or at every call supplying an
+immutable parameter. A single-expression callback must prove the
+result element representation independently. This keeps unordered
+sources out even when the runtime would discard their tags. The wider
+static type of Map can leave a single fixed signature undecided.
+Storage evidence for every operand can settle that case. It cannot
+choose among overloads or override a refutation.
+
+### Application check
+
+On 2026-12-23, enabling the standard value catalog with ordinary
+priority preserved every selection in both arithmetic profiles on
+42 single-file applications. Each profile retained 86 StringJoin,
+seven CaseFold, five ToUpperCase and three ToLowerCase sites on their
+existing services. The comparison tests compatibility. The focused
+fixtures separately exercise the injected route and provider selection.
+
+Results, diagnostics, logs and replay matched with the catalog disabled.
+Generated code matched apart from the calendar clock literal. As at
+Gate 4, 26 compiled, 25 completed twice and ten passed every check.
+Optimization still stopped at the real substitution guard. Twelve
+declined, four were invalid and the two multi-file applications remain
+outside this run.
+
+With Core preferred, two StringJoin sites per profile selected the
+injected provider. Bioinformatics joins the remaining words after
+a split. Error-correcting codes joins the result of mapping IntegerString.
+Two similar sites in hashes-and-ciphers kept their existing services
+because the planner could not prove ordered input storage at every
+caller. Selection counts sites in the plan, including code a run may
+never reach. First results, replay, errors, diagnostics and logs matched
+the disabled catalog in both profiles.
+
+Repeating the comparison after the logic and trim registrations
+preserved these results. Counting calls at the linked provider showed
+three StringJoin calls from bioinformatics and two from error-correcting
+codes on each run in each profile. The ten new operators accounted for
+259 selected sites per profile, all on their existing services even
+with Core preferred. These comprised 217 Not sites, 16 trim sites and
+26 logic analysis or normal form sites. Examples include negating an
+IsTrue result, trimming a function argument and reasoning about a
+symbolic proposition. The focused tests exercise the new registrations.
+The applications establish compatibility, with no increase in coverage.
+
+### Propagating Boolean and string evidence
+
+After adding producer and parameter evidence, the same 42 applications
+retained their ordinary selections, results, diagnostics and logs in
+both arithmetic profiles. With Core preferred, nine applications selected
+22 sites. Counting invocations at the linked provider gave the same totals
+on the first run and replay in each profile.
+
+| Operator | Sites | Calls per corpus run |
+| --- | ---: | ---: |
+| Not | 20 | 1,726 |
+| StringJoin | 2 | 5 |
+
+This moved 20 of the 259 sites above to the test route. None of the
+16 trim sites had sufficient evidence. For example, data-wrangling
+passes indexed fields to parseDate alongside literal strings. Proving
+the storage of those fields requires evidence about both the list and
+the index. The focused fixtures cover the successful parameter proofs.
+Application pass counts stayed unchanged. The call counts measure
+exercised paths only. They give no reason to change the priority of
+cheap Boolean operations.
 
 ## Review decisions
 

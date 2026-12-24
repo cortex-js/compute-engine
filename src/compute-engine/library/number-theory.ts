@@ -1,3 +1,4 @@
+import { registerNumericServices } from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { powerModHookAnswer } from '../boxed-expression/evaluate-mod.js';
 import type {
@@ -11,7 +12,7 @@ import { popCount, rotateBits, shiftBits } from '../numerics/bigint.js';
 import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
-import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { exactOperandUnderN } from '../boxed-expression/exact-operand.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
 import type { Type } from '../../common/type/types.js';
 import { nonNegativeSign } from '../boxed-expression/sgn.js';
@@ -1443,16 +1444,12 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
 
         // An exact operand is expanded as written: `.N()` has made it a
         // float by here, and a float has no terms past its precision. An
-        // operand that is not pure (`Random()`, a host function) is not
-        // evaluated again, because it could give another number: the float
-        // is expanded.
+        // operand that cannot be evaluated again (`Random()`, a host
+        // function; `exactOperandUnderN()`) is expanded from the float.
         let xOp = operand;
-        if (options.numericApproximation && isFunction(expression)) {
-          const source = expression.ops[0];
-          const written =
-            source !== undefined && isTransitivelyPure(source)
-              ? source.evaluate()
-              : undefined;
+        if (options.numericApproximation) {
+          const count = nOp === undefined ? 1 : 2;
+          const written = exactOperandUnderN(expression, count, 0);
           if (written !== undefined && !hasFloatOperand([written]))
             xOp = written;
         }
@@ -3928,3 +3925,22 @@ function decimalAsRational(s: string): [bigint, bigint] | undefined {
     ? [num * 10n ** BigInt(exp), 1n]
     : reduceRat(num, 10n ** BigInt(-exp));
 }
+
+registerNumericServices(NUMBER_THEORY_LIBRARY, {
+  FromContinuedFraction: [1, 1],
+  Divisors: [1, 1],
+  Totient: [1, 1],
+  DivisorSigma: [2, 2],
+  DigitSum: [2, 2],
+  Eulerian: [2, 2],
+  Stirling: [2, 2],
+  StirlingS1: [2, 2],
+  StirlingS2: [2, 2],
+  PartitionsP: [1, 1, 'mod'],
+  PartitionsQ: [1, 1, 'mod'],
+  IsSquare: [1, 1],
+  IsTriangular: [1, 1],
+  LucasL: [1, 1, 'mod'],
+  BernoulliB: [1, 1],
+  CatalanNumber: [1, 1],
+});

@@ -123,7 +123,7 @@ g(x) + f(2)
 `|>` (pipe) · `->` (rewrite rule in a stage, key-value elsewhere) ·
 `a if c else b` (conditional) · `or` · `and` · `not` ·
 comparisons
-`== != < <= > >= === in not in is is not` (chainable: `1 < 2 < 3`) · `..` (range) ·
+`== != ~= !~= < <= > >= === in not in is is not` (chainable: `1 < 2 < 3`) · `..` (range) ·
 `+ -` · `* / %` · unary `- !` · `^`/`**` (right-associative) · postfix `!`.
 Calls `f(x)` and indexing `xs[i]` bind tightest of all. A bare `=` has no
 fixed tier: it binds like `:=` when it assigns and like `==` when it compares.
@@ -450,8 +450,10 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
 - **Comparisons have no tolerance**: `==`, `<`, `<=`, `>`, `>=` and `!=`
   compare two numbers exactly, at the working precision, so `1e-11 > 1e-12`
   is `true` and `sqrt(3.5) * sqrt(3.5) == 3.5` is `false`. Compare two
-  computed values with `abs(a - b) < eps`, or remove a small part with
-  `chop`.
+  computed values with `a ~= b` (`≈`), whose negation is `a !~= b` (`≉`): the
+  difference is at most `1e-10`, an absolute tolerance. It also compares two
+  lists or matrices as a whole. For another tolerance, write
+  `abs(a - b) <= eps`.
 - **`a..b` counts up, `Range(a, b)` counts toward `b`**: `1..n` is empty when
   `n` is 0, so `for k in 1..n { … }` then runs zero times. The call
   `Range(1, n)` with no step is `[1, 0]` when `n` is 0. To count down, write

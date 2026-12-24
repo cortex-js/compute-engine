@@ -1,8 +1,11 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { polynomialProvider } from './machine-polynomials.js';
+import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
-import { prepareCoreCalls, type NumericalSolve } from './machine-core-calls.js';
+import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js';
+import { integerLiteral } from './machine-kernels.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
@@ -72,7 +75,8 @@ export function lowerMachineProgram(
       catalog?.engine() ?? new ComputeEngine({ precision: 'machine' }));
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
-  const runtime = machineRuntime(math, distinguishCharacters);
+  const { tolerance } = plan;
+  const runtime = machineRuntime(math, distinguishCharacters, tolerance);
   const selection = inspect ? machineSelection() : undefined;
   const { reference, helper, required, tensorOps, link, scalarSites } =
     serviceSelection(plan.calls, sites.products, selection);
@@ -100,11 +104,17 @@ export function lowerMachineProgram(
     );
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
+  const poly = formulas.polynomials;
+  if (host && poly) fail(poly.inputs.values().next().value!);
   const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
   }
+  // An input used only as a held binder can have no external read site.
+  for (const root of formulas.recurrences.kernels.keys())
+    if (host || operands(root).slice(1).some((x) => names.includes(id(x))))
+      fail(root);
   if (formulas.kernels.length)
     prelude.push('const formula=[' + formulas.kernels.join(',') + '];');
   function formula(slice: Slice, bound = ''): string {
@@ -190,6 +200,7 @@ export function lowerMachineProgram(
       return constant;
     }
     if (plan.calls.has(node)) {
+      if (host && plan.calls.get(node)?.numeric) return fail(node);
       // Host results, observations and snapshots cannot carry live functions.
       if (host && !operator(node))
         return fail(node, 'A runtime function cannot escape the activation.');
@@ -435,6 +446,37 @@ export function lowerMachineProgram(
     );
   }
 
+  const streams = prefixPlans(statements, plan.kernels);
+  function stream(x: Node, env: Scope): string | undefined {
+    const { op } = plan.kernels;
+    const head = op(x);
+    const args = operands(x);
+    const [a, b, step] = args;
+    const read = (n: Node) => expr(n, env);
+    if (streams.range(x)) return '()=>R.integers(' + read(a) + ',' + read(step) + ')';
+    if (streams.comprehension(x)) {
+      streams.closed(x);
+      const [binder, domain, ...guards] = operands(b);
+      const local = new Map(env);
+      const item = pattern(binder, local, true);
+      return 'function*(){for(const ' + item + ' of (' + stream(domain, env) +
+        ')()){' + guards.map((g) => 'if(!(' + condition(g, local) +
+        '))continue;').join('') + 'yield ' + expr(a, local) + ';}}';
+    }
+    if (head === 'Iterate' && args.length === 2)
+      return 'R.successive(' + read(a) + ',' + read(b) + ')';
+    if (args.length === 2 && (head === 'Filter' || head === 'Map' || head === 'DropWhile')) {
+      const source = stream(head === 'Map' ? b : a, env);
+      if (source) {
+        const fn = head === 'Map' ? a : b;
+        streams.closed(fn);
+        return '()=>R.transform(' + source + ',' + quote(head) + ',' + read(fn) + ')';
+      }
+    }
+    if (symbol(x) && streams.named.has(plan.kernels.id(x))) return read(x);
+    return undefined;
+  }
+
   function expr(node: Node, env: Scope, selector = false): string {
     let code = value(node, env, selector);
     const view = plan.previews.origins.get(node);
@@ -452,6 +494,20 @@ export function lowerMachineProgram(
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
+    if (poly?.inputs.has(node)) return 'R.poly.variable';
+    if (poly?.sites.has(node)) {
+      const head = operator(node);
+      const numeric = ['Expand', 'ExpandAll', 'Polynomial', 'CoefficientList'].includes(head)
+        ? 'null' : reference(node);
+      selection?.record(node, 'injected-core', { name: head });
+      return 'R.poly.apply(' + poly.held.has(node) + ',' + quote(head) + ',' + numeric + ',' +
+        operands(node).map((x) => expr(x, env)).join(',') + ')';
+    }
+    const vector = core?.vectors.get(node);
+    if (vector) {
+      selection?.record(node, 'prepared-core');
+      return JSON.stringify(vector);
+    }
     const constant = core?.constants.get(node);
     if (constant !== undefined) {
       selection?.record(node, 'prepared-core');
@@ -461,10 +517,10 @@ export function lowerMachineProgram(
     if (equation) {
       selection?.record(
         node,
-        equation.input ? 'injected-core' : 'prepared-core'
+        equation.inputs ? 'injected-core' : 'prepared-core'
       );
-      const args = equation.input
-        ? 'R.nSolve,' + expr(equation.input, env)
+      const args = equation.inputs
+        ? ['R.services', ...equation.inputs.map((x) => expr(x, env))].join(',')
         : '';
       return 'R.equations[' + equation.slot + '](' + args + ')';
     }
@@ -517,12 +573,15 @@ export function lowerMachineProgram(
         '})'
       );
     }
+    const projection = formulas.recurrences.projections.get(node);
+    if (projection !== undefined) return expr(projection, env);
     const closed = formulas.slices.get(node);
     if (closed !== undefined) {
       selection?.record(node, 'formula');
       return formula(closed);
     }
-    const replacement = formulas.replacements.get(node);
+    const replacement =
+      formulas.recurrences.points.get(node) ?? formulas.replacements.get(node);
     if (replacement) {
       selection?.record(node, 'helper', { helper: 'substitute' });
       const args = replacement.map((n) => expr(n, env));
@@ -564,6 +623,27 @@ export function lowerMachineProgram(
         env.get(key(node, head)) + '(' + args.map(argument).join(',') + ')'
       );
     switch (head) {
+      case 'Take':
+      case 'TakeWhile':
+      case 'First': {
+        if (host || args.length !== (head === 'First' ? 1 : 2)) break;
+        if (head === 'Take' && plan.kernels.op(a) === 'Cycle' && operands(a).length === 1)
+          return 'R.cyclePrefix(' + read(operands(a)[0]) + ',0,' + read(b) + ')';
+        const source = stream(a, env);
+        if (!source) break;
+        return head === 'First' ? 'R.prefix(' + source + ',1)[0]' :
+          'R.prefix(' + source + ',' + read(b) + ')';
+      }
+      case 'Sum':
+      case 'Product': {
+        if (host || args.length !== 2 || operator(b) !== 'Tuple') break;
+        const { k, lo, hi } = boundedReduction(node, plan.kernels) ?? fail(node);
+        const local = new Map(env);
+        const index = pattern(k, local, true);
+        return reference(node) + '(Array.from({length:' + (hi - lo + 1) +
+          '},(_v,i)=>{const ' + index + '=i+' + lo +
+          ';return ' + expr(a, local) + '}))';
+      }
       case 'FindRoot':
       case 'FindFit': {
         if (host) return fail(node);
@@ -740,6 +820,10 @@ export function lowerMachineProgram(
             '[i])'
           );
         }
+        if (streams.comprehension(node)) {
+          if (host || !streams.sources.has(node)) return fail(node);
+          return stream(node, env)!;
+        }
         return iterate(node, env, true);
       }
       case 'MemberCall': {
@@ -796,6 +880,16 @@ export function lowerMachineProgram(
       case 'BitRotateLeft':
       case 'BitRotateRight':
       case 'Mod': {
+        if (
+          !host && head === 'Mod' && args.length === 2 &&
+          integerLiteral(b) && machineValue(b)! > 0 &&
+          plan.calls.get(a)?.modular && operator(a) &&
+          !operands(a).some((x) => operator(x) === 'Spread')
+        ) {
+          selection?.record(node, 'injected-core', { name: 'Mod' });
+          return reference(a) + '.mod(' +
+            [b, ...operands(a)].map(read).join(',') + ')';
+        }
         const low = plan.calls.get(node)?.residue;
         if (
           !low ||
@@ -1069,6 +1163,11 @@ export function lowerMachineProgram(
       sites.evaluation.get(node) !== 'reverse'
     ) {
       selection?.record(node, 'native');
+      if (head === 'ApproxEqual' || head === 'NotApproxEqual')
+        return (
+          (head === 'NotApproxEqual' ? '!' : '') +
+          '(Math.abs((' + read(a) + ')-(' + read(b) + '))<=' + tolerance + ')'
+        );
       return '(' + read(a) + relation + read(b) + ')';
     }
     const callee = resolve(node, head, env);
@@ -1392,7 +1491,7 @@ export function lowerMachineProgram(
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
-    ? machineTensors(engine, tensorOps)
+    ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
   if (required.size)
     Object.assign(
@@ -1404,13 +1503,15 @@ export function lowerMachineProgram(
     selection: selection?.finish(required, tensorOps),
     code,
     logs: plan.logs,
-    needsNSolve: core?.dynamic,
+    equationServices: [...(core?.required ?? [])],
     scalarSites,
-    runtime: (nSolve?: NumericalSolve, scalars?: readonly unknown[]) => ({
+    runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
+      poly: poly && polynomialProvider(poly.name),
       equations: core?.calls,
-      nSolve,
+      services,
       ...runtime,
+      ...prefixes,
       solvers,
       ops,
       ...machineRandom(distinguishCharacters),

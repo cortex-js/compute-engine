@@ -2,7 +2,17 @@ import { isSolverHead, preserveConstruction } from './quotation.js';
 import { readingNames } from './computed-name.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
-import { isExactRealLiteral, typeWithFacts } from './constraint-subject.js';
+import {
+  isExactRealLiteral,
+  readsRecordedParameter,
+  rereadSourceOf,
+  typeWithFacts,
+} from './constraint-subject.js';
+import {
+  exactOperandSource,
+  exactOperandUnderN,
+  readsSameAgainTest,
+} from './exact-operand.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
@@ -28,7 +38,6 @@ import {
   sameBindingDef,
   withBorrowedBinding,
   withCallableBinding,
-  withLibraryBindings,
   readsActivation,
 } from './binders.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -489,18 +498,7 @@ import { NumericValue } from '../numeric-value/types.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
 
-import { findUnivariateRoots } from './solve.js';
-import {
-  emptyRootsAnswer,
-  filterPeriodicRootsByAssumptions,
-  filterRootsByAssumptions,
-  partialRootListReason,
-  guardedRealPolynomialRoots,
-  withoutPeriodicDuplicates,
-} from './solve-domain.js';
-import { solveSystem, solveOr } from './solve-system.js';
-import { solveCongruence } from './solve-congruence.js';
-import { withArbitraryIndexes } from './arbitrary-constants.js';
+import { solveExpression, type Solution } from './solve-method.js';
 import { replace } from './rules.js';
 import { negate } from './negate.js';
 import { simplifyValueBlind } from './simplify.js';
@@ -562,9 +560,6 @@ import {
   markVolatileDigest,
   isOperatorDef,
   isValueDef,
-  normalizedUnknownsForSolve,
-  readValuesAndCalls,
-  renameBindersOfUnknowns,
   withOwnHead,
 } from './utils.js';
 import {
@@ -8259,182 +8254,8 @@ export class BoxedFunction
 
   solve(
     vars?: Iterable<string> | string | Expression | Iterable<Expression>
-  ):
-    | null
-    | ReadonlyArray<Expression>
-    | Record<string, Expression>
-    | Array<Record<string, Expression>> {
-    // An operation runs in an operation environment of its own (rule 8 of
-    // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`, see
-    // `ce._opensOperation()`).
-    if (this.engine._opensOperation(false))
-      return this.engine._withOperation(this, () => this.solve(vars));
-    // The arbitrary constants of the result are numbered for this operation
-    // (`arbitrary-constants.ts`). `vars` is read once: an iterator is
-    // exhausted after one pass.
-    const names =
-      vars === undefined || vars === null
-        ? undefined
-        : normalizedUnknownsForSolve(vars);
-    // The solver builds its roots by name (`Divide(3, 2)` for `2x = 3`): in
-    // a scope where a user function `Divide` shadows the library operator,
-    // it runs where each shadowed library name that the equation and the
-    // unknowns do not name reads the library definition again
-    // (`withLibraryBindings()`).
-    return withArbitraryIndexes(
-      this.engine,
-      [this],
-      () =>
-        withLibraryBindings(this.engine, [this], names ?? [], () =>
-          this._solveWithIndexes(names)
-        ),
-      { unknowns: names ?? [] }
-    );
-  }
-
-  /** @internal The body of `solve()`. */
-  _solveWithIndexes(
-    vars?: Iterable<string> | string | Expression | Iterable<Expression>
-  ):
-    | null
-    | ReadonlyArray<Expression>
-    | Record<string, Expression>
-    | Array<Record<string, Expression>> {
-    const varNames = normalizedUnknownsForSolve(vars ?? this.unknowns);
-
-    // The body of a called user function is read by name, as by the `Solve`
-    // operator: a free symbol of the body with the name of an unknown is the
-    // unknown (`docs/SCOPING-MODEL.md`, "The variable of a formula"). With
-    // `g := a ↦ a·x²`, `g(2) = 8` solved for `x` is `[2, −2]`. A call that
-    // is not inlined and whose body can read an unknown is opaque: `null`
-    // (`inlineCallsReadingNames()`).
-    //
-    // A symbol whose value reads an unknown, as a symbol or through a
-    // called body, is replaced by its value, and the calls of the value are
-    // inlined in the same way: with `G := g(2)`, `G + x = 3` is
-    // `2x² + x = 3`. The solver would otherwise take the symbol for a
-    // constant, and the evaluation of a root would then read its value
-    // (`3 − G` would give `3 − 2x²`). Another symbol keeps its name. The
-    // values of an inlined body are read in turn (`readValuesAndCalls()`).
-    //
-    // The index of a binder of the equation with the name of an unknown is
-    // renamed: the solver reads the unknowns by name, and took the `k` of
-    // `Σ_{k=1}^{3} k` for the unknown `k` (`renameBindersOfUnknowns()`). It
-    // is renamed before the values are read, so that a value of the
-    // equation is not read into a binder of an unknown, and after, for a
-    // binder that a value brings in (`S := Σ_{k=1}^{n} sin(k)`).
-    const read = readValuesAndCalls(
-      renameBindersOfUnknowns(this, varNames),
-      varNames,
-      'method'
-    );
-    if (read === null) return null;
-    const renamed = renameBindersOfUnknowns(read, varNames);
-    return renamed instanceof BoxedFunction
-      ? renamed._solveWithValuesRead(varNames)
-      : null;
-  }
-
-  /** @internal The body of `_solveWithIndexes()`, with the calls inlined and
-   * the values of the symbols read (`varNames` are the unknowns). */
-  _solveWithValuesRead(
-    varNames: string[]
-  ):
-    | null
-    | ReadonlyArray<Expression>
-    | Record<string, Expression>
-    | Array<Record<string, Expression>> {
-    // An equation that holds a residue class is not solved (see
-    // `evaluateSolve()`): `null`, as for any equation the solver cannot
-    // solve, and not an empty list of roots.
-    if (holdsKindValue(this)) return null;
-
-    // Handle List or And of equations (system of equations)
-    if (this.operator === 'List' || this.operator === 'And') {
-      const result = solveSystem(this.engine, this.ops, varNames);
-      if (result !== null) return result;
-    }
-
-    // Handle Or: solve each operand independently, merge results
-    if (this.operator === 'Or') {
-      return solveOr(this.ops, varNames);
-    }
-
-    // Existing univariate solving
-    if (varNames.length !== 1) return null;
-
-    // Linear congruence `Congruent(lhs, rhs, m)` in one unknown: emit the
-    // parametric residue family. Decline (undefined) falls through to the
-    // ordinary root finder.
-    if (this.operator === 'Congruent') {
-      const congruenceRoots = solveCongruence(this.engine, this, varNames[0]);
-      if (congruenceRoots !== undefined)
-        return (
-          filterRootsByAssumptions(this.engine, congruenceRoots, varNames[0]) ??
-          null
-        );
-    }
-
-    // A list of roots that is only a part of the roots is not an answer:
-    // `null`, as for an equation the solver cannot solve. This is the case
-    // when the unknown is in a function that the root finder cannot invert
-    // and that is not periodic (`(x - 1)·BesselJ(0, x) = 0` gives only `1`),
-    // and when a factor of a product gives no root and is not shown to have
-    // none (`(x - 2)(x + e^x) = 0` gives only `2`). A root template that the
-    // host added to `ce.solveRules` is accepted. See
-    // `partialRootListReason()`.
-    const stats = { candidates: false, undecided: false };
-    const roots = findUnivariateRoots(this, varNames[0], 0, undefined, stats);
-    if (roots === null) return null;
-    // For an unknown declared `real`, a polynomial root that is real for
-    // some values of a parameter only is kept with its condition, as the
-    // `Solve` operator does (`guardedRealPolynomialRoots()`).
-    if (stats.undecided) {
-      const realRoots = guardedRealPolynomialRoots(
-        this.engine,
-        this,
-        varNames[0],
-        undefined,
-        false
-      );
-      if (realRoots !== undefined)
-        return (
-          filterRootsByAssumptions(this.engine, realRoots, varNames[0]) ?? null
-        );
-    }
-    if (partialRootListReason(this, varNames[0], roots, stats) !== undefined)
-      return null;
-    // Route in-scope bound assumptions on the unknown through the same root
-    // filter the domain pipeline uses: `assume(n > 0)` should drop the negative
-    // root of `n^2 = 16`. Applied at this OUTER boundary (not inside the
-    // recursive `findUnivariateRoots`, which re-enters with substituted
-    // variables) so both `expr.solve('n')` and the `Solve` operator benefit.
-    // An assumption that is not decided at a root gives no answer: `null`.
-    // So does an assumption that removes a root of a periodic equation,
-    // whose family can hold other roots (`filterPeriodicRootsByAssumptions()`).
-    const kept = filterPeriodicRootsByAssumptions(
-      this.engine,
-      this,
-      varNames[0],
-      roots
-    );
-    if (kept === undefined) return null;
-    // One root of each family of a periodic equation: `sin(x) = -1` gives
-    // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).
-    if (kept.length > 0)
-      return withoutPeriodicDuplicates(this.engine, this, varNames[0], kept);
-    // An empty list states that there is no root. It is the answer only when
-    // the `Solve` operator gives it too (`emptyRootsAnswer()`): `e^x = x + 2`
-    // has roots that the root finder cannot find, and the answer is `null`.
-    // An identity (`x = x`) gives a list with one free parameter.
-    const answer = emptyRootsAnswer(
-      this.engine,
-      this,
-      varNames[0],
-      stats,
-      false
-    );
-    return answer === undefined ? null : isFunction(answer) ? answer.ops : [];
+  ): Solution {
+    return solveExpression(this, vars);
   }
 
   get isCollection(): boolean {
@@ -11735,16 +11556,19 @@ export class BoxedFunction
     // `Map(Sin, [H]).N()` reads `H` numerically. A jump operator keeps
     // the exact elements: its handler reads the exact value of an
     // exact operand near the jump (`Floor(Map(x ↦ x, [(25! − 1)/24!]))`
-    // is `[24]`, where the float of the element is 25).
-    const cellOps =
-      numericApproximation && !JUMP_BROADCAST_OPERATORS.has(this.operator)
-        ? bops.map(
+    // is `[24]`, where the float of the element is 25), also for a list
+    // that is an argument of a user function
+    // (`exactJumpParameterOperands()`).
+    const cellOps = !numericApproximation
+      ? bops
+      : JUMP_BROADCAST_OPERATORS.has(this.operator)
+        ? exactJumpParameterOperands(this, bops)
+        : bops.map(
             (op) =>
               (op.isLazyCollection &&
                 lazyMapNumericApproximation(this.engine, op)) ||
               op
-          )
-        : bops;
+          );
 
     // Hybrid laziness: past the eager threshold — or for a provably-finite
     // collection of unknown size (`Filter(…) + [1, 2]`, where the count of the
@@ -14305,27 +14129,65 @@ function exactJumpBroadcastOperands(
   let changed = false;
   const result = tail.map((x, i) => {
     if (!isCellCollection(x) || !isFunction(x)) return x;
-    const original = ops[i];
-    // `isTransitivelyPure()`, not `isPure`: a symbol whose stored value is
-    // impure (`L` holds `Range(1, 300) + Random()`) is pure by `isPure`, but
-    // its exact evaluation below would evaluate the stored value again.
-    if (original === x || !isTransitivelyPure(original)) return x;
+    const original = exactOperandSource(expr, tail.length, i);
+    if (original === undefined || original === x) return x;
     const sameShape = (y: Expression) =>
       isFunction(y) && y.operator === x.operator && y.nops === x.nops;
-    if (sameShape(original)) {
+    // The elements of a list as written are evaluated in their cells. Those of
+    // a parameter are evaluated once for the call (`exactOperandUnderN()`).
+    if (!isSymbol(ops[i]) && sameShape(original)) {
       changed = true;
       return original;
     }
     // A float literal in `original` does not make every element a float:
     // the first element of `Abs([q, 1.5])` stays the exact `q`. So the exact
     // value is used when it has an element that is not a float.
-    const exact = original.evaluate();
-    if (!sameShape(exact)) return x;
+    const exact = exactOperandUnderN(expr, tail.length, i);
+    if (exact === undefined || !sameShape(exact)) return x;
     if (hasInexactNumberLiteral(original) && !hasExactElement(exact)) return x;
     changed = true;
     return exact;
   });
   return changed ? withExactScalarOperands(result, ops) : undefined;
+}
+
+/**
+ * Under `.N()`, the operands `bops` of a broadcast of a jump operator, before
+ * their evaluation, with the exact elements of each collection operand that
+ * reads a parameter of a user function bound to the float of its argument.
+ *
+ * The elements of such an operand are floats, and the handler of a cell has no
+ * exact operand to read: with `f := p ↦ Block(…, Floor(p))`,
+ * `f([(25! − 1)/24!]).N()` was `[25]`, where the floor is 24. The argument that
+ * the call recorded is read as `exactJumpBroadcastOperands()` and
+ * `exactJumpLazyBroadcastOperands()` read an operand as written: near a jump,
+ * and for a lazy broadcast always.
+ */
+function exactJumpParameterOperands(
+  expr: Expression,
+  bops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (!isFunction(expr) || expr.nops !== bops.length) return bops;
+  let reads = false;
+  const values = bops.map((x, i) => {
+    // An operand lifted into every cell is not an operand as written.
+    if (x !== expr.ops[i] || !readsRecordedParameter(x)) return x;
+    reads = true;
+    if (isSymbol(x)) return x.value ?? x;
+    const n = x.count;
+    // The elements are examined for a jump: the operand is approximated.
+    return n !== undefined &&
+      n <= MAX_SIZE_EAGER_COLLECTION &&
+      isTransitivelyPure(x)
+      ? x.N()
+      : x;
+  });
+  if (!reads) return bops;
+  return (
+    exactJumpLazyBroadcastOperands(expr, values, true) ??
+    exactJumpBroadcastOperands(expr, values, true) ??
+    bops
+  );
 }
 
 /**
@@ -14349,18 +14211,27 @@ function hasExactElement(expr: Expression): boolean {
  * approximated with the list, and `Floor(1, 0.333…)` is `0.999…`, not `1`.
  * The exact value is an exact number literal, or the exact value of a pure
  * expression with no float in it (a symbol that holds `1/3`).
+ *
+ * `wasEvaluated` is false for an operand whose cells are evaluated later: in
+ * `Mod(x, [1, 1 + Random()])`, `x` is read again before the call of `Random()`,
+ * which cannot change it.
  */
 function withExactScalarOperands(
   operands: ReadonlyArray<Expression>,
-  originals: ReadonlyArray<Expression>
+  originals: ReadonlyArray<Expression>,
+  wasEvaluated: (op: Expression) => boolean = () => true
 ): ReadonlyArray<Expression> {
+  // An operand that is not evaluated yet had no effect: a number replaces it.
+  const readsSame = readsSameAgainTest(
+    originals.map((op) => (wasEvaluated(op) ? op : op.engine.Zero))
+  );
   return operands.map((x, i) => {
     const original = originals[i];
     if (!isNumber(x) || original === undefined) return x;
     if (isNumber(original)) return original.isExact ? original : x;
-    if (!isTransitivelyPure(original) || hasInexactNumberLiteral(original))
-      return x;
-    const exact = original.evaluate();
+    const source = readsSame(i) ? rereadSourceOf(original) : undefined;
+    if (source === undefined || hasInexactNumberLiteral(source)) return x;
+    const exact = source.evaluate();
     return isNumber(exact) && exact.isExact ? exact : x;
   });
 }
@@ -14432,17 +14303,18 @@ function exactJumpLazyBroadcastOperands(
   let changed = false;
   const result = tail.map((x, i) => {
     if (!isBroadcastableCollection(x)) return x;
-    const original = ops[i];
-    // `isTransitivelyPure()`, not `isPure`: a symbol whose stored value is
-    // impure (`L` holds `Range(1, 300) + Random()`) is pure by `isPure`, but
-    // its exact evaluation below would evaluate the stored value again.
+    if (ops[i] === x) return x;
     // A float literal in `original` is not a reason to keep `x`: it does not
     // make every element a float (the first element of
     // `Abs(Join([q], Range(1, 300), [1.5]))` stays the exact `q`), and the
     // elements of a lazy source are not examined.
-    if (original === x || !isTransitivelyPure(original)) return x;
-    const exact = original.evaluate();
-    if (!isBroadcastableCollection(exact) || exact.count !== x.count) return x;
+    const exact = exactOperandUnderN(expr, tail.length, i);
+    if (
+      exact === undefined ||
+      !isBroadcastableCollection(exact) ||
+      exact.count !== x.count
+    )
+      return x;
     changed = true;
     return exact;
   });
@@ -14999,7 +14871,11 @@ function evaluateBroadcastLiftsOnce(
   // `Floor([1], 1/3).N()` was `[0.999…]` where `Floor(1, 1/3).N()` is `1`,
   // and `Mod([1], 1/3).N()` was `[1e-21]` where `Mod(1, 1/3).N()` is `0`.
   if (isExactJumpLift(options, operator))
-    return withExactScalarOperands(lifted, ops);
+    return withExactScalarOperands(
+      lifted,
+      ops,
+      (op) => !suppliesCells(op) || isRestriction(op)
+    );
   if (isExactComparisonLift(options, operator))
     return withExactComparisonOperands(lifted, ops);
   return isExactProductLift(options, operator)
@@ -15784,14 +15660,23 @@ async function evaluateBroadcastLiftsOnceAsync(
     )
   );
   // The exact scalar lifts of a jump operator and of a comparison, and the
-  // exact literal lifts of a product, as in the sync mirror.
-  if (isExactJumpLift(options, operator))
-    return withExactScalarOperands(lifted, ops);
-  if (isExactComparisonLift(options, operator))
-    return withExactComparisonOperands(lifted, ops);
-  return isExactProductLift(options, operator)
-    ? withExactLiteralOperands(lifted, ops)
-    : lifted;
+  // exact literal lifts of a product, as in the sync mirror. They read the
+  // variables of the operands as written, so the context stack of this
+  // evaluation, which the `await` above removed, is put in place again: a
+  // parameter of a function (`p` in `Floor([1, 2], p)`) is in its frame.
+  return ops[0].engine.withEvaluationContext(options, () => {
+    if (isExactJumpLift(options, operator))
+      return withExactScalarOperands(
+        lifted,
+        ops,
+        (op) => !suppliesCells(op) || isRestriction(op)
+      );
+    if (isExactComparisonLift(options, operator))
+      return withExactComparisonOperands(lifted, ops);
+    return isExactProductLift(options, operator)
+      ? withExactLiteralOperands(lifted, ops)
+      : lifted;
+  });
 }
 
 /**

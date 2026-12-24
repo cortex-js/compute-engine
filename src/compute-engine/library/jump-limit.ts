@@ -34,6 +34,8 @@ const JUMPING = [
   'GreaterEqual',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
 ];
 
 /**
