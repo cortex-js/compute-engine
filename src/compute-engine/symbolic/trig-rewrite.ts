@@ -1,4 +1,5 @@
 import type { Expression } from '../global-types.js';
+import type { NumericValue } from '../numeric-value/types.js';
 
 import {
   isFunction,
@@ -11,7 +12,7 @@ import {
 } from '../boxed-expression/numerics.js';
 import { isValueDef } from '../boxed-expression/utils.js';
 import { expand, expandAll } from '../boxed-expression/expand.js';
-import { mul } from '../boxed-expression/arithmetic-mul-div.js';
+import { mul, mulFactored } from '../boxed-expression/arithmetic-mul-div.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import { isSpreadArithmetic } from '../boxed-expression/spread-argument.js';
@@ -656,6 +657,100 @@ function chooseRepOfProduct(
     rep: rest.length === 1 ? rest[0] : phi.engine.function('Multiply', rest),
     positive,
   };
+}
+
+/**
+ * Write the constant sum `sum` as `scale * rest`. Two sums whose quotient is a
+ * rational number, or a rational number times `i`, have the same `rest`: the
+ * expansion of a product can give `1 - √5` in one term, and `√5 - 1` or
+ * `-i/2 + √5/2·i` in another. (The exception is a multiple of `1 + i`, whose two
+ * parts have the same magnitude.)
+ */
+function splitConstantSum(
+  sum: Expression
+): [scale: Expression, rest: Expression] {
+  const ce = sum.engine;
+  const { re, im } = sum.N();
+  if (!Number.isFinite(re) || !Number.isFinite(im)) return [ce.One, sum];
+
+  let scale: Expression = ce.One;
+  let rest = sum;
+  let balance = 0;
+  for (const x of isFunction(sum) ? sum.ops : []) {
+    const value = x.N();
+    if (value.re === 0) balance += 1;
+    else if (value.im === 0) balance -= 1;
+  }
+  if (balance > 0 || (balance === 0 && Math.abs(im) > Math.abs(re))) {
+    scale = im > 0 ? ce.I : ce.I.neg();
+    rest = expand(mul(scale.neg(), sum));
+  } else if (re < 0) {
+    scale = ce.NegativeOne;
+    rest = expand(sum.neg());
+  }
+
+  // Take out the common factor of the real and the imaginary parts of the
+  // coefficients. A decimal coefficient is not divided: the quotient would be
+  // rounded.
+  if (!isFunction(rest, 'Add')) return [scale, rest];
+  const parts: NumericValue[] = [];
+  for (const x of rest.ops) {
+    const [coefficient] = x.toNumericValue();
+    const reIm = splitImaginary(ce.number(coefficient));
+    if (!coefficient.isExact || reIm === null) return [scale, rest];
+    for (const part of reIm)
+      if (!part.isSame(0)) parts.push(part.toNumericValue()[0]);
+  }
+  // `gcd()` of 1 and 1/2 is 1, so remove the denominators first.
+  let denominator = ce._numericValue(1);
+  for (const x of parts)
+    denominator = denominator.mul(x.mul(denominator).denominator);
+  const content = ce
+    .number(parts.map((x) => x.mul(denominator)).reduce((x, y) => x.gcd(y)))
+    .div(ce.number(denominator));
+  if (content.isSame(1)) return [scale, rest];
+  return [mul(scale, content), expand(mul(content.inv(), rest))];
+}
+
+/** Write each constant sum that is a factor of the coefficient `coef` in the
+ * form of `splitConstantSum()`, so that `add()` collects equal coefficients and
+ * cancels opposite ones. */
+function normalizeCoefficient(coef: Expression): Expression {
+  if (isSpreadArithmetic(coef)) return coef;
+  // `add()` collects the terms of a coefficient that is only a constant sum.
+  if (isFunction(coef, 'Add') && isConstantAngle(coef)) return coef;
+  if (isFunction(coef, 'Add')) {
+    const terms = coef.ops.map(normalizeCoefficient);
+    return terms.every((x, i) => x === coef.ops[i]) ? coef : add(...terms);
+  }
+  if (isFunction(coef, 'List')) return mapOperands(coef, normalizeCoefficient);
+  let hasConstantSum = false;
+  const split = (expr: Expression): Expression[] => {
+    const factors: Expression[] = [];
+    collectFactors(expr, factors);
+    return factors.flatMap((x) => {
+      if (
+        isFunction(x, 'Add') &&
+        !isSpreadArithmetic(x) &&
+        x.type.matches('number') &&
+        isConstantAngle(x)
+      ) {
+        hasConstantSum = true;
+        return splitConstantSum(x);
+      }
+      // `collectFactors()` gives a denominator as one factor `1/d`.
+      if (
+        isFunction(x, 'Divide') &&
+        x.op1.isSame(1) &&
+        !mayBeTensorProductOperand(x.op2)
+      )
+        return split(x.op2).map((d) => d.inv());
+      return [x];
+    });
+  };
+  const factors = split(coef);
+  // `mul()` would distribute a number over the sum.
+  return hasConstantSum ? mulFactored(...factors) : coef;
 }
 
 /**
@@ -1755,7 +1850,7 @@ function productsToSum(expr: Expression): Expression {
       rest.push(coefficient);
     }
 
-    const R = rest.length === 0 ? ce.One : mul(...rest);
+    const R = rest.length === 0 ? ce.One : normalizeCoefficient(mul(...rest));
     // With decimal coefficients, a canceled exponent is `0.0·x + 0.0·y`.
     theta = normalizeAngle(theta);
 
@@ -1788,9 +1883,17 @@ function productsToSum(expr: Expression): Expression {
 
   // 3. Regroup each bucket back into cos/sin and cosh/sinh.
   const result: Expression[] = [];
+  // `add()` can make a new constant sum: `√5·x - x` is `x(√5 - 1)`.
+  constant = normalizeCoefficient(constant);
   if (!constant.isSame(0)) result.push(constant);
-  for (const bucket of buckets.values())
-    result.push(...regroupExponentials(bucket, unit));
+  for (const { u, v, coefs } of buckets.values()) {
+    const [[pp, pm], [mp, mm]] = coefs;
+    const normalized: ExponentialBucket['coefs'] = [
+      [normalizeCoefficient(pp), normalizeCoefficient(pm)],
+      [normalizeCoefficient(mp), normalizeCoefficient(mm)],
+    ];
+    result.push(...regroupExponentials({ u, v, coefs: normalized }, unit));
+  }
 
   // The value of a sum of lists where all the terms cancel is a list of zeros.
   if (result.length === 0) return sum.type.matches('list') ? sum : ce.Zero;

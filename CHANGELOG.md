@@ -23,6 +23,9 @@
 - **`ApproxEqual` subtracts two exact numbers before it rounds.** Two integers of
   200 digits that differ by 1 were approximately equal and are now different.
 - `toString()` writes `ApproxEqual(x, y)` as `x ~= y`.
+- **`trigReduce` writes a constant sum in a coefficient or a denominator with a
+  positive value.** `trigReduce(x * (1 - sqrt(5)) * cos(2x))` was
+  `x * (1 - sqrt(5)) * cos(2x)` and is now `-(x * (-1 + sqrt(5)) * cos(2x))`.
 - **In a standalone compiled Epsil program, `[1, 2] == nothing` is `false`**, as
   in the interpreter. It was `[false, false]`. `!=` had the same defect.
 - **`solve()` of a number or a symbol `f` solves `f = 0`**, as the `Solve`
@@ -640,6 +643,13 @@
   `[0.0625]`, which is not a root, and is now `[NaN]`. An equation whose right
   side is known to be negative, such as `sqrt(x) + sqrt(x + c) == -1`, gave a
   root and stays unevaluated.
+
+- **`trigReduce` collects the terms of a product with a factor such as
+  `sqrt(5) - 1`** (CE-4397). `trigReduce(x * (sqrt(5) - 1) * sinh(x))` was a sum
+  of four terms, two of which cancel, and is now `x * (-1 + sqrt(5)) * sinh(x)`.
+  With `sin(x)` in place of `sinh(x)`, the result also had imaginary
+  coefficients, and is now `x * (-1 + sqrt(5)) * sin(x)`. The same applies to
+  `trigReduce(sqrt(5) * x * sinh(x) - x * sinh(x))`.
 
 ## 0.236.0 _2026-12-23_
 
