@@ -1507,7 +1507,9 @@ A deferred quotation keeps only the reads its active escapes will need.
 The same [quotation boundaries](OPERAND-EVALUATION-MODEL.md) apply when
 closing over a parameter, an iterator or a block local. A stored `Rule`
 keeps its prepared pattern. Its replacement and predicate can still close
-over locals, with named wildcards reserved for the match.
+over locals, with named wildcards reserved for the match. A name in them
+reads its innermost binding when the rule is made: with `let k = 2`,
+`Rule(x, k)` in a function of a parameter `k` holds the argument.
 
 ### Held arguments
 

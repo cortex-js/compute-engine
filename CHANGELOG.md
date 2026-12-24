@@ -126,6 +126,14 @@
 
 ### Resolved Issues
 
+- **The replacement of a rule reads the parameter of the function when a variable
+  outside the function has the same name** (CE-4279). With `let k = 2` and
+  `function g(k) { replaceAll(x + y, Rule(x, k)) }`, `g(7)` was `y + 2` and is now
+  `y + 7`. The same applies to a predicate given by its name
+  (`Rule(sin(_x), 0, k)`), and to the parameter of a function literal:
+  `[7, 8] |> map(k => replaceAll(x + y, Rule(x, k)))` was `[y + 2, y + 2]` and is
+  now `[y + 7, y + 8]`.
+
 - **A function that is defined again with another default value of a parameter
   uses the new default** (CE-4553). After `function f(x: real, k: real = 2) { x * k }`,
   a later program `function f(x: real, k: real = 5) { x * k + 100 }` gave

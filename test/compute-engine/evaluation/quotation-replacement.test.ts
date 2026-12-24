@@ -136,6 +136,86 @@ let rs=map(s=>Rule(evaluate(tick(s)),2),[x,y])
     ).toEqual(['List', 3, 2, 4]);
   });
 
+  // The operands of a rule are raw: a name in them has no definition.
+  test.each([
+    ['let', 'k', ['Add', 'y', 7]],
+    ['let', 'k + 1', ['Add', 'y', 8]],
+    ['const', 'k', ['Add', 'y', 7]],
+    ['const', 'k + 1', ['Add', 'y', 8]],
+  ])(
+    'a replacement reads the parameter, not the outer variable: %s k, %s (CE-4279)',
+    async (declarator, replacement, expected) => {
+      const source = `${declarator} k = 2
+function g(k) { ReplaceAll(x + y, Rule(x, ${replacement})) }
+g(7)`;
+      expect(await epsil(source)).toEqual(expected);
+    }
+  );
+
+  test.each([
+    [
+      'a predicate given by its name',
+      `let k = t => False
+function g(k) { ReplaceAll(Sin(1) + Sin(5), Rule(Sin(_x), 0, k)) }
+g(x => x > 4)`,
+      ['Sin', 1],
+    ],
+    [
+      'the parameter of a callback',
+      `let k = 2
+[7, 8] |> map(k => ReplaceAll(x + y, Rule(x, k)))`,
+      ['List', ['Add', 'y', 7], ['Add', 'y', 8]],
+    ],
+    [
+      'the parameters of two nested functions',
+      `let z = 2
+function g(k) { (z => ReplaceAll(x + y, Rule(x, z + k))) }
+g(7)(10)`,
+      ['Add', 'y', 17],
+    ],
+    [
+      'a local of an inner block',
+      `let k = 2
+function g(k) { if True { let k = 5
+ ReplaceAll(x + y, Rule(x, k)) } else { 0 } }
+g(7)`,
+      ['Add', 'y', 5],
+    ],
+    [
+      'a stored rule keeps the value of the parameter',
+      `let k = 2
+function g(k) { let r = Rule(x, k)
+ k = 9
+ ReplaceAll(x + y, r) }
+g(7)`,
+      ['Add', 'y', 7],
+    ],
+    [
+      'the bound of a sum, not its index',
+      `let k = 2
+function g(k) { ReplaceAll(x + y, Rule(x, Sum(k, Limits(k, 1, k)))) }
+g(3)`,
+      ['Add', 'y', 6],
+    ],
+    [
+      'an argument that names the outer variable',
+      `let k = 2
+function g(k) { ReplaceAll(x + y, Rule(x, k)) }
+g(k + 1)`,
+      ['Add', 'y', 3],
+    ],
+    [
+      'a rule of the caller keeps the variable of the caller',
+      `let k = 2
+function g(k, r) { let s = r
+ ReplaceAll(x + y, s) }
+g(7, Rule(x, k))`,
+      ['Add', 'y', 2],
+    ],
+  ])('names in a rule (CE-4279): %s', async (_name, source, expected) => {
+    expect(await epsil(source)).toEqual(expected);
+  });
+
   test('a host can provide a rule constructor', async () => {
     const { ce, calls } = recorder();
     ce.declare('Provide', {

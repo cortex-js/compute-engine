@@ -6454,14 +6454,15 @@ function isUninitialized(def: BoxedValueDefinition): boolean {
 }
 
 // Close over reads in the deferred replacement and predicate while their
-// frame is live. The prepared pattern is already syntax.
+// frame is live. The prepared pattern is already syntax. The operands are raw,
+// so a name in them has no definition and reads the innermost binding.
 function constructedRule(
   ce: ComputeEngine,
   pattern: Expression,
   ops: readonly Expression[]
 ): Expression {
   const rule = markConstructedRule(ce._fn('Rule', [pattern, ...ops.slice(1)]));
-  return snapshotRunVariables(ce, rule);
+  return snapshotRunVariables(ce, rule, undefined, true);
 }
 
 /** `assignedValue` without the copy of the variables of the run: the lazy

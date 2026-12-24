@@ -5325,6 +5325,12 @@ export function resolveEscapingLambda(
  * `only.captured` of `only.scope` replaced with their values
  * (`functionOverScope()`). With `only.closing`, `value` is a function value and
  * its body is walked, as a part of the replacement `only.closing` in progress.
+ *
+ * With `asWritten`, `value` holds operands as the code that runs now writes
+ * them (the replacement of a `Rule`). A symbol with no definition then reads
+ * the innermost binding of its name, also when it is a parameter of the call.
+ * A value that is stored can come from the caller, where the same name is not
+ * that parameter (`bindingInContext()`).
  */
 export function snapshotRunVariables(
   ce: ComputeEngine,
@@ -5334,7 +5340,8 @@ export function snapshotRunVariables(
     locals: ReadonlyArray<string>;
     captured: ReadonlyArray<string>;
     closing?: ScopeClosing;
-  }
+  },
+  asWritten = false
 ): Expression {
   // A list with a numeric store holds numbers only, and a read of its
   // operands would box each one.
@@ -5463,13 +5470,12 @@ export function snapshotRunVariables(
     // A free name (`isFreeName()`, `binding-unit.ts`) reads the binding
     // that its name resolves to, which is never a parameter of a call or the
     // variable of a binder (`freeBinding()`).
+    const definition = s.valueDefinition ?? s.operatorDefinition;
     const binding = isFreeName(s)
       ? freeBinding(s)
-      : bindingInContext(
-          ce,
-          s.symbol,
-          s.valueDefinition ?? s.operatorDefinition
-        );
+      : asWritten && definition === undefined
+        ? ce.lookupDefinition(s.symbol)
+        : bindingInContext(ce, s.symbol, definition);
     // An occurrence bound to a constant reads the value of its own
     // definition, whatever binding of the same name the scope chain holds
     // (the `isConstant` branch of `BoxedSymbol.evaluate()`). So a result
