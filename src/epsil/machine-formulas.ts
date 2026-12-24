@@ -1,3 +1,4 @@
+import { recurrencePlans } from './machine-recurrences.js';
 import {
   formulaRecords,
   type FormulaRecord,
@@ -61,7 +62,11 @@ export function planFormulas(
   const prepared = new Map<Node, Map<string, Slice>>();
   const indexed = new Map<Node, IndexedRules>();
   const consumed = new Set<Node>();
+  const recurrences = recurrencePlans(statements, facts);
+  for (const [node, code] of recurrences.kernels)
+    slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
+    recurrences,
     slices,
     replacements,
     kernels,
@@ -77,7 +82,7 @@ export function planFormulas(
   const variables: number[] = [];
   const signatures = new Map<Node, number[]>();
   for (const n of candidates) {
-    if (op(n) !== 'ReplaceAll') continue;
+    if (op(n) !== 'ReplaceAll' || recurrences.points.has(n)) continue;
     const [target, rules, ...more] = operands(n);
     if (
       (more.length > 0 && op(rules) === 'List') ||

@@ -89,6 +89,10 @@ export function lowerMachineProgram(
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
   }
+  // An input used only as a held binder can have no external read site.
+  for (const root of formulas.recurrences.kernels.keys())
+    if (host || operands(root).slice(1).some((x) => names.includes(id(x))))
+      fail(root);
   if (formulas.kernels.length)
     prelude.push('const formula=[' + formulas.kernels.join(',') + '];');
   function formula(slice: Slice, bound = ''): string {
@@ -484,12 +488,15 @@ export function lowerMachineProgram(
         '})'
       );
     }
+    const projection = formulas.recurrences.projections.get(node);
+    if (projection !== undefined) return expr(projection, env);
     const closed = formulas.slices.get(node);
     if (closed !== undefined) {
       selection?.record(node, 'formula');
       return formula(closed);
     }
-    const replacement = formulas.replacements.get(node);
+    const replacement =
+      formulas.recurrences.points.get(node) ?? formulas.replacements.get(node);
     if (replacement) {
       selection?.record(node, 'helper', { helper: 'substitute' });
       const args = replacement.map((n) => expr(n, env));
