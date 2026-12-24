@@ -548,8 +548,9 @@ check("Ramanujan mod 5", all([pTable[5k + 5] % 5 == 0 for k in 0..38]), true)
 // 10. Reduced binary quadratic forms and class numbers
 // ---------------------------------------------------------------------------
 
-// workaround: `floor(n / d)` has the static type `integer | infinity | nan`,
-// which a field typed `integer` refuses; the declared result type settles it
+// workaround: `floor(n / d)` has the static type `integer | infinity | nan`.
+// With it in the record given to `isReduced`, `reducedForms` would not compile;
+// the declared result type settles it.
 function quo(n: integer, d: integer) -> integer { floor(n / d) }
 
 type alias form = record{a: integer, b: integer, c: integer}

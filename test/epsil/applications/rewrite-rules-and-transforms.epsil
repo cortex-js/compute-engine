@@ -287,11 +287,7 @@ for (f, expected) in derivCases {
     agreeAt(d, expected, x, [0.37, 1.3]),
     true,
   )
-  check(
-    "deriv {derivIndex} vs D",
-    agreeAt(d, D(evaluate(f), x), x, [0.81]),
-    true,
-  )
+  check("deriv {derivIndex} vs D", agreeAt(d, D(f, x), x, [0.81]), true)
 }
 // The values of sympy at x = 0.37 and 1.3.
 checkNear("x^x' at 0.37", at(dx(x^x)[1], x, 0.37), 0.003978604267940034)
@@ -610,7 +606,7 @@ checkSame("ODE by Laplace", yOfT, (2 * sin(2t) + cos(2t)) * exp(-t))
 check("ODE initial value", at(yOfT, t, 0), 1)
 checkNear(
   "ODE residual",
-  at(D(evaluate(yOfT), t, t) + 2 * D(evaluate(yOfT), t) + 5 * yOfT, t, 0.9),
+  at(D(yOfT, t, t) + 2 * D(yOfT, t) + 5 * yOfT, t, 0.9),
   0,
 )
 

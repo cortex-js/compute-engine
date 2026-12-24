@@ -59,10 +59,11 @@ function isEmpty(c: T) -> boolean where T is Sized { size(c) == 0 }
 /// A total order: compare gives a negative, zero or positive integer.
 protocol Ordered { function compare(self: Self, other: Self) -> integer }
 
-// workaround: conformed for `number`, not `integer`. Compiled code proves
-// only `number` for the keys of the tree and of the sorted map, so with an
-// `integer` implementation the functions that compare keys (`insert`,
-// `contains`, `lowerBound`, …) would not compile.
+// workaround: conformed for `number`, not `integer`. The compiler of one
+// function proves only `number` for the keys of the tree and of the sorted
+// map, so with an `integer` implementation the functions that compare keys
+// (`insert`, `contains`, `lowerBound`, …) would not compile. The structured
+// compiler of a whole program accepts both.
 type number is Ordered {
   function compare(self, other: number) -> integer { sign(self - other) }
 }

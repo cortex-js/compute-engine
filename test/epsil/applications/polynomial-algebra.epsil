@@ -719,9 +719,6 @@ check(
 // Phi_n = (x^n - 1) / product of Phi_d for d | n, d < n. The divisors are
 // handled in increasing order, each one from those before it, in a local
 // list of (d, Phi_d) pairs.
-// workaround: a memo table at the top level, written by the function, gives
-// "declare the scope effect" without `scope` and "expected scope effects,
-// got any effects" with it.
 function cyclotomic(n: integer) -> poly {
   let built = []
   for d in divisors(n) {

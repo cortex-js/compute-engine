@@ -604,9 +604,7 @@ function argMinPair(n: integer, score) -> tuple<integer, integer> {
 }
 
 function upgma(names: list<string>, dist: list<list<number>>) -> string {
-  // workaround: without the annotation the local's type keeps `height: integer`
-  // from the first value, and a rational height is refused
-  let cl: list<cluster> = map(nm => ({newick: nm, size: 1, height: 0}), names)
+  let cl = map(nm => ({newick: nm, size: 1, height: 0}), names)
   let D = dist
   while length(cl) > 1 {
     let (i, j) = argMinPair(length(cl), (a, b) => D[a][b])

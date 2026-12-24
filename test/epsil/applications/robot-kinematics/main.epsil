@@ -395,11 +395,11 @@ checkNear("cubic at t = 0.5", cubic(0.2, 1.4, 2, 0.5), 0.3875, 1e-15)
 check("cubic at the middle", cubic(0.2, 1.4, 2, 1), 0.8)
 // s = 1/4: 10 s^3 - 15 s^4 + 6 s^5 = 0.103515625
 checkNear("quintic at t = 0.5", quintic(0.2, 1.4, 2, 0.5), 0.32421875, 1e-15)
-// workaround: `D` and `replaceAll` read their argument as written, so a
-// variable that holds a formula is evaluated first.
 let qt = quinticFormula(0.2, 1.4, 2, t)
-let vt = D(evaluate(qt), t)
-let at = D(evaluate(qt), t, t)
+let vt = D(qt, t)
+let at = D(qt, t, t)
+// workaround: `replaceAll` reads its argument as written, so a variable that
+// holds a formula is evaluated first.
 function atTime(f, s) { replaceAll(evaluate(f), Rule(t, s)) }
 check(
   "quintic starts and ends at rest",

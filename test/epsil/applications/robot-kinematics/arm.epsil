@@ -52,10 +52,7 @@ export function jacobian2R(
 export function jacobian2RSymbolic(l1: real, l2: real) {
   let x = l1 * cos(q1) + l2 * cos(q1 + q2)
   let y = l1 * sin(q1) + l2 * sin(q1 + q2)
-  [
-    [D(evaluate(x), q1), D(evaluate(x), q2)],
-    [D(evaluate(y), q1), D(evaluate(y), q2)],
-  ]
+  [[D(x, q1), D(x, q2)], [D(y, q1), D(y, q2)]]
 }
 
 /// The determinant of the symbolic Jacobian minus l1 l2 sin(q2): 0.
