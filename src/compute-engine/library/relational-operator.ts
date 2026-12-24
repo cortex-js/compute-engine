@@ -91,8 +91,13 @@ import { hasExactSourceEntries } from '../boxed-expression/exact-argument-source
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   exactOperandUnderN,
+  exactScalarOperands,
   readsSameAgain,
 } from '../boxed-expression/exact-operand.js';
+import {
+  type OperandRecord,
+  recordOperands,
+} from '../boxed-expression/operand-record.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
   isKindValue,
@@ -278,6 +283,8 @@ function verdictOfDifference(
  * some operand is collection-shaped by type (`isCollectionShaped`): the
  * comparison is then element-wise, every operand is evaluated once and the
  * result is a list — the same exception the connectives make.
+ *
+ * The walk fills `record` (`recordOperands()`), when there is one.
  */
 function evaluateChainOperands(
   ce: ComputeEngine,
@@ -287,9 +294,19 @@ function evaluateChainOperands(
     lhs: Expression,
     rhs: Expression,
     written: readonly [Expression, Expression]
-  ) => boolean
+  ) => boolean,
+  record: OperandRecord | undefined
 ): Expression[] | Expression {
   const evalOptions = { numericApproximation };
+  // The value of the operand `i`. A near tie reads the operands again from
+  // `written`: an operand can assign a variable that an earlier one reads.
+  const written = record?.operands ?? rawOps;
+  const valueOf = (op: Expression, i: number): Expression => {
+    record?.before(i);
+    const v = op.evaluate(evalOptions);
+    record?.after(i, v);
+    return v;
+  };
   // A `Measurement(v, σ)` operand is kept as it is: the pair deciders order
   // it by its nominal through the `compare` hook of the measurement kind
   // (`kindCompare()`), and an undecided comparison keeps the measurement
@@ -307,25 +324,24 @@ function evaluateChainOperands(
       numericApproximation &&
       rawOps.length === 2 &&
       !rawOps.some(isCollectionShaped);
-    const ops = rawOps.map((op) => op.evaluate(evalOptions));
+    const ops = rawOps.map(valueOf);
     if (
       nearTieTest ||
       (rawOps.length === 2 && readsApproximatedPair(rawOps, ops, 0))
     ) {
-      const exact = exactPairAtNearTie(rawOps[0], ops[0], rawOps[1], ops[1]);
+      const exact = exactPairAtNearTie(written[0], ops[0], written[1], ops[1]);
       if (exact !== undefined) return exact;
     }
     return ops;
   }
-  if (rawOps.some(isCollectionShaped))
-    return rawOps.map((op) => op.evaluate(evalOptions));
+  if (rawOps.some(isCollectionShaped)) return rawOps.map(valueOf);
   const ops: Expression[] = [];
   for (let i = 0; i < rawOps.length; i++) {
     const stop = chainStep(
       ce,
-      rawOps,
+      written,
       i,
-      rawOps[i].evaluate(evalOptions),
+      valueOf(rawOps[i], i),
       ops,
       numericApproximation,
       pairIsFalse
@@ -405,7 +421,8 @@ async function evaluateChainOperandsAsync(
     lhs: Expression,
     rhs: Expression,
     written: readonly [Expression, Expression]
-  ) => boolean
+  ) => boolean,
+  record: OperandRecord | undefined
 ): Promise<Expression[] | Expression> {
   const {
     numericApproximation,
@@ -415,29 +432,37 @@ async function evaluateChainOperandsAsync(
   } = options;
   const inContext = <T>(f: () => T): T =>
     runWithEvaluationEffects(ce, effects, f, _contextStack, _precisionWindow);
+  // As in the synchronous form
+  const written = record?.operands ?? rawOps;
+  const valueOf = async (op: Expression, i: number): Promise<Expression> => {
+    if (record !== undefined) inContext(() => record.before(i));
+    const v = await op.evaluateAsync(options);
+    if (record !== undefined) inContext(() => record.after(i, v));
+    return v;
+  };
   const ops: Expression[] = [];
   // The length test first: it makes the shape test unnecessary, as in the
   // synchronous form.
   if (rawOps.length <= 2 || rawOps.some(isCollectionShaped)) {
     // A measurement is kept, as in the synchronous form
     // (`evaluateChainOperands`).
-    for (const op of rawOps) ops.push(await op.evaluateAsync(options));
+    for (const [i, op] of rawOps.entries()) ops.push(await valueOf(op, i));
     if (
       ops.length === 2 &&
       ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
         inContext(() => readsApproximatedPair(rawOps, ops, 0)))
     ) {
       const exact = inContext(() =>
-        exactPairAtNearTie(rawOps[0], ops[0], rawOps[1], ops[1])
+        exactPairAtNearTie(written[0], ops[0], written[1], ops[1])
       );
       if (exact !== undefined) return exact;
     }
     return ops;
   }
   for (let i = 0; i < rawOps.length; i++) {
-    const v = await rawOps[i].evaluateAsync(options);
+    const v = await valueOf(rawOps[i], i);
     const stop = inContext(() =>
-      chainStep(ce, rawOps, i, v, ops, numericApproximation, pairIsFalse)
+      chainStep(ce, written, i, v, ops, numericApproximation, pairIsFalse)
     );
     if (stop !== undefined) return stop;
   }
@@ -579,11 +604,23 @@ export function isNearTiePair(a: Expression, b: Expression): boolean {
   return Math.abs(x - y) <= nearJumpTolerance(a.engine) * scale;
 }
 
-/** `raw`, canonical, when it is an exact constant expression that is not
- *  a number (see `isExactConstantExpression()`), or `undefined`. */
+/**
+ * `raw`, canonical, when it is an exact constant expression that is not
+ * a number (see `isExactConstantExpression()`), or `undefined`.
+ *
+ * The value of a read of an element can be absent (`mayHoldRestriction()`),
+ * and a comparison with it is not decided: `First([7/3, 1]) < 80`. The exact
+ * value that it gives takes its place.
+ */
 function exactConstantOf(raw: Expression): Expression | undefined {
   const canonical = raw.isCanonical ? raw : raw.canonical;
-  return isExactConstantExpression(canonical) ? canonical : undefined;
+  if (!isExactConstantExpression(canonical)) return undefined;
+  if (!mayHoldRestriction(canonical)) return canonical;
+  const value = canonical.evaluate();
+  if (isExactRealLiteral(value)) return value;
+  return isExactConstantExpression(value) && !mayHoldRestriction(value)
+    ? value
+    : undefined;
 }
 
 /** The exact real number literal that `raw` is, or that its float `value`
@@ -759,7 +796,8 @@ export function evaluateChainForCondition(
   ce: ComputeEngine,
   op: string,
   rawOps: ReadonlyArray<Expression>,
-  numericApproximation: boolean | undefined
+  numericApproximation: boolean | undefined,
+  record: OperandRecord | undefined
 ): Expression[] | Expression | undefined {
   if (!(op in CHAIN_PAIR_IS_FALSE)) return undefined;
   if (rawOps.length < 3 || rawOps.some(isCollectionShaped)) return undefined;
@@ -770,7 +808,8 @@ export function evaluateChainForCondition(
     CHAIN_PAIR_IS_FALSE[op as keyof typeof CHAIN_PAIR_IS_FALSE](
       ce,
       numericApproximation
-    )
+    ),
+    record
   );
 }
 
@@ -1008,19 +1047,33 @@ function chainedRelationHandlers(
     numericApproximation: boolean | undefined
   ) => Expression | undefined
 ): Pick<OperatorDefinition, 'evaluate' | 'evaluateAsync'> {
+  // The verdict reads the operands as written again. When an operand can
+  // assign a variable, it reads them from the record of the walk. It answers
+  // `undefined` when the operands did not change; the operand that assigns did
+  // run, so the relation is then kept over the values.
+  const verdict = (
+    ce: ComputeEngine,
+    rawOps: ReadonlyArray<Expression>,
+    record: OperandRecord | undefined,
+    chain: Expression[] | Expression,
+    numericApproximation: boolean | undefined
+  ): Expression | undefined =>
+    record === undefined
+      ? decide(ce, rawOps, chain, numericApproximation)
+      : (decide(ce, record.operands, chain, numericApproximation) ??
+        (Array.isArray(chain) ? ce._fn(op, chain) : undefined));
   return {
-    evaluate: (rawOps, { engine: ce, numericApproximation }) =>
-      decide(
+    evaluate: (rawOps, { engine: ce, numericApproximation }) => {
+      const record = recordOperands(rawOps, numericApproximation);
+      const chain = evaluateChainOperands(
         ce,
         rawOps,
-        evaluateChainOperands(
-          ce,
-          rawOps,
-          numericApproximation,
-          CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation)
-        ),
-        numericApproximation
-      ),
+        numericApproximation,
+        CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation),
+        record
+      );
+      return verdict(ce, rawOps, record, chain, numericApproximation);
+    },
     evaluateAsync: async (
       rawOps,
       {
@@ -1032,6 +1085,13 @@ function chainedRelationHandlers(
         _precisionWindow,
       }
     ) => {
+      const record = runWithEvaluationEffects(
+        ce,
+        effects,
+        () => recordOperands(rawOps, numericApproximation),
+        _contextStack,
+        _precisionWindow
+      );
       const chain = await evaluateChainOperandsAsync(
         ce,
         rawOps,
@@ -1042,7 +1102,8 @@ function chainedRelationHandlers(
           _contextStack,
           _precisionWindow,
         },
-        CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation)
+        CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation),
+        record
       );
       // The verdict runs after the `await`s: it may evaluate (an exact
       // operand at a near tie, an assumption), and a synchronous evaluation
@@ -1052,7 +1113,7 @@ function chainedRelationHandlers(
       return runWithEvaluationEffects(
         ce,
         effects,
-        () => decide(ce, rawOps, chain, numericApproximation),
+        () => verdict(ce, rawOps, record, chain, numericApproximation),
         _contextStack,
         _precisionWindow
       );
@@ -2953,7 +3014,41 @@ function broadcastComparison(
     rawOps
   );
   if (exact !== undefined) return exact;
+  if (numericApproximation && rawOps !== undefined) {
+    const cells = comparisonBesideWrittenList(ce, operator, ops, rawOps);
+    if (cells !== undefined) return cells;
+  }
   return ce._fn(operator, ops).evaluate({ numericApproximation });
+}
+
+/**
+ * Under `.N()`, the value of a comparison with a list that an operand with an
+ * effect gave, decided with the exact value of the scalar operands
+ * (`exactScalarOperands()`): `x < (x := 99; [25, 3])`. `rawOps` are the operands
+ * that can be read again (`recordOperands()`), and `ops` their values.
+ * `undefined` when the rule does not apply.
+ */
+export function comparisonBesideWrittenList(
+  ce: ComputeEngine,
+  operator: string,
+  ops: ReadonlyArray<Expression>,
+  rawOps: ReadonlyArray<Expression>
+): Expression | undefined {
+  // The equality of two collections is one value.
+  if (
+    (operator === 'Equal' || operator === 'NotEqual') &&
+    !broadcastableComparisonOperands(ops)
+  )
+    return undefined;
+  const exact = exactScalarOperands(rawOps, ops);
+  if (exact === undefined) return undefined;
+  const options = { numericApproximation: true };
+  if ('operands' in exact)
+    return ce._fn(operator, exact.operands).evaluate(options);
+  return ce._fn(
+    'List',
+    exact.cells.map((cell) => ce._fn(operator, cell).evaluate(options))
+  );
 }
 
 /**

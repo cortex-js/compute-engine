@@ -11,8 +11,10 @@ import {
 import {
   exactOperandSource,
   exactOperandUnderN,
+  exactScalarOperands,
   readsSameAgainTest,
 } from './exact-operand.js';
+import { type OperandRecord, recordOperands } from './operand-record.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
@@ -6446,6 +6448,38 @@ export class BoxedFunction
   }
 
   /**
+   * The record of the operands of this node, to fill while they are evaluated,
+   * when one of them can assign a variable that an earlier one reads
+   * (`recordOperands()`). The handler reads an operand again from the record,
+   * not as it is written. Not for a lazy operator, which evaluates its
+   * operands itself, nor for a nested call of an associative operator, whose
+   * evaluated operands do not match the written ones.
+   */
+  private _recordOperands(
+    def: BoxedOperatorDefinition,
+    numericApproximation: boolean
+  ): OperandRecord | undefined {
+    if (!numericApproximation || def.lazy || this.nops < 2) return undefined;
+    if (this._localScope !== undefined) return undefined;
+    if (def.associative && this.ops.some((x) => x.operator === this._operator))
+      return undefined;
+    return recordOperands(this.ops, numericApproximation);
+  }
+
+  /**
+   * This application over the operands of `record`, for a handler that reads
+   * an operand again. It has the type of this application: a value in place of
+   * a variable has a narrower type, and a handler tests its result against the
+   * type of the call.
+   */
+  private _withRecordedOperands(record: OperandRecord): Expression {
+    const result = this._withSameBinding(record.operands);
+    if (result !== this)
+      Object.defineProperty(result, 'type', { get: () => this.type });
+    return result;
+  }
+
+  /**
    * This application over `ops`, bound to the same definition as this node,
    * with no lookup of the operator in the current scope. `ops` must be
    * canonical. When `ops` are the operands of this node, the node itself.
@@ -11240,12 +11274,14 @@ export class BoxedFunction
       // The node that the handler gets as `EvaluateHandlerOptions.expression`,
       // when it is not this node
       let handlerExpression: Expression | undefined;
+      const record = this._recordOperands(def, numericApproximation);
       let tail = holdMap(this, (x, index) => {
         if (exactMatrix && index === 0) {
           const { exact, value } = exactThenNumericOperand(x, options);
           handlerExpression = this._withSameBinding([exact, this.ops[1]]);
           return value;
         }
+        record?.before(index);
         divisionSources?.capture(x, index);
         const exact = tupleSources && tupleCoordinateSource(x);
         // A value that the finiteness read of this evaluation computed
@@ -11258,9 +11294,14 @@ export class BoxedFunction
             : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
         if (exact !== undefined && isNumber(value) && value.isSame(exact.N()))
           tupleSources![index] = { exact, value };
+        record?.after(index, value);
         return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
+      if (record !== undefined)
+        handlerExpression ??= this._withRecordedOperands(record);
+      // The operands that a later step can read again
+      const written = (handlerExpression as BoxedFunction | undefined) ?? this;
 
       // The checks of the evaluated operands (steps 4-err to 4a).
       const answer = this._evaluatedOperandsAnswer(def, tail);
@@ -11288,7 +11329,13 @@ export class BoxedFunction
               isBroadcastableCollection
             )
           : tail;
-        const mapped = this._evaluatedBroadcastStep(def, bops, tail, options);
+        const mapped = this._evaluatedBroadcastStep(
+          def,
+          bops,
+          tail,
+          options,
+          written
+        );
         if (!('rows' in mapped)) return finishAnswer(mapped, options);
         const list = this._evaluateCells(mapped.rows, options, bops);
         if (list !== undefined) return list;
@@ -11317,7 +11364,7 @@ export class BoxedFunction
           (x) => isEvaluatedBroadcastOperand(def, x),
           tail,
           options,
-          tail.length === this.ops.length ? this.ops : undefined
+          tail.length === written.ops.length ? written.ops : undefined
         );
         if (mapped) return mapped;
       }
@@ -11680,13 +11727,16 @@ export class BoxedFunction
    * Step 4b of the evaluation, once `_broadcastsEvaluatedOperands()` is true
    * for the operands `original`: the answer of this node, or the rows of the
    * cells to evaluate. `tail` are these operands with the lifts of a lazy
-   * operator evaluated, and `original` itself for another operator.
+   * operator evaluated, and `original` itself for another operator. `written`
+   * is this node, or the node over the operands that can be read again after
+   * an operand assigned a variable (`_recordOperands()`).
    */
   private _evaluatedBroadcastStep(
     def: BoxedOperatorDefinition,
     tail: ReadonlyArray<Expression>,
     original: ReadonlyArray<Expression>,
-    options: Partial<EvaluateOptions> | undefined
+    options: Partial<EvaluateOptions> | undefined,
+    written: BoxedFunction = this
   ): PreparedAnswer | { rows: BroadcastRows } {
     if (tail !== original) {
       const liftError = this._liftedOperandError(tail, original);
@@ -11734,6 +11784,16 @@ export class BoxedFunction
     const mismatch = broadcastLengthMismatch(this.engine, tail);
     if (mismatch) return { result: mismatch, evaluate: false };
 
+    // Under `.N()`, a jump operator beside a list that an operand with an
+    // effect gave
+    if (numericApproximation && JUMP_BROADCAST_OPERATORS.has(this.operator)) {
+      const exact = exactScalarOperands(written.ops, tail);
+      if (exact !== undefined) {
+        if ('cells' in exact) return { rows: exact.cells.values() };
+        tail = exact.operands;
+      }
+    }
+
     // Hybrid laziness: past the eager threshold — and for a materialized
     // infinite (`Cycle`) or uncountable-finite (`Filter`) source, gated by
     // `isKnownFinitenessBroadcast` so a not-yet-resolved operand held raw by
@@ -11745,7 +11805,7 @@ export class BoxedFunction
       lazyBroadcastMapIfNeeded(
         this.engine,
         this.operator,
-        exactJumpLazyBroadcastOperands(this, tail, numericApproximation) ??
+        exactJumpLazyBroadcastOperands(written, tail, numericApproximation) ??
           tail,
         isBroadcastableCollection,
         numericApproximation
@@ -11761,7 +11821,7 @@ export class BoxedFunction
     // A set at a parameter that is not a number type is used whole in
     // every cell (`unindexedOperandBroadcast`).
     const cellOps =
-      exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail;
+      exactJumpBroadcastOperands(written, tail, numericApproximation) ?? tail;
     return {
       rows:
         unindexedOperandBroadcast(def, tail) === 'lift'
@@ -12978,6 +13038,9 @@ export class BoxedFunction
       // The exact value of an impure matrix, as on the sync route's step 4.
       const exactMatrix = this._evaluatesRootedMatrixExactly(options);
       let handlerExpression: Expression | undefined;
+      const record = this.engine.withEvaluationContext(options, () =>
+        this._recordOperands(def, numericApproximation)
+      );
       let tail = await holdMapAsync(
         this,
         async (x, index) => {
@@ -12989,6 +13052,10 @@ export class BoxedFunction
             handlerExpression = this._withSameBinding([exact, this.ops[1]]);
             return value;
           }
+          if (record !== undefined)
+            this.engine.withEvaluationContext(options, () =>
+              record.before(index)
+            );
           if (divisionSources !== undefined)
             this.engine.withEvaluationContext(options, () =>
               divisionSources.capture(x, index)
@@ -13009,10 +13076,18 @@ export class BoxedFunction
               if (value.isSame(exact.N()))
                 tupleSources![index] = { exact, value };
             });
+          if (record !== undefined)
+            this.engine.withEvaluationContext(options, () =>
+              record.after(index, value)
+            );
           return value;
         },
         options
       );
+      if (record !== undefined)
+        handlerExpression ??= this._withRecordedOperands(record);
+      // The operands that a later step can read again
+      const written = (handlerExpression as BoxedFunction | undefined) ?? this;
       if (divisionSources !== undefined)
         tail = this.engine.withEvaluationContext(options, () =>
           divisionSources.operands(tail)
@@ -13045,7 +13120,13 @@ export class BoxedFunction
         if (typeof broadcastsTail !== 'boolean') return broadcastsTail;
         if (!broadcastsTail) return undefined;
         const mapOver = (bops: ReadonlyArray<Expression>) => {
-          const mapped = this._evaluatedBroadcastStep(def, bops, tail, options);
+          const mapped = this._evaluatedBroadcastStep(
+            def,
+            bops,
+            tail,
+            options,
+            written
+          );
           return 'rows' in mapped
             ? this._evaluateCellsAsync(mapped.rows, options, bops)
             : finishAnswerAsync(mapped, options);
@@ -13087,7 +13168,7 @@ export class BoxedFunction
           (x) => isEvaluatedBroadcastOperand(def, x),
           tail,
           options,
-          tail.length === this.ops.length ? this.ops : undefined
+          tail.length === written.ops.length ? written.ops : undefined
         );
         if (mapped) return mapped;
       }
@@ -20884,6 +20965,7 @@ async function applyFunctionLiteralAsync(
   // arguments.
   const value = calleeValue(expr, def);
   let ops: Expression[] | undefined;
+  let record: OperandRecord | undefined;
   // An operator named by the value evaluates its operands itself
   // (`operatorCallee()`), so they are not evaluated here.
   if (
@@ -20893,8 +20975,15 @@ async function applyFunctionLiteralAsync(
     operatorCallee(engine, value) === undefined
   ) {
     ops = [];
-    for (const x of expr.ops)
-      ops.push(await x.evaluateAsync(operandOptions(carried)));
+    record = engine.withEvaluationContext(carried, () =>
+      recordOperands(expr.ops, carried.numericApproximation)
+    );
+    for (const [i, x] of expr.ops.entries()) {
+      engine.withEvaluationContext(carried, () => record?.before(i));
+      const v = await x.evaluateAsync(operandOptions(carried));
+      engine.withEvaluationContext(carried, () => record?.after(i, v));
+      ops.push(v);
+    }
     // As on the synchronous route (`applyFunctionLiteralWith`): a held name
     // at a parameter that maps is read through its stored restriction.
     const storedReads = new Map<Expression, Expression>();
@@ -20911,23 +21000,26 @@ async function applyFunctionLiteralAsync(
       ops[index] = read;
     }
   }
+  const applied = () =>
+    runWithEvaluationEffects(
+      engine,
+      effects,
+      () =>
+        applyFunctionLiteralWith(
+          expr,
+          def,
+          carried,
+          value,
+          ops,
+          true,
+          record?.operands
+        ),
+      contextStack,
+      options?._precisionWindow
+    );
   const result = !capturedCheckApplies(def, value)
-    ? await runWithEvaluationEffects(
-        engine,
-        effects,
-        () => applyFunctionLiteralWith(expr, def, carried, value, ops, true),
-        contextStack,
-        options?._precisionWindow
-      )
-    : await checkedLiteralCall(expr, value!, () =>
-        runWithEvaluationEffects(
-          engine,
-          effects,
-          () => applyFunctionLiteralWith(expr, def, carried, value, ops, true),
-          contextStack,
-          options?._precisionWindow
-        )
-      );
+    ? await applied()
+    : await checkedLiteralCall(expr, value!, applied);
   // The body runs its statements with no `materialization` option
   // (`evaluateStatementsAsync()`), so a lazy collection that the call
   // answers is materialized as asked here, with its elements awaited
@@ -21290,7 +21382,8 @@ function checkedLiteralCall<T extends Expression | Promise<Expression>>(
 /**
  * `value` is the literal to apply (`calleeValue`), read by the caller before
  * anything else ran. `evaluatedOps` are the arguments when the caller has
- * evaluated them already. With `awaitBody`, the final application of the
+ * evaluated them already, and `written` the arguments that can then be read
+ * again (`recordOperands()`). With `awaitBody`, the final application of the
  * literal may answer a `Promise` (`ApplyOptions.awaitStatements`); no other
  * step does.
  */
@@ -21300,7 +21393,8 @@ function applyFunctionLiteralWith(
   options: Partial<EvaluateOptions> | undefined,
   value: Expression | undefined,
   evaluatedOps?: Expression[],
-  awaitBody = false
+  awaitBody = false,
+  written: ReadonlyArray<Expression> = expr.ops
 ): Expression | Promise<Expression> {
   if (
     value === undefined &&
@@ -21420,8 +21514,17 @@ function applyFunctionLiteralWith(
   // out at canonicalization (the `valueDefaults` of `makeCanonicalFunction`,
   // `box.ts`). An argument that the call supplies is passed as it is, also
   // when its value is absent.
-  const ops =
-    evaluatedOps ?? expr.ops.map((x) => x.evaluate(operandOptions(options)));
+  let ops = evaluatedOps;
+  if (ops === undefined) {
+    const record = recordOperands(expr.ops, options?.numericApproximation);
+    ops = expr.ops.map((x, i) => {
+      record?.before(i);
+      const v = x.evaluate(operandOptions(options));
+      record?.after(i, v);
+      return v;
+    });
+    if (record !== undefined) written = record.operands;
+  }
   // The breadcrumb of a surplus argument (`ApplyOptions.arityFrame`): this
   // call's head, whose first argument is its first operand.
   const arityFrame = { operator: expr.operator, firstArgumentIndex: 1 };
@@ -21491,7 +21594,8 @@ function applyFunctionLiteralWith(
         options,
         value,
         lift.args,
-        awaitBody
+        awaitBody,
+        written
       );
       return result instanceof Promise ? result.then(hold) : hold(result);
     }
@@ -21634,9 +21738,9 @@ function applyFunctionLiteralWith(
     // A recursive call in a body that runs exactly records them too
     // (`recordsWrittenArguments`).
     const exactSources =
-      ops.length === expr.ops.length &&
+      ops.length === written.length &&
       recordsWrittenArguments(expr.engine, options?.numericApproximation)
-        ? exactArgumentSources(expr.engine, expr.ops)
+        ? exactArgumentSources(expr.engine, written)
         : undefined;
     // An argument that is a finite lazy collection with an effect is
     // listed, as for a function of the program (CE-3190).
@@ -21671,7 +21775,7 @@ function applyFunctionLiteralWith(
       literal: value,
       declared: declaredSignature,
     };
-    const canonicalOps = ops.length === expr.ops.length ? expr.ops : undefined;
+    const canonicalOps = ops.length === written.length ? written : undefined;
     if (awaitBody)
       return declaredBroadcastAsync(
         map,

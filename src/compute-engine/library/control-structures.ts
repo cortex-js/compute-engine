@@ -289,10 +289,12 @@ import {
 import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { recordOperands } from '../boxed-expression/operand-record.js';
 import { hasListingEffect } from '../boxed-expression/listed-element.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
+  comparisonBesideWrittenList,
   evaluateChainForCondition,
   isNearTiePair,
 } from './relational-operator.js';
@@ -2885,18 +2887,22 @@ function evaluateCondition(
     // operand after a pair that is `False` is not evaluated (no effect, no
     // error, no random draw), so `If(Less(x, 0.5, Random()), 1, 2)` at
     // `x = 5` takes the second arm with no draw.
+    const record = recordOperands(c.ops, numericApproximation);
     const chain = evaluateChainForCondition(
       ce,
       op,
       c.ops,
-      numericApproximation
+      numericApproximation,
+      record
     );
     if (chain !== undefined && !Array.isArray(chain)) return twoValued(chain);
     const ops: Expression[] = [];
     if (chain !== undefined) ops.push(...chain);
     else
-      for (const x of c.ops) {
+      for (const [i, x] of c.ops.entries()) {
+        record?.before(i);
         const v = x.evaluate(options);
+        record?.after(i, v);
         ops.push(v);
         // An error operand decides the relation (it propagates); the
         // remaining operands are not demanded.
@@ -2920,7 +2926,8 @@ function evaluateCondition(
     //   An operand with an effect is not run twice, and it can change what
     //   another operand as written reads: with `x := 0.5` and `r()` that
     //   assigns `x = 10` and returns 1, `x < r()` must compare `0.5 < 1`,
-    //   not `10 < 1`.
+    //   not `10 < 1`. The operands of the record (`recordOperands()`) have
+    //   the value that `x` had, and the number that `r()` gave.
     // - Far from a tie, the values already computed are compared. An
     //   operand is then evaluated once only: in a recursive function such
     //   as `g(n) := If(n < 1, 0, If(g(n − 1) > 5, 1, 2))`, a second
@@ -2933,25 +2940,30 @@ function evaluateCondition(
     // argument near the tie, as `Floor(x)` in the same body does. With
     // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
     let relationOps = ops;
+    const written = record?.operands ?? c.ops;
+    if (record !== undefined) {
+      const cells = comparisonBesideWrittenList(ce, op, ops, written);
+      if (cells !== undefined) return twoValued(cells);
+    }
     if (
       ops.length === c.nops &&
       (numericApproximation ||
         c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
-      c.ops.every((x) => isTransitivelyPure(x))
+      written.every((x) => isTransitivelyPure(x))
     ) {
       const isNearJump = (v: Expression, i: number, other: Expression) =>
         isNumber(other)
           ? isNearTiePair(v, other)
-          : roundingCrossesBound(other, c.ops[i], v);
+          : roundingCrossesBound(other, written[i], v);
       // The value of an exact constant can be rounded to an integer, which
       // reads as an exact number: `tanh(100)` is `1`.
       relationOps = ops.map((v, i) =>
         isNumber(v) &&
-        (isExactConstantExpression(c.ops[i]) ||
+        (isExactConstantExpression(written[i]) ||
           (isInexactRealNumber(v) &&
             ((i > 0 && isNearJump(v, i, ops[i - 1])) ||
               (i + 1 < ops.length && isNearJump(v, i, ops[i + 1])))))
-          ? c.ops[i]
+          ? written[i]
           : v
       );
     }

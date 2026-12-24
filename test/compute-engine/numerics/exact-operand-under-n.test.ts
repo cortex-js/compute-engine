@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import type { Expression } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
 // Under `N()`, an operation that needs an exact operand evaluates the operand
@@ -251,19 +252,247 @@ describe('a later operand that assigns a variable of an earlier one', () => {
   });
 
   test('the assigned value is not used, and there is no wrong number', () => {
-    // The float of `2^100` has no unit digit, so there is no answer.
-    expect(n(['Power', 2, 100], ['LCM', 'x', assign(9, 3)])).toBe('NaN');
+    expect(n(['Power', 2, 100], ['LCM', 'x', assign(9, 3)])).toBe(
+      '3802951800684688204490109616128'
+    );
+    // The assignment is inside the only operand, which is not read again. The
+    // float of `2^100` has no unit digit, so there is no answer.
     expect(
       n(['Power', 2, 100], ['GCD', ['List', 'x', assign(9, ['Power', 6, 50])]])
     ).toBe('NaN');
   });
 
-  test('the root of the matrix before the assignment is not that of the assigned one', () => {
+  test('the root is that of the matrix before the assignment', () => {
     const fours: MathJsonExpression = ['List', ['List', 4, 0], ['List', 0, 4]];
-    // The float of the matrix has no exact root: there is no answer.
-    expect(n(WITH_ROOT, ['MatrixPower', 'x', assign(fours, R(1, 2))])).toMatch(
-      /^MatrixPower/
+    expect(n(WITH_ROOT, ['MatrixPower', 'x', assign(fours, R(1, 2))])).toBe(
+      n(WITH_ROOT, ['MatrixPower', 'x', R(1, 2)])
     );
+  });
+
+  /** The values by the four routes, with `x` set to `value` and `f`, `g` and
+   * `h` defined before each one, and the value of `x` after them. */
+  const routes = async (
+    value: MathJsonExpression,
+    expr: MathJsonExpression
+  ): Promise<{ exact: string[]; numeric: string[]; after: string[] }> => {
+    const run = async (
+      evaluate: (e: Expression) => Expression | Promise<Expression>
+    ) => {
+      const ce = new ComputeEngine();
+      const define = (
+        name: string,
+        body: MathJsonExpression,
+        ...params: string[]
+      ) => ce.assign(name, ce.box(['Function', body, ...params]));
+      define('f', ['Floor', 'p'], 'p', 'q');
+      ce.declare('g', '(number, number) -> number');
+      define('g', ['Block', ['Assign', 'q', 1], ['Floor', 'p']], 'p', 'q');
+      define('h', ['Less', 'p', ['Block', ['Assign', 'p', 99], 25]], 'p');
+      ce.assign('x', ce.box(value));
+      const result = (await evaluate(ce.box(expr))).toString();
+      return [result, ce.box('x').evaluate().toString()];
+    };
+    const numericApproximation = true;
+    const exact = [
+      await run((e) => e.evaluate()),
+      await run((e) => e.evaluateAsync()),
+    ];
+    const numeric = [
+      await run((e) => e.N()),
+      await run((e) => e.evaluateAsync({ numericApproximation })),
+    ];
+    return {
+      exact: exact.map((x) => x[0]),
+      numeric: numeric.map((x) => x[0]),
+      after: [...exact, ...numeric].map((x) => x[1]),
+    };
+  };
+
+  test('the witnesses of CE-4466', async () => {
+    const mod = await routes(BELOW_25, ['Mod', 'x', assign(7, 1)]);
+    const exact = '620448401733239439359999/620448401733239439360000';
+    expect(mod.exact).toEqual([exact, exact]);
+    // `1 − 1/24!` at 21 digits
+    expect(mod.numeric).toEqual(['1', '1']);
+    expect(mod.after).toEqual(['7', '7', '7', '7']);
+
+    const less = await routes(BELOW_25, ['Less', 'x', assign(99, 25)]);
+    expect(less.exact).toEqual(['True', 'True']);
+    expect(less.numeric).toEqual(['True', 'True']);
+    expect(less.after).toEqual(['99', '99', '99', '99']);
+  });
+
+  const LESS: MathJsonExpression = ['Less', 'x', assign(99, 25)];
+  test.each([
+    ['Equal', ['Equal', 'x', assign(99, 25)], 'False'],
+    ['NotEqual', ['NotEqual', 'x', assign(99, 25)], 'True'],
+    ['a chain', ['Less', 1, 'x', assign(99, 25), 30], 'True'],
+    ['an expression', ['Less', ['Negate', 'x'], assign(99, -25)], 'False'],
+    ['If', ['If', LESS, 1, 2], '1'],
+    ['Which', ['Which', LESS, 1, 'True', 2], '1'],
+    ['If of a chain', ['If', ['Less', 1, 'x', assign(99, 25)], 1, 2], '1'],
+    ['Floor with a step', ['Floor', 'x', assign(99, 1)], '24'],
+    ['a function', ['f', 'x', assign(99, 25)], '24'],
+    ['a function of an expression', ['f', ['Add', 'x', 1], assign(9, 2)], '25'],
+    ['AssertPresent', ['f', ['AssertPresent', 'x'], assign(99, 25)], '24'],
+    ['Evaluate', ['f', ['Evaluate', 'x'], assign(99, 25)], '24'],
+    ['a declared function', ['g', 'x', assign(99, 25)], '24'],
+    [
+      'Apply',
+      ['Apply', ['Function', ['Floor', 'p'], 'p', 'q'], 'x', assign(99, 25)],
+      '24',
+    ],
+    ['an assigned parameter', ['h', BELOW_25], 'True'],
+  ] as [string, MathJsonExpression, string][])(
+    'N() reads the value before the assignment, as evaluate() does: %s',
+    async (_name, expr, expected) => {
+      const { exact, numeric } = await routes(BELOW_25, expr);
+      expect(exact).toEqual([expected, expected]);
+      expect(numeric).toEqual([expected, expected]);
+    }
+  );
+
+  // The scalar has its exact value in each cell of a list that the operand
+  // with the assignment gives.
+  const LIST: MathJsonExpression = ['List', 25, 3];
+  test.each([
+    ['Less', ['Less', 'x', assign(99, LIST)], '[True,False]'],
+    ['Less, reversed', ['Less', assign(99, LIST), BELOW_25], '[False,True]'],
+    ['Equal', ['Equal', 'x', assign(99, LIST)], '[False,False]'],
+    ['NotEqual', ['NotEqual', 'x', assign(99, LIST)], '[True,True]'],
+    ['a chain', ['Less', 1, 'x', assign(99, LIST)], '[True,False]'],
+    ['If', ['If', ['Less', 'x', assign(99, LIST)], 1, 2], '[1,2]'],
+    [
+      'a list with a float',
+      ['Less', 'x', assign(99, ['List', 25, R(1, 3)])],
+      '[True,False]',
+    ],
+    [
+      'a list with a string',
+      ['Equal', 'x', assign(99, ['List', 25, "'a'"])],
+      '[False,False]',
+    ],
+    [
+      'a range',
+      ['Less', 'x', assign(99, ['Range', 24, 26])],
+      '[False,True,True]',
+    ],
+  ] as [string, MathJsonExpression, string][])(
+    'beside a list from the operand that assigns: %s',
+    async (_name, expr, expected) => {
+      const { exact, numeric } = await routes(BELOW_25, expr);
+      expect(exact).toEqual([expected, expected]);
+      expect(numeric).toEqual([expected, expected]);
+    }
+  );
+
+  // The broadcast over more than 100 elements is lazy.
+  test.each([
+    [2, 'List'],
+    [150, 'Map'],
+  ] as const)('Mod beside a list of %d elements', async (length, operator) => {
+    const ones: MathJsonExpression = ['List', ...Array(length).fill(1)];
+    const e: MathJsonExpression = ['Mod', 'x', assign(99, ones)];
+    const { numeric } = await routes(BELOW_25, ['Take', e, 2]);
+    expect(numeric).toEqual(['[1,1]', '[1,1]']);
+    const ce = new ComputeEngine();
+    ce.assign('x', ce.box(BELOW_25));
+    expect(ce.box(e).N().operator).toBe(operator);
+  });
+
+  test.each(['Less', 'Mod'])(
+    'an effect in an element of the list runs as often as under evaluate(): %s',
+    (operator) => {
+      const count = (numeric: boolean) => {
+        const ce = new ComputeEngine();
+        ce.assign('k', 0);
+        ce.assign('x', ce.box(BELOW_25));
+        const cell: MathJsonExpression = [
+          'Block',
+          ['Assign', 'k', ['Add', 'k', 1]],
+          25,
+        ];
+        const map: MathJsonExpression = [
+          'Map',
+          ['Function', cell, 't'],
+          ['List', 1, 2],
+        ];
+        const e = ce.box([operator, 'x', assign(99, map)]);
+        const value = numeric ? e.N() : e.evaluate();
+        expect(value.count).toBe(2);
+        return ce.box('k').value!.toString();
+      };
+      expect(count(true)).toBe(count(false));
+    }
+  );
+
+  // The type of an element of a list allows an absent value.
+  test.each([
+    ['First', ['First', ['List', 'x', 1]]],
+    ['Last', ['Last', ['List', 1, 'x']]],
+    ['At', ['At', ['List', 'x', 1], 1]],
+    ['First of a literal', ['First', ['List', BELOW_25, 1]]],
+  ] as [string, MathJsonExpression][])(
+    'a comparison of an element of a list is decided: %s',
+    async (_name, element) => {
+      for (const bound of [25, 80]) {
+        const e: MathJsonExpression = ['Less', element, assign(99, bound)];
+        const less = await routes(BELOW_25, e);
+        expect(less.numeric).toEqual(['True', 'True']);
+        const branch = await routes(BELOW_25, ['If', e, 1, 2]);
+        expect(branch.numeric).toEqual(['1', '1']);
+      }
+    }
+  );
+
+  test('an operand that is read as syntax keeps its variable', async () => {
+    // `IsSame` compares the name `x`, so the first pair is `2 < 3` and the
+    // last operand is evaluated.
+    const { numeric, after } = await routes(5, [
+      'Less',
+      ['If', ['IsSame', 'x', 5], 3, 2],
+      assign(99, 3),
+      assign(7, 4),
+    ]);
+    expect(numeric).toEqual(['True', 'True']);
+    expect(after).toEqual(['7', '7', '7', '7']);
+  });
+
+  test('the value of a call is tested against the type of the call as written', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'any');
+    ce.assign('w', 1);
+    ce.assign('f', ce.box(['Function', ['Tuple', 'p', 'w'], 'p', 'q']));
+    ce.assign('w', 1.5);
+    const e = ce.box(['f', 'x', assign(7, 1)]);
+    ce.assign('x', ce.box(R(1, 2)));
+    expect(e.N().toString()).toBe('(0.5, 1.5)');
+    ce.assign('x', ce.box(R(1, 2)));
+    const value = await e.evaluateAsync({ numericApproximation: true });
+    expect(value.toString()).toBe('(0.5, 1.5)');
+  });
+
+  test('Mod with an offset', async () => {
+    const e: MathJsonExpression = ['Mod', 'x', assign(7, 1), 3];
+    const { numeric } = await routes(BELOW_25, e);
+    // `4 − 1/24!` at 21 digits
+    expect(numeric).toEqual(['4', '4']);
+  });
+
+  test('an undecided comparison keeps the value before the assignment', async () => {
+    const { numeric, after } = await routes(5, ['Less', 'x', assign(99, 'y')]);
+    expect(numeric).toEqual(['5 < y', '5 < y']);
+    expect(after).toEqual(['99', '99', '99', '99']);
+  });
+
+  test('an assignment to another variable does not prevent it (CE-3976)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assign('d', 0);
+    ce.assign('x', ce.parse('\\frac{12499999999999999}{10000000000000000}'));
+    const digits: MathJsonExpression = ['Block', ['Assign', 'd', 1], 1];
+    expect(ce.box(['DecimalString', 'x', 1]).N().string).toBe('1.2');
+    expect(ce.box(['DecimalString', 'x', digits]).N().string).toBe('1.2');
   });
 
   test('an earlier effect does not prevent the exact reading', () => {
@@ -319,11 +548,11 @@ describe('a later operand that assigns a variable of an earlier one', () => {
         .box(['LCM', 'x', ['WithRandomSeed', 42, body]])
         .N()
         .toString()
-    ).toBe('NaN');
+    ).toBe('3802951800684688204490109616128');
   });
 
   test.each(['scope', 'any'])(
-    'a host function with the effect %s can have written it',
+    'the value before the call of a host function with the effect %s is used',
     (effect) => {
       const ce = new ComputeEngine();
       ce.assign('x', ce.box(WITH_ROOT));
@@ -339,7 +568,7 @@ describe('a later operand that assigns a variable of an earlier one', () => {
           .box(['MatrixPower', 'x', ['half']])
           .N()
           .toString()
-      ).toMatch(/^MatrixPower/);
+      ).toBe(n(WITH_ROOT, ['MatrixPower', 'x', R(1, 2)]));
     }
   );
 

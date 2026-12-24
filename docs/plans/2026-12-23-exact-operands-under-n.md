@@ -137,11 +137,11 @@ comments (an estimate). The gain is that a new handler cannot omit a condition.
 
 Two limits:
 
-- CE-4466 is not fixed completely. When a later operand can write a variable
-  (the effect `scope`, or unknown effects, as those of a host function declared
-  `pure: false`), the function gives no value and the approximation is used. `LCM` then gives
-  `NaN` and not `9`, but `Mod` and `<` next to a jump can still be
-  wrong. To fix these, each operand must be recorded at its turn, as sums do.
-  The programs are made up, so this plan does not propose it.
+- The stages do not fix CE-4466 completely. When a later operand can write a
+  variable (the effect `scope`, or unknown effects, as those of a host function
+  declared `pure: false`), the function gives no value and the approximation is
+  used. `LCM` then gives `NaN` and not `9`, but `Mod` and `<` next to a jump can
+  still be wrong. A separate change fixes these: it records each operand at its
+  turn (`boxed-expression/operand-record.ts`).
 - A matrix operation in a user function does more work under `N()`: it evaluates
   the recorded matrix exactly, as the same operation does outside a function.

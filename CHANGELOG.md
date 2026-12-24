@@ -396,16 +396,28 @@
   `Mean`, `Variance`, `StandardDeviation` and `Quantile` under `N()`, and by the
   inverse trigonometric functions under `evaluate()`. The call (`Random()`, a
   function of the host) ran twice.
-- **Under `N()`, an operand is not read again after a later operand assigned one
-  of its variables** (part of CE-4466). With `x = 2^100`,
-  `LCM(x, Block(Assign(x, 9), 3)).N()` gave `9` and now gives `NaN`, as the
-  rounded value of `x` has no units digit. `ContinuedFraction` had the same
-  defect and now gives the terms of the first value, and `MatrixPower` with an
-  exponent of 1/2 no longer gives the root of the assigned matrix. A host
-  function declared `pure: false` can assign any variable, so a variable before
-  it in the same call is not read exactly: `LinearSolve(A, measure()).N()` with a
-  singular `A` stays unevaluated. A function that states its effects
-  (`() network -> list<number>`) does not have this limit.
+- **Under `N()`, an operand has its exact value from before a later operand
+  assigns one of its variables** (CE-4466, CE-3976), as under `evaluate()`. With
+  `x = (25! - 1)/24!`, which is just below 25, `x < Block(Assign(x, 99), 25)` was
+  `False` under `N()` and is now `True`, and `Mod(x, Block(Assign(x, 7), 1))` was
+  `0` and is now `1`, the rounded value of `1 - 1/24!`. With `x = 2^100`,
+  `LCM(x, Block(Assign(x, 9), 3)).N()` gave `9` and now gives
+  `3802951800684688204490109616128`. The same applies to `==`, `!=` and `<=`, to
+  the condition of an `If`, to `ContinuedFraction`, `DecimalString` and
+  `MatrixPower`, to the arguments of a function, and to a variable before a call
+  of a host function declared `pure: false`, which can assign any variable. The
+  operand that assigns can also give a list: `x < Block(Assign(x, 99), [25, 3])`
+  is `[True, False]`. Not fixed: an operand that calls a function of the program,
+  such as `f(x) < Block(Assign(x, 99), 25)`, is still compared by its rounded
+  value, and so is a parameter that is assigned inside a comparison in a
+  statement, other than the last one, of a function that calls itself. A value
+  beside a list from the operand that assigns is rounded too when the list has
+  more than 100 elements that are not all exact, when it is a nested list or its
+  elements have an effect, or in a chain such as
+  `x < 25 < Block(Assign(x, 99), [26.5, 27])`.
+- **Under `N()`, a comparison of an element of a list of exact numbers is
+  decided.** `(First([7/3, 1]) < 80).N()` stayed unevaluated and is now `True`,
+  as under `evaluate()`.
 - **Under `N()`, a function reads its argument as it was before the body assigned
   a variable of the argument.** With `f(p) = Block(Assign(a, 4), Floor(p))` and
   `a = 3`, `f(a - 10^(-30)).N()` gave `3` and now gives `2`, as `evaluate()`

@@ -683,15 +683,13 @@ describe('a jump in a body that iterates under .N()', () => {
   });
 });
 
-// CE-1439. The caller records the written arguments after it evaluated all
-// of them, and a recorded argument is evaluated again later. An argument
-// that is not pure can assign a variable that another argument reads, so
-// then only an argument whose symbols are constants is recorded
-// (`exactArgumentSources` in `function-utils.ts`). The other arguments read
-// their approximation, as an operand that is not pure does under `.N()`
-// (ARCHITECTURE.md, "What `.N()` promises"): `Floor(3·(x/3))` with the float
-// of `1/3` at the working precision is 0. With `x/3` read again after the
-// second argument assigned 5 to `x`, the value was 5.
+// CE-1439, CE-4466. A recorded argument is evaluated again after the caller
+// evaluated all the arguments. An argument that is not pure can assign a
+// variable that another argument reads, so each argument is recorded at its
+// turn, with the value that its variables have then (`recordOperands()`, and
+// `exactArgumentSources` in `function-utils.ts`). `Floor(3·(x/3))` is 1: with
+// the float of `1/3` at the working precision it would be 0, and with `x/3`
+// read again after the second argument assigned 5 to `x` it would be 5.
 describe('an argument that assigns a variable that another argument reads', () => {
   const assigns = ['Block', ['Assign', 'x', 5], 1];
   const floor3 = ['Floor', ['Multiply', 3, 'y']];
@@ -732,7 +730,7 @@ describe('an argument that assigns a variable that another argument reads', () =
         .box(call as any)
         .N()
         .toString()
-    ).toBe('0');
+    ).toBe('1');
     // The exact evaluation reads `x` before the assignment.
     ce.assign('x', 1);
     expect(
@@ -743,8 +741,8 @@ describe('an argument that assigns a variable that another argument reads', () =
     ).toBe('1');
   });
 
-  // A symbol argument records the value of the symbol, read after every
-  // argument was evaluated: 5 where the argument was 1/3.
+  // A symbol argument records the value of the symbol at the turn of the
+  // argument: 1/3, not the 5 that the later argument assigns.
   test.each([['g'], ['r']])('a symbol argument of %s', (f) => {
     const ce = engine();
     ce.declare('a', 'real');
@@ -755,7 +753,7 @@ describe('an argument that assigns a variable that another argument reads', () =
         .box(call as any)
         .N()
         .toString()
-    ).toBe('0');
+    ).toBe('1');
   });
 
   // With every argument pure, an argument that reads a variable is still
