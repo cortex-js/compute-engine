@@ -341,7 +341,7 @@ function compileUnit(
             return (
               !binding ||
               binding.kind === 'unresolved' ||
-              binding.kind === 'library' ||
+              (binding.kind === 'library' && binding.name !== 'Pi') ||
               binding.form === 'function'
             );
           })

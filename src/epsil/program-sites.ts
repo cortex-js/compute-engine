@@ -11,6 +11,7 @@ import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
 import { isTimeoutCancellation } from '../common/interruptible.js';
 import type { ExecuteEpsilOptions } from './execute-epsil.js';
+import { variableFacts, type VariableFacts } from './factor-variables.js';
 import { bindIslands } from './program-islands.js';
 import {
   islandParser,
@@ -571,15 +572,19 @@ export function programTreeSites(
       groups: groups.filter((g) => inside.has(g)),
       literals: storedLiterals(ast),
     };
-    result.islands = bindIslands(
-      ast,
-      islands,
-      facts.compound,
-      (name, offset, write) => {
+    let variables: VariableFacts | undefined;
+    result.islands = bindIslands(ast, islands, facts.compound, {
+      ce,
+      bindings: result.bindings,
+      isFactor: (name, offset) => {
+        variables ??= variableFacts(ce, ast, program.groups);
+        return variables.isFactor(name, offset);
+      },
+      resolve: (name, offset, write) => {
         const group = programBindingOf(program, name, offset);
         return group ? inside.get(group)! : outsideBinding(name, offset, write);
-      }
-    );
+      },
+    });
   }
   return result;
 }

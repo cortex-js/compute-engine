@@ -718,7 +718,9 @@ export function verifyMachinePlan(
     const read = resolution.islands?.references.get(n);
     if (read !== undefined) {
       references.set(n, read);
-      uses.push([owner, read]);
+      if (resolution.islands?.definitions.get(read) === n)
+        bindings[read].owner = owner;
+      else uses.push([owner, read]);
     }
     if (range) {
       if (head) sites.origins.set(range, n);
