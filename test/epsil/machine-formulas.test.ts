@@ -116,3 +116,38 @@ atPoint(e)=replaceAll(evaluate(e),Rule(x,3))
     expect(compileEpsil(header + body, { structured: true }).kind).toBe('declined');
   });
 });
+
+test.each([
+  [
+    'price(t,u)=ln(t/u)/sqrt(t)\nlet g=price(x,y)\nat(e)=replaceAll(evaluate(e),Rule(x,4),Rule(y,4))\nat(D(evaluate(g),x))',
+    0.125,
+  ],
+  [
+    'opt(p)=p/2\ng(t,p)=p*t-t^2\nsimplify(replaceAll(evaluate(D(g(t,p),t)),Rule(t,opt(p))))',
+    0,
+  ],
+  ['let g=erf(x)\nreplaceAll(evaluate(g),Rule(x,1))', 0.8427007929497149],
+])('closes a scalar formula before entry in %s', (source, expected) => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics).toEqual([]);
+  expect(result.value.N().re).toBeCloseTo(expected, 14);
+  const unit = compileEpsil(source, { structured: true });
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  const entry = unit.program.link();
+  expect(entry.run()).toBeCloseTo(expected, 14);
+  expect(entry.run()).toBeCloseTo(expected, 14);
+});
+
+test.each([
+  'replaceAll(evaluate(ln(x)),Rule(x,0))',
+  'let g=sqrt(x)\nreplaceAll(evaluate(g),Rule(x,-1))',
+  'let g=x/x\nreplaceAll(evaluate(g),Rule(x,0))',
+  'let g=1/x\n[replaceAll(evaluate(g),Rule(x,2)),replaceAll(evaluate(g),Rule(x,0))]',
+  'let g=ln(x)\nf(t)=replaceAll(evaluate(g),Rule(x,t))\nf(2)',
+  'opt(p)=p\ng(t,p)=p*t-t^2\nsimplify(replaceAll(evaluate(D(g(t,p),t)),Rule(t,opt(p))))',
+  'function opt(p) console {print(p)\np}\nsimplify(replaceAll(evaluate(D(t^2,t)),Rule(t,opt(p))))',
+])('declines unverified domains and open identities in %s', (source) => {
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});

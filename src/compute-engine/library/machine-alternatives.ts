@@ -53,6 +53,7 @@ export function snapshotCases(samples: readonly ValueCase[]) {
 type ResultStorage = 'boolean' | 'string' | 'list<string>' | 'subsequence' | 'map';
 
 type Registration = {
+  binaryIR?: boolean;
   storage?: ResultStorage;
   name: string;
   snapshot: object;
@@ -186,4 +187,23 @@ export function valueCases(definition: object) {
 
 export function resultStorage(definition: object) {
   return installed.get(definition)?.storage;
+}
+
+
+// The binary overload is a real scalar IR operation with ordinary
+// elementwise threading. An installed copy must retain its handlers.
+export function registerBinaryIR(table: SymbolDefinitions, name: string) {
+  const entry = table[name];
+  if (!Object.hasOwn(table, name) || !entry || registrations.has(entry))
+    throw new Error('Invalid binary IR registration for ' + name);
+  registrations.set(entry, {
+    name,
+    snapshot: { ...entry },
+    binaryIR: true,
+    alternatives: Object.freeze([]),
+  });
+}
+
+export function hasBinaryIR(definition: object) {
+  return installed.get(definition)?.binaryIR === true;
 }

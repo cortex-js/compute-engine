@@ -1,3 +1,4 @@
+import { registerBinaryIR } from './machine-alternatives.js';
 import { Complex } from 'complex.js';
 import type { BigNum } from '../numerics/types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
@@ -19047,6 +19048,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
+
+for (const name of ['ElementMax', 'ElementMin'])
+  registerBinaryIR(ARITHMETIC_LIBRARY.find((t) => Object.hasOwn(t, name))!, name);
 
 // Record, for each arithmetic operator with a `numericCanonicalHandler`, the
 // fields of its library definition that its canonical form depends on

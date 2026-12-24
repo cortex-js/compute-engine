@@ -1,4 +1,4 @@
-import { machineAlternatives } from '../compute-engine/library/machine-alternatives.js';
+import { hasBinaryIR, machineAlternatives } from '../compute-engine/library/machine-alternatives.js';
 import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import type { KernelFacts } from './machine-kernels.js';
@@ -336,7 +336,14 @@ export function planServices(
     const name = module ?? (head === 'Choose' ? 'Binomial' : head);
     if (!name) continue;
     const general = signatures.get(name);
-    const known = general || mathHeads.has(name);
+    const checked = context.checked.get(node);
+    const binary =
+      !module &&
+      operands(node).length === 2 &&
+      checked?.operatorDefinition &&
+      hasBinaryIR(checked.operatorDefinition) &&
+      isLibraryOperator(checked, name);
+    const known = general || mathHeads.has(name) || binary;
     if (!known && !operator(node)) continue;
     const arity = module ? operands(node).length - 1 : context.callArity(node);
     // A semantic refusal applies to every route. A missing general service
@@ -351,7 +358,7 @@ export function planServices(
       : context.scalar?.(node, context.checked, eligible, context.kernels);
     if (!scalar && !alternative && !known) continue;
     const legacy = !scalar && !alternative;
-    if (legacy && !reason && !acceptsArity(name, arity))
+    if (legacy && !reason && !(binary && arity === 2) && !acceptsArity(name, arity))
       reason = 'Unsupported machine signature for ' + name + '.';
     const contract = legacy ? general : undefined;
     const implementation = scalar?.implementation ?? alternative?.id ?? name;
@@ -373,7 +380,7 @@ export function planServices(
         signature: context.checked.get(node)?.operatorDefinition?.signature,
         shape: contract?.shape ?? 'opaque',
         failure: contract?.failure ?? 'throw',
-        math: legacy && mathHeads.has(name)
+        math: legacy && (binary || mathHeads.has(name))
           ? name === 'Log' && arity !== 'dynamic'
             ? name + '/' + arity
             : name

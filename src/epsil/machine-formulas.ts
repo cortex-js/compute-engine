@@ -4,7 +4,13 @@ import {
 } from './machine-formula-records.js';
 import { verifyRanks, type PointLayouts } from './machine-point.js';
 import { initializer } from './machine-facts.js';
-import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
+import {
+  ComputeEngine,
+  type Expression,
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../compute-engine.js';
 import {
   getPolynomialCoefficients,
   polynomialDegree,
@@ -184,6 +190,15 @@ export function planFormulas(
     const [name, fn] = operands(n);
     if (containsSolve(fn)) solvers.add(id(name));
   }
+  function include(n: Node) {
+    if (
+      symbol(n) &&
+      bindings[id(n)]?.kind === 'unresolved' &&
+      !variables.includes(id(n))
+    )
+      variables.push(id(n));
+    else operands(n).forEach(include);
+  }
   if (solvers.size) {
     // Include substitution helpers supplying equations to a solver.
     // An unrelated procedure ending in ReplaceAll keeps its runtime call.
@@ -210,18 +225,30 @@ export function planFormulas(
       variables.includes(id(n)) ||
       modelFunctions.has(id(n)) ||
       operands(n).some(touches);
-    function include(n: Node) {
-      if (
-        symbol(n) &&
-        bindings[id(n)]?.kind === 'unresolved' &&
-        !variables.includes(id(n))
-      )
-        variables.push(id(n));
-      else operands(n).forEach(include);
-    }
     if (modelFunctions.size)
       for (const n of statements)
         if (operator(n) === 'Declare' && touches(n)) include(n);
+  }
+  // A formal substitution can leave free names until its enclosing
+  // Simplify. Only a fully reduced scalar may leave that expression.
+  const identities = new Set<Node>();
+  for (const [n, [target, rhs]] of replacements) {
+    const parent = parents.get(n);
+    if (
+      !parent ||
+      op(parent) !== 'Simplify' ||
+      operands(parent).length !== 1 ||
+      op(target) !== 'D' ||
+      signatures.get(n)?.length !== 1 ||
+      operands(target).length !== 2 ||
+      symbol(operands(target)[1]) !== bindings[signatures.get(n)![0]].name ||
+      !rhs ||
+      typeof op(rhs) !== 'number'
+    )
+      continue;
+    include(n);
+    identities.add(parent);
+    partialSubstitutions.add(n);
   }
   function inside(n: Node, check: (p: Node) => boolean) {
     for (let p: Node | undefined = n; p; p = parents.get(p))
@@ -254,6 +281,28 @@ export function planFormulas(
     if (tuples.has(xs)) tuples.add(result);
     return result;
   }
+  // A proof for a domain-sensitive operation must hold at every
+  // substitution, even when two helpers order the coordinates differently.
+  const points = [...replacements].filter(([n]) => !partialSubstitutions.has(n));
+  function positive(x: Expression): boolean {
+    if (isNumber(x)) return x.im === 0 && Number.isFinite(x.re) && x.re > 0;
+    if (isSymbol(x)) {
+      const i = variables[names.indexOf(x.symbol)];
+      if (i === undefined || !points.length) return false;
+      return points.every(([n, args]) => {
+        const k = signatures.get(n)?.indexOf(i) ?? -1;
+        return k >= 0 && (finiteLiteral(args[k + 1]) ?? 0) > 0;
+      });
+    }
+    return (
+      isFunction(x) &&
+      ['Multiply', 'Divide', 'Sqrt'].includes(x.operator) &&
+      x.ops.every(positive)
+    );
+  }
+  // The identity pass has no numeric callers. Core must eliminate
+  // every free name before the result can enter a machine program.
+  let formal = false;
   let visits = 0;
   function lower(n: Node, env = values, depth = 0): Formula {
     if (depth > 40 || ++visits > 20000) reject(n);
@@ -430,15 +479,28 @@ export function planFormulas(
         d = differentiate(d, name)?.simplify() ?? reject(n);
       return d;
     }
-    if (head === 'Exp' && args.length === 1)
-      return ce.function('Exp', [scalar(read(a), a)]);
+    if (
+      (head === 'Exp' || head === 'Sqrt' || head === 'Erf' || head === 'Ln') &&
+      args.length === 1
+    ) {
+      if (!facts.library(n)) return reject(n);
+      const x = scalar(read(a), a);
+      if ((head === 'Ln' || head === 'Sqrt') && !formal && !positive(x))
+        return reject(a);
+      return ce.function(head, [x]);
+    }
     if (head === 'Simplify' && args.length === 1) {
       const simplify = (x: Formula): Formula =>
-        Array.isArray(x) ? mapFormula(x, simplify) : x.simplify();
+        Array.isArray(x) ? mapFormula(x, simplify) : x.evaluate().simplify();
       return simplify(read(a));
     }
     if (head === 'Divide' && args.length === 2) {
       const divisor = machineValue(b);
+      if (divisor === null && !modelFunctions.size) {
+        const d = scalar(read(b), b);
+        if (!formal && !positive(d)) return reject(b);
+        return ce.function('Divide', [scalar(read(a), a), d]);
+      }
       if (divisor === null && modelFunctions.size) {
         const d = scalar(read(b), b);
         // Keep symbolic denominators independent of runtime substitutions.
@@ -626,6 +688,16 @@ export function planFormulas(
       functions.delete(index);
     } else if (!overloaded.has(index)) functions.set(index, fn);
   }
+  // Evaluate identities before introducing any stored values. A held
+  // coefficient must not silently acquire the value of a declaration.
+  for (const n of identities) {
+    formal = true;
+    const value = scalar(lower(n), n);
+    formal = false;
+    if (!isNumber(value) || value.im !== 0 || !Number.isFinite(value.re))
+      reject(n);
+    slices.set(n, value.re);
+  }
   // Prepare both sides before populating values. D holds its body:
   // a bare coefficient need not have its assigned numeric value here.
   // Keep this coordinate out of unrelated substitution signatures.
@@ -689,6 +761,9 @@ export function planFormulas(
             'At',
             'Comprehension',
             'Integrate',
+            'Ln',
+            'Sqrt',
+            'Erf',
             'Add',
             'Subtract',
             'Multiply',
@@ -919,6 +994,7 @@ export function planFormulas(
       p &&
       !slices.has(p) &&
       (modelFunctions.has(id(p)) ||
+        (functions.has(id(p)) && inside(p, (q) => op(q) === 'Simplify')) ||
         [
           'List',
           'Divide',
@@ -931,6 +1007,9 @@ export function planFormulas(
           'Simplify',
           'Expand',
           'Exp',
+          'Ln',
+          'Sqrt',
+          'Erf',
           'Dot',
           'Integrate',
         ].includes(String(op(p))))
