@@ -1526,18 +1526,19 @@ export function regionRow(op: string): RegionRow | undefined {
  *  scalar of a lane that widens to the operand's, or a list of such
  *  elements; a list where a scalar is read when the row threads), or
  *  `undefined`. With `complex`, only a signature of complex operands. With
- *  `bigint` (`mode: 'bigint'`), only a signature whose result is not real
- *  or complex: its operands are integers, which a `real` operand reads. */
+ *  `integers` (numbers held as `bigint`), only a signature whose result is
+ *  not real or complex: its operands are integers, which a `real` operand
+ *  reads. */
 export function signatureOf(
   row: OperatorRow,
   types: readonly IRType[],
   complex = false,
-  bigint = false
+  integers = false
 ): Signature | undefined {
   return row.signatures.find(
     ([args, result]) =>
       (!complex || args.includes('complex')) &&
-      (!bigint || (result !== 'real' && result !== 'complex')) &&
+      (!integers || (result !== 'real' && result !== 'complex')) &&
       types.every((t, i) => operandFits(row, args, i, t))
   );
 }

@@ -52,7 +52,7 @@ function implementationKey(edge: ConformanceRecord, member: string): object {
   return key;
 }
 
-export function protocolLowering(cx: Lowering, javascript: boolean) {
+export function protocolLowering(cx: Lowering) {
   const { type } = cx;
   /** The implementation of each member on each edge, as a function
    *  literal made canonical once, and the key of its lowered functions. */
@@ -181,7 +181,7 @@ export function protocolLowering(cx: Lowering, javascript: boolean) {
     const receiverType = () => {
       if (!isRecord(t)) {
         if (
-          javascript &&
+          cx.can.fullRuntime &&
           t.shape.length === 0 &&
           !cx.tuples.has(self) &&
           !t.variant &&

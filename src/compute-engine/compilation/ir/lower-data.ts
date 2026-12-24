@@ -174,7 +174,7 @@ export function dataLowering(
         ])
       );
     }
-    if (!lists.checks) decline(e, `\`${h}\` compiles only on JavaScript`);
+    if (!cx.can.fullRuntime) decline(e, `\`${h}\` compiles only on JavaScript`);
     if (h === 'LinearRegression' || h === 'PolynomialFit') return fit(e);
     if (e.nops !== 2) decline(e, `\`${h}\` of ${e.nops} operands`);
     return h === 'Quantile' ? quantile(e) : binned(e);

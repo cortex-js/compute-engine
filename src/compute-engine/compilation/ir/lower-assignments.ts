@@ -41,8 +41,8 @@ import {
   Decline,
   type Fn,
   type Source,
-  type Lowering,
   type LowerOptions,
+  type Lowering,
 } from './lower-context.js';
 import { inputType } from './lower-functions.js';
 import type { arrayLowering } from './lower-arrays.js';
@@ -114,7 +114,6 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     apply,
     list,
     branch,
-    bigint,
     widen,
   } = cx;
   const {
@@ -309,7 +308,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         // A rows binding can have unequal widths. Handle it before
         // arrays.store() tries to read its base as a rectangular matrix.
         if (
-          sums &&
+          cx.can.fullRuntime &&
           list?.binding.rows &&
           (name.nops === 2 || name.nops === 3)
         ) {
@@ -570,7 +569,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     if (new Set(seen).size !== seen.length)
       decline(e, 'a parallel assignment that writes a name twice');
     if (!isFunction(values, 'Tuple')) {
-      if (!options.javascript || bigint || cx.interval || want)
+      if (!cx.can.fullRuntime || want)
         decline(e, 'a computed tuple in a parallel assignment');
       // Evaluate the right side once. Keep the old bindings until every
       // component has been checked, as for the literal tuple below.
@@ -706,7 +705,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   const cellPlace = (e: Fn, x: Expression, values: Fn): Place => {
     if (isFunction(x, 'At') && x.nops === 2 && isSymbol(x.op1)) {
       const owned = lookup(x.op1.symbol);
-      if (sums && owned?.binding.rows) {
+      if (cx.can.fullRuntime && owned?.binding.rows) {
         const binding = writable(e, x.op1);
         const name = x.op1.symbol;
         if (writesList(values, name) || writesList(e.op1, name))
@@ -820,8 +819,6 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  its value, and its declaration (`listLocal()`). */
   const widenable = new Map<V, Expression>();
 
-  const sums = !!options.javascript && !bigint && !cx.interval;
-
   /** `ReplaceAt(L, i, v)` copies the list of numbers or booleans, replacing
    *  element `i` (from 1, from the end when negative) with `v`. A real `v`
    *  widens an integer list to reals. JavaScript outside bigint and interval
@@ -833,18 +830,18 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  integer: a constant index declines, one known at run time throws
    *  (`wix`, JavaScript only). */
   const replaceAt = (e: Fn): V => {
-    if (sums && e.nops === 4)
+    if (cx.can.fullRuntime && e.nops === 4)
       return replaceRow(e, wholeRows(e.op1), e.ops[1], e.ops[2], e.ops[3]);
     if (e.nops !== 3) decline(e, '`ReplaceAt` with an index for each level');
-    const l = sums ? wholeRows(moved(e.op1)) : value(e.op1)!;
+    const l = cx.can.sumValues ? wholeRows(moved(e.op1)) : value(e.op1)!;
     if (
-      sums &&
+      cx.can.sumValues &&
       (type(l).lane === 'rows' ||
         (type(l).shape.length === 2 && !tuples.has(l)))
     )
       return replaceRow(e, l, e.op2, undefined, e.ops[2]);
     return replaced(e, l, e.ops[1], () =>
-      sums ? value(moved(e.ops[2]))! : scalar(e.ops[2])
+      cx.can.fullRuntime ? value(moved(e.ops[2]))! : scalar(e.ops[2])
     );
   };
 
@@ -970,7 +967,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   ): V => {
     const t = type(l);
     const points =
-      sums &&
+      cx.can.fullRuntime &&
       e.operator === 'ReplaceAt' &&
       tuples.get(l) === 1 &&
       t.shape.length === 2 &&
@@ -989,7 +986,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       decline(
         e,
         '`ReplaceAt` of a value that is not a list of reals, integers or booleans' +
-          (sums ? ', numeric tuples or sums' : '')
+          (cx.can.sumValues ? ', numeric tuples or sums' : '')
       );
     const i = scalar(index);
     if (!isSubLane(type(i).lane, 'real'))
@@ -1057,7 +1054,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       k = b.constant(at, 'integer');
       // A target with no run-time lengths (GLSL) builds no list: the list
       // of the elements.
-      if (options.runtimeLengths === false) {
+      if (!cx.can.runtimeLengths) {
         const x = element(k);
         return list(
           e,
@@ -1067,7 +1064,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         );
       }
     } else {
-      if (!options.javascript)
+      if (!cx.can.hostProgram)
         decline(
           e,
           c !== undefined
@@ -1088,7 +1085,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         () => x,
         () => source.at(j),
         true,
-        e.operator === 'ReplaceAt' && sums
+        e.operator === 'ReplaceAt' && cx.can.sumValues
       )!
     );
   };
@@ -1188,7 +1185,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const i =
       isFunction(index, '_IndexSpan') || predicate ? undefined : value(index)!;
     if (i === undefined || type(i).shape.length) {
-      if (!lists.agreements || !isSubLane(t.lane, 'real'))
+      if (!cx.can.dynamicLists || !isSubLane(t.lane, 'real'))
         decline(
           e,
           'selection writes require a numeric list local on JavaScript'
@@ -1315,7 +1312,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         s,
         'a write to a constant (the interpreter refuses it) or to a list local other than `ReplaceAt` or `AddTo` of an element'
       );
-    if (!options.javascript)
+    if (!cx.can.hostProgram)
       decline(s, 'a list local that its block writes (JavaScript only)');
     const t = type(v);
     if (
@@ -1443,7 +1440,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     name: string,
     init: Expression
   ): EmptyListKind | undefined => {
-    if (!options.javascript || bigint || !isEmptyList(init)) return;
+    if (!cx.can.fullRuntime || !isEmptyList(init)) return;
     // A character and a string are distinct for comparisons and sorting.
     // Keep only their text when every use is a prepend or a final join.
     let prepends = false;
@@ -1611,7 +1608,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     declaredPoints = false,
     strings = false
   ): Binding => {
-    if (!options.javascript || !options.runtimeLengths)
+    if (!cx.can.dynamicLists)
       decline(s, 'a list local that its block writes whole (JavaScript only)');
     const t = declared ?? type(v!);
     const points =

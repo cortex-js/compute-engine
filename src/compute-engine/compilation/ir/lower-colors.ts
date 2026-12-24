@@ -486,9 +486,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       space === 'oklab' &&
       c.v !== undefined &&
       type(c.v).shape.length > 0 &&
-      cx.runtimeLengths &&
-      !cx.interval &&
-      !cx.bigint
+      cx.can.fullRuntime
     )
       return cx.apply(e, opRow(`color.oklab.${c.space}`), [c.v]);
     switch (space) {
@@ -758,7 +756,7 @@ export function colorLowering(cx: Lowering): ColorLowering {
       read >= 0 &&
       read < 3 &&
       (fromRealPart(c.parts[read]) ||
-        (cx.wide === 'complex' && !isMake(b.defs.get(v))))
+        (cx.can.complex && !isMake(b.defs.get(v))))
     )
       decline(e, 'a field of a colour of a complex channel');
     if (name === 'alpha') return c.parts[3];

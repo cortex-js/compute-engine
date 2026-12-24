@@ -145,8 +145,7 @@ export function isBoxedDictionaryField(
 
 export function objectLowering(
   cx: Lowering,
-  arrays: ReturnType<typeof arrayLowering>,
-  javascript: boolean
+  arrays: ReturnType<typeof arrayLowering>
 ) {
   const { b, type } = cx;
   const sums = new Map<string, TypeReference>();
@@ -156,7 +155,7 @@ export function objectLowering(
   // has no element type of its own when empty, so use the declaration.
   const objectList = (x: Expression, d: Type): V => {
     const list = privateList(d);
-    if (!javascript || !list || !objectReference(list.proven))
+    if (!cx.can.objects || !list || !objectReference(list.proven))
       decline(x, 'an object list without a declared element type');
     arrays.site(x);
     usesObjectLists = true;
@@ -183,7 +182,7 @@ export function objectLowering(
   };
 
   const construct = (e: Fn): V | undefined => {
-    if (!javascript) return undefined;
+    if (!cx.can.objects) return undefined;
     const od = e.operatorDefinition as
       { _mintedTypeConstructor?: string } | undefined;
     if (od?._mintedTypeConstructor !== 'nominal') return undefined;
@@ -316,7 +315,7 @@ export function objectLowering(
     // A name can be rebound. Only a literal operand of the entry call
     // identifies the same object for the lifetime of this program.
     if (
-      !javascript ||
+      !cx.can.objects ||
       e.engine !== cx.root.engine ||
       !isFunction(cx.root) ||
       !cx.root.ops.includes(e) ||
@@ -373,7 +372,7 @@ export function objectLowering(
     only?: 'snapshot' | 'records'
   ): V | undefined => {
     if (
-      !javascript ||
+      !cx.can.objects ||
       !isFunction(f, 'Field') ||
       !cx.isLibrary(f) ||
       f.nops !== 2 ||
@@ -401,7 +400,7 @@ export function objectLowering(
   const characters = (f: Expression) => listField(f, 'characterList');
   const stringList = (f: Expression) => listField(f, 'stringList');
   const boxedList = (f: Expression, recordsOnly = false) => {
-    const v = javascript && isSymbol(f) ? cx.bound(f.symbol) : undefined;
+    const v = cx.can.objects && isSymbol(f) ? cx.bound(f.symbol) : undefined;
     if (
       v !== undefined &&
       type(v).lane === 'boxedList' &&
@@ -565,7 +564,7 @@ export function objectLowering(
       return b.op('chars.at', [xs, i], scalarType('string'));
     }
     const f = e.op1;
-    if (!javascript || !isBoxedDictionaryField(cx, f)) return undefined;
+    if (!cx.can.objects || !isBoxedDictionaryField(cx, f)) return undefined;
     const [dict, key] = dictionaryEntry(f, e.op2);
     const record = namedTupleLayout(type(dict).proven);
     if (record)
@@ -584,7 +583,7 @@ export function objectLowering(
       !cx.isLibrary(at.op2)
     )
       return undefined;
-    if (!javascript) return undefined;
+    if (!cx.can.objects) return undefined;
     const field = characters(at.op1);
     if (field === undefined && !at.op1.type.matches('list<string | character>'))
       return undefined;
@@ -620,7 +619,7 @@ export function objectLowering(
    *  declared type of the child object that it holds (`child`). */
   const receiverOf = (e: Fn, target: Expression) => {
     if (
-      !javascript ||
+      !cx.can.objects ||
       !isFunction(target, 'Field') ||
       target.nops !== 2 ||
       !isString(target.ops[1])

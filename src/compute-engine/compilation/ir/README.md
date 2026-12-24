@@ -31,6 +31,7 @@ list literal.
 | `lower-data.ts`                | The operators of a data set ("Data"): the differences, quantiles, fits and bins                   |                                          |
 | `lower-arrays.ts`              | The mutable arrays ("Arrays"): the cells, the store, `Swap`, `ArrayFrom`, the names that hold one |                                          |
 | `lower-context.ts`             | The types the lowering files share; `Decline`                                                     |                                          |
+| `capabilities.ts`              | What each target can do in each mode: the one record that the lowering tests                      |                                          |
 | `ir.ts`                        | Types, instructions, functions, the builder, the def-use index                                    | Know a target                            |
 | `effects.ts`                   | The effect of an instruction and of a function; the eligibility queries; trace                    |                                          |
 | `verify.ts`                    | Definitions, dominance (of values and lengths), types from the tables, calls                      | Re-derive a type rule                    |
@@ -1751,11 +1752,11 @@ mode where it throws in the other modes, which the effect of its row states:
 (`text.isundef`, `text.present`) compiles, as on JavaScript: the absent string
 is `undefined`, not a pole.
 
-Records and dictionaries are those of JavaScript ("Records"; `recordsHeld` of
-`lower.ts`, the `records` of `recordLowering()`, where `javascript` stays false
-for an opaque field and a table of rows): an object of the fields, a field that
-holds an integer a `bigint`. The spellings are those of JavaScript (`field`,
-`field.len`, `nothing`, `lookup.string`, `span.count`), except `lookup.integer`,
+Records and dictionaries are those of JavaScript ("Records"; the field `records`
+of `capabilities.ts`; an opaque field and a table of rows need `fullRuntime`,
+which the mode does not have): an object of the fields, a field that holds an
+integer a `bigint`. The spellings are those of JavaScript (`field`, `field.len`,
+`nothing`, `lookup.string`, `span.count`), except `lookup.integer`,
 `_SYS.blookup`, whose key that the dictionary does not own is the pole `NaN`
 (the double mode gives NaN), and `bigintRows()` classes `field` and `field.len`
 as reads that cannot fail: the printer spells them at a constant index of the
@@ -4235,22 +4236,22 @@ with exact products, `may-fail`: a negative exponent known at run time throws a
 `RangeError`, as the mode computes no inverse, an exponent past
 `MAX_MATRIX_POWER_EXPONENT` is the pole `NaN`, and an entry past the size limit
 of the mode throws); a negative literal exponent and `Inverse` decline. The
-constructors (`constantMatrix()`, under `constructors`) compile, and
-`rows.extent` is the helper `_extent` of JavaScript, whose comparison reads a
-`bigint`. The element `At(m, i, j)` or `At(At(m, i), j)` of a matrix of integers
-is the element of the row `At(m, i)`, read with `at` (`_SYS.bat`) at any integer
-index, whose index out of range is the pole `NaN`: the element read reads the
-row, so `dce` keeps the row read, and no operation reads an absent row.
-`matrixElement()` of `lower.ts` makes the two reads of `At(m, i, j)`. For
-`At(At(m, i), j)`, `atCall()` lowers the row as any other operand (its own
-compile handler, a proof that `i` is in range) under a mark (`elementRows`) that
-lets `at()` read it at an index not proved in range, and declines when the value
-is then not one element (`At(At(m, i), [1, 2])`, a part of a stated length whose
-`Length` reads no element). A row alone at an index that can be out of range is
-`at` only when it is the whole program, where the result reads it; elsewhere it
-declines, as in the default mode, because an operation that reads no element of
-the row (`Length`, the absence test of `IsMissing` and `Coalesce`) would let
-`dce` remove the read and give the value of a present row. The matrix operators
+constructors (`constantMatrix()`) compile, and `rows.extent` is the helper
+`_extent` of JavaScript, whose comparison reads a `bigint`. The element
+`At(m, i, j)` or `At(At(m, i), j)` of a matrix of integers is the element of the
+row `At(m, i)`, read with `at` (`_SYS.bat`) at any integer index, whose index
+out of range is the pole `NaN`: the element read reads the row, so `dce` keeps
+the row read, and no operation reads an absent row. `matrixElement()` of
+`lower.ts` makes the two reads of `At(m, i, j)`. For `At(At(m, i), j)`,
+`atCall()` lowers the row as any other operand (its own compile handler, a proof
+that `i` is in range) under a mark (`elementRows`) that lets `at()` read it at
+an index not proved in range, and declines when the value is then not one
+element (`At(At(m, i), [1, 2])`, a part of a stated length whose `Length` reads
+no element). A row alone at an index that can be out of range is `at` only when
+it is the whole program, where the result reads it; elsewhere it declines, as in
+the default mode, because an operation that reads no element of the row
+(`Length`, the absence test of `IsMissing` and `Coalesce`) would let `dce`
+remove the read and give the value of a present row. The matrix operators
 (`lower-matrices.ts`) settle the shape of their value from the shapes of their
 operands; a tuple, a list of tuples, complex and boolean elements, a rank above
 2 and another number of operands decline. On JavaScript:
@@ -5391,18 +5392,17 @@ of the compilation that is a list of points read in a body (lambda lifting takes
 a list of rank 1 only). On GLSL a parameter of stated length is a vector of 2 to
 4 elements (`vec3 B`) or an array parameter (`float B[5]`), or a `sampler2D`
 when its argument is a list in storage. For a function with a list parameter of
-no stated length, on a target without run-time lengths (`runtimeLengths: false`,
-GLSL), the arguments of the first call are lowered before the function (any
-other function is defined before its arguments are lowered): the parameter takes
-the stated length of its argument there (`c(H_1, x)` with
-`H_1: list<integer^90001>` defines `c` with `H` of 90001 elements), and a later
-call whose argument has another length declines, naming the function and the
-parameter (one function per binding, not one per length). An argument of a
-run-time length leaves the parameter of a run-time length, which declines with
-the target's rule. A recursive call uses the parameter types of the function
-being defined. This is the one property of the target that the lowering reads
-(`LowerOptions`): for such a function the IR out of the lowering differs between
-the targets.
+no stated length, on a target without run-time lengths (`runtimeLengths` of
+`capabilities.ts`, false on GLSL), the arguments of the first call are lowered
+before the function (any other function is defined before its arguments are
+lowered): the parameter takes the stated length of its argument there
+(`c(H_1, x)` with `H_1: list<integer^90001>` defines `c` with `H` of 90001
+elements), and a later call whose argument has another length declines, naming
+the function and the parameter (one function per binding, not one per length).
+An argument of a run-time length leaves the parameter of a run-time length,
+which declines with the target's rule. A recursive call uses the parameter types
+of the function being defined. For such a function the IR out of the lowering
+differs between the targets.
 
 A nonrecursive function can return a rank-two list of reals or integers with a
 fixed width (#638). The body must match every stated dimension and have no tuple
@@ -5869,8 +5869,8 @@ the public layout.
 
 A value whose type is known only when the code runs (CE-2563; the contract is in
 `docs/COMPILATION-MODEL.md`, "A value of a type known only when the code runs").
-JavaScript only, not in the `bigint` or the interval mode (`sums` of
-`lower.ts`).
+JavaScript only, not in the `bigint` or the interval mode (`sumValues` of
+`capabilities.ts`).
 
 **The type.** The lane `sum`, with `IRType.arms`: two or more arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
@@ -6881,22 +6881,22 @@ literal that is an operand or a value. `absent()` declines a discharge of a
 record of a nominal type that is a tuple cell. The entry plan of such code has
 `arrays: true`, and `restoreEntryPlan()` refuses it.
 
-On GLSL (`LowerOptions.glsl`) an array is an input of the entry and is read
-only: `lower-arrays.ts` declines every other use (`readOnly()`, `heldValue()`),
-and integer cells whose range is outside ±2^24 (`exact()`). A cell of one number
-is `arr.get` or `arr.get.int` (`.r` for an index on the real lane, spelled
-alike), a tuple cell one `arr.get4` (a list of four integers, one texel; the
-verifier knows its type), an element of it an `elem` of that read, and the count
-`arr.len`. A `color` cell is one `arr.getcolor`, a color of the space `rgb`
-(`colorSpaceOfOp()`): the texel divided by 255, or the texel of a normalized
-texture as it is (`arr.getcolor.sampler2D`). For a tuple cell of a nominal type
-the `arr.get4` is the record of that type (four integer fields, the name and the
-field names), a vector of GLSL ("Records"); the verifier requires its name to be
-the tag of the cell, and `absent()` declines a discharge of it. After the
-passes, `holdArrays()` (`index.ts`) gives each array input the texture of its
-cells in `IRType.storage` when it is not the default one (`isampler2D` for
-signed integer cells, `sampler2D` for the names of the option `storage`, bytes
-in a normalized texture) and, to a fixed point, to the parameters of the
+On GLSL (`shaderInputs` of `capabilities.ts`) an array is an input of the entry
+and is read only: `lower-arrays.ts` declines every other use (`readOnly()`,
+`heldValue()`), and integer cells whose range is outside ±2^24 (`exact()`). A
+cell of one number is `arr.get` or `arr.get.int` (`.r` for an index on the real
+lane, spelled alike), a tuple cell one `arr.get4` (a list of four integers, one
+texel; the verifier knows its type), an element of it an `elem` of that read,
+and the count `arr.len`. A `color` cell is one `arr.getcolor`, a color of the
+space `rgb` (`colorSpaceOfOp()`): the texel divided by 255, or the texel of a
+normalized texture as it is (`arr.getcolor.sampler2D`). For a tuple cell of a
+nominal type the `arr.get4` is the record of that type (four integer fields, the
+name and the field names), a vector of GLSL ("Records"); the verifier requires
+its name to be the tag of the cell, and `absent()` declines a discharge of it.
+After the passes, `holdArrays()` (`index.ts`) gives each array input the texture
+of its cells in `IRType.storage` when it is not the default one (`isampler2D`
+for signed integer cells, `sampler2D` for the names of the option `storage`,
+bytes in a normalized texture) and, to a fixed point, to the parameters of the
 functions it is passed to; it refuses an array that is not a parameter, a yield,
 a read by another operation than an `arr.*`, and a parameter that two calls give
 two textures. The printer spells `<op>.<storage>` as for a list in storage: one
@@ -6931,6 +6931,10 @@ the sampler or the count of an array, and a `vars` entry of an array.
 - A target: a `Syntax` (operation spellings, region spellings, types, statement
   forms) and a `Profile` in `TARGETS` (`lanes`, `rank`, `runtimeLengths`,
   `draws`, `frames`, `recursion`, `elementwise`). `admits()` is the one check.
+  Also a row in `CAPABILITIES` (`capabilities.ts`) for each of its modes.
+- A mode: a row in `CAPABILITIES`. The lowering tests a field of the record
+  (`can.records`), never the name of a target or a mode. Use the field that
+  states the reason of the test, and add one when no field does.
 
 ## Limits
 

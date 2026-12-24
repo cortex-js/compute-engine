@@ -1,6 +1,7 @@
 # One record of what a compilation can do, in place of mode names
 
-Status: plan, no code written. The numbers are measured at
+Status: stages 0 and 1 are written; stage 2 waits for a decision. "The problem"
+describes the code before stage 1. The numbers are measured at
 `bb708f03b6887418fa19835c55d19e2ace0594f6`.
 
 ## The problem
@@ -72,34 +73,28 @@ One record, made once from the target and the mode, in a new module
 `javascript`, `glsl`, `bigint` and `interval` are removed from `LowerOptions` and
 from the parameters of the lowering modules.
 
-```ts
-export type Capabilities = {
-  /** How a number is held. */
-  readonly numbers: 'double' | 'bigint' | 'interval';
-  /** A number of no declared type can be complex. */
-  readonly complex: boolean;
-  /** Lists of a length known at run time. */
-  readonly runtimeLengths: boolean;
-  /** Strings, records and dictionaries. */
-  readonly records: boolean;
-  /** Mutable arrays and objects of the engine. */
-  readonly objects: boolean;
-  /** Arrays and records that are inputs of a shader. */
-  readonly shaderInputs: boolean;
-  /** The full JavaScript runtime, on doubles. A test that needs only a part of
-   *  it gets a field of its own (stage 2). */
-  readonly fullRuntime: boolean;
-};
-```
+The type and the table are in `ir/capabilities.ts`. Its fields:
 
-| Configuration          | `numbers`  | `complex` | `runtimeLengths` | `records` | `objects` | `shaderInputs` | `fullRuntime` |
-| ---------------------- | ---------- | --------- | ---------------- | --------- | --------- | -------------- | ------------- |
-| JavaScript, `strict`   | `double`   | no        | yes              | yes       | yes       | no             | yes           |
-| JavaScript, `complex`  | `double`   | yes       | yes              | yes       | no        | no             | yes           |
-| JavaScript, `bigint`   | `bigint`   | no        | yes              | yes       | no        | no             | no            |
-| JavaScript, `interval` | `interval` | no        | yes              | no        | no        | no             | no            |
-| GLSL, `strict`         | `double`   | no        | no               | no        | no        | yes            | no            |
-| GLSL, `complex`        | `double`   | yes       | no               | no        | no        | no             | no            |
+| Field             | True for                                          | Reason of a test                                                             |
+| ----------------- | ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `numbers`         | `double`, or `bigint` or `interval` in that mode  | How a number is held                                                         |
+| `complex`         | `complex`                                         | A number of no declared type can be complex                                  |
+| `runtimeLengths`  | JavaScript                                        | A list of a length known only at run time                                    |
+| `quadrature`      | JavaScript                                        | A quadrature at run time                                                     |
+| `closedIntegrals` | all but `interval`                                | The closed form of a definite integral                                       |
+| `dynamicLists`    | JavaScript, not `interval`                        | Rows of a run-time length, lengths compared by the code, endless lists       |
+| `records`         | JavaScript, not `interval`                        | Strings, records and dictionaries                                            |
+| `hostProgram`     | JavaScript, not `interval`                        | List locals that are written, loops with no bound, the numeric derivative    |
+| `sumValues`       | JavaScript, `strict` and `complex`                | Values whose type is known only at run time                                  |
+| `fullRuntime`     | JavaScript, `strict` and `complex`                | The rest of the JavaScript runtime, on doubles                               |
+| `objects`         | JavaScript, `strict`                              | Mutable arrays and objects                                                   |
+| `shader`          | GLSL                                              | The program is the text of a shader                                          |
+| `shaderInputs`    | GLSL, `strict`                                    | Arrays and records that are inputs of a shader                               |
+| `handlerTarget`   | (a name)                                          | What a compile handler of the host receives; not a test                      |
+
+The first version of this plan had seven fields. The others were added in stage 1,
+because the old constants stated a reason (`sums`, `agreements`) that one common
+field would have lost.
 
 `double` for GLSL means a machine number: GLSL holds 32 bits.
 
@@ -113,7 +108,7 @@ The public options (`to`, `mode`) do not change.
 
 | Stage | Work                                                                                          | Emitted code that changes |
 | ----- | --------------------------------------------------------------------------------------------- | ------------------------- |
-| 0     | A script that lists the tests with their answer in the six configurations, and a reference: the emitted code of the Epsil corpus in each configuration | none |
+| 0     | `scripts/compile-emission.ts`: the emitted code of the Epsil corpus in each configuration, written to a file or compared with one | none |
 | 1     | The record; the 382 tests of the lowering read it; the ten repeated definitions and the 20 redundant parts go away; a test refuses a mode or a target name in `lower*.ts` | none |
 | 2     | Each test of `fullRuntime` is turned on alone in the `bigint` mode and measured. Those that ask for a known property get a field for it | none, or a program that compiles where it declined; reported one by one |
 

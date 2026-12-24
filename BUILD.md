@@ -64,6 +64,11 @@ control staging and release decisions.
 - `npm run probe -- --check '2x' --at x=3 'x+x'` compares expressions.
   The headers of `scripts/where.ts` and `scripts/probe.ts` list the options.
 
+- `npx tsx scripts/compile-emission.ts --write <file>` writes the code that the
+  compiler emits for the Epsil corpus on each target and in each mode;
+  `--check <file>` lists the programs whose code changed since. Use it for a
+  refactor of the compiler that must change no emitted code.
+
 ### Finding tests for a change
 
 Run `npm run test:discover` for changed TypeScript files under `src/`,

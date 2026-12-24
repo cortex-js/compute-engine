@@ -317,7 +317,7 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
   /** The indeterminate value, `{ kind: 'empty' }`. */
   const empty = (): V => real(NaN);
   /** The interval `[lo, hi]`: a point when `lo === hi`. */
-  const interval = (lo: number, hi: number): V =>
+  const enclosing = (lo: number, hi: number): V =>
     lo === hi ? real(lo) : op('enc.range', [real(lo), real(hi)]);
   const enclose = (v: V): V => op('enc.enclose', [v]);
   const strip = (v: V): V => op('enc.strip', [v]);
@@ -348,10 +348,10 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
         const v = real(x.re > 0 ? Infinity : -Infinity);
         return finite ? op('enc.finite', [v]) : v;
       }
-      return interval(...outwardDoubles(x));
+      return enclosing(...outwardDoubles(x));
     }
     if (!hasEnclosureArm(x.type.type) && enclosureEndpointClass(x) === 2)
-      return interval(...outwardDoubles(x));
+      return enclosing(...outwardDoubles(x));
     const v = cx.value(x)!;
     const t = cx.type(v);
     if (t.shape.length > 0 || (t.lane !== 'real' && t.lane !== 'integer'))
@@ -398,7 +398,7 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
     const factor = ce
       .function('Divide', direction === 'in' ? [pi, half] : [half, pi])
       .evaluate();
-    return interval(...outwardDoubles(factor));
+    return enclosing(...outwardDoubles(factor));
   };
 
   // `Power`
@@ -617,7 +617,7 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
       const [lo, hi] = outwardDoubles(base);
       if (lo === 2 && hi === 2) return enclose(op('enc.log2', [xs]));
       if (lo === 10 && hi === 10) return enclose(op('enc.log10', [xs]));
-      return quotient(interval(lo, hi));
+      return quotient(enclosing(lo, hi));
     }
     // A base read at run time (`Log(x, b)` with `b: real`).
     const bs = operand(base, false);
@@ -697,7 +697,7 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
     const lo = Math.min(da[0], dc[0]);
     const hi = Math.max(da[1], dc[1]);
     if (lo === hi && !Number.isFinite(lo)) return empty();
-    return interval(lo, hi);
+    return enclosing(lo, hi);
   };
 
   const apply = (e: Fn): V | undefined => {

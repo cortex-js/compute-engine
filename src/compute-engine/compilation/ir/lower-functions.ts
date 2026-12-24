@@ -26,6 +26,7 @@ import {
   searchNeedle,
 } from './lower-strings.js';
 import { variantType } from './lower-variants.js';
+import type { Capabilities } from './capabilities.js';
 import {
   isBoxedDictionaryField,
   objectReference,
@@ -730,12 +731,12 @@ function openList(
 function bodyResult(
   literal: Fn,
   r: Type | undefined,
-  wide: 'real' | 'complex',
-  bigint: boolean
+  can: Capabilities
 ): Type | undefined {
   if (r === undefined) return r;
-  const lane = bigint && (r === 'real' || r === 'complex');
-  if (!lane && !settlesNoResultType(r, wide)) return r;
+  const lane = can.numbers === 'bigint' && (r === 'real' || r === 'complex');
+  if (!lane && !settlesNoResultType(r, can.complex ? 'complex' : 'real'))
+    return r;
   const body = literal.ops[0];
   const last = isFunction(body, 'Block') ? body.ops.at(-1) : body;
   if (!isFunction(last, 'Typed')) return r;
@@ -855,13 +856,12 @@ function callsBack(body: Expression, name: string): boolean {
 const CALLBACK_DEFINITION = { inferredType: true } as BoxedValueDefinition;
 
 /** The parameter names of a function literal, and its signature's types.
- *  `wide` is `cx.wide`: in `'real'` (`mode: 'strict'`), a result written
- *  `unknown` that the engine refined to a complex scalar is open.
+ *  Unless `can.complex`, a result written `unknown` that the engine refined
+ *  to a complex scalar is open.
  *  `implementation`: `literal` is the implementation of a protocol member
  *  (`lower-protocols.ts`), whose head `e` is the dispatcher: its result is
  *  the one that its body declares (`Typed(body, "boolean")`), in its own
- *  signature. `bigint`: the `bigint` mode (`bodyResult()`). `answer`: the
- *  answer of the host's `compile` handler for a node (`Lowering.handled`),
+ *  signature. `answer`: the answer of the host's `compile` handler for a node (`Lowering.handled`),
  *  which can give an inferred result (`answeredResult()`), and
  *  `parameters`, the types of `Lowering.handlerTypes`. `callback`: the head
  *  of `e` is a parameter that holds `literal`, and these are the types that
@@ -870,18 +870,17 @@ const CALLBACK_DEFINITION = { inferredType: true } as BoxedValueDefinition;
 function signatureTypes(
   e: Fn,
   literal: Fn,
-  wide: 'real' | 'complex',
+  can: Capabilities,
   implementation = false,
-  bigint = false,
-  javascript = false,
   answer?: (x: Fn) => Expression | string | undefined,
   parameters: ReadonlyMap<object, Type> = new Map(),
   callback?: readonly (Type | undefined)[]
 ) {
+  const wide = can.complex ? 'complex' : 'real';
   // Read the outer layout of a transparent alias at a call boundary.
   // Leave nominal types and recursive tree identities intact.
   const layout = (t: Type): Type => {
-    if (!javascript) return t;
+    if (!can.fullRuntime) return t;
     const resolved = resolveTypeAlias(t);
     return typeof resolved === 'object' &&
       (resolved.kind === 'list' ||
@@ -894,7 +893,7 @@ function signatureTypes(
   // alias fixes the representation even on a recursive call.
   const treeType = (t: Type | undefined): IRType | undefined => {
     if (
-      !javascript ||
+      !can.fullRuntime ||
       typeof t !== 'object' ||
       t.kind !== 'reference' ||
       !t.alias
@@ -924,7 +923,7 @@ function signatureTypes(
   const declared = callback ? undefined : bindingSignature(e);
   let signature = declared;
   if (
-    javascript &&
+    can.fullRuntime &&
     !implementation &&
     declared?.typeParams?.length === 1 &&
     declared.typeParams[0].protocols?.length &&
@@ -1033,7 +1032,7 @@ function signatureTypes(
     // for an undeclared parameter, including whole lists (CE-3266). The
     // bigint mode reads such a parameter as an integer (`params`).
     if (
-      (javascript || bigint) &&
+      can.hostProgram &&
       !implementation &&
       (inferredParams || od?._derivedSignature === true) &&
       annotated(i) === undefined &&
@@ -1062,10 +1061,10 @@ function signatureTypes(
   const params = names
     .map((p, i) => {
       const d = declaredTypes[i];
-      if (javascript && objectReference(d))
+      if (can.fullRuntime && objectReference(d))
         return { lane: 'object' as const, shape: [], objectKey: recordKey(d) };
       if (
-        javascript &&
+        can.fullRuntime &&
         typeof d === 'object' &&
         d.kind === 'list' &&
         !d.dimensions
@@ -1081,7 +1080,7 @@ function signatureTypes(
           return { lane: item.lane, shape: ['run-time' as const], type: item };
       }
       const tree =
-        (javascript ? variantType(e.engine, d) : undefined) ?? treeType(d);
+        (can.fullRuntime ? variantType(e.engine, d) : undefined) ?? treeType(d);
       if (tree) return { lane: tree.lane, shape: [], type: tree };
       // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
       // (`listMapsAt()`).
@@ -1095,7 +1094,7 @@ function signatureTypes(
       const structural = layout(t);
       const rows = rowsParameter(t, wide);
       if (rows) {
-        const specializeRows = javascript && !rows.width && acyclic();
+        const specializeRows = can.fullRuntime && !rows.width && acyclic();
         return { ...rows, specializeRows };
       }
       // An array type: the parameter takes an array of those cells
@@ -1107,7 +1106,8 @@ function signatureTypes(
       const list = tupleOrInputType(shapeType);
       const s = inputType(t, 'real', true);
       const scalar = s?.shape.length === 0;
-      const callable = javascript && !isUntyped(t) && isSubtype(t, 'function');
+      const callable =
+        can.fullRuntime && !isUntyped(t) && isSubtype(t, 'function');
       return list !== undefined &&
         (list.shape.length === 1 || axis === 1) &&
         (list.lane === 'real' || list.lane === 'integer')
@@ -1175,7 +1175,7 @@ function signatureTypes(
       // whose lane is a number (a real, or a complex in `mode: 'complex'`)
       // is an integer, and a list of numbers a list of integers; so is a
       // parameter declared a list of elements of no stated type (`list`).
-      bigint &&
+      can.numbers === 'bigint' &&
       (untypedAt[i] || untypedElements(declaredTypes[i])) &&
       (x.lane === 'real' || x.lane === 'complex')
         ? { ...x, lane: 'integer' as const }
@@ -1193,17 +1193,16 @@ function signatureTypes(
       : undefined
     : signature?.result;
   const declaredResult = rawResult && present(rawResult);
-  const optional =
-    javascript && !bigint ? optionalRecord(rawResult) : undefined;
+  const optional = can.fullRuntime ? optionalRecord(rawResult) : undefined;
   // Keep the declared tree even when the body is a more specific list.
   // A recursive call must see the same alias as the outer call.
   const tree =
-    (javascript && declaredResult
+    (can.fullRuntime && declaredResult
       ? variantType(e.engine, declaredResult)
       : undefined) ?? treeType(declaredResult);
   // A recursive call needs the whole declared element family before
   // the body can prove a narrower set of tags or a constant length.
-  const outer = javascript && rawResult ? layout(rawResult) : undefined;
+  const outer = can.fullRuntime && rawResult ? layout(rawResult) : undefined;
   const variantItem =
     typeof outer === 'object' &&
     outer.kind === 'list' &&
@@ -1216,8 +1215,7 @@ function signatureTypes(
       : bodyResult(
           literal,
           declaredResult === undefined ? undefined : layout(declaredResult),
-          wide,
-          bigint
+          can
         );
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
@@ -1262,7 +1260,7 @@ function signatureTypes(
   const r =
     resultType === undefined
       ? undefined
-      : javascript
+      : can.fullRuntime
         ? tupleListLayout(layout(resultType))
         : resultType;
   // A flat list (including strings on JS) can have a length computed
@@ -1270,7 +1268,7 @@ function signatureTypes(
   const ir =
     r === undefined
       ? undefined
-      : (javascript || bigint) &&
+      : can.records &&
           typeof r === 'object' &&
           r.kind === 'list' &&
           r.elements === 'string'
@@ -1349,8 +1347,7 @@ function signatureTypes(
   // numeric layout, and a declared type keeps its own requirements.
   const cell = r === undefined ? undefined : rowsElement(r);
   const machineReal =
-    javascript &&
-    !bigint &&
+    can.fullRuntime &&
     inferredResult &&
     typeof cell === 'object' &&
     cell.kind === 'union' &&
@@ -1409,8 +1406,7 @@ function signatureTypes(
     optionalOutput: false,
     // A direct return can keep the missing branch as a separate sum arm.
     optionalCollection:
-      javascript &&
-      !bigint &&
+      can.fullRuntime &&
       inferredResult &&
       !answered &&
       typeof rawResult === 'object' &&
@@ -1780,9 +1776,6 @@ export function functionLowering(
     copying<T>(op: Expression, f: () => T): T;
   },
   objectList: (x: Expression, d: Type) => V,
-  /** The target holds records and text (JavaScript, not the interval or
-   *  the `bigint` mode). */
-  javascript = false,
   /** The effect of a call of a function being lowered (`effect()`). */
   assumption: EffectAssumption = {
     optimistic: false,
@@ -1794,8 +1787,6 @@ export function functionLowering(
   resultLengths: ResultLengths = new Map()
 ) {
   const { b, type } = cx;
-  /** The target holds text: JavaScript, the `bigint` mode included. */
-  const strings = javascript || cx.bigint;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
   const functions = new Map<object, Map<string, UserFunction>>();
   const signatures = new Map<object, ReturnType<typeof signatureTypes>>();
@@ -1817,7 +1808,7 @@ export function functionLowering(
   ) =>
     // Only in `mode: 'complex'`: the strict mode declines a complex value
     // at a parameter of no stated type (a `LaneMismatch`).
-    cx.wide === 'complex' &&
+    cx.can.complex &&
     'open' in p &&
     p.open &&
     v !== undefined &&
@@ -1886,7 +1877,7 @@ export function functionLowering(
     op: Expression | undefined,
     param: V
   ) =>
-    javascript &&
+    cx.can.fullRuntime &&
     'open' in p &&
     p.open &&
     !('any' in p && p.any) &&
@@ -1916,7 +1907,7 @@ export function functionLowering(
     const op = ops[i];
     // P1: a read such as v[2] can infer tuple<unknown, integer>.
     // The argument supplies the complete layout, including unused fields.
-    if (javascript && v !== undefined) {
+    if (cx.can.fullRuntime && v !== undefined) {
       const t = type(v);
       if (sig.untypedAt[i] && isRecord(t) && t.head !== 'List') return t;
       // A fixed matrix binds whole. Its lane and both dimensions enter
@@ -1936,7 +1927,7 @@ export function functionLowering(
     const h = held(p, v, op, name && `${name}#${i}`);
     if (
       h !== undefined ||
-      !javascript ||
+      !cx.can.fullRuntime ||
       (!sig.untypedAt[i] && !untypedElements(sig.declaredTypes[i])) ||
       !('point' in p) ||
       p.point === undefined ||
@@ -2065,7 +2056,7 @@ export function functionLowering(
         // A declared list binds points whole. Their width and numeric lane
         // determine the types of the components in the function body.
         const points =
-          javascript &&
+          cx.can.fullRuntime &&
           'listType' in p &&
           p.listType !== undefined &&
           'point' in p &&
@@ -2186,7 +2177,12 @@ export function functionLowering(
         decline(op ?? cx.root, 'a local object of a different type');
       return t;
     }
-    if (javascript && 'structural' in p && p.structural && isRecord(t)) {
+    if (
+      cx.can.fullRuntime &&
+      'structural' in p &&
+      p.structural &&
+      isRecord(t)
+    ) {
       // Keep the actual field order in the specialization key. A matching
       // declaration alone cannot establish the type of the argument.
       const target = p.structural;
@@ -2259,7 +2255,7 @@ export function functionLowering(
     // so the function key includes it (`provenKey()`).
     if (t.variant && 'record' in p && p.record === true && !p.union) return t;
     if (t.lane === 'sum') {
-      if (!javascript || !('record' in p) || p.record !== true)
+      if (!cx.can.fullRuntime || !('record' in p) || p.record !== true)
         return undefined;
       // The static type of the argument is a type of its value at this
       // call, also when the argument is a name whose type the engine
@@ -2284,7 +2280,7 @@ export function functionLowering(
       // The element must come from the same declaration. Equal field
       // names alone cannot prove a nominal type.
       const nominal =
-        javascript &&
+        cx.can.fullRuntime &&
         t.shape.length === 1 &&
         !cx.tuples.has(v) &&
         typeof item === 'object' &&
@@ -2298,7 +2294,7 @@ export function functionLowering(
         : undefined;
     }
     const text =
-      strings &&
+      cx.can.records &&
       t.lane === 'string' &&
       t.shape.length === 0 &&
       !cx.tuples.has(v);
@@ -2320,7 +2316,8 @@ export function functionLowering(
       // `Tuple` or a `List` literal made the record, nor that its numbers
       // are real. At a parameter of a union type, the type that proves the
       // union (`argType()`).
-      const shape = javascript && 'any' in p && p.any ? pointsOf(t) : undefined;
+      const shape =
+        cx.can.fullRuntime && 'any' in p && p.any ? pointsOf(t) : undefined;
       const s =
         op === undefined || shape === undefined
           ? undefined
@@ -2345,7 +2342,7 @@ export function functionLowering(
         ? t.shape[0]
         : undefined;
     if (
-      javascript &&
+      cx.can.fullRuntime &&
       'any' in p &&
       p.any &&
       t.shape.length === 1 &&
@@ -2389,7 +2386,7 @@ export function functionLowering(
       return proven === undefined ? undefined : { ...plain, proven };
     }
     if (
-      (!javascript && !text) ||
+      (!cx.can.fullRuntime && !text) ||
       p.record !== true ||
       t.shape.length > 0 ||
       cx.tuples.has(v)
@@ -2494,7 +2491,7 @@ export function functionLowering(
     // Check before specializing and again for calls via the pending name.
     // With scalar parameters there are no intervening length parameters.
     const unchanged = (i: number) =>
-      javascript &&
+      cx.can.fullRuntime &&
       cycle.length === 1 &&
       cycle[0].params.every((p) => !p.shape.length) &&
       cycle[0].params[i]?.type?.head === 'Dictionary' &&
@@ -2871,16 +2868,7 @@ export function functionLowering(
     const outermost = !answering.has(key);
     answering.add(key);
     try {
-      sig = signatureTypes(
-        e,
-        copy,
-        cx.wide,
-        false,
-        cx.bigint,
-        javascript,
-        cx.handled,
-        cx.handlerTypes
-      );
+      sig = signatureTypes(e, copy, cx.can, false, cx.handled, cx.handlerTypes);
     } finally {
       if (outermost) answering.delete(key);
     }
@@ -3004,7 +2992,7 @@ export function functionLowering(
         : declared;
       const n = args?.[i] === undefined ? undefined : type(args[i]).shape[0];
       if (
-        !cx.runtimeLengths &&
+        !cx.can.runtimeLengths &&
         p.shape[0] === 'run-time' &&
         typeof n === 'number'
       )
@@ -3027,7 +3015,7 @@ export function functionLowering(
         // A union that the engine inferred types the body only (P1): the
         // interpreter does not check the argument.
         if (
-          javascript &&
+          cx.can.fullRuntime &&
           u !== undefined &&
           sig.statedAt[i] &&
           v !== undefined &&
@@ -3070,11 +3058,11 @@ export function functionLowering(
       )
         return {
           lane:
-            javascript && 'listType' in p && p.listType !== undefined
+            cx.can.fullRuntime && 'listType' in p && p.listType !== undefined
               ? t.lane
               : p.lane,
           shape: [
-            cx.runtimeLengths || typeof t.shape[0] !== 'number'
+            cx.can.runtimeLengths || typeof t.shape[0] !== 'number'
               ? 'run-time'
               : t.shape[0],
             t.shape[1],
@@ -3092,12 +3080,12 @@ export function functionLowering(
         t?.shape.length === 1 &&
         (typeof n === 'number' ||
           (n !== undefined &&
-            cx.runtimeLengths &&
-            (t.lane !== 'string' || strings))) &&
+            cx.can.runtimeLengths &&
+            (t.lane !== 'string' || cx.can.records))) &&
         (t.lane === 'real' ||
           t.lane === 'integer' ||
           // A list of strings (JavaScript only; CE-1652, step 4b).
-          (strings && t.lane === 'string'))
+          (cx.can.records && t.lane === 'string'))
       )
         return {
           lane: t.lane === 'string' ? t.lane : p.lane,
@@ -3164,7 +3152,7 @@ export function functionLowering(
           if (sig.untypedAt[i]) return true;
           const d = sig.declaredTypes[i];
           return (
-            javascript &&
+            cx.can.fullRuntime &&
             typeof d === 'object' &&
             d.kind === 'collection' &&
             typeof sig.r === 'object' &&
@@ -3218,7 +3206,7 @@ export function functionLowering(
     // of numbers is a list of integers, which a recursive call takes, and
     // which the body must give (below), as for a scalar (`fn.result`).
     const ofIntegers =
-      cx.bigint &&
+      cx.can.numbers === 'bigint' &&
       sig.inferredResult &&
       (stated?.lane === 'real' || stated?.lane === 'complex');
     const list =
@@ -3323,7 +3311,7 @@ export function functionLowering(
     const own = declaredNames.map((name, i): [string, Binding] => {
       const v = values[i];
       const binding: Binding = { v, role: 'index' };
-      if (javascript) {
+      if (cx.can.fullRuntime) {
         const p = literal.ops[i + 1];
         const definition = (isFunction(p, 'Typed') ? p.ops[0] : p)
           .valueDefinition;
@@ -3370,7 +3358,7 @@ export function functionLowering(
       // and which the body must give (`define()`).
       result: sig.effectsOnly
         ? scalarType('real')
-        : cx.bigint &&
+        : cx.can.numbers === 'bigint' &&
             sig.inferredResult &&
             result?.shape.length === 0 &&
             (result.lane === 'real' || result.lane === 'complex')
@@ -3520,7 +3508,7 @@ export function functionLowering(
         // a single present value of the declared alias.
         const cell = result?.lane === 'held' ? treeCell(result) : undefined;
         if (
-          javascript &&
+          cx.can.fullRuntime &&
           !sig.inferredResult &&
           typeof r === 'object' &&
           r.kind === 'tuple'
@@ -3534,7 +3522,7 @@ export function functionLowering(
           ? literal.op1.ops.at(-1)
           : undefined;
         const possibleRows =
-          javascript &&
+          cx.can.fullRuntime &&
           sig.inferredResult &&
           typeof r === 'object' &&
           r.kind === 'list' &&
@@ -3546,7 +3534,7 @@ export function functionLowering(
         // A complete conditional can select matrices whose dimensions
         // are computed separately in each arm. Keep sum admission too.
         const inferred =
-          javascript &&
+          cx.can.fullRuntime &&
           sig.inferredResult &&
           (r === undefined || r === 'unknown') &&
           last !== undefined &&
@@ -3693,7 +3681,7 @@ export function functionLowering(
             r.kind !== 'signature'
           )
             decline(literal, 'a returned function with a stated result type');
-        } else if (javascript && record && r && objectReference(r)) {
+        } else if (cx.can.fullRuntime && record && r && objectReference(r)) {
           if (t.object?.key !== recordKey(r))
             decline(literal, 'an object result of a different type');
         } else if (
@@ -3800,7 +3788,7 @@ export function functionLowering(
         // An open result can keep a matrix's fixed width. Only the
         // outer length can cross a call as a run-time value.
         const openMatrix =
-          javascript &&
+          cx.can.fullRuntime &&
           unconstrained &&
           axis === undefined &&
           t.shape.length === 2 &&
@@ -3810,7 +3798,7 @@ export function functionLowering(
         // and leaves its components to the body. Each component can
         // be a vector if all have the same fixed width.
         const vectors =
-          javascript &&
+          cx.can.fullRuntime &&
           axis === 1 &&
           t.shape.length === 3 &&
           typeof t.shape[2] === 'number' &&
@@ -3842,7 +3830,7 @@ export function functionLowering(
             ) &&
               !(unconstrained && t.lane === 'sum') &&
               !(
-                strings &&
+                cx.can.records &&
                 unconstrained &&
                 axis === undefined &&
                 t.lane === 'string'
@@ -3892,7 +3880,9 @@ export function functionLowering(
         // integer extremum. Callers must still see its possible NaN.
         const realBody =
           (sig.inferredResult ||
-            (javascript && r === 'integer' && cx.integerExtrema.has(body))) &&
+            (cx.can.fullRuntime &&
+              r === 'integer' &&
+              cx.integerExtrema.has(body))) &&
           t.lane === 'real' &&
           fn.recursive.length === 0 &&
           !fn.guess &&
@@ -3947,7 +3937,7 @@ export function functionLowering(
           fn.result = scalarType('real');
         // A real body of a complex result is converted.
         const v = fn.guess
-          ? cx.widen(body, cx.bigint ? 'integer' : 'real')
+          ? cx.widen(body, cx.can.numbers === 'bigint' ? 'integer' : 'real')
           : fn.result?.lane === 'complex' && type(body).lane !== 'boolean'
             ? cx.widen(body, 'complex')
             : body;
@@ -3962,7 +3952,7 @@ export function functionLowering(
         // The bigint mode has no real lane: an inferred result `rational`
         // (`n(n + 1)/2`, `2^(k − 1)`) over an integer body is an integer.
         if (
-          (javascript || cx.bigint) &&
+          cx.can.hostProgram &&
           (r === 'real' || sig.inferredResult) &&
           fn.result?.lane === 'real' &&
           type(v).lane === 'integer' &&
@@ -4138,7 +4128,7 @@ export function functionLowering(
     // Keep each character in its own position. The check on the complete
     // program below proves that no host can observe a list of strings.
     const characters =
-      javascript &&
+      cx.can.fullRuntime &&
       typeof declared === 'object' &&
       declared.kind === 'list' &&
       declared.elements === 'character' &&
@@ -4152,7 +4142,7 @@ export function functionLowering(
     // At a bare list parameter keep the rows of integer pairs together,
     // even when equal widths let the literal form a rank-three list.
     if (
-      javascript &&
+      cx.can.fullRuntime &&
       declared === 'list' &&
       isFunction(op, 'List') &&
       cx.isLibrary(op)
@@ -4214,7 +4204,7 @@ export function functionLowering(
       return undefined;
     const x = present(d.elements);
     const lane: Lane | undefined =
-      (x === 'string' || x === 'character') && strings
+      (x === 'string' || x === 'character') && cx.can.records
         ? 'string'
         : x === 'boolean'
           ? 'boolean'
@@ -4254,7 +4244,7 @@ export function functionLowering(
   const openRows = (sig: ReturnType<typeof signatureTypes>, i: number) => {
     const d = sig.declaredTypes[i];
     return (
-      javascript &&
+      cx.can.fullRuntime &&
       (sig.untypedAt[i] ||
         d === 'list' ||
         (d === 'collection' && !sig.statedAt[i]) ||
@@ -4358,10 +4348,8 @@ export function functionLowering(
         sig = signatureTypes(
           e,
           binding.literal,
-          cx.wide,
+          cx.can,
           binding.implementation,
-          cx.bigint,
-          javascript,
           cx.handled,
           undefined,
           binding.callback
@@ -4503,7 +4491,7 @@ export function functionLowering(
       // A statement call can run a mixed loop/value body without joining
       // its results. Keep the cached signature for value readers intact.
       if (
-        javascript &&
+        cx.can.fullRuntime &&
         discard &&
         sig.inferredResult &&
         !sig.nothing &&
@@ -4516,7 +4504,7 @@ export function functionLowering(
       // here; the function is lowered once per such record type
       // (`laneKey()`; CE-1652, step 5).
       if (sig.rest) {
-        if (!javascript || given !== undefined)
+        if (!cx.can.fullRuntime || given !== undefined)
           decline(
             e,
             `a call of \`${e.operator}\`, a function with a rest parameter: records compile on javascript only`
@@ -4541,7 +4529,7 @@ export function functionLowering(
         (listed !== undefined ||
           // The captures are read after these arguments (below).
           binding.captures !== undefined ||
-          (javascript && sig.untypedAt.some(Boolean)) ||
+          (cx.can.fullRuntime && sig.untypedAt.some(Boolean)) ||
           // A parameter `broadcastable<T>` of a point type `T`, which maps
           // over a list of points (`pointsMapAt()`).
           sig.params.some((_, i) => sig.pointsAt(i)) ||
@@ -4567,7 +4555,7 @@ export function functionLowering(
                 p.lane === 'string' &&
                 p.shape.length === 0) ||
               (!functions.has(binding.key) &&
-                !cx.runtimeLengths &&
+                !cx.can.runtimeLengths &&
                 p.shape[0] === 'run-time') ||
               // A list or a tuple, in a lowering that tracks the `Listed`
               // of its values: `define()` takes the `Listed` of the
@@ -4584,7 +4572,7 @@ export function functionLowering(
           if (p?.lane === 'boxedList')
             return objectList(op, sig.declaredTypes[i]);
           if (
-            strings &&
+            cx.can.records &&
             isCharacter(op) &&
             sig.untypedAt[i] &&
             readsCharacterAsText(binding.literal.ops[0], sig.names[i])
@@ -4606,7 +4594,10 @@ export function functionLowering(
               : (lists.matrixRows(e, rows) ?? rows);
           }
           const holds =
-            javascript && p !== undefined && 'record' in p && p.record === true;
+            cx.can.fullRuntime &&
+            p !== undefined &&
+            'record' in p &&
+            p.record === true;
           if (!holds) {
             const v = argument(
               op,
@@ -4958,7 +4949,7 @@ export function functionLowering(
       )
         decline(
           op,
-          `an argument of \`${e.operator}\` of another length than at its first call: the list parameter \`${p.taken}\` has the length ${p.shape[0]} of that call (${typeof t.shape[0] === 'number' ? `\`${typeToString(t, -1)}\`` : 'a list of no stated length'} here${cx.runtimeLengths ? '' : '; a target without run-time lengths'})`
+          `an argument of \`${e.operator}\` of another length than at its first call: the list parameter \`${p.taken}\` has the length ${p.shape[0]} of that call (${typeof t.shape[0] === 'number' ? `\`${typeToString(t, -1)}\`` : 'a list of no stated length'} here${cx.can.runtimeLengths ? '' : '; a target without run-time lengths'})`
         );
       if (p.shape.length > 0 && t.shape.length === 0)
         decline(
@@ -5109,7 +5100,7 @@ export function functionLowering(
       fn.guess = e;
       // The bigint mode has no real lane: the call assumes an integer.
       result = fn.result = {
-        lane: cx.bigint ? 'integer' : 'real',
+        lane: cx.can.numbers === 'bigint' ? 'integer' : 'real',
         shape: [],
       };
     }
@@ -5216,7 +5207,7 @@ export function functionLowering(
     // a constant already proved by a nested call. No other length value
     // of the body is meaningful in the caller.
     const completed =
-      javascript &&
+      cx.can.fullRuntime &&
       !lowering.has(fn) &&
       fn.recursive.length === 0 &&
       !fn.guess &&
@@ -5375,10 +5366,10 @@ export function functionLowering(
     // call passes, declines it on a target or in a mode without the lane).
     const ir =
       given ??
-      (!cx.interval && cx.rowsElementLane(read) !== undefined
+      (cx.can.numbers !== 'interval' && cx.rowsElementLane(read) !== undefined
         ? { lane: 'rows' as const, shape: [] }
         : // A colour input: the sRGB colour that the entry reads (CE-1952).
-          !cx.interval && !cx.bigint && read === 'color'
+          cx.can.numbers === 'double' && read === 'color'
           ? COLOR_INPUT
           : tupleOrInputType(isUntyped(read) ? 'unknown' : read, cx.wide));
     // A list of numbers, or of points of a stated length, of a run-time
@@ -5389,9 +5380,7 @@ export function functionLowering(
     const runtime =
       ir !== undefined &&
       ir.lane !== 'rows' &&
-      cx.runtimeLengths &&
-      !cx.interval &&
-      !cx.bigint &&
+      cx.can.fullRuntime &&
       ir.shape[0] === 'run-time' &&
       (ir.lane === 'real' || ir.lane === 'integer') &&
       (ir.shape.length === 1 ||

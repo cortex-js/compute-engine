@@ -120,7 +120,11 @@ export function matrixLowering(
       if (m !== undefined) return m;
       const lane = cx.rowsElements.get(v);
       if (e.operator === 'Flatten' && lane !== undefined) return v;
-      if (checks && e.operator === 'Diagonal' && lane !== undefined) {
+      if (
+        cx.can.fullRuntime &&
+        e.operator === 'Diagonal' &&
+        lane !== undefined
+      ) {
         // A table field can lose its common width across a call. Each
         // agreement adds zero or throws. Only this matrix view can use
         // the checked width, which may belong to a conditional arm.
@@ -165,7 +169,9 @@ export function matrixLowering(
    *  the mode, which has no such reader, reads it as a matrix of a stated
    *  size. */
   const stated = (n: Length): Length =>
-    typeof n === 'number' || !cx.bigint ? n : (cx.constant(n.v) ?? n);
+    typeof n === 'number' || cx.can.numbers !== 'bigint'
+      ? n
+      : (cx.constant(n.v) ?? n);
 
   /** The order of the square matrix `m`: both lengths stated and equal.
    *  The interpreter's value of a matrix that is not square is the error
@@ -198,7 +204,7 @@ export function matrixLowering(
       at(
         at(
           m,
-          cx.bigint
+          cx.can.numbers === 'bigint'
             ? cx.apply(e, op('floordiv.int'), [k, columns])
             : cx.apply(e, 'Floor', [cx.apply(e, 'Divide', [k, columns])])
         ),
@@ -219,22 +225,6 @@ export function matrixLowering(
   const same = (x: V, y: V): boolean =>
     x === y ||
     (cx.constant(x) !== undefined && cx.constant(x) === cx.constant(y));
-
-  /** JavaScript outside the interval and the bigint modes: the paths that
-   *  read doubles or that the bigint mode does not spell. `agree()` itself
-   *  also compares two lengths in the bigint mode (`lists.agreements`). */
-  const checks = cx.runtimeLengths && !cx.interval && !cx.bigint;
-
-  /** JavaScript, the bigint mode included: the builds of the constructors
-   *  of a constant matrix (`constantMatrix()`), whose elements are the
-   *  integers 0 and 1 or a value of the program, and whose extent the
-   *  mode compares as a `bigint` (`rows.extent`). */
-  const constructors = checks || cx.bigint;
-
-  /** JavaScript, the bigint mode included: a matrix whose rows have a
-   *  run-time length (the lane `rows`, README, "The rows lane"), and the
-   *  check of two lengths (`agree()`). */
-  const runTimeRows = checks || cx.bigint;
 
   /** Each comparison contributes zero or throws. Diagonal compares once
    *  per row when necessary. The initial value 0 of the sums of an operator that reads two
@@ -277,7 +267,7 @@ export function matrixLowering(
   ): { value: V; at: (i: V, j: V) => V } | undefined => {
     const matrices = given.filter((v) => type(v).shape.length > 0);
     if (
-      !lists.agreements ||
+      !cx.can.dynamicLists ||
       matrices.length < 2 ||
       !matrices.every((v) => type(v).shape.length === 2 && !cx.tuples.has(v))
     )
@@ -340,7 +330,8 @@ export function matrixLowering(
 
   /** The matrix operand of a kernel on JavaScript, and its two lengths. */
   const kernelOperand = (e: Fn): { m: V; rows: V; columns: V } => {
-    if (!checks) decline(e, `\`${e.operator}\` compiles only on JavaScript`);
+    if (!cx.can.fullRuntime)
+      decline(e, `\`${e.operator}\` compiles only on JavaScript`);
     if (e.nops !== 1)
       decline(
         e,
@@ -409,7 +400,8 @@ export function matrixLowering(
    *  interpreter, so the code throws (`rows.extent`). */
   const constantMatrix = (e: Fn): V => {
     const h = e.operator;
-    if (!constructors) decline(e, `\`${h}\` compiles only on JavaScript`);
+    if (!cx.can.dynamicLists)
+      decline(e, `\`${h}\` compiles only on JavaScript`);
     const value =
       h === 'Fill'
         ? cx.value(e.ops[0])!
@@ -469,7 +461,8 @@ export function matrixLowering(
     // `Multiply` of two matrices is not their product element by element, so
     // its row refuses them: their elements are multiplied here.
     if (rank === 1) return multiply([a, c]);
-    if (!checks) decline(e, '`HadamardProduct` of matrices on this target');
+    if (!cx.can.fullRuntime)
+      decline(e, '`HadamardProduct` of matrices on this target');
     return (
       elementwise(e, [a, c], multiply, (v, i, j) => at(at(v, i), j))?.value ??
       decline(e, '`HadamardProduct` of matrices of two sizes')
@@ -497,7 +490,8 @@ export function matrixLowering(
       if (tests.length === 0) return b.constant(true, 'boolean');
       return tests.length === 1 ? tests[0] : cx.apply(e, 'And', tests);
     }
-    if (!checks) decline(e, `\`${e.operator}\` compiles only on JavaScript`);
+    if (!cx.can.fullRuntime)
+      decline(e, `\`${e.operator}\` compiles only on JavaScript`);
     return b.op(
       e.operator === 'IsSymmetric' ? 'rows.symmetric' : 'rows.diagonal',
       [cx.rowsOfMatrix(m), c],
@@ -542,16 +536,17 @@ export function matrixLowering(
     // of the determinant at the order 1 is the element.
     const rows = cx.rowsOfMatrix(m);
     if (e.operator === 'Determinant')
-      return cx.apply(e, op(cx.bigint ? 'matdet.int' : 'mdet'), [
-        rowsFlat(e, rows, cx.rowsElements.get(rows)!),
-        order,
-      ]);
+      return cx.apply(
+        e,
+        op(cx.can.numbers === 'bigint' ? 'matdet.int' : 'mdet'),
+        [rowsFlat(e, rows, cx.rowsElements.get(rows)!), order]
+      );
     const out =
       e.operator === 'Inverse' || e.operator === 'LinearSolve'
         ? b.op('rows.inverse', [rows, order], scalarType('rows'))
         : b.op('rows.power', [rows, exponent(e), order], scalarType('rows'));
     cx.rowsParams.add(out);
-    cx.rowsElements.set(out, cx.bigint ? 'integer' : 'real');
+    cx.rowsElements.set(out, cx.can.numbers === 'bigint' ? 'integer' : 'real');
     cx.rowCounts.set(out, order);
     cx.rowWidths.set(out, order);
     return out;
@@ -572,7 +567,7 @@ export function matrixLowering(
       );
     // The bigint mode computes no inverse (`bmatrixPower()`, which throws
     // at a negative exponent known at run time only).
-    if (cx.bigint && isNumber(x) && x.re < 0)
+    if (cx.can.numbers === 'bigint' && isNumber(x) && x.re < 0)
       decline(
         e,
         '`MatrixPower` by a negative exponent: the inverse of a power, whose entries are rationals unless the determinant is ±1'
@@ -595,7 +590,7 @@ export function matrixLowering(
     });
     // LinearSolve evaluates both operands before forming Inverse(A)·B.
     if (e.operator === 'LinearSolve') {
-      if (!checks || type(a).shape.length !== 2)
+      if (!cx.can.fullRuntime || type(a).shape.length !== 2)
         decline(e, 'LinearSolve requires a matrix on JavaScript');
       if (type(a).shape.every((d) => typeof d === 'number')) {
         order(e, a);
@@ -627,7 +622,7 @@ export function matrixLowering(
     // The JavaScript kernel accumulates eight columns of a dense product
     // at a time. Keep short, unrolled dots and dynamic shape checks here.
     if (
-      checks &&
+      cx.can.fullRuntime &&
       e.operator === 'MatrixMultiply' &&
       sa.length === 2 &&
       sc.length === 2 &&
@@ -816,7 +811,8 @@ export function matrixLowering(
     const h = e.operator;
     if (CONSTANT_MATRIX_HEADS.includes(h)) return constantMatrix(e);
     if (h === 'Fourier' || h === 'InverseFourier' || h === 'MatrixExp') {
-      if (!checks) decline(e, `${h} requires the JavaScript numeric runtime`);
+      if (!cx.can.fullRuntime)
+        decline(e, `${h} requires the JavaScript numeric runtime`);
       if (e.nops < 1) decline(e, `${h} requires an operand`);
       const m = numbers(e, e.ops[0], true);
       const { shape, lane } = type(m);
@@ -873,7 +869,8 @@ export function matrixLowering(
     if (e.nops !== arity)
       decline(e, `${h} of ${e.nops} operands is not supported by the compiler`);
     if (h === 'Cross') return cross(e);
-    if (cx.interval && h !== 'Matrix') decline(e, `${h} on interval-js`);
+    if (cx.can.numbers === 'interval' && h !== 'Matrix')
+      decline(e, `${h} on interval-js`);
     if (h === 'Matrix') return cx.value(e.ops[0])!;
     if (h === 'MatrixMultiply' || h === 'LinearSolve') return product(e);
     if (h === 'HadamardProduct') return hadamard(e);
@@ -926,7 +923,7 @@ export function matrixLowering(
     if (h === 'Transpose' || h === 'ConjugateTranspose') {
       // The rows of the result have the number of rows of `m` as their
       // length: a run-time length on JavaScript only (the lane `rows`).
-      if (rank === 2 && typeof shape[0] !== 'number' && !runTimeRows)
+      if (rank === 2 && typeof shape[0] !== 'number' && !cx.can.dynamicLists)
         decline(e, RUN_TIME_SIZE(h));
       return rank < 2 ? m : transpose(e, m);
     }
@@ -940,7 +937,7 @@ export function matrixLowering(
       const [cn, cw] = [cx.constant(n), cx.constant(w)];
       if (cn !== undefined && cw !== undefined && cn !== cw)
         decline(e, '`Trace` of a matrix that is not square');
-      if (sized && !runTimeRows && !same(n, w))
+      if (sized && !cx.can.dynamicLists && !same(n, w))
         decline(
           e,
           '`Trace` of a matrix whose number of rows is known at run time only'
@@ -981,7 +978,7 @@ export function matrixLowering(
     // matrix).
     if (h === 'RowReduce') {
       if (rank !== 2) decline(e, '`RowReduce` of a value that is not a matrix');
-      if (free && !checks) decline(e, RUN_TIME_SIZE(h));
+      if (free && !cx.can.fullRuntime) decline(e, RUN_TIME_SIZE(h));
       // The interpreter chops the entries at the engine's tolerance at the
       // evaluation (`ce.chop()`); the code holds it at the compilation.
       const tolerance = b.constant(e.engine.tolerance, 'real');
@@ -993,7 +990,7 @@ export function matrixLowering(
     // The bigint mode: the exact kernels of a matrix of integers
     // (`bigint-runtime.ts`). The inverse of such a matrix has rational
     // entries unless its determinant is `±1`, so `Inverse` declines there.
-    if (h === 'Inverse' && cx.bigint)
+    if (h === 'Inverse' && cx.can.numbers === 'bigint')
       decline(
         e,
         '`Inverse` of a matrix, whose entries are rationals unless its determinant is ±1'
@@ -1004,23 +1001,25 @@ export function matrixLowering(
     // (`stated()`).
     if (
       sized &&
-      (checks ||
-        (cx.bigint && shape.map(stated).some((d) => typeof d !== 'number')))
+      (cx.can.fullRuntime ||
+        (cx.can.numbers === 'bigint' &&
+          shape.map(stated).some((d) => typeof d !== 'number')))
     )
       return kernel(e, m);
     const n = order(e, m);
     if (h === 'Determinant')
       return n === 1
         ? at(at(m, integer(0)), integer(0))
-        : cx.apply(e, op(cx.bigint ? 'matdet.int' : 'mdet'), [
+        : cx.apply(e, op(cx.can.numbers === 'bigint' ? 'matdet.int' : 'mdet'), [
             flatten(e, m),
             integer(n),
           ]);
     if (h === 'Inverse') return cx.apply(e, op('minverse'), [m]);
-    return cx.apply(e, op(cx.bigint ? 'matpow.int' : 'mpower'), [
-      m,
-      exponent(e),
-    ]);
+    return cx.apply(
+      e,
+      op(cx.can.numbers === 'bigint' ? 'matpow.int' : 'mpower'),
+      [m, exponent(e)]
+    );
   };
 
   return { matrix, productOf, decomposition, elementwise, kernelMatrix };

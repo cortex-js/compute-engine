@@ -185,11 +185,7 @@ type RecordReads = {
   at(e: Expression, r: V, i: V): V;
 };
 
-export function matchLowering(
-  cx: Lowering,
-  records: RecordReads,
-  javascript: boolean
-) {
+export function matchLowering(cx: Lowering, records: RecordReads) {
   const { b } = cx;
 
   /** `f` run in the innermost local scope of the walk (`Lowering.scopes`),
@@ -206,7 +202,7 @@ export function matchLowering(
     const [x, p] = e.ops;
     if (p !== undefined && !machinePrecision(p)) {
       const parameter =
-        javascript && isSymbol(p)
+        cx.can.fullRuntime && isSymbol(p)
           ? cx.frames[0].names.get(p.symbol)
           : undefined;
       const proof = parameter?.precision;
@@ -228,9 +224,9 @@ export function matchLowering(
       // The interpreter rounds to `p` digits: the enclosure of the exact
       // value need not hold that number, and a bigint is not a machine
       // number.
-      if (number && cx.interval)
+      if (number && cx.can.numbers === 'interval')
         decline(e, '`N` of a number in the interval mode');
-      if (cx.bigint) decline(e, '`N` in the bigint mode');
+      if (cx.can.numbers === 'bigint') decline(e, '`N` in the bigint mode');
       return cx.value(x, want);
     }
     // A list or a tuple of reals, or of lists and tuples of reals (a pair
@@ -256,7 +252,7 @@ export function matchLowering(
     // A product such as h * f(h) may broadcast. With a known callback
     // and argument the IR can settle the shape at this call.
     const numericUnion =
-      javascript &&
+      cx.can.fullRuntime &&
       typeof t === 'object' &&
       t.kind === 'union' &&
       t.types.some((arm) => isSubtype(arm, 'number'));
@@ -264,7 +260,8 @@ export function matchLowering(
     // Its lowered value can still prove both axes and the element lane.
     // A whole matrix bound to an open parameter can have only a
     // collection type in the body. The call proves the common width.
-    const bound = javascript && isSymbol(x) ? cx.bound(x.symbol) : undefined;
+    const bound =
+      cx.can.fullRuntime && isSymbol(x) ? cx.bound(x.symbol) : undefined;
     const matrix =
       (bound !== undefined &&
         (cx.rowWidths.has(bound) ||
@@ -272,7 +269,7 @@ export function matchLowering(
             cx.type(bound).shape.length === 2 &&
             !cx.tuples.has(bound) &&
             isSubLane(cx.type(bound).lane, 'real')))) ||
-      (javascript &&
+      (cx.can.fullRuntime &&
         typeof t === 'object' &&
         t.kind === 'list' &&
         t.dimensions?.length === 2 &&
@@ -280,7 +277,7 @@ export function matchLowering(
     // A broadcast such as sin(pi * xs) can leave the element type
     // at number. Only its lowered operand can settle the numeric lane.
     const vector =
-      javascript &&
+      cx.can.fullRuntime &&
       typeof t === 'object' &&
       t.kind === 'list' &&
       t.elements === 'number' &&
@@ -297,12 +294,12 @@ export function matchLowering(
         e,
         `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
       );
-    if (cx.interval)
+    if (cx.can.numbers === 'interval')
       decline(
         e,
         '`N` of a list or of a value of type `any` in the interval mode'
       );
-    if (cx.bigint) decline(e, '`N` in the bigint mode');
+    if (cx.can.numbers === 'bigint') decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
     if (vector && (vt.shape.length !== 1 || cx.tuples.has(v)))
@@ -715,12 +712,12 @@ export function matchLowering(
     const p = c.ops[0];
     const body = c.ops[c.nops - 1];
     const guard = c.nops === 3 ? c.ops[1] : undefined;
-    if (javascript && isSymbol(p) && /^_[^_]/.test(p.symbol))
+    if (cx.can.fullRuntime && isSymbol(p) && /^_[^_]/.test(p.symbol))
       return { kind: 'binding', name: p.symbol.slice(1), guard, body };
-    if (guard && (!javascript || !isFunction(p, 'Tuple')))
+    if (guard && (!cx.can.fullRuntime || !isFunction(p, 'Tuple')))
       decline(c, 'a case of a `Match` with a guard');
     if (isSymbol(p, '_')) return { kind: 'default', body };
-    const alternatives = javascript && isFunction(p, 'Alternatives');
+    const alternatives = cx.can.fullRuntime && isFunction(p, 'Alternatives');
     const literals = alternatives ? p.ops : [p];
     // Match the interpreter's integerKey test for alternatives. Other
     // numbers can require a tolerance that Equal does not implement.
@@ -1073,7 +1070,7 @@ export function matchLowering(
     const t = cx.type(s);
     // A positional record alone could also be a heterogeneous List.
     const constructors =
-      javascript &&
+      cx.can.fullRuntime &&
       isFunction(e.ops[0], 'Tuple') &&
       cx.isLibrary(e.ops[0]) &&
       isRecord(t) &&
@@ -1140,7 +1137,7 @@ export function matchLowering(
         // A written pair of points is a positional record in the IR.
         // The literal itself proves the tuple head even when unmarked.
         if (
-          javascript &&
+          cx.can.fullRuntime &&
           isRecord(t) &&
           isFunction(e.ops[0], 'Tuple') &&
           cx.isLibrary(e.ops[0]) &&

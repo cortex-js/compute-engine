@@ -289,19 +289,17 @@ function valueUse(root: Expression, name: string): boolean {
 /** The largest magnitude of an integer that a GLSL float holds exactly. */
 const GLSL_EXACT = 16_777_216;
 
+/** The arrays of the targets that hold them (`Capabilities.objects`). Where
+ *  they are inputs of a shader (`Capabilities.shaderInputs`), the code reads
+ *  them only (spec section 11): every other use declines. */
 export function arrayLowering(
   cx: Lowering,
   lists: ReturnType<typeof listLowering>,
   records: Records,
-  /** The target holds arrays (JavaScript in the default mode). */
-  javascript: boolean,
   /** The places where a read or a store declines (`callbackScan()`). */
   callbacks: () => { nodes: Set<Expression>; functions: Set<string> },
   /** The colours of a `color` cell (`lower-colors.ts`). */
-  colors: ColorLowering,
-  /** The target is GLSL in the default mode, where an array is an input
-   *  that the code reads (spec section 11): every other use declines. */
-  glsl = false
+  colors: ColorLowering
 ) {
   const { b, type } = cx;
   const names: {
@@ -334,13 +332,13 @@ export function arrayLowering(
   const cellsOf = (e: Expression, t: Type): ArrayCells | undefined => {
     const cells = arrayCells(t);
     if (cells === undefined) return undefined;
-    if (!javascript && !glsl)
+    if (!cx.can.objects && !cx.can.shaderInputs)
       decline(
         e,
         'an array (`array<T>`), which compiles on javascript and glsl in the default mode only (not interval-js, the bigint and the complex modes)'
       );
     if (typeof cells === 'string') decline(e, cells);
-    if (glsl) exact(e, cells);
+    if (cx.can.shaderInputs) exact(e, cells);
     used = true;
     return cells;
   };
@@ -353,7 +351,7 @@ export function arrayLowering(
   };
 
   const namedCells = (e: Expression, t: Type): ArrayCells =>
-    javascript && arrayCellType(t) === 'integer'
+    cx.can.objects && arrayCellType(t) === 'integer'
       ? integerCells()
       : cellsOf(e, t)!;
 
@@ -379,7 +377,7 @@ export function arrayLowering(
   /** On GLSL, the decline of `what`, which is not a read of an array
    *  input. */
   const readOnly = (e: Expression, what: string): void => {
-    if (glsl)
+    if (cx.can.shaderInputs)
       decline(
         e,
         `${what} on glsl, where an array is an input of the program that the code reads with \`At\` and \`Length\``
@@ -452,7 +450,7 @@ export function arrayLowering(
     // that a channel read is one byte read and one division, and no object
     // is made.
     if (cells.color === true) {
-      if (glsl)
+      if (cx.can.shaderInputs)
         return b.op('arr.getcolor', [a, i], {
           lane: 'color',
           shape: [],
@@ -478,7 +476,7 @@ export function arrayLowering(
       );
     // On GLSL, the texel of four channels, read once, is the value: a
     // tuple of the code, or a record of the nominal type (a `vec4` both).
-    if (glsl) {
+    if (cx.can.shaderInputs) {
       const { tag, names } = cells.tuple;
       if (tag === 'Tuple') {
         const texel = b.op('arr.get4', [a, i], { lane: 'integer', shape: [4] });
@@ -660,7 +658,7 @@ export function arrayLowering(
    *  if the local is never read. Each pass must allocate one row and have
    *  no other effect. The outer list is immutable. */
   const rowList = (e: Expression): V | undefined => {
-    if (!javascript || !isFunction(e, 'Comprehension') || e.nops !== 2)
+    if (!cx.can.objects || !isFunction(e, 'Comprehension') || e.nops !== 2)
       return undefined;
     const [body, clause] = e.ops;
     if (
@@ -893,7 +891,7 @@ export function arrayLowering(
         );
       site(e);
       cellAccess = true;
-      if (glsl)
+      if (cx.can.shaderInputs)
         return b.op(
           'elem',
           [
@@ -923,7 +921,7 @@ export function arrayLowering(
       name: string
     ): V | undefined => {
       const j = ['r', 'g', 'b', 'alpha'].indexOf(name);
-      if (j < 0 || glsl) return undefined;
+      if (j < 0 || cx.can.shaderInputs) return undefined;
       cellsOfValue(e, a);
       site(e);
       cellAccess = true;
@@ -1034,7 +1032,7 @@ export function arrayLowering(
     from: (e: Fn, after?: () => void): V => {
       readOnly(e, 'ArrayFrom (a construction)');
       const boxed =
-        javascript &&
+        cx.can.objects &&
         e.nops === 2 &&
         isString(e.ops[1]) &&
         (e.ops[1].string === 'integer' ||

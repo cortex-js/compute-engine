@@ -67,8 +67,6 @@ export function calculusLowering(
     rows,
     scalar,
     type,
-    interval,
-    bigint,
     value,
     region,
     withFrame,
@@ -161,7 +159,7 @@ export function calculusLowering(
     // `Nothing`) is its closed form, as on the earlier interval target;
     // with none it is a function, not a number.
     if (
-      interval &&
+      cx.can.numbers === 'interval' &&
       e.operator === 'Integrate' &&
       (e.nops === 1 ||
         (e.nops === 2 &&
@@ -230,9 +228,7 @@ export function calculusLowering(
     // integral, whose body still sees the original bindings (CE-2868).
     if (
       suppliedBounds === undefined &&
-      options.javascript &&
-      !interval &&
-      !bigint &&
+      cx.can.fullRuntime &&
       e.operator === 'Integrate' &&
       variable !== undefined &&
       rankOf(bounds[1]) === 1
@@ -249,7 +245,7 @@ export function calculusLowering(
         [k],
         () => {
           const upper = source.at(k);
-          if (!options.closedIntegrals || !e.isPure)
+          if (!cx.can.closedIntegrals || !e.isPure)
             return [integral(e, [lo, upper])];
           // Give the scalar closed-form search a name for this element.
           // Keep literal bounds (including infinity) visible to the solver.
@@ -286,9 +282,7 @@ export function calculusLowering(
     }
     if (
       suppliedBounds === undefined &&
-      options.javascript &&
-      !interval &&
-      !bigint &&
+      cx.can.fullRuntime &&
       e.operator === 'Integrate' &&
       literal !== undefined &&
       inputShape(e.type.type)?.length === 1
@@ -318,7 +312,7 @@ export function calculusLowering(
     // NaN or loses its digits where the divisor is 0 or near it
     // (`∫₀ˣ cos(a·t) dt` is `sin(a·x)/a`).
     if (
-      options.closedIntegrals &&
+      cx.can.closedIntegrals &&
       suppliedBounds === undefined &&
       !elementIntegrals.has(e) &&
       e.operator === 'Integrate' &&
@@ -358,7 +352,7 @@ export function calculusLowering(
         // quadrature does not lower, or a target with no quadrature (GLSL),
         // keeps the closed form alone, NaN there.
         // A list keeps its closed form: its elements need not all be NaN.
-        if (!options.quadrature || type(v).shape.length > 0) return v;
+        if (!cx.can.quadrature || type(v).shape.length > 0) return v;
         quadratureOnly.add(e);
         try {
           if (trial(() => integral(e)) === undefined) return v;
@@ -381,8 +375,7 @@ export function calculusLowering(
     // runs, one quadrature per element (CE-1910).
     if (
       suppliedBounds === undefined &&
-      options.javascript &&
-      lists.checks &&
+      cx.can.fullRuntime &&
       e.operator === 'Integrate' &&
       literal !== undefined &&
       !elementIntegrals.has(e) &&
@@ -393,7 +386,10 @@ export function calculusLowering(
     // outermost integral of a body (`intervalQuadratureSize()`) and taken
     // by every integral in its bounds and its integrand.
     const outer = quadrature;
-    if (interval && (outer === undefined || outer.fn !== cx.inFunction)) {
+    if (
+      cx.can.numbers === 'interval' &&
+      (outer === undefined || outer.fn !== cx.inFunction)
+    ) {
       const size = intervalQuadratureSize(e.ops, 1, true);
       const refusal = intervalQuadratureRefusal(size);
       if (refusal !== undefined) decline(e, refusal);
@@ -425,7 +421,10 @@ export function calculusLowering(
         )
           x.ops.forEach(invariant);
       };
-      if (interval && !bounds.some((x) => isNumber(x) && x.isInfinity))
+      if (
+        cx.can.numbers === 'interval' &&
+        !bounds.some((x) => isNumber(x) && x.isInfinity)
+      )
         invariant(literal?.ops[0] ?? f);
       // The interval mode: the closed form, as on the earlier interval target,
       // which `_IA.integrateClosed` gives when its scan of the integrand
@@ -433,7 +432,7 @@ export function calculusLowering(
       // with a draw in a bound: the engine would read one draw, at compile
       // time, where the bound encloses every draw.
       const closed =
-        interval && e.operator === 'Integrate' && e.isPure
+        cx.can.numbers === 'interval' && e.operator === 'Integrate' && e.isPure
           ? closedRegion(() =>
               integralClosedForm(e.ops, options.varsTexts ?? {}, localName)
             )
@@ -447,7 +446,7 @@ export function calculusLowering(
               [lo, hi],
               ...realBody(e, name, integrand, 'an integrand', true),
               e,
-              interval ? quadrature!.n : undefined,
+              cx.can.numbers === 'interval' ? quadrature!.n : undefined,
               closed
             )
           : region(
@@ -490,7 +489,7 @@ export function calculusLowering(
     name: string,
     body: Expression
   ): { trig: TrigPlan; values: V[]; envelope: Expression } | undefined => {
-    if (!options.javascript || interval || bigint || !e.isPure) return;
+    if (!cx.can.fullRuntime || !e.isPure) return;
     const infinite = (x: Expression) => isNumber(x) && x.isInfinity === true;
     if (!bounds.some(infinite) || ce.angularUnit !== 'rad') return;
     // The value of `x` at compile time: it reads no name other than a
@@ -809,7 +808,7 @@ export function calculusLowering(
           };
           // A sample that is not finite: its finite value in log space, if any.
           const form =
-            log && options.javascript && logSpaceProduct(body, [name]);
+            log && cx.can.hostProgram && logSpaceProduct(body, [name]);
           if (!form) return [y, ...second()];
           const big = b.constant(Infinity, 'real');
           const fin = (v: V) => apply(e, 'Less', [apply(e, 'Abs', [v]), big]);
