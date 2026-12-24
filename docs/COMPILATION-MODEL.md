@@ -261,6 +261,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): `print((1..110) + q - q)`, a sum whose
   terms cancel, prints every element, and the interpreter prints only the two
   ends.
+- structured Epsil program (plausible): with `let xs = listFrom(1..110)`,
+  `print(xs - mean(xs))` prints all 110 elements, and the interpreter prints
+  only the ends, because an element of the result is an exact fraction or root
+  and the program holds doubles. The same applies to `xs / 3`, `sin(xs)` and
+  `sqrt(xs)`. `print(listFrom(xs - mean(xs)))` prints every element in both.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints

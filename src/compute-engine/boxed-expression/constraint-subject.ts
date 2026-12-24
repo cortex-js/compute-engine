@@ -566,6 +566,11 @@ export function orderOfBoundBeside(
  * - `y ≥ 1/3` and `y > 1/3` prove `y ≥ 0.3333333333333333`, but not that `y` is
  *   greater, because `y` can round to the float. The bound becomes `y ≥ k`.
  *
+ * A bound with the same value as `k` is kept as it is: `y > 1/2` proves
+ * `y > 0.5`. Only a value of `y` nearer to the bound than the working
+ * precision refutes that, and without the rule `p < 0.5` would not be decided
+ * after `0 < p < 1/2`.
+ *
  * Two floats can also be equal once rounded. With `D = 0.3` and
  * `k = 0.3000000000000000001` at 17 digits, for an upper bound (a lower bound is
  * the same):
