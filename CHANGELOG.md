@@ -162,6 +162,13 @@
   `==`. `180 deg` is still different from the machine numbers next to
   `3.141592653589793 rad`.
 
+- **`simplify()` keeps the two sides of an equation between two points**
+  (CE-4349). `(1, 2) == (1, 2)` was simplified to `(0, 0) == 0`, which is
+  `False`, and `(2, x) == (x, 2)` to `(2 - x, x - 2) == 0`. The two equations
+  now stay as they are, and the first one is `True`. The same applies to `!=`
+  and to the order relations, and to matrices, lists, quantities and strings:
+  `"a" == "a"` was simplified to `False`.
+
 - **With `materialization: true`, a view of a call gives its elements also when
   the type of the call is `any`, `unknown` or a union such as
   `integer | list<integer>`** (CE-4262). With `q` a function that gives a list
