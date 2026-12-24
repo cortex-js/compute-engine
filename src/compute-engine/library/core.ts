@@ -17184,7 +17184,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
   },
 ];
 
-registerSymbolicServices(CORE_LIBRARY, { Simplify: 'transform', Solve: 'equation' });
+registerSymbolicServices(CORE_LIBRARY, {
+  Simplify: 'transform',
+  Solve: 'equation',
+});
 registerResultStorage(CORE_LIBRARY, {
   IsMissing: 'boolean',
   IsError: 'boolean',

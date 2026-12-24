@@ -280,7 +280,12 @@ function compileUnit(
   cell: Cell | undefined,
   structured: boolean,
   host?: HostOptions,
-  { experimentalWords, inspectSelection, catalog, listProviders }: StructuredOptions = {}
+  {
+    experimentalWords,
+    inspectSelection,
+    catalog,
+    listProviders,
+  }: StructuredOptions = {}
 ): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.

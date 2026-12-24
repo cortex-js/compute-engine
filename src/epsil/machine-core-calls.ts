@@ -2,7 +2,12 @@ import { prepareSystem } from './machine-ode.js';
 import { Complex } from 'complex.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { machineValue, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  symbol,
+} from '../math-json/utils.js';
 import { initializer } from './machine-facts.js';
 import {
   finiteLiteral,
@@ -59,7 +64,8 @@ export const coreMonicSolve: MonicSolve = (head, coefficients) => {
   const degree = coefficients.length;
   if (degree < 1 || degree > 5 || !coefficients.every(Number.isFinite))
     throw new TypeError('Expected one to five finite coefficients.');
-  const power = (k: number): Node => k === 1 ? unknown : ['Power', unknown, k];
+  const power = (k: number): Node =>
+    k === 1 ? unknown : ['Power', unknown, k];
   let lhs = power(degree);
   for (const [i, c] of coefficients.entries()) {
     const k = degree - i - 1;
@@ -95,7 +101,8 @@ export function prepareCoreCalls(
   const vectors = new Map<Node, number[] | ReturnType<typeof prepareSystem>>();
   const sites = new Map<Node, { slot: number; inputs?: Node[] }>();
   const bound = new Set<Node>();
-  const calls: ((services: EquationServices, ...args: number[]) => Root[])[] = [];
+  const calls: ((services: EquationServices, ...args: number[]) => Root[])[] =
+    [];
   const required = new Set<keyof EquationServices>();
   function live(
     n: Node,
@@ -106,7 +113,9 @@ export function prepareCoreCalls(
     required.add(service);
     sites.set(n, { slot: calls.length, inputs });
     const range =
-      typeof n === 'object' && 'sourceOffsets' in n ? n.sourceOffsets : undefined;
+      typeof n === 'object' && 'sourceOffsets' in n
+        ? n.sourceOffsets
+        : undefined;
     calls.push((services, ...values) => {
       try {
         if (!values.every(Number.isFinite))
@@ -140,38 +149,71 @@ export function prepareCoreCalls(
         if (name === 'ExponentialE' || name === 'e') exact = 'ExponentialE';
       }
       const [arg] = operands(x);
-      if (op(x) === 'Sqrt' && facts.library(x) && operands(x).length === 1 &&
-          integerLiteral(arg) && machineValue(arg)! > 0)
+      if (
+        op(x) === 'Sqrt' &&
+        facts.library(x) &&
+        operands(x).length === 1 &&
+        integerLiteral(arg) &&
+        machineValue(arg)! > 0
+      )
         exact = ['Sqrt', machineValue(arg)!];
       if (exact !== undefined) {
-        const answer = engine().box(['ContinuedFraction', exact, count]).evaluate();
-        if (isFunction(answer, 'List') &&
-            answer.ops.every((v) => isNumber(v) && Number.isSafeInteger(v.re)))
-          vectors.set(n, answer.ops.map((v) => v.re));
+        const answer = engine()
+          .box(['ContinuedFraction', exact, count])
+          .evaluate();
+        if (
+          isFunction(answer, 'List') &&
+          answer.ops.every((v) => isNumber(v) && Number.isSafeInteger(v.re))
+        )
+          vectors.set(
+            n,
+            answer.ops.map((v) => v.re)
+          );
       }
       continue;
     }
-    if (head === 'IntegerDigits' && facts.library(n) && operands(n).length === 1) {
+    if (
+      head === 'IntegerDigits' &&
+      facts.library(n) &&
+      operands(n).length === 1
+    ) {
       // Never recover digits from a rounded double. A closed literal or
       // small factorial has an independent exact source before erasure.
       let x = operands(n)[0];
-      if (symbol(x) && facts.immutable(x) && bindings[id(x)]?.kind === 'program') {
+      if (
+        symbol(x) &&
+        facts.immutable(x) &&
+        bindings[id(x)]?.kind === 'program'
+      ) {
         const definition = facts.definition(id(x));
         if (definition && operator(definition) === 'Declare')
           x = simpleInitializer(definition) ?? x;
       }
       let value: Node | undefined;
-      if (typeof x === 'object' && 'num' in x &&
-          /^-?\d{16,512}$/.test(String(x.num)) && typeof x.num === 'string')
+      if (
+        typeof x === 'object' &&
+        'num' in x &&
+        /^-?\d{16,512}$/.test(String(x.num)) &&
+        typeof x.num === 'string'
+      )
         value = { num: x.num };
       const [k] = operands(x);
-      if (op(x) === 'Factorial' && facts.library(x) && operands(x).length === 1 &&
-          integerLiteral(k) && machineValue(k)! >= 0 && machineValue(k)! <= 170)
+      if (
+        op(x) === 'Factorial' &&
+        facts.library(x) &&
+        operands(x).length === 1 &&
+        integerLiteral(k) &&
+        machineValue(k)! >= 0 &&
+        machineValue(k)! <= 170
+      )
         value = ['Factorial', machineValue(k)!];
       if (value !== undefined) {
         const answer = engine().box(['IntegerDigits', value]).evaluate();
         if (isFunction(answer, 'List') && answer.ops.every(isNumber))
-          vectors.set(n, answer.ops.map((v) => v.re));
+          vectors.set(
+            n,
+            answer.ops.map((v) => v.re)
+          );
       }
       continue;
     }
@@ -316,7 +358,10 @@ export function prepareCoreCalls(
         for (const x of polynomial.locals) bound.add(x);
         const { inputs, signs } = polynomial;
         live(n, 'monicSolve', inputs, ({ monicSolve }, values) =>
-          monicSolve!(head, values.map((v, i) => signs[i] * v))
+          monicSolve!(
+            head,
+            values.map((v, i) => signs[i] * v)
+          )
         );
         continue;
       }
@@ -337,7 +382,9 @@ export function prepareCoreCalls(
       )
         fail(b);
       const power = degree === 1 ? 1 : 2;
-      live(n, 'nSolve', [input], ({ nSolve }, [value]) => nSolve!(power, value));
+      live(n, 'nSolve', [input], ({ nSolve }, [value]) =>
+        nSolve!(power, value)
+      );
       continue;
     }
     const [rhs, other] = side(explicit ?? b);

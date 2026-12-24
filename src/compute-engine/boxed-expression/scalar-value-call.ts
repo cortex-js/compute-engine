@@ -5,9 +5,12 @@ import { isFunction, isNumber, isString } from './type-guards.js';
 // Only complete values produced by the trusted boundary may cross.
 // Never evaluate a caller's expression, including inside a list.
 function atom(ce: ComputeEngine, x: Expression) {
-  return x.engine === ce && (
-    x === ce.True || x === ce.False || isString(x) ||
-    (isNumber(x) && !x.isExact && x.im === 0 && Number.isFinite(x.re))
+  return (
+    x.engine === ce &&
+    (x === ce.True ||
+      x === ce.False ||
+      isString(x) ||
+      (isNumber(x) && !x.isExact && x.im === 0 && Number.isFinite(x.re)))
   );
 }
 
@@ -28,10 +31,13 @@ export function prepareEagerValueCall(
   return (values: readonly Expression[]): Expression => {
     if (
       values.length !== arity ||
-      values.some((x) =>
-        !atom(ce, x) &&
-        (definition._mapsEveryOperand || x.engine !== ce ||
-          !isFunction(x, 'List') || !x.ops.every((v) => atom(ce, v)))
+      values.some(
+        (x) =>
+          !atom(ce, x) &&
+          (definition._mapsEveryOperand ||
+            x.engine !== ce ||
+            !isFunction(x, 'List') ||
+            !x.ops.every((v) => atom(ce, v)))
       )
     )
       throw new TypeError('Expected eager machine values.');

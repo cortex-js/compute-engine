@@ -120,7 +120,7 @@ export function planFormulas(
       continue;
     }
     const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
-    if (live.register(n,pairs)) continue;
+    if (live.register(n, pairs)) continue;
     const names = pairs.map((pair) => {
       const [name] = operands(pair);
       if (
@@ -167,8 +167,8 @@ export function planFormulas(
   for (const n of refs.keys()) {
     if (op(n) !== 'D') continue;
     let use = n;
-    const decl = statements.find((s) =>
-      operator(s) === 'Declare' && simpleInitializer(s) === n
+    const decl = statements.find(
+      (s) => operator(s) === 'Declare' && simpleInitializer(s) === n
     );
     if (decl) {
       const name = operands(decl)[0];
@@ -203,16 +203,25 @@ export function planFormulas(
       const i = coordinate(arg);
       if (i === undefined) continue;
       if (derivatives.has(n)) throw new UnsupportedProgram(n);
-      derivatives.set(n, { use, other: arg, index: i, name: 'epsilDerivative' + i });
+      derivatives.set(n, {
+        use,
+        other: arg,
+        index: i,
+        name: 'epsilDerivative' + i,
+      });
     }
   }
   const equalities = closedIdentities(facts);
   // A materialized value owns only the substitutions reached through
   // its uses. The remaining signatures retain their numerical IR kernels.
   const materialized = symbolicPlan(
-    facts, engine,
+    facts,
+    engine,
     new Set([...derivatives.values()].map(({ other }) => other)),
-    replacements, signatures, live, layouts
+    replacements,
+    signatures,
+    live,
+    layouts
   );
   result.materialized = materialized;
   if (materialized) {
@@ -338,7 +347,9 @@ export function planFormulas(
   }
   // A proof for a domain-sensitive operation must hold at every
   // substitution, even when two helpers order the coordinates differently.
-  const points = [...replacements].filter(([n]) => !partialSubstitutions.has(n));
+  const points = [...replacements].filter(
+    ([n]) => !partialSubstitutions.has(n)
+  );
   function positive(x: Expression): boolean {
     if (isNumber(x)) return x.im === 0 && Number.isFinite(x.re) && x.re > 0;
     if (isSymbol(x)) {
@@ -535,7 +546,12 @@ export function planFormulas(
       return d;
     }
     if (
-      (head === 'Sin' || head === 'Cos' || head === 'Exp' || head === 'Sqrt' || head === 'Erf' || head === 'Ln') &&
+      (head === 'Sin' ||
+        head === 'Cos' ||
+        head === 'Exp' ||
+        head === 'Sqrt' ||
+        head === 'Erf' ||
+        head === 'Ln') &&
       args.length === 1
     ) {
       if (!facts.library(n)) return reject(n);
@@ -545,20 +561,29 @@ export function planFormulas(
       return ce.function(head, [x]);
     }
     if (
-      head === 'Simplify' && args.length === 1 &&
-      op(a) === 'Sum' && operands(a).length === 2
+      head === 'Simplify' &&
+      args.length === 1 &&
+      op(a) === 'Sum' &&
+      operands(a).length === 2
     ) {
       const [body, range] = operands(a);
       const [index, lo, hi] = operands(range);
       const [base, degree] = operands(body);
       if (
-        op(range) !== 'Tuple' || operands(range).length !== 3 ||
-        !symbol(index) || bindings[id(index)]?.kind !== 'local' ||
-        !symbol(hi) || bindings[id(hi)]?.kind !== 'unresolved' ||
-        !integerLiteral(lo) || ![0, 1].includes(machineValue(lo)!) ||
-        op(body) !== 'Power' || operands(body).length !== 2 ||
-        !symbol(base) || id(base) !== id(index) ||
-        !integerLiteral(degree) || ![1, 2, 3, 4, 5, 6].includes(machineValue(degree)!)
+        op(range) !== 'Tuple' ||
+        operands(range).length !== 3 ||
+        !symbol(index) ||
+        bindings[id(index)]?.kind !== 'local' ||
+        !symbol(hi) ||
+        bindings[id(hi)]?.kind !== 'unresolved' ||
+        !integerLiteral(lo) ||
+        ![0, 1].includes(machineValue(lo)!) ||
+        op(body) !== 'Power' ||
+        operands(body).length !== 2 ||
+        !symbol(base) ||
+        id(base) !== id(index) ||
+        !integerLiteral(degree) ||
+        ![1, 2, 3, 4, 5, 6].includes(machineValue(degree)!)
       )
         return reject(n);
       // Core simplifies a sum with a free upper bound before the IR
@@ -936,8 +961,10 @@ export function planFormulas(
       values.set(id(name), lower(init));
     } else if (
       formulaRoot(init) ||
-      (op(init) === 'Simplify' && operands(init).length === 1 &&
-        op(operands(init)[0]) === 'Sum' && depends(init))
+      (op(init) === 'Simplify' &&
+        operands(init).length === 1 &&
+        op(operands(init)[0]) === 'Sum' &&
+        depends(init))
     ) {
       const x = lower(init);
       values.set(id(name), x);

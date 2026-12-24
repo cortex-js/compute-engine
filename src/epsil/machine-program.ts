@@ -4,7 +4,10 @@
 import { symbolicProvider } from './machine-symbolic.js';
 import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
-import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js';
+import {
+  prepareCoreCalls,
+  type EquationServices,
+} from './machine-core-calls.js';
 import { integerLiteral } from './machine-kernels.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
@@ -116,14 +119,21 @@ export function lowerMachineProgram(
   const { formulas, analytic } = plan;
   const materialized = formulas.materialized;
   if (host && materialized) fail(materialized.firstInput);
-  const core = host ? undefined : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
+  const core = host
+    ? undefined
+    : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
   }
   // An input used only as a held binder can have no external read site.
   for (const root of formulas.recurrences.kernels.keys())
-    if (host || operands(root).slice(1).some((x) => names.includes(id(x))))
+    if (
+      host ||
+      operands(root)
+        .slice(1)
+        .some((x) => names.includes(id(x)))
+    )
       fail(root);
   if (formulas.kernels.length)
     prelude.push('const formula=[' + formulas.kernels.join(',') + '];');
@@ -197,18 +207,21 @@ export function lowerMachineProgram(
     const name = symbol(n);
     if (name)
       return !env?.has(key(n, name)) && getUnitScale(name) != null
-        ? name : undefined;
+        ? name
+        : undefined;
     const head = operator(n);
     if (env && !plan.kernels.library(n)) return;
     const args = operands(n);
-    if (args.length !== 2 || !['Divide', 'Multiply', 'Power'].includes(head)) return;
+    if (args.length !== 2 || !['Divide', 'Multiply', 'Power'].includes(head))
+      return;
     const a = staticUnit(args[0], env);
     if (head === 'Power') {
       const power = machineValue(args[1]);
       return a && Number.isSafeInteger(power) ? ['Power', a, power] : undefined;
     }
     const b = staticUnit(args[1], env);
-    if (head === 'Divide' && machineValue(args[0]) === 1 && b) return ['Power', b, -1];
+    if (head === 'Divide' && machineValue(args[0]) === 1 && b)
+      return ['Power', b, -1];
     return a && b ? [head, a, b] : undefined;
   }
 
@@ -243,19 +256,29 @@ export function lowerMachineProgram(
     )
       return 'R.Symbol(' + quote(name) + ')';
     if (
-      !host && symbol(node) &&
+      !host &&
+      symbol(node) &&
       plan.bindings[plan.references.get(node) ?? -1]?.kind === 'library'
     ) {
       const def = engine().lookupDefinition(name);
-      if (def && 'value' in def && def.value?.isConstant && !shadowsLibraryName(engine(), name)) {
+      if (
+        def &&
+        'value' in def &&
+        def.value?.isConstant &&
+        !shadowsLibraryName(engine(), name)
+      ) {
         const value = engine().symbol(name).evaluate();
         if (
-          isFunction(value, 'Quantity') && isNumber(value.op1) &&
-          value.op1.im === 0 && Number.isFinite(value.op1.re)
+          isFunction(value, 'Quantity') &&
+          isNumber(value.op1) &&
+          value.op1.im === 0 &&
+          Number.isFinite(value.op1.re)
         ) {
           const unit = staticUnit(value.op2.json) ?? fail(node);
           selection?.record(node, 'prepared-core');
-          return 'R.quantity(' + value.op1.re + ',' + JSON.stringify(unit) + ')';
+          return (
+            'R.quantity(' + value.op1.re + ',' + JSON.stringify(unit) + ')'
+          );
         }
       }
     }
@@ -481,13 +504,28 @@ export function lowerMachineProgram(
           for (const part of operands(p)) {
             const k = symbol(part)!;
             const name = k.replace(/^_+/, '');
-            if (name) local.set(key(part,name), captures + '[' + quote(k) + ']');
+            if (name)
+              local.set(key(part, name), captures + '[' + quote(k) + ']');
           }
-          conditions = ['(' + captures + '=R.sym.match(' + v + ',' +
-            JSON.stringify([operator(p), ...names]) + '))!==null'];
-        } else conditions = lowerPattern(
-          p, v, local, sequences, layouts, (n) => expr(n, env), key
-        );
+          conditions = [
+            '(' +
+              captures +
+              '=R.sym.match(' +
+              v +
+              ',' +
+              JSON.stringify([operator(p), ...names]) +
+              '))!==null',
+          ];
+        } else
+          conditions = lowerPattern(
+            p,
+            v,
+            local,
+            sequences,
+            layouts,
+            (n) => expr(n, env),
+            key
+          );
         if (parts.length === 2)
           conditions.push('(' + expr(parts[0], local) + ')===true');
         code += 'if(' + (conditions.join('&&') || 'true') + ')';
@@ -510,24 +548,40 @@ export function lowerMachineProgram(
     const args = operands(x);
     const [a, b, step] = args;
     const read = (n: Node) => expr(n, env);
-    if (streams.range(x)) return '()=>R.integers(' + read(a) + ',' + read(step) + ')';
+    if (streams.range(x))
+      return '()=>R.integers(' + read(a) + ',' + read(step) + ')';
     if (streams.comprehension(x)) {
       streams.closed(x);
       const [binder, domain, ...guards] = operands(b);
       const local = new Map(env);
       const item = pattern(binder, local, true);
-      return 'function*(){for(const ' + item + ' of (' + stream(domain, env) +
-        ')()){' + guards.map((g) => 'if(!(' + condition(g, local) +
-        '))continue;').join('') + 'yield ' + expr(a, local) + ';}}';
+      return (
+        'function*(){for(const ' +
+        item +
+        ' of (' +
+        stream(domain, env) +
+        ')()){' +
+        guards
+          .map((g) => 'if(!(' + condition(g, local) + '))continue;')
+          .join('') +
+        'yield ' +
+        expr(a, local) +
+        ';}}'
+      );
     }
     if (head === 'Iterate' && args.length === 2)
       return 'R.successive(' + read(a) + ',' + read(b) + ')';
-    if (args.length === 2 && (head === 'Filter' || head === 'Map' || head === 'DropWhile')) {
+    if (
+      args.length === 2 &&
+      (head === 'Filter' || head === 'Map' || head === 'DropWhile')
+    ) {
       const source = stream(head === 'Map' ? b : a, env);
       if (source) {
         const fn = head === 'Map' ? a : b;
         streams.closed(fn);
-        return '()=>R.transform(' + source + ',' + quote(head) + ',' + read(fn) + ')';
+        return (
+          '()=>R.transform(' + source + ',' + quote(head) + ',' + read(fn) + ')'
+        );
       }
     }
     if (symbol(x) && streams.named.has(plan.kernels.id(x))) return read(x);
@@ -554,42 +608,92 @@ export function lowerMachineProgram(
     const operation = materialized?.operation(node);
     if (operation) {
       const provider = 'R.sym';
-      if (operation.kind === 'variable') return provider + '.variables[' + operation.id + ']';
+      if (operation.kind === 'variable')
+        return provider + '.variables[' + operation.id + ']';
       const head = operator(node);
       selection?.record(node, 'injected-core', { name: head });
-      const read = (x: Node) => expr(
-        operation.kind === 'apply' && !operation.numeric && operator(x) === 'Evaluate' ? operands(x)[0] : x, env
-      );
+      const read = (x: Node) =>
+        expr(
+          operation.kind === 'apply' &&
+            !operation.numeric &&
+            operator(x) === 'Evaluate'
+            ? operands(x)[0]
+            : x,
+          env
+        );
       if (operation.kind === 'equation')
-        return provider + '.solve(' + read(operation.input) + ',' +
-          operation.variable + ',' + read(operation.rhs) + ')';
+        return (
+          provider +
+          '.solve(' +
+          read(operation.input) +
+          ',' +
+          operation.variable +
+          ',' +
+          read(operation.rhs) +
+          ')'
+        );
       if (operation.kind === 'rule' || operation.kind === 'replace') {
         const args = operands(node);
         if (operation.kind === 'rule' && operation.quoted)
           return provider + '.pattern(' + JSON.stringify(node) + ')';
-        const first = operator(args[0]) === 'Evaluate' ? operands(args[0])[0] : args[0];
-        const fn = operation.kind === 'rule' ? '.rule(' : '.replace(' + operation.closed + ',';
-        return provider + fn + [first,...args.slice(1)].map(read).join(',') + ')';
+        const first =
+          operator(args[0]) === 'Evaluate' ? operands(args[0])[0] : args[0];
+        const fn =
+          operation.kind === 'rule'
+            ? '.rule('
+            : '.replace(' + operation.closed + ',';
+        return (
+          provider + fn + [first, ...args.slice(1)].map(read).join(',') + ')'
+        );
       }
       if (operation.kind === 'structure') {
         const args = operands(node);
         if (head === 'Same') {
           const names = args.map((arg) =>
-            symbol(arg) && plan.bindings[plan.kernels.id(arg)]?.kind === 'library'
-              ? 'R.sym.name(' + quote(symbol(arg)!) + ')' : read(arg));
+            symbol(arg) &&
+            plan.bindings[plan.kernels.id(arg)]?.kind === 'library'
+              ? 'R.sym.name(' + quote(symbol(arg)!) + ')'
+              : read(arg)
+          );
           return 'R.same(' + names.join(',') + ')';
         }
-        return 'R.sym.' + head + '(' + args.map((arg) =>
-          operator(arg) === 'Spread' ? '...' + read(operands(arg)[0]) : read(arg)
-        ).join(',') + ')';
+        return (
+          'R.sym.' +
+          head +
+          '(' +
+          args
+            .map((arg) =>
+              operator(arg) === 'Spread'
+                ? '...' + read(operands(arg)[0])
+                : read(arg)
+            )
+            .join(',') +
+          ')'
+        );
       }
       if (operation.kind === 'substitute')
-        return provider + '.substitute(' + read(operation.args[0]) + ',' +
-          JSON.stringify(operation.order) + ',' +
-          operation.args.slice(1).map(read).join(',') + ')';
+        return (
+          provider +
+          '.substitute(' +
+          read(operation.args[0]) +
+          ',' +
+          JSON.stringify(operation.order) +
+          ',' +
+          operation.args.slice(1).map(read).join(',') +
+          ')'
+        );
       const numeric = operation.numeric ? reference(node) : 'null';
-      const code = provider + '.apply(' + operation.held + ',' + quote(head) + ',' +
-        numeric + ',' + operands(node).map(read).join(',') + ')';
+      const code =
+        provider +
+        '.apply(' +
+        operation.held +
+        ',' +
+        quote(head) +
+        ',' +
+        numeric +
+        ',' +
+        operands(node).map(read).join(',') +
+        ')';
       return operation.number ? 'R.sym.native(' + code + ')' : code;
     }
     const vector = core?.vectors.get(node);
@@ -714,10 +818,12 @@ export function lowerMachineProgram(
       if (args.some((x) => operator(x) === 'NamedArgument')) {
         const def = plan.kernels.definition(plan.kernels.id(node));
         if (
-          !def || operator(def) !== 'DefineFunction' ||
+          !def ||
+          operator(def) !== 'DefineFunction' ||
           !plan.kernels.immutable(node) ||
           args.some((x) => operator(x) === 'Spread')
-        ) return fail(node);
+        )
+          return fail(node);
         const params = operands(operands(def)[1]).slice(1);
         actual = args.map((x, i) => {
           if (operator(x) !== 'NamedArgument') return x;
@@ -739,22 +845,39 @@ export function lowerMachineProgram(
       case 'TakeWhile':
       case 'First': {
         if (host || args.length !== (head === 'First' ? 1 : 2)) break;
-        if (head === 'Take' && plan.kernels.op(a) === 'Cycle' && operands(a).length === 1)
-          return 'R.cyclePrefix(' + read(operands(a)[0]) + ',0,' + read(b) + ')';
+        if (
+          head === 'Take' &&
+          plan.kernels.op(a) === 'Cycle' &&
+          operands(a).length === 1
+        )
+          return (
+            'R.cyclePrefix(' + read(operands(a)[0]) + ',0,' + read(b) + ')'
+          );
         const source = stream(a, env);
         if (!source) break;
-        return head === 'First' ? 'R.prefix(' + source + ',1)[0]' :
-          'R.prefix(' + source + ',' + read(b) + ')';
+        return head === 'First'
+          ? 'R.prefix(' + source + ',1)[0]'
+          : 'R.prefix(' + source + ',' + read(b) + ')';
       }
       case 'Sum':
       case 'Product': {
         if (host || args.length !== 2 || operator(b) !== 'Tuple') break;
-        const { k, lo, hi } = boundedReduction(node, plan.kernels) ?? fail(node);
+        const { k, lo, hi } =
+          boundedReduction(node, plan.kernels) ?? fail(node);
         const local = new Map(env);
         const index = pattern(k, local, true);
-        return reference(node) + '(Array.from({length:' + (hi - lo + 1) +
-          '},(_v,i)=>{const ' + index + '=i+' + lo +
-          ';return ' + expr(a, local) + '}))';
+        return (
+          reference(node) +
+          '(Array.from({length:' +
+          (hi - lo + 1) +
+          '},(_v,i)=>{const ' +
+          index +
+          '=i+' +
+          lo +
+          ';return ' +
+          expr(a, local) +
+          '}))'
+        );
       }
       case 'FindRoot':
       case 'FindFit': {
@@ -993,14 +1116,22 @@ export function lowerMachineProgram(
       case 'BitRotateRight':
       case 'Mod': {
         if (
-          !host && head === 'Mod' && args.length === 2 &&
-          integerLiteral(b) && machineValue(b)! > 0 &&
-          plan.calls.get(a)?.modular && operator(a) &&
+          !host &&
+          head === 'Mod' &&
+          args.length === 2 &&
+          integerLiteral(b) &&
+          machineValue(b)! > 0 &&
+          plan.calls.get(a)?.modular &&
+          operator(a) &&
           !operands(a).some((x) => operator(x) === 'Spread')
         ) {
           selection?.record(node, 'injected-core', { name: 'Mod' });
-          return reference(a) + '.mod(' +
-            [b, ...operands(a)].map(read).join(',') + ')';
+          return (
+            reference(a) +
+            '.mod(' +
+            [b, ...operands(a)].map(read).join(',') +
+            ')'
+          );
         }
         const low = plan.calls.get(node)?.residue;
         if (
@@ -1087,11 +1218,13 @@ export function lowerMachineProgram(
           (head === 'Quantity' ? 'R.quantity(' : 'R.UnitConvert(') +
           read(a) +
           ',' +
-          (fixed ? JSON.stringify(fixed) : unit && !env.has(unit)
-            ? quote(unit)
-            : operator(b) === 'Evaluate' && symbol(operands(b)[0])
-              ? read(operands(b)[0])
-              : read(b)) +
+          (fixed
+            ? JSON.stringify(fixed)
+            : unit && !env.has(unit)
+              ? quote(unit)
+              : operator(b) === 'Evaluate' && symbol(operands(b)[0])
+                ? read(operands(b)[0])
+                : read(b)) +
           ')'
         );
       }
@@ -1141,7 +1274,10 @@ export function lowerMachineProgram(
         if (unit && (literal || !env.has(unit)) && getUnitScale(unit) != null)
           return 'R.UnitConvert(' + read(a) + ',' + quote(unit) + ')';
         const compound = staticUnit(b, env);
-        if (compound) return 'R.UnitConvert(' + read(a) + ',' + JSON.stringify(compound) + ')';
+        if (compound)
+          return (
+            'R.UnitConvert(' + read(a) + ',' + JSON.stringify(compound) + ')'
+          );
         const input = fresh();
         local.set('_', input);
         const entries = plan.fanout.get(node);
@@ -1281,7 +1417,13 @@ export function lowerMachineProgram(
       if (head === 'ApproxEqual' || head === 'NotApproxEqual')
         return (
           (head === 'NotApproxEqual' ? '!' : '') +
-          '(Math.abs((' + read(a) + ')-(' + read(b) + '))<=' + tolerance + ')'
+          '(Math.abs((' +
+          read(a) +
+          ')-(' +
+          read(b) +
+          '))<=' +
+          tolerance +
+          ')'
         );
       return '(' + read(a) + relation + read(b) + ')';
     }
@@ -1508,14 +1650,19 @@ export function lowerMachineProgram(
             ? 'const '
             : 'let ';
         const target = pattern(a, env, false);
-        const declare = (x: string) =>
-          keyword + target + (x && '=' + x) + ';';
+        const declare = (x: string) => keyword + target + (x && '=' + x) + ';';
         if (!plan.canBeError(node)) return declare(value) + done;
         if (name) return declare(value) + guard(target) + done;
         const checked = fresh();
         return (
-          'const ' + checked + '=' + value + ';' +
-          guard(checked) + declare(checked) + done
+          'const ' +
+          checked +
+          '=' +
+          value +
+          ';' +
+          guard(checked) +
+          declare(checked) +
+          done
         );
       }
       case 'Block':
@@ -1565,8 +1712,15 @@ export function lowerMachineProgram(
             return symbol(root) ? pattern(root, env, false) + '=' + code : code;
           });
           return (
-            '{const ' + rhs + '=' + read(b) + ';' + guards(rhs) +
-            writes.join('') + '}' + done
+            '{const ' +
+            rhs +
+            '=' +
+            read(b) +
+            ';' +
+            guards(rhs) +
+            writes.join('') +
+            '}' +
+            done
           );
         }
         // The operands of a store, computed in order before the check.
@@ -1580,8 +1734,12 @@ export function lowerMachineProgram(
           if (mayFail) {
             const { names, code } = operandsOf([...operands(a), b]);
             return (
-              code + guard(names.at(-1)!) + 'R.store(' + names.join(',') +
-              ');}' + done
+              code +
+              guard(names.at(-1)!) +
+              'R.store(' +
+              names.join(',') +
+              ');}' +
+              done
             );
           }
           return (
@@ -1603,8 +1761,10 @@ export function lowerMachineProgram(
           const [root, index] = names;
           const rhs = names.at(-1)!;
           const write =
-            pattern(a, env, false) + '=' +
-            call(b, env, 'R.store', names.join(',')) + ';';
+            pattern(a, env, false) +
+            '=' +
+            call(b, env, 'R.store', names.join(',')) +
+            ';';
           if (names.length !== 3) return code + guard(rhs) + write + '}' + done;
           // One element of a list or a dictionary keeps its value, and the
           // next statement runs. An array, a range and an index that selects
@@ -1613,9 +1773,22 @@ export function lowerMachineProgram(
             `Number.isInteger(${index})&&${index}!==0&&` +
             `Math.abs(${index})<=${root}.length`;
           return (
-            code + 'if(!(' + rhs + ' instanceof Error))' + write +
-            'else if(Array.isArray(' + root + ')&&("_array" in ' + root +
-            '||!(' + element + ')))' + leave + rhs + ';}' + done
+            code +
+            'if(!(' +
+            rhs +
+            ' instanceof Error))' +
+            write +
+            'else if(Array.isArray(' +
+            root +
+            ')&&("_array" in ' +
+            root +
+            '||!(' +
+            element +
+            ')))' +
+            leave +
+            rhs +
+            ';}' +
+            done
           );
         }
         if (mayFail && operator(a) === 'Field') {
@@ -1623,8 +1796,15 @@ export function lowerMachineProgram(
           const key = fieldKey(a);
           const { names, code } = operandsOf([operands(a)[0], b]);
           return (
-            code + guard(names[1]) + names[0] + '[' + key + ']=' + names[1] +
-            ';}' + done
+            code +
+            guard(names[1]) +
+            names[0] +
+            '[' +
+            key +
+            ']=' +
+            names[1] +
+            ';}' +
+            done
           );
         }
         const rhs = store
@@ -1633,8 +1813,17 @@ export function lowerMachineProgram(
         if (mayFail) {
           const checked = fresh();
           return (
-            '{const ' + checked + '=' + rhs + ';' + guards(checked) +
-            pattern(a, env, false) + '=' + checked + ';}' + done
+            '{const ' +
+            checked +
+            '=' +
+            rhs +
+            ';' +
+            guards(checked) +
+            pattern(a, env, false) +
+            '=' +
+            checked +
+            ';}' +
+            done
           );
         }
         return (
@@ -1662,12 +1851,13 @@ export function lowerMachineProgram(
         const view = plan.previews.origins.get(node);
         const callee = view ? `R.addTo(${view.origin === 'cells'},` : 'R.Add(';
         return (
-          prefix + written(name + '=' + callee + name + ',' + read(b) + ')') + ';'
+          prefix +
+          written(name + '=' + callee + name + ',' + read(b) + ')') +
+          ';'
         );
       }
       default: {
-        if (tail || !plan.canBeError(node))
-          return prefix + read(node) + ';';
+        if (tail || !plan.canBeError(node)) return prefix + read(node) + ';';
         const checked = fresh();
         return (
           '{const ' + checked + '=' + read(node) + ';' + guard(checked) + '}'
@@ -1838,7 +2028,9 @@ export function lowerMachineProgram(
     scalarSites,
     runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
-      sym: materialized && symbolicProvider(materialized.coordinates, materialized.services),
+      sym:
+        materialized &&
+        symbolicProvider(materialized.coordinates, materialized.services),
       equations: core?.calls,
       services,
       ...runtime,

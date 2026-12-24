@@ -22,12 +22,14 @@ export const denseLength: MachineAlternative<'real'> = Object.freeze({
   result: 'real',
 });
 
-export const numericSort: MachineAlternative<'fresh-real-list'> = Object.freeze({
-  id: 'Sort.numeric',
-  abi: 1,
-  args: Object.freeze(['dense-real-list'] as const),
-  result: 'fresh-real-list',
-});
+export const numericSort: MachineAlternative<'fresh-real-list'> = Object.freeze(
+  {
+    id: 'Sort.numeric',
+    abi: 1,
+    args: Object.freeze(['dense-real-list'] as const),
+    result: 'fresh-real-list',
+  }
+);
 
 // Keep registration private. In particular a host copying a public
 // definition table does not copy a capability to use a native kernel.
@@ -41,16 +43,22 @@ export function snapshotCases(samples: readonly ValueCase[]) {
       throw new TypeError('Expected a plain list in a value case.');
     return Object.freeze(x.slice());
   }
-  return Object.freeze(samples.map(({ args, expected }) =>
-    Object.freeze({ args: Object.freeze(args.map(copy)), expected: copy(expected) })
-  ));
+  return Object.freeze(
+    samples.map(({ args, expected }) =>
+      Object.freeze({
+        args: Object.freeze(args.map(copy)),
+        expected: copy(expected),
+      })
+    )
+  );
 }
 
 // Storage on successful machine return, independent of whether a call
 // is available. Strings are normalized. A subsequence preserves the
 // first list's cell representation. A map needs separate evidence for
 // the source order and the callback's result.
-type ResultStorage = 'boolean' | 'string' | 'list<string>' | 'subsequence' | 'map';
+type ResultStorage =
+  'boolean' | 'string' | 'list<string>' | 'subsequence' | 'map';
 
 type Registration = {
   numeric?: NumericService;
@@ -104,7 +112,8 @@ export function registerValueFamily(
 ) {
   for (const [name, samples] of Object.entries(cases)) {
     const table = tables.find((t) => Object.hasOwn(t, name));
-    if (!table || !samples.length) throw new Error('Missing value family member ' + name);
+    if (!table || !samples.length)
+      throw new Error('Missing value family member ' + name);
     registerAlternatives(table, name, alternatives[name] ?? [], samples);
   }
 }
@@ -168,7 +177,9 @@ function matches(installedEntry: object, snapshot: object) {
   const keys = Object.keys(snapshot);
   return (
     Object.keys(installedEntry).length === keys.length &&
-    keys.every((k) => Object.is(Reflect.get(installedEntry, k), Reflect.get(snapshot, k)))
+    keys.every((k) =>
+      Object.is(Reflect.get(installedEntry, k), Reflect.get(snapshot, k))
+    )
   );
 }
 
@@ -191,7 +202,6 @@ export function resultStorage(definition: object) {
   return installed.get(definition)?.storage;
 }
 
-
 // The binary overload is a real scalar IR operation with ordinary
 // elementwise threading. An installed copy must retain its handlers.
 export function registerBinaryIR(table: SymbolDefinitions, name: string) {
@@ -212,19 +222,29 @@ export function hasBinaryIR(definition: object) {
 
 // These definitions accept a closed call on machine numbers and lists.
 // An integer sequence can also project a residue before conversion.
-type NumericService = readonly [min: number, max: number, projection?: 'mod' | 'basis' | 'complex'];
+type NumericService = readonly [
+  min: number,
+  max: number,
+  projection?: 'mod' | 'basis' | 'complex',
+];
 export function registerNumericServices(
   tables: readonly SymbolDefinitions[],
   entries: Record<string, NumericService>
 ) {
-  registerServices(tables, entries, (bounds) => ({ numeric: Object.freeze(bounds) }));
+  registerServices(tables, entries, (bounds) => ({
+    numeric: Object.freeze(bounds),
+  }));
 }
 
 // A transform takes a whole symbolic value. The operator definition
 // decides how it acts on a collection. Only the input and output
 // boundaries need distinct contracts for native coefficient lists.
 export type SymbolicService =
-  | 'construct' | 'coefficients' | 'transform' | 'equation' | 'linear'
+  | 'construct'
+  | 'coefficients'
+  | 'transform'
+  | 'equation'
+  | 'linear'
   | Readonly<{
       arity: 2 | 3;
       coordinate?: 1 | 2;
@@ -239,7 +259,9 @@ export function registerSymbolicServices(
   tables: readonly SymbolDefinitions[],
   entries: Record<string, SymbolicService>
 ) {
-  registerServices(tables, entries, (symbolic) => ({ symbolic: Object.freeze(symbolic) }));
+  registerServices(tables, entries, (symbolic) => ({
+    symbolic: Object.freeze(symbolic),
+  }));
 }
 
 export function symbolicService(definition: object) {

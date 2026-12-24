@@ -222,7 +222,9 @@ function copyRaw(
     // The record form accepts boxed values verbatim, though its public type
     // describes JSON only (dictionaryValueToBoxedExpression). The operator
     // form would canonicalize them before their constants are recorded.
-    const dict = Object.fromEntries(entries.map(([key], i) => [key, values[i]]));
+    const dict = Object.fromEntries(
+      entries.map(([key], i) => [key, values[i]])
+    );
     return ce.box({ dict } as unknown as ExpressionInput, { form: 'raw' });
   }
   return x;

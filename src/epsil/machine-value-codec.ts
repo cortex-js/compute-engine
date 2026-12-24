@@ -6,17 +6,15 @@ import {
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { MACHINE_PRECISION } from '../compute-engine/numerics/numeric.js';
 import { list } from './machine-lists.js';
-import { boxMachineReal, readMachineScalar } from './machine-scalar-boundary.js';
+import {
+  boxMachineReal,
+  readMachineScalar,
+} from './machine-scalar-boundary.js';
 
 type Atom = 'real' | 'boolean' | 'string';
 export type ValueCodec = Atom | `list<${Atom}>`;
 export type MachineValue =
-  | number
-  | boolean
-  | string
-  | number[]
-  | boolean[]
-  | string[];
+  number | boolean | string | number[] | boolean[] | string[];
 
 // Match the declared type exactly. A vector, refinement or union carries
 // information this interface cannot transport.
@@ -36,7 +34,8 @@ export function valueCodec(type: Type): ValueCodec | undefined {
 
 function atom(ce: ComputeEngine, type: Atom, x: unknown): Expression {
   if (type === 'real' && typeof x === 'number') return boxMachineReal(ce, x);
-  if (type === 'boolean' && typeof x === 'boolean') return x ? ce.True : ce.False;
+  if (type === 'boolean' && typeof x === 'boolean')
+    return x ? ce.True : ce.False;
   if (type === 'string' && typeof x === 'string') {
     // Core applies NFC and repairs unpaired surrogates. A machine value
     // must survive that conversion unchanged.

@@ -9688,13 +9688,8 @@ function closeFormula(
   // would capture a name of a value put below it.
   const withFreeIndexes = (raw: readonly Expression[]): Expression => {
     const own = formulaReadNames(head, raw);
-    return renameCapturingIndexes(
-      head,
-      raw,
-      (param) =>
-        isSymbol(param) && own.has(param.symbol)
-          ? undefined
-          : nestedValue(param)
+    return renameCapturingIndexes(head, raw, (param) =>
+      isSymbol(param) && own.has(param.symbol) ? undefined : nestedValue(param)
     );
   };
   const template = parameterFormula(node);

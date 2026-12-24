@@ -1,4 +1,7 @@
-import { registerNumericServices, registerSymbolicServices } from './machine-alternatives.js';
+import {
+  registerNumericServices,
+  registerSymbolicServices,
+} from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   EXTENDED_REAL_TYPE,

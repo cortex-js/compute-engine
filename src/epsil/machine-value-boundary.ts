@@ -44,8 +44,10 @@ export function operandCodec(type: Type): ValueCodec | undefined {
   // A wider text domain can admit a collection or broadcast over one.
   // Restrict the adapter to the string member. Each actual must still
   // prove scalar string storage before erasure.
-  const scalar = typeof type !== 'string' && type.kind === 'broadcastable'
-    ? type.elements : type;
+  const scalar =
+    typeof type !== 'string' && type.kind === 'broadcastable'
+      ? type.elements
+      : type;
   if (acceptsText(scalar)) return 'string';
   if (
     typeof type !== 'string' &&
@@ -94,8 +96,10 @@ export function valueBoundary(
   // Map can have the wider static type collection<T>. For one fixed
   // signature the storage proof below can settle an undecided argument.
   // Never use that proof to choose among overloads or override a refutation.
-  if (verdict.kind !== 'selected' &&
-      !(verdict.kind === 'blocked' && arms.length === 1 && facts))
+  if (
+    verdict.kind !== 'selected' &&
+    !(verdict.kind === 'blocked' && arms.length === 1 && facts)
+  )
     return undefined;
   const index = verdict.kind === 'selected' ? verdict.index : 0;
   const arm = arms[index];
@@ -129,9 +133,12 @@ export function valueBoundary(
         const { calls, args, position } = sources;
         for (const [i, call] of calls.entries()) {
           const checked = facts.checked.get(call);
-          if (!checked || !isFunction(checked, operator(call)) ||
-              checked.nops !== operands(call).length ||
-              !matches(args[i], checked.ops[position], codec))
+          if (
+            !checked ||
+            !isFunction(checked, operator(call)) ||
+            checked.nops !== operands(call).length ||
+            !matches(args[i], checked.ops[position], codec)
+          )
             return false;
         }
         locals.set(id, codec);
@@ -153,16 +160,25 @@ export function valueBoundary(
   // Follow only the result of a verified producer. Its operands still
   // execute at the original site, in particular the source of a Map.
   function computed(x: Node, checked: Expression, codec: ValueCodec) {
-    if (!facts || facts.checked.get(x) !== checked ||
-        facts.op(x) !== checked.operator || !isFunction(checked) ||
-        !isLibraryOperator(checked))
+    if (
+      !facts ||
+      facts.checked.get(x) !== checked ||
+      facts.op(x) !== checked.operator ||
+      !isFunction(checked) ||
+      !isLibraryOperator(checked)
+    )
       return false;
     const args = operands(x);
-    if (args.length !== checked.nops || args.some((a) => operator(a) === 'Spread'))
+    if (
+      args.length !== checked.nops ||
+      args.some((a) => operator(a) === 'Spread')
+    )
       return false;
-    const output = checked.operatorDefinition && resultStorage(checked.operatorDefinition);
+    const output =
+      checked.operatorDefinition && resultStorage(checked.operatorDefinition);
     if (output === codec) return true;
-    if (codec === 'real' || codec === 'boolean' || codec === 'string') return false;
+    if (codec === 'real' || codec === 'boolean' || codec === 'string')
+      return false;
     if (output === 'subsequence' && args.length)
       return matches(args[0], checked.op1, codec);
     if (output !== 'map' || args.length !== 2) return false;
@@ -174,8 +190,12 @@ export function valueBoundary(
       if (!param || !param.args.every(facts.numericList)) return false;
     }
     const fn = checked.op1;
-    if (!isFunction(fn, 'Function') || operator(args[0]) !== 'Function' ||
-        !isFunction(fn.op1, 'Block') || fn.op1.nops !== 1)
+    if (
+      !isFunction(fn, 'Function') ||
+      operator(args[0]) !== 'Function' ||
+      !isFunction(fn.op1, 'Block') ||
+      fn.op1.nops !== 1
+    )
       return false;
     return matches(operands(args[0])[0], fn.op1.op1, cells[codec]);
   }
@@ -186,7 +206,9 @@ export function valueBoundary(
     if (codec === 'real') {
       if (isNumber(checked)) {
         const n = machineValue(x);
-        return Number.isFinite(n) && checked.im === 0 && Object.is(n, checked.re);
+        return (
+          Number.isFinite(n) && checked.im === 0 && Object.is(n, checked.re)
+        );
       }
       if (!isSymbol(checked) || checked.type.type !== 'real') return false;
       const binding = checked.valueDefinition;
@@ -211,8 +233,8 @@ export function valueBoundary(
       return codec !== 'list<real>' && knownResult?.(x, checked) === codec;
     }
     if (!isLibraryOperator(checked, 'List')) return false;
-    const cell = codec === 'boolean' || codec === 'string'
-      ? undefined : cells[codec];
+    const cell =
+      codec === 'boolean' || codec === 'string' ? undefined : cells[codec];
     const items = operands(x);
     const values = checked.ops;
     return (

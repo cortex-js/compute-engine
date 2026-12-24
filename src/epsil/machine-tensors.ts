@@ -153,9 +153,12 @@ export function machineTensors(
     services[op] = (x, y, ...rest) => {
       // The real IR kernel accepts a vector right-hand side. Core also
       // handles a matrix right-hand side and complex systems.
-      if (op === 'LinearSolve' && !rest.length &&
-          (Array.isArray(y?.[0]) || hasComplex(x) || hasComplex(y)))
-        return complexCall(engine(), op, [x,y]);
+      if (
+        op === 'LinearSolve' &&
+        !rest.length &&
+        (Array.isArray(y?.[0]) || hasComplex(x) || hasComplex(y))
+      )
+        return complexCall(engine(), op, [x, y]);
       if (!right && left === matrix && hasComplex(x)) {
         const re = plane(x, false),
           im = plane(x, true);

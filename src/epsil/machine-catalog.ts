@@ -16,9 +16,18 @@ import {
 
 import type { KernelFacts } from './machine-kernels.js';
 import { valueBoundary } from './machine-value-boundary.js';
-import { valueKernel, valueLayouts, validateValues } from './machine-value-contract.js';
+import {
+  valueKernel,
+  valueLayouts,
+  validateValues,
+} from './machine-value-contract.js';
 import type { MachineValue } from './machine-value-codec.js';
-import { snapshotCases, valueCases, valueFamilyNames, type ValueCase } from '../compute-engine/library/machine-alternatives.js';
+import {
+  snapshotCases,
+  valueCases,
+  valueFamilyNames,
+  type ValueCase,
+} from '../compute-engine/library/machine-alternatives.js';
 
 type Definition = NonNullable<Expression['operatorDefinition']>;
 type Scalar = (...args: number[]) => number | boolean;
@@ -161,12 +170,18 @@ export class ScalarCatalog {
         this.#values.set(name, snapshotCases(family.cases[name]));
       if (family.standard) {
         const tables = getStandardLibrary().flatMap(({ definitions }) =>
-          Array.isArray(definitions) ? definitions : definitions ? [definitions] : []
+          Array.isArray(definitions)
+            ? definitions
+            : definitions
+              ? [definitions]
+              : []
         );
         for (const name of valueFamilyNames(tables)) {
           const binding = ce.lookupDefinition(name);
-          const samples = binding && 'operator' in binding && valueCases(binding.operator);
-          if (!samples) throw new TypeError('Missing attested definition: ' + name);
+          const samples =
+            binding && 'operator' in binding && valueCases(binding.operator);
+          if (!samples)
+            throw new TypeError('Missing attested definition: ' + name);
           this.#values.set(name, samples);
         }
       }
@@ -215,13 +230,19 @@ export class ScalarCatalog {
 
   // The public standard tables can change between compilation and link.
   // Only an unchanged installation retains the original registration.
-  private checkValues(ce: ComputeEngine, names: Iterable<string> = this.#values.keys()) {
+  private checkValues(
+    ce: ComputeEngine,
+    names: Iterable<string> = this.#values.keys()
+  ) {
     for (const name of names) {
       const samples = this.#values.get(name);
       if (!samples) continue;
       const binding = ce.lookupDefinition(name);
-      if (!binding || !('operator' in binding) ||
-          (!this.has(name) && valueCases(binding.operator) !== samples))
+      if (
+        !binding ||
+        !('operator' in binding) ||
+        (!this.has(name) && valueCases(binding.operator) !== samples)
+      )
         throw new TypeError('Stale value definition: ' + name);
       valueLayouts(binding.operator, samples);
     }
@@ -231,7 +252,8 @@ export class ScalarCatalog {
   validate() {
     const ce = this.engine();
     this.checkValues(ce);
-    for (const [name, samples] of this.#values) validateValues(ce, name, samples);
+    for (const [name, samples] of this.#values)
+      validateValues(ce, name, samples);
     for (const {
       name,
       sample: { args, expected },
@@ -293,10 +315,16 @@ export class ScalarCatalog {
 
   planner(ce: ComputeEngine, names: readonly string[]) {
     const definitions = new Map<string, Definition>();
-    for (const name of new Set([...Object.keys(this.#definitions), ...this.#values.keys()])) {
+    for (const name of new Set([
+      ...Object.keys(this.#definitions),
+      ...this.#values.keys(),
+    ])) {
       const def = ce.lookupDefinition(name);
-      if (def && 'operator' in def &&
-          (this.has(name) || valueCases(def.operator) === this.#values.get(name)))
+      if (
+        def &&
+        'operator' in def &&
+        (this.has(name) || valueCases(def.operator) === this.#values.get(name))
+      )
         definitions.set(name, def.operator);
     }
     const inputs = new Map(
@@ -325,25 +353,40 @@ export class ScalarCatalog {
         // A standard service can produce a proven value even when it
         // outranks Core. Never cache a probe as a route selection.
         const selected = eligible(node, this.#preferCore);
-        if ((!selected && !(producer && eligible(node, true))) || active.has(node))
+        if (
+          (!selected && !(producer && eligible(node, true))) ||
+          active.has(node)
+        )
           return;
         active.add(node);
-        const evidence = checked && valueBoundary(
-          node, checked, installed, inputs,
-          (child, op) => pairs.get(child) === op
-            ? plan(child, pairs, eligible, facts, true)?.result
-            : undefined,
-          facts
-        );
+        const evidence =
+          checked &&
+          valueBoundary(
+            node,
+            checked,
+            installed,
+            inputs,
+            (child, op) =>
+              pairs.get(child) === op
+                ? plan(child, pairs, eligible, facts, true)?.result
+                : undefined,
+            facts
+          );
         active.delete(node);
         if (!evidence) {
           // Existing standard routes keep their own domain checks.
           if (!this.has(name)) return;
-          throw new UnsupportedProgram(node, 'Expected proven eager value arguments.');
+          throw new UnsupportedProgram(
+            node,
+            'Expected proven eager value arguments.'
+          );
         }
         const site = Object.freeze({
-          ...evidence, name, native: false,
-          implementation: 'value/' + name + '/' + evidence.arm + '/' + evidence.args.length,
+          ...evidence,
+          name,
+          native: false,
+          implementation:
+            'value/' + name + '/' + evidence.arm + '/' + evidence.args.length,
         });
         if (selected) planned.set(node, site);
         else if (site.slots.length) return;
@@ -389,7 +432,8 @@ export class ScalarCatalog {
         if (native) {
           if (!provider.native) throw new TypeError('Missing native provider.');
           const kernel = provider.native[name + '/' + site.slots.length]();
-          if (typeof kernel !== 'function') throw new TypeError('Missing scalar service.');
+          if (typeof kernel !== 'function')
+            throw new TypeError('Missing scalar service.');
           // Native scalar-v1 has already proved every argument a finite real.
           fn = (...args) => kernel(...(args as number[]));
         } else {
@@ -423,7 +467,10 @@ export class ScalarCatalog {
           signal?.throwIfAborted();
           const value = execute(...args);
           signal?.throwIfAborted();
-          if (native && typeof value !== (result === 'real' ? 'number' : 'boolean'))
+          if (
+            native &&
+            typeof value !== (result === 'real' ? 'number' : 'boolean')
+          )
             throw new TypeError('Unexpected scalar result.');
           return value;
         } catch (cause) {

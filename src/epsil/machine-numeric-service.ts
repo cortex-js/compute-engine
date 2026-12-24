@@ -50,25 +50,36 @@ export function numericProvider() {
           throw new RangeError('Expected safe integer denominators.');
         return values.slice();
       }
-      if (name === 'GCD' && args.length === 2 &&
-          typeof args[0] === 'number' && typeof args[1] === 'number')
-        return realGcd(args[0],args[1]);
+      if (
+        name === 'GCD' &&
+        args.length === 2 &&
+        typeof args[0] === 'number' &&
+        typeof args[1] === 'number'
+      )
+        return realGcd(args[0], args[1]);
       if (bounds[2] === 'complex') return complexCall(ce, name, args);
       const call = ce.function(name, args.map(operand));
       if (name === 'Kernel') {
         const basis = call.evaluate();
-        if (!isFunction(basis, 'List')) throw new TypeError('Expected a basis.');
+        if (!isFunction(basis, 'List'))
+          throw new TypeError('Expected a basis.');
         return basis.ops.map((row) => {
-          if (!isFunction(row, 'List')) throw new TypeError('Expected a basis row.');
+          if (!isFunction(row, 'List'))
+            throw new TypeError('Expected a basis row.');
           const vector = row.ops.map(result);
-          denominators.set(vector, row.ops.map((x) => x.denominator.re));
+          denominators.set(
+            vector,
+            row.ops.map((x) => x.denominator.re)
+          );
           return vector;
         });
       }
       if (modulus !== undefined) {
         // Project the remainder while Core still owns the integer. An
         // intervening conversion to binary64 could discard the low bits.
-        return result(ce.function('Mod', [call, ce.number(modulus)]).evaluate());
+        return result(
+          ce.function('Mod', [call, ce.number(modulus)]).evaluate()
+        );
       }
       if (name === 'IntegerPartitions') {
         const count = call.count;
@@ -99,7 +110,7 @@ export function complexCall(ce: ComputeEngine, name: string, args: unknown[]) {
   }
   function output(x: Expression): unknown {
     if (isFunction(x, 'List')) return x.ops.map(output);
-    if (isNumber(x)) return x.im === 0 ? x.re : new Complex(x.re,x.im);
+    if (isNumber(x)) return x.im === 0 ? x.re : new Complex(x.re, x.im);
     throw new TypeError('Expected a numerical result.');
   }
   return output(ce.function(name, args.map(input)).N());
