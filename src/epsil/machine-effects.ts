@@ -52,11 +52,12 @@ const RANDOM = new Set(
   RandomExpression`.split(/\s+/)
 );
 
-/** The position of the function that a library operator calls. */
+/** The position of the function that a library operator calls. The operand of
+ * `Partition` can also be a size. */
 export const CALLBACK_POSITION: ReadonlyMap<string, number> = new Map([
   ...['Map', 'Tabulate', 'Fold'].map((x) => [x, 0] as const),
   ...`Filter Scan FlatMap TakeWhile DropWhile CountIf ChunkBy GroupBy MaxBy
-  MinBy Reduce Find IndexWhere All Any`
+  MinBy Reduce Find IndexWhere All Any Partition`
     .split(/\s+/)
     .map((x) => [x, 1] as const),
 ]);
@@ -146,6 +147,10 @@ export function machineEffects({
       const index = ownName(n);
       return index === undefined ? [] : functionsOf(index, seen);
     }
+    // The type of an argument of a function with no declared type can be
+    // unknown: `1 + 1` in `f(1 + 1)`.
+    if (isScalar(n) || (mathHeads.has(head) && ownName(n) === undefined))
+      return [];
     if (
       ['List', 'Tuple', 'Dictionary', 'KeyValuePair', 'Typed'].includes(head) ||
       layouts.has(head)
@@ -436,11 +441,12 @@ export function machineEffects({
     }
     const position = CALLBACK_POSITION.get(head);
     const callback = position === undefined ? undefined : args[position];
-    const name = callback === undefined ? undefined : ownName(callback);
+    if (callback === undefined || isScalar(callback)) return;
+    const name = ownName(callback);
     const others = args.filter((x) => x !== callback);
     if (name !== undefined && !functionsOf(name))
       call(calleesOf(name), others, true);
-    else if (callback !== undefined && operator(callback))
+    else if (operator(callback))
       call(functionsIn(callback) ?? functionValues(), others, true);
   }
 

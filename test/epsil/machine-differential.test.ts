@@ -375,6 +375,73 @@ describe('Unsupported semantics decline before entry', () => {
   });
 });
 
+describe('partition with a condition (CE-4511)', () => {
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+  const odd =
+    'function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }\n';
+
+  test('gives the elements that pass, then the others', () => {
+    const source = 'print(partition([1, 5, 7], x => x > 3))\n42';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    const entry = compiled.program.link({ log: (x) => lines.push(x) });
+    expect(entry.run()).toBe(42);
+    expect(lines).toEqual(['[[5,7],[1]]']);
+    compare(source);
+  });
+
+  test.each([
+    'partition([], x => x > 3)',
+    '[partition("a1b2", c => c in ["1", "2"]), partition("", c => c == "a")]',
+    'partition("ab", c => c is character)',
+    'partition(1..10, isPrime)',
+    'function big(x) { x > 3 }\nlet f = big\n[partition([1, 5], big), partition([1, 5], f)]',
+    'function split(xs, p) { partition(xs, p) }\n[split([1, 5, 7], x => x > 3), split([1, 5, 7], 2)]',
+    '[1, 5, 7] |> partition(_, x => x > 3)',
+    // The step has no meaning with a condition.
+    'partition([1, 5, 7], x => x > 3, 1)',
+    // An element whose answer is absent does not pass.
+    'print(partition([1, missing, 7], x => if x > 3 { true } else { missing }))\n1',
+    odd + '[partition([1, 5], p), partition([1, 5, 7], p) is error]',
+    // Every element of the two groups is printed, also of a long list.
+    'print(partition(1..110, x => x > 3))\nprint(partition(listFrom(1..110), {f: x => x > 3}.f))\n1',
+    tick + '[partition([1, 2, 3], x => t(x) > 2), n]',
+    // A size is not a function that can change `n`.
+    tick + 'const m = 1\n[map(t, [1, 2]), partition([1, 2, 3, 4], 2 * m)]',
+    tick + 'let m = 1 + 1\n[map(t, [1, 2]), partition([1, 2, 3, 4], m)]',
+    tick +
+      'function split(xs, k: integer) { partition(xs, k) }\n[map(t, [1, 2]), split([1, 2, 3, 4], 1 + 1)]',
+    tick +
+      'function split(xs, k) { partition(xs, k) }\n[map(t, [1, 2]), split([1, 2, 3, 4], 1 + 1)]',
+    // Every element of the source is computed when no error ends the call.
+    tick + '[partition(map(t, [1, 2, 3]), x => x > 1), n]',
+    tick + odd + '[partition(listFrom(map(t, [5, 5])), p), p(7) is error, n]',
+  ])('matches the interpreter for %s', compare);
+
+  test('a condition that is not a boolean stops the program', () => {
+    const source = 'function p(x) { x }\npartition([1, 5], p)';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const entry = compiled.program.link();
+    expect(() => entry.run()).toThrow('Expected a boolean');
+  });
+
+  // The interpreter computes the elements of a map when they are read.
+  test.each([
+    '[map(t, [1, 2]), partition([1, 2, 3], x => t(x) > 2)]',
+    'function above(k) { x => t(x) > k }\n[map(t, [1, 2]), partition([1, 2, 3], above(2))]',
+    'partition(map(t, [1, 2, 3]), x => t(x) > 3)',
+    // An error ends the call, and the interpreter computes no more elements.
+    odd + '[partition(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]',
+    odd + '[groupBy(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]',
+    '[groupBy(map(k => "{t(k)}", [1, 2, 3]), numberFrom), n]',
+  ])('declines when a view has an effect at another time: %s', (source) => {
+    const compiled = compileEpsil(tick + source, { structured: true });
+    expect(compiled.kind).toBe('declined');
+  });
+});
+
 describe('integer matrix powers', () => {
   test.each([
     'let a=[[1,1],[1,0]]\n[matrixPower(a,k) for k in 0..7]',

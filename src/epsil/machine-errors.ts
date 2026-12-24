@@ -4,7 +4,7 @@ import { initializer, type MachineFacts } from './machine-facts.js';
 
 /** The library functions whose compiled form returns an error value. Every
  * other function of the runtime throws. */
-const sources = new Set(['RuntimeError', 'NumberFrom']);
+export const errorSources = new Set(['RuntimeError', 'NumberFrom']);
 
 /** The result is never an error value, and no operand is kept. */
 const consumers = new Set([
@@ -44,7 +44,7 @@ export function machineErrors(
     const args = operands(n);
     const index = references.get(args[0]);
     const head = operator(n);
-    if (sources.has(head || (symbol(n) ?? ''))) found = true;
+    if (errorSources.has(head || (symbol(n) ?? ''))) found = true;
     if (index !== undefined && head === 'DefineFunction') {
       const bodies = definitions.get(index) ?? [];
       bodies.push(operands(args[1])[0]);
@@ -82,7 +82,7 @@ export function machineErrors(
         if (!definitions.has(index)) return stored;
         return failing.has(index) || (stored && bindings[index].mutable);
       }
-      if (sources.has(head)) return true;
+      if (errorSources.has(head)) return true;
       if (consumers.has(head) || containers.has(head)) return false;
       switch (head) {
         case 'Block':
@@ -121,7 +121,7 @@ export function machineErrors(
       return stored;
     }
 
-    for (let size = -1; size !== failing.size; ) {
+    for (let size = -1; size !== failing.size;) {
       size = failing.size;
       for (const [index, bodies] of definitions)
         if (bodies.some(fails)) failing.add(index);
@@ -133,7 +133,8 @@ export function machineErrors(
       const head = operator(n);
       const args = operands(n);
       const index = references.get(n);
-      if (!head) return sources.has(symbol(n) ?? '') || failing.has(index!);
+      if (!head)
+        return errorSources.has(symbol(n) ?? '') || failing.has(index!);
       if (isUser(index) || layouts.has(head))
         return args.some((x) => fails(x) || keeps(x));
       switch (head) {

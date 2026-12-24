@@ -134,6 +134,15 @@
   machine number (`0.25`, not `1/4`), and the key of an element that a list does
   not have (`["a"][2]`) is `NaN`, not `Missing`.
 
+- **`partition` with a condition works in a structured compiled program**
+  (CE-4511). In a program compiled with `structured: true`,
+  `partition([1, 5, 7], x => x > 3)` stopped with an error, and now gives
+  `[[5, 7], [1]]`, as in the interpreter. `partition(1..10, isPrime)` did not
+  compile, and now does. A `partition` or a `groupBy` of a list whose elements
+  change a variable does not compile when its function can give an error: the
+  error ends the call, and the interpreter then computes no more elements. Write
+  `listFrom(…)` around the list to compile the program.
+
 - **`GroupBy` accepts a key such as `"constructor"` or `"__proto__"`.** The
   evaluation stopped with an internal error.
 

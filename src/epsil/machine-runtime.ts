@@ -753,8 +753,26 @@ export function machineRuntime(
     ? (s: string) =>
         machineText.Characters(s).map((c) => new MachineCharacter(c))
     : machineText.Characters;
-  function partition(xs: string | unknown[], size: number, step?: number) {
+  function partition(
+    xs: string | unknown[],
+    size: number | ((x: unknown) => unknown),
+    step?: number
+  ) {
     const items = elements(xs);
+    if (typeof size === 'function') {
+      // The elements that pass, then the others.
+      const groups: [unknown[], unknown[]] = [[], []];
+      for (const x of items) {
+        const passes = size(x);
+        // An error that the predicate gives is the value of the call.
+        if (passes instanceof Error) return passes;
+        // An element whose answer is absent does not pass.
+        if (typeof passes !== 'boolean' && !missing(passes))
+          throw new TypeError('Expected a boolean from the predicate.');
+        groups[passes === true ? 0 : 1].push(x);
+      }
+      return typeof xs === 'string' ? groups.map((g) => g.join('')) : groups;
+    }
     if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
       throw new TypeError('Expected integer window parameters.');
     const n = SYS_HELPERS.partitionSize(size);

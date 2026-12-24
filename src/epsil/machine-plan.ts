@@ -1312,6 +1312,7 @@ export function verifyMachinePlan(
           'CountIf',
           'GroupBy',
           'Filter',
+          'Partition',
         ].includes(op)
       )
         return 1;
@@ -1409,6 +1410,7 @@ export function verifyMachinePlan(
     layouts,
     prints: logSites.keys(),
   });
+  const canBeError = machineErrors(statements, facts, bindings, layouts);
   checkViewEffects({
     statements,
     facts,
@@ -1416,6 +1418,7 @@ export function verifyMachinePlan(
     layouts,
     pipes,
     received: previews.received,
+    canBeError,
     effects: machineEffects({
       facts,
       bindings,
@@ -1448,7 +1451,7 @@ export function verifyMachinePlan(
     symbolic,
     rationals,
     facts,
-    canBeError: machineErrors(statements, facts, bindings, layouts),
+    canBeError,
     rationalTests: planRationalTests(
       rationalQueries,
       sites.checked,

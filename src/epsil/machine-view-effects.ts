@@ -19,6 +19,7 @@ import {
   type MachineEffects,
   type Touch,
 } from './machine-effects.js';
+import { errorSources } from './machine-errors.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { mathHeads } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -41,6 +42,8 @@ type Plan = {
   /** What each call of its function gives to a parameter. */
   received: (index: number) => { node: Node }[] | undefined;
   effects: MachineEffects;
+  /** Whether the value of an expression can be an error. */
+  canBeError: (n: Node) => boolean;
 };
 
 /** What a value leaves to compute: the expressions that are computed for the
@@ -88,6 +91,8 @@ const READERS = new Set([
   Chunk ChunkBy SlidingWindow GroupBy MaxBy MinBy ArgMax Ordering Fold Reduce
   Correlation String StringJoin Less LessEqual Greater GreaterEqual`),
 ]);
+// These stop at the first error that their function gives.
+const STOPS_AT_ERROR = words(`Partition GroupBy`);
 // The interpreter does not list a longer view for a call or for `print`: the
 // default of `ce.maxCollectionSize`.
 const MAX_LISTED_SIZE = 10_000;
@@ -112,6 +117,7 @@ export function checkViewEffects({
   pipes,
   received,
   effects,
+  canBeError,
 }: Plan): void {
   const { parents, references } = facts;
   const { touch, touchDuring, interferes } = effects;
@@ -521,6 +527,14 @@ export function checkViewEffects({
     return operands(n).some(hasBreak);
   }
 
+  /** Whether a call of the function `callback` can give an error value. */
+  function givesError(callback: Node): boolean {
+    if (!operator(callback) && isLibrary(callback))
+      return errorSources.has(symbol(callback) ?? '');
+    const callees = functionsIn(callback) ?? functionValues();
+    return callees.some((f) => canBeError(operands(f)[0]));
+  }
+
   function checkCall(n: Node): void {
     const call = callOf(n);
     if (!call) {
@@ -569,9 +583,15 @@ export function checkViewEffects({
       const callees = functionsIn(callback) ?? functionValues();
       if (callees.some((f) => hasEffect(touch(f)))) fail(callback);
     }
+    const canStop =
+      STOPS_AT_ERROR.has(head) &&
+      callback !== undefined &&
+      givesError(callback);
     // With one operand, `count` is the length, which computes no element.
     const readsAll =
-      (READERS.has(head) && !(head === 'Count' && args.length === 1)) ||
+      (READERS.has(head) &&
+        !canStop &&
+        !(head === 'Count' && args.length === 1)) ||
       (CALLBACK_VIEWS.has(head) && !PARTIAL_VIEWS.has(head));
     // The shortest source of a `map` ends it.
     if (!readsAll || (head === 'Map' && sources.length > 1))
