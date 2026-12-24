@@ -3,6 +3,7 @@ import { isWalkableFiniteCollection } from '../collection-utils.js';
 import { libraryFunction } from '../library-shadowing.js';
 import { rewriteWithBinders, withCallableBinding } from './binders.js';
 import { scopeForRebuild } from './binding-sites.js';
+import { incompleteWalkCount } from './incomplete-walks.js';
 import {
   holdsSpreadArgument,
   isSpread,
@@ -58,21 +59,44 @@ function namesWithValues(
 }
 
 /** The elements of the finite list or of the tuple that is the value of `arg`;
- * `undefined` for another value. */
-function elementsOf(arg: Expression): readonly Expression[] | undefined {
+ * `undefined` for another value, and when an element is not known: `x` is an
+ * element of `filter([x, 7], t => t > 4)` for some values of `x` only. Also
+ * `undefined` when there are more than `limit` elements: the walk stops there,
+ * because the count of a view can be unknown. The caller checks first that `arg`
+ * has no effect, because a count can call a predicate. */
+function elementsOf(
+  arg: Expression,
+  limit: number
+): readonly Expression[] | undefined {
+  // A count that is known without a walk avoids the evaluation of a long list.
+  if (limit !== Infinity) {
+    const count = arg.count;
+    if (count !== undefined && count > limit) return undefined;
+  }
+  const walks = incompleteWalkCount();
   const value = arg.evaluate();
   if (!value.isValid) return undefined;
-  if (isFunction(value, 'List') || isFunction(value, 'Tuple')) return value.ops;
-  return isWalkableFiniteCollection(value) && value.type.matches('list')
-    ? [...value.each()]
-    : undefined;
+  let elements: readonly Expression[] | undefined;
+  if (isFunction(value, 'List') || isFunction(value, 'Tuple'))
+    elements = value.ops;
+  else if (isWalkableFiniteCollection(value) && value.type.matches('list')) {
+    const walked: Expression[] = [];
+    for (const x of value.each()) {
+      if (walked.length >= limit) return undefined;
+      walked.push(x);
+    }
+    elements = walked;
+  }
+  if (elements !== undefined && elements.length > limit) return undefined;
+  return incompleteWalkCount() === walks ? elements : undefined;
 }
 
 /**
- * The arguments that the spread of `written` gives to a call in a formula in
- * the `variables`, or `undefined` when they are not known. `variables` also
- * holds the names that a binder between the operator and the call binds (the
- * index of a sum), whose value outside the binder is not theirs.
+ * The arguments that the spread of `written` gives to a call, or the elements
+ * that it gives to a list, in a formula in the `variables`. `undefined` when
+ * they are not known. `variables` also holds the names that a binder between the
+ * operator and the call binds (the index of a sum), whose value outside the
+ * binder is not theirs.
  *
  * The formula is read as written. The spread is computed with the variables,
  * and the names whose value holds one, as plain symbols: with `x = 5`,
@@ -83,10 +107,13 @@ function elementsOf(arg: Expression): readonly Expression[] | undefined {
  * A spread that names a list that holds a variable, and that holds none itself,
  * is constant in the variables: with `xs = [x, 2]`, the arguments of
  * `f(x, ...xs)` are `x`, `xs[1]` and `xs[2]`.
+ *
+ * The result is `undefined` when there are more than `limit` elements.
  */
-function spreadArguments(
+export function spreadArguments(
   written: Expression,
-  variables: readonly string[]
+  variables: readonly string[],
+  limit = Infinity
 ): readonly Expression[] | undefined {
   // `Add` and `Multiply` hold their operands as written, with no binding.
   const arg = written.canonical;
@@ -94,7 +121,7 @@ function spreadArguments(
   if (!repeatsWithoutEffect([arg], new Set())) return undefined;
   const { reaching, others } = namesWithValues(arg, variables);
   if (reaching.length > 0 && !arg.has([...variables]))
-    return elementsOf(arg)?.map((_, i) =>
+    return elementsOf(arg, limit)?.map((_, i) =>
       libraryFunction(ce, 'At', [arg, ce.number(i + 1)])
     );
   const withHidden = <T>(names: readonly string[], f: () => T): T =>
@@ -102,11 +129,11 @@ function spreadArguments(
       withValueShield(ce, names, f, 'formula')
     );
   let hidden = reaching;
-  let elements = withHidden(hidden, () => elementsOf(arg));
+  let elements = withHidden(hidden, () => elementsOf(arg, limit));
   for (const name of others) {
     if (elements === undefined) break;
     const names = [...hidden, name];
-    const symbolic = withHidden(names, () => elementsOf(arg));
+    const symbolic = withHidden(names, () => elementsOf(arg, limit));
     if (symbolic?.length !== elements.length) continue;
     // Without the value, a condition can select other elements
     // (`filter([a, b], t => t > 2)`), also as many of them in another order.

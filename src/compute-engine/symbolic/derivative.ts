@@ -19,6 +19,7 @@ import {
 } from '../boxed-expression/hidden-values.js';
 import {
   holdsSpreadInBinder,
+  spreadArguments,
   withSpreadsWrittenOut,
 } from '../boxed-expression/computed-spread.js';
 import {
@@ -3730,6 +3731,46 @@ function withoutAbsentArm(t: Type): Type {
 }
 
 /**
+ * Whether the join of `d`, the derivative of an operand of a `Join`, would lose
+ * its elements: a derivative that is not known is in it, outside the elements of
+ * a written-out list. This is a `D` (`D(Sort([x, 2]), x)`), or a partial
+ * derivative in a view of a collection (`Take(Apply(Derivative(g, 1), x), 2)`
+ * for a `g` with no body). A partial derivative elsewhere
+ * (`2 Apply(Derivative(g, 1), x)`) stays an operand of the join.
+ */
+function holdsUnreadableDerivative(d: Expression, inView = false): boolean {
+  if (!isFunction(d) || d.operator === 'List' || d.operator === 'Tuple')
+    return false;
+  if (d.operator === 'D' || (inView && d.operator === 'Derivative'))
+    return true;
+  const view = inView || d.isLazyCollection;
+  return d.ops.some((x) => holdsUnreadableDerivative(x, view));
+}
+
+/**
+ * The list of the elements of `op`, a list operand of a `Join`, computed with
+ * the variable `v` as a symbol: `[x, y]` for `Take([x, y], 2)`. `undefined` when
+ * the elements are not known, or are more than the size limit of a
+ * differentiation.
+ */
+function joinedOperandWrittenOut(
+  op: Expression,
+  v: string
+): Expression | undefined {
+  if (!op.type.matches('list')) return undefined;
+  // The elements can depend on values that the dependencies of the derivative
+  // do not record (the count of `Take(xs, n)`).
+  noteHiddenValueRead();
+  noteStateReads(undefined);
+  // The evaluation of `D` hides the values of the coefficients, and the count
+  // of `Take(xs, n)` is one of them.
+  const elements = inFormulaCaller(() =>
+    spreadArguments(op, [v], MAX_DERIVATIVE_NODES)
+  );
+  return elements && op.engine.function('List', [...elements]);
+}
+
+/**
  * The derivative of the accessor `expr` (`PointX`, `PointY`, `PointZ`, or
  * an element selector with constant selection operands, see
  * `selectorKind()`) from the derivative `dContainer` of its
@@ -4051,9 +4092,11 @@ function differentiateNode(
   // tuple (`withZeroOfShape()` gives a constant point the zero point). The
   // derivative of a collection operand must stay a collection: when it is
   // the scalar `0` (a constant list whose length the type does not give),
-  // the `Join` would read it as one element, so the rule declines. Each
-  // operand has its own size limit, as each element of a `List` has
-  // (`withLimitPerElement()`).
+  // the `Join` would read it as one element, so the rule declines. A list
+  // operand whose derivative is not known (`Take([x, y], 2)` when `x` and `y`
+  // have no known type) is differentiated element by element, and the rule
+  // declines when its elements are not known. Each operand has its own size
+  // limit, as each element of a `List` has (`withLimitPerElement()`).
   //
   // `ListJoin`, the canonical form of a list literal with a spread
   // (`[...a, 0]`), joins its operands in the same way, and its result is
@@ -4084,12 +4127,17 @@ function differentiateNode(
     expr.operator === 'ListJoin'
   ) {
     const parts = withLimitPerElement(expr.ops, (op) => {
-      const d = withZeroOfShape(
-        op,
+      let derived =
         differentiate(op, v, depth + 1, trace) ??
-          ce._fn('D', [op, ce.symbol(v)]),
-        v
-      );
+        ce._fn('D', [op, ce.symbol(v)]);
+      // The elements of a list whose derivative is not known cannot be joined.
+      if (!op.type.matches('number') && holdsUnreadableDerivative(derived)) {
+        const written = joinedOperandWrittenOut(op, v);
+        const d = written && differentiate(written, v, depth + 1, trace);
+        if (d === undefined) return undefined;
+        derived = d;
+      }
+      const d = withZeroOfShape(op, derived, v);
       if (!d.isValid) return undefined;
       if (d.isSame(0) && !op.type.matches('number')) return undefined;
       return d;

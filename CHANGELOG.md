@@ -126,6 +126,15 @@
 
 ### Resolved Issues
 
+- **The derivative of a list with a computed part keeps the elements of that
+  part** (CE-4531). `D([...take([x, y], 2)], x)` was `[]` and is now `[1, 0]`.
+  `D(join([x], take([x, y], 2)), x)` was `[1]` and is now `[1, 1, 0]`. When the
+  elements are not known, as in `D([...sort([x, 2]), x], x)`, the derivative
+  stays unevaluated.
+- **The derivative of a call with a spread argument stays unevaluated when the
+  arguments depend on the variable** (CE-4531). With `f(a, b) = a * b`,
+  `D(f(...filter([x, 2, 7, 8], t => t > 4)), x)` was `0`, although `x` is an
+  argument when it is greater than 4.
 - **A common factor of a quotient is not cancelled when the denominator can be a
   matrix** (CE-4317). With `Y` declared `any` or `number | matrix`, `simplify()`
   of `Y^2 / Y` was `Y`, which has another value when `Y` is a matrix: `Y^2` is
