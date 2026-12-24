@@ -18,6 +18,7 @@ import {
   symbol,
 } from '../math-json/utils.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
+import { listParameters } from './machine-list-parameters.js';
 import { mathHeads } from './machine-math.js';
 import type { MachinePipes } from './machine-pipes.js';
 import type { EpsilSiteBinding } from './program-sites.js';
@@ -66,6 +67,8 @@ const SHORT: Views = [];
 const HOLDS: Views = [];
 /** An item of `HOLDS`: a range, another value, or a list with ranges. */
 const ITEM: Views = [];
+/** One value, a list, or a long view or a range that the runtime recorded. */
+const RECORDED: Views = [{ long: true }];
 
 function canHoldRange(views: Views | undefined): boolean {
   return views === HOLDS || views === ITEM;
@@ -235,6 +238,7 @@ export function planPreviews({
   // Each call is followed into its function. Bound the work of one argument.
   let fuel = 0;
   const longOrigins = new Map<Node, LongOrigin>();
+  const readsOperand = new Set<Node>();
   const lists = new Map<Node, 'listed' | 'stored'>();
   const active = new Map<
     Node,
@@ -257,11 +261,36 @@ export function planPreviews({
     return route === 'scalar' || route === 'project';
   }
 
-  function typeOf(n: Node): Type | undefined {
+  /** The type that the engine gives to an expression. */
+  function engineType(n: Node): Type | undefined {
     // The type of this pipe takes a value of no known type for one value,
     // and it can be a list.
     if (isReadByValue(n)) return;
     return boxed(n)?.type.type;
+  }
+
+  // Whether the type of an expression says one value for a list that a call
+  // gives to a parameter with no written type.
+  const isLoose = listParameters({
+    facts,
+    bindings,
+    layouts,
+    pipes,
+    typeOf: engineType,
+    isScalar,
+    mapsCells,
+    received,
+  });
+
+  // Whether the runtime decides for a list that the calls do not determine and
+  // that has the type of one value. A program that receives only scalars then
+  // compiles.
+  let usesRecords = false;
+
+  function typeOf(n: Node): Type | undefined {
+    const type = engineType(n);
+    if (type === undefined || !isLoose(n)) return type;
+    return isSubtype(type, 'function') ? type : undefined;
   }
 
   function isFunction(n: Node): boolean {
@@ -690,7 +719,12 @@ export function planPreviews({
     named: LongOrigin['named'] = reads === true,
     holds = false
   ): Views {
-    longOrigins.set(maker(n), { origin, named });
+    const call = maker(n);
+    // One call of a function can give a view to an operator that another call
+    // gives a list or a view. The runtime then reads the operand of each call.
+    if (usesRecords && origin === 'mapped') readsOperand.add(call);
+    else if (origin === 'cells' && readsOperand.has(call)) origin = 'mapped';
+    longOrigins.set(call, { origin, named });
     return [{ reads, long: true, holds }];
   }
 
@@ -747,6 +781,13 @@ export function planPreviews({
     return tested.length > 0 && tested;
   }
 
+  /** The value of a name or a call of the program that can be a list which the
+   * runtime recorded. */
+  function recordedName(n: Node): Views | undefined {
+    if (!usesRecords || metPipe || !isLoose(n)) return;
+    return operator(n) && isLibrary(n) ? undefined : RECORDED;
+  }
+
   /** The value of an operator that maps over its list operands. */
   function cellsOf(
     n: Node,
@@ -756,7 +797,7 @@ export function planPreviews({
   ): Views | undefined {
     // A function of scalars can compute a list, as `divisors(n)` does.
     if (args.every((x) => isScalar(typeOf(x)))) return FULL;
-    const values = args.map((x) => valueOf(x, env));
+    const values = args.map((x) => valueOf(x, env) ?? recordedName(x));
     // The interpreter lists a view that has an effect. The result has the
     // length of each list operand.
     if (values.includes(SHORT) || args.some((x) => keepsEffect(x) === true))
@@ -764,8 +805,15 @@ export function planPreviews({
     let origin: Origin = 'cells';
     if (mathHeads.has(head)) {
       const node = boxed(n);
-      // `xs + 0` and `1 * xs` have the canonical form `xs`.
+      // `xs + 0` and `1 * xs` have the canonical form `xs`. The operand and
+      // the stage of `abs(xs) |> sqrt` have no expression of their own.
+      const isPiped =
+        args.length === 1 &&
+        values[0] !== undefined &&
+        !canHoldRange(values[0]) &&
+        (!node || node.operator === 'Pipe');
       if (
+        !isPiped &&
         (!values.every(isListOrLong) ||
           ((head === 'Add' || head === 'Multiply') &&
             values.some((v) => v?.[0]?.long))) &&
@@ -779,6 +827,7 @@ export function planPreviews({
       const type = typeOf(n);
       const element = type && collectionElementType(type);
       if (element === undefined || isScalar(element)) {
+        if (values.some((v, i) => !v && isLoose(args[i]))) return;
         if (!values.some((v) => v?.length || v === ITEM)) return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
@@ -1070,6 +1119,13 @@ export function planPreviews({
   const hasPipe = [...pipes.routes.keys()].some(isReadByValue);
 
   function valueOf(n: Node, env: Environment): Views | undefined {
+    const views = settledValue(n, env);
+    if (views || !usesRecords) return views;
+    const isValue = !metPipe && isLoose(n) && isScalar(engineType(n));
+    return isValue ? RECORDED : undefined;
+  }
+
+  function settledValue(n: Node, env: Environment): Views | undefined {
     if (isReadByValue(n)) metPipe = true;
     const follows = !isLibrary(n) || GIVES_OPERAND.has(operator(n));
     if (!hasPipe || !follows || !isScalar(typeOf(n))) return computed(n, env);
@@ -1147,9 +1203,22 @@ export function planPreviews({
     return library(n, head, args, env);
   }
 
+  /** The value of `n`. For a parameter, undefined when its calls do not agree:
+   * the value that a call passes can carry its views. */
   function views(n: Node): Views | undefined {
     fuel = 5000;
-    return valueOf(n, new Map());
+    const known = valueOf(n, new Map());
+    return known || parameter(n) !== undefined ? known : recorded(n);
+  }
+
+  /** The value of `n`, as far as the runtime can record it. */
+  function recorded(n: Node): Views | undefined {
+    fuel = 5000;
+    usesRecords = true;
+    metPipe = false;
+    const known = valueOf(n, new Map());
+    usesRecords = false;
+    return known;
   }
 
   /** The binding of `n` when it is a parameter that keeps its first value. */
@@ -1243,8 +1312,11 @@ export function planPreviews({
     for (const [source, index] of passed)
       if (unknown.has(source)) unknown.add(index);
   }
-  for (const [n, index] of printed)
-    shown.set(n, unknown.has(index) ? 'unknown' : 'marked');
+  for (const [n, index] of printed) {
+    const known = unknown.has(index) ? recorded(n) : undefined;
+    if (!known) shown.set(n, unknown.has(index) ? 'unknown' : 'marked');
+    else if (known.length) shown.set(n, levelsOf(known));
+  }
   if ([...marks.values()].every((x) => x?.length === 0)) marks.clear();
   return {
     arguments: shown,

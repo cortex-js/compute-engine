@@ -363,6 +363,123 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
+test('a parameter with no type maps over the long list it receives', () => {
+  const compared = '[false,false,false,true,true,...,true,true,true,true,true]';
+  expect(
+    printed('function f(ys) { ys > 3 }\nprint(f(listFrom(1..110)))\n42')
+  ).toEqual({ interpreted: [compared], compiled: [compared], value: 42 });
+  const sums = '[2,3,4,5,6,...,107,108,109,110,111]';
+  expect(
+    printed('function show(ys) { print(ys + 1) }\nshow(1..110)\n42')
+  ).toEqual({ interpreted: [sums], compiled: [sums], value: 42 });
+});
+
+test.each([
+  [
+    'other operators',
+    'function f(ys) { print(-ys, !(ys > 3), "{ys}", ys * 2 > 3) }\nf(1..110)\nf(4)',
+  ],
+  [
+    'a list of numbers and a range',
+    'function f(ys) { ys + 1 }\nfunction g(z) { print(f(z)) }\n' +
+      'print(f(5), f(1..110), f(xs))\ng(xs)\ng(1..110)\nprint(f(1..110))',
+  ],
+  [
+    'an assignment',
+    'function f(ys) { let a = ys > 3\nprint(a) }\nf(xs)\nf(1..110)\n' +
+      'function g(ys) { ys > 3 }\nlet b = g(xs)\nprint(b)',
+  ],
+  [
+    'a function that calls another one',
+    'function f(ys) { ys > 3 }\nfunction g(zs) { f(zs) }\nlet h = f\n' +
+      'print(g(xs), h(xs), g(1))',
+  ],
+  [
+    'a function given to a function',
+    'function twice(g, x) { g(g(x)) }\nfunction next(x) { x + 1 }\n' +
+      'print(twice(next, 1..110))',
+  ],
+  [
+    'a branch',
+    'function f(ys, k) { if k > 0 { ys > k } else { ys < 3 } }\n' +
+      'print(f(xs, 3), f(xs, 0), f(2, 1))',
+  ],
+  [
+    'a call that prints its argument',
+    'function show(z) { print(z) }\nfunction f(ys) { show(ys > 3) }\n' +
+      'f(1..110)\nf(4)',
+  ],
+  [
+    'views in a view',
+    'function t(ys) { [ys * k for k in 1..3] }\n' +
+      'function u(ys) { map(k => ys > k, 1..3) }\nprint(t(1..110), u(xs), t(2))',
+  ],
+  ['a default value', 'function f(ys = 3) { ys > 3 }\nprint(f(), f(1..110))'],
+  // The calls do not all give the same kind of value.
+  [
+    'a function called with a range and a number',
+    'function f(ys) { print(ys + 1) }\nf(1..110)\nf(3)',
+  ],
+  [
+    'other operators on a range and a number',
+    'function f(ys) { print(ys - 1, 2 - ys, floor(ys * 0.5), abs(ys - 5)) }\n' +
+      'f(1..110)\nf(3)\nf(1..5)',
+  ],
+  [
+    'a function that only a `map` or a pipe calls',
+    'function f(ys) { ys + 1 }\nfunction g(ys) { print(ys > 3) }\n' +
+      'function h(ys) { ys > 3 }\nlet rows = [1..110, 1..12]\n' +
+      'print(map(f, rows), rows |> map(h), rows |> h)\nprint(map(g, rows))',
+  ],
+  [
+    'a function literal over the rows of a parameter',
+    'function g(rows) { map(r => r > 3, rows) }\nprint(g([1..110, 1..4]))',
+  ],
+  [
+    'a pipe into the name of an operator',
+    'function f(ys) { abs(ys) |> abs }\nprint(f(1..110), f(xs), f(3))\n' +
+      'let r = f(1..4)\nfor x in r { print(x) }\nprint(1..110 |> abs)',
+  ],
+  [
+    'a list that a pipe gives to a function',
+    'function f(v) { v * 2 }\nprint(f(1..110 |> abs), f(xs |> abs), f(2))\n' +
+      'print(listFrom(f(1..110 |> abs)), f(listFrom(1..4 |> abs)))',
+  ],
+  [
+    'a piped list in the place of `_`',
+    'function show(row, k) { print(row > 3)\nk }\nlet rows = [1..110, 1..12]\n' +
+      'let r = listFrom(rows |> map(show, _, 1..2))',
+  ],
+  [
+    'a spread argument',
+    'function f(ys, k) { print(ys + k) }\nlet a = [1..110, 2]\nf(...a)\n' +
+      'f(...[1, 2])',
+  ],
+  [
+    'a function that a `map` also calls',
+    'function f(ys) { ys + 1 }\nprint(map(f, [1, 2]), f(1..110))\n' +
+      'function g(ys) { print(ys + 1) }\ng(1..110)\nprint(map(g, [1, 2]))',
+  ],
+  [
+    'a recursive call with another argument',
+    'function f(ys, n) { if n == 0 { ys } else { f(ys + 1, n - 1) } }\n' +
+      'print(f(1..110, 2), f(1, 2))',
+  ],
+  [
+    'an operator that gives one value',
+    'function f(ys) { max(ys) + 1 }\nfunction g(ys) { ys > max(ys, 3) }\n' +
+      'print(f(1..110), g(1..110))',
+  ],
+])(
+  'a parameter with no type prints as in the interpreter: %s',
+  (_name, source) => {
+    const { interpreted, compiled } = printed(long + source + '\n42');
+    expect(interpreted.length).toBeGreaterThan(0);
+    expect(compiled).toEqual(interpreted);
+  }
+);
+
 // The text of a list, a tuple or a record writes a range that it holds as
 // `1..11` (CE-4297).
 test('a function prints the ranges of its argument as ranges', () => {

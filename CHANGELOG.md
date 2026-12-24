@@ -51,6 +51,14 @@
   `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
   range. Use `print(listFrom(…))` to write every element.
 
+- **In a structured compiled program, a function whose parameter has no type
+  prints a list computed from more than 100 elements as the interpreter does**
+  (CE-4505). With `function f(ys) { ys > 3 }`, `print(f(listFrom(1..110)))`
+  wrote every element in a program compiled with `structured: true`, and now
+  writes `[false,false,false,true,true,...,true,true,true,true,true]`. The
+  result of a pipe into an operator with one operand, such as
+  `print(1..110 |> abs)`, did not compile, and now does.
+
 - **A structured compiled program prints a range inside a list, a tuple or a
   record as `1..11`, as the interpreter does** (CE-4297). With
   `function show(xs) { print(xs) }` and `let z = 1..11`, `show([z, z])` wrote
