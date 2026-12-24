@@ -14,6 +14,7 @@ import {
   ownIndexClauseAt,
   pointVariableNames,
 } from './binding-sites.js';
+import { solvesForConstant } from './constant-unknown.js';
 import {
   deferFormula,
   formulaBinder,
@@ -391,7 +392,8 @@ function bindsReplacedConstant(expr: Expression): boolean {
  * would re-wrap the body.
  *
  * The operands of a node that is not canonical and binds a name such as `i`
- * are left as they are (`bindsReplacedConstant()`).
+ * are left as they are (`bindsReplacedConstant()`), and so are those of a
+ * solver with such an unknown (`solvesForConstant()`).
  */
 function foldConstants(expr: Expression): Expression {
   expr = currentCall(expr);
@@ -400,6 +402,7 @@ function foldConstants(expr: Expression): Expression {
   const folded = foldedConstant(expr);
   if (folded !== undefined) return folded;
   if (!expr.isCanonical && bindsReplacedConstant(expr)) return expr;
+  if (solvesForConstant(expr)) return expr;
   const newOps = expr.ops.map((op, i) =>
     i === 0 && expr.operator === 'Function'
       ? asLiteralBody(op, foldConstants(op))
@@ -1286,6 +1289,7 @@ function simplifyBinderBodies(
   if (expr.ops.some((x) => isContinuationOperand(x))) return undefined;
 
   if (!expr.isCanonical && bindsReplacedConstant(expr)) return undefined;
+  if (solvesForConstant(expr)) return undefined;
 
   const ce = expr.engine;
 
@@ -1363,6 +1367,10 @@ function simplifyOperands(
   // A `Hold` withholds its operand from every rewrite, the constant folding
   // of the lazy branch below included: `Hold(3!)` stays `Hold(3!)`.
   if (expr.operator === 'Hold') return expr;
+
+  // The equation is held as written: simplified alone, the `i^2` of
+  // `Solve(i^2 = 4, i)` is `-1`.
+  if (solvesForConstant(expr)) return expr;
 
   const def = expr.operatorDefinition;
 

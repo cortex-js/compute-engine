@@ -126,6 +126,19 @@
 
 ### Resolved Issues
 
+- **An equation is solved for an unknown with the name of a constant (`i`, `e`,
+  `pi`)** (CE-4303). `solve(i^2 == 4, i)` was `[]` and is now `[2, -2]`. The same
+  applies to `nSolve`, to a system, and to a domain: `solve(i^2 == 4, i in 1..5)`
+  was an error and is now `[2]`. `solve` stays unevaluated when the solution
+  contains such an unknown (`solve([i + y == 3], [y, i])`), and for an equation
+  that contains a `Parse`, or a derivative or an antiderivative in the unknown
+  (`solve(D(i^3, i) == 12, i)`). `dSolve(D(y(i), i) == 2i, y, i)` gave a wrong
+  equation and now stays unevaluated, because its solution contains `i`, which
+  is the imaginary unit outside `dSolve`. To have the solution, declare the
+  variable, for example with `ce.declare("i", "real")`, or give it another name.
+  `simplify()` of `Solve(i^2 = 4, i)` was `Solve(-1 = 4, i)` and keeps the
+  equation.
+
 - **The replacement of a rule reads the parameter of the function when a variable
   outside the function has the same name** (CE-4279). With `let k = 2` and
   `function g(k) { replaceAll(x + y, Rule(x, k)) }`, `g(7)` was `y + 2` and is now

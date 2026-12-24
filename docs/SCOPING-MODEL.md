@@ -1037,6 +1037,17 @@ of a function with a `bind` parameter follows the same rule
 (`leavingBindScope()` in `multi-clause.ts`): with `hold h(e, bind v) = D(e, v)`,
 `h(i^3, i)` stays unevaluated.
 
+A root of `Solve` or `NSolve` does not hold the unknown, so it has a value also
+when the name of the unknown is read as a constant (`i`, `e`, `Pi`):
+`Solve(i^2 = 4, i)` is `[2, -2]`. The unknown gets a new name in the equation as
+written, before the canonical form reads the constant (`solveForConstants()` in
+`boxed-expression/solve-domain.ts`). The operator stays unevaluated when the
+answer holds the unknown (`Solve([i + y = 3], [y, i])`), when a function that the
+equation calls reads the name, or when the equation has a `Parse`. The solution
+of `DSolve` holds its variable, so `DSolve` follows the rule of `D`. An unknown
+function of `DSolve` or `RSolve` with the name of a constant leaves the operator
+unevaluated.
+
 The value of `Derivative` is a function literal, which binds its parameters, so
 it has a value for these names too: `Derivative(i ↦ i^3)` is `i ↦ 3i^2`. The body
 is differentiated in terms of holes (`literalBodyOverHoles()` in
