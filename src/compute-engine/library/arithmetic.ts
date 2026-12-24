@@ -22306,6 +22306,7 @@ function mulEvaluatedOperands(
 }
 
 registerNumericServices(ARITHMETIC_LIBRARY, {
+  Rationalize: [1, 2],
   GCD: [2, 2],
   IsPrime: [1, 1],
 });

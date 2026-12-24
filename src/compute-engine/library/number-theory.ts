@@ -3927,6 +3927,7 @@ function decimalAsRational(s: string): [bigint, bigint] | undefined {
 }
 
 registerNumericServices(NUMBER_THEORY_LIBRARY, {
+  FromContinuedFraction: [1, 1],
   Divisors: [1, 1],
   Totient: [1, 1],
   DivisorSigma: [2, 2],

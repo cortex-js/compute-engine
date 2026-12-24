@@ -457,10 +457,10 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
-    const digits = core?.digits.get(node);
-    if (digits) {
+    const vector = core?.vectors.get(node);
+    if (vector) {
       selection?.record(node, 'prepared-core');
-      return JSON.stringify(digits);
+      return JSON.stringify(vector);
     }
     const constant = core?.constants.get(node);
     if (constant !== undefined) {

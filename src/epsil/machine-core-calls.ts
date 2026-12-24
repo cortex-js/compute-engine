@@ -90,7 +90,7 @@ export function prepareCoreCalls(
 ) {
   const { bindings, id, op, parents, references } = facts;
   const constants = new Map<Node, number>();
-  const digits = new Map<Node, number[]>();
+  const vectors = new Map<Node, number[]>();
   const sites = new Map<Node, { slot: number; inputs?: Node[] }>();
   const bound = new Set<Node>();
   const calls: ((services: EquationServices, ...args: number[]) => Root[])[] = [];
@@ -120,6 +120,31 @@ export function prepareCoreCalls(
   }
   for (const n of references.keys()) {
     const head = op(n);
+    if (head === 'ContinuedFraction' && facts.library(n)) {
+      // Rounding an irrational before expansion can change the length
+      // and even the last term of the requested prefix.
+      const [x, k] = operands(n);
+      if (operands(n).length !== 2 || !integerLiteral(k)) continue;
+      const count = machineValue(k)!;
+      if (count < 1 || count > 64) continue;
+      const name = symbol(x);
+      let exact: Node | undefined;
+      if (name && bindings[id(x)]?.kind === 'library') {
+        if (name === 'Pi') exact = 'Pi';
+        if (name === 'ExponentialE' || name === 'e') exact = 'ExponentialE';
+      }
+      const [arg] = operands(x);
+      if (op(x) === 'Sqrt' && facts.library(x) && operands(x).length === 1 &&
+          integerLiteral(arg) && machineValue(arg)! > 0)
+        exact = ['Sqrt', machineValue(arg)!];
+      if (exact !== undefined) {
+        const answer = engine().box(['ContinuedFraction', exact, count]).evaluate();
+        if (isFunction(answer, 'List') &&
+            answer.ops.every((v) => isNumber(v) && Number.isSafeInteger(v.re)))
+          vectors.set(n, answer.ops.map((v) => v.re));
+      }
+      continue;
+    }
     if (head === 'IntegerDigits' && facts.library(n) && operands(n).length === 1) {
       // Never recover digits from a rounded double. A closed literal or
       // small factorial has an independent exact source before erasure.
@@ -140,7 +165,7 @@ export function prepareCoreCalls(
       if (value !== undefined) {
         const answer = engine().box(['IntegerDigits', value]).evaluate();
         if (isFunction(answer, 'List') && answer.ops.every(isNumber))
-          digits.set(n, answer.ops.map((v) => v.re));
+          vectors.set(n, answer.ops.map((v) => v.re));
       }
       continue;
     }
@@ -324,7 +349,7 @@ export function prepareCoreCalls(
     const i = id(n);
     if (facts.matched(i).every((x) => bound.has(x))) dummies.add(i);
   }
-  return { constants, digits, sites, dummies, calls, required };
+  return { constants, vectors, sites, dummies, calls, required };
 }
 
 function realInput(n: Node, facts: KernelFacts) {

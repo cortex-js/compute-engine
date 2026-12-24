@@ -55,6 +55,9 @@ export function numericProvider() {
           throw new RangeError('Expected a bounded partition list.');
         return Array.from(call.each(), result);
       }
+      // A repeating tail can reconstruct a quadratic irrational. Only
+      // the machine approximation crosses this numerical boundary.
+      if (name === 'FromContinuedFraction') return result(call.evaluate().N());
       return result(call.evaluate());
     };
     return Object.assign((...args: unknown[]) => invoke(args), {
