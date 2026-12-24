@@ -53,7 +53,7 @@ test.each([
   'coefficientList(expand((x^3 + 1)^50),x)',
   'let k=1\ncoefficientList(x^(k-2),x)',
   'coefficientList(1/x,x)',
-  'let p=x+1\ncoefficientList(p,x)\nlet q=y\ncoefficientList(q,y)',
+  'let p=x+1\ncoefficientList(p,x)\nlet q=p+y\ncoefficientList(q,y)',
   'let d=D(exp(sin(x)),x)\n[d==cos(x)*exp(sin(x)),d]',
 ])('declines before entry for %s', (source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');

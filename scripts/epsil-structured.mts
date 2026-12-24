@@ -1,8 +1,8 @@
 /** Closed machine programs only. Run the corpus under the shared box lock.
  * Pass --words after --json or --compare to select the private integer pilot.
  * --selection [--words] emits compile-only JSON lines with a parity check.
- * --barriers [--words] inventories library and unresolved reads, every
- * island barrier, the first whole-program refusal or the selected routes.
+ * --barriers [--words] inventories library and unresolved reads, top-level
+ * dependencies, every island barrier and the first refusal or selected routes.
  * Ranges are half-open UTF-16 offsets. A read alone is not a refusal.
  * For execution with explicit names require every application to pass. */
 import assert from 'node:assert/strict';
@@ -59,7 +59,37 @@ function inventory(source: string) {
     }),
     reason: islandBarrier(i, facts.bindings),
   })) ?? [];
-  return { reads, latex };
+  return { reads, latex, dependencies: dependencies(facts) };
+}
+
+// Follow syntactic dependencies past the first refusal without inventing
+// a different program. A top-level statement can define several names or
+// write a later binding. Include every reader, even in a deferred body.
+// This deliberately overestimates value flow through a numerical exit.
+function dependencies({ bindings, sites, statements }: ReturnType<typeof programTreeSites>) {
+  const readers = new Map<number, number[]>();
+  const roots = new Set<number>();
+  for (const { binding, statement, role } of sites) {
+    if (statement < 0 || (role !== 'read' && role !== 'read-write')) continue;
+    if (bindings[binding].kind === 'unresolved') roots.add(binding);
+    else if (bindings[binding].kind !== 'program') continue;
+    const uses = readers.get(binding);
+    if (uses) uses.push(statement);
+    else readers.set(binding, [statement]);
+  }
+  return [...roots].map((binding) => {
+    const reached = new Set(readers.get(binding));
+    for (const index of reached) {
+      const { defines, writes } = statements[index];
+      for (const name of [...defines, ...writes])
+        for (const use of readers.get(name) ?? []) reached.add(use);
+    }
+    const ranges = [...reached].sort((a, b) => a - b).map((index) => {
+      const { start, end } = statements[index];
+      return [start, end];
+    });
+    return { binding, name: bindings[binding].name, ranges };
+  });
 }
 
 let passed = 0;

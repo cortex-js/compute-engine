@@ -160,7 +160,10 @@ import {
 } from './boxed-expression/function-literal.js';
 import {
   describeEffects,
+  checkEffectContract,
   inferFunctionLiteralEffects,
+  isContractTrusted,
+  type EffectContractCheck,
   mayHaveEffectContracts,
 } from './boxed-expression/effects-inference.js';
 import {
@@ -2861,13 +2864,9 @@ function contractViolation(
 ): WideningViolation | null {
   if (isOperatorDef(def)) {
     const operator = def.operator;
+    if (skipTrusted && isContractTrusted(operator)) return null;
     // No body, no re-derivation: a host operator's declared set describes host
     // code, which no conformance can change.
-    if (
-      skipTrusted &&
-      (operator as { _contractTrusted?: boolean })._contractTrusted
-    )
-      return null;
     const literal = operator._lambdaLiteral;
     if (literal === undefined) return null;
     // For a CONTRACT definition this getter is the stated set verbatim: a
@@ -2877,6 +2876,7 @@ function contractViolation(
   }
   if (isValueDef(def)) {
     const value = def.value;
+    if (skipTrusted && isContractTrusted(value)) return null;
     const declared = signatureEffects(value.type.type);
     if (declared === undefined) return null;
     const literal = value.value;
@@ -2896,22 +2896,26 @@ function exceededContract(
   literal: Expression,
   declared: EffectSet | undefined
 ): WideningViolation | null {
-  let inferred: ReturnType<typeof inferFunctionLiteralEffects>;
+  let refusal: EffectContractCheck['refusal'];
   try {
-    inferred = inferFunctionLiteralEffects(ce, literal, { selfName: name });
+    refusal = checkEffectContract(ce, literal, {
+      stated: true,
+      declared,
+      scopeDefault: false,
+      selfName: name,
+    }).refusal;
   } catch {
     return null;
   }
-  if (inferred.unresolvedHead) return null;
-  if (isEffectSubset(inferred.effects, declared)) return null;
+  if (refusal === undefined) return null;
   const excess = subtractEffects(
-    inferred.effects,
+    refusal.inferred,
     declared === undefined || declared === 'any' ? undefined : declared
   );
   return {
     name,
     declared,
-    inferred: inferred.effects,
+    inferred: refusal.inferred,
     // An `'any'` (or co-finite) excess has no enumerable labels: it is the top
     // of the lattice, "unknown effects".
     exceeding:
@@ -4910,48 +4914,47 @@ function implementationProblem(
     // not this block. The member's own annotation is reported only once that
     // ceiling is satisfied or absent.
     const stated = declared?.effects;
-    if (ceiling !== undefined || stated !== undefined) {
-      let inferred: ReturnType<typeof inferFunctionLiteralEffects> | undefined;
+    const breach = (declared: EffectSet | undefined) => {
+      if (declared === undefined) return undefined;
       try {
-        inferred = inferFunctionLiteralEffects(ce, value);
+        return checkEffectContract(ce, value, {
+          stated: true,
+          declared,
+          scopeDefault: false,
+        }).refusal;
       } catch {
         // A walk that cannot run says nothing about the body; the declared
         // clause above has already had its say.
-        inferred = undefined;
+        return undefined;
       }
-      // An UNRESOLVED named head leaves the walk with `{any}` for a reason it
-      // cannot distinguish from "not defined yet", so the check is skipped —
-      // the same trusted posture the definition-annotation check takes for an
-      // opaque head (`boxed-operator-definition.ts`, the trusted-annotation
-      // escape).
-      if (inferred !== undefined && !inferred.unresolvedHead) {
-        if (ceiling !== undefined && !isEffectSubset(inferred.effects, ceiling))
-          return {
-            code: 'protocol-signature-mismatch',
-            message: `the body of \`${describeMember(accessor, member)}\` ${effectCeilingDetail(
-              'infers the effects',
-              // Not `undefined`: the empty set fits every ceiling.
-              inferred.effects!,
-              ceiling,
-              `${record.name}.${member}`
-            )}`,
-          };
-        if (stated !== undefined && !isEffectSubset(inferred.effects, stated))
-          return {
-            code: 'incompatible-type',
-            message: `the body of \`${describeMember(accessor, member)}\` infers the effects \`${describeEffects(
-              inferred.effects
-            )}\`, which the effects it declares (\`${describeEffects(stated)}\`) do not cover`,
-            // The two arguments `incompatible-type` renders as
-            // "expected `…`, got `…`" — the shape a violated top-level effect
-            // annotation produces (`effectContractErrorValue`).
-            errorArgs: [
-              `${describeEffects(stated)} effects`,
-              `${describeEffects(inferred.effects)} effects`,
-            ],
-          };
-      }
-    }
+    };
+    const overCeiling = breach(ceiling);
+    if (overCeiling !== undefined)
+      return {
+        code: 'protocol-signature-mismatch',
+        message: `the body of \`${describeMember(accessor, member)}\` ${effectCeilingDetail(
+          'infers the effects',
+          // Not `undefined`: the empty set fits every ceiling.
+          overCeiling.inferred!,
+          ceiling!,
+          `${record.name}.${member}`
+        )}`,
+      };
+    const overStated = breach(stated);
+    if (overStated !== undefined)
+      return {
+        code: 'incompatible-type',
+        message: `the body of \`${describeMember(accessor, member)}\` infers the effects \`${describeEffects(
+          overStated.inferred
+        )}\`, which the effects it declares (\`${describeEffects(stated)}\`) do not cover`,
+        // The two arguments `incompatible-type` renders as
+        // "expected `…`, got `…`" — the shape a violated top-level effect
+        // annotation produces (`effectContractErrorValue`).
+        errorArgs: [
+          `${describeEffects(stated)} effects`,
+          `${describeEffects(overStated.inferred)} effects`,
+        ],
+      };
 
     // The COVARIANT positions of a CONDITIONAL conformance, at the head pattern
     // (the clause variables opaque). A result the implementation does not

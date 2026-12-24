@@ -297,6 +297,21 @@ the definition is replaced. A written specifier is a contract: the body's
 inferred effects must be a subset of it. A pure body may satisfy a broader
 contract, but a body that performs an undeclared effect is rejected.
 
+When the body calls a function that is not defined yet, the specifier is trusted
+for that function, and is not checked when the function is defined later. The
+rest of the body is still checked:
+
+```epsil
+let total = 0
+function next(n: integer) pure -> integer { step(n) }
+step(n) = n + 1
+next(3)
+// ➔ 4
+```
+
+`function next(n: integer) pure -> integer { total = n; step(n) }` is rejected,
+because the assignment to `total` is an effect whatever `step` does.
+
 The block form may omit the return annotation (`function f() random { … }`),
 in which case its declared result is `unknown`. In the math form, a written
 effect specifier must be followed by a return arrow:

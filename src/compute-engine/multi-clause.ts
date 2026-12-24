@@ -29,7 +29,6 @@ export {
   noteCanonInstallSkipped,
 } from './clause-identity.js';
 import {
-  isEffectSubset,
   isPureEffectSet,
   sameEffectSet,
   unionEffectSets,
@@ -78,7 +77,8 @@ import {
   functionLiteralReturnType,
 } from './boxed-expression/function-literal.js';
 import {
-  EffectContractError,
+  assertEffectContract,
+  checkEffectContract,
   inferFunctionLiteralEffects,
 } from './boxed-expression/effects-inference.js';
 import {
@@ -359,23 +359,27 @@ function clauseSignatureOf(literal: Expression): FunctionSignature {
 }
 
 /** True when the effects of the body of `literal`, a clause of `id`, are
- * provably not in `row`. A call to `id` itself adds nothing, and a body with
- * an unresolved head is not refused. */
+ * provably not in `row`. A call to `id` itself adds nothing. */
 function clauseExceedsRow(
   ce: IComputeEngine,
   id: string,
   literal: Expression,
   row: EffectSet
 ): boolean {
-  const inferred = inferFunctionLiteralEffects(ce, literal, { selfName: id });
-  return !inferred.unresolvedHead && !isEffectSubset(inferred.effects, row);
+  const terms = {
+    stated: true,
+    declared: row,
+    scopeDefault: false,
+    selfName: id,
+  };
+  return checkEffectContract(ce, literal, terms).refusal !== undefined;
 }
 
 /** Refuse `literal`, a clause of `id`, when it breaks the effects that the
  * declaration of `id` states: `stated`, the effects of the clause's own
  * specifier, and the effects of its body must be in `declared`. A body that
  * is within `declared` but exceeds `stated` breaks the clause's own
- * specifier. The effects of a body with an unresolved head are trusted.
+ * specifier.
  *
  * For `declared`, a call of `id` in the body adds nothing. For `stated`, it has
  * the declared effects, because it can select another clause. */
@@ -386,16 +390,18 @@ function assertClauseWithinDeclaredEffects(
   stated: EffectSet | undefined,
   declared: EffectSet
 ): void {
-  const walk = inferFunctionLiteralEffects(ce, literal, { selfName: id });
-  const effects = unionEffectSets(
-    stated,
-    walk.unresolvedHead ? undefined : walk.effects
-  );
-  if (!isEffectSubset(effects, declared))
-    throw new EffectContractError(id, declared, effects);
+  assertEffectContract(ce, id, literal, {
+    stated: true,
+    declared,
+    scopeDefault: false,
+    selfName: id,
+  });
   if (stated === undefined) return;
-  const own = inferFunctionLiteralEffects(ce, literal);
-  if (!own.unresolvedHead && !isEffectSubset(own.effects, stated))
+  const own = checkEffectContract(ce, literal, {
+    stated: false,
+    scopeDefault: false,
+  });
+  if (own.refusal !== undefined)
     throw new ClauseDefinitionError(
       'incompatible-clause-effects',
       clauseEffectsExceededMessage(id)
@@ -1191,8 +1197,7 @@ export function defineFunctionClause(
   // The test walks the body with `id` as its self-name, as the plain route
   // does (`_update()`, `boxed-operator-definition.ts`): the arrow of the
   // boxed literal reads a recursive call to `id`, which has no definition
-  // yet, as `any`. A body whose walk sees another unresolved head cannot
-  // be checked, and its row is trusted, as on the plain route.
+  // yet, as `any`.
   //
   // A row that the declaration states does not change, so each clause was
   // checked against it when it was added. It is not checked again: a clause
@@ -1231,19 +1236,12 @@ export function defineFunctionClause(
   // clause specifier or a symbol row established by an earlier clause (D5), or
   // an effect-carrying declared signature. Those are checked against every
   // clause by the subset test above instead.
-  if (effectRow.explicit === undefined) {
-    const inferred = inferFunctionLiteralEffects(ce, incoming.literal, {
+  if (effectRow.explicit === undefined)
+    assertEffectContract(ce, id, incoming.literal, {
+      stated: false,
+      scopeDefault: true,
       selfName: id,
     });
-    if (inferred.escapingWrite)
-      throw new EffectContractError(
-        id,
-        undefined,
-        inferred.effects,
-        undefined,
-        /* scopeDefault */ true
-      );
-  }
 
   installClauseList(ce, id, existing, clauses, effectRow, declared);
 }

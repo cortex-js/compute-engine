@@ -92,7 +92,12 @@ describe('EFFECTS PROVENANCE — history survives redefinition', () => {
     ce.declare('f', '(number) pure -> number');
     ce.assign('f', ce.parse('n \\mapsto n + 1'));
     expect(() =>
-      ce.assign('f', ce.parse('n \\mapsto \\operatorname{RandomInteger}(1, n)'))
+      ce.assign(
+        'f',
+        ce.parse(
+          'n \\mapsto \\operatorname{Random}(\\operatorname{Range}(1, n))'
+        )
+      )
     ).toThrow(/declared effects `pure`/);
   });
 
@@ -126,7 +131,9 @@ describe('EFFECTS PROVENANCE — the violation names its declaring site', () => 
     try {
       ce.assign(
         'f',
-        ce.parse('n \\mapsto \\operatorname{RandomInteger}(1, n)')
+        ce.parse(
+          'n \\mapsto \\operatorname{Random}(\\operatorname{Range}(1, n))'
+        )
       );
     } catch (e) {
       message = (e as Error).message;
@@ -199,8 +206,8 @@ describe('EFFECTS PROVENANCE — the re-derivation cascade (W2)', () => {
     const ce = new ComputeEngine();
     ce.parse('g(t)\\coloneq 2a(t)').evaluate();
     const entries = effectsEntries(ce, 'g');
-    // A call to an unknown function already has the effects `any`, so a
-    // random `a` moves nothing.
+    // A call to an unknown function has the effects `any`. `RandomInteger` has
+    // no definition either, so defining `a` with it moves nothing.
     ce.parse('a(t)\\coloneq \\operatorname{RandomInteger}(1, t)').evaluate(); // any → any
     expect(effectsEntries(ce, 'g')).toEqual(entries);
   });

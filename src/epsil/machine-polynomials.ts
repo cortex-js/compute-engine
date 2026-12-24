@@ -33,7 +33,7 @@ function degree(x: unknown) {
 // Only the provider owns Core expressions. Import machine coefficients
 // at the operation using them, after lexical evaluation.
 export function polynomialProvider(
-  name: string,
+  coordinates: ReadonlyMap<number, string>,
   services: ReadonlyMap<string, SymbolicService>
 ) {
   const ce = new ComputeEngine({ precision: 'machine' });
@@ -45,6 +45,18 @@ export function polynomialProvider(
     if (!definition || symbolicService(definition) !== mode)
       throw new TypeError('Missing symbolic service ' + head);
   }
+  return Object.fromEntries(
+    [...coordinates].map(([id, name]) => [id, coordinateProvider(ce, name, services)])
+  );
+}
+
+// Share the engine across coordinates in a link. Keep ownership separate
+// so even coordinates with identical display names cannot exchange tokens.
+function coordinateProvider(
+  ce: ComputeEngine,
+  name: string,
+  services: ReadonlyMap<string, SymbolicService>
+) {
   const values = symbolicStore<MachinePolynomial>();
   const coordinate = ce.symbol(name);
   const variable = handle(coordinate, 1);

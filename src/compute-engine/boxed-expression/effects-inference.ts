@@ -56,6 +56,7 @@ import { parseType } from '../../common/type/parse.js';
 import {
   computedEffectsInclude,
   isPureComputedEffects,
+  isEffectSubset,
   isPureEffectSet,
   effectSetToString,
   hasDeclaredEffectLabel,
@@ -175,6 +176,13 @@ export interface InferredLiteralEffects {
    * DISABLES the definition-annotation check: the annotation installs as a
    * trusted contract instead (no dependency tracking, no revalidation). */
   unresolvedHead: boolean;
+  /** `effects` without what the names with no definition contribute: neither
+   * the `'any'` of a call of such a name, nor the effects of a callback given
+   * to it, which it may never call. It is `'any'` when something else has
+   * unknown effects, such as a defined function that states `any`.
+   * `checkEffectContract()` compares it with a contract that is trusted for
+   * those names. */
+  known: EffectSet | undefined;
   /** True when the walk POSITIVELY proved a world mutation: an unconfined
    * write or `Assume` in the body, or an application of a resolved callee /
    * annotated callback parameter whose effect set concretely contains
@@ -719,7 +727,7 @@ export function matchesOrAbsent(
   ce: ComputeEngine,
   value: BoxedType,
   declared: BoxedType,
-  effectsDeclared: boolean,
+  effectsDeclared: EffectsAxis,
   valueExpr?: Expression,
   /** The symbol being declared/assigned, for the diagnostic. */
   symbol?: string
@@ -782,7 +790,7 @@ export function storeAdmission(
   ce: ComputeEngine,
   value: Expression,
   declared: BoxedType,
-  effectsDeclared: boolean,
+  effectsDeclared: EffectsAxis,
   /** The symbol being declared/assigned, for the diagnostic. */
   symbol?: string
 ): 'match' | 'overlap' | 'refuse' {
@@ -824,15 +832,26 @@ function mayEvaluateIntoDeclaredType(
   return typesOverlap(presentedValueType(ce, value).type, declared.type);
 }
 
+/** How a comparison with a declared type judges the effects: whether the
+ * declaration states them, or `'checked'` when `checkEffectContract()` has
+ * already judged them, so that the comparison leaves them out. The type of a
+ * literal cannot judge them again: it does not know the name being defined, and
+ * reads a recursive call as a call of a name with no definition. */
+export type EffectsAxis = boolean | 'checked';
+
 export function matchesDeclaredTypeAxes(
   ce: ComputeEngine,
   value: BoxedType,
   declared: BoxedType,
-  effectsDeclared: boolean,
+  effectsDeclared: EffectsAxis,
   valueExpr?: Expression,
   /** The symbol being declared/assigned, for the D7 diagnostic. */
   symbol?: string
 ): boolean {
+  if (effectsDeclared === 'checked') {
+    declared = ce.type(stripArrowEffects(declared.type));
+    effectsDeclared = false;
+  }
   // A parameter of the declared signature with a default value is always
   // supplied when the symbol is called (the default is inserted), so the
   // value may require it: `(x, k) => x * k` is a value of
@@ -2201,7 +2220,9 @@ export function functionLiteralSignatureType(expr: Expression): Type {
  * spelled ` pure`) and, where the contract holds (`inferred ⊆ declared`),
  * equals the declared set. Where the contract is violated, the union is a
  * sound over-approximation, and the violation is reported at install time
- * by the definition-annotation check.
+ * by the definition-annotation check. While the body calls a name with no
+ * definition, the stated effects are trusted for that name, as they are by that
+ * check (`checkEffectContract()`): only the known effects join them.
  *
  * A literal with no body has the type `error`, which has no effect slot:
  * the result is `undefined`.
@@ -2214,13 +2235,12 @@ export function functionLiteralArrowEffects(
 ): EffectSet | undefined {
   if (functionLiteralBody(expr) === undefined) return undefined;
   const declaredEffects = functionLiteralDeclaredEffects(expr);
-  const inferredEffects = inferFunctionLiteralEffects(
-    expr.engine,
-    expr
-  ).effects;
-  return declaredEffects === undefined
-    ? inferredEffects
-    : unionEffectSets(declaredEffects, inferredEffects);
+  const walk = inferFunctionLiteralEffects(expr.engine, expr);
+  if (declaredEffects === undefined) return walk.effects;
+  return unionEffectSets(
+    declaredEffects,
+    walk.unresolvedHead ? walk.known : walk.effects
+  );
 }
 
 /**
@@ -2337,6 +2357,121 @@ function isGenericSignature(t: FunctionSignature): boolean {
 // ── The walk ─────────────────────────────────────────────────────────────────
 //
 
+/** What a definition promises about its effects, for
+ * {@link checkEffectContract}. */
+export interface EffectTerms {
+  /** True when the declaration states the effects, also when they are the
+   * empty set (`pure`). */
+  stated: boolean;
+  /** The effects that the declaration states. */
+  declared?: EffectSet;
+  /** True when a definition that states no effects must not write outside
+   * itself (`docs/EFFECTS-MODEL.md`, "Scope is opt-in"). False for a local
+   * function, which can write a local of its block, and for a member of a
+   * protocol. */
+  scopeDefault: boolean;
+  /** The name being defined: a call of it in the body adds nothing. Left out
+   * where such a call can run another definition of the name. */
+  selfName?: string;
+}
+
+/** The answer of {@link checkEffectContract}. */
+export interface EffectContractCheck {
+  /** What the body does. */
+  walk: InferredLiteralEffects;
+  /** True when the body calls a name with no definition, so that the stated
+   * effects are trusted for what that name does. */
+  trusted: boolean;
+  /** The contract that is broken, the effects that break it, and whether it
+   * is the default one. Absent when the literal keeps its contract. */
+  refusal?: {
+    declared: EffectSet | undefined;
+    inferred: EffectSet | undefined;
+    scopeDefault: boolean;
+  };
+}
+
+/**
+ * The definition-annotation check: does the function `literal` keep the effects
+ * that its definition states? This is the only place that has the rule
+ * (`docs/EFFECTS-MODEL.md`, "Definition-annotation check", "Dependency order"
+ * and "Scope is opt-in"); a route that defines a function calls it, and reports
+ * the refusal in its own way.
+ *
+ * 1. The effects that the declaration states are the contract. When it states
+ *    none, those that the literal states are. When both do, the ones of the
+ *    literal must be in the ones of the declaration too.
+ * 2. The effects of the body must be in the contract. When the body calls a
+ *    name with no definition, what that name does is not known, and the contract
+ *    is trusted for it. The effects of the rest of the body
+ *    (`InferredLiteralEffects.known`) must still be in the contract.
+ * 3. With no contract, a body that is proven to write outside the function is
+ *    refused where `scopeDefault` holds.
+ *
+ * Nothing is thrown: see {@link assertEffectContract}.
+ */
+export function checkEffectContract(
+  ce: ComputeEngine,
+  literal: Expression,
+  terms: EffectTerms
+): EffectContractCheck {
+  const own = functionLiteralDeclaredEffects(literal);
+  const walk = inferFunctionLiteralEffects(ce, literal, {
+    selfName: terms.selfName,
+  });
+
+  if (!terms.stated && own === undefined) {
+    if (!terms.scopeDefault || !walk.escapingWrite)
+      return { walk, trusted: false };
+    const { effects: inferred } = walk;
+    return {
+      walk,
+      trusted: false,
+      refusal: { declared: undefined, inferred, scopeDefault: true },
+    };
+  }
+
+  const trusted = walk.unresolvedHead;
+  const body = trusted ? walk.known : walk.effects;
+  const declared = terms.stated ? terms.declared : own;
+  const inferred = terms.stated ? unionEffectSets(own, body) : body;
+  if (isEffectSubset(inferred, declared)) return { walk, trusted };
+  return {
+    walk,
+    trusted,
+    refusal: { declared, inferred, scopeDefault: false },
+  };
+}
+
+/** {@link checkEffectContract}, with the refusal thrown as the
+ * {@link EffectContractError} of the definition `name`. `declaredAt` is where
+ * the contract was stated, for the message. */
+export function assertEffectContract(
+  ce: ComputeEngine,
+  name: string,
+  literal: Expression,
+  terms: EffectTerms,
+  declaredAt?: Expression
+): EffectContractCheck {
+  const check = checkEffectContract(ce, literal, terms);
+  if (check.refusal === undefined) return check;
+  const { declared, inferred, scopeDefault } = check.refusal;
+  throw new EffectContractError(
+    name,
+    declared,
+    inferred,
+    scopeDefault ? undefined : declaredAt,
+    scopeDefault
+  );
+}
+
+/** Whether the effects that the definition `def` states were trusted when its
+ * literal was installed, because the literal called a name with no definition.
+ * A later definition of that name does not check them. */
+export function isContractTrusted(def: object): boolean {
+  return (def as { _contractTrusted?: boolean })._contractTrusted === true;
+}
+
 /** Mutable accumulator of the walk. */
 interface WalkState {
   /** A conditional asks about known effects of running a branch now.
@@ -2346,6 +2481,8 @@ interface WalkState {
   readsRandomFrame: boolean;
   draws: boolean;
   unresolvedHead: boolean;
+  /** See {@link InferredLiteralEffects.known}. */
+  known: EffectSet | undefined;
   escapingWrite: boolean;
   /** True when the walk read an effect set that is lazily DERIVED from the
    * conformance registry — a protocol dispatcher's union over the registered
@@ -2451,6 +2588,7 @@ export function inferFunctionLiteralEffects(
     readsRandomFrame: false,
     draws: false,
     unresolvedHead: false,
+    known: undefined,
     escapingWrite: false,
     consultsRegistry: false,
   };
@@ -2482,6 +2620,7 @@ export function hasDeferredEffect(arm: Expression): boolean {
     readsRandomFrame: false,
     draws: false,
     unresolvedHead: false,
+    known: undefined,
     escapingWrite: false,
     consultsRegistry: false,
   };
@@ -2510,7 +2649,7 @@ export function hasDeferredEffect(arm: Expression): boolean {
  * the same depth or a larger one adds nothing, and is skipped. A repeat at a
  * SMALLER depth is walked again: the earlier walk may have stopped at the
  * depth guard (`MAX_LITERAL_DEPTH`), which records `any` and sets none of the
- * other bits (`draws`, `unresolvedHead`, `consultsRegistry`,
+ * others (`draws`, `unresolvedHead`, `consultsRegistry`,
  * `escapingWrite`), and the repeat sets them. A literal that is on the
  * expansion stack when it is reached again is walked to completion by the
  * walk that put it there, into the same accumulator.
@@ -2563,6 +2702,7 @@ function walkLiteral(
 ): void {
   if (depth > MAX_LITERAL_DEPTH) {
     state.effects = 'any';
+    state.known = 'any';
     return;
   }
 
@@ -3321,14 +3461,6 @@ class Walker {
   }
 
   visit(expr: Expression, ctx: WalkContext): void {
-    // Saturated: nothing further can change the answer.
-    if (
-      this.state.effects === 'any' &&
-      this.state.readsRandomFrame &&
-      this.state.draws &&
-      this.state.unresolvedHead
-    )
-      return;
     if (!isFunction(expr) && !isDictionary(expr)) return;
 
     // Shared-node cutoff — see the {@link seen} field for why the skip is
@@ -3382,7 +3514,7 @@ class Walker {
     if (!this.params.has(head) && !this.localLiterals.has(head)) {
       const reads = activeQuotationOperands(expr);
       if (reads !== undefined) {
-        if (reads.unknownRules) this.state.effects = 'any';
+        if (reads.unknownRules) this.noteContributorEffects('any');
         if (reads.predicates) this.projectOperands('Rule', reads.predicates, 0);
         for (const arg of reads) this.visit(arg, ctx);
         return;
@@ -3407,6 +3539,7 @@ class Walker {
     // `library/core.ts`): the same effects flow. `CallOrMultiply` can be the
     // call of its first operand.
     if (appliesFirstOperand(head)) {
+      let unresolved = false;
       // A derivative `Derivative(f, n…)` evaluates at most `f` (its closed
       // form, or a stencil of `f` near the argument): its call has the
       // effects of a call of `f`, at any order and depth of nesting. A
@@ -3449,13 +3582,15 @@ class Walker {
           }
         } else {
           const name = sym(callee);
-          if (name !== undefined) this.applyNamed(name);
-          else this.applyComputed(callee, ctx);
+          unresolved =
+            name !== undefined
+              ? this.applyNamed(name)
+              : this.applyComputed(callee, ctx);
         }
       }
       // The callee is handled above; the remaining operands are ordinary
       // invoking positions (`Apply(hof, callback)`).
-      this.projectOperands(head, expr.ops, 1);
+      this.projectOperands(head, expr.ops, 1, unresolved);
       for (const op of expr.ops.slice(1)) this.visit(op, ctx);
       return;
     }
@@ -3528,8 +3663,7 @@ class Walker {
       // the runtime channel from consulting `invokesAt` here — the two channels
       // agree because both were told, not by coincidence.
       const isSet = expr.ops.length >= 4;
-      if (isSet)
-        this.state.effects = unionEffectSets(this.state.effects, ['state']);
+      if (isSet) this.noteContributorEffects(['state']);
       const property = expr.ops[1];
       if (isString(property)) {
         this.state.consultsRegistry = true;
@@ -3537,8 +3671,7 @@ class Walker {
         // too: an unrelated protocol declaring the same property name can never
         // be selected here.
         const protocol = expr.ops[0];
-        this.state.effects = unionEffectSets(
-          this.state.effects,
+        this.noteContributorEffects(
           protocolAccessorEffects(
             this.ce,
             property.string,
@@ -3574,8 +3707,7 @@ class Walker {
 
     if (head === 'Assume') {
       // Never confined: an assumption targets the ambient assumption store.
-      this.state.effects = unionEffectSets(this.state.effects, ['scope']);
-      this.state.escapingWrite = true;
+      this.noteContributorEffects(['scope']);
       for (const op of expr.ops) this.visit(op, ctx);
       return;
     }
@@ -3653,15 +3785,15 @@ class Walker {
         )
       ) {
         const ops = [expr.ops[0], ...expr.ops.slice(2)];
-        this.applyNamed(member.string);
-        this.projectOperands(member.string, ops, 0);
+        const unresolved = this.applyNamed(member.string);
+        this.projectOperands(member.string, ops, 0, unresolved);
         for (const op of ops) this.visit(op, ctx);
         return;
       }
     }
 
-    this.applyNamed(head);
-    this.projectOperands(head, expr.ops, 0);
+    const unresolved = this.applyNamed(head);
+    this.projectOperands(head, expr.ops, 0, unresolved);
 
     // DISCHARGE, mirroring the runtime channel (`effectsOf`, which applies
     // `subtractEffects(own, discharge)` at a held position of a `lazy`
@@ -3677,7 +3809,7 @@ class Walker {
     // runtime walk with its cycle guard.
     if (def?.holdClass === 'release' && isSymbol(expr.op1)) {
       if (!this.state.deferredBranch || !isPureComputedEffects(effectsOf(expr)))
-        this.state.effects = 'any';
+        this.noteContributorEffects('any');
       return;
     }
     const discharges = def?.lazy ? def.discharges : undefined;
@@ -3740,6 +3872,7 @@ class Walker {
         readsRandomFrame: false,
         draws: false,
         unresolvedHead: false,
+        known: undefined,
         escapingWrite: false,
         consultsRegistry: false,
       };
@@ -3765,16 +3898,19 @@ class Walker {
         });
       }
     }
-    const kept = subtractEffects(inner.effects, discharge);
     // `subtractEffects` works on the runtime `ComputedEffects` lattice, whose
-    // co-finite form has no spelling in the inference walk's plain
-    // `EffectSet`. A held body is never `'any'` here (the walk only ever
-    // accumulates finite sets), so this is a narrowing, not a loss.
-    if (kept !== undefined && kept !== 'any' && !isCoFiniteEffects(kept))
-      outer.effects = unionEffectSets(outer.effects, kept);
+    // co-finite form ("every label but `random`", from an operand with unknown
+    // effects) has no spelling in the plain `EffectSet` of this walk: it is
+    // `'any'` here.
+    const kept = (effects: EffectSet | undefined): EffectSet | undefined => {
+      const rest = subtractEffects(effects, discharge);
+      return isCoFiniteEffects(rest) ? 'any' : rest;
+    };
+    outer.effects = unionEffectSets(outer.effects, kept(inner.effects));
     outer.readsRandomFrame ||= inner.readsRandomFrame;
     outer.draws ||= inner.draws;
     outer.unresolvedHead ||= inner.unresolvedHead;
+    outer.known = unionEffectSets(outer.known, kept(inner.known));
     // A proven mutation survives a discharge of OTHER labels; a position that
     // discharges `scope` itself (none does today) would contain the write.
     outer.escapingWrite ||= inner.escapingWrite && !discharge.includes('scope');
@@ -3832,7 +3968,9 @@ class Walker {
   private projectOperands(
     head: string,
     ops: readonly Expression[],
-    start: number
+    start: number,
+    /** True when the function that receives the operands has no definition. */
+    unresolved = false
   ): void {
     const def = operatorDefinitionOf(this.ce, head);
     if (def !== undefined && def.invokesNone) return;
@@ -3901,13 +4039,15 @@ class Walker {
 
       // The latent set always joins the effects. It is PROOF of a mutation
       // (`escapingWrite`) only when the call is known to invoke the operand:
-      // see {@link provesInvocation}.
-      if (
+      // see {@link provesInvocation}. It is not a known effect when the
+      // function has no definition.
+      if (unresolved) this.withoutProof(project, /* known */ false);
+      else if (
         this.state.escapingWrite ||
         this.provesInvocation(head, ops, i, start)
       )
         project();
-      else this.withoutProof(project);
+      else this.withoutProof(project, /* known */ true);
     }
   }
 
@@ -3960,22 +4100,25 @@ class Walker {
   /**
    * Run `project` with its contributions kept out of the proven-mutation
    * bit: the effects, the frame bits and the dependency bits that it adds
-   * join this walk, and `escapingWrite` does not.
+   * join this walk, and `escapingWrite` does not. The effects join the known
+   * ones only when `known`.
    *
    * The projection writes to an accumulator of its own, which starts as a
    * copy of this one, with the literals this one has already walked
    * (`expandedLiterals`): the walk then stops and skips where a walk into
-   * this accumulator would (the saturation test of {@link visit}, the depth
-   * guard), so the effects are the same. The caller runs this only while
-   * `escapingWrite` is false, so the copy has nothing proven. When the
-   * projection proved nothing, the literals it walked are recorded for this
-   * accumulator too. When it proved a mutation they are not: this body
-   * walks such a literal again where it applies it at a position that does
-   * prove the mutation.
+   * this accumulator would (the depth guard), so the effects are the
+   * same. When the projection added nothing that is kept out, the literals it
+   * walked are recorded for this accumulator too. When it did they are not:
+   * this body walks such a literal again where it applies it at a position
+   * that counts.
    */
-  private withoutProof(project: () => void): void {
+  private withoutProof(project: () => void, known: boolean): void {
     const outer = this.state;
-    const inner: WalkState = { ...outer, escapingWrite: false };
+    const inner: WalkState = {
+      ...outer,
+      known: undefined,
+      escapingWrite: false,
+    };
     const outerWalked = expandedLiterals.get(outer);
     const innerWalked = new Map(outerWalked);
     expandedLiterals.set(inner, innerWalked);
@@ -3986,11 +4129,15 @@ class Walker {
       this.state = outer;
     }
     outer.effects = unionEffectSets(outer.effects, inner.effects);
+    if (known) outer.known = unionEffectSets(outer.known, inner.known);
     outer.readsRandomFrame ||= inner.readsRandomFrame;
     outer.draws ||= inner.draws;
     outer.unresolvedHead ||= inner.unresolvedHead;
     outer.consultsRegistry ||= inner.consultsRegistry;
-    if (!inner.escapingWrite && innerWalked.size > 0) {
+    const keptOut =
+      inner.escapingWrite ||
+      (!known && !isEffectSubset(inner.known, undefined));
+    if (!keptOut && innerWalked.size > 0) {
       if (outerWalked === undefined) expandedLiterals.set(outer, innerWalked);
       else
         for (const [literal, depth] of innerWalked) {
@@ -4040,7 +4187,7 @@ class Walker {
    * A node that is not canonical (the body that the `parallel for` check
    * boxes raw) has the type `unknown`, so its call is unresolved too.
    */
-  private applyComputed(callee: Expression, ctx: WalkContext): void {
+  private applyComputed(callee: Expression, ctx: WalkContext): boolean {
     this.visit(callee, ctx);
     if (
       isFunction(callee, 'Field') &&
@@ -4054,7 +4201,7 @@ class Walker {
         this.params.get(receiver) === null &&
         !this.reboundInBody().has(receiver)
       )
-        return;
+        return false;
     }
     // A field of a value whose type is declared (`c.rate(…)` with `c: ch`
     // and `type ch = record{rate: (integer) -> real}`) is called as a
@@ -4071,7 +4218,7 @@ class Walker {
         if (arrows !== undefined) {
           for (const arrow of arrows)
             this.noteContributorEffects(signatureEffects(arrow));
-          return;
+          return false;
         }
       }
     }
@@ -4082,10 +4229,11 @@ class Walker {
         : undefined;
     if (stated !== undefined) {
       this.noteContributorEffects(stated);
-      return;
+      return false;
     }
     this.state.effects = 'any';
     this.state.unresolvedHead = true;
+    return true;
   }
 
   /** The names that a node of the body binds again (`reboundNames()`: a
@@ -4130,16 +4278,17 @@ class Walker {
     return def !== undefined && 'value' in def && !def.value.inferredType;
   }
 
-  /** Contribution of applying the named head `name`. */
-  private applyNamed(name: string | undefined): void {
-    if (name === undefined) return;
+  /** Contribution of applying the named head `name`. True when the name has no
+   * definition. */
+  private applyNamed(name: string | undefined): boolean {
+    if (name === undefined) return false;
 
     // A parameter shadows any same-named operator.
     if (this.params.has(name)) {
       const declared = this.params.get(name);
       // `null` = unannotated: optimistically pure (ruling (c)).
       if (declared !== null) this.noteContributorEffects(declared);
-      return;
+      return false;
     }
 
     // A local symbol bound to a literal earlier in the body: project the
@@ -4147,7 +4296,7 @@ class Walker {
     const local = this.localLiterals.get(name);
     if (local !== undefined) {
       this.applyLocal(local, this.ownGroup);
-      return;
+      return false;
     }
 
     // In the literal of a local function that its body only calls, a call
@@ -4172,14 +4321,14 @@ class Walker {
       }
       if (member.inherited !== undefined) {
         this.applyLocal(member, group);
-        return;
+        return false;
       }
       break;
     }
 
     // A self-call is neutral: the definition under construction is this very
     // literal, and the rest of the body is what classifies it.
-    if (name === this.selfName) return;
+    if (name === this.selfName) return false;
 
     const def = operatorDefinitionOf(this.ce, name);
     if (def === undefined) {
@@ -4202,7 +4351,7 @@ class Walker {
         if (pending !== undefined) {
           // A recursive call back into a literal this walk is inside is
           // neutral, as for a stored literal below.
-          if (this.expanding.has(name)) return;
+          if (this.expanding.has(name)) return false;
           // A run installs the clause, and a later program can skip
           // another one of the name: the caller re-derives then.
           this.state.consultsRegistry = true;
@@ -4215,7 +4364,7 @@ class Walker {
             expandedLiterals.set(this.state, walked);
           }
           const prior = walked.get(pending);
-          if (prior !== undefined && prior <= this.depth + 1) return;
+          if (prior !== undefined && prior <= this.depth + 1) return false;
           walked.set(pending, this.depth + 1);
           this.expanding.add(name);
           try {
@@ -4230,14 +4379,14 @@ class Walker {
           } finally {
             this.expanding.delete(name);
           }
-          return;
+          return false;
         }
         // Dependency order, ruled (v5): an unresolved named head infers
         // `{any}` — sound; the cost is caching for forward references. An
         // explicit annotation over such a walk installs as a TRUSTED contract.
         if (!this.state.deferredBranch) this.state.effects = 'any';
         this.state.unresolvedHead = true;
-        return;
+        return true;
       }
       // A binding whose declared arrow STATES an effect set (including the
       // stated-pure empty one) is a trusted contract: union it and stop. When
@@ -4281,7 +4430,7 @@ class Walker {
             expandedLiterals.set(this.state, walked);
           }
           const prior = walked.get(stored);
-          if (prior !== undefined && prior <= this.depth + 1) return;
+          if (prior !== undefined && prior <= this.depth + 1) return false;
           walked.set(stored, this.depth + 1);
           this.expanding.add(name);
           try {
@@ -4297,11 +4446,11 @@ class Walker {
           } finally {
             this.expanding.delete(name);
           }
-          return;
+          return false;
         }
       }
       this.noteContributorEffects(t);
-      return;
+      return false;
     }
 
     // The callee's effect set may be LAZILY DERIVED rather than fixed — a
@@ -4332,6 +4481,7 @@ class Walker {
     // draw is removed by the position's DISCHARGE in `visit`, mirroring
     // `effectsOf`; nothing needs to be added in its place.
     this.noteContributorEffects(def.effects);
+    return false;
   }
 
   /**
@@ -4381,7 +4531,7 @@ class Walker {
       this.scopeWrite(writtenNames(target, true), ctx, /* confinable */ true);
       return;
     }
-    this.state.effects = unionEffectSets(this.state.effects, ['state']);
+    this.noteContributorEffects(['state']);
     // …plus whatever the AUTHORED `set` accessor's body does, when the name
     // is answered by a computed property rather than a stored slot. The
     // unqualified `p.name = v` keeps its `Field` target through
@@ -4405,8 +4555,7 @@ class Walker {
       !this.layoutOwns(store.receiver, store.name)
     ) {
       this.state.consultsRegistry = true;
-      this.state.effects = unionEffectSets(
-        this.state.effects,
+      this.noteContributorEffects(
         protocolAccessorEffects(this.ce, store.name, 'set', store.protocol)
       );
     }
@@ -4584,8 +4733,7 @@ class Walker {
       name !== undefined
     );
     if (expr.operator === 'AddTo' && !labels.state) return false;
-    if (labels.state)
-      this.state.effects = unionEffectSets(this.state.effects, ['state']);
+    if (labels.state) this.noteContributorEffects(['state']);
     if (labels.scope) this.scopeWrite([name], ctx, /* confinable */ true);
     if (name === undefined) this.visit(root, ctx);
     for (const op of target.ops.slice(1)) this.visit(op, ctx);
@@ -4622,8 +4770,7 @@ class Walker {
           !this.captured.has(name)
       );
     if (!confined) {
-      this.state.effects = unionEffectSets(this.state.effects, ['scope']);
-      this.state.escapingWrite = true;
+      this.noteContributorEffects(['scope']);
     }
   }
 
@@ -4723,6 +4870,7 @@ class Walker {
       readsRandomFrame: false,
       draws: false,
       unresolvedHead: false,
+      known: undefined,
       escapingWrite: false,
       consultsRegistry: false,
     };
@@ -4742,12 +4890,19 @@ class Walker {
       inner.effects === 'any' || (inner.effects?.includes('scope') ?? false);
     if (stated === 'any') {
       outer.effects = 'any';
+      outer.known = 'any';
       outer.escapingWrite ||= inner.escapingWrite;
     } else {
       // The proven-mutation bit follows the kept labels, as it does for a
-      // stated set in `noteContributorEffects`.
-      const kept = stated.filter((label) => label !== 'scope' || writes);
+      // stated set in `noteContributorEffects`. A `scope` that is kept only
+      // because the helper calls a name with no definition is not a known
+      // effect, nor proof.
+      const writesKnown =
+        inner.known === 'any' || (inner.known?.includes('scope') ?? false);
+      const kept = stated.filter((label) => label !== 'scope' || writesKnown);
       if (kept.length > 0) this.noteContributorEffects(kept);
+      if (writes && !writesKnown && stated.includes('scope'))
+        outer.effects = unionEffectSets(outer.effects, ['scope']);
     }
     outer.readsRandomFrame ||= inner.readsRandomFrame;
     outer.draws ||= inner.draws;
@@ -4764,6 +4919,7 @@ class Walker {
    */
   private noteContributorEffects(set: EffectSet | undefined): void {
     this.state.effects = unionEffectSets(this.state.effects, set);
+    this.state.known = unionEffectSets(this.state.known, set);
     if (Array.isArray(set) && set.includes('scope'))
       this.state.escapingWrite = true;
   }

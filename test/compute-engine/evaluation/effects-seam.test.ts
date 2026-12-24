@@ -137,9 +137,8 @@ describe('The Function-literal construction seam is the only builder', () => {
       // multi-clause route: a clause set installs an `evaluate` DISPATCH
       // function with an already-unioned effect row presented as author-stated,
       // so the operator-definition constructor's walk-and-gate never sees a
-      // clause body and `defineFunctionClause` has to run the walk itself. It
-      // RUNS the walk over the incoming clause literal to read `escapingWrite`;
-      // every arrow it handles comes from that literal's own `.type`, so it
+      // clause body and `defineFunctionClause` has to run the check itself
+      // (`checkEffectContract()`); every arrow it handles comes from that literal's own `.type`, so it
       // builds none.
       'compute-engine/multi-clause.ts',
       // The `parallel-effect` rule of the Epsil checker: the body of a

@@ -86,11 +86,16 @@ let c = withRandomSeed(7, sample([1/2, 0, 0, 1/2], 2, 10))
   });
 
   test('a local whose function is not known, at the callback position', () => {
-    // `p` holds a function that the walk cannot read: unknown effects.
-    const { diagnostics } = run(
-      'function a(xs: list, fs: list<function>) random -> integer { let p = fs[1]; indexWhere(xs, p) }\n"ok"'
+    // `p` holds a function that the walk cannot read: unknown effects. The
+    // effects that a function states are trusted for it (CE-3984).
+    const { ce, diagnostics } = run(
+      `function a(xs: list, fs: list<function>) { let p = fs[1]; indexWhere(xs, p) }
+function b(xs: list, fs: list<function>) random -> integer { let p = fs[1]; indexWhere(xs, p) }
+"ok"`
     );
-    expect(diagnostics.some((d) => d.includes(ANY))).toBe(true);
+    expect(diagnostics).toEqual([]);
+    expect(ce.box('a').type.toString()).toMatch(/ any -> /);
+    expect(ce.box('b').type.toString()).toMatch(/ random -> /);
   });
 });
 
@@ -143,11 +148,15 @@ function fire(cs: list<ch>) random -> real { cs[1].rate(cs[1].k) * random() }`);
   });
 
   test('a field of a parameter that a loop binds again', () => {
-    // In the loop, `c` is an element of `ds`: the callee is not known.
-    const { diagnostics } =
+    // In the loop, `c` is an element of `ds`: the callee is not known. The
+    // effects that a function states are trusted for it (CE-3984).
+    const { ce, diagnostics } =
       run(`type ch = record{rate: (integer) -> real, k: integer}
-function fire(c: ch, ds) random -> real { let t = 0; for c in ds { t += c.rate(1) }; t * random() }
+function fire(c: ch, ds) { let t = 0; for c in ds { t += c.rate(1) }; t * random() }
+function fireRandom(c: ch, ds) random -> real { let t = 0; for c in ds { t += c.rate(1) }; t * random() }
 "ok"`);
-    expect(diagnostics.some((d) => d.includes(ANY))).toBe(true);
+    expect(diagnostics).toEqual([]);
+    expect(ce.box('fire').type.toString()).toMatch(/ any -> /);
+    expect(ce.box('fireRandom').type.toString()).toMatch(/ random -> /);
   });
 });

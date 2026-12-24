@@ -252,6 +252,12 @@ export function prepareValueWhenBoxed(
 // definition whose declared type is fixed: its value does not infer it.
 export const preparedContractDeclaration = Symbol('prepared-contract');
 
+/** On the definition given to the constructor: the effects of its function
+ * literal were checked against the declared ones (`checkEffectContract()`), so
+ * the constructor compares the other axes of the type only. `'trusted'` when the
+ * check trusted the declared effects (`_contractTrusted`). */
+export const checkedEffectContract = Symbol('checked-effect-contract');
+
 export class _BoxedValueDefinition
   implements BoxedValueDefinition, ConfigurationChangeListener
 {
@@ -460,6 +466,30 @@ export class _BoxedValueDefinition
   declare effectsDeclared: boolean;
   #effectsDeclared = false;
 
+  /** The function literal whose declared effects were trusted when it was
+   * installed. A definition that holds another value now has a contract that
+   * is not trusted. See {@link _contractTrusted}. */
+  private _trustedLiteral: Expression | undefined = undefined;
+
+  /** True when the declared effects of this definition were installed over a
+   * name that had no definition, as `_contractTrusted` of an operator
+   * definition. A later definition of that name does not check them.
+   * @internal */
+  get _contractTrusted(): boolean {
+    // The value of a constant can be computed again from its declaration, and
+    // is then another object. It never becomes another function.
+    return (
+      this._trustedLiteral !== undefined &&
+      (this._isConstant || this._trustedLiteral === this._heldValue())
+    );
+  }
+
+  /** Record whether the check of the literal held now trusted the declared
+   * effects. @internal */
+  _noteContractTrust(trusted: boolean): void {
+    this._trustedLiteral = trusted ? this._heldValue() : undefined;
+  }
+
   // Keep the flag on a spread definition, including an explicit false.
   private static readonly _EFFECTS_DECLARED: PropertyDescriptor = {
     enumerable: true,
@@ -649,6 +679,9 @@ export class _BoxedValueDefinition
     }
 
     this.effectsDeclared = def.effectsDeclared ?? false;
+    const checkedEffects = (
+      def as { [checkedEffectContract]?: 'checked' | 'trusted' }
+    )[checkedEffectContract];
 
     this._value = dynamicValue(this._engine, def.value);
     // As in the `value` setter: record the captured types of a function
@@ -657,6 +690,8 @@ export class _BoxedValueDefinition
       noteDefinitionCapturedTypes(this, this._value);
     this._isSelfReferential = isSelfReferentialValue(this.name, this._value);
     noteSymbolValue(this._engine, this._value);
+    if (checkedEffects === 'trusted')
+      this._trustedLiteral = this._value ?? undefined;
 
     if (this._value) {
       if (
@@ -693,7 +728,7 @@ export class _BoxedValueDefinition
           ce,
           this._value,
           this._type,
-          this.effectsDeclared,
+          checkedEffects === undefined ? this.effectsDeclared : 'checked',
           this.name
         );
         if (verdict === 'overlap' && options?.trustedLibraryDefinition)
@@ -1081,6 +1116,7 @@ export class _BoxedValueDefinition
       // completeness), so a restore without it would leave the contract
       // bit stale.
       effectsDeclared: this.effectsDeclared,
+      _trustedLiteral: this._trustedLiteral,
     };
   }
 
@@ -1116,6 +1152,7 @@ export class _BoxedValueDefinition
       _requiresInitialization: boolean;
       _initializedByDeclaration: boolean;
       effectsDeclared: boolean;
+      _trustedLiteral: Expression | undefined;
     };
     this._type = s._type;
     this._fixedInitializationType = s._fixedInitializationType;
@@ -1131,6 +1168,7 @@ export class _BoxedValueDefinition
     this.inferredType = s.inferredType;
     this._isSelfReferential = s._isSelfReferential;
     this.effectsDeclared = s.effectsDeclared;
+    this._trustedLiteral = s._trustedLiteral;
     this._writeVersion += 1;
   }
 
@@ -1195,6 +1233,7 @@ export class _BoxedValueDefinition
       // undo and restore the post-write history.
       _typeProvenance: this._typeProvenance?.slice(),
       effectsDeclared: this.effectsDeclared,
+      _trustedLiteral: this._trustedLiteral,
       _isConstant: this._isConstant,
       _deadStack: this._deadStack,
       _deadScope: this._deadScope,
@@ -1248,6 +1287,7 @@ export class _BoxedValueDefinition
     this._typeProvenance = s._typeProvenance as
       TypeProvenanceEntry[] | undefined;
     this.effectsDeclared = s.effectsDeclared as boolean;
+    this._trustedLiteral = s._trustedLiteral as Expression | undefined;
     this._isConstant = s._isConstant as boolean;
     this._deadStack = s._deadStack as string | undefined;
     this._deadScope = s._deadScope as string | undefined;

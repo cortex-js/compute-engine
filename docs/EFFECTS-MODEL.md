@@ -1739,8 +1739,14 @@ surface):
   annotation on a definition whose inference saw an unresolved head is
   installed as a **trusted contract** — the head is opaque at that
   moment, the same residual trust class as an opaque host declaration —
-  and the re-derivation does not check it. A contract installed while
-  the head has a definition is checked at installation and checked again
+  and the re-derivation does not check it. The annotation is trusted for
+  the unresolved head, not for the rest of the body: a definition whose
+  body has another effect is refused, whatever the head turns out to do
+  (user decision 2026-12-23). That check is made at installation only. From
+  then on the contract is trusted as a whole: a later definition of any
+  head of the body, also of one that was defined at installation, does not
+  check it. A contract installed while
+  every head has a definition is checked at installation and checked again
   when that definition changes. So `f() := g()` before `g` exists:
   unannotated → `{any}`, then the effects of `g` once `g` is defined;
   annotated → author-stated, trusted, and kept.
@@ -1802,8 +1808,21 @@ surface):
   (over-declaring weakens, allowed). On violation the definition is **not
   installed** and the `Assign`/`Declare` yields an `incompatible-type`
   error value — same shape and channel as the call-boundary check.
-  *(v5)* When inference saw an unresolved named head, the check cannot
-  run and the annotation installs as **trusted** (previous bullet).
+  *(v5)* When inference saw an unresolved named head, the annotation is
+  **trusted** for that head ("Dependency order" above), and the check
+  compares the effects of the rest of the body (`known` on
+  `InferredLiteralEffects`) with the declared set. With no
+  definition of `g`, `function f(n) pure -> integer { g(n) }` is installed,
+  and `function f(n) pure -> integer { w = n; g(n) }` is refused when `w` is
+  a variable outside `f`. Effects that a frame of the body discharges, and
+  those of a callback that is given to the unresolved head, are left out.
+  One function has the rule, `checkEffectContract()`
+  (`boxed-expression/effects-inference.ts`), and each route that defines a
+  function calls it: `ce.assign()`, `ce.declare()`, `Assign`, `Declare`,
+  `DefineFunction`, a clause, a local function and a member of a protocol
+  implementation. `effect-contract-routes.test.ts` has the outcome of each
+  route. After it, the comparison with the declared type leaves the effects
+  out.
   The check is a **revision gate**, and it runs on every assignment, not
   only the first: re-assigning a body to a declared symbol re-checks the
   contract (which the new body must also satisfy) and leaves the declared
