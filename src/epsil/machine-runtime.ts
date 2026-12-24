@@ -1,3 +1,4 @@
+import { MachinePolynomial } from './machine-polynomials.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
@@ -79,6 +80,8 @@ function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
 function equal(a: unknown, b: unknown): boolean {
+  if (a instanceof MachinePolynomial) return a.same(b);
+  if (b instanceof MachinePolynomial) return false;
   if (a instanceof MachineColor || b instanceof MachineColor)
     return (
       a instanceof MachineColor &&
@@ -232,6 +235,7 @@ function project(x: unknown, part: 'Re' | 'Im' | 'Conjugate'): unknown {
 }
 
 function text(x: unknown): string {
+  if (x instanceof MachinePolynomial) return x.toString();
   if (x instanceof MachineColor) return x.toString();
   if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {

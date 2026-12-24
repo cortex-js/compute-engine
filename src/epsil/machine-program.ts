@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { polynomialProvider } from './machine-polynomials.js';
 import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js';
@@ -86,6 +87,8 @@ export function lowerMachineProgram(
   const id = (node: Node) => symbol(node) || fail(node);
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
+  const poly = formulas.polynomials;
+  if (host && poly) fail(poly.inputs.values().next().value!);
   const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
@@ -457,6 +460,15 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    if (poly?.inputs.has(node)) return 'R.poly.variable';
+    if (poly?.sites.has(node)) {
+      const head = operator(node);
+      const numeric = ['Expand', 'ExpandAll', 'Polynomial', 'CoefficientList'].includes(head)
+        ? 'null' : reference(node);
+      selection?.record(node, 'injected-core', { name: head });
+      return 'R.poly.apply(' + poly.held.has(node) + ',' + quote(head) + ',' + numeric + ',' +
+        operands(node).map((x) => expr(x, env)).join(',') + ')';
+    }
     const vector = core?.vectors.get(node);
     if (vector) {
       selection?.record(node, 'prepared-core');
@@ -1396,6 +1408,7 @@ export function lowerMachineProgram(
     scalarSites,
     runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
+      poly: poly && polynomialProvider(poly.name),
       equations: core?.calls,
       services,
       ...runtime,

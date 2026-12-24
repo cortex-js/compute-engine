@@ -1,3 +1,4 @@
+import { polynomialPlan } from './machine-polynomial-plan.js';
 import { closedIdentities } from './machine-identities.js';
 import { recurrencePlans } from './machine-recurrences.js';
 import {
@@ -68,6 +69,7 @@ export function planFormulas(
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
+    polynomials: undefined as ReturnType<typeof polynomialPlan>,
     recurrences,
     slices,
     replacements,
@@ -150,11 +152,21 @@ export function planFormulas(
   // may supply the missing coordinate for this comparison.
   const derivatives = new Map<
     Node,
-    { other: Node; index: number; name: string }
+    { use: Node; other: Node; index: number; name: string }
   >();
   for (const n of refs.keys()) {
     if (op(n) !== 'D') continue;
-    const call = parents.get(n);
+    let use = n;
+    const decl = statements.find((s) =>
+      operator(s) === 'Declare' && simpleInitializer(s) === n
+    );
+    if (decl) {
+      const name = operands(decl)[0];
+      const uses = facts.completeUses(name);
+      if (!immutable(name) || uses?.length !== 1 || !symbol(uses[0])) continue;
+      use = uses[0];
+    }
+    const call = parents.get(use);
     if (!call || (op(call) !== 'Equal' && typeof op(call) !== 'number'))
       continue;
     const [, formal, ...more] = operands(n);
@@ -177,14 +189,22 @@ export function planFormulas(
       return undefined;
     };
     for (const arg of operands(call)) {
-      if (arg === n) continue;
+      if (arg === use) continue;
       const i = coordinate(arg);
       if (i === undefined) continue;
       if (derivatives.has(n)) throw new UnsupportedProgram(n);
-      derivatives.set(n, { other: arg, index: i, name: 'epsilDerivative' + i });
+      derivatives.set(n, { use, other: arg, index: i, name: 'epsilDerivative' + i });
     }
   }
   const equalities = closedIdentities(facts);
+  if (!candidates.length)
+    result.polynomials = polynomialPlan(statements, facts, new Set(
+      [...derivatives.values()].map(({ other }) => other)
+    ));
+  if (result.polynomials) {
+    const i = variables.indexOf(result.polynomials.variable);
+    if (i >= 0) variables.splice(i, 1);
+  }
   if (!variables.length && !derivatives.size && !equalities.size) return result;
   const modelFunctions = new Set<number>();
   const partialSubstitutions = new Set<Node>();
@@ -488,7 +508,7 @@ export function planFormulas(
       return d;
     }
     if (
-      (head === 'Exp' || head === 'Sqrt' || head === 'Erf' || head === 'Ln') &&
+      (head === 'Sin' || head === 'Cos' || head === 'Exp' || head === 'Sqrt' || head === 'Erf' || head === 'Ln') &&
       args.length === 1
     ) {
       if (!facts.library(n)) return reject(n);
@@ -750,7 +770,7 @@ export function planFormulas(
     slices.set(right, token);
     comparisons.add(call);
   }
-  for (const [n, { other, index, name }] of derivatives) {
+  for (const [n, { use, other, index, name }] of derivatives) {
     if (!vars[name]) {
       ce.declare(name, 'real');
       vars[name] = 'epsilCoordinate' + index;
@@ -763,8 +783,9 @@ export function planFormulas(
     if (!left.isSame(right) || !left.freeVariables.includes(name)) reject(n);
     const slice = emit(left, n, [], [name]);
     slices.set(n, slice);
+    slices.set(use, slice);
     slices.set(other, slice);
-    comparisons.add(parents.get(n)!);
+    comparisons.add(parents.get(use)!);
   }
   // A substitution helper consumes a formula but returns an ordinary
   // runtime value. Stop dependency propagation at its calls, including
