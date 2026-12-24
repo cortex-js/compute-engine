@@ -482,6 +482,15 @@
   `Solve(a*sqrt(x) + sqrt(x + 5) == 5, x)`, the roots were those of the equation
   with no `a`. The equation now stays unevaluated.
 
+- **`Solve` and `NSolve` give all the roots of a power whose exponent is a
+  constant of the program** (CE-4467). With `const c = 2`, `Solve(x^c == 9, x)`
+  was `[9^(1 / c)]` and is now `[3,-3]`, and `Solve((x + 1)^c == 9, x)` stayed
+  unevaluated and is now `[2,-4]`. With `const c = 3`, `Solve(x^c == 8, x)` now
+  gives the two complex roots too. The exponent is read as its value; a constant
+  in another place keeps its name in the roots: `Solve(x^2 == c, x)` is
+  `[sqrt(c),-sqrt(c)]`. The `solve()` method, `explain("solve")` and `assume()`
+  read such an exponent in the same way.
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,

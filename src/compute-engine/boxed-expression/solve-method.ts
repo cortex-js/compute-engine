@@ -11,6 +11,7 @@ import {
   valuesOfUnknown,
   type IncompleteReason,
 } from './solve-domain.js';
+import { withConstantExponents } from './solve.js';
 import { solveOr, solveSystem } from './solve-system.js';
 import { isFunction } from './type-guards.js';
 import {
@@ -134,6 +135,10 @@ function solveInOperation(expr: Expression, varNames: string[]): Solution {
  * read into a binder of an unknown, and after, for a binder that a value
  * brings in (`S := Σ_{k=1}^{n} sin(k)`).
  *
+ * An exponent of a power of an unknown that is computed from constants is
+ * replaced by its value, because the solver reads the degree of an equation
+ * from its literals (`withConstantExponents()`).
+ *
  * An equation that holds a residue class is not solved (see
  * `evaluateSolve()`): there is no answer, and not an empty list of roots.
  */
@@ -147,9 +152,10 @@ export function equationForSolve(
   const renamed = renameBindersOfUnknowns(expr, varNames);
   const read = readValuesAndCalls(renamed, varNames, 'method');
   if (read === null) return 'unread-value';
-  const equation = renameBindersOfUnknowns(read, varNames);
+  const free = renameBindersOfUnknowns(read, varNames);
+  const equation = withConstantExponents(free, varNames);
   if (holdsKindValue(equation)) return 'residue-class';
-  return { equation, valuesRead: read !== renamed };
+  return { equation, valuesRead: read !== renamed || equation !== free };
 }
 
 /**

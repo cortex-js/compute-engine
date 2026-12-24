@@ -957,7 +957,7 @@ export function reduceSolveEquation(
  * another `a` than the one that its last statement read
  * (`docs/SCOPING-MODEL.md`, "Rebuilding a scoped node").
  */
-function rebuildCall(
+export function rebuildCall(
   expr: Expression,
   ops: ReadonlyArray<Expression>
 ): Expression {

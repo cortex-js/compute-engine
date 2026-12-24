@@ -14,7 +14,10 @@ import {
   Sign,
 } from './global-types.js';
 
-import { findUnivariateRoots } from './boxed-expression/solve.js';
+import {
+  findUnivariateRoots,
+  withConstantExponents,
+} from './boxed-expression/solve.js';
 import {
   domainToType,
   isValueDef,
@@ -846,7 +849,13 @@ function assumeEquality(proposition: Expression): AssumeResult {
   if (unknowns.length === 1) {
     const lhs = unknowns[0];
     const stats = { candidates: false, undecided: false, partial: false };
-    const sols = findUnivariateRoots(proposition, lhs, 0, undefined, stats);
+    const sols = findUnivariateRoots(
+      withConstantExponents(proposition, [lhs]),
+      lhs,
+      0,
+      undefined,
+      stats
+    );
     const def = ce.lookupDefinition(lhs);
 
     // Only a complete set of roots can refute the equation. Each root

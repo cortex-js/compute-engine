@@ -42,6 +42,7 @@ import {
 import { halfTurnAngle } from './trigonometry.js';
 import { isHiddenCoefficient } from './hidden-values.js';
 import { noteUninitializedRead } from './uninitialized-read.js';
+import { rebuildCall } from './utils.js';
 import { parseType } from '../../common/type/parse.js';
 import type { NumericType, Type } from '../../common/type/types.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
@@ -7480,6 +7481,75 @@ export function withConstantValues(expr: Expression): Expression {
       values[name] = value;
   }
   return Object.keys(values).length === 0 ? expr : expr.subs(values).canonical;
+}
+
+/**
+ * `expr` with the value of each exponent that is computed from constants of
+ * the program, when the base of the power contains one of the `unknowns`:
+ * with `const c = 2`, `x^c = 9` is `x^2 = 9`, and `x^(c + 1)` is `x^3`. The
+ * index of a `Root` is read in the same way.
+ *
+ * The solver reads the degree of an equation from its number literals: it
+ * gives the two roots of `x^2 = 9`, and only the principal root `9^(1/n)` of
+ * a power with an exponent `n` that is not a literal. The value of a constant
+ * does not change, thus the roots are those of the equation written with the
+ * number. A constant that is not in such an exponent keeps its name in the
+ * roots (`withConstantValues()`), and so does an exponent whose value is not a
+ * finite rational or float literal (`const c = Pi`, `const c = √2`): it has no
+ * degree to read. A variable is not read: its value can change.
+ */
+export function withConstantExponents(
+  expr: Expression,
+  unknowns: ReadonlyArray<string>
+): Expression {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return expr;
+  if (!unknowns.some((name) => expr.has(name))) return expr;
+  const ops = expr.ops.map((op) => withConstantExponents(op, unknowns));
+  if (
+    (isLibraryOperator(expr, 'Power') || isLibraryOperator(expr, 'Root')) &&
+    ops.length === 2 &&
+    unknowns.some((name) => ops[0].has(name)) &&
+    // A constant with the name of an unknown is the unknown.
+    !unknowns.some((name) => ops[1].has(name))
+  )
+    ops[1] = constantExponentValue(ops[1]) ?? ops[1];
+  if (ops.every((op, i) => op === expr.ops[i])) return expr;
+  return rebuildCall(expr, ops);
+}
+
+/**
+ * The value of the exponent `n` when each of its symbols is a constant of the
+ * program and the value is a finite rational or float literal, `undefined`
+ * otherwise, also for an exponent that is a literal already.
+ */
+function constantExponentValue(n: Expression): Expression | undefined {
+  if (isNumber(n) || !n.isPure) return undefined;
+  const values: Record<string, Expression> = {};
+  // The definition is read from each symbol, not by name: the index of a sum
+  // in the exponent can have the name of a constant.
+  const readSymbols = (e: Expression): boolean => {
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      // The engine keeps the name of `Pi` and of the other constants with
+      // `holdUntil: 'N'` in an exact result.
+      if (!def?.isConstant || def.holdUntil === 'N') return false;
+      const value = def.storedValue;
+      if (
+        !value?.type.matches('number') ||
+        !value.isPure ||
+        value.unknowns.length > 0
+      )
+        return false;
+      values[e.symbol] = value;
+      return true;
+    }
+    return isNumber(e) || (isFunction(e) && e.ops.every(readSymbols));
+  };
+  if (!readSymbols(n)) return undefined;
+  const value = n.subs(values).canonical.evaluate();
+  if (!isNumber(value) || value.im !== 0 || !Number.isFinite(value.re))
+    return undefined;
+  return value.isExact && value.isRational !== true ? undefined : value;
 }
 
 /**

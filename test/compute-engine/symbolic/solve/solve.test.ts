@@ -4120,3 +4120,104 @@ describe('CE-4283: a constant of the program as a coefficient', () => {
     expect(run(`const c = 0.5\n${equation}`)!.operator).toBe('Solve');
   });
 });
+
+// The solver reads the degree of an equation from its literals, so a constant
+// in the exponent of a power of the unknown is replaced by its value.
+describe('CE-4467: a constant of the program as an exponent', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value!.toString();
+  };
+
+  test.each([
+    ['const c = 2\nSolve(x^c == 9, x)', '[3,-3]'],
+    ['const c = 2\nNSolve(x^c == 9, x)', '[3,-3]'],
+    ['const c = 3\nSolve(x^c == 8, x)', '[2,-1 + sqrt(3)i,-1 - sqrt(3)i]'],
+    ['let c = 2\nSolve(x^c == 9, x)', 'Solve(x^c == 9, x)'],
+  ])('the programs of the issue: %s', (program, roots) => {
+    expect(run(program)).toBe(roots);
+  });
+
+  // The same roots as for the equation written with the number.
+  test.each([
+    ['const c = 3', 'NSolve(x^c == 8, x)', 'NSolve(x^3 == 8, x)'],
+    ['const c = 2', 'Solve(x^(c + 1) == 8, x)', 'Solve(x^3 == 8, x)'],
+    [
+      'const c = 2',
+      'Solve((x + 1)^(2c) == 16, x)',
+      'Solve((x + 1)^4 == 16, x)',
+    ],
+    ['const c = 2', 'Solve(1/x^c == 9, x)', 'Solve(1/x^2 == 9, x)'],
+    ['const c = 2', 'Solve(root(x, c) == 3, x)', 'Solve(root(x, 2) == 3, x)'],
+    ['const c = 2.5', 'Solve(x^c == 9, x)', 'Solve(x^2.5 == 9, x)'],
+    ['const c = 2/3', 'Solve(x^c == 4, x)', 'Solve(x^(2/3) == 4, x)'],
+    ['const c = 0', 'Solve(x^c == 9, x)', 'Solve(x^0 == 9, x)'],
+    ['const c = 2', 'Solve(sin(x)^c == 1/4, x)', 'Solve(sin(x)^2 == 1/4, x)'],
+    [
+      'const c = 2',
+      'Solve(x^c == 9, Element(x, RealNumbers))',
+      'Solve(x^2 == 9, Element(x, RealNumbers))',
+    ],
+    [
+      'const c = 2',
+      'Solve([x^c + y == 9, x - y == 3], [x, y])',
+      'Solve([x^2 + y == 9, x - y == 3], [x, y])',
+    ],
+  ])('with `%s`, %s', (declaration, equation, literal) => {
+    const roots = run(`${declaration}\n${equation}`);
+    expect(roots).not.toContain('olve');
+    expect(roots).toBe(run(literal));
+  });
+
+  test('a constant that is not an exponent keeps its name', () => {
+    expect(run('const c = 2\nSolve(x^c == c, x)')).toBe('[sqrt(c),-sqrt(c)]');
+  });
+
+  test('an exponent with no degree keeps its name', () => {
+    expect(run('const c = pi\nSolve(x^c == 9, x)')).toBe('[9^(1 / c)]');
+    expect(run('const c = sqrt(2)\nSolve(x^c == 9, x)')).toBe('[9^(1 / c)]');
+  });
+
+  test('an equation with no answer keeps the name of the constant', () => {
+    expect(run('const c = 2\nSolve(x^c + sin(x) == 9, x)')).toBe(
+      'Solve(sin(x) + x^c == 9, x)'
+    );
+  });
+
+  test('the index of a sum with the name of the constant is not read', () => {
+    expect(
+      run('const c = 5\nSolve(sum(x^c, c in 1..2) == 6, Element(x, 0..5))')
+    ).toBe('[2]');
+  });
+
+  // `i` is the index of the outer sum, not the imaginary unit.
+  test('an exponent in nested sums', () => {
+    expect(
+      run(
+        'const c = 2\nSolve(sum(sum(x^c + i*j, j in 1..i), i in 1..2) == 34, Element(x, 0..5))'
+      )
+    ).toBe('[3]');
+  });
+
+  test('a constant whose value is computed at each read is not read', () => {
+    const ce = new ComputeEngine();
+    const value = ce.box(['Add', 2, ['Random']]);
+    ce.declare('c', { value, isConstant: true });
+    // No root of one random sample.
+    expect(ce.parse('x^c = 9').solve('x') ?? []).toHaveLength(0);
+  });
+
+  test('`solve()`, `explain()` and `assume()`', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { value: 3, isConstant: true });
+    const equation = ce.parse('x^c = 8');
+    const roots = ce.parse('x^3 = 8').solve('x')!.toString();
+    expect(equation.solve('x')!.toString()).toBe(roots);
+    const { steps } = equation.explain('solve', { variable: 'x' });
+    expect(steps[0].value.toString()).toBe('x^3 == 8');
+    // One of three roots is not the value of `x`.
+    ce.assume(equation);
+    expect(ce.symbol('x').evaluate().toString()).toBe('x');
+  });
+});
