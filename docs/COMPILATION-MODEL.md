@@ -258,6 +258,9 @@ interpreter's value. A line is removed when the case declines or is fixed.
   more than `ce.maxCollectionSize` elements (10000) for `print` or for a call of
   a function, so it never calls `t`. A length that the program writes as a
   number or as a constant declines. Write `listFrom(map(t, 1..k))`.
+- structured Epsil program (crafted): `print((1..110) + q - q)`, a sum whose
+  terms cancel, prints every element, and the interpreter prints only the two
+  ends.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints

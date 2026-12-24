@@ -469,6 +469,30 @@ function longCells(x: unknown, named: boolean): unknown {
   return x;
 }
 
+/** The lengths of a list of numbers, or of rows of equal lengths, that the
+ * interpreter holds in memory. A number has none. */
+function lengths(x: unknown): number[] | undefined {
+  if (typeof x === 'number' || x instanceof Complex) return [];
+  if (!list(x) || longViews.has(x) || ranges.has(x)) return;
+  const first = x.length ? lengths(x[0]) : [];
+  if (!first) return;
+  for (let i = 1; i < x.length; i++) {
+    const row = lengths(x[i]);
+    if (row?.length !== first.length || row.some((n, k) => n !== first[k]))
+      return;
+  }
+  return [x.length, ...first];
+}
+
+/** Whether the interpreter computes the sum of two values at once: a number
+ * and a list of numbers, or two lists with the same lengths. */
+function addsAtOnce(x: unknown, y: unknown): boolean {
+  const [a, b] = [lengths(x), lengths(y)];
+  if (!a || !b) return false;
+  if (!a.length || !b.length) return a.length + b.length <= 1;
+  return a.length === b.length && a.every((n, i) => n === b[i]);
+}
+
 /** The array of a value that the interpreter keeps as a list. A copy, because
  * another name can hold the same array as a view. */
 function listed(x: unknown): unknown {
@@ -795,7 +819,7 @@ export function machineRuntime(
   }
   /** Call `fn`, and record that its result is a long view. */
   function viewOf(
-    origin: Exclude<Origin, 'cells'>,
+    origin: Exclude<Origin, 'cells' | 'added'>,
     named: boolean,
     fn: (...args: unknown[]) => unknown,
     ...args: unknown[]
@@ -829,6 +853,17 @@ export function machineRuntime(
     isQuantity(x) && isQuantity(y)
       ? total([x, y], [false, false])
       : math.Add(x, y);
+  /** The value of `x` after `x += y`, recorded when it is a long view.
+   * `isView` tells that an operand is always a view. */
+  function addTo(isView: boolean, x: unknown, y: unknown) {
+    const result = add(x, y);
+    if (!list(result) || result.length <= MAX_SIZE_EAGER_COLLECTION)
+      return result;
+    // The assignment lists a view that keeps the name of a variable.
+    const isNamed = [x, y].some((v) => list(v) && longViews.get(v)?.named);
+    if (!isNamed && (isView || !addsAtOnce(x, y))) longCells(result, false);
+    return result;
+  }
   const multiply = (x: unknown, y: unknown) =>
     factors([x, y]) ?? math.Multiply(x, y);
   // Balanced reduction bounds the depth of multiplication for long lists.
@@ -1222,6 +1257,7 @@ export function machineRuntime(
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, add(old, rhs()));
     },
+    addTo,
     longCells,
     viewOf,
     listed,

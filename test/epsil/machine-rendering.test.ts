@@ -363,6 +363,114 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+test('a list increased by a view prints its two ends (CE-4525)', () => {
+  const sum = '[6,12,18,24,30,...,636,642,648,654,660]';
+  expect(
+    printed(
+      'let total = zeros(110)\nfor i in 1..3 { total += (1..110) * i }\n' +
+        'print(total)\n42'
+    )
+  ).toEqual({ interpreted: [sum], compiled: [sum], value: 42 });
+});
+
+const rows =
+  'let n = listFrom([[i, i] for i in 1..110])\n' +
+  'let m = listFrom([[i, 1] for i in 1..110])\n';
+const points =
+  'let n = listFrom([(i, i) for i in 1..110])\n' +
+  'let m = listFrom([(i, 1) for i in 1..110])\n';
+test.each([
+  ['a computed list', 'let a = (1..110) + 1\na += 1\nprint(a)'],
+  ['a decreased list', 'let b = insert(xs, 1, 5)\nb -= 1\nprint(b)'],
+  ['an incremented element', 'xs[1] += 1\nxs += 1\nprint(xs)'],
+  ['an assigned sum', 'xs[1] += 1\nxs = xs + 1\nprint(xs)'],
+  // The right side keeps the name of a variable, so the store lists it.
+  [
+    'a right side with a name',
+    'let k = 2\nlet t = zeros(110)\nt += xs |> map(x => x * 2)\nprint(t)\n' +
+      't = zeros(110)\nt += [x * k for x in xs]\nprint(t)\n' +
+      't = zeros(110)\nt += xs + (1..110)\nprint(t)',
+  ],
+  [
+    'two lists of numbers',
+    'let ys = zeros(110)\nys += xs\nlet a = listFrom(1..101)\n' +
+      'a += insert(1..100, 1, 5)\nprint(ys, a)',
+  ],
+  // The number of elements of the result decides.
+  [
+    '100 and 101 elements',
+    'let a = zeros(100)\na += 1..100\nlet b = zeros(101)\nb += 1..101\nprint(a, b)',
+  ],
+  [
+    'a right side with no name',
+    'let t = zeros(110)\nlet k = 3\nt += (1..110) * k\nprint(t)\n' +
+      't += reverse(xs)\nprint(t)\nt += insert(deleteAt(xs, 1), 1, 5)\nprint(t)',
+  ],
+  [
+    'the variable itself, and a copy',
+    'xs[1] += 1\nlet u = xs\nxs += xs\nprint(xs, u)\nlet c = [xs, 1]\nprint(c)',
+  ],
+  [
+    'arithmetic on an increased list',
+    'let t = zeros(110)\nt += 1..110\nprint(t + 1, t * 2 + 1, t > 3)',
+  ],
+  [
+    'a list or a range that only the run time knows',
+    'function f(z) { let t = zeros(110)\nt += z\nprint(t) }\nf(1..110)\nf(xs)\n' +
+      'let t = zeros(110)\nfor p in [1..110, zeros(110)] { t = zeros(110)\n' +
+      't += p\nprint(t) }',
+  ],
+  [
+    'a function that gives the sum',
+    'let t = zeros(110)\nfunction f() scope { t += 1..110 }\n' +
+      'function g() scope { t += xs + (1..110) }\nprint(f(), g(), t)',
+  ],
+  [
+    'a view in one branch, and a list in the other',
+    'let v = listFrom(1..3)\nlet s = zeros(3)\n' +
+      'for i in 1..4 { s += if i > 2 { reverse(v) } else { v } }\nprint(s)\n' +
+      'for i in 1..2 { let t = zeros(110)\n' +
+      't += if i > 1 { reverse(xs) } else { xs }\nprint(t)\n' +
+      't = zeros(110)\nt += if i > 1 { do { [2 * j for j in 1..110] } } else { xs }\n' +
+      'print(t)\nt = zeros(110)\nlet k = 2\n' +
+      't += if i > 1 { [x * k for x in xs] } else { reverse(xs) }\nprint(t) }',
+  ],
+  // An assignment lists arithmetic that a function gives, as it does a name.
+  [
+    'the arithmetic of a function',
+    'function g(q) { (1..110) * q }\nlet t = zeros(110)\n' +
+      'for i in 1..3 { t += g(i) }\nlet a = g(3)\nlet b = g(3) + 1\n' +
+      'let c = reverse(g(3))\nprint(t, a, b, c, g(3))',
+  ],
+  [
+    'a function that reads the length of its parameter',
+    'function h(q) { (1..110) + length(q) }\nlet a = h(xs)\nprint(a)',
+  ],
+  [
+    'a function that stores its arithmetic, and one that maps',
+    'function g(q) { let a = (1..110) * q\na }\n' +
+      'function m(q) { map(x => x + 1, 1..110) }\nlet t = zeros(110)\n' +
+      'for i in 1..3 { t += g(i) }\nlet a = g(3)\nlet b = m(1)\n' +
+      't += b\nprint(t, a, b)',
+  ],
+  // Two tables with the same lengths are added at once.
+  ['two tables', rows + 'n += m\nprint(n)\nn -= m\nprint(n)'],
+  ['a table and a number', rows + 'n += 1\nprint(n)\nm += n\nprint(m)'],
+  ['a table and a list', rows + 'n += xs\nprint(n)'],
+  ['a table and a view', rows + 'n += [[i, 1] for i in 1..110]\nprint(n)'],
+  [
+    'rows with different lengths',
+    'let n = listFrom([listFrom(1..(i % 3 + 1)) for i in 1..110])\n' +
+      'let m = n\nn += m\nprint(n)',
+  ],
+  ['points', points + 'n += m\nprint(n)\nm += (1, 2)\nprint(m)'],
+  ['arithmetic on points', points + 'print(n + m, n * 2, -n, n + (1, 2))'],
+])('an increased long list matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(long + source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
 test('a parameter with no type maps over the long list it receives', () => {
   const compared = '[false,false,false,true,true,...,true,true,true,true,true]';

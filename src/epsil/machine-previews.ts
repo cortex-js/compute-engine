@@ -45,8 +45,11 @@ type View = {
  * - `mapped`: the same, when an operand is such a view;
  * - `parts`: an operand is such a view, as in `append(insert(xs, 1, 2), 3)`;
  * - `rebuilt`: the source is long, for a copy with one change;
- * - `windows`: the source is long, for a list of parts of the source. */
-export type Origin = 'cells' | 'mapped' | 'parts' | 'rebuilt' | 'windows';
+ * - `windows`: the source is long, for a list of parts of the source;
+ * - `added`: `+=` on a whole variable, when the values of its two operands
+ *   decide. `cells` is its origin when an operand is always a view. */
+export type Origin =
+  'cells' | 'mapped' | 'parts' | 'rebuilt' | 'windows' | 'added';
 
 /** `named` tells whether the view keeps the name of a variable that holds a
  * list, so that an assignment lists it. It holds the variables to test at run
@@ -568,11 +571,8 @@ export function planPreviews({
           }
         } else if (head === 'AddTo') {
           writes++;
-          if (cell) {
-            values.push(longView(parent, 'rebuilt', false));
-            continue;
-          }
-          value = FULL;
+          values.push(added(parent, env));
+          continue;
         } else if (head === 'Element')
           value = elementsOf(operands(parent)[1], env);
         else continue;
@@ -581,6 +581,70 @@ export function planPreviews({
       }
       return writes === facts.writeCount(index) ? join(values) : undefined;
     });
+  }
+
+  /** The expressions whose value `n` can give, for an operator that selects. */
+  function branchesOf(n: Node): readonly Node[] {
+    const args = operands(n);
+    switch (operator(n)) {
+      case 'If':
+        return args.slice(1);
+      case 'Match':
+        return args.slice(1).map((x) => operands(x).at(-1)!);
+      case 'Coalesce':
+        return args;
+      case 'Block':
+        return args.slice(-1);
+      case 'Typed':
+        return args.slice(0, 1);
+    }
+    return [];
+  }
+
+  /** Make the runtime record each branch of `n` that gives a view which an
+   * assignment keeps. The result is false when a branch gives a view and it is
+   * not known whether the view keeps a name. */
+  function recordsBranches(n: Node, env: Environment): boolean {
+    const branches = branchesOf(n);
+    if (branches.length)
+      return branches.map((x) => recordsBranches(x, env)).every(Boolean);
+    const view = valueOf(n, env)?.[0];
+    if (!view || view.long || view.range || view.reads) return true;
+    if (view.reads === undefined) return false;
+    longOrigins.set(n, { origin: 'cells', named: false });
+    return true;
+  }
+
+  /** What the target of `+=` holds after the statement `n`, which is also the
+   * value of `n`. The interpreter computes both operands before it adds them,
+   * so only a view that is the value of the right side can keep a name. */
+  function added(n: Node, env: Environment): Views | undefined {
+    const [target, increment] = operands(n);
+    if (operator(target) === 'At') return longView(n, 'rebuilt', false);
+    if (isScalarValue(target) && isScalarValue(increment)) return FULL;
+    const x = valueOf(target, env);
+    let y = valueOf(increment, env) ?? recordedName(increment);
+    // `views()` tries again, with the values that the runtime records.
+    if (!y && !usesRecords && isLoose(increment)) return;
+    const isView = (v: Views | undefined) =>
+      v !== undefined && v.length > 0 && !v[0].long;
+    // One branch can give a `reverse`, and another one a list, or a view that
+    // keeps a name.
+    if (!y || (isView(y) && y[0].reads === undefined)) {
+      if (!recordsBranches(increment, env)) return;
+      y = undefined;
+    }
+    if (x === SHORT || y === SHORT) return FULL;
+    // The assignment lists a view that keeps a name.
+    if (isView(y) && y![0].reads) return FULL;
+    const always = isView(x) || isView(y);
+    if (!always && !x?.length && isFull(y)) {
+      const type = typeOf(target);
+      const element = type && collectionElementType(type);
+      if (element === undefined || isSubtype(element, 'number')) return FULL;
+    }
+    longOrigins.set(n, { origin: always ? 'cells' : 'added', named: false });
+    return [{ reads: false, long: true }];
   }
 
   // Direct named arguments are admitted only in their declared
@@ -759,8 +823,10 @@ export function planPreviews({
         ? [n]
         : true;
     }
-    if (valueOf(n, env)?.length === 0) return false;
-    return isLibrary(n) && mapsCells(n, head)
+    const views = valueOf(n, env);
+    if (views?.length === 0) return false;
+    if (!isLibrary(n)) return views?.[0].reads === true || readsVariable(n);
+    return mapsCells(n, head)
       ? anyKeepsName(operands(n), env)
       : readsVariable(n);
   }
@@ -786,6 +852,22 @@ export function planPreviews({
   function recordedName(n: Node): Views | undefined {
     if (!usesRecords || metPipe || !isLoose(n)) return;
     return operator(n) && isLibrary(n) ? undefined : RECORDED;
+  }
+
+  /** Whether a function gives the value of `n`, or a view of it, with no
+   * store in between. The interpreter keeps the call with a lazy result of
+   * arithmetic, and an assignment lists it, as it does for a name. */
+  function isResultOfFunction(n: Node): boolean {
+    for (let child = n; ;) {
+      const parent = parents.get(child);
+      if (!parent) return false;
+      const head = operator(parent);
+      if (head === 'Function') return operands(parent)[0] === child;
+      if (head === 'Block' && operands(parent).at(-1) !== child) return false;
+      if (['Declare', 'Assign', 'AddTo'].includes(head)) return false;
+      if (!isLibrary(parent)) return false;
+      child = parent;
+    }
   }
 
   /** The value of an operator that maps over its list operands. */
@@ -826,7 +908,11 @@ export function planPreviews({
       // The interpreter computes the arithmetic of a list of numbers at once.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
-      if (element === undefined || isScalar(element)) {
+      // Arithmetic on a list of points is a view.
+      if (
+        element === undefined ||
+        (isScalar(element) && !isSubtype(element, 'tuple'))
+      ) {
         if (values.some((v, i) => !v && isLoose(args[i]))) return;
         if (!values.some((v) => v?.length || v === ITEM)) return FULL;
         // Only the run time knows whether the value of a variable, a function
@@ -843,7 +929,7 @@ export function planPreviews({
           origin = 'mapped';
       }
     }
-    const named = anyKeepsName(args, env);
+    const named = isResultOfFunction(n) || anyKeepsName(args, env);
     const reads = typeof named === 'boolean' ? named : undefined;
     return longView(n, origin, reads, named);
   }
@@ -1153,6 +1239,8 @@ export function planPreviews({
     if (layouts.has(head)) return literal(args, env);
     if (!isLibrary(n)) return called(n, args, env);
     switch (head) {
+      case 'AddTo':
+        return added(n, env);
       case 'Typed':
         return valueOf(args[0], env);
       case 'Block':

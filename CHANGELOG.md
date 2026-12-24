@@ -59,6 +59,18 @@
   result of a pipe into an operator with one operand, such as
   `print(1..110 |> abs)`, did not compile, and now does.
 
+- **A structured compiled program prints a long list after `+=` or `-=` as the
+  interpreter does** (CE-4525). With `let total = zeros(110)`,
+  `for i in 1..3 { total += (1..110) * i }` and `print(total)` wrote every
+  element in a program compiled with `structured: true`, and now write
+  `[6,12,18,24,30,...,636,642,648,654,660]`. Arithmetic on a list of more than
+  100 points, such as `print(points * 2)`, now also prints its two ends. With
+  `function g(q) { (1..110) * q }` and `let a = g(3)`, `print(a)` wrote only the
+  ends, and now writes every element, as the interpreter does. Not fixed: when
+  the right side of `+=` is arithmetic that reads a parameter or a local
+  variable, as in `t += (1..n) * 3` in a function of `n`, the compiled program
+  prints every element, and the interpreter can print only the ends.
+
 - **A structured compiled program prints a range inside a list, a tuple or a
   record as `1..11`, as the interpreter does** (CE-4297). With
   `function show(xs) { print(xs) }` and `let z = 1..11`, `show([z, z])` wrote
