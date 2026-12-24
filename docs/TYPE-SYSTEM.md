@@ -989,6 +989,12 @@ A declaration also throws for a default that nothing would use:
   value is allowed only in a top-level function signature". The parser
   accepts these types; the check is made where the type is installed.
 
+The last rule is for a type that an author writes. A signature that the engine
+infers from a function literal can have a nested default: the function
+`function make(k: integer) { (t, d = 0) => k * t + d }` has the type
+`(k: integer) -> (t: unknown, d: unknown = 0) -> number`. The default belongs
+to the returned literal, which fills it when it is called: `make(2)(3)` is 6.
+
 One exception to "subtyping ignores the default": when a VALUE is checked
 against a DECLARED function type (a declaration with a value, an
 assignment), a parameter of the declared signature with a default counts as

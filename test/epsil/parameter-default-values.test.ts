@@ -1388,3 +1388,74 @@ describe('PARAMETER DEFAULT VALUES — print', () => {
     expect(describeName(ce, 'g')?.type).toBe('function');
   });
 });
+
+// The result type of a function that returns such a literal holds the default
+// of the literal. The engine inferred that type, so the default is accepted
+// there (CE-3148).
+describe('PARAMETER DEFAULT VALUES — a function that returns a literal', () => {
+  test('the body has a local and the parameter is annotated', () => {
+    const source = `function make(k: integer) {
+  let m = k + 1
+  (t, d = 0) => do { m * t + d }
+}
+let f = make(1)
+f(3)`;
+    expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([]);
+    expect(value(source)).toBe(6);
+    expect(value(`${source}\nf(3, 5)`)).toBe(11);
+  });
+
+  test('the literal is inside a list or a tuple', () => {
+    expect(
+      value(
+        'function make(k: integer) { [(t, d = 0) => k * t + d] }\nmake(2)[1](3)'
+      )
+    ).toBe(6);
+    expect(
+      value(
+        'function make(k: integer) { (1, (t, d = 1) => k * t + d) }\nmake(2)[2](3)'
+      )
+    ).toBe(7);
+  });
+
+  test('each branch returns a literal with its own default', () => {
+    expect(
+      value(
+        `function make(k: integer) {
+  if k > 1 { (t, d = 0) => t + d } else { (t, d = 1) => t + d }
+}
+[make(2)(3), make(0)(3)]`
+      )
+    ).toEqual(['List', 3, 4]);
+  });
+
+  test('a function defined by clauses', () => {
+    expect(
+      value(
+        `function make(0) { (t, d = 0) => t + d }
+function make(k: integer) { (t, d = 1) => k * t + d }
+[make(0)(3), make(2)(3)]`
+      )
+    ).toEqual(['List', 3, 7]);
+  });
+
+  test('a default of the function itself is still filled and checked', () => {
+    expect(
+      value(
+        'function make(k: integer = 2) { (t, d = 1) => k * t + d }\nmake()(3)'
+      )
+    ).toBe(7);
+    expect(
+      run('function make(k: integer = "a") { (t, d = 1) => k * t + d }\n1')
+        .diagnostics
+    ).not.toEqual([]);
+  });
+
+  test('a stated result type with a default is still refused', () => {
+    expect(
+      run(
+        'function make(k: integer) -> ((number, number = 2) -> number) { (t, d = 0) => t + d }\n1'
+      ).diagnostics
+    ).not.toEqual([]);
+  });
+});

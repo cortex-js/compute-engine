@@ -84,6 +84,11 @@
   where the program defines a function with the name of a library function such
   as `Divide`. An equation that holds a residue class gives the unevaluated
   `Solve`, not an empty list.
+- **A function with a typed parameter can return a function that has a default
+  value** (CE-3148). With
+  `function make(k: integer) { (t, d = 0) => k * t + d }`, `make(2)(3)` is now
+  `6`. It was the error "a default value is allowed only in a top-level function
+  signature", which appeared only when the program ran.
 - **Under `N()`, the mean, the variance and the standard deviation of a range
   passed to a user function have every digit** (CE-4462). With
   `f(p) = Mean(p)`, `f(Range(-17, 0, 1/3)).N()` gave `-8.50000000000000060577`

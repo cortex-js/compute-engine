@@ -1082,6 +1082,15 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      */
     _derivedSignature?: boolean;
 
+    /** Parts of the `signature` were inferred from a function literal, and
+     * the parts that an author wrote are already checked. The type of a
+     * function that the literal returns can then have parameter defaults,
+     * which are refused in the nested positions of an authored signature.
+     *
+     * @internal
+     */
+    _hasInferredSignatureParts?: boolean;
+
     /** The signature the ARGUMENTS of a call are validated against, when it
      * differs from `signature`. Set for a function literal that annotates
      * some of its parameters and leaves others bare (`(p, acc: list<number>)

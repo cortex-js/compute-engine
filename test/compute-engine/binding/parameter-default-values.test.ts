@@ -238,15 +238,15 @@ describe('PARAMETER DEFAULT VALUES: PARSE ERRORS', () => {
   });
 
   test('a hexadecimal or binary default is decoded by its radix, as in a value type', () => {
-    expect(typeToString(parseType('(x: number, k: number = 0x10) -> number'))).toBe(
-      '(x: number, k: number = 16) -> number'
-    );
-    expect(typeToString(parseType('(x: number, k: number = -0x10) -> number'))).toBe(
-      '(x: number, k: number = -16) -> number'
-    );
-    expect(typeToString(parseType('(x: number, k: number = 0b10) -> number'))).toBe(
-      '(x: number, k: number = 2) -> number'
-    );
+    expect(
+      typeToString(parseType('(x: number, k: number = 0x10) -> number'))
+    ).toBe('(x: number, k: number = 16) -> number');
+    expect(
+      typeToString(parseType('(x: number, k: number = -0x10) -> number'))
+    ).toBe('(x: number, k: number = -16) -> number');
+    expect(
+      typeToString(parseType('(x: number, k: number = 0b10) -> number'))
+    ).toBe('(x: number, k: number = 2) -> number');
   });
 
   test('a default and a variadic parameter do not mix, as optional and variadic do not', () => {
@@ -448,6 +448,114 @@ describe('PARAMETER DEFAULT VALUES: DECLARATION', () => {
         ['Typed', 'f', "'(number, number = 2) -> number'"],
       ]).isValid
     ).toBe(false);
+  });
+
+  // The nested default comes from the literal, not from a type that an author
+  // wrote, so the inferred part of the signature can hold it (CE-3148).
+  describe('a function literal that returns a literal with a default', () => {
+    const maker = (d: number, k: any = 'k') =>
+      [
+        'Function',
+        [
+          'Function',
+          ['Add', ['Multiply', 'k', 't'], 'd'],
+          't',
+          ['Optional', 'd', d],
+        ],
+        k,
+      ] as any;
+    const typedK = ['Typed', 'k', "'integer'"];
+    const callMaker = (local: ComputeEngine) =>
+      local.box(['Apply', ['make', 2], 3]).evaluate().json;
+
+    test('is assigned twice', () => {
+      const local = new ComputeEngine();
+      local.assign('make', local.box(maker(1, typedK)));
+      expect(callMaker(local)).toBe(7);
+      local.assign('make', local.box(maker(4, typedK)));
+      expect(callMaker(local)).toBe(10);
+    });
+
+    test('replaces a literal under a declared signature with an `unknown` result', () => {
+      const local = new ComputeEngine();
+      local.declare('make', {
+        signature: '(integer) -> unknown',
+        evaluate: local.box(maker(1)),
+      });
+      local.assign('make', local.box(maker(4)));
+      expect(callMaker(local)).toBe(10);
+    });
+
+    test('is extended', () => {
+      const local = new ComputeEngine();
+      local.assign('make', local.box(maker(1, typedK)));
+      local.declare('make', { description: 'x' }, { extend: true });
+      expect(callMaker(local)).toBe(7);
+      local.declare(
+        'make',
+        { addSignature: '(string) -> number' },
+        { extend: true }
+      );
+      expect(callMaker(local)).toBe(7);
+    });
+
+    test('is copied with a spread of its definition', () => {
+      for (const k of ['k', typedK, undefined]) {
+        const local = new ComputeEngine();
+        // With no `k`: the literal replaces another one under a declared
+        // signature that has an `unknown` result.
+        if (k === undefined)
+          local.declare('make', {
+            signature: '(integer) -> unknown',
+            evaluate: local.box(maker(4)),
+          });
+        local.assign('make', local.box(maker(1, k)));
+        const { operator } = local.lookupDefinition('make') as any;
+        local.pushScope();
+        local.declare('make', { ...operator });
+        expect(callMaker(local)).toBe(7);
+        // A copy with a new signature is checked as a declaration is.
+        local.pushScope();
+        expect(() =>
+          local.declare('make', {
+            ...operator,
+            signature: '(integer) -> ((number, number = 2) -> number)',
+          })
+        ).toThrow(/allowed only in a top-level function signature/);
+        // The signature of another definition is a new signature too.
+        local.assign('other', local.box(['Function', 'x', 'x'] as any));
+        const other = local.lookupDefinition('other') as any;
+        local.pushScope();
+        expect(() =>
+          local.declare('other', {
+            ...other.operator,
+            signature: operator.signature,
+          })
+        ).toThrow(/allowed only in a top-level function signature/);
+      }
+    });
+
+    test('a nested default in a stated signature is still refused', () => {
+      const nested =
+        /a default value is allowed only in a top-level function signature/;
+      const local = new ComputeEngine();
+      expect(() =>
+        local.declare('make', {
+          signature: '(integer) -> ((number, number = 2) -> number)',
+          evaluate: local.box(maker(1)),
+        })
+      ).toThrow(nested);
+      local.assign('make', local.box(maker(1, typedK)));
+      expect(() =>
+        local.declare(
+          'make',
+          {
+            addSignature: '(string) -> ((number, number = 2) -> number)',
+          },
+          { extend: true }
+        )
+      ).toThrow(nested);
+    });
   });
 
   test('a variable declared with a function type keeps its boxed defaults', () => {
@@ -738,7 +846,11 @@ describe('PARAMETER DEFAULT VALUES: THE FILL', () => {
   });
 
   // `Nothing` is not a number: the `number` parameter refuses it.
-  const NOTHING_REFUSED = ['Error', ['ErrorCode', "'incompatible-type'", "'number'", "'nothing'"], 'Nothing'];
+  const NOTHING_REFUSED = [
+    'Error',
+    ['ErrorCode', "'incompatible-type'", "'number'", "'nothing'"],
+    'Nothing',
+  ];
 
   test('a named argument with the value `Nothing` fills its slot', () => {
     expect(
@@ -759,11 +871,7 @@ describe('PARAMETER DEFAULT VALUES: THE FILL', () => {
     expect(none.json).toEqual(['Scaled', ['Error', "'missing'"]]);
     expect(none.nops).toBe(1);
     // The default is never moved into a required position.
-    expect(ce.box(['Two', 1]).json).toEqual([
-      'Two',
-      1,
-      ['Error', "'missing'"],
-    ]);
+    expect(ce.box(['Two', 1]).json).toEqual(['Two', 1, ['Error', "'missing'"]]);
     expect(ce.box(['Two', 1, 5]).json).toEqual(['Two', 1, 5, 2]);
   });
 
@@ -781,7 +889,8 @@ describe('PARAMETER DEFAULT VALUES: COLLECTION DEFAULTS', () => {
   test('`[]` fills the call and the handler receives an empty list', () => {
     ce.declare('WithList', {
       signature: '(x: number, xs: list<number> = []) -> number',
-      evaluate: ([_x, xs]) => ce.box(['Tuple', ce.string(xs.operator), xs.nops]),
+      evaluate: ([_x, xs]) =>
+        ce.box(['Tuple', ce.string(xs.operator), xs.nops]),
     });
     const e = ce.box(['WithList', 1]);
     expect(e.json).toEqual(['WithList', 1, ['List']]);
@@ -952,7 +1061,10 @@ describe('PARAMETER DEFAULT VALUES: A VARIABLE WITH A DECLARED SIGNATURE', () =>
     // The literal takes two parameters, so `Iterate` passes the index and
     // the previous value: g(1, 1), g(2, 1), g(3, 2).
     expect(
-      ce.box(['Take', ['Iterate', 'g', 1], 3]).evaluate().toString()
+      ce
+        .box(['Take', ['Iterate', 'g', 1], 3])
+        .evaluate()
+        .toString()
     ).toBe('[1,2,6]');
     expect(ce.box(['Iterate', 'g', 1]).evaluate().json).toEqual([
       'Iterate',
@@ -970,12 +1082,18 @@ describe('PARAMETER DEFAULT VALUES: A VARIABLE WITH A DECLARED SIGNATURE', () =>
     );
     expect(ce.box(['s', 1]).evaluate().json).toBe(4);
     expect(
-      ce.box(['Take', ['Iterate', 's', 1], 3]).evaluate().toString()
+      ce
+        .box(['Take', ['Iterate', 's', 1], 3])
+        .evaluate()
+        .toString()
     ).toBe('[4,1,4]');
     expect(ce.box(['At', ['Iterate', 's', 1], 2]).evaluate().json).toBe(1);
-    expect(ce.box(['Map', 's', ['List', 1]]).evaluate().toString()).toBe(
-      '[4]'
-    );
+    expect(
+      ce
+        .box(['Map', 's', ['List', 1]])
+        .evaluate()
+        .toString()
+    ).toBe('[4]');
   });
 
   test('`Iterate` evaluates a function operand that is not a symbol, and reads its arity from the value (CE-1461)', () => {
@@ -990,7 +1108,10 @@ describe('PARAMETER DEFAULT VALUES: A VARIABLE WITH A DECLARED SIGNATURE', () =>
     ce.declare('c', 'boolean');
     ce.assign('c', true);
     expect(
-      ce.box(['Take', ['Iterate', ['mk', 2], 0], 3]).evaluate().toString()
+      ce
+        .box(['Take', ['Iterate', ['mk', 2], 0], 3])
+        .evaluate()
+        .toString()
     ).toBe('[2,4,6]');
     expect(
       ce
@@ -999,7 +1120,10 @@ describe('PARAMETER DEFAULT VALUES: A VARIABLE WITH A DECLARED SIGNATURE', () =>
         .toString()
     ).toBe('[4,2,1]');
     expect(
-      ce.box(['Take', ['Iterate', 'q', 8], 3]).evaluate().toString()
+      ce
+        .box(['Take', ['Iterate', 'q', 8], 3])
+        .evaluate()
+        .toString()
     ).toBe('[4,2,1]');
   });
 
@@ -1085,9 +1209,9 @@ describe('PARAMETER DEFAULT VALUES: NAMED ARGUMENTS AND HOLES', () => {
       signature:
         '(x: number, density: number = 1, factor: number = 2) -> number',
     });
-    expect(
-      ce.box(['Holes', 3, ['NamedArgument', "'factor'", 5]]).json
-    ).toEqual(['Holes', 3, 1, 5]);
+    expect(ce.box(['Holes', 3, ['NamedArgument', "'factor'", 5]]).json).toEqual(
+      ['Holes', 3, 1, 5]
+    );
     expect(
       ce.box([
         'Holes',
@@ -1099,7 +1223,11 @@ describe('PARAMETER DEFAULT VALUES: NAMED ARGUMENTS AND HOLES', () => {
       'Holes',
       3,
       // A named `Nothing` fills its slot, and the `number` parameter refuses it.
-      ['Error', ['ErrorCode', "'incompatible-type'", "'number'", "'nothing'"], 'Nothing'],
+      [
+        'Error',
+        ['ErrorCode', "'incompatible-type'", "'number'", "'nothing'"],
+        'Nothing',
+      ],
       5,
     ]);
   });
@@ -1147,9 +1275,9 @@ describe('PARAMETER DEFAULT VALUES: AN ABSENT VALUE AT A DEFAULTED POSITION', ()
   });
 
   test('`First` of an empty list is not replaced by the default', () => {
-    expect(
-      ce.box(['ScaledBy', 3, ['First', ['List']]]).evaluate().json
-    ).toBe('Missing');
+    expect(ce.box(['ScaledBy', 3, ['First', ['List']]]).evaluate().json).toBe(
+      'Missing'
+    );
   });
 
   test('a function literal passes a supplied absent value to its body', () => {
@@ -1179,7 +1307,11 @@ describe('PARAMETER DEFAULT VALUES: REVIEW FIXES OF THE FILL', () => {
     const e = ce.box(['Holes', 'Nothing', ['NamedArgument', "'factor'", 5]]);
     expect(e.isValid).toBe(false);
     // `Nothing` is not a number: the `number` parameter `x` refuses it.
-    const refused = ['Error', ['ErrorCode', "'incompatible-type'", "'number'", "'nothing'"], 'Nothing'];
+    const refused = [
+      'Error',
+      ['ErrorCode', "'incompatible-type'", "'number'", "'nothing'"],
+      'Nothing',
+    ];
     expect(e.json).toEqual(['Holes', refused, 1, 5]);
     // A positional `Nothing` before another positional argument keeps its
     // slot: the next argument takes the next slot.
@@ -1494,7 +1626,11 @@ describe('PARAMETER DEFAULT VALUES: FUNCTION LITERALS', () => {
     ]);
     expect(f.ops![2].json).toEqual(['Optional', ['Typed', 'k', "'number'"], 2]);
     expect(ce.box(['Apply', f.json, 3]).evaluate().json).toBe(6);
-    const g = ce.box(['Function', ['Length', 'xs'], "'(xs: list = []) -> integer'"]);
+    const g = ce.box([
+      'Function',
+      ['Length', 'xs'],
+      "'(xs: list = []) -> integer'",
+    ]);
     expect(ce.box(['Apply', g.json]).evaluate().json).toBe(0);
     // An optional argument without a default and a variadic argument have
     // no parameter spelling: the operand stays an error.
@@ -1515,7 +1651,10 @@ describe('PARAMETER DEFAULT VALUES: FUNCTION LITERALS', () => {
   test('an empty-list default', () => {
     expect(
       ce
-        .box(['Apply', ['Function', ['Length', 'xs'], ['Optional', 'xs', ['List']]]])
+        .box([
+          'Apply',
+          ['Function', ['Length', 'xs'], ['Optional', 'xs', ['List']]],
+        ])
         .evaluate().json
     ).toBe(0);
   });
@@ -1541,19 +1680,79 @@ describe('PARAMETER DEFAULT VALUES: FUNCTION LITERALS', () => {
   });
 
   test.each([
-    ['a default that names a parameter', ['Optional', 'k', 'x'], 2, 'expected-a-literal-default'],
+    [
+      'a default that names a parameter',
+      ['Optional', 'k', 'x'],
+      2,
+      'expected-a-literal-default',
+    ],
     ['a symbol', ['Optional', 'k', 'd'], 2, 'expected-a-literal-default'],
-    ['a symbol that the parameter type does not list', ['Optional', 'k', 'Auto'], 2, 'expected-a-literal-default'],
-    ['`Nothing`', ['Optional', 'k', 'Nothing'], 2, 'expected-a-literal-default'],
-    ['`Missing`', ['Optional', 'k', 'Missing'], 2, 'expected-a-literal-default'],
-    ['`ComplexInfinity`', ['Optional', 'k', 'ComplexInfinity'], 2, 'expected-a-literal-default'],
-    ['a rational', ['Optional', 'k', ['Rational', 1, 2]], 2, 'expected-a-literal-default'],
-    ['a complex number', ['Optional', 'k', ['Complex', 1, 2]], 2, 'expected-a-literal-default'],
-    ['a decimal that a double does not hold', ['Optional', 'k', { num: '1.12345678901234567890123' }], 2, 'expected-a-literal-default'],
-    ['a list with elements', ['Optional', 'k', ['List', 1]], 2, 'expected-a-literal-default'],
-    ['an expression', ['Optional', 'k', ['Add', 'y', 1]], 2, 'expected-a-literal-default'],
-    ['`Optional` on a rest parameter', ['Optional', ['Spread', 'k'], 2], 2, 'expected-a-symbol'],
-    ['`Optional` on a destructuring parameter', ['Optional', ['Tuple', 'p', 'q'], 2], 2, 'expected-a-symbol'],
+    [
+      'a symbol that the parameter type does not list',
+      ['Optional', 'k', 'Auto'],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      '`Nothing`',
+      ['Optional', 'k', 'Nothing'],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      '`Missing`',
+      ['Optional', 'k', 'Missing'],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      '`ComplexInfinity`',
+      ['Optional', 'k', 'ComplexInfinity'],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      'a rational',
+      ['Optional', 'k', ['Rational', 1, 2]],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      'a complex number',
+      ['Optional', 'k', ['Complex', 1, 2]],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      'a decimal that a double does not hold',
+      ['Optional', 'k', { num: '1.12345678901234567890123' }],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      'a list with elements',
+      ['Optional', 'k', ['List', 1]],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      'an expression',
+      ['Optional', 'k', ['Add', 'y', 1]],
+      2,
+      'expected-a-literal-default',
+    ],
+    [
+      '`Optional` on a rest parameter',
+      ['Optional', ['Spread', 'k'], 2],
+      2,
+      'expected-a-symbol',
+    ],
+    [
+      '`Optional` on a destructuring parameter',
+      ['Optional', ['Tuple', 'p', 'q'], 2],
+      2,
+      'expected-a-symbol',
+    ],
     ['`Optional` with no default', ['Optional', 'k'], 2, 'missing'],
   ])('%s is an error on the parameter', (_, param, index, code) => {
     const f = ce.box(['Function', 'x', 'x', param] as any);
@@ -1561,7 +1760,12 @@ describe('PARAMETER DEFAULT VALUES: FUNCTION LITERALS', () => {
   });
 
   test('a library constant, or a symbol that the annotation lists, is a valid default', () => {
-    const pi = ce.box(['Function', ['Multiply', 'x', 'k'], 'x', ['Optional', 'k', 'Pi']]);
+    const pi = ce.box([
+      'Function',
+      ['Multiply', 'x', 'k'],
+      'x',
+      ['Optional', 'k', 'Pi'],
+    ]);
     expect(parameterErrorCode(pi, 2)).toBeUndefined();
     expect(ce.box(['Apply', pi, 2]).evaluate().toString()).toBe('2pi');
     const mode = ce.box([
@@ -1650,14 +1854,20 @@ describe('PARAMETER DEFAULT VALUES: READERS OF A LITERAL', () => {
   const lit = defaultedLiteral(2);
 
   test('`Map` calls the literal with one argument, and the default fills `k`', () => {
-    expect(ce.box(['Map', lit, ['List', 1, 2]]).evaluate().toString()).toBe(
-      '[2,4]'
-    );
+    expect(
+      ce
+        .box(['Map', lit, ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('[2,4]');
   });
 
   test('a pipe stage', () => {
     expect(
-      ce.box(['Pipe', ['List', 1, 2], ['Map', lit]]).evaluate().toString()
+      ce
+        .box(['Pipe', ['List', 1, 2], ['Map', lit]])
+        .evaluate()
+        .toString()
     ).toBe('[2,4]');
   });
 
@@ -1673,7 +1883,10 @@ describe('PARAMETER DEFAULT VALUES: READERS OF A LITERAL', () => {
   test('`Iterate` calls the literal with the previous value only', () => {
     const f = defaultedLiteral(2, ['Add', 'x', 'k']);
     expect(
-      ce.box(['Take', ['Iterate', f, 0], 3]).evaluate().toString()
+      ce
+        .box(['Take', ['Iterate', f, 0], 3])
+        .evaluate()
+        .toString()
     ).toBe('[2,4,6]');
   });
 
@@ -1687,7 +1900,10 @@ describe('PARAMETER DEFAULT VALUES: READERS OF A LITERAL', () => {
       ['Optional', 'k', 2],
     ];
     expect(
-      ce.box(['Map', two, ['List', 1]] as any).evaluate().toString()
+      ce
+        .box(['Map', two, ['List', 1]] as any)
+        .evaluate()
+        .toString()
     ).toMatch(/takes 2 to 3 parameters/);
   });
 
@@ -1702,7 +1918,7 @@ describe('PARAMETER DEFAULT VALUES: READERS OF A LITERAL', () => {
     expect(ce2.box(['f', 3, 5]).evaluate().json).toBe(15);
   });
 
-  test('`inferredSignature: true`: the literal\'s default replaces the declared one, also for a call made before', () => {
+  test("`inferredSignature: true`: the literal's default replaces the declared one, also for a call made before", () => {
     const ce2 = new ComputeEngine();
     ce2.declare('F', {
       signature: '(x: number, k: number = 2) -> number',
@@ -1735,27 +1951,33 @@ describe('PARAMETER DEFAULT VALUES: LITERALS HELD BY VARIABLES', () => {
   });
 
   test.each([
-    ['a user function', (ce: ComputeEngine) => ce.assign('f', ce.box(defaultedLiteral(2)))],
+    [
+      'a user function',
+      (ce: ComputeEngine) => ce.assign('f', ce.box(defaultedLiteral(2))),
+    ],
     [
       'a variable with an inferred type',
       (ce: ComputeEngine) =>
         ce.declare('f', { value: defaultedLiteral(2), inferred: true }),
     ],
-  ])('%s: a call made before the callee changes is filled again', (_, define) => {
-    const ce = new ComputeEngine();
-    define(ce);
-    const e = ce.box(['f', 3]);
-    expect(e.json).toEqual(['f', 3, 2]);
-    ce.assign('f', ce.box(['Function', 'x', 'x']));
-    expect(e.evaluate().json).toBe(3);
-    ce.assign('f', ce.box(defaultedLiteral(5)));
-    expect(e.evaluate().json).toBe(15);
-    // A function that requires `k`: the written call `f(3)` is a partial
-    // application, as `f(3)` written after the assignment is.
-    ce.assign('f', ce.box(['Function', ['Multiply', 'x', 'k'], 'x', 'k']));
-    expect(e.evaluate().operator).toBe('Function');
-    expect(e.evaluate().isSame(ce.box(['f', 3]).evaluate())).toBe(true);
-  });
+  ])(
+    '%s: a call made before the callee changes is filled again',
+    (_, define) => {
+      const ce = new ComputeEngine();
+      define(ce);
+      const e = ce.box(['f', 3]);
+      expect(e.json).toEqual(['f', 3, 2]);
+      ce.assign('f', ce.box(['Function', 'x', 'x']));
+      expect(e.evaluate().json).toBe(3);
+      ce.assign('f', ce.box(defaultedLiteral(5)));
+      expect(e.evaluate().json).toBe(15);
+      // A function that requires `k`: the written call `f(3)` is a partial
+      // application, as `f(3)` written after the assignment is.
+      ce.assign('f', ce.box(['Function', ['Multiply', 'x', 'k'], 'x', 'k']));
+      expect(e.evaluate().operator).toBe('Function');
+      expect(e.evaluate().isSame(ce.box(['f', 3]).evaluate())).toBe(true);
+    }
+  );
 });
 
 describe('PARAMETER DEFAULT VALUES: LATEX OF A LITERAL', () => {
@@ -1965,13 +2187,24 @@ describe('PARAMETER DEFAULT VALUES: REVIEW FIXES OF FUNCTION LITERALS', () => {
     const ce = new ComputeEngine();
     const negate = ['Function', ['Negate', 'x'], ['Optional', 'x', 0]];
     expect(
-      ce.box(['Sort', ['List', 1, 3, 2], negate]).evaluate().toString()
+      ce
+        .box(['Sort', ['List', 1, 3, 2], negate])
+        .evaluate()
+        .toString()
     ).toBe('[3,2,1]');
     const step = ['Function', ['Add', 'x', 1], ['Optional', 'x', 0]];
     const plain = ['Function', ['Add', 'x', 1], 'x'];
     expect(
-      ce.box(['Take', ['Iterate', step, 0], 3]).evaluate().toString()
-    ).toBe(ce.box(['Take', ['Iterate', plain, 0], 3]).evaluate().toString());
+      ce
+        .box(['Take', ['Iterate', step, 0], 3])
+        .evaluate()
+        .toString()
+    ).toBe(
+      ce
+        .box(['Take', ['Iterate', plain, 0], 3])
+        .evaluate()
+        .toString()
+    );
   });
 
   test('the operand descriptor and `def.lambda` report a parameter with a default as optional', () => {

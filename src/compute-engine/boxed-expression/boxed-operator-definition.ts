@@ -261,6 +261,31 @@ function normalizeSignatureField(
 }
 
 /**
+ * True when `def` is a copy of a boxed definition (`{ ...boxed }`) that keeps
+ * its signature. The copy holds the private `_signature` of the original, and
+ * a copy with a new `signature` has a different value there. The original
+ * accepted the signature, so the copy accepts it too, also when an inferred
+ * result type has a parameter default. The `signature` of an original with a
+ * signature skeleton is not its `_signature`: it is derived when it is read
+ * (`DERIVED_SIGNATURES`).
+ */
+function copiesSignature(def: OperatorDefinition): boolean {
+  const original = (def as { _signature?: unknown })._signature;
+  if (original === undefined) return false;
+  return (
+    def.signature === original ||
+    (def.signature instanceof BoxedType &&
+      DERIVED_SIGNATURES.get(def.signature) === original)
+  );
+}
+
+/** For each signature that the `signature` accessor returned in place of the
+ * stored one (derived from a signature skeleton, or with refreshed effects),
+ * the `_signature` of its definition before the read. See
+ * {@link copiesSignature}. */
+const DERIVED_SIGNATURES = new WeakMap<BoxedType, BoxedType>();
+
+/**
  * True when every parameter of a function signature is a numeric type (subtype
  * of `number`). Mirrors the `allParamsNumeric` gate used for the numeric
  * canonicalization fast-path; a signature with no parameters (or a non-signature
@@ -1055,9 +1080,16 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     enumerable: true,
     configurable: true,
     get(this: _BoxedOperatorDefinition): BoxedType {
+      // A spread copies `_signature` before it reads this accessor, and the
+      // refresh can replace `_signature`.
+      const stored = this._signature;
       this._refreshDerivedEffects();
-      if (this._signatureSkeleton !== undefined) return this._deriveSignature();
-      return this._signature;
+      const signature =
+        this._signatureSkeleton !== undefined
+          ? this._deriveSignature()
+          : this._signature;
+      if (signature !== stored) DERIVED_SIGNATURES.set(signature, stored);
+      return signature;
     },
     set(this: _BoxedOperatorDefinition, value: BoxedType) {
       // The public accessor keeps its type-valued shape and delegates to the
@@ -2868,12 +2900,15 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // Check the default values of the optional parameters and box them in
       // the declaring scope, before the signature is installed: a default
       // that is misplaced or does not fit its parameter refuses the whole
-      // definition.
+      // definition. A signature with parts derived from a function literal can
+      // have a default in its result type: the literal returns a function
+      // that has a default.
       installParameterDefaults(
         this.engine,
         this,
         `Operator Definition \`${this.name}\``,
-        newSig.type
+        newSig.type,
+        def._hasInferredSignatureParts === true || copiesSignature(def)
       );
       this._setSignature(() => newSig);
       this._signatureSkeleton = undefined;
