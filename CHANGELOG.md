@@ -1,5 +1,38 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **Structured Epsil compilation preserves the order of updates in computed
+  lists** (CE-4787, CE-4789, CE-4791, CE-4793). The compiler declines when a
+  callback selected from a list, an object returned by a callback or an array
+  field can make an update visible at the wrong time. It also declines when
+  printing or passing a list might skip calls that change a variable.
+  With a function `t` that counts its calls, `print(map(t, linspace(0, 1, 10001)))`
+  used to call `t` 10,001 times. The interpreter never calls it.
+
+- **`Insert`, `ReplaceAt` and `Append` store the elements of a computed list, and
+  not the call that computes it** (CE-4547), as a list literal does.
+  `print(insert([[1],[2]], 2, reverse(1..3)))` printed `[[1],Reverse(1..3),[2]]`
+  and now prints `[[1],[3,2,1],[2]]`. The same applies to `append(xs, v)` with
+  `xs` a variable, to the value of a dictionary key
+  (`replaceAt({a: 1}, "b", reverse(1..3))`), and to `Insert`, `ReplaceAt` and
+  `DeleteAt` on a computed list of computed lists. A function with an effect in
+  the stored list is now called once for each element: with a function `t` that
+  counts its calls, `print(insert([[0]], 1, map(t, [1, 2])))` did not call `t`. A
+  range stays a range, and an endless list stays a call.
+
+- **A calculus or algebra operator reads the local variables of the function that
+  made the function it is applied to** (CE-4559). With
+  `function mk(a) { let v = a; z => z * v + 5 }` and `let f = mk(2)`,
+  `D(f(x), x)` was a `read-before-initialization` error and is now `2`, and
+  `expand(f(x))` was `v * x + 5` and is now `2x + 5`. A local with the name of
+  the variable is no longer taken for the variable: with
+  `function mk(a) { let x = a; z => z * x }` and `let f = mk(2)`,
+  `solve(f(x) == 8, x)` was `[2sqrt(2),-2sqrt(2)]` and is now `[4]`, and
+  `integrate(f(x), (x, 0, 1))` was `1/3` and is now `1`. The same applies to
+  `limit`, `factor`, `Derivative` and the other operators that read the body of a
+  function.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features
@@ -161,25 +194,6 @@
 
 ### Resolved Issues
 
-- **Structured Epsil compilation preserves the order of updates in computed
-  lists** (CE-4787, CE-4789, CE-4791, CE-4793). The compiler declines when a
-  callback selected from a list, an object returned by a callback or an array
-  field can make an update visible at the wrong time. It also declines when
-  printing or passing a list might skip calls that change a variable.
-  With a function `t` that counts its calls, `print(map(t, linspace(0, 1, 10001)))`
-  used to call `t` 10,001 times. The interpreter never calls it.
-
-- **`Insert`, `ReplaceAt` and `Append` store the elements of a computed list, and
-  not the call that computes it** (CE-4547), as a list literal does.
-  `print(insert([[1],[2]], 2, reverse(1..3)))` printed `[[1],Reverse(1..3),[2]]`
-  and now prints `[[1],[3,2,1],[2]]`. The same applies to `append(xs, v)` with
-  `xs` a variable, to the value of a dictionary key
-  (`replaceAt({a: 1}, "b", reverse(1..3))`), and to `Insert`, `ReplaceAt` and
-  `DeleteAt` on a computed list of computed lists. A function with an effect in
-  the stored list is now called once for each element: with a function `t` that
-  counts its calls, `print(insert([[0]], 1, map(t, [1, 2])))` did not call `t`. A
-  range stays a range, and an endless list stays a call.
-
 - **The integral of a power of `sin` or `cos` whose exponent is an integer symbol
   no longer gives a wrong value or an internal error** (CE-4359).
   `[integrate(sin(r)^k*cos(r), (r,0,1)) for k in 1..3]` was
@@ -187,18 +201,6 @@
   `[1/2 * sin(1)^2,1/3 * sin(1)^3,1/4 * sin(1)^4]`.
   `[integrate(sin(r)^k, r) for k in 1..2]` gave an internal error, and now gives
   the two integrals unevaluated.
-
-- **A calculus or algebra operator reads the local variables of the function that
-  made the function it is applied to** (CE-4559). With
-  `function mk(a) { let v = a; z => z * v + 5 }` and `let f = mk(2)`,
-  `D(f(x), x)` was a `read-before-initialization` error and is now `2`, and
-  `expand(f(x))` was `v * x + 5` and is now `2x + 5`. A local with the name of
-  the variable is no longer taken for the variable: with
-  `function mk(a) { let x = a; z => z * x }` and `let f = mk(2)`,
-  `solve(f(x) == 8, x)` was `[2sqrt(2),-2sqrt(2)]` and is now `[4]`, and
-  `integrate(f(x), (x, 0, 1))` was `1/3` and is now `1`. The same applies to
-  `limit`, `factor`, `Derivative` and the other operators that read the body of a
-  function.
 
 - **A calculus operator in a list reads the formula of the caller when a function
   literal around the list gets a formula, a name or a function** (CE-4423). With
