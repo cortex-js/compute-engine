@@ -3168,13 +3168,20 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // with the parameter `unknown`, which folds `x/x` to `1` before a
       // call can pass a kind value; typed by the signature, the parameter
       // holds a possible kind value and `x/x` is kept.
+      // The typed form of a boxed literal keeps the bindings of the literal.
+      // It is compared with the scope that binds it below, the scope of the
+      // definition.
+      const declaringScope = otherDeclaringScope(this.engine, this.name);
+      const declaredType = this.signature.type;
       const kindTyped =
         this.inferredSignature || this._derivedSignature
           ? undefined
-          : declarationTypedFunctionLiteral(
-              this.engine,
-              def.evaluate,
-              this.signature.type
+          : this.engine._inScope(declaringScope, () =>
+              declarationTypedFunctionLiteral(
+                this.engine,
+                def.evaluate,
+                declaredType
+              )
             );
       const given = this.engine.expr(kindTyped ?? def.evaluate, {
         form: 'raw',
@@ -3202,7 +3209,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // the `i` of `D(q(i), i)` would be the variable. A literal whose body
       // is invalid when it is bound stays as written: its call gives the
       // error of the body.
-      const declaringScope = otherDeclaringScope(this.engine, this.name);
       const bound = isFunction(given, 'Function')
         ? this.engine._inScope(declaringScope, () => given.canonical)
         : given;

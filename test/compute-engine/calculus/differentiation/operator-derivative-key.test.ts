@@ -726,6 +726,33 @@ describe('the names of a MathJSON function literal (CE-4497)', () => {
     }
   });
 
+  // A parameter whose declared type has a value kind (`quantity`) is typed in
+  // the literal, which is then bound again. A boxed literal keeps the names of
+  // the scope where it was boxed, and one given as MathJSON reads the names of
+  // the scope of the declaration.
+  test.each(['(number) -> number', '(number | quantity) -> number'])(
+    'a boxed handler declared in another scope with the signature %s',
+    (signature) => {
+      for (const [boxed, value] of [
+        [true, '14'],
+        [false, '6'],
+      ] as const) {
+        const ce = new ComputeEngine();
+        ce.assign('a', 3);
+        const outer = ce.context.lexicalScope;
+        ce.pushScope();
+        ce.declare('a', 'number');
+        ce.assign('a', 7);
+        const evaluate = boxed ? ce.box(literal('a') as any) : literal('a');
+        ce.declare('q', { signature, evaluate } as any, outer);
+        const call = () => ce.box(['q', 2]).evaluate().toString();
+        expect(call()).toBe(value);
+        ce.popScope();
+        expect(call()).toBe(value);
+      }
+    }
+  );
+
   test('an extension that gives a new key reads it in its own scope', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 3);
