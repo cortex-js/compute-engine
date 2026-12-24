@@ -33,11 +33,11 @@ function callsOfF(source: string): { calls: number; value: string } {
   return { calls, value };
 }
 
-/** The value of the programs below after `g = 7`: each element of the
- * second read is the error of a call of a value. */
+/** The value of `listFrom(r)` in the programs below after
+ * `ce.assign('g', 7)`: each element is the error of a call of a value. */
 const CALL_OF_SEVEN =
   'Error(ErrorCode("incompatible-type", "function", "integer"), "7")';
-const REBOUND_TO_SEVEN = `[[4,6,8],[${CALL_OF_SEVEN},${CALL_OF_SEVEN},${CALL_OF_SEVEN}]]`;
+const REBOUND_TO_SEVEN = `[${CALL_OF_SEVEN},${CALL_OF_SEVEN},${CALL_OF_SEVEN}]`;
 
 function run(source: string): string {
   return executeEpsil(new ComputeEngine(), source).value.toString();
@@ -110,49 +110,60 @@ y = 5
     ).toBe('[[4,16,64],[5,25,125]]');
   });
 
-  test('a function of a held application that becomes a value is read again', () => {
-    const value = run(`function g(n) { n + 1 }
-function f(n) { replaceAll(g(n) * x, Rule(x, 2)) }
-let r = map(n => f(n), 1..3)
-let a = listFrom(r)
-g = 7
-[a, listFrom(r)]`);
-    expect(value).toBe(REBOUND_TO_SEVEN);
-  });
+  // An assignment of a program to `g` lists `r` before the write (CE-4555), so
+  // `r` keeps its elements. `ce.assign()` lists nothing: `r` stays lazy, and
+  // only the dependencies of the memo give the new value.
+  describe.each([
+    ['a function', 'function g(n) { n + 1 }\n', false],
+    // A host operator can become a value with no move of the world axis, so
+    // the memo records it, in a held operand and in a canonical call.
+    ['a host operator', '', true],
+  ])('%s that is replaced between two reads', (_name, definition, isHost) => {
+    const bodies = ['replaceAll(g(n) * x, Rule(x, 2))', 'g(n) * 2'];
 
-  test('a function of a held application that is defined again is read again', () => {
-    expect(
-      run(`function g(n) { n + 1 }
-function f(n) { replaceAll(g(n) * x, Rule(x, 2)) }
-let r = map(n => f(n), 1..3)
-let a = listFrom(r)
-g = (n) => n + 10
-[a, listFrom(r)]`)
-    ).toBe('[[4,6,8],[22,24,26]]');
-  });
-
-  // A host operator can become a value with no move of the world axis, so
-  // the memo records it, in a held operand and in a canonical call.
-  test.each(['replaceAll(g(n) * x, Rule(x, 2))', 'g(n) * 2'])(
-    'a host operator %s that becomes a value is read again',
-    (body) => {
+    /** An engine that read `r`, whose memo then holds `[4,6,8]`. */
+    function engineAfterRead(body: string): ComputeEngine {
       const ce = new ComputeEngine();
-      ce.declare('g', {
-        signature: '(number) -> number',
-        pure: true,
-        evaluate: (ops) => ops[0].add(1),
-      });
-      const value = executeEpsil(
+      if (isHost)
+        ce.declare('g', {
+          signature: '(number) -> number',
+          pure: true,
+          evaluate: (ops) => ops[0].add(1),
+        });
+      const { value } = executeEpsil(
         ce,
-        `function f(n) { ${body} }
+        `${definition}function f(n) { ${body} }
 let r = map(n => f(n), 1..3)
-let a = listFrom(r)
-g = 7
-[a, listFrom(r)]`
-      ).value.toString();
-      expect(value).toBe(REBOUND_TO_SEVEN);
+listFrom(r)`
+      );
+      expect(value.toString()).toBe('[4,6,8]');
+      return ce;
     }
-  );
+
+    test.each(bodies)('%s keeps its elements after an assignment', (body) => {
+      for (const replacement of ['7', '(n) => n + 10']) {
+        const { value } = executeEpsil(
+          engineAfterRead(body),
+          `g = ${replacement}\nlistFrom(r)`
+        );
+        expect(value.toString()).toBe('[4,6,8]');
+      }
+    });
+
+    test.each(bodies)('%s is read again after `ce.assign()`', (body) => {
+      const ce = engineAfterRead(body);
+      ce.assign('g', 7);
+      expect(executeEpsil(ce, 'listFrom(r)').value.toString()).toBe(
+        REBOUND_TO_SEVEN
+      );
+
+      const other = engineAfterRead(body);
+      other.assign('g', other.expr(['Function', ['Add', 'n', 10], 'n']));
+      expect(executeEpsil(other, 'listFrom(r)').value.toString()).toBe(
+        '[22,24,26]'
+      );
+    });
+  });
 
   test('a local of the function in a held operand is not a dependency', () => {
     const r =
