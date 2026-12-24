@@ -149,7 +149,12 @@ import {
   isExactTupleCompanion,
 } from './numeric-tuple-source.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
-import { combinedExponents, nestedExponents } from './branch-exponents.js';
+import {
+  combinedExponents,
+  keepsComplexFactor,
+  mayBeNonReal,
+  nestedExponents,
+} from './branch-exponents.js';
 import {
   isConstantThatMayBeZero,
   isNeverFinite,
@@ -308,6 +313,26 @@ const SPLIT_INTO_RADICAL: ReadonlySet<string> = new Set([
   'Root',
   'Power',
 ]);
+
+/**
+ * The power of a numeric factor of a product. `pow()` receives a real
+ * exponent, and gives `NaN` for a negative float with a fractional one. For an
+ * exponent with an odd denominator, the value is the power of the real root:
+ * `(-2.5)^(1/3)` is `-(2.5^(1/3))`, and `(-2.5)^(2/3)` is `2.5^(2/3)`.
+ */
+function coefficientPower(
+  ce: ComputeEngine,
+  base: NumericValue,
+  exponent: Rational
+): NumericValue {
+  const power = (x: NumericValue) =>
+    x.pow(ce._numericValue(exponent), ce.precision);
+  if (base.isExact || base.sgn() !== -1) return power(base);
+  const e = reducedRational(exponent);
+  if (isIntegerRational(e) || BigInt(e[1]) % 2n === 0n) return power(base);
+  const root = power(base.neg());
+  return BigInt(e[0]) % 2n === 0n ? root : root.neg();
+}
 
 export class Product {
   engine: ComputeEngine;
@@ -483,9 +508,13 @@ export class Product {
       //   types and the assumptions, not from the values held
       //   (`staticallyTrue()`), so the form stays right after an
       //   assignment.
+      // With q odd, the root of a real factor is its real root, and the
+      // power of a product of real factors is the product of the powers. That
+      // does not hold when a factor can be non-real: for x = -1, ∛(i·x) is
+      // not ∛i·∛x. The two cases above then apply as for q even.
       if (
         !isIntegerRational(e) &&
-        Number(e[1]) % 2 === 0 &&
+        (Number(e[1]) % 2 === 0 || term.ops.some((o) => mayBeNonReal(o))) &&
         (term.ops.some((o) => isNumber(o) && o.isNegative === true) ||
           term.ops.filter((o) => !staticallyTrue(o, (x) => x.isNonNegative))
             .length > 1)
@@ -650,10 +679,7 @@ export class Product {
           // Otherwise it stays a symbolic `Power` term: `2^(2/3)` computed
           // as a float would make the product of exact operands a float.
           const base = this.engine._numericValue(num);
-          const power = base.pow(
-            this.engine._numericValue(exp),
-            this.engine.precision
-          );
+          const power = coefficientPower(this.engine, base, exp);
           if (base.isExact && !power.isExact && !isIntegerRational(exp))
             this.tallyNumericPower(term, exp);
           else if (!this.foldIntoCoefficient(power, !isNeg(exp)))
@@ -753,16 +779,19 @@ export class Product {
           const e = exp ? reducedRational(exp) : ([1, 1] as Rational);
           // An odd root keeps the sign only when the rest is real: for a
           // base declared `complex`, `(−z)^(1/3)` is not `−z^(1/3)`.
-          const keepNegativeUnderRoot =
+          // A complex coefficient is taken out only when the rest is not
+          // negative (`keepsComplexFactor()`).
+          const keepUnderRoot =
             !isIntegerRational(e) &&
-            coef.sgn() === -1 &&
-            (Number(e[1]) % 2 === 0 || !isEligibleRealRewrite(rest));
+            (keepsComplexFactor(coef, rest) ||
+              (coef.sgn() === -1 &&
+                (Number(e[1]) % 2 === 0 || mayBeNonReal(rest))));
           const power =
             exp && !isOne(exp)
-              ? coef.pow(this.engine._numericValue(exp), this.engine.precision)
+              ? coefficientPower(this.engine, coef, exp)
               : coef;
           if (
-            !keepNegativeUnderRoot &&
+            !keepUnderRoot &&
             coef.isExact &&
             !power.isExact &&
             !isIntegerRational(e)
@@ -775,7 +804,7 @@ export class Product {
               this.tallyNumericPower(this.engine.number(coef), e);
               term = rest;
             }
-          } else if (!keepNegativeUnderRoot && this.foldIntoCoefficient(power))
+          } else if (!keepUnderRoot && this.foldIntoCoefficient(power))
             term = rest;
         }
       }

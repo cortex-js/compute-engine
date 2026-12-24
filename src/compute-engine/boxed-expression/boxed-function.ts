@@ -780,6 +780,7 @@ import {
   setCanonicalReadMemo,
 } from './transient-canonical.js';
 import { isSameValue } from './same-value.js';
+import { keepsComplexFactor, mayBeNonReal } from './branch-exponents.js';
 
 /** One memoized collection-facet answer (see `BoxedFunction._facetMemo`). The
  * value is wrapped so that a facet legitimately answering `undefined` is
@@ -4016,6 +4017,7 @@ export class BoxedFunction
       // `epsil/error-location.ts`).
       if (coef.isOne && rest === expr.op1 && expr.isCanonical)
         return [coef, expr];
+      if (keepsComplexFactor(coef, rest)) return [ce._numericValue(1), this];
       // √(k·u) = √k·√u only holds for k ≥ 0: for k < 0 it splits off a
       // constant imaginary phase, but the true value is region-dependent
       // (±i·√|k|·√|u| across u = 0). Fold the sign into the radicand
@@ -4053,8 +4055,10 @@ export class BoxedFunction
       // check below: NumericValue.root returns NaN here, and NaN reports as
       // exact. An odd root keeps the sign only for a real rest: for a rest
       // declared `complex`, `∛(−z)` is not `−∛z`.
-      if (coef.sgn() === -1 && (exp % 2 === 0 || !isEligibleRealRewrite(rest)))
+      if (coef.sgn() === -1 && (exp % 2 === 0 || mayBeNonReal(rest)))
         return [ce._numericValue(1), this];
+
+      if (keepsComplexFactor(coef, rest)) return [ce._numericValue(1), this];
 
       // With no coefficient to extract, return this node (see `Sqrt` above).
       if (coef.isOne && rest === expr.op1 && expr.isCanonical)

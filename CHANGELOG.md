@@ -81,6 +81,20 @@
   the program itself, outside a function, throws the error when another
   statement follows it.
 
+- **A root of a product with a complex factor is split only when the other
+  factors are known not to be negative** (CE-4472). With `r` declared `real`,
+  `3 * root(i * r, 3)` evaluated to `3 * root(i, 3) * root(r, 3)`, which has
+  another value for `r = -1`, and now stays as written.
+  `sqrt(r) * sqrt(i) - sqrt(r * i)` was `0` and is no longer simplified. With
+  `r` declared `real<0..>`, the root is still split. In the same way, `N()` of
+  `sqrt(-2 * r)` was `1.414i * sqrt(r)`, which has the wrong sign for a negative
+  `r`, and is now `1.414 * sqrt(-r)`. The rule also applies to a factor that is
+  not real for a negative variable: `3 * root(r * ln(r), 3)` stays as written.
+
+- **A product with an odd root of a negative float factor is no longer `NaN`.**
+  With `r` declared `real`, `3 * root(-2.5 * r, 3)` was `NaN` and is now
+  `-4.0716 * root(r, 3)`.
+
 - **`Expand`, `Factor`, `CoefficientList`, `PolynomialDegree` and the other
   operators that rewrite an expression read the value of a call of a function
   whose body is a block, or of a recursive function** (CE-3600). With

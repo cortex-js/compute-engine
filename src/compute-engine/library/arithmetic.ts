@@ -1,4 +1,7 @@
-import { registerBinaryIR, registerNumericServices } from './machine-alternatives.js';
+import {
+  registerBinaryIR,
+  registerNumericServices,
+} from './machine-alternatives.js';
 import { Complex } from 'complex.js';
 import type { BigNum } from '../numerics/types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
@@ -582,6 +585,8 @@ import {
   foldComplexComponents,
 } from '../boxed-expression/canonical-utils.js';
 import { expand } from '../boxed-expression/expand.js';
+import { keepsComplexFactor } from '../boxed-expression/branch-exponents.js';
+import { staticallyTrue } from '../boxed-expression/static-fact.js';
 import {
   isFiniteWhenCounted,
   typeCouldBeNumericTuple,
@@ -16424,7 +16429,15 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // NaN for `~oo`.
           if (isNumber(x) && x.isInfinity === true) return x.sqrt();
 
-          const [c, rest] = x.toNumericValue();
+          let [c, rest] = x.toNumericValue();
+          // A factor that is not a positive number is taken out of the root
+          // only when the rest is not negative. The sign of a negative
+          // factor stays with the rest: √(−2y) is √2·√(−y), not √2·i·√y.
+          if (keepsComplexFactor(c, rest)) return x.sqrt();
+          if (c.sgn() === -1 && !staticallyTrue(rest, (y) => y.isNonNegative)) {
+            c = c.neg();
+            rest = rest.neg();
+          }
           const cSqrt = engine.number(
             c.sqrt(engine.precision).N(engine.precision)
           );
@@ -19104,7 +19117,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 ];
 
 for (const name of ['ElementMax', 'ElementMin'])
-  registerBinaryIR(ARITHMETIC_LIBRARY.find((t) => Object.hasOwn(t, name))!, name);
+  registerBinaryIR(
+    ARITHMETIC_LIBRARY.find((t) => Object.hasOwn(t, name))!,
+    name
+  );
 
 // Record, for each arithmetic operator with a `numericCanonicalHandler`, the
 // fields of its library definition that its canonical form depends on
