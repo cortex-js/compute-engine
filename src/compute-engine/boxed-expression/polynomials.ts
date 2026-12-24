@@ -14,6 +14,7 @@ import {
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
 import { isConstantThatMayBeZero } from './maybe-zero.js';
 import { typeMayHoldMatrix } from './matrix-operand.js';
+import { rewriteWithBinders } from './binders.js';
 import { isCollectionShaped } from '../collection-utils.js';
 
 // Re-export degree functions from leaf module (no circular deps)
@@ -950,11 +951,37 @@ function makeMonic(poly: Expression, variable: string): Expression {
  * Examples:
  * - `cancelCommonFactors((x^2-1)/(x-1), 'x')` → x+1
  * - `cancelCommonFactors((x+1)/(x^2+3x+2), 'x')` → 1/(x+2)
+ *
+ * The polynomial arithmetic makes its symbols by name in the current scope,
+ * where a parameter or a local can have the name of a symbol of `expr`. The
+ * result holds the symbols of `expr`, with their bindings.
  */
 export function cancelCommonFactors(
   expr: Expression,
   variable: string
 ): Expression {
+  const result = cancelFactors(expr, variable);
+  if (result === expr) return expr;
+  const symbols = new Map<string, Expression>();
+  let distinct = true;
+  // The index of a sum in `expr` is not a variable of the polynomials.
+  rewriteWithBinders(expr, (symbol, shadowed) => {
+    if (shadowed?.has(symbol.symbol)) return symbol;
+    const known = symbols.get(symbol.symbol);
+    if (known === undefined) symbols.set(symbol.symbol, symbol);
+    else if (!known.isSame(symbol)) distinct = false;
+    return symbol;
+  });
+  // Two variables of `expr` have one name: the arithmetic took them for one.
+  if (!distinct) return expr;
+  return rewriteWithBinders(result, (symbol, shadowed) => {
+    const own = symbols.get(symbol.symbol);
+    if (own === undefined || shadowed?.has(symbol.symbol)) return symbol;
+    return own.isSame(symbol) ? symbol : own;
+  });
+}
+
+function cancelFactors(expr: Expression, variable: string): Expression {
   if (!isFunction(expr, 'Divide')) return expr;
 
   // An operand that holds a product of sums inside a sum, as `together()`

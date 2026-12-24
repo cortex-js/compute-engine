@@ -69,8 +69,7 @@ import {
   userFunctionLiteral,
   valueDefinitionOfOccurrence,
   withValueShield,
-  shieldedNumericValues,
-  shieldsValue,
+  coefficientValues,
   isOperatorDef,
   isValueDef,
   awaitedOperandOptions,
@@ -14376,29 +14375,20 @@ volumes
           // the limit is computed again with the values in place, on the
           // symbolic and the numeric route: with `G(x) := lim_{t→∞} t/(t+x)`,
           // `G(2)` is 1.
-          const values = shieldedNumericValues(
-            engine,
-            namesToKeep.filter((name) => name !== variable),
-            'formula'
+          const { definitions, valued } = coefficientValues(
+            operand,
+            namesToKeep.filter((name) => name !== variable)
           );
           // A limit for generic values of the parameters is not the limit at
           // a hidden value: `x/(a·x² + 1)` is `x` when `a` is 0.
-          const generic = !shieldsValue(
-            engine,
-            namesToKeep.filter((name) => name !== variable),
-            'formula'
-          );
           const limitAt = (x: Expression): Expression | undefined => {
-            if (values === undefined)
+            if (valued === undefined) {
+              const generic = definitions.size === 0;
               return limitOf(operand, x, numericApproximation, generic);
+            }
             const closedForm = limitOf(operand, x, false, false);
             if (closedForm !== undefined) return closedForm;
-            return limitOf(
-              operand.subs(Object.fromEntries(values)),
-              x,
-              numericApproximation,
-              true
-            );
+            return limitOf(valued, x, numericApproximation, true);
           };
           const limitOf = (
             operand: Expression,
@@ -14505,7 +14495,8 @@ volumes
                 }
                 return undefined;
               },
-              'formula'
+              'formula',
+              definitions
             );
 
           const readsLists = readsParameterList(engine, formula);

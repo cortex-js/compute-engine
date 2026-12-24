@@ -112,6 +112,18 @@
 
 ### Resolved Issues
 
+- **A `limit` no longer reads the value of a local variable or of a parameter in
+  place of a name of the argument of the function around it** (CE-4433). With
+  `function g(p) { let k = 3; limit((p^2 - 9)/(t - 1), t, 1) }`, `g(k*t)` was
+  `18`, and now stays unevaluated, as `g(m*t)` does: the `k` of the argument is
+  not the local. With `limit(p/(p^2/t + 1), t, Infinity)` as the body, `g(k*t)`
+  was `1/3`, and is now `1 / k`. `simplify()` of a quotient with a common factor,
+  such as `k/k^2`, keeps the variable `k` of the quotient where another variable
+  has the name `k`, and it no longer cancels two variables with the same name:
+  with `function h(p) { let k = t^2; D(D(p*u/k, u), t) }`, `h(k*t)` was `1`, and
+  is now `k / t^2`. Not fixed: an integral at a list of points with a parameter
+  that is a list (CE-4431).
+
 - **`Integrate` and `Solve` read the body of a function with a rest parameter**
   (CE-4533). With `h(t, ...r) = t*r[1]`, `integrate(h(x, 2), x)` and
   `solve(h(x, 2) == 8, x)` were `incompatible-type` errors, and are now `x^2`

@@ -285,9 +285,8 @@ CE-4423 (a `limit` in a list of a function literal whose argument has a name of
 the operand, or is a function), CE-4425 (an indefinite integral in a stored list,
 or in a list of a function literal), CE-4427 (the function given to `map`, `reduce`
 or another literal in a calculus operator), CE-4429 (a derivative of an applied
-literal and the parameter of a function given to `map`), CE-4431 (a quotient by a
-local that keeps its name), CE-4433 (a `limit` reads the value of a local that has
-the name of the caller), CE-4417 (a
+literal and the parameter of a function given to `map`), CE-4431 (an integral
+at a list of points with a parameter that is a list), CE-4417 (a
 written `evaluate` below an index or in an applied literal, in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4407 (a literal with several statements in a
@@ -1122,6 +1121,13 @@ of the evaluation (`withValueShield()`, `boxed-expression/utils.ts`;
 `boxed-expression/hidden-values.ts`): a read of the value finds none, the type
 and the assumptions are kept, and nothing is written on the definition, so a
 shield can run inside a type derivation.
+
+A `Limit` also hides the values of the coefficients of its operand, and it puts
+them in place when there is no closed form in the symbols. Each coefficient is
+read through the binding of its occurrence, not by its name
+(`coefficientValues()`, `boxed-expression/utils.ts`): with
+`g(p) = { let k = 3; limit((p^2 - 9)/(t - 1), t, 1) }`, the `k` of `g(k*t)` has
+no value, and the limit stays unevaluated.
 
 ## Rebuilding a scoped node
 
