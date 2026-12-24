@@ -153,6 +153,16 @@
   MathJSON. The answer is still `False` when evaluation gives the expression
   another structure: `isSame(evaluate(x - 1), x - 1)`.
 
+- **In Epsil, a declaration whose initial value always fails gives the cause of
+  the failure** (CE-4365). With `function h(v) { ln(v) }`, the check of
+  `let n: number = h("a")` gave "The value `h("a")` of type `error` is not
+  compatible with the declared type `number`". It now gives "The evaluation of
+  `h("a")` always fails: expected `complex | infinity`, got `string` at `a`".
+  When the cause is not certain before the program runs, for example when the
+  argument is a variable or when two branches of an `if` fail in different ways,
+  the check says that the evaluation can give only an error, and the run also
+  reports the cause.
+
 - **An angle is equal to the same angle converted to or from radians**
   (CE-4309). `15.1 deg == (15.1 deg |> rad)` was `False` and is now `True`, and
   so is `15 deg == quantity(0.2617993877991494, rad)`. The rounding of the

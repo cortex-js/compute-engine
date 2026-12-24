@@ -160,6 +160,7 @@ import {
   offendingValue,
   type ErrorFrameRef,
 } from './error-location.js';
+import { failureCause, type FailureCause } from './failure-cause.js';
 import {
   calleeSlotNames,
   errorIndexCountsWrittenArguments,
@@ -2404,21 +2405,45 @@ function canonicalizationDiagnostics(
           written: m.writtenValue ?? statement,
         })),
       ];
-      for (const { mismatch, written, writtenValue, range } of declarations)
-        diagnostics.push({
+      for (const { mismatch, written, writtenValue, range } of declarations) {
+        const cause = mismatch.failure?.cause;
+        const code =
+          cause === undefined ? 'incompatible-type' : errorCode(cause.error);
+        // The notes describe one call, so there are none when several calls
+        // can give the error.
+        const notes =
+          cause?.frame === undefined
+            ? []
+            : signatureNotes(ce, cause.error, {
+                definitionSites: defSites,
+                primaryRange: range,
+                enclosingFrame: cause.frame,
+                boxedError: cause.boxedError,
+              });
+        const diagnostic: ParsingDiagnostic = {
           severity: 'error',
           message: [
             'static-type-error',
             mismatch.message,
             epsilSnippet(written),
-            'incompatible-type',
+            code,
           ],
-          code: 'incompatible-type',
-          args: mismatch.args,
+          code,
+          ...(cause === undefined
+            ? { args: mismatch.args }
+            : errorArgs(cause.error)),
           range: [range[0], range[1], range[0]],
+          ...(notes.length === 0 ? {} : { notes }),
           // `let p: tuple<real, real> = [1, 2]`.
           ...listForTupleValue(mismatch, writtenValue, source),
-        });
+        };
+        if (mismatch.failure !== undefined)
+          DECLARATION_FAILURES.set(diagnostic, {
+            description:
+              cause === undefined ? undefined : describeError(cause.error),
+          });
+        diagnostics.push(diagnostic);
+      }
       // One diagnostic per distinct problem: every error in a statement shares
       // the statement's range, so identical descriptions would be N copies of
       // the same line.
@@ -5567,7 +5592,29 @@ type DeclaredTypeMismatch = {
   /** For a definite mismatch: the value and the declared type. */
   value?: ReturnType<ComputeEngine['box']>;
   declared?: Type;
+  /** For a value that can give only an error: that error, when it is known.
+   * The diagnostic then has its code and its arguments. */
+  failure?: { cause: FailureCause | undefined };
 };
+
+/** For each diagnostic of a declaration whose value can give only an error,
+ * the description of that error, or `undefined` when it is not known. */
+const DECLARATION_FAILURES = new WeakMap<
+  ParsingDiagnostic,
+  { description: string | undefined }
+>();
+
+/**
+ * For the diagnostic of a declaration whose value can give only an error
+ * (`let n: number = h("a")` with `function h(v) { ln(v) }`): the description
+ * of that error, or `undefined` when the check does not know it.
+ * `undefined` for any other diagnostic.
+ */
+export function declarationFailure(
+  diagnostic: ParsingDiagnostic
+): { description: string | undefined } | undefined {
+  return DECLARATION_FAILURES.get(diagnostic);
+}
 
 /**
  * The per-statement declared-type check: for `let s: string = 42` — a
@@ -5693,6 +5740,20 @@ function declaredTypeMismatch(
     declared.toString(),
     judged.type.toString(),
   ]);
+  // The type `error` says nothing about the failure. A name typed `error` is
+  // not a failure of this statement: the statement that sets it fails.
+  if (valueType.type === 'error' && isFunction(value)) {
+    const cause = failureCause(ce, value, describeError);
+    return {
+      message:
+        cause === undefined
+          ? `The evaluation of ${shown} can give only an error, not a value of the declared type \`${declaredText}\``
+          : `The evaluation of ${shown} always fails: ${describeError(cause.error)}`,
+      provable: true,
+      args: [declaredText, valueText],
+      failure: { cause },
+    };
+  }
   const lead = `The value ${shown} of type \`${valueText}\` is not compatible with the declared type \`${declaredText}\``;
   const hint = unboundSignatureHint(value, declared);
   return {

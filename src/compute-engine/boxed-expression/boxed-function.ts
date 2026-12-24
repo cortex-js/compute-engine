@@ -25296,7 +25296,7 @@ function unindexedCollectionOperandError(
  * the scalar parameter types of the declaration are checked by
  * `declaredScalarConformance`.
  */
-function genericRuntimeConformance(
+export function genericRuntimeConformance(
   ce: ComputeEngine,
   def: BoxedOperatorDefinition | undefined,
   ops: ReadonlyArray<Expression>
