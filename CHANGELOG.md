@@ -2,6 +2,27 @@
 
 ### Resolved Issues
 
+- **`Solve` finds the roots of an equation that applies a function written in
+  place, or a local function in an `if` that is not decided** (CE-4267).
+  `solve((z => z + 5)(x) == 2, x)` stayed unevaluated and is now `[-3]`. With
+  `function g(a) { let f = z => z + a; if q > 0 { solve(f(x) == 2, x) } else { [0] } }`,
+  `g(5)` also gives `[-3]` when `q` gets the value 1 after the call. The same
+  applies to `NSolve`, `Limit`, `Expand`, `Factor` and the polynomial operators:
+  `polynomialGCD((z => z^2 - 1)(x), x - 1, x)` was `1` and is now `x - 1`. A
+  function of several statements still stays unevaluated.
+
+- **`Expand`, `Factor` and the polynomial operators do not copy a random number
+  given to a function** (CE-4267). With `F(z) = z * (z + 1)`,
+  `expand(F(random()))` was `(1 + Random()) * Random()`, which takes two random
+  numbers. A call of a function that reads such an argument more than once now
+  stays as it is.
+
+- **`Expand`, `Factor`, `Limit` and `Solve` no longer give a wrong value for a
+  call of a function with a rest parameter or a `broadcastable` parameter**
+  (CE-4267). With `let F = (...r) => length(r)`, `expand(F([1, 2]))` was `2`, and
+  with `let G = (z: broadcastable<real>) => 7`, `expand(G([1, 2]))` was `7`. The
+  calls now stay as they are, and their values are `1` and `[7, 7]`.
+
 - **A product of 0 and a logarithm, a root or a sum of an infinite value is
   `NaN` when the infinite value is multiplied by a variable** (CE-4345).
   `0 * ln(oo * x)`, `log(x * sec(pi/2), 3) * cos(pi/2)^2` and the same product

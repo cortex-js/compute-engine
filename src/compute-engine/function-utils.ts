@@ -5892,7 +5892,7 @@ function writtenSize(expr: Expression, sizes: Map<Expression, number>): number {
 /** The lazy operators whose value is the same with the call of a function literal
  * in an operand as with the call of the name of the function: they evaluate the
  * operand. Another lazy operator can read the operand as it is written:
- * `Expand(Apply(z ↦ 2z, x))` stays as it is, and `Expand(f(x))` is `2x`. */
+ * `Hold(f(x))` keeps the name `f`. */
 const EVALUATING_OPERATORS: ReadonlySet<string> = new Set([
   ...LOOP_OPERATORS,
   'Add',

@@ -75,8 +75,10 @@ import {
 } from './undecided-juxtaposition.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
 import {
+  functionLiteralArity,
   functionLiteralParameterName,
   isFunctionLiteralParameter,
+  literalMappedParameters,
 } from './function-literal.js';
 import { heldConstantDefinition } from './held-constants.js';
 import {
@@ -1037,6 +1039,11 @@ function reduceTransformerHeads(
  * with `x` assigned `5`, `g(x).evaluate()` is `21`, which would turn
  * `Solve(g(x) = 0, x)` into `Solve(21 = 0, x)`. Beta-reduction substitutes the
  * function *body*, so it never touches the unknown.
+ *
+ * The application of a function literal, `Apply(z ↦ z + 5, x)`, is reduced as
+ * the call of a function with that literal. A call of a local function has
+ * this form when the call is held after the function that declares the local
+ * has ended (in a branch of an `If` whose condition is not decided).
  */
 function betaReduceLambda(
   call: Expression,
@@ -1045,8 +1052,10 @@ function betaReduceLambda(
 ): Expression | undefined {
   if (!isFunction(call)) return undefined;
 
-  const literal = userFunctionLiteral(call);
+  const applied = appliedLiteral(call);
+  const literal = applied ?? userFunctionLiteral(call);
   if (!literal || !isFunction(literal, 'Function')) return undefined;
+  const args = applied === undefined ? call.ops : call.ops.slice(1);
 
   // A free symbol of the body denotes the binding that the body was written
   // against, and a binder that encloses the call in `expr` (the index of a
@@ -1056,8 +1065,9 @@ function betaReduceLambda(
   // which would bind the symbol to the binder: with `g := a ↦ a·k·x` and
   // `k := 2`, `Σ_{k=1}^{3} g(k)` would be `Σ k²·x`. Such a binder is renamed
   // before the walk reaches the call (`renameBinderCapturingCalls()`); when
-  // it is not, the call stays opaque.
-  if (enclosing.size > 0) {
+  // it is not, the call stays opaque. The body of an applied literal is
+  // written under that binder: its free symbol is the variable of the binder.
+  if (applied === undefined && enclosing.size > 0) {
     for (const name of freeSymbolNames(literal))
       if (enclosing.has(name)) return undefined;
   }
@@ -1067,15 +1077,38 @@ function betaReduceLambda(
   // the budget of `inlineLambdaApplications()` is spent (an integral of
   // `r(3)` ran for 11 s and ended with a stack overflow). The call stays
   // opaque, and the algorithm that holds it evaluates it, which stops at the
-  // recursion limit with an error.
-  if (callsFunction(literal.op1, call.operator)) return undefined;
+  // recursion limit with an error. An applied literal has no name to call.
+  if (applied === undefined && callsFunction(literal.op1, call.operator))
+    return undefined;
 
   // `Function(body, param₁, …)`. Decline on an arity mismatch: that is the
   // broadcast/partial-application path, which has its own semantics. A
   // function with no parameter called with no argument (`f := () ↦ 3x²`,
   // `f()`) is inlined as its body.
   const params = literal.ops.slice(1);
-  if (params.length !== call.nops) return undefined;
+  if (params.length !== args.length) return undefined;
+  // A rest parameter holds the list of its arguments: with `g := (...r) ↦ r`,
+  // `g(3)` is `[3]`.
+  if (functionLiteralArity(literal).variadic) return undefined;
+  // The error of an argument is the value of the call, also when the body does
+  // not read the parameter.
+  if (args.some((arg) => !arg.isValid)) return undefined;
+  // A call maps a parameter declared `broadcastable<T>` over a list: with
+  // `g := (z: broadcastable<real>) ↦ 7`, `g([1, 2])` is `[7, 7]`. The call is
+  // inlined only for an argument that is read as a scalar: a call of type
+  // `number | list<number>` can give a list, and so can the parameter of an
+  // enclosing function.
+  const maps = literalMappedParameters(literal.type.type);
+  if (
+    maps !== undefined &&
+    args.some(
+      (arg, i) =>
+        maps(i) &&
+        !arg.type.matches('scalar') &&
+        (!isScalarArithmetic(arg) || capturedUnder(arg, enclosing))
+    )
+  )
+    return undefined;
 
   const substitution: Record<string, Expression> = {};
   for (let i = 0; i < params.length; i++) {
@@ -1083,7 +1116,7 @@ function betaReduceLambda(
     // a typed function literal (`(x: real) ↦ …`) inlines like a bare one.
     const name = functionLiteralParameterName(params[i]);
     if (!name) return undefined;
-    substitution[name] = call.ops[i];
+    substitution[name] = args[i];
   }
 
   // Canonicalization wraps a lambda body in a `Block`. A single-statement
@@ -1099,6 +1132,13 @@ function betaReduceLambda(
   // for `Typed`: the value is used, as `D` does (`partialFromFunctionLiteral()`
   // in `symbolic/derivative.ts`).
   if (isFunction(body, 'Typed')) body = body.op1;
+
+  // A call evaluates each argument once. An argument with an effect is
+  // inlined only when the body also evaluates it once: with
+  // `g := z ↦ z·(z + 1)`, the body inlined for `g(Random())` would take two
+  // random numbers.
+  for (const [name, arg] of Object.entries(substitution))
+    if (hasDefinedEffect(arg) && !readsOnce(body, name)) return undefined;
 
   // A parameter name that a binder inside the body binds again: decline
   // (leave the application opaque).
@@ -1149,6 +1189,39 @@ function betaReduceLambda(
   if (callsAnyOf(body, new Set(Object.keys(substitution)))) return undefined;
 
   return subsIfCaptureFree(body, substitution);
+}
+
+/** Whether `body` reads the name `name` at one place, outside an operator that
+ * can evaluate its operand several times: one that binds names (a `Sum`, a
+ * function literal), a lazy collection (`Repeat`), or a lazy operator that is
+ * not arithmetic. A lazy operator can also never evaluate it (`If`). */
+function readsOnce(body: Expression, name: string): boolean {
+  let count = 0;
+  const visit = (e: Expression): void => {
+    if (count > 1) return;
+    if (isSymbol(e, name)) count += 1;
+    else if (isFunction(e) && e._numericStore === undefined) {
+      const def = e.operatorDefinition;
+      const repeats =
+        boundVariableNames(e).length > 0 ||
+        def?.collection?.isLazy !== undefined ||
+        (def?.lazy === true && !SCALAR_ARITHMETIC_HEADS.has(e.operator));
+      if (repeats && e.has(name)) count = 2;
+      else e.ops.forEach(visit);
+    } else if (isDictionaryNode(e) && e.has(name)) count = 2;
+  };
+  visit(body);
+  return count === 1;
+}
+
+/** The function literal that `call` applies when `call` is the library
+ * `Apply` of a literal (`Apply(z ↦ z + 5, x)`), or `undefined`. */
+function appliedLiteral(call: Expression): Expression | undefined {
+  return isFunction(call, 'Apply') &&
+    isFunction(call.op1, 'Function') &&
+    isLibraryOperator(call)
+    ? call.op1
+    : undefined;
 }
 
 /**
@@ -1969,7 +2042,12 @@ export function inlineLambdaApplications(
         inlineLambdaApplications(op, budget, names)
       );
   if (inlined.every((op, i) => op === ops[i])) return expr;
-  return rebuildCall(expr, inlined);
+  const rebuilt = rebuildCall(expr, inlined);
+  // The function that the call applies was itself a call, now replaced by a
+  // literal: with `pick := () ↦ (z ↦ z²)`, `pick()(x)` is `Apply(z ↦ z², x)`.
+  return inlined[0] !== ops[0] && appliedLiteral(rebuilt) !== undefined
+    ? inlineLambdaApplications(rebuilt, budget, enclosing)
+    : rebuilt;
 }
 
 /**

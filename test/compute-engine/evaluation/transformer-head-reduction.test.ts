@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import '../../utils'; // For snapshot serializers
 
 // A structural algorithm that holds its expression operand (Solve, Integrate,
@@ -153,7 +154,11 @@ describe('Transformer-head reduction in hold operators', () => {
     test('an integral reads the local of the block', () => {
       const e = ce.box([
         'Integrate',
-        ['Multiply', 'x', ['Evaluate', block(['Expand', ['Multiply', 2, 'a']])]],
+        [
+          'Multiply',
+          'x',
+          ['Evaluate', block(['Expand', ['Multiply', 2, 'a']])],
+        ],
         'x',
       ]);
       expect(e.evaluate().json).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
@@ -215,7 +220,12 @@ describe('Transformer-head reduction in hold operators', () => {
           'x',
           [
             'Block',
-            ['Declare', 'u', "'integer'", ['Evaluate', ['Expand', ['Multiply', 2, 't']]]],
+            [
+              'Declare',
+              'u',
+              "'integer'",
+              ['Evaluate', ['Expand', ['Multiply', 2, 't']]],
+            ],
             'u',
           ],
         ],
@@ -243,5 +253,162 @@ describe('Transformer-head reduction in hold operators', () => {
         ['Multiply', 14, 'x'],
       ]);
     });
+  });
+});
+
+describe('CE-4267: an operator that holds a formula applies a function literal in it', () => {
+  const run = (src: string) => {
+    const engine = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(engine, src);
+    expect(diagnostics ?? []).toEqual([]);
+    return { engine, value: value! };
+  };
+
+  // `q` gets a value after the call: the branch is held when the call ends, and
+  // it holds the literal in place of the name of the local function.
+  test.each([
+    [
+      'a local function',
+      'function g(a) { let f = z => z + a; if q > 0 { solve(f(x) == 2, x) } else { [0] } }\ng(5)',
+    ],
+    [
+      'a function given as an argument',
+      'function g(f) { if q > 0 { solve(f(x) == 2, x) } else { [0] } }\ng(z => z + 5)',
+    ],
+  ])('Solve in an undecided If calls %s', (_, src) => {
+    const { engine, value } = run(src);
+    expect(value.operator).toBe('If');
+    engine.assign('q', 1);
+    expect(value.evaluate().toString()).toBe('[-3]');
+    expect(run(`let q = 1\n${src}`).value.toString()).toBe('[-3]');
+  });
+
+  test.each([
+    ['solve(F(x) == 4, x)', 'z => z^2', '[2,-2]'],
+    ['solve(F(F(x)) == 9, x)', 'z => z + 2', '[5]'],
+    ['solve(F(2x) == 2, x)', 'x => x + 5', '[-3/2]'],
+    ['solve(F(1) == 2, x)', 'z => z + x', '[1]'],
+    ['solve(F(x, x + 1) == 3, x)', '(a, b) => a + b', '[1]'],
+    ['solve([F(x) == 4, x - y == 2], [x, y])', 'z => z + y', '[(3, 1)]'],
+    ['nSolve(F(x) == 1, x)', 'z => 2z', '[0.5]'],
+    ['expand(F(x + 1))', 'z => z^2', 'x^2 + 2x + 1'],
+    ['factor(F(x))', 'z => z^2 - 1', '(x - 1) * (x + 1)'],
+    ['polynomialDegree(F(x), x)', 'z => z^2 - 1', '2'],
+    ['polynomialGCD(F(x), x - 1, x)', 'z => z^2 - 1', 'x - 1'],
+    ['limit(F(x), x, 0)', 'z => sin(z) / z', '1'],
+  ])('%s with F = %s is the same by name and in place', (src, f, expected) => {
+    const named = run(`let F = ${f}\n${src}`).value;
+    const applied = run(src.replaceAll('F(', `(${f})(`)).value;
+    expect(named.toString()).toBe(expected);
+    expect(applied.toString()).toBe(expected);
+  });
+
+  test('a function that a call returns is applied', () => {
+    expect(
+      run(
+        'let pick = () => (z => z^2)\nsolve(pick()(x) == 4, x)'
+      ).value.toString()
+    ).toBe('[2,-2]');
+  });
+
+  test('the index of a sum is the index in a literal written in the sum', () => {
+    const src = 'expand(sum((z => z * k)(x), k, 1, 3))';
+    const { value } = run(`let k = 10\n${src}`);
+    expect(value.evaluate().simplify().toString()).toBe('6x');
+    // The function `F` is written outside the sum: it reads the variable `k`.
+    const named = run(
+      'let k = 10\nlet F = z => z * k\nexpand(sum(F(x), k, 1, 3))'
+    );
+    expect(named.value.evaluate().simplify().toString()).toBe('30x');
+  });
+
+  test.each([
+    ['of several statements', '(z => { let k = 2; k * z })(x) == 6'],
+    ['with another number of arguments', '((a, b) => a * b)(x) == 4'],
+  ])('a literal %s stays, and Solve gives no answer', (_, equation) => {
+    expect(run(`solve(${equation}, x)`).value.operator).toBe('Solve');
+  });
+
+  // The body reads its parameter twice, and the call evaluates the argument
+  // once.
+  test.each([
+    ['in place', 'expand((z => z * (z + 1))(random()))'],
+    ['by name', 'let F = z => z * (z + 1)\nexpand(F(random()))'],
+    [
+      'in an operator that evaluates it for each element',
+      'let F = z => repeat(z, 3)\nexpand(F(random()))',
+    ],
+  ])('an argument with an effect is not copied, %s', (_, src) => {
+    const text = run(src).value.toString();
+    expect(text.match(/Random\(\)/g)).toHaveLength(1);
+    expect(text).not.toMatch(/Repeat/);
+  });
+
+  test('an argument with an effect that the body reads once is put in place', () => {
+    const src = 'let F = z => z + 1\npolynomialDegree(F(random() * x), x)';
+    expect(run(src).value.toString()).toBe('1');
+  });
+
+  // The value of the call is not the body with the argument in place of the
+  // parameter.
+  test.each([
+    ['a rest parameter', '(...r) => length(r)', '[1, 2]', '1'],
+    [
+      'a rest parameter after another',
+      '(a, ...r) => a + length(r)',
+      '3, [1, 2]',
+      '4',
+    ],
+    [
+      'a mapped parameter',
+      '(z: broadcastable<number>) => 7',
+      '[1, 2]',
+      '[7,7]',
+    ],
+  ])('a literal with %s is not inlined', (_, f, args, expected) => {
+    expect(run(`(${f})(${args})`).value.toString()).toBe(expected);
+    for (const src of [
+      `expand((${f})(${args}))`,
+      `let F = ${f}\nexpand(F(${args}))`,
+    ])
+      expect(run(src).value.evaluate().toString()).toBe(expected);
+  });
+
+  test('a mapped parameter is not inlined for a call that can give a list', () => {
+    const engine = new ComputeEngine();
+    engine.declare('Pick', {
+      signature: '(number) -> number | list<number>',
+      evaluate: () => engine.box(['List', 1, 2]),
+    });
+    const f = ['Function', 7, ['Typed', 'z', "'broadcastable<any>'"]];
+    const applied = ['Apply', f, ['Pick', 'x']];
+    const value = engine.box(['Expand', applied] as any).evaluate();
+    expect(value.evaluate().toString()).toBe('[7,7]');
+  });
+
+  test('a mapped parameter is not inlined for the parameter of a function', () => {
+    const f = 't => ((z: broadcastable<any>) => 7)(t)';
+    expect(run(`(${f})([1, 2])`).value.toString()).toBe('[7,7]');
+    expect(run(`expand(${f})([1, 2])`).value.evaluate().toString()).toBe(
+      '[7,7]'
+    );
+  });
+
+  test('a formula in place of a mapped parameter is inlined', () => {
+    const src = 'expand(((z: broadcastable<real>) => z^2)(x + 1))';
+    expect(run(src).value.toString()).toBe('x^2 + 2x + 1');
+  });
+
+  test('an argument with an effect is not moved into a branch', () => {
+    const src = 'expand((z => if q > 0 { z } else { 0 })(random()))';
+    expect(run(src).value.operator).toBe('Apply');
+  });
+
+  test('the error of an argument is not lost', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'solve(x == ((z: string) => 5)(3), x)'
+    );
+    expect(value!.isValid).toBe(false);
   });
 });
