@@ -509,6 +509,196 @@ describe('CE-4214: a function literal that the operand of a calculus operator ap
   });
 });
 
+describe('CE-4417: a written evaluate below an index in a calculus operator', () => {
+  test('the witnesses', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { D(sum(t*evaluate(p), (x, 1, 2)), t) }',
+        'print(g(t*x))',
+        'function e(p) { limit((j => j*t*evaluate(p))(3), t, 2) }',
+        'print(e(t))',
+        'function d(p) { D(t => evaluate(p)*t, j) }',
+        'print(d(t*j))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['4t * x', '12', 't * t_1']);
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns.
+  test.each([
+    ['D(sum(t*evaluate(p), (x, 1, 2)), t)', 't*x', '4t * x'],
+    ['D(sum(t*x*evaluate(p), (x, 1, 2)), t)', 't*x', '6t * x'],
+    ['D(sum(t*evaluate(p + 1), (x, 1, 2)), t)', 't*x', '4t * x + 2'],
+    ['D(sum(t*x*evaluate(p)*p, (x, 1, 2)), t)', 'x', '3x^2'],
+    ['D(product(t*evaluate(p), (x, 1, 2)), t)', 'x', '2t * x^2'],
+    ['integrate(sum(j*evaluate(p), (x, 1, 2)), (j, 0, 1))', 'x', 'x'],
+    ['limit(t => sum(evaluate(p)*t, (x, 1, 2)), 2)', 't*x', '8x'],
+    ['jacobianMatrix(sum(y*evaluate(p), (x, 1, 2)), [y])', 'x', '[2x]'],
+    ['D(t => evaluate(p)*t, j)', 't*j', 't * "t_1"'],
+    // A bound is outside the scope of the index.
+    ['D(sum(integrate(t*s, (s, 0, evaluate(p))), (x, 1, 2)), t)', 'x', 'x^2'],
+    // The literal that the operand applies.
+    ['limit((j => j*t*evaluate(p))(3), t, 2)', 't', '12'],
+    ['limit((j => j*t*evaluate(p))(3), t, 2)', 't*j', '12j'],
+    ['limit(3 |> (j => j*t*evaluate(p)), t, 2)', 't*j', '12j'],
+    ['limit((() => t*evaluate(p))(), t, 2)', 't', '4'],
+    ['D((j => j*t*evaluate(p)*p)(3), t)', 't*j', '9j^2 * t^2'],
+    [
+      'D((j => sum(x*j*t*evaluate(p), (x, 1, 2)))(3), t)',
+      't*x*j',
+      '18j * t * x',
+    ],
+    // The argument has no name of an index.
+    ['D(sum(t*evaluate(p), (x, 1, 2)), t)', '5', '10'],
+    // A quotation that the program releases is syntax.
+    ['D(sum(t*ReleaseHold(p), (x, 1, 2)), t)', 'Hold(x)', '3'],
+    // The operand reads the index and a value with the same name.
+    ['D(sum(t*evaluate(p + x), (x, 1, 2)), t)', 'x', '2x + 3'],
+    ['D(sum(t*evaluate(p*x), (x, 1, 2)), t)', 't*x', '6t * x'],
+    [
+      'D(sum(t*evaluate(p + x), (x, 1, 2)), t)',
+      'x + x_1',
+      '2x + 2 * "x_1" + 3',
+    ],
+    // An index that an `evaluate` supplies, and another index with its name.
+    [
+      'D(sum(t*x, (evaluate(p), 1, 2)) + sum(t*evaluate(p), (x, 1, 2)), t)',
+      'x',
+      '2x + 3',
+    ],
+    // The initializer of a local reads the parameter that the local hides.
+    ['limit(3 |> (j => { let p = evaluate(p); j*t*p }), t, 2)', 't', '12'],
+    ['D(sum(t*evaluate(2*ReleaseHold(p)), (x, 1, 2)), t)', 'Hold(t*x)', '12t'],
+    // A record.
+    ['D(sum(t*evaluate(p.a), (x, 1, 2)), t)', '{a: t*x}', '4t * x'],
+    // A block with a local that the `evaluate` does not read.
+    [
+      'limit(t => { let u = 3; t*u*sum(evaluate(p*m), (m, 1, 2)) }, 2)',
+      't',
+      '36',
+    ],
+    // The name of a function that the argument calls.
+    ['D((f => f(t)*evaluate(p))(x => x^2), t)', 'f(3)', '2t * f(3)'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  // A name of the formula: the index binds it.
+  test.each([
+    ['D(sum(t*evaluate(x), (x, 1, 2)), t)', '3'],
+    ['D(sum(t*ReleaseHold(Hold(x)), (x, 1, 2)), t)', '3'],
+    ['let q = Hold(x*t)\nD(sum(ReleaseHold(q), (x, 1, 2)), t)', '3'],
+    ['let nm = "x"\nD(sum(t*evaluate(symbol(nm)), (x, 1, 2)), t)', '3'],
+    ['function g(p) { D(sum(t*x, (evaluate(p), 1, 2)), t) }\ng(x)', '3'],
+    [
+      'function g(p) { D(sum(t*x*evaluate(p), (evaluate(p), 1, 2)), t) }\ng(x)',
+      '5',
+    ],
+    // The parameter of the function and the index have the same name.
+    ['function g(x) { D(sum(t*evaluate(x), (x, 1, 2)), t) }\ng(t*x)', '4t * x'],
+    // The value of a variable of the program is read in place.
+    ['let a = x\nD(sum(t*evaluate(a), (x, 1, 2)), t)', '3'],
+    ['let x = 5\nD(sum(t*evaluate(x), (x, 1, 2)), t)', '10'],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  // The value during the call and the value that leaves it are the same.
+  test.each([
+    // A parameter has the name of the index.
+    ['function g(p, x) { B }\ng(x, 7)', '2x + 14'],
+    // The variable `x` of the program has a value.
+    ['let x = 5\nhold g(p) = B\ng(x)', '20'],
+  ])('%s', (source, expected) => {
+    const body = 'D(sum(t*evaluate(p + x), (x, 1, 2)), t)';
+    expect(run(source.replace('B', body))).toBe(expected);
+    expect(run(source.replace('B', `[${body} for i in 1..1]`))).toBe(
+      `[${expected}]`
+    );
+  });
+
+  test('a released quotation next to a parameter', () => {
+    expect(
+      run(
+        'let q = Hold(1)\nfunction g(p) { D(sum(t*evaluate(p + ReleaseHold(q)), (x, 1, 2)), t) }\ng(x)'
+      )
+    ).toBe('2x + 2');
+  });
+
+  // It reads a name that the literal binds, not the one of the program.
+  test.each([
+    ['let j = 9\nlimit((j => t*evaluate(j))(3), t, 2)', '6'],
+    ['let u = 9\nlimit((j => { let u = j; t*evaluate(u) })(3), t, 2)', '6'],
+    ['let u = 9\nlimit(3 |> (j => { let u = j; t*evaluate(u) }), t, 2)', '6'],
+    [
+      'let x = 9\nlimit(3 |> (j => sum(j*t*evaluate(x), (x, 1, 2))), t, 2)',
+      '18',
+    ],
+    ['let k = 9\nlimit((j => match j { k => evaluate(k)*t })(3), t, 2)', '6'],
+    [
+      'let k = 9\nintegrate((j => match j { k => evaluate(k)*t })(3), (t, 0, 1))',
+      '3/2',
+    ],
+    [
+      'let k = 9\nlimit((j => if let k: number = j { t*evaluate(k) } else { t })(3), t, 2)',
+      '6',
+    ],
+    [
+      'function g(p) { limit((j => match j { k => k*t*evaluate(p) })(3), t, 2) }\ng(k)',
+      '6k',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a name that the literal assigns is not read before', () => {
+    expect(
+      run('let k = 1\nlimit((j => { k = j; t*evaluate(k) })(3), t, 2)')
+    ).toContain('Evaluate(k)');
+  });
+
+  test('a quotation keeps an evaluate in an applied literal', () => {
+    expect(
+      run('function g(p) { ReleaseHold(Hold((j => j*evaluate(p))(3))) }\ng(j)')
+    ).toBe('3j');
+  });
+
+  test('each occurrence runs once', () => {
+    const source = (body: string) =>
+      `let n = 0\nfunction h() scope { n = n + 1; n }\n[${body}, n]`;
+    const sum = 'sum(t*evaluate(h()) + t^2*evaluate(h()), (x, 1, 2))';
+    expect(run(source(`D(${sum}, t)`))).toBe('[8t + 2,2]');
+    expect(run(source('limit((j => j*t*evaluate(h()))(3), t, 2)'))).toBe(
+      '[6,1]'
+    );
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function g(p) { D(sum(t*evaluate(p), (x, 1, 2)), t) }\ng(t*x)'
+    );
+    expect(value!.toString()).toBe('4t * x');
+  });
+});
+
 describe('CE-4407: a block of several statements in a calculus operator', () => {
   test('the witness', () => {
     const lines: string[] = [];

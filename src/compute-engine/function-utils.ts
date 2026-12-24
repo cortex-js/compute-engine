@@ -298,7 +298,10 @@ import {
 import { isTestedAtRead } from './boxed-expression/store-admission.js';
 import { effectsOf } from './boxed-expression/effects-of.js';
 import { readsOtherBindings } from './boxed-expression/names-read.js';
-import { isOperatorDef } from './boxed-expression/definition-guards.js';
+import {
+  isOperatorDef,
+  isValueDef,
+} from './boxed-expression/definition-guards.js';
 import { releaseKeptEagerSourceValues } from './boxed-expression/eager-source-values.js';
 import {
   asyncEvaluationOf,
@@ -5847,7 +5850,8 @@ export function snapshotRunVariables(
               {
                 form: 'raw',
               }
-            )
+            ),
+            arg.canonical
           );
         }
         return snapshotValue(request);
@@ -9498,6 +9502,20 @@ function formulaNameSymbol(
   );
 }
 
+/** Whether `name`, written in the formula of the calculus node `node`, has a
+ * value: as a parameter or a local (`formulaNameSymbol()`), or as a variable of
+ * the program. */
+function formulaNameHasValue(node: Expression, name: string): boolean {
+  const symbol = formulaNameSymbol(node, name);
+  if (symbol) return symbol.value !== undefined;
+  const from = writtenScope(node) ?? node.engine.context.lexicalScope;
+  for (let scope: Scope | null = from; scope; scope = scope.parent) {
+    const found = scope.bindings.get(name);
+    if (found) return isValueDef(found) && found.value.value !== undefined;
+  }
+  return false;
+}
+
 /** The parameter, the local or the variable of a binder that `name` denotes
  * in the scope `from`, as a symbol bound to it; `undefined` when the name
  * denotes anything else. */
@@ -9579,8 +9597,19 @@ function closeFormula(
   // would capture a name of a value put below it.
   const withFreeIndexes = (raw: readonly Expression[]): Expression => {
     const own = formulaReadNames(head, raw);
-    return renameCapturingIndexes(head, raw, (param) =>
-      isSymbol(param) && own.has(param.symbol) ? undefined : nestedValue(param)
+    return renameCapturingIndexes(
+      head,
+      raw,
+      (param) =>
+        isSymbol(param) && own.has(param.symbol)
+          ? undefined
+          : nestedValue(param),
+      undefined,
+      {
+        localValue: (name) =>
+          nestedValue(ce.symbol(name, { canonical: false })),
+        hasValue: (name) => formulaNameHasValue(node, name),
+      }
     );
   };
   const template = parameterFormula(node);
@@ -9588,7 +9617,7 @@ function closeFormula(
     const variables = formulaReadNames(head, template.raw);
     let changed = false;
     const opened = withFreeIndexes(template.raw);
-    const body = quotationRequests(opened, 'construct', (request) => {
+    const insert = (request: Expression & FunctionInterface): Expression => {
       const param = quotationArgument(request);
       if (!isSymbol(param) || shadowed?.has(param.symbol)) return request;
       const value = valueOf(param);
@@ -9596,7 +9625,9 @@ function closeFormula(
         return request;
       changed = true;
       return value;
-    }).next().value as Expression;
+    };
+    const body = quotationRequests(opened, 'construct', insert, true).next()
+      .value as Expression;
     const rest = template.raw.slice(1);
     const spliced = spliceNestedFormulas(head, [body, ...rest], nestedValue);
     if (changed || spliced !== body)
@@ -9680,7 +9711,7 @@ function closeFormula(
     // The name supplies the formula, as a request does.
     formula = keepRequest(formula);
   } else if (bind) {
-    formula = quotationRequests(formula, 'construct', keepRequest).next()
+    formula = quotationRequests(formula, 'construct', keepRequest, true).next()
       .value as Expression;
     formula = rewriteWithBinders(
       formula,

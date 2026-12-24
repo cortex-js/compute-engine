@@ -126,6 +126,24 @@
 
 ### Resolved Issues
 
+- **The index of a `sum`, and the parameter of a function literal, no longer
+  capture a name of the value of a written `evaluate(...)` in a calculus
+  operator** (CE-4417). With
+  `function g(p) { D(sum(t*evaluate(p), (x, 1, 2)), t) }`, `g(t*x)` was `6t` and is
+  now `4t * x`, as with `t*p`. With
+  `function d(p) { D(t => evaluate(p)*t, j) }`, `d(t*j)` was `t^2` and is now
+  `t * t_1`. An `evaluate(...)` in a literal that the operand applies gives its
+  value to the operator: with
+  `function e(p) { limit((j => j*t*evaluate(p))(3), t, 2) }`, `e(t)` was `6t` and is
+  now 12. A name that the `evaluate` writes itself, and a name in the value of a
+  variable of the program, is still the index:
+  `D(sum(t*evaluate(x), (x, 1, 2)), t)` is 3. Not fixed: an `evaluate(...)` in a
+  calculus operator inside another one (CE-4765), one that reads the parameter of
+  the literal and an argument of the function around it (CE-4767), one in a
+  literal that the operand of `nIntegrate` applies (CE-4769), one that calls a
+  local function (CE-4771), one that gets the name of the index both from the
+  argument and from a variable of the program (CE-4773), and one that reads a
+  local of a block in the operand (CE-4775).
 - **A derivative or an integral has the elements of a list that the function
   around it gets as its argument** (CE-4411). With `function g(p) { D(j => p, j) }`,
   `g([1, 2])` was 0 and is now `[0,0]`. With `function h(p) { D(j => p*j) }`,
@@ -147,8 +165,8 @@
   `function s(p) { solve(j => p*j == 4, j) }`, `s(j)` is `solve(j => j*j == 4, j)`.
   Not fixed: a literal whose parameter has the name of a parameter of the function
   around it: with `function f(p, t) { D(t => p*t, j) }`, `f(j, 7)` is 7, not `t`
-  (CE-4749), a literal that calls a function whose body has the name of the
-  parameter (CE-4747), and a written `evaluate(p)` in the literal (CE-4417).
+  (CE-4749), and a literal that calls a function whose body has the name of the
+  parameter (CE-4747).
 - **A `limit`, a derivative or an integral of a function literal with several
   statements reads the argument of the function around it in the variable of the
   operator** (CE-4407). With

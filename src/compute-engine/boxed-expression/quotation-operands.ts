@@ -149,7 +149,7 @@ export function* formulaReads(
   references: boolean
 ): Iterable<Expression> {
   const body = ops[start];
-  if (pending && body) yield* activeReads([body], 0);
+  if (pending && body) yield* activeReads([body], 0, true);
   if (
     pending &&
     isSymbol(body) &&
@@ -290,10 +290,16 @@ function replacementReads(
 
 function* activeReads(
   operands: readonly Expression[],
-  start: number
+  start: number,
+  inFormula = false
 ): Iterable<Expression> {
   for (let i = start; i < operands.length; i++) {
-    for (const request of quotationRequests(operands[i], 'scan'))
-      yield quotationArgument(request);
+    const requests = quotationRequests(
+      operands[i],
+      'scan',
+      undefined,
+      inFormula
+    );
+    for (const request of requests) yield quotationArgument(request);
   }
 }

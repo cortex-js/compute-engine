@@ -85,9 +85,16 @@ export function preserveConstruction(
   source: Expression,
   copy: Expression
 ): void {
-  if (source.operator === copy.operator && constructed.has(source))
-    constructed.add(copy);
+  if (source.operator !== copy.operator) return;
+  if (constructed.has(source)) constructed.add(copy);
+  const names = suppliedNames.get(source);
+  if (names && !suppliedNames.has(copy)) suppliedNames.set(copy, names);
 }
+
+/** The names that a call put in the operand of a request with the value of a
+ * parameter or of a local (`captureFormulaRequest()`). They are names of the
+ * caller. */
+const suppliedNames = new WeakMap<Expression, ReadonlySet<string>>();
 
 /** Positions owned by an inner quotation. Control flow alone (If, Loop)
  * does not introduce a quotation. Indices exclude a qualified callee. */
@@ -288,22 +295,103 @@ type Frame = {
   active: boolean;
   /** For a node in a function literal that the formula applies
    * (`appliedLiteral()`), the names for which a written escape is not a request
-   * and runs when the literal is applied: `'all'` in the literal of an `Apply`,
-   * and the parameters in the literal of a `Pipe`. The reads of the parameters
-   * of the enclosing function are requests in both. */
+   * and runs when the literal is applied: `'all'`, or the names that are bound
+   * between the literal and the node (`requestsBelow()`). The reads of the
+   * parameters of the enclosing function are requests in both. */
   notRequested: ReadonlySet<string> | 'all';
   next: number;
   requests: number;
   changed?: Expression[];
 };
 
+/**
+ * `Frame.notRequested` in operand `i` of `call`, from the value `around` that it
+ * has in `call`.
+ *
+ * In the formula of a calculus operator (`inFormula`), an escape in an applied
+ * literal is a request unless it reads a name that the literal binds or assigns:
+ * `renameCapturingIndexes()` keeps the names that the literal binds and the names
+ * of the value apart. In a quotation nothing does, so an escape in the literal of
+ * an `Apply` is not a request there. Neither is one below a binder whose names are
+ * not renamed: a capture of a `MatchCase`, or the parameter of a literal that is
+ * the operand of another operator.
+ */
+function requestsBelow(
+  call: Call,
+  i: number,
+  around: Frame['notRequested'],
+  inFormula: boolean
+): Frame['notRequested'] {
+  if (around === 'all') return around;
+  const operand = call.ops[i];
+  const literal = appliedLiteral(call);
+  if (literal && operand === literal) {
+    if (!inFormula && call.operator === 'Apply') return 'all';
+    const names = new Set([...around, ...literalParameters(literal)]);
+    if (inFormula) for (const name of assignedNames(literal)) names.add(name);
+    return names;
+  }
+  if (!inFormula || around === NO_NAMES || call.operator === 'Function')
+    return around;
+  if (isFunction(operand, 'Function')) return 'all';
+  // The visited operands of a calculus operator are outside the scope of its
+  // variables (`formulaPositions()`).
+  if (isFormulaHead(call.operator) || call.operator === 'Declare')
+    return around;
+  // The block can be canonical: a value that leaves the call is a copy.
+  if (isFunction(call, 'Block') && isLibraryOperator(call)) {
+    const statement = typedStatement(operand);
+    const locals = rawBlockLocals(call);
+    // An initializer reads the names around the block (`blockParts()`).
+    if (
+      isFunction(statement, 'Declare') &&
+      declarationReadsOuterNames(statement.ops)
+    )
+      for (const name of statementDeclaredNames(statement)) locals.delete(name);
+    return withNames(around, locals);
+  }
+  const binders = declaredBinders(call);
+  if (!binders) return around;
+  const names = namesInOperand(call, i, binders);
+  const own = ownIndexClauseAt(call, i, binders);
+  if (
+    own &&
+    isFunction(operand) &&
+    operand.ops.every((_, j) => j === 0 || own.outside(j))
+  )
+    for (const name of own.names) names.delete(name);
+  const renamable = renamableIndexes(call);
+  if ([...names].some((name) => !renamable.includes(name))) return 'all';
+  return withNames(around, names);
+}
+
+/** Whether the request `request` reads one of `names`, the names that are bound
+ * around it. A name of a value that a call put in it is a name of the caller. */
+function requestReads(request: Call, names: ReadonlySet<string>): boolean {
+  if (names.size === 0) return false;
+  const supplied = suppliedNames.get(request);
+  return request.has([...names].filter((name) => !supplied?.has(name)));
+}
+
+/** The syntax that the value `value` of `request` puts in the formula: the
+ * content of a quotation that `ReleaseHold` releases, or the value. */
+export function insertedSyntax(request: Call, value: Expression): Expression {
+  return quotationOperator(request) === 'ReleaseHold' &&
+    isFunction(value, 'Hold') &&
+    isLibraryOperator(value)
+    ? value.op1
+    : value;
+}
+
 /** Walk original occurrences in order. Sending no value scans for effects.
  * Only copy the path to an insertion. A yielded subtree is never revisited.
- * An explicit stack also handles very deep held syntax. */
+ * An explicit stack also handles very deep held syntax. `inFormula` is true for
+ * the formula of a calculus operator (`requestsBelow()`). */
 export function* quotationRequests(
   body: Expression,
   mode: 'construct' | 'scan' | 'store' = 'construct',
-  rewrite?: (request: Call) => Expression
+  rewrite?: (request: Call) => Expression,
+  inFormula = false
 ): Generator<Call, Expression, Expression | undefined> {
   const stack: Frame[] = [];
   // Shared syntax can represent exponentially many paths. During execution
@@ -351,20 +439,13 @@ export function* quotationRequests(
       if (
         (op === 'Evaluate' || op === 'ReleaseHold') &&
         (parameterPaths.has(node) ||
-          (notRequested !== 'all' &&
-            (notRequested.size === 0 || !node.has([...notRequested]))))
+          (notRequested !== 'all' && !requestReads(node, notRequested)))
       ) {
         requests++;
         if (rewrite) node = rewrite(node);
         else {
           const value = yield node;
-          if (value !== undefined)
-            node =
-              op === 'ReleaseHold' &&
-              isFunction(value, 'Hold') &&
-              isLibraryOperator(value)
-                ? value.op1
-                : value;
+          if (value !== undefined) node = insertedSyntax(node, value);
         }
       } else if (node.nops > 0) {
         const visit =
@@ -409,13 +490,12 @@ export function* quotationRequests(
           continue;
         }
         active = position === true;
-        notRequested = frame.notRequested;
-        const literal = appliedLiteral(call);
-        if (literal && node === literal && notRequested !== 'all')
-          notRequested =
-            call.operator === 'Apply'
-              ? 'all'
-              : new Set([...notRequested, ...literalParameters(literal)]);
+        notRequested = requestsBelow(
+          call,
+          frame.next - 1,
+          frame.notRequested,
+          inFormula
+        );
         break;
       }
       stack.pop();
@@ -435,8 +515,13 @@ export function* quotationRequests(
 
 const bounds: Visit = (i) => i > 0;
 
-export function hasQuotationRequests(body: Expression): boolean {
-  return !quotationRequests(body, 'scan').next().done;
+/** `inFormula` is true for the formula of a calculus operator
+ * (`requestsBelow()`). */
+export function hasQuotationRequests(
+  body: Expression,
+  inFormula = false
+): boolean {
+  return !quotationRequests(body, 'scan', undefined, inFormula).next().done;
 }
 
 export function quotationArgument(request: Call): Expression {
@@ -616,29 +701,175 @@ export function rewriteQuotedOperand(
         : expr.engine.function(operand.operator, args, { form: 'raw' });
     }
   }
-  return quotationRequests(operand, 'construct', rewrite).next().value;
+  return quotationRequests(
+    operand,
+    'construct',
+    rewrite,
+    isFormulaHead(head)
+  ).next().value;
 }
 
 /** Once a parameter read has supplied a symbolic value, preparing the
  * delayed formula must insert it as data. Evaluating it again could read
- * the point of the derivative instead of the original argument. */
+ * the point of the derivative instead of the original argument. `before` is the
+ * canonical operand of `request`, when the operand of `replacement` is a copy of
+ * it. */
 export function captureFormulaRequest(
   request: Expression,
-  replacement: Expression
+  replacement: Expression,
+  before?: Expression
 ): Expression {
   if (
     request === replacement ||
     !isFunction(request) ||
-    !isFunction(replacement) ||
-    quotationOperator(request) !== 'Evaluate' ||
-    !isSymbol(quotationArgument(request))
+    !isFunction(replacement)
   )
     return replacement;
+  const operand = quotationArgument(request);
   const value = quotationArgument(replacement);
+  const known = suppliedNames.get(request) ?? NO_NAMES;
+  if (quotationOperator(request) !== 'Evaluate') {
+    if (known.size > 0) suppliedNames.set(replacement, known);
+    return replacement;
+  }
+  if (!isSymbol(operand)) {
+    const added = namesPutIn(before ?? operand, value);
+    suppliedNames.set(replacement, new Set([...known, ...added]));
+    return replacement;
+  }
   if (isNumber(value)) return replacement;
   const ce = request.engine;
   const hold = markConstructedQuotation(ce._fn('Hold', [value]));
-  return ce.function('ReleaseHold', [hold], { form: 'raw' });
+  const captured = ce.function('ReleaseHold', [hold], { form: 'raw' });
+  suppliedNames.set(captured, namesOf(value));
+  return captured;
+}
+
+/** The names of the values that `after`, a copy of `before`, has in place of a
+ * part of `before`. A quotation and the operand of a `ReleaseHold` are syntax,
+ * and their names are not among them. */
+function namesPutIn(
+  before: Expression,
+  after: Expression
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending: [Expression, Expression][] = [[before, after]];
+  for (let pair = pending.pop(); pair; pair = pending.pop()) {
+    const [x, y] = pair;
+    if (x === y || seen.has(y)) continue;
+    if (isSymbol(x) && isSymbol(y) && x.symbol === y.symbol) {
+      // A copy of the name, or a value that has the name of its parameter.
+      if (x.valueDefinition !== y.valueDefinition) names.add(y.symbol);
+      continue;
+    }
+    if (isFunction(y)) {
+      const quotation = quotationOperator(y);
+      if (quotation === 'Hold' || quotation === 'ReleaseHold') continue;
+    }
+    if (
+      isFunction(x) &&
+      isFunction(y) &&
+      x.operator === y.operator &&
+      x.nops === y.nops
+    ) {
+      seen.add(y);
+      for (let i = 0; i < x.nops; i++) pending.push([x.ops[i], y.ops[i]]);
+      continue;
+    }
+    const written = isSymbol(x) ? NO_NAMES : namesOf(x);
+    for (const name of namesOf(y)) if (!written.has(name)) names.add(name);
+  }
+  return names;
+}
+
+/** The names of the symbols of `x` and of the functions that it calls. */
+function namesOf(x: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending = [x];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (isSymbol(node)) names.add(node.symbol);
+    if (seen.has(node)) continue;
+    seen.add(node);
+    if (isDictionary(node)) pending.push(...node.values);
+    if (!isFunction(node) || node._numericStore !== undefined) continue;
+    names.add(node.operator);
+    pending.push(...node.ops);
+  }
+  return names;
+}
+
+/** The names that the operand `operand` of a request reads, with an explicit
+ * stack for a very deep operand. The names of a quotation, and those of the
+ * operand of a `ReleaseHold`, are not among them. */
+function namesReadBy(operand: Expression): ReadonlySet<string> {
+  const read = new Set<string>();
+  const seen = new Map<ReadonlySet<string>, Set<Expression>>();
+  const pending: [Expression, ReadonlySet<string>][] = [[operand, NO_NAMES]];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [node, hidden] = next;
+    if (isSymbol(node) && !hidden.has(node.symbol)) read.add(node.symbol);
+    if (!isFunction(node) || node._numericStore !== undefined) continue;
+    const quotation = quotationOperator(node);
+    if (quotation === 'Hold' || quotation === 'ReleaseHold') continue;
+    let done = seen.get(hidden);
+    if (!done) seen.set(hidden, (done = new Set()));
+    if (done.has(node)) continue;
+    done.add(node);
+    mapScopedOperands(node, (part, names) => {
+      pending.push([part, withNames(hidden, names)]);
+      return part;
+    });
+  }
+  return read;
+}
+
+/** How a request reads a name where the calculus operator is written. */
+export type RequestScope = {
+  /** The value of the parameter or of the local of a running call that `name`
+   * denotes, or `undefined`. */
+  localValue: (name: string) => Expression | undefined;
+  /** Whether `name` has a value. */
+  hasValue: (name: string) => boolean;
+};
+
+/**
+ * The names of the value of `request` that are names of the caller, which an
+ * index of the formula must not capture: those of the value of a parameter or of
+ * a local. With the value `t*x` of `p`, the `x` of `evaluate(p)` is one.
+ *
+ * Every other name is a name of the formula, and an index binds it: a name that
+ * the request writes (`evaluate(x)`), a name in the value of a variable of the
+ * program (`evaluate(G)`, `docs/SCOPING-MODEL.md`), and a name of a quotation that
+ * the request releases.
+ *
+ * With `mixed`, the names that the request also writes with no value, as the `x`
+ * of `evaluate(x*p)`: the value does not tell the two apart.
+ */
+export function callerNamesOfRequest(
+  request: Call,
+  scope: RequestScope,
+  mixed = false
+): ReadonlySet<string> {
+  const supplied = suppliedNames.get(request) ?? NO_NAMES;
+  if (quotationOperator(request) !== 'Evaluate')
+    return mixed ? NO_NAMES : supplied;
+  const read = namesReadBy(quotationArgument(request));
+  const names = new Set(supplied);
+  for (const name of read) {
+    const value = scope.localValue(name);
+    // A free name of a function is a name where the function is written.
+    if (value && !isFunction(value, 'Function'))
+      for (const x of namesOf(value)) names.add(x);
+  }
+  return new Set(
+    [...names].filter(
+      (name) =>
+        (read.has(name) && !supplied.has(name) && !scope.hasValue(name)) ===
+        mixed
+    )
+  );
 }
 
 export function isQuotationPosition(expr: Expression, index: number): boolean {
@@ -1091,7 +1322,7 @@ function formulaIndexes(formula: Expression): ReadonlySet<string> {
  * declare: the targets of its `Declare` statements and the names of its
  * function statements. An assignment declares nothing: it writes a name that is
  * in scope. */
-function rawBlockLocals(node: Call): ReadonlySet<string> {
+function rawBlockLocals(node: Call): Set<string> {
   const names = new Set<string>();
   for (const op of node.ops)
     if (typedStatement(op).operator !== 'Assign')
@@ -1295,7 +1526,7 @@ function namesInOperand(
   node: Call,
   i: number,
   binders: DeclaredBinders
-): ReadonlySet<string> {
+): Set<string> {
   const flat = flatBoundIndexAt(node, i, binders);
   return new Set(
     [...binders.visibleFrom.keys()].filter(
@@ -1438,6 +1669,79 @@ function rebuildRaw(
   return result;
 }
 
+/** The key of the values of requests among the reads of parameters in
+ * `renameCapturingIndexes()`. No parameter has this name. */
+const INSERTED_VALUE = ' inserted value ';
+
+/** The requests of `formula`, not run yet, that read a name both as a name of the
+ * formula and in a value (`callerNamesOfRequest()`), each with these names.
+ * `select` keeps the names of indexes. */
+function mixedRequests(
+  formula: Expression,
+  scope: RequestScope,
+  select: (names: ReadonlySet<string>) => ReadonlySet<string>
+): ReadonlyMap<Expression, ReadonlySet<string>> {
+  const requests = new Map<Expression, ReadonlySet<string>>();
+  const seen = new Set<Expression>();
+  const pending = [formula];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!isFunction(node) || seen.has(node)) continue;
+    if (node._numericStore !== undefined) continue;
+    seen.add(node);
+    const quotation = quotationOperator(node);
+    if (quotation === 'Evaluate') {
+      const names = select(callerNamesOfRequest(node, scope, true));
+      if (names.size > 0) requests.set(node, names);
+    }
+    if (quotation === undefined)
+      for (const op of node.ops) if (isFunction(op)) pending.push(op);
+  }
+  return requests;
+}
+
+/** The binders of `formula` with an index that a request supplied: the symbol in
+ * the clause of the index is one of the values `inserted`. `symbols` holds these
+ * symbols, and `names` the names of the indexes of each binder. */
+function insertedIndexes(
+  formula: Expression,
+  inserted: ReadonlyMap<Expression, unknown>
+): {
+  symbols: ReadonlySet<Expression>;
+  names: ReadonlyMap<Expression, ReadonlySet<string>>;
+} {
+  const symbols = new Set<Expression>();
+  const names = new Map<Expression, ReadonlySet<string>>();
+  const seen = new Set<Expression>();
+  const pending = [formula];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!isFunction(node) || seen.has(node)) continue;
+    if (node._numericStore !== undefined) continue;
+    seen.add(node);
+    const binders = blockParts(node) ? undefined : declaredBinders(node);
+    if (binders) {
+      const own = new Set<string>();
+      node.ops.forEach((op, i) => {
+        const clause = ownIndexClauseAt(node, i, binders);
+        const index = clause && isFunction(op) ? op.op1 : op;
+        if (!isSymbol(index) || !inserted.has(index)) return;
+        // Without a clause, the index is written with its bounds after it.
+        const name = index.symbol;
+        if (
+          clause
+            ? !clause.names.includes(name)
+            : binders.boundAt.get(name) !== i
+        )
+          return;
+        symbols.add(index);
+        own.add(name);
+      });
+      if (own.size > 0) names.set(node, own);
+    }
+    for (const op of node.ops) if (isFunction(op)) pending.push(op);
+  }
+  return { symbols, names };
+}
+
 /**
  * The first of the operands `operands` of the calculus operator `operator`, as
  * written, with another name for each index that would capture a name of the
@@ -1453,11 +1757,23 @@ function rebuildRaw(
  * `valueOf` gives the value of a parameter. A name of the value that is the
  * variable of a calculus operator between the index and the parameter is that
  * variable, and the index does not capture it.
+ *
+ * `inserted` holds the values of requests that are in the formula already, each
+ * with the names of it that are names of the caller (`callerNamesOfRequest()`): an
+ * index does not capture these names, and they do not get the new name of an
+ * index. An index whose name is itself such a value, as in
+ * `sum(b, (evaluate(v), 1, 2))`, keeps it, so that a value in `b` can read it.
+ *
+ * With `scope`, an index also gets another name when a request below it, which has
+ * not run, reads the index and a value with the same name: in
+ * `D(sum(t*evaluate(x*p), (x, 1, 2)), t)`, the request becomes `evaluate(x_1*p)`.
  */
 export function renameCapturingIndexes(
   operator: string,
   operands: readonly Expression[],
-  valueOf: (symbol: Expression) => Expression | undefined
+  valueOf: (symbol: Expression) => Expression | undefined,
+  inserted: ReadonlyMap<Expression, ReadonlySet<string>> = new Map(),
+  scope?: RequestScope
 ): Expression {
   const written = operands[0];
   const literal = formulaLiteral(operator, operands);
@@ -1505,8 +1821,28 @@ export function renameCapturingIndexes(
     for (const [name, names] of reads)
       into.set(name, new Set([...(into.get(name) ?? []), ...names]));
   };
+  const ofIndexes = (names: ReadonlySet<string>): ReadonlySet<string> =>
+    new Set([...names].filter((name) => indexes.has(name)));
+  const insertedNames = new Map<Expression, ReadonlySet<string>>();
+  let supplied: ReadonlyMap<Expression, ReadonlySet<string>> | undefined;
+  if (inserted.size > 0) {
+    const found = insertedIndexes(formula, inserted);
+    supplied = found.names;
+    for (const [value, callerNames] of inserted) {
+      const names = ofIndexes(callerNames);
+      if (names.size > 0 && !found.symbols.has(value))
+        insertedNames.set(value, names);
+    }
+  }
+  const mixedNames = scope
+    ? mixedRequests(formula, scope, ofIndexes)
+    : undefined;
   // The recursive walks below run only when a value has the name of an index.
-  if (![...symbolsOf(formula)].some((x) => namesOfValue(x).size > 0))
+  if (
+    insertedNames.size === 0 &&
+    !mixedNames?.size &&
+    ![...symbolsOf(formula)].some((x) => namesOfValue(x).size > 0)
+  )
     return written;
   // The names of `own` that would capture a name of a value read in `reads`.
   const capturedIn = (
@@ -1519,6 +1855,8 @@ export function renameCapturingIndexes(
   const captured = new Map<Expression, ReadonlySet<string>>();
   const known = new Map<Expression, Reads>();
   const readsOf = (node: Expression, applied = false): Reads => {
+    const callerNames = insertedNames.get(node) ?? mixedNames?.get(node);
+    if (callerNames) return new Map([[INSERTED_VALUE, callerNames]]);
     if (isSymbol(node)) {
       const names = namesOfValue(node);
       return names.size > 0 ? new Map([[node.symbol, names]]) : noReads;
@@ -1552,8 +1890,17 @@ export function renameCapturingIndexes(
       const literal = appliedLiteral(node);
       const isBlock = blockParts(node) !== undefined;
       const capturing = new Set<string>();
+      const chosen = supplied?.get(node);
       mapScopedOperands(node, (part, names) => {
-        const reads = without(readsOf(part, part === literal), names, NO_NAMES);
+        let reads = without(readsOf(part, part === literal), names, NO_NAMES);
+        // The index that a request supplied is a name of the values below it.
+        const values = chosen && reads.get(INSERTED_VALUE);
+        if (values) {
+          const left = [...values].filter(
+            (name) => !chosen.has(name) || !names.has(name)
+          );
+          reads = new Map(reads).set(INSERTED_VALUE, new Set(left));
+        }
         // A local gets another name also for a value in its own initializer:
         // the value of the local `u` of `let u = p` is then not a name `u`.
         for (const found of reads.values())
@@ -1575,6 +1922,11 @@ export function renameCapturingIndexes(
   if (captured.size === 0 && capturingParameters.size === 0) return written;
 
   const used = new Set<string>();
+  // The names of the values that a request reads when it runs.
+  if (scope)
+    for (const request of mixedNames?.keys() ?? [])
+      for (const name of callerNamesOfRequest(request as Call, scope))
+        used.add(name);
   const seen = new Set<Expression>();
   const pending = [...operands, ...values];
   for (let node = pending.pop(); node; node = pending.pop()) {
@@ -1629,6 +1981,14 @@ export function renameCapturingIndexes(
     names: Names,
     memo: Map<Expression, Expression>
   ): Expression => {
+    const callerNames = insertedNames.get(node);
+    if (callerNames) {
+      const others = hide(names, callerNames);
+      if (others !== names) {
+        names = others;
+        memo = new Map();
+      }
+    }
     if (isSymbol(node)) {
       const name = names.get(node.symbol);
       return name === undefined
@@ -2067,10 +2427,14 @@ export function spliceNestedFormulas(
       };
       const body = readsFormulaName(head, raw)
         ? (read(raw[0]) ?? raw[0])
-        : (quotationRequests(raw[0], 'construct', (request) =>
-            isParameterRequest(request)
-              ? (read(quotationArgument(request)) ?? request)
-              : request
+        : (quotationRequests(
+            raw[0],
+            'construct',
+            (request) =>
+              isParameterRequest(request)
+                ? (read(quotationArgument(request)) ?? request)
+                : request,
+            true
           ).next().value as Expression);
       const inner = rewriteFormula(head, [body, ...raw.slice(1)], (x) =>
         visit(x, { outer: all, hidden, inLiteral, memo: new Map() })
@@ -2153,7 +2517,7 @@ export function canonicalParameterFormula(
   )
     return undefined;
   const symbols: Expression[] = [];
-  for (const request of quotationRequests(raw[0], 'scan')) {
+  for (const request of quotationRequests(raw[0], 'scan', undefined, true)) {
     if (!isParameterRequest(request)) return undefined;
     symbols.push(quotationArgument(request));
   }
@@ -2170,7 +2534,7 @@ export function hasFormulaRequests(
 ): boolean {
   if (!ops.length) return false;
   if (readsFormulaName(head, ops)) return true;
-  if (hasQuotationRequests(ops[0])) return true;
+  if (hasQuotationRequests(ops[0], true)) return true;
   return hasVariableRequests(head, ops);
 }
 
