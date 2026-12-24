@@ -42,7 +42,7 @@ list. ExpandAll and unary Simplify descend into it. Arithmetic still uses
 ordinary linked implementations for numerical calls. The existing degree
 bounds and held coefficient semantics remain in force.
 
-The [planner](../../src/epsil/machine-polynomial-plan.ts) follows a single
+The [planner](https://github.com/cortex-js/compute-engine/blob/da97bf9316e408249ac1049213ca51aaa4a39bc3/src/epsil/machine-polynomial-plan.ts) follows a single
 coordinate by binding identity through immutable aliases and direct calls.
 Polynomial or CoefficientList supplies evidence for materialization. Only a
 complete set of single-coordinate substitutions can join this route. Each

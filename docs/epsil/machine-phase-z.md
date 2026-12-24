@@ -21,7 +21,7 @@ differed between the two profiles.
 
 ## Decisions
 
-- At 6b67cfd40 the [planner](../../src/epsil/machine-polynomial-plan.ts)
+- At 6b67cfd40 the [planner](https://github.com/cortex-js/compute-engine/blob/da97bf9316e408249ac1049213ca51aaa4a39bc3/src/epsil/machine-polynomial-plan.ts)
   starts from the explicit coordinate of a library Polynomial or
   CoefficientList. It follows one binding through immutable declarations,
   positional calls, comprehensions, reductions and arithmetic. It checks
@@ -29,7 +29,7 @@ differed between the two profiles.
   polynomial, an unknown consumer, mutation or multiple coordinates
   decline before entry. The standalone path does not extend host profiles.
 - The generated lexical program calls an injected
-  [provider](../../src/epsil/machine-polynomials.ts) at those sites.
+  [provider](https://github.com/cortex-js/compute-engine/blob/da97bf9316e408249ac1049213ca51aaa4a39bc3/src/epsil/machine-polynomials.ts) at those sites.
   Numerical calls retain the linked operation. A formal operand selects
   Core through an activation-local handle. Only the provider owns boxed
   expressions. It receives values after lexical evaluation and dispatches

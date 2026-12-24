@@ -1,5 +1,6 @@
+import { ComputeEngine, executeEpsil } from '../../src/epsil.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
-import { polynomialProvider } from '../../src/epsil/machine-polynomials.js';
+import { symbolicProvider } from '../../src/epsil/machine-symbolic.js';
 
 function compile(source: string) {
   const result = compileEpsil(source, {
@@ -47,7 +48,7 @@ test('substitution preserves collection shape and fractional results', () => {
 
 test('linking checks the installed symbolic contract', () => {
   expect(() =>
-    polynomialProvider(new Map([[0, 'x']]), new Map([['Expand', 'recursive']]))
+    symbolicProvider(new Map([[0, 'x']]), new Map([['Expand', 'coefficients']]))
   ).toThrow(/Missing symbolic service/);
 });
 
@@ -58,13 +59,14 @@ test('a closed scalar formula keeps its numerical kernel', () => {
 });
 
 test('runtime ownership is local to each link', () => {
-  const [a, c] = Object.values(polynomialProvider(
-    new Map([[0, 'x'], [1, 'x']]), new Map()
-  ));
-  const b = polynomialProvider(new Map([[0, 'x']]), new Map())[0];
-  expect(Object.isFrozen(a.variable)).toBe(true);
-  expect(() => c.substitute(a.variable, 1)).toThrow(TypeError);
-  expect(() => b.substitute(a.variable, 1)).toThrow(TypeError);
+  const a = symbolicProvider(new Map([[0, 'x'], [1, 'x']]), new Map());
+  const b = symbolicProvider(new Map([[0, 'x']]), new Map());
+  expect(Object.isFrozen(a.variables[0])).toBe(true);
+  expect(a.variables[1].toString()).toBe('x');
+  expect(a.variables[0].same(a.variables[1])).toBe(false);
+  expect(() => a.substitute(a.variables[1], [0], 1)).toThrow(TypeError);
+  expect(a.substitute(a.variables[1], [1], 2)).toBe(2);
+  expect(() => b.substitute(a.variables[0], [0], 1)).toThrow(TypeError);
 });
 
 test.each([
@@ -106,7 +108,6 @@ test.each([
 
 test.each([
   'let a=p\ncoefficientList(a+q,x)',
-  'f(t)=t+1\n[coefficientList(f(p),x),coefficientList(f(q),y)]',
   '[coefficientList(q,y),replaceAll(evaluate(p),Rule(y,1))]',
   '[coefficientList(p,x),q]',
   '[coefficientList(p,x),replaceAll(evaluate(q),Rule(y,print(1)))]',
@@ -149,6 +150,99 @@ test('a mismatched rule identifies the failing consumer', () => {
   const source = 'let p=polynomial([1,2],x)\n[coefficientList(p,x),' + bad + ']';
   const result = compileEpsil(source, { structured: true });
   if (result.kind !== 'declined') throw Error(result.kind);
-  expect(result.message).toMatch(/rule for the polynomial coordinate/);
+  expect(result.message).toMatch(/rule for each symbolic variable/);
   expect(source.slice(...result.range)).toBe(bad);
+});
+
+test('one helper has independent symbolic callers and a native caller', () => {
+  const program = compile(`let p=polynomial([1,2],x)
+let q=polynomial([2,3],y)
+f(t)=t+1
+[coefficientList(f(p),x),coefficientList(f(q),y),f(2)]`);
+  expect(program.link().run()).toEqual([[1,3],[2,4],3]);
+});
+
+test.each([
+  [`let p=polynomial([1,2],x)
+let q=polynomial([2,3],y)
+replaceAll(evaluate(sin(p)+q/(p+1)),[Rule(y,4),Rule(x,1)])`,
+    Math.sin(3) + 11 / 4],
+  [`let f=(sin(x)+y)/(x-y)
+replaceAll(evaluate(f),Rule(y,1),Rule(x,2))`, Math.sin(2) + 1],
+  [`let ps=map(t=>exp(t)+1,[x,y,0])
+replaceAll(evaluate(ps),Rule(x,1),Rule(y,2))`, [Math.E+1,Math.exp(2)+1,2]],
+  [`let ps=[polynomial([1,0],x),y,0]
+replaceAll(evaluate(simplify(ps[2]+ps[1])),Rule(x,1),Rule(y,2))`, 3],
+  [`function f(t){let z=sin(t)+y
+z/(t+1)}
+let p=f(x)
+replaceAll(evaluate(p),Rule(x,1),Rule(y,2))`, (Math.sin(1)+2)/2],
+  [`let p=polynomial([1,2],x)
+f(t)=sin(t)+1
+[f(0),replaceAll(evaluate(f(p)),Rule(x,1))]`, [1,Math.sin(3)+1]],
+] as const)('materialized values agree with Core for %s', (source, expected) => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics).toEqual([]);
+  const values = result.value.N();
+  const target = Array.isArray(expected)
+    ? expected.map((v) => expect.closeTo(v, 13))
+    : expect.closeTo(expected as number, 13);
+  expect(values.json).toEqual(Array.isArray(target) ? ['List', ...target] : target);
+  const program = compile(source);
+  expect(program.selection?.entries).toContainEqual(
+    expect.objectContaining({ name: 'ReplaceAll', route: 'injected-core' })
+  );
+  const entry = program.link();
+  expect(entry.run()).toEqual(target);
+  expect(entry.run()).toEqual(target);
+});
+
+test.each([
+  'replaceAll(evaluate(p+q),Rule(x,1))',
+  'replaceAll(evaluate(sin(p)+q),[Rule(x,1),Rule(y,print(2))])',
+  'coefficientList(sin(p),x)',
+  'coefficientList(1/(p+1),x)',
+  'let ps=[p,q]\nps[1]',
+  'let ps=[p,q]\nps[1]=q\nreplaceAll(evaluate(ps),Rule(x,1),Rule(y,2))',
+])('rejects an open or unsupported symbolic operation %s', (body) => {
+  const source = 'let p=polynomial([1,2],x)\nlet q=polynomial([2,3],y)\n' + body;
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test('a structural consumer needs neither a constructor nor a rule', () => {
+  const program = compile('let p=expand((x+y)^2)\nisTrue(p==x^2+2*x*y+y^2)');
+  expect(program.link().run()).toBe(true);
+});
+
+test('Core decides whether expansion descends into a list', () => {
+  const logs: string[] = [];
+  const entry = compile(`let ps=[(x+1)^2]
+print(expand(ps))
+print(expandAll(ps))
+replaceAll(evaluate(ps),Rule(x,3))`).link({ log: (s) => void logs.push(s) });
+  expect(entry.run()).toEqual([16]);
+  expect(logs).toEqual(['[(x + 1)^2]', '[x^2 + 2x + 1]']);
+});
+
+test('closed scalar projections still use numerical kernels', () => {
+  const program = compile(`let ps=[x,y,0]
+replaceAll(evaluate(simplify(ps[2]+ps[1])),Rule(x,1),Rule(y,2))`);
+  expect(program.selection?.entries.map((x) => x.route)).toContain('formula');
+  expect(program.link().run()).toBe(3);
+});
+
+test('reciprocals and signed points sample as machine numbers', () => {
+  const program = compile(`let p=polynomial([1,2],x)
+[replaceAll(evaluate(p^-1),Rule(x,2)),
+ replaceAll(evaluate(a/b),Rule(a,2),Rule(b,-1))]`);
+  expect(program.link().run()).toEqual([0.25,-2]);
+});
+
+test('a transform preserves the expansion budget of each list element', () => {
+  const program = compile(`let p=polynomial([1,0],x)
+let ps=expand([(p^64)^2,y])
+replaceAll(evaluate(ps[2]*p),Rule(x,1),Rule(y,2))`);
+  expect(program.link().run()).toBe(2);
 });

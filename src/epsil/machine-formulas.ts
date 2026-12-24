@@ -1,4 +1,4 @@
-import { polynomialPlan } from './machine-polynomial-plan.js';
+import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
 import { recurrencePlans } from './machine-recurrences.js';
 import {
@@ -70,7 +70,7 @@ export function planFormulas(
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
-    polynomials: undefined as ReturnType<typeof polynomialPlan>,
+    materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
     slices,
     replacements,
@@ -200,24 +200,24 @@ export function planFormulas(
   const equalities = closedIdentities(facts);
   // A materialized value owns only the substitutions reached through
   // its uses. The remaining signatures retain their numerical IR kernels.
-  const poly = polynomialPlan(
-    statements, facts, engine,
+  const materialized = symbolicPlan(
+    facts, engine,
     new Set([...derivatives.values()].map(({ other }) => other)),
     replacements, signatures
   );
-  result.polynomials = poly;
-  if (poly) {
-    for (const site of poly.substitutions.keys()) {
+  result.materialized = materialized;
+  if (materialized) {
+    for (const site of materialized.substitutions.keys()) {
       replacements.delete(site);
       signatures.delete(site);
     }
     for (const [call, order] of signatures)
-      if (order.some((i) => poly.coordinates.has(i)))
+      if (order.some((i) => materialized.coordinates.has(i)))
         throw new UnsupportedProgram(
           call,
-          'Cannot separate this rule from a polynomial coordinate.'
+          'Cannot separate this rule from a symbolic variable.'
         );
-    for (const variable of poly.coordinates.keys()) {
+    for (const variable of materialized.coordinates.keys()) {
       ruleVariables.delete(variable);
       const i = variables.indexOf(variable);
       if (i >= 0) variables.splice(i, 1);
