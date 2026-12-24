@@ -165,8 +165,9 @@
   The same applies to `x * Y / Y`, which was `x`, to `Cancel` and
   `PartialFraction`, and to `Y^3 / Y^2` with `Y` declared `tensor<number>`. A
   scalar factor is still cancelled: `Y * (x + 1) / (x^2 - 1)` is `Y / (x - 1)`.
-  Declare `Y` as a number to have `Y^2 / Y` simplified. Not changed: `Y / Y` with
-  `Y` declared `any` is `1`.
+  Declare `Y` as a number to have `Y^2 / Y` simplified. `f(1) / f(1)`, which was
+  `1`, is also kept when `f` is declared to return `any` or `value`. Not changed:
+  `Y / Y` with `Y` declared `any` is `1`.
 
 - **An equation is solved for an unknown with the name of a constant (`i`, `e`,
   `pi`)** (CE-4303). `solve(i^2 == 4, i)` was `[]` and is now `[2, -2]`. The same
