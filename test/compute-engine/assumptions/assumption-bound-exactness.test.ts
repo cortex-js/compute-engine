@@ -811,3 +811,144 @@ describe('A DOUBLE BESIDE A DECIMAL BOUND IS READ BY ITS VALUE (CE-4125)', () =>
     expect(x.isEqual(y)).toBeUndefined();
   });
 });
+
+describe('A BOUND AND A FLOAT THAT ARE EQUAL ONLY ONCE ROUNDED (CE-4377)', () => {
+  test.each([15, 16])(
+    'the witness: at %d digits, z ≥ h does not prove z > 14/15',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const h = ce.number(new MachineNumericValue(14 / 15));
+      const Q = ce.box(['Rational', 14, 15]);
+      const z = ce.symbol('z');
+      ce.assume(ce.function('GreaterEqual', [z, h]));
+      expect(z.isGreater(Q)).toBeUndefined();
+      expect(h.isGreater(Q)).toBe(false);
+    }
+  );
+
+  test('the witness: at 17 digits, y ≤ 0.3 does not prove y < 0.3000000000000000001', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 17;
+    const D = ce.box({ num: '0.3' });
+    const k = ce.box({ num: '0.3000000000000000001' });
+    const y = ce.symbol('y');
+    ce.assume(ce.function('LessEqual', [y, D]));
+    expect(y.isLess(k)).toBeUndefined();
+    expect(D.isLess(k)).toBe(false);
+    // The weak relation is still proved.
+    expect(y.isLessEqual(k)).toBe(true);
+    ce.declare('r', 'real<..0.3>');
+    expect(ce.symbol('r').isLess(k)).toBeUndefined();
+    expect(ce.symbol('r').isLessEqual(k)).toBe(true);
+  });
+
+  test('at 21 digits, the two decimals are different, and y ≤ 0.3 proves y < k', () => {
+    const ce = new ComputeEngine();
+    const k = ce.box({ num: '0.3000000000000000001' });
+    const y = ce.symbol('y');
+    ce.assume(ce.function('LessEqual', [y, ce.box({ num: '0.3' })]));
+    expect(y.isLess(k)).toBe(true);
+  });
+
+  const DECIMALS = [
+    { num: '0.2999999999999999999' },
+    { num: '0.3' },
+    { num: '0.3000000000000000001' },
+  ];
+  test('a float bound equal to 2π once rounded, beside an exact bound', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 17;
+    const w = ce.function('Multiply', [2, 'Pi']);
+    const F = ce.box({ num: '6.2831853071795864770' });
+    const Q = ce.box([
+      'Rational',
+      { num: '62831853071795864769253' },
+      { num: '10000000000000000000000' },
+    ]);
+    expect(F.isGreater(w)).toBe(false);
+    const s = ce.symbol('s');
+    expect(ce.assume(ce.function('GreaterEqual', [s, F]))).toBe('ok');
+    expect(ce.assume(ce.function('LessEqual', [s, Q]))).toBe('ok');
+    expect(s.isGreater(w)).toBeUndefined();
+    expect(s.isEqual(w)).toBeUndefined();
+    // The same with the signs reversed, for an upper bound
+    const t = ce.symbol('t');
+    expect(ce.assume(ce.function('LessEqual', [t, F.neg()]))).toBe('ok');
+    expect(ce.assume(ce.function('GreaterEqual', [t, Q.neg()]))).toBe('ok');
+    expect(t.isLess(w.neg())).toBeUndefined();
+    expect(t.isEqual(w.neg())).toBeUndefined();
+  });
+
+  // The first three are adjacent, and equal at 16 digits.
+  const DOUBLES = [
+    1.2999999999999998, 1.3, 1.3000000000000003, 1.300000000000001,
+  ];
+
+  test('at 16 digits, the adjacent doubles of the next test are equal', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 16;
+    const [a, b, c, d] = DOUBLES.map((x) =>
+      ce.number(new MachineNumericValue(x))
+    );
+    expect(a.isEqual(b)).toBe(true);
+    expect(b.isEqual(c)).toBe(true);
+    expect(c.isEqual(d)).toBe(false);
+    const y = ce.symbol('y');
+    ce.assume(ce.function('LessEqual', [y, b]));
+    expect(y.isLess(c)).toBeUndefined();
+    expect(y.isLessEqual(c)).toBe(true);
+  });
+
+  test.each(
+    [15, 16, 17, 18, 21].flatMap((p) =>
+      (['decimals', 'doubles'] as const).map((kind) => [p, kind] as const)
+    )
+  )(
+    'at %d digits, a proof between two %s holds for a value equal to the bound',
+    (precision, kind) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const values =
+        kind === 'decimals'
+          ? DECIMALS.map((x) => ce.box(x))
+          : DOUBLES.map((x) => ce.number(new MachineNumericValue(x)));
+      let i = 0;
+      const symbolWith = (op: string, bound: Expression) => {
+        const s = ce.symbol(`s${i++}`);
+        expect(ce.assume(ce.function(op, [s, bound]))).toBe('ok');
+        return s;
+      };
+      for (const bound of values)
+        for (const k of values) {
+          const isLess = bound.isLess(k) === true;
+          const isGreater = bound.isGreater(k) === true;
+
+          const upper = symbolWith('LessEqual', bound);
+          expect(upper.isLess(k)).toBe(isLess ? true : undefined);
+          expect(upper.isEqual(k)).toBe(isLess ? false : undefined);
+          const lower = symbolWith('GreaterEqual', bound);
+          expect(lower.isGreater(k)).toBe(isGreater ? true : undefined);
+          expect(lower.isEqual(k)).toBe(isGreater ? false : undefined);
+
+          // A part of a symbol
+          const abs = ce.function('Abs', [ce.symbol(`s${i++}`)]);
+          ce.assume(ce.function('LessEqual', [abs, bound]));
+          const partIsLess = ce.function('Less', [abs, k]).evaluate();
+          expect(partIsLess.isSame(ce.True)).toBe(isLess);
+          expect(partIsLess.isSame(ce.False)).toBe(false);
+
+          // Two symbols, each with one bound
+          const other = symbolWith('GreaterEqual', k);
+          expect(upper.isLess(other)).toBe(isLess ? true : undefined);
+          expect(other.isGreater(upper)).toBe(isLess ? true : undefined);
+
+          // `bound` satisfies the two assumptions when it is at least `k`.
+          expect(ce.assume(ce.function('GreaterEqual', [upper, k]))).toBe(
+            isLess ? 'contradiction' : 'ok'
+          );
+          if (!isLess) expect(upper.isGreaterEqual(k)).toBe(true);
+        }
+    }
+  );
+});

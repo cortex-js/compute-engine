@@ -142,6 +142,15 @@
   `real<..<0.1>`. At machine precision, `b < 2/3` was `True` for `b` declared
   `real<..0.6666666666666666>` and now stays undecided, because the two numbers
   are equal at that precision.
+- **An assumption or a declared range no longer proves a strict comparison with
+  a number that is equal to its bound at the working precision** (CE-4377). At
+  17 digits, `0.3` and `0.3000000000000000001` are equal, but after
+  `assume(y <= 0.3)`, `y.isLess(0.3000000000000000001)` was `true` and is now
+  `undefined`, and `y.isLessEqual(0.3000000000000000001)` is still `true`. The
+  same holds for `y` declared `real<..0.3>`. After `y <= 0.3`, `assume()` of
+  `y >= 0.3000000000000000001` was `"contradiction"` and is now `"ok"`. When
+  `y < 0.3000000000000000001` and `y <= 0.3` are both assumed, only the second,
+  tighter bound is used, and `y.isLess(0.3000000000000000001)` is `undefined`.
 - **Under `N()`, a list compared with a computed number gives the result of the
   exact comparison when the two are nearly equal** (CE-4353), as a number does.
   `N([1] == 1 + 10^(-30))` was `[True]` and is now `[False]`, and

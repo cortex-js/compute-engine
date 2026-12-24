@@ -35,6 +35,8 @@ import {
   isNonRealComplex,
   mergeTightestBounds,
   orderOfAssumedBound,
+  orderOfBoundBeside,
+  orderOfLowerAndUpper,
   readsRecordedParameter,
   relationFromChains,
   subjectOf,
@@ -2108,7 +2110,7 @@ type BoundRelation = '<' | '<=' | '=' | '>=' | '>';
  */
 function admitsNoValue(bounds: IntervalBounds): boolean {
   if (bounds.lower === undefined || bounds.upper === undefined) return false;
-  const width = orderOfAssumedBound(bounds.lower, bounds.upper);
+  const width = orderOfLowerAndUpper(bounds.lower, bounds.upper);
   return (
     width === 1 ||
     (width === 0 &&
@@ -2176,13 +2178,16 @@ function relationFromSymbolBounds(
 }
 
 /** The relation to a number of a value within `bounds`, where `orderOf` gives
- * the order of a bound against that number. */
+ * the order of a bound, the lower or the upper one, against that number. */
 function relationWithinBounds(
   bounds: IntervalBounds,
-  orderOf: (bound: Expression) => -1 | 0 | 1 | undefined
+  orderOf: (
+    bound: Expression,
+    side: 'lower' | 'upper'
+  ) => -1 | 0 | 1 | undefined
 ): BoundRelation | undefined {
-  const lower = bounds.lower && orderOf(bounds.lower);
-  const upper = bounds.upper && orderOf(bounds.upper);
+  const lower = bounds.lower && orderOf(bounds.lower, 'lower');
+  const upper = bounds.upper && orderOf(bounds.upper, 'upper');
   if (lower === 1 || (lower === 0 && bounds.lowerStrict === true)) return '>';
   if (upper === -1 || (upper === 0 && bounds.upperStrict === true)) return '<';
   if (lower === 0 && upper === 0) return '=';
@@ -2225,8 +2230,8 @@ function relationAcrossBound(
     bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
-  const orderOf = (bound: Expression) => {
-    const rounded = orderOfAssumedBound(bound, value);
+  const orderOf = (bound: Expression, side: 'lower' | 'upper') => {
+    const rounded = orderOfBoundBeside(bound, value, side);
     if (
       !isExactRealLiteral(bound) ||
       (!isExactRealLiteral(written) &&

@@ -27,6 +27,7 @@ import {
 } from '../static-typing-view.js';
 import { nextDown, nextUp } from '../numerics/numeric.js';
 import {
+  areFloatsEqualOnceRounded,
   differByRounding,
   provableOrderOfDoubleAndDecimal,
 } from './number-values.js';
@@ -497,7 +498,10 @@ export function exactCompareNumbers(
  * different but too close for the working precision: a double and a decimal
  * (`provableOrderOfDoubleAndDecimal()`), or an exact number and a float
  * (`differByRounding()`). For the last pair, a comparison with a constant can
- * still use the bound: see `boundsBeside()`.
+ * still use the bound: see `boundsBeside()`. Two decimals, or two doubles, are
+ * ordered exactly, also when they are equal once rounded: a reader that proves a
+ * comparison from that order uses `boundsBeside()`, `orderOfBoundBeside()` or
+ * `orderOfLowerAndUpper()`.
  *
  * The bound comes from an assumption, or it is the outermost value that a type
  * range admits (`symbolBounds()` in `compare.ts`). Beside a decimal, a double
@@ -521,6 +525,34 @@ export function orderOfAssumedBound(
 }
 
 /**
+ * The order of a lower bound and an upper bound (`orderOfAssumedBound()`), for a
+ * reader that takes the order `1` as a proof that a value of the first is
+ * greater than a value of the second. The order is `0` when the lower bound is
+ * the greater one but the two are floats that are equal once rounded: at 17
+ * digits, `0.3000000000000000001` is not greater than `0.3` for a comparison.
+ */
+export function orderOfLowerAndUpper(
+  lower: Expression,
+  upper: Expression
+): -1 | 0 | 1 | undefined {
+  const order = orderOfAssumedBound(lower, upper);
+  return order === 1 && areFloatsEqualOnceRounded(lower, upper) ? 0 : order;
+}
+
+/** The order of the lower or upper bound `bound` against the number `k`, which
+ *  is `0` when the bound is past `k` only before the two are rounded: see
+ *  `orderOfLowerAndUpper()`. */
+export function orderOfBoundBeside(
+  bound: Expression,
+  k: Expression,
+  side: 'lower' | 'upper'
+): -1 | 0 | 1 | undefined {
+  if (side === 'lower') return orderOfLowerAndUpper(bound, k);
+  const order = orderOfLowerAndUpper(k, bound);
+  return order === undefined || order === 0 ? order : order === 1 ? -1 : 1;
+}
+
+/**
  * What the bounds of an assumption prove beside the number `k`, for a reader
  * that orders each bound against `k`.
  *
@@ -533,6 +565,14 @@ export function orderOfAssumedBound(
  *   it that rounds to `0.1`. The bound is left out.
  * - `y ≥ 1/3` and `y > 1/3` prove `y ≥ 0.3333333333333333`, but not that `y` is
  *   greater, because `y` can round to the float. The bound becomes `y ≥ k`.
+ *
+ * Two floats can also be equal once rounded. With `D = 0.3` and
+ * `k = 0.3000000000000000001` at 17 digits, for an upper bound (a lower bound is
+ * the same):
+ * - `y ≤ D` proves `y ≤ k`, but not `y < k`, because `D < k` is false. The bound
+ *   becomes `y ≤ k`, and `y < D` becomes `y < k`.
+ * - `y ≤ k` and `y < k` prove nothing beside `D`: `y` can be between the two.
+ *   The bound is kept, and its order against `D` decides nothing.
  */
 export function boundsBeside(
   bounds: IntervalBounds,
@@ -543,22 +583,39 @@ export function boundsBeside(
     if (ce === undefined) return bounds;
     k = ce.number(k);
   }
-  const { lower, upper } = bounds;
-  const nearLower = lower !== undefined && differByRounding(lower, k);
-  const nearUpper = upper !== undefined && differByRounding(upper, k);
-  if (!nearLower && !nearUpper) return bounds;
+  const lower = boundBeside(bounds.lower, bounds.lowerStrict, k, 'lower');
+  const upper = boundBeside(bounds.upper, bounds.upperStrict, k, 'upper');
+  if (lower === undefined && upper === undefined) return bounds;
 
   const result = { ...bounds };
-  const kIsFloat = !isExactRealLiteral(k);
-  if (nearLower) {
-    result.lower = kIsFloat || bounds.lowerStrict === true ? k : undefined;
-    result.lowerStrict = !kIsFloat && bounds.lowerStrict === true;
+  if (lower !== undefined) {
+    result.lower = lower.bound;
+    result.lowerStrict = lower.strict;
   }
-  if (nearUpper) {
-    result.upper = kIsFloat || bounds.upperStrict === true ? k : undefined;
-    result.upperStrict = !kIsFloat && bounds.upperStrict === true;
+  if (upper !== undefined) {
+    result.upper = upper.bound;
+    result.upperStrict = upper.strict;
   }
   return result;
+}
+
+/** What one bound of `boundsBeside()` becomes, or `undefined` when it is
+ *  kept. */
+function boundBeside(
+  bound: Expression | undefined,
+  isStrict: boolean | undefined,
+  k: Expression,
+  side: 'lower' | 'upper'
+): { bound: Expression | undefined; strict: boolean } | undefined {
+  if (bound === undefined) return undefined;
+  const strict = isStrict === true;
+  if (differByRounding(bound, k)) {
+    if (!isExactRealLiteral(k)) return { bound: k, strict: false };
+    return { bound: strict ? k : undefined, strict };
+  }
+  return orderOfBoundBeside(bound, k, side) === 0
+    ? { bound: k, strict }
+    : undefined;
 }
 
 /**
@@ -736,6 +793,10 @@ export function boundsFromNormalizedInequality(
  * `x > 0`, whatever the order of the two facts. Before, the bound seen
  * first kept its strictness, so `assume(x ≥ 0)` in a scope and
  * `assume(x > 0)` in a nested scope gave only `x ≥ 0`.
+ *
+ * One bound is kept for each side. Of two floats that are equal only once
+ * rounded, it is the tighter one: at 17 digits, `x < 0.3000000000000000001` is
+ * not proved after `x ≤ 0.3` is assumed too.
  */
 export function mergeTightestBounds(
   into: IntervalBounds,
@@ -2323,6 +2384,8 @@ export function decideComparisonFromBounds(
  * `differByRounding()` separate the values only when the float is strict:
  * `a > 0.1` and `b ≤ 1/10` prove `a > b`, because the rounded value of `a` is
  * greater. `a ≥ 0.1` and `b ≤ 1/10` prove nothing.
+ *
+ * Two floats that are equal only once rounded touch: `orderOfLowerAndUpper()`.
  */
 export function compareBounds(
   a: IntervalBounds,
@@ -2330,7 +2393,7 @@ export function compareBounds(
 ): '<' | '>' | '<=' | '>=' | undefined {
   // a > b (or a ≥ b): a's lower bound sits at/above b's upper bound.
   if (a.lower !== undefined && b.upper !== undefined) {
-    const order = orderOfAssumedBound(a.lower, b.upper);
+    const order = orderOfLowerAndUpper(a.lower, b.upper);
     if (order === 1) return '>';
     if (order === 0)
       return a.lowerStrict === true || b.upperStrict === true ? '>' : '>=';
@@ -2344,8 +2407,8 @@ export function compareBounds(
 
   // a < b (or a ≤ b): a's upper bound sits at/below b's lower bound.
   if (a.upper !== undefined && b.lower !== undefined) {
-    const order = orderOfAssumedBound(a.upper, b.lower);
-    if (order === -1) return '<';
+    const order = orderOfLowerAndUpper(b.lower, a.upper);
+    if (order === 1) return '<';
     if (order === 0)
       return a.upperStrict === true || b.lowerStrict === true ? '<' : '<=';
     if (order === undefined && differByRounding(a.upper, b.lower)) {
