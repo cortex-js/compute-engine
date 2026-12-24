@@ -4851,29 +4851,38 @@ export function signatureSlotType(
   return sig.variadicArg?.type;
 }
 
-/** `t` with the parameter names of the signature `source`, slot by slot.
- * `t` itself when one of the two is not a signature, or when they do not
- * have the same required, optional and variadic slots. A slot that has no
- * name in `source` has no name in the result. */
-export function withParameterNamesOf(t: Type, source: Type): Type {
+/** `t` with the parameter list of the signature `source`: the names, the
+ * default values, and which parameters are optional. A parameter that has no
+ * name in `source` has no name in the result.
+ *
+ * A parameter keeps the type it has in `t`, with two exceptions, which take
+ * the type of `source`: a parameter that only `source` has, after those of
+ * `t`, and a parameter with a default value, because the default must fit the
+ * type. With `k: integer = 2` in `t` and `k: real = 2.5` in `source`, the
+ * result is `k: real = 2.5`.
+ *
+ * `t` itself when one of the two is not a signature, when `source` has fewer
+ * parameters, or when only one of them has a variadic parameter. */
+export function withParameterListOf(t: Type, source: Type): Type {
   if (typeof t !== 'object' || t.kind !== 'signature') return t;
   if (typeof source !== 'object' || source.kind !== 'signature') return t;
-  const sameLength = (a?: unknown[], b?: unknown[]) =>
-    (a?.length ?? 0) === (b?.length ?? 0);
+  const slots = [...(t.args ?? []), ...(t.optArgs ?? [])];
+  const required = source.args?.length ?? 0;
   if (
-    !sameLength(t.args, source.args) ||
-    !sameLength(t.optArgs, source.optArgs) ||
+    slots.length > required + (source.optArgs?.length ?? 0) ||
     (t.variadicArg === undefined) !== (source.variadicArg === undefined)
   )
     return t;
-  const named = (
-    slots: FunctionSignature['args'],
-    names: FunctionSignature['args']
-  ) => slots?.map((a, i) => ({ ...a, name: names![i].name }));
+  const typed = (params: FunctionSignature['args'], offset: number) =>
+    params?.map((p, i) =>
+      p.default !== undefined
+        ? p
+        : { ...p, type: slots[offset + i]?.type ?? p.type }
+    );
   return {
     ...t,
-    args: named(t.args, source.args),
-    optArgs: named(t.optArgs, source.optArgs),
+    args: typed(source.args, 0),
+    optArgs: typed(source.optArgs, required),
     variadicArg:
       t.variadicArg === undefined
         ? undefined

@@ -126,6 +126,13 @@
 
 ### Resolved Issues
 
+- **A function that is defined again with another default value of a parameter
+  uses the new default** (CE-4553). After `function f(x: real, k: real = 2) { x * k }`,
+  a later program `function f(x: real, k: real = 5) { x * k + 100 }` gave
+  `f(1) = 102`; it is now `105`, also in a function that calls `f` and was defined
+  before. The same applies to `ce.assign()` of a function literal with typed
+  parameters, also when the new literal adds or removes a default.
+
 - **A calculus operator reads the value of a variable in a called function when
   the formula also contains that variable** (CE-4537). With
   `function g(a) { let c = a; let f = z => z + c; D(f(x) + c, x) }`, `g(x)` was

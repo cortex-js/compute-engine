@@ -1933,6 +1933,117 @@ describe('PARAMETER DEFAULT VALUES: READERS OF A LITERAL', () => {
   });
 });
 
+describe('PARAMETER DEFAULT VALUES: AN ANNOTATED LITERAL ASSIGNED AGAIN (CE-4553)', () => {
+  type Parameter = [name: string, type?: string, defaultValue?: number];
+  /** `(…) ↦ x * k * … + c`, the product of the parameters plus `c`. */
+  const literal = (c: number, ...params: Parameter[]): any => [
+    'Function',
+    ['Add', ['Multiply', ...params.map(([name]) => name)], c],
+    ...params.map(([name, type, d]) => {
+      const p = type === undefined ? name : ['Typed', name, { str: type }];
+      return d === undefined ? p : ['Optional', p, d];
+    }),
+  ];
+  const x: Parameter = ['x', 'real'];
+  const k = (d?: number): Parameter => ['k', 'real', d];
+
+  test.each<[string, Parameter[], Parameter[], string, number]>([
+    [
+      'another default',
+      [x, k(2)],
+      [x, k(5)],
+      '(x: real, k: real = 5) -> real',
+      105,
+    ],
+    [
+      'another default and another name',
+      [x, k(2)],
+      [x, ['j', 'real', 5]],
+      '(x: real, j: real = 5) -> real',
+      105,
+    ],
+    [
+      'a default where there was none',
+      [x, k()],
+      [x, k(5)],
+      '(x: real, k: real = 5) -> real',
+      105,
+    ],
+    [
+      'a default on the first parameter also',
+      [x, k(2)],
+      [['x', 'real', 3], k(5)],
+      '(x: real = 3, k: real = 5) -> real',
+      105,
+    ],
+    [
+      'no default on the first parameter any more',
+      [['x', 'real', 3], k(2)],
+      [x, k(5)],
+      '(x: real, k: real = 5) -> real',
+      105,
+    ],
+    [
+      'one more parameter with a default',
+      [x, k(2)],
+      [x, k(5), ['m', 'real', 3]],
+      '(x: real, k: real = 5, m: real = 3) -> real',
+      115,
+    ],
+    [
+      'a default that does not fit the earlier type',
+      [x, ['k', 'integer', 2]],
+      [x, k(2.5)],
+      '(x: real, k: real = 2.5) -> real',
+      102.5,
+    ],
+    [
+      'a default that does not fit the earlier type, where there was none',
+      [x, ['k', 'integer']],
+      [x, k(2.5)],
+      '(x: real, k: real = 2.5) -> real',
+      102.5,
+    ],
+    [
+      'a default that does not fit the earlier type, and no type',
+      [x, ['k', 'integer', 2]],
+      [x, ['k', undefined, 2.5]],
+      '(x: real, k: unknown = 2.5) -> number',
+      102.5,
+    ],
+  ])('%s', (_name, before, after, signature, value) => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.box(literal(0, ...before)));
+    const call = ce.box(['f', 1]);
+    ce.assign('f', ce.box(literal(100, ...after)));
+    expect(operatorDefOf(ce, 'f').signature.toString()).toBe(signature);
+    expect(ce.box(['f', 1]).evaluate().json).toBe(value);
+    // A call made before the assignment is filled again.
+    expect(call.evaluate().json).toBe(value);
+  });
+
+  test('without the default, the call is a partial application', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.box(literal(0, x, k(2))));
+    ce.assign('f', ce.box(literal(100, x, k())));
+    expect(operatorDefOf(ce, 'f').signature.toString()).toBe(
+      '(x: real, k: real) -> real'
+    );
+    expect(ce.box(['f', 1]).evaluate().operator).toBe('Function');
+    expect(ce.box(['f', 1, 3]).evaluate().json).toBe(103);
+  });
+
+  test('a default declared on the name is a contract, and stays', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', {
+      signature: '(x: real, k: real = 2) -> real',
+      evaluate: ce.box(literal(0, x, k())),
+    });
+    ce.assign('f', ce.box(literal(100, x, k(5))));
+    expect(ce.box(['f', 1]).evaluate().json).toBe(102);
+  });
+});
+
 describe('PARAMETER DEFAULT VALUES: LITERALS HELD BY VARIABLES', () => {
   test('a declared default wins over the default of the literal the variable holds', () => {
     const ce = new ComputeEngine();
