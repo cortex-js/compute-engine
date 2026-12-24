@@ -531,6 +531,15 @@
   MathJSON. The answer is still `False` when evaluation gives the expression
   another structure: `isSame(evaluate(x - 1), x - 1)`.
 
+- **`isSame` finds that a function, a dictionary or a quantity written in the
+  program is the same as its value** (CE-4491).
+  `isSame(evaluate(t => t + 1), t => t + 1)`, `isSame(evaluate({a: 1}), {a: 1})`
+  and `isSame(evaluate(5 cm), 5 cm)` were `False` and are now `True`. The same
+  applies to a name of the standard library written with `std::`:
+  `isSame(evaluate(std::sin(x)), std::sin(x))`. Two expressions as written are
+  still different when their text is: `isSame(t => t + 1, t => do { t + 1 })` is
+  `False`.
+
 - **In Epsil, a declaration whose initial value always fails gives the cause of
   the failure** (CE-4365). With `function h(v) { ln(v) }`, the check of
   `let n: number = h("a")` gave "The value `h("a")` of type `error` is not

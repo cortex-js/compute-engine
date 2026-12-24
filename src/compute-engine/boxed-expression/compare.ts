@@ -58,6 +58,7 @@ import {
 import {
   isLibraryNothing,
   isLibraryOperator,
+  libraryFunction,
   isShadowedSymbol,
   shadowsLibraryName,
 } from '../library-shadowing.js';
@@ -469,9 +470,171 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
  * does. A function value also carries the locals of the call that made it,
  * which its tree does not show: two function values are the same only when
  * they read the same ones (`sameActivationRecords()`).
+ *
+ * A literal whose canonical form has another structure for the same source
+ * (`t => t + 1`, `{a: 1}`, `5 cm`) is the same as its value
+ * (`sameLiteralAndValue()`).
  */
 export function sameWritten(a: Expression, b: Expression): boolean {
   return same(a, b, undefined, undefined, 'written');
+}
+
+/**
+ * Compare the raw expression `raw` with the canonical expression `value`,
+ * when `raw` is one of the forms below, which canonicalization writes with
+ * another structure. `undefined` for any other pair: `same()` then compares
+ * the two nodes as they are.
+ *
+ * | `raw`                               | `value`                    |
+ * | ----------------------------------- | -------------------------- |
+ * | `Function(body, …)`                 | `Function(Block(body), …)` |
+ * | `Dictionary(KeyValuePair(k, v), …)` | a dictionary expression    |
+ * | `Quantity(5, "cm")`                 | `Quantity(5, cm)`          |
+ * | `Negate(Quantity(5, "cm"))`         | `Quantity(-5, cm)`         |
+ * | `Apply(Module(f), …)` (`std::f(…)`) | `f(…)`                     |
+ * | `Module(c)` (`std::c`)              | `c`                        |
+ *
+ * Only a raw expression and a canonical one are compared this way. Two raw
+ * expressions are compared as written, so `t => t + 1` and
+ * `t => do { t + 1 }` are different, although each is the same as its value.
+ */
+function sameLiteralAndValue(
+  raw: Expression,
+  value: Expression
+): boolean | undefined {
+  if (!isFunction(raw)) return undefined;
+
+  if (isDictionary(value)) {
+    if (raw.operator !== 'Dictionary') return undefined;
+    const entries = writtenEntries(raw.ops);
+    if (entries === undefined || entries.size !== value.keys.length)
+      return false;
+    for (const [key, x] of entries) {
+      const y = value.get(key);
+      if (y === undefined || !sameWritten(x, y)) return false;
+    }
+    return true;
+  }
+
+  if (isSymbol(value)) {
+    if (raw.operator !== 'Module' || raw.nops !== 1) return undefined;
+    const def = value.baseDefinition;
+    return (
+      isSymbol(raw.op1, value.symbol) &&
+      def !== undefined &&
+      isLibraryBinding(value, def)
+    );
+  }
+
+  if (!isFunction(value)) return undefined;
+
+  if (raw.operator === 'Function' && value.operator === 'Function') {
+    const block = value.op1;
+    if (
+      raw.op1.operator === 'Block' ||
+      !isFunction(block, 'Block') ||
+      block.nops !== 1
+    )
+      return undefined;
+    return (
+      sameActivationRecords(raw, value) &&
+      sameWritten(raw.op1, block.op1) &&
+      sameWrittenOperands(raw.ops.slice(1), value.ops.slice(1))
+    );
+  }
+
+  if (value.operator === 'Quantity' && isLibraryOperator(value))
+    return sameQuantityLiteral(raw, value.ops);
+
+  const call = qualifiedCall(raw);
+  if (call === undefined) return undefined;
+  if (call.name !== value.operator || !isLibraryOperator(value)) return false;
+  // The elements of `std::set(2, 1)` are not ordered.
+  if (
+    isUnorderedSet(call.name, call.ops) &&
+    isUnorderedSet(value.operator, value.ops)
+  )
+    return (
+      call.ops.length === value.nops &&
+      sameUnordered(call.ops, value.ops, undefined, undefined, 'written')
+    );
+  return sameWrittenOperands(call.ops, value.ops);
+}
+
+/** Are the operands `xs` and `ys` the same, pair by pair, as written? */
+function sameWrittenOperands(
+  xs: ReadonlyArray<Expression>,
+  ys: ReadonlyArray<Expression>
+): boolean {
+  return xs.length === ys.length && xs.every((x, i) => sameWritten(x, ys[i]));
+}
+
+/** The name and the operands of `Apply(Module(f), …)`, the call of a library
+ * function by its qualified name. A name of a file module (`Module(f, id)`)
+ * is not one. */
+function qualifiedCall(
+  x: Expression
+): { name: string; ops: ReadonlyArray<Expression> } | undefined {
+  if (!isFunction(x, 'Apply')) return undefined;
+  const callee = x.op1;
+  if (!isFunction(callee, 'Module') || callee.nops !== 1) return undefined;
+  if (!isSymbol(callee.op1)) return undefined;
+  return { name: callee.op1.symbol, ops: x.ops.slice(1) };
+}
+
+/** The entries of a raw `Dictionary` call by key, or `undefined` when an
+ * operand is not a key and a value (`Spread(d)`). The last entry of a key is
+ * kept, as `BoxedDictionary` does. */
+function writtenEntries(
+  ops: ReadonlyArray<Expression>
+): Map<string, Expression> | undefined {
+  const entries = new Map<string, Expression>();
+  for (const op of ops) {
+    if (!isFunction(op) || op.nops !== 2) return undefined;
+    if (!['KeyValuePair', 'Tuple', 'Pair'].includes(op.operator))
+      return undefined;
+    const key = op.op1;
+    if (isString(key)) entries.set(key.string, op.op2);
+    else if (isSymbol(key)) entries.set(key.symbol, op.op2);
+    else return undefined;
+  }
+  return entries;
+}
+
+/**
+ * `sameLiteralAndValue()` for the operands `value` of a canonical call of the
+ * library `Quantity`. The raw call has the unit as a string (`5 cm` is
+ * `Apply(Module(Quantity), 5, "cm")`), and the canonical one as a unit
+ * expression. The sign of `-5 cm` is outside the raw call and in the
+ * magnitude of the value.
+ */
+function sameQuantityLiteral(
+  raw: Expression,
+  value: ReadonlyArray<Expression>
+): boolean | undefined {
+  const negated = isFunction(raw, 'Negate') && raw.nops === 1;
+  const quantity = negated ? raw.op1 : raw;
+  const call = isFunction(quantity, 'Quantity')
+    ? { name: 'Quantity', ops: quantity.ops }
+    : qualifiedCall(quantity);
+  if (call?.name !== 'Quantity') return undefined;
+  if (call.ops.length !== 2 || value.length !== 2) return false;
+
+  let [magnitude, unit] = call.ops;
+  if (negated) {
+    if (!isNumber(magnitude)) return false;
+    magnitude = magnitude.neg();
+  }
+  if (!sameWritten(magnitude, value[0])) return false;
+
+  if (isString(unit)) {
+    // The `Quantity` handler reads the string and gives the unit expression.
+    const ce = unit.engine;
+    const q = libraryFunction(ce, 'Quantity', [ce.One, unit]);
+    if (!isFunction(q, 'Quantity') || q.nops !== 2) return false;
+    unit = q.op2;
+  }
+  return sameWritten(unit, value[1]);
 }
 
 /**
@@ -482,8 +645,8 @@ export function sameWritten(a: Expression, b: Expression): boolean {
  * - `'value'`: as for `false`, except inside a library quotation;
  * - `'heads'`: the binding of each call head only; symbols are compared by
  *   name (`sameNamesAndCallHeads()`);
- * - `'written'`: no binding, but the locals that a function value reads
- *   (`sameWritten()`);
+ * - `'written'`: no binding, but the locals that a function value reads; a
+ *   raw literal is the same as its canonical value (`sameWritten()`);
  * - `true`: no binding (`sameSyntactic()`).
  */
 type SameMode = boolean | 'heads' | 'value' | 'written';
@@ -629,6 +792,10 @@ function extendBinders(
  * necessity — is now an explicit mode (`sameSyntactic`) rather than an
  * implicit consequence of unboundness.
  *
+ * The `'written'` mode (`sameWritten()`) is reflexive and symmetric but not
+ * transitive: a value is the same as each raw literal that gives it, and two
+ * such literals can be different. It is not a key for a hash table.
+ *
  * `syntactic` selects the bindings that are compared ({@link SameMode}).
  */
 export function same(
@@ -650,6 +817,14 @@ export function same(
   // A mutable array is compared the same way, for the same reason.
   if (isObjectOrArray(a) || isObjectOrArray(b))
     return (a as Expression) === (b as Expression);
+
+  // The binder maps are not passed on: this mode does not read them.
+  if (syntactic === 'written' && a.isCanonical !== b.isCanonical) {
+    const result = a.isCanonical
+      ? sameLiteralAndValue(b, a)
+      : sameLiteralAndValue(a, b);
+    if (result !== undefined) return result;
+  }
 
   // A symbol is compared as a symbol, never as its value: exactly one operand
   // being a symbol falls through to the type-mismatch branches below and is
@@ -995,6 +1170,9 @@ function sameIntegerSequence(
  * Taking the first `same` element of the bucket is correct because `same` is
  * an equivalence relation: any two candidates that are `same` as one element
  * are `same` as each other, so the choice cannot prevent a later match.
+ *
+ * None of this holds in the `'written'` mode: when the elements do not all
+ * match by position, `sameUnorderedWritten()` compares them.
  */
 function sameUnordered(
   xs: ReadonlyArray<Expression>,
@@ -1008,6 +1186,7 @@ function sameUnordered(
   while (start < n && same(xs[start], ys[start], boundA, boundB, syntactic))
     start += 1;
   if (start === n) return true;
+  if (syntactic === 'written') return sameUnorderedWritten(xs, ys);
   const buckets = new Map<number, Expression[]>();
   for (let i = start; i < n; i++) {
     const y = ys[i];
@@ -1026,6 +1205,79 @@ function sameUnordered(
     bucket.pop();
   }
   return true;
+}
+
+/**
+ * `sameUnordered()` in the `'written'` mode, where a raw literal is the same
+ * as its canonical value (`sameLiteralAndValue()`). Two things differ from
+ * the other modes:
+ *
+ * - The two can have different hashes, so only numbers, strings and symbols
+ *   go in buckets by hash. The other elements share one bucket, where the
+ *   elements with the same hash are compared first.
+ * - One value can be the same as two raw literals that are different, so the
+ *   first match of an element can be the only match of a later one. An
+ *   element with no free match takes the match of another element when that
+ *   one has another match (an augmenting path of a bipartite matching). The
+ *   answer does not depend on the order of the elements.
+ */
+function sameUnorderedWritten(
+  xs: ReadonlyArray<Expression>,
+  ys: ReadonlyArray<Expression>
+): boolean {
+  const key = (x: Expression): number => {
+    // `std::pi` is the same as the symbol `Pi`.
+    if (isFunction(x, 'Module') && x.nops === 1) return x.op1.hash;
+    return isFunction(x) || isDictionary(x) ? 0 : x.hash;
+  };
+  const buckets = new Map<number, number[]>();
+  for (const [j, y] of ys.entries()) {
+    const bucket = buckets.get(key(y));
+    if (bucket === undefined) buckets.set(key(y), [j]);
+    else bucket.push(j);
+  }
+  // The current matching, by index: `matchOfX[i]` is the match in `ys` of
+  // `xs[i]`, and `matchOfY[j]` the match in `xs` of `ys[j]`.
+  const matchOfX: (number | undefined)[] = [];
+  const matchOfY: (number | undefined)[] = [];
+  const freeMatch = (x: Expression, bucket: number[], sameHash: boolean) =>
+    bucket.find(
+      (j) =>
+        matchOfY[j] === undefined &&
+        (ys[j].hash === x.hash) === sameHash &&
+        sameWritten(x, ys[j])
+    );
+  // The search is a loop, not a recursion: a path can be as long as the set.
+  const findMatch = (start: number): boolean => {
+    // For each element of `ys` that the search reached, the element of `xs`
+    // that can take it.
+    const takenBy = new Map<number, number>();
+    const queue = [start];
+    for (const i of queue) {
+      const x = xs[i];
+      const bucket = buckets.get(key(x)) ?? [];
+      let j = freeMatch(x, bucket, true) ?? freeMatch(x, bucket, false);
+      if (j === undefined) {
+        for (const k of bucket) {
+          if (takenBy.has(k) || !sameWritten(x, ys[k])) continue;
+          takenBy.set(k, i);
+          queue.push(matchOfY[k]!);
+        }
+        continue;
+      }
+      // Move each match along the path, back to `start`.
+      for (let taker: number | undefined = i; j !== undefined;) {
+        const previous: number | undefined = matchOfX[taker!];
+        matchOfX[taker!] = j;
+        matchOfY[j] = taker;
+        j = previous;
+        taker = j === undefined ? undefined : takenBy.get(j);
+      }
+      return true;
+    }
+    return false;
+  };
+  return xs.every((_, i) => findMatch(i));
 }
 
 /**

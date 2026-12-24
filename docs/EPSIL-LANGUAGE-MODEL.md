@@ -274,6 +274,10 @@ a sequence rule.
   These escapes also work inside a larger expression.
   Symbols and function names are compared by name, not by definition
   (`sameWritten()`): when `x` has no value, `isSame(evaluate(x), x)` is true.
+  A function, a dictionary or a quantity as written is the same as its value,
+  although the value has another structure: `isSame(evaluate(5 cm), 5 cm)` is
+  true. Two expressions as written are compared with no such rule:
+  `isSame(t => t + 1, t => do { t + 1 })` is false.
   Two function values that read different locals of the calls that made them
   are different.
   Only this comparison warns about a variable with a value
