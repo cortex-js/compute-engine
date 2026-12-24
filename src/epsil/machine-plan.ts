@@ -1294,6 +1294,7 @@ export function verifyMachinePlan(
           'TakeWhile',
           'DropWhile',
           'CountIf',
+          'GroupBy',
           'Filter',
         ].includes(op)
       )
@@ -1355,6 +1356,7 @@ export function verifyMachinePlan(
       message: 'Expected a scalar comparison operand.',
     });
   const calls = planServices([tree, ...parents.keys()], {
+    engine: program.engine,
     scalar,
     listProviders,
     evaluation: sites.evaluation,

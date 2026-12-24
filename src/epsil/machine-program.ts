@@ -1,8 +1,10 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js';
+import { integerLiteral } from './machine-kernels.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
@@ -178,6 +180,7 @@ export function lowerMachineProgram(
       return constant;
     }
     if (plan.calls.has(node)) {
+      if (host && plan.calls.get(node)?.numeric) return fail(node);
       // Host results, observations and snapshots cannot carry live functions.
       if (host && !operator(node))
         return fail(node, 'A runtime function cannot escape the activation.');
@@ -422,7 +425,43 @@ export function lowerMachineProgram(
     );
   }
 
+  const streams = prefixPlans(statements, plan.kernels);
+  function stream(x: Node, env: Scope): string | undefined {
+    const { op } = plan.kernels;
+    const head = op(x);
+    const args = operands(x);
+    const [a, b, step] = args;
+    const read = (n: Node) => expr(n, env);
+    if (streams.range(x)) return '()=>R.integers(' + read(a) + ',' + read(step) + ')';
+    if (streams.comprehension(x)) {
+      streams.closed(x);
+      const [binder, domain, ...guards] = operands(b);
+      const local = new Map(env);
+      const item = pattern(binder, local, true);
+      return 'function*(){for(const ' + item + ' of (' + stream(domain, env) +
+        ')()){' + guards.map((g) => 'if(!(' + condition(g, local) +
+        '))continue;').join('') + 'yield ' + expr(a, local) + ';}}';
+    }
+    if (head === 'Iterate' && args.length === 2)
+      return 'R.successive(' + read(a) + ',' + read(b) + ')';
+    if (args.length === 2 && (head === 'Filter' || head === 'Map' || head === 'DropWhile')) {
+      const source = stream(head === 'Map' ? b : a, env);
+      if (source) {
+        const fn = head === 'Map' ? a : b;
+        streams.closed(fn);
+        return '()=>R.transform(' + source + ',' + quote(head) + ',' + read(fn) + ')';
+      }
+    }
+    if (symbol(x) && streams.named.has(plan.kernels.id(x))) return read(x);
+    return undefined;
+  }
+
   function expr(node: Node, env: Scope, selector = false): string {
+    const digits = core?.digits.get(node);
+    if (digits) {
+      selection?.record(node, 'prepared-core');
+      return JSON.stringify(digits);
+    }
     const constant = core?.constants.get(node);
     if (constant !== undefined) {
       selection?.record(node, 'prepared-core');
@@ -538,6 +577,27 @@ export function lowerMachineProgram(
         env.get(key(node, head)) + '(' + args.map(argument).join(',') + ')'
       );
     switch (head) {
+      case 'Take':
+      case 'TakeWhile':
+      case 'First': {
+        if (host || args.length !== (head === 'First' ? 1 : 2)) break;
+        if (head === 'Take' && plan.kernels.op(a) === 'Cycle' && operands(a).length === 1)
+          return 'R.cyclePrefix(' + read(operands(a)[0]) + ',0,' + read(b) + ')';
+        const source = stream(a, env);
+        if (!source) break;
+        return head === 'First' ? 'R.prefix(' + source + ',1)[0]' :
+          'R.prefix(' + source + ',' + read(b) + ')';
+      }
+      case 'Sum':
+      case 'Product': {
+        if (host || args.length !== 2 || operator(b) !== 'Tuple') break;
+        const { k, lo, hi } = boundedReduction(node, plan.kernels) ?? fail(node);
+        const local = new Map(env);
+        const index = pattern(k, local, true);
+        return reference(node) + '(Array.from({length:' + (hi - lo + 1) +
+          '},(_v,i)=>{const ' + index + '=i+' + lo +
+          ';return ' + expr(a, local) + '}))';
+      }
       case 'FindRoot':
       case 'FindFit': {
         if (host) return fail(node);
@@ -714,6 +774,10 @@ export function lowerMachineProgram(
             '[i])'
           );
         }
+        if (streams.comprehension(node)) {
+          if (host || !streams.sources.has(node)) return fail(node);
+          return stream(node, env)!;
+        }
         return iterate(node, env, true);
       }
       case 'MemberCall': {
@@ -770,6 +834,16 @@ export function lowerMachineProgram(
       case 'BitRotateLeft':
       case 'BitRotateRight':
       case 'Mod': {
+        if (
+          !host && head === 'Mod' && args.length === 2 &&
+          integerLiteral(b) && machineValue(b)! > 0 &&
+          plan.calls.get(a)?.modular && operator(a) &&
+          !operands(a).some((x) => operator(x) === 'Spread')
+        ) {
+          selection?.record(node, 'injected-core', { name: 'Mod' });
+          return reference(a) + '.mod(' +
+            [b, ...operands(a)].map(read).join(',') + ')';
+        }
         const low = plan.calls.get(node)?.residue;
         if (
           !low ||
@@ -1325,6 +1399,7 @@ export function lowerMachineProgram(
       equations: core?.calls,
       services,
       ...runtime,
+      ...prefixes,
       solvers,
       ops,
       ...machineRandom(distinguishCharacters),

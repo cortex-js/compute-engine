@@ -1,11 +1,12 @@
 import { Complex } from 'complex.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operands, operator, symbol } from '../math-json/utils.js';
+import { machineValue, operands, operator, symbol } from '../math-json/utils.js';
 import { initializer } from './machine-facts.js';
 import {
   finiteLiteral,
   integerLiteral,
+  simpleInitializer,
   type KernelFacts,
 } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -89,6 +90,7 @@ export function prepareCoreCalls(
 ) {
   const { bindings, id, op, parents, references } = facts;
   const constants = new Map<Node, number>();
+  const digits = new Map<Node, number[]>();
   const sites = new Map<Node, { slot: number; inputs?: Node[] }>();
   const bound = new Set<Node>();
   const calls: ((services: EquationServices, ...args: number[]) => Root[])[] = [];
@@ -118,6 +120,30 @@ export function prepareCoreCalls(
   }
   for (const n of references.keys()) {
     const head = op(n);
+    if (head === 'IntegerDigits' && facts.library(n) && operands(n).length === 1) {
+      // Never recover digits from a rounded double. A closed literal or
+      // small factorial has an independent exact source before erasure.
+      let x = operands(n)[0];
+      if (symbol(x) && facts.immutable(x) && bindings[id(x)]?.kind === 'program') {
+        const definition = facts.definition(id(x));
+        if (definition && operator(definition) === 'Declare')
+          x = simpleInitializer(definition) ?? x;
+      }
+      let value: Node | undefined;
+      if (typeof x === 'object' && 'num' in x &&
+          /^-?\d{16,512}$/.test(String(x.num)) && typeof x.num === 'string')
+        value = { num: x.num };
+      const [k] = operands(x);
+      if (op(x) === 'Factorial' && facts.library(x) && operands(x).length === 1 &&
+          integerLiteral(k) && machineValue(k)! >= 0 && machineValue(k)! <= 170)
+        value = ['Factorial', machineValue(k)!];
+      if (value !== undefined) {
+        const answer = engine().box(['IntegerDigits', value]).evaluate();
+        if (isFunction(answer, 'List') && answer.ops.every(isNumber))
+          digits.set(n, answer.ops.map((v) => v.re));
+      }
+      continue;
+    }
     if (head === 'Integrate' && facts.library(n)) {
       const result = closedIntegral(n, facts);
       if (result) {
@@ -298,7 +324,7 @@ export function prepareCoreCalls(
     const i = id(n);
     if (facts.matched(i).every((x) => bound.has(x))) dummies.add(i);
   }
-  return { constants, sites, dummies, calls, required };
+  return { constants, digits, sites, dummies, calls, required };
 }
 
 function realInput(n: Node, facts: KernelFacts) {

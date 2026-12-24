@@ -1,4 +1,5 @@
-import { hasBinaryIR, machineAlternatives } from '../compute-engine/library/machine-alternatives.js';
+import { numericProvider } from './machine-numeric-service.js';
+import { hasBinaryIR, machineAlternatives, numericService } from '../compute-engine/library/machine-alternatives.js';
 import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import type { KernelFacts } from './machine-kernels.js';
@@ -160,7 +161,7 @@ function acceptsArity(name: string, arity: number | 'dynamic') {
     if (
       bounds &&
       (arity === 'dynamic'
-        ? bounds.min === 0 && bounds.max === Infinity
+        ? (bounds.min === 0 || name === 'CartesianProduct') && bounds.max === Infinity
         : arity >= bounds.min && arity <= bounds.max)
     )
       return true;
@@ -169,6 +170,7 @@ function acceptsArity(name: string, arity: number | 'dynamic') {
 }
 
 type Context = {
+  engine?: Expression['engine'];
   scalar?: ReturnType<ScalarCatalog['planner']>;
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
   checked: ReadonlyMap<Node, Expression>;
@@ -186,6 +188,8 @@ export type ServiceCall = Readonly<{
   name: string;
   implementation: string;
   scalar?: ScalarSite;
+  numeric?: boolean;
+  modular?: boolean;
   signature:
     NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
   arity: number | 'dynamic';
@@ -343,7 +347,12 @@ export function planServices(
       checked?.operatorDefinition &&
       hasBinaryIR(checked.operatorDefinition) &&
       isLibraryOperator(checked, name);
-    const known = general || mathHeads.has(name) || binary;
+    const binding = !checked && context.references.has(node)
+      ? context.engine?.lookupDefinition(name) : undefined;
+    const definition = !module && context.kernels?.library(node) &&
+      (checked?.operatorDefinition ?? (binding && 'operator' in binding && binding.operator));
+    const bounds = definition && numericService(definition);
+    const known = general || mathHeads.has(name) || binary || bounds;
     if (!known && !operator(node)) continue;
     const arity = module ? operands(node).length - 1 : context.callArity(node);
     // A semantic refusal applies to every route. A missing general service
@@ -358,10 +367,16 @@ export function planServices(
       : context.scalar?.(node, context.checked, eligible, context.kernels);
     if (!scalar && !alternative && !known) continue;
     const legacy = !scalar && !alternative;
-    if (legacy && !reason && !(binary && arity === 2) && !acceptsArity(name, arity))
+    const delegated = legacy && !!bounds && !acceptsArity(name, arity) &&
+      (arity === 'dynamic' ? bounds[1] === Infinity :
+        arity >= bounds[0] && arity <= bounds[1]);
+    const reduction = (name === 'Sum' || name === 'Product') &&
+      arity === 2 && operator(operands(node)[1]) === 'Tuple';
+    if (legacy && !reduction && !delegated && !reason && !(binary && arity === 2) && !acceptsArity(name, arity))
       reason = 'Unsupported machine signature for ' + name + '.';
     const contract = legacy ? general : undefined;
-    const implementation = scalar?.implementation ?? alternative?.id ?? name;
+    const implementation = scalar?.implementation ?? alternative?.id ??
+      (delegated ? 'core.' + name : name);
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
       : contract?.activation
@@ -374,6 +389,8 @@ export function planServices(
         name,
         implementation,
         scalar,
+        numeric: delegated,
+        modular: delegated && bounds[2] === 'mod',
         arity,
         target: Object.freeze(target),
         residue: !legacy || module || reason ? undefined : residue(node, name, context),
@@ -410,7 +427,7 @@ export function serviceSelection(
     required.add(kernel);
     if (!arithmetic.has(name)) arithmetic.set(name, node);
   }
-  const retained = new Map<number, { node: Node; name: string }>();
+  const retained = new Map<number, { node: Node; name: string; numeric?: string }>();
   const scalarSites: { node: Node; site: ScalarSite }[] = [];
   function reference(node: Node) {
     const call = calls.get(node);
@@ -432,7 +449,7 @@ export function serviceSelection(
       });
       return 'R.scalars[' + index + ']';
     }
-    selection?.record(node, 'linked', {
+    selection?.record(node, call.numeric ? 'injected-core' : 'linked', {
       name,
       implementation: call.implementation,
       arity: call.arity,
@@ -444,7 +461,9 @@ export function serviceSelection(
       requireKernel(node, call.math, mathHeads.has(name) ? name : call.math);
     if (call.tensor) tensorOps.add(call.tensor);
     if (!retained.has(target.slot))
-      retained.set(target.slot, { node, name: call.implementation });
+      retained.set(target.slot, {
+        node, name: call.implementation, numeric: call.numeric ? name : undefined,
+      });
     return 'R.ops[' + target.slot + ']';
   }
   function helper(node: Node, name: 'Add' | 'increment' | 'residue') {
@@ -474,8 +493,11 @@ export function serviceSelection(
     if (product !== undefined) lookup(tensors, product, 'MatrixMultiply');
     const implementations = { ...math, ...runtime, ...tensors };
     const ops: unknown[] = [];
-    for (const [slot, { node, name }] of retained)
-      ops[slot] = lookup(implementations, node, name);
+    let provider: ReturnType<typeof numericProvider> | undefined;
+    for (const [slot, { node, name, numeric }] of retained)
+      ops[slot] = numeric
+        ? (provider ??= numericProvider())(numeric)
+        : lookup(implementations, node, name);
     return Object.freeze(ops);
   }
   return {

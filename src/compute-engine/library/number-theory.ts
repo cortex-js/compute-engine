@@ -1,3 +1,4 @@
+import { registerNumericServices } from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { powerModHookAnswer } from '../boxed-expression/evaluate-mod.js';
 import type {
@@ -3924,3 +3925,21 @@ function decimalAsRational(s: string): [bigint, bigint] | undefined {
     ? [num * 10n ** BigInt(exp), 1n]
     : reduceRat(num, 10n ** BigInt(-exp));
 }
+
+registerNumericServices(NUMBER_THEORY_LIBRARY, {
+  Divisors: [1, 1],
+  Totient: [1, 1],
+  DivisorSigma: [2, 2],
+  DigitSum: [2, 2],
+  Eulerian: [2, 2],
+  Stirling: [2, 2],
+  StirlingS1: [2, 2],
+  StirlingS2: [2, 2],
+  PartitionsP: [1, 1, 'mod'],
+  PartitionsQ: [1, 1, 'mod'],
+  IsSquare: [1, 1],
+  IsTriangular: [1, 1],
+  LucasL: [1, 1, 'mod'],
+  BernoulliB: [1, 1],
+  CatalanNumber: [1, 1],
+});

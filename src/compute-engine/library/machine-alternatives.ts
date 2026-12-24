@@ -53,6 +53,7 @@ export function snapshotCases(samples: readonly ValueCase[]) {
 type ResultStorage = 'boolean' | 'string' | 'list<string>' | 'subsequence' | 'map';
 
 type Registration = {
+  numeric?: NumericService;
   binaryIR?: boolean;
   storage?: ResultStorage;
   name: string;
@@ -206,4 +207,28 @@ export function registerBinaryIR(table: SymbolDefinitions, name: string) {
 
 export function hasBinaryIR(definition: object) {
   return installed.get(definition)?.binaryIR === true;
+}
+
+// These definitions accept a closed call on machine numbers and lists.
+// An integer sequence can also project a residue before conversion.
+type NumericService = readonly [min: number, max: number, projection?: 'mod'];
+export function registerNumericServices(
+  tables: readonly SymbolDefinitions[],
+  entries: Record<string, NumericService>
+) {
+  for (const [name, bounds] of Object.entries(entries)) {
+    const entry = tables.find((t) => Object.hasOwn(t, name))?.[name];
+    if (!entry || registrations.has(entry))
+      throw new Error('Invalid numerical service registration for ' + name);
+    registrations.set(entry, {
+      name,
+      snapshot: { ...entry },
+      numeric: Object.freeze(bounds),
+      alternatives: Object.freeze([]),
+    });
+  }
+}
+
+export function numericService(definition: object) {
+  return installed.get(definition)?.numeric;
 }

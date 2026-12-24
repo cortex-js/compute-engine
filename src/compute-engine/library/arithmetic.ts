@@ -1,4 +1,4 @@
-import { registerBinaryIR } from './machine-alternatives.js';
+import { registerBinaryIR, registerNumericServices } from './machine-alternatives.js';
 import { Complex } from 'complex.js';
 import type { BigNum } from '../numerics/types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
@@ -22304,3 +22304,8 @@ function mulEvaluatedOperands(
   }
   return markAbsentPointCells(engine!, expression, result, evaluated);
 }
+
+registerNumericServices(ARITHMETIC_LIBRARY, {
+  GCD: [2, 2],
+  IsPrime: [1, 1],
+});
