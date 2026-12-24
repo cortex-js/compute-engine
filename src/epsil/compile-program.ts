@@ -48,7 +48,12 @@ import {
 import { staticDiagnostics, type EffectSummary } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
-import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
+import type { Island } from './latex-islands.js';
+import {
+  parseEngineProgram,
+  programTreeSites,
+  type EpsilProgramSites,
+} from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
 import {
   hostPlan,
@@ -301,12 +306,53 @@ function compileUnit(
   const scalar = catalog?.planner(ce, names);
   let temporary: string | undefined;
   try {
-    const [parsed, diagnostics] = parseEpsil(source, undefined, {
-      isLibraryFunction: (name) =>
-        catalog?.has(name) || isUnownedLibraryFunction(ce, name),
-      typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
-    });
-    const sites = programTreeSites(ce, parsed, source, true);
+    const islands: Island[] = [];
+    // Host dependency analysis only tracks Epsil identifiers, so host
+    // programs keep the plain parser that rejects LaTeX islands.
+    const [parsed, diagnostics] =
+      structured && !host && !cell && !checkpoints
+        ? parseEngineProgram(
+            ce,
+            source,
+            { isLibraryFunction: (name) => !!catalog?.has(name) },
+            islands
+          )
+        : parseEpsil(source, undefined, {
+            isLibraryFunction: (name) =>
+              catalog?.has(name) || isUnownedLibraryFunction(ce, name),
+            typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
+          });
+    const sites = programTreeSites(ce, parsed, source, true, islands);
+    if (sites.islands && !diagnostics.some((d) => d.severity === 'error')) {
+      const { records } = sites.islands;
+      const invalid = records.find((i) => i.error);
+      if (invalid)
+        return {
+          kind: 'invalid',
+          message: invalid.error!,
+          range: invalid.range,
+        };
+      const unsupported = records.find(
+        (i) =>
+          i.unsupported ||
+          i.writes.length ||
+          i.reads.some((id) => {
+            const binding = sites.bindings[id];
+            return (
+              !binding ||
+              binding.kind === 'unresolved' ||
+              binding.kind === 'library' ||
+              binding.form === 'function'
+            );
+          })
+      );
+      if (unsupported)
+        return {
+          kind: 'declined',
+          message: 'Cannot compile this LaTeX expression.',
+          range: unsupported.range,
+        };
+    }
     let ast = resolveLibraryNames(parsed, source, ce);
     let reserved = new Set(sites.bindings.map((b) => b.name));
     if (cell && !diagnostics.some((d) => d.severity === 'error')) {

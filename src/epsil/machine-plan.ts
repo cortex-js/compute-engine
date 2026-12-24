@@ -36,7 +36,7 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
-import type { EpsilProgramSites } from './program-sites.js';
+import type { ProgramTreeSites } from './program-sites.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 // Type tests and protocol dispatch share a closed set of machine predicates.
@@ -438,7 +438,7 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
 }
 
 export function verifyMachinePlan(
-  resolution: EpsilProgramSites,
+  resolution: ProgramTreeSites,
   tree: Node,
   program: Expression,
   order: readonly number[],
@@ -715,6 +715,11 @@ export function verifyMachinePlan(
       parallel = n;
     if (head === 'WithRandomSeed') seeded = true;
     if (head === 'FindRoot' || head === 'FindFit') hasSolver = true;
+    const read = resolution.islands?.references.get(n);
+    if (read !== undefined) {
+      references.set(n, read);
+      uses.push([owner, read]);
+    }
     if (range) {
       if (head) sites.origins.set(range, n);
       else if (!sites.origins.has(range)) sites.origins.set(range, n);
@@ -726,7 +731,7 @@ export function verifyMachinePlan(
         (spelling?.startsWith('___')
           ? occurrences.get(range[1] - spelling.length + 3)
           : undefined);
-      if (site && site.role !== 'reference') {
+      if (read === undefined && site && site.role !== 'reference') {
         const binding = bindings[site.binding];
         const name = head || symbol(n);
         if (

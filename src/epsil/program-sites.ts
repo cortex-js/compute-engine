@@ -11,11 +11,17 @@ import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
 import { isTimeoutCancellation } from '../common/interruptible.js';
 import type { ExecuteEpsilOptions } from './execute-epsil.js';
-import { islandParser } from './latex-islands.js';
+import { bindIslands } from './program-islands.js';
+import {
+  islandParser,
+  type Island,
+  programBindingOf,
+  storedLiterals,
+} from './latex-islands.js';
 import { canonicalLibraryName } from './library-names.js';
 import { documentBindings, protocolFunctionMembers } from './occurrences.js';
 import type { BindingGroup, BindingKind } from './occurrences.js';
-import { parseEpsil } from './parse-epsil.js';
+import { parseEpsilSource } from './parse-epsil.js';
 import {
   binderSitesOf,
   definedOutsideProgram,
@@ -259,13 +265,57 @@ function treeFacts(
         operator(value) === 'ReplaceAt' &&
         symbol(operand(value, 1) ?? 'Nothing') === name &&
         spanOf(operand(value, 1)) === undefined
-      )
+      ) {
         compoundTargets(target);
+        // When the whole indexed target was a LaTeX island, lowering
+        // keeps its start on ReplaceAt and leaves the base without a span.
+        const start = spanOf(value)?.[0];
+        if (!spanOf(target) && start !== undefined) compound.add(start);
+      }
     }
     for (const op of operands(node)) visit(op);
   };
   visit(ast);
   return { deferred, compound, values };
+}
+
+/** Use the same engine vocabulary, budget and contextual LaTeX parser
+ * for checking, execution, source analysis and whole-program compilation. */
+export function parseEngineProgram(
+  ce: ComputeEngine,
+  source: string,
+  options?: Pick<
+    ExecuteEpsilOptions,
+    'url' | 'parseLatex' | 'allowHostPragmas'
+  > & {
+    isLibraryFunction?: (name: string) => boolean;
+    typeNames?: readonly string[];
+    protocolNames?: readonly string[];
+  },
+  retained?: Island[]
+) {
+  return parseEpsilSource(
+    source,
+    options?.url,
+    {
+      parseLatex: source.includes('$')
+        ? islandParser(ce, options?.parseLatex)
+        : undefined,
+      allowHostPragmas: options?.allowHostPragmas ?? false,
+      typeNames: [...ce._typeResolver.names, ...(options?.typeNames ?? [])],
+      protocolNames: [
+        ...visibleNames(ce._protocolRegistry),
+        ...(options?.protocolNames ?? []),
+      ],
+      sumVariants: sumVariantNames(ce),
+      typeParameters: (name) => declaredTypeParameters(ce, name),
+      deadline: ce._deadlineFrame,
+      isLibraryFunction: (name) =>
+        options?.isLibraryFunction?.(name) ||
+        isUnownedLibraryFunction(ce, name),
+    },
+    retained
+  );
 }
 
 /**
@@ -334,19 +384,7 @@ export function epsilProgramSites(
   };
   let ast: MathJsonExpression | null;
   try {
-    [ast] = parseEpsil(source, options?.url, {
-      parseLatex: islandParser(ce, options?.parseLatex),
-      allowHostPragmas: options?.allowHostPragmas ?? false,
-      typeNames: [...ce._typeResolver.names, ...(options?.typeNames ?? [])],
-      protocolNames: [
-        ...visibleNames(ce._protocolRegistry),
-        ...(options?.protocolNames ?? []),
-      ],
-      sumVariants: sumVariantNames(ce),
-      typeParameters: (name) => declaredTypeParameters(ce, name),
-      deadline: ce._deadlineFrame,
-      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
-    });
+    [ast] = parseEngineProgram(ce, source, options);
   } catch (e) {
     if (e instanceof FatalParsingError && !isTimeoutCancellation(e))
       return result;
@@ -371,9 +409,10 @@ export function programTreeSites(
   ce: ComputeEngine,
   ast: MathJsonExpression,
   source: string,
-  engineNames = false
-): EpsilProgramSites {
-  const result: EpsilProgramSites = {
+  engineNames = false,
+  islands?: readonly Island[]
+): ProgramTreeSites {
+  const result: ProgramTreeSites = {
     bindings: [],
     sites: [],
     statements: [],
@@ -524,5 +563,27 @@ export function programTreeSites(
     if (role === 'read' || role === 'read-write') add(summary.reads);
     if (writes) add(summary.writes);
   }
+  if (islands?.length) {
+    // A mathematical binder can also introduce a synthetic group without
+    // a written Epsil occurrence. Only the island walk knows which operands
+    // it binds. In particular it cannot hide a name in its own bounds.
+    const program = {
+      groups: groups.filter((g) => inside.has(g)),
+      literals: storedLiterals(ast),
+    };
+    result.islands = bindIslands(
+      ast,
+      islands,
+      facts.compound,
+      (name, offset, write) => {
+        const group = programBindingOf(program, name, offset);
+        return group ? inside.get(group)! : outsideBinding(name, offset, write);
+      }
+    );
+  }
   return result;
 }
+
+export type ProgramTreeSites = EpsilProgramSites & {
+  islands?: ReturnType<typeof bindIslands>;
+};

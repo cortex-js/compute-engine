@@ -6,15 +6,9 @@ import { isTimeoutCancellation } from '../common/interruptible.js';
 import { FatalParsingError, type ParsingDiagnostic } from './diagnostics.js';
 import type { ExecuteEpsilOptions } from './execute-epsil.js';
 import { nextEpsilBatchId } from './execute-epsil.js';
-import { declaredTypeParameters, sumVariantNames } from './program-sites.js';
-import { visibleNames } from '../compute-engine/scoped-registry.js';
-import { parseEpsil } from './parse-epsil.js';
-import { islandParser } from './latex-islands.js';
+import { parseEngineProgram } from './program-sites.js';
 import { canonicalLibraryName } from './library-names.js';
-import {
-  isUnownedLibraryFunction,
-  resolveLibraryNames,
-} from './resolve-library-names.js';
+import { resolveLibraryNames } from './resolve-library-names.js';
 import { staticDiagnostics } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
 
@@ -113,16 +107,7 @@ function checkProgram(
   const diagnostics: ParsingDiagnostic[] = [];
   let ast;
   try {
-    const [parsed, parseDiagnostics] = parseEpsil(source, options?.url, {
-      parseLatex: islandParser(ce, options?.parseLatex),
-      allowHostPragmas: options?.allowHostPragmas ?? false,
-      typeNames: ce._typeResolver.names,
-      protocolNames: visibleNames(ce._protocolRegistry),
-      sumVariants: sumVariantNames(ce),
-      typeParameters: (name) => declaredTypeParameters(ce, name),
-      deadline: ce._deadlineFrame,
-      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
-    });
+    const [parsed, parseDiagnostics] = parseEngineProgram(ce, source, options);
     ast = resolveLibraryNames(
       parsed,
       source,

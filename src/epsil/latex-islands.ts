@@ -429,7 +429,7 @@ type ProgramBindings = {
 
 /** The `literals` of `ProgramBindings`: the initializer itself, and an element
  * of a list, a tuple or a dictionary, as in `documentBindings()`. */
-function storedLiterals(
+export function storedLiterals(
   ast: MathJsonExpression
 ): Map<number, [number, number][]> {
   const result = new Map<number, [number, number][]>();
@@ -459,8 +459,8 @@ function storedLiterals(
 }
 
 /** The binding of the program that `name` reads at `offset`. */
-function programBindingOf(
-  { groups, literals }: ProgramBindings,
+export function programBindingOf(
+  { groups, literals }: Pick<ProgramBindings, 'groups' | 'literals'>,
   name: string,
   offset: number
 ): BindingGroup | undefined {

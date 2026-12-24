@@ -68,10 +68,7 @@ import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
 import { OWN_INDEX_OUTSIDE_BINDERS } from '../compute-engine/boxed-expression/binding-sites.js';
 import { visiblePendingConformances } from '../compute-engine/engine-protocols.js';
-import {
-  displayTypeText,
-  visibleNames,
-} from '../compute-engine/scoped-registry.js';
+import { displayTypeText } from '../compute-engine/scoped-registry.js';
 import {
   isOperatorDef,
   isValueDef,
@@ -80,13 +77,8 @@ import {
   programSourceOrder,
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
-import { parseEpsil } from './parse-epsil.js';
 import { serializeEpsil } from './serialize-epsil.js';
-import { islandParser } from './latex-islands.js';
-import {
-  isUnownedLibraryFunction,
-  resolveLibraryNames,
-} from './resolve-library-names.js';
+import { resolveLibraryNames } from './resolve-library-names.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { definitionSites } from './definition-sites.js';
 import {
@@ -119,9 +111,8 @@ import type {
   ParallelLoopReport,
 } from '../compute-engine/compilation/types.js';
 import {
-  declaredTypeParameters,
+  parseEngineProgram,
   programTreeSites,
-  sumVariantNames,
   type EpsilProgramSites,
 } from './program-sites.js';
 
@@ -1191,28 +1182,7 @@ function* executeEpsilSteps(
     url: options?.url,
   };
   try {
-    const [parsed, parseDiagnostics] = parseEpsil(source, options?.url, {
-      parseLatex: islandParser(ce, options?.parseLatex),
-      allowHostPragmas: options?.allowHostPragmas ?? false,
-      // The engine's already-declared type names, so an annotation naming a
-      // host type resolves at parse time. `names` walks the scope chain.
-      typeNames: ce._typeResolver.names,
-      // The engine's PROTOCOL names — a separate set (protocols are not types,
-      // ruling P8), consulted only on the unknown-type path so that
-      // `function f(x: Comparable)` is reported as `protocol-in-type-position`.
-      protocolNames: visibleNames(ce._protocolRegistry),
-      // …and which of those names are sum VARIANTS, so re-running a
-      // sugar-declared sum still reads as the sugar (see `parseEpsil`).
-      sumVariants: sumVariantNames(ce),
-      // The parameters of a generic type that an earlier program declared,
-      // for a conformance with no `where` clause (`type box<T> is Sized`).
-      typeParameters: (name) => declaredTypeParameters(ce, name),
-      // Parsing and lexing consume the same host budget as execution.
-      deadline: ce._deadlineFrame,
-      // A definition `Sin(x) := 5` would replace the library function `Sin`
-      // on this engine, so the parse refuses it.
-      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
-    });
+    const [parsed, parseDiagnostics] = parseEngineProgram(ce, source, options);
     // The Epsil spellings of the library (`sin`, `pi`) become the library
     // names (`Sin`, `Pi`) here, before anything reads the tree — the static
     // pass, the advisory scans, and the evaluation loop all see `Sin`. The

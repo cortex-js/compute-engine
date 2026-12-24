@@ -231,6 +231,16 @@ export function parseEpsil(
     isLibraryFunction?: (name: string) => boolean;
   }
 ): [MathJsonExpression, ParsingDiagnostic[]] {
+  return parseEpsilSource(source, url, options);
+}
+
+/** Internal consumers can retain the islands of the final parse only. */
+export function parseEpsilSource(
+  source: string,
+  url: string | undefined,
+  options: Parameters<typeof parseEpsil>[2],
+  retained?: Island[]
+): [MathJsonExpression, ParsingDiagnostic[]] {
   const parse = (
     parseLatex:
       ((latex: string, offset: number) => MathJsonExpression) | undefined
@@ -301,6 +311,7 @@ export function parseEpsil(
     ({ parser, value } = parse(read));
   }
 
+  if (retained) for (const island of islands) retained.push(island);
   lintFloorDivisionComments(source, parser.diagnostics, options?.deadline);
 
   const diagnostics = analyzeErrors(parser.diagnostics);
