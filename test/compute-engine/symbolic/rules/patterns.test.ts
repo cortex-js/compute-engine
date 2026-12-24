@@ -1084,9 +1084,9 @@ describe('SUBTRACT PATTERN MATCHING', () => {
     ['x-\\frac{y+1}{z}', 'x', '(y + 1) / z'],
     ['x-\\frac{y-1}{z}', 'x', '(y - 1) / z'],
     ['x-\\frac{1-y}{z}', 'x', '(1 - y) / z'],
-    ['x-\\frac{i}{2}', 'x', '1/2i'],
-    ['x-\\sqrt3 i', 'x', 'sqrt(3)i'],
-    ['x-\\sqrt3 iy', 'x', 'sqrt(3)i * y'],
+    ['x-\\frac{i}{2}', 'x', 'i/2'],
+    ['x-\\sqrt3 i', 'x', 'sqrt(3) * i'],
+    ['x-\\sqrt3 iy', 'x', 'sqrt(3) * i * y'],
   ])('%s', (latex, a, b) => {
     expect(matchDifference(latex, AB)).toEqual({ _a: a, _b: b });
     expect(matchDifference(latex, AB, { useVariations: true })).toEqual({

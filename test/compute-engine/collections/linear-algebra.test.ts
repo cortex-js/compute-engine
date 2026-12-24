@@ -3358,7 +3358,7 @@ describe('Matrix Decompositions (LA-7)', () => {
         mul(tr(Q), Q).isSame(ce.box(['IdentityMatrix', 3]).evaluate())
       ).toBe(true);
       expect(R.toString()).toBe(
-        '[[sqrt(35),44/35sqrt(35)],[0,2/35sqrt(210)],[0,0]]'
+        '[[sqrt(35),44sqrt(35)/35],[0,2sqrt(210)/35],[0,0]]'
       );
     });
 

@@ -68,6 +68,16 @@
   `2 sqrt(Hz)` and `2 m^(3/2)`. A root in a unit is `root(m, 3)`, not
   `root(3)(m)`, and the unit `in` in a call is `inch`: `quantity(1/2, inch)`.
 
+- **`toString()` writes an exact number with a fraction so that Epsil reads the
+  same value** (CE-4527). `i/10` was written `1/10i`, which reads as `1/(10i)`,
+  the number with the opposite sign, and is now `i/10`. `3/sqrt(2)` was
+  `3/2sqrt(2)`, which reads as `3/(2sqrt(2))`, and is now `3sqrt(2)/2`. The
+  product of a root and `i` has a `*`, because Epsil does not read `sqrt(2)i`:
+  `sqrt(-3)/2` is `sqrt(3)/2 * i`. A quantity with a complex magnitude is a
+  call: `quantity(2i, m)`, not `2i m`. A fraction that is an operand of a
+  quotient has parentheses: `x / (1/2)`, not `x / 1/2`. The `epsil` tool prints
+  the same forms: `i/2 * x`, not `1/2 * i * x`.
+
 - **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
   (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
 

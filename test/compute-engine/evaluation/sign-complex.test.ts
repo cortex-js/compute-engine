@@ -26,7 +26,7 @@ describe('off the real line', () => {
 
   test('a Gaussian integer with a rational modulus is exact', () => {
     const e = ce.box(['Sign', ['Complex', 3, 4]]);
-    expect(e.evaluate().toString()).toBe('(3/5 + 4/5i)');
+    expect(e.evaluate().toString()).toBe('(3/5 + 4i/5)');
     expect(e.N().toString()).toBe('(0.6 + 0.8i)');
     expect(String(e.type)).toBe('complex');
   });

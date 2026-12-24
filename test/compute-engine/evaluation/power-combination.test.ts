@@ -447,7 +447,7 @@ describe('Complex exponents (regression)', () => {
     // machine floats — violating the evaluate-vs-N exactness contract.
     const e = engine.parse('e^{i\\pi/3}').evaluate();
     // No decimal float appears in the serialization (exact radical/rational).
-    expect(e.toString()).toBe('1/2 + sqrt(3)/2i');
+    expect(e.toString()).toBe('1/2 + sqrt(3)/2 * i');
     expect(e.isSame(engine.parse('\\frac12 + \\frac{\\sqrt3}{2}i'))).toBe(true);
     // .N() still numericizes.
     const n = e.N();

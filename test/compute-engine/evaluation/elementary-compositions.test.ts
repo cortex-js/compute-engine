@@ -191,9 +191,9 @@ describe('Arcsin(Sin(y)), Arccos(Cos(y)) and Arctan(Tan(y)) for an exact real y'
       ['Arccos', 'Cos', '31415926535897932384626433'],
       ['Arccos', 'Cos', '62831853071795864769252867'],
     ])
-      expect(
-        ce.box([f, [g, ['Rational', p, big]]]).evaluate().operator
-      ).toBe(f);
+      expect(ce.box([f, [g, ['Rational', p, big]]]).evaluate().operator).toBe(
+        f
+      );
   });
 
   test('the half-turn is that of the angular unit', () => {
@@ -246,8 +246,8 @@ describe('the Pythagorean compositions', () => {
     });
 
   const exact: [string, string, string, string][] = [
-    ['Cos', 'Arcsin', '1/3', '2/3sqrt(2)'],
-    ['Sin', 'Arccos', '1/3', '2/3sqrt(2)'],
+    ['Cos', 'Arcsin', '1/3', '2sqrt(2)/3'],
+    ['Sin', 'Arccos', '1/3', '2sqrt(2)/3'],
     ['Cos', 'Arctan', '3/4', '4/5'],
     ['Sin', 'Arctan', '3/4', '3/5'],
     ['Tan', 'Arcsin', '3/5', '3/4'],

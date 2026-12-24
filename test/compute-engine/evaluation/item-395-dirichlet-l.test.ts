@@ -195,7 +195,7 @@ describe('DirichletCharacter (#395)', () => {
 
   test('a character mod 7 at a primitive root is a sixth root of unity, exactly e^(2πi/3)', () => {
     expect(ce.box(['DirichletCharacter', 7, 3, 3]).evaluate().toString()).toBe(
-      'e^(2/3i * pi)'
+      'e^(2i/3 * pi)'
     );
   });
 
@@ -675,7 +675,7 @@ describe('DirichletL (#395)', () => {
     [['DirichletL', 5, 3, -3], '2'],
     [['DirichletL', 8, 2, -3], '11'],
     [['DirichletL', 3, 2, 0], '1/3'],
-    [['DirichletL', 5, 2, 0], '(3/5 + 1/5i)'],
+    [['DirichletL', 5, 2, 0], '(3/5 + i/5)'],
     [['DirichletL', 12, 1, 's'], '(1 - 2^(-s)) * (1 - 3^(-s)) * Zeta(s)'],
     // No closed form at a positive integer: stays symbolic under evaluate().
     [['DirichletL', 5, 2, 2], 'DirichletL(5, 2, 2)'],
@@ -846,12 +846,12 @@ describe('L(1, χ) of a real character in closed form', () => {
   // −(1/k) Σ χ(r) ψ(r/k) at 60 digits.
   test.each([
     [3, 2, 'sqrt(3)/9 * pi'],
-    [5, 3, '2/5sqrt(5) * ln("GoldenRatio")'],
+    [5, 3, '2sqrt(5)/5 * ln("GoldenRatio")'],
     [8, 2, 'sqrt(2)/2 * ln(1 + sqrt(2))'],
     [8, 4, 'sqrt(2)/4 * pi'],
     [12, 3, '1/3 * pi'],
     [12, 4, 'sqrt(3)/3 * ln(2 + sqrt(3))'],
-    [24, 3, '2/3sqrt(2) * ln(1 + sqrt(2))'],
+    [24, 3, '2sqrt(2)/3 * ln(1 + sqrt(2))'],
   ])('DirichletL(%p, %p, 1) = %s', (k, j, expected) => {
     expect(ce.box(['DirichletL', k, j, 1]).evaluate().toString()).toBe(
       expected
@@ -889,7 +889,7 @@ describe('L(1, χ) of a real character in closed form', () => {
     [
       241,
       121,
-      '2/241sqrt(241) * ln(71011068 + 4574225sqrt(241))',
+      '2sqrt(241)/241 * ln(71011068 + 4574225sqrt(241))',
       '2.418356383900087132232215333662222480556',
     ],
     [
@@ -901,7 +901,7 @@ describe('L(1, χ) of a real character in closed form', () => {
     [
       977,
       489,
-      '2/977sqrt(977) * ln(7376748868 + 236003105sqrt(977))',
+      '2sqrt(977)/977 * ln(7376748868 + 236003105sqrt(977))',
       '1.498208184626190788409915064062805189349',
     ],
   ])(

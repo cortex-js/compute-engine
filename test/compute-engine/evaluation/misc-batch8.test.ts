@@ -53,7 +53,18 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
     const back1 = ce.parse(q1.latex);
     expect(back1.operator).toBe('Quantity');
     expect(back1.op1.json).toEqual(['Rational', 1, 2]);
-    expect(unitDimension(back1)).toEqual(['List', -0.5, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(unitDimension(back1)).toEqual([
+      'List',
+      -0.5,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ]);
     expect(unitDimension(ce.parse('3\\,\\mathrm{1/m^{1/2}}'))).toEqual([
       'List',
       -0.5,
@@ -215,7 +226,7 @@ describe('THE ENUMERATION OF A NUMBER SET', () => {
       '-i',
       '(1 + i)',
       '-1',
-      '1/2i',
+      'i/2',
       '(1 - i)',
       '(-1 + i)',
       '1/2',

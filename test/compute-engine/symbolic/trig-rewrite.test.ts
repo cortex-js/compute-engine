@@ -182,7 +182,7 @@ describe('TrigExpand', () => {
 describe('TrigToExp', () => {
   test('circular functions', () => {
     expect(apply('TrigToExp', '\\sin(x)').toString()).toBe(
-      `-1/2i * e^(i * x) + 1/2i * e^(-i * x)`
+      `-i/2 * e^(i * x) + i/2 * e^(-i * x)`
     );
     expect(apply('TrigToExp', '\\cos(x)').toString()).toBe(
       `1/2 * (e^(i * x) + e^(-i * x))`
@@ -1048,7 +1048,7 @@ describe('Trig rewrite: the operand denotes a value', () => {
         .toString()
     ).toBe('4sin(x) * cos(x)');
     expect(ce.box(['TrigToExp', 'y']).evaluate().toString()).toBe(
-      '-1/2i * e^(2i * x) + 1/2i * e^(-2i * x)'
+      '-i/2 * e^(2i * x) + i/2 * e^(-2i * x)'
     );
     expect(
       ce
@@ -1113,6 +1113,6 @@ describe('Trig rewrite: the operand denotes a value', () => {
         .box(['Expand', ['TrigToExp', ['Sin', 'x']]])
         .evaluate()
         .toString()
-    ).toBe('-1/2i * e^(i * x) + 1/2i * e^(-i * x)');
+    ).toBe('-i/2 * e^(i * x) + i/2 * e^(-i * x)');
   });
 });

@@ -1045,7 +1045,7 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .parse('x^3=8')
         .solve('x')!
         .map((r) => r.toString())
-    ).toEqual(['2', '-1 + sqrt(3)i', '-1 - sqrt(3)i']);
+    ).toEqual(['2', '-1 + sqrt(3) * i', '-1 - sqrt(3) * i']);
     expect(
       ce
         .parse('x^3-2x+1=0')
@@ -1059,10 +1059,10 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .map((r) => r.toString())
         .sort()
     ).toEqual([
-      '(-sqrt(2)/2 + sqrt(2)/2i)',
-      '(-sqrt(2)/2 - sqrt(2)/2i)',
-      '(sqrt(2)/2 + sqrt(2)/2i)',
-      '(sqrt(2)/2 - sqrt(2)/2i)',
+      '(-sqrt(2)/2 + sqrt(2)/2 * i)',
+      '(-sqrt(2)/2 - sqrt(2)/2 * i)',
+      '(sqrt(2)/2 + sqrt(2)/2 * i)',
+      '(sqrt(2)/2 - sqrt(2)/2 * i)',
     ]);
     // The roots of the quadratic factor are exact; the three roots of the
     // cubic factor are floats.
@@ -1072,7 +1072,7 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .solve('x')!
         .map((r) => r.toString())
         .filter((s) => !/\d\.\d/.test(s))
-    ).toEqual(['-1/2 + sqrt(3)/2i', '-1/2 - sqrt(3)/2i']);
+    ).toEqual(['-1/2 + sqrt(3)/2 * i', '-1/2 - sqrt(3)/2 * i']);
   });
 
   test('a real unknown, or a real domain, keeps the real roots only', () => {
@@ -1101,10 +1101,10 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
     const op = (latex: string) => ce.parse(latex).evaluate().toString();
     expect(op('\\operatorname{Solve}(x^3=8, x, \\mathbb{R})')).toBe('[2]');
     expect(op('\\operatorname{Solve}(x^3=8, x, \\mathbb{C})')).toBe(
-      '[2,-1 + sqrt(3)i,-1 - sqrt(3)i]'
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]'
     );
     expect(op('\\operatorname{Solve}(x^3=8, x)')).toBe(
-      '[2,-1 + sqrt(3)i,-1 - sqrt(3)i]'
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]'
     );
   });
 
@@ -1116,8 +1116,8 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .map((r) => r.toString())
     ).toEqual([
       'root(3)(a)',
-      '(-1/2 + sqrt(3)/2i) * root(3)(a)',
-      '(-1/2 - sqrt(3)/2i) * root(3)(a)',
+      '(-1/2 + sqrt(3)/2 * i) * root(3)(a)',
+      '(-1/2 - sqrt(3)/2 * i) * root(3)(a)',
     ]);
     // A biquadratic with a symbolic coefficient: four exact roots.
     expect(ce.parse('x^4+ax^2+1=0').solve('x')!.length).toBe(4);
@@ -1133,7 +1133,7 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .parse('x^3=8')
         .solve('x')!
         .map((r) => r.toString())
-    ).toEqual(['2', '-1 + sqrt(3)i', '-1 - sqrt(3)i']);
+    ).toEqual(['2', '-1 + sqrt(3) * i', '-1 - sqrt(3) * i']);
   });
 
   test('a substitution u = √x whose polynomial has complex roots only gives no answer', () => {
@@ -4295,7 +4295,10 @@ describe('CE-4467: a constant of the program as an exponent', () => {
   test.each([
     ['const c = 2\nSolve(x^c == 9, x)', '[3,-3]'],
     ['const c = 2\nNSolve(x^c == 9, x)', '[3,-3]'],
-    ['const c = 3\nSolve(x^c == 8, x)', '[2,-1 + sqrt(3)i,-1 - sqrt(3)i]'],
+    [
+      'const c = 3\nSolve(x^c == 8, x)',
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]',
+    ],
     ['let c = 2\nSolve(x^c == 9, x)', 'Solve(x^c == 9, x)'],
   ])('the programs of the issue: %s', (program, roots) => {
     expect(run(program)).toBe(roots);

@@ -941,7 +941,7 @@ Rewrite trigonometric and hyperbolic functions in terms of the complex exponenti
 
 ```epsil
 trigToExp(sin(x))
-// ➔ -1/2 * i * e^(i * x) + 1/2 * i * e^(-i * x)
+// ➔ -i/2 * e^(i * x) + i/2 * e^(-i * x)
 ```
 
 ```epsil

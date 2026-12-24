@@ -870,7 +870,7 @@ describe('EPSIL PROGRAMS — complex numbers', () => {
     // `$…$` island is LaTeX, so the JS template literal escapes the backslash.
     const { text, diagnostics } = run(`$e^{i\\pi/3}$`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('1/2 + sqrt(3)/2i');
+    expect(text).toBe('1/2 + sqrt(3)/2 * i');
   });
 
   test('a product of complex numbers over a mapped Range', () => {

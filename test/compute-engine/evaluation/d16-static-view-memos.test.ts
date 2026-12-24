@@ -25,7 +25,7 @@ describe('A VALUE MEMO IS NOT SHARED WITH A TYPE COMPUTATION', () => {
     expect(e.type.toString()).toBe('complex');
     ce.assign('x', -9);
     expect(e.type.toString()).toBe('complex');
-    expect(e.evaluate().toString()).toBe('2sqrt(2)i');
+    expect(e.evaluate().toString()).toBe('2sqrt(2) * i');
   });
 
   test('an application evaluated in the view is not served outside it', () => {

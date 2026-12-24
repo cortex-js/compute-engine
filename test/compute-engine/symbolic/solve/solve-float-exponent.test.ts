@@ -153,7 +153,7 @@ describe('Solve reads an integer-valued float exponent as a degree', () => {
         .parse('x^{3} = -8')
         .solve('x')
         ?.map((r) => r.toString())
-    ).toEqual(['-2', '1 + sqrt(3)i', '1 - sqrt(3)i']);
+    ).toEqual(['-2', '1 + sqrt(3) * i', '1 - sqrt(3) * i']);
     expect(roots('x^{-2} = 4')).toEqual([
       '["Rational",1,2]',
       '["Rational",-1,2]',
@@ -330,8 +330,8 @@ describe('Solve of a fractional power equal to a negative number', () => {
         .solve('x')
         ?.map((r) => r.toString())
     ).toEqual([
-      '(-1/4 + sqrt(5)/4 + sqrt(2)/4i * sqrt(5 + sqrt(5))) * 2^(4/5)',
-      '(-1/4 + sqrt(5)/4 - sqrt(2)/4i * sqrt(5 + sqrt(5))) * 2^(4/5)',
+      '(-1/4 + sqrt(5)/4 + sqrt(2)/4 * i * sqrt(5 + sqrt(5))) * 2^(4/5)',
+      '(-1/4 + sqrt(5)/4 - sqrt(2)/4 * i * sqrt(5 + sqrt(5))) * 2^(4/5)',
     ]);
     expect(checkRoots('x^{5/2} = -4')).toBe(2);
     expect(
@@ -339,7 +339,7 @@ describe('Solve of a fractional power equal to a negative number', () => {
         .parse('x^{3/2} = -8')
         .solve('x')
         ?.map((r) => r.toString())
-    ).toEqual(['-2 + 2sqrt(3)i', '-2 - 2sqrt(3)i']);
+    ).toEqual(['-2 + 2sqrt(3) * i', '-2 - 2sqrt(3) * i']);
     expect(checkRoots('x^{3/2} = -8')).toBe(2);
     expect(checkRoots('x^{-5/2} = -4')).toBe(2);
     // The `Solve` operator and the explanation give the same roots.

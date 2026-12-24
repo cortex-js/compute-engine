@@ -593,7 +593,7 @@ describe('P0-16b — Sqrt of exact arguments stays exact/symbolic', () => {
       });
       test('Sqrt(-10^12/9) → (10^6/3)i exactly', () => {
         expect(evalStr(['Sqrt', ['Rational', -1000000000000, 9]])).toEqual(
-          '1000000/3i'
+          '1000000i/3'
         );
       });
       test('Sqrt(10^401) (not a perfect square) numericizes to 3.162…e+200', () => {
@@ -606,7 +606,7 @@ describe('P0-16b — Sqrt of exact arguments stays exact/symbolic', () => {
       });
       test('moderate radicands are unaffected (controls)', () => {
         expect(evalStr(['Sqrt', 12])).toEqual('2sqrt(3)');
-        expect(evalStr(['Sqrt', ['Rational', 50, 9]])).toEqual('5/3sqrt(2)');
+        expect(evalStr(['Sqrt', ['Rational', 50, 9]])).toEqual('5sqrt(2)/3');
         expect(evalStr(['Sqrt', 999999])).toEqual('3sqrt(111111)');
         expect(evalStr(['Sqrt', 1000000000000])).toEqual('1000000');
         expect(evalStr(['Sqrt', -4])).toEqual('2i');
@@ -710,7 +710,7 @@ describe('P0-16g — Real/Imaginary/Conjugate keep exact real parts', () => {
 
     test('Conjugate(1/3 + 2i/5) → 1/3 − 2i/5, exactly', () => {
       const r = num(['Conjugate', z]);
-      expect(r.toString()).toEqual('(1/3 - 2/5i)');
+      expect(r.toString()).toEqual('(1/3 - 2i/5)');
       expect(r.isExact).toBe(true);
     });
     test('z · Conjugate(z) → 61/225 (the exact |z|²)', () => {
@@ -724,7 +724,7 @@ describe('P0-16g — Real/Imaginary/Conjugate keep exact real parts', () => {
       const w = ['Multiply', ['Sqrt', 2], 'ImaginaryUnit'];
       expect(evalStr(['Real', w])).toEqual('0');
       expect(evalStr(['Imaginary', w])).toEqual('sqrt(2)');
-      expect(evalStr(['Conjugate', w])).toEqual('-sqrt(2)i');
+      expect(evalStr(['Conjugate', w])).toEqual('-sqrt(2) * i');
     });
     test('Conjugate(3+4i) → 3 − 4i, exactly (Gaussian integer)', () => {
       const r = num(['Conjugate', ['Complex', 3, 4]]);

@@ -114,7 +114,9 @@ describe('a store accepts a value whose type overlaps the declared type', () => 
       ce.box('q').evaluate({ numericApproximation: true }).toString()
     ).toBe('0.333333333333333333333');
     expect(
-      (await ce.box('q').evaluateAsync({ numericApproximation: true })).toString()
+      (
+        await ce.box('q').evaluateAsync({ numericApproximation: true })
+      ).toString()
     ).toBe('0.333333333333333333333');
     // An exact value outside the declared type is still the error.
     ce.declare('k', 'integer');
@@ -125,7 +127,9 @@ describe('a store accepts a value whose type overlaps the declared type', () => 
       ce.box('k').evaluate({ numericApproximation: true }).toString()
     ).toMatch(/incompatible-type/);
     expect(
-      (await ce.box('k').evaluateAsync({ numericApproximation: true })).toString()
+      (
+        await ce.box('k').evaluateAsync({ numericApproximation: true })
+      ).toString()
     ).toMatch(/incompatible-type/);
   });
 
@@ -187,7 +191,10 @@ describe('a store accepts a value whose type overlaps the declared type', () => 
     ce.declare('L', 'list<real>');
     ce.assign('L', ce.box('zs'));
     const zs = [ce.box(['Complex', 2, 0])];
-    for (const expr of [['Add', ['At', 'L', 1], 1], ['Sum', 'L']]) {
+    for (const expr of [
+      ['Add', ['At', 'L', 1], 1],
+      ['Sum', 'L'],
+    ]) {
       expect(() => compile(ce.box(expr), { fallback: false })).toThrow(
         /the input `zs` of type `list<complex>`/
       );
@@ -248,7 +255,7 @@ describe('a store of a value of the declared type is unchanged', () => {
     ce.assign('C', ce.parse('(-\\sqrt{1-a^2}, a)'));
     ce.assign('a', 5);
     // The value is of the declared type, so it is read as it is.
-    expect(ce.box('C').evaluate().toString()).toBe('(-2sqrt(6)i, 5)');
+    expect(ce.box('C').evaluate().toString()).toBe('(-2sqrt(6) * i, 5)');
   });
 });
 
@@ -330,8 +337,9 @@ describe('every read of a value admitted on overlap is tested', () => {
       /incompatible-type/
     );
     expect(
-      (await ce.box('K').evaluateAsync({ numericApproximation: true })).toString()
+      (
+        await ce.box('K').evaluateAsync({ numericApproximation: true })
+      ).toString()
     ).toMatch(/incompatible-type/);
   });
-
 });

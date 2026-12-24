@@ -139,7 +139,9 @@ describe('arithmetic', () => {
   test('the complex roots of an exact real are exact', () => {
     expect(run('complexRoots(1, 4)')).toBe('[1,i,-1,-i]');
     expect(run('N(complexRoots(1, 4))')).toBe('[1,i,-1,-i]');
-    expect(run('complexRoots(8, 3)')).toBe('[2,-1 + sqrt(3)i,-1 - sqrt(3)i]');
+    expect(run('complexRoots(8, 3)')).toBe(
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]'
+    );
     expect(run('complexRoots(-1, 2)')).toBe('[i,-i]');
   });
 
@@ -182,7 +184,7 @@ describe('arithmetic', () => {
         .box(['ComplexRoots', ['Rational', 1, 8], 3])
         .evaluate()
         .toString()
-    ).toBe('[1/2,-1/4 + sqrt(3)/4i,-1/4 - sqrt(3)/4i]');
+    ).toBe('[1/2,-1/4 + sqrt(3)/4 * i,-1/4 - sqrt(3)/4 * i]');
     expect(
       ce
         .box(['ComplexRoots', { num: '100000000000000000001' }, 1])

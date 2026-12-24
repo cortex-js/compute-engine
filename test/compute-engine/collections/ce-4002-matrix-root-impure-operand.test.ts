@@ -54,7 +54,7 @@ describe('CE-4002: a root of a matrix that holds an impure call', () => {
     const exact = e.evaluate();
     expect(calls).toBe(1);
     expect(exact.toString()).toBe(
-      '[[sqrt(10)/30,sqrt(10)/10],[sqrt(10)/10,3/10sqrt(10)]]'
+      '[[sqrt(10)/30,sqrt(10)/10],[sqrt(10)/10,3sqrt(10)/10]]'
     );
     calls = 0;
     const numeric = e.N();

@@ -33,7 +33,7 @@ describe('e^{iθ} for a float multiple of π', () => {
       // A float multiple of π that is a special angle is that exact angle
       // (user decision, 2026-09-27; this replaces the earlier float value).
       const eighth = ce.parse('e^{0.25i\\pi}').evaluate();
-      expect(eighth.toString()).toBe('(sqrt(2)/2 + sqrt(2)/2i)');
+      expect(eighth.toString()).toBe('(sqrt(2)/2 + sqrt(2)/2 * i)');
       expect(Math.abs(eighth.N().re - Math.SQRT1_2)).toBeLessThan(1e-15);
       expect(Math.abs(eighth.N().im - Math.SQRT1_2)).toBeLessThan(1e-15);
       // Not a special angle: a float, with no rounding dust beyond the
@@ -64,7 +64,7 @@ describe('e^{iθ} for a float multiple of π', () => {
     expect(Math.abs(evaluate('e^{1+i\\pi}').N().im)).toBe(0);
     expect(evaluate('e^{\\ln 2+i\\pi}').json).toEqual(-2);
     const third = evaluate('e^{1+i\\pi/3}');
-    expect(third.toString()).toBe('e * (1/2 + sqrt(3)/2i)');
+    expect(third.toString()).toBe('e * (1/2 + sqrt(3)/2 * i)');
     expect(third.N().re).toBeCloseTo(Math.E * Math.cos(Math.PI / 3), 15);
     expect(third.N().im).toBeCloseTo(Math.E * Math.sin(Math.PI / 3), 15);
     // A symbolic real part keeps the power
@@ -93,7 +93,7 @@ describe('e^{iθ} for a float multiple of π', () => {
       expect([unit, evaluate('e^{0.5i\\pi}')]).toEqual([unit, 'i']);
       expect([unit, evaluate('e^{i\\pi/3}')]).toEqual([
         unit,
-        '1/2 + sqrt(3)/2i',
+        '1/2 + sqrt(3)/2 * i',
       ]);
       // A float angle that is not a multiple of π: `cos 0.3 + i·sin 0.3`,
       // whatever the unit (the exponent is in radians). It was left as

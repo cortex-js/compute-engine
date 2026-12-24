@@ -16,11 +16,11 @@ const UNITS = ['rad', 'deg', 'turn'] as const;
 
 // [LaTeX, exact value, the angle in radians]
 const EULER: [string, string, number][] = [
-  ['e^{0.25i\\pi}', '(sqrt(2)/2 + sqrt(2)/2i)', 0.25 * Math.PI],
+  ['e^{0.25i\\pi}', '(sqrt(2)/2 + sqrt(2)/2 * i)', 0.25 * Math.PI],
   ['e^{0.5i\\pi}', 'i', 0.5 * Math.PI],
   ['e^{1.0i\\pi}', '-1', Math.PI],
-  ['e^{-0.75i\\pi}', '(-sqrt(2)/2 - sqrt(2)/2i)', -0.75 * Math.PI],
-  ['e^{\\frac{1}{4}i\\pi}', '(sqrt(2)/2 + sqrt(2)/2i)', 0.25 * Math.PI],
+  ['e^{-0.75i\\pi}', '(-sqrt(2)/2 - sqrt(2)/2 * i)', -0.75 * Math.PI],
+  ['e^{\\frac{1}{4}i\\pi}', '(sqrt(2)/2 + sqrt(2)/2 * i)', 0.25 * Math.PI],
 ];
 
 describe('e^{iθ} with a float multiple of π', () => {
@@ -153,9 +153,9 @@ describe('e^{iθ} with a float multiple of π above 2^53', () => {
   const ce = new ComputeEngine();
   ce.precision = 50;
   for (const [c, exact] of [
-    ['1152921504606846977.25', '(-sqrt(2)/2 - sqrt(2)/2i)'],
-    ['1152921504606846976.25', '(sqrt(2)/2 + sqrt(2)/2i)'],
-    ['-1152921504606846977.75', '(sqrt(2)/2 + sqrt(2)/2i)'],
+    ['1152921504606846977.25', '(-sqrt(2)/2 - sqrt(2)/2 * i)'],
+    ['1152921504606846976.25', '(sqrt(2)/2 + sqrt(2)/2 * i)'],
+    ['-1152921504606846977.75', '(sqrt(2)/2 + sqrt(2)/2 * i)'],
     ['9007199254740993.5', '-i'],
   ] as const) {
     test(`e^{${c}·πi}`, () => {

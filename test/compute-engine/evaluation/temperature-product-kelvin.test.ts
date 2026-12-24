@@ -394,7 +394,7 @@ describe('THE SIGN OF A READING', () => {
 
   // (−278.15 K)^(1/2) is imaginary.
   test('a negated reading with a fractional exponent', () => {
-    expect(run(T + '(-t)^(1/2)')).toBe('quantity(sqrt(27815)/10i, sqrt(K))');
+    expect(run(T + '(-t)^(1/2)')).toBe('quantity(sqrt(27815)/10 * i, sqrt(K))');
   });
 
   // The value of a power with no value is the same when the exponent is given before or after the evaluation.
@@ -408,7 +408,7 @@ describe('THE SIGN OF A READING', () => {
       'quantity(30946969/400, K^2)'
     );
     expect(run(P + 'replaceAll(evaluate(p), Rule(n, 1/2))')).toBe(
-      'quantity(sqrt(27815)/10i, sqrt(K))'
+      'quantity(sqrt(27815)/10 * i, sqrt(K))'
     );
   });
 

@@ -34,7 +34,9 @@ function evaluate(latex: string, re: number, im: number): string {
 
 describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
   test('√2·(1 + i) is one literal', () => {
-    expect(evaluate('\\sqrt2(1+i)', SQRT2, SQRT2)).toBe('(sqrt(2) + sqrt(2)i)');
+    expect(evaluate('\\sqrt2(1+i)', SQRT2, SQRT2)).toBe(
+      '(sqrt(2) + sqrt(2) * i)'
+    );
     expect(JSON.stringify(ce.parse('\\sqrt2(1+i)').evaluate().json)).toBe(
       '["Complex",["Sqrt",2],["Sqrt",2]]'
     );
@@ -42,7 +44,7 @@ describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
 
   test('(1 + i)/√2', () =>
     expect(evaluate('\\frac{1+i}{\\sqrt2}', SQRT2 / 2, SQRT2 / 2)).toBe(
-      '(sqrt(2)/2 + sqrt(2)/2i)'
+      '(sqrt(2)/2 + sqrt(2)/2 * i)'
     ));
 
   test('((1 + i)/√2)·√2', () =>
@@ -55,12 +57,12 @@ describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
 
   test('(√2·(1 + i))³', () =>
     expect(evaluate('(\\sqrt2(1+i))^3', -4 * SQRT2, 4 * SQRT2)).toBe(
-      '(-4sqrt(2) + 4sqrt(2)i)'
+      '(-4sqrt(2) + 4sqrt(2) * i)'
     ));
 
   test('(√2·(1 + i))⁻¹', () =>
     expect(evaluate('(\\sqrt2(1+i))^{-1}', SQRT2 / 4, -SQRT2 / 4)).toBe(
-      '(sqrt(2)/4 - sqrt(2)/4i)'
+      '(sqrt(2)/4 - sqrt(2)/4 * i)'
     ));
 
   test('(√2 + √2·i)/√2', () =>
@@ -70,30 +72,30 @@ describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
 
   test('(1 + i)/(√2·(1 − i))', () =>
     expect(evaluate('\\frac{1+i}{\\sqrt2(1-i)}', 0, SQRT2 / 2)).toBe(
-      'sqrt(2)/2i'
+      'sqrt(2)/2 * i'
     ));
 
   test('1/(√2·(1 + i))', () =>
     expect(evaluate('\\frac{1}{\\sqrt2(1+i)}', SQRT2 / 4, -SQRT2 / 4)).toBe(
-      '(sqrt(2)/4 - sqrt(2)/4i)'
+      '(sqrt(2)/4 - sqrt(2)/4 * i)'
     ));
 
   test('(2 + 3i)/√5 and its product with √5', () => {
     const s5 = Math.sqrt(5);
     expect(evaluate('\\frac{2+3i}{\\sqrt5}', 2 / s5, 3 / s5)).toBe(
-      '(2/5sqrt(5) + 3/5sqrt(5)i)'
+      '(2sqrt(5)/5 + 3sqrt(5)/5 * i)'
     );
     expect(evaluate('\\frac{2+3i}{\\sqrt5}\\sqrt5', 2, 3)).toBe('(2 + 3i)');
   });
 
   test('√3·i stays a pure-imaginary literal', () => {
-    expect(evaluate('\\sqrt3 i', 0, SQRT3)).toBe('sqrt(3)i');
+    expect(evaluate('\\sqrt3 i', 0, SQRT3)).toBe('sqrt(3) * i');
     expect(ce.parse('\\sqrt3 i').type.toString()).toBe('imaginary');
   });
 
   test('the radical is square-free', () =>
     expect(evaluate('\\sqrt8(1+i)', 2 * SQRT2, 2 * SQRT2)).toBe(
-      '(2sqrt(2) + 2sqrt(2)i)'
+      '(2sqrt(2) + 2sqrt(2) * i)'
     ));
 
   test('(1 + i)·(1 + i)·√2 in every operand order', () => {
@@ -102,7 +104,7 @@ describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
       '\\sqrt2(1+i)(1+i)',
       '(1+i)\\sqrt2(1+i)',
     ])
-      expect(evaluate(s, 0, 2 * SQRT2)).toBe('2sqrt(2)i');
+      expect(evaluate(s, 0, 2 * SQRT2)).toBe('2sqrt(2) * i');
   });
 
   test('a sum that cancels the imaginary part is real', () =>
@@ -114,7 +116,7 @@ describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
     // `√2·(1 + √3·i)`: `1 + √3·i` is a sum of two literals, and `evaluate()`
     // leaves a product of a sum factored.
     expect(evaluate('\\sqrt2(1+\\sqrt3 i)', SQRT2, Math.sqrt(6))).toBe(
-      'sqrt(2) * (1 + sqrt(3)i)'
+      'sqrt(2) * (1 + sqrt(3) * i)'
     );
     // `Expand` distributes it into a sum of two literals with different
     // radicals, `√2 + √6·i`.
@@ -125,7 +127,7 @@ describe('EXACT RADICAL TIMES A GAUSSIAN RATIONAL', () => {
     expect(JSON.stringify(expanded.json)).toBe(
       '["Add",["Sqrt",2],["Complex",0,["Sqrt",6]]]'
     );
-    expect(evaluate('1+\\sqrt2 i', 1, SQRT2)).toBe('1 + sqrt(2)i');
+    expect(evaluate('1+\\sqrt2 i', 1, SQRT2)).toBe('1 + sqrt(2) * i');
     expect(evaluate('\\sqrt2+\\sqrt3', SQRT2 + SQRT3, 0)).toBe(
       'sqrt(2) + sqrt(3)'
     );
@@ -155,7 +157,7 @@ describe('PARTS AND MODULUS OF √r·(a + b·i)', () => {
 
   test('conjugate', () =>
     expect(evaluate('\\overline{\\sqrt2(1+i)}', SQRT2, -SQRT2)).toBe(
-      '(sqrt(2) - sqrt(2)i)'
+      '(sqrt(2) - sqrt(2) * i)'
     ));
 
   test('real and imaginary parts', () => {
@@ -270,7 +272,7 @@ describe('MODULUS OF √r·(a + b·i) IS EXACT', () => {
     ['|10^{30}+10^{30} i|', 1e30 * SQRT2, '1e+30sqrt(2)'],
     ['|\\sqrt3(1+2i)|', Math.sqrt(15), 'sqrt(15)'],
     ['|\\sqrt2(1+i)|', 2, '2'],
-    ['|\\sqrt5(\\frac23+\\frac17i)|', (5 * Math.sqrt(41)) / 21, '5/21sqrt(41)'],
+    ['|\\sqrt5(\\frac23+\\frac17i)|', (5 * Math.sqrt(41)) / 21, '5sqrt(41)/21'],
   ])('%s', (latex, value, expected) => {
     const result = ce.parse(latex).evaluate();
     expect(result.toString()).toBe(expected);
@@ -380,10 +382,10 @@ describe('.is() OF AN EXACT VALUE AND A DOUBLE', () => {
 describe('SQUARE ROOT OF AN EXACT IMAGINARY NUMBER', () => {
   // √(k·i) = √(k/2)·(1 + i) is in the representable set.
   test.each([
-    [4, '(sqrt(2) + sqrt(2)i)'],
-    [16, '(2sqrt(2) + 2sqrt(2)i)'],
-    [-4, '(sqrt(2) - sqrt(2)i)'],
-    [3, '(sqrt(6)/2 + sqrt(6)/2i)'],
+    [4, '(sqrt(2) + sqrt(2) * i)'],
+    [16, '(2sqrt(2) + 2sqrt(2) * i)'],
+    [-4, '(sqrt(2) - sqrt(2) * i)'],
+    [3, '(sqrt(6)/2 + sqrt(6)/2 * i)'],
     [2, '(1 + i)'],
   ])('√(%s·i)', (k, expected) => {
     const result = ce.box(['Sqrt', ['Complex', 0, k]]).evaluate();
