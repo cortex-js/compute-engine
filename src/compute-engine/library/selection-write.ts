@@ -16,6 +16,7 @@ import type {
   Expression,
 } from '../global-types.js';
 import { isValueDef } from '../boxed-expression/definition-guards.js';
+import { listedStoredValues } from '../boxed-expression/listed-element.js';
 import {
   isAbsentValue,
   isFunction,
@@ -230,13 +231,47 @@ function* replace(
   return ce._fn('List', result);
 }
 
+/**
+ * The result `written` of `replace()`, with each stored cell that is a finite
+ * lazy collection listed (`listedStoredValues()`): an element of the view
+ * `Map(k ↦ Reverse(1..k), 1..2)` is a view. The cells are listed together, so
+ * that they share one budget, and after `replace()` accepted the shape of the
+ * replacement, so that a refused write computes no element of a cell.
+ */
+function withListedCells(
+  selection: Selection,
+  written: Expression,
+  numericApproximation: boolean
+): Expression {
+  const ce = written.engine;
+  const cells: Expression[] = [];
+  const collect = ({ children }: Selection, x: Expression): void => {
+    if (!children) cells.push(x);
+    else if (isFunction(x, 'List'))
+      for (const [key, child] of children) collect(child, x.ops[key]);
+  };
+  collect(selection, written);
+  const listed = listedStoredValues(ce, cells, numericApproximation);
+  if (listed === cells) return written;
+  let i = 0;
+  const rebuild = ({ children }: Selection, x: Expression): Expression => {
+    if (!children) return listed[i++];
+    if (!isFunction(x, 'List')) return x;
+    const ops = [...x.ops];
+    for (const [key, child] of children) ops[key] = rebuild(child, ops[key]);
+    return ce._fn('List', ops);
+  };
+  return rebuild(selection, written);
+}
+
 export function* selectionWrite(
   source: Expression,
   positions: readonly Expression[],
   value: Expression,
   add = false,
   root?: Expression,
-  parallel = false
+  parallel = false,
+  numericApproximation = false
 ): OperandSteps<Expression> {
   const ce = source.engine;
   const binding =
@@ -264,14 +299,17 @@ export function* selectionWrite(
   const broadcast =
     !replacement.isCollection || replacement.type.matches('string | character');
   const contributions: Contribution[] | undefined = parallel ? [] : undefined;
-  const result = yield* replace(
+  const written = yield* replace(
     selected,
     replacement,
     broadcast,
     add,
     contributions
   );
-  if (!result.isValid) return result;
+  if (!written.isValid) return written;
+  const result = add
+    ? written
+    : withListedCells(selected, written, numericApproximation);
   if (contributions && root && isSymbol(root)) {
     // A valid addition may still violate the accumulator's declared type.
     // Validate the candidate list, but never store it over the accumulator.

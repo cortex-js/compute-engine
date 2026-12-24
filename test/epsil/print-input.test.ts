@@ -127,6 +127,45 @@ print(c)`);
     expect(logged).toEqual(['[[1,7],[8,14]]', '14']);
   });
 
+  test.each([
+    ['print(insert([[1],[2]], 2, reverse(1..3)))', ['[[1],[3,2,1],[2]]']],
+    [
+      'print(replaceAt([[1],[2]], 2, map(x => x + 1, 1..12)))',
+      ['[[1],[2,3,4,5,6,7,8,9,10,11,12,13]]'],
+    ],
+    [
+      'let xs = [[1],[2]]\nprint(append(xs, reverse(1..3)))',
+      ['[[1],[2],[3,2,1]]'],
+    ],
+    [
+      'print(replaceAt({a: 1}, "b", reverse(1..3)))',
+      ['{"a" -> 1, "b" -> [3,2,1]}'],
+    ],
+    [
+      `let n = 0
+function t(k) scope { n = n + 1; n }
+print(insert([[0]], 1, map(t, [1, 2])))
+print(n)`,
+      ['[[1,2],[0]]', '2'],
+    ],
+    [
+      `let n = 0
+function t(k) scope { n = n + 1; n }
+let xs = [[0]]
+print(append(xs, map(t, [1, 2])))
+print(replaceAt({a: 1}, "b", map(t, [1, 2])))
+print(n)`,
+      ['[[0],[1,2]]', '{"a" -> 1, "b" -> [3,4]}', '4'],
+    ],
+  ])(
+    'CE-4547: prints the elements of a stored view: %s',
+    (source, expected) => {
+      const { diagnostics } = run(source);
+      expect(diagnostics).toEqual([]);
+      expect(logged).toEqual(expected);
+    }
+  );
+
   test('CE-3356: the effects of a printed collection happen once, in order', () => {
     const { diagnostics } = run(`let c = 0
 function bump(x: integer) scope -> integer { c = c + x; c }

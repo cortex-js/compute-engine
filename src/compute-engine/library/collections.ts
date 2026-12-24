@@ -430,6 +430,7 @@ import {
   holdsAsyncOnlyOperator,
   listedElement,
   listedLiteralElements,
+  listedStoredValues,
   listingCountUpperBound,
   producesKeyed,
   producesSet,
@@ -606,29 +607,35 @@ function repeatElement(value: Expression): Expression {
 }
 
 /**
- * The evaluated elements `elements` of a `Repeat`, with each finite lazy
- * collection replaced by the list (or the set) of its elements, as a list
- * literal does (`listedLiteralElements()`).
+ * The `List` of the elements `elements` that `Insert`, `DeleteAt` or
+ * `ReplaceAt` builds from the evaluated source `xs`, with each finite lazy
+ * element listed (`listedStoredValues()`). `stored` is the index in
+ * `elements` of the value that the operator stores, if any.
  *
- * An element whose walk misses elements stays a view, and an element that a
- * `Filter` cannot decide is left out, so the answer is correct in both
- * cases. The incomplete walks of the listing are taken back, because
- * otherwise the evaluator would discard the result of the handler. The
- * evaluation of a list literal takes them back too.
+ * The elements of a `List` source are values already, so only the stored value
+ * is listed: a loop that writes to a list does not walk its elements at each
+ * turn. The elements of another source (`Map(k ↦ Reverse(1..k), 1..2)`) can
+ * be views.
  */
-function listedRepeatElements(
+function listAfterWrite(
   ce: ComputeEngine,
-  elements: ReadonlyArray<Expression>,
+  xs: Expression,
+  elements: Expression[],
+  stored: number | undefined,
   numericApproximation: boolean | undefined
-): ReadonlyArray<Expression> {
-  const walks = incompleteWalkCount();
-  const listed = listedLiteralElements(
-    ce,
-    elements,
-    numericApproximation ?? false
-  );
-  takeBackIncompleteWalks(walks);
-  return listed ?? elements;
+): Expression {
+  if (!isFunction(xs, 'List'))
+    return ce.function(
+      'List',
+      listedStoredValues(ce, elements, numericApproximation)
+    );
+  if (stored !== undefined)
+    elements[stored] = listedStoredValues(
+      ce,
+      [elements[stored]],
+      numericApproximation
+    )[0];
+  return ce.function('List', elements);
 }
 
 /**
@@ -641,7 +648,7 @@ function listedRepeatElements(
  * `Filter` cannot decide is left out, as in a list literal (CE-3519). The
  * incomplete walks of the listing are taken back, because otherwise the
  * evaluator would discard the result of the handler. Unlike
- * `listedRepeatElements()`, this keeps a walk that failed (a comprehension
+ * `listedStoredValues()`, this keeps a walk that failed (a comprehension
  * whose domain is an error value, `noteFailedWalk()`): the evaluator then
  * gives its error as the value of the tuple, as it did before CE-3519.
  */
@@ -670,7 +677,7 @@ function repeatedValue(
 ): Expression {
   const element = value.evaluate({ numericApproximation });
   if (hasLazyEffect(element)) return element;
-  return listedRepeatElements(ce, [element], numericApproximation)[0];
+  return listedStoredValues(ce, [element], numericApproximation)[0];
 }
 
 /**
@@ -23237,7 +23244,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       element: { description: 'The value to insert.', sample: '3' },
     },
-    evaluate: ([xs, idx, value], { engine: ce }) => {
+    evaluate: ([xs, idx, value], { engine: ce, numericApproximation }) => {
       const refused = unindexedCollectionOperandError(ce, 'Insert', xs);
       if (refused) return refused;
       if (!isWalkableFiniteCollection(xs)) return undefined;
@@ -23260,11 +23267,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (index < -(n + 1)) return undefined;
         gap = n + 1 + index;
       }
-      return ce.function('List', [
-        ...all.slice(0, gap),
-        value,
-        ...all.slice(gap),
-      ]);
+      return listAfterWrite(
+        ce,
+        xs,
+        [...all.slice(0, gap), value, ...all.slice(gap)],
+        gap,
+        numericApproximation
+      );
     },
     collection: refusingUnindexedSource({
       // The walk inserts or skips at the position the index names. When
@@ -23420,7 +23429,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ? undefined
         : BoxedType.forResult(t, ce._typeResolver);
     },
-    evaluate: ([xs, idx], { engine: ce }) => {
+    evaluate: ([xs, idx], { engine: ce, numericApproximation }) => {
       // A dictionary or record value takes the key route only; a key it
       // cannot decide yet (a symbol) leaves the call unevaluated.
       if (isDictionary(xs)) return deleteDictionaryKey(ce, xs, idx);
@@ -23446,7 +23455,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (index < -n) return undefined;
         i0 = n + index;
       } else return undefined;
-      return ce.function('List', [...all.slice(0, i0), ...all.slice(i0 + 1)]);
+      return listAfterWrite(
+        ce,
+        xs,
+        [...all.slice(0, i0), ...all.slice(i0 + 1)],
+        undefined,
+        numericApproximation
+      );
     },
     // A dictionary or record source with a string key is served by the copy
     // without the key (`withDictionaryDeletion()`), not by the positional walk.
@@ -23666,9 +23681,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           : replaceAtPathType(source, ops.length - 2, value);
       return result && BoxedType.forResult(result, ce._typeResolver);
     },
-    evaluate: (ops, { engine }) => runOperandSteps(replaceAtSteps(engine, ops)),
+    evaluate: (ops, { engine, numericApproximation }) =>
+      runOperandSteps(replaceAtSteps(engine, ops, numericApproximation)),
     evaluateAsync: (ops, options) =>
-      runOperandStepsAsync(replaceAtSteps(options.engine, ops), options),
+      runOperandStepsAsync(
+        replaceAtSteps(options.engine, ops, options.numericApproximation),
+        options
+      ),
     // The handlers read a view with one position. A form with more than one
     // position is not a view: its evaluation is the form with one position
     // over the source, with the rewritten element as the value
@@ -26396,7 +26415,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // were evaluated, and they share one budget.
         return engine._fn(
           'List',
-          listedRepeatElements(engine, elements, numericApproximation)
+          listedStoredValues(engine, elements, numericApproximation)
         );
       }
       if (n === 0) return engine._fn('List', []);
@@ -26406,7 +26425,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         engine._fn(
           'List',
           hasLazyEffect(element)
-            ? listedRepeatElements(
+            ? listedStoredValues(
                 engine,
                 Array(n).fill(element),
                 numericApproximation
@@ -27406,13 +27425,15 @@ function writeFieldType(
  * The result is a copy with the entry `key -> value`, in the place of the
  * entry of `key` when `xs` has one, and after the other entries otherwise;
  * `xs` does not change. A key that is not a string is an `incompatible-type`
- * error.
+ * error. A finite lazy value is listed (`listedStoredValues()`), as in a
+ * dictionary literal.
  */
 export function writeDictionaryKey(
   ce: ComputeEngine,
   xs: Expression,
   key: Expression | undefined,
-  value: Expression | undefined
+  value: Expression | undefined,
+  numericApproximation?: boolean
 ): Expression | undefined {
   if (!isDictionary(xs) || key === undefined || value === undefined)
     return undefined;
@@ -27423,11 +27444,12 @@ export function writeDictionaryKey(
       ? ce.typeError('string', key.type, key)
       : undefined;
   const name = key.string;
+  const [stored] = listedStoredValues(ce, [value], numericApproximation);
   const pairs = xs.keys.map((k) =>
-    ce._fn('Tuple', [ce.string(k), k === name ? value : xs.get(k)!])
+    ce._fn('Tuple', [ce.string(k), k === name ? stored : xs.get(k)!])
   );
   if (xs.get(name) === undefined)
-    pairs.push(ce._fn('Tuple', [ce.string(name), value]));
+    pairs.push(ce._fn('Tuple', [ce.string(name), stored]));
   return ce.function('Dictionary', pairs);
 }
 
@@ -27677,7 +27699,8 @@ function readingValueOfPathWrite(
  */
 function evaluateReplaceAtPath(
   ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
 ): Expression | undefined {
   let xs = ops[0];
   // A source that is itself a form with more than one position, after the
@@ -27693,7 +27716,7 @@ function evaluateReplaceAtPath(
   if (n === undefined) {
     const all = eagerElementsOf(xs);
     if (all === undefined) return undefined;
-    xs = ce.function('List', all);
+    xs = ce.function('List', listedStoredValues(ce, all, numericApproximation));
     n = all.length;
   }
   const g = positionOfIndex(toInteger(ops[1]), n);
@@ -27702,10 +27725,12 @@ function evaluateReplaceAtPath(
   if (element === undefined || element.type.isUnknown) return undefined;
   const stored = ce
     .function('ReplaceAt', [element, ...ops.slice(2)])
-    .evaluate();
+    .evaluate({ numericApproximation });
   if (!stored.isValid) return stored;
   if (isInertReplaceAt(stored)) return undefined;
-  return ce.function('ReplaceAt', [xs, ops[1], stored]).evaluate();
+  return ce
+    .function('ReplaceAt', [xs, ops[1], stored])
+    .evaluate({ numericApproximation });
 }
 
 /**
@@ -37232,22 +37257,32 @@ function isEmptySource(x: Expression): boolean | undefined {
 /** ReplaceAt is eager. Only an invoked predicate can need an async step. */
 function* replaceAtSteps(
   ce: ComputeEngine,
-  ops: readonly Expression[]
+  ops: readonly Expression[],
+  numericApproximation: boolean | undefined
 ): OperandSteps<Expression | undefined> {
   const [xs, idx, value] = ops;
   // A dictionary or record value with one key takes the key route only;
   // a key it cannot decide yet (a symbol) leaves the call unevaluated.
   if (ops.length === 3 && isDictionary(xs))
-    return writeDictionaryKey(ce, xs, idx, value);
+    return writeDictionaryKey(ce, xs, idx, value, numericApproximation);
   const refused = unindexedCollectionOperandError(ce, 'ReplaceAt', xs);
   if (refused) return refused;
   if (ops.slice(1, -1).some(isMultiPosition))
-    return yield* selectionWrite(xs, ops.slice(1, -1), ops[ops.length - 1]);
+    return yield* selectionWrite(
+      xs,
+      ops.slice(1, -1),
+      ops[ops.length - 1],
+      false,
+      undefined,
+      false,
+      numericApproximation
+    );
   // toInteger rounds a real. A scalar write requires an exact position,
   // including a real argument that was unknown at canonicalization.
   if (ops.slice(1, -1).some((p) => isNumber(p) && !Number.isSafeInteger(p.re)))
     return undefined;
-  if (ops.length > 3) return evaluateReplaceAtPath(ce, ops);
+  if (ops.length > 3)
+    return evaluateReplaceAtPath(ce, ops, numericApproximation);
   if (!isWalkableFiniteCollection(xs)) return undefined;
   // Small finite sources materialize eagerly; larger — or unknown-length —
   // sources stay symbolic and are served lazily by the `collection`
@@ -37274,5 +37309,5 @@ function* replaceAtSteps(
   } else return undefined;
   const out = [...all];
   out[i0] = value;
-  return ce.function('List', out);
+  return listAfterWrite(ce, xs, out, i0, numericApproximation);
 }

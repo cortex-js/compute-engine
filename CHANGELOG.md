@@ -159,6 +159,17 @@
 
 ### Resolved Issues
 
+- **`Insert`, `ReplaceAt` and `Append` store the elements of a computed list, and
+  not the call that computes it** (CE-4547), as a list literal does.
+  `print(insert([[1],[2]], 2, reverse(1..3)))` printed `[[1],Reverse(1..3),[2]]`
+  and now prints `[[1],[3,2,1],[2]]`. The same applies to `append(xs, v)` with
+  `xs` a variable, to the value of a dictionary key
+  (`replaceAt({a: 1}, "b", reverse(1..3))`), and to `Insert`, `ReplaceAt` and
+  `DeleteAt` on a computed list of computed lists. A function with an effect in
+  the stored list is now called once for each element: with a function `t` that
+  counts its calls, `print(insert([[0]], 1, map(t, [1, 2])))` did not call `t`. A
+  range stays a range, and an endless list stays a call.
+
 - **The integral of a power of `sin` or `cos` whose exponent is an integer symbol
   no longer gives a wrong value or an internal error** (CE-4359).
   `[integrate(sin(r)^k*cos(r), (r,0,1)) for k in 1..3]` was
