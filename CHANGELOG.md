@@ -6,8 +6,9 @@
   place, or a local function in an `if` that is not decided** (CE-4267).
   `solve((z => z + 5)(x) == 2, x)` stayed unevaluated and is now `[-3]`. With
   `function g(a) { let f = z => z + a; if q > 0 { solve(f(x) == 2, x) } else { [0] } }`,
-  `g(5)` also gives `[-3]` when `q` gets the value 1 after the call. The same
-  applies to `NSolve`, `Limit`, `Expand`, `Factor` and the polynomial operators:
+  `g(5)` also gives `[-3]` when `q` gets the value 1 after the call.
+  `NSolve`, `Limit`, `Expand`, `Factor` and the polynomial operators also apply
+  a function written in place. For example,
   `polynomialGCD((z => z^2 - 1)(x), x - 1, x)` was `1` and is now `x - 1`. A
   function of several statements still stays unevaluated.
 
@@ -15,7 +16,17 @@
   given to a function** (CE-4267). With `F(z) = z * (z + 1)`,
   `expand(F(random()))` was `(1 + Random()) * Random()`, which takes two random
   numbers. A call of a function that reads such an argument more than once now
-  stays as it is.
+  stays as it is. So does a call that could change the order of the draws,
+  such as `expand(((a, b) => b / a)(random(), random()))`.
+
+- **A local function in a deferred `Solve`, `Limit` or `D` keeps the variable
+  of the formula** (CE-4577). With
+  `function g(x) { let f = z => z + x; if q > 0 { solve(f(x) == 3, x) } else { [0] } }`,
+  setting `q` to 1 after `g(7)` now gives `[3/2]` instead of `[-4]`.
+
+- **`Solve` and `Expand` apply a function returned by another function**
+  (CE-4579). With `let add = a => b => a + b`, `solve(add(5)(x) == 2, x)`
+  stayed unevaluated and now gives `[-3]`.
 
 - **`Expand`, `Factor`, `Limit` and `Solve` no longer give a wrong value for a
   call of a function with a rest parameter or a `broadcastable` parameter**

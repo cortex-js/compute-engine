@@ -1140,8 +1140,15 @@ function betaReduceLambda(
   // inlined only when the body also evaluates it once: with
   // `g := z ↦ z·(z + 1)`, the body inlined for `g(Random())` would take two
   // random numbers.
-  for (const [name, arg] of Object.entries(substitution))
-    if (hasDefinedEffect(arg) && !readsOnce(body, name)) return undefined;
+  // Even a single read can move a draw past another argument or a draw
+  // in the body, as in ((a, b) => b / a)(random(), random()).
+  let hasEffectfulArgument = false;
+  for (const [name, arg] of Object.entries(substitution)) {
+    if (!hasDefinedEffect(arg)) continue;
+    if (hasEffectfulArgument || hasDefinedEffect(body) || !readsOnce(body, name))
+      return undefined;
+    hasEffectfulArgument = true;
+  }
 
   // A parameter name that a binder inside the body binds again: decline
   // (leave the application opaque).
@@ -1263,7 +1270,7 @@ function bodyBinderNames(body: Expression): {
   const visit = (e: Expression): void => {
     if (!isFunction(e)) return;
     const point = pointVariableNames(e);
-    for (const name of boundVariableNames(e))
+    for (const name of ownBoundNames(e))
       (point?.has(name) ? points : renamable).add(name);
     if (e._numericStore === undefined) for (const op of e.ops) visit(op);
   };
@@ -1294,7 +1301,7 @@ function renameBodyBinders(
       undefined,
       (node) => {
         const point = pointVariableNames(node);
-        const bound = boundVariableNames(node).filter(
+        const bound = ownBoundNames(node).filter(
           (n) => names.has(n) && !point?.has(n)
         );
         if (bound.length === 0) return undefined;
@@ -1910,7 +1917,7 @@ export function collectBinderNames(
   acc: Set<string> = new Set()
 ): Set<string> {
   if (!isFunction(expr)) return acc;
-  for (const n of boundVariableNames(expr)) acc.add(n);
+  for (const n of ownBoundNames(expr)) acc.add(n);
   for (const op of expr.ops) collectBinderNames(op, acc);
   return acc;
 }

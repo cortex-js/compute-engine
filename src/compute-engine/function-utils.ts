@@ -5396,8 +5396,23 @@ export function snapshotRunVariables(
     withoutFormulas: new Map(),
     sizes: new Map(),
   };
-  const overScope = (held: Expression): Expression =>
-    functionOverScope(held, closing);
+  // A called function can occur both inside and outside Solve in one
+  // branch. Inside Solve(f(x), x), a read of x in f is the unknown, even
+  // when the enclosing call has a parameter x. Cache each version separately.
+  const byVariables = new Map<string, ScopeClosing>();
+  const overScope = (
+    held: Expression,
+    variables = formulaVariables
+  ): Expression => {
+    if (variables.size === 0) return functionOverScope(held, closing);
+    const key = keyOf(variables);
+    let context = byVariables.get(key);
+    if (!context) {
+      context = { ...closing, full: new Map(), variables };
+      byVariables.set(key, context);
+    }
+    return functionOverScope(held, context);
+  };
   // `overScope()` with only the variables that hold a function replaced. In
   // the operand of a calculus operator, a name of a formula that is the variable
   // of the operator is that variable, and a name of a function is not
@@ -5584,12 +5599,26 @@ export function snapshotRunVariables(
           ...(isCalculus ? formulaVariableNames(e.operator, e.ops) : []),
         ])
       : NO_NAMES;
-    // The function that decides whether a variable of `e` is renamed.
+    // A solver holds raw calls. closeFormula inserts their functions before
+    // the operand walk reaches them. A name left in place by the formula
+    // belongs to the solver and must not cause it to rename the unknown.
+    const callerNames = holdsFormula
+      ? new Map<Expression, ReadonlySet<string>>()
+      : undefined;
     const over = (held: Expression): Expression => {
       const next = overScope(held);
       if (ownVariables.size === 0 || next === held) return next;
-      for (const name of freeNamesOf(next))
+      const free = freeNamesOf(next);
+      for (const name of free)
         if (ownVariables.has(name)) return overScopeWithoutFormulas(held);
+      if (callerNames && isFunction(held, 'Function')) {
+        const local = overScope(
+          held,
+          new Set([...variablesAround, ...ownVariables])
+        );
+        callerNames.set(local, free);
+        return local;
+      }
       return next;
     };
     const renamed = atCapturingPoint(
@@ -5603,7 +5632,8 @@ export function snapshotRunVariables(
         const value = isFunction(app) ? headValue(app, over) : undefined;
         return value?.type.matches('function') ? value : undefined;
       },
-      closed
+      closed,
+      callerNames
     );
     if (renamed !== undefined) {
       const result = walk(renamed, shadowed, isFormula);
@@ -5861,6 +5891,8 @@ export function snapshotRunVariables(
  * (`full`), and with only the ones that hold a function (`withoutFormulas`). A
  * function in progress has the value `undefined`. */
 type ScopeClosing = {
+  /** The variables of the formula that calls the function. */
+  variables?: ReadonlySet<string>;
   /** `undefined` at an assignment: no scope ends. */
   scope: Scope | undefined;
   names: ReadonlyArray<string>;
@@ -6158,6 +6190,7 @@ function closedOverVariables(
   const formulaSubs: ParameterSub[] = [];
   if (formulas)
     for (const { def, name, held } of formulaVariables) {
+      if (closing.variables?.has(name)) continue;
       bound ??= boundVariablesIn(value);
       if (
         bound.calculus.size === 0 ||
@@ -9448,7 +9481,8 @@ function closeFormula(
   shadowed: ReadonlySet<string> | undefined,
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
   callValueAt: (app: Expression) => Expression | undefined,
-  closed: Set<Expression>
+  closed: Set<Expression>,
+  callerNames?: ReadonlyMap<Expression, ReadonlySet<string>>
 ): Expression | 'captured' | undefined {
   if (
     !isFunction(node) ||
@@ -9519,7 +9553,10 @@ function closeFormula(
         ce._fn(head, [spliced, ...rest], { scope: node.localScope }),
         bind
       );
-      return closeFormula(copy, shadowed, valueAt, callValueAt, closed) ?? copy;
+      return (
+        closeFormula(copy, shadowed, valueAt, callValueAt, closed, callerNames) ??
+        copy
+      );
     }
   }
   // The variable that a request supplies is known when its operand is a name
@@ -9636,7 +9673,9 @@ function closeFormula(
         });
       },
       (inner, here) => {
-        const closing = closeFormula(inner, here, valueAt, callValueAt, closed);
+        const closing = closeFormula(
+          inner, here, valueAt, callValueAt, closed, callerNames
+        );
         if (closing === 'captured') {
           captured = true;
           return undefined;
@@ -9671,7 +9710,7 @@ function closeFormula(
   if (values.size > 0) {
     const used = namesIn([node, ...values]);
     for (const value of values)
-      for (const name of freeNamesOf(value)) {
+      for (const name of callerNames?.get(value) ?? freeNamesOf(value)) {
         if (!variables.includes(name) || fresh.has(name)) continue;
         let i = 1;
         while (used.has(`${name}_${i}`)) i += 1;
@@ -9849,10 +9888,13 @@ export function atCapturingPoint(
   shadowed: ReadonlySet<string> | undefined,
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
   callValueAt: (app: Expression) => Expression | undefined,
-  closed: Set<Expression> = new Set()
+  closed: Set<Expression> = new Set(),
+  callerNames?: ReadonlyMap<Expression, ReadonlySet<string>>
 ): Expression | undefined {
   if (!node.isCanonical) return undefined;
-  const closing = closeFormula(node, shadowed, valueAt, callValueAt, closed);
+  const closing = closeFormula(
+    node, shadowed, valueAt, callValueAt, closed, callerNames
+  );
   // The names stay when the variable of the formula cannot be renamed.
   if (closing === 'captured') return undefined;
   if (closing !== undefined) return atWrittenPoint(node, closing);

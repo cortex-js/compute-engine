@@ -303,6 +303,37 @@ describe('CE-4267: an operator that holds a formula applies a function literal i
     expect(applied.toString()).toBe(expected);
   });
 
+  test.each([
+    ['solve(f(x) == 3, x)', '[3/2]'],
+    ['limit(f(x), x, 1)', '2'],
+    ['limit(f(x), x, f(0))', '14'],
+    ['D(f(x)^2, x)', '56'],
+    ['solve(f(x) == 3, x) + f(0)', '[17/2]'],
+  ])('CE-4577: %s keeps its variable in a deferred local function', (expr, expected) => {
+    const src = `function g(x) { let f = z => z + x; if q > 0 { ${expr} } else { 0 } }
+g(7)`;
+    expect(run(`let q = 1\n${src}`).value.toString()).toBe(expected);
+    const { engine, value } = run(src);
+    expect(value.operator).toBe('If');
+    engine.assign('q', 1);
+    expect(value.evaluate().toString()).toBe(expected);
+  });
+
+  test('the other parameters of the local function keep their values', () => {
+    const { engine, value } = run(
+      'function g(x, a) { let f = z => z + x + a; if q > 0 { solve(f(x) == 3, x) } else { [0] } }\ng(7, 5)'
+    );
+    engine.assign('q', 1);
+    expect(value.evaluate().toString()).toBe('[-1]');
+  });
+
+  test.each([
+    ['solve(add(5)(x) == 2, x)', '[-3]'],
+    ['expand(add(5)(x))', 'x + 5'],
+  ])('CE-4579: the returned function reads its enclosing parameter in %s', (expr, expected) => {
+    expect(run(`let add = a => b => a + b\n${expr}`).value.toString()).toBe(expected);
+  });
+
   test('a function that a call returns is applied', () => {
     expect(
       run(
@@ -342,6 +373,17 @@ describe('CE-4267: an operator that holds a formula applies a function literal i
     const text = run(src).value.toString();
     expect(text.match(/Random\(\)/g)).toHaveLength(1);
     expect(text).not.toMatch(/Repeat/);
+  });
+
+  test.each([
+    '((a, b) => b / a)(random(), random())',
+    '(z => random() / z)(random())',
+  ])('Expand preserves the order of draws in %s', (call) => {
+    const { engine, value } = run(`expand(${call})`);
+    const direct = run(`withRandomSeed(1, ${call})`).value;
+    expect(engine.box(['WithRandomSeed', 1, value]).evaluate().json).toEqual(
+      direct.json
+    );
   });
 
   test('an argument with an effect that the body reads once is put in place', () => {
