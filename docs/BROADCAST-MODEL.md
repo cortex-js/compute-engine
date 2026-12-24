@@ -534,6 +534,16 @@ A call of unknown type that stays unevaluated is one cell, as in `Shape`. So
 integer power and in the matrix operators (`Determinant`, `Inverse`, …),
 although its type `list<list<unknown>>` has no dimensions
 (`boxed-expression/call-cells.ts`).
+A symbol that can hold a number or a list is not read as one cell: a parameter
+with no declared type, or a symbol declared `any`. `[[x, 1], [2, 3]]` is a
+matrix when `x` is a number, and is not one when `x` is a list, so its product
+with a matrix or a vector stays as written until `x` has a value
+(`hasCellsOfUnknownRank()`). So does its power, when the exponent is an integer
+or has no value and may be an integer. The operation applies to each entry at
+once when no value of `x` gives a matrix: rows of different lengths, a cell
+that is a string, a number beside a row and, for a power, an absent cell. A list
+such as `[[x, x], [2, 3, 4]]` still waits, because its first row is itself a
+matrix when `x` is a list.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

@@ -1641,3 +1641,251 @@ describe('a matrix with no column', () => {
     expect(v.type.matches(expr.type)).toBe(true);
   });
 });
+
+// With a parameter `x` that has no declared type, `[[x, 1], [2, 3]]` is a
+// matrix when the argument is a number, and a list of lists that is not a
+// matrix when the argument is a list. Neither `simplify()` nor `evaluate()`
+// may choose before the cell has a value.
+describe('a matrix with a cell of unknown type (CE-4337)', () => {
+  const X: MathJsonExpression = ['List', ['List', 'x', 1], ['List', 2, 3]];
+  const F: MathJsonExpression = ['List', ['List', 5, 1], ['List', 2, 3]];
+
+  it('the witness: simplify() of an applied function literal', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', ['List', 'x', 1], ['List', 2, 3]] as const;
+    const e = ce.box(['Apply', ['Function', ['Multiply', m, m], 'x'], 7]);
+    expect(e.evaluate().toString()).toBe('[[51,10],[20,11]]');
+    expect(e.simplify().evaluate().toString()).toBe('[[51,10],[20,11]]');
+  });
+
+  it.each([
+    ['two matrices', ['Multiply', X, F], '[[37,10],[16,11]]'],
+    ['the other order', ['Multiply', F, X], '[[37,8],[20,11]]'],
+    ['three factors', ['Multiply', X, X, X], '[[377,81],[162,53]]'],
+    ['a number factor', ['Multiply', 3, X, X], '[[153,30],[60,33]]'],
+    ['a quotient', ['Divide', ['Multiply', X, X], 2], '[[51/2,5],[10,11/2]]'],
+    ['a vector', ['Multiply', X, ['List', 5, 6]], '[41,28]'],
+    ['a vector first', ['Multiply', ['List', 5, 6], X], '[47,23]'],
+    ['a Range', ['Multiply', X, ['Range', 1, 2]], '[9,8]'],
+    [
+      'rank 3',
+      ['Multiply', ['List', X, X], ['List', X, X]],
+      '[[[51,10],[20,11]],[[51,10],[20,11]]]',
+    ],
+    [
+      'a sum of products',
+      ['Add', ['Multiply', X, X], ['Multiply', X, X]],
+      '[[102,20],[40,22]]',
+    ],
+    ['a sum factor', ['Multiply', ['Add', X, X], X], '[[102,20],[40,22]]'],
+    ['a square', ['Power', X, 2], '[[51,10],[20,11]]'],
+    ['a cube', ['Power', X, 3], '[[377,81],[162,53]]'],
+    ['the power 0', ['Power', X, 0], '[[1,0],[0,1]]'],
+    ['an inverse', ['Power', X, -1], '[[3/19,-1/19],[-2/19,7/19]]'],
+    ['two vectors', ['Multiply', ['List', 'x', 2], ['List', 5, 6]], '[35,12]'],
+  ] as [string, MathJsonExpression, string][])(
+    '%s: a number argument',
+    (_name, body, value) => {
+      const ce = new ComputeEngine();
+      const e = ce.box(['Apply', ['Function', body, 'x'], 7]);
+      expect(e.evaluate().toString()).toBe(value);
+      expect(e.simplify().evaluate().toString()).toBe(value);
+    }
+  );
+
+  it.each([
+    ['a product', ['Multiply', X, X]],
+    ['a square', ['Power', X, 2]],
+  ] as [string, MathJsonExpression][])(
+    '%s: a list argument applies to each entry',
+    (_name, body) => {
+      const ce = new ComputeEngine();
+      const e = ce.box(['Apply', ['Function', body, 'x'], ['List', 1, 2]]);
+      expect(e.evaluate().toString()).toBe('[[[1,4],1],[4,9]]');
+      expect(e.simplify().evaluate().toString()).toBe('[[[1,4],1],[4,9]]');
+    }
+  );
+
+  it.each([
+    ['a product', ['Multiply', X, X]],
+    ['a square', ['Power', X, 2]],
+  ] as [string, MathJsonExpression][])(
+    '%s of a symbol declared `any` waits for its value',
+    (_name, body) => {
+      const ce = new ComputeEngine();
+      ce.declare('x', 'any');
+      const e = ce.box(body);
+      const early = [e.evaluate(), e.N(), e.simplify()];
+      ce.assign('x', 7);
+      for (const v of [e, ...early])
+        expect(v.evaluate().toString()).toBe('[[51,10],[20,11]]');
+    }
+  );
+
+  it.each(['real', 'any', 'integer'])(
+    'a power with an exponent declared `%s` waits for both values',
+    (type) => {
+      const ce = new ComputeEngine();
+      ce.declare('x', 'any');
+      ce.declare('r', type);
+      const e = ce.box(['Power', X, 'r']);
+      const early = [e.evaluate(), e.N()];
+      ce.assign('x', 7);
+      ce.assign('r', 2);
+      for (const v of [e, ...early])
+        expect(v.evaluate().toString()).toBe('[[51,10],[20,11]]');
+    }
+  );
+
+  it('a cell declared with a union that has a string arm waits', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'number | list<number> | string');
+    const early = [['Power', X, 2] as const, ['Multiply', X, X] as const].map(
+      (body) => ce.box(body).evaluate()
+    );
+    ce.assign('x', 7);
+    for (const v of early)
+      expect(v.evaluate().toString()).toBe('[[51,10],[20,11]]');
+  });
+
+  // These lists are not a matrix for any value of `x`, so the operation
+  // applies to each entry at once.
+  const RAGGED: MathJsonExpression = ['List', ['List', 'x', 1], ['List', 2]];
+  const MIXED: MathJsonExpression = ['List', ['List', 'x', 1], 2];
+  it.each([
+    [['Power', RAGGED, 2], '[[x^2,1],[4]]'],
+    [['Multiply', RAGGED, RAGGED], '[[x^2,1],[4]]'],
+    [['Power', MIXED, 2], '[[x^2,1],4]'],
+    [['Multiply', MIXED, F], '[[5x,1],[4,6]]'],
+    [
+      [
+        'Multiply',
+        ['List', ['List', 'x', 1], ['List', ['List', 2, 3], ['List', 4, 5]]],
+        ['List', 5, 6],
+      ],
+      '[[5x,5],[[12,18],[24,30]]]',
+    ],
+    [
+      ['Power', ['List', ['List', 'x', 'Missing'], ['List', 2, 3]], 2],
+      '[[x^2,"Missing"],[4,9]]',
+    ],
+  ] as [MathJsonExpression, string][])(
+    'a list that cannot be a matrix: %j',
+    (body, value) => {
+      const ce = new ComputeEngine();
+      ce.declare('x', 'any');
+      expect(ce.box(body).evaluate().toString()).toBe(value);
+    }
+  );
+
+  // The parameter is a whole row. It is declared `any`: the cells of a flat
+  // list in a product are inferred to be numbers (CE-4681).
+  it.each([
+    [['Multiply', ['List', 'x', 'v'], F], '[[9,7],[23,15]]'],
+    [['Multiply', F, ['List', 'x', 'v']], '[[8,14],[11,16]]'],
+    [['Power', ['List', 'x', ['List', 3, 4]], 2], '[[7,10],[15,22]]'],
+    [['Power', ['List', 'x', 'v'], 2], '[[7,10],[15,22]]'],
+  ] as [MathJsonExpression, string][])(
+    'an untyped row: %j',
+    (body, expected) => {
+      const ce = new ComputeEngine();
+      ce.declare('v', 'list<number>');
+      ce.assign('v', ce.box(['List', 3, 4]));
+      const param = ['Typed', 'x', "'any'"] as const;
+      const e = ce.box(['Apply', ['Function', body, param], ['List', 1, 2]]);
+      expect(e.evaluate().toString()).toBe(expected);
+      expect(e.simplify().evaluate().toString()).toBe(expected);
+    }
+  );
+
+  it('a power waits for each row that has no value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('p', 'any');
+    ce.declare('q', 'any');
+    const early = ce.box(['Power', ['List', 'p', 'q'], 2]).evaluate();
+    // An element that is a number excludes a matrix.
+    expect(
+      ce
+        .box(['Power', ['List', 'p', 1], 2])
+        .evaluate()
+        .toString()
+    ).toBe('[p^2,1]');
+    ce.declare('n', 'number | string');
+    expect(
+      ce
+        .box(['Power', ['List', 'n', 'n'], 2])
+        .evaluate()
+        .toString()
+    ).toBe('[n^2,n^2]');
+    ce.assign('p', ce.box(['List', 1, 2]));
+    ce.assign('q', ce.box(['List', 3, 4]));
+    expect(early.evaluate().toString()).toBe('[[7,10],[15,22]]');
+  });
+
+  it('a row declared with a union that has a list arm waits', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'any');
+    ce.declare('r', 'list<number> | string');
+    const m = ['List', ['List', 'x', 1], 'r'] as const;
+    const early = [['Power', m, 2] as const, ['Multiply', m, F] as const].map(
+      (body) => ce.box(body).evaluate()
+    );
+    ce.assign('x', 7);
+    ce.assign('r', ce.box(['List', 2, 3]));
+    expect(early.map((v) => v.evaluate().toString())).toEqual([
+      '[[51,10],[20,11]]',
+      '[[37,10],[16,11]]',
+    ]);
+  });
+
+  it('the power of a list of symbols with no declaration is computed', () => {
+    const ce = new ComputeEngine();
+    const f = ['Function', ['Power', ['List', 'x', 'y'], 2], 'x', 'y'] as const;
+    const e = ce.box(['Apply', f, 'a', 'b']);
+    expect(e.evaluate().toString()).toBe('[a^2,b^2]');
+  });
+
+  it('a row of a ragged list that a list argument makes a matrix', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', ['List', 'x', 'x'], ['List', 2, 3, 4]] as const;
+    const e = ce.box([
+      'Apply',
+      ['Function', ['Multiply', m, m], 'x'],
+      ['List', 1, 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('[[[3,6],[3,6]],[4,9,16]]');
+    expect(e.simplify().evaluate().toString()).toBe('[[[3,6],[3,6]],[4,9,16]]');
+  });
+
+  it('N() rounds the factors of a product that waits for a value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'any');
+    const v = ce.box(['Multiply', 'Pi', X, F]).N();
+    expect(v.has('Pi')).toBe(false);
+    expect(v.operator).toBe('Multiply');
+  });
+
+  it('a power of a matrix that is not square is an error', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', ['List', 'x', 1, 2], ['List', 2, 3, 4]] as const;
+    const e = ce.box(['Apply', ['Function', ['Power', m, 2], 'x'], 7]);
+    expect(e.evaluate().toString()).toMatch(/expected-square-matrix/);
+  });
+
+  it('a row that a list argument makes a matrix has the matrix power', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', ['List', 'x', 'x'], ['List', 2, 3]] as const;
+    const e = ce.box([
+      'Apply',
+      ['Function', ['Power', m, 2], 'x'],
+      ['List', 1, 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('[[[3,6],[3,6]],[4,9]]');
+  });
+
+  it('evaluateAsync() of a power agrees with evaluate()', async () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Apply', ['Function', ['Power', X, 2], 'x'], 7]);
+    expect((await e.evaluateAsync()).toString()).toBe('[[51,10],[20,11]]');
+  });
+});

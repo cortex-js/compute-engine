@@ -404,7 +404,11 @@ import {
   triStateSelect,
 } from './overload.js';
 import { mayBeMatrixValued, typeMayHoldMatrix } from './matrix-operand.js';
-import { callCellsShape } from './call-cells.js';
+import {
+  callCellsShape,
+  hasCellsOfUnknownRank,
+  mayBeRow,
+} from './call-cells.js';
 import {
   candidateShape,
   isCollectionOfNumericRows,
@@ -14472,17 +14476,25 @@ function matrixPowerExponentKind(
 /** True when `squareMatrixPower()` reads the base `base` through its value:
  * a symbol, a function expression other than a `List` whose type is a matrix
  * (`mayBeMatrixByType()`), or a `List` literal with a row to evaluate
- * (`hasRowToEvaluate()`). */
+ * (`hasRowToEvaluate()`) or with a cell whose value tells whether the list is
+ * a matrix (`hasCellsOfUnknownRank()`): `[[x, 1], [2, 3]]` with `x` an untyped
+ * parameter. */
 function readsMatrixPowerBase(base: Expression): boolean {
-  if (isFunction(base, 'List')) return hasRowToEvaluate(base);
+  if (isFunction(base, 'List'))
+    return hasRowToEvaluate(base) || hasCellsOfUnknownRank(base);
   return isSymbol(base) || (isFunction(base) && mayBeMatrixByType(base.type));
 }
 
 /** Whether the `List` literal `base` can be a matrix that only the value of a
- * row tells: a row is a call (`[M[2], M[1]]`, `[f(1), 2 * r]`), so the type
- * of the list has no extents, and the row is not yet a finite collection. */
+ * row tells: a row is a call (`[M[2], M[1]]`, `[f(1), 2 * r]`) or a symbol
+ * (`[r, [3, 4]]`), so the type of the list has no extents, and the row is not
+ * yet a finite collection. */
 function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
-  if (!base.ops.some((row) => isFunction(row) && row.operator !== 'List'))
+  if (
+    !base.ops.some(
+      (row) => isSymbol(row) || (isFunction(row) && row.operator !== 'List')
+    )
+  )
     return false;
   const shape = matrixShapeOf(base.type);
   return (
@@ -14490,6 +14502,26 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
     shape !== 'non-square' &&
     listOfLazyRowsRank(base) === undefined &&
     typeMayHoldMatrix(base)
+  );
+}
+
+/** Whether `x` is a list with a row written as a list, or with elements that
+ * can all be rows (`[p, q]` with `p` and `q` declared `any`), at most two axes,
+ * and a cell whose value tells whether the list is a matrix
+ * (`hasCellsOfUnknownRank()`). A list with an absent cell is excluded: its
+ * power applies to each entry, whatever the value of the other cells. */
+function mayBecomeMatrix(x: Expression): boolean {
+  return (
+    isFunction(x, 'List') &&
+    (x.ops.some((row) => isFunction(row, 'List')) || x.ops.every(mayBeRow)) &&
+    !x.ops.some(
+      (row) =>
+        isFunction(row, 'List') &&
+        row.ops.some(
+          (cell) => isFunction(cell, 'List') || isSymbol(cell, 'Missing')
+        )
+    ) &&
+    hasCellsOfUnknownRank(x)
   );
 }
 
@@ -14631,7 +14663,24 @@ function squareMatrixPower(
       )
         shape = dims[0] === dims[1] ? 'square' : 'non-square';
     }
-    if (shape !== 'square' && shape !== 'non-square') return elementWise();
+    if (shape !== 'square' && shape !== 'non-square') {
+      // `[[w, 1], [2, 3]]` with `w: any` that has no value is a matrix only if
+      // `w` is a number: the power stays as it is until `w` has a value, as a
+      // product does (`mulTensors()`), unless the exponent is known not to
+      // give a matrix power. A list of matrices is not concerned: its power
+      // applies to each matrix.
+      if (
+        mayBecomeMatrix(value) &&
+        (!literal ||
+          (exponent.re !== 1 &&
+            isMatrixPowerExponent(written ?? exponent, exponent)))
+      )
+        return {
+          result: libraryFn(ce, 'Power', [value, exponent]),
+          evaluate: false,
+        };
+      return elementWise();
+    }
   }
   if (!literal) {
     // Neither an integer nor a non-integer: the power stays as it is.

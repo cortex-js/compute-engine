@@ -126,6 +126,20 @@
 
 ### Resolved Issues
 
+- **`simplify()` of a function that multiplies two matrices keeps the matrix
+  product** (CE-4337). With `m` the matrix `[[x, 1], [2, 3]]` and `x` a parameter
+  with no type, `simplify()` of `(x => m * m)(7)` multiplied entry by entry and
+  had the value `[[49,1],[4,9]]`. The value is now `[[51,10],[20,11]]`, as with
+  `evaluate()`. The same applies to the product of `m` and a vector.
+  `(x => m^2)(7)` was also `[[49,1],[4,9]]`, with `evaluate()` too, and is now the
+  matrix power. For a matrix that is not square, it is now the
+  `expected-square-matrix` error, as for a matrix of numbers, and each row that
+  a list argument makes a square matrix has the matrix power. When `x` is a
+  variable declared `any` with no value, `m * m` and `m^2` stay unevaluated: `x`
+  can be a number or a list, and `m` is a matrix only when it is a number. Not
+  fixed: `simplify()` of `(x, y) => [x, y] * [5, 6]` with rows as arguments
+  (CE-4681).
+
 - **`simplify()` of a function mapped over a variable ends after the variable is
   assigned elements of another type** (CE-4285). With `L` a list of strings,
   `n = ce.box(['Map', ['Function', 'x', 'x'], 'L'])` and then `L` assigned

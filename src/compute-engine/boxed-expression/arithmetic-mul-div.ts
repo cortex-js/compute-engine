@@ -23,7 +23,7 @@ import {
   packTensor,
   tensorCellExpression,
 } from './tensor-view.js';
-import { computeWithCallCells } from './call-cells.js';
+import { computeWithCallCells, hasCellsOfUnknownRank } from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
 import {
   bigFloatBroadcast,
@@ -5494,6 +5494,17 @@ function mulTensors(
       mulTensors(ce, tensors, numericApproximation, expand, true)
     );
     if (product) return product;
+    // `[[x, 1], [2, 3]]` with `x` an untyped parameter is a matrix only if
+    // `x` is a number: the product stays as written until `x` has a value.
+    // Under `.N()`, its factors are rounded.
+    if (evaluated.some(hasCellsOfUnknownRank))
+      return libraryFn(
+        ce,
+        'Multiply',
+        numericApproximation
+          ? evaluated.map((x) => (withAbsentCells.get(x) ?? x).N())
+          : xs
+      );
   }
   // The rank of each operand that is a lazy collection of vectors or
   // matrices, read once from its type (`lazyCollectionRank()`), or a list
