@@ -442,13 +442,22 @@ describe('COMMON NON-SI UNITS', () => {
       'True'
     );
     // 1 hp is 745.69987158227022 W; the machine number of its scale is
-    // 745.6998715822702.
+    // 745.6998715822702. It is the result of `1 hp |> W`, so it is equal to
+    // 1 hp (CE-4479). The exact number with these digits is not.
     expect(eq('1\\,\\mathrm{hp} = 745.69987158227022\\,\\mathrm{W}')).toBe(
       'True'
     );
     expect(eq('1\\,\\mathrm{hp} = 745.6998715822702\\,\\mathrm{W}')).toBe(
+      'True'
+    );
+    expect(eq('1\\,\\mathrm{hp} = 745.6998715822703\\,\\mathrm{W}')).toBe(
       'False'
     );
+    expect(
+      eq(
+        '1\\,\\mathrm{hp} = \\frac{7456998715822702}{10000000000000}\\,\\mathrm{W}'
+      )
+    ).toBe('False');
   });
 });
 

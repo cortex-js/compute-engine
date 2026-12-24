@@ -93,12 +93,16 @@ export type QuantityCompareOptions = {
  * decide, the result is `undefined` (`2.5/π m` and `250/π cm`), except for
  * a tie within a tolerance above 0.
  *
+ * Two magnitudes that are not both exact, and that have no more digits than a
+ * double, are equal when one of them is a rounded conversion of the other
+ * (`isRoundedConversion()`): `1.1 m` and `3.608923884514436 ft` are equal, and
+ * so are `180 deg` and `3.141592653589793 rad`. Such a tie is not transitive:
+ * two neighboring doubles in one unit are different, and both can be equal to
+ * one value in another unit.
+ *
  * The conversion of a float between `rad` and `deg` has a power of π. A
- * machine number in the coarser unit is compared by the doubles only. The two
- * values are equal when one of them is a rounded conversion of the other
- * (`isRoundedConversion()`): `180 deg` and `3.141592653589793 rad` are equal,
- * and so are `15 deg` and `0.2617993877991494 rad`. A big decimal with more
- * digits than its double keeps them: `180 deg` is less than
+ * machine number in the coarser unit is compared by the doubles only. A big
+ * decimal with more digits than its double keeps them: `180 deg` is less than
  * `3.14159265358979323849 rad` (`orderOfBigDecimal()`).
  *
  * With `exact`, two exact magnitudes of logarithmic units with no exact
@@ -200,7 +204,9 @@ export function compareQuantities(
     if (order !== undefined) return order;
   }
 
-  // `d` is `a − b`, in the finer of the two units.
+  // `d` is `a − b`, in the finer of the two units. The conversion of `0` is
+  // the offset of the conversion: when the offset cancels the value
+  // (`-273.137 degC` is `0.013 K`), the rounding is relative to the offset.
   const x = numericValue(aMag);
   const y = numericValue(bMag);
   if (Number.isNaN(x) || Number.isNaN(y)) return undefined;
@@ -208,15 +214,17 @@ export function compareQuantities(
   let largest = NaN;
   if (toUnitOfA) {
     const y1 = convertCompoundUnit(y, bUE, aUE);
-    if (y1 !== null) {
+    const offset = convertCompoundUnit(0, bUE, aUE);
+    if (y1 !== null && offset !== null) {
       d = x - y1;
-      largest = Math.max(Math.abs(x), Math.abs(y1));
+      largest = Math.max(Math.abs(x), Math.abs(y1), Math.abs(offset));
     }
   } else {
     const x1 = convertCompoundUnit(x, aUE, bUE);
-    if (x1 !== null) {
+    const offset = convertCompoundUnit(0, aUE, bUE);
+    if (x1 !== null && offset !== null) {
       d = x1 - y;
-      largest = Math.max(Math.abs(x1), Math.abs(y));
+      largest = Math.max(Math.abs(x1), Math.abs(y), Math.abs(offset));
     }
   }
 
@@ -229,10 +237,17 @@ export function compareQuantities(
   // approximations of one value can differ in their last digit, so the
   // order is not known, except as a tie within a tolerance above 0
   // (`.is()`). `2.5/π m < 250/π cm` stays unevaluated.
-  if (!Number.isFinite(d) || Math.abs(d) <= 2 ** -44 * largest) {
-    // The rounding of a conversion whose factor is irrational does not make
-    // two equal values different. A big decimal with more digits than its
-    // double is first compared with all its digits, when that gives an order.
+  // A subnormal double has fewer digits, so its conversion can be far from the
+  // other value: it does not decide either.
+  if (
+    !Number.isFinite(d) ||
+    Math.abs(d) <= 2 ** -44 * largest ||
+    isSubnormal(x) ||
+    isSubnormal(y)
+  ) {
+    // The rounding of a conversion does not make two equal values different. A
+    // big decimal with more digits than its double is first compared with all
+    // its digits, when that gives an order.
     // Two such numbers are not a rounded conversion of each other: when no
     // exact factor orders them (`dB` and `Np`), their order is not known.
     const aLong = hasMoreDigitsThanDouble(aMag);
@@ -243,8 +258,8 @@ export function compareQuantities(
       Number.isFinite(d) &&
       !exactPair &&
       !undecidedByDoubles &&
-      (isRoundedConversion(aMag, aUE, y, bUE) ||
-        isRoundedConversion(bMag, bUE, x, aUE));
+      (isRoundedConversion(aMag, aUE, bMag, bUE) ||
+        isRoundedConversion(bMag, bUE, aMag, aUE));
     if (roundedTie && !aLong && !bLong) return 0;
     const order = orderByConversion(
       aMag,
@@ -427,48 +442,61 @@ function numericValue(x: Expression): number {
 }
 
 /**
- * True when the double `y`, in the unit `yUnit`, is the magnitude `mag`, in the
- * unit `xUnit`, converted and rounded, and the factor of the conversion is
- * irrational. False when the factor is rational (`m` to `ft`):
- * `orderByConversion()` orders such a pair.
+ * True when the magnitude `yMag`, in the unit `yUnit`, is the magnitude `mag`,
+ * in the unit `xUnit`, converted and rounded to a double.
  *
- * The conversion of an angle has several usual roundings, which can differ by
- * one or two units in the last place:
+ * A conversion has several usual roundings, which can differ by one or two
+ * units in the last place. For `deg` to `rad`:
  * - `x·(π/180)`, with the machine scale of the unit: the one of `UnitConvert`;
- * - `(x·π)/180`, as a program writes it;
- * - the exact product rounded once;
+ * - `(x·π)/180`, as a program writes it (`x·9/5 + 32` for `degC` to `degF`);
+ * - the exact result rounded once;
  * - `N(x·π/180)` at the working precision. At machine precision, it is not
  *   always one of the others: `55π/180` is computed as `11π/36`.
  *
- * `y` is a rounded conversion when it is one of them or lies between two of
+ * `yMag` is a rounded conversion when it is one of them or lies between two of
  * them, so that the values equal to `mag` have no gap. For 180 degrees they
  * are the same double, so the doubles next to it are not equal to `180 deg`.
  *
  * When the exact factor of the conversion is not known (`dB` to `Np`), only the
  * first one applies.
+ *
+ * False in two cases with a rational factor, because nothing was rounded:
+ * - the conversion does not change the magnitude (`m` to `m`, `L` to `dm^3`):
+ *   the two magnitudes compare as two numbers without units;
+ * - `yMag` is exact: a rounded conversion is a float. So the float
+ *   `1000.0000000000001 m`, which rounds to 1 in `km`, is not equal to the
+ *   exact `1 km`.
  */
 function isRoundedConversion(
   mag: Expression,
   xUnit: UnitExpression,
-  y: number,
+  yMag: Expression,
   yUnit: UnitExpression
 ): boolean {
   const map = exactUnitConversion(xUnit, yUnit);
-  if (map !== null && map.piPower === 0) return false;
+  if (
+    map !== null &&
+    map.piPower === 0 &&
+    (isIdentityConversion(map) || isExactMagnitude(yMag))
+  )
+    return false;
   const x = numericValue(mag);
+  const y = numericValue(yMag);
   const first = convertCompoundUnit(x, xUnit, yUnit);
   if (first === null) return false;
   let conversions = [first];
 
   if (map !== null) {
     const [n, d] = map.factor;
+    const [offsetN, offsetD] = map.offset;
+    const offset = Number(offsetN) / Number(offsetD);
     const p = Math.abs(map.piPower);
     const multiply = map.piPower > 0;
 
     const product = x * Number(n);
     const power = Math.PI ** p;
     conversions.push(
-      (multiply ? product * power : product / power) / Number(d)
+      (multiply ? product * power : product / power) / Number(d) + offset
     );
 
     // 40 digits: more than twice the digits of a double, whatever the working
@@ -481,15 +509,26 @@ function isRoundedConversion(
       if (multiply) numerator = numerator.mul(pi);
       else denominator = denominator.mul(pi);
     }
+    // The offset is not 0 only when the factor is rational
+    if (offsetN !== 0n) {
+      const o = new BigDecimal(offsetD);
+      numerator = numerator
+        .mul(o)
+        .add(denominator.mul(new BigDecimal(offsetN)));
+      denominator = denominator.mul(o);
+    }
     const nearest = numerator.div(denominator, digits).toNumber();
     conversions.push(nearest);
 
     conversions.push(convertMagnitude(mag, map).N().re);
 
     // An intermediate value that overflows or underflows gives a conversion
-    // that is far from the exact one (`180^140` in `deg^140` to `rad^140`)
+    // that is far from the exact one (`180^140` in `deg^140` to `rad^140`).
+    // The rounding of a conversion with an offset is relative to the offset
+    // when the sum cancels (`273.17 K` is `0.01999999999998181 degC`).
+    const magnitude = Math.max(Math.abs(nearest), Math.abs(offset));
     conversions = conversions.filter(
-      (v) => Math.abs(v - nearest) <= 2 ** -44 * Math.abs(nearest)
+      (v) => Math.abs(v - nearest) <= 2 ** -44 * magnitude
     );
   }
 
@@ -498,6 +537,12 @@ function isRoundedConversion(
     y >= Math.min(...conversions) &&
     y <= Math.max(...conversions)
   );
+}
+
+/** True when the double `x` is not zero and is below the smallest normal
+ * double. */
+function isSubnormal(x: number): boolean {
+  return x !== 0 && Math.abs(x) < 2 ** -1022;
 }
 
 /** True when `x` is a constant expression with a float leaf (`2.5/π`). */
@@ -544,6 +589,16 @@ function orderByConversion(
   return toUnitOfA ? (-order as -1 | 1) : order;
 }
 
+/** True when the conversion `map` does not change a magnitude (`L` to
+ * `dm^3`). */
+function isIdentityConversion(
+  map: NonNullable<ReturnType<typeof exactUnitConversion>>
+): boolean {
+  return (
+    map.factor[0] === map.factor[1] && map.piPower === 0 && map.offset[0] === 0n
+  );
+}
+
 /**
  * The magnitude `x` converted to another unit by `map`, the result of
  * `exactUnitConversion()`.
@@ -561,12 +616,7 @@ function convertMagnitude(
   x: Expression,
   map: NonNullable<ReturnType<typeof exactUnitConversion>>
 ): Expression {
-  if (
-    map.factor[0] === map.factor[1] &&
-    map.piPower === 0 &&
-    map.offset[0] === 0n
-  )
-    return x;
+  if (isIdentityConversion(map)) return x;
   const ce = x.engine;
   const factor =
     map.piPower === 0
@@ -586,13 +636,19 @@ function convertMagnitude(
  * True when `x` is a big decimal with digits that its double does not have
  * (`3.14159265358979323849`, `3.2·10⁴⁰⁰`). False for a machine number, also
  * when a big decimal holds it: the engine reads the JavaScript number
- * `3.141592653589793` as the decimal of these digits.
+ * `3.141592653589793` as the decimal of these digits. A large integer double
+ * has two such decimals: its shortest one (`6865659981906840000`, the value of
+ * `1.1 J` in `eV`), and its binary value (`6865659981906839552`), which
+ * `BigDecimal` reads from the JavaScript number.
  */
 function hasMoreDigitsThanDouble(x: Expression): boolean {
   if (!isNumber(x) || x.isExact) return false;
   const v = x.numericValue;
   if (typeof v === 'number' || v.bignumRe === undefined) return false;
-  return !Number.isFinite(v.re) || !v.bignumRe.eq(v.re);
+  if (!Number.isFinite(v.re)) return true;
+  return (
+    !v.bignumRe.eq(v.re) && !v.bignumRe.eq(new BigDecimal(v.re.toString()))
+  );
 }
 
 /**

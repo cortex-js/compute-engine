@@ -918,13 +918,14 @@ export function usesExpressionArithmetic(
  * data of the units and also accepts `1/60` (`min → h`). Any other factor
  * (`cm → m` is `x → 0.01x`) and an offset (a temperature) give a float
  * result whatever the magnitude: the conversion is numeric, as for a float
- * magnitude.
+ * magnitude. A factor that is not a safe integer can be a rounded value
+ * (`J → eV` is `x → 6241509074460762607.8…x`), so it does the same.
  */
 export function isExactConversion(
   c0: number | null,
   c1: number | null
 ): boolean {
-  return c0 === 0 && c1 !== null && Number.isInteger(c1);
+  return c0 === 0 && c1 !== null && Number.isSafeInteger(c1);
 }
 
 /**

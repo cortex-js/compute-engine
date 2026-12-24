@@ -341,6 +341,19 @@
   `==`. `180 deg` is still different from the machine numbers next to
   `3.141592653589793 rad`.
 
+- **A quantity with decimals is equal to the same quantity converted to another
+  unit** (CE-4479). `1.1 m == (1.1 m |> ft)` was `False` and is now `True`, and
+  so are `1.1 degC == (1.1 degC |> degF)` and
+  `36.1 km/h == (36.1 km/h |> m/s)`. The operators `<`, `<=`, `>` and `>=` agree
+  with `==`. Two exact quantities still compare exactly. A quantity with more
+  digits than a machine number, such as the computed `100 m / (9.58 s)`, can
+  still be different from its converted value, because `|>` rounds it to a
+  machine number.
+
+- **The conversion of joules to electronvolts no longer shows wrong digits.**
+  `1.1 J |> eV` was `6865659981906839300 eV` and is now `6865659981906840000 eV`:
+  the result is a machine number, as for the other units.
+
 - **`simplify()` keeps the two sides of an equation between two points**
   (CE-4349). `(1, 2) == (1, 2)` was simplified to `(0, 0) == 0`, which is
   `False`, and `(2, x) == (x, 2)` to `(2 - x, x - 2) == 0`. The two equations
