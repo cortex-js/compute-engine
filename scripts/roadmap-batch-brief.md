@@ -139,7 +139,10 @@ is still going without the lock competes with the next holder.
 5. Before the checks and the review, add in the worktree a `CHANGELOG.md`
    item under `[Unreleased]` when users can see the change (the rules are in
    `CODING-STYLEGUIDE.md`), because the reviewers read the item with the
-   change, and an item added after the review has no review. Do not edit
+   change, and an item added after the review has no review. Before the
+   commit, check that the item is above the first `## <version>` heading: the
+   released sections have the same `### Resolved Issues` headings, and a patch
+   can put the item in one of them. Do not edit
    `src/api.md` by hand: it is generated from the doc comments of the
    source, so change the doc comment and leave `src/api.md` to
    `npm run doc`, which the release runs. Update the pages of
