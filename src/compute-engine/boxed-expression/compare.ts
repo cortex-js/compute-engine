@@ -2062,27 +2062,29 @@ function exactValuesDiffer(a: Expression, b: Expression): boolean {
  * read, so a comparison with a number and a sign getter agree: with
  * `p: integer<0..>`, `p ≥ 0` is `true`, as `p.isNonNegative` is.
  *
- * The bounds of the type are apart from the others, because a double beside a
- * decimal bound is read in two ways: the double `0.1` is a member of
- * `real<..0.1>`, but it is above the decimal `0.1` of an assumption
- * (`exactCompareNumbers()` and `orderOfAssumedBound()`).
+ * The tightest bound of each side wins.
  */
-function symbolBounds(x: Expression & { symbol: string }): SymbolBounds {
+function symbolBounds(x: Expression & { symbol: string }): IntervalBounds {
   const ce = x.engine;
-  const fromFacts = factsAreAbout(x)
+  const bounds = factsAreAbout(x)
     ? getInequalityBoundsFromAssumptions(ce, x.symbol)
     : {};
-  const fromType: IntervalBounds = {};
   const range = intervalOfType(x.type.type);
   if (range !== undefined) {
+    const fromType: IntervalBounds = {};
     if (Number.isFinite(range.lo)) {
-      fromType.lower = boundOfType(ce, range.lo);
       fromType.lowerStrict = range.loOpen === true;
+      fromType.lower = range.loOpen
+        ? decimalOfTypeBound(ce, range.lo)
+        : outermostOfTypeBound(ce, range.lo, 'lower');
     }
     if (Number.isFinite(range.hi)) {
-      fromType.upper = boundOfType(ce, range.hi);
       fromType.upperStrict = range.hiOpen === true;
+      fromType.upper = range.hiOpen
+        ? decimalOfTypeBound(ce, range.hi)
+        : outermostOfTypeBound(ce, range.hi, 'upper');
     }
+    mergeTightestBounds(bounds, fromType);
   }
   const s = x.sgn;
   const fromSign: IntervalBounds = {};
@@ -2094,17 +2096,9 @@ function symbolBounds(x: Expression & { symbol: string }): SymbolBounds {
     fromSign.upper = ce.Zero;
     fromSign.upperStrict = s === 'negative';
   }
-  mergeTightestBounds(fromFacts, fromSign);
-  return { fromFacts, fromType };
+  mergeTightestBounds(bounds, fromSign);
+  return bounds;
 }
-
-/** The bounds of a symbol: see `symbolBounds()`. */
-type SymbolBounds = {
-  /** The bounds of the assumptions and of the sign. */
-  fromFacts: IntervalBounds;
-  /** The bounds of the range of the type. */
-  fromType: IntervalBounds;
-};
 
 type BoundRelation = '<' | '<=' | '=' | '>=' | '>';
 
@@ -2112,78 +2106,54 @@ type BoundRelation = '<' | '<=' | '=' | '>=' | '>';
  * Whether the bounds contradict each other (`x ≥ 0` and `x < 0`): no value
  * is within them, so they must not decide a comparison.
  */
-function admitsNoValue({ fromFacts, fromType }: SymbolBounds): boolean {
-  const excludes = (
-    { lower, lowerStrict }: IntervalBounds,
-    { upper, upperStrict }: IntervalBounds,
-    orderOf = exactCompareNumbers
-  ): boolean => {
-    if (lower === undefined || upper === undefined) return false;
-    const width = orderOf(lower, upper);
-    return (
-      width === 1 ||
-      (width === 0 && (lowerStrict === true || upperStrict === true))
-    );
-  };
+function admitsNoValue(bounds: IntervalBounds): boolean {
+  if (bounds.lower === undefined || bounds.upper === undefined) return false;
+  const width = orderOfAssumedBound(bounds.lower, bounds.upper);
   return (
-    excludes(fromFacts, fromFacts, orderOfAssumedBound) ||
-    excludes(fromFacts, fromType) ||
-    excludes(fromType, fromFacts) ||
-    excludes(fromType, fromType)
+    width === 1 ||
+    (width === 0 &&
+      (bounds.lowerStrict === true || bounds.upperStrict === true))
   );
 }
 
 /**
- * The relation that two relations of the same operands prove together: a
- * strict one or an equality is final, and `≥` with `≤` is an equality. The two
- * must not contradict each other (`admitsNoValue()`).
+ * An end of a type range as a number expression. A range holds doubles, and
+ * the end is the number that the shortest digits of the double spell
+ * (`real<0.1..>` starts at the decimal `0.1`): an exact integer, or else a big
+ * decimal, which is ordered exactly against a rational such as `1/10`. At
+ * machine precision, a number that is not a safe integer is a double.
+ *
+ * It is the bound that an open end proves. The values that a type with an open
+ * end admits are all beyond it: a decimal is compared with these digits, and a
+ * double must be beyond the double of the end.
  */
-function bothRelations(
-  r: BoundRelation | undefined,
-  s: BoundRelation | undefined
-): BoundRelation | undefined {
-  if (r === undefined || r === s) return s;
-  if (s === undefined) return r;
-  if (r === '<' || r === '>' || r === '=') return r;
-  if (s === '<' || s === '>' || s === '=') return s;
-  return '=';
-}
-
-/**
- * The relation of two symbols that their bounds entail (`compareBounds()`),
- * or `undefined`. It is never an equality: with `x` and `y` of the type
- * `real<..0.1>` and at least the decimal `0.1`, one can be the double `0.1` and
- * the other the decimal.
- */
-function relationOfSymbolBounds(
-  a: SymbolBounds,
-  b: SymbolBounds
-): BoundRelation | undefined {
-  if (admitsNoValue(a) || admitsNoValue(b)) return undefined;
-  const relations = [
-    compareBounds(a.fromFacts, b.fromFacts, orderOfAssumedBound),
-    compareBounds(a.fromFacts, b.fromType, exactCompareNumbers),
-    compareBounds(a.fromType, b.fromFacts, exactCompareNumbers),
-    compareBounds(a.fromType, b.fromType, exactCompareNumbers),
-  ];
-  return (
-    relations.find((r) => r === '<' || r === '>') ??
-    relations.find((r) => r !== undefined)
-  );
-}
-
-/**
- * A bound of a type range as a number expression. A range holds doubles,
- * and a type reads a double as the decimal its shortest form spells
- * (`real<0.1..>` starts at the decimal `0.1`, not at the double nearest to
- * it). So an integer bound is an exact integer, and any other bound is the
- * big decimal of that shortest form, which `exactCompareNumbers` orders
- * exactly against an exact rational such as `1/10`.
- */
-function boundOfType(ce: Expression['engine'], v: number): Expression {
+function decimalOfTypeBound(ce: Expression['engine'], v: number): Expression {
   return Number.isInteger(v)
     ? ce.number(v)
     : ce.number(new BigDecimal(v.toString()));
+}
+
+/**
+ * The bound that a closed end `v` of a type range proves. The type admits both
+ * the decimal of the shortest digits of `v` and the double `v` itself, whose
+ * values are not the same: above machine precision, the double `0.1` is above
+ * the decimal `0.1`, and the double `0.3` is below the decimal `0.3`. So the
+ * bound is the smaller of the two for a lower end, and the larger for an upper
+ * end: `real<..0.1>` proves that a value is at most the double `0.1`, but not
+ * that it is at most the decimal.
+ */
+function outermostOfTypeBound(
+  ce: Expression['engine'],
+  v: number,
+  side: 'lower' | 'upper'
+): Expression {
+  const decimal = decimalOfTypeBound(ce, v);
+  if (Number.isSafeInteger(v)) return decimal;
+  const double = ce.number(new MachineNumericValue(v));
+  const order =
+    orderOfDoubleAndDecimal(double, decimal) ??
+    exactCompareNumbers(double, decimal);
+  return order === (side === 'lower' ? -1 : 1) ? double : decimal;
 }
 
 /**
@@ -2200,43 +2170,19 @@ function relationFromSymbolBounds(
 ): BoundRelation | undefined {
   const bounds = symbolBounds(x);
   if (admitsNoValue(bounds)) return undefined;
-  return relationWithinBounds(
-    { ...bounds, fromFacts: boundsBeside(bounds.fromFacts, k) },
-    (bound, source) =>
-      source === 'type'
-        ? exactCompareNumbers(bound, k)
-        : orderOfAssumedBound(bound, k)
+  return relationWithinBounds(boundsBeside(bounds, k), (bound) =>
+    orderOfAssumedBound(bound, k)
   );
 }
 
 /** The relation to a number of a value within `bounds`, where `orderOf` gives
  * the order of a bound against that number. */
 function relationWithinBounds(
-  { fromFacts, fromType }: SymbolBounds,
-  orderOf: (
-    bound: Expression,
-    source: 'facts' | 'type'
-  ) => -1 | 0 | 1 | undefined
-): BoundRelation | undefined {
-  const relationFrom = (bounds: IntervalBounds, source: 'facts' | 'type') =>
-    relationFromBoundOrders(
-      bounds,
-      bounds.lower && orderOf(bounds.lower, source),
-      bounds.upper && orderOf(bounds.upper, source)
-    );
-  return bothRelations(
-    relationFrom(fromFacts, 'facts'),
-    relationFrom(fromType, 'type')
-  );
-}
-
-/** The relation to `k` of a value within `bounds`, where `lower` and `upper`
- * are the orders of the two bounds against `k`. */
-function relationFromBoundOrders(
   bounds: IntervalBounds,
-  lower: -1 | 0 | 1 | undefined,
-  upper: -1 | 0 | 1 | undefined
+  orderOf: (bound: Expression) => -1 | 0 | 1 | undefined
 ): BoundRelation | undefined {
+  const lower = bounds.lower && orderOf(bounds.lower);
+  const upper = bounds.upper && orderOf(bounds.upper);
   if (lower === 1 || (lower === 0 && bounds.lowerStrict === true)) return '>';
   if (upper === -1 || (upper === 0 && bounds.upperStrict === true)) return '<';
   if (lower === 0 && upper === 0) return '=';
@@ -2271,22 +2217,16 @@ function relationAcrossBound(
   value: Expression
 ): { relation: BoundRelation | undefined } | undefined {
   if (!isNumber(value) || written === value) return undefined;
-  let bounds: SymbolBounds;
+  let bounds: IntervalBounds;
   if (isSymbol(x)) bounds = symbolBounds(x);
   else {
     const subject = subjectOf(x);
     if (subject === undefined || !factsAreAboutSubject(x)) return undefined;
-    bounds = {
-      fromFacts: getInequalityBoundsFromAssumptions(x.engine, subject),
-      fromType: {},
-    };
+    bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
-  const orderOf = (bound: Expression, source: 'facts' | 'type') => {
-    const rounded =
-      source === 'type'
-        ? exactCompareNumbers(bound, value)
-        : orderOfAssumedBound(bound, value);
+  const orderOf = (bound: Expression) => {
+    const rounded = orderOfAssumedBound(bound, value);
     if (
       !isExactRealLiteral(bound) ||
       (!isExactRealLiteral(written) &&
@@ -2306,9 +2246,8 @@ function relationAcrossBound(
   // `y ≤ 1/10`, `y` can be an exact number just below `1/10`.
   const exact = exactRealValueOf(written);
   if (exact !== undefined) {
-    const fromFacts = boundsBeside(bounds.fromFacts, exact);
-    if (fromFacts !== bounds.fromFacts)
-      relation = relationWithinBounds({ ...bounds, fromFacts }, orderOf);
+    const beside = boundsBeside(bounds, exact);
+    if (beside !== bounds) relation = relationWithinBounds(beside, orderOf);
   }
   return { relation: admitsNoValue(bounds) ? undefined : relation };
 }
@@ -2856,7 +2795,9 @@ function cmpWithTolerance(
 
     let rel: BoundRelation | undefined = undefined;
     if (typeof b !== 'number' && isSymbol(b)) {
-      rel = relationOfSymbolBounds(symbolBounds(a), symbolBounds(b));
+      const ba = symbolBounds(a);
+      const bb = symbolBounds(b);
+      if (!admitsNoValue(ba) && !admitsNoValue(bb)) rel = compareBounds(ba, bb);
     } else if (isNumber(b) && !b.isComplex) {
       // Only compare against a provably real number (a complex value is
       // unordered and its bounds relationship is indeterminate).

@@ -1004,10 +1004,25 @@ function assumeInequality(proposition: Expression): AssumeResult {
   const p = lhs!.canonical.sub(rhs!.canonical);
 
   // Case 2
-  const result = ce.expr([op === '<' ? 'Less' : 'LessEqual', p, 0]).evaluate();
+  const operator = op === '<' ? 'Less' : 'LessEqual';
+  let result = ce.expr([operator, p, 0]).evaluate();
 
-  if (isSymbol(result, 'True')) return 'tautology';
   if (isSymbol(result, 'False')) return 'contradiction';
+  if (isSymbol(result, 'True')) {
+    // The range of the type of a difference is computed with doubles, so it
+    // can prove `u - 0.1 ≤ 0` for `u: real<..0.1>` although `u ≤ 0.1` is not
+    // proved: `u` can be the double `0.1`, which is above the decimal. The
+    // comparison of a symbol with a finite number is then a fact to record.
+    const [a, b] = [lhs!.canonical, rhs!.canonical];
+    const isFiniteLiteral = (x: Expression) =>
+      isNumber(x) && x.isFinite === true;
+    const undecided =
+      ((isSymbol(a) && isFiniteLiteral(b)) ||
+        (isFiniteLiteral(a) && isSymbol(b))) &&
+      (op === '<' ? a.isLess(b) : a.isLessEqual(b)) === undefined;
+    if (!undecided) return 'tautology';
+    result = ce.function(operator, [p, ce.Zero]);
+  }
 
   const unknowns = result.unknowns;
   if (unknowns.length === 0) return 'not-a-predicate';

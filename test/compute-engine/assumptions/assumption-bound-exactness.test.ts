@@ -548,10 +548,151 @@ describe('A DOUBLE BESIDE A DECIMAL BOUND IS READ BY ITS VALUE (CE-4125)', () =>
     const u = ce.symbol('u');
     expect(u.isLessEqual(tenth)).toBe(true);
     expect(u.isLess(tenth)).toBeUndefined();
-    // With an assumption too, each bound is read in its own way.
+    // With an assumption too, the tightest bound decides.
     ce.assume(ce.function('Less', [u, tenth]));
     expect(u.isLess(tenth)).toBe(true);
     expect(u.isLess(ce.box({ num: '0.1' }))).toBeUndefined();
+  });
+
+  test('the witness of CE-4369: the type real<..0.1> does not prove u ≤ 0.1', () => {
+    const ce = new ComputeEngine();
+    const m = ce.number(new MachineNumericValue(0.1));
+    const D = ce.box({ num: '0.1' });
+    ce.declare('u', 'real<..0.1>');
+    const u = ce.symbol('u');
+    expect(u.isLessEqual(D)).toBeUndefined();
+    expect(D.isGreaterEqual(u)).toBeUndefined();
+    ce.assign('u', m);
+    expect(u.isLessEqual(D)).toBe(false);
+  });
+
+  // A closed end of a type range admits the double and the decimal of its
+  // digits. The double 0.1 is above the decimal, and the double 0.3 is below.
+  test.each([
+    ['real<..0.1>', 0.1, 'isLessEqual', true, undefined],
+    ['real<0.1..>', 0.1, 'isGreaterEqual', undefined, true],
+    ['real<..0.3>', 0.3, 'isLessEqual', undefined, true],
+    ['real<0.3..>', 0.3, 'isGreaterEqual', true, undefined],
+    // An open end excludes the two.
+    ['real<..<0.1>', 0.1, 'isLess', true, true],
+    ['real<0.3<..>', 0.3, 'isGreater', true, true],
+    // The double 0.5 is the decimal.
+    ['real<..0.5>', 0.5, 'isLessEqual', true, true],
+  ] as const)(
+    'at 21 digits, a value of the type %s, the double %d and its decimal: %s (CE-4369)',
+    (type, d, predicate, besideDouble, besideDecimal) => {
+      const ce = new ComputeEngine();
+      ce.declare('u', type);
+      const u = ce.symbol('u');
+      expect(u[predicate](ce.number(new MachineNumericValue(d)))).toBe(
+        besideDouble
+      );
+      expect(u[predicate](ce.box({ num: String(d) }))).toBe(besideDecimal);
+      expect(u[predicate](d)).toBe(besideDecimal);
+      expect(u[predicate](ce.number([Math.round(d * 10), 10]))).toBe(
+        besideDecimal
+      );
+    }
+  );
+
+  test.each([21, 50])(
+    'at %d digits, a proof from a type holds for the double and the decimal of its end (CE-4369)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const PREDICATES = [
+        'isLess',
+        'isLessEqual',
+        'isGreater',
+        'isGreaterEqual',
+        'isEqual',
+      ] as const;
+      let i = 0;
+      // The last double is the integer 2^60, whose shortest digits are the
+      // integer 1152921504606847000.
+      // The standard run takes a sample of the ends.
+      const ends = process.env.CE_NIGHTLY
+        ? [0.1, 0.3, 0.5, -0.1, 2 ** 60]
+        : [0.3, 2 ** 60];
+      for (const d of ends) {
+        const values = [
+          ce.number(new MachineNumericValue(d)),
+          ce.number(d),
+          ce.number(new MachineNumericValue(d * (1 + 2 ** -52))),
+          ce.number(new MachineNumericValue(d * (1 - 2 ** -52))),
+        ];
+        for (const type of [
+          `real<..${d}>`,
+          `real<${d}..>`,
+          `real<..<${d}>`,
+          `real<${d}<..>`,
+          `real<${d}..${d}>`,
+        ]) {
+          const free = `u${i++}`;
+          ce.declare(free, type);
+          const u = ce.symbol(free);
+          for (const value of values) {
+            const held = `v${i++}`;
+            ce.declare(held, type);
+            try {
+              ce.assign(held, value);
+            } catch {
+              continue; // The type does not admit this value
+            }
+            for (const k of values)
+              for (const predicate of PREDICATES) {
+                const claim = u[predicate](k);
+                if (claim === undefined) continue;
+                expect([type, predicate, String(k), claim]).toEqual([
+                  type,
+                  predicate,
+                  String(k),
+                  value[predicate](k),
+                ]);
+              }
+          }
+        }
+      }
+    }
+  );
+
+  test.each([
+    ['real<..0.1>', 'LessEqual', 0.1, 'isLessEqual'],
+    ['real<0.3..>', 'GreaterEqual', 0.3, 'isGreaterEqual'],
+  ] as const)(
+    'for the type %s, an assumption %s %d that the type does not decide is recorded (CE-4369)',
+    (type, operator, d, predicate) => {
+      const ce = new ComputeEngine();
+      ce.declare('u', type);
+      const u = ce.symbol('u');
+      const fact = ce.function(operator, [u, ce.number(d)]);
+      expect(u[predicate](d)).toBeUndefined();
+      expect(ce.assume(fact)).toBe('ok');
+      expect(u[predicate](d)).toBe(true);
+      expect(ce.assume(fact)).toBe('tautology');
+    }
+  );
+
+  test('a real symbol compared with an infinity is still a tautology', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    const x = ce.symbol('x');
+    expect(ce.assume(ce.function('Less', [x, ce.PositiveInfinity]))).toBe(
+      'tautology'
+    );
+    expect(ce.assume(ce.function('Less', [ce.NegativeInfinity, x]))).toBe(
+      'tautology'
+    );
+  });
+
+  test('at machine precision, the bound of a type does not order a rational that is equal to it (CE-4399)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.declare('b', 'real<..0.6666666666666666>');
+    expect(ce.parse('b \\ge 2/3').evaluate().operator).toBe('LessEqual');
+    expect(ce.parse('b < 2/3').evaluate().operator).toBe('Less');
+    ce.assign('b', ce.parse('0.6666666666666666'));
+    expect(ce.parse('b \\ge 2/3').evaluate().toString()).toBe('True');
   });
 
   test.each([15, 16, 17, 21, 50])(

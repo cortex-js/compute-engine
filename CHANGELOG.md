@@ -126,6 +126,16 @@
 
 ### Resolved Issues
 
+- **The range of a type no longer proves a comparison that a machine number at
+  the end of the range makes false** (CE-4369). A symbol `u` declared
+  `real<..0.1>` can hold the machine number nearest to `0.1`,
+  `0.1000000000000000055…`, so `u.isLessEqual(0.1)` was `true` and is now
+  `undefined`. In the same way, `u.isGreaterEqual(0.3)` is now `undefined` for
+  `real<0.3..>`, because the machine number nearest to `0.3` is below `0.3`.
+  An open end still proves a strict comparison: `u.isLess(0.1)` is `true` for
+  `real<..<0.1>`. At machine precision, `b < 2/3` was `True` for `b` declared
+  `real<..0.6666666666666666>` and now stays undecided, because the two numbers
+  are equal at that precision.
 - **Under `N()`, a list compared with a computed number gives the result of the
   exact comparison when the two are nearly equal** (CE-4353), as a number does.
   `N([1] == 1 + 10^(-30))` was `[True]` and is now `[False]`, and

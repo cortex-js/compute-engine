@@ -419,18 +419,16 @@ export function boundValueIsExactSource(
  * Two exact values (integers, rationals, radicals) compare exactly. An
  * inexact value compares by the value it holds: a big decimal, or a double.
  * A double is read by its binary value beside an exact value, and by its
- * shortest digits beside a big decimal, as a type range reads it: the double
- * `0.1` is a member of `real<..0.1>`, whose bound is the decimal `0.1`. An
- * order of values must not mix the two readings: see
- * `orderOfDoubleAndDecimal()`. No tolerance is applied: the engine's `cmp`
- * orders two numbers within `ce.tolerance` as EQUAL, and a reader that decides
- * whether a bound ENTAILS a comparison must not take `1 + 10⁻¹²` for `1`.
+ * shortest digits beside a big decimal. An order of values must not mix the two
+ * readings: see `orderOfDoubleAndDecimal()`. No tolerance is applied: the
+ * engine's `cmp` orders two numbers within `ce.tolerance` as EQUAL, and a
+ * reader that decides whether a bound ENTAILS a comparison must not take
+ * `1 + 10⁻¹²` for `1`.
  *
- * The bounds of a type are compared with this function, and the bounds of an
- * assumption with `orderOfAssumedBound()`, not by their machine projections,
- * which round an exact bound to the nearest double in either direction. The
- * operators that order values (`Max`, `Sort`, `Median`) use it too, through
- * `exactOrder`.
+ * The bounds of a symbol are compared with `orderOfAssumedBound()`, not by
+ * their machine projections, which round an exact bound to the nearest double
+ * in either direction. The operators that order values (`Max`, `Sort`,
+ * `Median`) use this function, through `exactOrder`.
  */
 export function exactCompareNumbers(
   a: Expression,
@@ -494,15 +492,16 @@ export function exactCompareNumbers(
 }
 
 /**
- * The exact order of a bound that comes from an assumption and the number `k`:
- * `-1`, `0` or `1`, or `undefined` when either is not a finite real number, or
- * when the two are different but too close for the working precision: a double
- * and a decimal (`provableOrderOfDoubleAndDecimal()`), or an exact number and a
- * float (`differByRounding()`). For the last pair, a comparison with a constant
- * can still use the bound: see `boundsBeside()`.
+ * The exact order of a bound and the number `k`: `-1`, `0` or `1`, or
+ * `undefined` when either is not a finite real number, or when the two are
+ * different but too close for the working precision: a double and a decimal
+ * (`provableOrderOfDoubleAndDecimal()`), or an exact number and a float
+ * (`differByRounding()`). For the last pair, a comparison with a constant can
+ * still use the bound: see `boundsBeside()`.
  *
- * Such a bound is a value, not the end of a type range. So beside a decimal, a
- * double is read by its binary value: at 21 digits, the double nearest to
+ * The bound comes from an assumption, or it is the outermost value that a type
+ * range admits (`symbolBounds()` in `compare.ts`). Beside a decimal, a double
+ * is read by its binary value: at 21 digits, the double nearest to
  * `14/15` is above the decimal `0.9333333333333333` of its shortest digits,
  * and `y ≥ 0.9333333333333333` does not prove that `y` is at least that
  * double. At machine precision, the two are equal. A JavaScript number `k` is
@@ -2311,7 +2310,7 @@ export function decideComparisonFromBounds(
 }
 
 /**
- * Order two subjects purely from their assumed interval bounds (design
+ * Order two subjects purely from their interval bounds (design
  * §5.1a, generalized to two bounded subjects).
  *
  * Returns a definite relation only when the bounds separate the two values;
@@ -2320,22 +2319,18 @@ export function decideComparisonFromBounds(
  * - `'>='`/`'<='` when the values touch at a shared, non-strict endpoint,
  * - `undefined` when the bounds overlap or don't separate.
  *
- * `orderOf` orders two bounds: `orderOfAssumedBound()` when both come from
- * assumptions, `exactCompareNumbers()` when one comes from a type.
- *
- * Two bounds that `orderOf` does not order because they `differByRounding()`
- * separate the values only when the float is strict: `a > 0.1` and `b ≤ 1/10`
- * prove `a > b`, because the rounded value of `a` is greater. `a ≥ 0.1` and
- * `b ≤ 1/10` prove nothing.
+ * Two bounds that `orderOfAssumedBound()` does not order because they
+ * `differByRounding()` separate the values only when the float is strict:
+ * `a > 0.1` and `b ≤ 1/10` prove `a > b`, because the rounded value of `a` is
+ * greater. `a ≥ 0.1` and `b ≤ 1/10` prove nothing.
  */
 export function compareBounds(
   a: IntervalBounds,
-  b: IntervalBounds,
-  orderOf: (x: Expression, y: Expression) => -1 | 0 | 1 | undefined
+  b: IntervalBounds
 ): '<' | '>' | '<=' | '>=' | undefined {
   // a > b (or a ≥ b): a's lower bound sits at/above b's upper bound.
   if (a.lower !== undefined && b.upper !== undefined) {
-    const order = orderOf(a.lower, b.upper);
+    const order = orderOfAssumedBound(a.lower, b.upper);
     if (order === 1) return '>';
     if (order === 0)
       return a.lowerStrict === true || b.upperStrict === true ? '>' : '>=';
@@ -2349,7 +2344,7 @@ export function compareBounds(
 
   // a < b (or a ≤ b): a's upper bound sits at/below b's lower bound.
   if (a.upper !== undefined && b.lower !== undefined) {
-    const order = orderOf(a.upper, b.lower);
+    const order = orderOfAssumedBound(a.upper, b.lower);
     if (order === -1) return '<';
     if (order === 0)
       return a.upperStrict === true || b.lowerStrict === true ? '<' : '<=';
