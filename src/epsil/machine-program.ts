@@ -93,7 +93,7 @@ export function lowerMachineProgram(
   const writesText =
     plan.logSites.size > 0 ||
     [...plan.calls.values()].some(({ name }) =>
-      ['String', 'Counts'].includes(name)
+      ['String', 'Counts', 'GroupBy'].includes(name)
     );
   const unknownCells = (node: Node) =>
     writesText &&

@@ -81,6 +81,21 @@
   the program itself, outside a function, throws the error when another
   statement follows it.
 
+- **`groupBy` and `counts` give the same keys in a structured compiled program
+  as in the interpreter** (CE-4513). In a program compiled with
+  `structured: true`, `groupBy([1, 5], x => x > 3)` gave
+  `{"false" -> [1], "true" -> [5]}`, so a read of the group `"True"` found
+  nothing. It now gives `{"False" -> [1], "True" -> [5]}`. The key of a tuple is
+  `(1, 2)`, not `1,2`, the key of a list is `[1,2]`, and the key of `missing` is
+  `Missing`, not `undefined`. `groupBy` of a string reads its characters, so an
+  accent stays with its letter. An error that the key function gives is the value
+  of the call. Not fixed: a key that is a fraction or a root is the text of a
+  machine number (`0.25`, not `1/4`), and the key of an element that a list does
+  not have (`["a"][2]`) is `NaN`, not `Missing`.
+
+- **`GroupBy` accepts a key such as `"constructor"` or `"__proto__"`.** The
+  evaluation stopped with an internal error.
+
 - **A root of a product with a complex factor is split only when the other
   factors are known not to be negative** (CE-4472). With `r` declared `real`,
   `3 * root(i * r, 3)` evaluated to `3 * root(i, 3) * root(r, 3)`, which has

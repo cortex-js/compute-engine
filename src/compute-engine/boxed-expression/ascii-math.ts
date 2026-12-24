@@ -1260,7 +1260,7 @@ function escapeStringLiteral(s: string, epsil = false): string {
   return epsil ? escaped.replace(/[{}]/g, '\\$&') : escaped;
 }
 
-function serializeSymbol(
+export function serializeSymbol(
   symbol: string,
   options: Partial<AsciiMathOptions> = {}
 ): string {

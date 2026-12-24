@@ -259,6 +259,21 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
   `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
+- structured Epsil program (plausible?): `groupBy([1, 2], x => x / 4)` has the
+  keys `"0.25"` and `"0.5"`, and the interpreter has `"1/4"` and `"1/2"`: the
+  key of `groupBy` and `counts` is the text of the double. The same applies to
+  a root, to a multiple of `Pi` and to an integer above 2^53.
+- structured Epsil program (plausible?): `groupBy(["ab", ""], x => x[1])` names
+  the group of the empty string `"NaN"`, and the interpreter names it
+  `"Missing"`: a read out of range gives `NaN`. `x => first(x)` gives the
+  interpreter's name.
+- structured Epsil program (crafted): `groupBy(["1", "b"], x => [numberFrom(x)])`
+  throws the error of `numberFrom("b")`, and the interpreter writes the error in
+  the text of the key.
+- structured Epsil program (crafted): `groupBy([1, 2], x => [i for i in 1..12])`
+  has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
+  key of a lazy list of more than ten elements:
+  `"[1,2,3,4,5,...,8,9,10,11,12]"`.
 - `javascript` (crafted): the option `inputs` with a name that the program
   declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
   `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives

@@ -1,6 +1,7 @@
 import { MachinePolynomial } from './machine-polynomials.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
+import { serializeSymbol } from '../compute-engine/boxed-expression/ascii-math.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import { MAX_SIZE_EAGER_COLLECTION } from '../compute-engine/collection-utils.js';
 import { MAX_REBUILD_VIEW_DEPTH } from '../compute-engine/library/collections.js';
@@ -237,7 +238,7 @@ function negate(value: unknown): unknown {
 }
 
 function construct(shape: string, name: string, fields: string[]) {
-  return (...args: unknown[]) => {
+  const make = (...args: unknown[]) => {
     if (args.length !== fields.length)
       throw new TypeError('Wrong constructor arity for ' + name);
     const value =
@@ -255,6 +256,7 @@ function construct(shape: string, name: string, fields: string[]) {
       });
     return value;
   };
+  return Object.defineProperty(make, tag, { value: name });
 }
 
 function named(
@@ -336,9 +338,16 @@ function nominalText(
   );
 }
 
-/** The text of a value. `inView` tells that a lazy view holds the value. */
-function text(x: unknown, inView = false): string {
-  const nested = (v: unknown) => nestedText(v, inView);
+/** The text of a value. `inView` tells that a lazy view holds the value.
+ * `asKey` gives the text of a dictionary key (`keyText()`). */
+function text(x: unknown, inView = false, asKey = false): string {
+  const nested = (v: unknown) => nestedText(v, inView, asKey);
+  if (asKey) {
+    const name = symbolName(x);
+    if (name !== undefined) return name;
+    // An error inside a key has no text that names it.
+    if (x instanceof Error) throw x;
+  }
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
   if (x instanceof MachinePolynomial) return x.toString();
@@ -384,11 +393,34 @@ function text(x: unknown, inView = false): string {
   return String(x);
 }
 
-function nestedText(x: unknown, inView: boolean): string {
+/** The name of the symbol that the interpreter has for a value. */
+function symbolName(x: unknown): string | undefined {
+  if (x === true) return 'True';
+  if (x === false) return 'False';
+  if (x === null) return 'Nothing';
+  if (x === undefined) return 'Missing';
+  // A constructor that is not called (`red` in `type Color = red | green`).
+  if (typeof x === 'function' && tag in x) return String(x[tag]);
+  return undefined;
+}
+
+/** The key of the dictionary entry for a value, in the result of `GroupBy`
+ * and `Counts`. The interpreter writes the text of the MathJSON value there,
+ * not the Epsil text that `print` shows: a boolean is `True`, and most symbols
+ * in a list or a tuple have quotes (`serializeSymbol()`). */
+function keyText(x: unknown): string {
+  return typeof x === 'string' ? x : preview(x, [], false, true);
+}
+
+function nestedText(x: unknown, inView: boolean, asKey = false): string {
   x = plain(x);
   if (typeof x === 'string') return JSON.stringify(x);
+  if (asKey) {
+    const name = symbolName(x);
+    if (name !== undefined) return serializeSymbol(name);
+  }
   const bounds = Array.isArray(x) && ranges.get(x);
-  if (!bounds) return text(x, inView);
+  if (!bounds) return text(x, inView, asKey);
   if (inView) return preview(x, [true]);
   const [start, end, step] = bounds;
   if (step !== 1) return 'Range(' + bounds.map((v) => text(v)).join(', ') + ')';
@@ -463,16 +495,19 @@ function preview(
   levels: readonly boolean[] | null | undefined = Array.isArray(x)
     ? viewLevels.get(x)
     : [],
-  inView = levels === null
+  inView = levels === null,
+  asKey = false
 ): string {
-  if (!list(x)) return text(x, inView);
+  if (!list(x)) return text(x, inView, asKey);
   const [always, ...inner] = levels ?? [];
   const isLong = always === false && longViews.has(x);
-  if (!always && !isLong && !ranges.has(x)) return text(x, inView);
+  if (!always && !isLong && !ranges.has(x)) return text(x, inView, asKey);
   const [head, tail] = DISPLAY_MATERIALIZATION;
   const cells = (xs: unknown[]) =>
     xs.map((v) =>
-      inner.length && list(v) ? preview(v, inner, true) : nestedText(v, true)
+      inner.length && list(v)
+        ? preview(v, inner, true, asKey)
+        : nestedText(v, true, asKey)
     );
   const shown =
     x.length > head + tail
@@ -567,12 +602,6 @@ function extremum(largest: boolean, xs: (number | Quantity | number[])[]) {
   if (!values.every((x) => typeof x === 'number'))
     return values.reduce((x, y) => ((largest ? x >= y : x <= y) ? x : y));
   return largest ? Math.max(...values) : Math.min(...values);
-}
-
-function groupBy(xs: unknown[], key: (x: unknown) => string) {
-  const groups: Record<string, unknown[]> = Object.create(null);
-  for (const x of xs) (groups[key(x)] ??= []).push(x);
-  return groups;
 }
 
 function unary(fn: (x: number) => number) {
@@ -859,7 +888,16 @@ export function machineRuntime(
       Object.assign(Object.create(null), Object.fromEntries(entries)),
     Keys: Object.keys,
     Values: Object.values,
-    GroupBy: groupBy,
+    GroupBy(xs: string | unknown[], key: (x: unknown) => unknown) {
+      const groups: Record<string, unknown[]> = Object.create(null);
+      for (const x of elements(xs)) {
+        const k = key(x);
+        // An error that the key function gives is the value of the call.
+        if (k instanceof Error) return k;
+        (groups[keyText(k)] ??= []).push(x);
+      }
+      return groups;
+    },
     CountIf: (xs: unknown[], f: (x: unknown) => boolean) =>
       xs.filter(matches(f)).length,
     Contains: (xs: unknown[], x: unknown) => xs.some(matches(x)),
@@ -1122,7 +1160,9 @@ export function machineRuntime(
       for (const item of typeof xs === 'string'
         ? machineText.Characters(xs)
         : xs) {
-        const key = text(item);
+        // An element that is an error is the value of the call.
+        if (item instanceof Error) return item;
+        const key = keyText(item);
         counts[key] = (counts[key] ?? 0) + 1;
       }
       return counts;

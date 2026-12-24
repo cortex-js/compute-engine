@@ -5123,6 +5123,19 @@ describe('COLLECTION NITS (Take preview, Sort boolean comparator, GroupBy typo)'
     ).toBe('{"dict":{"False":[1,3],"True":[2,4]}}');
   });
 
+  test('GroupBy accepts a key with the name of a member of an object', () => {
+    const groups = engine
+      .box([
+        'GroupBy',
+        ['List', "'constructor'", "'__proto__'", "'constructor'"],
+        ['Function', 's', 's'],
+      ])
+      .evaluate();
+    expect(groups.toString()).toBe(
+      '{"constructor" -> ["constructor","constructor"], "__proto__" -> ["__proto__"]}'
+    );
+  });
+
   test('GroupBy with a character key groups under the unquoted text', () => {
     // `First` of a string is a character; a character is the same value as
     // the one-character string, so it keys the same group, without quotes.

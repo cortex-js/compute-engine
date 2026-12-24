@@ -544,6 +544,63 @@ test.each([
     'let s = "{quantity(3, "m")} {arrayFrom([1])}"\nprint(s)',
   ],
   ['the keys of `counts`', 'print(counts([quantity(3, "m")]))'],
+  // CE-4513: a key is the text of the MathJSON value, not the text that
+  // `print` writes.
+  ['a group named by a condition', 'print(groupBy([1, 5], x => x > 3))'],
+  [
+    'a read of a group named by a condition',
+    'let g = groupBy([1, 5], x => x > 3)\nprint(g["True"], g["False"], keys(g))',
+  ],
+  [
+    'the count of a condition, an absent value and a list',
+    'print(counts([1 > 0, 1 > 2, 1 > 0]), counts([missing, 1]), counts([[1 > 0, "a"]]))',
+  ],
+  [
+    'groups named by numbers',
+    'print(groupBy([1, -2, 0.5], x => x), groupBy([1, 2], x => (-oo)))',
+  ],
+  [
+    'groups named by strings and characters',
+    'print(groupBy(["ab", "ac"], x => x), groupBy(["ab", "ac"], x => x[1]))',
+  ],
+  [
+    'groups named by a tuple, a list or a set',
+    'print(groupBy([1, 2], x => (x > 1, "a", x)), groupBy([1, 2], x => [[x], ["a"]]), groupBy([1, 2], x => Set(x, 2)))',
+  ],
+  [
+    'groups named by sorted characters',
+    'print(groupBy(["listen", "silent", "abc"], w => sort(characters(w))))',
+  ],
+  [
+    'groups named by an absent value',
+    'print(groupBy([1, 5], x => if x > 3 {"a"}), groupBy([1, 2], x => nothing), groupBy([1, 2], x => (missing, nothing, x)))',
+  ],
+  [
+    'groups named by a record, a quantity or a complex number',
+    'print(groupBy([1, 2], x => ({a: x > 1})), groupBy([1, 2], x => quantity(x, "m")), groupBy([1, 2], x => x + 2i))',
+  ],
+  [
+    'groups named by a range',
+    'print(groupBy([1, 2], x => 1..12), groupBy([1, 2], x => (1..x, 1)))',
+  ],
+  [
+    'groups named by an array',
+    'print(groupBy([1, 2], x => arrayFrom([x > 1], "boolean")))',
+  ],
+  [
+    'groups named by a constructor',
+    'type C = red | green\ntype T = lit(b: boolean) | nil\n' +
+      'print(groupBy([1, 2], x => if x > 1 {green} else {red}), groupBy([1, 2], x => [green]), ' +
+      'groupBy([1, 2], x => lit(x > 1)), counts([red]))',
+  ],
+  [
+    'groups named by a list of a constructor with no quotes',
+    'type C = a | alpha\nprint(groupBy([1, 2], x => [a]), groupBy([1, 2], x => (alpha, a)), groupBy([1, 2], x => ({k: a})))',
+  ],
+  [
+    'groups named as a member of a JavaScript object',
+    'print(groupBy(["constructor", "__proto__"], x => x))',
+  ],
   ['infinity', 'print(-infinity, "{infinity}")'],
   // The interpreter reads the type of the cells from the static type.
   [
@@ -594,6 +651,35 @@ test.each([
   const { interpreted, compiled } = printed(source + '\n42');
   expect(interpreted.length).toBeGreaterThan(0);
   expect(compiled).toEqual(interpreted);
+});
+
+test('a condition names the groups `True` and `False` (CE-4513)', () => {
+  const text = ['{"False" -> [1], "True" -> [5]}'];
+  expect(printed('print(groupBy([1, 5], x => x > 3))\n42')).toEqual({
+    interpreted: text,
+    compiled: text,
+    value: 42,
+  });
+});
+
+test('groupBy() reads the characters of a string, not its code points', () => {
+  const { interpreted, compiled } = printed(
+    'print(groupBy("ae\\u{301}", x => x))\n42'
+  );
+  expect(compiled).toEqual(['{"a" -> ["a"], "e\u0301" -> ["e\u0301"]}']);
+  expect(compiled[0].normalize()).toBe(interpreted[0].normalize());
+});
+
+test.each([
+  'groupBy(["1", "b"], x => numberFrom(x))',
+  'groupBy(["1", "b"], x => [numberFrom(x)])',
+  'counts(map(x => numberFrom(x), ["1", "b"]))',
+])('an error is not the name of a group: %s', (call) => {
+  const source = 'let g = ' + call + '\nprint(g)\n42';
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  const entry = compilation.program.link({ log: () => {} });
+  expect(() => entry.run()).toThrow(/not a numeral/);
 });
 
 test.each([
