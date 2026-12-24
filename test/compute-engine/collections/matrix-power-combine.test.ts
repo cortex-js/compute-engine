@@ -313,6 +313,108 @@ describe('POWER OF A PRODUCT OR A QUOTIENT THAT CAN BE A MATRIX (CE-4076)', () =
   });
 });
 
+describe('QUOTIENT BY AN OPERAND THAT CAN BE A MATRIX (CE-4317)', () => {
+  test('simplify() of Y^2 / Y keeps the value for a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', 'any');
+    const e = ce.box(['Divide', ['Power', 'Y', 2], 'Y']);
+    const s = { Y: ce.box(['List', ['List', 1, 2], ['List', 3, 4]]) };
+    expect(str(e.subs(s).evaluate())).toBe('[[7,5],[5,11/2]]');
+    expect(str(e.simplify().subs(s).evaluate())).toBe('[[7,5],[5,11/2]]');
+  });
+
+  const square = (x: unknown) => ['Power', x, 2];
+  const xY = ['Multiply', 'x', 'Y'];
+  const next = ['Add', 'Y', 1];
+  const inputs = [
+    ['Divide', xY, 'Y'],
+    ['Divide', ['Power', 'Y', 3], square('Y')],
+    ['Divide', 'Y', square('Y')],
+    ['Divide', square('Y'), xY],
+    ['Divide', ['Multiply', 'Y', 'Z'], ['Multiply', 'Y', 'Z']],
+    ['Divide', ['Add', square('Y'), -1], next],
+    ['Add', ['Divide', 'Y', next], ['Divide', 1, next]],
+  ];
+  test.each(
+    ['any', 'number | matrix', 'tensor<number>'].flatMap((type) =>
+      inputs.map((input) => [type, input] as const)
+    )
+  )('with factors declared %s: %j', (type, input) => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', type);
+    ce.declare('Z', type);
+    ce.declare('x', 'number');
+    const s = {
+      Y: ce.box(['List', ['List', 1, 2], ['List', 3, 4]]),
+      Z: ce.box(['List', ['List', 2, 1], ['List', 1, 1]]),
+      x: ce.box(5),
+    };
+    const value = (x: Expression) => str(x.subs(s).evaluate());
+    const e = ce.box(input as any);
+    const expected = value(e);
+    expect(expected).toMatch(/^\[\[.*\]\]$/);
+    expect(value(e.simplify())).toBe(expected);
+    for (const operator of ['Cancel', 'PartialFraction'])
+      expect(value(ce.box([operator, input, 'Y'] as any).evaluate())).toBe(
+        expected
+      );
+  });
+
+  test('a common factor of a scalar denominator is cancelled', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', 'any');
+    const f = (x: unknown) => str(ce.box(x as any).simplify());
+    const denominator = ['Add', square('x'), -1];
+    expect(f(['Divide', ['Multiply', 'Y', ['Add', 'x', 1]], denominator])).toBe(
+      'Y / (x - 1)'
+    );
+    expect(f(['Divide', square('q'), 'q'])).toBe('q');
+  });
+
+  test('a factor with a call that can give a matrix is not cancelled', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'number');
+    ce.declare('f', '(number) -> any');
+    const f1 = ['f', 1];
+    const input = [
+      'Divide',
+      ['Add', ['Multiply', 2, 'x'], ['Multiply', 2, f1]],
+      ['Add', 'x', f1],
+    ];
+    const kept = '(2(x + f(1))) / (x + f(1))';
+    expect(str(ce.box(['Cancel', input, 'x'] as any).evaluate())).toBe(kept);
+    expect(str(ce.box(input as any).simplify())).toBe(kept);
+  });
+
+  test('a scalar factor of a denominator that can be a matrix is cancelled', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', 'any');
+    ce.declare('Z', 'any');
+    ce.declare('x', 'number');
+    const simplify = (x: unknown) => str(ce.box(x as any).simplify());
+    const cancel = (x: unknown) =>
+      str(ce.box(['Cancel', x, 'x'] as any).evaluate());
+    const x1 = ['Add', 'x', 1];
+    const x2 = ['Add', square('x'), -1];
+    // Coefficients that are not integers
+    const float = ['Divide', ['Multiply', 1.5, x1], ['Multiply', 'Y', x2]];
+    expect(simplify(float)).toBe('1.5 / (Y * x - Y)');
+    expect(cancel(float)).toBe('1.5 / (Y * x - Y)');
+    // A coefficient that is not a polynomial
+    expect(
+      cancel([
+        'Divide',
+        'x',
+        ['Add', square('x'), ['Multiply', 'x', ['Sin', 'Y']]],
+      ])
+    ).toBe('1 / (x + sin(Y))');
+    // Two factors that can be matrices
+    expect(cancel(['Divide', x1, ['Multiply', 'Y', 'Z', x2]])).toBe(
+      '1 / (x * Y * Z - Y * Z)'
+    );
+  });
+});
+
 describe('A MATRIX POWER WITH THE EXPONENT 1', () => {
   test('MatrixPower(MatrixPower(A, 2), 1) evaluates to MatrixPower(A, 2)', () => {
     expect(

@@ -126,6 +126,16 @@
 
 ### Resolved Issues
 
+- **A common factor of a quotient is not cancelled when the denominator can be a
+  matrix** (CE-4317). With `Y` declared `any` or `number | matrix`, `simplify()`
+  of `Y^2 / Y` was `Y`, which has another value when `Y` is a matrix: `Y^2` is
+  the matrix power, and the quotient is element-wise. It now stays `Y^2 / Y`.
+  The same applies to `x * Y / Y`, which was `x`, to `Cancel` and
+  `PartialFraction`, and to `Y^3 / Y^2` with `Y` declared `tensor<number>`. A
+  scalar factor is still cancelled: `Y * (x + 1) / (x^2 - 1)` is `Y / (x - 1)`.
+  Declare `Y` as a number to have `Y^2 / Y` simplified. Not changed: `Y / Y` with
+  `Y` declared `any` is `1`.
+
 - **An equation is solved for an unknown with the name of a constant (`i`, `e`,
   `pi`)** (CE-4303). `solve(i^2 == 4, i)` was `[]` and is now `[2, -2]`. The same
   applies to `nSolve`, to a system, and to a domain: `solve(i^2 == 4, i in 1..5)`

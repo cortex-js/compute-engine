@@ -469,16 +469,18 @@ export const SIMPLIFY_RULES: Rule[] = [
     const denom = x.op2;
     if (!num || !denom) return undefined;
     // Not for a collection: `[x]/[x]` is the list `[1]`, which the
-    // element-wise evaluation gives, not the number 1. Not for an operand
-    // that draws: the two occurrences of `Random()` in `Random()/Random()`
-    // are two independent values. Not for a constant whose value may be zero
-    // (`isConstantThatMayBeZero()`).
+    // element-wise evaluation gives, not the number 1. The same applies to an
+    // operand whose type admits a matrix (`Y·Z` with `Y` and `Z` typed `any`).
+    // Not for an operand that draws: the two occurrences of `Random()` in
+    // `Random()/Random()` are two independent values. Not for a constant whose
+    // value may be zero (`isConstantThatMayBeZero()`).
     if (
       num.isSame(denom) &&
       num.isSame(0) === false &&
       !isConstantThatMayBeZero(num) &&
       num.isInfinity !== true &&
       !isCollectionShaped(num) &&
+      !typeMayHoldMatrix(num) &&
       isMergeable(num)
     ) {
       return { value: x.engine.One, because: 'a/a -> 1' };

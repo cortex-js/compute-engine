@@ -952,6 +952,10 @@ function makeMonic(poly: Expression, variable: string): Expression {
  * - `cancelCommonFactors((x^2-1)/(x-1), 'x')` → x+1
  * - `cancelCommonFactors((x+1)/(x^2+3x+2), 'x')` → 1/(x+2)
  *
+ * When the denominator admits a matrix by its type (`Y: any`), only a scalar
+ * factor is cancelled: `(Y·x − Y)/(Z·x − Z)` is `Y/Z`, but `Y^2/Y` is not `Y`,
+ * because `Y^2` is the matrix power and the quotient is element-wise.
+ *
  * The polynomial arithmetic makes its symbols by name in the current scope,
  * where a parameter or a local can have the name of a symbol of `expr`. The
  * result holds the symbols of `expr`, with their bindings.
@@ -984,6 +988,18 @@ export function cancelCommonFactors(
 function cancelFactors(expr: Expression, variable: string): Expression {
   if (!isFunction(expr, 'Divide')) return expr;
 
+  // When the denominator admits a matrix, only a scalar factor is cancelled
+  // (`Y^2/Y` is not `Y`), so the polynomials are read in a scalar unknown. The
+  // operands give the types, as in `cancelExactly()`.
+  const nonScalars = typeMayHoldMatrix(expr.op2)
+    ? nonScalarSymbols(expr.ops)
+    : undefined;
+  if (nonScalars?.has(variable)) {
+    const scalar = expr.unknowns.find((v) => !nonScalars.has(v));
+    if (scalar === undefined) return expr;
+    variable = scalar;
+  }
+
   // An operand that holds a product of sums inside a sum, as `together()`
   // builds it (`(a − b)·((a + b)·(…) + …) + …`), is expanded at every level.
   // When nothing cancels, `expr` is returned as it is.
@@ -1005,7 +1021,10 @@ function cancelFactors(expr: Expression, variable: string): Expression {
   // divide the denominator under `polynomialDivide()`. As for the rule
   // `0/a -> 0`, a denominator that holds a constant whose value may be zero
   // keeps the quotient: `0/(z·x)` with `z` a constant of value 0 is `0/0`.
+  // A denominator that admits a matrix keeps it too: the value is then a
+  // matrix of zeros.
   if (
+    nonScalars === undefined &&
     numCoeffs?.every((c) => c.isSame(0)) &&
     denCoeffs?.some((c) => !c.isSame(0)) &&
     !isConstantThatMayBeZero(expr.op2) &&
@@ -1042,10 +1061,17 @@ function cancelFactors(expr: Expression, variable: string): Expression {
     !hasNonScalarProduct(denominator)
       ? multivariateBinaryGCD(numerator, denominator)
       : undefined;
+  // `cancelWith()` does not read the types, so a factor that is not a scalar is
+  // refused first: one with a symbol that can be a matrix, or with a call that
+  // can give one (`f(1)` with `f: (number) -> any`).
+  const cancelFactor = (g: Expression): Expression | null =>
+    nonScalars !== undefined &&
+    (typeMayHoldMatrix(g) || g.symbols.some((v) => nonScalars.has(v)))
+      ? null
+      : cancelWith(numerator, denominator, g, variable);
   if (mgcd) {
     const cancelled =
-      cancelExactly(numerator, denominator, mgcd) ??
-      cancelWith(numerator, denominator, mgcd, variable);
+      cancelExactly(numerator, denominator, mgcd) ?? cancelFactor(mgcd);
     if (cancelled) return cancelled;
   }
 
@@ -1053,7 +1079,7 @@ function cancelFactors(expr: Expression, variable: string): Expression {
   // construction, so a valid univariate cancellation is kept when `mgcd` does
   // not divide under `polynomialDivide`'s symbolic coefficient division.
   const gcd = polynomialGCD(numerator, denominator, variable);
-  return cancelWith(numerator, denominator, gcd, variable) ?? expr;
+  return cancelFactor(gcd) ?? expr;
 }
 
 /**

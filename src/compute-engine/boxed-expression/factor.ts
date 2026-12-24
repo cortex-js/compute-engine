@@ -19,7 +19,10 @@ import {
 import { asExactSmallInteger, asSmallInteger } from './numerics.js';
 import { hasCollectionShape, isTensorProductOperand } from './order.js';
 import { mayHaveOrderedArithmetic } from './arithmetic-order-override.js';
-import { mayBeTensorProductOperand } from './matrix-operand.js';
+import {
+  mayBeTensorProductOperand,
+  typeMayHoldMatrix,
+} from './matrix-operand.js';
 import { expand } from './expand.js';
 import { hasVolatileDigest, isOperatorDef } from './utils.js';
 import { beginStoreGuard } from './store-guard.js';
@@ -2024,6 +2027,10 @@ export function partialFraction(
   const denomDeg = polynomialDegree(denom, variable);
   if (numerDeg < 0 || denomDeg < 0) return expr;
   if (denomDeg === 0) return expr; // Denominator is a constant
+
+  // A quotient by a matrix is element-wise, and a power of a matrix is the
+  // matrix power: `Y^3/Y^2` with `Y: any` is not `Y`.
+  if (typeMayHoldMatrix(denom)) return expr;
 
   // Step 2: If improper fraction, do polynomial division
   let quotient: Expression | null = null;
