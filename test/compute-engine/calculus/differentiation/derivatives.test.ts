@@ -2515,6 +2515,31 @@ describe('D over a piecewise definition (Which / If)', () => {
   });
 });
 
+describe('D of a limit (CE-4351)', () => {
+  test.each([
+    ['D(limit(q*x^2, q, 2), x)', '4x'],
+    ['D(limit(q^2, q, x), x)', '2x'],
+    ['D(limit(sin(q*x)/q, q, 0), x)', '1'],
+    ['D(limit((1 + x/n)^n, n, oo), x)', 'e^x'],
+    ['D(limit(x^2, x, 2), x)', '0'],
+    ['D(limit(q*x^3, q, 2), [x, 2])', '12x'],
+    ['let a = 7\nD(limit(q*a*x^2, q, 2), x)', '4a * x'],
+  ])('%s', (source, expected) => {
+    expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
+      expected
+    );
+  });
+
+  test.each(['D(limit(abs(q)*x/q, q, 0), x)', 'D(limit(1/(q*x), q, 0), x)'])(
+    'stays unevaluated when the limit has no finite value: %s',
+    (source) => {
+      expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe(
+        'D'
+      );
+    }
+  );
+});
+
 describe('D of a call whose arguments are a spread of a literal (CE-4094)', () => {
   const value = (source: string) =>
     executeEpsil(new ComputeEngine(), source).value.toString();

@@ -5,7 +5,6 @@
  * from the source, before any code is emitted. */
 import type { Expression } from '../compute-engine.js';
 import { hasListingEffect } from '../compute-engine/boxed-expression/listed-element.js';
-import { parseType } from '../common/type/parse.js';
 import { isSubtype } from '../common/type/subtype.js';
 import type { Type } from '../common/type/types.js';
 import { collectionElementType } from '../common/type/utils.js';
@@ -45,8 +44,11 @@ type View = {
  * - `mapped`: the same, when an operand is such a view;
  * - `parts`: an operand is such a view, as in `append(insert(xs, 1, 2), 3)`;
  * - `rebuilt`: the source is long, for a copy with one change;
- * - `windows`: the source is long, for a list of parts of the source. */
-export type Origin = 'cells' | 'mapped' | 'parts' | 'rebuilt' | 'windows';
+ * - `windows`: the source is long, for a list of parts of the source;
+ * - `added`: `+=` on a whole variable, when the values of its two operands
+ *   decide. `cells` is its origin when an operand is always a view. */
+export type Origin =
+  'cells' | 'mapped' | 'parts' | 'rebuilt' | 'windows' | 'added';
 
 /** `named` tells whether the view keeps the name of a variable that holds a
  * list, so that an assignment lists it. It holds the variables to test at run
@@ -92,7 +94,43 @@ function listOf(views: Views | undefined): Views | undefined {
   return isRange(items) ? HOLDS : undefined;
 }
 
-type Environment = ReadonlyMap<number, Views | undefined>;
+/** What a call gives to a parameter: the views of the value, the views of its
+ * elements when it is an ordered list, and where the functions in it come from.
+ * With no `views`, only the sources are known. */
+type Argument = {
+  views?: Views;
+  elements?: Views;
+  sources?: Sources;
+};
+
+type Environment = ReadonlyMap<number, Argument>;
+const EMPTY: Environment = new Map();
+
+/** An expression that makes a value, and what the names around it hold. */
+type Source = {
+  node: Node;
+  env: Environment;
+  /** Whether a call of a function of the program returned the value. */
+  returned?: boolean;
+};
+type Sources = readonly Source[];
+
+/** All the sources of several values. Undefined when one is not known. */
+function union(items: readonly (Sources | undefined)[]): Sources | undefined {
+  const result: Source[] = [];
+  for (const sources of items) {
+    if (!sources) return;
+    for (const x of sources)
+      if (
+        !result.some(
+          (y) =>
+            y.node === x.node && y.env === x.env && y.returned === x.returned
+        )
+      )
+        result.push(x);
+  }
+  return result;
+}
 
 // The operands of these are computed first, so the view holds no name.
 const PLAIN_VIEWS = new Set(
@@ -132,6 +170,9 @@ const WINDOWS = new Set(['Partition', 'SlidingWindow', 'ChunkBy']);
 const ELEMENTS = new Set(
   `First Last Second Find MaxBy MinBy RandomChoice`.split(' ')
 );
+
+// The second operand of these is the value for an empty list.
+const WITH_DEFAULT = new Set(['First', 'Last']);
 
 const SCALARS: Type[] = [
   'number',
@@ -205,8 +246,12 @@ type Plan = {
   bindings: readonly (EpsilSiteBinding & { mutable: boolean })[];
   checked: ReadonlyMap<Node, Expression>;
   origins: ReadonlyMap<readonly number[], Node>;
-  layouts: ReadonlyMap<string, unknown>;
+  layouts: ReadonlyMap<string, { fields: readonly string[] }>;
+  /** The functions of the protocols of the program, by name. */
+  methods: ReadonlyMap<string, unknown>;
   pipes: MachinePipes;
+  /** The type that an annotation writes. Undefined for a type parameter. */
+  writtenType: (text: string) => Type | undefined;
   prints: Iterable<Node>;
 };
 
@@ -231,18 +276,28 @@ export function planPreviews({
   checked,
   origins,
   layouts,
+  methods,
   pipes,
+  writtenType,
   prints,
 }: Plan) {
   const { parents, references } = facts;
-  // Each call is followed into its function. Bound the work of one argument.
+  // Each call is followed into its function. Bound the work of one argument,
+  // and the search for the functions that it calls.
   let fuel = 0;
+  let sourceFuel = 0;
   const longOrigins = new Map<Node, LongOrigin>();
   const readsOperand = new Set<Node>();
   const lists = new Map<Node, 'listed' | 'stored'>();
   const active = new Map<
     Node,
-    { views?: Views; read: boolean; input: string }
+    {
+      views?: Views;
+      read: boolean;
+      isMixed: boolean;
+      input: string;
+      functions: string;
+    }
   >();
 
   function boxed(n: Node): Expression | undefined {
@@ -339,30 +394,60 @@ export function planPreviews({
     });
   }
 
+  const ids = new Map<unknown, number>();
+  /** A number that tells an object from the others. */
+  function idOf(x: unknown): number {
+    const id = ids.get(x) ?? ids.size;
+    ids.set(x, id);
+    return id;
+  }
+
   /** The value of a variable or a function that can read itself. The value
-   * found with no knowledge of the inner reads must confirm itself. */
+   * found with no knowledge of the inner reads must confirm itself. When a
+   * recursive call receives other functions, or reads other names, `isMixed`
+   * asks for a value that is correct for each of these calls. */
   function settle(
     n: Node,
-    compute: () => Views | undefined,
-    args: readonly (Views | undefined)[] = []
+    compute: (isMixed: boolean) => Views | undefined,
+    args: readonly Argument[] = [],
+    env = EMPTY
   ) {
-    const input = args.map(key).join();
+    const input = args.map((x) => key(x.views)).join();
+    const functions = [
+      idOf(env),
+      ...args.map(({ elements, sources = [] }) =>
+        [
+          key(elements),
+          ...sources.map((x) => `${idOf(x.node)} ${idOf(x.env)}`),
+        ].join('|')
+      ),
+    ].join();
     const outer = active.get(n);
     if (outer) {
       // A recursive call with other arguments has a value of its own.
       if (outer.input !== input) return;
       outer.read = true;
+      outer.isMixed ||= outer.functions !== functions;
       return outer.views;
     }
-    const entry = { views: PENDING as Views | undefined, read: false, input };
+    const entry = {
+      views: PENDING as Views | undefined,
+      read: false,
+      isMixed: false,
+      input,
+      functions,
+    };
     active.set(n, entry);
-    let result = compute();
+    let result = compute(false);
+    const { isMixed } = entry;
+    if (isMixed) result = compute(true);
     let stable = true;
     if (entry.read) {
       // A list that grows from a short one can become long.
       if (result === SHORT) result = FULL;
       entry.views = result;
-      stable = key(compute()) === key(result);
+      stable =
+        key(compute(isMixed)) === key(result) && entry.isMixed === isMixed;
     }
     active.delete(n);
     return stable ? result : undefined;
@@ -472,65 +557,305 @@ export function planPreviews({
   }
 
   /** The elements of a source that is an ordered list. */
-  function elementsOf(n: Node, env: Environment): Views | undefined {
+  function elementsOf(
+    n: Node,
+    env: Environment,
+    value = () => valueOf(n, env)
+  ): Views | undefined {
     const type = typeOf(n);
     if (type !== undefined && isSubtype(type, 'set')) return;
     if (type !== undefined && isScalar(collectionElementType(type)))
       return FULL;
-    return inner(valueOf(n, env));
+    return inner(value());
   }
 
-  // The parameters whose functions `resultOf()` follows.
-  const following = new Set<number>();
+  // The fields that the program changes, in any object.
+  const writtenFields = new Set<string>();
+  for (const n of parents.keys())
+    if (['Assign', 'AddTo', 'Swap'].includes(operator(n)))
+      addFields(operands(n)[0]);
 
-  /** The value of a call of the function that a name of the program holds. */
-  function resultOf(
-    index: number,
-    args: (Views | undefined)[]
-  ): Views | undefined {
-    const { form, kind, mutable } = bindings[index];
-    if (kind === 'library' || mutable) return;
-    if (form === 'parameter') {
-      // The parameter can receive itself in a recursive call.
-      const values = following.has(index) ? undefined : received(index);
-      if (!values?.length) return;
-      following.add(index);
-      const results = values.map((x) => callback(x.node, args, new Map()));
-      following.delete(index);
-      return join(results);
+  function addFields(target: Node): void {
+    if (operator(target) === 'Field')
+      writtenFields.add(stringValue(operands(target)[1]) ?? '');
+    operands(target).forEach(addFields);
+  }
+
+  // The names and the functions that `sourcesOf()` is following.
+  const following = new Set<Node | number>();
+  let sourceDepth = 0;
+
+  /** Where the value of `n` comes from: functions, functions of the library,
+   * records and lists. The search follows the names, the branches, the fields
+   * and the calls of the program. The result is undefined when a source is not
+   * known. */
+  function sourcesOf(n: Node, env: Environment): Sources | undefined {
+    // A field can hold another field of the same parameter, with no end.
+    if (sourceFuel-- <= 0 || sourceDepth >= 100) return;
+    sourceDepth++;
+    const sources = findSources(n, env);
+    sourceDepth--;
+    return sources;
+  }
+
+  function findSources(n: Node, env: Environment): Sources | undefined {
+    const head = operator(n);
+    if (!head) {
+      const index = references.get(n);
+      if (index === undefined) return;
+      return bindings[index].kind === 'library'
+        ? [{ node: n, env: EMPTY }]
+        : heldBy(index, env);
     }
-    const definition = facts.definition(index);
-    if (!definition) return;
-    const body =
-      form === 'function' ? operands(definition)[1] : initializer(definition);
-    // The body reads the names of its own definition only.
-    return body === undefined ? undefined : callback(body, args, new Map());
+    if (layouts.has(head)) return [{ node: n, env }];
+    const args = operands(n);
+    if (isLibrary(n)) {
+      if (['Function', 'Dictionary', 'List'].includes(head))
+        return [{ node: n, env }];
+      if (head === 'Field' || head === 'At')
+        return args.length === 2 ? partsOf(args[0], args[1], env) : undefined;
+      const branches = branchesOf(n);
+      if (branches.length) return union(branches.map((x) => sourcesOf(x, env)));
+      if (head !== 'MemberCall' && head !== 'Apply') return;
+    }
+    const given = argumentsOf(n);
+    if (given.some((x) => operator(x) === 'Spread')) return;
+    const functions = functionsCalled(n, env);
+    if (!functions) return;
+    const values = given.map((x) => ({ sources: sourcesOf(actual(x), env) }));
+    return union(functions.map((fn) => resultSources(fn, values)));
   }
 
+  /** The sources of the value of a call of `fn`. */
+  function resultSources(
+    { node, env }: Source,
+    args: readonly Argument[]
+  ): Sources | undefined {
+    // A recursive call can receive another function.
+    if (operator(node) !== 'Function' || following.has(node)) return;
+    const local = bind(node, args, env);
+    if (!local) return;
+    following.add(node);
+    const sources = sourcesOf(operands(node)[0], local);
+    following.delete(node);
+    return sources?.map((x) => ({ ...x, returned: true }));
+  }
+
+  /** Whether the program gives another value to a name. An assignment to a
+   * field changes the object that the name holds. */
+  function isReplaced(index: number): boolean {
+    if (!bindings[index].mutable) return false;
+    const fields = facts.matched(index).filter((name) => {
+      const field = parents.get(name);
+      const write = field && parents.get(field);
+      return (
+        write &&
+        operator(field) === 'Field' &&
+        ['Assign', 'AddTo'].includes(operator(write)) &&
+        operands(write)[0] === field
+      );
+    });
+    return fields.length !== facts.writeCount(index);
+  }
+
+  /** The sources of the value of a name of the program. */
+  function heldBy(index: number, env: Environment): Sources | undefined {
+    if (isReplaced(index)) return;
+    const given = env.get(index)?.sources;
+    if (given) return given;
+    const { form } = bindings[index];
+    if (following.has(index)) return;
+    let values: readonly Node[] | undefined;
+    // A recursive call that gives a parameter to itself adds no source.
+    if (form === 'parameter')
+      values = received(index)
+        ?.map((x) => x.node)
+        .filter((x) => operator(x) || references.get(x) !== index);
+    else {
+      const definition = facts.definition(index);
+      if (!definition) return;
+      const value =
+        form === 'function' ? operands(definition)[1] : initializer(definition);
+      if (value !== undefined) values = [value];
+    }
+    if (!values?.length) return;
+    following.add(index);
+    // The value reads the names of its own definition only.
+    const sources = union(values.map((x) => sourcesOf(x, EMPTY)));
+    following.delete(index);
+    return sources;
+  }
+
+  /** The sources of a field or an element of `n`. */
+  function partsOf(n: Node, part: Node, env: Environment): Sources | undefined {
+    const name = stringValue(part) ?? machineValue(part);
+    if (name === null) return;
+    if (typeof name === 'string')
+      if (writtenFields.has(name) || methods.has(name)) return;
+    const records = sourcesOf(n, env);
+    return (
+      records &&
+      union(
+        records.map((record) => {
+          const parts = partOf(record, name);
+          return record.returned
+            ? parts?.map((x) => ({ ...x, returned: true }))
+            : parts;
+        })
+      )
+    );
+  }
+
+  function partOf(
+    { node, env }: Source,
+    name: string | number
+  ): Sources | undefined {
+    const head = operator(node);
+    const items = operands(node);
+    if (typeof name === 'number') {
+      if (head !== 'List' || items.some((x) => operator(x) === 'Spread'))
+        return;
+      const item = items[name - 1];
+      return item === undefined ? undefined : sourcesOf(item, env);
+    }
+    const fields = layouts.get(head)?.fields;
+    if (head !== 'Dictionary' && !fields) return;
+    // The last item that has the name gives the field.
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (operator(item) === 'Spread')
+        return partsOf(operands(item)[0], { str: name }, env);
+      const isPair = ['KeyValuePair', 'NamedArgument'].includes(operator(item));
+      const label = isPair ? stringValue(operands(item)[0]) : fields?.[i];
+      if (label === null || label === undefined) return;
+      if (label === name)
+        return sourcesOf(isPair ? operands(item)[1] : item, env);
+    }
+    return;
+  }
+
+  /** The functions that the call `n` can run. */
+  function functionsCalled(n: Node, env: Environment): Sources | undefined {
+    if (!isLibrary(n)) return heldBy(references.get(n)!, env);
+    const [a, b] = operands(n);
+    return operator(n) === 'MemberCall'
+      ? partsOf(a, b, env)
+      : sourcesOf(a, env);
+  }
+
+  /** The operands that the call `n` gives to its function. */
+  function argumentsOf(n: Node): readonly Node[] {
+    if (!isLibrary(n)) return operands(n);
+    return operands(n).slice(operator(n) === 'MemberCall' ? 2 : 1);
+  }
+
+  /** Whether an expression is a function or holds one. */
+  function holdsFunction(n: Node): boolean {
+    if (!operator(n))
+      return references.has(n) && (isLibrary(n) || isFunction(n));
+    return operator(n) === 'Function' || operands(n).some(holdsFunction);
+  }
+
+  function argument(n: Node, env: Environment): Argument {
+    const index = operator(n) ? undefined : references.get(n);
+    const given =
+      index === undefined || bindings[index].mutable
+        ? undefined
+        : env.get(index);
+    const views = valueOf(n, env);
+    const sources =
+      given?.sources ?? (isScalar(typeOf(n)) ? undefined : sourcesOf(n, env));
+    return {
+      views,
+      elements: given?.elements ?? elementsOf(n, env, () => views),
+      // A recursive call often gives another part of a record of values.
+      sources: sources?.some((x) => holdsFunction(x.node))
+        ? sources
+        : undefined,
+    };
+  }
+
+  /** The names that the body of a function reads in one call. */
+  function bind(
+    fn: Node,
+    args: readonly Argument[],
+    env: Environment
+  ): Environment | undefined {
+    const local = new Map(env);
+    for (const [i, param] of operands(fn).slice(1).entries()) {
+      if (i >= args.length && operator(param) !== 'Optional') return;
+      const binder = references.get(parameterName(param));
+      if (binder === undefined) continue;
+      local.set(binder, args[i] ?? argument(operands(param)[1], EMPTY));
+    }
+    return local;
+  }
+
+  /** The value of a call of the function `fn`. */
   function callback(
     fn: Node,
-    args: (Views | undefined)[],
+    args: readonly Argument[],
     env: Environment
   ): Views | undefined {
-    const index = references.get(fn);
-    if (index !== undefined && !operator(fn)) return resultOf(index, args);
-    if (operator(fn) !== 'Function') return;
-    const [body, ...params] = operands(fn);
-    if (params.length > args.length) return;
-    const local = new Map(env);
-    for (const [i, param] of params.entries()) {
-      const binder = references.get(parameterName(param));
-      if (binder !== undefined) local.set(binder, args[i]);
-    }
-    return settle(fn, () => valueOf(body, local), args);
+    if (operator(fn) !== 'Function') return resultOf(sourcesOf(fn, env), args);
+    const local = bind(fn, args, env);
+    if (!local) return;
+    const compute = (isMixed: boolean) => {
+      if (!isMixed) return valueOf(operands(fn)[0], local);
+      // With no sources, a parameter holds what all its calls give.
+      const values = args.map(({ views }) => ({ views }));
+      return valueOf(operands(fn)[0], bind(fn, values, EMPTY)!);
+    };
+    return settle(fn, compute, args, env);
+  }
+
+  /** The value of a call of one of these functions. */
+  function resultOf(
+    functions: Sources | undefined,
+    args: readonly Argument[]
+  ): Views | undefined {
+    if (!functions?.length) return;
+    return join(
+      functions.map(({ node, env, returned }) => {
+        if (operator(node) !== 'Function') return libraryResult(node, args);
+        const views = callback(node, args, env);
+        // When a call returned the function, the interpreter can replace a
+        // parameter of that call with its value: the view then keeps no name.
+        if (!returned || !views?.[0]?.reads || views[0].long) return views;
+        return [{ ...views[0], reads: undefined }, ...views.slice(1)];
+      })
+    );
+  }
+
+  /** The value of a call of a function of the library that a name holds. The
+   * call computes its arguments first, with the effects of their elements. */
+  function libraryResult(
+    fn: Node,
+    [list, other]: readonly Argument[]
+  ): Views | undefined {
+    const name = operator(fn) ? undefined : binding(fn)?.name;
+    if (!name || !list?.elements) return;
+    if (ELEMENTS.has(name))
+      return other && WITH_DEFAULT.has(name)
+        ? join([list.elements, other.views])
+        : list.elements;
+    if (!PLAIN_VIEWS.has(name)) return;
+    const holds = canHoldRange(list.elements);
+    return [{ reads: readsOf(list.views), holds }, ...list.elements];
+  }
+
+  /** Whether a view of a value that is computed first keeps a name. */
+  function readsOf(views: Views | undefined): boolean | undefined {
+    return views?.length ? views[0].reads : views && false;
   }
 
   function variable(n: Node, env: Environment): Views | undefined {
     const index = references.get(n);
     // A constant of the library is a scalar or a set.
     if (index === undefined || bindings[index].kind === 'library') return FULL;
-    if (env.has(index) && !bindings[index].mutable) return env.get(index);
-    const { form } = bindings[index];
+    const { form, mutable } = bindings[index];
+    const given = mutable ? undefined : env.get(index);
+    if (given && 'views' in given) return given.views;
     if (form === 'parameter') return parameterValue(index);
     if (form !== 'variable' && form !== 'loop') return;
     const targets = facts.matched(index);
@@ -568,11 +893,8 @@ export function planPreviews({
           }
         } else if (head === 'AddTo') {
           writes++;
-          if (cell) {
-            values.push(longView(parent, 'rebuilt', false));
-            continue;
-          }
-          value = FULL;
+          values.push(added(parent, env));
+          continue;
         } else if (head === 'Element')
           value = elementsOf(operands(parent)[1], env);
         else continue;
@@ -581,6 +903,70 @@ export function planPreviews({
       }
       return writes === facts.writeCount(index) ? join(values) : undefined;
     });
+  }
+
+  /** The expressions whose value `n` can give, for an operator that selects. */
+  function branchesOf(n: Node): readonly Node[] {
+    const args = operands(n);
+    switch (operator(n)) {
+      case 'If':
+        return args.slice(1);
+      case 'Match':
+        return args.slice(1).map((x) => operands(x).at(-1)!);
+      case 'Coalesce':
+        return args;
+      case 'Block':
+        return args.slice(-1);
+      case 'Typed':
+        return args.slice(0, 1);
+    }
+    return [];
+  }
+
+  /** Make the runtime record each branch of `n` that gives a view which an
+   * assignment keeps. The result is false when a branch gives a view and it is
+   * not known whether the view keeps a name. */
+  function recordsBranches(n: Node, env: Environment): boolean {
+    const branches = branchesOf(n);
+    if (branches.length)
+      return branches.map((x) => recordsBranches(x, env)).every(Boolean);
+    const view = valueOf(n, env)?.[0];
+    if (!view || view.long || view.range || view.reads) return true;
+    if (view.reads === undefined) return false;
+    longOrigins.set(n, { origin: 'cells', named: false });
+    return true;
+  }
+
+  /** What the target of `+=` holds after the statement `n`, which is also the
+   * value of `n`. The interpreter computes both operands before it adds them,
+   * so only a view that is the value of the right side can keep a name. */
+  function added(n: Node, env: Environment): Views | undefined {
+    const [target, increment] = operands(n);
+    if (operator(target) === 'At') return longView(n, 'rebuilt', false);
+    if (isScalarValue(target) && isScalarValue(increment)) return FULL;
+    const x = valueOf(target, env);
+    let y = valueOf(increment, env) ?? recordedName(increment);
+    // `views()` tries again, with the values that the runtime records.
+    if (!y && !usesRecords && isLoose(increment)) return;
+    const isView = (v: Views | undefined) =>
+      v !== undefined && v.length > 0 && !v[0].long;
+    // One branch can give a `reverse`, and another one a list, or a view that
+    // keeps a name.
+    if (!y || (isView(y) && y[0].reads === undefined)) {
+      if (!recordsBranches(increment, env)) return;
+      y = undefined;
+    }
+    if (x === SHORT || y === SHORT) return FULL;
+    // The assignment lists a view that keeps a name.
+    if (isView(y) && y![0].reads) return FULL;
+    const always = isView(x) || isView(y);
+    if (!always && !x?.length && isFull(y)) {
+      const type = typeOf(target);
+      const element = type && collectionElementType(type);
+      if (element === undefined || isSubtype(element, 'number')) return FULL;
+    }
+    longOrigins.set(n, { origin: always ? 'cells' : 'added', named: false });
+    return [{ reads: false, long: true }];
   }
 
   // Direct named arguments are admitted only in their declared
@@ -650,11 +1036,11 @@ export function planPreviews({
     if (bindings[index].mutable) return;
     const annotation = annotated(index);
     const text = annotation && stringValue(operands(annotation)[1]);
-    if (text && isScalar(parseType(text))) return FULL;
+    if (text && isScalar(writtenType(text))) return FULL;
     const values = received(index);
     if (!values?.length) return;
     return settle(facts.matched(index)[0], () =>
-      join(values.map(({ node }) => valueOf(node, new Map())))
+      join(values.map(({ node }) => valueOf(node, EMPTY)))
     );
   }
 
@@ -759,8 +1145,10 @@ export function planPreviews({
         ? [n]
         : true;
     }
-    if (valueOf(n, env)?.length === 0) return false;
-    return isLibrary(n) && mapsCells(n, head)
+    const views = valueOf(n, env);
+    if (views?.length === 0) return false;
+    if (!isLibrary(n)) return views?.[0].reads === true || readsVariable(n);
+    return mapsCells(n, head)
       ? anyKeepsName(operands(n), env)
       : readsVariable(n);
   }
@@ -786,6 +1174,22 @@ export function planPreviews({
   function recordedName(n: Node): Views | undefined {
     if (!usesRecords || metPipe || !isLoose(n)) return;
     return operator(n) && isLibrary(n) ? undefined : RECORDED;
+  }
+
+  /** Whether a function gives the value of `n`, or a view of it, with no
+   * store in between. The interpreter keeps the call with a lazy result of
+   * arithmetic, and an assignment lists it, as it does for a name. */
+  function isResultOfFunction(n: Node): boolean {
+    for (let child = n; ;) {
+      const parent = parents.get(child);
+      if (!parent) return false;
+      const head = operator(parent);
+      if (head === 'Function') return operands(parent)[0] === child;
+      if (head === 'Block' && operands(parent).at(-1) !== child) return false;
+      if (['Declare', 'Assign', 'AddTo'].includes(head)) return false;
+      if (!isLibrary(parent)) return false;
+      child = parent;
+    }
   }
 
   /** The value of an operator that maps over its list operands. */
@@ -826,7 +1230,11 @@ export function planPreviews({
       // The interpreter computes the arithmetic of a list of numbers at once.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
-      if (element === undefined || isScalar(element)) {
+      // Arithmetic on a list of points is a view.
+      if (
+        element === undefined ||
+        (isScalar(element) && !isSubtype(element, 'tuple'))
+      ) {
         if (values.some((v, i) => !v && isLoose(args[i]))) return;
         if (!values.some((v) => v?.length || v === ITEM)) return FULL;
         // Only the run time knows whether the value of a variable, a function
@@ -843,7 +1251,7 @@ export function planPreviews({
           origin = 'mapped';
       }
     }
-    const named = anyKeepsName(args, env);
+    const named = isResultOfFunction(n) || anyKeepsName(args, env);
     const reads = typeof named === 'boolean' ? named : undefined;
     return longView(n, origin, reads, named);
   }
@@ -888,7 +1296,7 @@ export function planPreviews({
       ? FULL
       : callback(
           fn,
-          sources.map((s) => elementsOf(s, env)),
+          sources.map((s) => ({ views: elementsOf(s, env) })),
           env
         );
     return view(n, sourceReads(n, sources, env), elements);
@@ -925,9 +1333,7 @@ export function planPreviews({
     }
     if (head === 'Linspace') return [{ reads: false }];
     if (PLAIN_VIEWS.has(head)) {
-      const source = valueOf(a, env);
-      const reads = source?.length ? source[0].reads : source && false;
-      return view(n, reads, elementsOf(a, env));
+      return view(n, readsOf(valueOf(a, env)), elementsOf(a, env));
     }
     if (SOURCE_VIEWS.has(head))
       return view(n, sourceReads(n, [a], env), elementsOf(a, env));
@@ -940,7 +1346,7 @@ export function planPreviews({
           : undefined;
       case 'Tabulate':
         return args.length === 2
-          ? view(n, readsVariable(n), callback(a, [FULL], env))
+          ? view(n, readsVariable(n), callback(a, [{ views: FULL }], env))
           : undefined;
       case 'Zip': {
         const values = args.map((x) => valueOf(x, env));
@@ -1009,7 +1415,12 @@ export function planPreviews({
         return list && views?.length ? undefined : views;
       }
     }
-    if (ELEMENTS.has(head)) return inner(valueOf(a, env));
+    if (ELEMENTS.has(head)) {
+      const element = inner(valueOf(a, env));
+      return b !== undefined && WITH_DEFAULT.has(head)
+        ? join([element, valueOf(b, env)])
+        : element;
+    }
     if (mapsCells(n, head)) return cellsOf(n, head, args, env);
     const node = boxed(n);
     if (TENSORS.has(head))
@@ -1079,18 +1490,30 @@ export function planPreviews({
     const head = operator(stage) || symbol(stage);
     if (!head) return;
     const named = symbol(stage) !== null;
+    // A function that a value holds receives a piped list as it is.
+    if ((head === 'Field' || head === 'At') && isLibrary(stage))
+      return callback(stage, [argument(input, env)], env);
     if (named || head === 'Function') {
       const route = pipes.routes.get(n);
       if (route === 'Map') return library(n, 'Map', [stage, input], env);
       if (route === 'Filter') return library(n, 'Filter', [input, stage], env);
       if (!named || !isLibrary(stage))
         return route === 'whole'
-          ? callback(stage, [valueOf(input, env)], env)
+          ? callback(stage, [argument(input, env)], env)
           : undefined;
     }
     if (!isLibrary(stage)) {
       const given = pipes.completed.get(n);
       return given && called(stage, given, env);
+    }
+    if (head === 'MemberCall' || head === 'Apply') {
+      const given = argumentsOf(stage);
+      if (given.filter((x) => symbol(x) === '_').length !== 1) return;
+      return called(
+        stage,
+        given.map((x) => (symbol(x) === '_' ? input : x)),
+        env
+      );
     }
     const rest = operands(stage);
     const hole = rest.findIndex((x) => symbol(x) === '_');
@@ -1103,15 +1526,20 @@ export function planPreviews({
     return library(n, head, args, env);
   }
 
-  /** The value of the call `n` of a function of the program. */
+  /** The value of the call `n` of a function of the program, or of a function
+   * that a value holds. */
   function called(
     n: Node,
     args: readonly Node[],
     env: Environment
   ): Views | undefined {
     if (args.some((x) => operator(x) === 'Spread')) return;
-    const values = args.map((x) => valueOf(actual(x), env));
-    return resultOf(references.get(n)!, values);
+    const functions = functionsCalled(n, env);
+    if (!functions?.length) return;
+    return resultOf(
+      functions,
+      args.map((x) => argument(actual(x), env))
+    );
   }
 
   /** Whether the walk met a pipe with no reliable type. */
@@ -1151,8 +1579,11 @@ export function planPreviews({
     if (!head) return variable(n, env);
     const args = operands(n);
     if (layouts.has(head)) return literal(args, env);
-    if (!isLibrary(n)) return called(n, args, env);
+    if (!isLibrary(n) || head === 'MemberCall' || head === 'Apply')
+      return called(n, argumentsOf(n), env);
     switch (head) {
+      case 'AddTo':
+        return added(n, env);
       case 'Typed':
         return valueOf(args[0], env);
       case 'Block':
@@ -1207,16 +1638,18 @@ export function planPreviews({
    * the value that a call passes can carry its views. */
   function views(n: Node): Views | undefined {
     fuel = 5000;
-    const known = valueOf(n, new Map());
+    sourceFuel = 5000;
+    const known = valueOf(n, EMPTY);
     return known || parameter(n) !== undefined ? known : recorded(n);
   }
 
   /** The value of `n`, as far as the runtime can record it. */
   function recorded(n: Node): Views | undefined {
     fuel = 5000;
+    sourceFuel = 5000;
     usesRecords = true;
     metPipe = false;
-    const known = valueOf(n, new Map());
+    const known = valueOf(n, EMPTY);
     usesRecords = false;
     return known;
   }

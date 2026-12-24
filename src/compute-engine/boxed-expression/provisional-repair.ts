@@ -503,6 +503,18 @@ function repairWave(
             // reports the error.
             if (literalNow === undefined || literalNow === literal)
               return undefined;
+            // An operator whose literal was given as MathJSON accepts a body
+            // that is invalid when it is bound, and its call gives the error
+            // of the body. So does the previous literal, which calls the new
+            // function: it stays, and waits for a later definition.
+            if (
+              !literalNow.isValid &&
+              (def as { _writtenLiteral?: Expression })._writtenLiteral !==
+                undefined
+            ) {
+              registerProvisionalDependents(ce, literal, def);
+              return undefined;
+            }
             const before = pendingCall(def);
             const installed = installRebuiltLiteral(ce, def, literalNow);
             return { before, after: pendingCall(def), installed };

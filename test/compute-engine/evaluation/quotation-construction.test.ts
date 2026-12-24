@@ -227,6 +227,78 @@ describe.each(['sync', 'async'])('Quotation construction (%s)', (mode) => {
     expect(await epsil(source)).toBe('False');
   });
 
+  test.each([
+    'isSame(evaluate(t => t + 1), t => t + 1)',
+    'isSame(evaluate({a: 1}), {a: 1})',
+    'isSame(evaluate(5 cm), 5 cm)',
+    'isSame(t => t + 1, evaluate(t => t + 1))',
+    'isSame({a: 1}, evaluate({a: 1}))',
+    'isSame(5 cm, evaluate(5 cm))',
+    'let f = t => t + 1\nisSame(evaluate(f), t => t + 1)',
+    'isSame(evaluate(() => 1), () => 1)',
+    'isSame(evaluate((t: real, u = 2) => t + u), (t: real, u = 2) => t + u)',
+    'isSame(evaluate(t => (u => t + u)), t => (u => t + u))',
+    'isSame(evaluate(t => do { let y = t; y + 1 }), t => do { let y = t; y + 1 })',
+    'isSame(evaluate({}), {})',
+    'isSame(evaluate({a: 1, b: 2}), {b: 2, a: 1})',
+    'isSame(evaluate({a: {b: 1}, c: [t => t, 3 kg]}), {a: {b: 1}, c: [t => t, 3 kg]})',
+    'isSame(evaluate(-5 cm), -5 cm)',
+    'isSame(evaluate(5 kg*m/s^2), 5 kg*m/s^2)',
+    'isSame(evaluate(quantity(x, "cm")), quantity(x, "cm"))',
+    'isSame(evaluate(set(5 cm, {a: 1})), set({a: 1}, 5 cm))',
+    'isSame(evaluate(std::sin(x)), std::sin(x))',
+    'isSame(evaluate(std::pi), std::pi)',
+    'isSame(evaluate(set(std::pi, 1)), set(std::pi, 1))',
+    'isSame(evaluate(set(std::pi, 1)), set(1, std::pi))',
+    'isSame(evaluate(std::set(2, 1)), std::set(2, 1))',
+    'isSame(evaluate(std::set(2, 1)), std::set(1, 2))',
+    // The value matches both literals: the pairing must not depend on order.
+    'isSame(set(evaluate(t => t + 1), t => t + 1), set(t => t + 1, t => do { t + 1 }))',
+    'isSame(set(evaluate(t => t + 1), t => t + 1), set(t => do { t + 1 }, t => t + 1))',
+    'isSame(set([evaluate(t => t)], [t => t], 1), set(1, [t => t], [t => do { t }]))',
+    'isSame(set([evaluate(t => t)], [t => t], 1), set(1, [t => do { t }], [t => t]))',
+    // The unit literal is a call of the library `Quantity`.
+    'function quantity(a, b) { a }\nisSame(evaluate(5 cm), 5 cm)',
+  ])('CE-4491: a literal is the same as its value: %s', async (source) => {
+    expect(await epsil(source)).toBe('True');
+  });
+
+  test.each([
+    'isSame(evaluate(t => t + 1), t => t + 2)',
+    'isSame(evaluate(t => t + 1), u => u + 1)',
+    'isSame(evaluate(t => t + 1), (t, u) => t + 1)',
+    'isSame(evaluate(t => t + 1), (t: real) => t + 1)',
+    'isSame(evaluate({a: 1}), {a: 2})',
+    'isSame(evaluate({a: 1}), {b: 1})',
+    'isSame(evaluate({a: 1}), {a: 1, b: 2})',
+    'isSame(evaluate({a: 1, b: 2}), {a: 1})',
+    'isSame(evaluate(5 cm), 6 cm)',
+    'isSame(evaluate(5 cm), 5 m)',
+    'isSame(evaluate(5 cm), -5 cm)',
+    'isSame(evaluate(100 cm), 1 m)',
+    // The body of the value reads a local; the literal reads no local.
+    'let g = (k) => do { let y = k; x => x + y }\nisSame(evaluate(g(1)), x => x + y)',
+    // The value is a call of the user function.
+    'function sin(x) { x }\nisSame(evaluate(sin(y)), std::sin(y))',
+    // Two expressions as written.
+    'isSame(t => t + 1, t => do { t + 1 })',
+    'isSame(set(evaluate(t => t), 1, 5 cm), set(5 cm, t => t, 2))',
+    // One value matches one literal only.
+    'isSame(set(evaluate(t => t), u => u), set(t => t, t => do { t }))',
+  ])('CE-4491: a literal and another value differ: %s', async (source) => {
+    expect(await epsil(source)).toBe('False');
+  });
+
+  test('CE-4491: the search of a match in a large set does not recurse', async () => {
+    const ones = Array<MathJsonExpression>(12_000).fill(1);
+    const expr = new ComputeEngine().box([
+      'IsSame',
+      ['Set', ...ones, 1],
+      ['Set', 2, ...ones],
+    ]);
+    expect((await evaluate(expr)).json).toBe('False');
+  });
+
   test('only library escape calls read the enclosing scope', async () => {
     expect(await epsil('function f(v) { Hold(evaluate(v)+x) }\nf(7)')).toEqual([
       'Hold',

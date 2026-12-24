@@ -14,6 +14,7 @@ import {
   ownIndexClauseAt,
   pointVariableNames,
 } from './binding-sites.js';
+import { solvesForConstant } from './constant-unknown.js';
 import {
   deferFormula,
   formulaBinder,
@@ -374,7 +375,8 @@ function bindsReplacedConstant(expr: Expression): boolean {
 
 /**
  * Fold every constant subexpression of `expr` (see `foldedConstant()`), top
- * down, and return the result; `expr` itself when nothing folded.
+ * down, and return the result; when nothing folded, `expr` itself, or the call
+ * that replaces it (`currentCall()`).
  *
  * This is the operand treatment of the routes that do not simplify an
  * operand recursively: the operands of a lazy operator (`Add`, `Multiply`)
@@ -390,14 +392,17 @@ function bindsReplacedConstant(expr: Expression): boolean {
  * would re-wrap the body.
  *
  * The operands of a node that is not canonical and binds a name such as `i`
- * are left as they are (`bindsReplacedConstant()`).
+ * are left as they are (`bindsReplacedConstant()`), and so are those of a
+ * solver with such an unknown (`solvesForConstant()`).
  */
 function foldConstants(expr: Expression): Expression {
+  expr = currentCall(expr);
   if (!isFunction(expr)) return expr;
   if (expr.operator === 'Hold') return expr;
   const folded = foldedConstant(expr);
   if (folded !== undefined) return folded;
   if (!expr.isCanonical && bindsReplacedConstant(expr)) return expr;
+  if (solvesForConstant(expr)) return expr;
   const newOps = expr.ops.map((op, i) =>
     i === 0 && expr.operator === 'Function'
       ? asLiteralBody(op, foldConstants(op))
@@ -799,11 +804,31 @@ function simplifyMemoResults(
   return results;
 }
 
+/**
+ * The call `expr` boxed again when the definition or the types that it was
+ * boxed against changed (`BoxedFunction._reboxedForCallee()`), else `expr`.
+ * The type and the value of `expr` are those of the same call.
+ *
+ * A call is replaced before it is rebuilt from its operands: the callback of
+ * `Map(x ↦ x, L)`, boxed when `L` held strings, has the parameter
+ * `x: string`, and a call made of this callback and an `L` that holds numbers
+ * is an `incompatible-type` error.
+ */
+function currentCall(expr: Expression): Expression {
+  if (!isFunction(expr) || !expr.isValid) return expr;
+  const call = expr as unknown as {
+    _reboxedForCallee?: () => Expression | undefined;
+  };
+  return call._reboxedForCallee?.() ?? expr;
+}
+
 function simplify(
   expr: Expression,
   options?: Partial<InternalSimplifyOptions>,
   steps?: RuleSteps
 ): RuleSteps {
+  expr = currentCall(expr);
+
   // Each entry point of this file starts a memo (`simplifyValueBlind()`,
   // `simplifyFromOutside()`). A call that continues a chain of steps depends
   // on that chain, and a number, a symbol or a string has no operands to
@@ -1012,6 +1037,11 @@ function simplifyWithoutMemo(
     expr = newSteps.at(-1)!.value;
 
     steps = newSteps;
+
+    // An expression that is not valid is not simplified, as at the start of
+    // this function. Each pass over a call that its handler refuses would
+    // put the error of the previous pass in a new error, without end.
+    if (!expr.isValid) return steps;
   } while (!steps.slice(0, -1).some((x) => sameSyntactic(x.value, expr)));
 
   //
@@ -1235,8 +1265,8 @@ function hasBodyAtOperand0(expr: Expression): boolean {
 
 /**
  * Simplify the bodies that the operators in `BINDER_BODY_AT_OP0` withhold from
- * the operand pass, anywhere in `expr`. Returns `undefined` when nothing
- * changed.
+ * the operand pass, anywhere in `expr`. Returns `undefined` when no body
+ * changed, also when a call was replaced (`currentCall()`).
  *
  * A body arrives in one of two shapes: `Sum`/`Product`/`D` hold the raw
  * expression (`n + n`), while `Integrate` holds a function literal
@@ -1249,6 +1279,7 @@ function simplifyBinderBodies(
   expr: Expression,
   options: Partial<InternalSimplifyOptions>
 ): Expression | undefined {
+  expr = currentCall(expr);
   if (!isFunction(expr)) return undefined;
 
   // Ellipsis fold barrier: a function with a direct `ContinuationPlaceholder`
@@ -1258,6 +1289,7 @@ function simplifyBinderBodies(
   if (expr.ops.some((x) => isContinuationOperand(x))) return undefined;
 
   if (!expr.isCanonical && bindsReplacedConstant(expr)) return undefined;
+  if (solvesForConstant(expr)) return undefined;
 
   const ce = expr.engine;
 
@@ -1335,6 +1367,10 @@ function simplifyOperands(
   // A `Hold` withholds its operand from every rewrite, the constant folding
   // of the lazy branch below included: `Hold(3!)` stays `Hold(3!)`.
   if (expr.operator === 'Hold') return expr;
+
+  // The equation is held as written: simplified alone, the `i^2` of
+  // `Solve(i^2 = 4, i)` is `-1`.
+  if (solvesForConstant(expr)) return expr;
 
   const def = expr.operatorDefinition;
 
@@ -2232,8 +2268,9 @@ function isBoundInOperand(
  * The operands of a call occurrence are searched for other occurrences
  * first, and `f` receives these operands, with their occurrences replaced,
  * as its last argument. When `f` returns `undefined` for a call, the call is
- * kept with its original operands: a caller that only searches returns
- * `undefined` for each occurrence.
+ * kept: a caller that only searches returns `undefined` for each occurrence.
+ * The result then differs from `expr` only where a call boxed against a
+ * definition that changed is replaced (`currentCall()`).
  *
  * A node is an occurrence by the definition it is bound to, or by its name
  * when `locals` has it (see `isShadowedOccurrence()`). `locals` holds the
@@ -2275,6 +2312,7 @@ function mapShadowedOccurrences(
   ) => Expression | undefined,
   points?: ReadonlySet<string>
 ): Expression {
+  expr = currentCall(expr);
   const ce = expr.engine;
   if (isSymbol(expr)) {
     if (!isShadowedOccurrence(expr, locals)) return expr;
@@ -2372,7 +2410,10 @@ function mapShadowedOccurrences(
     if (r !== op) changed = true;
     return r;
   });
-  if (isCall) return f(expr, scope, binders.get(expr.operator), ops) ?? expr;
+  if (isCall) {
+    const r = f(expr, scope, binders.get(expr.operator), ops);
+    if (r !== undefined) return r;
+  }
   return changed ? withOperands(expr, ops) : expr;
 }
 
@@ -2504,7 +2545,7 @@ function simplifyShadowedCallsMasked(
         o.def === def
     );
   };
-  mapShadowedOccurrences(
+  const current = mapShadowedOccurrences(
     expr,
     NO_NAMES,
     undefined,
@@ -2526,6 +2567,13 @@ function simplifyShadowedCallsMasked(
     }
   );
   if (found.length === 0 && borrowed.length === 0) return undefined;
+
+  // A call whose function was replaced by one that refuses the operands is an
+  // error, and an expression that is not valid is not simplified.
+  if (!current.isValid) {
+    steps.push({ value: current, because: 'simplified operands' });
+    return steps;
+  }
 
   // The occurrences that get one opaque name. The constants of a name that
   // denote the same variable (`LocalBinder.variable`) are one group, also when

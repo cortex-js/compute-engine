@@ -163,14 +163,16 @@ describe('ApproxEqual: `Chop(a - b)` is 0', () => {
 
   test('the tolerance is inclusive, for exact and for float numbers', () => {
     expect(value(['ApproxEqual', { num: '1e-10' }, 0])).toBe('True');
-    expect(value(['ApproxEqual', { num: '1.0000000001e-10' }, 0])).toBe('False');
+    expect(value(['ApproxEqual', { num: '1.0000000001e-10' }, 0])).toBe(
+      'False'
+    );
     expect(value(['ApproxEqual', ['Rational', 1, 10 ** 10], 0])).toBe('True');
     expect(value(['ApproxEqual', 'Pi', 3.14159265358979])).toBe('True');
     // Integers that are equal after rounding to the working precision.
     const n = '1' + '0'.repeat(200);
-    expect(
-      value(['ApproxEqual', { num: n + '0' }, { num: n + '1' }])
-    ).toBe('False');
+    expect(value(['ApproxEqual', { num: n + '0' }, { num: n + '1' }])).toBe(
+      'False'
+    );
   });
 
   test('each part of a complex difference is tested', () => {
@@ -194,10 +196,16 @@ describe('ApproxEqual: `Chop(a - b)` is 0', () => {
     expect(value(['NotApproxEqual', list(1, 2), near])).toBe('False');
     expect(value(['Equal', list(1, 2), near])).toBe('False');
     expect(value(['ApproxEqual', list(1, 2), list(1)])).toBe('False');
-    expect(value(['ApproxEqual', list(1, 2), 1])).toEqual(list('True', 'False'));
-    expect(value(['ApproxEqual', ['Tuple', 1, 2], ['Tuple', 1, 2]])).toBe('True');
+    expect(value(['ApproxEqual', list(1, 2), 1])).toEqual(
+      list('True', 'False')
+    );
+    expect(value(['ApproxEqual', ['Tuple', 1, 2], ['Tuple', 1, 2]])).toBe(
+      'True'
+    );
     expect(value(['ApproxEqual', ['Tuple', 1, 2], list(1, 2)])).toBe('False');
-    expect(value(['ApproxEqual', list(list(1), list(2)), list(list(1), list(3))])).toBe('False');
+    expect(
+      value(['ApproxEqual', list(list(1), list(2)), list(list(1), list(3))])
+    ).toBe('False');
   });
 
   test('an unknown is undecided unless another pair decides', () => {
@@ -216,8 +224,14 @@ describe('ApproxEqual: `Chop(a - b)` is 0', () => {
       list(1),
     ]);
     const err = ['Error', { str: 'no' }];
-    expect(value(['ApproxEqual', list(1, err), list(1, 2)])).toEqual(['Error', "'no'"]);
-    expect(value(['ApproxEqual', list(err), list(list(1))])).toEqual(['Error', "'no'"]);
+    expect(value(['ApproxEqual', list(1, err), list(1, 2)])).toEqual([
+      'Error',
+      "'no'",
+    ]);
+    expect(value(['ApproxEqual', list(err), list(list(1))])).toEqual([
+      'Error',
+      "'no'",
+    ]);
     expect(value(['ApproxEqual', list(1, err), list(2, 2)])).toBe('False');
     expect(value(['ApproxEqual', list(err, 1), list(2, 2)])).toBe('False');
     expect(value(['NotApproxEqual', list(1, err), list(2, 2)])).toBe('True');
@@ -225,8 +239,12 @@ describe('ApproxEqual: `Chop(a - b)` is 0', () => {
 
   test('a walk over computed elements stops at `maxCollectionSize`', () => {
     const long = (n: number) => ['Range', 1, 10 ** 12, n];
-    expect(value(['ApproxEqual', long(1), ['Range', 1, 10 ** 12 - 1]])).toBe('False');
-    expect(value(['ApproxEqual', long(1), ['Range', 2, 10 ** 12 + 1]])).toBe('False');
+    expect(value(['ApproxEqual', long(1), ['Range', 1, 10 ** 12 - 1]])).toBe(
+      'False'
+    );
+    expect(value(['ApproxEqual', long(1), ['Range', 2, 10 ** 12 + 1]])).toBe(
+      'False'
+    );
     const same = ce.box(['ApproxEqual', long(1), long(1)] as any).evaluate();
     expect(same.operator).toBe('ApproxEqual');
     // No element past the limit is computed.
@@ -1247,6 +1265,252 @@ let y = f(-1)
       for (const v of [expr.N(), asynchronous])
         expect(v.at(1)!.evaluate().json).toBe(expected);
     }
+  });
+
+  describe('N() of a finite list and a computed number compares exactly (CE-4353)', () => {
+    // The float of `1 + 10⁻³⁰` at the working precision is 1.
+    const x: MathJsonExpression = ['Add', 1, ['Power', 10, -30]];
+
+    test('the witness', () => {
+      const ce = new ComputeEngine();
+      expect(ce.box(['Equal', 1, x]).N().json).toBe('False');
+      expect(ce.box(['Equal', ['List', 1], x]).N().json).toEqual([
+        'List',
+        'False',
+      ]);
+      expect(ce.box(['Less', ['List', 1], x]).N().json).toEqual([
+        'List',
+        'True',
+      ]);
+    });
+
+    test.each([
+      [['Equal', ['List', 1], x], '[False]'],
+      [['NotEqual', ['List', 1], x], '[True]'],
+      [['Less', ['List', 1], x], '[True]'],
+      [['LessEqual', x, ['List', 1]], '[False]'],
+      [['Greater', x, ['List', 1, 2]], '[True,False]'],
+      [['GreaterEqual', ['List', 1], x], '[False]'],
+      [['Less', ['Subtract', 1, ['Power', 10, -30]], ['List', 1]], '[True]'],
+      // The numeric value of `Tanh(100)` is the machine number 1.
+      [['Equal', ['List', 1], ['Tanh', 100]], '[False]'],
+      [
+        [
+          'Equal',
+          ['List', ['Sqrt', 2]],
+          ['Add', ['Sqrt', 2], ['Power', 10, -30]],
+        ],
+        '[False]',
+      ],
+      // The elements of a nested list, and of a list that is computed.
+      [
+        ['Less', ['List', ['List', 1, 2], ['List', 3, 1]], x],
+        '[[True,False],[False,True]]',
+      ],
+      [['Less', ['Take', ['List', 1, 2], 1], x], '[True]'],
+      // A chain, and the parameter of a function.
+      [['Less', 0, ['List', 1], x], '[True]'],
+      [[['Function', ['Less', ['List', 1], 'p'], 'p'], x], '[True]'],
+      // A list of more than 100 elements is lazy.
+      [['At', ['Less', ['Range', 1, 300], x], 1], 'True'],
+      // A float in the list has no exact value.
+      [
+        [
+          'Equal',
+          ['List', 0.5],
+          ['Add', ['Rational', 1, 2], ['Power', 10, -30]],
+        ],
+        '[True]',
+      ],
+    ] as [MathJsonExpression, string][])('%j', async (e, expected) => {
+      const ce = new ComputeEngine();
+      const expr = ce.box(e);
+      expect(expr.evaluate().toString()).toBe(expected);
+      expect(expr.N().toString()).toBe(expected);
+      expect(
+        (await expr.evaluateAsync({ numericApproximation: true })).toString()
+      ).toBe(expected);
+    });
+
+    test('a list that is known only after the evaluation', () => {
+      const ce = new ComputeEngine();
+      ce.declare('g', {
+        signature: '(real) -> any',
+        evaluate: ([a]) => ce.box(['List', a, 1]),
+      });
+      // The argument is a float, so the whole comparison is not made exactly.
+      const expr = ce.box(['Less', ['g', 1.5], x]);
+      expect(expr.evaluate().toString()).toBe('[False,True]');
+      expect(expr.N().toString()).toBe('[False,True]');
+    });
+
+    test('the exact value is computed once, for a near tie only', () => {
+      const ce = new ComputeEngine();
+      let exact = 0;
+      ce.declare('f', {
+        signature: '(real) -> real',
+        evaluate: (_ops, { numericApproximation }) => {
+          if (!numericApproximation) exact += 1;
+          return ce.box(x).evaluate();
+        },
+      });
+      ce.declare('q', 'real');
+      ce.assign('q', 0);
+      const near = ce.box(['Less', ['List', 1, 1, 1], ['f', 'q']]);
+      expect(near.N().toString()).toBe('[True,True,True]');
+      expect(exact).toBe(1);
+      const far = ce.box(['Less', ['List', 5, 6, 7], ['f', 'q']]);
+      expect(far.N().toString()).toBe('[False,False,False]');
+      expect(exact).toBe(1);
+    });
+
+    test('an operand with an effect is evaluated once', () => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('next', {
+        signature: '() -> integer',
+        pure: false,
+        evaluate: () => ce.number(++calls),
+      });
+      expect(
+        ce
+          .box(['Equal', ['List', 1, 1, 2], ['next']])
+          .N()
+          .toString()
+      ).toBe('[True,True,False]');
+      expect(calls).toBe(1);
+    });
+
+    test('a cell of a lazy list does not read a variable assigned later', () => {
+      const ce = new ComputeEngine();
+      ce.declare('q', 'real');
+      ce.assign('q', 0);
+      const list = ce.box(['Less', ['Range', 1, 300], ['Add', x, 'q']]).N();
+      ce.assign('q', 5);
+      expect(list.at(1)!.evaluate().json).toBe('True');
+      expect(list.at(2)!.evaluate().json).toBe('False');
+    });
+
+    test('a cell of a lazy list far from a tie, after a change of what the operand reads', () => {
+      const cells = (list: { at(i: number): any }) =>
+        [2, 3, 4].map((i) => list.at(i)!.evaluate().json);
+      const allFalse = ['False', 'False', 'False'];
+      // The function has a parameter with the name of a variable of the
+      // argument.
+      const ce = new ComputeEngine();
+      ce.declare('q', 'real');
+      ce.assign('q', ce.box(['Tanh', 100]));
+      ce.assign(
+        'fq',
+        ce.box(['Function', ['Less', ['Range', 1, 300], 'q'], 'q'])
+      );
+      const called = ce.box(['fq', ['Add', 'q', ['Power', 10, -30]]]).N();
+      ce.assign('q', 50);
+      expect(cells(called)).toEqual(allFalse);
+      // The operand calls a function that is assigned again.
+      ce.assign('g', ce.box(['Function', 'z', 'z']));
+      const list = ce
+        .box(['Less', ['Range', 1, 300], ['Add', ['g', 1], ['Power', 10, -30]]])
+        .N();
+      ce.assign('g', ce.box(['Function', ['Add', 'z', 7], 'z']));
+      expect(cells(list)).toEqual(allFalse);
+    });
+
+    test('a cell of a lazy list near a tie does not call a function assigned later', () => {
+      const ce = new ComputeEngine();
+      const tiny: MathJsonExpression = ['Power', 10, -12];
+      ce.assign('g', ce.box(['Function', 'z', 'z']));
+      const list = ce
+        .box(['Less', ['Range', 1, 300], ['Subtract', ['g', 1], tiny]])
+        .N();
+      ce.assign(
+        'g',
+        ce.box(['Function', ['Add', 'z', ['Multiply', 2, tiny]], 'z'])
+      );
+      expect(list.at(1)!.evaluate().json).toBe('False');
+    });
+
+    test('a constant far from the elements is not evaluated exactly', () => {
+      const ce = new ComputeEngine();
+      // The exact value has about 50,000 digits, and takes seconds.
+      const c: MathJsonExpression = [
+        'Multiply',
+        1000,
+        ['Power', ['Rational', 36501, 36500], 10950],
+      ];
+      const start = performance.now();
+      const expr = ce.box(['Less', ['List', 1000, 6000], c]);
+      expect(expr.N().toString()).toBe('[True,False]');
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
+
+    test('a constant whose float is wrong because its terms cancel', () => {
+      const ce = new ComputeEngine();
+      // The value is 5·10⁹, and the float of the difference is 0.
+      const c: MathJsonExpression = [
+        'Subtract',
+        ['Sqrt', ['Add', ['Power', 10, 60], ['Power', 10, 40]]],
+        ['Power', 10, 30],
+      ];
+      const expr = ce.box(['Less', ['List', 1, 4e9, 6e9], c]);
+      expect(expr.N().toString()).toBe('[True,True,False]');
+    });
+
+    test('a cell of a lazy list reads a local after its block has ended', () => {
+      const ce = new ComputeEngine();
+      const list = ce
+        .box([
+          'Block',
+          ['Declare', 'k', 'real'],
+          ['Assign', 'k', x],
+          ['Less', ['Range', 1, 300], ['Add', 'k', ['Power', 10, -31]]],
+        ])
+        .N();
+      expect(list.at(1)!.evaluate().json).toBe('True');
+      expect(list.at(2)!.evaluate().json).toBe('False');
+    });
+
+    test('an operand with only an asynchronous handler', async () => {
+      const ce = new ComputeEngine();
+      ce.declare('two', {
+        signature: '() -> integer',
+        evaluateAsync: async () => ce.number(2),
+      });
+      const n = async (e: MathJsonExpression) =>
+        (
+          await ce.box(e).evaluateAsync({ numericApproximation: true })
+        ).toString();
+      expect(await n(['Less', ['List', 1], ['two']])).toBe('[True]');
+      expect(await n(['Less', ['List', 1], ['If', 'True', x, ['two']]])).toBe(
+        '[True]'
+      );
+      // The exact number that the handler gives is kept.
+      ce.declare('above', {
+        signature: '() -> real',
+        evaluateAsync: async () => ce.box(x).evaluate(),
+      });
+      expect(await n(['Less', ['List', 1], ['above']])).toBe('[True]');
+    });
+
+    test('an assumed bound that the rounded operand crosses', () => {
+      const ce = new ComputeEngine();
+      ce.declare('y', 'real');
+      ce.assume(ce.box(['Less', 'y', 1]));
+      // `y < 1` does not prove `y < tanh(100)`.
+      const cell = ce.box(['Less', ['List', 'y'], ['Tanh', 100]]).N();
+      expect(cell.toString()).toBe('[y < tanh(100)]');
+      // The operand reads a variable: `y < 1` does not prove
+      // `y < (10³⁰ − q)/10³⁰`.
+      ce.assign('q', 1);
+      const below: MathJsonExpression = [
+        'Divide',
+        ['Subtract', ['Power', 10, 30], 'q'],
+        ['Power', 10, 30],
+      ];
+      expect(ce.box(['Less', 'y', below]).N().operator).toBe('Less');
+      const list = ce.box(['Less', ['List', 'y'], below]).N();
+      expect(list.at(1)!.operator).toBe('Less');
+    });
   });
 
   test('an operand with only an asynchronous handler beside an infinite list (CE-4111)', async () => {

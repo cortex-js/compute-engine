@@ -55,7 +55,10 @@ import {
   type EffectsDerivation,
 } from './effects-derivations.js';
 import { stackDependentAnswerCount } from '../static-typing-view.js';
-import { installParameterDefaults } from './parameter-defaults.js';
+import {
+  installParameterDefaults,
+  otherDeclaringScope,
+} from './parameter-defaults.js';
 
 import type {
   OperatorDefinition,
@@ -893,6 +896,13 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * this definition from its literal. @internal */
   _rederiving = false;
 
+  /** The literal of this definition as written, when it was given as MathJSON
+   * (`_lambdaLiteral` is then the bound literal). An inferred signature is
+   * derived from it, and stays when a repair or an extension installs the
+   * bound literal: a signature derived from the bound literal would refuse
+   * values that the first one accepts. @internal */
+  _writtenLiteral?: Expression;
+
   /** True when the declared effects contract of this definition was
    * installed over a head that had no definition (the walk saw an
    * unresolved head): it is trusted, and a re-derivation keeps it so and
@@ -985,13 +995,9 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     const literal = this._lambdaLiteral;
     if (literal === undefined || !isFunction(literal, 'Function'))
       return undefined;
-    // The stored literal may be non-canonical: a MathJSON `evaluate` handler is
-    // boxed with `form:'raw'` (see the constructor), so its body is a raw
-    // expression rather than the canonical scoped `Block` the parse/assign
-    // route produces. Canonicalize the literal (in its captured scope) so the
-    // public view mirrors that route — a consumer manipulating the body must
-    // get a canonical, scoped expression usable in arithmetic. Canonicalizing
-    // an already-canonical literal is a no-op.
+    // The stored literal is canonical, unless its body is invalid when it is
+    // bound (see `_update()`). Such a literal is canonicalized here, so that a
+    // consumer of the body gets a canonical, scoped expression in all cases.
     const canonical = literal.canonical;
     if (!isFunction(canonical, 'Function')) return undefined;
     const body = functionLiteralBody(canonical);
@@ -1064,6 +1070,12 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * (`symbolic/derivative.ts`). See `OperatorDerivative`
    * (`types-definitions.ts`). */
   derivative?: OperatorDerivative;
+
+  /** The scope in which `derivative` was given, for the names in its function
+   * literals. The literals are bound each time they are used, not when the
+   * operator is declared: they can call a function that is declared later.
+   * @internal */
+  _derivativeScope?: Scope;
 
   collection?: CollectionHandlers;
 
@@ -1783,7 +1795,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * no result and no type parameter. */
   private _resultFollowsLiteral(literal: Expression): boolean {
     if (!this._isLambda || this._signatureSkeleton !== undefined) return false;
-    if (this.inferredSignature) return true;
+    if (this.inferredSignature) return this._writtenLiteral === undefined;
     return (
       this._derivedSignature &&
       !this._signature.isPolymorphic &&
@@ -2991,9 +3003,13 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     this.sgn = def.sgn ?? this.sgn;
     this.even = def.even ?? this.even;
     this.compile = def.compile ?? this.compile;
-    if (def.derivative !== undefined)
+    if (def.derivative !== undefined) {
       assertValidDerivativeKey(this.name, def.derivative);
-    this.derivative = def.derivative ?? this.derivative;
+      this.derivative = def.derivative;
+      this._derivativeScope =
+        otherDeclaringScope(this.engine, this.name) ??
+        this.engine.context.lexicalScope;
+    }
     this.eq = def.eq ?? this.eq;
     this.neq = def.neq ?? this.neq;
     this.canEnumerate = def.canEnumerate ?? this.canEnumerate;
@@ -3152,35 +3168,80 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // with the parameter `unknown`, which folds `x/x` to `1` before a
       // call can pass a kind value; typed by the signature, the parameter
       // holds a possible kind value and `x/x` is kept.
+      // The typed form of a boxed literal keeps the bindings of the literal.
+      // It is compared with the scope that binds it below, the scope of the
+      // definition.
+      const declaringScope = otherDeclaringScope(this.engine, this.name);
+      const declaredType = this.signature.type;
       const kindTyped =
         this.inferredSignature || this._derivedSignature
           ? undefined
-          : declarationTypedFunctionLiteral(
-              this.engine,
-              def.evaluate,
-              this.signature.type
+          : this.engine._inScope(declaringScope, () =>
+              declarationTypedFunctionLiteral(
+                this.engine,
+                def.evaluate,
+                declaredType
+              )
             );
-      const boxedFn = this.engine.expr(kindTyped ?? def.evaluate, {
+      const given = this.engine.expr(kindTyped ?? def.evaluate, {
         form: 'raw',
         scope,
       });
-      if (!boxedFn.isValid)
-        throw Error(`Invalid function ${boxedFn.toString()}`);
+      // A repair of this definition, or a copy of a definition that keeps its
+      // literal, gives the bound literal. The literal as written is then the
+      // one that was kept with it.
+      const copied = def as {
+        _writtenLiteral?: Expression;
+        _lambdaLiteral?: Expression;
+      };
+      const kept = this._rederiving
+        ? this._writtenLiteral
+        : copied._lambdaLiteral === def.evaluate
+          ? copied._writtenLiteral
+          : undefined;
+      const written = kept ?? given;
+      if (!given.isValid) throw Error(`Invalid function ${given.toString()}`);
 
-      if (isFunction(boxedFn, 'Function')) {
+      // A literal given as MathJSON is bound here, in the scope of the
+      // definition, as a boxed literal already is. An operator that reads the
+      // body of the function (`D`, `Integrate`, `Limit`, `Solve`) would
+      // otherwise bind it in the scope of the caller: with `q := t ↦ i·t`,
+      // the `i` of `D(q(i), i)` would be the variable. A literal whose body
+      // is invalid when it is bound stays as written: its call gives the
+      // error of the body.
+      const bound = isFunction(given, 'Function')
+        ? this.engine._inScope(declaringScope, () => given.canonical)
+        : given;
+      const boxedFn = bound.isValid ? bound : written;
+
+      if (isFunction(boxedFn, 'Function') && isFunction(written, 'Function')) {
+        this._writtenLiteral = written.isCanonical ? undefined : written;
+
+        // The signature is inferred from the literal as written: `t ↦ a·t` has
+        // the result `unknown`, and a call stays valid when `a` is assigned a
+        // list after the declaration. A repair or a copy keeps it.
+        //
         // Derive both the body and the parameter types with assumptions
         // hidden. Otherwise `assume(p > 3); f := x ↦ (p > 2)` stores a
         // result of `true` that survives `forget(p)`.
-        if (this.inferredSignature)
-          this._setSignature(() => this._inferredLambdaSignature(boxedFn));
+        if (this.inferredSignature && kept === undefined)
+          this._setSignature(() =>
+            this.engine._inScope(declaringScope, () =>
+              this._inferredLambdaSignature(written)
+            )
+          );
 
         this._isLambda = true;
         this._lambdaLiteral = boxedFn;
         if (this.effectsDeclared) noteEffectContract(this.engine);
         // The types of the bindings that a call of the literal reads for its
         // captured symbols, for the check of a call after one of them
-        // changed (`capturedTypesWidened()`).
-        noteDefinitionCapturedTypes(this, boxedFn);
+        // changed (`capturedTypesWidened()`). A copy gets the record of the
+        // original (`copyDefinitionCapturedTypes()`).
+        if (kept === undefined)
+          this.engine._inScope(declaringScope, () =>
+            noteDefinitionCapturedTypes(this, written)
+          );
 
         // If the body froze a juxtaposition as multiplication only because its
         // leading symbol had no function definition yet, wait on that symbol:
@@ -3232,29 +3293,33 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
             : this._rederiving && this._contractTrusted;
         const check = unchecked
           ? undefined
-          : assertEffectContract(
-              this.engine,
-              this.name,
-              boxedFn,
-              {
-                stated: declared !== undefined,
-                declared: declared?.effects,
-                scopeDefault: !this._bindsLocal,
-                selfName: this.name,
-              },
-              // This definition's OWN effects-axis history: correct for the
-              // one in-place `_update()` (the provisional re-derivation
-              // cascade, where `this` is the contract's prior holder), and
-              // automatically `undefined` during construction (fresh
-              // object, empty history) — which is also the right answer for
-              // a construction-stated contract.
-              latestDeclaredEffectsSite(this)
+          : this.engine._inScope(declaringScope, () =>
+              assertEffectContract(
+                this.engine,
+                this.name,
+                boxedFn,
+                {
+                  stated: declared !== undefined,
+                  declared: declared?.effects,
+                  scopeDefault: !this._bindsLocal,
+                  selfName: this.name,
+                },
+                // This definition's OWN effects-axis history: correct for the
+                // one in-place `_update()` (the provisional re-derivation
+                // cascade, where `this` is the contract's prior holder), and
+                // automatically `undefined` during construction (fresh
+                // object, empty history) — which is also the right answer for
+                // a construction-stated contract.
+                latestDeclaredEffectsSite(this)
+              )
             );
         const inferred =
           check?.walk ??
-          inferFunctionLiteralEffects(this.engine, boxedFn, {
-            selfName: this.name,
-          });
+          this.engine._inScope(declaringScope, () =>
+            inferFunctionLiteralEffects(this.engine, boxedFn, {
+              selfName: this.name,
+            })
+          );
         if (declared !== undefined) {
           if (check !== undefined && !this._rederiving)
             this._contractTrusted = check.trusted;

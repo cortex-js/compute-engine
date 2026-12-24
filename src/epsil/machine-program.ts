@@ -1627,8 +1627,10 @@ export function lowerMachineProgram(
         }
         helper(node, 'Add');
         const name = pattern(a, env, false);
+        const view = plan.previews.origins.get(node);
+        const callee = view ? `R.addTo(${view.origin === 'cells'},` : 'R.Add(';
         return (
-          prefix + written(name + '=R.Add(' + name + ',' + read(b) + ')') + ';'
+          prefix + written(name + '=' + callee + name + ',' + read(b) + ')') + ';'
         );
       }
       default: {

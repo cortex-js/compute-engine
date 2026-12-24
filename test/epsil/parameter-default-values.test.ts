@@ -1,5 +1,5 @@
 import { operand, operator } from '../../src/math-json/utils';
-import { ComputeEngine } from '../../src/compute-engine';
+import { ComputeEngine, compile } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil.js';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
@@ -1457,5 +1457,71 @@ function make(k: integer) { (t, d = 1) => k * t + d }
         'function make(k: integer) -> ((number, number = 2) -> number) { (t, d = 0) => t + d }\n1'
       ).diagnostics
     ).not.toEqual([]);
+  });
+});
+
+// The two programs of each case run on one engine.
+describe('EPSIL PARAMETER DEFAULTS: A FUNCTION DEFINED AGAIN (CE-4553)', () => {
+  const first =
+    'function f(x: real, k: real = 2) { x * k }\nfunction g(u: real) { f(u) }';
+
+  function runAll(...sources: string[]) {
+    const ce = new ComputeEngine();
+    let last: unknown;
+    for (const source of sources) {
+      const result = executeEpsil(ce, source);
+      expect(result.diagnostics).toEqual([]);
+      last = result.value?.json;
+    }
+    return { ce, last };
+  }
+
+  test('a call that leaves out the argument uses the new default', () => {
+    const { ce, last } = runAll(
+      first,
+      'function f(x: real, k: real = 5) { x * k + 100 }\n[g(1), f(1)]'
+    );
+    expect(last).toEqual(['List', 105, 105]);
+
+    // `g` holds a call that was completed with the earlier default, which the
+    // compiler does not complete again: the result comes from the interpreter.
+    ce.declare('t', 'real');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(compile(ce.box(['g', 't'])).run!({ t: 1 })).toBe(105);
+    } finally {
+      warn.mockRestore();
+    }
+    const direct = compile(ce.box(['f', 't']), { fallback: false });
+    expect(direct.run!({ t: 1 })).toBe(105);
+  });
+
+  test.each<[string, string, string, unknown]>([
+    [
+      'with a stated result type',
+      'function f(x: real, k: real = 2) -> real { x * k }\nfunction g(u: real) { f(u) }',
+      'function f(x: real, k: real = 5) -> real { x * k + 100 }\n[g(1), f(1)]',
+      ['List', 105, 105],
+    ],
+    [
+      'by an assignment',
+      first,
+      'f = (x: real, k: real = 5) => x * k + 100\n[g(1), f(1)]',
+      ['List', 105, 105],
+    ],
+    [
+      'with a recursive call that leaves out the argument',
+      'function f(n: integer, k: integer = 2) { if n <= 0 { k } else { f(n - 1) } }',
+      'function f(n: integer, k: integer = 5) { if n <= 0 { k } else { f(n - 1) } }\nf(3)',
+      5,
+    ],
+  ])('%s', (_name, before, after, value) => {
+    expect(runAll(before, after).last).toEqual(value);
+  });
+
+  test('each new definition gives its default', () => {
+    const definition = (k: number) =>
+      `function f(x: real, k: real = ${k}) { x * k }\nf(1)`;
+    expect(runAll(definition(2), definition(5), definition(2)).last).toBe(2);
   });
 });

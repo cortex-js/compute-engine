@@ -151,13 +151,27 @@ describe('a head declared to return residue is protected', () => {
   });
 });
 
-describe('a head declared to return value is not protected', () => {
-  test('MyMod(2, 4)/MyMod(2, 4) simplifies to 1, as before', () => {
+describe('a head that is not declared to return residue', () => {
+  const quotient = ['Divide', ['MyMod', 2, 4], ['MyMod', 2, 4]] as const;
+
+  test('MyMod(2, 4)/MyMod(2, 4) simplifies to 1 when it returns number', () => {
     const ce = scopedEngine;
-    ce.declare('MyMod', { signature: '(any, any) -> value' });
-    expect(
-      ce.box(['Divide', ['MyMod', 2, 4], ['MyMod', 2, 4]]).simplify().json
-    ).toBe(1);
+    ce.declare('MyMod', { signature: '(any, any) -> number' });
+    expect(ce.box(quotient).simplify().json).toBe(1);
+  });
+
+  // A `value` can be a matrix, and the quotient is then a matrix of ones
+  // (CE-4317).
+  test('the quotient is kept when it returns value', () => {
+    const ce = scopedEngine;
+    ce.declare('MyMod', {
+      signature: '(any, any) -> value',
+      evaluate: (_ops, { engine }) =>
+        engine.box(['List', ['List', 1, 2], ['List', 3, 4]]),
+    });
+    const kept = ce.box(quotient).simplify();
+    expect(kept.json).toEqual(quotient);
+    expect(kept.evaluate().toString()).toBe('[[1,1],[1,1]]');
   });
 });
 

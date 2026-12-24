@@ -12,9 +12,14 @@ import {
   typeMayHoldNumber,
 } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
-import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  inFormulaCaller,
+  isEnclosingCoefficient,
+  valueIsHidden,
+} from '../boxed-expression/hidden-values.js';
 import {
   holdsSpreadInBinder,
+  spreadArguments,
   withSpreadsWrittenOut,
 } from '../boxed-expression/computed-spread.js';
 import {
@@ -66,9 +71,12 @@ import {
   isTransformerCall,
   reduceClosedFormCall,
   ownBoundNames,
+  readValuesAndCalls,
   renameBinderCapturingCalls,
+  resolveBoundSymbols,
   withValueShield,
   functionLiteralOfSymbol,
+  valueDefinitionOfOccurrence,
   isImpureHostDefinition,
   callsImpureHostOperator,
 } from '../boxed-expression/utils.js';
@@ -80,6 +88,7 @@ import {
   libraryFunction,
   libraryRuleBlocked,
   shadowsLibraryOperator,
+  isLibraryOperator,
 } from '../library-shadowing.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
@@ -1222,6 +1231,147 @@ export function withEvaluatedCalls(
     },
     renamedCapturingBinder
   );
+}
+
+/**
+ * `read(expr)`, where `read` puts the bodies of the called functions in the
+ * formula `expr`, with the values of the coefficients of the formula visible to
+ * these bodies. The result of `read` is given back when it is `null` or
+ * `undefined`.
+ *
+ * A coefficient that is written in the formula stays a name, but a body that
+ * reads the same variable reads its value: with
+ * `g(a) = { let c = a; let f = z => z + c; D(f(x) + c, x) }`, the formula of
+ * `g(x)` is `x + x + c`. Both occurrences have one definition, so the written
+ * coefficients have temporary names while `read` runs.
+ *
+ * `null` when a called function has a derivative or an indefinite integral in a
+ * variable with the name of a coefficient: that variable cannot be told apart
+ * from the coefficient in an argument of the call.
+ */
+export function withCoefficientsApart(
+  expr: Expression,
+  read: (expr: Expression) => Expression | null | undefined
+): Expression | null | undefined {
+  const ce = expr.engine;
+  const written: Record<string, Expression> = {};
+  const result = inFormulaCaller(() => {
+    // The temporary name of each coefficient, by its definition.
+    const temporaries = new Map<object, string>();
+    const names = new Set<string>();
+    ce.pushScope();
+    try {
+      const apart = rewriteWithBinders(expr, (symbol) => {
+        const def = valueDefinitionOfOccurrence(symbol);
+        if (!def || !isEnclosingCoefficient(def) || valueIsHidden(def))
+          return symbol;
+        let name = temporaries.get(def);
+        if (name === undefined) {
+          name = ce.temporaryName('coefficient', expr);
+          ce.declare(name, def.type.type);
+          temporaries.set(def, name);
+          written[name] = symbol;
+          names.add(symbol.symbol);
+        }
+        return ce.symbol(name);
+      });
+      const result = read(apart);
+      if (!result) return result;
+      if (names.size > 0) {
+        const own = new Set(apart.subexpressions);
+        const clashes = (e: Expression) =>
+          !own.has(e) &&
+          [...(pointVariableNames(e) ?? [])].some((name) => names.has(name));
+        if (reaches(apart, clashes)) return null;
+      }
+      return result === apart ? expr : result;
+    } finally {
+      ce.popScope();
+    }
+  });
+  // The names are put back with the values of the coefficients hidden again.
+  if (!result || result === expr || Object.keys(written).length === 0)
+    return result;
+  return result.subs(written);
+}
+
+/**
+ * The equation `expr` with the calls that read one of the unknowns `names`
+ * replaced by their bodies, when a body reads one of the `coefficients` too
+ * (`withCoefficientsApart()`): with `c := x` and `f := z ↦ z + c`, the equation
+ * `f(x) + c = 4` is `x + x + c = 4`. `undefined` when there is no such call, and
+ * `null` when one cannot be replaced.
+ */
+export function readCoefficientsOfCalls(
+  expr: Expression,
+  names: ReadonlyArray<string>,
+  coefficients: ReadonlyArray<string>
+): Expression | null | undefined {
+  // Without a coefficient in a body, the solver reads the calls itself.
+  const read = namesReadByCalledFunctions(expr);
+  if (!coefficients.some((name) => read.has(name))) return undefined;
+  return withCoefficientsApart(expr, (formula) => {
+    const hidden = namesReadByCalledFunctions(formula, false, 'values');
+    return names.some((name) => hidden.has(name))
+      ? expandHiddenReads(formula, names, false)
+      : undefined;
+  });
+}
+
+/** `expr` with the calls that read one of the `names` through a stored formula
+ * replaced (`expandFormulaCalls()`, `library/calculus.ts`), or `null` when one cannot be. */
+export function expandHiddenReads(
+  expr: Expression,
+  names: readonly string[],
+  derivative: boolean
+): Expression | null {
+  const read = (formula: Expression): Expression | null => {
+    const result = readValuesAndCalls(formula, names, 'calculus');
+    return result && holdsUnreadValue(result, names) ? null : result;
+  };
+  let expanded = read(expr);
+  // A body of several statements cannot be written in place of its call, and a
+  // value cannot be read under a nested operator in its variable. For a
+  // derivative, the value of the call can.
+  if (expanded === null) {
+    const evaluated = derivative
+      ? withEvaluatedCalls(expr, names)
+      : withEvaluatedCallsInDerivatives(expr, names);
+    if (evaluated !== expr) expanded = read(evaluated);
+  }
+  // A call that binds the point variable as a parameter can remain
+  // unchanged: fp(x) with fp := x ↦ D(x³, x). Renaming the inner x
+  // before the substitution would give the derivative zero.
+  if (derivative && expanded !== null) {
+    const left = namesReadByCalledFunctions(expanded, false, 'derivative');
+    if (names.some((name) => left.has(name))) return null;
+  }
+  return expanded;
+}
+
+/**
+ * Whether `expr`, a formula whose written coefficients have temporary names
+ * (`withCoefficientsApart()`), holds the name of a coefficient that a called body
+ * brought in and whose value reads one of the `names` or the variable of a nested
+ * operator. Such a name is left under a binder of a name of the value: with
+ * `c := k*x` and `f := z ↦ Σ_{k=1}^{2} k·c·z`, the `c` of `f` stays under the sum.
+ * It would be taken for the written `c`.
+ */
+function holdsUnreadValue(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  const variables = new Set([...names, ...innerPointVariables(expr)]);
+  return expr.subexpressions.some((e) => {
+    if (!isSymbol(e)) return false;
+    const def = valueDefinitionOfOccurrence(e);
+    return (
+      def !== undefined &&
+      isEnclosingCoefficient(def) &&
+      !valueIsHidden(def) &&
+      resolveBoundSymbols(e, variables, undefined, undefined, true) !== e
+    );
+  });
 }
 
 /** `node` with new names for the variables that would capture a name read by a
@@ -3582,6 +3732,46 @@ function withoutAbsentArm(t: Type): Type {
 }
 
 /**
+ * Whether the join of `d`, the derivative of an operand of a `Join`, would lose
+ * its elements: a derivative that is not known is in it, outside the elements of
+ * a written-out list. This is a `D` (`D(Sort([x, 2]), x)`), or a partial
+ * derivative in a view of a collection (`Take(Apply(Derivative(g, 1), x), 2)`
+ * for a `g` with no body). A partial derivative elsewhere
+ * (`2 Apply(Derivative(g, 1), x)`) stays an operand of the join.
+ */
+function holdsUnreadableDerivative(d: Expression, inView = false): boolean {
+  if (!isFunction(d) || d.operator === 'List' || d.operator === 'Tuple')
+    return false;
+  if (d.operator === 'D' || (inView && d.operator === 'Derivative'))
+    return true;
+  const view = inView || d.isLazyCollection;
+  return d.ops.some((x) => holdsUnreadableDerivative(x, view));
+}
+
+/**
+ * The list of the elements of `op`, a list operand of a `Join`, computed with
+ * the variable `v` as a symbol: `[x, y]` for `Take([x, y], 2)`. `undefined` when
+ * the elements are not known, or are more than the size limit of a
+ * differentiation.
+ */
+function joinedOperandWrittenOut(
+  op: Expression,
+  v: string
+): Expression | undefined {
+  if (!op.type.matches('list')) return undefined;
+  // The elements can depend on values that the dependencies of the derivative
+  // do not record (the count of `Take(xs, n)`).
+  noteHiddenValueRead();
+  noteStateReads(undefined);
+  // The evaluation of `D` hides the values of the coefficients, and the count
+  // of `Take(xs, n)` is one of them.
+  const elements = inFormulaCaller(() =>
+    spreadArguments(op, [v], MAX_DERIVATIVE_NODES)
+  );
+  return elements && op.engine.function('List', [...elements]);
+}
+
+/**
  * The derivative of the accessor `expr` (`PointX`, `PointY`, `PointZ`, or
  * an element selector with constant selection operands, see
  * `selectorKind()`) from the derivative `dContainer` of its
@@ -3903,9 +4093,11 @@ function differentiateNode(
   // tuple (`withZeroOfShape()` gives a constant point the zero point). The
   // derivative of a collection operand must stay a collection: when it is
   // the scalar `0` (a constant list whose length the type does not give),
-  // the `Join` would read it as one element, so the rule declines. Each
-  // operand has its own size limit, as each element of a `List` has
-  // (`withLimitPerElement()`).
+  // the `Join` would read it as one element, so the rule declines. A list
+  // operand whose derivative is not known (`Take([x, y], 2)` when `x` and `y`
+  // have no known type) is differentiated element by element, and the rule
+  // declines when its elements are not known. Each operand has its own size
+  // limit, as each element of a `List` has (`withLimitPerElement()`).
   //
   // `ListJoin`, the canonical form of a list literal with a spread
   // (`[...a, 0]`), joins its operands in the same way, and its result is
@@ -3936,12 +4128,17 @@ function differentiateNode(
     expr.operator === 'ListJoin'
   ) {
     const parts = withLimitPerElement(expr.ops, (op) => {
-      const d = withZeroOfShape(
-        op,
+      let derived =
         differentiate(op, v, depth + 1, trace) ??
-          ce._fn('D', [op, ce.symbol(v)]),
-        v
-      );
+        ce._fn('D', [op, ce.symbol(v)]);
+      // The elements of a list whose derivative is not known cannot be joined.
+      if (!op.type.matches('number') && holdsUnreadableDerivative(derived)) {
+        const written = joinedOperandWrittenOut(op, v);
+        const d = written && differentiate(written, v, depth + 1, trace);
+        if (d === undefined) return undefined;
+        derived = d;
+      }
+      const d = withZeroOfShape(op, derived, v);
       if (!d.isValid) return undefined;
       if (d.isSame(0) && !op.type.matches('number')) return undefined;
       return d;
@@ -4288,6 +4485,27 @@ function differentiateNode(
     return isFunction(integral, 'Integrate')
       ? differentiateIntegral(integral, v, depth, trace)
       : undefined;
+  }
+
+  // Limit - the value of the limit is a function of the other names of its
+  // formula: `D(Limit(q·x, q, 2), x)` is the derivative of `2x`. With no closed
+  // form, the derivative stays unevaluated: the limit of the derivatives can be
+  // another value.
+  if (isLibraryOperator(expr, 'Limit')) {
+    const closed = inFormulaCaller(() =>
+      withValueShield(expr.engine, [v], () => expr.evaluate())
+    );
+    noteStateReads(symbolDependencies(expr, closed));
+    if (
+      !closed.isValid ||
+      containsOperator(closed, 'Limit') ||
+      hasNonFiniteNumber(closed)
+    )
+      return undefined;
+    recordD(trace, expr, v, 'derivative.rewrite', () =>
+      dPlaceholder(closed, v)
+    );
+    return differentiate(closed, v, depth + 1, trace);
   }
 
   // D - evaluate the derivative first, then differentiate the result
@@ -7003,7 +7221,8 @@ function differentiateWithDerivativeKey(
   depth: number,
   trace: DerivativeTrace | undefined
 ): Expression | undefined | null {
-  const key = opSym.operatorDefinition?.derivative;
+  const def = opSym.operatorDefinition;
+  const key = def?.derivative;
   if (key === undefined) return undefined;
   const args = expr.ops;
   if (args.length === 0) return undefined;
@@ -7015,13 +7234,22 @@ function differentiateWithDerivativeKey(
 
   const ce = expr.engine;
 
+  // An entry of the array form is bound in the scope of the definition, as a
+  // function-literal `evaluate` handler is. The current scope declares the
+  // variable of `D`: when that variable is named `i`, the `i` of an entry
+  // bound there is the variable, not the imaginary unit.
+  const boundEntry = (entry: ExpressionInput | Expression): Expression =>
+    ce._inScope(def?._derivativeScope, () =>
+      isExpression(entry) ? entry.canonical : ce.expr(entry)
+    );
+
   // The partial derivative with respect to argument `i`, at `args`.
   const partial = (i: number): Expression => {
     const value =
       typeof key === 'function'
         ? key(args, { engine: ce, argument: i })
         : usableArray
-          ? partialFromFunctionLiteral(ce, key[i], args)
+          ? partialFromFunctionLiteral(ce, boundEntry(key[i]), args)
           : undefined;
     // A handler may build its result in a non-canonical form, which the
     // product below cannot take.
@@ -7111,10 +7339,10 @@ function differentiateWithDerivativeKey(
  */
 function partialFromFunctionLiteral(
   ce: Expression['engine'],
-  entry: ExpressionInput | Expression,
+  entry: Expression,
   args: ReadonlyArray<Expression>
 ): Expression | undefined {
-  const literal = isExpression(entry) ? entry.canonical : ce.expr(entry);
+  const literal = entry.canonical;
   if (!isFunction(literal, 'Function')) return undefined;
   const params = literal.ops.slice(1);
   if (params.length !== args.length) return undefined;

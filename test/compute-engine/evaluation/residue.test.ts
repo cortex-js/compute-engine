@@ -72,6 +72,17 @@ describe('An operator that the host defines again (CE-4118)', () => {
     expect(ce.box(['Residue', f, 'z', 0]).evaluate().operator).toBe('Residue');
   });
 
+  // The residue is 2. The host function hides its pole, so there is no value.
+  test('a multiple of a function of the host with a pole has no residue of 0 (CE-4371)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('k', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => ce.One.div(x),
+    });
+    const r = ce.box(['Residue', ['Multiply', 2, ['k', 'z']], 'z', 0]);
+    expect(r.evaluate().operator).toBe('Residue');
+  });
+
   // The function is 1/z, whose residue is 1. The residue of the library
   // functions Gamma and Digamma at 0 is 1 and -1.
   test.each(['Gamma', 'Digamma', 'Trigamma', 'PolyGamma', 'LogGamma'])(

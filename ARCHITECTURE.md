@@ -1016,6 +1016,19 @@ an exact evaluation can cost much more, and what to do when there is no exact
 value. A handler that receives the written operands without the call uses
 `readsSameAgain()` with `exactRealValueOf()`.
 
+When a later operand can write a variable (`Mod(x, (x := 7; 1))`), the operands
+are recorded as they are evaluated (`recordOperands()`,
+`boxed-expression/operand-record.ts`): just before the evaluation of an operand,
+the value of each variable that it reads takes the place of the variable. The
+handler gets the recorded operands as `expression`, so the test of the third
+condition passes. A lazy operator that evaluates its operands itself (`Less`,
+`If`) keeps its own record. No exact evaluation is made to record an operand.
+When the operand that writes gives a list, `exactScalarOperands()` gives the
+cells the exact value of a scalar operand. An operand that calls a user function or
+a scoped operator (`Sum`) is not recorded, because its exact evaluation can have
+no practical bound, and its approximation is used. An operand with an operator
+that reads syntax (`IsSame`) is not recorded either.
+
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21
 digits `(1/3)·3` is `0.999…`): the element cells are built from the exact

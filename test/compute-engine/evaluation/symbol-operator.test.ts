@@ -482,17 +482,11 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
     ['v(k) = symbol("x{k}")\nintegrate(v(1)^2, (x1, 0, 1))', 'Integrate'],
     ['v(k) = symbol("x{k}")\nlimit(v(1) + 1, x1, 2)', 'Limit'],
     ['v(k) = symbol("x{k}")\nsolve(v(1)^2 = 4, x1)', 'Solve'],
-    // The call is in a block.
+    // The call is in a block of several statements.
+    ['let nm = "x"\nD(do { let w = 2; symbol(nm)^w }, x)', 'D'],
     [
-      'let nm = "x"\nD(if a > 0 { symbol(nm)^2 } else { symbol(nm)^3 }, x)',
-      'D',
-    ],
-    ['let nm = "x"\nD(do { symbol(nm)^2 }, x)', 'D'],
-    ['let nm = "x"\nintegrate(do { symbol(nm)^2 }, (x, 0, 1))', 'Integrate'],
-    ['let nm = "x"\nseries(do { exp(symbol(nm)) }, x, 0, 2)', 'Series'],
-    [
-      'let nm = "x"\njacobianMatrix([do { symbol(nm)^2 }], [x])',
-      'JacobianMatrix',
+      'let nm = "x"\nintegrate(do { let w = 2; symbol(nm)^w }, (x, 0, 1))',
+      'Integrate',
     ],
     // An operator that binds an index by name, and `Residue`.
     ['let k = 1\nlimit(table(symbol("x{k}") + 1, (k, 1, 2)), x1, 3)', 'Limit'],
@@ -514,12 +508,37 @@ describe('CE-3671: a formula that gets a variable from a computed name', () => {
     expect(operatorOf(source)).toBe(operator);
   });
 
+  // A block of one statement is that statement, so the name is known before the
+  // operator binds its variable (CE-4535).
+  test.each([
+    [
+      'D(if a > 0 { symbol(nm)^2 } else { symbol(nm)^3 }, x)',
+      'If(0 < a, 2x, 3x^2)',
+    ],
+    ['D(do { symbol(nm)^2 }, x)', '2x'],
+    ['integrate(do { symbol(nm)^2 }, (x, 0, 1))', '1/3'],
+    [
+      'series(do { exp(symbol(nm)) }, x, 0, 2)',
+      '1 + x + 1/2 * x^2 + BigO(x^3)',
+    ],
+    ['jacobianMatrix([do { symbol(nm)^2 }], [x])', '[[2x]]'],
+    // The name reads the index of a sum that is written out.
+    ['D(sum(do { symbol("x{k}")^2 }, k in 1..2), x1)', '2 * "x1"'],
+  ])('in a block of one statement, %s is %s', (source, expected) => {
+    expect(run(`let nm = "x"\n${source}`)).toBe(expected);
+    expect(run(`let x = 5\nlet nm = "x"\n${source}`)).toBe(expected);
+  });
+
   test('the asynchronous evaluation stays unevaluated too', async () => {
     const ce = new ComputeEngine();
     ce.assign('nm', ce.string('x'));
     const derivative = ce.expr([
       'D',
-      ['Block', ['Power', ['Symbol', 'nm'], 2]],
+      [
+        'Block',
+        ['Declare', 'w', "'unknown'", 2],
+        ['Power', ['Symbol', 'nm'], 'w'],
+      ],
       'x',
     ]);
     expect(derivative.evaluate().operator).toBe('D');

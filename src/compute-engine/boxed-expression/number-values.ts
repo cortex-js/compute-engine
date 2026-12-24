@@ -195,6 +195,24 @@ export function differByRounding(a: Expression, b: Expression): boolean {
   return orderExactAgainstInexact(x, decimalOf(float) ?? float.re) !== 0;
 }
 
+/**
+ * True when `a` and `b` are two real floats that are equal at the working
+ * precision, as `eq()` and `cmp()` compare them: the decimals `0.3` and
+ * `0.3000000000000000001` at 17 digits, or two adjacent doubles at 16 digits.
+ * Their values, not rounded, can be different.
+ *
+ * False when one of the two is a safe integer, as for `differByRounding()`.
+ */
+export function areFloatsEqualOnceRounded(
+  a: Expression,
+  b: Expression
+): boolean {
+  if (!isNumber(a) || !isNumber(b) || a.isExact || b.isExact) return false;
+  if (a.isComplex || b.isComplex) return false;
+  if (isSafeInteger(a) || isSafeInteger(b)) return false;
+  return orderOfParts(a, b, 're') === 0;
+}
+
 /** True when the value of `x`, not rounded, is an integer that a double holds
  *  with no other integer near it. */
 function isSafeInteger(x: Expression): boolean {

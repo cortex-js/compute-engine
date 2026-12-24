@@ -2439,7 +2439,15 @@ function limitAtFinite(
     const rest = parts.filter((t) => !isBoundedTrig(t, x, a, dir, ce));
     if (rest.length && rest.length < parts.length) {
       const factor = ce.function('Multiply', rest);
-      if (limitDispatch(factor, x, a, dir, ce, depth + 1)?.isSame(0))
+      const l = limitDispatch(factor, x, a, dir, ce, depth + 1);
+      if (l?.isSame(0)) return ce.Zero;
+      // `0·k` does not fold when a variable `k` of the current scope has a
+      // value, also for another `k` that has none. It is 0 for a generic value.
+      if (
+        allowGenericParameters &&
+        l?.type.matches('number') &&
+        zeroVerdict(l) === true
+      )
         return ce.Zero;
     }
   }

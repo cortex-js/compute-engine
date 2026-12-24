@@ -17,7 +17,12 @@ import {
   orderOfNumbers,
 } from '../boxed-expression/compare.js';
 import { isMeasurement } from './measurement-arithmetic.js';
-import { type DecodedUnit, decodedUnit, describeUnit } from './units.js';
+import {
+  type DecodedUnit,
+  decodedUnit,
+  describeUnit,
+  hasMoreDigitsThanDouble,
+} from './units.js';
 import {
   type DimensionVector,
   type UnitExpression,
@@ -126,7 +131,23 @@ export function compareQuantities(
 ): -1 | 0 | 1 | undefined {
   const operands = quantityOperands(a, b);
   if (operands === undefined) return undefined;
-  const [aMagnitude, aUnit, bMagnitude, bUnit] = operands;
+  return compareMagnitudes(operands, options);
+}
+
+/**
+ * The order of two values given by their magnitudes and their decoded units,
+ * `[aMagnitude, aUnit, bMagnitude, bUnit]`, by the rules of
+ * `compareQuantities()`. The `unit` field of each unit is not `null`.
+ */
+export function compareMagnitudes(
+  [aMagnitude, aUnit, bMagnitude, bUnit]: [
+    Expression,
+    DecodedUnit,
+    Expression,
+    DecodedUnit,
+  ],
+  options: QuantityCompareOptions
+): -1 | 0 | 1 | undefined {
   const aUE = aUnit.unit!;
   const bUE = bUnit.unit!;
 
@@ -630,25 +651,6 @@ function convertMagnitude(
     ce.number(map.offset),
   ]);
   return isExactMagnitude(converted) ? converted : converted.evaluate();
-}
-
-/**
- * True when `x` is a big decimal with digits that its double does not have
- * (`3.14159265358979323849`, `3.2·10⁴⁰⁰`). False for a machine number, also
- * when a big decimal holds it: the engine reads the JavaScript number
- * `3.141592653589793` as the decimal of these digits. A large integer double
- * has two such decimals: its shortest one (`6865659981906840000`, the value of
- * `1.1 J` in `eV`), and its binary value (`6865659981906839552`), which
- * `BigDecimal` reads from the JavaScript number.
- */
-function hasMoreDigitsThanDouble(x: Expression): boolean {
-  if (!isNumber(x) || x.isExact) return false;
-  const v = x.numericValue;
-  if (typeof v === 'number' || v.bignumRe === undefined) return false;
-  if (!Number.isFinite(v.re)) return true;
-  return (
-    !v.bignumRe.eq(v.re) && !v.bignumRe.eq(new BigDecimal(v.re.toString()))
-  );
 }
 
 /**

@@ -334,17 +334,26 @@ describe('derivative key: precedence', () => {
       evaluate: ce.expr(['Function', ['Power', 'x', 3], 'x']),
       derivative: [['Function', ['Multiply', 7, 'x'], 'x']],
     });
-    expect(ce.box(['D', ['K', 'x'], 'x']).evaluate().toString()).toBe('7x');
-    expect(ce.box(['Derivative', 'K']).evaluate().toString()).toBe(
-      '(x) => 7x'
-    );
     expect(
-      ce.box(['Apply', ['Derivative', 'K'], 2]).evaluate().N().re
+      ce
+        .box(['D', ['K', 'x'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('7x');
+    expect(ce.box(['Derivative', 'K']).evaluate().toString()).toBe('(x) => 7x');
+    expect(
+      ce
+        .box(['Apply', ['Derivative', 'K'], 2])
+        .evaluate()
+        .N().re
     ).toBe(14);
     expect(ce.parse("K'(2)").evaluate().N().re).toBe(14);
     // Second derivative: the derivative of 7x
     expect(
-      ce.box(['Apply', ['Derivative', 'K', 2], 2]).evaluate().N().re
+      ce
+        .box(['Apply', ['Derivative', 'K', 2], 2])
+        .evaluate()
+        .N().re
     ).toBe(7);
     // The function itself still evaluates through its literal
     expect(ce.box(['K', 2]).evaluate().N().re).toBe(8);
@@ -362,14 +371,23 @@ describe('derivative key: precedence', () => {
       ],
     });
     expect(
-      ce.box(['Apply', ['Derivative', 'L', 1, 0], 2, 3]).evaluate().N().re
+      ce
+        .box(['Apply', ['Derivative', 'L', 1, 0], 2, 3])
+        .evaluate()
+        .N().re
     ).toBe(7);
     expect(
-      ce.box(['Apply', ['Derivative', 'L', 0, 1], 2, 3]).evaluate().N().re
+      ce
+        .box(['Apply', ['Derivative', 'L', 0, 1], 2, 3])
+        .evaluate()
+        .N().re
     ).toBe(8);
-    expect(ce.box(['D', ['L', 't', 't'], 't']).evaluate().toString()).toBe(
-      '15'
-    );
+    expect(
+      ce
+        .box(['D', ['L', 't', 't'], 't'])
+        .evaluate()
+        .toString()
+    ).toBe('15');
   });
 
   test('an argument symbol is not captured by a binder of the literal', () => {
@@ -388,9 +406,7 @@ describe('derivative key: precedence', () => {
       2 * (1 + Math.pow(2, 2 * k) + Math.pow(3, 2 * k));
     for (const k of [0.5, 1, 1.5]) {
       const actual = d.subs({ k: ce.number(k) }).N().re;
-      expect(Math.abs(actual - expected(k))).toBeLessThan(
-        1e-9 * expected(k)
-      );
+      expect(Math.abs(actual - expected(k))).toBeLessThan(1e-9 * expected(k));
     }
   });
 
@@ -431,7 +447,12 @@ describe('derivative key: precedence', () => {
       signature: '(number) -> number',
       derivative: [ce.expr(['Function', ['Multiply', 3, 'x'], 'x'])],
     });
-    expect(ce.box(['D', ['M5', 'x'], 'x']).evaluate().toString()).toBe('3x');
+    expect(
+      ce
+        .box(['D', ['M5', 'x'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('3x');
   });
 
   test('an array with the wrong number of entries is not replaced by the literal', () => {
@@ -543,5 +564,295 @@ describe('derivative key: other consumers', () => {
     const ex = ce.box(['Sq', ['Power', 'x', 2]]).explain('D');
     expect(ex.result.toString()).toBe('4x^3');
     expect(ex.steps.some((s) => s.id === 'derivative.chain-rule')).toBe(true);
+  });
+});
+
+/** The function literals of a definition are bound in the scope where the
+ * operator is declared, not in the scope of the expression that `D` or
+ * another operator reads. */
+describe('the names of a MathJSON function literal (CE-4497)', () => {
+  test('the witness of CE-4497, as written', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', {
+      signature: '(number) -> number',
+      derivative: [['Function', ['Multiply', 'i', 't'], 't']],
+    });
+    const f = ['Function', ['D', ['q', ['Power', 'i', 2]], 'i'], 'i'];
+    expect(
+      ce
+        .box(['Apply', f, 2] as any)
+        .evaluate()
+        .toString()
+    ).toBe('16i');
+    expect(
+      ce
+        .box(['Apply', ['Derivative', f], 2] as any)
+        .evaluate()
+        .toString()
+    ).toBe('24i');
+  });
+
+  const literal = (name: string) => ['Function', ['Multiply', name, 't'], 't'];
+  type Declare = (ce: ComputeEngine, name: string) => void;
+  const key: Declare = (ce, name) =>
+    ce.declare('q', {
+      signature: '(number) -> number',
+      derivative: [literal(name) as any],
+    });
+  const rawKey: Declare = (ce, name) =>
+    ce.declare('q', {
+      signature: '(number) -> number',
+      derivative: [ce.box(literal(name) as any, { form: 'raw' })],
+    });
+  const handler: Declare = (ce, name) =>
+    ce.declare('q', {
+      signature: '(number) -> number',
+      evaluate: literal(name) as any,
+    });
+
+  const derivativeAt2 = (v: string) => [
+    'Apply',
+    ['Function', ['D', ['q', ['Power', v, 2]], v], v],
+    2,
+  ];
+
+  test.each<[string, Declare, number]>([
+    ['a `derivative` key', key, 16],
+    ['a `derivative` key that is not canonical', rawKey, 16],
+    ['an `evaluate` handler', handler, 4],
+  ])('%s: a constant with the name of the variable', (_, declare, k) => {
+    for (const v of ['i', 'e']) {
+      const ce = new ComputeEngine();
+      declare(ce, v);
+      const d = ce.box(derivativeAt2(v) as any);
+      expect(d.evaluate().toString()).toBe(`${k}${v}`);
+      expect(d.N().isEqual(ce.box(['Multiply', k, v]).N())).toBe(true);
+    }
+  });
+
+  test.each<[string, Declare, string]>([
+    ['a `derivative` key', key, '48'],
+    ['a `derivative` key that is not canonical', rawKey, '48'],
+    ['an `evaluate` handler', handler, '12'],
+  ])('%s: a local with the name of a global', (_, declare, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    declare(ce, 'a');
+    const block = ['Block', ['Declare', 'a'], ['Assign', 'a', 7]];
+    expect(
+      ce
+        .box([...block, derivativeAt2('x')] as any)
+        .evaluate()
+        .toString()
+    ).toBe(expected);
+  });
+
+  test.each<[string, unknown, string]>([
+    ['Integrate', ['Integrate', ['q', 'x'], ['Limits', 'x', 0, 2]], '6'],
+    ['Limit', ['Limit', ['Function', ['q', 'x'], 'x'], 2], '6'],
+    ['Solve', ['Solve', ['Equal', ['q', 'x'], 6], 'x'], '[2]'],
+    ['Expand', ['Expand', ['q', ['Add', 'x', 1]]], '3x + 3'],
+  ])('%s reads the global of an `evaluate` handler', (_, json, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    handler(ce, 'a');
+    expect(
+      ce
+        .box(['Block', ['Declare', 'a'], ['Assign', 'a', 7], json] as any)
+        .evaluate()
+        .toString()
+    ).toBe(expected);
+  });
+
+  test('a literal can call a function that is declared later', () => {
+    const calls = ['Function', ['g', 't'], 't'];
+    for (const keys of [{ derivative: [calls] }, { evaluate: calls }]) {
+      const ce = new ComputeEngine();
+      ce.declare('q', { signature: '(number) -> number', ...keys } as any);
+      ce.declare('g', {
+        signature: '(number) -> number',
+        evaluate: ['Function', ['Multiply', 5, 't'], 't'],
+      });
+      expect(
+        ce
+          .box(['D', ['q', 'x'], 'x'])
+          .evaluate()
+          .toString()
+      ).toBe('derivative' in keys ? '5x' : '5');
+    }
+  });
+
+  test.each<[string, object, string, string]>([
+    ['a `derivative` key', { derivative: [literal('a')] }, '3x', 'q(2)'],
+    ['an `evaluate` handler', { evaluate: literal('a') }, '3', '6'],
+  ])('%s: the scope of the declaration', (_, keys, derivative, call) => {
+    const def = { signature: '(number) -> number', ...keys } as any;
+    for (const [declareOuter, options] of [
+      // Declared in the outer scope, from an inner scope.
+      [false, 'scope'],
+      // Extended from an inner scope, in the outer or in the inner scope.
+      [true, 'extend-outer'],
+      [true, 'extend'],
+    ] as const) {
+      const ce = new ComputeEngine();
+      ce.assign('a', 3);
+      const outer = ce.context.lexicalScope;
+      if (declareOuter) ce.declare('q', def);
+      ce.pushScope();
+      ce.declare('a', 'number');
+      ce.assign('a', 7);
+      if (options === 'scope') ce.declare('q', def, outer);
+      else
+        ce.declare(
+          'q',
+          { description: 'extended' },
+          options === 'extend'
+            ? { extend: true }
+            : { extend: true, scope: outer }
+        );
+      const values = () =>
+        [
+          ['D', ['q', 'x'], 'x'],
+          ['q', 2],
+        ].map((e) =>
+          ce
+            .box(e as any)
+            .evaluate()
+            .toString()
+        );
+      expect(values()).toEqual([derivative, call]);
+      ce.popScope();
+      expect(values()).toEqual([derivative, call]);
+    }
+  });
+
+  // A parameter whose declared type has a value kind (`quantity`) is typed in
+  // the literal, which is then bound again. A boxed literal keeps the names of
+  // the scope where it was boxed, and one given as MathJSON reads the names of
+  // the scope of the declaration.
+  test.each(['(number) -> number', '(number | quantity) -> number'])(
+    'a boxed handler declared in another scope with the signature %s',
+    (signature) => {
+      for (const [boxed, value] of [
+        [true, '14'],
+        [false, '6'],
+      ] as const) {
+        const ce = new ComputeEngine();
+        ce.assign('a', 3);
+        const outer = ce.context.lexicalScope;
+        ce.pushScope();
+        ce.declare('a', 'number');
+        ce.assign('a', 7);
+        const evaluate = boxed ? ce.box(literal('a') as any) : literal('a');
+        ce.declare('q', { signature, evaluate } as any, outer);
+        const call = () => ce.box(['q', 2]).evaluate().toString();
+        expect(call()).toBe(value);
+        ce.popScope();
+        expect(call()).toBe(value);
+      }
+    }
+  );
+
+  test('an extension that gives a new key reads it in its own scope', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    key(ce, 'a');
+    ce.pushScope();
+    ce.declare('a', 'number');
+    ce.assign('a', 7);
+    ce.declare('q', { derivative: [literal('a') as any] }, { extend: true });
+    const d = () =>
+      ce
+        .box(['D', ['q', 'x'], 'x'])
+        .evaluate()
+        .toString();
+    expect(d()).toBe('7x');
+    ce.popScope();
+    expect(d()).toBe('3x');
+  });
+
+  test('a name of a handler with no signature is assigned a list later', () => {
+    const triple = ['Function', ['Multiply', 3, 't'], 't'] as any;
+    const later = ['Function', ['Multiply', 'a', ['g', 't']], 't'] as any;
+    for (const [evaluate, extended, value] of [
+      [literal('a') as any, false, '[3,6]'],
+      [literal('a') as any, true, '[3,6]'],
+      // The body is bound again when `g` is declared.
+      [later, false, '[9,18]'],
+    ] as const) {
+      const ce = new ComputeEngine();
+      ce.declare('q', { evaluate });
+      if (extended) ce.declare('q', { description: 'x' }, { extend: true });
+      ce.declare('g', { signature: '(number) -> number', evaluate: triple });
+      ce.assign('a', ce.box(['List', 1, 2]));
+      expect(ce.box(['q', 3]).evaluate().toString()).toBe(value);
+    }
+  });
+
+  test('the effects of a handler are those of the scope of the declaration', () => {
+    const random = ['Function', ['Add', 't', ['Random']], 't'] as any;
+    const pure = ['Function', ['Add', 't', 1], 't'] as any;
+    for (const [outer, inner, isPure] of [
+      [random, pure, false],
+      [pure, random, true],
+    ] as const) {
+      const ce = new ComputeEngine();
+      const scope = ce.context.lexicalScope;
+      ce.declare('g', { evaluate: outer });
+      ce.pushScope();
+      ce.declare('g', { evaluate: inner });
+      const evaluate = ['Function', ['g', 't'], 't'] as any;
+      ce.declare('q', { evaluate }, scope);
+      ce.popScope();
+      expect(ce.box(['q', 2]).isPure).toBe(isPure);
+    }
+  });
+
+  test('a handler with an invalid body gives the error at its call', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', {
+      signature: '(number) -> number',
+      evaluate: ['Function', ['Sin', { str: 'a' }], 't'],
+    });
+    expect(ce.box(['q', 4]).evaluate().operator).toBe('Error');
+  });
+
+  test('a function that makes the body of a handler invalid is accepted', () => {
+    const string = ['Function', { str: 'z' }, 't'] as any;
+    const triple = ['Function', ['Multiply', 3, 't'], 't'] as any;
+    for (const extended of [false, true]) {
+      const ce = new ComputeEngine();
+      ce.declare('q', {
+        evaluate: ['Function', ['Multiply', 2, ['g', 't']], 't'],
+      });
+      if (extended) ce.declare('q', { description: 'x' }, { extend: true });
+      const value = () => ce.box(['q', 3]).evaluate();
+      ce.assign('g', ce.box(triple));
+      expect(value().toString()).toBe('18');
+      ce.assign('g', ce.box(string));
+      expect(value().operator).toBe('Error');
+      ce.assign('g', ce.box(triple));
+      expect(value().toString()).toBe('18');
+    }
+  });
+
+  test('a recursive handler compiles', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', {
+      signature: '(integer) -> integer',
+      evaluate: [
+        'Function',
+        [
+          'If',
+          ['Less', 'n', 2],
+          1,
+          ['Multiply', 'n', ['q', ['Subtract', 'n', 1]]],
+        ],
+        'n',
+      ],
+    });
+    const r = compile(ce.box(['q', 6]), { fallback: false });
+    expect(r.success).toBe(true);
+    expect(r.run!({})).toBe(720);
   });
 });

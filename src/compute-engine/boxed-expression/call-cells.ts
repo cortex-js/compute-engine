@@ -94,6 +94,99 @@ export function hasCallCells(x: Expression): boolean {
 }
 
 /**
+ * Whether the `List` literal `x` has a cell, at any depth, whose type tells
+ * neither that it is a number nor that it is not one: a parameter of a
+ * function literal with no declared type, or a symbol declared `any` or
+ * `number | list<number>`.
+ *
+ * With a number in place of `x`, `[[x, 1], [2, 3]]` is a matrix, and with a
+ * list it is a list of lists that is not a matrix. Its product with a matrix
+ * is the matrix product in the first case and the product of each entry in the
+ * second, so neither can be computed before the cell has a value.
+ *
+ * This is `false` for a list that is not a matrix, whatever the value of such
+ * a cell: rows of different lengths, a cell that is not a number (a string),
+ * a number beside a row. But a row of such a list can itself become a matrix,
+ * when each of its cells can be a list (`[[x, x], [2, 3, 4]]`): its product
+ * with the matching element of the other factor is then the matrix product.
+ */
+export function hasCellsOfUnknownRank(x: Expression): boolean {
+  // The type is read first: a tensor can keep its numbers in a store, and
+  // reading its operands would box each of them.
+  const tensor: boolean = isTensor(x);
+  if (tensor || !isFunction(x, 'List')) return false;
+  return (
+    x.ops.some(hasCellOfUnknownRank) &&
+    (mayBeRegular(x.ops) ||
+      x.ops.some(
+        (row) =>
+          isFunction(row, 'List') &&
+          row.ops.every(mayBeRow) &&
+          row.ops.some(hasCellOfUnknownRank)
+      ))
+  );
+}
+
+/** Whether the cell or the row `x` is, or holds, a cell that can be a number
+ * or a list. */
+function hasCellOfUnknownRank(x: Expression): boolean {
+  if (isFunction(x, 'List')) return x.ops.some(hasCellOfUnknownRank);
+  const t = x.type.type;
+  return mayHoldNumber(t) && !isSubtype(t, 'number');
+}
+
+/** Whether a value of type `t` can be a number: `t` is not known, holds the
+ * numbers (`any`, `value`), or is a union with a number arm, whatever its
+ * other arms are. */
+function mayHoldNumber(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (r === 'never' || r === 'error') return false;
+  if (r === 'unknown' || isSubtype(r, 'number') || isSubtype('number', r))
+    return true;
+  if (typeof r === 'string') return false;
+  if (r.kind === 'broadcastable') return mayHoldNumber(r.elements);
+  return r.kind === 'union' && r.types.some(mayHoldNumber);
+}
+
+/** Whether the elements `ops` of a list can be the numbers of a vector, or
+ * rows of one shape: an element that is not a `List` literal must then be
+ * able to be a list. */
+function mayBeRegular(ops: ReadonlyArray<Expression>): boolean {
+  const rows = ops.filter((op) => isFunction(op, 'List'));
+  if (rows.length === 0)
+    return (
+      ops.every(
+        (op) => isSymbol(op, 'Missing') || mayHoldNumber(op.type.type)
+      ) || ops.every(mayBeRow)
+    );
+  // The rows have one shape when they have one length and their elements,
+  // taken together, have one shape.
+  return (
+    rows.every((row) => row.nops === rows[0].nops) &&
+    ops.every((op) => isFunction(op, 'List') || mayBeRow(op)) &&
+    mayBeRegular(rows.flatMap((row) => row.ops))
+  );
+}
+
+/** Whether the element `x` of a list, not a `List` literal, can be a list:
+ * its type is a list, is not known, or is a union with a list arm. */
+export function mayBeRow(x: Expression): boolean {
+  return mayHoldList(x.type.type);
+}
+
+function mayHoldList(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (r === 'never' || r === 'error') return false;
+  if (r === 'unknown' || isSubtype(r, 'list') || isSubtype('list<number>', r))
+    return true;
+  if (typeof r === 'string') return false;
+  return (
+    r.kind === 'broadcastable' ||
+    (r.kind === 'union' && r.types.some(mayHoldList))
+  );
+}
+
+/**
  * The number cell `x` with each call that may have the value of a list
  * replaced by its symbol.
  *

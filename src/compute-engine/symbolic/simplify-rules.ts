@@ -71,6 +71,7 @@ import {
   mayBeTensorProductOperand,
 } from '../boxed-expression/order.js';
 import {
+  mayHoldNonNumber,
   typeMayHoldMatrix,
   typeMayHoldNumber,
 } from '../boxed-expression/matrix-operand.js';
@@ -468,16 +469,18 @@ export const SIMPLIFY_RULES: Rule[] = [
     const denom = x.op2;
     if (!num || !denom) return undefined;
     // Not for a collection: `[x]/[x]` is the list `[1]`, which the
-    // element-wise evaluation gives, not the number 1. Not for an operand
-    // that draws: the two occurrences of `Random()` in `Random()/Random()`
-    // are two independent values. Not for a constant whose value may be zero
-    // (`isConstantThatMayBeZero()`).
+    // element-wise evaluation gives, not the number 1. The same applies to an
+    // operand whose type admits a matrix (`Y·Z` with `Y` and `Z` typed `any`).
+    // Not for an operand that draws: the two occurrences of `Random()` in
+    // `Random()/Random()` are two independent values. Not for a constant whose
+    // value may be zero (`isConstantThatMayBeZero()`).
     if (
       num.isSame(denom) &&
       num.isSame(0) === false &&
       !isConstantThatMayBeZero(num) &&
       num.isInfinity !== true &&
       !isCollectionShaped(num) &&
+      !typeMayHoldMatrix(num) &&
       isMergeable(num)
     ) {
       return { value: x.engine.One, because: 'a/a -> 1' };
@@ -1807,11 +1810,16 @@ function simplifyRelationalOperator(expr: Expression): RuleStep | undefined {
     // (or matrices, or quantities) is a point, which is never equal to the
     // number 0, and the difference of two strings is `NaN`. A side typed
     // `scalar` or `expression` is also kept as written: its value may be a
-    // string or a point.
+    // string or a point. So are the sides that compute with an operand whose
+    // declared type also admits another value than a number: `3p = 2p` with
+    // `p` declared `any` is true when `p` is the point (0, 0), and `p = 0` is
+    // false.
     if (
       !expr.op2.isSame(0) &&
       typeMayHoldNumber(expr.op1) &&
-      typeMayHoldNumber(expr.op2)
+      typeMayHoldNumber(expr.op2) &&
+      !mayHoldNonNumber(expr.op1) &&
+      !mayHoldNonNumber(expr.op2)
     ) {
       const difference = expr.op1.sub(expr.op2);
       // Two sides that cancel (`f(a) = f(a)`) are kept as they are, as

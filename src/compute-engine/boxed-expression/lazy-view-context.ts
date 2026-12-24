@@ -22,16 +22,21 @@ import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
 import { pointDefinition } from './binders.js';
 import { pointVariableNames, withSetBuilderNames } from './binding-sites.js';
+import {
+  LAZY_VIEW_RECORDS as RECORDS,
+  contextOfScope,
+  inContext,
+  inLazyViewContext,
+  readContext,
+  type EvalContext,
+} from './lazy-view-activation.js';
 
-/** One frame of the engine's evaluation-context stack. */
-type EvalContext = IComputeEngine['_evalContextStack'][number];
-
-/**
- * The activation of each lazy collection. `null` records a collection made
- * outside every activation: it is read in the context of its reader, which
- * resolves the same names (rule 1: a name resolves from its home scope).
- */
-const RECORDS = new WeakMap<Expression, Scope | null>();
+export {
+  inContext,
+  inLazyViewContext,
+  lazyViewActivationOf,
+  readContext,
+} from './lazy-view-activation.js';
 
 /** The local scopes of expression nodes (`noteNodeScope`). */
 const NODE_SCOPES = new WeakSet<Scope>();
@@ -94,11 +99,6 @@ export function isLazyCallbackView(expr: Expression): boolean {
 /** Whether `expr` has a record, also the record `null`. */
 export function hasLazyViewRecord(expr: Expression): boolean {
   return RECORDS.has(expr);
-}
-
-/** The activation that the lazy collection `expr` keeps, or `undefined`. */
-export function lazyViewActivationOf(expr: Expression): Scope | undefined {
-  return RECORDS.get(expr) ?? undefined;
 }
 
 /** Give `to` the record of `from`, if `from` has one. */
@@ -435,47 +435,6 @@ export function carryLazyViewContexts(
   visit(before, after);
 }
 
-/** The context that a read of `expr` pushes, or `undefined` when the read
- * runs in the current context: `expr` has no activation, or the reader is
- * in it. `BoxedFunction.evaluate()` calls this function and `inContext()`
- * itself, not `inLazyViewContext()`: most evaluations push no context, and
- * the frames of the two functions would be on the JavaScript stack at every
- * level of a recursion. */
-export function readContext(
-  expr: Expression,
-  stack: ReadonlyArray<EvalContext>
-): EvalContext | undefined {
-  const scope = RECORDS.get(expr);
-  return scope == null ? undefined : contextOfScope(scope, stack);
-}
-
-/** The context that a read in `scope` pushes, or `undefined` when `scope` is
- * the current lexical scope. */
-function contextOfScope(
-  scope: Scope,
-  stack: ReadonlyArray<EvalContext>
-): EvalContext | undefined {
-  const top = stack[stack.length - 1];
-  if (top === undefined || top.lexicalScope === scope) return undefined;
-  return {
-    lexicalScope: scope,
-    name: 'lazy-view',
-    assumptions: top.assumptions,
-    assumedValues: top.assumedValues,
-    _uncounted: true,
-  } as EvalContext;
-}
-
-/**
- * Run `fn`, a read of the collection `expr`, with the activation of `expr`
- * as the lexical scope. A collection with no activation runs `fn` in the
- * current context.
- */
-export function inLazyViewContext<T>(expr: Expression, fn: () => T): T {
-  const ce = expr.engine as unknown as IComputeEngine;
-  return inContext(ce, readContext(expr, ce._evalContextStack), fn);
-}
-
 /** Run `fn` with `scope` as the lexical scope: the scope of the body of a
  * function value, to read the variables that the function reads. */
 export function inScopeContext<T>(
@@ -484,24 +443,6 @@ export function inScopeContext<T>(
   fn: () => T
 ): T {
   return inContext(ce, contextOfScope(scope, ce._evalContextStack), fn);
-}
-
-/** Run `fn` with `context` on the evaluation-context stack. With no
- * `context`, run `fn` in the current context. */
-export function inContext<T>(
-  ce: IComputeEngine,
-  context: EvalContext | undefined,
-  fn: () => T
-): T {
-  if (context === undefined) return fn();
-  const stack = ce._evalContextStack;
-  stack.push(context);
-  try {
-    return fn();
-  } finally {
-    const i = stack.lastIndexOf(context);
-    if (i >= 0) stack.splice(i, 1);
-  }
 }
 
 /**

@@ -609,6 +609,115 @@ describe('MULTIPLY', () => {
       expect(q.evaluate().json).toBe('Missing');
     });
   });
+
+  describe('0, another number and a factor whose value is a pole (CE-4371)', () => {
+    const c = new ComputeEngine();
+    const invert = ([x]: ReadonlyArray<any>) => c.One.div(x);
+    c.declare('k', { signature: '(number) -> number', evaluate: invert });
+    c.declare('r', { signature: '(real) -> real', evaluate: invert });
+
+    test.each<[string, any]>([
+      ['k(0)', ['k', 0]],
+      ['r(0), with a result declared real', ['r', 0]],
+      ['k(0) + 1', ['Add', ['k', 0], 1]],
+      ['k(0·a)', ['k', ['Multiply', 0, 'a']]],
+      ['cot(0)', ['Cot', 0]],
+      ['1/sin(0)', ['Divide', 1, ['Sin', 0]]],
+      ['a + cot(0)', ['Add', 'a', ['Cot', 0]]],
+      ['a/sin(0)', ['Divide', 'a', ['Sin', 0]]],
+      ['cot(0·a)', ['Cot', ['Multiply', 0, 'a']]],
+      ['cot(0) if sin(1) < 2', ['Which', ['Less', ['Sin', 1], 2], ['Cot', 0]]],
+      ['(t ↦ 1/t)(0)', ['Apply', ['Function', ['Divide', 1, 't'], 't'], 0]],
+      [
+        'a + ∑ 1/n',
+        [
+          'Add',
+          'a',
+          ['Sum', ['Divide', 1, 'n'], ['Limits', 'n', 1, 'PositiveInfinity']],
+        ],
+      ],
+    ])('0 · 2 · %s = NaN, as 0 · %s', (_, factor) => {
+      for (const ops of [
+        [0, factor],
+        [0, 2, factor],
+        [-2, factor, 0],
+        [0, 0, factor],
+        [['Rational', 1, 2], 0, 'y', factor],
+      ]) {
+        const p = c.box(['Multiply', ...ops] as any);
+        expect(p.evaluate().isNaN).toBe(true);
+        expect(p.N().isNaN).toBe(true);
+      }
+    });
+
+    test('the product is 0 where the function has a finite value', () => {
+      const p = c.box(['Multiply', 0, 2, ['k', 'x']]);
+      expect(p.evaluate().isSame(0)).toBe(true);
+      expect(p.subs({ x: 3 }).evaluate().isSame(0)).toBe(true);
+      expect(p.subs({ x: 0 }).evaluate().isNaN).toBe(true);
+    });
+
+    // Each node of the shared graph is read once. A walk of each path would
+    // not end: there are 2^400 of them.
+    test('a factor with shared operands', () => {
+      let factor = c.box('x');
+      for (let i = 0; i < 400; i++)
+        factor = c.function('Add', [
+          c.function('Sin', [factor]),
+          c.function('Cos', [factor]),
+        ]);
+      const p = c.function('Multiply', [c.Zero, c.number(2), factor]);
+      expect(p.isSame(0)).toBe(true);
+    });
+
+    test('a finite constant or a library function of a variable folds to 0', () => {
+      for (const factor of ['x', 'Pi', ['Ln', 3], ['Sin', 'x'], ['Cot', 'x']])
+        expect(c.box(['Multiply', 0, 2, factor] as any).json).toBe(0);
+    });
+
+    test('a kept product 0·b in the factor does not keep the outer product', () => {
+      const zero = ['Multiply', 0, 'b'];
+      for (const factor of [
+        zero,
+        ['Add', 'a', zero],
+        ['Add', 1, zero],
+        ['Add', 'a', ['Negate', zero], ['Multiply', 0, 'c']],
+        ['Sin', ['Add', 'a', zero]],
+        ['Power', ['Add', 1, zero], 2],
+        ['Add', 'a', ['Power', ['Add', 1, zero], 2]],
+        ['Sqrt', ['Add', 1, zero]],
+        ['Root', ['Add', 1, zero], 3],
+        ['Divide', ['Add', 1, zero], 'Pi'],
+        ['Sin', zero],
+        ['Exp', zero],
+        ['Abs', zero],
+      ])
+        expect(c.box(['Multiply', 0, 2, factor] as any).json).toBe(0);
+      // A pole beside the kept product still keeps the outer product
+      for (const factor of [
+        ['Add', 'a', zero, ['Cot', 0]],
+        ['Add', 'a', ['Multiply', 0, 'b', ['Cot', 0]]],
+        ['Add', 1, ['Cot', zero]],
+        ['Power', ['Add', 1, zero, ['Cot', 0]], 2],
+        ['Power', zero, -1],
+        ['Ln', zero],
+        ['Abs', ['Tuple', 'ComplexInfinity', 3]],
+      ])
+        expect(
+          c.box(['Multiply', 0, 2, factor] as any).evaluate().isNaN
+        ).toBe(true);
+    });
+
+    test('a symbol whose type has no finite value keeps the product', () => {
+      const e = new ComputeEngine();
+      e.declare('b', 'nan');
+      for (const factor of ['b', ['Abs', 'b']]) {
+        const sum = ['Add', 1, ['Multiply', 0, factor]];
+        const p = e.box(['Multiply', 0, 2, sum] as any);
+        expect(p.isSame(0)).toBe(false);
+      }
+    });
+  });
 });
 
 describe('DIVIDE', () => {

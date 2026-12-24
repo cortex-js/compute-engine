@@ -8,6 +8,10 @@ import {
 } from '../boxed-expression/type-guards.js';
 import { sameSyntactic } from '../boxed-expression/compare.js';
 import {
+  isReadAsConstant,
+  isReplacedByValue,
+} from '../boxed-expression/constant-unknown.js';
+import {
   inlineCallsReadingNames,
   withValueShield,
 } from '../boxed-expression/utils.js';
@@ -3322,21 +3326,29 @@ export function dSolve(
     dependent,
     independent
   );
+  const ce = equation.engine;
+  // The solution is an expression in the variable and in the unknown functions.
+  // No expression of the caller can stand for it when the name of the variable
+  // is replaced by its value (`i^2` is `-1`), or when an unknown function has
+  // the name of a constant (`docs/SCOPING-MODEL.md`, "Binders").
+  if (
+    dependentNames.some((name) => isReadAsConstant(ce, name)) ||
+    (independentName !== undefined && isReplacedByValue(ce, independentName))
+  )
+    return undefined;
   const names =
     independentName === undefined
       ? dependentNames
       : [...dependentNames, independentName];
-  return withValueShield(equation.engine, names, () => {
+  return withValueShield(ce, names, () => {
     const inlined = inlineCallsReadingVariables(
       equation,
       names,
       dependentNames
     );
     if (inlined === null) return undefined;
-    return withIntegrationConstants(
-      equation.engine,
-      [inlined, dependent, independent],
-      () => dSolveWithConstants(inlined, dependent, independent)
+    return withIntegrationConstants(ce, [inlined, dependent, independent], () =>
+      dSolveWithConstants(inlined, dependent, independent)
     );
   });
 }

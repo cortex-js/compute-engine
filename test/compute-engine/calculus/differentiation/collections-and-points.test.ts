@@ -291,6 +291,83 @@ describe('Joined lists', () => {
       expect(withString[0]).toBe('D');
     });
   });
+
+  describe('CE-4531: a computed operand of a join', () => {
+    const run = (source: string) =>
+      String(executeEpsil(new ComputeEngine(), source).value);
+
+    test.each([
+      ['D([...take([x, y], 2)], x)', '[1,0]'],
+      ['D([x, ...take([x], 1)], x)', '[1,1]'],
+      ['D(join([x], take([x, y], 2)), x)', '[1,1,0]'],
+      ['D(join([x], [y, x]), x)', '[1,0,1]'],
+    ])('%s is %s', (source, expected) => {
+      expect(run(source)).toBe(expected);
+      expect(run(`let x = 5\n${source}`)).toBe(expected);
+    });
+
+    test.each([
+      ['D([...sin(take([x, y], 2)), x], x)', '[cos(x),0,1]'],
+      ['D([...map(t => t * x, 1..3), x], x)', '[1,2,3,1]'],
+      ['D([[...take([x, y], 2)], [x, x]], x)', '[[1,0],[1,1]]'],
+      ['D([...take([x^2, y], 2)], x, x)', '[2,0]'],
+    ])('%s is %s', (source, expected) => {
+      expect(run(source)).toBe(expected);
+    });
+
+    test('the count of the operand is read at each evaluation', () => {
+      expect(
+        run(`let c = 2
+f(t) = [...take([t, y, t], c)]
+let a = Derivative(f, 1)(5)
+c = 3
+let b = Derivative(f, 1)(5)
+(a, b)`)
+      ).toBe('([1,0], [1,0,1])');
+    });
+
+    test.each([
+      // `x` has no order with 2, so the elements are not known.
+      'D([...sort([x, 2]), x], x)',
+      // `x` is an element for some values of `x` only.
+      'D([...filter([x, 7], t => t > 4), x], x)',
+      'D([...takeWhile([x, 7], t => t > 4), x], x)',
+      'f(a, b) = a * b\nD(f(...filter([x, 2, 7, 8], t => t > 4)), x)',
+      // `g` has no body.
+      'let g: (number) -> list<number>\nD([...take(g(x), 2), x], x)',
+      // More elements than the size limit of a derivative.
+      'D([...map(t => t * x, 1..30000), x], x)',
+      // The same, with a count that is not known before the walk.
+      'D([...map(t => t * x, filter(1..30000, t => t > 0)), x], x)',
+    ])('%s stays unevaluated', (source) => {
+      expect(run(source)).toMatch(/^D\(/);
+    });
+
+    test('an operand with an effect is not evaluated', () => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('tick', {
+        signature: '(number) -> boolean',
+        pure: false,
+        evaluate: () => {
+          calls += 1;
+          return ce.True;
+        },
+      });
+      const value = executeEpsil(
+        ce,
+        'D([...filter([x, 2], t => tick(t)), x], x)'
+      ).value;
+      expect(value?.operator).toBe('D');
+      expect(calls).toBe(0);
+    });
+
+    test('an unknown partial derivative stays an operand', () => {
+      expect(
+        run('let g: (number) -> list<number>\nD([...(2 * g(x)), x], x)')
+      ).toMatch(/^ListJoin\(.*Derivative\(g, 1\).*, \[1\]\)$/);
+    });
+  });
 });
 
 describe('Per-element differentiation budgets', () => {

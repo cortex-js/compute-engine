@@ -55,7 +55,7 @@ import {
   widen,
   containsSignatureArm,
   placeholderSlotsAs,
-  withParameterNamesOf,
+  withParameterListOf,
 } from '../common/type/utils.js';
 import { parseType, parseTypeParameterClause } from '../common/type/parse.js';
 import { clearClauseProvenance } from './clause-identity.js';
@@ -241,6 +241,7 @@ import {
   isSymbol,
 } from './boxed-expression/type-guards.js';
 import {
+  copyDefinitionCapturedTypes,
   functionLiteralArity,
   functionLiteralDeclaredEffects,
   functionLiteralDeclaredSignature,
@@ -2782,6 +2783,14 @@ function extendedOperatorDefinition(
       markLoweringExtension(installed, loweringLibrary);
     if (keepsPurityStatement) installed._purityStated = old._purityStated;
     if (copiesDeriver) installed._deriveEffects = old._deriveEffects;
+    // A `derivative` key that the patch does not give keeps its scope.
+    if (fields.derivative === undefined)
+      installed._derivativeScope = old._derivativeScope;
+    if (
+      keepsLambda &&
+      (old as { _writtenLiteral?: Expression })._writtenLiteral !== undefined
+    )
+      copyDefinitionCapturedTypes(old, installed);
     if (copiesSkeleton) installed._signatureSkeleton = old._signatureSkeleton;
     if (old._typeProvenance !== undefined)
       installed._typeProvenance = [
@@ -4205,11 +4214,17 @@ function assignNamedValue(
         // after `h := (x: real, factor: real) ↦ x - factor`, the re-assign
         // `h := (factor: real, x: real) ↦ x - factor` gives
         // `h(factor: 5, x: 3) = -2`. With the old names, the call puts `3` in
-        // the first slot, `factor`, and gives `2`. A signature declared on
-        // the name is a contract, and keeps its names.
+        // the first slot, `factor`, and gives `2`.
+        //
+        // The same holds for the default values, and for which parameters
+        // have one: a call takes the default of a parameter that it leaves
+        // out from this signature. After `h := (x: real, k: real = 2) ↦ x * k`,
+        // the re-assign `h := (x: real, k: real = 5) ↦ x * k` gives
+        // `h(1) = 5`. A signature declared on the name is a contract, and
+        // keeps its names and its defaults.
         if (def.operator._derivedSignature)
           declaredType = ce.type(
-            withParameterNamesOf(declaredType.type, reconciled.type.type)
+            withParameterListOf(declaredType.type, reconciled.type.type)
           );
 
         // A definition that ALREADY carries a user lambda keeps its OPERATOR

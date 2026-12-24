@@ -52,10 +52,9 @@ import {
 } from '../boxed-expression/compare.js';
 import {
   type UnitExpression,
+  differenceUnit,
   dimensionsEqual,
-  exactUnitConversion,
   getExpressionDimension,
-  getExpressionScale,
   compatibleUnitKinds,
 } from './unit-data.js';
 import {
@@ -63,8 +62,10 @@ import {
   cancelledUnitValue,
   canonicalUnit,
   decodedUnit,
+  describeUnit,
   incompatibleUnits,
   computedUnit,
+  partOf,
   unitArgument,
   unitCallError,
 } from './units.js';
@@ -84,6 +85,7 @@ import {
   quantityNegateDegrees,
 } from './quantity-arithmetic.js';
 import {
+  compareMagnitudes,
   compareQuantities,
   quantityDimensionsDiffer,
 } from './quantity-compare.js';
@@ -456,14 +458,16 @@ function nonRealQuantityOperands(
 
 /**
  * Whether two values with a non-real magnitude (`nonRealQuantityOperands()`)
- * are equal. The magnitude of the value with the coarser unit is converted
- * to the finer unit with the exact affine map of the conversion
- * (`exactUnitConversion()`), as `compareQuantities()` converts a real
- * magnitude, and the two magnitudes are compared there by `isEqual()`:
- * exactly for two exact values, within the engine tolerance when one is a
- * float. So `(1 + i) m` and `(100 + 100i) cm` are equal, and `(1 + i) m`
- * and `1 m` are not. `undefined` when the conversion is not exact or
- * `isEqual()` does not decide.
+ * are equal. Their real parts and their imaginary parts are compared
+ * separately, each pair as two real magnitudes (`compareMagnitudes()`): so a
+ * value is equal to its rounded conversion to another unit. `(1 + i) m` and
+ * `(100 + 100i) cm` are equal, and `(1 + i) m` and `1 m` are not. The offset
+ * of a temperature unit applies to the real part only: `(1 + i) degC` is
+ * `(274.15 + i) K`.
+ *
+ * An infinite value is equal to the same infinite value in any unit.
+ * `undefined` when a pair of parts has no known order and the other pair is
+ * not different.
  */
 function nonRealQuantitiesEqual(
   ce: ComputeEngine,
@@ -474,27 +478,35 @@ function nonRealQuantitiesEqual(
     UnitExpression,
   ]
 ): boolean | undefined {
-  const xScale = getExpressionScale(xUnit);
-  const yScale = getExpressionScale(yUnit);
-  if (xScale === null || yScale === null) return undefined;
-  const [from, fromUnit, to, toUnit] =
-    xScale < yScale ? [yMag, yUnit, xMag, xUnit] : [xMag, xUnit, yMag, yUnit];
-  const map = exactUnitConversion(fromUnit, toUnit);
-  if (map === null) return undefined;
-  const factor =
-    map.piPower === 0
-      ? [ce.number(map.factor)]
-      : [
-          ce.number(map.factor),
-          ce.function('Power', [ce.Pi, ce.number(map.piPower)]),
-        ];
-  const converted = ce
-    .function('Add', [
-      ce.function('Multiply', [...factor, from]),
-      ce.number(map.offset),
-    ])
-    .evaluate();
-  return converted.isEqual(to);
+  // An infinite value can have no parts (`~oo`), and `NaN` has none
+  if ([xMag, yMag].some((m) => m.isInfinity === true || m.isNaN === true))
+    return xMag.isEqual(yMag);
+
+  const samePart = (
+    part: 'Real' | 'Imaginary',
+    xPartUnit: UnitExpression,
+    yPartUnit: UnitExpression
+  ): boolean | undefined => {
+    const order = compareMagnitudes(
+      [
+        partOf(xMag, part),
+        describeUnit(xPartUnit),
+        partOf(yMag, part),
+        describeUnit(yPartUnit),
+      ],
+      { tolerance: 0, exact: true, nominal: true }
+    );
+    return order === undefined ? undefined : order === 0;
+  };
+  const re = samePart('Real', xUnit, yUnit);
+  if (re === false) return false;
+  const im = samePart(
+    'Imaginary',
+    differenceUnit(xUnit),
+    differenceUnit(yUnit)
+  );
+  if (im === false) return false;
+  return re === undefined || im === undefined ? undefined : true;
 }
 
 /**

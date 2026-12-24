@@ -4,6 +4,7 @@ import {
   integrationConstantNames,
   withIntegrationConstants,
 } from '../boxed-expression/arbitrary-constants.js';
+import { isReadAsConstant } from '../boxed-expression/constant-unknown.js';
 import { withValueShield } from '../boxed-expression/utils.js';
 import {
   appendDistinctRoot,
@@ -296,6 +297,9 @@ export function rSolve(
   const dependentName = sym(dependent) ?? functionName(dependent);
   const indexName = sym(index);
   if (!dependentName || !indexName) return undefined;
+  // No expression of the caller can stand for the term `i(n)` of the solution
+  // when `i` is the imaginary unit, as in `dSolve()`.
+  if (isReadAsConstant(equation.engine, dependentName)) return undefined;
 
   // `RSolve` holds its equation as written, and the term reader negates and
   // adds operands, which needs a canonical form: on the written

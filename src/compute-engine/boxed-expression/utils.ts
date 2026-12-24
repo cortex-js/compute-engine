@@ -103,6 +103,7 @@ import {
   callableBindingInContext,
   isBinderVariable,
   isBorrowedBindingScope,
+  pointDefinition,
   rewriteWithBinders,
   withCallableBinding,
 } from './binders.js';
@@ -2352,7 +2353,10 @@ export function resolveBoundSymbols(
    * name of `protect`, as a symbol or through the body of a called user
    * function (`namesReadByCalledFunctions()`). Another symbol keeps its
    * name. */
-  onlyReadingProtected = false
+  onlyReadingProtected = false,
+  /** The variables of the calculus operator whose formula is `expr`, when
+   * `expr` is the function literal of the formula or the block in it. */
+  formulaVariables: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
   if (isSymbol(expr)) {
     const name = expr.symbol;
@@ -2408,11 +2412,55 @@ export function resolveBoundSymbols(
   // `f(p, x) := Expand(D(p, x))`, `f(t³, 2)` is `D(t³, x)`, not `D(t³, 2)`.
   // They are not binder names: a symbol whose value reads them is replaced.
   const kept = withCalculusVariables(expr, protect);
-  const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-    resolveBoundSymbols(op, kept, seen, names, onlyReadingProtected)
-  );
+  let keptInFormula = kept;
+  if (onlyReadingProtected) {
+    const variables = calculusVariables(expr);
+    if (variables.size > 0) {
+      formulaVariables = variables;
+      // The point of a limit is outside the scope of its parameter.
+      keptInFormula = new Set([...kept, ...variables]);
+    }
+  }
+  const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) => {
+    const isFormula =
+      op === ops[0] && (isFunction(op, 'Function') || isFunction(op, 'Block'));
+    return resolveBoundSymbols(
+      op,
+      op === ops[0] ? keptInFormula : kept,
+      seen,
+      // A name that a binder around `expr` binds too stays bound.
+      withoutNames(names, formulaVariables, binderNames),
+      onlyReadingProtected,
+      isFormula ? formulaVariables : EMPTY_NAME_SET
+    );
+  });
   if (resolved.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, resolved);
+}
+
+/** `names` without the names of `removed` that are not in `kept`. */
+function withoutNames(
+  names: ReadonlySet<string>,
+  removed: ReadonlySet<string>,
+  kept: ReadonlySet<string>
+): ReadonlySet<string> {
+  if (removed.size === 0 || names === kept) return names;
+  return new Set([...names].filter((n) => !removed.has(n) || kept.has(n)));
+}
+
+/** The variables of the call `expr` of the library `D`, `Integrate` or `Limit`
+ * (`withCalculusVariables()`). The variable of a `Limit` of a function literal is
+ * the parameter of the literal. */
+function calculusVariables(
+  expr: Expression & FunctionInterface
+): ReadonlySet<string> {
+  if (
+    expr.operator === 'Limit' &&
+    isLibraryOperator(expr) &&
+    isFunction(expr.op1, 'Function')
+  )
+    return new Set(boundVariableNames(expr.op1));
+  return withCalculusVariables(expr, EMPTY_NAME_SET);
 }
 
 /**
@@ -3866,63 +3914,148 @@ export function withValueShield<T>(
   ce: ComputeEngine,
   names: Iterable<string>,
   fn: () => T,
-  mode?: ShieldMode
+  mode?: ShieldMode,
+  // Definitions to hide too, such as one that the name of a parameter or of a
+  // local of the current scope hides from the search by name.
+  definitions: Iterable<object> = []
 ): T {
-  const found = new Map<string, object>();
-  for (const name of names) {
-    if (found.has(name)) continue;
+  const found = new Set<object>(definitions);
+  for (const name of new Set(names)) {
     const def = assignedBindingOutsideBinders(ce, name, mode);
-    if (def !== undefined && 'value' in def) found.set(name, def.value);
+    if (def !== undefined && 'value' in def) found.add(def.value);
   }
   if (found.size === 0) return fn();
-  return withHiddenValues(
-    [...found.values()],
-    () => ce._withValueShieldKey(fn),
-    mode
-  );
+  return withHiddenValues([...found], () => ce._withValueShieldKey(fn), mode);
 }
 
 /**
- * The values that `withValueShield(ce, names, fn, mode)` hides, by name, when
- * each of them is a number literal; `undefined` when no name is hidden or when
- * a hidden value is not a number literal.
+ * The values of the coefficients `names` of `formula`:
  *
- * A binder that computes a formula with its coefficients hidden can compute it
- * again with these values in place when the formula has no closed form in the
- * symbols.
+ * - `definitions`: the definitions of the coefficients that have a value;
+ * - `valued`: `formula` with each value in place of its coefficient, when there
+ *   is a value and each one is a number literal, and `undefined` otherwise.
+ *
+ * A binder that computes a formula with these definitions hidden
+ * (`withValueShield()`) can compute `valued` when the formula has no closed form
+ * in the symbols.
+ *
+ * Each symbol is read through the binding of its occurrence
+ * (`valueDefinitionOfOccurrence()`), not by its name in the current scope: with
+ * `g(p) = { let k = 3; limit(p, t, 1) }`, the `k` of `g(k*t)` is the name of the
+ * caller, and it has no value. A name that is not a symbol of `formula` (one
+ * that the body of a called function reads) is read in the current scope.
  */
-export function shieldedNumericValues(
-  ce: ComputeEngine,
-  names: Iterable<string>,
-  mode?: ShieldMode
-): Map<string, Expression> | undefined {
-  const values = new Map<string, Expression>();
-  for (const name of names) {
-    if (values.has(name)) continue;
-    const def = assignedBindingOutsideBinders(ce, name, mode);
-    if (def === undefined || !('value' in def)) continue;
+export function coefficientValues(
+  formula: Expression,
+  names: Iterable<string>
+): {
+  definitions: ReadonlySet<object>;
+  valued: Expression | undefined;
+} {
+  const ce = formula.engine;
+  const coefficients = new Set(names);
+  const definitions = new Set<object>();
+  if (coefficients.size === 0) return { definitions, valued: undefined };
+
+  const library = ce.contextStack[0]?.lexicalScope;
+  let allNumbers = true;
+  // The value to put in place of a coefficient with the definition `def`.
+  const read = (
+    def: BoxedValueDefinition,
+    valueOf: () => Expression | undefined
+  ): Expression | undefined => {
     // A constant with a value provider is computed at the current precision:
     // it is not a coefficient with a value of its own.
-    if (def.value._hasValueProvider) return undefined;
-    const value = def.value.value;
-    if (value === undefined || value === null || !isNumber(value))
-      return undefined;
-    values.set(name, value);
-  }
-  return values.size === 0 ? undefined : values;
-}
+    const value = def._hasValueProvider ? undefined : valueOf();
+    if (!def._hasValueProvider) {
+      if (value === undefined || value === null) return undefined;
+      if (
+        isFunction(value, 'Function') ||
+        (isSymbol(value) && value.type.matches('function'))
+      )
+        return undefined;
+    }
+    definitions.add(def);
+    if (value !== undefined && isNumber(value)) return value;
+    allNumbers = false;
+    return undefined;
+  };
 
-/** Whether `withValueShield(ce, names, fn, mode)` hides a value. */
-export function shieldsValue(
-  ce: ComputeEngine,
-  names: Iterable<string>,
-  mode?: ShieldMode
-): boolean {
-  for (const name of names) {
-    const def = assignedBindingOutsideBinders(ce, name, mode);
-    if (def !== undefined && 'value' in def) return true;
+  const readSymbol = (
+    symbol: Expression & { symbol: string }
+  ): Expression | undefined => {
+    const def = valueDefinitionOfOccurrence(symbol);
+    if (def === undefined) return undefined;
+    if (def.isConstant) {
+      const constant = library?.bindings.get(symbol.symbol);
+      if (isValueDef(constant) && constant.value === def) return undefined;
+    }
+    return read(def, () => (symbol.isCanonical ? symbol.value : def.value));
+  };
+
+  // The value of each name, `undefined` for a name with no value.
+  const values = new Map<string, Expression | undefined>();
+  // The names whose occurrences do not all have the same value.
+  const mixed = new Set<string>();
+  const note = (name: string, value: Expression | undefined): void => {
+    if (!values.has(name)) values.set(name, value);
+    else {
+      const other = values.get(name);
+      if (value !== other && !(value && other?.isSame(value))) mixed.add(name);
+    }
+  };
+  const replaced = rewriteWithBinders(
+    formula,
+    (symbol, shadowed) => {
+      const name = symbol.symbol;
+      if (!coefficients.has(name) || shadowed?.has(name)) return symbol;
+      const value = readSymbol(symbol);
+      note(name, value);
+      return value ?? symbol;
+    },
+    undefined,
+    false,
+    undefined,
+    undefined,
+    // The variable of a `D`, a `Series` or an indefinite `Integrate`: the value
+    // of the node is a function of the variable of that name around the node.
+    (node, shadowed) => {
+      const home = node.localScope?.parent;
+      for (const name of (home && pointVariableNames(node)) ?? []) {
+        if (!coefficients.has(name) || shadowed?.has(name)) continue;
+        const def = pointDefinition(home!, name);
+        if (def === undefined || !('value' in def)) continue;
+        // `read()` does not request the value of a value provider.
+        if (def._hasValueProvider || def.value !== undefined)
+          note(
+            name,
+            read(def, () => def.value)
+          );
+      }
+      return undefined;
+    }
+  );
+  for (const name of coefficients) {
+    if (values.has(name)) continue;
+    const def = assignedBindingOutsideBinders(ce, name, 'formula');
+    if (isValueDef(def))
+      values.set(
+        name,
+        read(def.value, () => def.value.value)
+      );
   }
-  return false;
+  if (definitions.size === 0 || !allNumbers)
+    return { definitions, valued: undefined };
+
+  // `subs()` also takes the value of a `D`, a `Series` or an indefinite
+  // `Integrate` in a coefficient at the value of the coefficient.
+  const sameValue: Record<string, Expression> = {};
+  for (const [name, value] of values)
+    if (value !== undefined && !mixed.has(name)) sameValue[name] = value;
+  return {
+    definitions,
+    valued: (mixed.size > 0 ? replaced : formula).subs(sameValue),
+  };
 }
 
 /** The first binding of `name` up the current scope chain that is not the

@@ -35,10 +35,13 @@ import {
   isNonRealComplex,
   mergeTightestBounds,
   orderOfAssumedBound,
+  orderOfBoundBeside,
+  orderOfLowerAndUpper,
   readsRecordedParameter,
   relationFromChains,
   subjectOf,
 } from './constraint-subject.js';
+import { isHostFunctionDefinition } from './definition-guards.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
 import {
   isNumber,
@@ -58,6 +61,7 @@ import {
 import {
   isLibraryNothing,
   isLibraryOperator,
+  libraryFunction,
   isShadowedSymbol,
   shadowsLibraryName,
 } from '../library-shadowing.js';
@@ -469,9 +473,171 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
  * does. A function value also carries the locals of the call that made it,
  * which its tree does not show: two function values are the same only when
  * they read the same ones (`sameActivationRecords()`).
+ *
+ * A literal whose canonical form has another structure for the same source
+ * (`t => t + 1`, `{a: 1}`, `5 cm`) is the same as its value
+ * (`sameLiteralAndValue()`).
  */
 export function sameWritten(a: Expression, b: Expression): boolean {
   return same(a, b, undefined, undefined, 'written');
+}
+
+/**
+ * Compare the raw expression `raw` with the canonical expression `value`,
+ * when `raw` is one of the forms below, which canonicalization writes with
+ * another structure. `undefined` for any other pair: `same()` then compares
+ * the two nodes as they are.
+ *
+ * | `raw`                               | `value`                    |
+ * | ----------------------------------- | -------------------------- |
+ * | `Function(body, …)`                 | `Function(Block(body), …)` |
+ * | `Dictionary(KeyValuePair(k, v), …)` | a dictionary expression    |
+ * | `Quantity(5, "cm")`                 | `Quantity(5, cm)`          |
+ * | `Negate(Quantity(5, "cm"))`         | `Quantity(-5, cm)`         |
+ * | `Apply(Module(f), …)` (`std::f(…)`) | `f(…)`                     |
+ * | `Module(c)` (`std::c`)              | `c`                        |
+ *
+ * Only a raw expression and a canonical one are compared this way. Two raw
+ * expressions are compared as written, so `t => t + 1` and
+ * `t => do { t + 1 }` are different, although each is the same as its value.
+ */
+function sameLiteralAndValue(
+  raw: Expression,
+  value: Expression
+): boolean | undefined {
+  if (!isFunction(raw)) return undefined;
+
+  if (isDictionary(value)) {
+    if (raw.operator !== 'Dictionary') return undefined;
+    const entries = writtenEntries(raw.ops);
+    if (entries === undefined || entries.size !== value.keys.length)
+      return false;
+    for (const [key, x] of entries) {
+      const y = value.get(key);
+      if (y === undefined || !sameWritten(x, y)) return false;
+    }
+    return true;
+  }
+
+  if (isSymbol(value)) {
+    if (raw.operator !== 'Module' || raw.nops !== 1) return undefined;
+    const def = value.baseDefinition;
+    return (
+      isSymbol(raw.op1, value.symbol) &&
+      def !== undefined &&
+      isLibraryBinding(value, def)
+    );
+  }
+
+  if (!isFunction(value)) return undefined;
+
+  if (raw.operator === 'Function' && value.operator === 'Function') {
+    const block = value.op1;
+    if (
+      raw.op1.operator === 'Block' ||
+      !isFunction(block, 'Block') ||
+      block.nops !== 1
+    )
+      return undefined;
+    return (
+      sameActivationRecords(raw, value) &&
+      sameWritten(raw.op1, block.op1) &&
+      sameWrittenOperands(raw.ops.slice(1), value.ops.slice(1))
+    );
+  }
+
+  if (value.operator === 'Quantity' && isLibraryOperator(value))
+    return sameQuantityLiteral(raw, value.ops);
+
+  const call = qualifiedCall(raw);
+  if (call === undefined) return undefined;
+  if (call.name !== value.operator || !isLibraryOperator(value)) return false;
+  // The elements of `std::set(2, 1)` are not ordered.
+  if (
+    isUnorderedSet(call.name, call.ops) &&
+    isUnorderedSet(value.operator, value.ops)
+  )
+    return (
+      call.ops.length === value.nops &&
+      sameUnordered(call.ops, value.ops, undefined, undefined, 'written')
+    );
+  return sameWrittenOperands(call.ops, value.ops);
+}
+
+/** Are the operands `xs` and `ys` the same, pair by pair, as written? */
+function sameWrittenOperands(
+  xs: ReadonlyArray<Expression>,
+  ys: ReadonlyArray<Expression>
+): boolean {
+  return xs.length === ys.length && xs.every((x, i) => sameWritten(x, ys[i]));
+}
+
+/** The name and the operands of `Apply(Module(f), …)`, the call of a library
+ * function by its qualified name. A name of a file module (`Module(f, id)`)
+ * is not one. */
+function qualifiedCall(
+  x: Expression
+): { name: string; ops: ReadonlyArray<Expression> } | undefined {
+  if (!isFunction(x, 'Apply')) return undefined;
+  const callee = x.op1;
+  if (!isFunction(callee, 'Module') || callee.nops !== 1) return undefined;
+  if (!isSymbol(callee.op1)) return undefined;
+  return { name: callee.op1.symbol, ops: x.ops.slice(1) };
+}
+
+/** The entries of a raw `Dictionary` call by key, or `undefined` when an
+ * operand is not a key and a value (`Spread(d)`). The last entry of a key is
+ * kept, as `BoxedDictionary` does. */
+function writtenEntries(
+  ops: ReadonlyArray<Expression>
+): Map<string, Expression> | undefined {
+  const entries = new Map<string, Expression>();
+  for (const op of ops) {
+    if (!isFunction(op) || op.nops !== 2) return undefined;
+    if (!['KeyValuePair', 'Tuple', 'Pair'].includes(op.operator))
+      return undefined;
+    const key = op.op1;
+    if (isString(key)) entries.set(key.string, op.op2);
+    else if (isSymbol(key)) entries.set(key.symbol, op.op2);
+    else return undefined;
+  }
+  return entries;
+}
+
+/**
+ * `sameLiteralAndValue()` for the operands `value` of a canonical call of the
+ * library `Quantity`. The raw call has the unit as a string (`5 cm` is
+ * `Apply(Module(Quantity), 5, "cm")`), and the canonical one as a unit
+ * expression. The sign of `-5 cm` is outside the raw call and in the
+ * magnitude of the value.
+ */
+function sameQuantityLiteral(
+  raw: Expression,
+  value: ReadonlyArray<Expression>
+): boolean | undefined {
+  const negated = isFunction(raw, 'Negate') && raw.nops === 1;
+  const quantity = negated ? raw.op1 : raw;
+  const call = isFunction(quantity, 'Quantity')
+    ? { name: 'Quantity', ops: quantity.ops }
+    : qualifiedCall(quantity);
+  if (call?.name !== 'Quantity') return undefined;
+  if (call.ops.length !== 2 || value.length !== 2) return false;
+
+  let [magnitude, unit] = call.ops;
+  if (negated) {
+    if (!isNumber(magnitude)) return false;
+    magnitude = magnitude.neg();
+  }
+  if (!sameWritten(magnitude, value[0])) return false;
+
+  if (isString(unit)) {
+    // The `Quantity` handler reads the string and gives the unit expression.
+    const ce = unit.engine;
+    const q = libraryFunction(ce, 'Quantity', [ce.One, unit]);
+    if (!isFunction(q, 'Quantity') || q.nops !== 2) return false;
+    unit = q.op2;
+  }
+  return sameWritten(unit, value[1]);
 }
 
 /**
@@ -482,8 +648,8 @@ export function sameWritten(a: Expression, b: Expression): boolean {
  * - `'value'`: as for `false`, except inside a library quotation;
  * - `'heads'`: the binding of each call head only; symbols are compared by
  *   name (`sameNamesAndCallHeads()`);
- * - `'written'`: no binding, but the locals that a function value reads
- *   (`sameWritten()`);
+ * - `'written'`: no binding, but the locals that a function value reads; a
+ *   raw literal is the same as its canonical value (`sameWritten()`);
  * - `true`: no binding (`sameSyntactic()`).
  */
 type SameMode = boolean | 'heads' | 'value' | 'written';
@@ -629,6 +795,10 @@ function extendBinders(
  * necessity — is now an explicit mode (`sameSyntactic`) rather than an
  * implicit consequence of unboundness.
  *
+ * The `'written'` mode (`sameWritten()`) is reflexive and symmetric but not
+ * transitive: a value is the same as each raw literal that gives it, and two
+ * such literals can be different. It is not a key for a hash table.
+ *
  * `syntactic` selects the bindings that are compared ({@link SameMode}).
  */
 export function same(
@@ -650,6 +820,14 @@ export function same(
   // A mutable array is compared the same way, for the same reason.
   if (isObjectOrArray(a) || isObjectOrArray(b))
     return (a as Expression) === (b as Expression);
+
+  // The binder maps are not passed on: this mode does not read them.
+  if (syntactic === 'written' && a.isCanonical !== b.isCanonical) {
+    const result = a.isCanonical
+      ? sameLiteralAndValue(b, a)
+      : sameLiteralAndValue(a, b);
+    if (result !== undefined) return result;
+  }
 
   // A symbol is compared as a symbol, never as its value: exactly one operand
   // being a symbol falls through to the type-mismatch branches below and is
@@ -995,6 +1173,9 @@ function sameIntegerSequence(
  * Taking the first `same` element of the bucket is correct because `same` is
  * an equivalence relation: any two candidates that are `same` as one element
  * are `same` as each other, so the choice cannot prevent a later match.
+ *
+ * None of this holds in the `'written'` mode: when the elements do not all
+ * match by position, `sameUnorderedWritten()` compares them.
  */
 function sameUnordered(
   xs: ReadonlyArray<Expression>,
@@ -1008,6 +1189,7 @@ function sameUnordered(
   while (start < n && same(xs[start], ys[start], boundA, boundB, syntactic))
     start += 1;
   if (start === n) return true;
+  if (syntactic === 'written') return sameUnorderedWritten(xs, ys);
   const buckets = new Map<number, Expression[]>();
   for (let i = start; i < n; i++) {
     const y = ys[i];
@@ -1026,6 +1208,79 @@ function sameUnordered(
     bucket.pop();
   }
   return true;
+}
+
+/**
+ * `sameUnordered()` in the `'written'` mode, where a raw literal is the same
+ * as its canonical value (`sameLiteralAndValue()`). Two things differ from
+ * the other modes:
+ *
+ * - The two can have different hashes, so only numbers, strings and symbols
+ *   go in buckets by hash. The other elements share one bucket, where the
+ *   elements with the same hash are compared first.
+ * - One value can be the same as two raw literals that are different, so the
+ *   first match of an element can be the only match of a later one. An
+ *   element with no free match takes the match of another element when that
+ *   one has another match (an augmenting path of a bipartite matching). The
+ *   answer does not depend on the order of the elements.
+ */
+function sameUnorderedWritten(
+  xs: ReadonlyArray<Expression>,
+  ys: ReadonlyArray<Expression>
+): boolean {
+  const key = (x: Expression): number => {
+    // `std::pi` is the same as the symbol `Pi`.
+    if (isFunction(x, 'Module') && x.nops === 1) return x.op1.hash;
+    return isFunction(x) || isDictionary(x) ? 0 : x.hash;
+  };
+  const buckets = new Map<number, number[]>();
+  for (const [j, y] of ys.entries()) {
+    const bucket = buckets.get(key(y));
+    if (bucket === undefined) buckets.set(key(y), [j]);
+    else bucket.push(j);
+  }
+  // The current matching, by index: `matchOfX[i]` is the match in `ys` of
+  // `xs[i]`, and `matchOfY[j]` the match in `xs` of `ys[j]`.
+  const matchOfX: (number | undefined)[] = [];
+  const matchOfY: (number | undefined)[] = [];
+  const freeMatch = (x: Expression, bucket: number[], sameHash: boolean) =>
+    bucket.find(
+      (j) =>
+        matchOfY[j] === undefined &&
+        (ys[j].hash === x.hash) === sameHash &&
+        sameWritten(x, ys[j])
+    );
+  // The search is a loop, not a recursion: a path can be as long as the set.
+  const findMatch = (start: number): boolean => {
+    // For each element of `ys` that the search reached, the element of `xs`
+    // that can take it.
+    const takenBy = new Map<number, number>();
+    const queue = [start];
+    for (const i of queue) {
+      const x = xs[i];
+      const bucket = buckets.get(key(x)) ?? [];
+      let j = freeMatch(x, bucket, true) ?? freeMatch(x, bucket, false);
+      if (j === undefined) {
+        for (const k of bucket) {
+          if (takenBy.has(k) || !sameWritten(x, ys[k])) continue;
+          takenBy.set(k, i);
+          queue.push(matchOfY[k]!);
+        }
+        continue;
+      }
+      // Move each match along the path, back to `start`.
+      for (let taker: number | undefined = i; j !== undefined;) {
+        const previous: number | undefined = matchOfX[taker!];
+        matchOfX[taker!] = j;
+        matchOfY[j] = taker;
+        j = previous;
+        taker = j === undefined ? undefined : takenBy.get(j);
+      }
+      return true;
+    }
+    return false;
+  };
+  return xs.every((_, i) => findMatch(i));
 }
 
 /**
@@ -1280,6 +1535,7 @@ function eqImpl(
   // below. `aExact` and `bExact` are the operands before `.N()`, with an
   // integral replaced by its exact value (`operandForComparison()`).
   const aWritten = a;
+  const state = a.engine._semanticVersion;
   const { exact, value: aValue } = operandForComparison(a);
   // The number that a symbol holds is read before `inputB` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
@@ -1295,6 +1551,10 @@ function eqImpl(
     bWritten = bExact;
     ({ exact: bExact, value: b } = operandForComparison(bExact));
   }
+
+  const numbers = withNumbersOfImpureOperands(aExact, bExact, a, b, state);
+  if (numbers !== undefined)
+    return eqImpl(numbers[0], numbers[1], prover, withinTolerance);
 
   //
   // The second half of the object rule: an operand that only BECAME an object
@@ -1804,27 +2064,29 @@ function exactValuesDiffer(a: Expression, b: Expression): boolean {
  * read, so a comparison with a number and a sign getter agree: with
  * `p: integer<0..>`, `p ≥ 0` is `true`, as `p.isNonNegative` is.
  *
- * The bounds of the type are apart from the others, because a double beside a
- * decimal bound is read in two ways: the double `0.1` is a member of
- * `real<..0.1>`, but it is above the decimal `0.1` of an assumption
- * (`exactCompareNumbers()` and `orderOfAssumedBound()`).
+ * The tightest bound of each side wins.
  */
-function symbolBounds(x: Expression & { symbol: string }): SymbolBounds {
+function symbolBounds(x: Expression & { symbol: string }): IntervalBounds {
   const ce = x.engine;
-  const fromFacts = factsAreAbout(x)
+  const bounds = factsAreAbout(x)
     ? getInequalityBoundsFromAssumptions(ce, x.symbol)
     : {};
-  const fromType: IntervalBounds = {};
   const range = intervalOfType(x.type.type);
   if (range !== undefined) {
+    const fromType: IntervalBounds = {};
     if (Number.isFinite(range.lo)) {
-      fromType.lower = boundOfType(ce, range.lo);
       fromType.lowerStrict = range.loOpen === true;
+      fromType.lower = range.loOpen
+        ? decimalOfTypeBound(ce, range.lo)
+        : outermostOfTypeBound(ce, range.lo, 'lower');
     }
     if (Number.isFinite(range.hi)) {
-      fromType.upper = boundOfType(ce, range.hi);
       fromType.upperStrict = range.hiOpen === true;
+      fromType.upper = range.hiOpen
+        ? decimalOfTypeBound(ce, range.hi)
+        : outermostOfTypeBound(ce, range.hi, 'upper');
     }
+    mergeTightestBounds(bounds, fromType);
   }
   const s = x.sgn;
   const fromSign: IntervalBounds = {};
@@ -1836,17 +2098,9 @@ function symbolBounds(x: Expression & { symbol: string }): SymbolBounds {
     fromSign.upper = ce.Zero;
     fromSign.upperStrict = s === 'negative';
   }
-  mergeTightestBounds(fromFacts, fromSign);
-  return { fromFacts, fromType };
+  mergeTightestBounds(bounds, fromSign);
+  return bounds;
 }
-
-/** The bounds of a symbol: see `symbolBounds()`. */
-type SymbolBounds = {
-  /** The bounds of the assumptions and of the sign. */
-  fromFacts: IntervalBounds;
-  /** The bounds of the range of the type. */
-  fromType: IntervalBounds;
-};
 
 type BoundRelation = '<' | '<=' | '=' | '>=' | '>';
 
@@ -1854,78 +2108,54 @@ type BoundRelation = '<' | '<=' | '=' | '>=' | '>';
  * Whether the bounds contradict each other (`x ≥ 0` and `x < 0`): no value
  * is within them, so they must not decide a comparison.
  */
-function admitsNoValue({ fromFacts, fromType }: SymbolBounds): boolean {
-  const excludes = (
-    { lower, lowerStrict }: IntervalBounds,
-    { upper, upperStrict }: IntervalBounds,
-    orderOf = exactCompareNumbers
-  ): boolean => {
-    if (lower === undefined || upper === undefined) return false;
-    const width = orderOf(lower, upper);
-    return (
-      width === 1 ||
-      (width === 0 && (lowerStrict === true || upperStrict === true))
-    );
-  };
+function admitsNoValue(bounds: IntervalBounds): boolean {
+  if (bounds.lower === undefined || bounds.upper === undefined) return false;
+  const width = orderOfLowerAndUpper(bounds.lower, bounds.upper);
   return (
-    excludes(fromFacts, fromFacts, orderOfAssumedBound) ||
-    excludes(fromFacts, fromType) ||
-    excludes(fromType, fromFacts) ||
-    excludes(fromType, fromType)
+    width === 1 ||
+    (width === 0 &&
+      (bounds.lowerStrict === true || bounds.upperStrict === true))
   );
 }
 
 /**
- * The relation that two relations of the same operands prove together: a
- * strict one or an equality is final, and `≥` with `≤` is an equality. The two
- * must not contradict each other (`admitsNoValue()`).
+ * An end of a type range as a number expression. A range holds doubles, and
+ * the end is the number that the shortest digits of the double spell
+ * (`real<0.1..>` starts at the decimal `0.1`): an exact integer, or else a big
+ * decimal, which is ordered exactly against a rational such as `1/10`. At
+ * machine precision, a number that is not a safe integer is a double.
+ *
+ * It is the bound that an open end proves. The values that a type with an open
+ * end admits are all beyond it: a decimal is compared with these digits, and a
+ * double must be beyond the double of the end.
  */
-function bothRelations(
-  r: BoundRelation | undefined,
-  s: BoundRelation | undefined
-): BoundRelation | undefined {
-  if (r === undefined || r === s) return s;
-  if (s === undefined) return r;
-  if (r === '<' || r === '>' || r === '=') return r;
-  if (s === '<' || s === '>' || s === '=') return s;
-  return '=';
-}
-
-/**
- * The relation of two symbols that their bounds entail (`compareBounds()`),
- * or `undefined`. It is never an equality: with `x` and `y` of the type
- * `real<..0.1>` and at least the decimal `0.1`, one can be the double `0.1` and
- * the other the decimal.
- */
-function relationOfSymbolBounds(
-  a: SymbolBounds,
-  b: SymbolBounds
-): BoundRelation | undefined {
-  if (admitsNoValue(a) || admitsNoValue(b)) return undefined;
-  const relations = [
-    compareBounds(a.fromFacts, b.fromFacts, orderOfAssumedBound),
-    compareBounds(a.fromFacts, b.fromType, exactCompareNumbers),
-    compareBounds(a.fromType, b.fromFacts, exactCompareNumbers),
-    compareBounds(a.fromType, b.fromType, exactCompareNumbers),
-  ];
-  return (
-    relations.find((r) => r === '<' || r === '>') ??
-    relations.find((r) => r !== undefined)
-  );
-}
-
-/**
- * A bound of a type range as a number expression. A range holds doubles,
- * and a type reads a double as the decimal its shortest form spells
- * (`real<0.1..>` starts at the decimal `0.1`, not at the double nearest to
- * it). So an integer bound is an exact integer, and any other bound is the
- * big decimal of that shortest form, which `exactCompareNumbers` orders
- * exactly against an exact rational such as `1/10`.
- */
-function boundOfType(ce: Expression['engine'], v: number): Expression {
+function decimalOfTypeBound(ce: Expression['engine'], v: number): Expression {
   return Number.isInteger(v)
     ? ce.number(v)
     : ce.number(new BigDecimal(v.toString()));
+}
+
+/**
+ * The bound that a closed end `v` of a type range proves. The type admits both
+ * the decimal of the shortest digits of `v` and the double `v` itself, whose
+ * values are not the same: above machine precision, the double `0.1` is above
+ * the decimal `0.1`, and the double `0.3` is below the decimal `0.3`. So the
+ * bound is the smaller of the two for a lower end, and the larger for an upper
+ * end: `real<..0.1>` proves that a value is at most the double `0.1`, but not
+ * that it is at most the decimal.
+ */
+function outermostOfTypeBound(
+  ce: Expression['engine'],
+  v: number,
+  side: 'lower' | 'upper'
+): Expression {
+  const decimal = decimalOfTypeBound(ce, v);
+  if (Number.isSafeInteger(v)) return decimal;
+  const double = ce.number(new MachineNumericValue(v));
+  const order =
+    orderOfDoubleAndDecimal(double, decimal) ??
+    exactCompareNumbers(double, decimal);
+  return order === (side === 'lower' ? -1 : 1) ? double : decimal;
 }
 
 /**
@@ -1942,43 +2172,22 @@ function relationFromSymbolBounds(
 ): BoundRelation | undefined {
   const bounds = symbolBounds(x);
   if (admitsNoValue(bounds)) return undefined;
-  return relationWithinBounds(
-    { ...bounds, fromFacts: boundsBeside(bounds.fromFacts, k) },
-    (bound, source) =>
-      source === 'type'
-        ? exactCompareNumbers(bound, k)
-        : orderOfAssumedBound(bound, k)
+  return relationWithinBounds(boundsBeside(bounds, k), (bound) =>
+    orderOfAssumedBound(bound, k)
   );
 }
 
 /** The relation to a number of a value within `bounds`, where `orderOf` gives
- * the order of a bound against that number. */
+ * the order of a bound, the lower or the upper one, against that number. */
 function relationWithinBounds(
-  { fromFacts, fromType }: SymbolBounds,
+  bounds: IntervalBounds,
   orderOf: (
     bound: Expression,
-    source: 'facts' | 'type'
+    side: 'lower' | 'upper'
   ) => -1 | 0 | 1 | undefined
 ): BoundRelation | undefined {
-  const relationFrom = (bounds: IntervalBounds, source: 'facts' | 'type') =>
-    relationFromBoundOrders(
-      bounds,
-      bounds.lower && orderOf(bounds.lower, source),
-      bounds.upper && orderOf(bounds.upper, source)
-    );
-  return bothRelations(
-    relationFrom(fromFacts, 'facts'),
-    relationFrom(fromType, 'type')
-  );
-}
-
-/** The relation to `k` of a value within `bounds`, where `lower` and `upper`
- * are the orders of the two bounds against `k`. */
-function relationFromBoundOrders(
-  bounds: IntervalBounds,
-  lower: -1 | 0 | 1 | undefined,
-  upper: -1 | 0 | 1 | undefined
-): BoundRelation | undefined {
+  const lower = bounds.lower && orderOf(bounds.lower, 'lower');
+  const upper = bounds.upper && orderOf(bounds.upper, 'upper');
   if (lower === 1 || (lower === 0 && bounds.lowerStrict === true)) return '>';
   if (upper === -1 || (upper === 0 && bounds.upperStrict === true)) return '<';
   if (lower === 0 && upper === 0) return '=';
@@ -2013,22 +2222,16 @@ function relationAcrossBound(
   value: Expression
 ): { relation: BoundRelation | undefined } | undefined {
   if (!isNumber(value) || written === value) return undefined;
-  let bounds: SymbolBounds;
+  let bounds: IntervalBounds;
   if (isSymbol(x)) bounds = symbolBounds(x);
   else {
     const subject = subjectOf(x);
     if (subject === undefined || !factsAreAboutSubject(x)) return undefined;
-    bounds = {
-      fromFacts: getInequalityBoundsFromAssumptions(x.engine, subject),
-      fromType: {},
-    };
+    bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
-  const orderOf = (bound: Expression, source: 'facts' | 'type') => {
-    const rounded =
-      source === 'type'
-        ? exactCompareNumbers(bound, value)
-        : orderOfAssumedBound(bound, value);
+  const orderOf = (bound: Expression, side: 'lower' | 'upper') => {
+    const rounded = orderOfBoundBeside(bound, value, side);
     if (
       !isExactRealLiteral(bound) ||
       (!isExactRealLiteral(written) &&
@@ -2048,9 +2251,8 @@ function relationAcrossBound(
   // `y ≤ 1/10`, `y` can be an exact number just below `1/10`.
   const exact = exactRealValueOf(written);
   if (exact !== undefined) {
-    const fromFacts = boundsBeside(bounds.fromFacts, exact);
-    if (fromFacts !== bounds.fromFacts)
-      relation = relationWithinBounds({ ...bounds, fromFacts }, orderOf);
+    const beside = boundsBeside(bounds, exact);
+    if (beside !== bounds) relation = relationWithinBounds(beside, orderOf);
   }
   return { relation: admitsNoValue(bounds) ? undefined : relation };
 }
@@ -2598,7 +2800,9 @@ function cmpWithTolerance(
 
     let rel: BoundRelation | undefined = undefined;
     if (typeof b !== 'number' && isSymbol(b)) {
-      rel = relationOfSymbolBounds(symbolBounds(a), symbolBounds(b));
+      const ba = symbolBounds(a);
+      const bb = symbolBounds(b);
+      if (!admitsNoValue(ba) && !admitsNoValue(bb)) rel = compareBounds(ba, bb);
     } else if (isNumber(b) && !b.isComplex) {
       // Only compare against a provably real number (a complex value is
       // unordered and its bounds relationship is indeterminate).
@@ -3683,10 +3887,20 @@ function orderByValue(
   // The number that the symbol `a` holds is read before `b` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
   a = heldNumber(a) ?? a;
+  const state = a.engine._semanticVersion;
   const aN = a.N();
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
   if (aN.isNaN === true || bN.isNaN === true) return undefined;
+  // Only `cmp()` with no tolerance argument gives a `tolerance` of 0 without
+  // `strict`.
+  if (!strict && tolerance === 0) {
+    const numbers = withNumbersOfImpureOperands(a, b, aN, bN, state);
+    if (numbers !== undefined) {
+      const order = cmp(numbers[0], numbers[1]);
+      if (order === '<' || order === '=' || order === '>') return order;
+    }
+  }
   // An operand whose computed value is a machine double, beside an exact
   // operand (`EnclosureUpper(X)` and `14/15`): the exact operand is read as
   // written, not after `.N()`.
@@ -4634,6 +4848,83 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
     return undefined;
   if (isExactConstantExpression(x) || !hasOnlyExactValues(x)) return undefined;
   return exactRealValueOf(x);
+}
+
+/**
+ * The operands `a` and `b`, with each one that is not pure replaced by its
+ * numeric value, `x` or `y` (from `.N()`). `undefined` when a value is not a
+ * finite real number, when the values are not close (`agreeWithinTolerance()`: they
+ * then decide the comparison), and when neither operand is an impure call of a
+ * host function that returned an exact number (`isHostCall()`).
+ *
+ * The exact order of two close values evaluates the operands again, and an
+ * impure call must run only once: with `h` impure, `h(1)` whose value is the
+ * exact number 1 is compared with `√(1 + 10⁻³⁰)` as the number 1 is. The value
+ * of another impure expression can be a rounding, also when it is an integer
+ * (`h(1) · tanh(60)` is 1), so it does not show that the value is exact.
+ *
+ * `state` is the `_semanticVersion` of the engine before the evaluation of `a`
+ * and `b`. When an evaluation changed it, a variable can have another value
+ * now. The result is then `undefined` for an `a` that would be evaluated
+ * again, unless it is an exact constant, and for a host call that does not
+ * have constant operands only.
+ */
+function withNumbersOfImpureOperands(
+  a: Expression,
+  b: Expression,
+  x: Expression,
+  y: Expression,
+  state: number
+): [Expression, Expression] | undefined {
+  if (!isNumber(x) || !isNumber(y)) return undefined;
+  if (!x.isFinite || !y.isFinite) return undefined;
+  if (x.isComplex || y.isComplex) return undefined;
+  const changed = a.engine._semanticVersion !== state;
+  const isExactCallA = x.isExact && isHostCall(a, changed);
+  const isExactCallB = y.isExact && isHostCall(b, changed);
+  if (!isExactCallA && !isExactCallB) return undefined;
+  if (!agreeWithinTolerance(x, y)) return undefined;
+  // The purity of an operand is a walk of the expression, so it is read last.
+  const isImpure = (operand: Expression) =>
+    !isNumber(operand) && !isTransitivelyPure(operand);
+  if (!(isExactCallA && isImpure(a)) && !(isExactCallB && isImpure(b)))
+    return undefined;
+  if (isImpure(a)) a = x;
+  else if (
+    changed &&
+    !isNumber(a) &&
+    !(isExactConstantExpression(a) && isExactOperand(a))
+  )
+    return undefined;
+  return [a, isImpure(b) ? y : b];
+}
+
+/**
+ * True when `x` is a call of a function of the host
+ * (`isHostFunctionDefinition()`), or a symbol that holds one, and `.N()` gives
+ * the function the exact values of its operands. A number that such a call
+ * returns is not rounded. `h(tanh(60))` is refused: under `.N()`, the operand
+ * is the rounded number 1. The operands are read and not evaluated, because an
+ * exact evaluation can be slow: each one is a string, a number that `.N()`
+ * keeps, a symbol that holds one, or such a call. With `changed`, a symbol can
+ * have another value than during the call, and is refused.
+ */
+function isHostCall(x: Expression, changed: boolean): boolean {
+  if (isSymbol(x)) {
+    const value = changed ? undefined : x.value;
+    return (
+      value !== undefined && isFunction(value) && isHostCall(value, changed)
+    );
+  }
+  return (
+    isFunction(x) &&
+    isHostFunctionDefinition(x.operatorDefinition) &&
+    x.ops.every((op) => {
+      if (isString(op) || isHostCall(op, changed)) return true;
+      const v = changed && isSymbol(op) ? undefined : heldNumber(op);
+      return v !== undefined && v.N().isSame(v);
+    })
+  );
 }
 
 /**

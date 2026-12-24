@@ -18,14 +18,20 @@ import {
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
-import { isLibraryOperator, libraryFn } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFn,
+  libraryFunction,
+} from '../library-shadowing.js';
 import { bignumPreferred } from '../boxed-expression/utils.js';
 import {
   affineMagnitude,
   boxedToUnitExpression,
   canonicalUnit,
   canonicalUnitFromFactorMap,
+  complexFromParts,
   decodedUnit,
+  partOf,
   isExactConversion,
   exactLinearFactor,
   rationalFactor,
@@ -41,6 +47,7 @@ import {
   areCompatibleUnits,
   unitConversionCoefficients,
   convertCompoundUnit,
+  differenceUnit,
   dimensionsEqual,
   isDimensionless,
   logarithmicExponent,
@@ -120,6 +127,46 @@ function convertMagnitude(
   approximateSum: boolean
 ): Expression | undefined {
   if (opSymbol && opSymbol === targetSymbol) return mag;
+  // The two parts of a complex float are converted as two real magnitudes. The
+  // offset of a temperature unit applies to the real part only. When a part is
+  // out of the range of a double, the value is converted as a whole below.
+  if (
+    isNumber(mag) &&
+    mag.isComplex &&
+    mag.isFinite === true &&
+    hasFloatOperand([mag]) &&
+    opUE &&
+    targetUE
+  ) {
+    const convert = (
+      part: Expression,
+      from: UnitExpression,
+      to: UnitExpression
+    ): Expression | undefined => {
+      // At machine precision, a sum of real floats converts them numerically
+      if (!bignumPreferred(ce)) {
+        const x = convertCompoundUnit(part.re, from, to);
+        return x === null ? undefined : asFloat(ce.number(x));
+      }
+      return convertMagnitude(
+        ce,
+        part,
+        typeof from === 'string' ? from : null,
+        from,
+        typeof to === 'string' ? to : null,
+        to,
+        approximateSum
+      );
+    };
+    const re = convert(partOf(mag, 'Real'), opUE, targetUE);
+    const im = convert(
+      partOf(mag, 'Imaginary'),
+      differenceUnit(opUE),
+      differenceUnit(targetUE)
+    );
+    const magnitude = re && im && complexFromParts(mag, re, im);
+    if (magnitude) return magnitude;
+  }
   if (opUE && targetUE) {
     const factor = exactLinearFactor(mag, opUE, targetUE);
     if (factor) {
@@ -147,13 +194,16 @@ function convertMagnitude(
     if (map !== null) {
       const factor = [ce.number(map.factor)];
       if (map.piPower !== 0)
-        factor.push(ce.function('Power', [ce.Pi, ce.number(map.piPower)]));
-      return ce
-        .function('Add', [
-          ce.function('Multiply', [...factor, mag]),
-          ce.number(map.offset),
-        ])
-        .N();
+        factor.push(
+          libraryFunction<Expression>(ce, 'Power', [
+            ce.Pi,
+            ce.number(map.piPower),
+          ])
+        );
+      return libraryFunction<Expression>(ce, 'Add', [
+        libraryFunction<Expression>(ce, 'Multiply', [...factor, mag]),
+        ce.number(map.offset),
+      ]).N();
     }
   }
   // The conversion is numeric only when it is not exact, so the result is a

@@ -27,6 +27,7 @@ export {
   logarithmicExponent,
   compatibleUnitKinds,
   isTemperatureInterval,
+  differenceUnit,
   unitCancellationKey,
   flattenUnitFactors,
   cancelUnitFactors,

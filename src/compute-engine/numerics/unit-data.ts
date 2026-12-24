@@ -478,6 +478,18 @@ function holdsTemperatureInterval(unit: UnitExpression): boolean {
   return unit.slice(1).some((u) => holdsTemperatureInterval(u));
 }
 
+/**
+ * The unit of a difference of two readings in `unit`: `deltaK` for `degC`,
+ * `deltaF` for `degF`, and `unit` itself for a unit with no offset. A
+ * conversion between two such units has the factor of the conversion between
+ * the readings, and no offset.
+ */
+export function differenceUnit(unit: UnitExpression): UnitExpression {
+  if (unit === 'degC') return 'deltaK';
+  if (unit === 'degF') return 'deltaF';
+  return unit;
+}
+
 /** Additional conditions for conversion after matching dimensions.
  * Kelvin works on both scales. Offsets apply only to standalone readings.
  */

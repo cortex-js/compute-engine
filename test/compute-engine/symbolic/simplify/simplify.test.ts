@@ -3741,6 +3741,164 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
         'x - 2 == 0'
       );
     });
+
+    // CE-4489: the declared type of `p` admits a number and another value,
+    // which `p` can get after the simplification.
+    test.each([
+      ['any', ['Tuple', 0, 0]],
+      ['value', ['Tuple', 0, 0]],
+      ['number | tuple<number, number>', ['Tuple', 0, 0]],
+      ['any', ['List', 0, 0]],
+      ['number | list<number>', ['List', 0, 0]],
+      ['broadcastable<number>', ['List', 0, 0]],
+    ])('a name declared %s that gets the value %j later', (type, value) => {
+      const ce = new ComputeEngine();
+      ce.declare('p', type);
+      const e = ce.box(['Equal', ['Multiply', 3, 'p'], ['Multiply', 2, 'p']]);
+      const s = e.simplify();
+      const ne = ce.box([
+        'NotEqual',
+        ['Multiply', 3, 'p'],
+        ['Multiply', 2, 'p'],
+      ]);
+      const sne = ne.simplify();
+      expect(s.toString()).toBe('3p == 2p');
+      ce.assign('p', ce.box(value as any));
+      expect(e.evaluate().symbol).toBe('True');
+      expect(s.evaluate().symbol).toBe('True');
+      expect(ne.evaluate().symbol).toBe('False');
+      expect(sne.evaluate().symbol).toBe('False');
+    });
+
+    // The operators between the equation and the name do not hide its type:
+    // an integral is typed `number` and is a point when `p` is.
+    test.each([
+      [['Sin', 'p']],
+      [['D', ['Multiply', 'p', 'x'], 'x']],
+      [['Integrate', ['Multiply', 'p', 'x'], ['Limits', 'x', 0, 1]]],
+      [['First', 'q']],
+      [['Expand', 'p']],
+    ])('%j, with p declared any and q declared list<any>', (term) => {
+      const ce = new ComputeEngine();
+      ce.declare('p', 'any');
+      ce.declare('q', 'list<any>');
+      const e = ce.box([
+        'Equal',
+        ['Multiply', 3, term],
+        ['Multiply', 2, term],
+      ] as any);
+      const s = e.simplify();
+      ce.assign('p', ce.box(['Tuple', 0, 0]));
+      ce.assign('q', ce.box(['List', ['Tuple', 0, 0]]));
+      expect(e.evaluate().symbol).toBe('True');
+      expect(s.evaluate().symbol).toBe('True');
+    });
+
+    // No declared type here admits a number, but the term does.
+    test.each([
+      ['tuple<number, number>', ['If', ['Less', 'c', 1], 'p', 2]],
+      ['tuple<number, number>', ['Limit', ['Multiply', 'p', 'x'], 1]],
+      ['tuple<number, number>', ['Reduce', ['List', 'p', 'p'], 'Add']],
+      ['list<tuple<number, number>>', ['Sum', 'p']],
+      ['list<unknown>', ['First', 'p']],
+      ['list<number> | list<tuple<number, number>>', ['First', 'p']],
+    ])('with p declared %s, the term %j', (type, term) => {
+      const ce = new ComputeEngine();
+      ce.declare('p', type);
+      ce.declare('c', 'integer');
+      const e = ce.box([
+        'Equal',
+        ['Multiply', 3, term],
+        ['Multiply', 2, term],
+      ] as any);
+      const s = e.simplify();
+      const point = ['Tuple', 0, 0];
+      ce.assign('c', 0);
+      ce.assign(
+        'p',
+        ce.box(
+          (type.startsWith('list') ? ['List', point, point] : point) as any
+        )
+      );
+      expect(e.evaluate().symbol).toBe('True');
+      expect(s.evaluate().symbol).toBe('True');
+    });
+
+    test('a call of a function whose declared result can be a point', () => {
+      const ce = new ComputeEngine();
+      ce.declare('f', '(number) -> any');
+      ce.declare('g', '(number) -> unknown');
+      // An element-wise function of the host.
+      ce.declare('k', {
+        signature: '(broadcastable<real>) -> any',
+        evaluate: (_ops, { engine }) => engine.box(['Tuple', 0, 0]),
+      });
+      const equations = ['f', 'g', 'k'].map((name) =>
+        ce.box([
+          'Equal',
+          ['Multiply', 3, [name, 1]],
+          ['Multiply', 2, [name, 1]],
+        ])
+      );
+      const simplified = equations.map((e) => e.simplify());
+      ce.assign('f', ce.parse('t \\mapsto (0, 0)'));
+      ce.assign('g', ce.parse('t \\mapsto (0, 0)'));
+      expect(equations.map((e) => e.evaluate().symbol)).toEqual(
+        Array(3).fill('True')
+      );
+      expect(simplified.map((e) => e.evaluate().symbol)).toEqual(
+        Array(3).fill('True')
+      );
+    });
+
+    test('a branch that calls a function whose declared result is a point', () => {
+      const ce = new ComputeEngine();
+      ce.declare('f', '(number) -> tuple<number, number>');
+      ce.declare('c', 'integer');
+      const term = ['If', ['Less', 'c', 1], ['f', 'c'], 2];
+      const e = ce.box([
+        'Equal',
+        ['Multiply', 3, term],
+        ['Multiply', 2, term],
+      ] as any);
+      const s = e.simplify();
+      ce.assign('f', ce.parse('t \\mapsto (0, 0)'));
+      ce.assign('c', 0);
+      expect(e.evaluate().symbol).toBe('True');
+      expect(s.evaluate().symbol).toBe('True');
+    });
+
+    // A name with no declared type is read as a number, and so is the call of
+    // a function that is not declared. The sum of a list of numbers and the
+    // `Boole` of a boolean are numbers.
+    test.each([
+      ['p'],
+      ['r'],
+      [['h', 'x']],
+      [['Sum', 'L']],
+      [['Sum', ['h', 'k'], ['Limits', 'k', 1, 'n']]],
+      [['Boole', 'b']],
+      [['Sum', 's']],
+      [['Mean', 's']],
+      [['Length', 'A']],
+      [['Sum', ['At', 'L', 'k'], ['Limits', 'k', 1, 'n']]],
+      [['If', ['Less', 'r', 1], ['At', 'L', 1], 'x']],
+      [['Limit', ['Multiply', 'x', ['At', 'L', 1]], 1]],
+      [['First', ['List', 'u', 'v']]],
+      [['Expand', 'x']],
+    ])('the term %j is read as a number', (term) => {
+      const ce = new ComputeEngine();
+      ce.declare('r', 'real');
+      ce.declare('b', 'boolean');
+      ce.declare('L', 'list<number>');
+      ce.declare('A', 'list<any>');
+      expect(
+        ce
+          .box(['Equal', ['Add', 'y', term], ['Add', 2, term]] as any)
+          .simplify()
+          .toString()
+      ).toBe('y - 2 == 0');
+    });
   });
 
   test('Factor of a relation between two zeros keeps the zeros', () => {

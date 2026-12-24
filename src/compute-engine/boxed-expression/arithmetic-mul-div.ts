@@ -23,7 +23,7 @@ import {
   packTensor,
   tensorCellExpression,
 } from './tensor-view.js';
-import { computeWithCallCells } from './call-cells.js';
+import { computeWithCallCells, hasCellsOfUnknownRank } from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
 import {
   bigFloatBroadcast,
@@ -161,6 +161,7 @@ import {
   isConstantThatMayBeZero,
   isNeverFinite,
   isProvablyNonZeroNumerator,
+  mayEvaluateToNonFinite,
 } from './maybe-zero.js';
 
 /** The operand types a product accepts: a number, an indexed collection of
@@ -3234,6 +3235,16 @@ export function canonicalMultiply(
           )
         ) {
           if (nonNumeric.some((x) => isNeverFinite(x))) return ce.NaN;
+          // A factor whose evaluation can give an infinity keeps the product,
+          // as `Multiply(0, k(0))` with one exact factor does: with `k(z)` a
+          // function of the host that returns `1/z`, `2·0·k(0)` is `NaN`, and
+          // a limit that substitutes 0 in `2·z·k(z)` reads that value.
+          if (nonNumeric.some(mayEvaluateToNonFinite))
+            return libraryFn(
+              ce,
+              'Multiply',
+              sortProductOperands([ce.Zero, ...nonNumeric])
+            );
           return product.isExact ? ce.Zero : ce.number(product);
         }
       }
@@ -4195,13 +4206,25 @@ function foldNumbersAsN(
     if (!isNumber(folded)) return xs;
     numbers = [folded, ...numbers.filter((x) => !exact.includes(x))];
   }
-  // `Product` keeps the magnitude of an exact number that a double cannot
-  // hold: `10²⁰⁰·10²⁰⁰·(√2/10⁴⁰⁰)·x` is `1.41…·x`.
+  // With an exact number that a double cannot hold, the numbers are multiplied
+  // as big decimals: in `10⁻²⁰⁰·10⁻²⁰⁰·10⁻¹⁰·180!`, the double of the partial
+  // product `10⁻¹⁰·180!` is infinite. When a double cannot hold the product
+  // either, or when another factor holds a number, the numbers stay separate:
+  // `Product` keeps the magnitude of an exact number, so
+  // `10⁻¹⁰⁰·180!·(10⁻³⁰⁰/x)·(10⁻²⁰⁰/y)` does not go through `10⁻⁵⁰⁰`.
   if (
     exact.some(isExactOutOfDoubleRange) ||
     numbers.some(isExactOutOfDoubleRange)
-  )
-    return xs;
+  ) {
+    if (xs.some(holdsNumberFactor)) return xs;
+    const product = foldThroughOutOfRangePartialProduct(
+      xs[0].engine,
+      numbers,
+      true
+    );
+    if (product === undefined) return xs;
+    return [product, ...xs.filter((x) => !isNumber(x))];
+  }
   if (count === xs.length) return [mulNEvaluated(xs)];
   const others = xs.filter((x) => !isNumber(x));
   if (!numbers.some(isExactGaussianRationalLiteral))
@@ -4218,6 +4241,18 @@ export function isExactOutOfDoubleRange(x: Expression): boolean {
   if (!isNumber(x) || !x.isExact || x.isSame(0)) return false;
   const size = Math.max(Math.abs(x.re), Math.abs(x.im));
   return isOutsideNormalDoubleRange(size);
+}
+
+/**
+ * Whether `x` is a product or a quotient with a number other than 1 among its
+ * factors, such as `10⁻³⁰/x`, `2x` or `1/(10¹⁰⁰·x)`.
+ */
+function holdsNumberFactor(x: Expression): boolean {
+  return (
+    isFunction(x) &&
+    (x.operator === 'Multiply' || x.operator === 'Divide') &&
+    x.ops.some((op) => (isNumber(op) ? !op.isSame(1) : holdsNumberFactor(op)))
+  );
 }
 
 /**
@@ -4888,6 +4923,27 @@ export function mulNEvaluated(
     if (xs.some((x) => isTuple(x)) && !hasUnresolvedTupleCofactor(xs))
       return mulTuples(ce, xs, true);
   }
+  // At machine precision, beside a factor that is not a number literal, an
+  // exact number that a double cannot hold (the numeric value of `180!`) is
+  // multiplied with the other numbers from its exact value. When a double
+  // cannot hold the coefficient, or when another factor holds a number, the
+  // numbers stay separate: another factor can bring the product back in the
+  // range, as in `2.5·180!·(10⁻³⁰/x)` (see `foldNumbersAsN()`).
+  const hasLargeExact =
+    !bignumPreferred(ce) &&
+    xs.some(isExactOutOfDoubleRange) &&
+    !xs.every((x) => isNumber(x));
+  if (hasLargeExact && !xs.some(holdsNumberFactor)) {
+    const coefficient = foldThroughOutOfRangePartialProduct(
+      ce,
+      xs.flatMap((x, i) => (isNumber(x) ? [exactFactors[i] ?? x] : [])),
+      true
+    );
+    if (coefficient !== undefined) {
+      xs = [coefficient, ...xs.filter((x) => !isNumber(x))];
+      exactFactors = xs.map(() => undefined);
+    }
+  }
   // Beside a factor that is not a number literal, the number factors are
   // first folded into one float coefficient by the route of a product of
   // number literals, which keeps each exact rational literal exact (see the
@@ -4911,7 +4967,16 @@ export function mulNEvaluated(
         numberAt.map((i) => exactFactors[i] ?? xs[i]),
         numberAt.map((i) => exactFactors[i] === undefined)
       );
-      xs = [coefficient, ...xs.filter((x) => !isNumber(x))];
+      // Beside an exact number that a double cannot hold, the numbers stay
+      // separate when the coefficient of finite factors that are not 0 is
+      // outside the double range: `3·180!·(x/10¹⁰⁰)` is `6.02…e229·x`.
+      const separate =
+        hasLargeExact &&
+        isOutsideNormalDoubleRange(
+          Math.max(Math.abs(coefficient.re), Math.abs(coefficient.im))
+        ) &&
+        xs.every((x) => !isNumber(x) || (x.isFinite === true && !x.isSame(0)));
+      if (!separate) xs = [coefficient, ...xs.filter((x) => !isNumber(x))];
       exactFactors = xs.map(() => undefined);
     }
   }
@@ -5018,14 +5083,22 @@ export function mulNEvaluated(
  *
  * A complex factor is multiplied with the big decimals of its two parts
  * (`bigComplexProduct()`), so no partial product is rounded to a double
- * either; the test reads its modulus. A factor that is 0, or whose real or
- * imaginary part is not finite, gives `undefined`: its 0, ±∞ or NaN is then
- * the value of the product. The test costs one double product for each
- * factor.
+ * either; the test reads its modulus. An exact factor that a double cannot
+ * hold is multiplied from its exact value: the numeric value of `180!` is an
+ * exact integer, whose double is infinite. Any other factor that is 0, or
+ * whose real or imaginary part is not finite, gives `undefined`: its 0, ±∞
+ * or NaN is then the value of the product. The test costs one double product
+ * for each factor.
+ *
+ * With `inRange`, the result is `undefined` when a real or imaginary part of
+ * the product is not 0 and is outside the normal double range. Use it for a
+ * product that is multiplied by more factors: rounded to ±∞, 0 or a subnormal
+ * double, the part would give a wrong final product.
  */
 function foldThroughOutOfRangePartialProduct(
   ce: ComputeEngine,
-  factors: ReadonlyArray<Expression>
+  factors: ReadonlyArray<Expression>,
+  inRange = false
 ): Expression | undefined {
   let p = 1;
   let outOfRange = false;
@@ -5039,7 +5112,15 @@ function foldThroughOutOfRangePartialProduct(
         : nv.isComplex
           ? Math.hypot(nv.re, nv.im)
           : Math.abs(nv.re);
-    if (m === 0 || !Number.isFinite(m)) return undefined;
+    if (m === 0 || !Number.isFinite(m)) {
+      // The modulus of a complex number can be infinite when its two parts are
+      // finite doubles.
+      const finiteParts =
+        m !== 0 && Number.isFinite(x.re) && Number.isFinite(x.im);
+      if (!finiteParts && (x.isFinite !== true || !isExactOutOfDoubleRange(x)))
+        return undefined;
+      outOfRange = true;
+    }
     p *= m;
     // The last product is the result: outside the range, it is the double
     // nearest to the true product.
@@ -5067,6 +5148,13 @@ function foldThroughOutOfRangePartialProduct(
     const b = nv.bignumImAt(ce.precision) ?? new BigDecimal(nv.im);
     ({ re, im } = bigComplexProduct(re, im, a, b, ce.precision));
   }
+  if (
+    inRange &&
+    [re, im].some(
+      (x) => !x.isZero() && isOutsideNormalDoubleRange(x.toNumber())
+    )
+  )
+    return undefined;
   return ce.number(ce._numericValue(im.isZero() ? re : { re, im })).N();
 }
 
@@ -5494,6 +5582,17 @@ function mulTensors(
       mulTensors(ce, tensors, numericApproximation, expand, true)
     );
     if (product) return product;
+    // `[[x, 1], [2, 3]]` with `x` an untyped parameter is a matrix only if
+    // `x` is a number: the product stays as written until `x` has a value.
+    // Under `.N()`, its factors are rounded.
+    if (evaluated.some(hasCellsOfUnknownRank))
+      return libraryFn(
+        ce,
+        'Multiply',
+        numericApproximation
+          ? evaluated.map((x) => (withAbsentCells.get(x) ?? x).N())
+          : xs
+      );
   }
   // The rank of each operand that is a lazy collection of vectors or
   // matrices, read once from its type (`lazyCollectionRank()`), or a list

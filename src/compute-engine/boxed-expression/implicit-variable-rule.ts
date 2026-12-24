@@ -21,7 +21,14 @@ import type {
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
-import { isFreeName, isFunction, isSymbol } from './type-guards.js';
+import {
+  isDictionary,
+  isFreeName,
+  isFunction,
+  isSymbol,
+} from './type-guards.js';
+import { holdsArgumentAsWritten } from './held-argument-reads.js';
+import { inLazyViewContext } from './lazy-view-activation.js';
 import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterName,
@@ -627,19 +634,130 @@ export function parameterFormula(
   if (!isValueDef(def) || !isFunctionLiteralParameter(def.value))
     return undefined;
   const value = def.value.value;
-  return value !== undefined && isFormulaValue(value) ? value : undefined;
+  return value !== undefined &&
+    isFormulaValue(value, holdsArgumentAsWritten(def.value, value))
+    ? value
+    : undefined;
 }
 
 /** Whether `value`, the value of a parameter, is a formula
- * (`parameterFormula()`). */
-export function isFormulaValue(value: Expression): boolean {
-  return (
-    value.operator !== 'Function' &&
-    !value.type.matches('function') &&
-    // A name of the caller can have another definition in the function: the
-    // `x` of `x^2` in `g(x^2, [1, 2])` of `g(p, x)` is not the list.
-    (value.unknowns.length > 0 || implicitVariableCandidates(value).length > 0)
-  );
+ * (`parameterFormula()`). `isHeld` tells that it is the argument, as written,
+ * of a `hold` parameter. */
+export function isFormulaValue(value: Expression, isHeld: boolean): boolean {
+  if (value.operator === 'Function' || value.type.matches('function'))
+    return false;
+  return isHeld
+    ? value.unknowns.length > 0 || implicitVariableCandidates(value).length > 0
+    : namesOfEvaluatedArgument(value).size > 0;
+}
+
+/**
+ * The names of `value`, the value of a parameter, that can be the variable of
+ * the operator that reads it as a formula.
+ *
+ * The argument of a `hold` parameter (`isHeld`) is as written: any of its names
+ * is one, also a name that has a value in the caller. Any other argument was
+ * evaluated in the caller: with `t := 5`, the `t` that `Map(x ↦ x·t, [1, 2])`
+ * still reads is 5, and is not the variable of `NIntegrate(t ↦ Sum(p), 0, 1)`.
+ */
+export function formulaNames(
+  value: Expression,
+  isHeld: boolean
+): ReadonlySet<string> {
+  return isHeld
+    ? new Set([...value.unknowns, ...value.references])
+    : namesOfEvaluatedArgument(value);
+}
+
+/**
+ * The free names of `value`, an evaluated argument, that had no value in the
+ * caller.
+ *
+ * The evaluation replaced the other names, except in a lazy collection and in a
+ * function, which read their names later. There, a name with a value is a name
+ * of the caller. A lazy collection is read in the activation that it keeps: a
+ * parameter or a local of the caller has no value in the activation of the
+ * function that is called. Everywhere else, a name with a value got it after the
+ * evaluation of the argument, from an assignment in the body.
+ *
+ * A lazy collection computes its elements after such an assignment, and reads
+ * the new value: the assigned name is then not the variable.
+ */
+function namesOfEvaluatedArgument(value: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  addNamesOfArgument(value, names, false, new Map());
+  return names;
+}
+
+/** Add to `names` the names of `value` (`namesOfEvaluatedArgument()`).
+ * `isDeferred` tells that `value` is an operand of a lazy collection. `known`
+ * has the names of the lazy collections already read, by the scope that they
+ * were read in. */
+function addNamesOfArgument(
+  value: Expression,
+  names: Set<string>,
+  isDeferred: boolean,
+  known: Map<Scope, Map<Expression, ReadonlySet<string>>>
+): void {
+  const add = (found: Iterable<string>) => {
+    for (const name of found) names.add(name);
+  };
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (seen.has(e)) return;
+    seen.add(e);
+    if (isDictionary(e)) {
+      e.values.forEach(visit);
+      return;
+    }
+    if (isFunction(e)) {
+      if (e._numericStore !== undefined || e._isLiteralData()) return;
+      if (e.operator === 'Function') {
+        add(e.unknowns);
+        return;
+      }
+      if (e.isLazyCollection) {
+        inLazyViewContext(e, () => add(namesOfLazyCollection(e, known)));
+        return;
+      }
+      // A function that is an operand of another operator (the integrand of an
+      // `Integrate`) is a part of a formula, as `holdsFunction()` reads it
+      // (`function-utils.ts`).
+      const isContainer = e.operator === 'List' || e.operator === 'Tuple';
+      if (
+        isContainer ||
+        (e.localScope === undefined &&
+          !e.ops.some((op) => op.operator === 'Function'))
+      ) {
+        e.ops.forEach(visit);
+        return;
+      }
+    }
+    add(e.unknowns);
+    if (!isDeferred) add(e.references);
+  };
+  visit(value);
+}
+
+/** The free names with no value of the lazy collection `view`, read in the
+ * current scope. A collection in its operands can keep another activation: with
+ * `h(xs) = g(take(xs, 2))`, the names of `xs` are those of the caller of `h`. */
+function namesOfLazyCollection(
+  view: Expression & { ops: ReadonlyArray<Expression> },
+  known: Map<Scope, Map<Expression, ReadonlySet<string>>>
+): ReadonlySet<string> {
+  const scope = view.engine.context.lexicalScope;
+  let inScope = known.get(scope);
+  if (inScope === undefined) known.set(scope, (inScope = new Map()));
+  let names = inScope.get(view);
+  if (names === undefined) {
+    const inOperands = new Set<string>();
+    for (const op of view.ops) addNamesOfArgument(op, inOperands, true, known);
+    // The names that `view` binds (the index of a comprehension) are not free.
+    names = new Set(view.unknowns.filter((name) => inOperands.has(name)));
+    inScope.set(view, names);
+  }
+  return names;
 }
 
 /**

@@ -22,14 +22,15 @@
  */
 
 import type { Expression } from '../global-types.js';
+import { isTextAtom, MAX_SIZE_EAGER_COLLECTION } from '../collection-utils.js';
 import {
   exactRealValueOf,
   rereadSourceOf,
   rereadValueOf,
 } from './constraint-subject.js';
 import { readsNoVariable } from './kind-compare.js';
-import { writesNoVariable } from './transitive-purity.js';
-import { isFunction } from './type-guards.js';
+import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
+import { isFunction, isNumber } from './type-guards.js';
 
 /**
  * A test that is true at `i` when no operand after `written[i]` can change
@@ -104,4 +105,109 @@ export function exactRealOperand(
   i: number
 ): Expression | undefined {
   return readsSameAgain(written, i) ? exactRealValueOf(written[i]) : undefined;
+}
+
+/** True for a number with an exact value, and for a string. */
+function isExactElement(x: Expression): boolean {
+  return isNumber(x) ? x.isExact : isTextAtom(x);
+}
+
+/**
+ * The elements of the evaluated collection `x`, or `'exact'` for a long range
+ * of exact numbers, whose elements are not listed. `undefined` when `x` is a
+ * nested collection, is not listed and too long to be, or has an effect in its
+ * elements.
+ */
+function flatElements(
+  x: Expression
+): ReadonlyArray<Expression> | 'exact' | undefined {
+  let elements: ReadonlyArray<Expression>;
+  if (isFunction(x, 'List')) elements = x.ops;
+  else if (
+    !x.isIndexedCollection ||
+    x.isFiniteCollection !== true ||
+    // The broadcast lists the elements again.
+    !isTransitivelyPure(x)
+  )
+    return undefined;
+  else if ((x.count ?? Infinity) <= MAX_SIZE_EAGER_COLLECTION)
+    elements = [...x.each()];
+  else
+    return isFunction(x, 'Range') && x.ops.every(isExactElement)
+      ? 'exact'
+      : undefined;
+  return elements.some((e) => e.isCollection && !isTextAtom(e))
+    ? undefined
+    : elements;
+}
+
+/**
+ * Under `.N()`, the exact scalars of a broadcast of the evaluated operands
+ * `values` when an operand that writes a variable gave a list: in
+ * `Mod(x, (x := 7; [1, 25]))`, the operand as written cannot be mapped before
+ * its evaluation, and the cells would hold the float of `x`.
+ *
+ * - When every element is exact, `operands` are `values` with the exact value
+ *   of each scalar, to broadcast as usual.
+ * - A float element has no known exact value, and a scalar keeps its float
+ *   beside it. So a list with floats and exact elements gives `cells`, the
+ *   operands of each cell. In a chain (`x < 25 < [26.5, 27]`), the float
+ *   applies to each scalar of the cell. A list of more than `MAX_SIZE_EAGER_COLLECTION`
+ *   elements is not mapped at once: the approximations are then used.
+ *
+ * `undefined` when no operand writes a variable, when an operand is a nested
+ * collection or a lazy one whose elements have an effect, or when no scalar
+ * changes.
+ */
+export function exactScalarOperands(
+  written: ReadonlyArray<Expression>,
+  values: ReadonlyArray<Expression>
+): { operands: Expression[] } | { cells: Expression[][] } | undefined {
+  if (written.length !== values.length) return undefined;
+  if (written.every((x) => x.isPure === true || writesNoVariable(x)))
+    return undefined;
+  const isCollection = values.map((x) => x.isCollection && !isTextAtom(x));
+  if (!isCollection.includes(true)) return undefined;
+  const lists: (ReadonlyArray<Expression> | 'exact' | undefined)[] = [];
+  for (const [i, x] of values.entries()) {
+    const elements = isCollection[i] ? flatElements(x) : undefined;
+    if (isCollection[i] && elements === undefined) return undefined;
+    lists.push(elements);
+  }
+  const allExact = lists.every(
+    (list) => !Array.isArray(list) || list.every(isExactElement)
+  );
+  let exactCells: boolean[] = [];
+  if (!allExact) {
+    const counts = lists.flatMap((x) => (Array.isArray(x) ? [x.length] : []));
+    const count = counts[0];
+    if (lists.includes('exact') || counts.some((n) => n !== count))
+      return undefined;
+    if (count > MAX_SIZE_EAGER_COLLECTION) return undefined;
+    exactCells = Array.from({ length: count }, (_, k) =>
+      lists.every((list) => !Array.isArray(list) || isExactElement(list[k]))
+    );
+    if (!exactCells.includes(true)) return undefined;
+  }
+
+  let changed = false;
+  const readsSame = readsSameAgainTest(written);
+  const exact = values.map((x, i) => {
+    if (!isNumber(x) || x.isExact || !readsSame(i)) return x;
+    const value = exactRealValueOf(written[i]);
+    if (value === undefined) return x;
+    changed = true;
+    return value;
+  });
+  if (!changed) return undefined;
+  if (allExact) return { operands: exact };
+  return {
+    cells: exactCells.map((isExact, k) =>
+      values.map((x, i) => {
+        const list = lists[i];
+        if (Array.isArray(list)) return list[k];
+        return isExact ? exact[i] : x;
+      })
+    ),
+  };
 }

@@ -1526,6 +1526,14 @@ export function noteDefinitionCapturedTypes(
   else DEFINITION_CAPTURED_TYPES.set(def, bindings);
 }
 
+/** Give `to`, a copy of the definition `from` that keeps its function literal
+ * and its signature, the types recorded for `from`
+ * (`noteDefinitionCapturedTypes()`). */
+export function copyDefinitionCapturedTypes(from: object, to: object): void {
+  const bindings = DEFINITION_CAPTURED_TYPES.get(from);
+  if (bindings !== undefined) DEFINITION_CAPTURED_TYPES.set(to, bindings);
+}
+
 /**
  * The bindings of the symbols that the type of a `List` literal in the body
  * of the function literal `literal` reads as number cells: the symbols of

@@ -1,4 +1,8 @@
-import { registerResultStorage, registerSymbolicServices, registerValueFamily } from './machine-alternatives.js';
+import {
+  registerResultStorage,
+  registerSymbolicServices,
+  registerValueFamily,
+} from './machine-alternatives.js';
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
@@ -317,8 +321,10 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
+  solveForConstants,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
+import { readCoefficientsOfCalls } from '../symbolic/derivative.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
   isImportView,
@@ -6448,14 +6454,15 @@ function isUninitialized(def: BoxedValueDefinition): boolean {
 }
 
 // Close over reads in the deferred replacement and predicate while their
-// frame is live. The prepared pattern is already syntax.
+// frame is live. The prepared pattern is already syntax. The operands are raw,
+// so a name in them has no definition and reads the innermost binding.
 function constructedRule(
   ce: ComputeEngine,
   pattern: Expression,
   ops: readonly Expression[]
 ): Expression {
   const rule = markConstructedRule(ce._fn('Rule', [pattern, ...ops.slice(1)]));
-  return snapshotRunVariables(ce, rule);
+  return snapshotRunVariables(ce, rule, undefined, true);
 }
 
 /** `assignedValue` without the copy of the variables of the run: the lazy
@@ -14093,7 +14100,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
       ...formulaEvaluation(
-        (ops, { engine }) => solvePrepared(engine, ops),
+        (ops, { engine, expression }) =>
+          solvePrepared(engine, ops, false, expression?.localScope),
         undefined,
         { exactInputs: true }
       ),
@@ -14232,7 +14240,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
       ...formulaEvaluation(
-        (ops, { engine }) => solvePrepared(engine, ops, true),
+        (ops, { engine, expression }) =>
+          solvePrepared(engine, ops, true, expression?.localScope),
         undefined,
         { exactInputs: true }
       ),
@@ -21362,10 +21371,26 @@ function* declareValueSteps(
 function solvePrepared(
   ce: ComputeEngine,
   ops: readonly Expression[],
-  numeric = false
+  numeric = false,
+  scope?: Scope
 ): Expression {
-  const [written, ...specs] = ops;
+  const [written, ...rawSpecs] = ops;
   if (!written) return evaluateSolve(ce, ops);
+  // Before the canonical form of the equation, which reads the constant.
+  const solved = solveForConstants(
+    ce,
+    numeric ? 'NSolve' : 'Solve',
+    ops,
+    scope,
+    (renamed) => solvePrepared(ce, renamed, numeric)
+  );
+  if (solved !== undefined) return solved;
+  // A domain whose unknown read as a constant is held as written
+  // (`canonicalSolve()`). Here the name is a variable: the parameter `i` of a
+  // function whose body is `Solve(i^2 = 4, i ∈ 1..5)`.
+  const specs = rawSpecs.map((s) =>
+    isFunction(s, 'Element') ? s.canonical : s
+  );
   // Parse supplies syntax in a held equation. Check the parsed formula
   // for effects without evaluating an equality or an assigned unknown.
   let eq = written;
@@ -21412,7 +21437,18 @@ function solvePrepared(
         )
       )
         return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      const result = evaluateSolve(ce, eq === written ? ops : [eq, ...specs]);
+      // The reduction of the equation writes a called body in place of its
+      // call. A value that the body reads must be read before that, when the
+      // equation has a coefficient of the same name.
+      const read = readCoefficientsOfCalls(
+        formula,
+        [...unknowns],
+        coefficients
+      );
+      if (read === null)
+        return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
+      eq = read ?? eq;
+      const result = evaluateSolve(ce, [eq, ...specs]);
       if (!numeric) return result;
       return isFunction(result, 'Solve')
         ? ce._fn('NSolve', result.ops)
