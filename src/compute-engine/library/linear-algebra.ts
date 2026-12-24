@@ -1,4 +1,7 @@
-import { registerNumericServices } from './machine-alternatives.js';
+import {
+  registerNumericServices,
+  registerSymbolicServices,
+} from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   EXTENDED_REAL_TYPE,
@@ -11773,7 +11776,12 @@ function canonicalMatrix(
   return ce._fn(operator, [body]);
 }
 
+registerSymbolicServices(LINEAR_ALGEBRA_LIBRARY, { LinearSolve: 'linear' });
+
 registerNumericServices(LINEAR_ALGEBRA_LIBRARY, {
+  Eigenvalues: [1, 1, 'complex'],
+  MatrixExp: [1, 1],
+  Zeros: [2, 2],
   Kernel: [1, 1],
   RowReduce: [1, 1],
 });

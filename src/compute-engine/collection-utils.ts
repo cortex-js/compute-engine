@@ -100,6 +100,7 @@ import {
   StaticShape,
 } from './global-types.js';
 import type { IComputeEngine as ComputeEngine } from './global-types.js';
+import type { ViewFacts } from './types-definitions.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   isAbsentArithmeticOperand,
@@ -879,8 +880,8 @@ export function walkedElements(
  * a `Map` whose value is a set (`producesSet()`) is read by a walk that
  * applies its callback: it counts the distinct results. A `Map` also reads
  * the count of each of its sources, and its count is at most the count of
- * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view of
- * `VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE` (`take(filter(1..3, keep), 5)`),
+ * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view
+ * whose count follows the one of its source (`take(filter(1..3, keep), 5)`),
  * whose count is at most one more than the count of its source. A `Join`
  * reads the count of each of its operands, and an `Append` the count of the
  * collection it extends (`join(filter(1..3, keep), [9])`). Such a count is
@@ -898,15 +899,35 @@ export function countBeforeListing(
   return countIsReadByWalk(xs) ? undefined : xs.count;
 }
 
+/** The facts that the definition of the lazy view `x` states, or `undefined`
+ * when `x` is not a lazy view of the library. */
+export function viewFacts(x: Expression): ViewFacts | undefined {
+  return isFunction(x) ? x.operatorDefinition?.collection?.view : undefined;
+}
+
+/** The views whose count is read by a walk but that
+ * {@link countIsReadByWalk} does not accept. For `ChunkBy` this is a defect
+ * (CE-4786). The count of a `FlatMap` is unknown when its source is not
+ * empty, and an `Iterate` is endless. */
+const WALKED_COUNT_NOT_LISTED: ReadonlySet<string> = new Set([
+  'ChunkBy',
+  'FlatMap',
+  'Iterate',
+]);
+
+/** Whether the count of the view `xs` itself is read by a walk that
+ * evaluates all that a walk of its elements evaluates. */
+function countWalksElements(xs: Expression): boolean {
+  return (
+    viewFacts(xs)?.count === 'walk' && !WALKED_COUNT_NOT_LISTED.has(xs.operator)
+  );
+}
+
 /** See {@link countBeforeListing}. */
 function countIsReadByWalk(xs: Expression): boolean {
   if (!isFunction(xs)) return false;
+  if (countWalksElements(xs)) return true;
   switch (xs.operator) {
-    case 'Filter':
-    case 'TakeWhile':
-    case 'DropWhile':
-    case 'Dedup':
-      return true;
     case 'Comprehension':
       return comprehensionClausesAreImpure(xs.ops.slice(1));
     case 'Map':
@@ -919,10 +940,7 @@ function countIsReadByWalk(xs: Expression): boolean {
     case 'Join':
       return xs.ops.some(countIsReadByWalk);
   }
-  if (
-    xs.operator === 'Append' ||
-    VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator)
-  )
+  if (xs.operator === 'Append' || viewFacts(xs)?.count === 'source')
     return countIsReadByWalk(xs.op1);
   return false;
 }
@@ -947,12 +965,8 @@ export function setProducesSetHook(f: (expr: Expression) => boolean): void {
  */
 export function countWalkEvaluatesElements(xs: Expression): boolean {
   if (!isFunction(xs)) return false;
+  if (countWalksElements(xs)) return true;
   switch (xs.operator) {
-    case 'Filter':
-    case 'TakeWhile':
-    case 'DropWhile':
-    case 'Dedup':
-      return true;
     case 'Join':
     case 'Append':
       return xs.ops.every(
@@ -960,8 +974,7 @@ export function countWalkEvaluatesElements(xs: Expression): boolean {
       );
   }
   return (
-    VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator) &&
-    countWalkEvaluatesElements(xs.op1)
+    viewFacts(xs)?.count === 'source' && countWalkEvaluatesElements(xs.op1)
   );
 }
 
@@ -987,26 +1000,6 @@ export function impureCountIsReadByWalk(xs: Expression): boolean {
     countIsReadByWalk(xs) && !isTransitivelyPure(xs) && !walksAsynchronously(xs)
   );
 }
-
-/**
- * The views whose count is read from the count of their source, their `op1`,
- * and is at most one more than it (`Insert`). Their count is read by a walk
- * when the count of their source is (`countBeforeListing()`):
- * `take(filter(1..3, keep), 5)`. It is then never a `bigint`.
- */
-const VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE = new Set([
-  'Take',
-  'Drop',
-  'Rest',
-  'Most',
-  'Slice',
-  'Reverse',
-  'RotateLeft',
-  'RotateRight',
-  'Insert',
-  'DeleteAt',
-  'ReplaceAt',
-]);
 
 /**
  * The asynchronous form of {@link listedFlatMapView}, for an `evaluateAsync`
@@ -1438,27 +1431,8 @@ export function finiteUncountedIsEmpty(xs: Expression): boolean | undefined {
 }
 
 /**
- * The views that read their source by a position computed from the count of
- * the source: `Reverse` reads it from the end, `Most` up to its count minus
- * one, the rotations from an offset taken modulo the count, and `Insert`,
- * `DeleteAt` and `ReplaceAt` at an index checked against the count. Over a
- * finite source with no count, the position cannot be computed, so such a
- * view reads the list of its source (see {@link viewOverListedSource} and
- * `walkOfListedSource()`, `library/collections.ts`).
- */
-const VIEWS_THAT_NEED_THE_SOURCE_COUNT = new Set([
-  'Reverse',
-  'Most',
-  'RotateLeft',
-  'RotateRight',
-  'Insert',
-  'DeleteAt',
-  'ReplaceAt',
-]);
-
-/**
  * True when `expr` is a view that reads its source by a position computed
- * from the count of the source (`VIEWS_THAT_NEED_THE_SOURCE_COUNT`), and its
+ * from the count of the source (`ViewFacts.reads` is `'from-count'`), and its
  * source is a finite indexed collection whose walk can list it, and that
  * either has no count (see `walkCanAnswerCount()`) or has a count that a
  * walk reads (`countBeforeListing()`, a `Filter`) and is not transitively
@@ -1474,7 +1448,7 @@ const VIEWS_THAT_NEED_THE_SOURCE_COUNT = new Set([
  */
 export function viewCanListSource(expr: Expression): boolean {
   if (!isFunction(expr) || expr.nops === 0) return false;
-  if (!VIEWS_THAT_NEED_THE_SOURCE_COUNT.has(expr.operator)) return false;
+  if (viewFacts(expr)?.reads !== 'from-count') return false;
   // A user function of the same name is not such a view.
   if (!isLibraryOperator(expr, expr.operator)) return false;
   const source = expr.op1;
@@ -1493,7 +1467,7 @@ export function viewCanListSource(expr: Expression): boolean {
 
 /**
  * For the materialization of a view that reads its source by a position
- * computed from the count of the source (`VIEWS_THAT_NEED_THE_SOURCE_COUNT`:
+ * computed from the count of the source (`ViewFacts.reads`:
  * `Reverse`, `Most`, `RotateLeft`, `RotateRight`, `Insert`, `DeleteAt`,
  * `ReplaceAt`), over a finite indexed source with no count: the same view
  * over the LIST of the elements of the source, listed once by
@@ -1527,27 +1501,8 @@ export function viewOverListedSource(
 }
 
 /**
- * The library views that read their source collection, their `op1`, by
- * position: in their walk, or in their `at()`, which the walk of a view over
- * them reads. See {@link viewOverDrawnSource}.
- */
-const VIEWS_THAT_READ_THE_SOURCE_BY_POSITION = new Set([
-  ...VIEWS_THAT_NEED_THE_SOURCE_COUNT,
-  'Take',
-  'Drop',
-  'Rest',
-  'Slice',
-  'Cycle',
-  'Partition',
-  'Permutations',
-  'Combinations',
-  'Differences',
-  'SlidingWindow',
-]);
-
-/**
  * For the walk of a library view that reads its source by position
- * (`VIEWS_THAT_READ_THE_SOURCE_BY_POSITION`), when the source (`op1`) is an
+ * (`ViewFacts.reads`), when the source (`op1`) is an
  * eager producer that draws when it is evaluated (`RandomShuffle(xs)`): the
  * same view over the VALUE of the source, evaluated once for this walk. So
  * `Take(RandomShuffle([1, 2, 3, 4, 5]), 2)` walks two elements of one
@@ -1577,8 +1532,7 @@ export function viewOverDrawnSource(
   rebuild: RebuildWithSameBinding
 ): Expression | undefined {
   if (!isFunction(expr) || expr.nops === 0) return undefined;
-  if (!VIEWS_THAT_READ_THE_SOURCE_BY_POSITION.has(expr.operator))
-    return undefined;
+  if (viewFacts(expr)?.reads === undefined) return undefined;
   if (!isLibraryOperator(expr, expr.operator)) return undefined;
   const value =
     valueOfDrawingSource(expr.op1) ?? viewOverDrawnSource(expr.op1, rebuild);
@@ -1595,7 +1549,7 @@ export function viewOverDrawnSource(
  */
 export function mayReadDrawnSource(expr: Expression): boolean {
   if (!isFunction(expr) || expr.nops === 0) return false;
-  if (!VIEWS_THAT_READ_THE_SOURCE_BY_POSITION.has(expr.operator)) return false;
+  if (viewFacts(expr)?.reads === undefined) return false;
   if (!isLibraryOperator(expr, expr.operator)) return false;
   return mayBeDrawingSource(expr.op1) || mayReadDrawnSource(expr.op1);
 }
@@ -7860,6 +7814,7 @@ export function defaultCollectionHandlers(
   if (def.elementMemo) result.elementMemo = def.elementMemo;
   if (def.callsCallbackOnRead)
     result.callsCallbackOnRead = def.callsCallbackOnRead;
+  if (def.view) result.view = def.view;
   if (def.walkSteps) result.walkSteps = def.walkSteps;
   if (def.asyncIterator) result.asyncIterator = def.asyncIterator;
   if (def.containsAsync) result.containsAsync = def.containsAsync;
@@ -9032,12 +8987,12 @@ function isAbsentElement(x: Expression): boolean {
  * `abstractSourcesHoldIndexedValues`, `boxed-function.ts`) and the kind
  * predicates of `Join` and `Append` (`producesSet` and `producesKeyed`,
  * `boxed-expression/listed-element.ts`). They must read the same operands, so the
- * source positions are in this one table. For example `Append(acc, s)` with
+ * source positions are stated once (`ViewFacts.sources`). For example `Append(acc, s)` with
  * `acc` holding `[[1], [1]]` and `s` holding `Set(2, 3)` is a list with the
  * set as its last element: `s` is an element, not a source, so it must not
  * make the result a set.
  *
- * An operator that is not in the table has every operand as a source. This
+ * An operator that does not state them has every operand as a source. This
  * is correct for `Join` and `ListJoin`: every operand that is not atomic is
  * spliced, and an atomic (tuple) operand is typed as a tuple, never as an
  * abstract collection, so it is never read by the predicates.
@@ -9046,20 +9001,16 @@ export function collectionSourceOperands(
   expr: Expression
 ): ReadonlyArray<Expression> {
   if (!isFunction(expr)) return [];
-  switch (expr.operator) {
-    // The source is the first operand. The other operands are elements
-    // (`Append`), a predicate (`Filter`), or the callback and the seed
-    // (`Scan`).
-    case 'Append':
-    case 'Filter':
-    case 'Scan':
+  switch (viewFacts(expr)?.sources) {
+    // The other operands are elements (`Append`), a predicate (`Filter`), or
+    // the callback and the seed (`Scan`).
+    case 'first':
       return expr.ops.slice(0, 1);
-    // The first operand of `Map` is the callback, and every other operand is
-    // a mapped collection.
-    case 'Map':
+    // Every operand of `Map` after the callback is a mapped collection.
+    case 'after-callback':
       return expr.ops.slice(1);
-    // `Reduce` and `Fold` are not in the table: their value is the final
-    // accumulator, whose kind the collection they walk does not decide.
+    // `Reduce` and `Fold` do not state their sources: their value is the
+    // final accumulator, whose kind the collection they walk does not decide.
     default:
       return expr.ops;
   }

@@ -1,4 +1,7 @@
-import { alternativesAtInstall, bindAlternatives } from './machine-alternatives.js';
+import {
+  alternativesAtInstall,
+  bindAlternatives,
+} from './machine-alternatives.js';
 import { ALGEBRAIC_NUMBERS_LIBRARY } from './algebraic-numbers.js';
 import { ARITHMETIC_LIBRARY } from './arithmetic.js';
 import { CALCULUS_LIBRARY } from './calculus.js';

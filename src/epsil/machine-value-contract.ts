@@ -1,9 +1,17 @@
 import type { ComputeEngine, Expression } from '../compute-engine.js';
 import { overloadArms } from '../compute-engine/boxed-expression/overload.js';
 import { prepareEagerValueCall } from '../compute-engine/boxed-expression/scalar-value-call.js';
-import { hasListTransport, type ValueCase } from '../compute-engine/library/machine-alternatives.js';
+import {
+  hasListTransport,
+  type ValueCase,
+} from '../compute-engine/library/machine-alternatives.js';
 import { operandCodec } from './machine-value-boundary.js';
-import { boxValue, readValue, valueCodec, type ValueCodec } from './machine-value-codec.js';
+import {
+  boxValue,
+  readValue,
+  valueCodec,
+  type ValueCodec,
+} from './machine-value-codec.js';
 
 type Definition = NonNullable<Expression['operatorDefinition']>;
 type Layout = { args: readonly ValueCodec[]; result: ValueCodec };
@@ -62,7 +70,9 @@ export function valueLayouts(def: Definition, samples: readonly ValueCase[]) {
 }
 
 export function valueKernel(ce: ComputeEngine, name: string, layout: Layout) {
-  if ([...layout.args, layout.result].some((codec) => codec.startsWith('list<'))) {
+  if (
+    [...layout.args, layout.result].some((codec) => codec.startsWith('list<'))
+  ) {
     const list = ce.lookupDefinition('List');
     if (!list || !('operator' in list) || !hasListTransport(list.operator))
       throw new TypeError('Stale Core list transport.');
@@ -90,8 +100,10 @@ function literal(ce: ComputeEngine, codec: ValueCodec, value: unknown) {
 
 function agrees(result: unknown, expected: unknown) {
   if (Array.isArray(result) && Array.isArray(expected))
-    return result.length === expected.length &&
-      result.every((x, i) => Object.is(x, expected[i]));
+    return (
+      result.length === expected.length &&
+      result.every((x, i) => Object.is(x, expected[i]))
+    );
   return Object.is(result, expected);
 }
 
@@ -118,7 +130,9 @@ export function validateValues(
       inputs[i] = ce._fn('Reverse', [reversed]);
       // Ordinary evaluation can eagerly list a small view before dispatch.
       let answer = binding.operator.evaluate?.(inputs, {
-        engine: ce, effects: ce.effects, expression: ce._fn(name, inputs),
+        engine: ce,
+        effects: ce.effects,
+        expression: ce._fn(name, inputs),
       });
       if (!answer)
         throw new TypeError('Value view conformance failed for ' + name + '.');
@@ -134,8 +148,10 @@ export function validateValues(
         throw new TypeError('Value view conformance failed for ' + name + '.');
     }
     const reference = ce.function(name, actuals).evaluate();
-    if (!agrees(result, expected) ||
-        !agrees(readValue(ce, layout.result, reference), expected))
+    if (
+      !agrees(result, expected) ||
+      !agrees(readValue(ce, layout.result, reference), expected)
+    )
       throw new TypeError('Value conformance failed for ' + name + '.');
   }
 }

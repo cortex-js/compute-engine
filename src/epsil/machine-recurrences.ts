@@ -5,7 +5,12 @@ import {
   isSymbol,
 } from '../compute-engine.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { machineValue, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  symbol,
+} from '../math-json/utils.js';
 import {
   integerLiteral,
   simpleInitializer,
@@ -28,7 +33,11 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
   function reads(init: Node) {
     const decl = declarations.get(init) ?? reject(init);
     const name = operands(decl)[0];
-    if (!symbol(name) || !immutable(name) || facts.definition(id(name)) !== decl)
+    if (
+      !symbol(name) ||
+      !immutable(name) ||
+      facts.definition(id(name)) !== decl
+    )
       reject(name);
     const uses = facts.completeUses(name) ?? reject(name);
     if (!uses.length || uses.some((x) => !symbol(x))) reject(name);
@@ -60,11 +69,20 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
       if (!clause || op(clause) !== 'Element' || operands(clause)[0] !== use)
         continue;
       const loop = parents.get(clause);
-      if (!loop || op(loop) !== 'Comprehension' ||
-          !operands(loop).slice(1).includes(clause)) continue;
+      if (
+        !loop ||
+        op(loop) !== 'Comprehension' ||
+        !operands(loop).slice(1).includes(clause)
+      )
+        continue;
       const range = operands(clause)[1];
-      if (op(range) !== 'Range' || operands(range).length !== 3 || machineValue(operands(range)[2]) !== 1 ||
-          !operands(range).every(integerLiteral)) reject(range);
+      if (
+        op(range) !== 'Range' ||
+        operands(range).length !== 3 ||
+        machineValue(operands(range)[2]) !== 1 ||
+        !operands(range).every(integerLiteral)
+      )
+        reject(range);
       const [lo, hi] = operands(range).map((v) => machineValue(v)!);
       if (lo < 0 || hi < lo || hi > 64) reject(range);
       return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
@@ -85,9 +103,14 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
     const root = op(init) === 'At' ? operands(init)[0] : init;
     if (op(root) !== 'RSolve' || !facts.library(root)) continue;
     const [system, seq, index] = operands(root);
-    if (operands(root).length !== 3 || !symbol(seq) || !symbol(index) ||
-        bindings[id(seq)]?.kind !== 'unresolved' ||
-        bindings[id(index)]?.kind !== 'local' || op(system) !== 'List')
+    if (
+      operands(root).length !== 3 ||
+      !symbol(seq) ||
+      !symbol(index) ||
+      bindings[id(seq)]?.kind !== 'unresolved' ||
+      bindings[id(index)]?.kind !== 'local' ||
+      op(system) !== 'List'
+    )
       reject(root);
 
     const needed = new Set<number>();
@@ -103,15 +126,24 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
           if (op(call) === 'EvaluateAt') {
             // RSolve shields its index only while solving. A subsequent
             // EvaluateAt can see the value of a same-named binding.
-            if (bindings.some((b) =>
-              b.name === symbol(index) &&
-              (b.kind === 'program' || b.kind === 'external')
-            )) reject(call);
+            if (
+              bindings.some(
+                (b) =>
+                  b.name === symbol(index) &&
+                  (b.kind === 'program' || b.kind === 'external')
+              )
+            )
+              reject(call);
             for (let p = parents.get(call); p; p = parents.get(p)) {
               if (op(p) === 'Comprehension') {
-                if (operands(p).slice(1).some((clause) =>
-                  symbol(operands(clause)[0]) === symbol(index)
-                )) reject(call);
+                if (
+                  operands(p)
+                    .slice(1)
+                    .some(
+                      (clause) => symbol(operands(clause)[0]) === symbol(index)
+                    )
+                )
+                  reject(call);
               } else if (['Block', 'Function', 'Loop'].includes(operator(p)))
                 reject(call);
             }
@@ -120,9 +152,13 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
             call = parent(parent(use, 'Evaluate', 1), 'ReplaceAll', 2);
             const rule = operands(call)[1];
             const [name, value] = operands(rule);
-            if (op(rule) !== 'Rule' || operands(rule).length !== 2 ||
-                symbol(name) !== symbol(index) ||
-                bindings[id(name)]?.kind !== 'unresolved') reject(rule);
+            if (
+              op(rule) !== 'Rule' ||
+              operands(rule).length !== 2 ||
+              symbol(name) !== symbol(index) ||
+              bindings[id(name)]?.kind !== 'unresolved'
+            )
+              reject(rule);
             point = value;
           }
           for (const k of indices(point)) {
@@ -152,15 +188,24 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
         if (symbol(t) && id(t) === id(index))
           return ['epsilSequence', 'epsilIndex'];
         const [base, shift] = operands(t);
-        if (op(t) !== 'Add' || operands(t).length !== 2 ||
-            !symbol(base) || id(base) !== id(index) ||
-            !integerLiteral(shift) || ![1, 2].includes(machineValue(shift)!))
+        if (
+          op(t) !== 'Add' ||
+          operands(t).length !== 2 ||
+          !symbol(base) ||
+          id(base) !== id(index) ||
+          !integerLiteral(shift) ||
+          ![1, 2].includes(machineValue(shift)!)
+        )
           return reject(t);
         return ['epsilSequence', held(t)];
       }
       const head = operator(x);
-      if (!facts.library(x) ||
-          !['List', 'Equal', 'Add', 'Subtract', 'Multiply', 'Negate'].includes(head))
+      if (
+        !facts.library(x) ||
+        !['List', 'Equal', 'Add', 'Subtract', 'Multiply', 'Negate'].includes(
+          head
+        )
+      )
         return reject(x);
       return [head, ...args.map(held)];
     }
@@ -169,10 +214,15 @@ export function recurrencePlans(statements: Node[], facts: KernelFacts) {
     const answer = ce
       .box(['RSolve', held(system), 'epsilSequence', 'epsilIndex'])
       .evaluate();
-    if (!isFunction(answer, 'List') || answer.nops !== 1 ||
-        !isFunction(answer.op1, 'Equal') || answer.op1.nops !== 2 ||
-        !isFunction(answer.op1.op1, 'epsilSequence') ||
-        !isSymbol(answer.op1.op1.op1, 'epsilIndex')) return reject(root);
+    if (
+      !isFunction(answer, 'List') ||
+      answer.nops !== 1 ||
+      !isFunction(answer.op1, 'Equal') ||
+      answer.op1.nops !== 2 ||
+      !isFunction(answer.op1.op1, 'epsilSequence') ||
+      !isSymbol(answer.op1.op1.op1, 'epsilIndex')
+    )
+      return reject(root);
     const formula = answer.op1.op2;
     if (formula.unknowns.length !== 1 || formula.unknowns[0] !== 'epsilIndex')
       reject(root);

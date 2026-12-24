@@ -416,7 +416,7 @@ linear-algebra	Diagonal	name:diagonal	eager	unlisted	untested	(value) -> value
 linear-algebra	Dimension	name:dimension	roles	unlisted	untested	(value) -> integer
 linear-algebra	Dot	name:dot	eager	tensor	untested	(list<tuple> | matrix | tuple | vector, list<tuple> | matrix | tuple | vector) -> value
 linear-algebra	Eigen	name:eigen	eager	unlisted	untested	(matrix) -> tuple
-linear-algebra	Eigenvalues	name:eigenvalues	eager	service	untested	(matrix) -> list
+linear-algebra	Eigenvalues	name:eigenvalues	eager	unlisted	untested	(matrix) -> list
 linear-algebra	Eigenvectors	name:eigenvectors	eager	unlisted	untested	(matrix) -> list
 linear-algebra	Fill	name:fill	eager	service	untested	(value: any, integer+) -> list
 linear-algebra	Flatten	name:flatten	eager	service	untested	(value, depth: (+oo | integer)?) -> list
@@ -621,8 +621,8 @@ relop	TildeFullEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
 special-functions	AGM	name:agm	eager	unlisted	untested	(complex | infinity, (complex | infinity)?) -> number
 special-functions	AppellF1	name:appellF1	eager	unlisted	untested	(a: complex | infinity, b1: complex | infinity, b2: complex | infinity, c: complex | infinity, x: complex | infinity, y: complex | infinity) -> number
 special-functions	BarnesG	name:barnesG	eager	unlisted	untested	(complex | infinity) -> number
-special-functions	ChebyshevT	name:chebyshevT	eager	unlisted	untested	(degree: real, x: complex) -> number
-special-functions	ChebyshevU	name:chebyshevU	eager	unlisted	untested	(degree: real, x: complex) -> number
+special-functions	ChebyshevT	name:chebyshevT	eager	service	untested	(degree: real, x: complex) -> number
+special-functions	ChebyshevU	name:chebyshevU	eager	service	untested	(degree: real, x: complex) -> number
 special-functions	ClausenCl	name:clausenCl	eager	unlisted	untested	(n: integer, theta: real) -> number
 special-functions	DedekindEta	name:dedekindEta	eager	unlisted	untested	(complex | infinity) -> number
 special-functions	EisensteinE	name:eisensteinE	eager	unlisted	untested	(s: number, tau: complex | infinity) -> number
@@ -632,12 +632,12 @@ special-functions	EllipticK	name:ellipticK	eager	unlisted	untested	(complex | in
 special-functions	EllipticPi	name:ellipticPi	eager	unlisted	untested	(complex | infinity, complex | infinity, (complex | infinity)?) -> number
 special-functions	ExpIntegralE	name:expIntegralE	eager	unlisted	untested	(n: complex | infinity, z: complex | infinity) -> number
 special-functions	ExpIntegralEi	name:expIntegralEi	eager	unlisted	untested	(complex | infinity) -> number
-special-functions	HermiteH	name:hermiteH	eager	unlisted	untested	(degree: real, x: complex) -> number
+special-functions	HermiteH	name:hermiteH	eager	service	untested	(degree: real, x: complex) -> number
 special-functions	Hypergeometric1F1	name:hypergeometric1F1	eager	unlisted	untested	(a: complex | infinity, b: complex | infinity, z: complex | infinity) -> number
 special-functions	Hypergeometric2F1	name:hypergeometric2F1	eager	unlisted	untested	(a: complex | infinity, b: complex | infinity, c: complex | infinity, z: complex | infinity) -> number
 special-functions	HypergeometricPFQ	name:hypergeometricPFQ	eager	unlisted	untested	(upper: list<complex>, lower: list<complex>, z: complex) -> number
 special-functions	JacobiTheta	name:jacobiTheta	eager	unlisted	untested	(j: number, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: number?) -> number
-special-functions	LaguerreL	name:laguerreL	eager	unlisted	untested	(degree: real, complex, complex?) -> number
+special-functions	LaguerreL	name:laguerreL	eager	service	untested	(degree: real, complex, complex?) -> number
 special-functions	LegendreP	name:legendreP	eager	service	untested	(degree: real, complex, complex?) -> number
 special-functions	LogBarnesG	name:logBarnesG	eager	unlisted	untested	(complex | infinity) -> number
 special-functions	LogGamma	name:logGamma	eager	unlisted	untested	(complex | infinity) -> number

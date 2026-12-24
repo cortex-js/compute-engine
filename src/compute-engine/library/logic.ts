@@ -1,4 +1,7 @@
-import { registerResultStorage, registerValueFamily } from './machine-alternatives.js';
+import {
+  registerResultStorage,
+  registerValueFamily,
+} from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type { Type } from '../../common/type/types.js';
 import type {

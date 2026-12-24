@@ -1361,6 +1361,18 @@ function writtenFormPredicate(
 }
 
 registerSymbolicServices(POLYNOMIALS_LIBRARY, {
+  PolynomialQuotient: { arity: 3, coordinate: 2, result: 'scalar' },
+  PolynomialRemainder: { arity: 3, coordinate: 2, result: 'scalar' },
+  PolynomialGCD: { arity: 3, coordinate: 2, result: 'scalar' },
+  PolynomialDegree: { arity: 2, coordinate: 1, result: 'number' },
+  Resultant: {
+    arity: 3,
+    coordinate: 2,
+    result: 'scalar',
+    eliminatesCoordinate: true,
+  },
+  Apart: { arity: 2, coordinate: 1, result: 'general' },
+  GroebnerBasis: { arity: 2, orderOptions: true, result: 'list' },
   Polynomial: 'construct',
   CoefficientList: 'coefficients',
   Expand: 'transform',

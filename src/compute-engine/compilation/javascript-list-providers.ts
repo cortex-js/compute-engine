@@ -9,7 +9,10 @@ import { createSysRuntime, twoStageRunner } from './javascript-runtime.js';
 type Kernel<T> = (...lists: (readonly unknown[])[]) => T;
 type Provider =
   | { contract: MachineAlternative<'real'>; create: () => Kernel<number> }
-  | { contract: MachineAlternative<'fresh-real-list'>; create: () => Kernel<number[]> };
+  | {
+      contract: MachineAlternative<'fresh-real-list'>;
+      create: () => Kernel<number[]>;
+    };
 
 // A private target configuration. A name alone cannot authorize a kernel.
 // The installed library and provider must share the same immutable contract.
@@ -58,7 +61,10 @@ export const standardListProviders = new ListProviders([
     contract: numericSort,
     create: () =>
       twoStageRunner(
-        createSysRuntime(), JS.helpers._sort, ['xs'], 'return _sort(xs);'
+        createSysRuntime(),
+        JS.helpers._sort,
+        ['xs'],
+        'return _sort(xs);'
       ) as Kernel<number[]>,
   },
   { contract: denseLength, create: () => (xs) => xs.length },

@@ -587,7 +587,7 @@ not change.
    these views is part of stage 5). Each `walkSteps` handler is gated by
    `appliesAsyncOnlyOperator()`, as in stage 2, and `givesAsyncWalk()`
    (`boxed-function.ts`) mirrors the gates: `Scan`, `TakeWhile`,
-   `DropWhile` and `ChunkBy` (`ORDERED_CALLBACK_VIEWS`) give a walk for a
+   `DropWhile` and `ChunkBy` (the callback views with `ViewFacts.refusesUnindexedSource`) give a walk for a
    source with positions only, as `refusingUnindexedSource()` now also
    refuses their `walkSteps` and `atSteps`; `FlatMap` and `Iterate` always.
    The walk of `FlatMap` reads the source and each inner result with
@@ -599,7 +599,7 @@ not change.
    operators are not awaited; the incomplete-walk count is read around each
    synchronous step of a pull (rule 8). The count facet of `FlatMap` does
    not walk, so `materializationLoop()` walks the count only for the other
-   views of `CALLBACK_FACET_VIEWS` (rule 2: `FlatMap(Range(1, 3), slowF)`
+   views of `facetsApplyCallback()` (rule 2: `FlatMap(Range(1, 3), slowF)`
    with a head of one element applies `slowF` for 1 and 2, the second to
    know that the view goes on, as the synchronous route does). The
    `ChunkBy` walk limits a run to `maxCollectionSize` elements for a source
@@ -723,7 +723,7 @@ not change.
    from one buffered walk (`BufferedSteps.countUpTo()`,
    `decidesEmptiness`), only for a view whose walk applies no callback that
    the facet does not apply (`walkReadsFacetPositions()`: the
-   `CALLBACK_FACET_VIEWS` except `Iterate` and `FixedPoint`, and a `Take`
+   views of `facetsApplyCallback()` except `Iterate`, and a `Take`
    or a `Drop` of a literal over one). A position outside a count that
    applies no such operator is left to the handler (`NaN`). `Contains` and
    `IndexOf` of such a view stay unevaluated (`SEARCH_READERS`): the

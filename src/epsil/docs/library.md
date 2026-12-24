@@ -416,7 +416,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | Epsil | MathJSON | Signature | Summary |
 |:------|:---------|:----------|:--------|
 | — | `Approx` | `(any, any*) -> boolean` | Approximate-equality relation (approximately equal). |
-| — | `ApproxEqual` | `(any, any*) -> boolean` | Approximately-equal relation. |
+| — | `ApproxEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Approximate equality. |
 | — | `ApproxNotEqual` | `(any, any*) -> boolean` | Approximately-not-equal relation. |
 | `congruent` | `Congruent` | `(number, number, modulo: number) -> boolean` | Indicate that two expressions are congruent modulo a number |
 | — | `Equal` | `(broadcastable<any>, broadcastable<any>, broadcastable<any>*) -> boolean` | Equality comparison (equal to). |
@@ -427,7 +427,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `Less` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than comparison (strictly less than). |
 | — | `LessEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than-or-equal comparison (less than or equal to). |
 | — | `NotApprox` | `(any, any*) -> boolean` | Negated approximate-equality relation (not approximately equal). |
-| — | `NotApproxEqual` | `(any, any*) -> boolean` | Negated approximately-equal relation. |
+| — | `NotApproxEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Negated approximate equality. |
 | — | `NotApproxNotEqual` | `(any, any*) -> boolean` | Negated approximately-not-equal relation. |
 | — | `NotEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Inequality comparison (not equal to). |
 | — | `NotGreater` | `(any, any*) -> boolean` | Negated greater-than relation (not greater than). |

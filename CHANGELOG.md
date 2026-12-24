@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.237.0 _2026-12-24_
+
 ### New Features
 
 - **Epsil has operators for approximate equality.** `a ~= b` (or `a ≈ b`) is

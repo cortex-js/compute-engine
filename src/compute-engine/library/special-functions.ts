@@ -1,3 +1,4 @@
+import { registerSymbolicServices } from './machine-alternatives.js';
 import { factsOf } from '../../common/type/facts.js';
 import { Complex } from 'complex.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -2422,3 +2423,18 @@ function polylogReduce(
   }
   return undefined;
 }
+
+const orthogonalService = {
+  arity: 2,
+  threadable: true,
+  boundedOrder: true,
+  result: 'scalar',
+} as const;
+
+registerSymbolicServices(SPECIAL_FUNCTIONS_LIBRARY, {
+  ChebyshevT: orthogonalService,
+  ChebyshevU: orthogonalService,
+  LegendreP: orthogonalService,
+  HermiteH: orthogonalService,
+  LaguerreL: orthogonalService,
+});

@@ -253,7 +253,7 @@ function* syntaxRequests(
       step = walk.next(
         inserted && prepared?.names.size
           ? noteInserted(request, value, prepared.names, inserted)
-          : prepared?.restore?.(value) ?? value
+          : (prepared?.restore?.(value) ?? value)
       );
       continue;
     }

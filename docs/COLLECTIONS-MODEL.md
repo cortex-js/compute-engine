@@ -123,6 +123,17 @@ An eager producer may declare `canEnumerate` when its elements can be walked
 without first replacing the expression with a materialized list. Unknown
 enumerability stays `undefined`; callers must not collapse it to `false`.
 
+A lazy view of the library (`Map`, `Take`, `Reverse`) states what it is in its
+definition: the field `view` of its collection handlers (`ViewFacts`,
+`types-definitions.ts`). The facts are: it applies a callback when it is read, its
+count needs a walk or follows from the count of its source, it has at most the
+elements of its source, it reads its source by position, which operands decide its
+kind, and it keeps one copy of equal elements when it gives a set. Read a fact with
+`viewFacts()` (`collection-utils.ts`); do not make a list of operator names. A view
+that states nothing, such as a view of the host, has the default of each fact. A new
+view of the library states its facts, `{}` when each has its default
+(`view-facts.test.ts`).
+
 A lazy operator holds its operands. When its source is not a collection
 value yet, the evaluation of the lazy node evaluates that source once and
 applies the operator to the value. Such a source is an eager operator call

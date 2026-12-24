@@ -1,4 +1,8 @@
-import { symbolicService, type SymbolicService } from '../compute-engine/library/machine-alternatives.js';
+import { totalDegree } from '../compute-engine/boxed-expression/polynomial-degree.js';
+import {
+  symbolicService,
+  type SymbolicService,
+} from '../compute-engine/library/machine-alternatives.js';
 import { symbolicStore } from './symbolic-store.js';
 import { Complex } from 'complex.js';
 import { textualForm } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
@@ -7,13 +11,14 @@ import {
   ComputeEngine,
   isFunction,
   isNumber,
+  isSymbol,
   type Expression,
 } from '../compute-engine.js';
 import { list, thread } from './machine-lists.js';
 
 type Operation = (...args: unknown[]) => unknown;
 
-// Handles are observable only through printing and isTrue(a == b).
+// The provider keeps the expression private, even across lexical calls.
 export class MachineSymbolic {
   constructor(
     readonly bound: number,
@@ -103,9 +108,9 @@ export function symbolicProvider(
     for (const [i, id] of ids.entries()) {
       const name = names.get(id);
       const point = points[i];
-      if (!name || typeof point !== 'number' || !Number.isFinite(point))
+      if (!name || (typeof point !== 'number' && !(point instanceof Complex)))
         throw new TypeError('Expected a finite substitution point.');
-      rules[name] = ce.number(point);
+      rules[name] = box(point);
     }
     function sample(x: unknown): unknown {
       if (list(x)) return x.map(sample);
@@ -129,16 +134,70 @@ export function symbolicProvider(
     head: string,
     numeric: Operation | null,
     a: unknown,
-    b?: unknown
+    b?: unknown,
+    c?: unknown
   ): unknown {
     const mode = services.get(head);
-    if (!mode && !formal(a) && !formal(b)) {
-      if (!numeric) throw new TypeError('Missing numerical operation.');
+    if (numeric && (!mode || mode === 'linear') && !formal(a) && !formal(b)) {
       return b === undefined ? numeric(a) : numeric(a, b);
     }
     // Core sees the whole list for library services and reductions.
     // Ordinary broadcast operations keep native arithmetic on native lanes.
     let bound = boundOf(a);
+    if (mode === 'linear') {
+      const answer = ce.function(head, [box(a), box(b)]).evaluate();
+      if (!isFunction(answer, 'List'))
+        throw new TypeError('Expected a solution vector.');
+      function cell(v: Expression): unknown {
+        return isFunction(v, 'List')
+          ? v.ops.map(cell)
+          : result(v, bounded(totalDegree(v)), true);
+      }
+      return answer.ops.map(cell);
+    }
+    if (typeof mode === 'object') {
+      if (mode.threadable && (list(a) || list(b)))
+        return thread((x, y) => apply(held, head, numeric, x, y), a, b);
+      const args = [box(a), box(b)];
+      if (mode.orderOptions && c !== undefined) {
+        if (
+          !c ||
+          typeof c !== 'object' ||
+          !('order' in c) ||
+          typeof c.order !== 'string' ||
+          Object.keys(c).length !== 1
+        )
+          throw new TypeError('Expected a monomial order.');
+        args.push(
+          ce.box([
+            'Dictionary',
+            ['KeyValuePair', ce.string('order'), ce.string(c.order)],
+          ])
+        );
+      } else if (c !== undefined) args.push(box(c));
+      if (mode.boundedOrder) {
+        if (
+          typeof a !== 'number' ||
+          !Number.isSafeInteger(a) ||
+          a < 0 ||
+          a > 64
+        )
+          throw new RangeError('Expected a bounded polynomial order.');
+        bound = bounded(a * boundOf(b));
+      }
+      const answer = ce.function(head, args).evaluate();
+      if (mode.result === 'number') return number(answer);
+      if (mode.result === 'list') {
+        if (!isFunction(answer, 'List'))
+          throw new TypeError('Expected a symbolic list.');
+        return answer.ops.map((v) => result(v, bounded(totalDegree(v)), true));
+      }
+      return result(
+        answer,
+        bounded(Math.max(bound, totalDegree(answer))),
+        true
+      );
+    }
     if (mode === 'construct') {
       if (!list(a) || !a.length || !values.owns(b) || formal(a))
         throw new TypeError('Expected a coefficient list and a variable.');
@@ -157,15 +216,24 @@ export function symbolicProvider(
       return answer.ops.map((v, i) => result(v, boundOf(a[i]), true));
     } else if (head === 'Sum' || head === 'Product') {
       if (!list(a)) throw new TypeError('Expected a symbolic list.');
-      bound = bounded(a.reduce<number>((d, x) =>
-        head === 'Product' ? d + boundOf(x) : Math.max(d, boundOf(x)), 0));
+      bound = bounded(
+        a.reduce<number>(
+          (d, x) =>
+            head === 'Product' ? d + boundOf(x) : Math.max(d, boundOf(x)),
+          0
+        )
+      );
     } else if (list(a) || list(b)) {
       return thread((x, y) => apply(held, head, numeric, x, y), a, b);
     } else {
       bound = Math.max(boundOf(a), boundOf(b));
       if (head === 'Multiply') bound = bounded(boundOf(a) + boundOf(b));
       if (head === 'Power') {
-        if (typeof b !== 'number' || !Number.isSafeInteger(b) || Math.abs(b) > 64)
+        if (
+          typeof b !== 'number' ||
+          !Number.isSafeInteger(b) ||
+          Math.abs(b) > 64
+        )
           throw new RangeError('Expected a bounded integer exponent.');
         bound = bounded(boundOf(a) * Math.abs(b));
       }
@@ -178,5 +246,114 @@ export function symbolicProvider(
       held
     );
   }
-  return { variables, apply, substitute };
+  function match(value: unknown, pattern: [string, ...string[]]) {
+    const captures = box(value).match(ce.box(pattern, { form: 'raw' }));
+    if (!captures) return null;
+    return Object.fromEntries(
+      Object.entries(captures).map(([name, v]) => [
+        name,
+        result(v, boundOf(value), true),
+      ])
+    );
+  }
+  function name(head: string) {
+    return handle(ce.symbol(head), 0);
+  }
+
+  function Head(value: unknown) {
+    return name(box(value).operator);
+  }
+
+  function Tail(value: unknown) {
+    const expr = box(value);
+    // The surrounding list contains Nothing for an atom. A Sequence
+    // contributes its individual operands instead.
+    return isFunction(expr)
+      ? expr.ops.map((v) => result(v, boundOf(value)))
+      : [null];
+  }
+
+  function Apply(head: unknown, ...args: unknown[]) {
+    const fn = box(head);
+    if (
+      !isSymbol(fn) ||
+      ![
+        'Add',
+        'Multiply',
+        'Power',
+        'Divide',
+        'Sin',
+        'Cos',
+        'Exp',
+        'Erf',
+        'Subtract',
+        'Negate',
+      ].includes(fn.symbol)
+    )
+      throw new TypeError('Expected a symbolic arithmetic head.');
+    if (fn.symbol !== 'Add' && fn.symbol !== 'Multiply') {
+      const binary = ['Power', 'Divide', 'Subtract'].includes(fn.symbol);
+      if (args.length !== (binary ? 2 : 1))
+        throw new TypeError('Invalid symbolic arity.');
+      return apply(false, fn.symbol, null, args[0], args[1]);
+    }
+    const bound = bounded(
+      args.reduce<number>(
+        (n, v) =>
+          fn.symbol === 'Multiply' ? n + boundOf(v) : Math.max(n, boundOf(v)),
+        0
+      )
+    );
+    return result(ce.function(fn.symbol, args.map(box)), bound);
+  }
+
+  function native(x: unknown) {
+    if (typeof x === 'number' || x instanceof Complex) return x;
+    return number(box(x).simplify());
+  }
+  function solve(input: unknown, variable: number, rhs: number) {
+    const eq = ce.function('Equal', [box(input), box(rhs)]);
+    const roots = ce
+      .function('Solve', [eq, box(variables[variable])])
+      .evaluate();
+    if (!isFunction(roots, 'List'))
+      throw new TypeError('Expected a finite root list.');
+    return roots.ops.map((x) => number(x.N()));
+  }
+
+  function rule(key: unknown, value: unknown) {
+    return handle(
+      ce.function('Rule', [box(key), box(value)]).evaluate(),
+      boundOf(value)
+    );
+  }
+  function pattern(data: Parameters<typeof ce.box>[0]) {
+    return handle(ce.box(data, { form: 'raw' }).evaluate(), 1);
+  }
+  function replace(closed: boolean, target: unknown, ...rules: unknown[]) {
+    const args = rules.flat().map(box);
+    const answer = ce.function('ReplaceAll', [box(target), ...args]).evaluate();
+    const convert = (v: Expression) =>
+      closed
+        ? number(v.N())
+        : result(v, bounded(Math.max(boundOf(target), totalDegree(v))), true);
+    return isFunction(answer, 'List')
+      ? answer.ops.map(convert)
+      : convert(answer);
+  }
+  return {
+    variables,
+    solve,
+    rule,
+    pattern,
+    replace,
+    apply,
+    substitute,
+    match,
+    name,
+    Head,
+    Tail,
+    Apply,
+    native,
+  };
 }

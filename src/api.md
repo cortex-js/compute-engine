@@ -5921,6 +5921,9 @@ of two forms:
    ]
    ```
 
+   A name of the body that is not a parameter is read in the scope where
+   the operator is declared, as in a function-literal `evaluate` handler.
+
    The array is used only for an application with as many arguments as
    the array has entries, and an entry is used only if its literal has
    one parameter for each argument. In any other case the partial
@@ -19486,7 +19489,8 @@ For `'solve'`, the receiver is a univariate equation (or an expression
 `options.variable`. Step values are *equations* — the state after each
 phase (`2x+1=5` → `2x-4=0` → `x=2`), including candidate roots and
 rejected extraneous candidates — and `result` is a `List` of the same
-roots `solve()` returns. Systems of equations are not supported yet.
+roots `solve()` returns. For a system of equations, `result` is a `List`
+of equations, one for each unknown.
 
 For `'D'`, steps are whole-expression states in traversal order: each
 textbook rule (sum, product, quotient, power, chain, …) first appears

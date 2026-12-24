@@ -29,6 +29,7 @@ import {
   machineDistributions,
 } from './machine-distributions.js';
 import {
+  type OrthogonalPolynomial,
   orthogonalPolynomial,
   orthogonalPolynomialComplex,
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
@@ -763,6 +764,18 @@ function bitFold(fn: (x: number, y: number) => number) {
   return (...args: unknown[]) => args.reduce(apply);
 }
 
+function orthogonal(kind: OrthogonalPolynomial) {
+  return broadcast((n: number, x: number | Complex) => {
+    if (x instanceof Complex) {
+      const z = orthogonalPolynomialComplex(kind, n, x);
+      return z.im === 0 ? z.re : z;
+    }
+    if (!Number.isSafeInteger(n) || typeof x !== 'number')
+      throw new TypeError('Expected integer degree and real argument.');
+    return orthogonalPolynomial(kind, n, x);
+  });
+}
+
 export function machineRuntime(
   math = machineMath(new ComputeEngine({ precision: 'machine' })),
   distinguishCharacters = false,
@@ -1003,15 +1016,11 @@ export function machineRuntime(
         realSample(pairs.map((x) => x[1]))
       );
     },
-    LegendreP: broadcast((n: number, x: number | Complex) => {
-      if (x instanceof Complex) {
-        const z = orthogonalPolynomialComplex('LegendreP', n, x);
-        return z.im === 0 ? z.re : z;
-      }
-      if (!Number.isSafeInteger(n) || typeof x !== 'number')
-        throw new TypeError('Expected integer degree and real argument.');
-      return orthogonalPolynomial('LegendreP', n, x);
-    }),
+    LegendreP: orthogonal('LegendreP'),
+    ChebyshevT: orthogonal('ChebyshevT'),
+    ChebyshevU: orthogonal('ChebyshevU'),
+    LaguerreL: orthogonal('LaguerreL'),
+    HermiteH: orthogonal('HermiteH'),
     PolynomialFit(xs: number[], ys: number[], degree: number) {
       return SYS_HELPERS.polynomialFit(
         realSample(xs),

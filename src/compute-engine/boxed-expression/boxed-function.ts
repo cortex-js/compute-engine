@@ -301,6 +301,7 @@ import {
   countWalkEvaluatesElements,
   impureCountIsReadByWalk,
   listedByOneWalk,
+  viewFacts,
 } from '../collection-utils.js';
 import {
   failedWalkErrorSince,
@@ -27592,7 +27593,7 @@ function operandAwaitsAsyncOnlyOperators(op: Expression): boolean {
  * `evaluateAsync` handler, gives an asynchronous walk
  * (`BoxedFunction._eachSteps()`), decided from the tests of the `walkSteps`
  * handlers of `Map`, `Filter`, `Tabulate`, `FlatMap`, `Iterate` and the
- * views of `ORDERED_CALLBACK_VIEWS` (`library/collections.ts`), without
+ * other views (`library/collections.ts`), without
  * calling them: a handler reads the walked source at once, and a host
  * function in a literal source would be called one more time. Any other
  * view answers `false`, and stays a view.
@@ -27617,75 +27618,34 @@ function givesAsyncWalk(x: BoxedFunction): boolean {
   // The handler of `Filter` gives no walk for a function-literal predicate
   // in a type computation (`predicateUnboundInView()`).
   if (x.operator === 'Filter') return !staticViewDiverges(x.engine);
-  // The handlers of these views give no walk for a source without
-  // positions (`refusingUnindexedSource()`): only a source that is not a
-  // collection now, or one with positions, is read as giving a walk.
-  if (ORDERED_CALLBACK_VIEWS.has(x.operator))
-    return !x.op1.isCollection || x.op1.isIndexedCollection === true;
-  // A view of kind P gives a walk on the test of its handlers
-  // (`positionalViewWalks()`). Most of them refuse a source without
-  // positions (`refusingUnindexedSource()`), and `_eachSteps()` refuses a
-  // view over a source that draws (`viewOverDrawnSource()`): both are read
-  // here without a call, as giving no walk.
-  if (POSITIONAL_VIEWS.has(x.operator)) {
-    if (!positionalViewWalks(x)) return false;
-    // `Zip` refuses a source without positions at any operand.
-    const sources = x.operator === 'Zip' ? x.ops : [x.op1];
-    if (
-      !UNORDERED_SOURCE_VIEWS.has(x.operator) &&
-      sources.some((s) => s.isCollection && s.isIndexedCollection !== true)
-    )
-      return false;
-    return !mayReadDrawnSource(x);
-  }
+  const refusesUnindexed = handlers.view?.refusesUnindexedSource === true;
+  // A callback view that refuses a source without positions
+  // (`refusingUnindexedSource()`) gives no walk for it: only a source that is
+  // not a collection now, or one with positions, is read as giving a walk.
   // The walk of a `FlatMap` ends with a missed element at an inner result
   // whose elements it cannot await (`flatMapCells`): its reader keeps the
   // view.
-  return (
-    x.operator === 'Tabulate' ||
-    x.operator === 'FlatMap' ||
-    x.operator === 'Iterate'
-  );
+  if (handlers.view?.callback)
+    return (
+      !refusesUnindexed ||
+      !x.op1.isCollection ||
+      x.op1.isIndexedCollection === true
+    );
+  // A view with no callback gives a walk on the test of its handlers
+  // (`positionalViewWalks()`). Most of them refuse a source without
+  // positions, and `_eachSteps()` refuses a view over a source that draws
+  // (`viewOverDrawnSource()`): both are read here without a call, as giving
+  // no walk.
+  if (!positionalViewWalks(x)) return false;
+  // `Zip` refuses a source without positions at any operand.
+  const sources = x.operator === 'Zip' ? x.ops : [x.op1];
+  if (
+    refusesUnindexed &&
+    sources.some((s) => s.isCollection && s.isIndexedCollection !== true)
+  )
+    return false;
+  return !mayReadDrawnSource(x);
 }
-
-/** The views of `givesAsyncWalk()` that refuse a source without
- * positions. */
-const ORDERED_CALLBACK_VIEWS: ReadonlySet<string> = new Set([
-  'Scan',
-  'TakeWhile',
-  'DropWhile',
-  'ChunkBy',
-]);
-
-/** The views of kind P (section 3 of
- * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`) whose `walkSteps`
- * and `atSteps` handlers read `positionalViewWalks()`. */
-const POSITIONAL_VIEWS: ReadonlySet<string> = new Set([
-  'Take',
-  'Drop',
-  'Rest',
-  'Most',
-  'Slice',
-  'Reverse',
-  'RotateLeft',
-  'RotateRight',
-  'Join',
-  'ListJoin',
-  'Partition',
-  'SlidingWindow',
-  'Differences',
-  'Cycle',
-  'Zip',
-]);
-
-/** The views of `POSITIONAL_VIEWS` whose handlers are not wrapped by
- * `refusingUnindexedSource()`. */
-const UNORDERED_SOURCE_VIEWS: ReadonlySet<string> = new Set([
-  'Join',
-  'ListJoin',
-  'SlidingWindow',
-  'Cycle',
-]);
 
 /** Whether `x` is a literal integer that is positive and safe. */
 function isPositiveIntegerLiteral(x: Expression): boolean {
@@ -27693,7 +27653,9 @@ function isPositiveIntegerLiteral(x: Expression): boolean {
 }
 
 /**
- * Whether the view of kind P `x` (`POSITIONAL_VIEWS`) gives an asynchronous
+ * Whether the view `x`, which has a `walkSteps` handler and no callback (kind P
+ * of section 3 of
+ * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`), gives an asynchronous
  * walk, and its element at a position on that route: the test of its
  * `walkSteps` and `atSteps` handlers (`library/collections.ts`), which
  * `givesAsyncWalk()` reads too. The view must apply an operator that has
@@ -27731,69 +27693,21 @@ export function positionalViewWalks(x: Expression): boolean {
   return typeof x.op1.count !== 'bigint';
 }
 
-/** The views that apply a callback when they are read: kind C of section 3
- * of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`. */
-const CALLBACK_VIEWS: ReadonlySet<string> = new Set([
-  'Map',
-  'Filter',
-  'Scan',
-  'TakeWhile',
-  'DropWhile',
-  'FlatMap',
-  'Tabulate',
-  'Fill',
-  'ChunkBy',
-  'Iterate',
-  'FixedPoint',
-  'Comprehension',
-]);
-
 /** Whether `x` is a view that applies a callback when it is read
- * (`CALLBACK_VIEWS`), or a lazy view over such a view. */
+ * (`ViewFacts.callback`), or a lazy view over such a view. */
 function readsCallbackView(x: Expression): boolean {
   if (!isFunction(x)) return false;
-  if (CALLBACK_VIEWS.has(x.operator)) return true;
+  if (viewFacts(x)?.callback) return true;
   return x.ops.some(
     (op) => isFunction(op) && op.isLazyCollection && readsCallbackView(op)
   );
 }
 
-/** The views whose `count` facet walks the view (`countBound()`): the
- * views of `CALLBACK_FACET_VIEWS`, and `Dedup`. */
-const WALKED_COUNT_VIEWS: ReadonlySet<string> = new Set([
-  'Filter',
-  'TakeWhile',
-  'DropWhile',
-  'FlatMap',
-  'ChunkBy',
-  'Iterate',
-  'FixedPoint',
-  'Dedup',
-]);
-
-/** The views with at most the elements of their first operand. */
-const SHRINKING_VIEWS: ReadonlySet<string> = new Set([
-  'Filter',
-  'TakeWhile',
-  'DropWhile',
-  'Dedup',
-  'ChunkBy',
-  'Drop',
-  'Rest',
-  'Most',
-  'Slice',
-  'Reverse',
-  'RotateLeft',
-  'RotateRight',
-  'DeleteAt',
-  'ReplaceAt',
-]);
-
 /**
  * An upper bound of the number of elements of `x` that applies no callback
  * (T1 of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`): the count
- * when no view in `x` walks to count (`WALKED_COUNT_VIEWS`); for a view
- * that keeps at most the elements of its source (`SHRINKING_VIEWS`), the
+ * when no view in `x` walks to count (`ViewFacts.count`); for a view
+ * that keeps at most the elements of its source (`ViewFacts.atMostSource`), the
  * bound of the source; for `Take(·, n)`, the smaller of `n` and the bound
  * of the source; for a `Map`, the smallest bound of its sources; for a
  * `Join` that applies an operator with only an `evaluateAsync` handler, whose
@@ -27808,13 +27722,13 @@ function countBound(x: Expression): number | undefined {
   }
   if (!isFunction(x)) return undefined;
   const op = x.operator;
-  if (SHRINKING_VIEWS.has(op)) return countBound(x.op1);
   if (op === 'Take') {
     const n = x.op2.re;
     if (!isNumber(x.op2) || !Number.isInteger(n)) return undefined;
     const bound = countBound(x.op1);
     return bound === undefined ? Math.abs(n) : Math.min(Math.abs(n), bound);
   }
+  if (viewFacts(x)?.atMostSource) return countBound(x.op1);
   if (op === 'Map') {
     const bounds = x.ops
       .slice(1)
@@ -27836,13 +27750,13 @@ function countBound(x: Expression): number | undefined {
   return undefined;
 }
 
-/** Whether a view in `x` walks to give its count (`WALKED_COUNT_VIEWS`), or
+/** Whether a view in `x` walks to give its count (`ViewFacts.count`), or
  * is a view whose count deduplicates (a set-kind or keyed `Map` or `Join`)
  * over a view that applies a callback: that count walks the view, and
  * applies the callback (`Map(f, Set(1, 2))`). */
 function holdsWalkedCount(x: Expression): boolean {
   if (!isFunction(x)) return false;
-  if (WALKED_COUNT_VIEWS.has(x.operator)) return true;
+  if (viewFacts(x)?.count === 'walk') return true;
   if (
     x.isLazyCollection &&
     (producesSet(x) || producesKeyed(x)) &&
@@ -28425,23 +28339,18 @@ class BufferedSteps {
   }
 }
 
-/** The views whose emptiness and count apply their callback (section 4,
+/** Whether the emptiness and the count of `x` apply its callback (section 4,
  * item 2, of `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`). */
-const CALLBACK_FACET_VIEWS: ReadonlySet<string> = new Set([
-  'Filter',
-  'TakeWhile',
-  'DropWhile',
-  'FlatMap',
-  'ChunkBy',
-  'Iterate',
-  'FixedPoint',
-]);
+function facetsApplyCallback(x: Expression): boolean {
+  const view = viewFacts(x);
+  return view?.callback === true && view.count === 'walk';
+}
 
 /**
  * Whether the emptiness or the count of the view `x` can apply a callback
  * that applies an operator with only an `evaluateAsync` handler
  * (`appliesAsyncOnlyOperator()`): `x`, or a source of `x`, is a view that
- * applies its callback to answer these facets (`CALLBACK_FACET_VIEWS`), or
+ * applies its callback to answer these facets (`facetsApplyCallback()`), or
  * a view whose count compares its elements (`countComparesElements()`).
  * The callback of any other `Map` and the generator of a `Tabulate` are not
  * read by these facets: the count of `Map(AsyncOnly, [1, 2])` is the count
@@ -28462,7 +28371,9 @@ export function facetsApplyAsyncOnlyOperator(
   }
   if (!isFunction(x)) return false;
   if (
-    CALLBACK_FACET_VIEWS.has(x.operator) ||
+    facetsApplyCallback(x) ||
+    // Not a view: its value is, and its evaluation applies the function.
+    x.operator === 'FixedPoint' ||
     (!emptinessOnly && countComparesElements(x))
   )
     return appliesAsyncOnlyOperator(x);
@@ -28481,16 +28392,10 @@ function countComparesElements(x: Expression): boolean {
   return x.operator === 'Dedup' || isDeduplicatingSetView(x);
 }
 
-/** The views that keep one copy of each element when they give a set. */
-const DEDUPLICATING_VIEWS: ReadonlySet<string> = new Set([
-  'Map',
-  'Join',
-  'Append',
-]);
-
-/** Whether `x` is a view of `DEDUPLICATING_VIEWS` that gives a set. */
+/** Whether `x` is a view that gives a set and keeps one copy of equal
+ * elements (`ViewFacts.mergesInSet`). */
 function isDeduplicatingSetView(x: Expression): boolean {
-  return DEDUPLICATING_VIEWS.has(x.operator) && producesSet(x);
+  return viewFacts(x)?.mergesInSet === true && producesSet(x);
 }
 
 /**
@@ -28846,7 +28751,7 @@ function awaitedViewRead(
  * operator that has only an `evaluateAsync` handler
  * (`facetsApplyAsyncOnlyOperator()`), applies only callbacks that its count
  * applies too, at positions that its count reads: the views whose count
- * walks them (`CALLBACK_FACET_VIEWS`, except `Iterate` and `FixedPoint`, and
+ * walks them (`facetsApplyCallback()`, except `Iterate`, and
  * `isDeduplicatingSetView()`), and a `Take` or a `Drop` of a literal count
  * over such a view (`positionalViewWalks()`). A `Map` over a `Filter` that
  * gives a list does not qualify: its count is the count of the `Filter`, and
@@ -28859,8 +28764,7 @@ function walkReadsFacetPositions(
   emptinessOnly = false
 ): boolean {
   if (!isFunction(x)) return false;
-  if (CALLBACK_FACET_VIEWS.has(x.operator))
-    return x.operator !== 'Iterate' && x.operator !== 'FixedPoint';
+  if (facetsApplyCallback(x)) return x.operator !== 'Iterate';
   if (!emptinessOnly && isDeduplicatingSetView(x)) return true;
   if (x.operator === 'Take' || x.operator === 'Drop')
     return (
@@ -29811,7 +29715,7 @@ function* materializationLoop(
   // deduplicating view reads its elements in order on both routes.
   if (
     facets === 'async' &&
-    !CALLBACK_FACET_VIEWS.has(expr.operator) &&
+    !facetsApplyCallback(expr) &&
     !isDeduplicatingSetView(expr) &&
     !(options?.materialization === true && expr.isFiniteCollection === true)
   )
@@ -29898,7 +29802,7 @@ function* materializationLoop(
   // the synchronous route does not read.
   if (
     facets === 'async' &&
-    CALLBACK_FACET_VIEWS.has(expr.operator) &&
+    facetsApplyCallback(expr) &&
     expr.operator !== 'FlatMap' &&
     isIndexed &&
     isFinite &&
