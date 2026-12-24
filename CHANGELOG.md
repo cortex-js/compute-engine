@@ -126,6 +126,16 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral has the elements of a list that the function
+  around it gets as its argument** (CE-4411). With `function g(p) { D(j => p, j) }`,
+  `g([1, 2])` was 0 and is now `[0,0]`. With `function h(p) { D(j => p*j) }`,
+  `h([1, 2])` was `j` and is now `D(j => j*[1, 2])`. With
+  `function k(p) { integrate(j => p*j) }`, `k([1, 2])` no longer shows `p`. An
+  operand with no function literal had the same defect: with
+  `function f(p) { D(p + j, j) }`, `f([1, 2])` was 1 and is now `[1,1]`, and
+  `limit(D(p + t, t)*j, j, 2)` was 2 and is now `[2,2]`. Not fixed: a derivative of
+  an operand that writes `p` in a list (`D([p, j], j)`), has an effect or calls a
+  function with no definition (CE-4753), and `sum(p)` in the operand (CE-4763).
 - **A derivative or an integral of a function literal reads the argument of the
   function around it in its variable, also when the parameter of the literal is
   not the variable** (CE-4409). With `function g(p) { D(t => p*t, j) }`, `g(j)` was

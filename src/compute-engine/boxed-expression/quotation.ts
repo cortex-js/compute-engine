@@ -880,6 +880,35 @@ export function formulaReadNames(
   );
 }
 
+/** Whether the operator `head`, on the operands `ops`, is a derivative or an
+ * antiderivative that names no variable, as `D(j => p*j)`: it looks for the
+ * variable in the names that are free in the formula, so a parameter must have
+ * its value there. */
+export function infersVariable(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
+  return (
+    isFunction(ops[0], 'Function') &&
+    ((head === 'D' && formulaVariableNames(head, ops).size === 0) ||
+      (head === 'Integrate' && ops.length === 1))
+  );
+}
+
+/** Whether an operand after the formula of a calculus operator, in its operands
+ * `ops`, reads a parameter that holds a collection: a variable, a bound or a
+ * point. */
+function specsReadList(
+  ops: readonly Expression[],
+  valueOf: (symbol: Expression) => Expression | undefined
+): boolean {
+  return ops
+    .slice(1)
+    .some((spec) =>
+      [...symbolsOf(spec)].some((x) => valueOf(x)?.isCollection === true)
+    );
+}
+
 /** The first of the operands `ops` of the operator `head`, with `rewrite`
  * applied to the formula: the operand, or the body of a function literal.
  * `rewriteParameter` is applied to the parameters of the literal. */
@@ -1001,7 +1030,7 @@ const MAX_NESTED_FORMULA_DEPTH = 500;
 
 /** Whether `formula` holds a calculus operator, outside a function literal that
  * the formula does not apply. An explicit stack handles a very deep operand. */
-function holdsFormulaHead(formula: Expression): boolean {
+export function holdsFormulaHead(formula: Expression): boolean {
   const seen = new Set<Expression>();
   const pending = [formula];
   for (let node = pending.pop(); node; node = pending.pop()) {
@@ -1962,11 +1991,15 @@ export function markNestedFormulas(
  * `valueOf` gives the value of a parameter, read where the outer operator is
  * written. An inner operator whose values have no variable of `operator` is
  * kept: it reads them itself. The result is the operand when nothing changes.
+ *
+ * With `putsLists`, a list is put in an inner operator too, unless a variable, a
+ * bound or a point of that operator reads a list, with which it is paired.
  */
 export function spliceNestedFormulas(
   operator: string,
   operands: readonly Expression[],
-  valueOf: (symbol: Expression) => Expression | undefined
+  valueOf: (symbol: Expression) => Expression | undefined,
+  putsLists = false
 ): Expression {
   const formula = formulaLiteral(operator, operands)?.body ?? operands[0];
   if (!holdsFormulaHead(formula)) return operands[0];
@@ -2016,18 +2049,20 @@ export function spliceNestedFormulas(
       );
       const all = new Set([...outer, ...formulaReadNames(head, raw)]);
       const indexes = [...hidden].filter((name) => !all.has(name));
+      const lists = putsLists && !specsReadList(raw, valueOf);
       let reads = false;
       const read = (symbol: Expression): Expression | undefined => {
         if (!isSymbol(symbol)) return undefined;
         if (all.has(symbol.symbol) || hidden.has(symbol.symbol))
           return undefined;
         const value = valueOf(symbol);
-        if (!value || isFunction(value, 'Function') || !value.has([...all]))
-          return undefined;
+        if (!value || isFunction(value, 'Function')) return undefined;
+        const isList = lists && isFunction(value, 'List');
+        if (!isList && !value.has([...all])) return undefined;
         // An index around the operator that `renameCapturingIndexes()` did not
         // rename would capture this name of the value.
         if (indexes.length > 0 && value.has(indexes)) return undefined;
-        if (inLiteral || value.has([...outer])) reads = true;
+        if (isList || inLiteral || value.has([...outer])) reads = true;
         return value;
       };
       const body = readsFormulaName(head, raw)

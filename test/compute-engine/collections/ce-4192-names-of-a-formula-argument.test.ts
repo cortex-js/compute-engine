@@ -812,6 +812,110 @@ describe('CE-4409: a function literal whose parameter is not the variable of the
   });
 });
 
+describe('CE-4411: a list argument in a derivative or an integral', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { D(j => p, j) }',
+        'print(g([1, 2]))',
+        'function h(p) { D(j => p*j) }',
+        'print(h([1, 2]))',
+        'function k(p) { integrate(j => p*j) }',
+        'print(k([1, 2]))',
+        'print(D(j => [1, 2], j))',
+        'print(D(j => [1, 2]*j))',
+        'print(integrate(j => [1, 2]*j))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    const expected = ['[0,0]', 'D((j) => j * [1,2])', '[int(j),int(2j dj)]'];
+    expect(lines).toEqual([...expected, ...expected]);
+  });
+
+  // The value is the one of the list written in place of the parameter.
+  test.each([
+    ['D(j => p + j, j)', '[1,1]'],
+    ['D(p + j, j)', '[1,1]'],
+    ['D(p + j^2, j)', '[2j,2j]'],
+    ['D(p*j, j, j)', '[0,0]'],
+    ['D(j => (p, j), j)', '([0,0], 1)'],
+    ['integrate(p*j, (j, 0, 0))', '[0,0]'],
+    // An operator in the formula.
+    ['D(D(p*t + j*t, t), j)', '[1,1]'],
+    ['D(limit(p*t + j, t, 1), j)', '[1,1]'],
+    ['D(integrate(p*t + j, (t, 0, 1)), j)', '[1,1]'],
+    ['integrate(j => D(t => p + t, t)*j)', '[int(j),int(j)]'],
+    ['limit(D(p + t, t)*j, j, 2)', '[2,2]'],
+    ['integrate(D(p + t, t)*j, (j, 0, 2))', '[2,2]'],
+    ['integrate(D(p + t, t)*j, j)', '[1/2 * j^2,1/2 * j^2]'],
+  ])('%s', async (body, expected) => {
+    expect(run(body.replace(/\bp\b/g, '[1, 2]'))).toBe(expected);
+    const source = `function g(p) { ${body} }\ng([1, 2])`;
+    expect(run(source)).toBe(expected);
+    const { value } = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(value!.toString()).toBe(expected);
+  });
+
+  // With a list for the variable, a bound or a point, element `i` of the value
+  // reads element `i` of each list.
+  test.each([
+    ['D(p*x^2, x)', '[6,16]'],
+    ['D(x => p*x^2, x)', '[6,16]'],
+    ['D(p + x^2, x)', '[6,8]'],
+    ['D(p + x, x)', '[1,1]'],
+    ['D(p*x, x, x)', '[0,0]'],
+    ['D(x => p, x)', '[0,0]'],
+    ['do { let y = x; D(p*y^2, y) }', '[6,16]'],
+    ['D(p*j^2, j)(x)', '[6,16]'],
+    ['integrate(x => p*x, x)', '[9/2,16]'],
+    ['integrate(j => p*j, (j, 0, x))', '[9/2,16]'],
+    ['limit(j => p*j, x)', '[3,8]'],
+    ['D(D(p*x^2*j, x), j)', '[6,16]'],
+    ['D(integrate(p*x*j, x), j)', '[9/2,16]'],
+  ])('%s with a list for x', (body, expected) => {
+    expect(run(`function g(p, x) { ${body} }\ng([1, 2], [3, 4])`)).toBe(
+      expected
+    );
+  });
+
+  // The operator has a value with the parameter, and none with the written list.
+  test.each([
+    ['D(abs(p - j), j)', '-Sign(-j + [1,2])'],
+    ['D(D(abs(p - j)*j, j), j)', '-2Sign(-j + [1,2])'],
+    ['limit(p[5]*j, j, 2)', 'NaN'],
+    ['integrate(p[5]*j, (j, 0, 1))', 'NaN'],
+    ['limit(1/(p[1] - j), j, 1)', '~oo'],
+  ])('%s needs the parameter', (body, expected) => {
+    expect(run(`function g(p) { ${body} }\ng([1, 2])`)).toBe(expected);
+  });
+
+  test.each([
+    'limit(D(p + t, t)*j, j, do { print("point"); 2 })',
+    'D(limit(p + t, t, do { print("point"); 1 }) + j, j)',
+    'D(integrate(p*t + j, (t, 0, do { print("point"); 1 })), j)',
+  ])('an effect runs once: %s', (body) => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    executeEpsil(ce, `function g(p) { ${body} }\ng([1, 2])`);
+    expect(lines).toEqual(['point']);
+  });
+});
+
 describe('CE-4210: an index with the name of a program variable', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(

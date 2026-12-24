@@ -31,6 +31,8 @@ import {
   formulaReadNames,
   formulaSpecs,
   isParameterRequest,
+  holdsFormulaHead,
+  infersVariable,
   isSolverHead,
   readsFormulaName,
   renameCapturingIndexes,
@@ -288,13 +290,26 @@ function* storedFormula(
   return yield name;
 }
 
+/**
+ * What `formulaParts()` does with a list that a parameter holds and that does not
+ * have the variable. The parameter stays in the formula, so that the list can be
+ * paired, element by element, with a list of the caller at the point, at a bound
+ * or in the variable. With `insert`, the list is put in the formula.
+ */
+interface ParameterLists {
+  insert: boolean;
+  /** Whether a list stayed in its parameter. Set by `formulaParts()`. */
+  stays?: () => boolean;
+}
+
 /** Prepare the body before the names. Bind once, after all requests have
  * succeeded. A spliced symbol supplies a name without reading its assignment.
  * On the bound call, only the integral's bounds can still require work. */
 function* formulaParts(
   ops: readonly Expression[],
   call: Expression | undefined,
-  bounds?: PrepareBounds
+  bounds?: PrepareBounds,
+  lists: ParameterLists = { insert: false }
 ): BoundParts {
   const template = call && parameterFormula(call);
   const bind = call && (template?.bind ?? formulaBinder(call));
@@ -338,16 +353,29 @@ function* formulaParts(
   };
   if (template) {
     const variables = formulaReadNames(call.operator, template.raw);
-    let insert = false;
+    const insertLists =
+      lists.insert || infersVariable(call.operator, template.raw);
+    const nestedLists = () =>
+      spliceNestedFormulas(
+        call.operator,
+        template.raw,
+        (symbol) => {
+          const value = valueOfParameter(symbol);
+          return value?.isCollection ? value : undefined;
+        },
+        true
+      ) !== template.raw[0];
+    let insert = insertLists && nestedLists();
     for (const symbol of template.symbols) {
       const arg = requestOperand(call, symbol);
       const value = arg.value;
       if (!value || isFunction(value, 'Function')) continue;
       // Insert even scalar coefficients before a surrounding Hold can
       // capture the result. A list independent of the variable stays
-      // paired with the point by the canonical evaluation path.
+      // paired with the point by the canonical evaluation path
+      // (`ParameterLists`).
       if (
-        (isFunction(value, 'List') ||
+        ((isFunction(value, 'List') && !insertLists) ||
           (arg.valueDefinition &&
             isEnclosingCoefficient(arg.valueDefinition))) &&
         ![...variables].some((v) => value.has(v))
@@ -355,6 +383,11 @@ function* formulaParts(
         paired.add(symbol);
       else insert = true;
     }
+    if (!insertLists)
+      lists.stays = () =>
+        [...paired].some((symbol) =>
+          isFunction(requestOperand(call, symbol).value, 'List')
+        ) || nestedLists();
     // An operator below the formula puts the value in its own formula, below the
     // index too, so a new name for an index is a change also when no value is
     // put in here.
@@ -406,7 +439,12 @@ function* formulaParts(
         (request) => parameters.get(request) ?? request
       ).next().value as Expression;
     }
-    args[0] = spliceNestedFormulas(call.operator, args, valueOfParameter);
+    args[0] = spliceNestedFormulas(
+      call.operator,
+      args,
+      valueOfParameter,
+      lists.insert || infersVariable(call.operator, args)
+    );
     if (args[0] !== ops[0])
       args[0] = withValuesOfSharedNames(call.operator, args, valueOfName);
     // The variable was explicit before insertion. A stored list or
@@ -621,6 +659,57 @@ function spreadFormula(
     : null;
 }
 
+/** Whether the value `value` of the formula operator `call` shows that it has
+ * elements: it is a collection, or it reads a list, written or held by a name. */
+function showsList(call: Expression, value: Expression): boolean {
+  if (value.isCollection || value.has('List')) return true;
+  return value.symbols.some(
+    (name) =>
+      requestOperand(call, call.engine.symbol(name, { canonical: false })).value
+        ?.isCollection === true
+  );
+}
+
+/**
+ * Whether the formula operator `call`, whose value is `value`, must be evaluated
+ * again with the lists of its parameters in the formula (`ParameterLists`). The
+ * derivative of `p + j` in `j` is 1 with the parameter `p`, which does not show
+ * the elements of the list that `p` holds. The bounds and the points run again
+ * too, also those of an operator in the formula, so the call must have no effect.
+ */
+function losesList(
+  call: Expression | undefined,
+  value: Expression | undefined,
+  lists: ParameterLists
+): boolean {
+  return (
+    call !== undefined &&
+    isFunction(call) &&
+    value !== undefined &&
+    lists.stays !== undefined &&
+    !isFunction(value, 'Error') &&
+    !showsList(call, value) &&
+    call.ops.every((op) => op.isPure) &&
+    lists.stays()
+  );
+}
+
+/** `inserted`, the value with the lists in the formula, or `value` when there is
+ * none, or when only `value` is computed: the limit of `p[1]/j` can have a value
+ * with the parameter `p` and stay unevaluated with the written list. */
+function valueWithLists(
+  value: Expression | undefined,
+  inserted: Expression | undefined
+): Expression | undefined {
+  return inserted === undefined ||
+    isFunction(inserted, 'Error') ||
+    (value !== undefined &&
+      holdsFormulaHead(inserted) &&
+      !holdsFormulaHead(value))
+    ? value
+    : inserted;
+}
+
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
@@ -631,10 +720,14 @@ export function formulaEvaluation(
     policy?.exactInputs && options.numericApproximation
       ? { ...options, numericApproximation: false }
       : options;
-  return {
-    evaluate: (ops: readonly Expression[], options: EvaluateHandlerOptions) =>
+  const run = {
+    evaluate: (
+      ops: readonly Expression[],
+      options: EvaluateHandlerOptions,
+      lists: ParameterLists
+    ): Expression | undefined =>
       inFormulaCaller(() => {
-        const parts = formulaParts(ops, options.expression, bounds);
+        const parts = formulaParts(ops, options.expression, bounds, lists);
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
@@ -666,12 +759,13 @@ export function formulaEvaluation(
       }),
     evaluateAsync: (
       ops: readonly Expression[],
-      options: EvaluateHandlerOptions
-    ) =>
+      options: EvaluateHandlerOptions,
+      lists: ParameterLists
+    ): Promise<Expression | undefined> =>
       inFormulaCaller(async () => {
         const context = <T>(f: () => T) =>
           options.engine.withEvaluationContext(options, f);
-        const parts = formulaParts(ops, options.expression, bounds);
+        const parts = formulaParts(ops, options.expression, bounds, lists);
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
@@ -711,5 +805,31 @@ export function formulaEvaluation(
           return opaque !== null ? opaque : evaluate(args, options);
         });
       }),
+  };
+  return {
+    evaluate: (ops: readonly Expression[], options: EvaluateHandlerOptions) => {
+      const lists: ParameterLists = { insert: false };
+      const value = run.evaluate(ops, options, lists);
+      if (!losesList(options.expression, value, lists)) return value;
+      return valueWithLists(
+        value,
+        run.evaluate(ops, options, { insert: true })
+      );
+    },
+    evaluateAsync: async (
+      ops: readonly Expression[],
+      options: EvaluateHandlerOptions
+    ) => {
+      const context = <T>(f: () => T) =>
+        options.engine.withEvaluationContext(options, f);
+      const lists: ParameterLists = { insert: false };
+      const value = await run.evaluateAsync(ops, options, lists);
+      if (!context(() => losesList(options.expression, value, lists)))
+        return value;
+      return valueWithLists(
+        value,
+        await context(() => run.evaluateAsync(ops, options, { insert: true }))
+      );
+    },
   };
 }
