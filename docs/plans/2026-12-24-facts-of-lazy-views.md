@@ -105,13 +105,16 @@ Each stage ends with the full suite and a dual review.
    No snapshot changes. The test of stage 0 becomes the check that every library view
    states its facts, so a new view without them fails the suite. Measure the time to
    read long views before and after.
-2. **Remove the exceptions, which changes values.** A view that reads by position
-   lists a finite source that is not pure when a read of that source at a position
-   walks it from the start: this adds `Scan` and `ChunkBy` as sources, and `Rest`,
-   `Slice`, `SlidingWindow` and `Differences` as readers. Fixes CE-4786. Then set the
-   callback fact of `ChunkBy` and `Comprehension` and remove `callsCallbackOnRead`,
-   if the tests of the view contexts give the same values; if not, keep both facts
-   and document the difference.
+2. **Walk a source once when a read of one position walks it, which changes values.**
+   `Take`, `Drop`, `Rest`, `Slice` and the views that count from the end already walk
+   their source once when a walk reads its count (`impureCountIsReadByWalk()`,
+   `countBeforeListing()`). The test becomes: a read of one position walks the source
+   from its start. This adds `Scan`, `ChunkBy`, and a view over one of them. Each
+   forward view walks the source in order; a view that counts from the end lists it.
+   Fixes CE-4786. A pure `Filter` stays under its view (CE-2896).
+   Replace `POSITIONAL_VIEW_OPERATORS` with the facts. Keep `callsCallbackOnRead` beside
+   `callback`, and document the difference: a comprehension applies its body when it is
+   read, but its value is a table, which a module can export (`modules.ts`).
 
 ### Result of stages 0 and 1
 
@@ -129,6 +132,32 @@ proposal:
 4,437 combinations of a source, a view and a view over it give the same values
 and call their callback the same number of times before and after. The times to read
 long views do not differ by more than two runs of the same code do.
+
+### Measurements for stage 2
+
+With a prototype on `cc70fe0f786fbcb9e2817471dd4b6d05a02ccbe7`, over programs that each
+have a source, a view, a view over it and a reader:
+
+| Version | Results with another value | Calls of the callbacks |
+| ------- | ------------------------- | ---------------------- |
+| today | | 35,231 |
+| list the source under `Rest`, `Slice`, `SlidingWindow`, `Differences` (the first form of this stage) | 61 | 36,174 |
+| list the source under each view that reads by position | 143 | 37,296 |
+| walk the source once (the form above) | 129 | 28,055 |
+
+The first form does not correct `take(scan(…), 3)`, `sum(take(scan(…), 4))` or
+`listFrom(take(scan(…), 6))`: they mix walks too. The callbacks that change a value are those
+that change a variable and use it in their result.
+
+- Calls that increase: a `length`, or a read of one element, of a view over a `Scan`
+  lists the scan (0 calls to 5, for 5 elements), and `ChunkBy` under a view that counts
+  from the end is walked three times and not two.
+- Time: `rest`, `take` or `reverse` over a pure scan of 1,000 elements takes 1.7 s today,
+  and the time is quadratic in the length. With one walk it takes 24 to 68 ms.
+- Tests: the full suite with one walk for impure sources has one failure from this
+  stage, the module test of a comprehension, caused by `callsCallbackOnRead` and avoided
+  by keeping both facts. With the pure scans added, only the related test files were
+  run, and they pass.
 
 ## Is it worth doing
 
