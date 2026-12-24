@@ -1,4 +1,4 @@
-import { MachinePolynomial } from './machine-polynomials.js';
+import { MachineSymbolic } from './machine-symbolic.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { serializeSymbol } from '../compute-engine/boxed-expression/ascii-math.js';
@@ -96,8 +96,8 @@ function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
 function equal(a: unknown, b: unknown): boolean {
-  if (a instanceof MachinePolynomial) return a.same(b);
-  if (b instanceof MachinePolynomial) return false;
+  if (a instanceof MachineSymbolic) return a.same(b);
+  if (b instanceof MachineSymbolic) return false;
   if (a instanceof MachineColor || b instanceof MachineColor)
     return (
       a instanceof MachineColor &&
@@ -359,7 +359,7 @@ function text(x: unknown, inView = false, asKey = false): string {
   }
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
-  if (x instanceof MachinePolynomial) return x.toString();
+  if (x instanceof MachineSymbolic) return x.toString();
   if (x instanceof MachineColor) return x.toString();
   if (x instanceof Quantity)
     return quantityText(text(x.value), x.unit, typeof x.value === 'number');

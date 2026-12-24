@@ -1,7 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
-import { polynomialProvider } from './machine-polynomials.js';
+import { symbolicProvider } from './machine-symbolic.js';
 import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js';
@@ -114,8 +114,8 @@ export function lowerMachineProgram(
     );
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
-  const poly = formulas.polynomials;
-  if (host && poly) fail(poly.firstInput);
+  const materialized = formulas.materialized;
+  if (host && materialized) fail(materialized.firstInput);
   const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
@@ -545,15 +545,17 @@ export function lowerMachineProgram(
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
-    const operation = poly?.operation(node);
+    const operation = materialized?.operation(node);
     if (operation) {
-      const provider = 'R.poly[' + operation.owner + ']';
-      if (operation.kind === 'variable') return provider + '.variable';
+      const provider = 'R.sym';
+      if (operation.kind === 'variable') return provider + '.variables[' + operation.id + ']';
       const head = operator(node);
       selection?.record(node, 'injected-core', { name: head });
       const read = (x: Node) => expr(x, env);
       if (operation.kind === 'substitute')
-        return provider + '.substitute(' + operation.args.map(read).join(',') + ')';
+        return provider + '.substitute(' + read(operation.args[0]) + ',' +
+          JSON.stringify(operation.order) + ',' +
+          operation.args.slice(1).map(read).join(',') + ')';
       const numeric = operation.numeric ? reference(node) : 'null';
       return provider + '.apply(' + operation.held + ',' + quote(head) + ',' +
         numeric + ',' + operands(node).map(read).join(',') + ')';
@@ -1802,7 +1804,7 @@ export function lowerMachineProgram(
     scalarSites,
     runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
-      poly: poly && polynomialProvider(poly.coordinates, poly.services),
+      sym: materialized && symbolicProvider(materialized.coordinates, materialized.services),
       equations: core?.calls,
       services,
       ...runtime,

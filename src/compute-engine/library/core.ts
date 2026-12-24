@@ -17173,7 +17173,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
   },
 ];
 
-registerSymbolicServices(CORE_LIBRARY, { Simplify: 'recursive' });
+registerSymbolicServices(CORE_LIBRARY, { Simplify: 'transform' });
 registerResultStorage(CORE_LIBRARY, {
   IsMissing: 'boolean',
   IsError: 'boolean',

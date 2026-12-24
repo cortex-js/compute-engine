@@ -1363,6 +1363,6 @@ function writtenFormPredicate(
 registerSymbolicServices(POLYNOMIALS_LIBRARY, {
   Polynomial: 'construct',
   CoefficientList: 'coefficients',
-  Expand: 'outer',
-  ExpandAll: 'recursive',
+  Expand: 'transform',
+  ExpandAll: 'transform',
 });

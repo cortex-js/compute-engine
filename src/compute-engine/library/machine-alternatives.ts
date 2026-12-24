@@ -220,9 +220,10 @@ export function registerNumericServices(
   registerServices(tables, entries, (bounds) => ({ numeric: Object.freeze(bounds) }));
 }
 
-// These services operate on materialized values in a closed symbolic
-// domain. The mode specifies how the provider handles an outer collection.
-export type SymbolicService = 'construct' | 'coefficients' | 'outer' | 'recursive';
+// A transform takes a whole symbolic value. The operator definition
+// decides how it acts on a collection. Only the input and output
+// boundaries need distinct contracts for native coefficient lists.
+export type SymbolicService = 'construct' | 'coefficients' | 'transform';
 
 export function registerSymbolicServices(
   tables: readonly SymbolDefinitions[],

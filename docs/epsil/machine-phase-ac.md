@@ -26,7 +26,7 @@ values. A replay alone establishes repeatability.
 
 ## Placement and cost of the design
 
-- The [use traversal](../../src/epsil/machine-polynomial-plan.ts) starts
+- The [use traversal](https://github.com/cortex-js/compute-engine/blob/da97bf9316e408249ac1049213ca51aaa4a39bc3/src/epsil/machine-polynomial-plan.ts) starts
   at binding IDs established by definition-backed polynomial construction
   or coefficient extraction. Each reached occurrence records one owner
   and a scalar, possible vector or terminal use. A second path can widen
@@ -41,7 +41,7 @@ values. A replay alone establishes repeatability.
   gate and the requirement to own every substitution. No planner was
   retired. Closed identities, recurrences and IR kernels still have
   distinct preparation and domain proofs.
-- Only the [provider](../../src/epsil/machine-polynomials.ts) sees Core
+- Only the [provider](https://github.com/cortex-js/compute-engine/blob/da97bf9316e408249ac1049213ca51aaa4a39bc3/src/epsil/machine-polynomials.ts) sees Core
   expressions. A link creates one private machine engine and checks the
   installed service definitions once. Each binding has a separate token
   store, including bindings with the same printed name. The emitted
