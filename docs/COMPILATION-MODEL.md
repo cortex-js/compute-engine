@@ -2498,6 +2498,19 @@ changes the same state in the meantime. With `t` a function that counts its
 calls, `[map(t, [1, 2]), t(9)]` declines, and
 `[listFrom(map(t, [1, 2])), t(9)]` compiles.
 
+In a structured Epsil program, a statement whose value is an error ends the
+body of its function, as in the interpreter: the compiled function returns the
+error, and an assignment stores nothing. As in the interpreter, a failed
+assignment of one element of a list or a dictionary (`xs[1] = numberFrom(s)`)
+does not end the body. Only `RuntimeError` and `numberFrom`
+make an error value, so `machineErrors()` (`src/epsil/machine-errors.ts`) finds
+the statements that can have one, and only those get a check. For a statement
+of the program, the interpreter reports the error and runs the next statement.
+A compiled program cannot report it: the program declines when the statement
+calls a function whose last expression can be an error, and otherwise throws
+the error when it occurs. The error of the last statement is the result of
+the program.
+
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from
 successfully compiled user code are not silently reinterpreted.

@@ -286,12 +286,17 @@ export function lowerMachineProgram(
     return local;
   }
 
-  function field(node: Node, env: Scope): string {
-    const [object, key] = operands(node);
-    const name = stringValue(key);
+  /** The quoted name of the field that a `Field` node reads or writes. */
+  function fieldKey(node: Node): string {
+    const name = stringValue(operands(node)[1]);
     if (!name || Object.hasOwn(Object.prototype, name) || name === 'prototype')
       return fail(node);
-    return '(' + expr(object, env) + ')[' + quote(name) + ']';
+    return quote(name);
+  }
+
+  function field(node: Node, env: Scope): string {
+    const key = fieldKey(node);
+    return '(' + expr(operands(node)[0], env) + ')[' + key + ']';
   }
 
   function hasPlaceholder(n: Node): boolean {
@@ -1280,6 +1285,13 @@ export function lowerMachineProgram(
     return 'R.viewOf(' + first.join(',') + ',' + args + ')';
   }
 
+  // An error value ends the body of a function. A statement of the program
+  // that has one is not the end of the program, which an entry cannot
+  // report: it throws the error.
+  let leave: 'return ' | 'throw ' = 'return ';
+  const guard = (value: string) =>
+    'if(' + value + ' instanceof Error)' + leave + value + ';';
+
   function statement(
     node: Node,
     env: Scope,
@@ -1307,16 +1319,20 @@ export function lowerMachineProgram(
         const scope = new Map(env);
         if (outer && name && outer.has(name) && operator(init) !== 'Function')
           scope.set(name, outer.get(name)!);
-        const value =
-          init !== undefined ? '=' + written(expr(init, scope)) : '';
-        return (
-          (constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
+        const value = init !== undefined ? written(expr(init, scope)) : '';
+        const keyword =
+          constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
             ? 'const '
-            : 'let ') +
-          pattern(a, env, false) +
-          value +
-          ';' +
-          done
+            : 'let ';
+        const target = pattern(a, env, false);
+        const declare = (x: string) =>
+          keyword + target + (x && '=' + x) + ';';
+        if (!plan.canBeError(node)) return declare(value) + done;
+        if (name) return declare(value) + guard(target) + done;
+        const checked = fresh();
+        return (
+          'const ' + checked + '=' + value + ';' +
+          guard(checked) + declare(checked) + done
         );
       }
       case 'Block':
@@ -1341,6 +1357,16 @@ export function lowerMachineProgram(
       case 'Continue':
         return 'continue;';
       case 'Assign': {
+        // An assignment stores nothing when its value is an error.
+        const mayFail = plan.canBeError(node);
+        const guards = (rhs: string, target = a): string => {
+          if (!mayFail || (symbol(target) === '_' && target !== a)) return '';
+          const parts = operator(target) === 'Tuple' ? operands(target) : [];
+          return (
+            guard(rhs) +
+            parts.map((x, i) => guards(rhs + '[' + i + ']', x)).join('')
+          );
+        };
         if (
           operator(a) === 'Tuple' &&
           operands(a).some((x) => operator(x) === 'At')
@@ -1356,11 +1382,25 @@ export function lowerMachineProgram(
             return symbol(root) ? pattern(root, env, false) + '=' + code : code;
           });
           return (
-            '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}' + done
+            '{const ' + rhs + '=' + read(b) + ';' + guards(rhs) +
+            writes.join('') + '}' + done
           );
         }
+        // The operands of a store, computed in order before the check.
+        const operandsOf = (nodes: readonly Node[]) => {
+          const names = nodes.map(() => fresh());
+          const values = nodes.map((x, i) => names[i] + '=' + read(x));
+          return { names, code: '{const ' + values.join(',') + ';' };
+        };
         if (operator(a) === 'At') {
           selection?.record(a, 'helper', { helper: 'store' });
+          if (mayFail) {
+            const { names, code } = operandsOf([...operands(a), b]);
+            return (
+              code + guard(names.at(-1)!) + 'R.store(' + names.join(',') +
+              ');}' + done
+            );
+          }
           return (
             'R.store(' +
             operands(a).map(read).join(',') +
@@ -1375,9 +1415,45 @@ export function lowerMachineProgram(
           symbol(a) &&
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
+        if (store && mayFail) {
+          const { names, code } = operandsOf(operands(b));
+          const [root, index] = names;
+          const rhs = names.at(-1)!;
+          const write =
+            pattern(a, env, false) + '=' +
+            call(b, env, 'R.store', names.join(',')) + ';';
+          if (names.length !== 3) return code + guard(rhs) + write + '}' + done;
+          // One element of a list or a dictionary keeps its value, and the
+          // next statement runs. An array, a range and an index that selects
+          // no element end the body.
+          const element =
+            `Number.isInteger(${index})&&${index}!==0&&` +
+            `Math.abs(${index})<=${root}.length`;
+          return (
+            code + 'if(!(' + rhs + ' instanceof Error))' + write +
+            'else if(Array.isArray(' + root + ')&&("_array" in ' + root +
+            '||!(' + element + ')))' + leave + rhs + ';}' + done
+          );
+        }
+        if (mayFail && operator(a) === 'Field') {
+          // The object is computed before the value.
+          const key = fieldKey(a);
+          const { names, code } = operandsOf([operands(a)[0], b]);
+          return (
+            code + guard(names[1]) + names[0] + '[' + key + ']=' + names[1] +
+            ';}' + done
+          );
+        }
         const rhs = store
           ? call(b, env, 'R.store', operands(b).map(read).join(','))
           : read(b);
+        if (mayFail) {
+          const checked = fresh();
+          return (
+            '{const ' + checked + '=' + rhs + ';' + guards(checked) +
+            pattern(a, env, false) + '=' + checked + ';}' + done
+          );
+        }
         return (
           written('(' + pattern(a, env, false) + '=' + rhs + ')') + ';' + done
         );
@@ -1404,8 +1480,14 @@ export function lowerMachineProgram(
           prefix + written(name + '=R.Add(' + name + ',' + read(b) + ')') + ';'
         );
       }
-      default:
-        return prefix + read(node) + ';';
+      default: {
+        if (tail || !plan.canBeError(node))
+          return prefix + read(node) + ';';
+        const checked = fresh();
+        return (
+          '{const ' + checked + '=' + read(node) + ';' + guard(checked) + '}'
+        );
+      }
     }
   }
 
@@ -1543,9 +1625,11 @@ export function lowerMachineProgram(
     }
     for (const [i, node] of values.entries()) {
       const tail = result && i === values.length - 1;
-      if (operator(node) === 'RuntimeError' && (!tail || nodes === statements))
-        fail(node, 'Cannot report an unhandled error.');
+      const saved = leave;
+      if (nodes === statements) leave = tail ? 'return ' : 'throw ';
+      else if (result) leave = 'return ';
       code.push(statement(node, env, tail, outer));
+      leave = saved;
     }
     if (result && !values.length) code.push('return null;');
     return code.join('\n');

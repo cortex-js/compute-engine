@@ -73,6 +73,14 @@
 
 ### Resolved Issues
 
+- **An error value ends the body of a function in a structured Epsil program**
+  (CE-4480), as it does in the interpreter. With
+  `function f(n) { let r = RuntimeError("no"); if n > 0 { r = 1 }; r }`, `f(1)`
+  gave `1` in a program compiled with `structured: true`, and now gives the
+  error. An assignment whose value is an error stores nothing. A statement of
+  the program itself, outside a function, throws the error when another
+  statement follows it.
+
 - **`Expand`, `Factor`, `CoefficientList`, `PolynomialDegree` and the other
   operators that rewrite an expression read the value of a call of a function
   whose body is a block, or of a recursive function** (CE-3600). With

@@ -2,6 +2,7 @@ import { verifyRanks } from './machine-point.js';
 import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { kernelFacts, type KernelShape } from './machine-kernels.js';
+import { machineErrors } from './machine-errors.js';
 import { initializer, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
@@ -1447,6 +1448,7 @@ export function verifyMachinePlan(
     symbolic,
     rationals,
     facts,
+    canBeError: machineErrors(statements, facts, bindings, layouts),
     rationalTests: planRationalTests(
       rationalQueries,
       sites.checked,
