@@ -27,6 +27,8 @@ export const CHAINABLE_COMPARISONS: ReadonlySet<string> = new Set([
   'Equal',
   'NotEqual',
   'IdenticallyEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
 ]);
 
 /**

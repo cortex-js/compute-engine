@@ -2514,6 +2514,12 @@ function lowerOnce(
       !isSubLane(t.lane, 'real')
     )
       return undefined;
+    return everyElement(node, x, y, (p, q) => apply(node, 'Equal', [p, q]));
+  };
+
+  /** Whether the lists or tuples `x` and `y` have the same length and `test`
+   *  holds for the elements at each index. */
+  const everyElement = (node: Fn, x: V, y: V, test: (p: V, q: V) => V): V => {
     const [p, q] = [lists.listSource(x), lists.listSource(y)];
     const [n, m] = [constant(p.length), constant(q.length)];
     const stated = n !== undefined && m !== undefined;
@@ -2524,7 +2530,7 @@ function lowerOnce(
     const all = lists.reduce(
       node,
       rowOfHead(rows, 'And')!,
-      [{ length, at: (k) => apply(node, 'Equal', [p.at(k), q.at(k)]) }],
+      [{ length, at: (k) => test(p.at(k), q.at(k)) }],
       b.constant(true, 'boolean'),
       undefined,
       true
@@ -2532,6 +2538,56 @@ function lowerOnce(
     return stated
       ? all
       : apply(node, 'And', [apply(node, 'Equal', [p.length, q.length]), all]);
+  };
+
+  /** `ApproxEqual` and `NotApproxEqual`: the pairs of the chain, each the
+   *  test that `Chop(x - y)` is 0 at the engine's tolerance at the
+   *  compilation. The parts of a complex difference are tested separately.
+   *  Two lists or two tuples give one boolean, and a list and a scalar
+   *  thread, as in the interpreter. */
+  const approxEqual = (e: Fn): V => {
+    if (e.nops < 2) decline(e, `\`${e.operator}\` with ${e.nops} operands`);
+    const within = (x: V) =>
+      apply(e, 'LessEqual', [
+        apply(e, 'Abs', [x]),
+        b.constant(ce.tolerance, 'real'),
+      ]);
+    const close = (x: V, y: V): V => {
+      const types = [type(x), type(y)];
+      if (types.some((t) => !widensTo(t.lane, 'complex')))
+        decline(e, `\`${e.operator}\` of other than numbers`);
+      if (tuples.get(x) !== tuples.get(y))
+        decline(e, `\`${e.operator}\` of a tuple and another value`);
+      if (types.every((t) => t.shape.length > 0)) {
+        // Below the top level, a list is not compared with a number.
+        if (types[0].shape.length !== types[1].shape.length)
+          decline(e, `\`${e.operator}\` of lists of different depths`);
+        return everyElement(e, x, y, close);
+      }
+      // The difference of two integers is an integer.
+      if (types.every((t) => t.lane === 'integer') && ce.tolerance < 1)
+        return apply(e, 'Equal', [x, y]);
+      const d = apply(e, 'Subtract', [x, y]);
+      if (type(d).lane !== 'complex') return within(d);
+      return apply(
+        e,
+        'And',
+        ['Real', 'Imaginary'].map((part) => within(apply(e, part, [d])))
+      );
+    };
+    let prev = value(e.ops[0])!;
+    const pair = (i: number) => {
+      const v = value(e.ops[i + 1])!;
+      const lists = [prev, v].map((x) => type(x).shape.length > 0);
+      // Of a list and a scalar in a longer chain, the value is not the
+      // conjunction of the pairs.
+      if (e.nops > 2 && lists[0] !== lists[1])
+        decline(e, 'a chain of three or more operands with a list');
+      const p = close(prev, v);
+      prev = v;
+      return e.operator === 'NotApproxEqual' ? apply(e, 'Not', [p]) : p;
+    };
+    return lazily(e, false, pair(0), e.nops - 1, pair);
   };
 
   /** The Euclidean norm of the point `p` (a tuple of real or integer
@@ -4545,6 +4601,9 @@ function lowerOnce(
           tol === undefined ? stated! : b.constant(tol, 'real'),
         ]);
       }
+      case 'ApproxEqual':
+      case 'NotApproxEqual':
+        return approxEqual(e);
       case 'Length':
         return lengthCall(e);
       case 'DeleteAt': {

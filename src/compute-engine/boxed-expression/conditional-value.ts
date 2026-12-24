@@ -59,6 +59,8 @@ export const TWO_VALUED_OPERATORS: ReadonlySet<string> = new Set([
   'GreaterEqual',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'And',
   'Or',
   'Not',
@@ -77,6 +79,17 @@ const COMPARISONS: ReadonlySet<string> = new Set([
   'GreaterEqual',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
+]);
+
+/** The members of `COMPARISONS` that compare two collections as whole
+ * values. */
+const WHOLE_COMPARISONS: ReadonlySet<string> = new Set([
+  'Equal',
+  'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
 ]);
 
 /** Whether `x` is a parameter of a function literal whose type is `unknown`,
@@ -97,10 +110,10 @@ function isUnknownParameter(x: Expression): boolean {
  * is one boolean when a parameter of type `unknown` receives a list.
  *
  * The type of a comparison reads such a parameter as a scalar: with
- * `c: list<integer>`, `x == c` has the type `list<boolean>`. But `==` and `!=`
- * compare two collections as whole values, so `x == c` is one boolean for a
- * list `x`. A connective is one boolean when each of its operands that is
- * typed as a list is.
+ * `c: list<integer>`, `x == c` has the type `list<boolean>`. But an equality
+ * (`==`, `!=`, `~=`, `!~=`) compares two collections as whole values, so
+ * `x == c` is one boolean for a list `x`. A connective is one boolean when each
+ * of its operands that is typed as a list is.
  *
  * A static check does not refuse such a condition for being a list: the
  * evaluation makes the same check on its value.
@@ -111,8 +124,7 @@ export function mayCompareWholeCollections(cond: Expression): boolean {
   if (!isLibraryOperator(cond, cond.operator)) return false;
   if (COMPARISONS.has(cond.operator))
     return (
-      (cond.operator === 'Equal' || cond.operator === 'NotEqual') &&
-      cond.ops.some(isUnknownParameter)
+      WHOLE_COMPARISONS.has(cond.operator) && cond.ops.some(isUnknownParameter)
     );
   const lists = cond.ops.filter((x) => x.type.matches(COLLECTION_SHAPE_TYPE));
   return lists.length > 0 && lists.every(mayCompareWholeCollections);

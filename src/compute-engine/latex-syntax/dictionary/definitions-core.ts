@@ -8285,6 +8285,8 @@ const CONDITION_PREDICATE_OPERATORS = new Set([
   'GreaterEqual',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Element',
 ]);
 

@@ -5435,6 +5435,8 @@ function isConditionExpression(expr: MathJsonExpression): boolean {
     'Greater',
     'GreaterEqual',
     'NotEqual',
+    'ApproxEqual',
+    'NotApproxEqual',
     'And',
     'Or',
     'Not',

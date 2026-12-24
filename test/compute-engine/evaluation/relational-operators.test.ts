@@ -156,6 +156,135 @@ describe('Negated approximate equality operators', () => {
   });
 });
 
+// docs/plans/2026-12-23-epsil-approximate-equality.md
+describe('ApproxEqual: `Chop(a - b)` is 0', () => {
+  const value = (expr: any, engine = ce) => engine.box(expr).evaluate().json;
+  const list = (...xs: any[]) => ['List', ...xs];
+
+  test('the tolerance is inclusive, for exact and for float numbers', () => {
+    expect(value(['ApproxEqual', { num: '1e-10' }, 0])).toBe('True');
+    expect(value(['ApproxEqual', { num: '1.0000000001e-10' }, 0])).toBe('False');
+    expect(value(['ApproxEqual', ['Rational', 1, 10 ** 10], 0])).toBe('True');
+    expect(value(['ApproxEqual', 'Pi', 3.14159265358979])).toBe('True');
+    // Integers that are equal after rounding to the working precision.
+    const n = '1' + '0'.repeat(200);
+    expect(
+      value(['ApproxEqual', { num: n + '0' }, { num: n + '1' }])
+    ).toBe('False');
+  });
+
+  test('each part of a complex difference is tested', () => {
+    const z = ['Complex', 1, 2];
+    expect(value(['ApproxEqual', z, ['Complex', 1 + 1e-11, 2]])).toBe('True');
+    expect(value(['ApproxEqual', z, ['Complex', 1, 2 + 1e-9]])).toBe('False');
+    expect(value(['ApproxEqual', z, 1])).toBe('False');
+  });
+
+  test('NaN, infinities and absent values are not close to anything', () => {
+    for (const x of ['NaN', 'PositiveInfinity', 'Missing', 'Nothing']) {
+      expect([x, value(['ApproxEqual', x, x])]).toEqual([x, 'False']);
+      expect([x, value(['ApproxEqual', x, 1])]).toEqual([x, 'False']);
+      expect([x, value(['NotApproxEqual', x, 1])]).toEqual([x, 'True']);
+    }
+  });
+
+  test('two lists or two tuples give one boolean, a scalar threads', () => {
+    const near = list(1, 2 + 1e-12);
+    expect(value(['ApproxEqual', list(1, 2), near])).toBe('True');
+    expect(value(['NotApproxEqual', list(1, 2), near])).toBe('False');
+    expect(value(['Equal', list(1, 2), near])).toBe('False');
+    expect(value(['ApproxEqual', list(1, 2), list(1)])).toBe('False');
+    expect(value(['ApproxEqual', list(1, 2), 1])).toEqual(list('True', 'False'));
+    expect(value(['ApproxEqual', ['Tuple', 1, 2], ['Tuple', 1, 2]])).toBe('True');
+    expect(value(['ApproxEqual', ['Tuple', 1, 2], list(1, 2)])).toBe('False');
+    expect(value(['ApproxEqual', list(list(1), list(2)), list(list(1), list(3))])).toBe('False');
+  });
+
+  test('an unknown is undecided unless another pair decides', () => {
+    expect(value(['ApproxEqual', 'q', 1])).toEqual(['ApproxEqual', 'q', 1]);
+    expect(value(['ApproxEqual', list('q', 1), list('q', 2)])).toBe('False');
+    expect(value(['ApproxEqual', 'q', 1, 2])).toBe('False');
+  });
+
+  test('a false pair decides beside an unresolved list or an error', () => {
+    const own = new ComputeEngine();
+    own.declare('X', 'list<number>');
+    expect(value(['ApproxEqual', 'X', list(1), list(2)], own)).toBe('False');
+    expect(value(['ApproxEqual', 'X', list(1)], own)).toEqual([
+      'ApproxEqual',
+      'X',
+      list(1),
+    ]);
+    const err = ['Error', { str: 'no' }];
+    expect(value(['ApproxEqual', list(1, err), list(1, 2)])).toEqual(['Error', "'no'"]);
+    expect(value(['ApproxEqual', list(err), list(list(1))])).toEqual(['Error', "'no'"]);
+    expect(value(['ApproxEqual', list(1, err), list(2, 2)])).toBe('False');
+    expect(value(['ApproxEqual', list(err, 1), list(2, 2)])).toBe('False');
+    expect(value(['NotApproxEqual', list(1, err), list(2, 2)])).toBe('True');
+  });
+
+  test('a walk over computed elements stops at `maxCollectionSize`', () => {
+    const long = (n: number) => ['Range', 1, 10 ** 12, n];
+    expect(value(['ApproxEqual', long(1), ['Range', 1, 10 ** 12 - 1]])).toBe('False');
+    expect(value(['ApproxEqual', long(1), ['Range', 2, 10 ** 12 + 1]])).toBe('False');
+    const same = ce.box(['ApproxEqual', long(1), long(1)] as any).evaluate();
+    expect(same.operator).toBe('ApproxEqual');
+    // No element past the limit is computed.
+    const own = new ComputeEngine();
+    own.maxCollectionSize = 5;
+    let calls = 0;
+    own.declare('g', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    const mapped = ['Map', 'g', ['Range', 1, 100]];
+    const other = ['Range', 1, 100];
+    own.box(['ApproxEqual', mapped, other] as any).evaluate();
+    expect(calls).toBeLessThanOrEqual(5);
+    // The elements of two lists are in memory.
+    const big = list(...Array.from({ length: 20_000 }, (_, i) => i / 7));
+    expect(value(['ApproxEqual', big, big])).toBe('True');
+  });
+
+  test('exact operands are subtracted exactly, also under `N()`', () => {
+    const big = ['Power', 10, 200];
+    const pair = ce.box(['ApproxEqual', ['Add', big, 'Pi'], big] as any);
+    expect(pair.evaluate().json).toBe('False');
+    expect(pair.N().json).toBe('False');
+  });
+
+  test('`\\\\approx` of a list and a number stays unevaluated', () => {
+    for (const op of ['Approx', 'TildeEqual', 'TildeFullEqual'])
+      expect(ce.box([op, list(1, 1), 1] as any).evaluate().operator).toBe(op);
+  });
+
+  test('a chain tests the adjacent pairs', () => {
+    expect(value(['ApproxEqual', 1, 1, 1])).toBe('True');
+    expect(value(['ApproxEqual', 1, 1, 2])).toBe('False');
+    expect(value(['NotApproxEqual', 1, 2, 1])).toBe('True');
+    expect(value(['NotApproxEqual', 1, 1, 2])).toBe('False');
+  });
+
+  test('the tolerance of the engine, which `Equal` does not read', () => {
+    const wide = new ComputeEngine();
+    wide.tolerance = 0.01;
+    expect(value(['ApproxEqual', 1, 1.005], wide)).toBe('True');
+    expect(value(['Equal', 1, 1.005], wide)).toBe('False');
+    expect(value(['NotEqual', 1, 1.005], wide)).toBe('True');
+  });
+
+  test('LaTeX and asynchronous evaluation', async () => {
+    const chain = ce.parse('1\\approxeq 1\\approxeq 2');
+    expect(chain.json).toEqual(['ApproxEqual', 1, 1, 2]);
+    expect(ce.parse(chain.latex).isSame(chain)).toBe(true);
+    expect((await chain.evaluateAsync()).json).toBe('False');
+    expect(ce.parse('1\\not\\approxeq 2').evaluate().json).toBe('True');
+  });
+});
+
 describe('Ordering operators', () => {
   describe('Precedes (≺)', () => {
     test('2 ≺ 5', () => {

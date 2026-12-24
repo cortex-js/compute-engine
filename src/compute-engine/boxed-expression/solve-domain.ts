@@ -1282,6 +1282,8 @@ const READS_ALL_OPERANDS = new Set([
   'Equal',
   ...INEQUALITY_OPERATORS,
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'List',
   'Set',
 ]);

@@ -686,6 +686,8 @@ const TRIG_REDUCE_PASS_THROUGH = new Set([
   'Tuple',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'Less',
   'LessEqual',
   'Greater',
