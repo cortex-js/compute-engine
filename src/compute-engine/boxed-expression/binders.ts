@@ -335,6 +335,27 @@ export function detachedDefinition(def: BoxedDefinition): BoxedDefinition {
   return 'operator' in def ? { operator: def.operator } : def;
 }
 
+/** The operator definitions that a function value keeps
+ * (`keptDefinition()`). */
+const keptDefinitions = new WeakSet<BoxedBaseDefinition>();
+registerDefinitionSideTable(keptDefinitions as WeakSet<object>);
+
+/**
+ * `detachedDefinition()` for a function value that must keep the definition
+ * `def` when the scope gets a new one. The definition can have a callable home
+ * (`markCallableHome()`), which leads to the record of the scope:
+ * `callableBindingInContext()` does not follow it for a kept definition. The
+ * mark is on the operator definition and not on the record, because a caller
+ * makes a new record from the operator definition of an occurrence.
+ */
+export function keptDefinition(def: BoxedDefinition): BoxedDefinition {
+  if ('operator' in def) {
+    beforeDefinitionWrite(def.operator);
+    keptDefinitions.add(def.operator);
+  }
+  return detachedDefinition(def);
+}
+
 // The binding records of the declarations of a program that were refused,
 // and that the scope of the program no longer holds. A read of the program
 // bound to such a record reads it (`homeChainBinding()`).
@@ -643,7 +664,8 @@ export function callableBindingInContext(
       : ce.lookupDefinition(name);
   const half = 'value' in own ? own.value : own.operator;
   const home =
-    'value' in own && keepsProgramConstant(own.value)
+    ('value' in own && keepsProgramConstant(own.value)) ||
+    keptDefinitions.has(half)
       ? undefined
       : callableHomes.get(half);
   const start = ce.context.lexicalScope;

@@ -393,7 +393,7 @@ a bare callback, a function literal, and a callback in a lazy collection.
 
 Capturing a binding does not freeze its value. Assigning a different function
 to that original binding changes later calls, including reads from an existing
-lazy view. Declaring another binding with the same name does not redirect them.
+lazy view that no variable of a program holds. Declaring another binding with the same name does not redirect them.
 Parameters, block locals and iterator variables read the activation belonging
 to their invocation; an unrelated invocation cannot intercept the call.
 
@@ -417,13 +417,26 @@ function is listed before the declaration writes its value
 parameters and locals that a stored closure keeps. With
 `function make(xs) { () => xs[1] }` and `let h = make(ys)`, the closure reads
 `xs` in the activation of `make`, and `h()` stays 2. An infinite collection,
-or one whose source has more than `ce.maxCollectionSize` elements, is not listed:
+one whose source has more than `ce.maxCollectionSize` elements, or one whose
+elements reach the recursion limit, the time limit or a limit of steps
+(`REPLACED_FUNCTION_STEPS`), is not listed, so that a function that has no end
+can be replaced:
 `map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` calls
 the new one. The stored function keeps its own body only: a call in that body, also a recursive
 call, reads the definition that the name has now. The initializer reads
 a record of its own (`detachedDefinition()`): after `let f = f`, `f(1)` is 2.
 When the name is an import view, the record belongs to the module, and the
 calls made with it keep the function of the module.
+
+A `function` statement of a later program, and an assignment
+(`f = (x) => x + 100`), write the new function in the same record. The stored
+collections are listed before that write too, so `ys` stays `[2, 3, 4]`. A
+`function` statement writes when it is canonicalized, before any statement of
+its program runs, so the collections are listed then
+(`listCollectionsBeforeClause()`, `library/core.ts`). A host call
+(`ce.assign()`) lists nothing. The value of `let h = f` is bound to that
+record, so `h(1)` calls the new function in this case, which is a defect
+(CE-4599).
 
 Assigning a closure to a name that its body reads as another binding does not
 redirect that read. With `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)` and

@@ -288,6 +288,18 @@
   where the interpreter gives `-2`. The compilation now declines: define `g`
   again to compile it.
 
+- **A stored list no longer changes when a later program defines again the
+  function that made its elements** (CE-4555). After
+  `function f(x: real) { x + 1 }` and `let ys = [f(x) for x in 1..3]`, a later
+  `function f(x: real) { x + 100 }` changed `ys` to `[101, 102, 103]`; it is now
+  still `[2, 3, 4]`. The same applies to `map(f, [1, 2])` and to
+  `filter([1, 2, 3], x => f(x) > 3)`, to a new clause of `f`, and to an
+  assignment `f = (x: real) => x + 100`, also in the same program. A list
+  `[f(x) for x in …]` whose elements need too much work when `f` is replaced
+  still uses the new `f`. And after `let f = (x: real) => x + 1`,
+  `function g(x) { f(x) }` and `let ys = map(g, [1, 2])`, a later
+  `let f = (x: real) => x + 100` made `ys` a list of errors; it is now `[2, 3]`.
+
 - **A value piped into an integral with a slot takes the place of the slot**
   (CE-4421). `3 |> integrate(_*t, t)` was `9/2 * _1` and is now `3/2 * t^2`, and
   `3 |> integrate(_*t, (t, 0, 1))` was an error and is now `3/2`. A formula given
