@@ -2,7 +2,7 @@
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
 import type { ScalarCatalog } from './machine-catalog.js';
-import { prepareCoreCalls, type NumericalSolve } from './machine-core-calls.js';
+import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
@@ -428,10 +428,10 @@ export function lowerMachineProgram(
     if (equation) {
       selection?.record(
         node,
-        equation.input ? 'injected-core' : 'prepared-core'
+        equation.inputs ? 'injected-core' : 'prepared-core'
       );
-      const args = equation.input
-        ? 'R.nSolve,' + expr(equation.input, env)
+      const args = equation.inputs
+        ? ['R.services', ...equation.inputs.map((x) => expr(x, env))].join(',')
         : '';
       return 'R.equations[' + equation.slot + '](' + args + ')';
     }
@@ -1311,12 +1311,12 @@ export function lowerMachineProgram(
     selection: selection?.finish(required, tensorOps),
     code,
     logs: plan.logs,
-    needsNSolve: core?.dynamic,
+    equationServices: [...(core?.required ?? [])],
     scalarSites,
-    runtime: (nSolve?: NumericalSolve, scalars?: readonly unknown[]) => ({
+    runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
       equations: core?.calls,
-      nSolve,
+      services,
       ...runtime,
       solvers,
       ops,

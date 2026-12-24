@@ -57,7 +57,7 @@ import {
   type HostCompilation,
 } from './machine-host.js';
 import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
-import type { NumericalSolve } from './machine-core-calls.js';
+import type { EquationServices } from './machine-core-calls.js';
 import { planWords } from './machine-words.js';
 import type { MachineSelection } from './machine-selection.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
@@ -72,9 +72,8 @@ import {
 
 type Values = Record<string, number>;
 type ProgramValue = SymbolicValue | string | string[];
-type Runtime = {
+type Runtime = EquationServices & {
   scalars?: ScalarProvider;
-  nSolve?: NumericalSolve;
   symbolic?: Partial<SymbolicServices>;
   print?: (value: number) => void;
   /** One formatted console line from a procedure. */
@@ -399,7 +398,7 @@ function compileUnit(
       if (checkpoints)
         return decline('Structured programs do not support checkpoints.');
       if (!machine) return decline('Cannot prepare the program.');
-      const { code, logs, runtime, needsNSolve, scalarSites } = machine;
+      const { code, logs, runtime, equationServices, scalarSites } = machine;
       const run = twoStageRunner(
         createSysRuntime(),
         '',
@@ -420,12 +419,14 @@ function compileUnit(
           ...(machine.selection ? { selection: machine.selection } : {}),
           services: [
             ...(logs.length ? ['log'] : []),
-            ...(needsNSolve ? ['nSolve'] : []),
+            ...equationServices,
             ...(scalarSites.length ? ['scalars'] : []),
           ],
-          link({ log, check, nSolve, scalars }: Runtime = {}) {
-            if (needsNSolve && typeof nSolve !== 'function')
-              throw new TypeError('Expected an nSolve service.');
+          link({ log, check, nSolve, monicSolve, scalars }: Runtime = {}) {
+            const services = { nSolve, monicSolve };
+            for (const name of equationServices)
+              if (typeof services[name] !== 'function')
+                throw new TypeError('Expected a service for ' + name + '.');
             if (check)
               throw new TypeError(
                 'Compile with checkpoints to use this service.'
@@ -438,7 +439,7 @@ function compileUnit(
               run(values = {}) {
                 const slots = inputSlots(names, values, linked?.finite);
                 linked?.check();
-                return run(slots, write, runtime(nSolve, linked?.calls));
+                return run(slots, write, runtime(services, linked?.calls));
               },
             };
           },

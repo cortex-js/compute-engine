@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { ComputeEngine, isString } from '../src/compute-engine.js';
 import { executeEpsil } from '../src/epsil/execute-epsil.js';
 import { compileEpsil } from '../src/epsil/compile-program.js';
+import { coreMonicSolve, coreNSolve } from '../src/epsil/machine-core-calls.js';
 
 const root = 'test/epsil/applications/';
 const args = process.argv.slice(2);
@@ -79,7 +80,11 @@ for (const file of selected) {
       continue;
     }
     compiled = true;
-    const entry = result.program.link({ log: (line) => logs.push(line) });
+    const entry = result.program.link({
+      log: (line) => logs.push(line),
+      nSolve: coreNSolve,
+      monicSolve: coreMonicSolve,
+    });
     const value = entry.run();
     const firstLogs = logs.splice(0);
     const replay = entry.run();
