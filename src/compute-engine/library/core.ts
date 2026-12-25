@@ -13947,12 +13947,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The names stay symbols in the value, also when the value is the
         // value of a block or a call that ends (`noteShieldedResult`).
         return noteShieldedResult(
-          withValueShield(ce, names, () => {
-            const value = body.evaluate({ numericApproximation });
-            return names.length === 0
-              ? value
-              : listedHeldValue(ce, value, numericApproximation);
-          }),
+          withValueShield(
+            ce,
+            names,
+            () => {
+              const value = body.evaluate({ numericApproximation });
+              return names.length === 0
+                ? value
+                : listedHeldValue(ce, value, numericApproximation);
+            },
+            'held'
+          ),
           names
         );
       },

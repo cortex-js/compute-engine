@@ -648,6 +648,16 @@
   the list, or when the name holds a tuple. In such a result the variable of the
   integral has another name, such as `x_1`.
 
+- **A definite integral finds the points where the function is infinite also
+  when a name of the integrand holds a formula in the name of the variable**
+  (CE-4829). The `x` of `const c = x + 1` is the `x` of the program, also in an
+  integral over `x`. `Integrate(1/(x - c)^2, Limits(x, 0, 3))` gave
+  `-1 / c - 1 / (3 - c)`, which is wrong when `c` is between 0 and 3, and now
+  stays unevaluated. `Integrate(1/c^2, Limits(x, -3, 3))` gave `+oo` and is now
+  `6 / c^2`, and with `x = 1` its `N()` is `1.5`. The same applies to the
+  variable of an enclosing integral. `N()` of an integral with several limits had
+  no value in this case, after about 35 seconds, and now has one.
+
 - **A function defined as a definite integral combines a list argument with a
   list in the integrand as the product outside the integral does** (CE-4625).
   With `f(k) = Integrate(k*[7, 9]*x, Limits(x, 0, 2))`, `f([1, 2])` was

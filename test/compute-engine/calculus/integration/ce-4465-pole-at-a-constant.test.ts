@@ -716,3 +716,191 @@ describe('CE-4627: A CLOSED FORM WITH NO VALUE AT A CONSTANT OF THE PROGRAM', ()
       ).toContain('c');
   });
 });
+
+/**
+ * A constant or a variable that holds a formula in a symbol with the name of
+ * the variable of the integral. That symbol is the one of the program, so the
+ * check for a pole gives the answer that it gives with another name.
+ */
+describe('CE-4829: A FORMULA THAT HOLDS THE NAME OF THE VARIABLE', () => {
+  const inverseSquare = (c: string, a: string, b: string) =>
+    `Integrate(1/${c}^2, Limits(x, ${a}, ${b}))`;
+
+  test('the witnesses', () => {
+    const e = run(
+      'const c = x + 1\nIntegrate(1/(x - c)^2, Limits(x, 0, 3))'
+    ) as any;
+    expect(e.operator).toBe('Integrate');
+    expect(e.symbols).toContain('c');
+    expect(
+      run('const c = x + 1\nIntegrate(1/c^2, Limits(x, -3, 3))').toString()
+    ).toBe('6 / c^2');
+  });
+
+  test('the witness of N(), for a variable and for a constant', () => {
+    const at = (integral: string, x: number, isConstant: boolean) => {
+      const ce = new ComputeEngine();
+      if (isConstant)
+        ce.declare('c', { isConstant: true, value: ce.parse('x+1') });
+      else ce.assign('c', ce.parse('x+1'));
+      ce.assign('x', x);
+      return executeEpsil(ce, integral).value;
+    };
+    for (const isConstant of [false, true]) {
+      const inside = inverseSquare('c', '-3', '3');
+      expect(at(inside, 1, isConstant).toString()).toBe('6 / c^2');
+      expect(at(inside, 1, isConstant).N().re).toBeCloseTo(3 / 2, 12);
+      const ce = new ComputeEngine();
+      if (isConstant)
+        ce.declare('c', { isConstant: true, value: ce.parse('x+1') });
+      else ce.assign('c', ce.parse('x+1'));
+      ce.assign('x', 1);
+      const N = (body: any, lower: number) =>
+        ce.box(['Integrate', body, ['Limits', 'x', lower, 3]]).N();
+      expect(N(['Divide', 1, ['Power', 'c', 2]], -3).re).toBeCloseTo(1.5, 12);
+      // The pole is at `x = 2`, the value of `c`.
+      const pole = ['Power', ['Subtract', 'x', 'c'], -2];
+      expect(N(pole, 0).toString()).toBe('+oo');
+      // With `c = 10`, the pole is outside the interval.
+      ce.assign('x', 9);
+      expect(N(pole, 0).re).toBeCloseTo(1 / 7 - 1 / 10, 12);
+    }
+  });
+
+  test.each([
+    // The sign of the constant is not known.
+    ['const c = x + 1', 'Integrate(c/x^2, Limits(x, -1, 3))'],
+    ['const c = x + 1', 'Integrate(Tan(x - c), Limits(x, 0, 3))'],
+    ['const b = x + 1\nconst c = b + 1', inverseSquare('(x - c)', '0', '3')],
+    // The variable of an enclosing integral, nested or in several limits.
+    [
+      'const c = y + 1',
+      `Integrate(${inverseSquare('(x - c)', '0', '3')}, Limits(y, 5, 6))`,
+    ],
+    [
+      'const c = y + 1',
+      'Integrate(1/(x - c)^2, Limits(y, 5, 6), Limits(x, 0, 3))',
+    ],
+  ])('%s; %s stays unevaluated', (declaration, integral) => {
+    expect(run(`${declaration}\n${integral}`).operator).toBe('Integrate');
+  });
+
+  test('two constants that read the same symbol', () => {
+    // `c - d` is the number -1.
+    expect(
+      run(
+        'const c = x + 1\nconst d = x + 2\nIntegrate(1/(c - d)^2, Limits(x, 0, 3))'
+      ).toString()
+    ).toBe('3 / (c - d)^2');
+  });
+
+  test('the declared type and the facts of the symbol prove the pole outside', () => {
+    const closed = '-1 / c - 1 / (3 - c)';
+    const integral = `const c = x + 1\n${inverseSquare('(x - c)', '0', '3')}`;
+    expect(run(`let x: real<5..>\n${integral}`).toString()).toBe(closed);
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.assume(ce.parse('x > 5'));
+    expect(executeEpsil(ce, integral).value.toString()).toBe(closed);
+  });
+
+  test('N() of several limits, and of a name read through another one', () => {
+    const N = (names: Record<string, string>, integral: any) => {
+      const ce = new ComputeEngine();
+      for (const [name, value] of Object.entries(names))
+        ce.assign(name, ce.parse(value));
+      return ce.box(integral).N();
+    };
+    const several = (body: any) => [
+      'Integrate',
+      body,
+      ['Limits', 'y', -3, 3],
+      ['Limits', 'x', 0, 1],
+    ];
+    expect(N({ c: 'y+1', y: '1' }, several(['Power', 'c', -2])).re).toBeCloseTo(
+      1.5,
+      10
+    );
+    expect(N({ c: 'x+1', x: '1' }, several(['Add', 'c', 'x'])).re).toBeCloseTo(
+      15,
+      10
+    );
+    // A variable with no value: there is no number.
+    expect(N({ c: 'y+1' }, several(['Power', 'c', -2])).operator).toBe(
+      'Integrate'
+    );
+    const pole = [
+      'Integrate',
+      ['Power', ['Subtract', 'x', 'c'], -2],
+      ['Limits', 'x', 0, 3],
+    ];
+    expect(N({ d: 'x+1', c: 'd+1', x: '0' }, pole).toString()).toBe('+oo');
+    expect(N({ c: 'd+1', d: 'x+1', x: '9' }, pole).re).toBeCloseTo(
+      1 / 8 - 1 / 11,
+      10
+    );
+  });
+
+  test('constants that read each other have no known value', () => {
+    for (const [c, d] of [
+      ['d+x+1', 'c+1'],
+      ['d^2+d+x', 'c+x'],
+      ['c+x+1', '1'],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.declare('c', { isConstant: true, value: ce.parse(c) });
+      ce.declare('d', { isConstant: true, value: ce.parse(d) });
+      const integral = 'Integrate(1/(x - c)^2, Limits(x, 0, 3))';
+      expect(executeEpsil(ce, integral).value.operator).toBe('Integrate');
+    }
+  });
+
+  test('a long chain of constants that ends at the symbol', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a_0', { isConstant: true, value: ce.parse('x+1') });
+    for (let i = 1; i < 150; i++)
+      ce.declare(`a_${i}`, {
+        isConstant: true,
+        value: ce.box(['Add', `a_${i - 1}`, 0]),
+      });
+    const pole = ['Power', ['Subtract', 'x', 'a_149'], -2];
+    const e = ce.box(['Integrate', pole, ['Limits', 'x', 0, 3]] as any);
+    expect(e.evaluate().operator).toBe('Integrate');
+  });
+
+  test('a name that HoldValues holds has no value in the check', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { isConstant: true, value: ce.parse('x+1') });
+    ce.assign('x', 1);
+    const integral = [
+      'Integrate',
+      ['Power', ['Subtract', 'x', 'c'], -2],
+      ['Limits', 'x', 0, 3],
+    ];
+    expect(
+      ce
+        .box(integral as any)
+        .evaluate()
+        .toString()
+    ).toBe('+oo');
+    const held = ce.box(['HoldValues', integral, ['List', 'x']] as any);
+    expect(held.evaluate().operator).toBe('Integrate');
+  });
+
+  test('the check does not read a variable of the program by a name of its own', () => {
+    const ce = new ComputeEngine();
+    ce.assign('ProgramVariable_x', 1);
+    ce.declare('c', { isConstant: true, value: ce.parse('x+1') });
+    const integral = 'Integrate(1/(x - c)^2, Limits(x, 0, 3))';
+    expect(executeEpsil(ce, integral).value.operator).toBe('Integrate');
+  });
+
+  test('a formula that is the integrand, or an argument, reads the variable', () => {
+    expect(
+      run('const c = 1/x^2\nIntegrate(c, Limits(x, -1, 1))').toString()
+    ).toBe('+oo');
+    expect(
+      run(`f(p) = ${inverseSquare('p', '-3', '3')}\nf(x + 1)`).toString()
+    ).toBe('+oo');
+  });
+});

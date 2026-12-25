@@ -1532,7 +1532,12 @@ function isUntypedFree(
   // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`): its type is the
   // type of its occurrence, which its uses require.
   if (def === undefined) {
-    const type = occurrenceOf(expr, name)?.type;
+    const occurrence = occurrenceOf(expr, name);
+    // A symbol bound to a definition that the current scope does not hold
+    // stands for a declared symbol of the program (`apartFromVariables()`,
+    // `library/calculus.ts`).
+    if (occurrence?.valueDefinition?.inferredType === false) return false;
+    const type = occurrence?.type;
     if (type === undefined || type.isUnknown) return true;
     return type.matches('number') && !type.matches('real');
   }

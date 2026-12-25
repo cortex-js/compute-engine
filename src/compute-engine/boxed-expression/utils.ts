@@ -4045,7 +4045,11 @@ export function withValueShield<T>(
 ): T {
   const found = new Set<object>(definitions);
   for (const name of new Set(names)) {
-    const def = assignedBindingOutsideBinders(ce, name, mode);
+    const def = assignedBindingOutsideBinders(
+      ce,
+      name,
+      mode === 'held' ? undefined : mode
+    );
     if (def !== undefined && 'value' in def) found.add(def.value);
   }
   if (found.size === 0) return fn();

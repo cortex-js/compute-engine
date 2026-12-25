@@ -165,6 +165,7 @@ import {
   callableBindingInContext,
   replacedProgramConstant,
   withBorrowedBinding,
+  isBinderVariable,
   markBinderVariable,
   ownBindingRewriteCount,
   parameterActivation,
@@ -198,6 +199,7 @@ import {
   inFormulaCaller,
   isEnclosingCoefficient,
   valueIsHidden,
+  withVisibleValues,
 } from '../boxed-expression/hidden-values.js';
 import { inScopeContext } from '../boxed-expression/lazy-view-context.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
@@ -4939,19 +4941,45 @@ function infiniteConstantIntegral(
  * a hidden constant is replaced by its value, and the check gives the answer
  * for the integrand written with the number. A variable with a hidden value
  * stays a symbol.
+ *
+ * A symbol of a value that has the name of an integration variable is another
+ * variable (`apartFromVariables()`). The argument of a parameter is different:
+ * it is a part of the formula, and its symbols can be the integration variable
+ * (`docs/SCOPING-MODEL.md`, "The arguments of a call"). So is the value of a
+ * name that is the whole integrand.
+ *
+ * With `onlyCaptured`, only the names whose value reads such a symbol are
+ * replaced.
  */
 function withAssignedValues(
   ce: ComputeEngine,
   body: Expression,
-  variables: readonly string[]
+  variables: readonly string[],
+  onlyCaptured = false
 ): Expression {
   const values: Record<string, Expression> = {};
   let found = false;
+  const isWholeFormula = singleNameOf(body) !== undefined;
+  const apart = apartFromVariables(ce, body, variables);
   for (const name of body.symbols) {
     if (variables.includes(name)) continue;
     const def = ce.lookupDefinition(name);
     if (!isValueDef(def)) continue;
     const isConstant = def.value.isConstant === true;
+    const holdsFormula =
+      isWholeFormula || isFunctionLiteralParameter(def.value);
+    if (!holdsFormula && !def.value._hasValueProvider) {
+      const stored = isConstant ? def.value.storedValue : def.value.value;
+      const separate = stored && apart(stored);
+      if (separate !== stored) {
+        if (separate === undefined) continue;
+        values[name] = separate;
+        found = true;
+        continue;
+      }
+    }
+    if (onlyCaptured) continue;
+    // The samples of the checks read the value of a constant that is visible.
     if (isConstant && !valueIsHidden(def.value)) continue;
     let value = isConstant ? def.value.storedValue : def.value.value;
     if (value === undefined || value === null) continue;
@@ -4966,10 +4994,198 @@ function withAssignedValues(
       );
       if (value === undefined) continue;
     }
+    if (!holdsFormula) {
+      value = apart(value);
+      if (value === undefined) continue;
+    }
     values[name] = value;
     found = true;
   }
   return found ? body.subs(values) : body;
+}
+
+/** The names of the symbols of `e`, and those that their values read. */
+function namesReadThroughValues(ce: ComputeEngine, e: Expression): Set<string> {
+  const names = new Set<string>();
+  const pending = [...e.symbols];
+  while (pending.length > 0) {
+    const name = pending.pop()!;
+    if (names.has(name)) continue;
+    names.add(name);
+    const def = ce.lookupDefinition(name);
+    if (!isValueDef(def) || def.value._hasValueProvider) continue;
+    pending.push(...(def.value.storedValue?.symbols ?? []));
+  }
+  return names;
+}
+
+/**
+ * The function that takes the value of a name of the integrand `body` and
+ * gives this value with no symbol that has the name of an integration
+ * variable: one of `variables`, or the variable of an enclosing integral. Such
+ * a symbol is the variable of the program: with `const c = x + 1`, the `c` of
+ * `∫₀³ (x − c)⁻² dx` is not `x + 1` in the variable of the integral, where the
+ * integrand would be 1.
+ *
+ * The symbol is replaced by the value of the variable of the program, and by
+ * a symbol with another name when that variable has no value. The other symbol
+ * has the declared type of the variable, and the known facts about it. The
+ * constant itself cannot stay in the integrand: it is not an unknown
+ * (`unknowns`), and the checks for a pole would read it as a known number. A
+ * value that reads itself (`c = d + x`, `d = c + 1`) is not known: it is
+ * replaced by one symbol.
+ *
+ * The function gives `undefined` for a value with an effect that reads such a
+ * variable: the checks would run the effect at each sample.
+ */
+function apartFromVariables(
+  ce: ComputeEngine,
+  body: Expression,
+  variables: readonly string[]
+): (value: Expression) => Expression | undefined {
+  const names = new Set([
+    ...variables,
+    ...enclosingRanges(ce).map((r) => r.name),
+  ]);
+  const renamed = new Map<string, Expression>();
+  let used: Set<string> | undefined;
+
+  // The definition of the variable of the program that the occurrence `s`
+  // reads, `null` when it has none, or `undefined` when `s` does not have the
+  // name of an integration variable, or is that variable.
+  const programDefinition = (s: Expression & { symbol: string }) => {
+    const own = s.valueDefinition;
+    const bound = ce.lookupDefinition(s.symbol);
+    const binder =
+      isValueDef(bound) && isBinderVariable(bound.value)
+        ? bound.value
+        : undefined;
+    if (!names.has(s.symbol) && binder === undefined) return undefined;
+    if (binder !== undefined && sameBindingDef(binder, own)) return undefined;
+    const def = valueDefinitionOfOccurrence(s);
+    return def === undefined || isBinderVariable(def) ? null : def;
+  };
+
+  const freshName = (name: string): string => {
+    // Only the checks for a pole read this name: it is not in their answer.
+    used ??= namesReadThroughValues(ce, body);
+    for (const variable of names) used.add(variable);
+    let other = freshSymbolName(`ProgramVariable_${name}`, used);
+    while (ce.lookupDefinition(other) !== undefined) {
+      used.add(other);
+      other = freshSymbolName(`ProgramVariable_${name}`, used);
+    }
+    used.add(other);
+    return other;
+  };
+
+  const otherSymbol = (
+    name: string,
+    def: NonNullable<Expression['valueDefinition']> | null
+  ): Expression => {
+    const known = renamed.get(name);
+    if (known !== undefined) return known;
+    const other = freshName(name);
+    let symbol: Expression | undefined;
+    const type = def?._typeWithFacts(def.declaredType, true);
+    // An inferred type that is not real says nothing about the variable, as
+    // for any other symbol of the integrand (`isUntypedFree()`).
+    if (type && (!def!.inferredType || type.matches('real'))) {
+      ce.pushScope();
+      try {
+        ce.declare(other, { type: type.type });
+        symbol = ce._bindingSymbol(other, ce.context.lexicalScope);
+      } finally {
+        ce.popScope();
+      }
+    }
+    symbol ??= ce.symbol(other);
+    renamed.set(name, symbol);
+    return symbol;
+  };
+
+  // How `value` reads a variable of the program that has the name of an
+  // integration variable: `direct` when it holds the symbol, `through` when it
+  // holds a name whose value reads the variable, as `d + 1` does with
+  // `d = x + 1`. The definitions of these variables are added to `visible`.
+  // `cyclic` when a name of `value` reads itself. The walk keeps its own stack,
+  // because each name of a long program can read the name before it.
+  const captures = (value: Expression, visible: Set<object>) => {
+    type Definition = NonNullable<Expression['valueDefinition']>;
+    const result = { direct: false, through: false, cyclic: false };
+    // The definitions that the symbols of `e` read.
+    const definitionsIn = (
+      e: Expression,
+      found: 'direct' | 'through'
+    ): Definition[] => {
+      const defs: Definition[] = [];
+      rewriteWithBinders(e, (s, shadowed) => {
+        if (shadowed?.has(s.symbol)) return s;
+        const program = programDefinition(s);
+        if (program !== undefined) {
+          result[found] = true;
+          if (program !== null) visible.add(program);
+        }
+        const def = program ?? valueDefinitionOfOccurrence(s);
+        if (
+          def !== undefined &&
+          !def._hasValueProvider &&
+          !isFunctionLiteralParameter(def) &&
+          !isBinderVariable(def)
+        )
+          defs.push(def);
+        return s;
+      });
+      return defs;
+    };
+    // The definitions whose value was read, `true` while the names of the value
+    // are being followed.
+    const seen = new Map<Definition, boolean>();
+    const stack: { def?: Definition; next: Definition[] }[] = [
+      { next: definitionsIn(value, 'direct') },
+    ];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const def = top.next.pop();
+      if (def === undefined) {
+        if (top.def !== undefined) seen.set(top.def, false);
+        stack.pop();
+      } else if (seen.get(def) === true) result.cyclic = true;
+      else if (!seen.has(def)) {
+        const stored = def.storedValue;
+        seen.set(def, true);
+        stack.push({
+          def,
+          next: stored === undefined ? [] : definitionsIn(stored, 'through'),
+        });
+      }
+    }
+    return result;
+  };
+
+  return (value) => {
+    const visible = new Set<object>();
+    // Each evaluation can put in the value of one more name.
+    for (;;) {
+      const count = visible.size;
+      const { direct, through, cyclic } = captures(value, visible);
+      if (!direct && !through) return value;
+      if (cyclic) return ce.symbol(freshName('cycle'));
+      if (!through && visible.size === count) break;
+      if (!isTransitivelyPure(value)) return undefined;
+      const formula = value;
+      value = withVisibleValues(visible, () =>
+        ce._withValueShieldKey(() => inFormulaCaller(() => formula.evaluate()))
+      );
+      // A name that the program holds (`HoldValues`) stays in the formula.
+      if (through && value.isSame(formula)) break;
+    }
+    return rewriteWithBinders(value, (s, shadowed) => {
+      if (shadowed?.has(s.symbol)) return s;
+      const def = programDefinition(s);
+      return def === undefined ? s : otherSymbol(s.symbol, def);
+    });
+  };
 }
 
 /**
@@ -8166,8 +8382,21 @@ function nIntegrateMultiple(
     boundFns.push([lower, upper]);
   }
 
-  const fnExpr =
+  let fnExpr =
     f.operator === 'Function' ? f : ce.expr(['Function', f, ...vars]);
+
+  // The values of the variables of the program that have the name of an
+  // integration variable are hidden here. A name of the integrand whose value
+  // reads one of them (`c` with `c := x + 1` and `x := 1`) gets its number, so
+  // that the samples have a value.
+  if (isFunction(fnExpr, 'Function')) {
+    const written = withAssignedValues(ce, fnExpr.op1, vars, true);
+    if (written !== fnExpr.op1) {
+      if (transitiveUnknowns(written, new Set(vars)).length > 0)
+        return undefined;
+      fnExpr = ce.function('Function', [written, ...fnExpr.ops.slice(1)]);
+    }
+  }
 
   // Map each integration variable to its parameter slot: a user-supplied
   // `Function` may list its parameters in a different order than the limits.
