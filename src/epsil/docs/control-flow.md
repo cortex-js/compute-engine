@@ -1335,7 +1335,8 @@ binds `px = 3` and `py = 4` (the extra `z` key is ignored) and evaluates to
 `7`.
 
 A name that a pattern repeats has one value: the case matches only when the
-values are the same. This holds for a list, a tuple and a dictionary:
+values are the same. This holds for a list, a tuple, a dictionary and a
+constructor:
 
 ```epsil
 match {x: 1, y: 2} {

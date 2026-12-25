@@ -459,6 +459,73 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
     }
   );
 
+  test('CE-4435: a constructor with a dictionary and a repeated name', () => {
+    const program = `type pair2 = tuple<data: dictionary<integer>, item: integer>
+match pair2({k: 2}, 2) { pair2({k: a}, a) => [a]; _ => "no" }`;
+    expect(run(program).value.toString()).toBe('[2]');
+  });
+
+  describe('CE-4435: a constructor pattern that contains a dictionary', () => {
+    const TYPES = `type pair2 = tuple<data: dictionary<integer>, item: integer>
+type packet = tuple<data: dictionary<integer>, items: list<integer>>
+type outer = tuple<data: dictionary<integer>, next: pair2>
+type box = tuple<items: list<integer>, item: integer>
+type deep = tuple<data: dictionary<integer>, b: box>
+type anys = tuple<data: dictionary<any>, a: any, b: any>
+type point = record{x: integer, y: integer}
+function point(n: integer) { {x: n, y: 2} }
+`;
+    test.each([
+      ['pair2({k: 2}, 3)', 'pair2({k: a}, a) => [a]', '"no"'],
+      ['pair2({k: 2}, 2)', 'pair2({k: a}, a) if a > 1 => [a]', '[2]'],
+      ['pair2({k: 2}, 2)', 'pair2({k: a}, a) if a > 2 => [a]', '"no"'],
+      ['pair2({k: 2, j: 2}, 5)', 'pair2({k: a, j: a}, == 5) => [a]', '[2]'],
+      ['pair2({k: 2, j: 2}, 5)', 'pair2({k: a, j: a}, == 6) => [a]', '"no"'],
+      ['pair2({k: 2, j: 2}, 5)', 'pair2({k: a, j: a}) => [a]', '"no"'],
+      ['pair2({k: 2}, 3)', 'pair2({k: a}, ...r) => [a, r]', '[2,3]'],
+      // At another depth.
+      ['[pair2({k: 2}, 2), 2]', '[pair2({k: a}, a), a] => [a]', '[2]'],
+      ['{z: pair2({k: 2}, 2)}', '{z: pair2({k: a}, a)} => [a]', '[2]'],
+      [
+        'outer({k: 2}, pair2({k: 2}, 2))',
+        'outer({k: a}, pair2({k: a}, a)) => [a]',
+        '[2]',
+      ],
+      // A computed list, as an operand of a constructor or a tuple.
+      ['packet({k: 2}, 2..3)', 'packet({k: a}, [a, b]) => [a, b]', '[2,3]'],
+      ['packet({k: 2}, 3..4)', 'packet({k: a}, [a, b]) => [a, b]', '"no"'],
+      [
+        'deep({k: 2}, box(2..3, 2))',
+        'deep({k: a}, box([a, b], a)) => [b]',
+        '[3]',
+      ],
+      ['box(2..3, 2)', 'box([a, b], a) => [a, b]', '[2,3]'],
+      ['(2..3, 2)', '([a, b], a) => [a, b]', '[2,3]'],
+      ['({k: 2}, 2..3)', '({k: a}, [a, b]) => [a, b]', '[2,3]'],
+      // The elements of an anonymous rest are not read, whatever their number.
+      ['(1..200000, 1)', '([a, ...], a) => [a]', '[1]'],
+      ['(1..200000, 200000)', '([..., b, a], a) => [b, a]', '[199999,200000]'],
+      ['(1..200000, 1)', '([a, ..., b], a) => [a, b]', '[1,200000]'],
+      ['(1..200000, 2)', '([a, ...], a) => [a]', '"no"'],
+      ['(1..1, 1)', '([a, ..., b], a) => [a, b]', '"no"'],
+      // The operand that decides the repeated name is next to a product.
+      [
+        'anys({x: 3 * b * c}, b, 5 * d)',
+        'anys({x: k * ...m}, k, p * q) => [k, m]',
+        '[b,3c]',
+      ],
+      // A constructor function: the operands are the parts of the payload.
+      ['point(1)', 'point({x: a, y: b}) => [a, b]', '[1,2]'],
+      ['point(2)', 'point({x: a, y: a}) => [a]', '[2]'],
+      ['point(1)', 'point({x: a, y: a}) => [a]', '"no"'],
+      // Not a tagged value.
+      ['f({k: 2}, 2)', 'f({k: a}, a) => [a]', '"no"'],
+    ])('match %s { %s }', (subject, matchCase, expected) => {
+      const program = `${TYPES}match ${subject} { ${matchCase}; _ => "no" }`;
+      expect(run(program).value.toString()).toBe(expected);
+    });
+  });
+
   test.each([
     ['match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }', '3c'],
     // The key that decides the repeated name is after the product.

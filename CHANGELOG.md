@@ -78,6 +78,18 @@
 
 ### Resolved Issues
 
+- **A constructor pattern that contains a dictionary matches when it repeats a
+  name, has a rest, or belongs to a constructor function** (CE-4435). It never
+  matched. After `type pair2 = tuple<data: dictionary<integer>, item: integer>`,
+  `match pair2({k: 2}, 2) { pair2({k: a}, a) => [a]; _ => "no" }` gave `"no"`
+  and now gives `[2]`. After `type point = record{x: integer, y: integer}` and
+  `function point(n: integer) { {x: n, y: 2} }`,
+  `match point(1) { point({x: a, y: b}) => [a, b]; _ => "no" }` gave `"no"` and
+  now gives `[1, 2]`. A computed list in a tuple or in a constructor is also read
+  as a list when the pattern repeats a name:
+  `match (2..3, 2) { ([a, b], a) => [a, b]; _ => "no" }` gave `"no"` and now
+  gives `[2, 3]`.
+
 - **At machine precision, a quotient is finite when its value is, also when its
   numerator or its denominator is outside the range of a double** (CE-4731).
   `N()` of `(pi * Factorial(180)) / 1e100` was `+oo` and is now

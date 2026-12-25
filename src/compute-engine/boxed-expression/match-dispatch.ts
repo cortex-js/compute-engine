@@ -42,7 +42,10 @@ import {
 } from './match.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { staticScopeOf } from './ambient-chain.js';
-import { isInertTagConstructor } from './definition-guards.js';
+import {
+  isInertTagConstructor,
+  isTagConstructor,
+} from './definition-guards.js';
 import { errorOpsWithoutTrace, withErrorFrames } from './error-value.js';
 import { matchCaseNarrowing, withNarrowing } from './type-test-narrowing.js';
 import {
@@ -292,14 +295,30 @@ function lazyListLength(subject: Expression): number | undefined {
   return count;
 }
 
+/** Whether the operands of `subject` line up by position with those of
+ * `pattern`: two lists, two tuples, or a tagged value of a nominal type and a
+ * pattern of its constructor. The constructor can be a user function: a value
+ * that it built has the parts of the payload as operands, and a call that did
+ * not run (`point(u)`, where `u` has no value) has its arguments. */
+function linesUpByPosition(subject: Expression, pattern: Expression): boolean {
+  if (!isFunction(subject) || subject.operator !== pattern.operator)
+    return false;
+  return (
+    pattern.operator === 'List' ||
+    pattern.operator === 'Tuple' ||
+    isTagConstructor(subject.operatorDefinition)
+  );
+}
+
 /** Whether `subject` holds a lazy list value (`lazyListLength`) at a
- * position where `raw` spells a list pattern — the top level, or an element
+ * position where `raw` spells a list pattern — the top level, or an operand
  * a nested list pattern lines up with (aligned as `lazyListView` aligns
  * them). */
 function hasLazyListAt(subject: Expression, raw: Expression): boolean {
-  if (!isFunction(raw, 'List')) return false;
-  if (lazyListLength(subject) !== undefined) return true;
-  if (!isFunction(subject, 'List')) return false;
+  if (!isFunction(raw)) return false;
+  if (raw.operator === 'List' && lazyListLength(subject) !== undefined)
+    return true;
+  if (!isFunction(subject) || !linesUpByPosition(subject, raw)) return false;
   const elements = subject.ops;
   const pops = raw.ops;
   const restIndex = pops.findIndex(isRestWildcard);
@@ -323,14 +342,23 @@ function isRestWildcard(p: Expression): boolean {
   return typeof s === 'string' && s.startsWith('__');
 }
 
+/** Whether a raw pattern element stands for any number of elements, also when
+ * it is a `WildcardSequence` or a `WildcardOptionalSequence` node. */
+function isSequenceWildcard(p: Expression): boolean {
+  const type = wildcardType(p);
+  return type === 'Sequence' || type === 'OptionalSequence';
+}
+
 /**
- * The subject a tier-3 list pattern is matched against: `subject` with a
+ * The subject a tier-3 pattern is matched against: `subject` with a
  * `List` copy in place of every lazy list value at a position where `raw`
- * spells a list pattern — the top level, and the elements a nested list
- * pattern lines up with (the prefix before a rest wildcard from the front,
- * the suffix after it from the back). The generic matcher compares
+ * spells a list pattern — the top level, and the operands of a list, a tuple
+ * or a tagged value that a nested list pattern lines up with (the prefix
+ * before a rest wildcard from the front, the suffix after it from the back).
+ * The generic matcher compares
  * operators, so it needs the copies; the fixed-shape tier reads in place
- * and needs none (`matchShape`). Returns `null` when a copy would exceed
+ * and needs none (`matchShape`). The elements that an anonymous `___` stands
+ * for are left out of the copy. Returns `null` when a copy would exceed
  * `MAX_MATCH_LIST_MATERIALIZATION` — the case then fails to match — and the
  * subject itself when nothing had to be copied. The cap bounds each
  * position's copy on its own; the pattern bounds how many positions there
@@ -342,23 +370,44 @@ function lazyListView(
   subject: Expression,
   raw: Expression
 ): Expression | null {
-  if (!isFunction(raw, 'List')) return subject;
-  let elements: ReadonlyArray<Expression>;
-  const lazyLength = lazyListLength(subject);
-  if (lazyLength !== undefined) {
-    if (lazyLength > MAX_MATCH_LIST_MATERIALIZATION) return null;
-    elements = [...subject.each()];
-  } else if (isFunction(subject, 'List')) elements = subject.ops;
-  else return subject;
-
+  if (!isFunction(raw)) return subject;
   const pops = raw.ops;
   const restIndex = pops.findIndex(isRestWildcard);
   const prefix = restIndex < 0 ? pops : pops.slice(0, restIndex);
   const suffix = restIndex < 0 ? [] : pops.slice(restIndex + 1);
+
+  let elements: ReadonlyArray<Expression>;
+  const lazyLength =
+    raw.operator === 'List' ? lazyListLength(subject) : undefined;
+  if (lazyLength !== undefined) {
+    // The only rest is `___`, which captures nothing and can be empty: the
+    // elements that it stands for are not read.
+    const fixedPatterns = [...prefix, ...suffix];
+    const fixed = fixedPatterns.length;
+    if (
+      restIndex >= 0 &&
+      sym(pops[restIndex]) === '___' &&
+      !fixedPatterns.some(isSequenceWildcard) &&
+      lazyLength >= fixed
+    )
+      elements = Array.from(
+        { length: fixed },
+        (_, i) =>
+          subject.at(i < prefix.length ? i + 1 : lazyLength - fixed + i + 1) ??
+          ce.Nothing
+      );
+    else {
+      if (lazyLength > MAX_MATCH_LIST_MATERIALIZATION) return null;
+      elements = [...subject.each()];
+    }
+  } else if (isFunction(subject) && linesUpByPosition(subject, raw))
+    elements = subject.ops;
+  else return subject;
+
   const copied = [...elements];
   let changed = lazyLength !== undefined;
   const view = (i: number, p: Expression): boolean => {
-    if (i < 0 || i >= elements.length || !isFunction(p, 'List')) return true;
+    if (i < 0 || i >= elements.length || !isFunction(p)) return true;
     const v = lazyListView(ce, elements[i], p);
     if (v === null) return false;
     if (v !== elements[i]) {
@@ -370,7 +419,12 @@ function lazyListView(
   for (let i = 0; i < prefix.length; i++) if (!view(i, prefix[i])) return null;
   for (let j = 0; j < suffix.length; j++)
     if (!view(elements.length - suffix.length + j, suffix[j])) return null;
-  return changed ? ce.function('List', copied) : subject;
+  if (!changed) return subject;
+  // `_fn()` keeps the operands of a tagged value: they are a payload that its
+  // constructor has checked.
+  return raw.operator === 'List'
+    ? ce.function('List', copied)
+    : ce._fn(raw.operator, copied);
 }
 
 export function evaluateMatch(
@@ -1588,10 +1642,11 @@ function normalizeErrorSubject(
  * delegating every non-dict subtree back to the fully-capable generic matcher.
  *
  * **Depth.** Dictionaries are handled at any nesting inside `List`/`Tuple`
- * patterns and inside other dictionary values (dict-in-list, dict-in-dict,
- * list-in-dict, …). A `Dictionary` appearing as an operand of a *non-structural*
- * operator pattern (e.g. `Add(dict, x)`) is not supported — no such pattern is
- * reachable from Epsil surface syntax — and fails to match.
+ * patterns, inside the constructor pattern of a tagged value, and inside other
+ * dictionary values (dict-in-list, dict-in-dict, list-in-dict, …). A
+ * `Dictionary` that is an operand of another operator pattern (`Add(dict, x)`,
+ * or `f(dict, x)` where `f` constructs no nominal type) is not supported and
+ * fails to match.
  *
  * **Guard.** `guard.accept` is the test of the guard of the case. A sum or a
  * product can match a pattern in several ways: the generic matcher asks the
@@ -1628,7 +1683,7 @@ function matchPattern(
   // A lazy list value somewhere the pattern spells a list: a fixed-shape
   // pattern is matched by the SAME routine the ladder's tier 2 runs
   // (`matchShape`, reading in place), so the reference path and the ladder
-  // cannot disagree on such a subject; any other list pattern gets `List`
+  // cannot disagree on such a subject; any other pattern gets `List`
   // copies where it needs them (`lazyListView`), and a copy past the cap
   // fails the case.
   if (hasLazyListAt(subject, raw)) {
@@ -1684,8 +1739,9 @@ type PatternPart = { subject: Expression; pattern: Expression };
 const MAX_SEARCHED_PARTS = 20;
 
 /** Match the raw `pattern` against `subject`, accumulating captures into `sub`.
- * Structurally descends `Dictionary`/`List`/`Tuple` patterns that contain a
- * dictionary; hands every dict-free subtree to the generic matcher.
+ * Structurally descends `Dictionary`/`List`/`Tuple` patterns and constructor
+ * patterns that contain a dictionary; hands every dict-free subtree to the
+ * generic matcher.
  *
  * A subtree that can match in several ways is not matched here, but added to
  * `deferred` (`matchDeferred()`): the captures of the other parts can decide
@@ -1703,7 +1759,7 @@ function matchInto(
     const oneMatch = isWildcard(pattern) || hasOneMatch(pattern);
     // The elements of a list are parts of their own: in `[k, p * q]`, only the
     // product is deferred. Each pin is resolved once, with its part.
-    if (oneMatch || !isPositional(pattern)) {
+    if (oneMatch || !isPositional(subject, pattern)) {
       const part = { subject, pattern: resolvePins(ce, pattern) };
       if (oneMatch) return matchPart(part, sub);
       deferred.push(part);
@@ -1712,16 +1768,19 @@ function matchInto(
   }
   if (isFunction(pattern, 'Dictionary'))
     return matchDictInto(ce, subject, pattern, sub, deferred);
-  if (isFunction(pattern, 'List') || isFunction(pattern, 'Tuple'))
-    return matchSeqInto(ce, subject, pattern, sub, deferred);
-  // A dictionary nested under an operator we do not structurally descend.
-  return false;
+  return matchSeqInto(ce, subject, pattern, sub, deferred);
 }
 
-/** True for a list or a tuple pattern that `matchSeqInto()` can read: one
- * `___rest` at most, and no `__rest`. */
-function isPositional(pattern: Expression): boolean {
-  if (!isFunction(pattern, 'List') && !isFunction(pattern, 'Tuple'))
+/** True for a pattern that `matchSeqInto()` can read: a list, a tuple, or the
+ * constructor of the tagged value `subject`, with one `___rest` at most and no
+ * `__rest`. */
+function isPositional(subject: Expression, pattern: Expression): boolean {
+  if (!isFunction(pattern)) return false;
+  if (
+    pattern.operator !== 'List' &&
+    pattern.operator !== 'Tuple' &&
+    !linesUpByPosition(subject, pattern)
+  )
     return false;
   const types = pattern.ops.map((op) => wildcardType(op));
   return (
@@ -1897,8 +1956,10 @@ function matchDictInto(
   return true;
 }
 
-/** Positional `List`/`Tuple` match with a single optional `___rest`, recursing
- * through `matchInto` so nested dictionaries are handled (reference path). */
+/** Positional match of a list, a tuple or a tagged value
+ * (`linesUpByPosition()`) with a single optional `___rest`, recursing through
+ * `matchInto` so nested dictionaries are handled (reference path). Any other
+ * operator that holds a dictionary does not match. */
 function matchSeqInto(
   ce: ComputeEngine,
   subject: Expression,
@@ -1907,7 +1968,7 @@ function matchSeqInto(
   deferred: PatternPart[]
 ): boolean {
   if (!isFunction(pattern) || !isFunction(subject)) return false;
-  if (subject.operator !== pattern.operator) return false;
+  if (!linesUpByPosition(subject, pattern)) return false;
   const els = pattern.ops;
   let restIdx = -1;
   for (let i = 0; i < els.length; i++) {
