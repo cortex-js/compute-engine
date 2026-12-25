@@ -1,3 +1,4 @@
+import { analyzers, connectives } from './machine-logic.js';
 import { verifyRanks } from './machine-point.js';
 import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
@@ -12,6 +13,7 @@ import type { Type } from '../common/type/types.js';
 import { protocolEdges } from '../compute-engine/conformance-store.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { planRationalTests } from './machine-rationals.js';
+import { rewritePlan } from './machine-rewrite.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads } from './machine-math.js';
 import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
@@ -631,30 +633,9 @@ export function verifyMachinePlan(
   const logSites = new Map<Node, number>();
   const uses: [Node, number][] = [];
   const propositions = new Set<number>();
-  const analyzers = new Set([
-    'IsTautology',
-    'IsSatisfiable',
-    'TruthTable',
-    'ToCNF',
-    'ToDNF',
-    'MinimalDNF',
-    'MinimalCNF',
-    'PrimeImplicants',
-    'PrimeImplicates',
-  ]);
-  const connectives = new Set([
-    'And',
-    'Or',
-    'Not',
-    'Implies',
-    'Equivalent',
-    'Xor',
-    'Nand',
-    'Nor',
-    ...analyzers,
-  ]);
   let symbolic = false;
   const replacements: Node[] = [];
+  const syntax = new Map<Node, Node>();
   const fanout = new Map<Node, [Node, Node][]>();
   const selectors = new Set<Node>();
   const cycles = new Map<Node, Node[]>();
@@ -772,6 +753,15 @@ export function verifyMachinePlan(
         standard.set(n, name);
     }
     if (head === 'ReplaceAll') replacements.push(n);
+    // Keep just the sites that can observe syntax, with their lexical
+    // owners. Check direct held calls after collecting all references.
+    if (
+      ['Hold', 'IsSame', 'Assume', 'ReplaceAll', 'FixedPoint'].includes(head) ||
+      (head === 'Rule' && operands(n).length === 3) ||
+      (head === 'DefineFunction' && operands(n).length > 2) ||
+      (head === 'Declare' && stringValue(operands(n)[1])?.includes('->'))
+    )
+      syntax.set(n, owner);
     if (head === 'MatchesType') {
       const type = operands(n)[1];
       const name =
@@ -868,7 +858,14 @@ export function verifyMachinePlan(
           propositions.add(index);
       }
     }
-    if (head === 'Symbol' || analyzers.has(head)) symbolic = true;
+    // A library name can be passed directly to map or another callback.
+    const operation = head || symbol(n);
+    if (
+      operation &&
+      (operation === 'Symbol' || analyzers.has(operation)) &&
+      key(n, operation) === operation
+    )
+      symbolic = true;
     if (
       ['ForAll', 'Exists', 'ExistsUnique', 'NotForAll', 'NotExists'].includes(
         head
@@ -1450,7 +1447,8 @@ export function verifyMachinePlan(
       statements,
       kernels,
       layouts,
-      program.engine
+      program.engine,
+      rewritePlan(syntax, statements.at(-1)!, kernels)
     ),
     layouts,
     erased,
@@ -1459,7 +1457,7 @@ export function verifyMachinePlan(
     logSites,
     previews,
     propositions,
-    symbolic,
+    symbolic: symbolic || propositions.size > 0,
     rationals,
     facts,
     canBeError,

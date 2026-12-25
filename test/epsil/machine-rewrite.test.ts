@@ -10,6 +10,15 @@ function compile(source: string, experimentalWords = false) {
 }
 
 test.each([
+  'isTrue(p or not p)',
+  'isTrue(map(isTautology,[true,false])==[true,false])',
+  'let quoted=Hold(p or not p)\nisTautology(ReleaseHold(quoted))',
+  'let f=Hold(p and q)\nisSatisfiable(ReleaseHold(f))',
+  'isTautology(equivalent(toCNF(not(p and q)),not p or not q))',
+  'isTautology(equivalent(toDNF(xor(p,q)),(p and not q) or (q and not p)))',
+  'let n=0\nfunction tick() scope {n+=1\ntrue}\nlet h=Hold(x)\nlet ok=(x==1) or true or tick()\nisTrue(ok and n==0)',
+  'let n=0\nfunction tick() scope {n+=1\ntrue}\nlet ok=p and false and tick()\nisTrue(not ok and n==0 and isTautology(p or not p))',
+  'let f=Hold(p)\nisTrue((ReleaseHold(f) or true) and (2/3<1))',
   'let a=2\nhold f(e)=[tail(e)]\nisTrue(length(f(a+1))==2)',
   'let a=3\nhold f(e)=head(e)\nf(a)===Integer',
   'let h=Hold(2/3)\nisTrue(ReleaseHold(h)<1)',
@@ -90,4 +99,19 @@ test.each([false, true])(
     expect(log).not.toHaveBeenCalled();
   },
   60000
+);
+
+test('concrete comparisons keep native short circuit alongside quotations', () => {
+  const program = compile('let q=Hold(x)\nisTrue(1<2 and 2<3)');
+  expect(program.code).toContain('&&');
+  expect(program.code).not.toContain('R.logical(');
+  expect(program.link().run()).toBe(true);
+});
+
+test.each(['symbol("p")', 'let f=toCNF(p or q)\n[[f]]'])(
+  'keeps open propositions inside the runtime for %s',
+  (source) => {
+    const entry = compile(source).link();
+    expect(() => entry.run()).toThrow('Open symbolic result.');
+  }
 );

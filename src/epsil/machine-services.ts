@@ -1,3 +1,4 @@
+import { analyzers, binaryLogic, variadicLogic } from './machine-logic.js';
 import { numericProvider } from './machine-numeric-service.js';
 import {
   hasBinaryIR,
@@ -65,9 +66,8 @@ accepts(
   ToUpperCase ToLowerCase Tally IdentityMatrix GraphemeClusters
   BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
   Keys Values AssertPresent IsError Timing QuantityMagnitude
-  Shape Trace Det Determinant Inverse ConjugateTranspose Re Im Simplify Conjugate Real Sinc Zeros IsTrue IsMissing Not Counts SetFrom
-  PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
-  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF
+  Shape Trace Det Determinant Inverse ConjugateTranspose Re Im Simplify Conjugate Real Sinc Zeros IsTrue IsMissing Counts SetFrom
+  PowerSet BellNumber Subfactorial
   Transpose Norm PopulationVariance ArgMax`
 );
 accepts(
@@ -79,8 +79,7 @@ accepts(
   BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
   ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
   ApproxEqual NotApproxEqual LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
-  SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
-  Equivalent MatrixMultiply MatrixPower Dot Cross LinearSolve`
+  SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta MatrixMultiply MatrixPower Dot Cross LinearSolve`
 );
 accepts(
   1,
@@ -103,6 +102,12 @@ accepts(
 accepts(3, 3, 'PolynomialFit Insert');
 accepts(2, 3, 'SlidingWindow Tabulate');
 accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
+accepts(1, 1, ['Boole', 'Not', 'Tail', ...analyzers].join(' '), {
+  activation: true,
+});
+accepts(1, Infinity, 'Symbol', { activation: true });
+accepts(2, 2, binaryLogic, { activation: true });
+accepts(0, Infinity, variadicLogic, { activation: true });
 accepts(0, 1, 'Random', { activation: true });
 accepts(1, 1, 'RandomShuffle', { activation: true });
 accepts(2, 2, 'RandomChoice RandomSample', { activation: true });
@@ -142,11 +147,11 @@ accepts(
 accepts(1, 3, 'IntegerString IntegerDigits Range');
 accepts(2, 3, 'Slice Partition PadStart PadEnd Reduce Scan');
 accepts(3, 4, 'StringReplace');
-accepts(0, Infinity, 'Tuple Join String Set Union Xor Nand Nor Max Min');
+accepts(0, Infinity, 'Tuple Join String Set Union Max Min');
 accepts(
   1,
   Infinity,
-  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
+  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode'
 );
 accepts(1, 1, 'Fract Color AsHsl AsHsv AsRgb AsOklch AsOklab GamutMap');
 accepts(1, 2, 'ColorToString');

@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { machineLogic } from './machine-logic.js';
 import { rewriteEmitter } from './machine-rewrite.js';
 import { symbolicProvider } from './machine-symbolic.js';
 import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
@@ -121,7 +122,8 @@ export function lowerMachineProgram(
   const materialized = formulas.materialized;
   if (host && materialized) fail(materialized.firstInput);
   const rewrite =
-    formulas.rewrite && rewriteEmitter(formulas.rewrite, plan.kernels);
+    formulas.rewrite &&
+    rewriteEmitter(formulas.rewrite, plan.kernels, relations);
   if (rewrite && (host || names.length)) fail(statements[0]);
   const core =
     host || rewrite
@@ -401,9 +403,32 @@ export function lowerMachineProgram(
         '}finally{H.leave();}'
       : code;
     const scoped = formulas.rewrite?.scoped.has(node)
-      ? 'return R.q.scope(()=>{' + bodyCode + '});'
+      ? 'return R.sym.scope(()=>{' + bodyCode + '});'
       : bodyCode;
     return 'function ' + name + '(' + args.join(',') + '){' + scoped + '}';
+  }
+
+  // A scalar relation can still have exact or symbolic operands in a
+  // quotation program. Only bypass Core for known machine operands.
+  function nativeRelation(n: Node) {
+    return (
+      sites.scalar.has(n) &&
+      (!rewrite ||
+        operands(n).every(
+          (x) => machineValue(x) !== null || plan.kernels.op(x) === 'Length'
+        ))
+    );
+  }
+  function concreteTruth(x: Node) {
+    const op = plan.kernels.op(x);
+    return (
+      op === 'IsTrue' ||
+      op === 'IsMissing' ||
+      op === 'IsError' ||
+      nativeRelation(x) ||
+      symbol(x) === 'True' ||
+      symbol(x) === 'False'
+    );
   }
 
   function condition(node: Node, env: Scope) {
@@ -414,12 +439,8 @@ export function lowerMachineProgram(
     const head = operator(node);
     if (
       !env.has(key(node, head)) &&
-      (head === 'And' ||
-        head === 'Or' ||
-        head === 'IsTrue' ||
-        head === 'IsMissing' ||
-        head === 'IsError' ||
-        (!rewrite && relations.has(head) && sites.scalar.has(node)))
+      ((!symbolic && !rewrite && (head === 'And' || head === 'Or')) ||
+        concreteTruth(node))
     )
       return code;
     return 'R.condition(' + code + ')';
@@ -535,20 +556,11 @@ export function lowerMachineProgram(
             operands(part).forEach(bind);
           };
           bind(p);
-          const service = quoted ? 'R.q' : 'R.sym';
           const data = quoted
             ? rewrite.emit(p, (x) => expr(x, env), true)
             : JSON.stringify([operator(p), ...operands(p).map(symbol)]);
           conditions = [
-            '(' +
-              captures +
-              '=' +
-              service +
-              '.match(' +
-              v +
-              ',' +
-              data +
-              '))!==null',
+            '(' + captures + '=R.sym.match(' + v + ',' + data + '))!==null',
           ];
         } else
           conditions = lowerPattern(
@@ -656,7 +668,9 @@ export function lowerMachineProgram(
       if (symbol(node) && held.has(plan.kernels.id(node)))
         return env.get(plan.kernels.id(node)) + '.read()';
     }
-    const rewritten = rewrite?.emit(node, (x) => expr(x, env), false, env);
+    const rewritten = nativeRelation(node)
+      ? undefined
+      : rewrite?.emit(node, (x) => expr(x, env), false, env);
     if (rewritten !== undefined) {
       if (operator(node))
         selection?.record(node, 'injected-core', { name: operator(node) });
@@ -983,16 +997,17 @@ export function lowerMachineProgram(
           ')'
         );
       case 'And':
-      case 'Or':
-        if (symbolic) selection?.record(node, 'helper', { helper: 'logical' });
+      case 'Or': {
+        const undecided = (symbolic || rewrite) && !args.every(concreteTruth);
+        if (undecided) selection?.record(node, 'helper', { helper: 'logical' });
         else selection?.record(node, 'control');
         if (
-          symbolic &&
+          undecided &&
           args.length > 1 &&
           args.some((x) => operator(x) === 'Spread')
         )
           return fail(node);
-        if (symbolic)
+        if (undecided)
           return (
             'R.logical(' +
             (head === 'And') +
@@ -1013,6 +1028,7 @@ export function lowerMachineProgram(
             .join(head === 'And' ? '&&' : '||') +
           ')'
         );
+      }
       case 'Match':
         return match(node, env);
       case 'Choose':
@@ -2081,7 +2097,7 @@ export function lowerMachineProgram(
   const code =
     prelude.join('\n') +
     '\n' +
-    (rewrite ? 'return R.q.exit((()=>{' + body + '})());' : body);
+    (rewrite || symbolic ? 'return R.exit((()=>{' + body + '})());' : body);
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
     ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
@@ -2091,25 +2107,39 @@ export function lowerMachineProgram(
       machineMath(engine(), kernels.MatrixMultiply, required)
     );
   const ops = link(math, runtime, kernels);
+  const nativeLogic = machineLogic(undefined, runtime.condition);
   return {
     selection: selection?.finish(required, tensorOps),
     code,
     logs: plan.logs,
     equationServices: [...(core?.required ?? [])],
     scalarSites,
-    runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
-      scalars,
-      q: rewrite && symbolicProvider(new Map(), new Map()).rewrite(),
-      sym:
-        materialized &&
-        symbolicProvider(materialized.coordinates, materialized.services),
-      equations: core?.calls,
-      services,
-      ...runtime,
-      ...prefixes,
-      solvers,
-      ops,
-      ...machineRandom(distinguishCharacters),
-    }),
+    runtime: (services?: EquationServices, scalars?: readonly unknown[]) => {
+      let sym =
+        materialized || rewrite
+          ? symbolicProvider(
+              materialized?.coordinates,
+              materialized?.services,
+              !!rewrite
+            )
+          : undefined;
+      const logic =
+        symbolic || rewrite
+          ? machineLogic(() => (sym ??= symbolicProvider()), runtime.condition)
+          : nativeLogic;
+      return {
+        scalars,
+        sym,
+        exit: (x: unknown) => (sym ? sym.exit(x) : x),
+        equations: core?.calls,
+        services,
+        ...runtime,
+        ...logic,
+        ...prefixes,
+        solvers,
+        ops,
+        ...machineRandom(distinguishCharacters),
+      };
+    },
   };
 }

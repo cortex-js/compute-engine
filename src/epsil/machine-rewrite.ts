@@ -23,7 +23,11 @@ function attribute(n: Node, key: string) {
 
 // An inspection of syntax requires a representation before the first
 // substitution. Ordinary numerical models keep their point kernels.
-export function rewritePlan(statements: Node[], facts: KernelFacts) {
+export function rewritePlan(
+  sites: ReadonlyMap<Node, Node>,
+  last: Node,
+  facts: KernelFacts
+) {
   const quoted = new Set<string>();
   const held = new Map<number, Node[]>();
   const syntax = new Set<number>();
@@ -34,7 +38,7 @@ export function rewritePlan(statements: Node[], facts: KernelFacts) {
   let fixedPoint = false;
   let replacement = false;
   let openQuote = false;
-  function visit(n: Node, owner?: Node) {
+  for (const [n, owner] of sites) {
     const args = operands(n);
     const h = op(n);
     if (h === 'FixedPoint') fixedPoint = true;
@@ -50,9 +54,8 @@ export function rewritePlan(statements: Node[], facts: KernelFacts) {
       collect(args[0]);
     }
     if (h === 'DefineFunction') {
-      owner = args[1];
       if (attribute(n, 'hold')) {
-        const params = operands(owner).slice(1);
+        const params = operands(args[1]).slice(1);
         held.set(id(args[0]), params);
         const uses = facts.completeUses(args[0]);
         if (
@@ -107,11 +110,8 @@ export function rewritePlan(statements: Node[], facts: KernelFacts) {
         (op(args[0]) !== 'Evaluate' || view(operands(args[0])[0])))
     )
       required = true;
-    args.forEach((x) => visit(x, owner));
   }
-  statements.forEach((n) => visit(n));
   if (!required && !(fixedPoint && replacement)) return;
-  const last = statements.at(-1)!;
   // The public run result cannot contain private symbolic handles.
   if (
     (openQuote && op(last) === 'ReleaseHold') ||
@@ -120,6 +120,8 @@ export function rewritePlan(statements: Node[], facts: KernelFacts) {
       ![
         'String',
         'IsTrue',
+        'IsTautology',
+        'IsSatisfiable',
         'IsSame',
         'Equal',
         'Same',
@@ -153,14 +155,15 @@ const names = new Set(
 const quote = JSON.stringify;
 export function rewriteEmitter(
   plan: NonNullable<ReturnType<typeof rewritePlan>>,
-  facts: KernelFacts
+  facts: KernelFacts,
+  relations: ReadonlyMap<string, string>
 ) {
   const { id, op, bindings } = facts;
   const fail = (n: Node): never => {
     throw new UnsupportedProgram(n, 'Unsupported quoted expression.');
   };
   const call = (name: string, ...args: string[]) =>
-    'R.q.' + name + '(' + args.join(',') + ')';
+    'R.sym.' + name + '(' + args.join(',') + ')';
   const raw = (head: string, args: string[]) =>
     call('raw', quote(head), ...args);
   function inert(n: Node) {
@@ -292,7 +295,7 @@ export function rewriteEmitter(
     if (h === 'Tail') return fail(n);
     if (h === 'Apply')
       return call(
-        'apply',
+        'Apply',
         ...args.map((x) =>
           op(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x)
         )
@@ -347,22 +350,9 @@ export function rewriteEmitter(
     if (h === 'Evaluate') return read(a);
     if (h === 'MatchesType' && op(b) === 'TypeFrom')
       return call('type', read(a), quote(stringValue(operands(b)[0])!));
-    if (
-      [
-        'Less',
-        'LessEqual',
-        'Greater',
-        'GreaterEqual',
-        'NotEqual',
-        'ApproxEqual',
-        'NotApproxEqual',
-      ].includes(h)
-    )
-      return run(h, ...args.map(read));
-    if ((h === 'Same' || h === 'Equal') && args.length !== 2)
-      return run(h, ...args.map(read));
-    if (h === 'Same' || h === 'Equal')
+    if ((h === 'Same' || h === 'Equal') && args.length === 2)
       return call('compare', quote(h), ...args.map(read));
+    if (h === 'Same' || relations.has(h)) return run(h, ...args.map(read));
     if (h === 'ReleaseHold') return resolve(h, read(a));
     if (math.has(h)) return run(h, ...args.map(read));
     return;

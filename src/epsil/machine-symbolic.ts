@@ -1,4 +1,4 @@
-import { inspection, rewriteService } from './machine-rewrite-service.js';
+import { expressionService } from './machine-rewrite-service.js';
 import { totalDegree } from '../compute-engine/boxed-expression/polynomial-degree.js';
 import {
   symbolicService,
@@ -39,8 +39,9 @@ function boundOf(x: unknown) {
 // Only the provider owns Core expressions. Import machine coefficients
 // at the operation using them, after lexical evaluation.
 export function symbolicProvider(
-  coordinates: ReadonlyMap<number, string>,
-  services: ReadonlyMap<string, SymbolicService>
+  coordinates: ReadonlyMap<number, string> = new Map(),
+  services: ReadonlyMap<string, SymbolicService> = new Map(),
+  syntax = false
 ) {
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
@@ -73,6 +74,12 @@ export function symbolicProvider(
   }
 
   function box(x: unknown): Expression {
+    if (x === undefined) return ce.Missing;
+    if (x === null) return ce.Nothing;
+    if (typeof x === 'boolean') return x ? ce.True : ce.False;
+    if (typeof x === 'string') return ce.string(x);
+    if (x === Infinity) return ce.PositiveInfinity;
+    if (x === -Infinity) return ce.NegativeInfinity;
     if (list(x)) return ce.function('List', x.map(box));
     if (values.owns(x)) return values.unwrap(x);
     if (x instanceof Complex && Number.isFinite(x.re) && Number.isFinite(x.im))
@@ -247,13 +254,48 @@ export function symbolicProvider(
       held
     );
   }
-  const inspect = inspection(
-    box,
-    (head) => handle(ce.symbol(head), 0),
-    (v, x, capture) => result(v, boundOf(x), capture)
-  );
-  function match(value: unknown, pattern: [string, ...string[]]) {
-    return inspect.match(value, ce.box(pattern, { form: 'raw' }));
+  // Only a result crosses this boundary. A local can carry an open
+  // formula through any number of calls and collections before then.
+  function exit(x: unknown) {
+    if (!x || typeof x !== 'object') return x;
+    if (values.owns(x)) {
+      const v = values.unwrap(x);
+      if (isNumber(v) && v.im === 0) return v.re;
+      throw new TypeError('Open symbolic result.');
+    }
+    const seen = new Set<object>();
+    function check(v: unknown) {
+      if (!v || typeof v !== 'object' || seen.has(v)) return;
+      if (values.owns(v)) throw new TypeError('Open symbolic result.');
+      seen.add(v);
+      Object.values(v).forEach(check);
+    }
+    check(x);
+    return x;
+  }
+  const expressions = expressionService(ce, box, handle);
+  function name(k: string) {
+    return handle(ce.symbol(k), 0);
+  }
+  function inspect(v: Expression, x: unknown, held = false) {
+    return syntax || !coordinates.size
+      ? expressions.out(v)
+      : result(v, boundOf(x), held);
+  }
+  function Tail(x: unknown) {
+    const v = box(x);
+    return isFunction(v) ? v.ops.map((y) => inspect(y, x)) : [null];
+  }
+  function match(x: unknown, p: unknown) {
+    const pattern = Array.isArray(p)
+      ? ce.box(p as [string, ...string[]], { form: 'raw' })
+      : box(p);
+    const captures = box(x).match(pattern);
+    return captures
+      ? Object.fromEntries(
+          Object.entries(captures).map(([k, v]) => [k, inspect(v, x, true)])
+        )
+      : null;
   }
 
   function Apply(head: unknown, ...args: unknown[]) {
@@ -269,11 +311,13 @@ export function symbolicProvider(
         'Cos',
         'Exp',
         'Erf',
+        'Ln',
         'Subtract',
         'Negate',
       ].includes(fn.symbol)
     )
       throw new TypeError('Expected a symbolic arithmetic head.');
+    if (syntax) return expressions.run(fn.symbol, ...args);
     if (fn.symbol !== 'Add' && fn.symbol !== 'Multiply') {
       const binary = ['Power', 'Divide', 'Subtract'].includes(fn.symbol);
       if (args.length !== (binary ? 2 : 1))
@@ -325,7 +369,8 @@ export function symbolicProvider(
       : convert(answer);
   }
   return {
-    rewrite: () => rewriteService(ce, box, handle),
+    ...expressions,
+    exit,
     variables,
     solve,
     rule,
@@ -333,7 +378,9 @@ export function symbolicProvider(
     replace,
     apply,
     substitute,
-    ...inspect,
+    name,
+    Head: (x: unknown) => name(box(x).operator),
+    Tail,
     match,
     Apply,
     native,
