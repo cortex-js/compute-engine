@@ -588,6 +588,88 @@ test.each([
   }
 );
 
+// CE-4655: `v / mean(v)` is a `broadcastable<number>`. The interpreter computes
+// a list of numbers at once, and keeps a long list of rows as a view.
+test.each(['v - mean(v)', 'v / mean(v)', 'let m = mean(v)\nv - m'])(
+  'a function shows every number of a long list less its mean: %s',
+  (body) => {
+    const source = `let xs = listFrom(1..110)
+function c(v) { ${body} }
+print(c(xs * 0.5))
+42`;
+    const { interpreted, compiled, value } = printed(source);
+    const shown = JSON.parse(compiled[0]);
+    expect(shown).toHaveLength(110);
+    if (body.includes('/')) {
+      expect(shown[0]).toBeCloseTo(0.5 / 27.75, 12);
+      expect(shown[109]).toBeCloseTo(55 / 27.75, 12);
+    } else {
+      expect(compiled[0].startsWith('[-27.25,-26.75,')).toBe(true);
+      expect(compiled[0].endsWith(',26.75,27.25]')).toBe(true);
+    }
+    expect(compiled).toEqual(interpreted);
+    expect(value).toBe(42);
+  }
+);
+
+test.each([
+  [
+    'other operators and other statistics',
+    'function f(v) { print(v + mean(v), v * mean(v), mean(v) / v,\n' +
+      'v / median(v), v / variance(v), v / standardDeviation(v)) }\nf(ds)',
+  ],
+  [
+    'an operator on the result',
+    'function f(v) { (v / mean(v) + 1) * (v + mean(v)) }\n' +
+      'print(f(ds), f([0.5, 1.5]), exp(f(ds) / 10000))',
+  ],
+  [
+    'a view',
+    'function f(v) { v / mean(v) }\n' +
+      'print(f(reverse(ds)), f((1..110) * 0.5))',
+  ],
+  [
+    'a list that the size of its source makes a view',
+    'function f(v) { v / mean(v) }\nprint(f(insert(1..110, 1, 0.5)), f(ds))',
+  ],
+  [
+    'a call through another function, a `map` or a pipe',
+    'function f(v) { v / mean(v) }\nfunction g(v) { f(v) }\n' +
+      'print(g(ds), map(f, [ds, ds]), ds |> f)',
+  ],
+  [
+    'rows',
+    'function f(v, k) { let m = if k > 0 { mean(v) } else { 2 }\nv / m }\n' +
+      'print(f(listFrom([[k * 0.5, k * 0.25] for k in 1..110]), 0))',
+  ],
+  [
+    'points',
+    'function f(v, k) { let m = if k > 0 { mean(v) } else { 2 }\nv / m }\n' +
+      'print(f(listFrom([(k * 0.5, k * 1.5) for k in 1..110]), 0))',
+  ],
+])('a list and its mean print as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(
+    long + 'let ds = xs * 0.5\n' + source + '\n42'
+  );
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+// The runtime does not know that `reverse(ds)` is a view.
+test.each(['f(ds)\nf(reverse(ds))', 'f(reverse(ds))\nf(ds)'])(
+  'a call with a list does not change what a call with a view prints: %#',
+  (calls) => {
+    const source = `let ds = listFrom(1..110) * 0.5
+function f(v) { print(v / mean(v)) }
+${calls}
+42`;
+    const { interpreted, compiled } = printed(source);
+    const view = calls.startsWith('f(ds)') ? 1 : 0;
+    expect(interpreted[view]).toContain('...');
+    expect(compiled[view]).toEqual(interpreted[view]);
+  }
+);
+
 // The text of a list, a tuple or a record writes a range that it holds as
 // `1..11` (CE-4297).
 test('a function prints the ranges of its argument as ranges', () => {

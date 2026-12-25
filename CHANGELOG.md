@@ -81,6 +81,14 @@
   collection that does not have the variable is `0`, or `[0,0]` for a list of
   rows: with `let xs = [1, 2]`, `D(sum(xs), j)` stayed unevaluated.
 
+- **In a structured compiled program, arithmetic on a long list of decimal
+  numbers and its mean prints every number, as the interpreter does**
+  (CE-4655). With `function c(v) { v / mean(v) }`,
+  `print(c(listFrom(1..110) * 0.5))` wrote only the two ends of the list in a
+  program compiled with `structured: true`, and now writes the 110 numbers. The
+  same applies to `v + mean(v)`, and to `median`, `variance` and
+  `standardDeviation`.
+
 - **`simplify()` of the product of a matrix whose rows are variables keeps the
   matrix product** (CE-4683). With `v` equal to `[3, 4]`, `simplify()` of
   `[v, v] * [[5, 1], [2, 3]]` multiplied row by row, and had the value

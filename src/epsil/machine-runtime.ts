@@ -991,11 +991,13 @@ export function machineRuntime(
     if (!list(result)) return result;
     const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
     named ||= views.some((v) => v?.named);
-    if (origin === 'mapped' || origin === 'parts') {
+    if (origin === 'mapped' || origin === 'numbers' || origin === 'parts') {
       // `r[1] + 1` is a view when `r[1]` is a range.
       const onRange =
-        origin === 'mapped' && args.some((x) => list(x) && ranges.has(x));
-      if (onRange || views.some((v) => v))
+        origin !== 'parts' && args.some((x) => list(x) && ranges.has(x));
+      const hasRows =
+        origin === 'numbers' && result.some((x) => list(x) || isTuple(x));
+      if (onRange || hasRows || views.some((v) => v))
         if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
         else longCells(result, named);
       return result;

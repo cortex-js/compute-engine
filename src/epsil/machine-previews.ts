@@ -42,13 +42,15 @@ type View = {
 /** How the runtime decides that the value of a call is a `long` view:
  * - `cells`: the operator maps over a list, and the result is long;
  * - `mapped`: the same, when an operand is such a view;
+ * - `numbers`: the same, or when the elements of the result are lists or
+ *   tuples, not numbers;
  * - `parts`: an operand is such a view, as in `append(insert(xs, 1, 2), 3)`;
  * - `rebuilt`: the source is long, for a copy with one change;
  * - `windows`: the source is long, for a list of parts of the source;
  * - `added`: `+=` on a whole variable, when the values of its two operands
  *   decide. `cells` is its origin when an operand is always a view. */
 export type Origin =
-  'cells' | 'mapped' | 'parts' | 'rebuilt' | 'windows' | 'added';
+  'cells' | 'mapped' | 'numbers' | 'parts' | 'rebuilt' | 'windows' | 'added';
 
 /** `named` tells whether the view keeps the name of a variable that holds a
  * list, so that an assignment lists it. It holds the variables to test at run
@@ -1110,6 +1112,10 @@ export function planPreviews({
     // gives a list or a view. The runtime then reads the operand of each call.
     if (usesRecords && origin === 'mapped') readsOperand.add(call);
     else if (origin === 'cells' && readsOperand.has(call)) origin = 'mapped';
+    // The runtime has no record of a view such as `reverse(xs)`, which another
+    // call of the function gives to the operator.
+    else if (origin === 'numbers' && longOrigins.get(call)?.origin === 'cells')
+      origin = 'cells';
     longOrigins.set(call, { origin, named });
     return [{ reads, long: true, holds }];
   }
@@ -1231,24 +1237,33 @@ export function planPreviews({
       const type = typeOf(n);
       const element = type && collectionElementType(type);
       // Arithmetic on a list of points is a view.
-      if (
+      const hasNumbers =
         element === undefined ||
-        (isScalar(element) && !isSubtype(element, 'tuple'))
-      ) {
+        (isScalar(element) && !isSubtype(element, 'tuple'));
+      // With `v` of no known type, `v / mean(v)` is a `broadcastable<number>`:
+      // only the run time knows whether its elements are numbers or rows.
+      const isTested =
+        !hasNumbers &&
+        typeof type === 'object' &&
+        type.kind === 'broadcastable';
+      if (hasNumbers || isTested) {
         if (values.some((v, i) => !v && isLoose(args[i]))) return;
-        if (!values.some((v) => v?.length || v === ITEM)) return FULL;
+        if (!isTested && !values.some((v) => v?.length || v === ITEM))
+          return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
         // call such as `insert(1..100, 1, 0)` is a view of its own.
         const isView = (x: Node) => {
           const inner = longOrigins.get(maker(x))?.origin;
-          return inner !== undefined && inner !== 'mapped';
+          return (
+            inner !== undefined && inner !== 'mapped' && inner !== 'numbers'
+          );
         };
         if (
           values.every((v) => canHoldRange(v) || isListOrLong(v)) &&
           !args.some(isView)
         )
-          origin = 'mapped';
+          origin = isTested ? 'numbers' : 'mapped';
       }
     }
     const named = isResultOfFunction(n) || anyKeepsName(args, env);
