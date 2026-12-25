@@ -1136,6 +1136,19 @@ export function planPreviews({
     return boxed(n)?.operatorDefinition?._mapsEveryOperand === true;
   }
 
+  /** Whether `n` is arithmetic that the canonical form of an outer operator
+   * merges with its own operands: `xs + xs^2` in `xs + xs^2 + 3`. The operands
+   * of such an operator have no expression that `boxed()` finds. */
+  function isMerged(n: Node): boolean {
+    let node: Expression | undefined;
+    for (let x: Node | undefined = n; x && !node; x = parents.get(x)) {
+      if (!mathHeads.has(operator(x)) || !isLibrary(x)) return false;
+      node = boxed(x);
+      if (node && x === n) return false;
+    }
+    return node !== undefined && mathHeads.has(node.operator);
+  }
+
   /** Whether the lazy result of an operator that maps over `n` keeps the name
    * of a variable. The interpreter replaces a scalar with its value, and
    * computes the operand of a function that gives a list. When the type of a
@@ -1216,7 +1229,8 @@ export function planPreviews({
     if (mathHeads.has(head)) {
       const node = boxed(n);
       // `xs + 0` and `1 * xs` have the canonical form `xs`. The operand and
-      // the stage of `abs(xs) |> sqrt` have no expression of their own.
+      // the stage of `abs(xs) |> sqrt` have no expression of their own. The
+      // canonical form of a merged operator still maps over its operands.
       const isPiped =
         args.length === 1 &&
         values[0] !== undefined &&
@@ -1224,6 +1238,7 @@ export function planPreviews({
         (!node || node.operator === 'Pipe');
       if (
         !isPiped &&
+        !isMerged(n) &&
         (!values.every(isListOrLong) ||
           ((head === 'Add' || head === 'Multiply') &&
             values.some((v) => v?.[0]?.long))) &&

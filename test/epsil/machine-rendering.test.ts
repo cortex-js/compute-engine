@@ -471,6 +471,84 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4659: the canonical form of `ys + ys^2 + 3` is one sum of three terms, so
+// the inner sum of the source has no expression of its own.
+test.each([
+  [
+    'let ys = 1..110\nprint(ys + ys^2 + 3)',
+    '[5,9,15,23,33,...,11345,11559,11775,11993,12213]',
+  ],
+  [
+    'let ys = 1..110\nprint(ys^2 + 3 * ys - 1)',
+    '[3,9,17,27,39,...,11553,11769,11987,12207,12429]',
+  ],
+  [
+    'function f(ys: list<number>) { ys^2 + ys + 1 }\nprint(f(1..110))',
+    '[3,7,13,21,31,...,11343,11557,11773,11991,12211]',
+  ],
+])(
+  'a sum of three terms of a range prints its two ends: %s',
+  (source, text) => {
+    expect(printed(source + '\n42')).toEqual({
+      interpreted: [text],
+      compiled: [text],
+      value: 42,
+    });
+  }
+);
+
+test.each([
+  [
+    'three terms of a list',
+    'print(xs + xs^2 + 3, xs^2 + 3 * xs - 1, 2 * xs * 3, (xs + 0) + 1)',
+  ],
+  [
+    'products, signs and terms that cancel',
+    'let r = 1..110\nlet q = 3\nprint(2 * r * 3, r * 0.5 * r * 3, -r + 2 + 3)\n' +
+      'print((r + 0) + 1, r + q - q, r - r + 1, xs + r - r)',
+  ],
+  [
+    'an operator on a merged sum',
+    'let r = 1..110\nprint((2 * r)^2, abs(r + 1 + 2), r + 1 + 2 > 5)\n' +
+      'print(reverse(r + 1 + 2), append(r + 1 + 2, 4), sort(r + 1 + 2))',
+  ],
+  [
+    'other sources',
+    'let r = reverse(xs)\nprint(r + r^2 + 3, insert(xs, 1, 0) + 1 + 2)\n' +
+      'print([1..110, 1..3][1] + 1 + 2, (1..110 |> abs) + 1 + 2)',
+  ],
+  [
+    '100 and 101 elements',
+    'let a = 1..100\nlet b = 1..101\nprint(a + a^2 + 3, b + b^2 + 3)',
+  ],
+  [
+    'an assignment',
+    'let k = 2\nlet r = 1..110\nlet a = r + r^2 + 1\nprint(a)\n' +
+      'let b = (1..110) + (1..110)^2 + k\nprint(b)\nlet c = xs + xs^2 + (1..110)\n' +
+      'print(c)\nlet t = zeros(110)\nt += r + r^2 + 1\nprint(t)',
+  ],
+  [
+    'a parameter with no type',
+    'function f(v) { print(v^2 + v + 1) }\nf(xs)\nf(1..110)\nf(3)\n' +
+      'function g(v) { v + mean(v) + 1 }\nprint(g(xs * 0.5))',
+  ],
+  [
+    'points and rows',
+    'let n = listFrom([(i, i) for i in 1..110])\n' +
+      'let m = listFrom([[i, 1] for i in 1..110])\n' +
+      'print(n + (1, 2) + (3, 4), m + m + 1)',
+  ],
+  [
+    'a long sum',
+    'let r = 1..110\nprint(r + r * 2 + r * 3 + r * 4 + r * 5 + r * 6 + r^2 +\n' +
+      'r * 7 + r * 8 + r * 9 + r * 10 + r * 11 + r * 12 + 13)',
+  ],
+])('a merged sum prints as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(long + source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
 test('a parameter with no type maps over the long list it receives', () => {
   const compared = '[false,false,false,true,true,...,true,true,true,true,true]';

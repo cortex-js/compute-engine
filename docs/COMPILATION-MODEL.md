@@ -252,9 +252,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): a sum of two units of the same scale has
   the unit of the first term: `print(1 kg*m/s^2 + 1 N)` prints `2 kg⋅m/s^2`, and
   the interpreter, which orders the terms, prints `2 N`.
-- structured Epsil program (crafted): `print((1..110) + q - q)`, a sum whose
-  terms cancel, prints every element, and the interpreter prints only the two
-  ends.
 - structured Epsil program (plausible): with `let xs = listFrom(1..110)`,
   `print(xs - mean(xs))` prints all 110 elements, and the interpreter prints
   only the ends, because an element of the result is an exact fraction or root

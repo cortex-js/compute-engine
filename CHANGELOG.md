@@ -89,6 +89,13 @@
   same applies to `v + mean(v)`, and to `median`, `variance` and
   `standardDeviation`.
 
+- **A structured compiled program prints a sum or a product of three or more
+  terms of a long range as the interpreter does** (CE-4659). With
+  `let ys = 1..110`, `print(ys + ys^2 + 3)` wrote every element in a program
+  compiled with `structured: true`, and now writes
+  `[5,9,15,23,33,...,11345,11559,11775,11993,12213]`. The same applies to
+  `2 * ys * 3`, and to a sum in a function that receives the range.
+
 - **`simplify()` of the product of a matrix whose rows are variables keeps the
   matrix product** (CE-4683). With `v` equal to `[3, 4]`, `simplify()` of
   `[v, v] * [[5, 1], [2, 3]]` multiplied row by row, and had the value
