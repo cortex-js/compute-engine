@@ -542,6 +542,8 @@ function rebindEscapingBinderResult(
     return isFunctionLiteralParameter(def) && def?.value !== undefined;
   });
   let safeToFold = true;
+  // The free names of the values that a binding around the node also has.
+  const captured = new Set<string>();
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
     if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
       return s;
@@ -559,25 +561,26 @@ function rebindEscapingBinderResult(
       }
     }
     if (value === undefined) return s;
-    if (
-      value.freeVariables.some(
-        (name) =>
-          !point ||
-          binderBindingOf(ce, name, expression?.localScope?.parent) !==
-            undefined
+    for (const name of value.freeVariables)
+      if (!point) safeToFold = false;
+      else if (
+        binderBindingOf(ce, name, expression?.localScope?.parent) !== undefined
       )
-    )
-      safeToFold = false;
+        captured.add(name);
     return value;
   });
   // The result was folded before the values were put in it: `2x` at `3.5`
   // is `2 · 3.5`. It is folded again, with the numeric request of the
-  // handler, when no free name can be captured by the call frame.
+  // handler. A free name of a value that the call frame also binds is hidden, so
+  // that the fold does not read the variable of the frame: `4t + 4` at `t + 1` is
+  // `4t + 8`.
   // A point can include a symbolic coordinate and still broadcast.
   // A series keeps its `BigO` remainder through this fold:
   // `Series(sin x, x, 0, 3)` at `0.5` is `0.479… + BigO(0.03125)`.
   return inlined !== rebound && safeToFold
-    ? inlined.evaluate({ numericApproximation })
+    ? withValueShield(ce, captured, () =>
+        inlined.evaluate({ numericApproximation })
+      )
     : inlined;
 }
 

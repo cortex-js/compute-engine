@@ -85,6 +85,25 @@
 
 ### Resolved Issues
 
+- **A derivative in an endless list, or in a function that a call returns, reads a
+  formula that it receives later in its variable** (CE-4453). With
+  `function g(c) { let t = c; let L = map(x => D(x, t), map(k => k*t^2, 1..oo)); L[2] }`,
+  `g(t + 1)` was `0` and is now `4t + 8`, the value with `1..3` in place of `1..oo`.
+  With `function f(t) { x => D(x, t) }`, `f(5)(t^3)` was `0` and is now `75`. The
+  same applies to an integral with no bounds and to a series. An integral with no
+  closed form stays an integral at that value: with
+  `function k(x) { EvaluateAt(t => integrate(x, t), 5) }`, `k(q(t))` was not
+  computed and is now `EvaluateAt(t => integrate(q(t), t), 5)`.
+
+- **A derivative in a block that has a local variable is computed when a list or a
+  returned function computes the block after the call** (CE-4453). With
+  `function h(t) { z => do { let u = z; D(u*t^2, t) } }`, `h(5)(3)` was the error
+  `read-before-initialization` for `u`, and is now `30`.
+
+- **A derivative at a point that contains the name of its variable is simplified as
+  at any other point** (CE-4453). `(t => D(2*(t + 1)^2, t))(t + 1)` was
+  `4(t + 1) + 4` and is now `4t + 8`.
+
 - **An endless list that is stored keeps the value of a variable that a derivative
   inside a sum or an integral reads, also when the index has a name of the value**
   (CE-4451). With

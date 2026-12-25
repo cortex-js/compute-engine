@@ -6863,23 +6863,87 @@ function calculusAtArgument(
     params.push(...inner.params);
     values.push(...inner.values);
     ops = [inner.node, ...ops.slice(1)];
-  }
+  } else if (params.length > 0)
+    ops = withReceivingNodes(points, app, ops, params, values);
   let node = ops.every((op, i) => op === app.ops[i])
     ? app
     : ce.function(app.operator, ops, { scope: app.localScope });
   if (saved !== undefined) node = overSavedVariables(node, saved);
   if (params.length === 0) return node;
-  // In the literal, the variable of a call (`callVariablesScope()`) is the
-  // parameter of the literal, also after the call has ended.
+  // Made where the node is written, the literal reads the parameters and the
+  // locals around the node: the `x` of `x ↦ D(x, t)`, and the `u` of
+  // `do { let u = j; D(u*t^2, t) }`. The variable of a call
+  // (`callVariablesScope()`) is the parameter of the literal, also after the call
+  // has ended.
   const around = app.localScope?.parent ?? undefined;
-  const result = atPoint(
-    node,
-    params,
-    values,
-    params.some((name) => isCallVariableIn(around, name)) ? around : undefined
-  );
-  if (app.operator === 'D') points.set(result, { node, params, values });
+  const result = atPoint(node, params, values, around);
+  if (app.operator === 'D' || receivesFormula(node))
+    points.set(result, { node, params, values });
   return result;
+}
+
+/** Whether a parameter of the calculus node `node` can receive a formula when the
+ * node is evaluated: the `x` of `D(x, t)`. */
+export function receivesFormula(node: Expression): boolean {
+  return pendingFormula(node) || parameterFormula(node) !== undefined;
+}
+
+/**
+ * The operands `ops` of the calculus node `app`, with each node below that
+ * receives a formula (`receivesFormula()`) as it was before it was taken at its
+ * point. Its point is added to `params` and `values`, for the literal around `app`.
+ *
+ * The formula is read in the variables of both operators. In
+ * `(t, u) ↦ (x ↦ D(D(x, t), u))` at `(5, 2)`, the `u` of the formula that `x`
+ * receives is the variable of the outer `D`, which an inner
+ * `EvaluateAt(t ↦ D(x, t), 5)` would hide.
+ */
+function withReceivingNodes(
+  points: ReadonlyMap<Expression, DerivativePoint>,
+  app: Expression & FunctionInterface,
+  ops: ReadonlyArray<Expression>,
+  params: string[],
+  values: Expression[]
+): ReadonlyArray<Expression> {
+  if (points.size === 0) return ops;
+  const added = new Map<string, Expression>();
+  const formula = rewriteWithBinders(
+    ops[0],
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (e) => {
+      const inner = points.get(e);
+      if (inner === undefined || !receivesFormula(inner.node)) return undefined;
+      // The `s` of `D(D(s^2*t^2, t), s)` is a variable, and receives no formula.
+      const waiting = parameterFormula(inner.node);
+      if (
+        waiting !== undefined &&
+        !pendingFormula(inner.node) &&
+        [...requestedParameters(waiting.raw)].every(
+          (name) => params.includes(name) || inner.params.includes(name)
+        )
+      )
+        return undefined;
+      const agrees = inner.params.every((name, i) => {
+        const known = added.get(name) ?? values[params.indexOf(name)];
+        return known === undefined || known.isSame(inner.values[i]);
+      });
+      if (!agrees) return undefined;
+      inner.params.forEach((name, i) => {
+        if (!params.includes(name)) added.set(name, inner.values[i]);
+      });
+      return inner.node;
+    }
+  );
+  if (formula === ops[0]) return ops;
+  for (const [name, value] of added) {
+    params.push(name);
+    values.push(value);
+  }
+  // The node as written keeps its record of the formula.
+  return [formula.isSame(app.op1) ? app.op1 : formula, ...ops.slice(1)];
 }
 
 /** The substitution of `subs` for the parameter that the variable `name` of the
@@ -6923,9 +6987,8 @@ function isTakenAtValue(
  * (`savedVariablesScope()`).
  *
  * It is used in place of a point (`atPoint()`) for a value that is the symbol of
- * the same name. A literal at a point binds the name, so a formula that a
- * parameter of the node receives later would not be read in the variable: the
- * `x` of `iterate(x => D(x, t), t^5)`.
+ * the same name. The value is then the node that the program writes, also when it
+ * has no closed form: `Integrate(q(t), t)`, and not that integral at the point `t`.
  */
 function overSavedVariables(
   node: Expression,
@@ -6938,7 +7001,22 @@ function overSavedVariables(
     bindings.set(name, {
       value: new _BoxedValueDefinition(node.engine, name, { value }),
     });
-  const around = savedVariablesScope(own.parent, bindings, values);
+  return calculusNodeIn(
+    node,
+    savedVariablesScope(own.parent, bindings, values)
+  );
+}
+
+/**
+ * A copy of the calculus node `node`, which has a scope, with `around` as the
+ * scope around it. A formula that a parameter of the node receives later is
+ * bound there too, so its name `t` is the `t` of `around`.
+ */
+function calculusNodeIn(
+  node: Expression & FunctionInterface,
+  around: Scope
+): Expression {
+  const own = node.localScope!;
   const scope: Scope = {
     ...own,
     parent: around,
@@ -6975,14 +7053,6 @@ function isParameterAround(
     if (!isCallVariablesScope(s)) return false;
   }
   return false;
-}
-
-/** True when the name `name` read in `scope` is the variable of a call
- * (`callVariablesScope()`). */
-function isCallVariableIn(scope: Scope | undefined, name: string): boolean {
-  let s: Scope | null | undefined = scope;
-  while (s && !s.bindings.has(name)) s = s.parent;
-  return s != null && isCallVariablesScope(s);
 }
 
 /** A pending derivative or series chooses its variable after its requests run.
@@ -10583,14 +10653,28 @@ function atWrittenPoint(node: Expression, renamed: Expression): Expression {
   );
 }
 
+/** The first scope from `from` outwards that binds a name of `node`, or its
+ * activation when a running call has one. An operand of a lazy operator can hold
+ * a name with no binding yet, the `f` of `D(expand(f(1)*x), x)`, which is read in
+ * that activation. A block around `node` that binds no name of it has no
+ * activation when the call ends, so it is left out. */
+function scopeReadBy(node: Expression, from: Scope): Scope {
+  let scope = from;
+  while (scope.parent && !node.has([...scope.bindings.keys()]))
+    scope = scope.parent;
+  return activationOnLinks(node.engine.context.lexicalScope, scope);
+}
+
 /** The calculus node `node`, a function of its variables `names`, taken at
  * `points`.
  *
  * `from`, when given, is the scope where `node` was written; it, or a scope
  * around it, binds `names`. The scopes of `node` are then copied onto the body
  * scope of the literal: around the node, a name of `names` is the parameter of
- * the literal, not that binding. The value of a `D` is bound again on that
- * chain (`symbolAround()`, `boxed-expression/utils.ts`). */
+ * the literal, not that binding, also in a formula that a parameter of the node
+ * receives later (`calculusNodeIn()`): the `x` of `EvaluateAt(t ↦ D(x, t), 5)`.
+ * The value of a `D` is bound again on that chain (`symbolAround()`,
+ * `boxed-expression/utils.ts`). */
 export function atPoint(
   node: Expression,
   names: readonly string[],
@@ -10602,11 +10686,14 @@ export function atPoint(
     ce.function('Function', [node, ...names.map((name) => ce.symbol(name))]);
   // Made in `from`, the literal keeps the scopes between the renamed binder and
   // the node: the local `j` of `do { let j = 3; D(k*j*p, k) + p }`.
-  let literal = from ? ce._inScope(from, make) : make();
+  let literal = from ? ce._inScope(scopeReadBy(node, from), make) : make();
   const block = isFunction(literal, 'Function') ? literal.op1 : undefined;
   const scope = block?.localScope;
   if (from && scope && isFunction(literal) && isFunction(block)) {
-    const copy = rerootScopes(node, scope, new Map(), undefined, from);
+    const copy =
+      isFunction(node) && node.localScope?.parent === from
+        ? calculusNodeIn(node, scope)
+        : rerootScopes(node, scope, new Map(), undefined, from);
     const body = ce._fn(
       'Block',
       block.ops.map((op) => (op === node ? copy : op)),

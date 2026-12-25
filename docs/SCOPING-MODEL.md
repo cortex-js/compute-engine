@@ -1766,9 +1766,15 @@ When a variable of a `D`, a `Series` or an indefinite `Integrate` in a callback
 holds the symbol of the same name (`t` that holds `t`), no value is put in the
 node: it gets a scope that records the symbol (`savedVariablesScope()`,
 `boxed-expression/ambient-chain.ts`), and its value is a formula in that symbol
-(`symbolAround()`). An application at a point, `EvaluateAt(t ↦ D(x, t), t)`, would
-bind `t`, and the formula that `x` receives later would not be read in the
-variable.
+(`symbolAround()`). An integral with no closed form is then the integral that the
+program writes, and not an application at a point,
+`EvaluateAt(t ↦ Integrate(q(t), t), t)`.
+
+For any other value, the node is taken at that value: `D(x, t)` with `t` that holds
+5 is `EvaluateAt(t ↦ D(x, t), 5)`. The literal is made in the scope where the node
+is written (`atPoint()`, `function-utils.ts`), so it reads the parameters and the
+locals around the node, and the formula that `x` receives later is read in the `t`
+of the literal. The end of a call does the same with a parameter.
 
 ## Temporary names
 

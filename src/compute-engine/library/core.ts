@@ -177,6 +177,8 @@ import {
   snapshotRunVariables,
   withWrittenScope,
   viewOverSavedValues,
+  atPoint,
+  receivesFormula,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -425,6 +427,7 @@ import {
   markRefusedDeclaration,
   readsActivationHalf,
   replacedProgramConstant,
+  rewriteWithBinders,
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
@@ -754,6 +757,85 @@ function hasPointNodeOf(
 function pointNodesOf(points: ReadonlyArray<Expression>): Expression[] {
   return points.flatMap((p) =>
     ['D', 'Series', 'Integrate'].flatMap((h) => [...p.getSubexpressions(h)])
+  );
+}
+
+/**
+ * Whether a part of `body` outside its `D`, `Series` and `Integrate` nodes can
+ * give one of these nodes on a name of `names`: a variable whose value holds one,
+ * or a call of a function of the program. That node is an expression in the
+ * variable of the caller. With
+ * `function k(x, y) { EvaluateAt(t => integrate(x, t) + y, 5) }`, the `t` of
+ * `integrate(q(t), t)` given for `y` is not 5.
+ */
+function bringsPointNode(
+  body: Expression,
+  names: ReadonlySet<string>,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (visited.has(body)) return false;
+  visited.add(body);
+  if (isSymbol(body)) {
+    const value = body.value;
+    return value !== undefined && hasPointNodeOf(value, names);
+  }
+  if (!isFunction(body) || body._isLiteralData()) return false;
+  if (pointVariablesOf(body).some((v) => names.has(v))) return false;
+  return (
+    body.valueDefinition !== undefined ||
+    body.operatorDefinition?.lambda !== undefined ||
+    body.ops.some((op) => bringsPointNode(op, names, visited))
+  );
+}
+
+/**
+ * `value`, the value at `points` of a literal with the parameters `names`, with
+ * each `D`, `Series` or `Integrate` of a parameter that is left in it taken at the
+ * points. `undefined` when a node of the body `body` does not receive a formula
+ * from a parameter around the literal (the value of a parameter can be in the
+ * body: the `y` of `y => (x => EvaluateAt(t => integrate(x, t) + y, 5))`), or when
+ * a node of `value` can come from the caller: from a variable or a call in the
+ * body (`bringsPointNode()`), or from a point.
+ *
+ * With `function f(x) { EvaluateAt(t => integrate(x, t), 5) }`, `f(q(t))` is
+ * `EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The literal as written names `x`, which
+ * has no value after the call.
+ */
+function receivedFormulasAt(
+  value: Expression,
+  body: Expression,
+  names: ReadonlyArray<string>,
+  points: ReadonlyArray<Expression>
+): Expression | undefined {
+  const nodes = pointNodesOf([body]);
+  if (
+    nodes.length === 0 ||
+    !nodes.every(receivesFormula) ||
+    bringsPointNode(body, new Set(names)) ||
+    points.some((point) => hasPointNodeOf(point, new Set(names)))
+  )
+    return undefined;
+  return rewriteWithBinders(
+    value,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app, ops, shadowed) => {
+      if (!isFunction(app)) return undefined;
+      const variables = [...new Set(pointVariablesOf(app))].filter(
+        (v) => names.includes(v) && shadowed?.has(v) !== true
+      );
+      if (variables.length === 0) return undefined;
+      const node = ops.every((op, i) => op === app.ops[i])
+        ? app
+        : app.engine._fn(app.operator, [...ops], { scope: app.localScope });
+      return atPoint(
+        node,
+        variables,
+        variables.map((v) => points[names.indexOf(v)])
+      );
+    }
   );
 }
 
@@ -13574,16 +13656,36 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           )
             return result;
           const bodyNodes = body !== undefined ? pointNodesOf([body]) : [];
-          const fromPoints = pointNodesOf(points).filter(
+          let fromPoints = pointNodesOf(points).filter(
             (x) => !bodyNodes.some((y) => y.isSame(x))
           );
-          if (hasIntegrateNotFrom(result, fromPoints)) return undefined;
+          // A node of the body that receives a formula can have the value of a
+          // node of a point: `integrate(x, t)` with the value `q(t)` for `x`,
+          // at the point `integrate(q(t), t)`.
+          // With a number in place of each such point, the value has only the
+          // nodes of the body.
           if (
-            body !== undefined &&
-            hasPointNodeOf(body, params) &&
-            hasPointNodeOf(result, params, fromPoints)
+            fromPoints.length > 0 &&
+            body?.isPure &&
+            bodyNodes.some(receivesFormula)
+          ) {
+            const elsewhere = application(
+              points.map((x) => (pointNodesOf([x]).length > 0 ? ce.One : x))
+            );
+            const received = elsewhere ? pointNodesOf([elsewhere]) : [];
+            fromPoints = fromPoints.filter(
+              (x) => !received.some((y) => y.isSame(x))
+            );
+          }
+          if (
+            hasIntegrateNotFrom(result, fromPoints) ||
+            (body !== undefined &&
+              hasPointNodeOf(body, params) &&
+              hasPointNodeOf(result, params, fromPoints))
           )
-            return undefined;
+            return body !== undefined && params.size === points.length
+              ? receivedFormulasAt(result, body, [...params], points)
+              : undefined;
           // See `requested` above.
           return requested(result);
         };

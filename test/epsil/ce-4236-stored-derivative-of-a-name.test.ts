@@ -347,3 +347,182 @@ print(g(s)(2))`)
     ).toEqual(['6s^2']);
   });
 });
+
+describe('CE-4453: a derivative that receives a formula later, at a value', () => {
+  test('the witness', () => {
+    expect(
+      printed(`function g(c) { let t = c; let L = map(x => D(x, t), map(k => k*t^2, 1..oo)); L[2] }
+print(g(t + 1))
+function h(c) { let t = c; let L = map(x => D(x, t), map(k => k*t^2, 1..3)); L[2] }
+print(h(t + 1))`)
+    ).toEqual(['4t + 8', '4t + 8']);
+  });
+
+  test('iterate', () => {
+    expect(
+      printed(`function g(c) { let t = c; let L = iterate(x => D(x, t), t^5); t = 9; take(L, 4) }
+print(g(t + 1))`)
+    ).toEqual(['[5(t + 2)^4,20(t + 3)^3,60(t + 4)^2,120t + 600]']);
+  });
+
+  // `x` receives `2e`, where `e` is a formula of the caller.
+  // A name in the value of a local (`u`) is not the variable of the operator.
+  const BODIES: [body: string, e: string, values: string[]][] = [
+    ['D(x, t)', 't^3', ['150', '6s^2', '6(t + 1)^2', '[6,24]']],
+    [
+      'integrate(x, t)',
+      't^3',
+      ['625/2', '1/2 * s^4', '1/2 * (t + 1)^4', '[1/2,8]'],
+    ],
+    ['D(D(x, t)*t, t)', 't^3', ['450', '18s^2', '18(t + 1)^2', '[18,72]']],
+    [
+      'sum(D(x, t)*s, (s, 1, 3))',
+      't^3',
+      ['900', '36s^2', '36(t + 1)^2', '[36,144]'],
+    ],
+    ['do { let u = x; D(u*t, t) }', 't^2', ['2t^2', '2t^2', '2t^2', '2t^2']],
+  ];
+
+  describe.each(BODIES)('%s', (body, e, values) => {
+    const calls = ['5', 's', 't + 1', '[1, 2]']
+      .map((at) => `print(g(${at}, ${e}))`)
+      .join('\n');
+    test.each([
+      [
+        'a stored endless list',
+        `let t = c; let L = map(x => ${body}, map(j => j*e, 1..oo)); t = 9; L[2]`,
+      ],
+      [
+        'a stored finite list',
+        `let t = c; let L = map(x => ${body}, [e, 2*e]); t = 9; L[2]`,
+      ],
+    ])('%s', (_, code) => {
+      expect(printed(`function g(c, e) { ${code} }\n${calls}`)).toEqual(values);
+    });
+
+    test('a parameter, in a stored list, a returned list and a returned function', () => {
+      expect(
+        printed(`function g(t, e) { let L = map(x => ${body}, map(j => j*e, 1..oo)); t = 9; L[2] }
+${calls}`)
+      ).toEqual(values);
+      expect(
+        printed(`function r(t, e) { map(x => ${body}, map(j => j*e, 1..oo)) }
+function g(c, e) { r(c, e)[2] }
+${calls}`)
+      ).toEqual(values);
+      expect(
+        printed(`function r(t) { x => ${body} }
+function g(c, e) { r(c)(2*e) }
+${calls}`)
+      ).toEqual(values);
+    });
+  });
+
+  test('a series', () => {
+    expect(
+      printed(`function g(c, e) { let t = c; let L = map(x => series(x, t, 0, 4), map(j => j*e, 1..oo)); t = 9; L[2] }
+print(g(5, t^3))
+print(g(t + 1, t^3))`)
+    ).toEqual(['250', '2(t + 1)^3']);
+  });
+
+  test('two variables', () => {
+    expect(
+      printed(`function g(c, e) { let t = c; let u = c; let L = map(x => D(x, t, u), map(j => j*e, 1..oo)); t = 9; L[2] }
+print(g(5, t^3*u^2))
+print(g(t + 1, t^3*u^2))`)
+    ).toEqual(['1500', '12(t + 1)^3']);
+  });
+
+  test('an integral or a series with no closed form keeps the point', () => {
+    const at = (formula: string, point: string) =>
+      `((t) => int(${formula} dt))|_(${point})`;
+    expect(
+      printed(`function r(t, e) { map(x => integrate(x, t), [e, 2*e]) }
+print(r(5, sin(sin(t))))
+function w(t, e) { [integrate(x, t) for x in [e, 2*e]] }
+print(w(s, q(t)))
+function g(c, e) { let t = c; let L = map(x => integrate(x, t), map(j => j*e, 1..oo)); t = 9; L[2] }
+print(g(t + 1, q(t)))
+function f(t) { x => t*integrate(x, t) + x }
+print(f(5)(q(t)))
+function k(x) { EvaluateAt(t => integrate(x, t), 5) }
+print(k(q(t)))
+function n(t) { x => integrate(integrate(x, t), t) }
+print(n(5)(q(t)))
+function u(t, e) { map(x => series(x, t, 0, 3), [e]) }
+print(u(5, abs(t)))`)
+    ).toEqual([
+      `[${at('sin(sin(t))', '5')},2${at('sin(sin(t))', '5')}]`,
+      `[${at('q(t)', 's')},2${at('q(t)', 's')}]`,
+      `2${at('q(t)', 't + 1')}`,
+      `q(t) + 5${at('q(t)', '5')}`,
+      at('q(t)', '5'),
+      at('int(q(t) dt)', '5'),
+      '[((t) => Series(|t|, t, 0, 3))|_(5)]',
+    ]);
+  });
+
+  // The formula is read in the variables of both operators.
+  test.each([
+    ['D(D(x, t), u)', '40'],
+    ['D(integrate(x, t), u)', '500/3'],
+    ['integrate(integrate(x, t), u)', '1000/9'],
+    ['integrate(D(x, t), u)', '80/3'],
+  ])(
+    'an operator in another variable around the operator: %s',
+    (body, value) => {
+      expect(
+        printed(`function f(t, u) { x => ${body} }
+print(f(5, 2)(t^2*u^2))
+function g(c, d, e) { let t = c; let u = d; let L = map(x => ${body}, map(j => j*e, 1..oo)); t = 9; u = 9; L[1] }
+print(g(5, 2, t^2*u^2))`)
+      ).toEqual([value, value]);
+    }
+  );
+
+  test('an integral of the caller is not taken at the point', () => {
+    expect(
+      printed(`function k(x, y) { EvaluateAt(t => integrate(x, t) + y, 5) }
+print(k(q(t), integrate(q(t), t)))
+print(k(t^2, integrate(q(t), t)))
+function g(x) { EvaluateAt(t => integrate(x, t), integrate(q(t), t)) }
+print(g(q(t)))
+print(g(t))
+function b(x) { EvaluateAt((t, u) => if u == 1 { 0 } else { integrate(x, t) }, (integrate(q(t), t), 2)) }
+print(b(q(t)))
+function v(y) { x => EvaluateAt(t => integrate(x, t) + y, 5) }
+print(v(integrate(q(t), t))(t))
+function f(t) { x => integrate(x, t) }
+print(f(integrate(q(t), t))(t))`)
+    ).toEqual([
+      'k(q(t), int(q(t) dt))',
+      'k(t^2, int(q(t) dt))',
+      'g(q(t))',
+      '1/2 * int(q(t) dt)^2',
+      'b(q(t))',
+      'Apply((x) => ((t) => int(q(t) dt) + int(x))|_(5), t)',
+      '1/2 * int(q(t) dt)^2',
+    ]);
+  });
+
+  test('two lists saved at two values are not equal', () => {
+    expect(
+      printed(`function g(c) { let t = c; let L = map(x => D(x*t, t), 1..oo); t = 9; L }
+print((g(5) == g(6)) == true)
+function f(t) { x => D(x, t) }
+print(f(5))`)
+    ).not.toContain('true');
+  });
+
+  test('a local of a block around the derivative', () => {
+    expect(
+      printed(`function g(t) { map(j => do { let u = j; D(u*t^2, t) }, 1..3) }
+print(g(5))
+function h(t) { z => do { let u = z; D(u*t^2, t) } }
+print(h(5)(3))
+function k(c) { let t = c; let L = map(j => do { let u = j; D(u*t^2, t) }, 1..oo); t = 9; L[3] }
+print(k(5))`)
+    ).toEqual(['[10,20,30]', '30', '30']);
+  });
+});
