@@ -1,5 +1,28 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **A view reads its source once when the function of the source changes a
+  variable** (CE-4786). The elements of `take`, `rest`, `reverse`, `cycle` and the
+  other views over a `scan`, an `iterate` or a `chunkBy` came from several runs of
+  the function. After `let n = 0`,
+  `take(scan([1, 2, 3], (a, x) => do { n = n + 1; a + n }, 0), 3)` is now `[1, 3, 6]`
+  and not `[1, 5, 15]`. `slidingWindow` and `partition` over a `takeWhile` or a
+  `filter` of such a function no longer lose elements. A `length`, or a read of one
+  element, of `reverse` or a rotation of a `scan` now computes the whole scan. A
+  function that is awaited (`evaluateAsync`) is not changed.
+  The same change makes `take(iterate(x => x + random(1..9), 0), 6)` one random walk:
+  with a fixed seed, its values differ from the earlier ones.
+- The type of `Length`, `Count` and `IsEmpty` of a `Slice`, `RotateLeft`,
+  `RotateRight`, `Insert`, `DeleteAt` or `ReplaceAt` over a list with a failed
+  element was `unknown`. It is now the type that the other views give.
+
+### Performance
+
+- **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
+  `scan` take a time that is linear in its length.** It was quadratic:
+  `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

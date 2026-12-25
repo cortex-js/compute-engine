@@ -905,27 +905,19 @@ export function viewFacts(x: Expression): ViewFacts | undefined {
   return isFunction(x) ? x.operatorDefinition?.collection?.view : undefined;
 }
 
-/** The views whose count is read by a walk but that
- * {@link countIsReadByWalk} does not accept. For `ChunkBy` this is a defect
- * (CE-4786). The count of a `FlatMap` is unknown when its source is not
- * empty, and an `Iterate` is endless. */
-const WALKED_COUNT_NOT_LISTED: ReadonlySet<string> = new Set([
-  'ChunkBy',
-  'FlatMap',
-  'Iterate',
-]);
-
 /** Whether the count of the view `xs` itself is read by a walk that
- * evaluates all that a walk of its elements evaluates. */
+ * evaluates all that a walk of its elements evaluates. A view that states
+ * `positionWalks` gives its count, or no count, without a walk. */
 function countWalksElements(xs: Expression): boolean {
-  return (
-    viewFacts(xs)?.count === 'walk' && !WALKED_COUNT_NOT_LISTED.has(xs.operator)
-  );
+  const facts = viewFacts(xs);
+  return facts?.count === 'walk' && !facts.positionWalks;
 }
 
 /** See {@link countBeforeListing}. */
 function countIsReadByWalk(xs: Expression): boolean {
-  if (!isFunction(xs)) return false;
+  // A view of the host with the name of a library view has its own count.
+  const facts = viewFacts(xs);
+  if (facts === undefined || !isFunction(xs)) return false;
   if (countWalksElements(xs)) return true;
   switch (xs.operator) {
     case 'Comprehension':
@@ -938,11 +930,98 @@ function countIsReadByWalk(xs: Expression): boolean {
         xs.ops.slice(1).some(countIsReadByWalk)
       );
     case 'Join':
+    case 'ListJoin':
+    case 'Zip':
       return xs.ops.some(countIsReadByWalk);
+    case 'Append':
+    case 'Scan':
+      return countIsReadByWalk(xs.op1);
   }
-  if (xs.operator === 'Append' || viewFacts(xs)?.count === 'source')
+  // The count of a view that reads its source by position (`SlidingWindow`,
+  // `Differences`) is computed from the count of the source too.
+  if (facts.count === 'source' || facts.reads !== undefined)
     return countIsReadByWalk(xs.op1);
   return false;
+}
+
+/** Whether a read of one position of `xs` walks it from its start although
+ * a read of its count makes no walk (`ViewFacts.positionWalks`): `xs` is such
+ * a view, or a view that reads one. */
+function positionIsReadByWalk(xs: Expression): boolean {
+  const facts = viewFacts(xs);
+  if (facts === undefined || !isFunction(xs)) return false;
+  if (facts.positionWalks) return true;
+  switch (xs.operator) {
+    case 'Map':
+      return xs.ops.slice(1).some(positionIsReadByWalk);
+    case 'Join':
+    case 'ListJoin':
+    case 'Zip':
+      return xs.ops.some(positionIsReadByWalk);
+    case 'Append':
+      return positionIsReadByWalk(xs.op1);
+  }
+  return (
+    (facts.count === 'source' || facts.reads !== undefined) &&
+    positionIsReadByWalk(xs.op1)
+  );
+}
+
+/**
+ * Whether a view that reads several elements of `xs` must read them from one
+ * walk of `xs`, not by position: each read by position would walk `xs` again
+ * from its start. It is so for:
+ * - a collection whose count is read by a walk and that is not transitively
+ *   pure ({@link impureCountIsReadByWalk}). The element memo keeps the walk
+ *   of a pure one, which stays under its view;
+ * - a `Scan` or an `Iterate`, pure or not, and a view that reads one. The
+ *   reads by position of a pure `Scan` take a time that is quadratic in its
+ *   length. When the reducer changes a variable, they also mix the elements
+ *   of different walks: `take(scan([1, 2, 3], f, 0), 3)` was `[1, 5, 15]`
+ *   where one walk gives `[1, 3, 6]`.
+ *
+ * A collection with no count (`FlatMap`) gives `false`: its readers test the
+ * count themselves ({@link listFiniteUncountedCollection}). So does one that
+ * gives an asynchronous walk, as in {@link impureCountIsReadByWalk}.
+ */
+export function isReadByOneWalk(xs: Expression): boolean {
+  if (impureCountIsReadByWalk(xs)) return true;
+  return (
+    positionIsReadByWalk(xs) &&
+    !walksAsynchronously(xs) &&
+    // Last: no callback that is not pure runs for this count.
+    xs.count !== undefined
+  );
+}
+
+/** Whether `xs` must be read by one walk ({@link isReadByOneWalk}), and that
+ * walk can make a list: `xs` is finite, can be enumerated, and is not known to
+ * have more than `maxCollectionSize` elements.
+ *
+ * The finiteness of a `Scan` is read from its count, not from its `isFinite`
+ * facet: a view that reads two facets of its source, each of which reads the
+ * same two facets one level down, takes a time that doubles at each level of a
+ * chain of views. */
+function canListByOneWalk(xs: Expression): boolean {
+  if (impureCountIsReadByWalk(xs))
+    return xs.isFiniteCollection === true && xs.isEnumerableCollection === true;
+  return (
+    isReadByOneWalk(xs) &&
+    xs.count! <= xs.engine.maxCollectionSize &&
+    Number.isFinite(Number(xs.count)) &&
+    xs.isEnumerableCollection === true
+  );
+}
+
+/** Whether `Take`, `Drop` and `Rest` read the lazy collection `xs` with one
+ * walk, in order, and not by position: `xs` has no count, or its count is
+ * read by a walk ({@link countBeforeListing}), or {@link isReadByOneWalk} is
+ * true. */
+export function isWalkedInOrder(xs: Expression): boolean {
+  return (
+    xs.isLazyCollection === true &&
+    (countBeforeListing(xs) === undefined || isReadByOneWalk(xs))
+  );
 }
 
 let producesSetHook: ((expr: Expression) => boolean) | undefined;
@@ -1433,10 +1512,16 @@ export function finiteUncountedIsEmpty(xs: Expression): boolean | undefined {
 /**
  * True when `expr` is a view that reads its source by a position computed
  * from the count of the source (`ViewFacts.reads` is `'from-count'`), and its
- * source is a finite indexed collection whose walk can list it, and that
- * either has no count (see `walkCanAnswerCount()`) or has a count that a
- * walk reads (`countBeforeListing()`, a `Filter`) and is not transitively
- * pure. Such a view reads its elements from the list of the source
+ * source is a finite indexed collection whose walk can list it, and that:
+ * - has no count (see `walkCanAnswerCount()`);
+ * - or has a count that a walk reads and is not transitively pure
+ *   ({@link impureCountIsReadByWalk}, a `Filter`);
+ * - or is a `Scan`, or another source that must be read by one walk
+ *   ({@link isReadByOneWalk}), under a view that reads it in another order
+ *   (`ViewFacts.outOfOrder`, `Reverse`). The other views compute their
+ *   positions from the count of the `Scan` and walk it in order.
+ *
+ * Such a view reads its elements from the list of the source
  * ({@link viewOverListedSource}). The test does not walk the source.
  *
  * A source whose count a walk reads is listed when it is not transitively
@@ -1452,16 +1537,13 @@ export function viewCanListSource(expr: Expression): boolean {
   // A user function of the same name is not such a view.
   if (!isLibraryOperator(expr, expr.operator)) return false;
   const source = expr.op1;
-  if (impureCountIsReadByWalk(source)) {
-    if (
-      source.isFiniteCollection !== true ||
-      source.isEnumerableCollection !== true
-    )
-      return false;
-  } else {
-    if (source.count !== undefined) return false;
-    if (!walkCanAnswerCount(source)) return false;
-  }
+  if (
+    impureCountIsReadByWalk(source) ||
+    (viewFacts(expr)?.outOfOrder && isReadByOneWalk(source))
+  )
+    return canListByOneWalk(source) && source.isIndexedCollection === true;
+  if (source.count !== undefined) return false;
+  if (!walkCanAnswerCount(source)) return false;
   return source.isIndexedCollection === true;
 }
 
@@ -1473,12 +1555,11 @@ export function viewCanListSource(expr: Expression): boolean {
  * over the LIST of the elements of the source, listed once by
  * `listFiniteUncountedCollection()`. So
  * `Reverse(FlatMap([1, 2, 3], x ↦ [x, x]))` materializes as
- * `Reverse([1, 1, 2, 2, 3, 3])`, which is `[3, 3, 2, 2, 1, 1]`. A source
- * whose count a walk reads (a `Filter`, see {@link viewCanListSource}) is
- * listed the same way, by one walk.
+ * `Reverse([1, 1, 2, 2, 3, 3])`, which is `[3, 3, 2, 2, 1, 1]`. The other
+ * sources of {@link viewCanListSource} are listed the same way.
  *
  * The answer is `undefined` when `expr` is not such a view, or when its source
- * has a count that no walk reads (the view then reads its source itself). It
+ * can be read by position (the view then reads its source itself). It
  * is `null` when the source cannot be listed (see
  * `listFiniteUncountedCollection()`): the view must then stay in its lazy
  * form.
@@ -1487,7 +1568,7 @@ export function viewOverListedSource(
   expr: Expression
 ): Expression | null | undefined {
   if (!viewCanListSource(expr) || !isFunction(expr)) return undefined;
-  const listed = impureCountIsReadByWalk(expr.op1)
+  const listed = isReadByOneWalk(expr.op1)
     ? listedByOneWalk(expr.op1)
     : listFiniteUncountedCollection(expr.op1);
   if (listed === undefined) return null;

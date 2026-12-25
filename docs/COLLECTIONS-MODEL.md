@@ -127,12 +127,37 @@ A lazy view of the library (`Map`, `Take`, `Reverse`) states what it is in its
 definition: the field `view` of its collection handlers (`ViewFacts`,
 `types-definitions.ts`). The facts are: it applies a callback when it is read, its
 count needs a walk or follows from the count of its source, it has at most the
-elements of its source, it reads its source by position, which operands decide its
-kind, and it keeps one copy of equal elements when it gives a set. Read a fact with
+elements of its source, it reads its source by position, a read of one of its
+positions walks it from its start (`positionWalks`), which operands decide its kind, and it keeps one copy of equal elements when it gives a set. Read a fact with
 `viewFacts()` (`collection-utils.ts`); do not make a list of operator names. A view
 that states nothing, such as a view of the host, has the default of each fact. A new
 view of the library states its facts, `{}` when each has its default
 (`view-facts.test.ts`).
+
+A view that reads several elements of its source reads them from **one walk** when
+each read by position would walk the source again from its start
+(`isReadByOneWalk()`, `collection-utils.ts`). Such a source is a `Filter`,
+`TakeWhile`, `DropWhile`, `Dedup` or `ChunkBy` whose callback is not pure, a `Scan`
+or an `Iterate`, pure or not, and a view over one of them. The elements of one listing
+then come from one walk also when the callback changes a variable, and a view of a
+`Scan` takes a time that is linear in its length. How the view reads the source:
+
+- **in order**, from the first element to the last one that it needs, when it reads the
+  elements in the order of the source and their positions are known: `Take`, `Drop`,
+  `Rest`, and over a `Scan`, whose count needs no walk, also `Slice`, `Most`, `Insert`,
+  `DeleteAt`, `ReplaceAt` and a negative bound. `Cycle` keeps the elements of its first
+  walk;
+- **from a list** of the source, for `Reverse` and the rotations (`outOfOrder`), and for
+  each view that needs the count of an impure `Filter`. A `length` or a read of one
+  element of such a view can then apply the callback to every element. A source of more
+  than `maxCollectionSize` elements is not listed: over a `Scan` the view reads by
+  position, and over an impure `Filter`, or a view whose count needs the walk of one, it
+  stays unevaluated.
+
+A pure `Filter` stays under its view: the element memo keeps its walk. On the
+asynchronous route, a source whose callback applies an operator with only an
+`evaluateAsync` handler is still read by position. An eager handler that reads all its source does not read a count that is
+itself such a walk (`eagerSourceElements()`, `library/collections.ts`).
 
 A lazy operator holds its operands. When its source is not a collection
 value yet, the evaluation of the lazy node evaluates that source once and

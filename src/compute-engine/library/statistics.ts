@@ -54,7 +54,6 @@ import { failedCellError } from '../boxed-expression/error-value.js';
 import {
   isFiniteWhenCounted,
   isWalkableWhenCounted,
-  MAX_SIZE_EAGER_COLLECTION,
   canEnumerateFiniteSource,
   groundEnumerationOperand,
   typeCouldBeCollection,
@@ -62,6 +61,7 @@ import {
   tupleComponents,
 } from '../collection-utils.js';
 import {
+  eagerSourceElements,
   enumerationDeclinedAfterWalk,
   innerRun,
   joinCharacters,
@@ -1765,9 +1765,6 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         // Small finite sources materialize eagerly (all existing semantics);
         // larger — or unknown-length — sources stay symbolic and are served
         // lazily by the `collection` handlers below (Tycho item 52).
-        const size = xs.count;
-        if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
-          return undefined;
         const windowSize = toInteger(winArg);
         const stepSize = stepArg ? toInteger(stepArg) : 1;
         if (
@@ -1778,7 +1775,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         )
           return undefined;
 
-        const data = Array.from(xs.each()) as Expression[];
+        const data = eagerSourceElements(xs);
+        if (data === undefined) return undefined;
         const result: Expression[] = [];
 
         // Each window is emitted through `innerRun`, which makes it a STRING
