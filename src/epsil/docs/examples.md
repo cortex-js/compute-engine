@@ -424,7 +424,7 @@ through the computation.
 
 ```epsil
 N(UnitConvert($30\,\mathrm{km/h}$, $\mathrm{m/s}$))
-// ➔ 8.333333333333334 m/s
+// ➔ 8.33333333333333333333 m/s
 ```
 
 **Uncertainty propagation.** `measurement(value, error)` carries an absolute

@@ -1248,16 +1248,186 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
   // The factor `6241509074460762607.8…` has no exact machine number
   test('the conversion of joules to electronvolts is a rounded value', () => {
     const converted = ce.box(['UnitConvert', Q(1.1, 'J'), 'eV']).evaluate();
-    expect(converted.op1.re).toBe((1.1 * 1e28) / 1602176634);
-    expect(converted.op1.toString()).toBe('6865659981906840000');
+    expect(converted.op1.toString()).toBe('6865659981906838868.55');
+    const machine = new ComputeEngine({ precision: 'machine' });
+    const rounded = machine.box(['UnitConvert', Q(1.1, 'J'), 'eV']).evaluate();
+    expect(rounded.op1.re).toBe((1.1 * 1e28) / 1602176634);
+    expect(rounded.op1.toString()).toBe('6865659981906840000');
+  });
+
+  test('CE-4589: the witness as written', () => {
+    const engine = new ComputeEngine();
+    for (const source of [
+      'let v = 100 m / (9.58 s)\nv == (v |> km/h)',
+      '1.1234567890123456789 m == (1.1234567890123456789 m |> ft)',
+    ]) {
+      const result = executeEpsil(engine, source);
+      expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+        []
+      );
+      expect([source, result.value.symbol]).toEqual([source, 'True']);
+    }
+    const a: MathJsonExpression = ['Quantity', ['Measurement', 1.1, 0.1], 'm'];
+    expect(
+      engine.box(['Equal', a, ['UnitConvert', a, 'ft']]).evaluate().symbol
+    ).toBe('True');
+    // The two parts of a complex magnitude (the note on CE-4481 in the issue)
+    const z = Q(['Add', ['Rational', 1, 3], ['Complex', 0, 0.7]], 'degF');
+    expect(
+      engine.box(['Equal', z, ['UnitConvert', z, 'degC']]).evaluate().symbol
+    ).toBe('True');
+  });
+
+  test('a conversion keeps the digits of the working precision', () => {
+    const converted = (
+      magnitude: MathJsonExpression,
+      from: string,
+      to: string
+    ) => ce.box(['UnitConvert', Q(magnitude, from), to]).evaluate();
+    const text = (...args: Parameters<typeof converted>) =>
+      converted(...args).op1.toString();
+    expect(text(1.1, 'm', 'ft')).toBe('3.60892388451443569554');
+    // An exact magnitude too, so that the conversion back is the same value
+    expect(text(1, 'm', 'ft')).toBe('3.28083989501312335958');
+    const back = ce
+      .function('UnitConvert', [converted(5, 'm', 'ft'), ce.box('m')])
+      .evaluate();
+    expect(back.op1.is(5, 0)).toBe(true);
+    // The double of the converted value is 0
+    const tiny = converted(1e-300, 'm', 'Qm');
+    expect(tiny.op1.toString()).toBe('1e-330');
+    for (const [op, expected] of [
+      ['Equal', 'True'],
+      ['Less', 'False'],
+      ['Greater', 'False'],
+    ]) {
+      expect(relation(op, q(1e-300, 'm'), tiny)).toBe(expected);
+      expect(relation(op, tiny, q(1e-300, 'm'))).toBe(expected);
+    }
+    expect(relation('Greater', q(2e-300, 'm'), tiny)).toBe('True');
+    // An exact magnitude whose double is 0
+    const power: MathJsonExpression = ['Power', 10, -330];
+    const deg15 = q(1e-300, ['Power', 'deg', 15]);
+    const rad15 = q(power, ['Power', 'rad', 15]);
+    expect(relation('Greater', deg15, rad15)).toBe('True');
+    expect(relation('Less', rad15, deg15)).toBe('True');
+    expect(relation('Equal', deg15, rad15)).toBe('False');
+    const pi300 = q({ num: '3.14159265358979323846e-300' }, 'm');
+    const pi330 = q(['Multiply', 'Pi', power], 'Qm');
+    expect(relation('Equal', pi300, pi330)).toBe('True');
+    expect(relation('Equal', pi330, pi300)).toBe('True');
+    // A constant with a float leaf has only a double: `1e-330 Qm` is larger, and
+    // its double 0 does not give the opposite order
+    const constant = q(['Divide', 2.5e-300, 'Pi'], 'm');
+    expect(relation('Less', q({ num: '1e-330' }, 'Qm'), constant)).toBe(
+      'inert'
+    );
+    const large = q(['Divide', 2.5, 'Pi'], 'cm');
+    expect(relation('Less', q({ num: '1e-330' }, 'm'), large)).toBe('True');
+    const ratio = ce
+      .box([
+        'Divide',
+        Q(['Add', 1, ['Multiply', { num: '1e-330' }, 'ImaginaryUnit']], 'deg'),
+        Q(1, 'rad'),
+      ])
+      .evaluate();
+    expect(ce.function('Imaginary', [ratio]).evaluate().isSame(0)).toBe(false);
+    expect(text(['Power', 10, 400], 'm', 'ft')).toBe(
+      '3.28083989501312335958e+400'
+    );
+    const measured = converted(['Measurement', 1.1, 0.1], 'm', 'ft').op1;
+    expect(measured.op1.toString()).toBe('3.60892388451443569554');
+    expect(measured.op2.toString()).toBe('0.328083989501312335958');
+    // The offset of a temperature applies to the nominal value only
+    const reading = converted(['Measurement', 1, 5], 'degC', 'degF').op1;
+    expect([reading.op1.re, reading.op2.re]).toEqual([33.8, 9]);
+    // The ratio of two angles
+    const measuredRatio = ce
+      .box(['Divide', Q(['Measurement', 1.1, 0.1], 'rad'), Q(1, 'deg')])
+      .evaluate();
+    expect(measuredRatio.op1.toString()).toBe('63.0253574643905529645');
+    expect(measuredRatio.op2.toString()).toBe('5.72957795130823208768');
+    expect(
+      ce
+        .box(['Divide', Q(1.1, 'rad'), Q(1, 'deg')])
+        .evaluate()
+        .toString()
+    ).toBe('63.0253574643905529645');
+  });
+
+  test('a big decimal and its conversion to another unit', () => {
+    const pairs: [string, string][] = [
+      ['m', 'ft'],
+      ['cm', 'in'],
+      ['degC', 'degF'],
+      ['K', 'degC'],
+      ['deg', 'rad'],
+      ['J', 'eV'],
+      ['dB', 'Np'],
+    ];
+    for (const precision of [15, 21, 40]) {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const different: string[] = [];
+      const check = (from: string, to: string) => {
+        for (const x of ['0.0130123', '-17.7', '99.9', '273.17']) {
+          const long = { num: `${x}234567890123456789012345678901234567891` };
+          for (const m of [long, ['Measurement', long, 0.1]]) {
+            const a = engine.box(Q(m as MathJsonExpression, from)).evaluate();
+            const b = engine
+              .function('UnitConvert', [a, engine.box(to)])
+              .evaluate();
+            for (const [op, expected] of [
+              ['Equal', 'True'],
+              ['LessEqual', 'True'],
+              ['Less', 'False'],
+              ['Greater', 'False'],
+            ])
+              for (const operands of [
+                [a, b],
+                [b, a],
+              ])
+                if (
+                  engine.function(op, operands).evaluate().symbol !== expected
+                )
+                  different.push(`${op} ${operands.join(' ')}`);
+          }
+        }
+      };
+      for (const [from, to] of pairs) {
+        check(from, to);
+        check(to, from);
+      }
+      expect(different).toEqual([]);
+    }
+  });
+
+  test('the order changes once over the big decimals near a converted value', () => {
+    // The equal values have no gap: one unit in the last place of `1.1 m` is
+    // three of the value in feet
+    const a = q(1.1, 'm');
+    let orders = '';
+    for (let k = 540; k <= 570; k++) {
+      const b = q({ num: `3.60892388451443569${k}` }, 'ft');
+      const equal = relation('Equal', a, b) === 'True';
+      expect(relation('Equal', b, a)).toBe(equal ? 'True' : 'False');
+      if (k === 554) expect(equal).toBe(true);
+      orders += equal ? '=' : relation('Greater', a, b) === 'True' ? '>' : '<';
+    }
+    expect(orders).toMatch(/^>{10,}={1,5}<{10,}$/);
   });
 
   // `degC` and `K` have one scale: the conversion goes to the same unit for
   // both orders of the operands, so its rounding is the same
   test('two units with one scale and an offset', () => {
     const kelvin = q({ num: '3.14159265358979323849' }, 'K');
+    // The value of `kelvin` in `degC`, rounded to 21 digits (CE-4589)
+    const rounded = q({ num: '-270.008407346410206762' }, 'degC');
+    expect(relation('Equal', rounded, kelvin)).toBe('True');
+    expect(relation('Equal', kelvin, rounded)).toBe('True');
+    expect(relation('Less', rounded, kelvin)).toBe('False');
     for (const celsius of [
-      q({ num: '-270.008407346410206762' }, 'degC'),
+      q({ num: '-270.008407346410206763' }, 'degC'),
       q(['Subtract', 'Pi', ['Rational', 5463, 20]], 'degC'),
     ]) {
       expect(relation('Equal', celsius, kelvin)).toBe('False');

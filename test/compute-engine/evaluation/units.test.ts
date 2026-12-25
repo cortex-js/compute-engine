@@ -597,12 +597,16 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
   const z: MathJsonExpression = ['Complex', 1, 1];
 
   test('a conversion by a float factor', () => {
-    expect(ev(['UnitConvert', ['Quantity', z, 'm'], 'in'])).toBe(
-      'quantity((39.37007874015748 + 39.37007874015748i), inch)'
+    // The result has the digits of the working precision, except for `Np` to
+    // `dB`, whose factor has no exact value
+    expect(ev(['UnitConvert', ['Quantity', z, 'm'], 'in'])).toMatch(
+      /^quantity\(\(39\.3700787401574803149606\d+ \+ 39\.3700787401574803149606\d+i\), inch\)$/
     );
     expect(
       ev(['UnitConvert', ['Quantity', ['Complex', 1.5, 1], 'm'], 'in'])
-    ).toBe('quantity((59.05511811023622 + 39.37007874015748i), inch)');
+    ).toMatch(
+      /^quantity\(\(59\.0551181102362204724409\d+ \+ 39\.3700787401574803149606\d+i\), inch\)$/
+    );
     expect(ev(['UnitConvert', ['Quantity', z, 'Np'], 'dB'])).toBe(
       'quantity((8.685889638065037 + 8.685889638065037i), dB)'
     );
@@ -643,7 +647,7 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
         ['Quantity', 1, ['Divide', 'm', 's']],
         ['Quantity', z, ['Divide', 'km', 'h']],
       ])
-    ).toBe('quantity((1.2777777777777778 + 0.2777777777777778i), m/s)');
+    ).toMatch(/^quantity\(\(1\.27{20,}8 \+ 0\.27{20,}8i\), m\/s\)$/);
   });
 });
 

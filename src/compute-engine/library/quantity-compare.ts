@@ -19,6 +19,7 @@ import {
 import { isMeasurement } from './measurement-arithmetic.js';
 import {
   type DecodedUnit,
+  convertWithExactMap,
   decodedUnit,
   describeUnit,
   hasMoreDigitsThanDouble,
@@ -104,6 +105,12 @@ export type QuantityCompareOptions = {
  * so are `180 deg` and `3.141592653589793 rad`. Such a tie is not transitive:
  * two neighboring doubles in one unit are different, and both can be equal to
  * one value in another unit.
+ *
+ * A big decimal with more digits than its double keeps them. Two magnitudes, of
+ * which one is such a big decimal, are equal when one of them is the other one
+ * converted and rounded to the working precision
+ * (`isConversionAtWorkingPrecision()`): at 21 digits, `1.1 m` is equal to
+ * `3.60892388451443569554 ft`, not to `3.6089238845144356956 ft`.
  *
  * The conversion of a float between `rad` and `deg` has a power of π. A
  * machine number in the coarser unit is compared by the doubles only. A big
@@ -259,18 +266,25 @@ export function compareMagnitudes(
   // order is not known, except as a tie within a tolerance above 0
   // (`.is()`). `2.5/π m < 250/π cm` stays unevaluated.
   // A subnormal double has fewer digits, so its conversion can be far from the
-  // other value: it does not decide either.
+  // other value: it does not decide either. The double of a smaller value is 0
+  // (`1e-330 Qm`, which is `1e-300 m`): it decides only when `d` is larger than
+  // the smallest normal double converted to the finer unit.
+  const scaleRatio = Math.max(aScale, bScale) / Math.min(aScale, bScale);
+  const hasLostValue =
+    Math.abs(d) <= 2 ** -1022 * scaleRatio &&
+    (isLostValue(aMag, x) || isLostValue(bMag, y));
   if (
     !Number.isFinite(d) ||
     Math.abs(d) <= 2 ** -44 * largest ||
     isSubnormal(x) ||
-    isSubnormal(y)
+    isSubnormal(y) ||
+    hasLostValue
   ) {
     // The rounding of a conversion does not make two equal values different. A
     // big decimal with more digits than its double is first compared with all
     // its digits, when that gives an order.
-    // Two such numbers are not a rounded conversion of each other: when no
-    // exact factor orders them (`dB` and `Np`), their order is not known.
+    // When no exact factor orders two such numbers (`dB` and `Np`), their
+    // order is not known.
     const aLong = hasMoreDigitsThanDouble(aMag);
     const bLong = hasMoreDigitsThanDouble(bMag);
     const undecidedByDoubles =
@@ -279,9 +293,16 @@ export function compareMagnitudes(
       Number.isFinite(d) &&
       !exactPair &&
       !undecidedByDoubles &&
+      !hasLostValue &&
       (isRoundedConversion(aMag, aUE, bMag, bUE) ||
         isRoundedConversion(bMag, bUE, aMag, aUE));
     if (roundedTie && !aLong && !bLong) return 0;
+    if (
+      (aLong || bLong) &&
+      (isConversionAtWorkingPrecision(aMag, aUE, bMag, bUE) ||
+        isConversionAtWorkingPrecision(bMag, bUE, aMag, aUE))
+    )
+      return 0;
     const order = orderByConversion(
       aMag,
       aUE,
@@ -468,7 +489,8 @@ function numericValue(x: Expression): number {
  *
  * A conversion has several usual roundings, which can differ by one or two
  * units in the last place. For `deg` to `rad`:
- * - `x·(π/180)`, with the machine scale of the unit: the one of `UnitConvert`;
+ * - `x·(π/180)`, with the machine scale of the unit: the one of `UnitConvert`
+ *   at machine precision;
  * - `(x·π)/180`, as a program writes it (`x·9/5 + 32` for `degC` to `degF`);
  * - the exact result rounded once;
  * - `N(x·π/180)` at the working precision. At machine precision, it is not
@@ -560,10 +582,39 @@ function isRoundedConversion(
   );
 }
 
+/**
+ * True when the float `yMag`, in the unit `yUnit`, is the magnitude `mag`, in
+ * the unit `xUnit`, converted with the exact map and rounded to the working
+ * precision, as `UnitConvert` and a sum of quantities convert it. Converting
+ * `yMag` back can give another last digit than the one of `mag`.
+ *
+ * False at machine precision, when the exact map is not known (`dB` to `Np`),
+ * and when nothing was rounded: `yMag` is exact, or the conversion does not
+ * change the magnitude. False also when `mag` is a constant expression with a
+ * float leaf (`2.5/π`).
+ */
+function isConversionAtWorkingPrecision(
+  mag: Expression,
+  xUnit: UnitExpression,
+  yMag: Expression,
+  yUnit: UnitExpression
+): boolean {
+  if (!isNumber(yMag) || yMag.isExact || isInexactConstant(mag)) return false;
+  const converted = convertWithExactMap(mag.engine, mag, xUnit, yUnit);
+  if (converted === undefined || converted === mag) return false;
+  return orderOf(converted, yMag) === 0;
+}
+
 /** True when the double `x` is not zero and is below the smallest normal
  * double. */
 function isSubnormal(x: number): boolean {
   return x !== 0 && Math.abs(x) < 2 ** -1022;
+}
+
+/** True when the double `x` of the magnitude `mag` is 0 and the magnitude is
+ * not (`1e-330`, `π·10⁻³³⁰`). */
+function isLostValue(mag: Expression, x: number): boolean {
+  return x === 0 && !(isNumber(mag) ? mag : mag.N()).isSame(0);
 }
 
 /** True when `x` is a constant expression with a float leaf (`2.5/π`). */

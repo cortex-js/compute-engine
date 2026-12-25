@@ -68,7 +68,7 @@ gives a decimal number.
 
 ```epsil
 [180 deg |> rad, quantity(pi / 4, rad) |> deg, 1 rad |> deg, 0.5 rad |> deg]
-// ➔ [pi rad, 45 deg, 180 / pi deg, 28.64788975654116 deg]
+// ➔ [pi rad, 45 deg, 180 / pi deg, 28.6478897565411604384 deg]
 ```
 
 ## Unit names and abbreviations

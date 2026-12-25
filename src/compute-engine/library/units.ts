@@ -13,6 +13,7 @@ import {
 } from '../boxed-expression/utils.js';
 import { isConstantExpression } from '../boxed-expression/compare.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
+import { valueAtWorkingPrecision } from '../boxed-expression/number-values.js';
 import {
   LITERAL_CONSTANT_WORDS,
   toAsciiMath,
@@ -52,7 +53,7 @@ import {
 } from './measurement-arithmetic.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { order } from '../boxed-expression/order.js';
-import { libraryFn } from '../library-shadowing.js';
+import { libraryFn, libraryFunction } from '../library-shadowing.js';
 import { gcd as bigGcd } from '../numerics/numeric-bigint.js';
 
 /**
@@ -1122,6 +1123,56 @@ export function scaleExactly(
 }
 
 /**
+ * The magnitude `mag` converted from the unit `from` to the unit `to` with the
+ * exact factor and offset of the conversion (`exactUnitConversion()`), at the
+ * working precision. The result is a float: `1.1 m` is
+ * `3.60892388451443569554 ft` at 21 digits. It has no guard digits, so that
+ * `5 m` converted to `ft` and back is 5, not `4.99999999999999999999992`. A
+ * symbolic magnitude (`x`, `2.5/π`) is multiplied by the float of the factor.
+ *
+ * `undefined` at machine precision, where `convertUnit()` and
+ * `convertCompoundUnit()` convert the doubles, when the exact factor is not
+ * known (`dB` to `Np`), and for a `Measurement`, whose nominal value and error
+ * are converted separately.
+ */
+export function convertWithExactMap(
+  ce: ComputeEngine,
+  mag: Expression,
+  from: UnitExpression,
+  to: UnitExpression
+): Expression | undefined {
+  if (!bignumPreferred(ce) || isMeasurement(mag)) return undefined;
+  const map = exactUnitConversion(from, to);
+  if (map === null) return undefined;
+  const { factor, piPower, offset } = map;
+  const hasOffset = offset[0] !== 0n;
+  if (factor[0] === factor[1] && piPower === 0 && !hasOffset) return mag;
+
+  const product = (xs: Expression[]) =>
+    libraryFunction<Expression>(ce, 'Multiply', xs);
+  const factors = [ce.number(factor)];
+  if (piPower !== 0)
+    factors.push(
+      libraryFunction<Expression>(ce, 'Power', [ce.Pi, ce.number(piPower)])
+    );
+  const isSymbolic = isSymbolicValue(mag);
+  const scaled = product(
+    isSymbolic ? [asFloat(product(factors).N()), mag] : [...factors, mag]
+  );
+  const converted = hasOffset
+    ? libraryFunction<Expression>(ce, 'Add', [scaled, ce.number(offset)])
+    : scaled;
+  if (isSymbolic) return converted.evaluate();
+  const result = converted.N();
+  // Not `im === 0`: the double of the imaginary part `1e-330` is 0
+  const isReal = isNumber(result) && !result.isComplex;
+  const rounded = isReal ? valueAtWorkingPrecision(result, 're') : undefined;
+  return rounded === undefined
+    ? asFloat(result)
+    : ce.number(ce._inexactNumericValue({ re: rounded, im: 0 }));
+}
+
+/**
  * The value of the magnitude `mag` as a number literal when it is a finite
  * number that is not real: a literal (`15.1 + i`) or a constant expression
  * (`π + i`). Otherwise `undefined`.
@@ -1136,8 +1187,8 @@ function complexValue(mag: Expression): Expression | undefined {
  * (`3.14159265358979323849`, `3.2·10⁴⁰⁰`). False for a machine number, also
  * when a big decimal holds it: the engine reads the JavaScript number
  * `3.141592653589793` as the decimal of these digits. A large integer double
- * has two such decimals: its shortest one (`6865659981906840000`, the value of
- * `1.1 J` in `eV`), and its binary value (`6865659981906839552`), which
+ * has two such decimals: its shortest one (`6865659981906840000`, `1.1 J` in
+ * `eV` at machine precision), and its binary value (`6865659981906839552`), which
  * `BigDecimal` reads from the JavaScript number.
  */
 export function hasMoreDigitsThanDouble(x: Expression): boolean {
@@ -1153,10 +1204,10 @@ export function hasMoreDigitsThanDouble(x: Expression): boolean {
 /**
  * The conversion from the unit `from` to the unit `to` of the real or the
  * imaginary part `part` of a complex magnitude. It is the conversion of a real
- * magnitude, except that a big decimal with more digits than its double keeps
- * them, and that a value whose conversion is out of the range of a normal
- * double (`1e-300 m` in `Qm`) is not lost: such a part is converted with the
- * exact map, at the working precision.
+ * magnitude, except that at machine precision a big decimal with more digits
+ * than its double keeps them, and a value whose conversion is out of the range
+ * of a normal double (`1e300 Qm` in `m`) is not lost: such a part is converted
+ * with the exact map.
  */
 function convertPart(
   ce: ComputeEngine,
@@ -1171,6 +1222,7 @@ function convertPart(
     false
   );
   if (!converted || !isFunction(converted, 'Quantity')) return converted;
+  if (bignumPreferred(ce)) return converted;
   const x = Math.abs(converted.op1.re);
   const isOutOfRange = x === Infinity || (x < 2 ** -1022 && !part.isSame(0));
   if (!hasMoreDigitsThanDouble(part) && !isOutOfRange) return converted;
@@ -1251,16 +1303,17 @@ function convertQuantity(
     targetUnitExpr = target;
   }
 
-  // A Measurement magnitude scales (nominal and error) by the conversion
-  // factor; unit conversion is affine, so the linear factor is
-  // `convert(1) − convert(0)` and the offset shifts the nominal only. A
-  // symbolic magnitude is converted with the same expression arithmetic.
-  // An exact magnitude is converted with it too when the conversion is exact
-  // (see `exactLinearFactor()`), so that `evaluate()` keeps `π m` as
-  // `100π cm` and `185 min` as `37/12 h`. Otherwise the result is a float
-  // (the conversion factor is a float), and an exact magnitude is converted
-  // numerically, as a float magnitude is. The numeric conversion reads `.re`,
-  // so the two parts of a complex magnitude are converted separately.
+  // An exact magnitude stays exact when the conversion is exact (see
+  // `exactLinearFactor()`), so that `evaluate()` keeps `π m` as `100π cm` and
+  // `185 min` as `37/12 h`. Otherwise the result is a float, and an exact
+  // magnitude is converted as a float one is: with the exact factor at the
+  // working precision (`convertWithExactMap()`), or with the doubles at
+  // machine precision and when the exact factor is not known. The conversion of
+  // the doubles reads `.re`, so the two parts of a complex magnitude are
+  // converted separately. The nominal value of a `Measurement` is converted as
+  // the same number with no error, and its error without the offset of a
+  // temperature unit. A symbolic magnitude is converted with expression
+  // arithmetic.
   const magExpr = quantity.op1;
   const magIsExpression =
     isMeasurement(magExpr) || isSymbolicValue(magExpr) || magExpr.im !== 0;
@@ -1294,6 +1347,30 @@ function convertQuantity(
   }
 
   // The conversion is not exact here, so the result is a float
+  if (isMeasurement(magExpr)) {
+    const nominal = convertQuantity(
+      ce,
+      ce._fn('Quantity', [magExpr.op1, fromUnit]),
+      targetUnitExpr,
+      numericApproximation
+    );
+    if (!nominal || !isFunction(nominal, 'Quantity')) return nominal;
+    const error = convertQuantity(
+      ce,
+      ce._fn('Quantity', [magExpr.op2, differenceUnitOf(fromUnit)]),
+      differenceUnitOf(targetUnitExpr),
+      numericApproximation
+    );
+    if (!error || !isFunction(error, 'Quantity')) return error;
+    // A measured value is approximate: `(30 ± 1) deg` is
+    // `(0.524 ± 0.017) rad`, with no π
+    const decimal = (x: Expression) => asFloat(x.N());
+    return ce._fn('Quantity', [
+      ce.function('Measurement', [decimal(nominal.op1), decimal(error.op1)]),
+      nominal.op2,
+    ]);
+  }
+
   if (complex !== undefined) {
     const re = convertPart(
       ce,
@@ -1312,6 +1389,12 @@ function convertQuantity(
     if (!im || !isFunction(im, 'Quantity')) return im;
     const magnitude = complexFromParts(complex, re.op1, im.op1);
     if (magnitude) return ce._fn('Quantity', [magnitude, re.op2]);
+  }
+
+  const magnitude = convertWithExactMap(ce, magExpr, fromUE, toUE);
+  if (magnitude) {
+    const result = ce._fn('Quantity', [magnitude, targetUnitExpr]);
+    return numericApproximation ? result.N() : result;
   }
 
   if (fromSymbol && toSymbol) {

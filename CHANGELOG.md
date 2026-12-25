@@ -44,6 +44,25 @@
   a sum with a nested product, such as `((t+1)*(t+2) + 1)*t - t^3`, where it
   stayed unevaluated.
 
+- **A unit conversion keeps all the digits of the working precision** (CE-4589).
+  With `let v = 100 m / (9.58 s)`, `v == (v |> km/h)` was `false` and is now
+  `true`: `v |> km/h` was `37.578288100208766 km/h` and is now
+  `37.5782881002087682674 km/h`. The same applies to a measured quantity and to
+  a complex one. At the default precision (21 digits), a converted value that is
+  not a short decimal shows more digits: `1.1 m |> ft` was
+  `3.608923884514436 ft` and is now `3.60892388451443569554 ft`, and
+  `1.1 J |> eV` was `6865659981906840000 eV` and is now
+  `6865659981906838868.55 eV`. The same applies to the ratio of two angles
+  (`(1.1 rad) / (1 deg)`) and to a sum that converts one of its terms
+  (`Quantity(1, "ft/s") + Quantity(1, "km/h")`). A value out of the range of a
+  machine number is no longer lost: `1e-300 m |> Qm` was `0 Qm` and is now
+  `1e-330 Qm`. A quantity is now equal to its converted value rounded to the
+  working precision, in each direction:
+  `3.14159265358979323849 K == -270.008407346410206762 degC` was `false` and is
+  now `true`. At machine precision, only the last digit of a converted measured
+  quantity can change. A conversion between `dB` and `Np` still has only 16
+  correct digits.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

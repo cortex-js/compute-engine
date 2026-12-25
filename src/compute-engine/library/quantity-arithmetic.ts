@@ -18,11 +18,7 @@ import {
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
-import {
-  isLibraryOperator,
-  libraryFn,
-  libraryFunction,
-} from '../library-shadowing.js';
+import { isLibraryOperator, libraryFn } from '../library-shadowing.js';
 import { bignumPreferred } from '../boxed-expression/utils.js';
 import {
   affineMagnitude,
@@ -30,6 +26,7 @@ import {
   canonicalUnit,
   canonicalUnitFromFactorMap,
   complexFromParts,
+  convertWithExactMap,
   decodedUnit,
   partOf,
   isExactConversion,
@@ -174,37 +171,37 @@ function convertMagnitude(
       return approximateSum && factor.piPower !== 0 ? scaled?.N() : scaled;
     }
   }
+  // The nominal value of a `Measurement` is converted as the same number with
+  // no error, and its error without the offset of a temperature unit.
+  if (isMeasurement(mag) && opUE && targetUE) {
+    const convert = (x: Expression, from: UnitExpression, to: UnitExpression) =>
+      convertMagnitude(
+        ce,
+        x,
+        typeof from === 'string' ? from : null,
+        from,
+        typeof to === 'string' ? to : null,
+        to,
+        approximateSum
+      );
+    const nominal = convert(mag.op1, opUE, targetUE);
+    const error = convert(
+      mag.op2,
+      differenceUnit(opUE),
+      differenceUnit(targetUE)
+    );
+    if (nominal === undefined || error === undefined) return undefined;
+    return ce.function('Measurement', [nominal, error]);
+  }
   // A magnitude that is not real is converted with expression arithmetic:
   // the numeric conversion reads `.re`, which drops the imaginary part.
   const numeric = !isMeasurement(mag) && !isSymbolicValue(mag) && mag.im === 0;
-  // Above machine precision (`bignumPreferred()`), a float magnitude is
-  // converted with the exact factor and offset of the conversion
-  // (`exactUnitConversion()`), at the working precision: the machine factor
-  // `0.01` of `cm → m` converts `1.3 cm` to `0.013000000000000001 m`. An
-  // exact magnitude keeps the rule below: a conversion that is not exact
-  // gives a float.
-  if (
-    numeric &&
-    hasFloatOperand([mag]) &&
-    bignumPreferred(ce) &&
-    opUE &&
-    targetUE
-  ) {
-    const map = exactUnitConversion(opUE, targetUE);
-    if (map !== null) {
-      const factor = [ce.number(map.factor)];
-      if (map.piPower !== 0)
-        factor.push(
-          libraryFunction<Expression>(ce, 'Power', [
-            ce.Pi,
-            ce.number(map.piPower),
-          ])
-        );
-      return libraryFunction<Expression>(ce, 'Add', [
-        libraryFunction<Expression>(ce, 'Multiply', [...factor, mag]),
-        ce.number(map.offset),
-      ]).N();
-    }
+  // Above machine precision, the magnitude is converted at the working
+  // precision, as `UnitConvert` does: the machine factor `0.01` of `cm → m`
+  // converts `1.3 cm` to `0.013000000000000001 m`.
+  if (opUE && targetUE) {
+    const converted = convertWithExactMap(ce, mag, opUE, targetUE);
+    if (converted) return converted;
   }
   // The conversion is numeric only when it is not exact, so the result is a
   // float, also when its value is an integer: `100 cm` converted to `m` is
@@ -1278,7 +1275,8 @@ function simplifyQuantityUnitMeasurement(
  * The result is exact when the conversion is (`exactLinearFactor()`):
  * `(165 min)/(1 h)` is `11/4`. Another conversion by a rational factor gives
  * the float of the exact value, not the product by the rounded `scale`:
- * `(127 cm)/(5 in)` is the float `10`.
+ * `(127 cm)/(5 in)` is the float `10`. A factor with a power of π is applied at
+ * the working precision (`(1.1 rad)/(1 deg)`).
  */
 function scaleToUnit(
   ce: ComputeEngine,
@@ -1299,7 +1297,15 @@ function scaleToUnit(
     if (scaled) return exact ? scaled : asFloat(scaled);
   }
   if (scale === 1) return mag;
-  return affineMagnitude(ce, mag, scale, 0);
+  // The factor of a temperature is the one of the interval, with no offset
+  const convert = (x: Expression) =>
+    convertWithExactMap(ce, x, differenceUnit(from), differenceUnit(to));
+  if (isMeasurement(mag)) {
+    const nominal = convert(mag.op1);
+    const error = convert(mag.op2);
+    if (nominal && error) return ce.function('Measurement', [nominal, error]);
+  }
+  return convert(mag) ?? affineMagnitude(ce, mag, scale, 0);
 }
 
 /**
