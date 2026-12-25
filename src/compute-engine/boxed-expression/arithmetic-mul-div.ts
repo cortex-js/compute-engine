@@ -1318,6 +1318,27 @@ export class Product {
         ? [exponents.reduce(rationalAdd)]
         : combinedExponents(exponents);
 
+    // The roots of a number can multiply to the number (`∛6·∛36` is `6`). It
+    // is multiplied with the coefficient, or `3·∛6·∛36` would be written
+    // `3·6`.
+    if (
+      this._isCanonical &&
+      sum.length === 1 &&
+      isOne(reducedRational(sum[0])) &&
+      isNumber(term) &&
+      term.isExact &&
+      term.isFinite === true
+    ) {
+      for (const x of entries) this.removeTermAt(this._terms.indexOf(x));
+      if (
+        !this.foldIntoCoefficient(
+          this.engine._numericValue(numericValue(term)!)
+        )
+      )
+        this.addTerm(entry([1, 1]));
+      return;
+    }
+
     // The entries keep their positions
     sum.forEach((e, i) => {
       if (i >= entries.length) this.addTerm(entry(e));
@@ -1938,11 +1959,15 @@ function termsAsExpression(
       foldedNumbers = true;
       return libraryPower(ce, base, ce.number(exponent)).evaluate();
     }
-    if (isFunction(base))
-      return pow(base, ce.number(exponent), {
+    if (isFunction(base)) {
+      const power = pow(base, ce.number(exponent), {
         numericApproximation: false,
         factorsTallied: true,
       });
+      // `(∛(-6))^3` is the number `-6`
+      if (isNumber(power)) foldedNumbers = true;
+      return power;
+    }
     return base.pow(ce.number(exponent));
   });
 

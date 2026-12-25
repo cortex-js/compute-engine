@@ -92,6 +92,14 @@
 
 ### Resolved Issues
 
+- **The power of a product, and a product of roots with a coefficient, reach their
+  final form in one evaluation** (CE-4476). `(2r)^{-3}` evaluated to
+  `1/8 * r^(-3)`, and to `1 / (8r^3)` only when that result was evaluated again;
+  `3\sqrt[3]{6}\sqrt[3]{36}` gave the product `3 * 6`. They are now `1 / (8r^3)`
+  and `18`. `N()` of a power multiplies its numbers too:
+  `(\sqrt[4]{\pi}\sqrt[4]{2x})^2` gave `1.4142… * 1.7724… * sqrt(x)` and now gives
+  `2.5066… * sqrt(x)`. The values did not change.
+
 - **A function that stores an endless list of derivatives gives the right value at
   each call** (CE-4457). With
   `function f(e) { let L = map(j => D(e, t), 1..oo); L[1] }`, the first `f(5t^4)`

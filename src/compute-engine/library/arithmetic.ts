@@ -1463,6 +1463,40 @@ function exactBaseIntegerPower(
 }
 
 /**
+ * The value `power` of a power of the function expression `base`, with its
+ * factors multiplied.
+ *
+ * `pow()` writes the power of a product as the product of the powers, and
+ * does not multiply them: `(2r)^{-3}` is `1/8·r^{-3}`. The value of that
+ * product is `1/(8r^3)`, so without this step a second evaluation would give
+ * another form. Under `.N()`, the number factors are multiplied in the same
+ * way: `(⁴√π·⁴√(2x))^2` is `2.506…·√x`. The step is here and not in
+ * `pow()`, because the multiplication calls `pow()` to write its result.
+ */
+function multipliedPowers(
+  base: Expression,
+  power: Expression,
+  numericApproximation: boolean
+): Expression {
+  if (!isFunction(base) || !isFunction(power)) return power;
+  // `(-r·s)^{-3}` is the negation of the product of the powers
+  if (power.operator === 'Negate' && isLibraryOperator(power, 'Negate')) {
+    const product = multipliedPowers(base, power.op1, numericApproximation);
+    return product === power.op1 ? power : product.neg();
+  }
+  if (power.operator !== 'Multiply' || !isLibraryOperator(power, 'Multiply'))
+    return power;
+  // The factors are values. They are not evaluated again: with `x := 5`, the
+  // value `2x` of `D(x^2, x)` would then read the 5.
+  return numericApproximation
+    ? mulNEvaluated(
+        power.ops,
+        power.ops.map((op) => !isNumber(op))
+      )
+    : mulFactoredArray(power.ops);
+}
+
+/**
  * The number of digits that a sum can lose by cancellation before
  * `cancelledSumAtRaisedPrecision()` computes it again. A loss of one or two
  * digits is within the caveat of the last digits of a numeric value.
@@ -15405,7 +15439,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             return engine.number(
               engine._numericValue(n.numericValue).exp(engine.precision)
             );
-          return pow(x, n, {
+          const power = pow(x, n, {
             numericApproximation: shouldNumericize(numericApproximation, x, n),
             // The node's own exponent, BEFORE numericization: `n` above may be a
             // double by now, which loses the exact rational terms that decide the
@@ -15418,6 +15452,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 ? expression.op2
                 : undefined,
           });
+          return multipliedPowers(x, power, numericApproximation === true);
         },
         // The base `e` is not approximated again: `exp()` of the exponent
         // does not read it, and `pow()` reads the exact multiples of π in an
