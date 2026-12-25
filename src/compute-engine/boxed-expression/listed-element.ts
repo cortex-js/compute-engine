@@ -13,6 +13,8 @@ import { isDebugHookFailure } from '../../common/debug-hook.js';
 import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 import {
   collectionSourceOperands,
+  impureCountIsReadByWalk,
+  isBroadcastableCollection,
   isWalkedInOrder,
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
@@ -972,13 +974,79 @@ export function listedComparisonOperands(ops: ReadonlyArray<Expression>): {
 } {
   let isUndecided = false;
   const values = ops.map((x) => {
-    const walks = incompleteWalkCount();
-    const listed = listedRereadOperand(x, false);
-    if (incompleteWalkCount() === walks) return listed;
-    isUndecided = true;
-    return x;
+    const listed = completelyListedOperand(x);
+    if (listed === undefined) isUndecided = true;
+    return listed ?? x;
   });
   return { values, isUndecided };
+}
+
+/** The operand `x` listed (`listedRereadOperand()`), with exact elements, or
+ * `undefined` when the listing left out an element: the condition of a `Filter`
+ * is not decided for it, so the length of the collection is not known. */
+export function completelyListedOperand(x: Expression): Expression | undefined {
+  const walks = incompleteWalkCount();
+  const listed = listedRereadOperand(x, false);
+  return incompleteWalkCount() === walks ? listed : undefined;
+}
+
+/**
+ * The operands `ops` of an element-wise application, with each operand that
+ * supplies cells listed (`listedRereadOperand()`) when it has an effect and its
+ * count is read by a walk of its elements (`impureCountIsReadByWalk()`: a
+ * `Filter`, a `TakeWhile`, a `Map` over one of them). The broadcast reads the
+ * count and then the elements, and each read of such a collection calls its
+ * function again, which can give another count. The answer is `ops` itself when
+ * nothing is listed.
+ *
+ * Any other operand with an effect stays a view, because the cells read the
+ * operands in step: with `t` a function that counts its calls,
+ * `map(t, [1, 2]) + map(t, [1, 2])` is `[3, 7]`.
+ *
+ * The elements of a list literal that supplies cells can still be unevaluated.
+ * They are evaluated before the listing, so that they do not read a variable
+ * that it changes, as a scalar operand is. A list for which `isHeld` is true
+ * stays as written.
+ *
+ * A listing leaves out an element whose condition is not decided. Beside another
+ * operand that supplies cells, the lengths can then not be compared, so that
+ * collection is kept, and the application stays a view.
+ *
+ * The elements keep their exact value, also under `.N()`: the application
+ * approximates its cells.
+ */
+export function listedBroadcastOperands(
+  ops: ReadonlyArray<Expression>,
+  suppliesCells: (
+    x: Expression,
+    i: number
+  ) => boolean = isBroadcastableCollection,
+  isHeld: (i: number) => boolean = () => false
+): ReadonlyArray<Expression> {
+  const isReread = (x: Expression, i: number): boolean =>
+    (isFunction(x) || isSymbol(x)) &&
+    impureCountIsReadByWalk(symbolValue(x)) &&
+    suppliesCells(x, i);
+  if (!ops.some(isReread)) return ops;
+  const values = ops.map((x, i) =>
+    suppliesCells(x, i) && !isHeld(i) ? evaluatedListOperand(x) : x
+  );
+  const isOnlySource = ops.filter(suppliesCells).length === 1;
+  for (const [i, x] of values.entries()) {
+    if (!isReread(x, i)) continue;
+    values[i] = isOnlySource
+      ? listedRereadOperand(x, false)
+      : (completelyListedOperand(x) ?? x);
+  }
+  return values;
+}
+
+/** The list literal `x` with its elements evaluated, or `x` itself when it is
+ * not a list literal or its value is not a list. */
+export function evaluatedListOperand(x: Expression): Expression {
+  if (!isFunction(x, 'List')) return x;
+  const value = x.evaluate();
+  return isFunction(value, 'List') ? value : x;
 }
 
 /**

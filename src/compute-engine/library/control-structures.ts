@@ -294,7 +294,11 @@ import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { recordOperands } from '../boxed-expression/operand-record.js';
-import { hasListingEffect } from '../boxed-expression/listed-element.js';
+import {
+  completelyListedOperand,
+  hasListingEffect,
+  listedRereadOperand,
+} from '../boxed-expression/listed-element.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
@@ -3457,8 +3461,10 @@ type MaskList = { value: Expression; cells: MaskCell[] };
  * symbolic `Which` PRODUCER (Solve validity guards, the conditional-value
  * adopters) keeps round-tripping unreduced.
  */
-function conditionCells(c: Expression): MaskList | undefined {
-  if (!isBroadcastableCollection(c)) return undefined;
+function conditionCells(condition: Expression): MaskList | undefined {
+  if (!isBroadcastableCollection(condition)) return undefined;
+  const c = completelyListedOperand(condition);
+  if (c === undefined) return undefined;
   if (!isWalkableFiniteCollection(c)) return undefined;
   const n = c.count;
   if (n === undefined || !Number.isFinite(n)) return undefined;
@@ -3571,7 +3577,13 @@ function evaluateElementwiseSelection(
       // cell, a collection whose length is not yet known — leaves the whole
       // expression inert (§3 gate), whatever its length: the gate must not
       // report a dimension error about a condition it never admitted.
-      if (isBroadcastableCollection(c) && c.count === Infinity)
+      // The finiteness is tested first: the count of a finite `Filter` is read
+      // by a walk, which would run the effects of its condition again.
+      if (
+        isBroadcastableCollection(c) &&
+        c.isFiniteCollection !== true &&
+        c.count === Infinity
+      )
         return broadcastLengthMismatch(ce, [...participants, c]);
       return undefined;
     }
@@ -3581,7 +3593,7 @@ function evaluateElementwiseSelection(
     // a condition whose type is a nested list (`conditionOperand()`).
     if (mask.cells.some((cell) => typeof cell !== 'string'))
       return ce.typeError(FLAT_MASK_TYPE, c.type, c);
-    participants.push(c);
+    participants.push(mask.value);
     selectors.push(mask);
     arms.push(arm);
     clauseOfArm.push(k);
@@ -3686,6 +3698,7 @@ function selectionArmCells(
   conds: ReadonlyArray<Expression>,
   value: Expression
 ): Expression[] | Expression | undefined {
+  value = listedRereadOperand(value, false);
   // A list-valued arm is a participant too: check its length before
   // materializing it, so an unbounded arm errors rather than hanging.
   const armMismatch = broadcastLengthMismatch(ce, [...conds, value]);
@@ -4535,6 +4548,7 @@ function evaluateRestriction(
   options: Partial<EvaluateOptions> & { engine: ComputeEngine },
   deferArm?: (hold: HoldArm) => void
 ): Expression {
+  if (isBroadcastableCollection(c)) c = listedRereadOperand(c, false);
   const held = (value: Expression) => ce._fn('If', [c, value]);
   if (c.isCollection && isWalkableFiniteCollection(c)) {
     const conds = Array.from(c.each()) as Expression[];

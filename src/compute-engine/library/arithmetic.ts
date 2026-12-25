@@ -62,7 +62,10 @@ import {
 } from '../boxed-expression/machine-broadcast.js';
 import { boxStoreElement } from '../boxed-expression/machine-number.js';
 import { isViewOverHeldEagerSource } from '../boxed-expression/boxed-function.js';
-import { isLiteralWithSequenceElement } from '../boxed-expression/listed-element.js';
+import {
+  isLiteralWithSequenceElement,
+  listedBroadcastOperands,
+} from '../boxed-expression/listed-element.js';
 import {
   runWithEvaluationEffects,
   withEvaluationEffects,
@@ -10464,9 +10467,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Divide'),
-      evaluate: ([num, den], { numericApproximation, engine, expression }) => {
+      evaluate: (ops, { numericApproximation, engine, expression }) => {
         // Non-lazy operator: operands arrive already evaluated by the
         // driver (`_computeValue` step 4) — do not re-evaluate them.
+        const [num, den] = listedBroadcastOperands(ops);
         const nonNumeric = nonNumericOperandError(
           engine!,
           [num, den],
@@ -21955,6 +21959,7 @@ function addEvaluatedOperands(
   > & { again?: ReadAgainForms }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
+  evaluated = listedBroadcastOperands(evaluated);
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
     'Add',
@@ -22191,6 +22196,7 @@ function mulEvaluatedOperands(
   }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
+  evaluated = listedBroadcastOperands(evaluated);
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
     'Multiply',

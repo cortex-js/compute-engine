@@ -223,6 +223,7 @@ import {
   hasListingEffect,
   listingCountUpperBound,
   listedBroadcastCells,
+  listedBroadcastOperands,
   listedHostArguments,
   producesKeyed,
   producesSet,
@@ -2318,8 +2319,8 @@ function applyLiteralMapped(
   const refusal = wholeBoundRefusal(fn, args, 'Apply', 1);
   if (refusal === 'hold') return ce._fn('Apply', [fn, ...args]);
   if (refusal !== undefined) return refusal;
-  args = args.slice(0, fixed);
   const mapped = (x: Expression, i: number) => literalArgumentMaps(sig, x, i);
+  args = listedBroadcastOperands(args.slice(0, fixed), mapped);
   // Two mapped collections of different lengths are
   // `incompatible-dimensions`, as on the named route (`zipLengthMismatch`,
   // `setupDeclaredBroadcast`).

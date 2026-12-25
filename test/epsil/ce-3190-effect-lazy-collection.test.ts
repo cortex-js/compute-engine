@@ -558,22 +558,22 @@ print(n)`)
   });
 });
 
-// A comparison reads its operands more than once: to find an absent cell, then
-// to compare the cells, and for each pair of a chain.
-describe('CE-4603: A COMPARISON OF A COLLECTION WITH AN EFFECT', () => {
-  const COUNT = `let n = 0
+const COUNT = `let n = 0
 function t(k) scope { n = n + 1
 n }
 `;
 
-  /** The value on the two routes, which must be the same. */
-  async function value(source: string): Promise<string> {
-    const sync = run(COUNT + source);
-    const later = await executeEpsilAsync(new ComputeEngine(), COUNT + source);
-    expect(later.value.toString()).toBe(sync);
-    return sync;
-  }
+/** The value on the two routes, which must be the same. */
+async function value(source: string): Promise<string> {
+  const sync = run(COUNT + source);
+  const later = await executeEpsilAsync(new ComputeEngine(), COUNT + source);
+  expect(later.value.toString()).toBe(sync);
+  return sync;
+}
 
+// A comparison reads its operands more than once: to find an absent cell, then
+// to compare the cells, and for each pair of a chain.
+describe('CE-4603: A COMPARISON OF A COLLECTION WITH AN EFFECT', () => {
   test.each([
     // The witnesses.
     ['[t(k) for k in 1..3] == [1, 2, 3]', '(True, 3)'],
@@ -658,6 +658,108 @@ let b = [next(g) for k in 1..4] == [1, 3, 7, 15]
     ce.assign('ys', ce.expr(['Map', 't', ['List', 1, 2, 3]]));
     const same = ce.expr(['Equal', 'ys', ['List', 1, 2, 3]]).evaluate();
     expect(same.toString()).toBe('True');
+    expect(ce.expr('n').evaluate().toString()).toBe('3');
+  });
+});
+
+// An element-wise application reads the length of its operands, then their
+// elements. Each read of a `filter` calls its function again.
+describe('CE-4819: AN ELEMENT-WISE APPLICATION OVER A FILTER WITH AN EFFECT', () => {
+  const F = 'filter(1..3, k => t(k) > 1)';
+  const U = 'filter([x, 1], k => do { t(k); k > 0 })';
+
+  // The programs of the issue, as written, then the counter.
+  test.each([
+    [`abs(${F})`, '[2,3]'],
+    [`-${F}`, '[-2,-3]'],
+    [`sin(${F})`, '[sin(2),sin(3)]'],
+    [`${F} + 1`, '[3,4]'],
+  ])('%s', async (expr, expected) => {
+    const ce = new ComputeEngine();
+    expect(run(COUNT + expr, ce)).toBe(expected);
+    expect(ce.expr('n').evaluate().toString()).toBe('3');
+    const later = new ComputeEngine();
+    const result = await executeEpsilAsync(later, COUNT + expr);
+    expect(result.value.toString()).toBe(expected);
+    expect(later.expr('n').evaluate().toString()).toBe('3');
+  });
+
+  // The condition is not decided for `x`, so the length is not known.
+  test.each([
+    [`${U} + [5, 6]`, /^Map\([^]*, \[5,6\]\)$/],
+    [`${U} * [5, 6]`, /^Map\([^]*, \[5,6\]\)$/],
+    // The other filter is listed.
+    [`${F} + ${U}`, /^Map\([^]*, \[2,3\], Filter\(/],
+    [`if map(k => k > 0, ${U}) { 1 } else { 2 }`, /^If\(Map\(/],
+  ])('not decided: %s', async (expr, expected) => {
+    expect(await value(expr)).toMatch(expected);
+  });
+
+  test('a later condition that is not decided is computed once', async () => {
+    const mask = 'filter([true, x > 0], k => t(k) > 0)';
+    const source = `if [false, false] { 1 } else if ${mask} { 2 } else { 3 }\nn`;
+    expect(await value(source)).toBe('2');
+  });
+
+  test.each([
+    [`2 * ${F}`, '([4,6], 3)'],
+    [`${F} / 2`, '([1,3/2], 3)'],
+    [`${F}^2`, '([4,9], 3)'],
+    [`${F} + [10, 20]`, '([12,23], 3)'],
+    [`${F} + [1, 2, 3]`, '(Error("incompatible-dimensions", "2 vs 3"), 3)'],
+    [`-(${F} + 1)`, '([-3,-4], 3)'],
+    // Under `N`.
+    [`N(${F} / 3)`, '([0.666666666666666666667,1], 3)'],
+    [`N(floor(${F} + 1/2))`, '([2,3], 3)'],
+    // No element, and an element that the condition does not decide.
+    ['abs(filter(1..3, k => t(k) > 5))', '([], 3)'],
+    ['abs(filter([x, 1], k => do { t(k); k > 0 }))', '([1], 2)'],
+    // The other operands are evaluated before the filter.
+    [`${F} + n`, '([2,3], 3)'],
+    [`[n + 1, n + 2] + ${F}`, '([3,5], 3)'],
+    [`[n + 1, n + 2]^${F}`, '([1,8], 3)'],
+    // The elements of a map are computed in step with the others.
+    ['map(t, [1, 2]) + map(t, [1, 2])', '([3,7], 4)'],
+    [`${F} + map(t, [1, 2])`, '([6,8], 5)'],
+    // The other collections whose length is read by a walk.
+    ['takeWhile(1..3, k => t(k) < 3) + 1', '([2,3], 3)'],
+    ['abs(dropWhile(1..3, k => t(k) < 2))', '([2,3], 2)'],
+    ['dedup(map(k => floor(t(k) / 2), 1..4)) + 1', '([1,2,3], 4)'],
+    ['[t(k) for k in 1..3 if t(k) > 1] + 1', '([4,6], 5)'],
+    [`abs(map(x => x + 1, ${F}))`, '([3,4], 3)'],
+    [`abs(reverse(${F}))`, '([3,2], 3)'],
+    [`join(${F}, [9]) + 1`, '([3,4,10], 3)'],
+    // The filter is the value of a call.
+    [`do { let g = () => ${F}; g() + 1 }`, '([3,4], 3)'],
+    [`do { let g = () => ${F}; 2 * g() }`, '([4,6], 3)'],
+    [`do { let g = () => ${F}; abs(g()) }`, '([2,3], 3)'],
+    // Points.
+    [`(1, 2) * ${F}`, '([(2, 4),(3, 6)], 3)'],
+    [`(1, 2) / ${F}`, '([(1/2, 1),(1/3, 2/3)], 3)'],
+    [`pointList(${F}, 1)`, '([(2, 1),(3, 1)], 3)'],
+    // A parameter that maps.
+    [
+      `do { function g(q: broadcastable<number>) { q + 1 }; g(${F}) }`,
+      '([3,4], 3)',
+    ],
+    [`((q: broadcastable<number>) => q + 1)(${F})`, '([3,4], 3)'],
+    // A list of conditions, and a list that it selects from.
+    [`if map(k => k > 2, ${F}) { 1 } else { 2 }`, '([2,1], 3)'],
+    [`if map(k => k > 2, ${F}) { 1 }`, '([NaN,1], 3)'],
+    [`if [true, false] { ${F} } else { 0 }`, '([2,0], 3)'],
+  ])('%s', async (expr, expected) => {
+    expect(await value(`let r = ${expr}\n(r, n)`)).toBe(expected);
+  });
+
+  test('a filter that the host assigned', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+    ce.assign(
+      'ys',
+      ce.expr(['Filter', ['Range', 1, 3], keep] as MathJsonExpression)
+    );
+    expect(ce.expr(['Add', 'ys', 1]).evaluate().toString()).toBe('[3,4]');
     expect(ce.expr('n').evaluate().toString()).toBe('3');
   });
 });

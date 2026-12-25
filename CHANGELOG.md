@@ -72,6 +72,19 @@
 
 ### Resolved Issues
 
+- **Arithmetic or a function such as `abs` on a filtered list whose condition
+  changes a variable computes each element once** (CE-4819). With a function `t`
+  that adds 1 to a counter and gives the counter,
+  `abs(filter(1..3, k => t(k) > 1))` was `[1, 2, 3]` and is now `[2, 3]`, and
+  `filter(1..3, k => t(k) > 1) + [10, 20]` was an `incompatible-dimensions` error
+  and is now `[12, 23]`. The same applies to `takeWhile`, `dropWhile`, `dedup`,
+  a comprehension with a condition and a view of one of them, to an argument of a
+  `broadcastable<T>` parameter, to `pointList`, and to a list of conditions in an
+  `if`. Two cases are not covered: a list over a source of more than
+  `maxCollectionSize` elements, and a `map` over the call of a function that
+  changes a variable, as in `map(x => x + 1, g()) + 1`. Write `listFrom(…)` around
+  the operand: `listFrom(map(x => x + 1, g())) + 1`.
+
 - **The warning for a call of a type with no constructor recommends a
   declaration that is accepted** (CE-4713). After
   `type R = record{v: list<integer>}`, the warning `type-not-callable` for

@@ -213,8 +213,10 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
+  evaluatedListOperand,
   hasLazyEffect,
   listedBroadcastCells,
+  listedBroadcastOperands,
   listedComparisonOperands,
   listedHostArguments,
   listingDepth,
@@ -11652,22 +11654,24 @@ export class BoxedFunction
     // collections. The cells are read by position, and each such read of a
     // `Filter` would compute the elements from the first one again. The elements
     // of a list literal are not evaluated yet, and they are evaluated first, so
-    // that they do not read a variable that the listing changes.
+    // that they do not read a variable that the listing changes. Another
+    // operator lists only the operands whose count is read by such a walk
+    // (`listedBroadcastOperands()`).
     if (
       COMPARISON_OPERATORS.has(this.operator) &&
       this._isBoundToLibraryDefinition() &&
       bops.some(hasLazyEffect)
     ) {
-      const evaluated = bops.map((x) => {
-        if (!isFunction(x, 'List')) return x;
-        const value = x.evaluate();
-        return isFunction(value, 'List') ? value : x;
-      });
-      const listed = listedComparisonOperands(evaluated);
+      const listed = listedComparisonOperands(bops.map(evaluatedListOperand));
       if (listed.isUndecided)
         return { result: this._withSameBinding(bops), evaluate: false };
       bops = listed.values;
-    }
+    } else
+      bops = listedBroadcastOperands(
+        bops,
+        isBroadcastableCollection,
+        (i) => !isValueRole(roles, i)
+      );
     // An integer power of a square matrix is the matrix power, not the
     // element-wise power. See `squareMatrixPower()`.
     if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
@@ -11848,6 +11852,13 @@ export class BoxedFunction
           return hasAsyncOnlyApplication(exact, true) ? x : exact;
         });
     }
+
+    // As in step 2.
+    tail = listedBroadcastOperands(
+      tail,
+      isBroadcastableCollection,
+      (i) => !isValueRole(def.operandRoles(original), i)
+    );
 
     const numericApproximation = options?.numericApproximation ?? false;
     // An operand that only became a square matrix at evaluation
@@ -23539,6 +23550,7 @@ function setupDeclaredBroadcast(
   if (refusal === 'hold') return { value: ce.function(operator, ops) };
   if (refusal !== undefined) return { value: refusal };
 
+  ops = listedBroadcastOperands(ops, (_x, i) => mask[i]);
   const mapped = ops.filter((_, i) => mask[i]);
   // Strict length policy, over the MAPPED slots only: a collection bound whole
   // at a non-mapped slot is not a broadcast participant and must not mismatch.

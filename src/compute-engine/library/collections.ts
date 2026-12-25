@@ -431,6 +431,7 @@ import {
   hasConstantTimeCount,
   hasLazyEffect,
   holdsAsyncOnlyOperator,
+  listedBroadcastOperands,
   listedElement,
   listedLiteralElements,
   listedRereadOperand,
@@ -15875,6 +15876,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           ops[pointIndex]
         );
       }
+      ops = listedBroadcastOperands(ops);
       const isListComponent = (op: Expression): boolean =>
         isFiniteBroadcastParticipant(op);
       // A component whose length is NOT YET KNOWN — a view over `Range(0, n)`

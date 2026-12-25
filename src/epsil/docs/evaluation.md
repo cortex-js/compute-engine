@@ -606,6 +606,19 @@ let same = [bump(k) for k in 1..3] == [1, 2, 3]
 // ➔ (true, 3)
 ```
 
+Arithmetic, and a function such as `abs` that applies to each element, lists an
+operand with an effect when only its elements give its length: a `filter`, a
+`takeWhile`, a comprehension with a condition. The elements of any other operand
+are computed in step, one of each operand at a time:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let kept = filter(1..3, k => bump(k) > 1) + 1
+(kept, c)
+// ➔ ([3, 4], 3)
+```
+
 Each element of a comprehension is a computation of its own, also when it
 is a collection that reads no index:
 
