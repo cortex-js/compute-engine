@@ -544,6 +544,11 @@ once when no value of `x` gives a matrix: rows of different lengths, a cell
 that is a string, a number beside a row and, for a power, an absent cell. A list
 such as `[[x, x], [2, 3, 4]]` still waits, because its first row is itself a
 matrix when `x` is a list.
+The same rule applies to a row that is a list by its type and has no value, as
+in `[v, v]` with `v: list<number>`: the product with a vector or a matrix, and
+the integer power, stay as written until `v` has a value
+(`hasRowsWithoutValue()`). `simplify()` does not read the value of a variable,
+so it keeps such a product also when `v` has a value.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

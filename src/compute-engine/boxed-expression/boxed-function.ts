@@ -418,12 +418,14 @@ import { mayBeMatrixValued, typeMayHoldMatrix } from './matrix-operand.js';
 import {
   callCellsShape,
   hasCellsOfUnknownRank,
+  hasRowsWithoutValue,
   mayBeRow,
 } from './call-cells.js';
 import {
   candidateShape,
   isCollectionOfNumericRows,
   isMatrixProductOfValues,
+  rankFromRowTypes,
   lazyMatrixAsList,
   listOfLazyRowsRank,
 } from './tensor-view.js';
@@ -14692,8 +14694,9 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
 /** Whether `x` is a list with a row written as a list, or with elements that
  * can all be rows (`[p, q]` with `p` and `q` declared `any`), at most two axes,
  * and a cell whose value tells whether the list is a matrix
- * (`hasCellsOfUnknownRank()`). A list with an absent cell is excluded: its
- * power applies to each entry, whatever the value of the other cells. */
+ * (`hasCellsOfUnknownRank()`), or a row that is a vector by its type and has no
+ * value yet (`hasRowsWithoutValue()`). A list with an absent cell is excluded:
+ * its power applies to each entry, whatever the value of the other cells. */
 function mayBecomeMatrix(x: Expression): boolean {
   return (
     isFunction(x, 'List') &&
@@ -14705,7 +14708,8 @@ function mayBecomeMatrix(x: Expression): boolean {
           (cell) => isFunction(cell, 'List') || isSymbol(cell, 'Missing')
         )
     ) &&
-    hasCellsOfUnknownRank(x)
+    (hasCellsOfUnknownRank(x) ||
+      (rankFromRowTypes(x) === 2 && hasRowsWithoutValue(x)))
   );
 }
 
@@ -14849,7 +14853,8 @@ function squareMatrixPower(
     }
     if (shape !== 'square' && shape !== 'non-square') {
       // `[[w, 1], [2, 3]]` with `w: any` that has no value is a matrix only if
-      // `w` is a number: the power stays as it is until `w` has a value, as a
+      // `w` is a number, and `[v, v]` with `v: list<number>` only if `v` has two
+      // elements: the power stays as it is until the symbol has a value, as a
       // product does (`mulTensors()`), unless the exponent is known not to
       // give a matrix power. A list of matrices is not concerned: its power
       // applies to each matrix.

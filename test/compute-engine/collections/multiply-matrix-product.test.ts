@@ -1889,3 +1889,139 @@ describe('a matrix with a cell of unknown type (CE-4337)', () => {
     expect((await e.evaluateAsync()).toString()).toBe('[[51,10],[20,11]]');
   });
 });
+
+describe('a matrix whose rows are variables (CE-4683)', () => {
+  const M: MathJsonExpression = ['List', ['List', 5, 1], ['List', 2, 3]];
+  const VV: MathJsonExpression = ['List', 'v', 'v'];
+  const V: MathJsonExpression = ['List', 3, 4];
+
+  it('simplify() keeps the matrix product: the program of the issue', () => {
+    const ce = new ComputeEngine();
+    ce.assign('v', ce.box(['List', 3, 4]));
+    const e = ce.box([
+      'Multiply',
+      ['List', 'v', 'v'],
+      ['List', ['List', 5, 1], ['List', 2, 3]],
+    ]);
+    expect(e.evaluate().toString()).toBe('[[23,15],[23,15]]');
+    expect(e.simplify().evaluate().toString()).toBe('[[23,15],[23,15]]');
+    // The simplified product follows a later value of the variable.
+    const s = e.simplify();
+    ce.assign('v', ce.box(['List', 1, 2]));
+    expect(s.evaluate().toString()).toBe('[[9,7],[9,7]]');
+  });
+
+  const CASES: [MathJsonExpression, string][] = [
+    [['Multiply', VV, M], '[[23,15],[23,15]]'],
+    [['Multiply', M, VV], '[[18,24],[15,20]]'],
+    [['Multiply', VV, VV], '[[21,28],[21,28]]'],
+    [['Multiply', VV, ['List', 5, 6]], '[39,39]'],
+    [['Multiply', ['List', 5, 6], VV], '[33,44]'],
+    [['Multiply', VV, ['Range', 1, 2]], '[11,11]'],
+    [['Multiply', ['List', 'v', ['List', 1, 2]], M], '[[23,15],[9,7]]'],
+    [['Multiply', ['List', ['List', 1, 2], 'v'], M], '[[9,7],[23,15]]'],
+    [
+      ['Multiply', ['List', ['Multiply', 2, 'v'], ['Add', 'v', 1]], M],
+      '[[46,30],[30,19]]',
+    ],
+    [['Multiply', VV, M, M], '[[145,68],[145,68]]'],
+    // Tensors of rank 3: the matrix product of each pair of matrices.
+    [
+      ['Multiply', ['List', VV, VV], ['List', VV, VV]],
+      '[[[21,28],[21,28]],[[21,28],[21,28]]]',
+    ],
+    // An element that is not a row: the product of each entry.
+    [['Multiply', ['List', 'v', 7], M], '[[15,4],[14,21]]'],
+    [['Power', VV, 2], '[[21,28],[21,28]]'],
+  ];
+
+  describe.each([undefined, 'list<number>', 'vector<2>', 'list'])(
+    'v declared %s',
+    (type) => {
+      it.each(CASES)('%j', (body, expected) => {
+        const ce = new ComputeEngine();
+        if (type !== undefined) ce.declare('v', type);
+        ce.assign('v', ce.box(V));
+        const e = ce.box(body);
+        expect(e.evaluate().toString()).toBe(expected);
+        expect(e.simplify().evaluate().toString()).toBe(expected);
+      });
+    }
+  );
+
+  it.each(CASES)('evaluated before v has a value: %j', (body, expected) => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    const e = ce.box(body);
+    const early = [e.evaluate(), e.simplify(), e.N()];
+    ce.assign('v', ce.box(V));
+    for (const x of early) expect(x.evaluate().toString()).toBe(expected);
+  });
+
+  it('rows written with different lengths: each entry is computed', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    const ragged = ['List', ['List', 1, 2], ['List', 3], 'v'] as const;
+    const product = ce.box(['Multiply', ragged, ['List', 2, 3, 4]]).evaluate();
+    expect(product.toString()).toBe('[[2,4],[9],4v]');
+    const power = ce.box(['Power', ragged, 2]).evaluate();
+    expect(power.toString()).toBe('[[1,4],[9],v^2]');
+  });
+
+  it('endless rows are values: each entry is computed', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    const N: MathJsonExpression = ['Range', 1, 'PositiveInfinity'];
+    const at = (x: MathJsonExpression) =>
+      ce.box(['At', x, 1, 2]).evaluate().toString();
+    expect(at(['Multiply', ['List', N, N], ['List', 5, 6]])).toBe('10');
+    expect(at(['Multiply', ['List', N, 'v'], ['List', 5, 6]])).toBe('10');
+    expect(at(['Power', ['List', N, N], 2])).toBe('4');
+  });
+
+  it('rows read from a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.assign('m', ce.box(M));
+    const e = ce.box(['Multiply', ['List', ['At', 'm', 2], ['At', 'm', 1]], M]);
+    expect(e.evaluate().toString()).toBe('[[16,11],[27,8]]');
+    expect(e.simplify().evaluate().toString()).toBe('[[16,11],[27,8]]');
+  });
+
+  it('a row that is a parameter', () => {
+    const ce = new ComputeEngine();
+    const product = ['Multiply', ['List', 'r', 'r'], M] as const;
+    const e = ce.box([
+      'Apply',
+      ['Function', product, ['Typed', 'r', "'list<number>'"]],
+      V,
+    ]);
+    expect(e.simplify().evaluate().toString()).toBe('[[23,15],[23,15]]');
+  });
+
+  it('an untyped row beside a list, in each factor', () => {
+    const ce = new ComputeEngine();
+    const m = ['List', 'x', ['List', 3, 4]] as const;
+    const e = ce.box([
+      'Apply',
+      ['Function', ['Multiply', m, m], ['Typed', 'x', "'any'"]],
+      ['List', 1, 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('[[7,10],[15,22]]');
+    expect(e.simplify().evaluate().toString()).toBe('[[7,10],[15,22]]');
+  });
+
+  it('the product with a list of numbers held by variables is computed', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 3);
+    ce.assign('b', 4);
+    const e = ce.box(['Multiply', ['List', 'a', 'b'], ['List', 5, 6]]);
+    expect(e.simplify().toString()).toBe('[5a,6b]');
+  });
+
+  it('a list of lists of points is multiplied entry by entry', () => {
+    const ce = new ComputeEngine();
+    ce.declare('p', 'list<tuple<number, number>>');
+    const e = ce.box(['Multiply', ['List', 'p', 'p'], M]);
+    expect(e.simplify().toString()).toBe('[p * [5,1],p * [2,3]]');
+  });
+});

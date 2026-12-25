@@ -41,6 +41,12 @@
   `RotateRight`, `Insert`, `DeleteAt` or `ReplaceAt` over a list with a failed
   element was `unknown`. It is now the type that the other views give.
 
+- **The product of `[v, v]` with a vector or a matrix, and its integer power,
+  stay as written while `v` is declared as a list and has no value** (CE-4683).
+  With `v: list<number>`, `[v, v] * [[5, 1], [2, 3]]` was
+  `[v * [5,1], v * [2,3]]`, which has another value than the matrix product once
+  `v` is assigned. `evaluate()` now gives the product as written.
+
 ### Performance
 
 - **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
@@ -48,6 +54,13 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **`simplify()` of the product of a matrix whose rows are variables keeps the
+  matrix product** (CE-4683). With `v` equal to `[3, 4]`, `simplify()` of
+  `[v, v] * [[5, 1], [2, 3]]` multiplied row by row, and had the value
+  `[[15,4],[6,12]]`. The value is now `[[23,15],[23,15]]`, as with `evaluate()`.
+  The same applies to `[v, v] * [v, v]`, to `[v, v] * [5, 6]`, and to rows such
+  as `2v` or `m[1]`.
 
 - **A count with a condition that gives an error is that error in a structured
   Epsil program** (CE-4649), as in the interpreter. With

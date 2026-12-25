@@ -23,7 +23,11 @@ import {
   packTensor,
   tensorCellExpression,
 } from './tensor-view.js';
-import { computeWithCallCells, hasCellsOfUnknownRank } from './call-cells.js';
+import {
+  computeWithCallCells,
+  hasCellsOfUnknownRank,
+  hasRowsWithoutValue,
+} from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
 import {
   bigFloatBroadcast,
@@ -5589,8 +5593,12 @@ function mulTensors(
     if (product) return product;
     // `[[x, 1], [2, 3]]` with `x` an untyped parameter is a matrix only if
     // `x` is a number: the product stays as written until `x` has a value.
+    // So does the product of `[v, v]` with `v` a list that has no value here:
+    // the broadcast would multiply each row.
     // Under `.N()`, its factors are rounded.
-    if (evaluated.some(hasCellsOfUnknownRank))
+    if (
+      evaluated.some((x) => hasCellsOfUnknownRank(x) || hasRowsWithoutValue(x))
+    )
       return libraryFn(
         ce,
         'Multiply',
