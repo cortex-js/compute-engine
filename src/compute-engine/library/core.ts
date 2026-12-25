@@ -9098,7 +9098,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       signature: '(head: any, argument: any, postfixes: any*) -> unknown',
       parameters: [
         { description: 'A function or a factor.', sample: 'x => x + 1' },
-        { description: 'The argument, or the other factor.', sample: '2' },
+        {
+          description:
+            'The argument, or the other factor. A `Sequence` holds several arguments: in the product, they are the group `(x, y)`, a tuple or a list of points.',
+          sample: '2',
+        },
         {
           description:
             'An exponent, or the symbol of a postfix operator such as `Factorial` or `Transpose`, which applies to the call or to the other factor.',

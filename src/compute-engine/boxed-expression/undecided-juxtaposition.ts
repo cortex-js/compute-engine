@@ -15,7 +15,9 @@ import { isFunction, isSymbol } from './type-guards.js';
 // The juxtaposition `f(x)` whose reading is not known before the evaluation:
 // a call when `f` is a function, a product when it is not. It is kept as
 // `CallOrMultiply(f, x, …postfixes)`. `undecidedJuxtaposition()`
-// (`invisible-operator.ts`) makes it.
+// (`invisible-operator.ts`) makes it. The list of several arguments of
+// `h_2(3, 4)` is one operand, `Sequence(3, 4)`: the operands after it are the
+// postfixes.
 
 const FUNCTION_TYPE = new BoxedType('function');
 
@@ -67,6 +69,12 @@ export function isUndecidedJuxtaposition(x: Expression): boolean {
   );
 }
 
+/** The arguments that the second operand of an undecided juxtaposition
+ * holds. */
+export function heldArguments(arg: Expression): ReadonlyArray<Expression> {
+  return isFunction(arg, 'Sequence') ? arg.ops : [arg];
+}
+
 /** Whether `head` is a function now. A name is read in the current scope, as
  * the call of the name is. */
 function isFunctionNow(head: Expression): boolean {
@@ -83,7 +91,8 @@ function isFunctionNow(head: Expression): boolean {
 /**
  * The call or the product that the operands `ops` of an undecided
  * juxtaposition stand for now: a call when the head is a function (`isCall`),
- * and a product otherwise.
+ * and a product otherwise. A list of several arguments is a group in
+ * parentheses in the product.
  */
 export function decidedJuxtaposition(
   ce: ComputeEngine,
@@ -98,11 +107,23 @@ export function decidedJuxtaposition(
         ? ce.function('Power', [y, postfix])
         : ce.function(name, [y]);
     }, x);
-  if (!isCall) return ce.function('Multiply', [head, withPostfixes(arg)]);
+  const args = heldArguments(arg);
+  if (!isCall) {
+    // The group in parentheses, as in `h(2)(3, 4)`: a tuple, or a list of
+    // points when a coordinate is a list.
+    const factor =
+      args.length > 1
+        ? ce.function('Delimiter', [
+            ce.function('Sequence', args, { form: 'raw' }),
+            ce.string('(,)'),
+          ])
+        : arg;
+    return ce.function('Multiply', [head, withPostfixes(factor)]);
+  }
   return withPostfixes(
     isSymbol(head)
-      ? ce.function(head.symbol, [arg])
-      : ce.function('Apply', [head, arg])
+      ? ce.function(head.symbol, args)
+      : ce.function('Apply', [head, ...args])
   );
 }
 

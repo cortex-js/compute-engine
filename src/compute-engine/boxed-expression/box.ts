@@ -4432,11 +4432,16 @@ function makeCanonicalFunctionCore(
             ],
             { metadata, scope }
           );
-        if (reading === 'undecided' && args.length === 1)
-          return ce.function('CallOrMultiply', [head, args[0]], {
+        if (reading === 'undecided') {
+          const argument =
+            args.length === 1
+              ? args[0]
+              : ce.function('Sequence', args, { form: 'raw' });
+          return ce.function('CallOrMultiply', [head, argument], {
             metadata,
             scope,
           });
+        }
         ops = [head, ...args];
       }
     }

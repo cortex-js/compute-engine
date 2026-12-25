@@ -92,6 +92,13 @@
 
 ### Resolved Issues
 
+- **Several values in parentheses after a subscript on a function are no longer
+  ignored when the type of the function does not tell what it returns**
+  (CE-4475). With `h` declared with the signature `(integer) -> any` and an
+  `evaluate` handler that returns `n + 3`, `h_2(3, 4)` was `5`. It is now
+  `(15, 20)`, as `h(2)(3, 4)` is. When the value of `h(2)` is a function, the
+  values are still its arguments.
+
 - **`+=` and `-=` with arithmetic on a local variable or a parameter store
   a list of numbers, and `print` writes every element** (CE-4665).
   With `let t = zeros(110)` and

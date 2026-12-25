@@ -863,6 +863,72 @@ describe('a group after a subscript on a function', () => {
     );
   });
 
+  // CE-4475
+  test('a group of several values after a function of type any', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', '(integer) -> any');
+    ce.assign('h', ce.parse('n \\mapsto n+3'));
+    expect(value(ce, 'h_2(3,4)')).toBe('(15, 20)');
+    expect(value(ce, 'h(2)(3,4)')).toBe('(15, 20)');
+  });
+
+  // CE-4475. In the witness above, the type of `h(2)` is read from the body of
+  // `h`. Here nothing tells it before the evaluation.
+  test('several values are decided by the evaluation', async () => {
+    const host = new ComputeEngine();
+    host.declare('h', {
+      signature: '(integer) -> any',
+      evaluate: ([n]) => n.add(3),
+    });
+    const cases = new ComputeEngine();
+    cases.declare('h', '(integer) -> any');
+    cases.assign(
+      'h',
+      cases.parse(
+        'n \\mapsto \\begin{cases} (x,y) \\mapsto x+10y & n<2 \\\\ 5 & n>1 \\end{cases}'
+      )
+    );
+    for (const ce of [host, cases]) {
+      for (const [latex, expected] of [
+        ['@(3,4)', '(15, 20)'],
+        ['@ (3,4)', '(15, 20)'],
+        ['-2@(3,4)', '(-30, -40)'],
+        ['@(3,4)(2)', '(30, 40)'],
+        ['@((3,4))', '(15, 20)'],
+        ['@(1,(2,3))', '(5, (10, 15))'],
+        ['@(x,y)', '(5x, 5y)'],
+        // A coordinate that is a list makes a list of points.
+        ['@([1,2],3)', '[(5, 15),(10, 15)]'],
+        ['@(3,[1,2])(2)', '[(30, 10),(30, 20)]'],
+        ['\\sum_{k=2}^{3} @(k,4)', '(25, 40)'],
+      ])
+        for (const head of ['h_2', 'h(2)'])
+          expect([latex, head, value(ce, latex.replaceAll('@', head))]).toEqual(
+            [latex, head, expected]
+          );
+      const expr = ce.parse('h_2(x,y)');
+      expect(expr.latex).toBe('h_{2}(x,y)');
+      expect(ce.parse(expr.latex).isSame(expr)).toBe(true);
+      expect(ce.box(expr.json).isSame(expr)).toBe(true);
+      expect(expr.subs({ x: 3, y: 4 }).evaluate().toString()).toBe('(15, 20)');
+      expect((await expr.evaluateAsync()).toString()).toBe('(5x, 5y)');
+      expect(
+        ce
+          .box(['Apply', ['Subscript', 'h', 2], 3, 4])
+          .evaluate()
+          .toString()
+      ).toBe('(15, 20)');
+    }
+    // A power or a factorial belongs to the group: a tuple has none.
+    expect(host.parse('h_2(3,4)^2').evaluate().isValid).toBe(false);
+    expect(host.parse('h_2(3,4)!').evaluate().isValid).toBe(false);
+    // The value of `h_1` is a function: the values are its arguments.
+    expect(value(cases, 'h_1(3,4)')).toBe('43');
+    expect(value(cases, 'h_1(3,4)^2')).toBe('1849');
+    expect(value(cases, '\\frac{d}{dx} h_1(x,4)')).toBe('1');
+    expect(value(cases, 'h_1(x,y)')).toBe('x + 10y');
+  });
+
   // The parser looped forever: `!=` is not a factorial.
   test('a power or a factorial of the group before `!=`', () => {
     const f = engine('f', 'n \\mapsto n+10');

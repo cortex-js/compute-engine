@@ -1241,8 +1241,9 @@ function undecidedJuxtaposition(
 }
 
 /** `CallOrMultiply(head, argument, …postfixes)` for the argument list `rhs`
- * and its postfixes, or the call that `call` makes when the list does not have
- * exactly one argument. */
+ * and its postfixes. Several arguments after a computed head are held as one
+ * `Sequence`. The answer is the call that `call` makes when the list has no
+ * argument, or when it has several and the head is a name. */
 function heldWithPostfixes(
   ce: ComputeEngine,
   head: Expression,
@@ -1258,9 +1259,11 @@ function heldWithPostfixes(
     list = list.op1;
   }
   const args = delimitedArguments(list);
-  if (args.length !== 1)
+  if (args.length === 0 || (args.length > 1 && isSymbol(head)))
     return applyThroughPostfix(ce, rhs, call, isGroupPostfix);
-  return heldJuxtaposition(ce, [head, args[0].canonical, ...postfixes]);
+  const argument =
+    args.length === 1 ? args[0].canonical : ce.function('Sequence', args);
+  return heldJuxtaposition(ce, [head, argument, ...postfixes]);
 }
 
 /**
