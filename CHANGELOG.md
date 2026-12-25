@@ -92,6 +92,21 @@
 
 ### Resolved Issues
 
+- **Printing a collection operator over a function call no longer calls the
+  function or loses the order** (CE-4557). With `h` declared `() -> any` and
+  giving `[3, 1, 2]`, `["Join", ["h"], ["List", 4]]` printed as
+  `Set(1, 2, 3, 4)` and now prints as `Join(h(), [4])`; its value is still
+  `[3,1,2,4]`. The same applies to `Append`, `Insert`, `DeleteAt`, `ReplaceAt`,
+  `Filter`, `Partition` and `SlidingWindow`, to `[i + 1 for i in h()]`, and to a
+  nested call such as `Reverse(Rest(h()))`. Printing still calls `h` where the
+  value of the expression keeps the call: in the other parts of a comprehension,
+  such as `[i + 1 for i in Rest(h())]`, and, when `h` is declared to return a
+  list, in an operator such as `Map`, `Filter`, `Scan` or `Dedup` over a nested
+  call, such as `Dedup(Rest(h()))`.
+  The value of `Map`, `Filter` or `Dedup` over such a `Join` also keeps the
+  order: `map(x => x + 1, join(h(), [9]))` was `Set(2, 3, 4, 10)` and is now
+  `[4,2,3,10]`.
+
 - **A slot that is called as a function is replaced with the function that is
   given to it** (CE-4543). `map(_(4), [sqrt, cos])` was `[_(4),_(4)]` and is now
   `[2,cos(4)]`, and `sin |> integrate(_(t), (t, 0, 1))` stayed unevaluated and is

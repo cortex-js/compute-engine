@@ -192,9 +192,20 @@ is. The display preview (`toString()`, the `latex` getter, `toLatex()` without
 a `materialization` option) does not evaluate an operand of a view that is not
 a collection value yet: an unevaluated view over such an operand prints as
 written (`\mathrm{Reverse}(t[1])`, `\mathrm{Join}(\mathrm{src}(1), [4])`), and
-its value prints after an evaluation. The implementation is
-`heldEagerSources()`, `materializesAfterOperands()` and
-`previewHoldsEagerOperand()` in `boxed-expression/boxed-function.ts`.
+its value prints after an evaluation. At a source slot, the operand can have any
+type: with `h` declared `() -> any`, `Join(h(), [4])` prints as written. At
+another slot, only an operand typed as a collection counts: `Range(1, f(2))`
+with `f(2)` typed `any` prints its elements. The source of a nested view counts
+too (`Reverse(Rest(h()))`), except where the evaluation keeps the call in its
+value, because the preview is how that value prints. This is the case of a view
+nested in a lazy operator when its source is typed as a collection
+(`Dedup(Rest(h()))` with `h` declared `() -> list`), of an operand of a lazy
+operator that is not a source (the initial value of `Scan`), and of every call in
+a comprehension other than one that is itself the collection of the first clause.
+The implementation is
+`heldEagerSources()`, `materializesAfterOperands()`,
+`previewHoldsEagerOperand()` and `hasUnsettledPreviewSource()` in
+`boxed-expression/boxed-function.ts`.
 
 A cell of a mutable array, a field of an object and an argument of an evaluated
 call of a type with no constructor (`R(…)` after `type R = record{…}`) hold the

@@ -26491,9 +26491,10 @@ function pairsSourceOfUnknownPositions(
  * unevaluated. Evaluated once, the source has its value, and a value that is
  * not a collection is an `incompatible-type` error
  * (`settleHeldEagerSources()`). An operand at another slot (the initial
- * value of `Scan`) is not a source. For any other lazy view (`Rest`, `Take`,
- * `Reverse`, `Join`, `Sort`, ...), the slot must be a collection slot in
- * each arm of its signature (`viewSourceSlot()`):
+ * value of `Scan`) is not a source. Each operand of a `Join` is one:
+ * `Map(f, Join(h(), [4]))`, with `h` declared `() -> any`, was a set. For any
+ * other lazy view (`Rest`, `Take`, `Sort`, ...), the slot must be a
+ * collection slot in each arm of its signature (`viewSourceSlot()`):
  * `Sum(Rest(u + v))` reads the value of the view, `Rest([4, 6])`, and a
  * value of `u + v` that is not a collection is the `incompatible-type` error
  * of the view. (CE-2333)
@@ -26503,15 +26504,29 @@ function isHeldSourceOfView(
   op: Expression,
   index: number
 ): boolean {
-  if (!isHeldEagerSource(op)) return false;
-  if (isTypedAsCollection(op)) return true;
+  return (
+    isHeldEagerSource(op) &&
+    (isTypedAsCollection(op) || isSourceSlotOfView(view, op, index))
+  );
+}
+
+/** Whether operand `index` of the lazy view `view`, `op`, is at a slot that
+ * the view reads as a collection, see `isHeldSourceOfView()`. */
+function isSourceSlotOfView(
+  view: Expression & FunctionInterface,
+  op: Expression,
+  index: number
+): boolean {
   // Reverse also accepts an ordering. Only its collection overload is
   // a view, so it still needs to settle a held source such as u + v.
   if (view.operator === 'Reverse' && index === 0)
     return !op.type.matches('expression<By>');
+  // Each operand of a join is a collection to join. Its slots also accept a
+  // tuple or a character, so `viewSourceSlot()` does not see them.
+  if (view.operator === 'Join' || view.operator === 'ListJoin') return true;
   const def = view.operatorDefinition;
   if (def === undefined) return false;
-  // Any other lazy view (`Rest`, `Take`, `Reverse`, `Join`, `Sort`, ...):
+  // Any other lazy view (`Rest`, `Take`, `Sort`, ...):
   // its operand is a source when every arm of its signature, which can be
   // overloaded (one arm for a string, one for an indexed collection), reads
   // it as a collection (`viewSourceSlot()`).
@@ -26698,14 +26713,8 @@ function heldEagerSources(
   const ops = expr.ops;
   if (def.scoped !== false) {
     if (expr.operator !== 'Comprehension') return [];
-    const clause = ops[1];
-    if (!isFunction(clause, 'Element') || clause.nops < 2) return [];
-    const source = clause.op2;
-    if (!isHeldEagerSource(source)) return [];
-    const indexes = ops
-      .slice(1)
-      .flatMap((c) => (isFunction(c, 'Element') ? c.op1.symbols : []));
-    if (indexes.length > 0 && source.has(indexes)) return [];
+    const source = firstClauseSource(expr);
+    if (source === undefined || !isHeldEagerSource(source)) return [];
     return [{ index: 1, source, expected: 'collection' }];
   }
   const sources: HeldEagerSource[] = [];
@@ -26779,6 +26788,24 @@ function heldEagerSources(
     });
   }
   return sources;
+}
+
+/**
+ * The collection of the first `Element` clause of the `Comprehension`
+ * `expr`, or `undefined` when it mentions the index of a clause. The
+ * evaluation of a comprehension evaluates no other clause before its walk:
+ * the collection of a later clause can mention the index of an earlier one.
+ */
+function firstClauseSource(
+  expr: Expression & FunctionInterface
+): Expression | undefined {
+  const clause = expr.ops[1];
+  if (!isFunction(clause, 'Element') || clause.nops < 2) return undefined;
+  const indexes = expr.ops
+    .slice(1)
+    .flatMap((c) => (isFunction(c, 'Element') ? c.op1.symbols : []));
+  if (indexes.length > 0 && clause.op2.has(indexes)) return undefined;
+  return clause.op2;
 }
 
 /** The outcome of `settleHeldEagerSources()`: the operands to evaluate the
@@ -26968,9 +26995,9 @@ async function resolveHeldEagerSourcesAsync(
 
 /**
  * Whether `expr` is a lazy view evaluated for the display preview
- * (`isDisplayPreviewOf`) and one of its operands is typed as a collection but
- * is not a collection value yet (`isHeldEagerSource`). The preview then
- * prints the view as written, and does not materialize it.
+ * (`isDisplayPreviewOf`) and it has a source that is not a collection value
+ * yet (`hasUnsettledPreviewSource()`). The preview then prints the view as
+ * written, and does not materialize it.
  *
  * The walk of such an operand evaluates it, and so do the facets of the view
  * that the materialization reads before the walk: `Join(src(1), [4])`
@@ -26989,21 +27016,78 @@ async function resolveHeldEagerSourcesAsync(
  * and a preview over `Random()` gave a different list at each print.
  * Printing must not run a side effect, so `Reverse([1, H(1), 2])` prints
  * `Reverse([1, H(1), 2])`.
- *
- * The body of a `Comprehension` is not a source: the walk of the preview
- * evaluates it once for each element, as it evaluates `[i]` in
- * `[[i] for i in 1..2]`. With `g` a function that gives a list,
- * `[g(i) for i in 1..2]` printed as written. (CE-3726)
  */
 function previewHoldsEagerOperand(
   expr: BoxedFunction,
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   if (!isDisplayPreviewOf(expr, options)) return false;
-  if (previewRunsEffect(expr)) return true;
-  const sources =
-    expr.operator === 'Comprehension' ? expr.ops.slice(1) : expr.ops;
-  return sources.some((x) => isTypedAsCollection(x) && isHeldEagerSource(x));
+  return previewRunsEffect(expr) || hasUnsettledPreviewSource(expr);
+}
+
+/**
+ * Whether the lazy view `view`, or a view nested in its operands, has an
+ * operand that is not a collection value yet (`isHeldEagerSource()`) and that
+ * its evaluation replaces with a value. Such an operand is typed as a
+ * collection, or it is at a source slot (`isHeldSourceOfView()`): with `h`
+ * declared `() -> any`, `Join(h(), [4])` is not known to be indexed before
+ * `h()` is evaluated, and its preview was a set.
+ *
+ * An operand of another type at another slot is a parameter of the view:
+ * `Range(1, f(2))` prints its elements also when `f(2)` is typed `any`.
+ * `hasUnsettledSource()`, the test of the materialization, does not make this
+ * distinction.
+ *
+ * A call that the evaluation keeps in its value must not count: the preview is
+ * how that value prints, so the value would print as written.
+ * - A lazy operator settles only its source slots: the initial value of a
+ *   `Scan` stays in its value. It can also keep a view over a source typed as
+ *   a collection (`DropWhile(Rest(g(3)), p)`), so only the other nested
+ *   sources count there, which its evaluation always settles
+ *   (`isViewOverHeldEagerSource()` with `untypedOnly`, which evaluates
+ *   nothing).
+ * - A `Comprehension` settles only the collection of its first clause
+ *   (`firstClauseSource()`), and only when it is not a view. A call in a later
+ *   clause or in the body stays in its value: with `g` a function that gives a
+ *   list, `[g(i) for i in 1..2]` prints its elements.
+ *
+ * `visited` holds the views already read, so that a view shared by several
+ * operands is read once.
+ */
+function hasUnsettledPreviewSource(
+  view: Expression & FunctionInterface,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (visited.has(view)) return false;
+  visited.add(view);
+  if (view.operator === 'Comprehension') {
+    const source = firstClauseSource(view);
+    return source !== undefined && isHeldEagerSource(source);
+  }
+  const def = view.operatorDefinition;
+  const isLazy = def?.lazy === true;
+  // The evaluation of another lazy operator settles no source.
+  const settles = !isLazy || isCollectionSourceOperator(view.operator);
+  return view.ops.some((x, index) => {
+    // An `If` with an else branch that is not typed as a collection is not a
+    // held source, but an operator that evaluates its operands settles it.
+    if (
+      isHeldEagerSource(x) ||
+      (!isLazy && isFunction(x, 'If') && x.nops === 3)
+    )
+      return (
+        (settles && isSourceSlotOfView(view, x, index)) ||
+        (!(isLazy && settles) && isTypedAsCollection(x))
+      );
+    if (!isFunction(x) || x.isLazyCollection !== true) return false;
+    if (!isLazy) return hasUnsettledPreviewSource(x, visited);
+    return (
+      settles &&
+      def !== undefined &&
+      collectionSourceSlot(def.signature.type, index) !== undefined &&
+      isViewOverHeldEagerSource(x, 0, true)
+    );
+  });
 }
 
 /**
