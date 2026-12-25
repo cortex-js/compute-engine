@@ -85,6 +85,16 @@
 
 ### Resolved Issues
 
+- **A derivative in an `if` that is not decided keeps the value that its variable
+  had** (CE-4443). With `c` that has no value and
+  `function a(x) { let r = if c > 0 { D(x^2, x) } else { 0 }; x = 5; r }`, `a(3)`
+  was the derivative at 5, `10` once `c` is 1, and is now the derivative at 3,
+  `6`. The same applies to a `series` and to an integral with no bounds, and to a
+  local variable or the variable of a `for` loop:
+  `function b() { let x = 3; if c > 0 { D(x^2, x) } else { 0 } }` gave `2x` and now
+  gives `6`. The result is also computed when a name in the argument is the index of
+  a sum around the derivative.
+
 - **A map over a list of rows applies its function to a row that holds an error**
   (CE-4821). With `let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]`,
   `l |> map(x => x["b"])`, `l |> map(x => x.b)` and `l["b"]` gave `[NaN,5]` and

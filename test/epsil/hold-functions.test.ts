@@ -805,6 +805,30 @@ function g(x) { h(x^2, x) }`);
         expect(undecided.evaluate().re).toBe(6);
       });
 
+      test('a derivative in an undecided branch, when the caller passes a symbol with no value', () => {
+        // CE-4443, the second witness of the issue.
+        const { ce, value } = fresh();
+        const branch =
+          value(`hold function h(e, bind v) { let r = if c > 0 { D(e, v) } else { 0 }; v = 5; r }
+h(w^2, w)`);
+        expect(ce.box(branch!).toString()).toBe(
+          'If(0 < c, {((w) => D(w^2, w))|_(w)}, {0})'
+        );
+        const pair = ce.box(
+          value(`hold function k(e, bind v) {
+  let r = if c > 0 { D(e, v) } else { 0 }
+  v = v + 1
+  let s = if c > 0 { D(e, v) } else { 0 }
+  v = v + 1
+  [r, s, D(r, v)]
+}
+k(w^3, w)`)!
+        );
+        ce.assign('c', 1);
+        expect(ce.box(branch!).evaluate().toString()).toBe('2w');
+        expect(pair.evaluate().toString()).toBe('[3w^2,3(w + 1)^2,6(w + 2)]');
+      });
+
       test('a value that is held when a function of the body assigns the `bind` parameter', () => {
         expect(
           lines(`hold function a(e, bind v) {

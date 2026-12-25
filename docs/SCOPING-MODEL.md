@@ -786,7 +786,11 @@ still local at scope exit. An ordinary argument already inserted into the
 formula participates in
 binding. An assignment stores the values in the same way. After `k = 3; r =
 integrate(max(k, sin(x*w)), (x, 0, 1)); k = 5`, `r` holds 3. An assignment in a
-loop stores the value of the loop variable. When the replacement gives an
+loop stores the value of the loop variable. The value of a `D`, a `Series` or an
+indefinite `Integrate` that is not evaluated yet is read at its variable, so the
+node is taken at the value that this variable holds: after `x = 3; r = if c > 0 {
+D(x^2, x) } else { 0 }; x = 5`, with `c` that has no value, the branch of `r` is
+the derivative at 3 (`calculusAtArgument()`, `function-utils.ts`). When the replacement gives an
 element selector (`At`, `First`, `PointX`, …) a written-out list and a known
 position, the element takes the place of the selector and is not evaluated
 (`selectionOverValues()`, `boxed-expression/literal-selection.ts`): the element

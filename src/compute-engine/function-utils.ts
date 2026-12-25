@@ -5358,7 +5358,10 @@ export function resolveEscapingLambda(
  *   value of `b`, and so is the index in the bounds of its own `Limits`
  *   clause, which read the enclosing variable (`Sum(x, Limits(x, 1, x))`
  *   stores the upper bound `3`). A name bound by a binder stays bound in
- *   the binders nested in it.
+ *   the binders nested in it. The value of a `D`, a `Series` or an indefinite
+ *   `Integrate` is read at the variable that it binds, so the node is taken at
+ *   the value of that variable (`calculusAtArgument()`): with `x = 3`,
+ *   `If(c, D(x^2, x), 0)` stores `If(c, EvaluateAt(x ↦ D(x^2, x), 3), 0)`.
  * - The target of a storing operator (`STORING_OPERATORS`: `Assign`,
  *   `AddTo`, `Declare`): a name, not a read, so `Assign(b, 4)` keeps
  *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
@@ -5614,6 +5617,77 @@ export function snapshotRunVariables(
       over
     );
   };
+  // The values that the variables of the calculus node `e` hold: `e` binds
+  // their names, and its value is read at them (`pointVariables()`).
+  const pointValues = (
+    e: Expression,
+    shadowed: ReadonlySet<string> | undefined
+  ): ParameterSub[] => {
+    const subs: ParameterSub[] = [];
+    if (!isCalculusNodeWithVariable(e)) return subs;
+    for (const { name, def } of pointVariables(e)) {
+      if (shadowed?.has(name) || def.isConstant) continue;
+      const binding = bindingInContext(ce, name, def);
+      if (
+        binding === undefined ||
+        !('value' in binding) ||
+        !sameBindingDef(binding.value, def)
+      )
+        continue;
+      const held = runValue(name, binding, (value) => value);
+      if (held !== undefined) subs.push([def, name, held, false]);
+    }
+    return subs;
+  };
+  const stateOf = calculusStateOf(value);
+  const points = new Map<Expression, DerivativePoint>();
+  // The node of `value` that each node of a renamed copy was made from.
+  const renamedFrom = new Map<Expression, Expression>();
+  // True while the walk is in a renamed copy of a held node: every node of the
+  // copy is held, also one that the canonical form moved, which has no node in
+  // `renamedFrom`.
+  let inHeldCopy = false;
+  // The names that are shadowed at the node of the walk only because held code
+  // writes them before it. They capture no name of a value.
+  let writtenAbove: ReadonlySet<string> = NO_NAMES;
+  const stateAt = (e: Expression): CalculusState => {
+    if (inHeldCopy) return 'held';
+    let written = e;
+    for (
+      let before = renamedFrom.get(written);
+      before !== undefined;
+      before = renamedFrom.get(written)
+    )
+      written = before;
+    return stateOf(written);
+  };
+  // The calculus node `e`, whose operands are now `ops`, taken at the values
+  // of its variables, as the end of a call takes it (`bindingKeyedSubs()`).
+  // `undefined` when `e` reads no variable of the run.
+  const atPointValues = (
+    e: Expression,
+    ops: ReadonlyArray<Expression>,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression | undefined => {
+    const subs = pointValues(e, shadowed);
+    if (subs.length === 0) return undefined;
+    // A name of a value that is the variable of a calculus operator around `e`
+    // is that variable.
+    const capturing = new Set(
+      [...(shadowed ?? [])].filter(
+        (name) => !formulaVariables.has(name) && !writtenAbove.has(name)
+      )
+    );
+    const state = stateAt(e);
+    if (state !== 'held' && (state !== 'evaluated' || e.operator !== 'D'))
+      return undefined;
+    try {
+      return calculusAtArgument(points, e, ops, subs, capturing, e, true);
+    } catch (error) {
+      if (!(error instanceof UnavoidableCapture)) throw error;
+      return undefined;
+    }
+  };
   // One memo entry per node and set of shadowed names: a subexpression
   // shared by several operands is rewritten once per set.
   const memo = new Map<Expression, Map<string, Expression>>();
@@ -5671,7 +5745,8 @@ export function snapshotRunVariables(
     }
     const inherited = inCall;
     const variablesAround = formulaVariables;
-    const key = `${inherited ? '1' : '0'}${keyOf(variablesAround)}\u001e${keyOf(shadowed)}`;
+    const writtenAround = writtenAbove;
+    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(shadowed)}`;
     const hit = memo.get(e)?.get(key);
     if (hit !== undefined) return hit;
     const isCalculus =
@@ -5727,10 +5802,19 @@ export function snapshotRunVariables(
         return value?.type.matches('function') ? value : undefined;
       },
       closed,
-      callerNames
+      callerNames,
+      {
+        copied: (before, after) => renamedFrom.set(after, before),
+        pointValuesOf: holdsFormula
+          ? undefined
+          : (node, here) => pointValues(node, here).map(([, , held]) => held),
+      }
     );
     if (renamed !== undefined) {
+      const inHeldCopyAround = inHeldCopy;
+      inHeldCopy = stateAt(e) === 'held';
       const result = walk(renamed, shadowed, isFormula);
+      inHeldCopy = inHeldCopyAround;
       let entry = memo.get(e);
       if (entry === undefined) memo.set(e, (entry = new Map()));
       entry.set(key, result);
@@ -5850,7 +5934,11 @@ export function snapshotRunVariables(
       let seen = names;
       const rest = t.ops.slice(1).map((o) => {
         const r = walk(o, seen);
-        if (anyWrite) seen = keep(seen, writesOf(o));
+        if (anyWrite) {
+          const written = writesOf(o);
+          seen = keep(seen, written);
+          writtenAbove = new Set([...writtenAbove, ...written]);
+        }
         return r;
       });
       if (base === t.ops[0] && rest.every((o, j) => o === t.ops[j + 1]))
@@ -5883,6 +5971,12 @@ export function snapshotRunVariables(
     const next = ops.map((op, i) => {
       inCall = isCall;
       formulaVariables = variablesBelow;
+      if (anyWrite)
+        writtenAbove = new Set(
+          [...writtenAround, ...writtenBefore(i)].filter(
+            (name) => !binds.includes(name)
+          )
+        );
       if (isLiteralUnitOperand(e, i, op)) return op;
       // Pending formulas store raw syntax. Resolve an active operand in
       // the caller before its locals disappear, without running it.
@@ -5950,6 +6044,7 @@ export function snapshotRunVariables(
     });
     inCall = inherited;
     formulaVariables = variablesAround;
+    writtenAbove = writtenAround;
     const form = e.isCanonical
       ? 'canonical'
       : e.isStructural
@@ -5958,6 +6053,7 @@ export function snapshotRunVariables(
     const selected = selectionOverValues(e, next, shadowed);
     const result =
       selected ??
+      (isCalculus ? atPointValues(e, next, shadowed) : undefined) ??
       (head !== undefined && head.type.matches('function')
         ? ce.function('Apply', [head, ...next], { form })
         : next.every((op, i) => op === ops[i])
@@ -6637,7 +6733,10 @@ type DerivativePoint = {
  * symbol of its own name (`f(t)` for `f(t) = …`) leaves the node as it is,
  * except when an assignment saves the value (`overSavedValues()`): the variable
  * of the program can change before the node is evaluated, so the node gets a
- * variable of its own (`overSavedVariables()`).
+ * variable of its own (`overSavedVariables()`). With `atSymbols`, the node is
+ * taken at that symbol, as at any other value. A derivative of the stored value
+ * reads the symbol in its own variable: with `let r = if c { D(e, v) } else { 0 }`
+ * and `v = 5`, `D(r, v)` for `w^3` and `w` is `6w` at 5.
  * A formula that another parameter holds is read in the variable
  * (`closeFormula`): `(t, s) ↦ If(u > 0, D(s·t^2, t), 0)` applied to `2` and
  * `t` gives `EvaluateAt(t ↦ D(t·t^2, t), 2)`, which is `12`. The parameter
@@ -6652,7 +6751,8 @@ function calculusAtArgument(
   ops: ReadonlyArray<Expression>,
   subs: ReadonlyArray<ParameterSub>,
   shadowed: ReadonlySet<string> | undefined,
-  written: Expression = app
+  written: Expression = app,
+  atSymbols = false
 ): Expression | undefined {
   if (
     !isFunction(app) ||
@@ -6702,6 +6802,11 @@ function calculusAtArgument(
     }
     const value = sub[2];
     if (isSymbol(value) && value.symbol === variable) {
+      if (atSymbols) {
+        params.push(variable);
+        values.push(value);
+        continue;
+      }
       // Only `overSavedValues()` gives the definition of a free name. The
       // variable that the assignment initializes has no value to save: the
       // derivative is an expression in it, as in a finite list.
@@ -9355,6 +9460,13 @@ function renameIntegrandParameters(
   });
 }
 
+/** The values that a rewrite takes the calculus node `node` at, where `shadowed`
+ * holds the names shadowed at `node`. */
+type PointValuesOf = (
+  node: Expression,
+  shadowed: ReadonlySet<string> | undefined
+) => ReadonlyArray<Expression>;
+
 /**
  * The binder `node` with each bound name renamed to a fresh name that would
  * capture a free name of a value that a rewrite puts below it
@@ -9385,13 +9497,18 @@ function renameIntegrandParameters(
  * `t ↦ t·y`, the scope of the body of `u ↦ w(u)` holds the binding of the
  * parameter `w`, which does not shadow the call `w(u)`, and the index `y` is
  * renamed.
+ *
+ * `pointValuesOf`, when given, gives the values that the rewrite takes a
+ * calculus node at: with `x` that holds `k`, the index of
+ * `Sum(k·D(x^2, x), k = 1..2)` is renamed.
  */
 export function renameBinderCapturingValues(
   node: Expression,
   shadowed: ReadonlySet<string> | undefined,
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
   callValueAt?: (app: Expression) => Expression | undefined,
-  readsFunctionBody = false
+  readsFunctionBody = false,
+  pointValuesOf?: PointValuesOf
 ): Expression | undefined {
   if (!isFunction(node)) return undefined;
   const bound =
@@ -9425,11 +9542,13 @@ export function renameBinderCapturingValues(
     shadowed,
     false,
     undefined,
-    callValueAt === undefined
+    callValueAt === undefined && pointValuesOf === undefined
       ? undefined
       : (app, _ops, here) => {
-          if (here !== undefined && !here.has(app.operator))
-            note(callValueAt(app), here);
+          if (here === undefined) return undefined;
+          if (!here.has(app.operator)) note(callValueAt?.(app), here);
+          for (const value of pointValuesOf?.(app, here) ?? [])
+            note(value, here);
           return undefined;
         },
     undefined,
@@ -10235,7 +10354,9 @@ function formulaSpecIndexes(
  * `EvaluateAt(x_1 ↦ D(m·x_1^2, x_1), x)`, which is `2x·x`.
  *
  * A formula whose names the rewrite does not reach is closed here too
- * (`closeFormula()`), with the nodes already done in `closed`.
+ * (`closeFormula()`), with the nodes already done in `closed`. `copied` is
+ * called with each node that the copy changed and its copy. `pointValuesOf` is the
+ * one of `renameBinderCapturingValues()`.
  */
 export function atCapturingPoint(
   node: Expression,
@@ -10243,7 +10364,14 @@ export function atCapturingPoint(
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
   callValueAt: (app: Expression) => Expression | undefined,
   closed: Set<Expression> = new Set(),
-  callerNames?: ReadonlyMap<Expression, ReadonlySet<string>>
+  callerNames?: ReadonlyMap<Expression, ReadonlySet<string>>,
+  {
+    copied,
+    pointValuesOf,
+  }: {
+    copied?: (before: Expression, after: Expression) => void;
+    pointValuesOf?: PointValuesOf;
+  } = {}
 ): Expression | undefined {
   if (!node.isCanonical) return undefined;
   const closing = closeFormula(
@@ -10256,16 +10384,20 @@ export function atCapturingPoint(
   );
   // The names stay when the variable of the formula cannot be renamed.
   if (closing === 'captured') return undefined;
-  if (closing !== undefined) return atWrittenPoint(node, closing);
+  if (closing !== undefined) {
+    if (copied) keepPendingFormulas(node, closing, copied);
+    return atWrittenPoint(node, closing);
+  }
   const renamed = renameBinderCapturingValues(
     node,
     shadowed,
     valueAt,
     callValueAt,
-    isLibraryOperator(node, 'Integrate')
+    isLibraryOperator(node, 'Integrate'),
+    pointValuesOf
   );
   if (renamed === undefined) return undefined;
-  keepPendingFormulas(node, renamed);
+  keepPendingFormulas(node, renamed, copied);
   return atWrittenPoint(node, renamed);
 }
 
