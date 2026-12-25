@@ -5319,8 +5319,24 @@ export class BoxedFunction
       // (see the `e < 0` chokepoint there), so `x.root(-n)` yields
       // `Divide(1, Root(x, n))` — no negative-index `Root(a, -n)` (#13).
       const neg = this.op2.neg();
-      if (neg.operator !== 'Negate') return this.op1.root(neg);
-      return libraryFunction(ce, 'Root', [this.op1, neg]);
+      if (neg.operator === 'Negate')
+        return libraryFunction(ce, 'Root', [this.op1, neg]);
+      // `root()` takes the root of a product factor by factor, and `mul()`
+      // writes the roots of non-negative factors that are not numbers as one
+      // root again (`Product.groupedByDegrees()`): `∛π·∛e` is `∛(π·e)`. With
+      // a negative index, that product asks for the reciprocal of this same
+      // root, without end. So the reciprocal of such a root is kept as it is.
+      const radicand = this.op1;
+      if (
+        isNumber(this.op2) &&
+        this.op2.isInteger === true &&
+        isFunction(radicand, 'Multiply') &&
+        !callsLibraryReplacement(radicand, 'Multiply') &&
+        radicand.ops.every((x) => !isNumber(x) && x.isNonNegative === true) &&
+        radicand.root(this.op2).isSame(this)
+      )
+        return reciprocal();
+      return radicand.root(neg);
     }
     if (this.operator === 'Exp') return this.engine.E.pow(this.op1.neg());
     if (this.operator === 'Rational') return this.op2.div(this.op1);

@@ -92,6 +92,14 @@
 
 ### Resolved Issues
 
+- **The reciprocal of a product of roots of two constants has a value** (CE-4474).
+  `\frac{1}{\sqrt[3]{\pi}\sqrt[3]{1+\sqrt{15}}}` evaluated to an `internal-error`
+  ("Maximum call stack size exceeded") and is now
+  `1 / root(3)(pi * (1 + sqrt(15)))`. Parsing `(\pi e)^{-1/3}` threw the same error.
+  The product with `mul()` of two reciprocals of a root of `Random()` (CE-4213) did
+  too, and so did `Factor` of `\frac{3}{\sqrt[3]{r^2ps}}` with `p` not negative
+  (CE-4617).
+
 - **`NIntegrate`, `ND` and `NLimit` read a formula that a constant holds, as they
   read the formula of a variable** (CE-4831). With `const c = x + 1`,
   `NIntegrate(x => c*x, 1, 3)` was `NaN` and is now `12.666666666666664`, as with
