@@ -65,6 +65,7 @@ import {
   isMutableArray,
   isTuple,
   isSet,
+  joinText,
   elements as ordinaryElements,
   characterElements,
   MachineCharacter,
@@ -652,7 +653,7 @@ function preview(
 
 function concatenate(x: unknown, y: unknown): unknown {
   if (list(x) || list(y)) return thread(concatenate, x, y);
-  return text(x) + text(y);
+  return joinText([text(x), text(y)]);
 }
 
 function missing(x: unknown): boolean {
@@ -957,7 +958,7 @@ export function machineRuntime(
         if (isError(passes)) return passes;
         groups[passes ? 0 : 1].push(x);
       }
-      return typeof xs === 'string' ? groups.map((g) => g.join('')) : groups;
+      return typeof xs === 'string' ? groups.map(joinText) : groups;
     }
     if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
       throw new TypeError('Expected integer window parameters.');
@@ -977,7 +978,7 @@ export function machineRuntime(
             },
             (_, i) => items.slice(i * step, i * step + n)
           );
-    return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+    return typeof xs === 'string' ? rows.map(joinText) : rows;
   }
   /** Call `fn`, and record that its result is a long view. */
   function viewOf(
@@ -1126,7 +1127,7 @@ export function machineRuntime(
       if (!Number.isSafeInteger(n))
         throw new RangeError('Expected an integer group count.');
       const chunks = SYS_HELPERS.chunk(elements(xs), n);
-      return typeof xs === 'string' ? chunks.map((x) => x.join('')) : chunks;
+      return typeof xs === 'string' ? chunks.map(joinText) : chunks;
     },
     SlidingWindow: (xs: string | unknown[], size: number, step = 1) =>
       partition(xs, size, step),

@@ -1364,6 +1364,11 @@ export function planPreviews({
         if (lists.includes(undefined) || values.includes(ITEM)) return;
         const views = values.filter((v) => v!.length);
         const list = lists.includes(HOLDS) ? HOLDS : FULL;
+        // The list of the characters of a string is a view. It holds the text,
+        // not the name of a variable.
+        const isText = (x: Node) => typeOf(x) === 'string';
+        if (!isText(n) && !views.length && sources.some(isText))
+          return view(n, false, list);
         if (!views.length)
           return list === FULL && values.includes(PENDING) ? PENDING : list;
         if (views.every(isListOrLong)) {

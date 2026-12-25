@@ -1,6 +1,7 @@
 import {
   elements as ordinaryElements,
   characterElements,
+  joinText,
 } from './machine-lists.js';
 import { createSysRuntime } from '../compute-engine/compilation/javascript-runtime.js';
 
@@ -29,16 +30,16 @@ export function machineRandom(distinguishCharacters = false) {
     },
     RandomChoice(value: unknown, count: number) {
       const draws = sys.randomChoice(domain(value), count);
-      return typeof value === 'string' ? draws.join('') : draws;
+      return typeof value === 'string' ? joinText(draws) : draws;
     },
     RandomSample(value: unknown, count: number) {
       const items = elements(value);
       const draws = sys.randomSample(items.length, count).map((i) => items[i]);
-      return typeof value === 'string' ? draws.join('') : draws;
+      return typeof value === 'string' ? joinText(draws) : draws;
     },
     RandomShuffle(value: unknown) {
       const draws = sys.shuffle(elements(value));
-      return typeof value === 'string' ? draws.join('') : draws;
+      return typeof value === 'string' ? joinText(draws) : draws;
     },
   };
 }

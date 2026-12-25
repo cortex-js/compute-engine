@@ -276,7 +276,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   throws the error of `numberFrom("b")`, and the interpreter writes the error in
   the text of the key.
 - structured Epsil program (crafted): `append("ab", numberFrom("bad"))` puts the
-  text of the error in the string, where the interpreter gives the error.
+  error in the list, where the interpreter gives the error.
+- structured Epsil program (crafted): `print(append(append(s, "c"), "d"))` with a
+  string `s` of 12 letters prints every element, and the interpreter prints the
+  first five, `...` and the last five. The same applies to
+  `join(join(s, ["c"]), ["d"])`, and to `append(s, "c")` in a function whose
+  parameter `s` has no type. The value is the same.
+- structured Epsil program (crafted): `join("ab", set("x"))` gives the list
+  `["a","b",Set("x")]`, and the interpreter gives a set of the three characters.
 - structured Epsil program (crafted): a pattern that repeats a name matches two
   lists that hold the same error. With
   `function f(xs, ys) { match (xs, ys) { (a, a) => "same"; _ => "other" } }`,

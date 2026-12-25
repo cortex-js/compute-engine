@@ -1063,3 +1063,55 @@ describe('A list whose elements change a variable', () => {
     expect(Date.now() - start).toBeLessThan(10_000);
   });
 });
+
+// The interpreter stores each string in the Unicode normal form NFC.
+describe('two spellings of an accented letter (CE-4631)', () => {
+  test('are one string and one key', () => {
+    const source =
+      'print("e\\u{301}" == "\\u{e9}")\n' +
+      'print(length(keys(groupBy(["e\\u{301}", "\\u{e9}"], x => x))))\n42';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    const entry = compiled.program.link({ log: (x) => lines.push(x) });
+    expect(entry.run()).toBe(42);
+    expect(lines).toEqual(['true', '1']);
+    compare(source);
+  });
+
+  test('name one entry of a dictionary', () => {
+    const source =
+      'let g = {}\ng["e\\u{301}"] = 2\nprint(g["\\u{e9}"])\n' +
+      'print(counts(["e\\u{301}", "\\u{e9}"]))\n42';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    compiled.program.link({ log: (x) => lines.push(x) }).run();
+    expect(lines).toEqual(['2', '{"\u00e9" -> 2}']);
+    compare(source);
+  });
+
+  test.each([
+    'let d = {"e\\u{301}": 1, "\\u{e9}": 2}\nprint(d)\n[d["\\u{e9}"], d["e\\u{301}"], d.\u00e9]',
+    'let d = {"e\\u{301}": x => x + 1}\n(d["\\u{e9}"])(2)',
+    'let s = "\\u{e9}"\nmatch s {\n"e\\u{301}" => 1\n_ => 2 }',
+    'print("e\\u{301}")\n[length("\\u{1112}\\u{1161}\\u{11ab}"), "\\u{212b}" == "\\u{c5}"]',
+    // The source holds the letter `e` and the accent.
+    '["e\u0301" == "\\u{e9}", "e\\u{301}" < "f", indexOf(["\\u{e9}"], "e\\u{301}")]',
+    'print(tally(["e\\u{301}", "\\u{e9}"]))\nunique(["e\\u{301}", "\\u{e9}"])',
+    // Two parts join into an accented letter.
+    'let a = "e"\nlet b = "\\u{301}"\n["{a}{b}" == "\\u{e9}", length(utf8("{a}{b}"))]',
+    'let s = "e"\ns = join(s, "\\u{301}")\n[s == "\\u{e9}", "{s}x" == "\\u{e9}x"]',
+    '[reverse("\\u{301}e"), sort("\\u{301}e"), rotateLeft("\\u{301}e", 1)]',
+    '[filter("e\\n\\u{301}", c => c != "\\n"), deleteAt("e\\n\\u{301}", 2)]',
+    'print(partition("e\\n\\u{301}", c => c != "\\n"))\npermutations("\\u{301}e")',
+  ])('agree with the interpreter: %s', compare);
+});
+
+test.each([
+  'print(append("ab", "c"), insert("ab", 2, "c"))\n[append("ab", "cd"), append("", "c"), insert("ab", -1, "c")]',
+  'print(append("ab", "c") == "abc")\n[length(append("ab", "cd")), append("ab", 3)[3]]',
+  '[append("ab", "c") is string, append("ab", "c")[1] is character, append("ab", "c")[3] is string]',
+  'print(append("abcdefghijkl", "c"))\nlet s = "abcdefghijkl"\nlet t = append(s, "c")\ns = "zz"\nprint(t)\nlength(t)',
+  'print(join("abcdefghijkl", ["c"]))\n[join("ab", ["c"]), join(["c"], "ab"), join(append("ab", "c"), "de"), join("ab", "c")]',
+])('a string and an element, or a list, give a list: %s', compare);

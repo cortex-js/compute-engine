@@ -1,6 +1,7 @@
 /** Finite collections in the private machine target. Lists are persistent.
  * Tuple and mutable array tags survive a read but not a conversion to List. */
 import { splitGraphemeClusters } from '../common/grapheme-splitter.js';
+import { condition as conditionText } from '../compute-engine/compilation/text-runtime.js';
 import { rangeCount } from '../compute-engine/numerics/range-count.js';
 
 type Sequence = unknown[] | string;
@@ -105,8 +106,24 @@ function leading(items: unknown[], fn: Callback): [number, Error[]] {
   return [items.length, []];
 }
 
+/** The string of the characters or strings `items`, each in the form in which
+ * the engine stores a string. Two of them can join into text that is not in
+ * that form (`"e"` and a combining accent), but only when the second one starts
+ * at U+0300 or above. The test avoids a pass over a long text to which a loop
+ * adds other characters. */
+export function joinText(items: unknown[]): string {
+  let text = '';
+  let canCompose = false;
+  for (const item of items) {
+    const part = String(item);
+    canCompose ||= text !== '' && part >= '\u0300';
+    text += part;
+  }
+  return canCompose ? conditionText(text) : text;
+}
+
 function rebuild(value: Sequence, items: unknown[]) {
-  return typeof value === 'string' ? items.join('') : items;
+  return typeof value === 'string' ? joinText(items) : items;
 }
 
 /** The part `items` of `value` that a predicate selects. A part of a string
@@ -581,8 +598,10 @@ function collections(elements: (value: unknown) => unknown[]) {
     By: by,
     Join: (...xs: unknown[]) =>
       xs.every((x) => typeof x === 'string')
-        ? xs.join('')
-        : xs.flatMap((x) => (list(x) ? x : [x])),
+        ? joinText(xs)
+        : xs.flatMap((x) =>
+            list(x) ? x : typeof x === 'string' ? elements(x) : [x]
+          ),
     Flatten: flatten,
     Repeat: (value: unknown, count: number) =>
       Array<unknown>(count).fill(value),
@@ -618,15 +637,17 @@ function collections(elements: (value: unknown) => unknown[]) {
     },
     MaxBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false, true),
     Second: (xs: Sequence) => elements(xs)[1],
+    // The result is a list, also when `xs` is a string: an added value can be
+    // of any type.
     Insert(xs: Sequence, index: number, x: unknown) {
       const items = elements(xs).slice();
       const offset = index < 0 ? items.length + 1 + index : index - 1;
       if (!Number.isInteger(offset) || offset < 0 || offset > items.length)
         throw new RangeError('Invalid insertion index.');
       items.splice(offset, 0, x);
-      return rebuild(xs, items);
+      return items;
     },
-    Append: (xs: Sequence, x: unknown) => rebuild(xs, [...elements(xs), x]),
+    Append: (xs: Sequence, x: unknown) => [...elements(xs), x],
     FlatMap: (xs: Sequence, fn: Callback) => elements(xs).flatMap((x) => fn(x)),
     Tabulate(fn: Callback, m: number, n?: number) {
       if (

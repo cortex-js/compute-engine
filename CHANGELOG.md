@@ -81,6 +81,20 @@
   The same applies to `[v, v] * [v, v]`, to `[v, v] * [5, 6]`, and to rows such
   as `2v` or `m[1]`.
 
+- **Two spellings of the same accented letter are equal in a structured Epsil
+  program** (CE-4631), as in the interpreter. `"e\u{301}"` (the letter and an
+  accent) and `"\u{e9}"` (one character) are the same string `"é"`. In a program
+  compiled with `structured: true`, `"e\u{301}" == "\u{e9}"` was `false` and is
+  now `true`, and the two spellings name one key of a dictionary, of `groupBy`
+  and of `counts`. The same applies to text that a program joins: with
+  `let a = "e"` and `let b = "\u{301}"`, `"{a}{b}" == "\u{e9}"` is now `true`.
+
+- **`append` and `insert` of a string, and `join` of a string and a list, give
+  the list of the characters in a structured Epsil program**, as in the
+  interpreter. In a program compiled with `structured: true`,
+  `append("ab", "c")` was `"abc"` and `join("ab", ["c"])` was `["ab","c"]`. Both
+  are now `["a","b","c"]`. Use `join("ab", "c")` to get a string.
+
 - **A count with a condition that gives an error is that error in a structured
   Epsil program** (CE-4649), as in the interpreter. With
   `function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }`,

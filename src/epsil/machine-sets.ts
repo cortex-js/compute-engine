@@ -5,7 +5,13 @@ import {
 } from '../compute-engine/library/combinatorics.js';
 import { bellNumber } from '../compute-engine/numerics/integer-functions.js';
 import { REAL_FUNCTIONS } from '../compute-engine/compilation/javascript-runtime.js';
-import { elements, errorIn, noError, tuple } from './machine-lists.js';
+import {
+  elements,
+  errorIn,
+  joinText,
+  noError,
+  tuple,
+} from './machine-lists.js';
 
 // These views are eager on the structured target. Bound exponential
 // materialization before allocating the product or the next arrangement.
@@ -33,7 +39,7 @@ function arrangements(
   const result: (unknown[] | string)[] = [];
   for (const row of ordered ? permutationRows(xs, k) : combinationRows(xs, k)) {
     checkSize(result.length + 1);
-    result.push(text ? row.join('') : row);
+    result.push(text ? joinText(row) : row);
   }
   return result;
 }

@@ -1202,8 +1202,8 @@ test('groupBy() reads the characters of a string, not its code points', () => {
   const { interpreted, compiled } = printed(
     'print(groupBy("ae\\u{301}", x => x))\n42'
   );
-  expect(compiled).toEqual(['{"a" -> ["a"], "e\u0301" -> ["e\u0301"]}']);
-  expect(compiled[0].normalize()).toBe(interpreted[0].normalize());
+  expect(compiled).toEqual(['{"a" -> ["a"], "\u00e9" -> ["\u00e9"]}']);
+  expect(compiled).toEqual(interpreted);
 });
 
 test.each([
