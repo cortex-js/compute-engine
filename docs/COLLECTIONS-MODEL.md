@@ -196,6 +196,14 @@ its value prints after an evaluation. The implementation is
 `heldEagerSources()`, `materializesAfterOperands()` and
 `previewHoldsEagerOperand()` in `boxed-expression/boxed-function.ts`.
 
+A cell of a mutable array, a field of an object and an argument of an evaluated
+call of a type with no constructor (`R(…)` after `type R = record{…}`) hold the
+elements of a finite lazy collection, by the rules of a list literal, so their
+text shows the elements: `R([1,4,9])`. A range stays a range, and a collection
+with no end stays lazy (`storedPart()` in `library/core.ts`, `evaluateArrayFrom()` in
+`library/collections.ts`,
+`listedTypeCallOperands()` in `boxed-expression/boxed-function.ts`).
+
 The callback of `Map` and `Filter` is evaluated at each element. In one walk
 of the view (one `each()`), a sub-expression of a pure callback body that
 reads no name bound in the callback (a parameter, a local, the variable of a

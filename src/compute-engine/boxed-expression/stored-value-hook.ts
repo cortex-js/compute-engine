@@ -26,7 +26,9 @@ export function setStoredValueHook(f: StoredValue): void {
  * that reads a variable is listed, or keeps the values that its variables
  * hold now, so that a later assignment of the variable does not change it
  * (`assignedValue()` in `library/core.ts`). `value` itself when the hook is
- * not installed.
+ * not installed. The caller then lists the other finite lazy collections of
+ * all the fields or cells with `listedStoredValues()`, which shares one budget
+ * between them.
  */
 export function storedValue(ce: object, value: Expression): Expression {
   return hook === undefined ? value : hook(ce, value);

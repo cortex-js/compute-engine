@@ -1899,7 +1899,12 @@ export function evaluateArrayFrom(
   // so a later `k = 5` does not change the cell (CE-3485). A copied array
   // holds values that its own stores made.
   if (fill !== undefined && fill.count !== null && fill.count >= 1) {
-    source = { fill: storedValue(ce, fill.fill), count: fill.count };
+    const [stored] = listedStoredValues(
+      ce,
+      [storedValue(ce, fill.fill)],
+      false
+    );
+    source = { fill: stored, count: fill.count };
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
@@ -1928,7 +1933,9 @@ export function evaluateArrayFrom(
     for (const x of xs.each())
       if ((elements.push(storedValue(ce, x)) & 0x3ff) === 0)
         checkAllocation(frame, elements.length);
-    source = { elements };
+    // A cell holds the elements of a finite lazy collection, as an element of
+    // a list literal does.
+    source = { elements: listedStoredValues(ce, elements, false) };
   }
   cellType ??= 'any';
   if (source === undefined) return undefined;

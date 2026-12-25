@@ -47,6 +47,132 @@ describe('EPSIL print', () => {
     expect(logged).toEqual(['(3 + 2j) j 4']);
   });
 
+  test('CE-4485: a record and a typed array show the elements of a computed list', () => {
+    run(`type R = record{v: list<number>}
+let r = R([k^2 for k in 1..3])
+print(r)
+print(arrayFrom([[j for j in 1..3] for k in 1..2]))`);
+    expect(logged).toEqual([
+      'R([1,4,9])',
+      'arrayFrom([[1,2,3], [1,2,3]], "list<number>")',
+    ]);
+  });
+
+  test('CE-4485: a computed list in a value prints as in a tuple', () => {
+    run(`type R = record{v: any}
+type P = object{v: list<number>}
+let r = R(map(x => x + 1, [1, 2]))
+print([r], (r, 1), {a: r}, "{r}")
+print(R(map(x => x + 1, set(1, 2))), R([[j for j in 1..i] for i in 1..2]))
+print(R(1..3), (1..3, 1))
+let p = P(v: [1])
+p.v = [k^2 for k in 1..3]
+print(p)
+let a = arrayFrom([[1], [2]])
+a[2] = [k^2 for k in 1..3]
+print(a)`);
+    expect(logged).toEqual([
+      '[R([2,3])] (R([2,3]), 1) {"a" -> R([2,3])} R([2,3])',
+      'R(Set(2, 3)) R([[1],[1,2]])',
+      'R(1..3) (1..3, 1)',
+      'P(v: [1,4,9])',
+      'arrayFrom([[1], [1,4,9]], "list<number>")',
+    ]);
+  });
+
+  test('CE-4485: the effect of a computed list in a record happens once', () => {
+    run(`type R = record{v: any}
+let n = 0
+function h(x) scope { n = n + 1; x }
+let r = R([h(k) for k in 1..3])
+print(r, r)
+print(n)`);
+    expect(logged).toEqual(['R([1,2,3]) R([1,2,3])', '3']);
+  });
+
+  test('CE-4485: a record made at each turn of a loop reads the variables of the turn', async () => {
+    const source = `type R = record{v: any}
+let a = 0
+let n = 0
+function h(x) scope { n = n + 1; x }
+function make() { R([k * a for k in 1..2]) }
+for i in 1..3 {
+  a = i
+  print(R([k * a for k in 1..2]), make(), R([h(k) for k in 1..2]))
+}
+print(n)`;
+    const expected = [
+      'R([1,2]) R([1,2]) R([1,2])',
+      'R([2,4]) R([2,4]) R([1,2])',
+      'R([3,6]) R([3,6]) R([1,2])',
+      '6',
+    ];
+    run(source);
+    expect(logged).toEqual(expected);
+    logged.length = 0;
+    await executeEpsilAsync(new ComputeEngine(), source);
+    expect(logged).toEqual(expected);
+  });
+
+  test('CE-4485: the cells of an array share the budget of a list literal', () => {
+    const ce = new ComputeEngine();
+    ce.maxCollectionSize = 5;
+    executeEpsil(
+      ce,
+      'print(arrayFrom([[j for j in 1..3] for k in 1..2]), [[j for j in 1..3], [j for j in 1..3]])'
+    );
+    expect(logged).toEqual([
+      'arrayFrom([[1,2,3], Comprehension(j, Element(j, 1..3))], "list<number>") [[1,2,3],Comprehension(j, Element(j, 1..3))]',
+    ]);
+  });
+
+  test('CE-4485: a set in a field of an object is listed', () => {
+    run(`type P = object{v: any}
+let p = P(v: map(x => x + 1, set(1, 2)))
+print(p)
+p.v = map(x => x + 2, set(1, 2))
+print(p)`);
+    expect(logged).toEqual(['P(v: Set(2, 3))', 'P(v: Set(3, 4))']);
+  });
+
+  test('CE-4485: a list with no end, and an argument of a function with no value, print as the call', () => {
+    run(`type R = record{v: any}
+print(R([k for k in 1..oo]), f([k for k in 1..3]))`);
+    expect(logged).toEqual([
+      'R(Comprehension(k, Element(k, 1..oo))) f(Comprehension(k, Element(k, 1..3)))',
+    ]);
+  });
+
+  test('CE-4485: a function that makes a record prints as its source', () => {
+    run(`type R = record{v: any}
+let a = 5
+let g = () => R([k * a for k in 1..3])
+print(g)
+print(g())`);
+    expect(logged).toEqual([
+      '() => R(Comprehension(a * k, Element(k, 1..3)))',
+      'R([5,10,15])',
+    ]);
+  });
+
+  test('CE-4485: a record call that is not evaluated keeps its argument as written', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'type R = record{v: any}\nlet xs = map(x => x + 1, 1..3)');
+    expect(ce.box(['R', 'xs']).toString()).toBe('R("xs")');
+    expect(ce.box(['R', 'xs']).evaluate().toString()).toBe('R([2,3,4])');
+  });
+
+  test('CE-4485: the asynchronous and the numeric evaluation list the elements', async () => {
+    const ce = new ComputeEngine();
+    const source =
+      'type R = record{v: list<number>}\nR([k / 4 for k in 1..3])';
+    const { value } = await executeEpsilAsync(ce, source);
+    expect(value.toString()).toBe('R([1/4,1/2,3/4])');
+    expect(executeEpsil(ce, source).value.N().toString()).toBe(
+      'R([0.25,0.5,0.75])'
+    );
+  });
+
   test('prints evaluated operands, strings unquoted', () => {
     const { diagnostics } = run('let x = 6\nprint("x is", x * 7)');
     expect(diagnostics).toEqual([]);

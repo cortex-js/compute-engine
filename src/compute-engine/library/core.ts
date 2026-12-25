@@ -6221,8 +6221,9 @@ function randomListType(
  *
  * A store to a field or to a cell applies it to the value, and so do the
  * constructor of an object type, to each field, and `ArrayFrom`, to each
- * cell (`storedValue()`, CE-3485): an object or an array is shared, not
- * copied, so the walk of an assignment does not enter it.
+ * cell (`storedValue()`, CE-3485), and lists what stays lazy
+ * (`storedPart()`): an object or an array is shared, not copied, so the walk
+ * of an assignment does not enter it.
  *
  * The host function `ce.assign()` is not changed: a host that defines one
  * name from another with an expression wants the live view.
@@ -6614,6 +6615,26 @@ function declareReadTargets(
  * such as one that a host declares with no value (CE-3509). */
 function isValuelessTarget(def: BoxedValueDefinition): boolean {
   return isUninitialized(def) || (!def.isConstant && def.value === undefined);
+}
+
+/**
+ * The value that a store to a field of an object or to a cell of an array
+ * keeps for `value`: the value of an assignment (`assignedValue()`), with a
+ * finite lazy collection replaced by the list of its elements, as an element
+ * of a list literal is (`listedStoredValues()`). A variable keeps such a
+ * collection when it reads no variable, but a field or a cell is a part of a
+ * value: left as a view, it would print as its call. The constructor of an
+ * object and `ArrayFrom` list their parts together, within one budget.
+ */
+function storedPart(
+  ce: ComputeEngine,
+  value: Expression,
+  isComputedFromVariable = false
+): Expression {
+  const stored = assignedValue(ce, value, undefined, {
+    isComputedFromVariable,
+  });
+  return listedStoredValues(ce, [stored], false)[0];
 }
 
 // The constructor of an object type and `ArrayFrom` store each field and
@@ -20174,7 +20195,7 @@ function* assignSteps(
   ) {
     const resolved = yield* propertyPlace(ce, op1, numericApproximation);
     if (!('place' in resolved)) return resolved.refused;
-    return resolved.place.write(assignedValue(ce, yield op2));
+    return resolved.place.write(storedPart(ce, yield op2));
   }
 
   // A store of a cell, `Assign(At(x, p…), v)` (`cellAssignSteps()`).
@@ -20554,7 +20575,7 @@ function* cellAssignSteps(
       ce,
       cell.array,
       cell.index,
-      assignedValue(ce, yield value, undefined, { isComputedFromVariable })
+      storedPart(ce, yield value, isComputedFromVariable)
     );
   }
   return yield* assignSteps(

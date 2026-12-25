@@ -42,6 +42,7 @@ import {
 import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
 import { noteTagConstructorReplaced } from './boxed-expression/tag-constructor-epoch.js';
 import { storedValue } from './boxed-expression/stored-value-hook.js';
+import { listedStoredValues } from './boxed-expression/listed-element.js';
 import {
   functionLiteralParameters,
   functionLiteralReturnMarker,
@@ -486,10 +487,15 @@ export function mintTypeConstructor(
       if (ops.length !== fields.length) return undefined;
       // Each slot stores its value as a field store does (`storedValue()`):
       // an endless `filter` that reads `k` keeps the value that `k` holds
-      // now, so a later `k = 5` does not change the field (CE-3485).
+      // now, so a later `k = 5` does not change the field (CE-3485). A finite
+      // lazy collection is listed, as an element of a list literal is.
+      const values = listedStoredValues(
+        engine,
+        ops.map((x) => storedValue(engine, x)),
+        false
+      );
       const slots = new Map<string, Expression>();
-      for (let i = 0; i < fields.length; i++)
-        slots.set(fields[i], storedValue(engine, ops[i]));
+      for (let i = 0; i < fields.length; i++) slots.set(fields[i], values[i]);
       // The application's own type is what gets PINNED on the value. For an
       // unparameterized type that is just the nominal reference, which
       // resolving the name would have produced anyway; for a PARAMETERIZED

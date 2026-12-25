@@ -1575,6 +1575,10 @@ test.each([
       'let s = S(r: R(1, "b"), n: 2)\nprint(s, [s])',
   ],
   [
+    'a record that holds a computed list',
+    'type R = record{v: list<number>}\nprint(R([k^2 for k in 1..3]))',
+  ],
+  [
     'an empty dictionary',
     'type S = object{data: any}\nprint({}, {a: {}}, S(data: {}))',
   ],

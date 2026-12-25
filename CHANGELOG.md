@@ -92,6 +92,16 @@
 
 ### Resolved Issues
 
+- **A record, a typed array and an object hold the elements of a computed list, and
+  not the call that computes it** (CE-4485), as a tuple does. With
+  `type R = record{v: list<number>}`, `print(R([k^2 for k in 1..3]))` printed
+  `R(Comprehension(k^2, Element(k, 1..3)))` and now prints `R([1,4,9])`.
+  `print(arrayFrom([[j for j in 1..3] for k in 1..2]))` now prints
+  `arrayFrom([[1,2,3], [1,2,3]], "list<number>")`. The same applies to a list that
+  is written later to a cell (`a[2] = [k^2 for k in 1..3]`) or to a field of an
+  object. A function with an effect in the list of `R(…)` is now called once for
+  each element. A range stays a range, and an endless list stays a call.
+
 - **The power of a product, and a product of roots with a coefficient, reach their
   final form in one evaluation** (CE-4476). `(2r)^{-3}` evaluated to
   `1/8 * r^(-3)`, and to `1 / (8r^3)` only when that result was evaluated again;

@@ -21352,11 +21352,17 @@ function markUnresolvedCall(expr: Expression): void {
  * made by the last evaluation of `expr` in this top-level evaluation is
  * returned again when `ops` are the same objects
  * (`UNRESOLVED_CALL_RESULTS`).
+ *
+ * The operands of a call of a type with no constructor are listed
+ * (`listedTypeCallOperands()`) before the last copy is looked up: a lazy
+ * operand can be the same object at each turn of a loop, with other elements.
  */
 function evaluatedUnresolvedCall(
   expr: BoxedFunction,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean
 ): Expression {
+  ops = listedTypeCallOperands(expr, ops, numericApproximation);
   const epoch = topLevelEvaluationEpoch(expr.engine);
   if (EVALUATED_UNRESOLVED_CALLS.get(expr) === epoch) {
     const result = expr._withSameBinding(ops);
@@ -21375,6 +21381,24 @@ function evaluatedUnresolvedCall(
   markUnresolvedCall(result);
   UNRESOLVED_CALL_RESULTS.set(expr, { epoch, ops: [...ops], result });
   return result;
+}
+
+/** The evaluated operands `ops` of `expr`, a call whose head has no value.
+ * When the head is the name of a declared type (`R(xs)` after
+ * `type R = record{v: list<number>}`, which makes no constructor), the call
+ * reads as a value of the type, so each finite lazy operand is listed, as for
+ * a type that has a constructor (`isTagConstructor()`). The operands of any
+ * other call are returned as they are. */
+function listedTypeCallOperands(
+  expr: BoxedFunction,
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): ReadonlyArray<Expression> {
+  const ce = expr.engine;
+  return ops.some((x) => x.isLazyCollection) &&
+    ce._typeResolver.resolve(expr.operator) !== undefined
+    ? listedStoredValues(ce, ops, numericApproximation)
+    : ops;
 }
 
 /** The operand that stands for `spread`, a spread argument of a call whose
@@ -21421,7 +21445,11 @@ function evaluateUnresolvedCall(
   } finally {
     endPending?.();
   }
-  return evaluatedUnresolvedCall(expr, ops);
+  return evaluatedUnresolvedCall(
+    expr,
+    ops,
+    options?.numericApproximation ?? false
+  );
 }
 
 /** The asynchronous twin of `evaluateUnresolvedCall()`: the operands are
@@ -21462,7 +21490,7 @@ async function evaluatedUnresolvedCallAsync(
     endPending?.();
   }
   return expr.engine.withEvaluationContext(options, () =>
-    evaluatedUnresolvedCall(expr, ops)
+    evaluatedUnresolvedCall(expr, ops, options?.numericApproximation ?? false)
   );
 }
 
@@ -21673,7 +21701,11 @@ function applyFunctionLiteralWith(
     // Evaluating the result again in the same top-level evaluation does not
     // resolve its head (`EVALUATED_UNRESOLVED_CALLS`).
     if (opDef === undefined && expr._parseScope === undefined)
-      return evaluatedUnresolvedCall(expr, evaluated);
+      return evaluatedUnresolvedCall(
+        expr,
+        evaluated,
+        options?.numericApproximation ?? false
+      );
     // The rebuild keeps the binding that the call reads (`opDef`): it is
     // boxed in a scope that borrows that binding when the current scope
     // resolves the name to another definition. The call of a user function
