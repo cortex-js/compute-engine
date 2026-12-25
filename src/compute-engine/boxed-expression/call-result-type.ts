@@ -2950,6 +2950,9 @@ function literalBodyResultTypeInContext(
       // that maps over a list argument (`appliedCalleeMapType`, `core.ts`).
       // In `(a: list<real>) ↦ Apply(Derivative(b ↦ b^2), a)` applied to
       // `[1, 2]`, the call is a list, not a number.
+      //
+      // So does a `Spread`: the type of the call around it reads the head
+      // (`describesSpreadArgument()`).
       const result =
         t === undefined
           ? undefined
@@ -2962,7 +2965,7 @@ function literalBodyResultTypeInContext(
                   elements: operands,
                 }),
               }
-            : expr.operator === 'Derivative'
+            : expr.operator === 'Derivative' || expr.operator === 'Spread'
               ? { ...describeType(t), structureOf: describe(expr).structureOf }
               : describeType(t);
       if (

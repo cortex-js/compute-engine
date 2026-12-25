@@ -4389,6 +4389,8 @@ function lowerOnce(
           (can.numbers === 'bigint' ? quotient(e) : undefined) ?? product(e)
         );
       case 'Power': {
+        // `Power(...xs)` has one operand, the spread, which is declined.
+        if (e.nops === 1) return apply(e, 'Power', [value(e.ops[0])!]);
         // The interval mode (`README.md`, "The interval mode"): `x^(p/q)` of
         // a literal rational is `Root(x, q)^p`, or `pow.principal` of the
         // double `p/q` when `q` is a power of 2; a float literal that is not

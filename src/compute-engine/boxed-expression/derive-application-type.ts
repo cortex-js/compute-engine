@@ -96,6 +96,7 @@ import {
 } from './function-literal.js';
 import { isIndexReadTuple } from './index-read-tuple.js';
 import { isFunction } from './type-guards.js';
+import { describesSpreadArgument } from './spread-argument.js';
 import { shadowsLibraryName } from '../library-shadowing.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 import {
@@ -1151,7 +1152,16 @@ export function deriveApplicationType(
   // (`cellHandlerResult`), so that every call of the handler sees the same
   // operand types.
   let handlerOperandsSeen: ReadonlyArray<OperandDescriptor> = operands;
-  if (typeof def.type === 'function') {
+  // A call with a spread argument is not typed by the handler, as at the call
+  // site.
+  const callsTypeHandler =
+    typeof def.type === 'function' &&
+    !describesSpreadArgument(operator, operands);
+  if (typeof def.type === 'function' && !callsTypeHandler) {
+    const declared = spreadCallResultType(def);
+    return declared === 'unknown' ? declared : absorb(lift(declared, true));
+  }
+  if (callsTypeHandler) {
     const handlerOperands = propagate
       ? operands.map((d, i) => {
           if (
@@ -1329,7 +1339,7 @@ export function deriveApplicationType(
       cells: ReadonlyArray<Type | undefined>,
       byTypeOnly = false
     ): Type | undefined => {
-      if (typeof def.type !== 'function') return undefined;
+      if (!callsTypeHandler) return undefined;
       if (cells.every((c) => c === undefined)) return undefined;
       const cellOperands = handlerOperandsSeen.map((d, i) =>
         cells[i] === undefined
@@ -1591,6 +1601,47 @@ function sameParameters(
   }
   return true;
 }
+
+/**
+ * The result type of a call with a spread argument of an operator that has a
+ * type handler. The handler reads its operands by position, and a spread
+ * stands for any number of them, so the type is the declared result of the
+ * operator, with no arm or type variable solved against the operands.
+ *
+ * `unknown` when the declared result does not describe the value:
+ * - a type that admits any list, set, tuple or dictionary (`value` for `Add`,
+ *   `set` for `Intersection`), which the argument check of an enclosing call
+ *   would refuse (`First(Add(...vs))`);
+ * - the result of an operator that also computes with points, whose declared
+ *   result is `number` (`Subtract`);
+ * - the result of an operator that maps over a list and does not give a
+ *   number or a boolean (`DigitCount`).
+ *
+ * The number that an operator that maps over a list gives is typed `number`:
+ * a list of a narrower type with a `nan` arm would be refused at a
+ * `list<number>` parameter (`Arctan2(...ps)`).
+ */
+export function spreadCallResultType(def: BoxedOperatorDefinition): Type {
+  if (def.broadcastExemptions.includes('tuples')) return 'unknown';
+  const declared = functionResult(def.signature.type) ?? 'unknown';
+  const mapsOperands =
+    def._mapsEveryOperand ||
+    (broadcastLiftHooks !== undefined &&
+      broadcastLiftHooks.mappableSlot(def) !== 'no-plan');
+  if (mapsOperands && declared !== 'boolean')
+    return isSubtype(declared, 'number') ? 'number' : 'unknown';
+  return ANY_CONTAINER.some((t) => isSubtype(t, declared))
+    ? 'unknown'
+    : declared;
+}
+
+/** The container types that say nothing of their elements. */
+const ANY_CONTAINER: ReadonlyArray<Type> = [
+  'list',
+  'set',
+  'tuple',
+  'dictionary',
+];
 
 /** The context every `'types'`-shape handler call receives. */
 export function typeHandlerContext(engine: ComputeEngine): TypeHandlerContext {

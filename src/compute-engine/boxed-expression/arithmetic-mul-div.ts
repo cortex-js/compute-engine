@@ -2412,15 +2412,16 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
   //
   // A call of a user function `Divide` (in a qualified call
   // `std::Divide(Divide(x, 2), 3)`) is a value, not a quotient, and the
-  // rules below leave it as it is.
-  const q1 =
-    isFunction(op1, 'Divide') && isLibraryOperator(op1, 'Divide')
-      ? op1
+  // rules below leave it as it is. So is a quotient with a spread argument,
+  // `Divide(...xs)`: its numerator and its denominator are not known.
+  const asQuotient = (x: Expression) =>
+    isFunction(x, 'Divide') &&
+    isLibraryOperator(x, 'Divide') &&
+    !isSpreadArithmetic(x)
+      ? x
       : undefined;
-  const q2 =
-    isFunction(op2, 'Divide') && isLibraryOperator(op2, 'Divide')
-      ? op2
-      : undefined;
+  const q1 = asQuotient(op1);
+  const q2 = asQuotient(op2);
   if (q2 && isLiteral(q2.op2, 0)) return libraryFn(ce, 'Divide', [op1, op2]);
 
   // The rules below multiply an operand of one quotient by an operand of the
@@ -3485,9 +3486,13 @@ function expandProduct(
   // is kept as one factor: the quotient is element-wise, so `(A/g(x))·A` is
   // not `(A·A)/g(x)`.
   const lhsDivide =
-    isFunction(lhs, 'Divide') && (!matrixContext || isScalarFactor(lhs.op2));
+    isFunction(lhs, 'Divide') &&
+    !isSpreadArithmetic(lhs) &&
+    (!matrixContext || isScalarFactor(lhs.op2));
   const rhsDivide =
-    isFunction(rhs, 'Divide') && (!matrixContext || isScalarFactor(rhs.op2));
+    isFunction(rhs, 'Divide') &&
+    !isSpreadArithmetic(rhs) &&
+    (!matrixContext || isScalarFactor(rhs.op2));
 
   if (lhsDivide && rhsDivide) {
     const denom = lhs.op2.mul(rhs.op2);

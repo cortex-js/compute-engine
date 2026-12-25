@@ -443,7 +443,12 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
 
   // A call of a user function `Power` (in a qualified call
   // `std::Power(Power(x, 2), 3)`) is a value, not a power to combine.
-  if (isFunction(a, 'Power') && isLibraryOperator(a, 'Power')) {
+  // So is a power with a spread argument, `Power(...xs)`.
+  if (
+    isFunction(a, 'Power') &&
+    isLibraryOperator(a, 'Power') &&
+    !isSpreadArithmetic(a)
+  ) {
     const [base, aPow] = a.ops;
     // (a^n)^m -> a^{n*m} only when mathematically safe:
     // - base is non-negative (no sign info to lose), or
@@ -507,6 +512,7 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
   if (
     isFunction(a, 'Divide') &&
     isLibraryOperator(a, 'Divide') &&
+    !isSpreadArithmetic(a) &&
     b.isNegative === true &&
     !mayBeElementwiseMatrixQuotient(a.op1, a.op2)
   ) {
@@ -2146,7 +2152,8 @@ export function pow(
   if (
     !zeroExponent &&
     isFunction(x, 'Power') &&
-    isLibraryOperator(x, 'Power')
+    isLibraryOperator(x, 'Power') &&
+    !isSpreadArithmetic(x)
   ) {
     const [base, power] = x.ops;
     const expExpr = typeof exp === 'number' ? ce.number(exp) : exp;
@@ -2172,6 +2179,7 @@ export function pow(
     !zeroExponent &&
     isFunction(x, 'Divide') &&
     isLibraryOperator(x, 'Divide') &&
+    !isSpreadArithmetic(x) &&
     !mayBeElementwiseMatrixQuotient(x.op1, x.op2)
   ) {
     const [num, denom] = x.ops;
@@ -2323,7 +2331,11 @@ export function pow(
   // (a^(1/b))^c -> a^(c/b) — combines exponents, only safe when
   // base is non-negative or outer exponent c is integer
   // A call of a user function `Root` is a value, not a root.
-  if (isFunction(x, 'Root') && isLibraryOperator(x, 'Root')) {
+  if (
+    isFunction(x, 'Root') &&
+    isLibraryOperator(x, 'Root') &&
+    !isSpreadArithmetic(x)
+  ) {
     const [base, rootIdx] = x.ops;
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;

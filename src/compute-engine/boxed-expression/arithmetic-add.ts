@@ -114,7 +114,7 @@ function additiveTerms(
     for (const op of x.ops) additiveTerms(op, negate, out);
     return;
   }
-  if (isFunction(x, 'Subtract')) {
+  if (isFunction(x, 'Subtract') && !isSpreadArithmetic(x)) {
     additiveTerms(x.op1, negate, out);
     additiveTerms(x.op2, !negate, out);
     return;

@@ -519,7 +519,9 @@ function containsImaginaryExp(expr: Expression): boolean {
 
 /** Flatten a (possibly nested) product into a flat list of factors. */
 function collectFactors(e: Expression, out: Expression[]): void {
-  if (isFunction(e, 'Multiply') && !isSpreadArithmetic(e)) {
+  if (isSpreadArithmetic(e)) {
+    out.push(e);
+  } else if (isFunction(e, 'Multiply')) {
     for (const op of e.ops) collectFactors(op, out);
   } else if (isFunction(e, 'Negate')) {
     out.push(e.engine.NegativeOne);
@@ -894,7 +896,11 @@ function collectPowers(
     collectPowers(expr.op1, exponent, out);
     return;
   }
-  if (isFunction(expr, 'Divide') && !mayBeTensorProductOperand(expr.op2)) {
+  if (
+    isFunction(expr, 'Divide') &&
+    !isSpreadArithmetic(expr) &&
+    !mayBeTensorProductOperand(expr.op2)
+  ) {
     collectPowers(expr.op1, exponent, out);
     collectPowers(expr.op2, -exponent, out);
     return;

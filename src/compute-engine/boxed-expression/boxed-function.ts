@@ -171,6 +171,7 @@ import {
   parameterAdmitsTuple,
   parameterReachesBody,
   runsLibraryCanonicalForm,
+  spreadCallResultType,
   typeHandlerContext,
   withCodomainForAbsentAnswer,
 } from './derive-application-type.js';
@@ -5153,6 +5154,9 @@ export class BoxedFunction
     // which only worked while a `Nothing` factor was dropped from a product.
     if (this.isNumber !== true) return [this, this.engine.One];
 
+    // The factors of a call with a spread argument are not known.
+    if (isSpreadArithmetic(this)) return [this, this.engine.One];
+
     const operator = this.operator;
     if (operator === 'Divide') return [this.op1, this.op2];
 
@@ -5192,13 +5196,8 @@ export class BoxedFunction
       return [num.abs(), denom.abs()];
     }
 
-    // A call of a user function `Multiply` is not a product, and the factors
-    // of a product with a spread argument are not known.
-    if (
-      operator === 'Multiply' &&
-      !callsLibraryReplacement(this, 'Multiply') &&
-      !isSpreadArithmetic(this)
-    )
+    // A call of a user function `Multiply` is not a product
+    if (operator === 'Multiply' && !callsLibraryReplacement(this, 'Multiply'))
       return new Product(this.engine, this.ops!).asNumeratorDenominator();
 
     if (operator === 'Add') {
@@ -5288,8 +5287,10 @@ export class BoxedFunction
     // The cases below select the node by its operator name. A call bound to
     // a user definition of a library name (a user function `Divide`) is a
     // value: reading it as a quotient gave `Divide(x, 2)^{-1}` the value
-    // `2/x`.
-    if (shadowsLibraryOperator(this)) return reciprocal();
+    // `2/x`. A call with a spread argument is a value too: `Divide(...xs)` has
+    // no second operand yet.
+    if (shadowsLibraryOperator(this) || isSpreadArithmetic(this))
+      return reciprocal();
 
     // 1/√u = √(1/u) only holds for u ≥ 0: on the negative real axis the
     // principal branch gives 1/√(-a) = -i/√a but √(-1/a) = +i/√a
@@ -5426,9 +5427,10 @@ export class BoxedFunction
 
     // The rewrites below select the node by its operator name. A call bound
     // to a user definition of a library name (a user function `Power`) is a
-    // value: its root is not taken apart. A negative index is still the
-    // reciprocal of a root (#13).
-    if (shadowsLibraryOperator(this)) {
+    // value: its root is not taken apart, and neither is the root of a call
+    // with a spread argument. A negative index is still the reciprocal of a
+    // root (#13).
+    if (shadowsLibraryOperator(this) || isSpreadArithmetic(this)) {
       if (e !== undefined && e < 0 && Number.isInteger(e))
         return libraryFn(this.engine, 'Divide', [
           this.engine.One,
@@ -5502,7 +5504,6 @@ export class BoxedFunction
     if (
       this.operator === 'Multiply' &&
       !callsLibraryReplacement(this, 'Multiply') &&
-      !isSpreadArithmetic(this) &&
       (indexIsOdd ||
         this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
     ) {
@@ -5573,9 +5574,13 @@ export class BoxedFunction
       return this.engine.One.div(base.ln()); // log_c(e) = 1/ln(c)
     }
 
+    // The base and the exponent of `Power(...xs)`, and the radicand and the
+    // index of `Root(...xs)`, are not known.
+    const isOpaque = isSpreadArithmetic(this);
+
     // ln(e^x) = x (for natural log)
     // ln_c(e^x) = x / ln(c) (for other bases)
-    if (this.operator === 'Power' && isRealLogExponent(this.op2)) {
+    if (this.operator === 'Power' && !isOpaque && isRealLogExponent(this.op2)) {
       const [b, exp] = this.ops;
       if (b.isSame(this.engine.E)) {
         if (!base) return exp; // natural log: ln(e^x) = x
@@ -5605,7 +5610,7 @@ export class BoxedFunction
 
     // ln_c(a^(1/b)) = ln_c(root(a, b)) = 1/b ln_c(a) — real-eligible base, not
     // provably on the cut (D3/D4 generic-real convention).
-    if (this.operator === 'Root') {
+    if (this.operator === 'Root' && !isOpaque) {
       const [a, b] = this.ops;
       if (
         a.isNonNegative === true ||
@@ -19458,7 +19463,19 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // stripped operand types via the `operandTypes` context override — a
     // handler consults `options.operandTypes[i]` before `ops[i].type` (no proxy
     // expressions, no interaction with the `_type` cache).
-    if (typeof def.type === 'function') {
+    //
+    // A handler reads its operands by position, and a spread argument stands
+    // for any number of them: `Power(...xs)` has one operand until the
+    // evaluation splices `xs`. Such a call is typed from the declared result
+    // (`spreadCallResultType()`).
+    const callsTypeHandler =
+      typeof def.type === 'function' && !holdsSpreadArgument(expr);
+    const spreadResult =
+      typeof def.type === 'function' && !callsTypeHandler
+        ? spreadCallResultType(def)
+        : undefined;
+    if (spreadResult === 'unknown') return 'unknown';
+    if (callsTypeHandler) {
       // An operand that passes its absent cells through
       // (`passesAbsentCellsThrough`) is given to the handler as it is.
       const stripsAny =
@@ -19649,7 +19666,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // The handler declined (or there is none): the result is the declared
     // one, solved at this call site.
     if (!typeHandlerAnswered && sigResult !== 'never')
-      sigResult = declaredResultType();
+      sigResult = spreadResult ?? declaredResultType();
     // With no per-operator type handler, the declared result type is taken
     // verbatim. Do not add a generic argument-based narrowing here (e.g.
     // narrowing a handler-less `-> number` result to the join of the operand
@@ -19713,7 +19730,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         cells: ReadonlyArray<Type | undefined>,
         byTypeOnly = false
       ): Type | undefined => {
-        if (typeof def.type !== 'function') return undefined;
+        if (!callsTypeHandler) return undefined;
         if (cells.every((c) => c === undefined)) return undefined;
         const descriptors = expr.ops.map((x, i) => {
           const cell = cells[i];

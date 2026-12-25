@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import { compile } from '../../src/compile';
 import type { Expression } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 
@@ -347,4 +348,206 @@ describe('CE-4529 ARITHMETIC ON A PRODUCT OR A SUM OF A SPREAD', () => {
     expect(ce.box(union as any).evaluate().json).toEqual(['Set', 1, 2, 3, 9]);
     expect(ce.box(['Max', 1, ['Max', S]] as any).evaluate().json).toEqual(4);
   });
+});
+
+// A quotient, a power, a root or a difference with a spread argument has fewer
+// operands than its operator until the spread is replaced. Its type is made from
+// the declared result of the operator, and the arithmetic around it does not read
+// its operands (`holdsSpreadArgument()` and `isSpreadArithmetic()`,
+// `spread-argument.ts`).
+describe('CE-4645 A CALL WITH A FIXED NUMBER OF OPERANDS AND A SPREAD', () => {
+  const S = ['Spread', 'xs'] as const;
+  const engine = (...elements: number[]) => {
+    const ce = new ComputeEngine();
+    ce.assign('xs', ce.box(['List', ...elements]));
+    return ce;
+  };
+
+  // The witnesses of the issue
+  test.each([
+    [['Power', S], 81],
+    [['Multiply', 2, ['Power', S]], 162],
+    [['Negate', ['Power', S]], -81],
+    [['Add', 1, ['Power', S]], 82],
+    [
+      ['Multiply', 2, ['Divide', S]],
+      ['Rational', 3, 2],
+    ],
+    [
+      ['Multiply', 2, ['Root', S]],
+      ['Multiply', 2, ['Root', 3, 4]],
+    ],
+  ])('%j', async (expr, expected) => {
+    const x = engine(3, 4).box(expr as any);
+    expect(x.evaluate().json).toEqual(expected);
+    expect((await x.evaluateAsync()).json).toEqual(expected);
+    expect(x.simplify().evaluate().json).toEqual(expected);
+  });
+
+  test('simplify() keeps the call', () => {
+    const x = engine(3, 4).box(['Power', S]);
+    expect(x.simplify().json).toEqual(['Power', S]);
+  });
+
+  test('the value follows a later assignment', () => {
+    const ce = engine(3, 4);
+    const x = ce.box(['Multiply', 2, ['Power', S]]);
+    expect(x.evaluate().json).toEqual(162);
+    ce.assign('xs', ce.box(['List', 2, 5]));
+    expect(x.evaluate().json).toEqual(64);
+  });
+
+  test.each([
+    ['f(...r) = 2 * Power(...r)\nf(3, 4)', 162],
+    ['f(p) = 1 + Power(...p)\nf([3, 4])', 82],
+    ['f(p) = 1 + Divide(...p)\nf((3, 4))', ['Rational', 7, 4]],
+    ['map(p => 2 * Power(...p), [[3, 4], [2, 5]])', ['List', 162, 64]],
+    ['let xs = [3, 4]\nmap(k => k * Power(...xs), [1, 2])', ['List', 81, 162]],
+    ['let xs = [[1, 2, 3], 2]\n2 * Power(...xs)', ['List', 2, 8, 18]],
+    ['let xs = [3, 4]\nlet y = 2 * Power(...xs)\nxs = [2, 5]\ny', 162],
+  ])('%s', async (source, expected) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(expected);
+    const later = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(later.value.json).toEqual(expected);
+  });
+
+  test('the type of a library call with a spread argument can be read', () => {
+    const ce = engine(3, 4);
+    const names = new Set<string>();
+    for (const { lexicalScope } of (ce as any).contextStack)
+      for (const [name, def] of lexicalScope.bindings)
+        if ('operator' in def) names.add(name);
+    expect(names.size).toBeGreaterThan(500);
+    const failures = [...names].filter((name) => {
+      try {
+        for (const args of [[S], [1, S], [S, 1]])
+          void ce.box([name, ...args] as any).type.type;
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    expect(failures).toEqual([]);
+  });
+
+  // The handler of `Floor` reads the step at position 2, and gave `integer`
+  // for a call that shows one operand.
+  test('the type does not read a spread as one argument', () => {
+    const x = engine(3.7, 0.5).box(['Floor', S]);
+    expect(x.evaluate().json).toEqual(3.5);
+    expect(x.type.matches('integer | infinity | nan | list')).toBe(false);
+  });
+
+  // An enclosing call checks the type of its argument: a declared result such
+  // as `value` or `set` would be refused, and `number` is wrong for a point.
+  test.each([
+    ['let vs = [[1, 2], [3, 4]]\nFirst(Add(...vs))', 4],
+    ['let xs = [2, 1]\nlet L = [5, 6, 7, 8]\nL[Add(...xs)]', 7],
+    [
+      'let ms = [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]\nDeterminant(Add(...ms))',
+      4,
+    ],
+    ['f(a: list<number>) = a[1]\nlet vs = [[1, 2], [3, 4]]\nf(Add(...vs))', 4],
+    ['f(...r) = First(Add(...r))\nf([1, 2], [3, 4])', 4],
+    ['let ps = [(3, 4), (1, 2)]\nPointX(Subtract(...ps))', 2],
+    [
+      'f(a: list<number>) = a[1]\nlet ps = [[0, 1], [1, 1]]\nf(Arctan2(...ps))',
+      0,
+    ],
+    [
+      'f(a: set<number>) = Length(a)\nlet ss = [set(1, 2), set(2, 3)]\nf(Intersection(...ss))',
+      1,
+    ],
+  ])('the type is accepted by the call around it: %s', (source, expected) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(expected);
+  });
+
+  test.each([
+    ['Subtract', [['Tuple', 3, 4], S]],
+    ['Subtract', [S, ['Tuple', 3, 4]]],
+    ['Divide', [['Tuple', 3, 4], S]],
+  ])('the type of %s(%j) admits a point', (operator, ops) => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'xs',
+      ce.box(['List', operator === 'Divide' ? 2 : ['Tuple', 1, 2]])
+    );
+    const x = ce.box([operator, ...ops] as any);
+    expect(x.evaluate().operator).toBe('Tuple');
+    expect(x.type.matches('number')).toBe(false);
+  });
+
+  test('Power(...xs) is not compiled, and the reason names the spread', () => {
+    const x = engine(3, 4).box(['Power', S]);
+    expect(() => compile(x, { fallback: false })).toThrow(
+      'the operator `Spread` is not supported'
+    );
+  });
+
+  const VALUES: [string, number][] = [
+    ['Power', 81],
+    ['Divide', 3 / 4],
+    ['Root', 3 ** (1 / 4)],
+    ['Subtract', -1],
+  ];
+  const FORMULAS: [string, (e: any) => any, (v: number) => number][] = [
+    ['2e', (e) => ['Multiply', 2, e], (v) => 2 * v],
+    ['-e', (e) => ['Negate', e], (v) => -v],
+    ['1 - e', (e) => ['Subtract', 1, e], (v) => 1 - v],
+    ['1 / e', (e) => ['Divide', 1, e], (v) => 1 / v],
+    ['e / d', (e) => ['Divide', e, 'd'], (v) => v / 2],
+    ['d / e', (e) => ['Divide', 'd', e], (v) => 2 / v],
+    ['e e', (e) => ['Multiply', e, e], (v) => v * v],
+    ['e^2', (e) => ['Power', e, 2], (v) => v * v],
+    ['√(e^2)', (e) => ['Sqrt', ['Power', e, 2]], (v) => Math.abs(v)],
+    ['(d + e)^2', (e) => ['Power', ['Add', 'd', e], 2], (v) => (2 + v) ** 2],
+    ['ln(e^2)', (e) => ['Ln', ['Power', e, 2]], (v) => Math.log(v * v)],
+    ['ln|e|', (e) => ['Ln', ['Abs', e]], (v) => Math.log(Math.abs(v))],
+  ];
+  const TRANSFORMATIONS = [
+    'Evaluate',
+    'Simplify',
+    'N',
+    'Expand',
+    'ExpandAll',
+    'Factor',
+    'Together',
+    'Cancel',
+    'Distribute',
+    'TrigExpand',
+    'TrigReduce',
+  ];
+
+  // Without a value of the list during the transformation, a call that is
+  // read by position gives a wrong value later.
+  test.each(VALUES)(
+    'formulas with %s(...xs) before and after the list has a value',
+    (operator, value) => {
+      const wrong: string[] = [];
+      const ce = new ComputeEngine();
+      for (const [name, formula, expected] of FORMULAS)
+        for (const transformation of TRANSFORMATIONS)
+          for (const assignedFirst of [false, true]) {
+            ce.pushScope();
+            ce.declare('xs', 'list<number>');
+            ce.declare('d', 'real');
+            const assign = () => ce.assign('xs', ce.box(['List', 3, 4]));
+            if (assignedFirst) assign();
+            const x = ce
+              .box([transformation, formula([operator, S])] as any)
+              .evaluate();
+            assign();
+            ce.assign('d', 2);
+            const got = x.N().re;
+            if (!(Math.abs(got - expected(value)) < 1e-9 * (1 + value ** 2)))
+              wrong.push(`${transformation}(${name}): ${x} is ${got}`);
+            ce.popScope();
+          }
+      expect(wrong).toEqual([]);
+    }
+  );
 });

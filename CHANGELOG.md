@@ -28,6 +28,15 @@
 
 ### Resolved Issues
 
+- **A power, a quotient, a root or a difference whose arguments come from a
+  list can be part of a larger formula** (CE-4645). With `let xs = [3, 4]`,
+  `2 * Power(...xs)` and `1 / Power(...xs)` gave a JavaScript `TypeError`, and
+  are now `162` and `1/81`. The same applies to `Divide(...xs)` and
+  `Root(...xs)`. `1 - Subtract(...xs)` was an `incompatible-type` error and is
+  now `2`. The type of a library call with a spread argument no longer
+  depends on the number of arguments that the call shows: `Floor(...xs)` had an
+  `integer` type, but with `xs = [3.7, 0.5]` its value is `3.5`.
+
 - **A field of a dictionary can be read with a dot when another field holds an
   error** (CE-4611). With `let d = {a: numberFrom("bad"), b: 2}`, `d.b` stayed
   unevaluated and is now `2`, as `d["b"]` is, and `d.b + 1` is `3`. `d.a` is
