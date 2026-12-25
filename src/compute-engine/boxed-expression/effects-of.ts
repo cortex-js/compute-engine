@@ -967,8 +967,9 @@ export function shallowApplicationEffects(expr: Expression): ComputedEffects {
  * a subexpression (the distribution of a product over a sum in `mul()` and
  * `Expand`, the expansion of a power of a sum, the distribution of a
  * denominator over the terms of a numerator, the falling-factorial form of
- * `Binomial(n, k)`) does not copy one that draws, since each copy would be
- * an independent value. These sites ask before each copy, with no equality
+ * `Binomial(n, k)`, the angle identities of `TrigExpand` and `TrigToExp`)
+ * does not copy one that draws, since each copy would be an independent
+ * value. These sites ask before each copy, with no equality
  * test first. The cost is small for a pure expression, because the effects that
  * `isPure` reads are cached on each node; for a subexpression with unknown effects, each
  * call walks it again.

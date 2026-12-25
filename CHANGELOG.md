@@ -92,6 +92,12 @@
 
 ### Resolved Issues
 
+- **`TrigExpand` and `TrigToExp` keep a function of an angle that has a random
+  number** (CE-4583). `trigExpand(sin(random() + 1))` used two random numbers for
+  one angle, so the value could be more than 1. It is now `sin(1 + Random())`.
+  In the same way, `trigToExp(sin(random()))` is now `sin(Random())`. The
+  functions of the other angles of the expression are rewritten as before.
+
 - **A product of 0 and a function of an infinite value multiplied by a variable is
   no longer `0`** (CE-4573). `0 * sinh(oo * x)` was `0` and is now `NaN`, as it is
   when `x` has a value. The same applies to `Cosh`, `Arsinh`, `Arcosh`, `Gamma`,

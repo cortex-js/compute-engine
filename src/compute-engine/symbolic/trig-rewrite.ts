@@ -174,7 +174,13 @@ function trigToExpRec(expr: Expression): Expression {
   const op = expr.operator;
   const ops = expr.ops.map(trigToExpRec);
 
-  if ((TRIG.has(op) || HYP.has(op)) && ops.length === 1) {
+  // The exponential form has two copies of the angle. An angle that draws a
+  // random number (see `isMergeable()`) is one value, so its call is kept.
+  if (
+    (TRIG.has(op) || HYP.has(op)) &&
+    ops.length === 1 &&
+    isMergeable(ops[0])
+  ) {
     const r = toExp(op, ops[0], angularChainFactor(expr.engine));
     if (r) return r;
   }
@@ -372,8 +378,13 @@ function tanhOfAtoms(atoms: Atom[]): Expression {
  * `sec`/`csc`/`cot` (and their hyperbolic analogs) are expanded as reciprocals
  * of the expanded `cos`/`sin` (respectively `cosh`/`sinh`) — but only when the
  * argument actually decomposes, so `sec(x)` stays `sec(x)`.
+ *
+ * The addition identities write each atom several times. An angle that draws a
+ * random number (see `isMergeable()`) is one value, so it is not expanded.
  */
 function expandTrigOf(op: string, arg: Expression): Expression | null {
+  if (!isMergeable(arg)) return null;
+
   const atoms = argAtoms(arg);
   if (atoms.length === 0) return null;
 
