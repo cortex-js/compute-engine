@@ -308,7 +308,13 @@ scopes share the activation of the call, so a function that outlives the call
 reads the same value there. When the body assigns the parameter, each value that
 a local or a parameter of the body holds first gets the value that the variable
 had until then (`keepStoredValues()`, `call-variables.ts`): with
-`let r = D(e, v); v = 5; r`, `r` is the derivative at the argument. A value that
+`let r = D(e, v); v = 5; r`, `r` is the derivative at the argument. So does a value
+that no variable holds: an operand evaluated before the one that assigns, as in
+`[D(e, v), do { v = 5; 0 }]`, and an element that a loop has not visited. Code that
+evaluates operands one after the other records their values for this
+(`recordPendingValues()`, `boxed-expression/pending-values.ts`). A view with a
+callback (`map(y => v + y, xs)`) that is an operand or the domain of a loop reads
+the value assigned later, as in a function without `bind`. A value that
 the body stores in a place that outlives the call (a variable around the function,
 a cell, a field) gets the value or the symbol of the caller at the store
 (`storedOutsideCalls()`, `call-variables.ts`): with `G = D(e, v)`, the global `G`

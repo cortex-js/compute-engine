@@ -66,6 +66,7 @@ import {
   isLiteralWithSequenceElement,
   listedBroadcastOperands,
 } from '../boxed-expression/listed-element.js';
+import { recordPendingValues } from '../boxed-expression/pending-values.js';
 import {
   runWithEvaluationEffects,
   withEvaluationEffects,
@@ -9734,16 +9735,21 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // `map()` would be on the JavaScript stack at each level of a
         // recursion (`f(n) := 1 + f(n-1)`).
         const evaluated: Expression[] = [];
-        for (let i = 0; i < ops.length; i++) {
-          const x = ops[i];
-          if (!numericApproximation) {
-            evaluated.push(x.evaluate());
-            continue;
+        const endRecord = recordPendingValues(engine, evaluated);
+        try {
+          for (let i = 0; i < ops.length; i++) {
+            const x = ops[i];
+            if (!numericApproximation) {
+              evaluated.push(x.evaluate());
+              continue;
+            }
+            const value = x.evaluate({ numericApproximation: true });
+            if (recordReadOnceForm(again, ops, i, value, notNumber))
+              again![i] = x.evaluate();
+            evaluated.push(value);
           }
-          const value = x.evaluate({ numericApproximation: true });
-          if (recordReadOnceForm(again, ops, i, value, notNumber))
-            again![i] = x.evaluate();
-          evaluated.push(value);
+        } finally {
+          endRecord?.();
         }
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
@@ -14497,18 +14503,23 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
         // A loop, not `ops.map()`, for the reason given in `Add`.
         const evaluated: Expression[] = [];
-        for (let i = 0; i < ops.length; i++) {
-          const x = ops[i];
-          if (!numericApproximation) {
-            evaluated.push(
-              cellProductOperandIsValue(expression, x) ? x : x.evaluate()
-            );
-            continue;
+        const endRecord = recordPendingValues(engine, evaluated);
+        try {
+          for (let i = 0; i < ops.length; i++) {
+            const x = ops[i];
+            if (!numericApproximation) {
+              evaluated.push(
+                cellProductOperandIsValue(expression, x) ? x : x.evaluate()
+              );
+              continue;
+            }
+            const value = x.evaluate({ numericApproximation: true });
+            if (recordReadOnceForm(again, ops, i, value, notNumber))
+              again![i] = x.evaluate();
+            evaluated.push(value);
           }
-          const value = x.evaluate({ numericApproximation: true });
-          if (recordReadOnceForm(again, ops, i, value, notNumber))
-            again![i] = x.evaluate();
-          evaluated.push(value);
+        } finally {
+          endRecord?.();
         }
         if (evaluated.some((x) => containsContinuationOperand(x)))
           return mulAroundFoldBarriers(ops, evaluated, {
@@ -18069,28 +18080,41 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // `Sum` passes (the fold, and with it the numeric-route evaluation of
         // a body with no indexing set) are not passed here: the body is
         // evaluated exactly and the factors are numericized one by one.
-        const result = run(
-          reduceBigOp(
-            ops[0],
-            bounds,
-            (acc: Expression, x, bindings) => {
-              const xe = evaluateBigOpTerm(x, bindings, numeric);
-              if (xe === undefined) {
-                captureUnsafe = true;
-                return null;
-              }
-              if (numeric)
-                noteNonFiniteTerm(nonFinite, options.expression, xe, () =>
-                  evaluateBigOpTerm(x, bindings, false)
-                );
-              terms += 1;
-              return productAccumulate(acc, xe, numeric);
-            },
-            ce.One
-          ),
-          ce._timeRemaining,
-          ce._deadlineFrame
-        );
+        // The product of the terms folded so far. The evaluation of a term, or
+        // the walk to the next one, can assign a variable that it names.
+        const held: Expression[] = [ce.One];
+        let last: Expression = held[0];
+        const endRecord = recordPendingValues(ce, held);
+        const folded = (() => {
+          try {
+            return run(
+              reduceBigOp(
+                ops[0],
+                bounds,
+                (_acc: Expression, x, bindings) => {
+                  const xe = evaluateBigOpTerm(x, bindings, numeric);
+                  if (xe === undefined) {
+                    captureUnsafe = true;
+                    return null;
+                  }
+                  if (numeric)
+                    noteNonFiniteTerm(nonFinite, options.expression, xe, () =>
+                      evaluateBigOpTerm(x, bindings, false)
+                    );
+                  terms += 1;
+                  return (last = held[0] =
+                    productAccumulate(held[0], xe, numeric));
+                },
+                ce.One
+              ),
+              ce._timeRemaining,
+              ce._deadlineFrame
+            );
+          } finally {
+            endRecord?.();
+          }
+        })();
+        const result = folded === last ? held[0] : folded;
         if (captureUnsafe) return undefined;
         // If domain is non-enumerable, keep expression unevaluated (symbolic)
         if (result === NON_ENUMERABLE_DOMAIN) {
@@ -18252,16 +18276,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // whatever the other factors are, so the exact evaluation is skipped
         // only when such a factor exists and the result is not NaN.
         const nonFinite = new NonFiniteTerm();
-        const accumulate = (
-          acc: Expression,
-          xe: Expression | undefined
-        ): Expression | null => {
+        // The product of the terms folded so far, as in the synchronous handler.
+        const held: Expression[] = [ce.One];
+        let last: Expression = held[0];
+        const accumulate = (xe: Expression | undefined): Expression | null => {
           if (xe === undefined) {
             captureUnsafe = true;
             return null;
           }
           terms += 1;
-          return productAccumulate(acc, xe, numeric);
+          return (last = held[0] = productAccumulate(held[0], xe, numeric));
         };
         const numericTerm = (
           x: Expression,
@@ -18274,7 +18298,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             );
           return xe;
         };
-        const result = await runAsync(
+        const endRecord = recordPendingValues(ce, held, {
+          stack: options._contextStack,
+        });
+        const folded = await runAsync(
           // The terms are evaluated synchronously, and `runAsync`
           // suspends this handler between time slices: every step must run
           // with the host capability registry and the context stack (the
@@ -18285,7 +18312,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             reduceBigOp(
               ops[0],
               bounds,
-              (acc: Expression, x, bindings) =>
+              (_acc: Expression, x, bindings) =>
                 asyncTerms
                   ? evaluateBigOpTermAsync(
                       x,
@@ -18301,12 +18328,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                       runWithEvaluationEffects(
                         ce,
                         options.effects,
-                        () => accumulate(acc, xe),
+                        () => accumulate(xe),
                         options._contextStack,
                         options._precisionWindow
                       )
                     )
-                  : accumulate(acc, numericTerm(x, bindings)),
+                  : accumulate(numericTerm(x, bindings)),
               ce.One
             ),
             options._contextStack,
@@ -18315,7 +18342,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           ce._timeRemaining,
           options.signal,
           ce._deadlineFrame
-        );
+        ).finally(() => endRecord?.());
+        const result = folded === last ? held[0] : folded;
         if (captureUnsafe) return undefined;
         // If domain is non-enumerable, keep expression unevaluated (symbolic)
         if (result === NON_ENUMERABLE_DOMAIN) {
@@ -18535,19 +18563,26 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // the sum: `Sum(Take(FlatMap([1, 2], x ↦ Join([x], v)), 3))` was `0`
           // for a valueless `v`. The sum then stays unevaluated.
           const walk = new MeasuredWalk(() => source.each());
-          const result = run(
-            reduceCollection(walk, new SumTerms(), (acc, x) => {
-              walked += 1;
-              const term = x.evaluate({ numericApproximation });
-              if (numericApproximation)
-                noteNonFiniteTerm(nonFinite, expression, term, () =>
-                  x.evaluate()
-                );
-              return addSumTerm(acc, term, numericApproximation);
-            }),
-            engine._timeRemaining,
-            engine._deadlineFrame
-          );
+          const total = new SumTerms();
+          const endRecord = recordPendingValues(engine, total.terms);
+          let result: SumTerms | undefined;
+          try {
+            result = run(
+              reduceCollection(walk, total, (acc, x) => {
+                walked += 1;
+                const term = x.evaluate({ numericApproximation });
+                if (numericApproximation)
+                  noteNonFiniteTerm(nonFinite, expression, term, () =>
+                    x.evaluate()
+                  );
+                return addSumTerm(acc, term, numericApproximation);
+              }),
+              engine._timeRemaining,
+              engine._deadlineFrame
+            );
+          } finally {
+            endRecord?.();
+          }
           if (walk.missedElements) return undefined;
           if (enumerationDeclinedAfterWalk(first, walked)) return undefined;
           if (result === undefined) return engine.NaN;
@@ -18633,40 +18668,49 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // range with no term has the value of `emptyBigOpValue()`.
         let terms = 0;
         const nonFinite = new NonFiniteTerm();
-        const result = run(
-          reduceBigOp(
-            first,
-            rest,
-            (acc: SumTerms, x, bindings) => {
-              const term = evaluateBigOpTerm(x, bindings, numeric);
-              if (term === undefined) {
-                captureUnsafe = true;
-                return null;
-              }
-              if (numeric)
-                noteNonFiniteTerm(nonFinite, expression, term, () =>
-                  evaluateBigOpTerm(x, bindings, false)
-                );
-              terms += 1;
-              return addSumTerm(acc, term, numeric);
-            },
-            new SumTerms(),
-            {
-              // A body that evaluates to a list of machine numbers
-              // (`Sum(PointX(C))`) is summed on its doubles: `machineSum`.
-              foldValue: (collection) => {
-                const total = machineListTotal(collection);
-                if (total === undefined) return undefined;
-                // The whole list is folded at once, and its elements are terms.
+        const total = new SumTerms();
+        const endRecord = recordPendingValues(engine, total.terms);
+        const sumTerms = () =>
+          run(
+            reduceBigOp(
+              first,
+              rest,
+              (acc: SumTerms, x, bindings) => {
+                const term = evaluateBigOpTerm(x, bindings, numeric);
+                if (term === undefined) {
+                  captureUnsafe = true;
+                  return null;
+                }
+                if (numeric)
+                  noteNonFiniteTerm(nonFinite, expression, term, () =>
+                    evaluateBigOpTerm(x, bindings, false)
+                  );
                 terms += 1;
-                return sumOf(boxMachineTotal(engine, total));
+                return addSumTerm(acc, term, numeric);
               },
-              numericApproximation: numeric,
-            }
-          ),
-          engine._timeRemaining,
-          engine._deadlineFrame
-        );
+              total,
+              {
+                // A body that evaluates to a list of machine numbers
+                // (`Sum(PointX(C))`) is summed on its doubles: `machineSum`.
+                foldValue: (collection) => {
+                  const listTotal = machineListTotal(collection);
+                  if (listTotal === undefined) return undefined;
+                  // The whole list is folded at once, and its elements are terms.
+                  terms += 1;
+                  return sumOf(boxMachineTotal(engine, listTotal));
+                },
+                numericApproximation: numeric,
+              }
+            ),
+            engine._timeRemaining,
+            engine._deadlineFrame
+          );
+        let result: ReturnType<typeof sumTerms>;
+        try {
+          result = sumTerms();
+        } finally {
+          endRecord?.();
+        }
         if (captureUnsafe) return undefined;
         // Non-enumerable domain: keep the expression symbolic.
         if (result === NON_ENUMERABLE_DOMAIN) return undefined;
@@ -18859,30 +18903,39 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           let walked = 0;
           const nonFinite = new NonFiniteTerm();
           const walk = new MeasuredWalk(() => source.each());
-          const result = await runAsync(
-            // The elements are evaluated synchronously, and `runAsync`
-            // suspends this handler between time slices: every step must run
-            // with the host capability registry and the context stack this
-            // evaluation captured.
-            withEvaluationEffects(
-              engine,
-              effects,
-              reduceCollection(walk, new SumTerms(), (acc, x) => {
-                walked += 1;
-                const term = x.evaluate({ numericApproximation });
-                if (numericApproximation)
-                  noteNonFiniteTerm(nonFinite, expression, term, () =>
-                    x.evaluate()
-                  );
-                return addSumTerm(acc, term, numericApproximation);
-              }),
-              _contextStack,
-              _precisionWindow
-            ),
-            engine._timeRemaining,
-            signal,
-            engine._deadlineFrame
-          );
+          const total = new SumTerms();
+          const endRecord = recordPendingValues(engine, total.terms, {
+            stack: _contextStack,
+          });
+          let result: SumTerms | undefined;
+          try {
+            result = await runAsync(
+              // The elements are evaluated synchronously, and `runAsync`
+              // suspends this handler between time slices: every step must run
+              // with the host capability registry and the context stack this
+              // evaluation captured.
+              withEvaluationEffects(
+                engine,
+                effects,
+                reduceCollection(walk, total, (acc, x) => {
+                  walked += 1;
+                  const term = x.evaluate({ numericApproximation });
+                  if (numericApproximation)
+                    noteNonFiniteTerm(nonFinite, expression, term, () =>
+                      x.evaluate()
+                    );
+                  return addSumTerm(acc, term, numericApproximation);
+                }),
+                _contextStack,
+                _precisionWindow
+              ),
+              engine._timeRemaining,
+              signal,
+              engine._deadlineFrame
+            );
+          } finally {
+            endRecord?.();
+          }
           if (walk.missedElements) return undefined;
           if (enumerationDeclinedAfterWalk(first, walked)) return undefined;
           if (result === undefined) return engine.NaN;
@@ -19007,61 +19060,72 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             );
           return term;
         };
-        const result = await runAsync(
-          // The terms are evaluated synchronously, and `runAsync`
-          // suspends this handler between time slices: every step must run
-          // with the host capability registry and the context stack (the
-          // scope of the index) this evaluation captured.
-          withEvaluationEffects(
-            engine,
-            effects,
-            reduceBigOp(
-              first,
-              rest,
-              (acc: SumTerms, x, bindings) =>
-                asyncTerms
-                  ? evaluateBigOpTermAsync(
-                      x,
-                      bindings,
-                      numeric,
-                      signal,
-                      effects,
-                      _contextStack,
-                      _precisionWindow
-                    ).then((term) =>
-                      // After the `await`: the accumulation rounds at the
-                      // working precision, so it runs inside the window.
-                      runWithEvaluationEffects(
-                        engine,
+        const total = new SumTerms();
+        const endRecord = recordPendingValues(engine, total.terms, {
+          stack: _contextStack,
+        });
+        const sumTerms = () =>
+          runAsync(
+            // The terms are evaluated synchronously, and `runAsync`
+            // suspends this handler between time slices: every step must run
+            // with the host capability registry and the context stack (the
+            // scope of the index) this evaluation captured.
+            withEvaluationEffects(
+              engine,
+              effects,
+              reduceBigOp(
+                first,
+                rest,
+                (acc: SumTerms, x, bindings) =>
+                  asyncTerms
+                    ? evaluateBigOpTermAsync(
+                        x,
+                        bindings,
+                        numeric,
+                        signal,
                         effects,
-                        () => accumulate(acc, term),
                         _contextStack,
                         _precisionWindow
+                      ).then((term) =>
+                        // After the `await`: the accumulation rounds at the
+                        // working precision, so it runs inside the window.
+                        runWithEvaluationEffects(
+                          engine,
+                          effects,
+                          () => accumulate(acc, term),
+                          _contextStack,
+                          _precisionWindow
+                        )
                       )
-                    )
-                  : accumulate(acc, numericTerm(x, bindings)),
-              new SumTerms(),
-              {
-                // The same fold as the synchronous handler, so that both
-                // answer the same value for a body that is a list of machine
-                // numbers.
-                foldValue: (collection) => {
-                  const total = machineListTotal(collection);
-                  if (total === undefined) return undefined;
-                  // The whole list is folded at once, and its elements are terms.
-                  terms += 1;
-                  return sumOf(boxMachineTotal(engine, total));
-                },
-                numericApproximation: numeric,
-              }
+                    : accumulate(acc, numericTerm(x, bindings)),
+                total,
+                {
+                  // The same fold as the synchronous handler, so that both
+                  // answer the same value for a body that is a list of machine
+                  // numbers.
+                  foldValue: (collection) => {
+                    const listTotal = machineListTotal(collection);
+                    if (listTotal === undefined) return undefined;
+                    // The whole list is folded at once, and its elements are terms.
+                    terms += 1;
+                    return sumOf(boxMachineTotal(engine, listTotal));
+                  },
+                  numericApproximation: numeric,
+                }
+              ),
+              _contextStack,
+              _precisionWindow
             ),
-            _contextStack,
-            _precisionWindow
-          ),
-          engine._timeRemaining,
-          signal,
-          engine._deadlineFrame
-        );
+            engine._timeRemaining,
+            signal,
+            engine._deadlineFrame
+          );
+        let result: Awaited<ReturnType<typeof sumTerms>>;
+        try {
+          result = await sumTerms();
+        } finally {
+          endRecord?.();
+        }
         if (captureUnsafe) return undefined;
         if (result === NON_ENUMERABLE_DOMAIN) return undefined;
         // No index and a free variable: the sum over the evaluated body.
@@ -21867,40 +21931,47 @@ async function evaluateOperandsAsync(
   const again = readOnceForms(ops, numericApproximation);
   const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
   const values: Expression[] = [];
-  for (const [i, x] of ops.entries()) {
-    const value = await x.evaluateAsync(
-      numericApproximation
-        ? {
-            numericApproximation: true,
-            signal,
-            _effects: effects,
-            _contextStack,
-            _precisionWindow,
-          }
-        : {
-            signal,
-            _effects: effects,
-            _contextStack,
-            _precisionWindow,
-          }
-    );
-    values.push(value);
-    if (
-      again !== undefined &&
-      runWithEvaluationEffects(
-        engine,
-        effects,
-        () => recordReadOnceForm(again, ops, i, value, notNumber),
-        _contextStack,
-        _precisionWindow
+  const endRecord = recordPendingValues(engine, values, {
+    stack: _contextStack,
+  });
+  try {
+    for (const [i, x] of ops.entries()) {
+      const value = await x.evaluateAsync(
+        numericApproximation
+          ? {
+              numericApproximation: true,
+              signal,
+              _effects: effects,
+              _contextStack,
+              _precisionWindow,
+            }
+          : {
+              signal,
+              _effects: effects,
+              _contextStack,
+              _precisionWindow,
+            }
+      );
+      values.push(value);
+      if (
+        again !== undefined &&
+        runWithEvaluationEffects(
+          engine,
+          effects,
+          () => recordReadOnceForm(again, ops, i, value, notNumber),
+          _contextStack,
+          _precisionWindow
+        )
       )
-    )
-      again[i] = await x.evaluateAsync({
-        signal,
-        _effects: effects,
-        _contextStack,
-        _precisionWindow,
-      });
+        again[i] = await x.evaluateAsync({
+          signal,
+          _effects: effects,
+          _contextStack,
+          _precisionWindow,
+        });
+    }
+  } finally {
+    endRecord?.();
   }
   return { values, again };
 }

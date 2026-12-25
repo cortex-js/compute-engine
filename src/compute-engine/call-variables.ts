@@ -21,6 +21,10 @@ import { isTagConstructor } from './boxed-expression/definition-guards.js';
 import { holdsArgumentAsWritten } from './boxed-expression/held-argument-reads.js';
 import { lazyViewActivationOf } from './boxed-expression/lazy-view-context.js';
 import {
+  computesElementsLater,
+  updatePendingValues,
+} from './boxed-expression/pending-values.js';
+import {
   isDictionary,
   isFunction,
   isSymbol,
@@ -376,7 +380,10 @@ function evaluatedWithoutNames(
  * parameters of the blocks, the loops and the functions that are running in the
  * calls `calls`, which bind the variables, and those that a function or a lazy
  * collection held by one of them keeps. The assignment can be in a function that
- * the body calls: the scopes of a block that calls it are not around it.
+ * the body calls: the scopes of a block that calls it are not around it. The
+ * values that no variable holds are those of the operands evaluated before the
+ * one that assigns, and of the elements that a loop has not visited
+ * (`boxed-expression/pending-values.ts`).
  *
  * Each value is stored again (`stored`) while the variable of the call holds
  * its value, as an assignment made now would store it. So a function value
@@ -392,24 +399,40 @@ function keepStoredValues(
 ): void {
   for (const { definition, value } of variables) definition.value = value;
   const names = variables.map((v) => v.name);
+  const keptValue = (held: Expression): Expression =>
+    names.some((name) => held.has(name))
+      ? // A calculus operator that is not evaluated yet still names its
+        // variable: the `D(e, v)` of `let r = if c > 0 { D(e, v) } else { 0 }`.
+        evaluatedWithoutNames(
+          held,
+          withValuesOutsideFunctions(ce, stored(held), variables)
+        )
+      : held;
+  const isNumeric = variables.every((v) => v.value.symbols.length === 0);
   const pending: Scope[] = [];
+  // Two records can hold the same value: it is evaluated once.
+  const updated = new Map<Expression, Expression>();
   const frames = ce.contextStack;
   for (let i = frames.length - 1; i >= 0 && calls.size > 0; i--) {
     pending.push(frames[i].lexicalScope);
     calls.delete(frames[i].lexicalScope);
+    updatePendingValues(frames[i], names, (value) => {
+      let kept = updated.get(value);
+      if (kept !== undefined) return kept;
+      kept = computesElementsLater(value) ? value : keptValue(value);
+      // No read evaluates an operand again, as one of a local does: an `if`
+      // that the variable did not decide is evaluated here.
+      if (kept !== value && isNumeric) kept = kept.evaluate();
+      updated.set(value, kept);
+      return kept;
+    });
   }
   visitStoredActivations(
     ce,
     pending,
     [],
     (def, held) => {
-      if (!names.some((name) => held.has(name))) return;
-      // A calculus operator that is not evaluated yet still names its
-      // variable: the `D(e, v)` of `let r = if c > 0 { D(e, v) } else { 0 }`.
-      const kept = evaluatedWithoutNames(
-        held,
-        withValuesOutsideFunctions(ce, stored(held), variables)
-      );
+      const kept = keptValue(held);
       if (kept !== held) replaceStoredValue(def, kept);
     },
     variables

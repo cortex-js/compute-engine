@@ -85,6 +85,17 @@
 
 ### Resolved Issues
 
+- **A derivative that a `hold` function has computed keeps its value when the
+  body then assigns the `bind` parameter in the same expression or in a loop**
+  (CE-4441). With
+  `hold function s(e, bind v) { [D(e, v), do { v = 5; 0 }] }` and
+  `function t(x) { s(x^2, x) }`, `t(3)` was `[10,0]` and is now `[6,0]`, as in a
+  function without `hold`. The same applies to the operands of a tuple, a
+  dictionary, a sum, a comparison or a call, to `r += …`, to the total of a `sum`
+  or a `reduce`, and to the elements that a `for` loop has not visited: in
+  `for t in [D(e, v), D(e, v) + 1] { v = 5; … }`, the second `t` was `11` and is
+  now `7`.
+
 - **The derivative of a sum of a list that does not contain the variable and the
   variable is a list** (CE-4761). `D(abs([1, 2]) + j, j)` was `1` and is now
   `[1,1]`, as `D([1, 2] + j, j)` is, and `D(sin([1, 2]) + j, j)` was

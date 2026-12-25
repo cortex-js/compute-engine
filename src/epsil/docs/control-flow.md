@@ -646,6 +646,16 @@ last
 // ➔ 6
 ```
 
+An assignment to a `bind` parameter does not change a value that is already
+computed, as for any other parameter:
+
+```epsil
+hold function both(e, bind v) { [D(e, v), do { v = 5; D(e, v) }] }
+function k(x) { both(x^2, x) }
+k(3)
+// ➔ [6, 10]
+```
+
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it
 also reaches any *other* use of that name in the body: do not reuse a `bind`

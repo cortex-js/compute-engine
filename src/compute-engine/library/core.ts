@@ -187,6 +187,10 @@ import {
   visitStoredActivations,
 } from '../call-variables.js';
 import {
+  mapToValues,
+  recordPendingValues,
+} from '../boxed-expression/pending-values.js';
+import {
   activationRecordOf,
   markValueFreeScope,
   scopeActivationTemplate,
@@ -9220,7 +9224,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
         return ce._fn(
           'Tuple',
-          ops.map((x) => x.evaluate(options))
+          mapToValues(ce, ops, (x) => x.evaluate(options))
         );
       },
       // The operands are awaited in order.
@@ -9232,7 +9236,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1) return ops[0].evaluateAsync(awaited);
 
         const values: Expression[] = [];
-        for (const x of ops) values.push(await x.evaluateAsync(awaited));
+        const endRecord = recordPendingValues(ce, values, {
+          stack: options._contextStack,
+        });
+        try {
+          for (const x of ops) values.push(await x.evaluateAsync(awaited));
+        } finally {
+          endRecord?.();
+        }
         return ce._fn('Tuple', values);
       },
     },

@@ -302,6 +302,11 @@ import {
   hasListingEffect,
   listedRereadOperand,
 } from '../boxed-expression/listed-element.js';
+import {
+  computesElementsLater,
+  recordPendingValues,
+  recordsPendingValues,
+} from '../boxed-expression/pending-values.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
 import {
   exactSourceOf,
@@ -2913,16 +2918,22 @@ function evaluateCondition(
     if (chain !== undefined && !Array.isArray(chain)) return twoValued(chain);
     const ops: Expression[] = [];
     if (chain !== undefined) ops.push(...chain);
-    else
-      for (const [i, x] of c.ops.entries()) {
-        record?.before(i);
-        const v = x.evaluate(options);
-        record?.after(i, v);
-        ops.push(v);
-        // An error operand decides the relation (it propagates); the
-        // remaining operands are not demanded.
-        if (errorValue(v) !== undefined) break;
+    else {
+      const endPending = recordPendingValues(ce, ops);
+      try {
+        for (const [i, x] of c.ops.entries()) {
+          record?.before(i);
+          const v = x.evaluate(options);
+          record?.after(i, v);
+          ops.push(v);
+          // An error operand decides the relation (it propagates); the
+          // remaining operands are not demanded.
+          if (errorValue(v) !== undefined) break;
+        }
+      } finally {
+        endPending?.();
       }
+    }
     // Under the numeric request, the relation decides a near tie from its
     // operands AS WRITTEN: it evaluates them again exactly (a pure
     // expression, the recorded argument of a parameter) or compares an
@@ -3076,28 +3087,43 @@ function evaluateConnective(
   // error is the one of the ordinary connective. Beside a list the operand is
   // refused in the cells instead, by the element-wise evaluation.
   let refused: Expression | undefined = undefined;
-  for (let i = 0; i < ops.length; i++) {
-    const value = evaluateCondition(ops[i], numericApproximation);
-    if (errorValue(value) !== undefined) {
-      if (listSurvivor || i <= lastList) return refused ?? value;
-      failed ??= value;
-      continue;
+  const endValues = recordPendingValues(ce, values);
+  const endSurvivors = recordPendingValues(ce, survivors);
+  try {
+    for (let i = 0; i < ops.length; i++) {
+      const value = evaluateCondition(ops[i], numericApproximation);
+      // An assignment that this operand made can decide an earlier one.
+      if (
+        endSurvivors !== undefined &&
+        !listSurvivor &&
+        i >= lastList &&
+        survivors.some((r) => sym(r) === decider)
+      )
+        return result(ce.symbol(decider));
+      if (errorValue(value) !== undefined) {
+        if (listSurvivor || i <= lastList) return refused ?? value;
+        failed ??= value;
+        continue;
+      }
+      values.push(value);
+      const refusal = nonBooleanOperandError(value, name, i);
+      if (refusal !== undefined) {
+        if (failed === undefined) refused ??= refusal;
+        continue;
+      }
+      if (isCollectionShaped(value)) {
+        listSurvivor = true;
+        continue;
+      }
+      const r = name === 'Implies' && i === 0 ? negateCondition(value) : value;
+      survivors.push(r);
+      if (sym(r) === decider) decided = true;
+      if (decided && !listSurvivor && i >= lastList)
+        return result(ce.symbol(decider));
     }
-    values.push(value);
-    const refusal = nonBooleanOperandError(value, name, i);
-    if (refusal !== undefined) {
-      if (failed === undefined) refused ??= refusal;
-      continue;
-    }
-    if (isCollectionShaped(value)) {
-      listSurvivor = true;
-      continue;
-    }
-    const r = name === 'Implies' && i === 0 ? negateCondition(value) : value;
-    survivors.push(r);
-    if (sym(r) === decider) decided = true;
-    if (decided && !listSurvivor && i >= lastList)
-      return result(ce.symbol(decider));
+  } finally {
+    endValues?.();
+    endSurvivors?.();
   }
   if (failed) return refused ?? failed;
   // A collection-shaped value: the element-wise contract of the connective as
@@ -8758,6 +8784,45 @@ function* parallelPassValues(
   }
 }
 
+/**
+ * The elements of `collection`, the domain of a `for` loop. The elements of a
+ * list are computed before the loop starts. In a call with `bind` parameters,
+ * they are recorded, so that an element not visited yet keeps the value that a
+ * parameter had before the body assigned it (`pending-values.ts`). So are those
+ * of a finite view that names a variable, such as `reverse([D(e, v), v])`. A
+ * view with a callback computes an element when the loop reads it.
+ */
+function* loopValues(
+  ce: ComputeEngine,
+  collection: Expression
+): Generator<Expression> {
+  if (
+    !recordsPendingValues() ||
+    (collection.isLazyCollection &&
+      (collection.symbols.length === 0 ||
+        collection.isFiniteCollection !== true ||
+        computesElementsLater(collection)))
+  ) {
+    yield* collection.each();
+    return;
+  }
+  const values = [...collection.each()];
+  // Only the elements that name a symbol, and that the loop has not visited,
+  // can change.
+  const open = new Set<number>();
+  for (const [i, x] of values.entries()) if (x.symbols.length > 0) open.add(i);
+  const endRecord =
+    open.size === 0 ? undefined : recordPendingValues(ce, values, { open });
+  try {
+    for (let i = 0; i < values.length; i++) {
+      open.delete(i);
+      yield values[i];
+    }
+  } finally {
+    endRecord?.();
+  }
+}
+
 /** The guards of the `while` loops that `runLoop` is running
  * (`whileGuard`), each with the number of runs of its loop that have not
  * ended: a loop in a recursive function runs inside itself. */
@@ -8982,6 +9047,22 @@ function evaluateAddTo(
  */
 const parallelUpdates = new WeakSet<Expression>();
 
+/** The step that evaluates `increment`, the right-hand side of an update. `read`
+ * holds the values read before it: an assignment that the increment makes finds
+ * them there (`pending-values.ts`). */
+function* incrementAfter(
+  ce: ComputeEngine,
+  read: Expression[],
+  increment: Expression
+): OperandSteps<Expression> {
+  const endRecord = recordPendingValues(ce, read);
+  try {
+    return yield increment;
+  } finally {
+    endRecord?.();
+  }
+}
+
 function* addToSteps(
   ce: ComputeEngine,
   target: Expression | undefined,
@@ -9008,12 +9089,12 @@ function* addToSteps(
       }
     }
     if (!isMutableArray(base)) return immutableCellAssignmentError(ce, base);
-    const cell = yield ce._fn('At', [base, last!]);
-    const increment = yield value;
+    const read = [yield ce._fn('At', [base, last!])];
+    const increment = yield* incrementAfter(ce, read, value);
     if (increment.operator === 'Error') return increment;
     return yield ce._fn('Assign', [
       ce._fn('At', [base, last!]),
-      ce._fn('Add', [cell, increment]),
+      ce._fn('Add', [read[0], increment]),
     ]);
   }
   if (isFunction(target, 'At') && isSymbol(target.op1)) {
@@ -9073,12 +9154,12 @@ function* addToSteps(
       }
       const last = positions[positions.length - 1];
       if (isMutableArray(base)) {
-        const cell = yield ce._fn('At', [base, last]);
-        const increment = yield value;
+        const read = [yield ce._fn('At', [base, last])];
+        const increment = yield* incrementAfter(ce, read, value);
         if (increment.operator === 'Error') return increment;
         return yield ce._fn('Assign', [
           ce._fn('At', [base, last]),
-          ce._fn('Add', [cell, increment]),
+          ce._fn('Add', [read[0], increment]),
         ]);
       }
       if (metArray) return immutableCellAssignmentError(ce, base);
@@ -9098,13 +9179,13 @@ function* addToSteps(
       computedEffectsInclude(effects, 'scope') ||
       computedEffectsInclude(effects, 'state')
     ) {
-      const before = yield list;
-      const increment = yield value;
+      const read = [yield list, element];
+      const increment = yield* incrementAfter(ce, read, value);
       if (increment.operator === 'Error') return increment;
       const replaced = yield ce._fn('ReplaceAt', [
-        before,
+        read[0],
         ...positions,
-        ce._fn('Add', [element, increment]),
+        ce._fn('Add', [read[1], increment]),
       ]);
       const failed = elementRebindingFailure(ce, list.symbol, replaced);
       if (failed !== undefined) return failed;
@@ -9122,10 +9203,10 @@ function* addToSteps(
     ]);
   }
   if (!isSymbol(target)) return undefined;
-  const current = yield target;
-  const increment = yield value;
+  const read = [yield target];
+  const increment = yield* incrementAfter(ce, read, value);
   if (increment.operator === 'Error') return increment;
-  return yield ce._fn('Assign', [target, ce._fn('Add', [current, increment])]);
+  return yield ce._fn('Assign', [target, ce._fn('Add', [read[0], increment])]);
 }
 
 /**
@@ -10656,7 +10737,9 @@ function* runNested(
   const loopScope = ce.context.lexicalScope;
   for (const element of passes
     ? parallelPassValues(ce, collection.each())
-    : collection.each()) {
+    : state.loop === true
+      ? loopValues(ce, collection)
+      : collection.each()) {
     walked = true;
     let value = element;
     if (earlierValues !== undefined && element.has(earlierNames)) {

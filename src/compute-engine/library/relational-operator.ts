@@ -99,6 +99,10 @@ import {
   sourceOfNumber,
 } from '../boxed-expression/exact-argument-source.js';
 import { listedComparisonOperands } from '../boxed-expression/listed-element.js';
+import {
+  mapToValues,
+  recordPendingValues,
+} from '../boxed-expression/pending-values.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   exactOperandUnderN,
@@ -369,7 +373,7 @@ function evaluateChainOperands(
       numericApproximation &&
       rawOps.length === 2 &&
       !rawOps.some(isCollectionShaped);
-    const ops = listedValues(ce, op, rawOps.map(valueOf));
+    const ops = listedValues(ce, op, mapToValues(ce, rawOps, valueOf));
     if (!Array.isArray(ops)) return ops;
     if (
       nearTieTest ||
@@ -381,19 +385,24 @@ function evaluateChainOperands(
     return ops;
   }
   if (rawOps.some(isCollectionShaped))
-    return listedValues(ce, op, rawOps.map(valueOf));
+    return listedValues(ce, op, mapToValues(ce, rawOps, valueOf));
   const ops: Expression[] = [];
-  for (let i = 0; i < rawOps.length; i++) {
-    const stop = chainStep(
-      ce,
-      written,
-      i,
-      listedComparisonOperands([valueOf(rawOps[i], i)]).values[0],
-      ops,
-      numericApproximation,
-      pairIsFalse
-    );
-    if (stop !== undefined) return stop;
+  const endRecord = recordPendingValues(ce, ops);
+  try {
+    for (let i = 0; i < rawOps.length; i++) {
+      const stop = chainStep(
+        ce,
+        written,
+        i,
+        listedComparisonOperands([valueOf(rawOps[i], i)]).values[0],
+        ops,
+        numericApproximation,
+        pairIsFalse
+      );
+      if (stop !== undefined) return stop;
+    }
+  } finally {
+    endRecord?.();
   }
   return ops;
 }
@@ -495,7 +504,12 @@ async function evaluateChainOperandsAsync(
     // A measurement is kept, as in the synchronous form
     // (`evaluateChainOperands`).
     const values: Expression[] = [];
-    for (const [i, op] of rawOps.entries()) values.push(await valueOf(op, i));
+    const endRecord = recordPendingValues(ce, values, { stack: _contextStack });
+    try {
+      for (const [i, op] of rawOps.entries()) values.push(await valueOf(op, i));
+    } finally {
+      endRecord?.();
+    }
     const listed = inContext(() => listedValues(ce, op, values));
     if (!Array.isArray(listed)) return listed;
     ops.push(...listed);
@@ -511,20 +525,25 @@ async function evaluateChainOperandsAsync(
     }
     return ops;
   }
-  for (let i = 0; i < rawOps.length; i++) {
-    const v = await valueOf(rawOps[i], i);
-    const stop = inContext(() =>
-      chainStep(
-        ce,
-        written,
-        i,
-        listedComparisonOperands([v]).values[0],
-        ops,
-        numericApproximation,
-        pairIsFalse
-      )
-    );
-    if (stop !== undefined) return stop;
+  const endRecord = recordPendingValues(ce, ops, { stack: _contextStack });
+  try {
+    for (let i = 0; i < rawOps.length; i++) {
+      const v = await valueOf(rawOps[i], i);
+      const stop = inContext(() =>
+        chainStep(
+          ce,
+          written,
+          i,
+          listedComparisonOperands([v]).values[0],
+          ops,
+          numericApproximation,
+          pairIsFalse
+        )
+      );
+      if (stop !== undefined) return stop;
+    }
+  } finally {
+    endRecord?.();
   }
   return ops;
 }
@@ -2113,7 +2132,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       const ops = listedValues(
         ce,
         'IdenticallyEqual',
-        rawOps.map((op) => op.evaluate({ numericApproximation }))
+        mapToValues(ce, rawOps, (op) => op.evaluate({ numericApproximation }))
       );
       if (!Array.isArray(ops)) return ops;
       const vals = readComparisonAbsence(ce, ops);

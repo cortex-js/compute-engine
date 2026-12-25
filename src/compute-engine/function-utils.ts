@@ -157,6 +157,7 @@ import {
   shareLazyViewRecord,
   wasCanonicalizedIn,
 } from './boxed-expression/lazy-view-context.js';
+import { mapToValues } from './boxed-expression/pending-values.js';
 import { hasListingEffect } from './boxed-expression/listed-element.js';
 import {
   isAssignedLocal,
@@ -14971,6 +14972,10 @@ function makeLambda(
         return heldArgumentValue(ce, a, capturedScope);
       return a.evaluate();
     };
+    const argumentValues = (): Expression[] =>
+      mapToValues(ce, args, argValue, (i) =>
+        holdsArgumentAt(options, i, restIndex)
+      );
     //
     // 1/ If there are more arguments than expected, exit
     //
@@ -15094,7 +15099,7 @@ function makeLambda(
       }
 
       // Evaluate the supplied arguments in the calling scope
-      let evaluatedKnownArgs = args.map(argValue);
+      let evaluatedKnownArgs = argumentValues();
 
       // An argument that only became an error when EVALUATED (`f(g(1))` with
       // `g(1)` failing) bubbles like a literal one — see step 2.
@@ -15297,7 +15302,7 @@ function makeLambda(
     //
     // An argument that evaluates to an absent value (`At(L, 100)`) is passed
     // as it is, also at a parameter with a default.
-    let evaluatedArgs: Expression[] = args.map(argValue);
+    let evaluatedArgs: Expression[] = argumentValues();
 
     // An argument that only became an error when EVALUATED (`f(g(1))` with
     // `g(1)` failing) bubbles like a literal one — see step 2.

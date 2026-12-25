@@ -607,6 +607,7 @@ import type { ErrorFrame } from './error-value.js';
 import { match } from './match.js';
 import { factor } from './factor.js';
 import { holdMap, holdMapAsync, isValueRole } from './hold.js';
+import { mapToValues, recordPendingValues } from './pending-values.js';
 import { holdsSpreadArgument, isSpreadArithmetic } from './spread-argument.js';
 import {
   positiveSign,
@@ -13585,7 +13586,15 @@ export class BoxedFunction
             _precisionWindow: options?._precisionWindow,
           };
           const values: Expression[] = [];
-          for (const x of tail) values.push(await x.evaluateAsync(operandOpts));
+          const endPending = recordPendingValues(this.engine, values, {
+            stack: contextStack,
+          });
+          try {
+            for (const x of tail)
+              values.push(await x.evaluateAsync(operandOpts));
+          } finally {
+            endPending?.();
+          }
           // What an absent value (`Missing`) means can depend on the declared
           // type of the operand it came from (`x: number | missing` reads as
           // `NaN`), which only the operand as written carries: at such a
@@ -16482,11 +16491,13 @@ function evaluatedLazyTail(
   written: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> | undefined
 ): ReadonlyArray<Expression> {
+  const ce = written[0]?.engine;
+  if (ce === undefined) return written;
   if (!isExactComparisonLift(options, op))
-    return written.map((x) => x.evaluate(operandOptions(options)));
+    return mapToValues(ce, written, (x) => x.evaluate(operandOptions(options)));
   // The operands as they read before a later one assigns a variable
   const record = recordOperands(written, true);
-  const values = written.map((x, i) => {
+  const values = mapToValues(ce, written, (x, i) => {
     record?.before(i);
     const value = x.evaluate(operandOptions(options));
     record?.after(i, value);
@@ -21122,11 +21133,18 @@ async function applyFunctionLiteralAsync(
     record = engine.withEvaluationContext(carried, () =>
       recordOperands(expr.ops, carried.numericApproximation)
     );
-    for (const [i, x] of expr.ops.entries()) {
-      engine.withEvaluationContext(carried, () => record?.before(i));
-      const v = await x.evaluateAsync(operandOptions(carried));
-      engine.withEvaluationContext(carried, () => record?.after(i, v));
-      ops.push(v);
+    const endPending = recordPendingValues(engine, ops, {
+      stack: carried._contextStack,
+    });
+    try {
+      for (const [i, x] of expr.ops.entries()) {
+        engine.withEvaluationContext(carried, () => record?.before(i));
+        const v = await x.evaluateAsync(operandOptions(carried));
+        engine.withEvaluationContext(carried, () => record?.after(i, v));
+        ops.push(v);
+      }
+    } finally {
+      endPending?.();
     }
     // As on the synchronous route (`applyFunctionLiteralWith`): a held name
     // at a parameter that maps is read through its stored restriction.
@@ -21367,20 +21385,25 @@ function evaluateUnresolvedCall(
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const ops: Expression[] = [];
-  for (const [i, x] of expr.ops.entries()) {
-    if (!isFunction(x, 'Spread') || x.nops !== 1) {
-      ops.push(x.evaluate(operandOptions(options)));
-      continue;
+  const endPending = recordPendingValues(expr.engine, ops);
+  try {
+    for (const [i, x] of expr.ops.entries()) {
+      if (!isFunction(x, 'Spread') || x.nops !== 1) {
+        ops.push(x.evaluate(operandOptions(options)));
+        continue;
+      }
+      // The argument is evaluated exactly, for its elements: the numeric
+      // request applies to each element.
+      const v = x.op1.canonical.evaluate(exactOperandOptions(options));
+      const elements = expr._spreadElements(i, x.op1, v);
+      if (elements === undefined) ops.push(unresolvedSpread(x, v));
+      else if (!Array.isArray(elements)) return elements as Expression;
+      else
+        for (const el of elements as Expression[])
+          ops.push(el.evaluate(operandOptions(options)));
     }
-    // The argument is evaluated exactly, for its elements: the numeric
-    // request applies to each element.
-    const v = x.op1.canonical.evaluate(exactOperandOptions(options));
-    const elements = expr._spreadElements(i, x.op1, v);
-    if (elements === undefined) ops.push(unresolvedSpread(x, v));
-    else if (!Array.isArray(elements)) return elements as Expression;
-    else
-      for (const el of elements as Expression[])
-        ops.push(el.evaluate(operandOptions(options)));
+  } finally {
+    endPending?.();
   }
   return evaluatedUnresolvedCall(expr, ops);
 }
@@ -21398,20 +21421,29 @@ async function evaluatedUnresolvedCallAsync(
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
   const ops: Expression[] = [];
-  for (const [i, x] of expr.ops.entries()) {
-    if (!isFunction(x, 'Spread') || x.nops !== 1) {
-      ops.push(await x.evaluateAsync(operandOptions(options)));
-      continue;
+  const endPending = recordPendingValues(expr.engine, ops, {
+    stack: options?._contextStack,
+  });
+  try {
+    for (const [i, x] of expr.ops.entries()) {
+      if (!isFunction(x, 'Spread') || x.nops !== 1) {
+        ops.push(await x.evaluateAsync(operandOptions(options)));
+        continue;
+      }
+      const v = await x.op1.canonical.evaluateAsync(
+        exactOperandOptions(options)
+      );
+      const elements = expr.engine.withEvaluationContext(options, () =>
+        expr._spreadElements(i, x.op1, v)
+      );
+      if (elements === undefined) ops.push(unresolvedSpread(x, v));
+      else if (!Array.isArray(elements)) return elements as Expression;
+      else
+        for (const el of elements as Expression[])
+          ops.push(await el.evaluateAsync(operandOptions(options)));
     }
-    const v = await x.op1.canonical.evaluateAsync(exactOperandOptions(options));
-    const elements = expr.engine.withEvaluationContext(options, () =>
-      expr._spreadElements(i, x.op1, v)
-    );
-    if (elements === undefined) ops.push(unresolvedSpread(x, v));
-    else if (!Array.isArray(elements)) return elements as Expression;
-    else
-      for (const el of elements as Expression[])
-        ops.push(await el.evaluateAsync(operandOptions(options)));
+  } finally {
+    endPending?.();
   }
   return expr.engine.withEvaluationContext(options, () =>
     evaluatedUnresolvedCall(expr, ops)
@@ -21611,7 +21643,10 @@ function applyFunctionLiteralWith(
       return awaitBody ? call.evaluateAsync(options) : call.evaluate(options);
     }
     const evaluated =
-      evaluatedOps ?? expr.ops.map((x) => x.evaluate(operandOptions(options)));
+      evaluatedOps ??
+      mapToValues(expr.engine, expr.ops, (x) =>
+        x.evaluate(operandOptions(options))
+      );
     // A name with no binding in the current scope: the application was
     // bound in a scope that is not on the chain now (the scope of a block
     // whose run ended, read again by an enclosing `Sum`). A rebuild through
@@ -21661,7 +21696,7 @@ function applyFunctionLiteralWith(
   let ops = evaluatedOps;
   if (ops === undefined) {
     const record = recordOperands(expr.ops, options?.numericApproximation);
-    ops = expr.ops.map((x, i) => {
+    ops = mapToValues(expr.engine, expr.ops, (x, i) => {
       record?.before(i);
       const v = x.evaluate(operandOptions(options));
       record?.after(i, v);

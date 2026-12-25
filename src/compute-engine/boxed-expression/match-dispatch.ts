@@ -47,6 +47,7 @@ import {
   isTagConstructor,
 } from './definition-guards.js';
 import { errorOpsWithoutTrace, withErrorFrames } from './error-value.js';
+import { recordPendingValues } from './pending-values.js';
 import { matchCaseNarrowing, withNarrowing } from './type-test-narrowing.js';
 import {
   isFiniteIndexedCollection,
@@ -455,22 +456,30 @@ export function evaluateMatch(
       plan.errorAlt,
     ]);
 
-  for (const seg of plan.segments) {
-    if (seg.kind === 'dispatch') {
-      const idx = dispatchIndex(ce, seg, subject);
-      if (idx !== undefined) {
-        const r = runCase(ce, seg.cases[idx], ops, subject, options);
-        if (r !== undefined) return r;
-      }
-    } else {
-      for (const cc of seg.cases) {
-        const r = runCase(ce, cc, ops, subject, options);
-        if (r !== undefined) return r;
+  // The guard of a case that is not selected can assign a variable that the
+  // subject names, so each case reads the subject from the record.
+  const held = [subject];
+  const endRecord = recordPendingValues(ce, held);
+  try {
+    for (const seg of plan.segments) {
+      if (seg.kind === 'dispatch') {
+        const idx = dispatchIndex(ce, seg, held[0]);
+        if (idx !== undefined) {
+          const r = runCase(ce, seg.cases[idx], ops, held[0], options);
+          if (r !== undefined) return r;
+        }
+      } else {
+        for (const cc of seg.cases) {
+          const r = runCase(ce, cc, ops, held[0], options);
+          if (r !== undefined) return r;
+        }
       }
     }
+  } finally {
+    endRecord?.();
   }
 
-  return noCaseError(ce, subject);
+  return noCaseError(ce, held[0]);
 }
 
 /**
@@ -524,49 +533,56 @@ export function evaluateMatchReference(
   // The case whose search stopped at its limit. Its other alternatives are
   // still tried, but not the next cases.
   let stopped: number | undefined;
-  for (const vc of cases) {
-    if (stopped !== undefined && vc.operandIndex !== stopped) break;
-    const captures = collectCaptures(vc.pattern);
-    const names = captures.map((c) => c.name);
-    const keys = captures.map((c) => c.key);
-    const guard = vc.guard;
-    const sameName = sameNameKeys(vc.pattern);
-    const sub =
-      guard === undefined && sameName.length === 0
-        ? matchPattern(ce, subject, vc.pattern)
-        : firstAccepted(
-            sameNameTest(
-              sameName,
-              guard &&
-                guardTest(ce, () => buildCaseClosure(ce, guard, names), keys)
-            ),
-            (accept) =>
-              matchPattern(ce, subject, vc.pattern, {
-                accept,
-                onSearchLimit: () => (stopped = vc.operandIndex),
-                captureTest: captureTest(ce, guard, captures),
-              })
-          );
-    if (sub === null) continue;
-    const args = keys.map((key) => sub[key] ?? ce.Nothing);
+  // As in `evaluateMatch()`.
+  const held = [subject];
+  const endRecord = recordPendingValues(ce, held);
+  try {
+    for (const vc of cases) {
+      if (stopped !== undefined && vc.operandIndex !== stopped) break;
+      const captures = collectCaptures(vc.pattern);
+      const names = captures.map((c) => c.name);
+      const keys = captures.map((c) => c.key);
+      const guard = vc.guard;
+      const sameName = sameNameKeys(vc.pattern);
+      const sub =
+        guard === undefined && sameName.length === 0
+          ? matchPattern(ce, held[0], vc.pattern)
+          : firstAccepted(
+              sameNameTest(
+                sameName,
+                guard &&
+                  guardTest(ce, () => buildCaseClosure(ce, guard, names), keys)
+              ),
+              (accept) =>
+                matchPattern(ce, held[0], vc.pattern, {
+                  accept,
+                  onSearchLimit: () => (stopped = vc.operandIndex),
+                  captureTest: captureTest(ce, guard, captures),
+                })
+            );
+      if (sub === null) continue;
+      const args = keys.map((key) => sub[key] ?? ce.Nothing);
 
-    const bodyClosure = withNarrowing(
-      matchCaseNarrowing(ce, ops, vc.operandIndex),
-      () =>
-        markCaseClosure(
-          canonicalFunctionLiteralArguments(ce, [
-            vc.body,
-            ...names.map((n) => ce.symbol(n, { canonical: false })),
-          ])
-        )
-    );
-    if (bodyClosure === undefined) return ce.Nothing;
-    return apply(bodyClosure, args, options, 'bind');
+      const bodyClosure = withNarrowing(
+        matchCaseNarrowing(ce, ops, vc.operandIndex),
+        () =>
+          markCaseClosure(
+            canonicalFunctionLiteralArguments(ce, [
+              vc.body,
+              ...names.map((n) => ce.symbol(n, { canonical: false })),
+            ])
+          )
+      );
+      if (bodyClosure === undefined) return ce.Nothing;
+      return apply(bodyClosure, args, options, 'bind');
+    }
+  } finally {
+    endRecord?.();
   }
 
   return stopped === undefined
-    ? noCaseError(ce, subject)
-    : searchLimitError(ce, subject);
+    ? noCaseError(ce, held[0])
+    : searchLimitError(ce, held[0]);
 }
 
 //
@@ -699,7 +715,18 @@ function guardTest(
     closure ??= build();
     if (closure === undefined) return false;
     const args = keys.map((k) => sub[k] ?? ce.Nothing);
-    return sym(apply(closure, args, undefined, 'bind')) === 'True';
+    // The body of the case reads the captures after the guard, which can
+    // assign a variable that one of them names.
+    const captures = [...args];
+    const endRecord = recordPendingValues(ce, captures);
+    try {
+      return sym(apply(closure, args, undefined, 'bind')) === 'True';
+    } finally {
+      endRecord?.();
+      if (endRecord !== undefined)
+        for (const [i, k] of keys.entries())
+          if (sub[k] !== undefined) sub[k] = captures[i];
+    }
   };
 }
 

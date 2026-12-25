@@ -11,6 +11,7 @@ import {
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { isDebugHookFailure } from '../../common/debug-hook.js';
 import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
+import { mapToValues, recordPendingValues } from './pending-values.js';
 import {
   collectionSourceOperands,
   impureCountIsReadByWalk,
@@ -1114,8 +1115,9 @@ export function evaluatedListLiteral(
   const compute = (): Expression => {
     // An element can evaluate to a `Sequence` (`Tail(u)`), which is spliced
     // too.
-    if (materialization) return ce._fn('List', enlist(enlist(ops).map(value)));
-    const elements = ops.map(value);
+    if (materialization)
+      return ce._fn('List', enlist(mapToValues(ce, enlist(ops), value)));
+    const elements = mapToValues(ce, ops, value);
     // A literal is a value: each finite lazy element is listed.
     return ce.function(
       'List',
@@ -1333,13 +1335,20 @@ export async function evaluatedListLiteralAsync(
   ): Promise<Expression[]> => {
     const result: Expression[] = [];
     const pacer = new EventLoopPacer();
-    for (const op of xs) {
-      result.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
-      if (pacer.due) {
-        await pacer.pace();
-        if (options.signal?.aborted)
-          throw new CancellationError({ cause: options.signal.reason });
+    const endRecord = recordPendingValues(ce, result, {
+      stack: options._contextStack,
+    });
+    try {
+      for (const op of xs) {
+        result.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
+        if (pacer.due) {
+          await pacer.pace();
+          if (options.signal?.aborted)
+            throw new CancellationError({ cause: options.signal.reason });
+        }
       }
+    } finally {
+      endRecord?.();
     }
     return result;
   };
@@ -1452,7 +1461,7 @@ export function evaluatedSetLiteral(
   keepsCell?: (cell: Expression) => boolean
 ): Expression {
   const { numericApproximation, materialization } = options;
-  const elements = ops.map((op) =>
+  const elements = mapToValues(ce, ops, (op) =>
     keepsCell?.(op)
       ? op
       : op.evaluate({ numericApproximation, materialization })
@@ -1477,8 +1486,15 @@ export async function evaluatedSetLiteralAsync(
   keepsCell?: (cell: Expression) => boolean
 ): Promise<Expression> {
   const elements: Expression[] = [];
-  for (const op of ops)
-    elements.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
+  const endRecord = recordPendingValues(ce, elements, {
+    stack: options._contextStack,
+  });
+  try {
+    for (const op of ops)
+      elements.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
+  } finally {
+    endRecord?.();
+  }
   return ce.withEvaluationContext(options, () =>
     ce.function(
       'Set',

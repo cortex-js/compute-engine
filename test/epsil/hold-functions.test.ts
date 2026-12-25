@@ -1086,6 +1086,154 @@ function q(x) scope { p(x^2, x) }`);
         expect(ce.box('G').evaluate().re).toBe(6);
       });
 
+      // CE-4441: a value that no variable holds yet.
+      test('an operand evaluated before the assignment has the earlier value', () => {
+        // The first witness of the issue.
+        expect(
+          lines(`hold function s(e, bind v) { [D(e, v), do { v = 5; 0 }] }
+function t(x) { s(x^2, x) }
+print(t(3))`)
+        ).toEqual(['[6,0]']);
+      });
+
+      test('the elements that a loop has not visited have the earlier value', () => {
+        // The second witness of the issue.
+        expect(
+          lines(`hold function f(e, bind v) {
+  let r = 0
+  for t in [D(e, v), D(e, v) + 1] { v = 5; r = t }
+  r
+}
+function f1(x) { f(x^2, x) }
+print(f1(3))`)
+        ).toEqual(['7']);
+      });
+
+      /** The body of a `hold` function called with `(x^2, x)` at 3, and the value,
+       * which is the one of the function that has the same body with `x` in place
+       * of the `bind` parameter. */
+      const BODIES: [body: string, value: string][] = [
+        ['(D(e, v), do { v = 5; 0 })', '(6, 0)'],
+        ['{a: D(e, v), b: do { v = 5; 0 }}', '{"a" -> 6, "b" -> 0}'],
+        ['Set(D(e, v), do { v = 5; 0 })', 'Set(0, 6)'],
+        ['D(e, v) * do { v = 5; 1 }', '6'],
+        ['D(e, v) / do { v = 5; 1 }', '6'],
+        ['max(D(e, v), do { v = 5; 0 })', '6'],
+        ['second(D(e, v), do { v = 5; 0 })', '6'],
+        ['[v, do { v = 5; 0 }]', '[3,0]'],
+        ['[...[D(e, v)], do { v = 5; 0 }]', '[6,0]'],
+        [
+          '[[D(e, v), do { v = 4; 0 }], do { v = 5; 0 }, D(e, v)]',
+          '[[6,0],0,10]',
+        ],
+        [
+          '[D(e, v), do { v += 1; 0 }, D(e, v), do { v += 1; 0 }, v]',
+          '[6,0,8,0,5]',
+        ],
+        ['do { let f = () => { v = 5; 0 }; [D(e, v), f()] }', '[6,0]'],
+        ['do { let (a, b) = (D(e, v), do { v = 5; 0 }); [a, b] }', '[6,0]'],
+        ['do { let r = D(e, v); r += do { v = 5; 0 }; r }', '6'],
+        [
+          'do { let r = arrayFrom([0]); r[1] = v; r[1] += do { v = 5; 0 }; r[1] }',
+          '3',
+        ],
+        ['D(e, v) == do { v = 5; 6 }', 'true'],
+        ['D(e, v) < do { v = 5; 7 } < 9', 'true'],
+        ['D(e, v) == 6 && do { v = 5; true }', 'true'],
+        ['if D(e, v) == do { v = 5; 6 } { 1 } else { 2 }', '1'],
+        ['if D(e, v) == 6 && do { v = 5; true } { 1 } else { 2 }', '1'],
+        ['if D(e, v) == 7 || do { v = 5; false } { 1 } else { 2 }', '2'],
+        // The second operand decides the first one, so the third does not run.
+        [
+          'do { let n = 0; let r = if D(e, v) == 7 && do { v = 5; true } && do { n = 1; true } { 1 } else { 2 }; [r, n] }',
+          '[2,0]',
+        ],
+        ['do { let f = (a, b) => a; f(D(e, v), do { v = 5; 1 }) }', '6'],
+        ['[if v > 0 { D(e, v) } else { 0 }, do { v = 5; 0 }]', '[6,0]'],
+        ['sum([D(e, v), do { v = 5; 0 }, D(e, v)])', '16'],
+        ['sum(D(e, v) + do { v += 1; k }, (k, 1, 3))', '36'],
+        ['product(do { v += 1; k } * D(e, v), (k, 1, 3))', '2880'],
+        ['reduce([D(e, v), do { v = 5; 0 }], (a, b) => a + b, 0)', '6'],
+        ['reduce([D(e, v), do { v = 5; 0 }], (a, b) => a + b)', '6'],
+        ['match D(e, v) { a if do { v = 5; true } => a; _ => 0 }', '6'],
+        ['match D(e, v) { a if do { v = 5; false } => a; b => b }', '6'],
+        [
+          'match D(e, v) { a if do { v = 5; false } => a; 6 => 100; _ => 0 }',
+          '100',
+        ],
+        [
+          'product(map(k => if k == 1 { D(e, v) } else { do { v = 5; 1 } }, [1, 2]))',
+          '6',
+        ],
+        [
+          'sum(map(k => if k == 1 { D(e, v) } else { do { v = 5; 1 } }, [1, 2]))',
+          '7',
+        ],
+        [
+          'do { let n = 0; let tick = y => { n += 1; y }; for t in map(tick, [1, 2]) { v = 5; break }; n }',
+          '1',
+        ],
+        // A function and a view with a callback read the value assigned later.
+        ['second(y => v + y, do { v = 5; 0 })(0)', '5'],
+        ['second(map(y => D(e, v) + y, 1..2), do { v = 5; 0 })', '[11,12]'],
+      ];
+      const LOOPS: [domain: string, assign: string, value: string][] = [
+        ['[D(e, v), v, D(e, v) + 1]', 'v += 1', '[6,3,7]'],
+        ['{a: D(e, v), b: D(e, v)}', 'v = 5', '[("a", 6),("b", 6)]'],
+        ['reverse([D(e, v), D(e, v) + 1])', 'v = 5', '[7,6]'],
+        ['[y => v + y, y => v + y]', 'v = 5', '[5,5]'],
+      ];
+      for (const [domain, assign, value] of LOOPS)
+        BODIES.push([
+          `do { let r = []; for t in ${domain} { ${assign}; r = [...r, ${domain.includes('=>') ? 't(0)' : 't'}] }; r }`,
+          value,
+        ]);
+
+      const program = (body: string): string =>
+        `function second(a, b) { a }
+hold function h(e, bind v) any { ${body} }
+function g(x) any { h(x^2, x) }
+function o(x) any { ${body.replace(/\bv\b/g, 'x').replace(/\be\b/g, 'x^2')} }`;
+
+      test.each(BODIES)('a value that no variable holds: %s', (body, value) => {
+        expect(lines(`${program(body)}\nprint(g(3))\nprint(o(3))`)).toEqual([
+          value,
+          value,
+        ]);
+      });
+
+      test('a value that no variable holds, on the asynchronous route', async () => {
+        const output: string[] = [];
+        for (const [body] of BODIES) {
+          const { ce } = fresh();
+          ce.effects = {
+            console: {
+              log: (line) => void output.push(line),
+              readLine: () => '',
+            },
+          };
+          await executeEpsilAsync(ce, `${program(body)}\nprint(g(3))`);
+        }
+        expect(output).toEqual(BODIES.map(([, value]) => value));
+      });
+
+      test('a value that no variable holds is a formula in the symbol of the caller', () => {
+        expect(
+          lines(`hold function a(e, bind v) { [D(e, v), do { v = 5; 0 }] }
+hold function b(e, bind v) {
+  let r = []
+  for t in [D(e, v), D(e, v) + 1] { v = 5; r = [...r, t] }
+  r
+}
+hold function c(e, bind v) {
+  let r = []
+  for t in [D(e, v), D(e, v) + 1] { r = [...r, D(t, v)] }
+  r
+}
+print(a(w^2, w), b(w^2, w), c(w^2, w))`)
+        ).toEqual(['[2w,0] [2w,2w + 1] [2,2]']);
+      });
+
       test('a function, a lazy collection or an undecided branch that differentiates later', () => {
         expect(
           lines(`hold h(e, bind v) = y => D(e, v) + y

@@ -441,6 +441,7 @@ import {
   producesSet,
   type SnapshotBudget,
 } from '../boxed-expression/listed-element.js';
+import { recordPendingValues } from '../boxed-expression/pending-values.js';
 import {
   machineListFrom,
   machineListOfCopies,
@@ -14541,8 +14542,10 @@ const reduceEvaluate = <R>(
           const walk = new ReaderWalk(collection, route);
           try {
             for (;;) {
-              const pulled =
-                route === undefined ? walk.nextSync() : yield* walk.next();
+              const held: Expression[] =
+                first || typeof accumulator === 'number' ? [] : [accumulator];
+              const pulled = yield* pullKeeping(ce, walk, route, held);
+              if (held.length > 0) accumulator = held[0];
               if (pulled.done) break;
               const item = pulled.value;
               empty = false;
@@ -14623,8 +14626,9 @@ const reduceEvaluate = <R>(
         const walk = new ReaderWalk(collection, route);
         try {
           for (;;) {
-            const pulled =
-              route === undefined ? walk.nextSync() : yield* walk.next();
+            const held: Expression[] = acc === undefined ? [] : [acc];
+            const pulled = yield* pullKeeping(ce, walk, route, held);
+            acc = held[0];
             if (pulled.done) break;
             const x = pulled.value;
             noteValue(x);
@@ -14657,8 +14661,9 @@ const reduceEvaluate = <R>(
       const walk = new ReaderWalk(collection, route);
       try {
         for (;;) {
-          const pulled =
-            route === undefined ? walk.nextSync() : yield* walk.next();
+          const held: Expression[] = acc === undefined ? [] : [acc];
+          const pulled = yield* pullKeeping(ce, walk, route, held);
+          acc = held[0];
           if (pulled.done) break;
           const x = pulled.value;
           if (acc === undefined) noteValue(initial!);
@@ -28239,6 +28244,28 @@ class ReaderWalk {
     if (this.ended) return;
     this.ended = true;
     this.iter?.return?.(undefined);
+  }
+}
+
+/** The next element of `walk`, for a fold. `held` holds the value accumulated so
+ * far: an assignment that the evaluation of the element makes finds it there
+ * (`pending-values.ts`). */
+function* pullKeeping(
+  ce: ComputeEngine,
+  walk: ReaderWalk,
+  route: CallbackRoute,
+  held: Expression[]
+): Generator<
+  PromiseLike<unknown>,
+  IteratorResult<Expression, undefined>,
+  unknown
+> {
+  const endRecord =
+    held.length === 0 ? undefined : recordPendingValues(ce, held);
+  try {
+    return route === undefined ? walk.nextSync() : yield* walk.next();
+  } finally {
+    endRecord?.();
   }
 }
 

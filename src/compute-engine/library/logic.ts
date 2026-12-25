@@ -34,6 +34,7 @@ import {
   isFunction,
   sym,
 } from '../boxed-expression/type-guards.js';
+import { recordPendingValues } from '../boxed-expression/pending-values.js';
 import { CLAUSE_ROLE, RAW_ROLE, operandRolesFrom } from './operand-roles.js';
 import {
   nonBooleanOperandError,
@@ -278,11 +279,22 @@ function evaluateShortCircuit(
     const evalOptions = evaluateOptionsOf(options);
     const elementwise = ops.some(isCollectionShaped);
     const values: Expression[] = [];
-    for (let i = 0; i < ops.length; i++) {
-      const v = ops[i].evaluate(evalOptions);
-      const decided = elementwise ? undefined : decide(ce, v, i);
-      if (decided) return decided;
-      values.push(v);
+    const endRecord = recordPendingValues(ce, values);
+    try {
+      for (let i = 0; i < ops.length; i++) {
+        const v = ops[i].evaluate(evalOptions);
+        const decided = elementwise ? undefined : decide(ce, v, i);
+        if (decided) return decided;
+        // An assignment that this operand made can decide an earlier one.
+        if (endRecord !== undefined && !elementwise)
+          for (const [j, earlier] of values.entries()) {
+            const decidedNow = decide(ce, earlier, j);
+            if (decidedNow) return decidedNow;
+          }
+        values.push(v);
+      }
+    } finally {
+      endRecord?.();
     }
     return finishShortCircuit(
       ce,
@@ -312,11 +324,24 @@ function evaluateShortCircuitAsync(
     const evalOptions = evaluateOptionsOf(options);
     const elementwise = ops.some(isCollectionShaped);
     const values: Expression[] = [];
-    for (let i = 0; i < ops.length; i++) {
-      const v = await ops[i].evaluateAsync(evalOptions);
-      const decided = elementwise ? undefined : decide(ce, v, i);
-      if (decided) return decided;
-      values.push(v);
+    const endRecord = recordPendingValues(ce, values, {
+      stack: options._contextStack,
+    });
+    try {
+      for (let i = 0; i < ops.length; i++) {
+        const v = await ops[i].evaluateAsync(evalOptions);
+        const decided = elementwise ? undefined : decide(ce, v, i);
+        if (decided) return decided;
+        // An assignment that this operand made can decide an earlier one.
+        if (endRecord !== undefined && !elementwise)
+          for (const [j, earlier] of values.entries()) {
+            const decidedNow = decide(ce, earlier, j);
+            if (decidedNow) return decidedNow;
+          }
+        values.push(v);
+      }
+    } finally {
+      endRecord?.();
     }
     return finishShortCircuit(
       ce,

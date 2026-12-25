@@ -61,6 +61,10 @@ import {
   triStateSelect,
 } from './boxed-expression/overload.js';
 import { beginCallVariables, callVariables } from './call-variables.js';
+import {
+  beginBindCall,
+  endBindCall,
+} from './boxed-expression/pending-values.js';
 import { rewriteWithBinders } from './boxed-expression/binders.js';
 import { endCallVariables } from './boxed-expression/ambient-chain.js';
 import { carryLazyViewContexts } from './boxed-expression/lazy-view-context.js';
@@ -1785,19 +1789,24 @@ function selectAndApply(
   }
   const choice = selectClause(ce, id, clauses, ops, options, hold, attrs);
   if (choice.kind === 'answer') return choice.value;
-  enterBindScope(ce, choice, options.expression);
-  return leavingBindScope(
-    ce,
+  const application = (): Expression | undefined =>
     apply(
       choice.literal,
       choice.ops,
       choice.options,
       'bubble',
       choice.declined
-    ),
-    choice,
-    options.expression
-  );
+    );
+  if (choice.options.bindParameters === undefined) return application();
+  enterBindScope(ce, choice, options.expression);
+  let value: Expression | undefined;
+  beginBindCall();
+  try {
+    value = application();
+  } finally {
+    endBindCall();
+  }
+  return leavingBindScope(ce, value, choice, options.expression);
 }
 
 /** True when `value` holds a free symbol that has a name of `bindings` and
@@ -1971,13 +1980,20 @@ async function selectAndApplyAwaiting(
   ce.withEvaluationContext(evaluation, () =>
     enterBindScope(ce, choice, options.expression)
   );
-  const value = await apply(
-    choice.literal,
-    choice.ops,
-    { ...evaluation, ...choice.options, awaitStatements: true },
-    'bubble',
-    choice.declined
-  );
+  const isBindCall = choice.options.bindParameters !== undefined;
+  let value: Expression | undefined;
+  if (isBindCall) beginBindCall();
+  try {
+    value = await apply(
+      choice.literal,
+      choice.ops,
+      { ...evaluation, ...choice.options, awaitStatements: true },
+      'bubble',
+      choice.declined
+    );
+  } finally {
+    if (isBindCall) endBindCall();
+  }
   return ce.withEvaluationContext(evaluation, () =>
     leavingBindScope(ce, value, choice, options.expression)
   );
