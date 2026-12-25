@@ -591,9 +591,18 @@
   reads a constant list now gives the list of the integrals, also when they
   converge: with `const c = [2, 9]`, `Integrate(c*x, Limits(x, 0, 5))` was
   `25/2 * c` and is now `[25,225/2]`. An integral that reads one element or the
-  sum of the list still keeps the name. Not fixed: a constant list with an
-  element that holds the variable of the integral, such as `const c = [x, 1]`,
-  and a range of more than 10,000 numbers.
+  sum of the list still keeps the name. Not fixed: a range of more than 10,000
+  numbers.
+
+- **A definite integral does not take a symbol of a constant list for its
+  variable** (CE-4823). The `x` of `const c = [x, 1]` is the `x` of the
+  program, also in an integral over `x`. `Integrate(1/(x - c)^2, Limits(x, 0, 5))`
+  gave a formula in `c` whose second element was `-1.25`, and that element is
+  now `+oo`; the first element stays an integral while `x` has no value. With
+  `const c = [x + 1, 2]`, `N(Integrate(c*x, Limits(x, 1, 3)))` gave `12.67` for
+  the first element, which now stays an integral too, also when a variable holds
+  the list, or when the name holds a tuple. In such a result the variable of the
+  integral has another name, such as `x_1`.
 
 - **A function defined as a definite integral combines a list argument with a
   list in the integrand as the product outside the integral does** (CE-4625).

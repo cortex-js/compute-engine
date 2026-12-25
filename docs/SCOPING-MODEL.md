@@ -755,7 +755,13 @@ and `H` later gets the value `x²`, `D(G, x)` differentiates `H` and gives
 A definite integral follows the same rule. With `c := x + 1`,
 `Integrate(c*x, Limits(x, 1, 3))` gives `4c`, and with `Evaluate(c)` in
 place of `c` it gives `38/3`. With `k := 5`, `Integrate(k*x, Limits(x, 1, 3))`
-gives `4k`, and its `N()` reads the value and gives 20.
+gives `4k`, and its `N()` reads the value and gives 20. A constant that holds
+a list is written out in a definite integral, because each element can have
+poles of its own. A symbol of the list stays the one of the program: the
+variable of the integral is renamed when it has that name
+(`renamedApartFromLists()`, `library/calculus.ts`). With `const c = [x, 1]`,
+`Integrate(c*x, Limits(x, 0, 2))` gives `[2x, 2]`. `N()` does the same for a
+variable that holds a list, and for a name that holds a tuple.
 A variable bound by the operation itself takes precedence. With
 `f(p) = D(2p, x)`, calling `f(x²)` with unassigned `x` gives `4x`.
 With `x = 5` the argument has already evaluated to 25 and the result is 0.
