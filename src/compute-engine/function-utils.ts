@@ -26,6 +26,7 @@ import {
   pendingFormula,
   carryParameterPath,
   carryParameterFormula,
+  renamedParameterRead,
   preserveConstruction,
   quotationArgument,
   rewriteQuotedOperand,
@@ -9402,13 +9403,15 @@ export function renameBinderCapturingValues(
  * another name. The variable of the call and the names bound below it keep their
  * name, except the variable of a nested `D`, `Series` or indefinite `Integrate`,
  * whose value is a function of it. `isOther`, when given, tells that a symbol or
- * a call does not denote the name that it is written with.
+ * a call does not denote the name that it is written with. `replace`, when given,
+ * makes the copy of the new symbol `value` that takes the place of `sym`.
  */
 function renameInFormula(
   head: string,
   raw: readonly Expression[],
   names: ReadonlyMap<string, Expression>,
-  isOther?: (occurrence: Expression) => boolean
+  isOther?: (occurrence: Expression) => boolean,
+  replace?: (sym: Expression, value: Expression) => Expression
 ): readonly Expression[] {
   if (names.size === 0) return raw;
   const memo = new Map<Expression, Map<string, Expression>>();
@@ -9417,7 +9420,8 @@ function renameInFormula(
       part,
       (sym, here) => {
         const value = here?.has(sym.symbol) ? undefined : names.get(sym.symbol);
-        return value === undefined || isOther?.(sym) ? sym : value;
+        if (value === undefined || isOther?.(sym)) return sym;
+        return replace ? replace(sym, value) : value;
       },
       shadowed,
       false,
@@ -10713,7 +10717,15 @@ function renameBoundVariables(
           const formula = parameterFormula(node);
           if (!formula) return;
           const names = visible(shadowed);
-          const raw = renameInFormula(node.operator, formula.raw, names);
+          // The formula of the caller is read in the parameters of the literal
+          // too, under their new names: the `j` of `map(j => D(t*p*j, t), [t, 2])`.
+          const raw = renameInFormula(
+            node.operator,
+            formula.raw,
+            names,
+            undefined,
+            renamedParameterRead
+          );
           carryParameterFormula(node, copy, raw);
         },
       }

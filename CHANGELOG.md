@@ -78,6 +78,15 @@
 
 ### Resolved Issues
 
+- **A derivative, a limit or an integral in a function given to `map` reads the
+  argument of the function around it when the argument has the name of the
+  parameter of the function given to `map`** (CE-4429). With
+  `g(p) = map(j => D((i => i*t*p)(3)*j, t), [1, 2])`, `g(t*j)` was
+  `[3j * t,6j * t]` and is now `[6j * t,12j * t]`. An element of the list that
+  has the variable is now read too: with
+  `g(p) = map(j => D((i => i*t*p*j)(3), t), [t, 2])`, the first element of
+  `g(t*j)` was `6j * t^2` and is now `9j * t^2`.
+
 - **Under `N()`, a comparison with a whole number is exact when the other side
   holds a variable and is rounded to that number** (CE-4729), as under
   `evaluate()`. With `q = 100`, `tanh(q)` is just below 1:

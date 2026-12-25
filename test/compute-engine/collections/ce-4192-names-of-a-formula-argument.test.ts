@@ -2395,3 +2395,69 @@ describe('CE-4419: an element of a later clause has the values of the earlier in
     ).toBe('4z');
   });
 });
+
+describe('CE-4429: a formula in a function literal whose parameter gets another name', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { map(j => D((i => i*t*p)(3)*j, t), [1, 2]) }',
+        'print(g(t*j))',
+        'function h(p) { map(j => D((i => i*t*p)(j), t), [1, 2]) }',
+        'print(h(t*j))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['[6j * t,12j * t]', '[2j * t,4j * t]']);
+  });
+
+  test.each([
+    // The argument does not have the name of the parameter.
+    ['map(j => D((i => i*t*p)(3)*j, t), [1, 2])', 't*k', '[6k * t,12k * t]'],
+    ['j => D((i => i*t*p)(3)*j, t)', 't*j', '12j * t', '(2)'],
+    ['map(j => limit((i => i*t*p)(3)*j, t, 2), [1, 2])', 't*j', '[12j,24j]'],
+    [
+      'map(j => integrate((i => i*t*p)(3)*j, (t, 0, 1)), [1, 2])',
+      't*j',
+      '[j,2j]',
+    ],
+    // The argument has the name of an index or of a local of the formula too.
+    [
+      'map(j => D(sum(t*p*i, (i, 1, 2))*j, t), [1, 2])',
+      't*i*j',
+      '[6i * j * t,12i * j * t]',
+    ],
+    [
+      'map(j => D(j*do { let u = 3; u*t*p }, t), [1, 2])',
+      't*j*u',
+      '[6j * t * u,12j * t * u]',
+    ],
+    // An operator inside another one.
+    [
+      'map(j => D(D((i => i*t*p*u)(3)*j, u), t), [1, 2])',
+      't*j*u',
+      '[12j * t * u,24j * t * u]',
+    ],
+    // Two parameters get another name.
+    [
+      'map(j => map(k => D((i => i*t*p)(k)*j, t), [1, 2]), [1, 2])',
+      't*j*k',
+      '[[2j * k * t,4j * k * t],[4j * k * t,8j * k * t]]',
+    ],
+    // An element of the list has the variable.
+    ['map(j => D((i => i*t*p)(3)*j, t), [t, 2])', 't*j', '[9j * t^2,12j * t]'],
+    ['map(j => D((i => i*t*p*j)(3), t), [t, 2])', 't*j', '[9j * t^2,12j * t]'],
+  ])('%s with %s', (body, argument, expected, call = '') => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})${call}`)).toBe(
+      expected
+    );
+  });
+});

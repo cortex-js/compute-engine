@@ -1627,6 +1627,8 @@ const parameterFormulas = new WeakMap<
     /** `written` is the scope where the node is, when it is a copy. */
     bind: (args: readonly Expression[], written?: Scope) => Expression;
     symbols: readonly Expression[];
+    /** True when a copy got the formula from the node it copies. */
+    carried?: boolean;
   }
 >();
 
@@ -1643,6 +1645,11 @@ export function parameterFormula(call: Expression) {
  * `written`, when given, is the scope where `copy` is: its formula is bound there,
  * and not where `call` was written. The parameters that have their value in `raw`
  * are then no longer read.
+ *
+ * A copy made with canonical operands can already have a formula: its canonical
+ * form records those operands (`canonicalParameterFormula()`). In them, a function
+ * literal that the formula applies is canonical, and no formula of the caller is
+ * read in its body, so the formula as written replaces that one.
  */
 export function carryParameterFormula(
   call: Expression,
@@ -1651,7 +1658,7 @@ export function carryParameterFormula(
   written?: Scope
 ): void {
   const formula = parameterFormulas.get(call);
-  if (!formula || parameterFormulas.has(copy)) return;
+  if (!formula || copy === call || parameterFormulas.get(copy)?.carried) return;
   if (raw && written) {
     const requested = requestedParameters(raw);
     parameterFormulas.set(copy, {
@@ -1660,16 +1667,56 @@ export function carryParameterFormula(
       symbols: formula.symbols.filter(
         (x) => isSymbol(x) && requested.has(x.symbol)
       ),
+      carried: true,
     });
     return;
   }
-  parameterFormulas.set(copy, raw ? { ...formula, raw } : formula);
+  // A parameter that has another name in `raw` is read by that name.
+  const symbols =
+    raw && formula.symbols.length > 0
+      ? parameterRequests(raw[0]).map(quotationArgument)
+      : formula.symbols;
+  parameterFormulas.set(copy, {
+    ...formula,
+    raw: raw ?? formula.raw,
+    symbols,
+    carried: true,
+  });
+}
+
+/** The reads of parameters in `formula`, the first operand as written of a
+ * calculus operator. */
+function parameterRequests(formula: Expression): Call[] {
+  return [...quotationRequests(formula, 'scan', undefined, true)].filter(
+    isParameterRequest
+  );
 }
 
 /** Whether `symbol`, in the operands as written of a calculus operator, reads a
  * parameter, so that its value is a part of the formula. */
 export function isParameterRead(symbol: Expression): boolean {
   return parameterReads.has(symbol);
+}
+
+/** The symbol `value` in place of `symbol` in the operands as written of a
+ * calculus operator, for a parameter that gets another name: a read of the
+ * parameter when `symbol` is one. */
+export function renamedParameterRead(
+  symbol: Expression,
+  value: Expression
+): Expression {
+  return isParameterRead(symbol) ? markParameterRead(value) : value;
+}
+
+/** A copy of the symbol `symbol`, marked as a read of a parameter. */
+function markParameterRead(symbol: Expression): Expression {
+  // Interned symbols can occur in unrelated formulas.
+  const copy = (symbol as unknown as { _unshared(): Expression })._unshared();
+  const read = copy.engine.function('Evaluate', [copy], { form: 'raw' });
+  parameterReads.set(copy, read as Call);
+  parameterPaths.add(copy);
+  parameterPaths.add(read);
+  return copy;
 }
 
 /** Mark `copy`, a copy of `node`, as a path to the read of a parameter when
@@ -3394,17 +3441,7 @@ export function requestComputedNames(
       !bound.has(node.symbol) &&
       isParameter(node)
     ) {
-      // Interned symbols can occur in unrelated formulas.
-      const symbol = (
-        (head === 'D' ? node.canonical : node) as unknown as {
-          _unshared(): Expression;
-        }
-      )._unshared();
-      const read = ce.function('Evaluate', [symbol], { form: 'raw' });
-      parameterReads.set(symbol, read as Call);
-      parameterPaths.add(symbol);
-      parameterPaths.add(read);
-      return symbol;
+      return markParameterRead(head === 'D' ? node.canonical : node);
     }
     if (!isFunction(node) || constructed.has(node)) return node;
     if (entered) return { bound, binders: declaredBinders(node) };
