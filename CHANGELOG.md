@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **The diagnostic `type-not-callable` has a second argument** (CE-4713), which
+  says how the type was declared: `distinct`, `alias`, `generic-alias` or
+  `named-tuple-alias`. The message for `R(1)` after `type R = record{v: number}`
+  was `["type-not-callable", "R"]` and is now
+  `["type-not-callable", "R", "distinct"]`.
+
 - **A derivative or a series of a function literal with no variable written is no
   longer taken in a coefficient of the literal** (CE-4757). `D(j => a*j)` gave
   `j`, the derivative in `a`, and now stays `D((j) => a * j)`, as `D(j => 2*j)`
@@ -65,6 +71,16 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **The warning for a call of a type with no constructor recommends a
+  declaration that is accepted** (CE-4713). After
+  `type R = record{v: list<integer>}`, the warning `type-not-callable` for
+  `R({v: [1, 2]})` recommended `const p: R = …`, which is an error for a plain
+  record. It now recommends a constructor function, such as
+  `function R(v: list<integer>) { {v: v} }`, or a `type alias`. The text for a
+  generic alias names its type arguments (`const p: P<…> = …`), and the text for
+  an alias of a tuple with named fields recommends `type` in place of
+  `type alias`. `epsil doc type-not-callable` explains each case.
 
 - **`Degree` gives the total degree of a power of a polynomial, and does not count
   terms that cancel** (CE-4803). `degree((x^2+1)^3)` was `3` and is now `6`, and

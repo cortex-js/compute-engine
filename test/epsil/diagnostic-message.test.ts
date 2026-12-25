@@ -83,7 +83,13 @@ describe('epsilDiagnosticMessage', () => {
       epsilDiagnosticMessage({ severity: 'error', message, range: [0, 1] });
     const long = 'expected `number`, got `string` at `s`';
     expect(
-      text(['runtime-error', long, '', 'incompatible-type', 'expected `number`, got `string`'])
+      text([
+        'runtime-error',
+        long,
+        '',
+        'incompatible-type',
+        'expected `number`, got `string`',
+      ])
     ).toBe('Expected `number`, got `string`');
     expect(text(['runtime-error', long, '', 'incompatible-type'])).toBe(
       'Expected `number`, got `string` at `s`'
@@ -294,5 +300,71 @@ describe('epsilDiagnosticMessage', () => {
         expect(text.startsWith(code.replaceAll('-', ' '))).toBe(false);
       }
     }
+  });
+});
+
+// What the warning tells the user to write must be accepted (CE-4713).
+describe('the text of type-not-callable', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    return [
+      value.toString(),
+      diagnostics.map((d) => epsilDiagnosticMessage(d)),
+    ];
+  };
+
+  test('a distinct record type needs a constructor function', () => {
+    const declaration = 'type R = record{v: list<integer>}\n';
+    const [, warnings] = run(`${declaration}let r = R({v: [1, 2]})`);
+    expect(warnings).toEqual([
+      '`R` is a type with no constructor. Declare a constructor function with typed parameters after the type: `function R(…) { {…} }`. To accept a plain record instead, declare the type with `type alias`',
+    ]);
+
+    // A plain record is refused, so the text does not recommend it.
+    expect(run(`${declaration}const p: R = {v: [1, 2]}`)[1]).toEqual([
+      'The value `{"v": [1, 2]}` of type `record{v: vector<integer^2>}` is not compatible with the declared type `R`',
+    ]);
+
+    expect(
+      run(
+        `${declaration}function R(v: list<integer>) { {v: v} }\nlet r = R({v: [1, 2]})\n(r is R, r == R([1, 2]))`
+      )
+    ).toEqual(['(True, True)', []]);
+    expect(
+      run(
+        'type alias R = record{v: list<integer>}\nconst p: R = {v: [1, 2]}\np.v'
+      )
+    ).toEqual(['[1,2]', []]);
+  });
+
+  test('an alias is written as an annotation', () => {
+    expect(
+      run('type alias R = record{v: list<integer>}\nR({v: [1, 2]})')[1]
+    ).toEqual([
+      '`R` is a type, not a function. To give a value this type, annotate its declaration: `const p: R = …`',
+    ]);
+  });
+
+  test('a generic alias takes its type arguments in the annotation', () => {
+    const declaration = 'type alias P<T> = tuple<T, T>\n';
+    expect(run(`${declaration}P(1, 2)`)[1]).toEqual([
+      '`P` is a type, not a function. To give a value this type, annotate its declaration: `const p: P<…> = …`',
+    ]);
+    expect(run(`${declaration}const p: P<integer> = (1, 2)\np`)).toEqual([
+      '(1, 2)',
+      [],
+    ]);
+  });
+
+  test('an alias of a tuple with named fields is declared with `type`', () => {
+    expect(
+      run('type alias Pt = tuple<x: number, y: number>\nPt(1, 2)')[1]
+    ).toEqual([
+      '`Pt` is an alias of a tuple with named fields, and has no constructor. Declare it with `type`, not with `type alias`, to call `Pt(…)`',
+    ]);
+    expect(run('type Pt = tuple<x: number, y: number>\nPt(1, 2).x')).toEqual([
+      '1',
+      [],
+    ]);
   });
 });

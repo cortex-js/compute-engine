@@ -106,6 +106,7 @@ import {
   CompiledStatementRunner,
   hasExactFraction,
 } from './compiled-statements.js';
+import type { TypeReference } from '../common/type/types.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import type {
   CompileDiagnostic,
@@ -4336,6 +4337,22 @@ function diagnosticCallTree(expr: Expression): MathJsonExpression {
   );
 }
 
+/** How a type with no constructor was declared, which decides what the text
+ * of `type-not-callable` tells the user to write. */
+function uncallableTypeKind(
+  type: TypeReference
+): 'distinct' | 'alias' | 'generic-alias' | 'named-tuple-alias' {
+  if (!type.alias) return 'distinct';
+  const def = type.def;
+  if (
+    typeof def === 'object' &&
+    def.kind === 'tuple' &&
+    def.elements.some((x) => x.name !== undefined)
+  )
+    return 'named-tuple-alias';
+  return type.typeParams === undefined ? 'alias' : 'generic-alias';
+}
+
 /**
  * Walk a result expression (in MathJSON form) for function applications whose
  * head is a symbol that is **not** a known operator (`ce.operatorInfo` is
@@ -4413,7 +4430,8 @@ function scanUnknownFunctions(
     moduleHeads?.().has(head) !== true
   ) {
     reported.add(head);
-    if (ce._typeResolver.resolve(head) !== undefined) {
+    const type = ce._typeResolver.resolve(head);
+    if (type !== undefined) {
       // A DECLARED TYPE name in call position: `type alias pt = tuple<…>`
       // followed by `pt(1, 2)`. Without this, the call stays a silent inert
       // application `["pt", 1, 2]` that looks like a working constructor —
@@ -4427,7 +4445,7 @@ function scanUnknownFunctions(
       // no name table to retire.
       diagnostics.push({
         severity: 'warning',
-        message: ['type-not-callable', head],
+        message: ['type-not-callable', head, uncallableTypeKind(type)],
         range: rangeOf(head),
       });
     } else if (PRINT_LIKE.has(head.toLowerCase())) {
