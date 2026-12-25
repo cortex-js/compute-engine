@@ -557,3 +557,107 @@ print(n)`)
     ).toEqual(['[2,3,4]', '4']);
   });
 });
+
+// A comparison reads its operands more than once: to find an absent cell, then
+// to compare the cells, and for each pair of a chain.
+describe('CE-4603: A COMPARISON OF A COLLECTION WITH AN EFFECT', () => {
+  const COUNT = `let n = 0
+function t(k) scope { n = n + 1
+n }
+`;
+
+  /** The value on the two routes, which must be the same. */
+  async function value(source: string): Promise<string> {
+    const sync = run(COUNT + source);
+    const later = await executeEpsilAsync(new ComputeEngine(), COUNT + source);
+    expect(later.value.toString()).toBe(sync);
+    return sync;
+  }
+
+  test.each([
+    // The witnesses.
+    ['[t(k) for k in 1..3] == [1, 2, 3]', '(True, 3)'],
+    ['map(t, [1, 2, 3]) == [1, 2, 3]', '(True, 3)'],
+    ['map(t, [1, 2, 3]) != [1, 2, 3]', '(False, 3)'],
+    // The other operand, and an operand on each side.
+    ['[1, 2, 3] == map(t, 1..3)', '(True, 3)'],
+    ['map(t, 1..2) == map(k => t(k) - 2, 1..2)', '(True, 4)'],
+    // The other operand is evaluated before the elements.
+    ['map(t, 1..2) == [n + 1, n + 2]', '(True, 2)'],
+    ['map(t, 1..3) < [n + 2, n + 2, n + 2]', '([True,False,False], 3)'],
+    ['map(t, 1..3) < n + 2', '([True,False,False], 3)'],
+    // Every element is computed, also when a length or a cell decides.
+    ['map(t, 1..3) == [1, 2]', '(False, 3)'],
+    ['map(t, 1..3) == [5, 2, 3]', '(False, 3)'],
+    ['map(t, 1..2) == [missing, 2]', '(False, 2)'],
+    // A chain, with operands whose type shows a list or not.
+    ['[1, 2] == map(t, 1..2) == [1, 2]', '(True, 2)'],
+    ['[1, 2] != map(t, 1..2) != [3, 3]', '(False, 2)'],
+    [
+      'do { let z: any = 1; z = () => map(t, 1..2); z() == [1, 2] == [1, 2] }',
+      '(True, 2)',
+    ],
+    ['if map(t, 1..2) == [1, 2] { 1 } else { 0 }', '(1, 2)'],
+    // The other comparisons.
+    ['[1, 2] ≈ map(t, 1..2) ≈ [1, 2]', '(True, 2)'],
+    ['[1, 2] ≉ map(t, 1..2)', '(False, 2)'],
+    ['identicallyEqual(map(t, 1..2), [1, 2])', '(True, 2)'],
+    ['map(t, 1..3) == 2', '([False,True,False], 3)'],
+    ['N(map(k => t(k) / 3, 1..2) == [1/3, 2/3])', '(True, 2)'],
+    // The cells beside a scalar are read by position.
+    ['filter(1..3, k => t(k) > 1) == 2', '([True,False], 3)'],
+    ['2 != filter(1..3, k => t(k) > 1)', '([False,True], 3)'],
+    ['1 < filter(1..3, k => t(k) > 1) < 3', '([True,False], 3)'],
+    ['filter(1..3, k => t(k) > 1) ≈ 2', '([True,False], 3)'],
+    ['[t(k) for k in 1..3 if t(k) > 1] == 2', '([False,False], 5)'],
+    ['takeWhile(1..3, k => t(k) < 3) == 2', '([False,True], 3)'],
+    ['dropWhile(1..3, k => t(k) < 2) == 2', '([True,False], 2)'],
+    ['if filter(1..3, k => t(k) > 1) == 2 { 1 } else { 0 }', '([1,0], 3)'],
+    // Under `N`, an element near a tie keeps its exact value.
+    ['N(map(k => t(k) - 1 + (25! - 1) / 24!, 1..1) < 25)', '([True], 1)'],
+    // The other kinds of collection.
+    ['filter(1..3, k => t(k) > 0) == [1, 2, 3]', '(True, 3)'],
+    ['flatMap(1..3, k => [t(k)]) == [1, 2, 3]', '(True, 3)'],
+    ['map(t, set(1, 2, 3)) == set(1, 2, 3)', '(True, 3)'],
+    ['map(k => [t(k)], 1..2) == [[1], [2]]', '(True, 2)'],
+    // An endless list is not read.
+    ['map(t, 1..oo) == [1, 2, 3]', '(False, 0)'],
+    // The comparison is not decided, and keeps the elements.
+    ['map(t, 1..2) == [x, 2]', '([1,2] == [x,2], 2)'],
+  ])('%s', async (expr, expected) => {
+    expect(await value(`let b = ${expr}\n(b, n)`)).toBe(expected);
+  });
+
+  test('a generator that keeps its state in an object', async () => {
+    expect(
+      await value(`type G = object { s: integer }
+function next(g: G) state { g.s = 2 * g.s + 1
+g.s }
+let g = G(s: 0)
+let b = [next(g) for k in 1..4] == [1, 3, 7, 15]
+(b, g.s)`)
+    ).toBe('(True, 15)');
+  });
+
+  // The condition is not decided for `x`, so the length is not known.
+  test('an element that a filter cannot decide leaves the comparison undecided', async () => {
+    const result = await value(
+      'filter([x, 1], k => do { t(k); k > 0 }) == [1]'
+    );
+    expect(result).toMatch(/^Filter\([^]* == \[1\]$/);
+    // The condition is computed once for each element.
+    for (const other of ['[1]', '2'])
+      expect(
+        await value(`filter([x, 1], k => do { t(k); k > 0 }) == ${other}\nn`)
+      ).toBe('2');
+  });
+
+  test('a view that the host assigned', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    ce.assign('ys', ce.expr(['Map', 't', ['List', 1, 2, 3]]));
+    const same = ce.expr(['Equal', 'ys', ['List', 1, 2, 3]]).evaluate();
+    expect(same.toString()).toBe('True');
+    expect(ce.expr('n').evaluate().toString()).toBe('3');
+  });
+});

@@ -96,6 +96,7 @@ import {
   hasExactSourceEntries,
   sourceOfNumber,
 } from '../boxed-expression/exact-argument-source.js';
+import { listedComparisonOperands } from '../boxed-expression/listed-element.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   exactOperandUnderN,
@@ -264,6 +265,33 @@ function verdictOfDifference(
 //   // less-than: Q52834024 245
 
 /**
+ * The values `values` of all the operands of the comparison `op`, listed
+ * (`listedComparisonOperands()`), or the comparison itself when it is not
+ * decided: two finite lists, one of which has a number of elements that is not
+ * known because a `Filter` cannot decide an element. A decider would walk the
+ * list again, and its effects would happen again. They do happen again in a
+ * chain, and beside a value that is not a list: the decider must run there,
+ * because another pair or the kinds of the values can make the comparison
+ * `False`.
+ */
+function listedValues(
+  ce: ComputeEngine,
+  op: string,
+  values: ReadonlyArray<Expression>
+): Expression[] | Expression {
+  const listed = listedComparisonOperands(values);
+  if (
+    listed.isUndecided &&
+    values.length === 2 &&
+    values.every(
+      (x) => x.isValid && x.isIndexedCollection && x.isFiniteCollection === true
+    )
+  )
+    return ce._fn(op, values);
+  return listed.values;
+}
+
+/**
  * Evaluate the operands of a relational CHAIN (`a < b < c`, `a = b = c`, …)
  * left to right, stopping at the first adjacent pair that is decidably
  * `False`. A chain is the conjunction of its adjacent pairs, and — like `And`
@@ -293,10 +321,16 @@ function verdictOfDifference(
  * comparison is then element-wise, every operand is evaluated once and the
  * result is a list — the same exception the connectives make.
  *
+ * A lazy collection with an effect is listed (`listedComparisonOperands()`)
+ * after all the operands are evaluated, as the arguments of a call are, except
+ * in a walk that can stop, which reads each value before the next operand is
+ * evaluated.
+ *
  * The walk fills `record` (`recordOperands()`), when there is one.
  */
 function evaluateChainOperands(
   ce: ComputeEngine,
+  op: string,
   rawOps: ReadonlyArray<Expression>,
   numericApproximation: boolean | undefined,
   pairIsFalse: (
@@ -333,7 +367,8 @@ function evaluateChainOperands(
       numericApproximation &&
       rawOps.length === 2 &&
       !rawOps.some(isCollectionShaped);
-    const ops = rawOps.map(valueOf);
+    const ops = listedValues(ce, op, rawOps.map(valueOf));
+    if (!Array.isArray(ops)) return ops;
     if (
       nearTieTest ||
       (rawOps.length === 2 && readsApproximatedPair(rawOps, ops, 0))
@@ -343,14 +378,15 @@ function evaluateChainOperands(
     }
     return ops;
   }
-  if (rawOps.some(isCollectionShaped)) return rawOps.map(valueOf);
+  if (rawOps.some(isCollectionShaped))
+    return listedValues(ce, op, rawOps.map(valueOf));
   const ops: Expression[] = [];
   for (let i = 0; i < rawOps.length; i++) {
     const stop = chainStep(
       ce,
       written,
       i,
-      valueOf(rawOps[i], i),
+      listedComparisonOperands([valueOf(rawOps[i], i)]).values[0],
       ops,
       numericApproximation,
       pairIsFalse
@@ -418,6 +454,7 @@ function chainStep(
  */
 async function evaluateChainOperandsAsync(
   ce: ComputeEngine,
+  op: string,
   rawOps: ReadonlyArray<Expression>,
   options: {
     numericApproximation: boolean | undefined;
@@ -455,7 +492,11 @@ async function evaluateChainOperandsAsync(
   if (rawOps.length <= 2 || rawOps.some(isCollectionShaped)) {
     // A measurement is kept, as in the synchronous form
     // (`evaluateChainOperands`).
-    for (const [i, op] of rawOps.entries()) ops.push(await valueOf(op, i));
+    const values: Expression[] = [];
+    for (const [i, op] of rawOps.entries()) values.push(await valueOf(op, i));
+    const listed = inContext(() => listedValues(ce, op, values));
+    if (!Array.isArray(listed)) return listed;
+    ops.push(...listed);
     if (
       ops.length === 2 &&
       ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
@@ -471,7 +512,15 @@ async function evaluateChainOperandsAsync(
   for (let i = 0; i < rawOps.length; i++) {
     const v = await valueOf(rawOps[i], i);
     const stop = inContext(() =>
-      chainStep(ce, written, i, v, ops, numericApproximation, pairIsFalse)
+      chainStep(
+        ce,
+        written,
+        i,
+        listedComparisonOperands([v]).values[0],
+        ops,
+        numericApproximation,
+        pairIsFalse
+      )
     );
     if (stop !== undefined) return stop;
   }
@@ -909,6 +958,7 @@ export function evaluateChainForCondition(
   if (rawOps.length < 3 || rawOps.some(isCollectionShaped)) return undefined;
   return evaluateChainOperands(
     ce,
+    op,
     rawOps,
     numericApproximation,
     CHAIN_PAIR_IS_FALSE[op as keyof typeof CHAIN_PAIR_IS_FALSE](
@@ -1173,6 +1223,7 @@ function chainedRelationHandlers(
       const record = recordOperands(rawOps, numericApproximation);
       const chain = evaluateChainOperands(
         ce,
+        op,
         rawOps,
         numericApproximation,
         CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation),
@@ -1200,6 +1251,7 @@ function chainedRelationHandlers(
       );
       const chain = await evaluateChainOperandsAsync(
         ce,
+        op,
         rawOps,
         {
           numericApproximation,
@@ -2012,7 +2064,12 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       if (rawOps.length < 2) return ce.True;
       // `lazy` skips evaluating the arguments before this handler runs, so
       // evaluate them here (see the `Equal` handler).
-      const ops = rawOps.map((op) => op.evaluate({ numericApproximation }));
+      const ops = listedValues(
+        ce,
+        'IdenticallyEqual',
+        rawOps.map((op) => op.evaluate({ numericApproximation }))
+      );
+      if (!Array.isArray(ops)) return ops;
       const vals = readComparisonAbsence(ce, ops);
       if (vals.some((op) => isNumber(op) && op.isNaN === true)) return ce.False;
       let lhs: Expression | undefined = undefined;

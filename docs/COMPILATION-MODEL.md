@@ -284,6 +284,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): `a[1] += v` with `a` an array and `v` an
   expression that assigns `a`: `a` holds the first array after the statement,
   and in the interpreter it holds the new value.
+- structured Epsil program (crafted): `print` or a comparison of nested lists
+  whose elements have an effect and are more than `ce.maxCollectionSize` in
+  total. With `t` a function that counts its calls,
+  `map(i => map(t, 1..150), 1..150) == [1]` calls `t` 22500 times, and the
+  interpreter, which stops the listing at the limit, 9750 times.
 - structured Epsil program (crafted): an array inside a tuple of a list literal.
   With `let a = arrayFrom([1, 2], "any")` and `let m = [(a, 0)]`,
   `m[1][1][1] = 9` stores 9 in the array, and the interpreter gives the error
@@ -2534,9 +2539,10 @@ changes the same state in the meantime. With `t` a function that counts its
 calls, `[map(t, [1, 2]), t(9)]` declines, and
 `[listFrom(map(t, [1, 2])), t(9)]` compiles.
 
-For a call or for `print`, the interpreter can skip a view longer than
-`ce.maxCollectionSize` (10,000 by default). If computing the elements has
-an effect, the compiler needs an upper bound on the length. For example,
+For a call, for `print`, or for a comparison, the interpreter does not list a
+view longer than `ce.maxCollectionSize` (10,000 by default). If computing the
+elements has an effect, the compiler needs an upper bound on the length. For
+example,
 `print(map(t, linspace(0, 1, 10001)))` declines, as does
 `print(map(t, 1..k))` when the program changes `k`. To run the callback
 for every element, write `print(listFrom(map(t, 1..k)))`.

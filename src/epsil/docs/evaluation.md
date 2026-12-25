@@ -564,9 +564,10 @@ program state **at materialization time**, like a generator in Python.
 
 A finite lazy collection **with an effect** is listed when it is assigned
 and when it is passed to a function of the program, to `print`, which
-writes its elements, or to `dedup`, which compares them. It has an effect when
-its function assigns a variable outside itself, prints, draws a random
-number, or calls a function that does; here a named function counts. Its
+writes its elements, or to `dedup`, which compares them. A comparison (`==`,
+`!=`, `<`, `≈` and the others) lists its operands too. `===`, which compares
+the structure, does not. A collection has an effect when its function assigns
+a variable outside itself, prints, draws a random number, or calls a function that does; here a named function counts. Its
 effects happen once, in the order of the elements, at the statement or at
 the call, and a read of the variable or of the parameter does not make them
 again:
@@ -587,6 +588,14 @@ function two(xs) { (listFrom(xs), listFrom(xs)) }
 // ➔ (([1, 2, 3], [1, 2, 3]), 3)
 ```
 
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let same = [bump(k) for k in 1..3] == [1, 2, 3]
+(same, c)
+// ➔ (true, 3)
+```
+
 Each element of a comprehension is a computation of its own, also when it
 is a collection that reads no index:
 
@@ -604,7 +613,9 @@ that can have more elements than the
 [materialization cap](/epsil/reference/collections/#the-materialization-cap)
 stays lazy too, so `print(map(bump, 1..1000000))` writes the call and does
 not run `bump`. For a `filter` or a `takeWhile`, the length of its source
-counts. A collection with no effect stays lazy, whatever its length.
+counts. A comparison can read the elements of such a collection more than once:
+to compare them, write `listFrom(map(bump, 1..20000)) == ys`. A collection with
+no effect stays lazy, whatever its length.
 
 The **value of a program**, that is the value of its last statement, is a
 snapshot too. When the last statement gives a finite lazy collection, the

@@ -16,7 +16,24 @@
   `CancellationError`. The same applies to an element of a finite comprehension
   that is after the limit.
 
+- **A comparison computes every element of a finite list whose elements have an
+  effect** (CE-4603), also when the lengths of the two lists or an earlier
+  element decide the result. With `f` that prints its argument,
+  `map(f, 1..3) == [1, 2]` printed nothing and now prints three lines.
+
 ### Resolved Issues
+
+- **A comparison of a list whose elements have an effect computes each element
+  once** (CE-4603). With a function `t` that adds 1 to a counter and gives the
+  counter, `[t(k) for k in 1..3] == [1, 2, 3]` was `false`, because the first
+  element was computed twice, and is now `true`. The same applies to
+  `map(t, [1, 2, 3])`, to `!=`, `≈`, `≉` and `IdenticallyEqual`, to a chain such
+  as `[1, 2] == map(t, 1..2) == [1, 2]`, and to a list of random numbers. Beside
+  a number, `filter(1..3, k => t(k) > 1) == 2` was `[false, true, false]` and is
+  now `[true, false]`; the same applies to `<` and the other orders. A list that
+  can have more than `maxCollectionSize` elements is not covered: write
+  `listFrom(…)` around it. A structured Epsil program that compares such a list
+  with `==` or `!=` now compiles.
 
 - **A structured Epsil program refuses the assignment of an element of a list
   that is not held by a variable** (CE-4613), as the interpreter does. With

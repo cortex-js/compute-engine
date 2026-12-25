@@ -212,7 +212,9 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
+  hasLazyEffect,
   listedBroadcastCells,
+  listedComparisonOperands,
   listedHostArguments,
   listingDepth,
   listedLiteralElements,
@@ -11639,6 +11641,26 @@ export class BoxedFunction
     if (liftError !== undefined) return { result: liftError, evaluate: false };
     if (comparesWithNothing(def, bops))
       return { result: this._withSameBinding(bops), evaluate: true };
+    // A comparison lists an operand with an effect, as its handler does for two
+    // collections. The cells are read by position, and each such read of a
+    // `Filter` would compute the elements from the first one again. The elements
+    // of a list literal are not evaluated yet, and they are evaluated first, so
+    // that they do not read a variable that the listing changes.
+    if (
+      COMPARISON_OPERATORS.has(this.operator) &&
+      this._isBoundToLibraryDefinition() &&
+      bops.some(hasLazyEffect)
+    ) {
+      const evaluated = bops.map((x) => {
+        if (!isFunction(x, 'List')) return x;
+        const value = x.evaluate();
+        return isFunction(value, 'List') ? value : x;
+      });
+      const listed = listedComparisonOperands(evaluated);
+      if (listed.isUndecided)
+        return { result: this._withSameBinding(bops), evaluate: false };
+      bops = listed.values;
+    }
     // An integer power of a square matrix is the matrix power, not the
     // element-wise power. See `squareMatrixPower()`.
     if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
@@ -15945,6 +15967,18 @@ function comparesWithNothing(
     values.some((x) => isLibraryNothing(x))
   );
 }
+
+/** The comparisons that `_broadcastStep()` applies to each element. */
+const COMPARISON_OPERATORS: ReadonlySet<string> = new Set([
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
+]);
 
 /**
  * True when the generic element-wise broadcast (fan-out and result-type

@@ -870,6 +870,18 @@ describe('A list whose elements change a variable', () => {
       1,
       [],
     ],
+    [
+      'a comparison whose other operand reads the variable (CE-4603)',
+      tick + '[map(t, [1, 2]) == [n + 1, n + 2], n]',
+      list(true, 2),
+      [],
+    ],
+    [
+      'a comparison of a list that is too long (CE-4603)',
+      tick + 'let b = map(t, 1..20000) == [1]\n[b, n]',
+      list(false, 0),
+      [],
+    ],
   ])('declines for %s', (_name, source, expected, lines) => {
     expect(interpret(source)).toEqual({ expected, lines });
     const compiled = compileEpsil(source, { structured: true });
@@ -883,6 +895,16 @@ describe('A list whose elements change a variable', () => {
     // The workaround of the message.
     tick + 'let r = [listFrom(map(t, [1, 2])), t(9)]\n[r, n]',
     'let n = 0\nfunction f(x) scope { n = n + x }\nlistFrom(map(f, [1, 2]))\nprint(n)',
+    // A comparison lists its operands (CE-4603).
+    tick + 'let b = [t(k) for k in 1..3] == [1, 2, 3]\n(b, n)',
+    tick + 'let b = map(t, [1, 2, 3]) == [1, 2, 3]\n(b, n)',
+    tick + 'let b = map(t, [1, 2, 3]) != [1, 2, 3]\n(b, n)',
+    tick + 'let b = [1, 2] == map(t, 1..3)\n(b, n)',
+    tick + 'let b = map(t, 1..2) == 2\n[b, n]',
+    tick + 'let b = filter(1..3, k => t(k) > 1) == 2\n[b, n]',
+    tick + 'let b = filter(1..3, k => t(k) > 1) < 3\n[b, n]',
+    tick + 'let b = takeWhile(1..3, k => t(k) < 3) != 2\n[b, n]',
+    tick + 'let b = [t(k) for k in 1..3 if t(k) > 1] == 2\n[b, n]',
     // Nothing else reads or changes the variable before the elements exist.
     tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
     tick + '[t(9), map(t, [1, 2])]',

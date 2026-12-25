@@ -89,12 +89,17 @@ const READERS = new Set([
   Unique Dedup ListFrom SetFrom ArrayFrom Count CountIf Tally Histogram Norm
   Dot MatrixMultiply Transpose Flatten Insert DeleteAt ReplaceAt Partition
   Chunk ChunkBy SlidingWindow GroupBy MaxBy MinBy ArgMax Ordering Fold Reduce
-  Correlation String StringJoin Less LessEqual Greater GreaterEqual`),
+  Correlation String StringJoin Less LessEqual Greater GreaterEqual Equal
+  NotEqual`),
 ]);
+// The interpreter lists a view with an effect for these, unless it is too long.
+const LISTING_READERS = words(
+  `String Equal NotEqual Less LessEqual Greater GreaterEqual`
+);
 // These stop at the first error that their function gives.
 const STOPS_AT_ERROR = words(`Partition GroupBy`);
-// The interpreter does not list a longer view for a call or for `print`: the
-// default of `ce.maxCollectionSize`.
+// The interpreter does not list a longer view for a call, `print` or a
+// comparison: the default of `ce.maxCollectionSize`.
 const MAX_LISTED_SIZE = 10_000;
 const LOOPS = words(`Loop ParallelLoop Comprehension ParallelComprehension`);
 
@@ -637,7 +642,7 @@ export function checkViewEffects({
       if (!isStored(n)) checkSizes(args, head !== 'Print');
       return;
     }
-    if (head === 'String') checkSizes(args);
+    if (LISTING_READERS.has(head)) checkSizes(args);
     // The second operand of `count` can be a function or a value.
     const position = head === 'Count' ? 1 : CALLBACK_POSITION.get(head);
     const sources = args.filter((_, i) => i !== position);
