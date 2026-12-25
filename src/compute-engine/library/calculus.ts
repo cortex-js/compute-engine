@@ -96,6 +96,7 @@ import {
   isExpression,
   isFunction,
   isNumber,
+  isString,
   isSymbol,
   sym,
   readBinding,
@@ -167,8 +168,10 @@ import {
   ownBindingRewriteCount,
   parameterActivation,
   parameterActivationValue,
+  readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
+  valueDefinitionInContext,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import { holdsArgumentAsWritten } from '../boxed-expression/held-argument-reads.js';
@@ -192,6 +195,7 @@ import {
 import { containsObject } from '../boxed-expression/object-walk.js';
 import {
   inFormulaCaller,
+  isEnclosingCoefficient,
   valueIsHidden,
 } from '../boxed-expression/hidden-values.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
@@ -388,6 +392,7 @@ import { limitWithJumps } from './jump-limit.js';
 import {
   asWrittenList,
   listElements,
+  mapsOperand,
   listLengthError,
   readsGlobalList,
   readsParameterList,
@@ -1102,6 +1107,88 @@ function* callsReadingVariables(
   );
 }
 
+/**
+ * The integrand `body` of a definite integral with each constant of the
+ * program that holds a list replaced by that list.
+ *
+ * A closed form that keeps the name of such a constant is one formula for all
+ * the elements, but the interval can hold a pole for some of them only: with
+ * `const c = [1, 9]`, `∫₀⁵ (x − c)⁻² dx` is `[+∞, 5/36]`. With the list in
+ * the integrand, each element has an integral of its own, which checks its
+ * own poles (`integrateListIntegrand()`).
+ *
+ * A constant stays a symbol when its value has an effect, when it is too long
+ * to be written out (`listElements()`), or when it holds a free symbol that a
+ * binder of `body` or an enclosing integral would capture.
+ */
+function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
+  const lists = new Map<object, Expression | undefined>();
+  const listOf = (s: Expression & { symbol: string }) => {
+    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    if (def?.isConstant !== true) return undefined;
+    // The value of a constant that is a number is not read, since a value
+    // function would compute it. The type of a constant local of a function
+    // is found without the arguments of the call: with `const d = k + 1`, it
+    // is `number` also when `k` holds a list.
+    if (isSubtype(def.type.type, 'number') && !readsActivationHalf(def))
+      return undefined;
+    if (!lists.has(def)) {
+      // The value can read another constant that is hidden, in the scope of
+      // its declaration.
+      const value = inFormulaCaller(() => {
+        const stored = def.storedValue;
+        return stored && isTransitivelyPure(stored)
+          ? asWrittenList(ce, stored.evaluate())
+          : undefined;
+      });
+      // An enclosing integral that left the constant as a symbol can bind a
+      // free symbol of the list: in `∫₀¹ ∫₀² c·x dx dy` with
+      // `const c = [y, 9]`, the `y` of the list is not the variable.
+      const usable =
+        isFunction(value, 'List') &&
+        !(isEnclosingCoefficient(def) && value.freeVariables.length > 0);
+      lists.set(def, usable ? value : undefined);
+    }
+    return lists.get(def);
+  };
+  const visit = (
+    s: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression => {
+    if (shadowed?.has(s.symbol)) return s;
+    const list = listOf(s);
+    if (list === undefined) return s;
+    return shadowed && list.freeVariables.some((name) => shadowed.has(name))
+      ? s
+      : list;
+  };
+  // `c[k]` and `Sum(c)` read the whole list and give one value. The closed
+  // form keeps them, and the check for a pole reads their value
+  // (`withAssignedValues()`).
+  const keep = (
+    node: Expression,
+    shadowed: ReadonlySet<string> | undefined
+  ): boolean =>
+    isFunction(node) &&
+    isLibraryOperator(node) &&
+    !typeCouldBeCollection(node.type.type) &&
+    node.ops.some(
+      (op, i) =>
+        isSymbol(op) && !mapsOperand(node, i) && visit(op, shadowed) !== op
+    );
+  return rewriteWithBinders(
+    body,
+    visit,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { keep }
+  );
+}
+
 /** A coefficient in the formula is syntax even if it has a value. A bound
  * can read that same name in the caller, as in Integrate(a*x, (x,0,a)).
  * Read such bounds before hiding assignments for the symbolic pass.
@@ -1235,6 +1322,39 @@ function withSymbolicIntegrand(
       ? l
       : ce.function('Limits', [l.op1, ...bounds]);
   });
+  if (
+    limits.some(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        sym(l.op2) !== 'Nothing' &&
+        sym(l.op3) !== 'Nothing'
+    )
+  ) {
+    let written = withConstantLists(ce, body);
+    // The lists of the parameters of the running call go in with a list of
+    // the integrand, so that they are combined as in the formula: with
+    // `const c = [7, 9]` and `f(k) = ∫₀² k·c·x dx`, `f([1, 2])` is
+    // `[14, 36]`, not a matrix. The constants stay symbols when a list cannot
+    // be put in.
+    if (readsLists && written.has('List'))
+      written =
+        withParameterLists(ce, written, undefined, {
+          scope: expression?.localScope,
+          compute: (e) => e,
+        }) ?? body;
+    if (written !== body) {
+      const value = withSymbolicIntegrand(
+        [written, ...prepared],
+        numeric,
+        expression,
+        integrate
+      );
+      // With no value (the integrand can hold a product of lists of different
+      // lengths, which stays as written), the integral keeps the names, and
+      // the lengths are compared below.
+      if (value !== undefined && !isFunction(value, 'Integrate')) return value;
+    }
+  }
   const compute = () => run([body, ...prepared], names);
   if (!readsLists) return compute();
   const options = {
@@ -5817,8 +5937,16 @@ function integrateListIntegrand(
       value = distributeRestriction(ce, value);
       if (isFunction(value, 'Tuple'))
         return integrateTupleIntegrand(ce, value, named, numericApproximation);
-      if (!isFunction(value, 'List')) return undefined;
-      elements = value.ops;
+      // Two lists of different lengths in the integrand.
+      if (
+        isFunction(value, 'Error') &&
+        isString(value.op1) &&
+        value.op1.string === 'incompatible-dimensions'
+      )
+        return value;
+      // The value of a long list expression is a lazy collection.
+      elements = listElements(value);
+      if (elements === undefined) return undefined;
     }
     const count = elements.length;
 

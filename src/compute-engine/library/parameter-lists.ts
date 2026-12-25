@@ -103,7 +103,10 @@ const HELD_MAPPING_OPERATORS = new Map<
  * the list of its values at the elements. An operator such as `At` or `Max`
  * reads the whole list, and so does a function parameter that is not declared
  * `broadcastable<T>`. */
-function mapsOperand(e: Expression & FunctionInterface, i: number): boolean {
+export function mapsOperand(
+  e: Expression & FunctionInterface,
+  i: number
+): boolean {
   // The value of `(p·t, t)` for one element is one point.
   if (e.operator === 'Tuple') return true;
   const def = e.operatorDefinition;

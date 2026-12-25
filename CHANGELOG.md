@@ -171,6 +171,25 @@
   `print(filter(1..3000, m => m > x))` printed the call and then also gave
   `Print(Filter(…))` as its value.
 
+- **A definite integral over a point where the function is infinite diverges
+  also when the position of that point is an element of a constant list**
+  (CE-4625). With `const c = [1, 9]`, `Integrate(1/(x - c)^2, Limits(x, 0, 5))`
+  gave a formula in `c` whose value is `[-1.25, 0.1389]`, and is now
+  `[+oo,5/36]`, as with the list in the integrand. A definite integral that
+  reads a constant list now gives the list of the integrals, also when they
+  converge: with `const c = [2, 9]`, `Integrate(c*x, Limits(x, 0, 5))` was
+  `25/2 * c` and is now `[25,225/2]`. An integral that reads one element or the
+  sum of the list still keeps the name. Not fixed: a constant list with an
+  element that holds the variable of the integral, such as `const c = [x, 1]`,
+  and a range of more than 10,000 numbers.
+
+- **A function defined as a definite integral combines a list argument with a
+  list in the integrand as the product outside the integral does** (CE-4625).
+  With `f(k) = Integrate(k*[7, 9]*x, Limits(x, 0, 2))`, `f([1, 2])` was
+  `[[14,28],[18,36]]` and is now `[14,36]`. A range of more than 100 numbers is
+  read as a shorter one is: with `g(k) = Integrate(k*x^2, Limits(x, 0, k))`,
+  `g(1..101)` was a matrix and is now a list of 101 numbers.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

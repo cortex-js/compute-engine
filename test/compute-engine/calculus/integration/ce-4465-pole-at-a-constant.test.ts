@@ -36,6 +36,92 @@ describe('CE-4465: A POLE WHOSE POSITION IS A CONSTANT OF THE PROGRAM', () => {
     expect(run(written).toString()).toBe(expected);
   });
 
+  // A constant that holds a list: each element has an integral of its own,
+  // which checks its own poles (CE-4625).
+  test.each([
+    // The witnesses of CE-4625, as written.
+    ['[1, 9]', 'Integrate(1/(x - c)^2, Limits(x, 0, 5))', '[+oo,5/36]'],
+    [
+      '[1, 9]',
+      'Integrate(1/(x - c), Limits(x, 0, 5))',
+      '[NaN,-2ln(3) + 2ln(2)]',
+    ],
+    // Reversed bounds, a list bound, several limits, a constant exponent.
+    ['[1, 9]', 'Integrate(1/(x - c)^2, Limits(x, 5, 0))', '[-oo,-5/36]'],
+    ['[1, 9]', 'Integrate(1/(x - c)^2, Limits(x, 0, [5, 6]))', '[+oo,2/9]'],
+    [
+      '[1, 9]',
+      'Integrate(1/(x - c)^2, Limits(x, 0, 5), Limits(y, 0, c))',
+      '[+oo,5/4]',
+    ],
+    ['[-2, 2]', 'Integrate(x^c, Limits(x, -1, 1))', '[+oo,2/3]'],
+    // A range, and a list with no pole in the interval.
+    ['4..6', 'Integrate(1/(x - c)^2, Limits(x, 0, 5))', '[+oo,+oo,5/6]'],
+    ['[7, 9]', 'Integrate(1/(x - c)^2, Limits(x, 0, 5))', '[5/14,5/36]'],
+    // The formula reads one element: there is one integral.
+    ['[1, 9]', 'Integrate(1/(x - c[1])^2, Limits(x, 0, 5))', '+oo'],
+  ])('const c = %s; %s', (value, integral, expected) => {
+    expect(run(`const c = ${value}\n${integral}`).toString()).toBe(expected);
+    const written = integral.replace(/\bc\b/g, `(${value})`);
+    expect(run(written).toString()).toBe(expected);
+  });
+
+  test('a constant list that another constant or a function reads', () => {
+    const integral = 'Integrate(1/(x - d)^2, Limits(x, 0, 5))';
+    expect(
+      run(`const c = [0, 8]\nconst d = c + 1\n${integral}`).toString()
+    ).toBe('[+oo,5/36]');
+    expect(
+      run(
+        `function f(k) {\n  const d = k + 1\n  ${integral}\n}\nf([0, 8])`
+      ).toString()
+    ).toBe('[+oo,5/36]');
+  });
+
+  test('an integrand that is not a list keeps the name of a constant list', () => {
+    const source = 'const c = [1, 9]\n';
+    expect(
+      run(`${source}Integrate(c[k]*x^2, Limits(x, 0, b))`).toString()
+    ).toBe('1/3 * At(c, k) * b^3');
+    expect(
+      run(`${source}Integrate(Sum(c)*x, Limits(x, 0, 5))`).toString()
+    ).toBe('25/2 * sum(c)');
+    // Also in a list that the integrand writes.
+    expect(
+      run(`${source}Integrate([c[k]*x, x^2], Limits(x, 0, 2))`).toString()
+    ).toBe('[2At(c, k),8/3]');
+    expect(
+      run(`${source}Integrate(c[k]*[x, x^2], Limits(x, 0, 2))`).toString()
+    ).toBe('[2At(c, k),8/3 * At(c, k)]');
+  });
+
+  test('a pole at an element that a function of the constant list gives', () => {
+    const source = 'const c = [1, 9]\n';
+    expect(
+      run(
+        `${source}Integrate(1/(x - Reverse(c))^2, Limits(x, 0, 5))`
+      ).toString()
+    ).toBe('[5/36,+oo]');
+    expect(
+      run(
+        `${source}g(x, k) = 1/(x - k)^2\nIntegrate(g(x, c), Limits(x, 0, 5))`
+      ).toString()
+    ).toBe('[+oo,5/36]');
+  });
+
+  test('an enclosing integral does not capture a name of a constant list', () => {
+    const e = run(
+      'const c = [y, 9]\n' +
+        'Integrate(Integrate(c*x, Limits(x, 0, 2)), Limits(y, 0, 1))'
+    );
+    expect(e.N().toString()).toBe('[2y,18]');
+  });
+
+  test('a constant list of an indefinite integral keeps its name', () => {
+    const e = run('const c = [1, 9]\nIntegrate(1/(x - c)^2, x)');
+    expect(e.symbols).toContain('c');
+  });
+
   test('an integral that converges keeps the name of the constant', () => {
     const e = run('const c = 2\nIntegrate(1/(x^2 - c^2), Limits(x, 3, 4))');
     expect(e.has('Integrate')).toBe(false);

@@ -560,3 +560,70 @@ describe('An integral beside a parameter that holds a list (CE-3495)', () => {
     expect(after(['F', 0, ['List', 1, 2]])).toBe(after(0));
   });
 });
+
+// The integrand holds a list of its own, or reads a constant that holds one:
+// the lists are combined as in the integrand, and there is one integral for
+// each element (CE-4625).
+describe('A LIST ARGUMENT AND A LIST IN A DEFINITE INTEGRAL', () => {
+  const T = ['List', 7, 9];
+  const evaluated = (list: Json, body: Json, upper: Json, args: Json[]) => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { isConstant: true, value: ce.box(list as never) });
+    ce.assign(
+      'F',
+      ce.box(['Function', integral(body, 0, upper), 'x', 'p'] as never)
+    );
+    return ce.box(['F', ...args] as never).evaluate();
+  };
+
+  test.each<[string, Json]>([
+    ['a constant', 'c'],
+    ['a written list', T],
+  ])('%s', (_, list) => {
+    const product = ['Multiply', 'p', list, 't'];
+    // Each result is that of the same product outside the integral, times 2.
+    expect(evaluated(T, product, 2, [0, ['List', 1, 2]]).toString()).toBe(
+      '[14,36]'
+    );
+    const matrix = ['List', ['List', 1, 2], ['List', 3, 4]];
+    expect(evaluated(T, product, 2, [0, matrix]).toString()).toBe('[50,114]');
+    // A list bound.
+    expect(evaluated(T, product, 'x', [X, ['List', 1, 2]]).toString()).toBe(
+      '[7/2,36]'
+    );
+    for (const upper of [2, 'x'])
+      expect(
+        evaluated(T, product, upper, [X, ['List', 1, 2, 3]]).toString()
+      ).toBe('Error("incompatible-dimensions", "3 vs 2")');
+  });
+
+  test('a product of a list and a matrix, with a list bound', () => {
+    // The product `[2, 3, 0]` has three elements, as the bound does.
+    const matrix = ['List', ['List', 1, 0, 0], ['List', 0, 1, 0]];
+    const product = ['Multiply', 'p', matrix, 't'];
+    const upper = ['List', 1, 2, 3];
+    expect(evaluated(T, product, 'x', [upper, ['List', 2, 3]]).toString()).toBe(
+      '[1,6,0]'
+    );
+  });
+
+  test('a pole for one element of the constant', () => {
+    const pole = ['Divide', 'p', ['Square', ['Subtract', 't', 'c']]];
+    const list = ['List', 1, 9];
+    expect(evaluated(list, pole, 5, [0, ['List', 1, 2]]).toString()).toBe(
+      '[+oo,5/18]'
+    );
+  });
+
+  test('lists of more than 100 elements', () => {
+    const range = ['Range', 1, 101];
+    const product = ['Multiply', 'p', 'c', 't'];
+    const withConstant = evaluated(range, product, 'x', [range, range]);
+    expect([...withConstant.each()]).toHaveLength(101);
+    // `100·100·100²/2`
+    expect(withConstant.at(100)?.toString()).toBe('50000000');
+    const alone = evaluated(range, PT, 'x', [range, range]);
+    expect([...alone.each()]).toHaveLength(101);
+    expect(alone.at(100)?.toString()).toBe('500000');
+  });
+});
