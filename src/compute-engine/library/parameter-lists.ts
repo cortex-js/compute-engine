@@ -15,7 +15,11 @@ import {
 import { isEnclosingCoefficient } from '../boxed-expression/hidden-values.js';
 import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import { withValueShield } from '../boxed-expression/utils.js';
+import {
+  isBoundOutsideActivations,
+  valueDefinitionOfOccurrence,
+  withValueShield,
+} from '../boxed-expression/utils.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
@@ -149,6 +153,8 @@ function parameterValue(
   ce: ComputeEngine,
   s: Expression & { symbol: string }
 ): Expression | undefined {
+  // A name of the caller can have the spelling of a parameter or a local.
+  if (isBoundOutsideActivations(s)) return undefined;
   let def = parameterActivation(ce, s);
   if (def === undefined && s.valueDefinition !== undefined) {
     const local = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
@@ -166,7 +172,9 @@ function globalListElements(
   ce: ComputeEngine,
   s: Expression & { symbol: string }
 ): ReadonlyArray<Expression> | undefined {
-  const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+  const def = isBoundOutsideActivations(s)
+    ? valueDefinitionOfOccurrence(s)
+    : valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
   return def === undefined || isEnclosingCoefficient(def)
     ? undefined
     : listElements(def.value);

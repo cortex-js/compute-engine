@@ -2101,7 +2101,7 @@ function mapFormulaOperands(
 
 /** The symbols of `formula`, also in the operands as written of the calculus
  * operators below it. An explicit stack handles a very deep operand. */
-function symbolsOf(
+export function symbolsOf(
   formula: Expression
 ): ReadonlySet<Expression & { symbol: string }> {
   const symbols = new Set<Expression & { symbol: string }>();

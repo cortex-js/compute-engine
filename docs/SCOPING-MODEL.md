@@ -319,8 +319,8 @@ CE-4777 (an operator in a list of a function literal whose argument is a functio
 that reads a name of the caller with the spelling of its variable), CE-4779
 (a function literal around a list whose parameter is the variable of an inner
 derivative), CE-4781 (a function literal around a list that gives a formula to a
-bound or a point), CE-4431 (an integral
-at a list of points with a parameter that is a list), CE-4765 (a written
+bound or a point), CE-4925 (`factor` and
+`partialFraction` of two names with one spelling), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4767 (a written
 `evaluate` that reads the parameter of an applied literal and a formula of the
 caller), CE-4769 (a written `evaluate` in an applied literal in a numerical

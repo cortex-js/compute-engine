@@ -59,6 +59,7 @@ import {
 import { _BoxedValueDefinition } from './boxed-value-definition.js';
 import { _BoxedExpression } from './abstract-boxed-expression.js';
 import {
+  isFreeName,
   isNumber,
   isFunction,
   isString,
@@ -108,6 +109,7 @@ import {
   isBinderVariable,
   isBorrowedBindingScope,
   pointDefinition,
+  readsActivation,
   rewriteWithBinders,
   withCallableBinding,
 } from './binders.js';
@@ -2418,6 +2420,20 @@ export function valueDefinitionOfOccurrence(
   )._readDefinition?.();
   if (read !== undefined) return isValueDef(read) ? read.value : undefined;
   return sym.valueDefinition;
+}
+
+/**
+ * True when the symbol occurrence `sym` is a free name, or is bound to a
+ * definition that is not a parameter, the variable of a binder or a local. A
+ * search by name in a running call could find a parameter or a local with its
+ * spelling: `valueDefinitionOfOccurrence()` gives the definition that it reads.
+ */
+export function isBoundOutsideActivations(
+  sym: Expression & { symbol: string }
+): boolean {
+  if (isFreeName(sym)) return true;
+  const def = sym.valueDefinition;
+  return def !== undefined && !readsActivation({ value: def });
 }
 
 /**

@@ -794,6 +794,86 @@ describe('CE-4755: a limit or an integral in another formula pairs its lists', (
     expect(run(DLIMIT, 'd([p, x], [x, 4])').toString()).toBe('[p * x,4x]');
   });
 
+  // The `k` of the argument is a name of the caller, not the list of the function.
+  describe('CE-4431: a list with the name of a symbol of the caller', () => {
+    test('the witnesses', () => {
+      expect(
+        run(
+          'function g(p) { let k = 3; [D(D(p*u/k, u), t) for i in 1..2] }',
+          'function h(p) { let k = t^2; D(D(p*u/k, u), t) }',
+          '[g(k*t), g(m*t), h(k*t), h(m*t)]'
+        ).toString()
+      ).toBe('[[1/3 * k,1/3 * k],[1/3 * m,1/3 * m],k / t^2,m / t^2]');
+      const f = 'function f(t, k, p) { integrate(k*p*t, t) }';
+      expect(run(f, 'f([1, 2], [3, 4], k*s)').toString()).toBe(
+        '[3/2 * k * s,8k * s]'
+      );
+      expect(run(f, 'f([1, 2], [3, 4], m*s)').toString()).toBe(
+        '[3/2 * m * s,8m * s]'
+      );
+    });
+
+    test.each([
+      ['integrate(k*p*x, (x, 0, t))', '[3/2 * k * s,8k * s]'],
+      ['integrate(p*x/k, (x, 0, t))', '[1/6 * k * s,1/2 * k * s]'],
+      ['limit(k*p*x, x, t)', '[3k * s,8k * s]'],
+      [
+        'series(k*p*x, x, t, 2)',
+        '[3k * s * (x - 1) + 3k * s,4k * s * (x - 2) + 8k * s]',
+      ],
+      ['D(k*p*t^2, t)', '[6k * s,16k * s]'],
+      ['let q = k; integrate(q*p*t, t)', '[3/2 * k * s,8k * s]'],
+    ])('at a list: %s', (body, expected) => {
+      const f = `function f(t, k, p) { ${body} }`;
+      expect(run(f, 'f([1, 2], [3, 4], k*s)').toString()).toBe(expected);
+    });
+
+    test('a local variable', () => {
+      const f = 'function f(t, p) { let k = [3, 4]; integrate(k*p*t, t) }';
+      expect(run(f, 'f([1, 2], k*s)').toString()).toBe('[3/2 * k * s,8k * s]');
+    });
+
+    // The value keeps its two elements when the list is not in the closed form.
+    test.each([
+      ['limit(k*x + p, x, 0)', '[k,k]'],
+      ['limit(x^k*p, x, 1)', '[k,k]'],
+      ['D(k + p*x, x)', '[k,k]'],
+      ['integrate(k*x + p, (x, -1, 1))', '[2k,2k]'],
+    ])('no list in the closed form: %s', (body, expected) => {
+      const f = `function f(k, p) { ${body} }`;
+      expect(run(f, 'f([3, 4], k)').toString()).toBe(expected);
+    });
+
+    test.each([
+      [
+        'function f(t, k, p) { limit(k*x + p, x, t) }',
+        'f(0, [3, 4], k)',
+        '[k,k]',
+      ],
+      [
+        'function f(t, p) { let k = [3, 4]; limit(k*x + p, x, t) }',
+        'f(0, k)',
+        '[k,k]',
+      ],
+      [
+        'function f(t, k, p) { integrate(k*p*t, t) }',
+        'f([1, 2], [3, 4], k)',
+        '[3/2 * k,8k]',
+      ],
+      [
+        'function f(t, p) { let k = [3, 4]; integrate(k*p*t, t) }',
+        'f([1, 2], k)',
+        '[3/2 * k,8k]',
+      ],
+    ])('a symbol that the host declared: %s', (f, call, expected) => {
+      const ce = new ComputeEngine();
+      ce.declare('k', 'real');
+      const { value, diagnostics } = executeEpsil(ce, `${f}\n${call}`);
+      expect(diagnostics).toEqual([]);
+      expect(value!.toString()).toBe(expected);
+    });
+  });
+
   test('ranges, and a numeric value', () => {
     expect(run(DLIMIT, 'd(1..3, 4..6)').toString()).toBe('[4,10,18]');
     expect(run(DINTEGRAL, 'e(1..3, 4..6)').toString()).toBe('[8,25,54]');

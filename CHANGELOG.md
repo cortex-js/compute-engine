@@ -78,6 +78,14 @@
 
 ### Resolved Issues
 
+- **An integral, a `limit` or a `series` at a list no longer puts a list of the
+  function in place of a name of the argument** (CE-4431). With
+  `function f(t, k, p) { integrate(k*p*t, t) }`, `f([1, 2], [3, 4], k*s)` was
+  `[9/2 * s,32s]` and is now `[3/2 * k * s,8k * s]`: the `k` of the argument is
+  not the parameter. A value that does not depend on the list also keeps its
+  elements: with `function c(k, p) { limit(k*x + p, x, 0) }`, `c([3, 4], k)` was
+  `k` and is now `[k,k]`, as `c([3, 4], a)` is `[a,a]`.
+
 - **A constructor pattern that contains a dictionary matches when it repeats a
   name, has a rest, or belongs to a constructor function** (CE-4435). It never
   matched. After `type pair2 = tuple<data: dictionary<integer>, item: integer>`,
