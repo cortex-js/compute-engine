@@ -1423,12 +1423,23 @@ export function typeWithFacts(
   symbolType: (symbol: Expression) => BoxedType = symbolTypeWithFacts
 ): BoxedType {
   if (!hasAssumptions(expr.engine)) return expr.type;
+  return typeFromSymbolTypes(expr, symbolType);
+}
+
+/** The type of `expr` when each symbol that it reads has the type that
+ * `symbolType` gives. The type of a function is never wider than `expr.type`.
+ * `types` keeps the answers for the operands. A caller that reads many
+ * expressions in one proof, with the same `symbolType`, can share it. */
+export function typeFromSymbolTypes(
+  expr: Expression,
+  symbolType: (symbol: Expression) => BoxedType,
+  types: Map<Expression, BoxedType> = new Map()
+): BoxedType {
   if (isSymbol(expr)) return symbolType(expr);
   if (!isFunction(expr)) return expr.type;
 
   // A shared operand can occur on many paths through one expression. Keep
   // the answers for this proof only. A later query can see different facts.
-  const types = new Map<Expression, BoxedType>();
   const read = (node: Expression): BoxedType => {
     const prior = types.get(node);
     if (prior) return prior;

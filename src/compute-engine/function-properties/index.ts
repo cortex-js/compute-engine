@@ -18,6 +18,12 @@ import dataJson from './function-properties-data.json';
 
 import type { IComputeEngine } from '../types-engine.js';
 import type { Expression, ExpressionInput } from '../types-expression.js';
+import {
+  isNonRealForRealOperands,
+  isRealForComplexOperands,
+  newDomainFacts,
+} from '../boxed-expression/branch-exponents.js';
+import { staticFact } from '../boxed-expression/static-fact.js';
 import { typeWithFacts } from '../boxed-expression/constraint-subject.js';
 import {
   hasInferredType,
@@ -244,7 +250,8 @@ export function onBranchCut(
 export function isEligibleRealRewrite(x: Expression): boolean {
   if (!isEligibleByType(x)) return false;
   if (!isFunction(x) || x.isExtendedReal === true) return true;
-  return !partsOf(x, new Map()).nonReal;
+  const seen = new Map<Expression, Parts>();
+  return !partsOf(x, seen).nonReal && !holdsNonRealFunction(x, seen, false);
 }
 
 /** The part of `isEligibleRealRewrite()` that reads only the type of `x`, for a
@@ -304,8 +311,83 @@ function hasUndeclaredSymbol(x: Expression, seen: Set<Expression>): boolean {
   return x.ops.some((op) => hasUndeclaredSymbol(op, seen));
 }
 
+/**
+ * Can `x` have a non-real value for real values of its variables? A symbol
+ * that is not declared stands for a real number, but `ln(x)`, `√x` and
+ * `x^(3/2)` are not real for a negative `x`, also when their type is
+ * `number`. An operand of a part that is real (`|ln(x)|`) does not count.
+ */
+export function mayBeNonReal(x: Expression): boolean {
+  if (!isEligibleByType(x)) return true;
+  if (!isFunction(x) || x.isExtendedReal === true) return false;
+  const seen = new Map<Expression, Parts>();
+  return partsOf(x, seen).nonReal || holdsNonRealFunction(x, seen, true);
+}
+
+/**
+ * Does `x` hold a function that is not real for some values of its declared
+ * symbols, such as `ln(t)` with `t` declared `real | nan`? The type `number` of
+ * such a function does not tell it. An operand of a part that is real does not
+ * count. A function that holds a symbol with no declared type is tested only
+ * when `generic` is true: `ln(x)` stands for a real number in most rewrites.
+ *
+ * `parts` is the result of `partsOf()` for `x`. The values of the variables
+ * are hidden once for each operand whose symbols are all declared, because an
+ * assignment can change them.
+ */
+function holdsNonRealFunction(
+  x: Expression,
+  parts: ReadonlyMap<Expression, Parts>,
+  generic: boolean
+): boolean {
+  const seen = new Set<Expression>();
+  const visit = (x: Expression): boolean => {
+    if (!isFunction(x) || x.isExtendedReal === true || seen.has(x))
+      return false;
+    seen.add(x);
+    const declared = parts.get(x)?.undeclared === false;
+    // With a constant whose value reads a variable, each function is tested
+    // alone, because the constant does not matter to `d + ln(p)`
+    if (declared && parts.get(x)?.undecided === false)
+      return staticFact(x, isRealByDomains) !== true;
+    return (
+      ((declared || generic) && isNonRealForRealOperands(x)) ||
+      x.ops.some(visit)
+    );
+  };
+  return visit(x);
+}
+
+/** Are all the functions of `x` real, for the domains of their operands? */
+function isRealByDomains(x: Expression): boolean {
+  const facts = newDomainFacts();
+  const known = new Map<Expression, boolean>();
+  const visit = (x: Expression): boolean => {
+    if (!isFunction(x)) return true;
+    let real = known.get(x);
+    if (real !== undefined) return real;
+    // The operands are read first, so that each type is computed from the types
+    // of the operands with no deep recursion
+    const operandsAreReal = x.ops.every(visit);
+    real =
+      x.isExtendedReal === true ||
+      (!isNonRealForRealOperands(x, facts) &&
+        // `|ln(t)|` is real, also when `ln(t)` is not
+        (operandsAreReal || isRealForComplexOperands(x)));
+    known.set(x, real);
+    return real;
+  };
+  return visit(x);
+}
+
 /** What `partsOf()` finds in an expression and in its operands. */
-type Parts = { nonReal: boolean; undeclared: boolean };
+type Parts = {
+  nonReal: boolean;
+  undeclared: boolean;
+  /** The expression holds a constant whose value reads a variable, so
+   * `staticFact()` gives no answer for it. */
+  undecided: boolean;
+};
 
 /**
  * Whether `x` holds a symbol with no declared type, and whether it holds a
@@ -325,14 +407,24 @@ function partsOf(x: Expression, seen: Map<Expression, Parts>): Parts {
         (isSymbol(x) || isNumber(x)) &&
         isNonRealByType(x, typeWithFacts(x).type),
       undeclared: isSymbol(x) && hasInferredType(x),
+      undecided:
+        isSymbol(x) &&
+        x.valueDefinition?.isConstant === true &&
+        staticFact(x, () => true) === undefined,
     };
   const known = seen.get(x);
   if (known !== undefined) return known;
-  const parts: Parts = { nonReal: false, undeclared: false };
+  // `f(r)` with `f` not declared stands for a real number, as a symbol does
+  const parts: Parts = {
+    nonReal: false,
+    undeclared: x.type.isUnknown,
+    undecided: false,
+  };
   for (const op of x.ops) {
-    const { nonReal, undeclared } = partsOf(op, seen);
+    const { nonReal, undeclared, undecided } = partsOf(op, seen);
     parts.nonReal ||= nonReal;
     parts.undeclared ||= undeclared;
+    parts.undecided ||= undecided;
   }
   if (x.isExtendedReal === true) parts.nonReal = false;
   else if (!parts.undeclared && isNonRealOrInfinite(x.type.type))

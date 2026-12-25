@@ -1,4 +1,7 @@
-import { isEligibleRealRewrite } from '../function-properties/index.js';
+import {
+  isEligibleRealRewrite,
+  mayBeNonReal,
+} from '../function-properties/index.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -158,7 +161,6 @@ import { staticFact, staticallyTrue } from './static-fact.js';
 import {
   combinedExponents,
   keepsComplexFactor,
-  mayBeNonReal,
   nestedExponents,
 } from './branch-exponents.js';
 import {

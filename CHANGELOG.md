@@ -319,8 +319,16 @@
   or `artanh(r)`, and to a power of an expression that holds one of them or a
   square root, such as `x + ln(r)` or `x + sqrt(r)`. The powers of `ln(r)` and
   `log(r)` simplify as before with `r` declared `real<0..>`, or not declared.
-  With `r` declared `real | signed_infinity`, `root(ln(r)^3, 3)` still
-  simplifies to `ln(r)`.
+
+- **`simplify()` also keeps such a root or absolute value when the declared type
+  of the variable admits an infinity or `NaN`** (CE-4815). With `t` declared
+  `real | signed_infinity | nan`, `root(ln(t)^3, 3)` simplified to `ln(t)`,
+  `sqrt(ln(t)^2)` to `|ln(t)|`, `root(sqrt(t)^3, 3)` to `sqrt(t)` and
+  `|sqrt(t)|^2` to `t`, which have other values for a negative `t`, and now stay
+  as written. The same applies to a variable declared `number`, and, for each
+  type, to other functions that are not real for some real arguments, such as
+  `LogGamma`, `LambertW`, `BesselK` or `PolyLog`. With `t` declared
+  `real<0..> | nan`, or not declared, the powers of `ln(t)` simplify as before.
 
 - **The logarithm of a real number that is not negative has the type
   `real | signed_infinity`** (CE-4615). With `p` declared `real<0..>`, the type of

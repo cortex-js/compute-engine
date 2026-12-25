@@ -793,6 +793,7 @@ import { isRealLogExponent } from './logarithm.js';
 import {
   applyPoleOverride,
   isEligibleRealRewrite,
+  mayBeNonReal,
   onBranchCut,
 } from '../function-properties/index.js';
 import {
@@ -800,7 +801,7 @@ import {
   setCanonicalReadMemo,
 } from './transient-canonical.js';
 import { isSameValue } from './same-value.js';
-import { keepsComplexFactor, mayBeNonReal } from './branch-exponents.js';
+import { keepsComplexFactor } from './branch-exponents.js';
 
 /** One memoized collection-facet answer (see `BoxedFunction._facetMemo`). The
  * value is wrapped so that a facet legitimately answering `undefined` is
