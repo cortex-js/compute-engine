@@ -21,7 +21,17 @@
   element decide the result. With `f` that prints its argument,
   `map(f, 1..3) == [1, 2]` printed nothing and now prints three lines.
 
+- **The declared type of an empty dictionary decides the value of a key read
+  with a dot** (CE-4611), as it does for a key read with brackets. With
+  `let d: dictionary<integer> = {}`, `d.zz` was `Missing` and is now `NaN`, as
+  `d["zz"]` is.
+
 ### Resolved Issues
+
+- **A field of a dictionary can be read with a dot when another field holds an
+  error** (CE-4611). With `let d = {a: numberFrom("bad"), b: 2}`, `d.b` stayed
+  unevaluated and is now `2`, as `d["b"]` is, and `d.b + 1` is `3`. `d.a` is
+  now the error itself.
 
 - **A comparison of a list whose elements have an effect computes each element
   once** (CE-4603). With a function `t` that adds 1 to a counter and gives the

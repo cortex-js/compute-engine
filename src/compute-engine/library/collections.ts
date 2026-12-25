@@ -20357,25 +20357,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (isAbsentValue(base)) return base;
       }
 
-      // A plain dictionary/record VALUE: exactly `d["x"]` — delegate to `At`
-      // so the two surfaces can never drift (absence markers included).
-      // One difference: a key that the value leaves out, read through an
-      // operand whose type lists it (an optional field,
-      // `r: record{a: integer, b: string?}`), gives the absent value of the
-      // field type (`optionalFieldAbsenceMarker()`): `Missing` for `r.b`
-      // with `r = {a -> 1}`, not the `NaN` that the integer field `a` of the
-      // value would choose.
-      if (isDictionary(base)) {
-        if (base.get(name) === undefined && isFunction(expression)) {
-          const marker = optionalFieldAbsenceMarker(
+      // A plain dictionary/record VALUE is read as the `evaluate` handler of
+      // `At` reads it for `d["x"]`. The entry is read here, and not through an
+      // `At` made over `base`: when another entry holds an error, `base` is
+      // not valid, and an application over an invalid dictionary stays
+      // unevaluated.
+      // A key that the value leaves out gives the absent value of the field
+      // type when the type of the operand as written lists the key (an
+      // optional field): `Missing` for `r.b` with
+      // `r: record{a: integer, b: string?}` and `r = {a -> 1}`, not the `NaN`
+      // that the integer field `a` of the value would choose. For another key,
+      // the value decides, and then the type of the read as written
+      // (`absenceMarker()`).
+      if (isDictionary(base))
+        return (
+          base.get(name) ??
+          optionalFieldAbsenceMarker(
             ce,
-            expression.ops[0]?.type.type,
+            isFunction(expression) ? expression.ops[0]?.type.type : undefined,
             name
-          );
-          if (marker !== undefined) return marker;
-        }
-        return ce.function('At', [base, field]).evaluate();
-      }
+          ) ??
+          absenceMarker(ce, base, expression?.type.type)
+        );
       // A lazy view that is a dictionary (`u.b` with `u := Filter(d, p)` and
       // `d` holding a dictionary) is read as `u["b"]` is: `At` lists it.
       if (base.isLazyCollection && producesKeyed(base))
