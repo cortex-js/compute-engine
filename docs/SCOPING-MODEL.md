@@ -327,7 +327,7 @@ operand), CE-4771 (a written `evaluate` that calls a local function),
 CE-4775 (a written `evaluate` that reads a local of a block), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4743 (a record in the operand of a symbolic
-operator), CE-4753 (a list argument in a written list), CE-4763 (the sum of an argument), CE-4755 (a list argument in
+operator), CE-4753 (a list argument in a written list), CE-4847 (`reduce`, `map`, `filter` or a pipe over an argument), CE-4755 (a list argument in
 a derivative of a limit or an integral with a list as its point or its bound), CE-4415 (a `limit` of a literal in a numerical operand), CE-4747
 (a literal that calls a function whose body has a name of its parameter), CE-4749
 (a literal whose parameter has the name of a parameter of the function around

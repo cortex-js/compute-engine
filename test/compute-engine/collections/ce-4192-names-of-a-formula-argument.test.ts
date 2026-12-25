@@ -533,10 +533,14 @@ describe('CE-4417: a written evaluate below an index in a calculus operator', ()
   test.each(['h(p) + x', 'h(p) + a', 'p + h(x)'])(
     'CE-4773: %s stores the original symbol once',
     (term) => {
-      const pre = 'let a = x\nlet b = 0\nlet n = 0\n' +
+      const pre =
+        'let a = x\nlet b = 0\nlet n = 0\n' +
         'function h(z) scope { n = n + 1; b = z; z }\n';
       const body = `D(sum(t*evaluate(${term}), (x, 1, 2)), t)`;
-      for (const [expr, call] of [[body, 'g(x)'], [`z => ${body}`, 'g(x)(1)']])
+      for (const [expr, call] of [
+        [body, 'g(x)'],
+        [`z => ${body}`, 'g(x)(1)'],
+      ])
         expect(
           run(`${pre}function g(p) scope { ${expr} }\n[${call}, b, n]`)
         ).toBe('[2x + 3,x,1]');
@@ -1144,6 +1148,110 @@ describe('CE-4411: a list argument in a derivative or an integral', () => {
     };
     executeEpsil(ce, `function g(p) { ${body} }\ng([1, 2])`);
     expect(lines).toEqual(['point']);
+  });
+});
+
+describe('CE-4763: the sum of a list argument in a calculus operator', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function c(p) { integrate(sum(p)*j, j) }',
+        'print(c([j, 2]))',
+        'print(integrate(sum([j, 2])*j, j))',
+        'function b(p) { D(j => sum(p)*j) }',
+        'print(b([1, 2]))',
+        'print(D(j => sum([1, 2])*j))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual([
+      '1/3 * j^3 + j^2',
+      '1/3 * j^3 + j^2',
+      'D((j) => j * sum([1,2]))',
+      'D((j) => j * sum([1,2]))',
+    ]);
+  });
+
+  // The value is the one of the list written in place of the parameter.
+  test.each([
+    ['integrate(sum(p)*j, (j, 0, 1))', '4/3'],
+    ['integrate(product(p)*j, j)', '2/3 * j^3'],
+    ['integrate(std::sum(p)*j, j)', '1/3 * j^3 + j^2'],
+    ['D(sum(p)*j, j)', '2j + 2'],
+    ['D(std::product(p)*j, j)', '4j'],
+    ['limit(sum(p)*j, j, 2)', '8'],
+    ['limit(j => product(p)*j, 2)', '8'],
+    ['limit(sum(p^2)*j, j, 2)', '16'],
+    ['limit(sum(sum(p)*[1, 2])*j, j, 2)', '24'],
+    ['series(sum(p)*j, j, 0, 2)', '2j + j^2 + BigO(j^3)'],
+  ])('%s with [j, 2]', async (body, expected) => {
+    expect(run(body.replace(/\bp\b/g, '[j, 2]'))).toBe(expected);
+    const source = `function g(p) { ${body} }\ng([j, 2])`;
+    expect(run(source)).toBe(expected);
+    const { value } = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(value!.toString()).toBe(expected);
+  });
+
+  test('the index of a sum is not the parameter with its name', () => {
+    expect(
+      run(
+        'function g(p) { limit(sum(sum(p)*k, (k, 1, 2))*j, j, 2) }\ng([j, k])'
+      )
+    ).toBe('6(k + 2)');
+  });
+
+  test('a definition of the program with the name of the operator', () => {
+    expect(
+      run(
+        'function sum(a) { 3 }\nfunction g(p) { limit(sum(p)*j, j, 2) }\ng([j, 2])'
+      )
+    ).toBe('6');
+  });
+
+  // The sum of a collection without the variable is a constant.
+  test.each([
+    ['function g(p) { D(sum(p)*j, j) }\ng([1, 2])', 'sum([1,2])'],
+    ['function g(p) { D(sum(p), j) }\ng([1, 2])', '0'],
+    ['let xs = [1, 2]\nD(product(xs), j)', '0'],
+    // The zero has the shape of the sum.
+    ['function g(p) { D(sum(p), j) }\ng([[1, 2], [3, 4]])', '[0,0]'],
+    ['function g(p) { D(sum(p), j) }\ng([(1, 2), (3, 4)])', '(0, 0)'],
+    ['function g(p) { D([sum(p), j], j) }\ng([[1, 2], [3, 4]])', '[[0,0],1]'],
+    ['let ms = [[1, 2], [3, 4]]\nD(sum(ms), j)', '[0,0]'],
+    [
+      'function g(p) { D(sum(map(z => 2z, p)), j) }\ng([[1, 2], [3, 4]])',
+      '[0,0]',
+    ],
+    [
+      'function g(p) { D(sum(map(z => 2z, p)), j) }\ng([(1, 2), (3, 4)])',
+      '(0, 0)',
+    ],
+    // The shape is not known.
+    ['D(sum(q), j)', 'D(sum(q), j)'],
+    // The name of a variable in a larger formula stays symbolic.
+    ['let zs = [j, 2]\nD(sum(zs), j)', '0'],
+    ['let zs = [j, 2]\nD(max(zs), j)', '0'],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a long collection is not summed to find its derivative', () => {
+    const list = (n: number) => `let xs = map(i => 1/i, 1..${n})\n`;
+    expect(run(`${list(500)}D(sum(xs), j)`)).toBe('0');
+    expect(run(`${list(20000)}D(sum(xs), j)`)).toBe('D(sum("xs"), j)');
+  });
+
+  test('the sum of a collection with the variable is not a constant', () => {
+    expect(run('D(sum(1..j), j)')).toBe('D(sum(1..j), j)');
   });
 });
 

@@ -2699,6 +2699,14 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Spread',
 ]);
 
+/** Whether a library operator `head`, called with `count` operands, adds or
+ * multiplies the elements of a collection, as `sum([1, 2])` does. A `Sum` or a
+ * `Product` binds a name only in the operands after its body, so this call binds
+ * none. */
+function isCollectionReduction(head: string, count: number): boolean {
+  return (head === 'Sum' || head === 'Product') && count === 1;
+}
+
 /** Whether `x` is a block of one statement, as the branch of
  * `if x > 0 { x*c }`: its value is that statement. A block of several
  * statements can declare or assign a name that the next ones read
@@ -3136,6 +3144,11 @@ export function requestComputedNames(
       (isWrite(node) || (node.operator === 'Loop' && isLibraryOperator(node)))
     )
       return { bound };
+    if (
+      isLibraryOperator(node) &&
+      isCollectionReduction(node.operator, node.nops)
+    )
+      return { bound };
     const def = ce.lookupDefinition(node.operator);
     if (isOperatorDef(def) && def.operator.scoped) return node;
     // A qualified call (`std::sum(…)` is `Apply(Module(Sum), …)`) has no
@@ -3148,12 +3161,14 @@ export function requestComputedNames(
       node.op1.nops === 1 &&
       isSymbol(node.op1.op1)
     ) {
-      const library = ce.lookupDefinition(node.op1.op1.symbol);
+      const name = node.op1.op1.symbol;
+      if (isCollectionReduction(name, node.nops - 1)) return { bound };
+      const library = ce.lookupDefinition(name);
       if (
         !isOperatorDef(library) ||
         library.operator.scoped ||
         library.operator.bindingSites !== undefined ||
-        (library.operator.lazy && !BINDS_NO_NAME.has(node.op1.op1.symbol))
+        (library.operator.lazy && !BINDS_NO_NAME.has(name))
       )
         return node;
       return { bound };

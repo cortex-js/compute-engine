@@ -3237,6 +3237,52 @@ function zeroOfHiddenValue(expr: Expression): Expression | undefined {
   });
 }
 
+/** The most elements of a constant collection whose sum is computed to read the
+ * shape of its derivative. The exact sum of a long list of rationals is slow, and
+ * the derivative does not need its value. */
+const MAX_REDUCTION_ELEMENTS = 1000;
+
+/**
+ * The zero of the shape of `reduction`, the `Sum` or the `Product` of the
+ * elements of a collection that does not depend on the variable: `[0, 0]` for
+ * the sum of `[[1, 2], [3, 4]]`, and `(0, 0)` for a list of points.
+ *
+ * The shape is the one of the value, read outside the shield that hides the
+ * values of the coefficients (`inFormulaCaller()`). The type does not give it:
+ * the type of `sum(2p)` is `number` for a parameter `p` with no declared type,
+ * which can hold a list of rows. `undefined` when the value is not known, and
+ * when the collection has more than `MAX_REDUCTION_ELEMENTS` elements or an
+ * unknown number of them.
+ */
+function zeroOfConstantReduction(
+  reduction: Expression & FunctionInterface
+): Expression | undefined {
+  noteHiddenValueRead();
+  return inFormulaCaller(() => {
+    if (!isTransitivelyPure(reduction)) return undefined;
+    const count = reduction.op1.evaluate().count;
+    if (count === undefined || !(count <= MAX_REDUCTION_ELEMENTS))
+      return undefined;
+    const value = reduction.evaluate();
+    if (
+      !value.isValid ||
+      containsOperator(value, 'Sum') ||
+      containsOperator(value, 'Product') ||
+      containsOperator(value, 'Reduce')
+    )
+      return undefined;
+    if (isNumber(value))
+      return value.isFinite ? reduction.engine.Zero : undefined;
+    const zero =
+      zeroOfConstantContainerValue(value) ??
+      zeroOfType(reduction.engine, value.type.type);
+    if (zero !== undefined && !zero.isSame(0)) return zero;
+    return isSubtype(value.type.type, 'number')
+      ? reduction.engine.Zero
+      : undefined;
+  });
+}
+
 /**
  * The type `t` without the ranges of its numbers, also inside a transparent
  * alias (`stripNumericRanges()` keeps a reference as it is): the derivative
@@ -5915,11 +5961,20 @@ function differentiateBigOp(
   const isSum = expr.operator === 'Sum';
   const [body, ...sets] = expr.ops;
   // A big operator without an indexing set is the reduction of a collection
-  // (`Sum([1, 2, 3])`): it is not a function of a term. Its derivative is
-  // that of its closed form when it has one (`Sum([x², x])` is `x² + x`).
+  // (`Sum([1, 2, 3])`): it is not a function of a term. Its derivative is 0
+  // when the collection does not depend on `v`, else that of its closed form
+  // when it has one (`Sum([x², x])` is `x² + x`).
   if (body === undefined) return undefined;
-  if (sets.length === 0)
+  if (sets.length === 0) {
+    const zero = dependsOnVariable(body, v)
+      ? undefined
+      : zeroOfConstantReduction(expr);
+    if (zero !== undefined) {
+      recordD(trace, expr, v, 'derivative.zero', () => zero);
+      return zero;
+    }
     return differentiateClosedForm(expr, v, depth, trace) ?? undefined;
+  }
 
   const indexes: string[] = [];
   for (const set of sets) {

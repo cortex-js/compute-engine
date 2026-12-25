@@ -66,6 +66,14 @@
 
 ### Resolved Issues
 
+- **A derivative, an integral, a limit or a series reads a list argument inside
+  `sum(p)` and `product(p)`** (CE-4763). With
+  `function c(p) { integrate(sum(p)*j, j) }`, `c([j, 2])` was
+  `1/2 * sum([j,2]) * j^2`, which takes the sum for a constant, and is now
+  `1/3 * j^3 + j^2`. Also, the derivative of the sum or the product of a
+  collection that does not have the variable is `0`, or `[0,0]` for a list of
+  rows: with `let xs = [1, 2]`, `D(sum(xs), j)` stayed unevaluated.
+
 - **`simplify()` of the product of a matrix whose rows are variables keeps the
   matrix product** (CE-4683). With `v` equal to `[3, 4]`, `simplify()` of
   `[v, v] * [[5, 1], [2, 3]]` multiplied row by row, and had the value
