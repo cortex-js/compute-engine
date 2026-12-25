@@ -634,6 +634,18 @@ g(3)
 // ➔ 27
 ```
 
+A value that the body stores in a variable outside the function, in an array or
+in a field has the argument in the same way:
+
+```epsil
+let last = 0
+hold function keep(e, bind v) scope { last = D(e, v); 0 }
+function h(x) scope { keep(x^2, x) }
+h(3)
+last
+// ➔ 6
+```
+
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it
 also reaches any *other* use of that name in the body: do not reuse a `bind`

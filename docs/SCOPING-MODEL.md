@@ -308,7 +308,12 @@ scopes share the activation of the call, so a function that outlives the call
 reads the same value there. When the body assigns the parameter, each value that
 a local or a parameter of the body holds first gets the value that the variable
 had until then (`keepStoredValues()`, `call-variables.ts`): with
-`let r = D(e, v); v = 5; r`, `r` is the derivative at the argument. A name that
+`let r = D(e, v); v = 5; r`, `r` is the derivative at the argument. A value that
+the body stores in a place that outlives the call (a variable around the function,
+a cell, a field) gets the value or the symbol of the caller at the store
+(`storedOutsideCalls()`, `call-variables.ts`): with `G = D(e, v)`, the global `G`
+is 6 after `p(x^2, x)` in a function with `x = 3`, and `D(G, v)` is then 0 in the
+body, as for an ordinary parameter. A function value keeps the variable. A name that
 the body holds itself keeps its own binding: with
 `hold a(e, bind v) = D(e, v) + x`, the `x` is the one of the scope of `a`. The
 scope of the body leaves such a name out, because library code makes symbols by

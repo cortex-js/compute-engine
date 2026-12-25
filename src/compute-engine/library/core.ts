@@ -183,6 +183,7 @@ import {
 import {
   assignedToCallVariable,
   replaceStoredValue,
+  storedOutsideCalls,
   visitStoredActivations,
 } from '../call-variables.js';
 import {
@@ -6151,11 +6152,22 @@ function randomListType(
  * is then a symbol with no value. The declaration stays when the statement
  * then fails (a tuple pattern of another length), as a later read of the
  * name declares it too.
+ *
+ * With `isDeclaration`, the statement declares `target` in the current scope.
+ * `listElements` gives the variable of each leaf of a tuple pattern that is an
+ * element of a list variable.
  */
 function assignedValue(
   ce: ComputeEngine,
   value: Expression,
-  target?: Expression
+  target?: Expression,
+  {
+    isDeclaration = false,
+    listElements,
+  }: {
+    isDeclaration?: boolean;
+    listElements?: ReadonlyMap<Expression, string>;
+  } = {}
 ): Expression {
   // Only a value that holds a lazy collection uses the targets.
   const targets: AssignTargets = {
@@ -6165,15 +6177,17 @@ function assignedValue(
   const names = isFunction(target, 'Tuple')
     ? tuplePatternNames(target)
     : [sym(target)];
-  value = assignedToCallVariable(ce, value, names, (held) =>
+  const stored = (held: Expression): Expression =>
     snapshotRunVariables(
       ce,
       listedAssignedValue(ce, held, {
         uninitialized: new Set(),
         undeclared: new Set(),
       })
-    )
-  );
+    );
+  value = assignedToCallVariable(ce, value, names, stored);
+  if (!isDeclaration)
+    value = storedOutsideCalls(ce, value, target, listElements, stored);
   if (isFunction(value) || isDictionaryNode(value)) {
     for (const name of names) {
       if (name === undefined) continue;
@@ -19952,17 +19966,24 @@ function* assignSteps(
   //
   if (isFunction(op1, 'Tuple')) {
     const places: AssignmentPlace[] = [];
-    for (const leaf of tuplePatternPlaces(op1)) {
+    const listElements = new Map<Expression, string>();
+    const leaves = tuplePatternPlaces(op1);
+    for (const leaf of leaves) {
       const resolved = yield* placeSteps(ce, leaf, numericApproximation);
       if (!('place' in resolved)) return resolved.refused;
       places.push(resolved.place);
+      if (resolved.place.list) listElements.set(leaf, resolved.place.list.name);
     }
+    // One node can be two leaves, one of them a cell: both are then cells.
+    places.forEach((place, i) => {
+      if (place.list === undefined) listElements.delete(leaves[i]);
+    });
     // The whole right-hand side is prepared for storage
     // (`assignedValue`) once, before any target is written: the
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    let val = assignedValue(ce, yield op2, op1);
+    let val = assignedValue(ce, yield op2, op1, { listElements });
     for (const name of tuplePatternNames(op1))
       if (name !== undefined)
         val = listCollectionsBeforeAssignment(ce, name, val);
@@ -20886,7 +20907,9 @@ function* declareValueSteps(
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
-      (hasValue ? assignedValue(ce, yield valueSource!, ops[0]) : undefined);
+      (hasValue
+        ? assignedValue(ce, yield valueSource!, ops[0], { isDeclaration: true })
+        : undefined);
     if (
       value !== undefined &&
       isNumber(value) &&

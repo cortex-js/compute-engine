@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **In a `hold` function, a global variable that holds a derivative is a number
+  when the `bind` parameter stands for one** (CE-4439). With
+  `hold function p(e, bind v) scope { G = D(e, v); D(G, v) }` and
+  `function q(x) scope { p(x^2, x) }`, `q(3)` was `2` and is now `0`, as in a
+  function without `hold`: `G` holds `6`. To differentiate the value again, keep
+  it in a local variable: with `let r = D(e, v)`, `D(r, v)` is `2`.
+
 - **The diagnostic `type-not-callable` has a second argument** (CE-4713), which
   says how the type was declared: `distinct`, `alias`, `generic-alias` or
   `named-tuple-alias`. The message for `R(1)` after `type R = record{v: number}`
@@ -77,6 +84,17 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **A derivative that a `hold` function stores in a global variable, in an array
+  or in a field has the argument of the function around it** (CE-4439). With
+  `hold function p(e, bind v) scope { G = D(e, v); 0 }` and
+  `function q(x) scope { p(x^2, x) }`, `G` was `2x` after `q(3)` and is now `6`.
+  A later assignment to the `bind` parameter no longer changes such a value: with
+  `hold function u(e, bind v) { let r = arrayFrom([0]); r[1] = D(e, v); v = 5; r[1] }`
+  and `function y(x) { u(x^2, x) }`, `y(3)` was `10` and is now `6`. Terms in the
+  `bind` parameter and in a symbol of the same name now combine in the value of
+  the call: with `hold a(e, bind v) = D(e, v) + x`, `a(x^2, x)` was `x + 2x` and
+  is now `3x`.
 
 - **An integral, a `limit` or a `series` at a list no longer puts a list of the
   function in place of a name of the argument** (CE-4431). With
