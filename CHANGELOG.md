@@ -317,6 +317,14 @@
   counts its calls, `print(insert([[0]], 1, map(t, [1, 2])))` did not call `t`.
   A range stays a range, and an endless list stays a call.
 
+- **A function that calls a local function gives a result with the value of the
+  parameter that the local function reads** (CE-4799). With
+  `function mk(a) { let r = n => if n < 1 { a } else { n }; z => r(z) }` and
+  `let f = mk(2)`, `f(q)` with no value for `q` was `If(q < 1, {a}, {q})` and is
+  now `If(q < 1, {2}, {q})`. With `q = 0.5`, that result was `a` and is now `2`.
+  A list comprehension or a `map` in the branch still shows the name of the
+  parameter.
+
 - **A calculus or algebra operator reads the local variables of the function
   that made the function it is applied to** (CE-4559). With
   `function mk(a) { let v = a; z => z * v + 5 }` and `let f = mk(2)`,

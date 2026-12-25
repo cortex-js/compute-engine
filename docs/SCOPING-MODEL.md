@@ -761,13 +761,14 @@ A formula that stays symbolic takes the values of the parameters, the locals and
 the index of the scope it leaves (`bindsWrittenVariable()`,
 `boxed-expression/quotation.ts`): these names have no meaning outside it. The
 value of a returned function, and an element of a returned list, takes the
-values of the locals of the calls that made the function or the list in the same
-way (`resultOverKeptLocals()`, `function-utils.ts`): with `function g(x) { let k
-= 2; z => D(k*t, t) }`, `g(3)(1)` is 2. The replacement is made when the reader
-of the value cannot resolve the name: the call that made the function has ended,
-or another function applies it. The replacement renames the variable of the
-formula when a value holds its name. This applies to values still local at scope
-exit. An ordinary argument already inserted into the formula participates in
+values of the parameters and the locals of the calls that made the function or
+the list in the same way (`resultOverKeptLocals()`, `function-utils.ts`): with
+`function g(x) { let k = 2; z => D(k*t, t) }`, `g(3)(1)` is 2. The replacement is
+made when the reader of the value cannot resolve the name: the call that made
+the function has ended, or another function applies it. The replacement renames
+the variable of the formula when a value holds its name. This applies to values
+still local at scope exit. An ordinary argument already inserted into the
+formula participates in
 binding. An assignment stores the values in the same way. After `k = 3; r =
 integrate(max(k, sin(x*w)), (x, 0, 1)); k = 5`, `r` holds 3. An assignment in a
 loop stores the value of the loop variable. When the replacement gives an

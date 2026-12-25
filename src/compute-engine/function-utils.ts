@@ -7010,9 +7010,9 @@ function variablesWrittenByFunctions(
 
 /**
  * The value `result` of the application of a function value, or of an element
- * of a lazy collection (`isElement`), with the locals of the calls and the
- * blocks that made the function or the collection replaced with their values.
- * `from` is the activation that it keeps. With
+ * of a lazy collection (`isElement`), with the parameters and the locals of the
+ * calls and the blocks that made the function or the collection replaced with
+ * their values. `from` is the activation that it keeps. With
  * `function g(x) { let k = 2; z => D(k*t, t) }`, the derivative is `k` in the
  * activation of `g`, and `g(3)(1)` is 2.
  *
@@ -7020,11 +7020,15 @@ function variablesWrittenByFunctions(
  * holds it is running, and the reader is evaluated in its scope. The
  * evaluation can read a local again (it pairs a list that a local holds with
  * the list of a bound), and the end of the call replaces it. An element can be
- * kept and read after the call, so its locals are always replaced. The end of
- * the call puts the arguments in place of the parameters
- * (`bindingKeyedSubs()`), where a formula of the caller is read in the variable
- * of a calculus operator, and an iteration replaces its index in the complete
- * element.
+ * kept and read after the call, so its locals are always replaced. While the
+ * reader can resolve them, the parameters of a running call stay, because its
+ * end replaces them (`bindingKeyedSubs()`), and so does the index of a running
+ * iteration, which replaces it in the complete element.
+ *
+ * The end of a call replaces its parameters in its result only, not in a local
+ * function that the result calls by its name. With `function mk(a) { let r = n
+ * => if n < 1 { a } else { n }; z => r(z) }`, the value of `mk(2)(q)` still
+ * names `a` after `mk(2)` has ended, so the parameters are replaced here.
  *
  * Must be called while `from` is on the links from the current lexical scope.
  */
@@ -7053,15 +7057,13 @@ export function resultOverKeptLocals(
     for (const [name, binding] of scope.bindings)
       if (
         'value' in binding &&
-        ((isFunctionLiteralParameter(binding.value) &&
-          (readable || !running)) ||
-          (isBinderVariable(binding.value) && readable) ||
+        ((readable &&
+          (isFunctionLiteralParameter(binding.value) ||
+            isBinderVariable(binding.value))) ||
           (running && valueIsHidden(binding.value)))
       )
         kept.push(name);
-    // The parameters of a call that has ended have no later replacement.
-    const keptInFunctions = running ? kept : [];
-    result = resultOverRunLocals(ce, result, kept, scope, keptInFunctions);
+    result = resultOverRunLocals(ce, result, kept, scope, kept);
   }
   return isElement && from ? overEndedScopes(ce, result, from) : result;
 }
