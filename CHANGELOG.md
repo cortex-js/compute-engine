@@ -92,6 +92,17 @@
 
 ### Resolved Issues
 
+- **An equation that reads a random number is no longer said to have no
+  solution** (CE-4605). With a constant `c` declared with the value
+  `2 + Random()`, each read of `c` is another number.
+  `ce.parse('x + c = 9').solve('x')` was `[]` and is now `null`, and
+  `Solve(x^c == 9, x)` was `[]` and now stays unevaluated. The same applies to
+  `x + Random() = 9` and to `Solve` with a domain. When the random number is an
+  integer, `x^2 = c` could also give roots that mix two values of `c`, such as
+  `[2, -sqrt(3)]`: `solve()` now gives `null`, and `Solve(x^2 == c, x)` gives
+  `[sqrt(c), -sqrt(c)]` as before. `Solve(c * (x - 3) == 0, x)` was `[3]` and
+  now stays unevaluated.
+
 - **`TrigExpand` and `TrigToExp` keep a function of an angle that has a random
   number** (CE-4583). `trigExpand(sin(random() + 1))` used two random numbers for
   one angle, so the value could be more than 1. It is now `sin(1 + Random())`.

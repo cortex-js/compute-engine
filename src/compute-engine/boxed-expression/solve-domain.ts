@@ -44,6 +44,7 @@ import {
   declaredRange,
   filterRootsByType,
   findUnivariateRoots,
+  isDecisiveCheck,
   hasHostSolveRules,
   lambertWForm,
   realRootGuard,
@@ -522,6 +523,9 @@ function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
  *   `cos(sin(x)) = 0` has complex roots where `sin(x) = ±π/2`. `Solve`
  *   stays unevaluated. For an unknown declared `real`, or with `realDomain`
  *   (the caller solves over `RealNumbers`), the answer is `[]`.
+ * - A contradiction that a random number gives (`x + c = x + 3`, with a
+ *   constant `c` whose value is a draw) is not a decision
+ *   (`isDecisiveCheck()`).
  * - When no strategy of the root finder applied, the empty list is not a
  *   proof: the equation can have roots that the solver cannot find
  *   (`a·x⁵ + x + 1 = 0`, `sin(x) = x³ + eˣ`). `Solve` stays unevaluated.
@@ -569,7 +573,10 @@ export function emptyRootsAnswer(
     const constants = residuals.map((residual) => expand(residual));
     if (
       constants.some(
-        (constant) => !constant.has(x) && constant.isEqual(0) === false
+        (constant) =>
+          !constant.has(x) &&
+          isDecisiveCheck(constant) &&
+          constant.isEqual(0) === false
       )
     )
       return ce.function('List', []);
@@ -1176,6 +1183,15 @@ function solveForSpecs(
       ceq.ops.some((item) => INEQUALITY_OPERATORS.includes(item.operator))
     )
       return undefined;
+    // A condition that draws would be tested with another random number at each
+    // root.
+    if (
+      !areDecisiveChecks(
+        [...specs.map((s) => s.condition), ...sideConditions],
+        names
+      )
+    )
+      return undefined;
     // A single (string) unknown always yields the univariate root list
     // (`Expression[]`), never the system-solve `Record` shapes.
     if (names.length === 1) {
@@ -1690,6 +1706,17 @@ export function solveOverDomain(
   // `Divides`, `Less`, `And`, …) goes straight to enumeration.
   const { predBody, isEquation } = classifyPredicate(ceq);
 
+  // Each element or root would be tested with another random number. A domain
+  // with no element has no solution in any case.
+  if (
+    !isEmptyDomain(domain) &&
+    !areDecisiveChecks(
+      [predBody, domain, condition, ...sideConditions],
+      [unknown]
+    )
+  )
+    return undefined;
+
   // The element type of the domain refines the scratch unknown's type (an
   // integer `Range` → `integer`), so `filterRootsByType` discards non-integer
   // roots before any membership test.
@@ -2162,6 +2189,21 @@ export function solveOverMultipleDomains(
     unknown,
     condition,
   }));
+
+  // Each tuple would be tested with another random number. A domain with no
+  // element has no solution in any case.
+  if (
+    !specs.some((s) => s.domain !== undefined && isEmptyDomain(s.domain)) &&
+    !areDecisiveChecks(
+      [
+        predBody,
+        ...specs.flatMap((s) => [s.domain, s.condition]),
+        ...sideConditions,
+      ],
+      unknowns
+    )
+  )
+    return undefined;
 
   // Phase 3: symbolic diophantine dispatch. Before the enumeration budget check,
   // when the equation is an integer equation and every domain is integer-valued
@@ -6109,7 +6151,9 @@ function domainMembership(
   value: Expression
 ): boolean | undefined {
   domain = withConstantValues(domain);
-  value = withConstantValues(value).evaluate();
+  value = withConstantValues(value);
+  if (!isDecisiveCheck(domain) || !isDecisiveCheck(value)) return undefined;
+  value = value.evaluate();
   let contained = domain.contains(value);
   // A concrete-valued root that the (exact) membership test cannot decide —
   // e.g. an expanded periodic root `2π` against an integer `Range`'s step grid,
@@ -6450,6 +6494,25 @@ function confirmExact(
     v.unknowns.some((name) => !ce.symbol(name).type.matches('collection<any>'))
     ? undefined
     : false;
+}
+
+/** Whether no expression of `exprs`, with the values of the constants, draws a
+ * random number (`isDecisiveCheck()`). */
+function areDecisiveChecks(
+  exprs: ReadonlyArray<Expression | undefined>,
+  unknowns: ReadonlyArray<string>
+): boolean {
+  return exprs.every(
+    (e) => e === undefined || isDecisiveCheck(withConstantValues(e), unknowns)
+  );
+}
+
+/** Whether `domain` has no element, and its bounds do not draw a random
+ * number. */
+function isEmptyDomain(domain: Expression): boolean {
+  return (
+    smallCount(domain) === 0 && isDecisiveCheck(withConstantValues(domain))
+  );
 }
 
 /**

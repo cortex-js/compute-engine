@@ -43,6 +43,7 @@ import { halfTurnAngle } from './trigonometry.js';
 import { isHiddenCoefficient } from './hidden-values.js';
 import { noteUninitializedRead } from './uninitialized-read.js';
 import { rebuildCall } from './utils.js';
+import { readsNoChangingValue } from './transitive-purity.js';
 import { parseType } from '../../common/type/parse.js';
 import type { NumericType, Type } from '../../common/type/types.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
@@ -1933,9 +1934,11 @@ function solveTwoSqrtEquation(
         'Multiply',
         term.ops.filter((_, i) => i !== root)
       )
-    ).N();
-    if (coef.isSame(1)) return 1;
-    return coef.isSame(-1) ? -1 : undefined;
+    );
+    if (!isDecisiveCheck(coef)) return undefined;
+    const value = coef.N();
+    if (value.isSame(1)) return 1;
+    return value.isSame(-1) ? -1 : undefined;
   };
   const fSign = signOf(sqrtTerms[0].term);
   const gSign = signOf(sqrtTerms[1].term);
@@ -2106,6 +2109,12 @@ function solveTwoSqrtEquationCore(
     const at = { [variable]: withConstantValues(root) };
     const fAt = withConstantValues(fExpr).subs(at).canonical;
     const gAt = withConstantValues(gExpr).subs(at).canonical;
+    const eAt = withConstantValues(eExpr);
+    if (![fAt, gAt, eAt].every((e) => isDecisiveCheck(e))) {
+      rejected.push(sol);
+      child.undecided = true;
+      continue;
+    }
     const fVal = fAt.N();
     const gVal = gAt.N();
 
@@ -2119,7 +2128,6 @@ function solveTwoSqrtEquationCore(
     const sqrtF = fVal.sqrt();
     const sqrtG = gVal.sqrt();
     const lhs = gSign === 1 ? sqrtF.add(sqrtG) : sqrtF.sub(sqrtG);
-    const eAt = withConstantValues(eExpr);
 
     // Check if lhs ≈ e
     const diff = lhs.sub(eAt.N()).abs().N();
@@ -5492,6 +5500,9 @@ function chainedEqualityRoots(
  * (`emptyRootsAnswer()`). A value that is not finite (`ln(0)` for
  * `e^x = 0`) is not a root and does not set the flag.
  *
+ * An equation that draws a random number (`isDecisiveCheck()`) has no roots
+ * here, and sets `stats.undecided`.
+ *
  */
 export function findUnivariateRoots(
   expr: Expression,
@@ -5505,6 +5516,21 @@ export function findUnivariateRoots(
     userRule?: boolean;
   }
 ): ReadonlyArray<Expression> {
+  // The coefficients of an equation that draws a random number are different
+  // at each read: the roots would mix the numbers of several equations. The
+  // `Solve` operator hides the value of a constant, so the roots of `x^2 = c`
+  // are `√c` and `-√c` there.
+  if (!isDecisiveCheck(expr, [x])) {
+    if (stats)
+      Object.assign(stats, {
+        candidates: false,
+        undecided: true,
+        partial: false,
+        userRule: false,
+        complexRootRemoved: false,
+      });
+    return [];
+  }
   // A call from outside this module is a new solve: the state of a solve
   // that is active (a host callback that solves another equation, or a
   // solve of another engine) does not apply to it.
@@ -6554,7 +6580,8 @@ function solveAbsoluteValueSplit(
     // (`|x| = x` holds for each `x ≥ 0`), and none when it is not 0.
     const constant = expand(branch);
     if (!constant.has(x)) {
-      if (withConstantValues(constant).isEqual(0) === false) continue;
+      const value = withConstantValues(constant);
+      if (isDecisiveCheck(value) && value.isEqual(0) === false) continue;
       // The roots are an interval, or this is not known: the list is not
       // an answer, also when it is empty.
       stats.partial = true;
@@ -7561,6 +7588,26 @@ export function withConstantValues(expr: Expression): Expression {
 }
 
 /**
+ * Whether the evaluation of `check`, an equation or a condition in which the
+ * unknown is replaced by a candidate, decides if the candidate is a solution.
+ *
+ * It does not when an expression that it reads draws a random number: with a
+ * constant `c` whose value is the expression `2 + Random()`, each read of
+ * `c` in `(9 - c) + c = 9` is another number, so the result is `False` by
+ * chance. The value of a coefficient that `Solve` hides is not read, nor is
+ * the value of a symbol named in `unknowns`: it does not apply to the unknown.
+ * @internal exported for the domains and the conditions (solve-domain.ts)
+ */
+export function isDecisiveCheck(
+  check: Expression,
+  unknowns: ReadonlyArray<string> = []
+): boolean {
+  const isUnknown = (e: Expression) =>
+    isSymbol(e) && unknowns.includes(e.symbol);
+  return isUnknown(check) || readsNoChangingValue(check, isUnknown);
+}
+
+/**
  * `expr` with the value of each exponent that is computed from constants of
  * the program, when the base of the power contains one of the `unknowns`:
  * with `const c = 2`, `x^c = 9` is `x^2 = 9`, and `x^(c + 1)` is `x^3`. The
@@ -7632,8 +7679,9 @@ function constantExponentValue(n: Expression): Expression | undefined {
 /**
  * The roots that satisfy `expr` (or `expr = 0`), deduplicated. When `stats`
  * is given, `stats.undecided` is set to `true` when a root is dropped without
- * a decided check: its residual still has the unknown, or it has a free
- * parameter and cannot be proved zero.
+ * a decided check: its residual still has the unknown, it has a free
+ * parameter and cannot be proved zero, or it draws a random number
+ * (`isDecisiveCheck()`).
  *
  * With `formulaRoots`, the roots are those that the closed-form formulas of a
  * polynomial gave for `expr` itself (`solvePolynomialByCoefficients()`), not
@@ -7682,7 +7730,12 @@ function validateRoots(
         return false;
       }
     }
-    const value = checked.subs({ [x]: checkedRoot }).canonical.evaluate();
+    const residual = checked.subs({ [x]: checkedRoot }).canonical;
+    if (!isDecisiveCheck(residual)) {
+      if (stats) stats.undecided = true;
+      return false;
+    }
+    const value = residual.evaluate();
     if (value === null) return false;
     if (!value.isValid) {
       noteUninitializedRead(value, { [x]: probe });
