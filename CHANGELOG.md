@@ -85,6 +85,15 @@
 
 ### Resolved Issues
 
+- **The derivative of a sum of a list that does not contain the variable and the
+  variable is a list** (CE-4761). `D(abs([1, 2]) + j, j)` was `1` and is now
+  `[1,1]`, as `D([1, 2] + j, j)` is, and `D(sin([1, 2]) + j, j)` was
+  `1 + cos([1,2]) * [0,0]` and is now `[1,1]`. A variable whose type is a list
+  had the same defect: with `let v = [1, 2]`, `D(v + j, j)` was `1` and is now
+  `[1,1]`. For a list whose length is not known, such as a `W` declared
+  `list<number>` that has no value, the derivative is `0W + 1`, which is a list
+  when `W` has a value.
+
 - **A derivative that a `hold` function stores in a global variable, in an array
   or in a field has the argument of the function around it** (CE-4439). With
   `hold function p(e, bind v) scope { G = D(e, v); 0 }` and

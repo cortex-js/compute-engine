@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
 import type { MathJsonExpression } from '../../../../src/math-json/types';
 
@@ -1128,5 +1129,155 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
     // The zero of `w` is not known.
     expect(d.has('D')).toBe(true);
     expect(calls).toBe(0);
+  });
+});
+
+describe('CE-4761: a sum of a list that is constant and the variable', () => {
+  const run = (source: string) =>
+    String(executeEpsil(new ComputeEngine(), source).value);
+
+  test('the program of the issue', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void printed.push(line),
+        readLine: () => undefined,
+      },
+    };
+    executeEpsil(
+      ce,
+      `print(D([1, 2] + j, j))
+print(D(abs([1, 2]) + j, j))
+print(D(sin([1, 2]) + j, j))`
+    );
+    expect(printed).toEqual(['[1,1]', '[1,1]', '[1,1]']);
+  });
+
+  test.each([
+    ['D(j^2 - abs([1, 2]), j)', '[2j,2j]'],
+    ['D(D(abs([1, 2]) + j^2, j), j)', '[2,2]'],
+    ['D(abs([[1, 2], [3, 4]]) + j, j)', '[[1,1],[1,1]]'],
+    ['D(abs([a, 2]) + j, j)', '[1,1]'],
+    ['D((1..3) + j, j)', '[1,1,1]'],
+    ['D(max([1, 2]) + j, j)', '1'],
+    // The derivative of another term is a list: the zeros are not needed.
+    ['D(abs([1, 2]) + [j, j^2], j)', '[1,2j]'],
+    ['let v = [1, 2]; D(v + j, j)', '[1,1]'],
+    ['let v = [[1, 2], [3, 4]]; D(v + j, j)', '[[1,1],[1,1]]'],
+    ['let v = [1, 2]; D(v + j*v, j)', 'v'],
+    ['f(u) = D(abs(u) + j, j); f([1, 2])', '[1,1]'],
+    // The type of `u` does not say that it holds a list.
+    ['f(u) = D([1, 2] + j*u, j); f([1, 2])', '[1,2]'],
+    ['f(u) = D(abs([1, 2]) + j*u, j); f([1, 2])', '[1,2]'],
+    // The function is called for each element of its argument.
+    [
+      'f(u: broadcastable<number>) = D(abs([1, 2]) + j*u, j); f([3, 4])',
+      '[[3,3],[4,4]]',
+    ],
+    [
+      'f(u) = D(abs([1, 2]) + j*u[1], j); f([[3, 4], [5, 6]])',
+      'At([[3,4],[5,6]], 1)',
+    ],
+    [
+      'f(u) = D(abs([1, 2]) + (j*u if j > 0 else 0), j); f([3, 4])',
+      'If(0 < j, [3,4], 0)',
+    ],
+    // A number that is read from a list does not give the shape of a list.
+    ['let w = [3, 4]; N(D([1, 2] + j*max(w), j))', '[max(w),max(w)]'],
+    ['let w = [3, 4]; D(abs([1, 2]) + j*max(w), j)', '[max(w),max(w)]'],
+    ['f(w) = D([1, 2] + j*w[1], j); f([3, 4])', '[At([3,4], 1),At([3,4], 1)]'],
+    // A list is added to each row of a matrix.
+    ['D([[1, 2], [3, 4]] + [j, j^2], j)', '[[1,1],[2j,2j]]'],
+    ['D(abs([[1, 2], [3, 4]]) + [j, j^2], j)', '[[1,1],[2j,2j]]'],
+    ['D(sin([1, 2]) + [j, j^2], j)', '[1,2j]'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('the length of the list is read again after an assignment', () => {
+    const ce = new ComputeEngine();
+    ce.assign('L', ce.box(['List', 1, 2]));
+    const d = ce.box(['D', ['Add', 'L', 'x'], 'x']);
+    expect(d.evaluate().toString()).toBe('[1,1]');
+    ce.assign('L', ce.box(['List', 1, 2, 3]));
+    expect(d.evaluate().toString()).toBe('[1,1,1]');
+  });
+
+  test('a list with no value has the shape of its type or of its later value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('V', 'vector<3>');
+    ce.declare('W', 'list<number>');
+    const x2 = ['Power', 'x', 2] as const;
+    expect(
+      ce
+        .box(['D', ['Add', 'V', x2], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('[2x,2x,2x]');
+    const first = ce.box(['D', ['Add', 'W', x2], 'x']);
+    const d = first.evaluate();
+    const second = ce.box(['D', first, 'x']).evaluate();
+    expect(second.has('D')).toBe(false);
+    ce.assign('W', ce.box(['List', 5, 6]));
+    expect(d.evaluate().toString()).toBe('[2x,2x]');
+    expect(second.evaluate().toString()).toBe('[2,2]');
+  });
+
+  test.each(['broadcastable<number>', 'number | list<number>'])(
+    'a coefficient of type %s is a number or a list',
+    (type) => {
+      for (const term of [
+        ['List', 1, 2],
+        ['Abs', ['List', 1, 2]],
+      ] as MathJsonExpression[]) {
+        const ce = new ComputeEngine();
+        ce.declare('u', type);
+        const d = ce.box(['D', ['Add', term, ['Multiply', 'x', 'u']], 'x']);
+        const open = d.evaluate();
+        ce.assign('u', 3);
+        expect(open.evaluate().toString()).toBe('[3,3]');
+        expect(d.evaluate().N().toString()).toBe('[3,3]');
+        ce.assign('u', ce.box(['List', 3, 4]));
+        expect(open.evaluate().toString()).toBe('[3,4]');
+        expect(d.evaluate().N().toString()).toBe('[3,4]');
+      }
+    }
+  );
+
+  test('a number branch of a conditional keeps the zeros of a written list', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'f(u) = D([1, 2] + (j*u if j > 0 else 0), j); f([3, 4])'
+    );
+    expect(value.subs({ j: -1 }).evaluate().toString()).toBe('[0,0]');
+  });
+
+  test('an absent element stays absent', () => {
+    const ce = new ComputeEngine();
+    const d = ce.box(['D', ['Add', ['Abs', ['List', 1, 'Missing']], 'x'], 'x']);
+    expect(d.evaluate().json).toEqual(['List', 1, 'Missing']);
+    const xs: MathJsonExpression = ['List', 'x', 'x'];
+    for (const term of [
+      ['List', 1, 'Missing'],
+      ['Abs', ['List', 1, 'Missing']],
+    ] as MathJsonExpression[])
+      expect(ce.box(['D', ['Add', term, xs], 'x']).evaluate().json).toEqual([
+        'List',
+        1,
+        'Missing',
+      ]);
+  });
+
+  test('compiled code gives a list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('W', 'list<number>');
+    const d = (term: MathJsonExpression) =>
+      compile(ce.box(['D', ['Add', term, ['Power', 'x', 2]], 'x']), {
+        to: 'javascript',
+        fallback: false,
+      });
+    expect(d(['Abs', ['List', 1, 2]]).run!({ x: 3 })).toEqual([6, 6]);
+    expect(d('W').run!({ x: 3, W: [5, 6] })).toEqual([6, 6]);
   });
 });

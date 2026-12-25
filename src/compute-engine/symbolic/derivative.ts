@@ -3387,6 +3387,7 @@ function typeMayHoldPoint(t: Type, seen: AliasDescent = undefined): boolean {
   const unfolded = unfoldAliasOnDescent(t, seen);
   if (unfolded === undefined) return false;
   const r = unfolded.type;
+  if (r === 'range') return false;
   if (typeof r === 'string')
     return !isSubtype(r, 'string') && !isSubtype(r, 'boolean');
   if (r.kind === 'tuple') return true;
@@ -3696,6 +3697,176 @@ function zeroOfConstantValue(
     ce.function('Function', [cell, ce.symbol('x')]),
     expr,
   ]);
+}
+
+/**
+ * `terms`, the derivatives of the terms of the sum `sum`, with a list of zeros
+ * for a term that is a list of numbers and does not depend on `v`. The sum of
+ * a list and a number is a list, so the derivative of `|[1, 2]| + v` is
+ * `[0, 0] + 1 = [1, 1]`, and `0 + 1` is not.
+ *
+ * The scalar `0` is kept when it is enough: the derivative of another term is
+ * a collection with as many levels, and no element of the constant list can
+ * be absent.
+ *
+ * It is also used, in place of a list of zeros too, when the derivative of
+ * another term can be a list that its type does not show (a parameter `u`
+ * with no declared type): `add()` reads such a term as a number, and
+ * `[0, 0] + u` would be `[u, u]`, a list whose elements each hold the list
+ * `u`. The result then has the shape of `u` only: the levels of a constant
+ * matrix and an absent element of the constant list are lost. A symbol with no
+ * value whose type is a number is read as a number. When a conditional hides
+ * the list, one branch can be a list and another a number, and `terms` is not
+ * changed.
+ *
+ * A sum that does not depend on `v` is not changed.
+ */
+function withZerosOfListTerms(
+  sum: Expression & FunctionInterface,
+  terms: Expression[],
+  v: string
+): Expression[] {
+  const isConstantList = sum.ops.map((op) => {
+    const type = stripMissingFromType(op.type.type);
+    return (
+      isSubtype(type, 'indexed_collection') &&
+      !isSubtype(type, 'tuple | string') &&
+      !typeMayHoldPoint(type) &&
+      !dependsOnVariable(op, v)
+    );
+  });
+  if (!isConstantList.includes(true) || !dependsOnVariable(sum, v))
+    return terms;
+  // The number of elements of a list can come from the value of a symbol.
+  noteHiddenValueRead();
+  const others = terms.filter((_, i) => !isConstantList[i]);
+  if (inFormulaCaller(() => others.some((x) => mayHideList(x, v)))) {
+    if (others.some((x) => CONDITIONALS.some((op) => containsOperator(x, op))))
+      return terms;
+    return terms.map((term, i) => (isConstantList[i] ? sum.engine.Zero : term));
+  }
+  const levels = Math.max(...others.map((x) => collectionLevels(x.type.type)));
+  return terms.map((term, i) => {
+    if (!isConstantList[i]) return term;
+    const isZero = term.isSame(0);
+    if (!isZero && isZeroValue(term)) return term;
+    const type = sum.ops[i].type.type;
+    if (
+      isZero &&
+      !typeContainsMissing(type) &&
+      collectionLevels(type) <= levels
+    )
+      return term;
+    return zeroOfNumericCollection(sum.ops[i]) ?? term;
+  });
+}
+
+/** The number of nested levels of a value of type `t`: 0 for a number, 1 for a
+ * list of numbers, 2 for a matrix. A level that can be a number or a list
+ * (the elements of a tensor of unknown rank) is not counted. */
+function collectionLevels(t: Type): number {
+  let levels = 0;
+  let type: Type | undefined = stripMissingFromType(t);
+  while (
+    type !== undefined &&
+    isSubtype(type, 'collection') &&
+    !isSubtype(type, 'string')
+  ) {
+    levels += 1;
+    type = collectionElementType(type);
+  }
+  return levels;
+}
+
+/** The operators that read a part of a collection, which can be a list. */
+const PART_READERS: ReadonlySet<string> = new Set([
+  'At',
+  'First',
+  'Last',
+  'Field',
+]);
+
+/** The operators whose value is the value of one of their operands. */
+const CONDITIONALS: readonly string[] = ['If', 'Which', 'When'];
+
+/**
+ * Whether the value of `expr` can be a list that its type does not show: a
+ * symbol holds a list, or `expr` maps over the elements of an operand that
+ * holds one, or has such an operand as a branch. A type that shows a possible
+ * list (`number | list<number>`, `broadcastable<number>`) hides nothing:
+ * `add()` keeps the sum `u + [0, 0]` for it, which is right for a number and
+ * for a list. The value of a symbol, and
+ * of a part of a collection that does not depend on `v`, is read, so the caller
+ * sets aside the shield of the coefficients (`inFormulaCaller()`). A function
+ * that reduces a list to a number (`Max(w)`, `Length(w)`) is not read.
+ */
+function mayHideList(expr: Expression, v: string): boolean {
+  const t = resolveTypeAlias(expr.type.type);
+  if (canBeCollection(t)) return false;
+  if (typeof t === 'object' && t.kind === 'broadcastable') return false;
+  if (isSymbol(expr)) {
+    const value = expr.value;
+    return value !== undefined && canBeCollection(value.type.type);
+  }
+  if (!isFunction(expr)) return false;
+  if (PART_READERS.has(expr.operator))
+    return (
+      !dependsOnVariable(expr, v) &&
+      isTransitivelyPure(expr) &&
+      canBeCollection(expr.evaluate().type.type)
+    );
+  if (CONDITIONALS.includes(expr.operator))
+    return expr.ops.some((op) => mayHideList(op, v));
+  const opSym = expr.engine.symbol(expr.operator);
+  // `mappedSlots()` does not read the variadic operators (`Add`, `Multiply`).
+  const mapsAll = opSym.operatorDefinition?._mapsEveryOperand === true;
+  const slotAt = mappedSlots(opSym);
+  return expr.ops.some(
+    (op, i) => (mapsAll || slotAt?.(i) !== undefined) && mayHideList(op, v)
+  );
+}
+
+/**
+ * The zeros of the shape of `expr`, a collection of numbers that does not
+ * depend on the variable. The value of `expr` gives the shape when it is
+ * known (an absent element stays absent), then the lengths of its type, then
+ * its number of elements. When none of them is known, or when the list is
+ * over the size limit (`zeroListFitsBudget()`), the result is `0 · expr`,
+ * which the other terms of the sum do not enter: a `Map` would take them into
+ * its function, and the sum would have no second derivative.
+ * An infinite element that `expr` receives later then gives `NaN`.
+ *
+ * `undefined` when an element can be absent and the value is not known.
+ */
+function zeroOfNumericCollection(expr: Expression): Expression | undefined {
+  const ce = expr.engine;
+  return inFormulaCaller(() => {
+    const known = isTransitivelyPure(expr)
+      ? zeroOfConstantContainerValue(expr)
+      : undefined;
+    if (known !== undefined && !known.isSame(0)) return known;
+    const t = expr.type.type;
+    if (typeContainsMissing(t)) return undefined;
+    const type = resolveTypeAlias(t);
+    if (typeof type === 'object' && type.kind === 'list') {
+      const dims = type.dimensions;
+      if (dims?.every((n) => n >= 0) && zeroListFitsBudget(ce.Zero, dims)) {
+        const zero = zeroOfType(ce, type);
+        if (zero !== undefined) return zero;
+      }
+    }
+    const element = collectionElementType(type);
+    const count = expr.count;
+    if (
+      element !== undefined &&
+      isSubtype(element, 'number') &&
+      typeof count === 'number' &&
+      Number.isInteger(count) &&
+      zeroListFitsBudget(ce.Zero, [count])
+    )
+      return zeroList(ce.Zero, [count]);
+    return ce.Zero.mul(expr);
+  });
 }
 
 /**
@@ -4675,7 +4846,7 @@ function differentiateNode(
       return ce._fn('D', [op, ce.symbol(v)]);
     });
     if (terms.some((term) => !term.isValid)) return undefined;
-    return simplifyDerivative(add(...terms));
+    return simplifyDerivative(add(...withZerosOfListTerms(expr, terms, v)));
   }
 
   // Product rule
