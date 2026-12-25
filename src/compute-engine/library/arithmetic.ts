@@ -222,6 +222,7 @@ import {
   roundToInteger,
   tieRoundsAway,
   floorModDouble,
+  isOutsideNormalDoubleRange,
   MACHINE_PRECISION,
 } from '../numerics/numeric.js';
 import {
@@ -10496,21 +10497,29 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             writtenOperands(expression, 2),
             numericApproximation === true
           );
-        // An operand whose float is 0 or ±∞ can have an exact value that is
-        // not: `10^{400} + 1` is an integer above the largest double. The
-        // quotient is then computed from the exact values, and it can be in
-        // the double range: `10^{300} / (10^{400} + 1)` is about `1e-100`,
-        // not `1e300 / ∞ = 0`. Only a pure operand is evaluated again.
+        // An operand whose float is 0 or ±∞ can have a value that is not:
+        // `10^{400} + 1` is an integer above the largest double, and so is
+        // the value of `180!·π`. The quotient is then computed from the exact
+        // or the big-decimal values, and it can be in the double range:
+        // `10^{300} / (10^{400} + 1)` is about `1e-100`, not
+        // `1e300 / ∞ = 0`. Only a pure operand is evaluated again.
+        const originals =
+          numericApproximation && expression && isFunction(expression)
+            ? expression.ops
+            : undefined;
         if (
           numericApproximation &&
-          (isOutOfDoubleRangeLiteral(num) || isOutOfDoubleRangeLiteral(den))
+          (isOutsideDoubleRange(num) || isOutsideDoubleRange(den))
         ) {
-          const originals =
-            expression && isFunction(expression) ? expression.ops : undefined;
-          const q = divideFromExactValues(engine!, originals, [num, den]);
+          const q = divideOutsideDoubleRange(engine!, originals, [num, den]);
           if (q !== undefined) return q;
         }
-        const res = num.div(den);
+        // The numeric value of `180!·x` is `∞·x`: the division reads the
+        // exact coefficient, and `(180!·x) / 10^{100}` is `2.0…e229·x`.
+        const exact = numericApproximation
+          ? operandsWithExactCoefficient(engine!, originals, [num, den])
+          : undefined;
+        const res = exact ? exact[0].div(exact[1]) : num.div(den);
         if (numericApproximation && res.operator !== 'Divide') return res.N();
         // A quotient that stays a `Divide` can hold an exact factor that
         // the division made: `1/∛(2x + 2)` is `1/(∛2·∛(x + 1))`. Under `N()`
@@ -21472,40 +21481,202 @@ function evaluateGcdLcm(
   return ce._fn(mode, [ce.number(result), ...rest]);
 }
 
+/** The digits of the big-decimal values that `divideOutsideDoubleRange()`
+ * divides: twice the digits of a double, so that the only rounding that
+ * matters is the conversion of the quotient to a double. */
+const OUTSIDE_DOUBLE_RANGE_DIGITS = 2 * MACHINE_PRECISION;
+
+/**
+ * Whether the number literal `x` is outside the normal double range. For a
+ * real number, this is `isOutOfDoubleRangeLiteral()`. For a complex number,
+ * its larger part is 0, subnormal or not finite: the numeric value of
+ * `180!·π·i` is `~oo` at machine precision.
+ */
+function isOutsideDoubleRange(x: Expression): boolean {
+  if (!isNumber(x)) return false;
+  if (!x.isComplex) return isOutOfDoubleRangeLiteral(x);
+  return isOutsideNormalDoubleRange(Math.max(Math.abs(x.re), Math.abs(x.im)));
+}
+
 /**
  * The numeric value of `num / den`, where `num` and `den` are the operands
- * after a numeric evaluation, and one of them is a real float literal whose
- * value is 0 or ±∞. `originals` are the operands before the evaluation.
+ * after a numeric evaluation, and one of them is a literal outside the double
+ * range (`isOutsideDoubleRange()`). `originals` are the operands before the
+ * evaluation.
  *
- * Each such operand is replaced by the exact value of its original when the
- * original is pure and evaluates to an exact, non-zero, real number. The
- * quotient is then computed with the numeric values, which use the
- * big-decimal value of an exact operand whose double is out of range.
+ * Each such operand is replaced by its value from
+ * `valueOutsideDoubleRange()`, when it has one. The quotient is then computed
+ * with big decimals and converted to a double.
  *
- * Returns `undefined` when no operand has such an exact value, or when an
- * operand is not a real number literal. The caller then divides as usual.
+ * Returns `undefined` when no operand has such a value, when an operand is
+ * not a number literal, or when the 0 or the ±∞ of an operand is not known to
+ * be its true value (`isTrueZeroOrInfinity()`): the float of `10^{399.5}`
+ * overflows, and `10^{400} / 10^{399.5}` is not `10^{400} / ∞ = 0`. The caller
+ * then divides as usual.
  */
-function divideFromExactValues(
+function divideOutsideDoubleRange(
   ce: ComputeEngine,
   originals: ReadonlyArray<Expression> | undefined,
   operands: [Expression, Expression]
 ): Expression | undefined {
-  if (originals?.length !== 2) return undefined;
-  let rescued = false;
-  const values: NumericValue[] = [];
+  if (originals?.length !== 2 || bignumPreferred(ce)) return undefined;
+  if (!isNumber(operands[0]) || !isNumber(operands[1])) return undefined;
+  const values = operands.map((x, i) =>
+    canReadAgain(originals, i)
+      ? valueOutsideDoubleRange(ce, originals[i], x)
+      : undefined
+  );
+  if (values.every((x) => x === undefined)) return undefined;
   for (let i = 0; i < 2; i++) {
-    let x = operands[i];
-    const exact = exactValueOutOfDoubleRange(ce, originals[i], x);
-    if (exact !== undefined) {
-      x = exact;
-      rescued = true;
-    }
-    if (!isNumber(x) || x.isComplex) return undefined;
-    const nv = x.numericValue;
-    values.push(typeof nv === 'number' ? ce._numericValue(nv) : nv);
+    const x = operands[i];
+    if (values[i] !== undefined || !(x.isSame(0) || x.isFinite !== true))
+      continue;
+    // A division by 0 is the usual one, which gives `~oo`.
+    if ((i === 1 && x.isSame(0)) || !isTrueZeroOrInfinity(originals, i))
+      return undefined;
   }
-  if (!rescued) return undefined;
-  return ce.number(values[0].div(values[1], ce.precision)).N();
+  const q = ce._withTransientPrecision(OUTSIDE_DOUBLE_RANGE_DIGITS, () => {
+    const [n, d] = operands.map((x, i) => values[i] ?? bigValue(x)!);
+    return n.div(d, ce.precision);
+  });
+  // An engine can have fewer digits than a double.
+  const part = (x: BigDecimal | undefined, float: number) =>
+    ce.precision < MACHINE_PRECISION && x?.isFinite()
+      ? x.toPrecision(ce.precision).toNumber()
+      : float;
+  const re = part(q.bignumRe, q.re);
+  return ce.number(q.isComplex ? ce.complex(re, part(q.bignumIm, q.im)) : re);
+}
+
+/** Whether the operand `i` of a quotient, whose numeric value is 0 or not
+ * finite, is known to have that value: it is not a float that underflowed or
+ * overflowed in a computation. A symbol that holds a number is known. A number
+ * literal is known only for a numerator above a pure divisor that is not a
+ * literal: with an operand that has a side effect, the expression given to a
+ * handler holds computed values, such as the `+oo` of `tick()·e^{790}`. */
+function isTrueZeroOrInfinity(
+  originals: ReadonlyArray<Expression>,
+  i: number
+): boolean {
+  const x = originals[i];
+  if (isSymbol(x)) return x.value !== undefined && isNumber(x.value);
+  return (
+    i === 0 &&
+    isNumber(x) &&
+    !isNumber(originals[1]) &&
+    isTransitivelyPure(originals[1])
+  );
+}
+
+/** Whether the operand `i` of a quotient can be evaluated again: it is pure,
+ * and no operand evaluated after it can change a variable that it reads (see
+ * `ReadAgainForms`). */
+function canReadAgain(
+  originals: ReadonlyArray<Expression>,
+  i: number
+): boolean {
+  const x = originals[i];
+  return (
+    isTransitivelyPure(x) &&
+    (x.isConstant || !hasEffectOperand(originals.slice(i + 1)))
+  );
+}
+
+/** The value of the number literal `x` as big decimals, at the current
+ * precision, or `undefined` when `x` is not a number literal. */
+function bigValue(x: Expression): NumericValue | undefined {
+  if (!isNumber(x)) return undefined;
+  const ce = x.engine;
+  const nv = x.numericValue;
+  if (typeof nv === 'number') return ce._numericValue(ce.bignum(nv));
+  const re = nv.bignumReAt(ce.precision) ?? ce.bignum(nv.re);
+  if (!nv.isComplex) return ce._numericValue(re);
+  const im = nv.bignumImAt(ce.precision) ?? ce.bignum(nv.im);
+  return ce._numericValue({ re, im });
+}
+
+/**
+ * The value of `original`, when `value` (its numeric value at machine
+ * precision) is outside the double range, while the true value is a finite
+ * number that is not zero. Otherwise, `undefined`.
+ *
+ * When `original` evaluates to an exact number, that number is the value.
+ * When it evaluates to an expression (`180!·π`, `e^{800}`), the value of that
+ * expression is computed with big decimals. This value can be a rounding error
+ * where the true value is 0: the big-decimal value of
+ * `(1 + √2)^2 - 3 - 2√2` can be `1e-30`. So it is used only when it is outside
+ * the double range too, and when a computation with more digits gives the same
+ * value: a rounding error times `e^{800}` is also outside the range. A number
+ * that is not exact is not computed again: its float is its value.
+ *
+ * The caller checks that `original` can be evaluated again
+ * (`canReadAgain()`).
+ */
+function valueOutsideDoubleRange(
+  ce: ComputeEngine,
+  original: Expression,
+  value: Expression
+): NumericValue | undefined {
+  if (!isOutsideDoubleRange(value)) return undefined;
+  const exact = isNumber(original) ? original : original.evaluate();
+  if (
+    isNumber(exact) &&
+    (!exact.isExact || exact.isFinite !== true || exact.isSame(0))
+  )
+    return undefined;
+  const valueAt = (digits: number) =>
+    ce._withTransientPrecision(digits, () => {
+      const big = isNumber(exact) ? exact : exact.N();
+      return big.isFinite === true && !big.isSame(0)
+        ? bigValue(big)
+        : undefined;
+    });
+  const v = valueAt(OUTSIDE_DOUBLE_RANGE_DIGITS);
+  if (v === undefined || isNumber(exact)) return v;
+  const size = Math.max(Math.abs(v.re), Math.abs(v.im));
+  if (!isOutsideNormalDoubleRange(size)) return undefined;
+  const check = valueAt(OUTSIDE_DOUBLE_RANGE_DIGITS + MACHINE_PRECISION);
+  if (check === undefined) return undefined;
+  const ratio = v.div(check, OUTSIDE_DOUBLE_RANGE_DIGITS);
+  return Math.hypot(ratio.re - 1, ratio.im) < 1e-12 ? v : undefined;
+}
+
+/**
+ * The operands of a quotient where each operand whose numeric value is outside
+ * the double range, or has a coefficient outside it, is replaced by its exact
+ * value: `∞·x` by `180!·x`. `operands` are the operands after a numeric
+ * evaluation, `originals` the operands before it.
+ *
+ * Returns `undefined` when there is no such operand, when both operands are
+ * number literals (`divideOutsideDoubleRange()` divides them), or when the
+ * exact value of one of them is not a finite exact number that a double cannot
+ * hold, alone or as a coefficient: `180!·x` divided by the `∞` of a divisor
+ * such as `e^{800}` would give 0. An operand is evaluated again only when
+ * `canReadAgain()` allows it.
+ */
+function operandsWithExactCoefficient(
+  ce: ComputeEngine,
+  originals: ReadonlyArray<Expression> | undefined,
+  operands: [Expression, Expression]
+): [Expression, Expression] | undefined {
+  const coefficientOf = (x: Expression) =>
+    isFunction(x, 'Multiply') || isFunction(x, 'Divide') ? x.ops[0] : x;
+  const outside = operands.map((x) => isOutsideDoubleRange(coefficientOf(x)));
+  if (!outside[0] && !outside[1]) return undefined;
+  if (operands.every((x) => isNumber(x))) return undefined;
+  if (originals?.length !== 2 || bignumPreferred(ce)) return undefined;
+  const result: [Expression, Expression] = [...operands];
+  for (let i = 0; i < 2; i++) {
+    if (!outside[i]) continue;
+    if (!canReadAgain(originals, i)) return undefined;
+    const exact = originals[i].evaluate();
+    const coefficient = coefficientOf(exact);
+    // ±∞ is not such a value: it can be the overflow of a float.
+    if (coefficient.isFinite !== true || !isExactOutOfDoubleRange(coefficient))
+      return undefined;
+    result[i] = exact;
+  }
+  return result;
 }
 
 /**

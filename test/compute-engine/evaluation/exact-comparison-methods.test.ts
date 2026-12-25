@@ -566,6 +566,169 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(n(1e-100, 'NaN')).toBe('NaN');
   });
 
+  test('N() of (π · 180!) / 10^100 is finite at machine precision (CE-4731)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const x = ce.box(['Divide', ['Multiply', 'Pi', ['Factorial', 180]], 1e100]);
+    expect(x.evaluate().toString()).toBe('2.008960624991343e+229 * pi');
+    expect(x.N().toString()).toBe('6.311335940823962e+229');
+  });
+
+  // The double of the numerator, of the denominator or of both is infinite or
+  // 0, and the quotient is in the double range.
+  test.each<[MathJsonExpression, MathJsonExpression, number, number]>([
+    [['Multiply', 'Pi', ['Power', 10, 320]], 1e100, 3.141592653589793e220, 0],
+    [1e100, ['Multiply', 'Pi', ['Power', 10, 320]], 3.183098861837907e-221, 0],
+    [
+      ['Multiply', 'Pi', ['Factorial', 180]],
+      ['Factorial', 181],
+      0.01735686548944637,
+      0,
+    ],
+    [
+      ['Multiply', 'Pi', ['Factorial', 180]],
+      ['Sqrt', ['Factorial', 200]],
+      2.2473824105114146e142,
+      0,
+    ],
+    [
+      ['Multiply', 'ImaginaryUnit', 'Pi', ['Factorial', 180]],
+      1e100,
+      0,
+      6.311335940823962e229,
+    ],
+    [['Add', 'Pi', ['Factorial', 180]], 1e100, 2.008960624991343e229, 0],
+    [['Exp', 800], ['Exp', 790], 22026.465794806718, 0],
+    [['Exp', -800], ['Exp', -790], 4.5399929762484854e-5, 0],
+  ])(
+    'N() of a quotient with an operand outside the double range: %j / %j (CE-4731)',
+    (num, den, re, im) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const size = Math.max(Math.abs(re), Math.abs(im));
+      const r = ce.box(['Divide', num, den]).N();
+      expect(r.re / size).toBeCloseTo(re / size, 12);
+      expect(r.im / size).toBeCloseTo(im / size, 12);
+    }
+  );
+
+  test.each<[MathJsonExpression, MathJsonExpression, string]>([
+    [
+      ['Multiply', 'x', ['Factorial', 180]],
+      1e100,
+      '2.008960624991343e+229 * x',
+    ],
+    [['Multiply', 'x', ['Factorial', 180]], ['Factorial', 179], '180x'],
+    [
+      ['Multiply', 'Pi', ['Factorial', 180]],
+      ['Multiply', 'x', 1e100],
+      '6.311335940823962e+229 / x',
+    ],
+  ])(
+    'N() of a quotient with a symbol keeps the exact coefficient: %j / %j (CE-4731)',
+    (num, den, value) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      expect(ce.box(['Divide', num, den]).N().toString()).toBe(value);
+    }
+  );
+
+  // The value of `zero` is 0, but `evaluate()` does not find it. With more
+  // digits, its numeric value can be a rounding error that is not 0.
+  test('N() of a quotient keeps an infinite, zero or NaN value at machine precision (CE-4731)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const large: MathJsonExpression = ['Multiply', 'Pi', ['Factorial', 180]];
+    const zero: MathJsonExpression = [
+      'Subtract',
+      ['Power', ['Add', ['Sqrt', 2], 1], 2],
+      ['Add', 3, ['Multiply', 2, ['Sqrt', 2]]],
+    ];
+    const n = (num: MathJsonExpression, den: MathJsonExpression) =>
+      ce.box(['Divide', num, den]).N().toString();
+    expect(n(large, 2)).toBe('+oo');
+    expect(n(large, ['Sin', 1])).toBe('+oo');
+    expect(n(large, 0)).toBe('~oo');
+    expect(n(large, zero)).toBe('~oo');
+    expect(n(large, 'NaN')).toBe('NaN');
+    expect(n(zero, 2)).toBe('0');
+    expect(n(zero, large)).toBe('0');
+    expect(n(zero, zero)).toBe('NaN');
+    expect(n(2, large)).toBe('0');
+    // The float of the divisor is infinite, and its value is not known.
+    expect(n(['Multiply', 'x', ['Factorial', 180]], ['Exp', 800])).toBe('NaN');
+    // A float that overflows or underflows in a computation is not a known
+    // value: the quotient is not 0 or +oo.
+    expect(n(['Exp', 800.5], ['Exp', 790])).toBe('NaN');
+    expect(n(['Exp', -750.5], ['Exp', -750])).toBe('NaN');
+    expect(n(['Power', 10, 400], ['Power', 10, 399.5])).toBe('NaN');
+    // A rounding error of a true 0, times a large factor.
+    const error: MathJsonExpression = [
+      'Subtract',
+      ['Sin', 5],
+      ['Multiply', 2, ['Sin', ['Rational', 5, 2]], ['Cos', ['Rational', 5, 2]]],
+    ];
+    const scaled = ce.box(['Multiply', error, ['Exp', 800]]);
+    expect(ce.box(['Divide', scaled, 1e100]).N().isFinite).not.toBe(true);
+  });
+
+  test('N() of a quotient reads a stored infinity, zero or subnormal double at machine precision (CE-4731)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assign({ u: Infinity, w: 0, t: 1e-310 });
+    const large: MathJsonExpression = ['Multiply', 'Pi', ['Factorial', 180]];
+    const n = (num: MathJsonExpression, den: MathJsonExpression) =>
+      ce.box(['Divide', num, den]).N().toString();
+    expect(n('u', ['Negate', ['Power', 10, 400]])).toBe('-oo');
+    expect(n(large, 'u')).toBe('0');
+    expect(n('w', large)).toBe('0');
+    expect(n(0, ['Exp', -800])).toBe('0');
+    expect(n(large, 'w')).toBe('~oo');
+    expect(n(['Power', 10, -400], 't')).toBe('1e-90');
+  });
+
+  test('N() of a quotient runs an operand with a side effect once (CE-4731)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assign('x', 1);
+    let calls = 0;
+    ce.declare('bump', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        ce.assign('x', 5);
+        return ce.number(1e100);
+      },
+    });
+    const r = ce
+      .box(['Divide', ['Multiply', 'x', 'Pi', ['Factorial', 180]], ['bump']])
+      .N();
+    // The numerator is read before the call changes `x`.
+    expect(r.re / 6.311335940823962e229).toBeCloseTo(1, 12);
+    expect(calls).toBe(1);
+    // The divisor is read after the call: `x` is 5.
+    const q = ce.box(['Divide', ['bump'], ['Exp', ['Multiply', 160, 'x']]]).N();
+    expect(q.re / 3.667874584177687e-248).toBeCloseTo(1, 12);
+    expect(calls).toBe(2);
+    // The float of the divisor overflows, and the call is not run again.
+    const n = ce.box([
+      'Divide',
+      ['Exp', 800],
+      ['Multiply', ['bump'], ['Exp', 790]],
+    ]);
+    expect(n.N().toString()).toBe('NaN');
+    expect(calls).toBe(3);
+    // The float of the numerator overflows.
+    const m = ce.box([
+      'Divide',
+      ['Multiply', ['bump'], ['Exp', 800]],
+      ['Exp', 790],
+    ]);
+    expect(m.N().toString()).toBe('NaN');
+    expect(calls).toBe(4);
+  });
+
   test('a product of exact factors stays exact at machine precision (CE-4115)', () => {
     const ce = new ComputeEngine();
     ce.precision = 'machine';

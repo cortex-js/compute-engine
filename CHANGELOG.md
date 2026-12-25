@@ -78,6 +78,16 @@
 
 ### Resolved Issues
 
+- **At machine precision, a quotient is finite when its value is, also when its
+  numerator or its denominator is outside the range of a double** (CE-4731).
+  `N()` of `(pi * Factorial(180)) / 1e100` was `+oo` and is now
+  `6.311335940823962e+229`, and `N()` of `exp(800) / exp(790)` was `NaN` and
+  is now `22026.465794806718`. A quotient with a symbol keeps its coefficient:
+  `(x * Factorial(180)) / 1e100` was `+oo * x` and is now
+  `2.008960624991343e+229 * x`. Not fixed: a number divided by a list, such as
+  `(pi * Factorial(180)) / [1e100, 1]`, is still `[+oo, +oo]`
+  (CE-4913).
+
 - **A derivative, a limit or an integral in a function given to `map` reads the
   argument of the function around it when the argument has the name of the
   parameter of the function given to `map`** (CE-4429). With
