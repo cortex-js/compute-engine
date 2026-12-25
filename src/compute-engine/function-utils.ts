@@ -1397,11 +1397,25 @@ export function anonymousParameters(
   // that case the outer parameter keeps the name `_`, which is a valid
   // parameter name, in the first position. The other slots (`_2`, …) follow
   // it in index order, as they do after a rename.
-  const captured = slots.has('_') && !slots.has('_1') && renameIsCaptured(expr);
-  const body = slots.has('_') && !captured ? renameBareSlot(expr) : expr;
+  //
+  // When `_1` is a slot of the outer literal too, as in
+  // `_1(4) + (_1 => _(9))(cos)`, both names are the outer parameter, which
+  // then gets a name that is not in the body.
+  const captured = slots.has('_') && renameIsCaptured(expr);
+  let body = expr;
   const params: Expression[] = [];
-  if (captured) params.push(expr.engine.symbol('_', { canonical: false }));
-  else if (slots.has('_')) slots.add('_1');
+  if (captured) {
+    let name = '_';
+    if (slots.delete('_1')) {
+      name = 'slot';
+      while (expr.has(name)) name += '_1';
+      body = renameSlots(expr, new Set(['_', '_1']), name);
+    }
+    params.push(expr.engine.symbol(name, { canonical: false }));
+  } else if (slots.has('_')) {
+    body = renameSlots(expr, new Set(['_']), '_1');
+    slots.add('_1');
+  }
 
   for (let i = 1; i < 10; i++)
     if (slots.has(`_${i}`))
@@ -1410,14 +1424,14 @@ export function anonymousParameters(
   return [body, params];
 }
 
-/** True if `renameBareSlot(expr)` would rename a `_` that is inside a
- * nested literal which declares `_1` (and not `_`), or inside the scope of
- * a loop whose index is `_1`: the renamed symbol would then refer to the
+/** True if renaming `_` to `_1` (`renameSlots()`) would rename a `_` that
+ * is inside a nested literal which declares `_1` (and not `_`), or inside the
+ * scope of a loop whose index is `_1`: the renamed symbol would then refer to the
  * parameter of the nested literal or to the loop variable, not to the
  * enclosing parameter. A loop binds its index in the condition of its
  * clause, in the later clauses and in the body (`freeAnonymousSlots()`):
  * in `[_ + _1 for _1 in xs]` the `_` is the enclosing parameter. The walk
- * enters the same nodes as `renameBareSlot`. */
+ * enters the same nodes as `renameSlots()`. */
 function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
   if (isSymbol(expr, '_')) return insideBinderOf1;
   if (!isFunction(expr)) return false;
@@ -1442,8 +1456,8 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
       const [index, ...rest] = clause.ops;
       if (rest[0] !== undefined && renameIsCaptured(rest[0], inside))
         return true;
-      // A `_` index is renamed with the body that reads it
-      // (`mapSlotOperands()` skips only a destructuring index).
+      // From here on, `_` is the loop variable, which is not renamed.
+      if (isSymbol(index, '_')) return false;
       if (!isFunction(index, 'Tuple') && renameIsCaptured(index, inside))
         return true;
       if (isSymbol(index, '_1')) inside = true;
@@ -1454,7 +1468,8 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
   }
   if (isPipeWithStage(expr))
     return renameIsCaptured(expr.ops[0], insideBinderOf1);
-  let captured = false;
+  // The operator of a call is a slot too: `_(4)`.
+  let captured = insideBinderOf1 && expr.operator === '_';
   mapSlotOperands(expr, (x) => {
     captured ||= renameIsCaptured(x, insideBinderOf1);
     return x;
@@ -1469,32 +1484,80 @@ function isPipeWithStage(expr: Expression): boolean {
   return isFunction(expr, 'Pipe') && expr.nops === 2;
 }
 
-/** A raw copy of `expr` in which the bare slot `_` is renamed `_1` where it
- * is free. A nested `Function` literal with no parameter list takes its own
- * slots, so it is not entered. A nested literal with a parameter list is
- * entered only when it does not declare `_`: its other `_` refer to the
- * enclosing literal (`freeAnonymousSlots`). A destructuring pattern is not
- * entered: its `_` skips a component (`mapSlotOperands()`). The stage of a
- * `Pipe` is not entered: its slots are the piped value
- * (`freeAnonymousSlots`). Unchanged subtrees are shared, not copied. */
-function renameBareSlot(expr: Expression): Expression {
-  if (isSymbol(expr, '_'))
-    return expr.engine.symbol('_1', { canonical: false });
+/** A raw copy of `expr` in which each slot of `names` (`_`, `_1`) is
+ * renamed `to` where it is free, also where it is the operator of a call:
+ * `_(4)` becomes `_1(4)`. The walk reads the slots as `freeAnonymousSlots()`
+ * does. A nested `Function` literal with no parameter list takes its own
+ * slots, so it is not entered. A nested literal with a parameter list, and a
+ * loop whose index is a symbol, keep the names that they bind. A destructuring
+ * pattern is not entered: its `_` skips a component (`mapSlotOperands()`).
+ * The stage of a `Pipe` is not entered: its slots are the piped value.
+ * Unchanged subtrees are shared, not copied. */
+function renameSlots(
+  expr: Expression,
+  names: ReadonlySet<string>,
+  to: string
+): Expression {
+  if (names.size === 0) return expr;
+  if (isSymbol(expr))
+    return names.has(expr.symbol)
+      ? expr.engine.symbol(to, { canonical: false })
+      : expr;
   if (!isFunction(expr)) return expr;
-  if (
-    expr.operator === 'Function' &&
-    (expr.nops < 2 ||
-      functionLiteralBoundNames(expr.ops.slice(1)).includes('_'))
-  )
-    return expr;
   if ((expr as { _numericStore?: unknown })._numericStore !== undefined)
     return expr;
-  const ops =
-    expr.operator === 'Function' || isPipeWithStage(expr)
-      ? [renameBareSlot(expr.ops[0]), ...expr.ops.slice(1)]
-      : mapSlotOperands(expr, renameBareSlot);
-  if (ops.every((x, i) => x === expr.ops[i])) return expr;
-  return expr.engine.function(expr.operator, ops, { form: 'raw' });
+  const rebuild = (
+    e: Expression & FunctionInterface,
+    operator: string,
+    ops: readonly Expression[]
+  ): Expression =>
+    operator === e.operator && ops.every((x, i) => x === e.ops[i])
+      ? e
+      : e.engine.function(operator, ops, { form: 'raw' });
+
+  if (expr.operator === 'Function') {
+    if (expr.nops < 2) return expr;
+    const [body, ...params] = expr.ops;
+    const bound = functionLiteralBoundNames(params);
+    const free = new Set([...names].filter((x) => !bound.includes(x)));
+    return rebuild(expr, 'Function', [renameSlots(body, free, to), ...params]);
+  }
+  if (isPipeWithStage(expr))
+    return rebuild(expr, 'Pipe', [
+      renameSlots(expr.ops[0], names, to),
+      expr.ops[1],
+    ]);
+  if (LOOP_OPERATORS.has(expr.operator) && expr.nops > 0) {
+    // An index is bound in the condition of its clause, in the later clauses
+    // and in the body, not in the collection of its clause.
+    let free: ReadonlySet<string> = names;
+    const clauses = expr.ops.slice(1).map((clause) => {
+      if (!isFunction(clause, 'Element')) return renameSlots(clause, free, to);
+      const [index, collection, ...conditions] = clause.ops;
+      const ops: Expression[] = [];
+      const outer = free;
+      if (isSymbol(index))
+        free = new Set([...free].filter((x) => x !== index.symbol));
+      ops.push(
+        isSymbol(index) || isFunction(index, 'Tuple')
+          ? index
+          : renameSlots(index, outer, to)
+      );
+      if (collection !== undefined)
+        ops.push(renameSlots(collection, outer, to));
+      ops.push(...conditions.map((x) => renameSlots(x, free, to)));
+      return rebuild(clause, 'Element', ops);
+    });
+    return rebuild(expr, expr.operator, [
+      renameSlots(expr.ops[0], free, to),
+      ...clauses,
+    ]);
+  }
+  return rebuild(
+    expr,
+    names.has(expr.operator) ? to : expr.operator,
+    mapSlotOperands(expr, (x) => renameSlots(x, names, to))
+  );
 }
 
 /** Assuming that ops has the following form:

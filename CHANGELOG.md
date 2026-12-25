@@ -92,6 +92,18 @@
 
 ### Resolved Issues
 
+- **A slot that is called as a function is replaced with the function that is
+  given to it** (CE-4543). `map(_(4), [sqrt, cos])` was `[_(4),_(4)]` and is now
+  `[2,cos(4)]`, and `sin |> integrate(_(t), (t, 0, 1))` stayed unevaluated and is
+  now `1 - cos(1)`. A function with no parameter that contains such a slot,
+  `function f() { map(_(4), [sqrt, cos]) }`, is no longer a function of one
+  argument. A derivative in a function whose parameter is named `_` also has its
+  value: `sin |> (_ => D(_(t), t))` was an error and is now `cos(t)`. A slot `_`
+  next to `_1` is also no longer read as the parameter `_1` of a function inside:
+  `map(_1 + (_1 => _)(7), [2])` was `[9]` and is now `[4]`. A stage that is only a
+  call of a numbered slot, `sqrt |> _1(4)`, still stays unevaluated: write
+  `sqrt |> _(4)`.
+
 - **A substitution into the integral of a symbol keeps the names in its bounds**
   (CE-4519). With `s` the sum of `["Integrate", "y", ["Limits", "x", 0, "i"]]` for
   `i` from 1 to 3, `s.subs({ y: 2 })` evaluated to `6i`, because the bound `i` became

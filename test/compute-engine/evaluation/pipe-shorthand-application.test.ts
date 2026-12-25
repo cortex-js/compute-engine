@@ -107,22 +107,22 @@ describe('LaTeX pipe shorthand: the lifted placeholder does not leak', () => {
   });
 });
 
-describe('A slot in the operand of a calculus operator (CE-4421)', () => {
-  const run = (source: string) => {
-    const printed: string[] = [];
-    const spy = jest
-      .spyOn(console, 'log')
-      .mockImplementation((...args: unknown[]) => {
-        printed.push(args.join(' '));
-      });
-    try {
-      const { value } = executeEpsil(new ComputeEngine(), source);
-      return printed.length > 0 ? printed.join('\n') : value?.toString();
-    } finally {
-      spy.mockRestore();
-    }
-  };
+const run = (source: string) => {
+  const printed: string[] = [];
+  const spy = jest
+    .spyOn(console, 'log')
+    .mockImplementation((...args: unknown[]) => {
+      printed.push(args.join(' '));
+    });
+  try {
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    return printed.length > 0 ? printed.join('\n') : value?.toString();
+  } finally {
+    spy.mockRestore();
+  }
+};
 
+describe('A slot in the operand of a calculus operator (CE-4421)', () => {
   test.each([
     // The programs of the issue, as written.
     ['print(3 |> integrate(_*t, t))', '3/2 * t^2'],
@@ -213,5 +213,59 @@ describe('A slot in the operand of a calculus operator (CE-4421)', () => {
       ['Function', ['Block', ['Multiply', '_', 't']], 't'],
       ['Limits', 't', 0, 1],
     ]);
+  });
+});
+
+describe('A slot that is called as a function (CE-4543)', () => {
+  test.each([
+    // The programs of the issue, as written.
+    ['map(_(4), [sqrt, cos])', '[2,cos(4)]'],
+    ['sin |> integrate(_(t), (t, 0, 1))', '1 - cos(1)'],
+    ['sin |> D(_(t), t)', 'cos(t)'],
+    ['sin |> (_ => D(_(t), t))', 'cos(t)'],
+    // The slot is a part of the body, or the operand of another call.
+    ['sqrt |> _(4)', '2'],
+    ['sqrt |> _(4) + 1', '3'],
+    ['sqrt |> _1(4) + 1', '3'],
+    ['map(_(_(16)), [sqrt])', '[2]'],
+    ['map(_(_2), [sqrt], [4])', '[2]'],
+    ['map(_(16)(2), [x => y => x * y])', '[32]'],
+    ['sin |> D(_(t) * t, t)', 't * cos(t) + sin(t)'],
+    ['(x => x^2) |> integrate(_(t), (t, 0, 1))', '1/3'],
+    // A nested function or a loop that binds `_1` does not capture the slot.
+    ['map((_1 => _(_1))(9), [sqrt])', '[3]'],
+    ['map([_(_1) for _1 in [4, 9]], [sqrt])', '[[2,3]]'],
+    // Also when `_1` is a slot of the outer function.
+    ['map(_1(4) + (_1 => _(9))(cos), [sqrt])', '[5]'],
+    ['map(_1 + (_1 => _)(7), [2])', '[4]'],
+    ['map(_1(4) + [_(_1) for _1 in [9]][1], [sqrt])', '[5]'],
+    ['map((_ => _1 + _)(7) + (_1 => _ + _1)(20), [1])', '[29]'],
+    // A loop that binds `_` keeps its variable, and its collection is read
+    // before the variable is bound.
+    ['map([_ for _ in [_, 6]][1] + _, [1])', '[2]'],
+    ['map([_ for _ in 1..9 if _ > 3][1] + _, [1])', '[5]'],
+    ['map([_ + k for _ in [5, 6], k in [_]][1] + _, [1])', '[11]'],
+    ['map([_(1) for _ in [x => x + 5]][1] + _, [1])', '[7]'],
+    // A nested function that binds `_` keeps its own parameter.
+    ['map((_ => _(4))(sqrt) + _, [1])', '[3]'],
+    // The slot is a parameter of the callback, not of the function around it.
+    ['function f() { map(_(4), [sqrt, cos]) }; f()', '[2,cos(4)]'],
+    ['f() := map(_1(4), [sqrt, cos]); f()', '[2,cos(4)]'],
+    // A written parameter `_` that holds a function is not read by the
+    // formulas of the derivatives.
+    ['(_ => D(_(t^2), t))(sin)', '2t * cos(t^2)'],
+    ['(_ => D(tan(_(t)), t))(sin)', 'cos(t) * sec(sin(t))^2'],
+    ['sin |> (_tableArgument => D(_tableArgument(t), t))', 'cos(t)'],
+    // The form of a derivative does not depend on the slot.
+    ['D(sqrt(exp(x)), x)', '1/2 * e^(1/2 * x)'],
+    ['D(arctan(u(x)), x)', 'Apply(Derivative(u, 1), x) / (u(x)^2 + 1)'],
+    ['D(log([[x], [2x]]), x)', '1 / (ln(10) * [[x],[2x]]) * [[1],[2]]'],
+    // A value that is not a function is an error, as for `f => f(2)`.
+    [
+      '4 |> _(2)',
+      'Error(ErrorCode("incompatible-type", "function", "4"), "4")',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
   });
 });

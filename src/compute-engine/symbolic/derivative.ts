@@ -1027,12 +1027,39 @@ function scaleForAngularUnit(
 }
 
 /**
+ * The `DERIVATIVES_TABLE` formula `formula` with `arg` in place of each
+ * `_`.
+ *
+ * A boxed `_` reads the current scope, where it can be a parameter that the
+ * user wrote (`sin |> (_ => D(_(t), t))`), so the formula is boxed with a
+ * name that has no definition. `arg` is substituted after the formula is
+ * boxed, not before: the canonical form of the formula depends on its operands,
+ * and with a matrix in place of `_`, `Power(_, -1)` is a matrix inverse, not a
+ * reciprocal.
+ */
+function tableFormula(
+  ce: Expression['engine'],
+  formula: ExpressionInput,
+  arg: Expression
+): Expression {
+  let hole = '_tableArgument';
+  while (ce.lookupDefinition(hole)) hole += '_1';
+  const rename = (x: ExpressionInput): ExpressionInput => {
+    if (x === '_') return hole;
+    if (!Array.isArray(x)) return x;
+    const [head, ...ops] = x as [string, ...ExpressionInput[]];
+    return [head, ...ops.map(rename)];
+  };
+  return libraryExpr(ce, rename(formula)).subs({ [hole]: arg });
+}
+
+/**
  * The derivative of the unary function `operator` at `arg`, from the
  * derivative table, scaled for the engine's angular unit; `undefined` for a
- * head the table does not know. The formula is built with `subs()`, not
- * evaluated, so an exact `arg` keeps an exact derivative (`ln 10` stays
- * symbolic). A step function (`Floor`, `Ceil`, `Round`, `Truncate`, `Sign`)
- * has the derivative `0`: its slope is zero almost everywhere.
+ * head the table does not know. The formula is not evaluated, so an exact
+ * `arg` keeps an exact derivative (`ln 10` stays symbolic). A step function
+ * (`Floor`, `Ceil`, `Round`, `Truncate`, `Sign`) has the derivative `0`: its
+ * slope is zero almost everywhere.
  *
  * Used by the error propagation of a `Measurement` operand
  * (`partialDerivative()`, `library/measurement-arithmetic.ts`): the
@@ -1046,7 +1073,7 @@ export function unaryDerivativeFormula(
   const h = DERIVATIVES_TABLE[operator as keyof typeof DERIVATIVES_TABLE] as
     ExpressionInput | undefined;
   if (h === undefined) return undefined;
-  return scaleForAngularUnit(libraryExpr(ce, h).subs({ _: arg }), operator);
+  return scaleForAngularUnit(tableFormula(ce, h, arg), operator);
 }
 
 /**
@@ -5698,11 +5725,11 @@ function differentiateNode(
   // d/dx f(g(x)) = f'(g(x)) * g'(x)
   if (expr.nops > 1) return ce._fn('D', [expr, ce.symbol(v)]);
   const g = expr.ops[0];
-  // Substitute the argument into the derivative formula
-  // We use subs() instead of apply() to avoid evaluating the expression,
-  // which would convert symbolic transcendentals like ln(10) to numeric values.
+  // Put the argument into the derivative formula. The formula is not applied:
+  // that would evaluate it, which would convert a symbolic transcendental such
+  // as ln(10) to a numeric value.
   const derivFormula = scaleForAngularUnit(
-    libraryExpr(ce, h).subs({ _: g }),
+    tableFormula(ce, h, g),
     expr.operator
   );
   // A bare `f(x)` is a table lookup; a composite `f(g(x))` is the chain rule.
