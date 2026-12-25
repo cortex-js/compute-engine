@@ -97,7 +97,7 @@ const LISTING_READERS = words(
   `String Equal NotEqual Less LessEqual Greater GreaterEqual`
 );
 // These stop at the first error that their function gives.
-const STOPS_AT_ERROR = words(`Partition GroupBy`);
+const STOPS_AT_ERROR = words(`Partition GroupBy CountIf Count`);
 // The interpreter does not list a longer view for a call, `print` or a
 // comparison: the default of `ce.maxCollectionSize`.
 const MAX_LISTED_SIZE = 10_000;

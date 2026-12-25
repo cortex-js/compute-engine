@@ -49,6 +49,17 @@
 
 ### Resolved Issues
 
+- **A count with a condition that gives an error is that error in a structured
+  Epsil program** (CE-4649), as in the interpreter. With
+  `function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }`,
+  `countIf([1, 5, 7], p)` and `count([1, 5, 7], p)` gave `1` in a program
+  compiled with `structured: true`, and now give the error. A condition that
+  gives a value that is not a boolean, such as a number, stops the program,
+  where the count was `0`; an absent answer still does not count the element.
+  `countIf("a1b2", c => c in ["1", "2"])` stopped the program, and is now `2`. A
+  count over a list whose elements change a variable does not compile when its
+  condition can give an error: write `listFrom(…)` around the list.
+
 - **A power, a quotient, a root or a difference whose arguments come from a
   list can be part of a larger formula** (CE-4645). With `let xs = [3, 4]`,
   `2 * Power(...xs)` and `1 / Power(...xs)` gave a JavaScript `TypeError`, and

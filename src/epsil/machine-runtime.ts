@@ -608,6 +608,19 @@ function matches(predicate: unknown) {
         (Number.isNaN(predicate) && Number.isNaN(value));
 }
 
+/** Whether `predicate` selects `value`, or the error that it gives. An absent
+ * answer does not select the value. */
+function verdict(
+  predicate: (x: unknown) => unknown,
+  value: unknown
+): boolean | Error {
+  const answer = predicate(value);
+  if (isError(answer)) return answer;
+  if (typeof answer !== 'boolean' && !missing(answer))
+    throw new TypeError('Expected a boolean from the predicate.');
+  return answer === true;
+}
+
 function unitOf(unit: UnitExpression) {
   const expr = typeof unit === 'string' ? parseUnitDSL(unit) : unit;
   if (!expr) throw new TypeError('Unknown unit.');
@@ -844,6 +857,19 @@ export function machineRuntime(
     ? (s: string) =>
         machineText.Characters(s).map((c) => new MachineCharacter(c))
     : machineText.Characters;
+  function countIf(
+    items: unknown[],
+    predicate: (x: unknown) => unknown
+  ): number | Error {
+    let count = 0;
+    for (const x of items) {
+      const passes = verdict(predicate, x);
+      // An error that the predicate gives is the value of the call.
+      if (isError(passes)) return passes;
+      if (passes) count++;
+    }
+    return count;
+  }
   function partition(
     xs: string | unknown[],
     size: number | ((x: unknown) => unknown),
@@ -854,13 +880,10 @@ export function machineRuntime(
       // The elements that pass, then the others.
       const groups: [unknown[], unknown[]] = [[], []];
       for (const x of items) {
-        const passes = size(x);
+        const passes = verdict(size, x);
         // An error that the predicate gives is the value of the call.
-        if (passes instanceof Error) return passes;
-        // An element whose answer is absent does not pass.
-        if (typeof passes !== 'boolean' && !missing(passes))
-          throw new TypeError('Expected a boolean from the predicate.');
-        groups[passes === true ? 0 : 1].push(x);
+        if (isError(passes)) return passes;
+        groups[passes ? 0 : 1].push(x);
       }
       return typeof xs === 'string' ? groups.map((g) => g.join('')) : groups;
     }
@@ -1129,8 +1152,8 @@ export function machineRuntime(
       }
       return groups;
     },
-    CountIf: (xs: unknown[], f: (x: unknown) => boolean) =>
-      xs.filter(matches(f)).length,
+    CountIf: (xs: string | unknown[], predicate: (x: unknown) => unknown) =>
+      countIf(elements(xs), predicate),
     Contains: (xs: unknown[], x: unknown) => xs.some(matches(x)),
     ContainsSequence(xs: string | unknown[], part: string | unknown[]) {
       if (typeof xs === 'string' && typeof part === 'string')
@@ -1436,7 +1459,11 @@ export function machineRuntime(
     },
     Count(xs: unknown[] | string, ...test: unknown[]) {
       const items = typeof xs === 'string' ? characters(xs) : xs;
-      return test.length ? items.filter(matches(test[0])).length : items.length;
+      if (!test.length) return items.length;
+      const [value] = test;
+      return typeof value === 'function'
+        ? countIf(items, value as (x: unknown) => unknown)
+        : items.filter(matches(value)).length;
     },
     IndexOf: (xs: unknown[], x: unknown) => xs.findIndex(matches(x)) + 1,
     ...machineSets(equal),

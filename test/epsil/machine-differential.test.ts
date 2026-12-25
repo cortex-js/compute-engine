@@ -442,6 +442,75 @@ describe('partition with a condition (CE-4511)', () => {
   });
 });
 
+describe('a count with a condition that gives an error (CE-4649)', () => {
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+  const odd =
+    'function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }\n';
+
+  // The first program is the witness as written.
+  test.each([
+    `function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }
+countIf([1, 5, 7], p)`,
+    odd + 'count([1, 5, 7], p)',
+    odd + '[1, 5, 7] |> countIf(_, p)',
+    odd +
+      'function g(xs) { let c = countIf(xs, p)\nprint("after")\nc }\ng([1, 7])',
+    odd +
+      'function g(xs) { let c = count(xs, p)\nprint("after")\nc }\ng([1, 7])',
+  ])('gives the error: %s', (source) => {
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    const { value } = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(value!.toString()).toBe('Error("bad")');
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    const result = compiled.program.link({ log: (x) => lines.push(x) }).run();
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toBe('bad');
+    expect(lines).toEqual([]);
+  });
+
+  test.each([
+    odd + '[countIf([1, 5, 4], p), count([1, 5, 4], p), countIf([], p)]',
+    odd + '[countIf([7, 5], p) is error, count([7, 5], p) is error]',
+    'countIf("a1b2", c => c in ["1", "2"])',
+    // An element whose answer is absent is not counted.
+    'const f = x => if x > 3 { true } else { missing }\n[countIf([1, 7], f), count([1, 7], f)]',
+    // The condition is not called after the error.
+    'let n = 0\nfunction q(x) scope { n = n + 1\nif x > 5 { RuntimeError("bad") } else { true } }\n[countIf([1, 7, 1], q) is error, n, count([1, 7, 1], q) is error, n]',
+    tick + '[countIf(map(t, [1, 2]), x => x > 1), n]',
+    tick + '[count(map(t, [1, 2]), x => x > 1), n]',
+    tick + odd + '[countIf(listFrom(map(t, [5, 7])), p), p(7) is error, n]',
+    // A value to count is not a function that can give an error.
+    tick + odd + '[count(map(t, [1, 2, 3]), 2), p(7) is error, n]',
+    // The length computes no element, and is never an error.
+    odd + 'function size(xs) { count(xs) + 1 }\nsize([p(7), 2])',
+  ])('matches the interpreter for %s', compare);
+
+  test.each(['countIf', 'count'])(
+    'a condition of %s that is not a boolean stops the program',
+    (name) => {
+      const source = `function q(x) { x }\n${name}([1, 5], q)`;
+      const compiled = compileEpsil(source, { structured: true });
+      if (compiled.kind !== 'compiled') throw Error(compiled.message);
+      const entry = compiled.program.link();
+      expect(() => entry.run()).toThrow('Expected a boolean');
+    }
+  );
+
+  // The error ends the call, and the interpreter computes no more elements.
+  test.each(['countIf', 'count'])(
+    '%s declines when the elements have an effect and the condition can fail',
+    (name) => {
+      const source =
+        tick + odd + `[${name}(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]`;
+      const compiled = compileEpsil(source, { structured: true });
+      expect(compiled.kind).toBe('declined');
+    }
+  );
+});
+
 describe('integer matrix powers', () => {
   test.each([
     'let a=[[1,1],[1,0]]\n[matrixPower(a,k) for k in 0..7]',
@@ -910,8 +979,10 @@ describe('A list whose elements change a variable', () => {
     tick + '[t(9), map(t, [1, 2])]',
     tick + '[map(t, [1, 2]), map(t, [1, 2])]',
     tick + 'print(map(t, [1, 2]))\nn',
-    tick + 'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[listFrom(map(g, 1..2)), t(k)]',
-    tick + 'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), map(p[1], 1..2)]',
+    tick +
+      'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[listFrom(map(g, 1..2)), t(k)]',
+    tick +
+      'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), map(p[1], 1..2)]',
     tick +
       'const xs = [1, 2]\nfunction samples(ys) scope { map(t, ys) }\n' +
       'print(samples(xs))\nprint(samples(xs))',
@@ -970,7 +1041,9 @@ describe('A list whose elements change a variable', () => {
       'print(map(t, 1..10000))',
       '[map(t, 1..6000), map(k => k, 1..6000)]',
     ]) {
-      expect(compileEpsil(tick + body, { structured: true }).kind).toBe('compiled');
+      expect(compileEpsil(tick + body, { structured: true }).kind).toBe(
+        'compiled'
+      );
     }
   });
 

@@ -54,7 +54,8 @@ const typeTests = new Set(['IsError', 'MatchesType', 'Conforms', 'Subtype']);
 const selecting = new Set([
   ...['At', 'First', 'Last', 'Second', 'Find', 'Max', 'Min', 'MaxBy', 'MinBy'],
   ...['Sum', 'Product', 'Mean', 'Median', 'Mode', 'Reduce', 'Fold'],
-  ...['Counts', 'GroupBy', 'Partition', 'AssertPresent', 'N', 'RandomChoice'],
+  ...['Counts', 'CountIf', 'GroupBy', 'Partition', 'AssertPresent', 'N'],
+  'RandomChoice',
 ]);
 
 /** The expressions of a structured program that can have an error value. */
@@ -252,6 +253,8 @@ export function machineErrors(
         case 'DeclareConformance':
           return false;
       }
+      // With one operand, `count` is the length.
+      if (head === 'Count') return stored && args.length > 1;
       return (
         stored &&
         !typeTests.has(head) &&
