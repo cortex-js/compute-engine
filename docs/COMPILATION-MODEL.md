@@ -281,6 +281,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
   key of a lazy list of more than ten elements:
   `"[1,2,3,4,5,...,8,9,10,11,12]"`.
+- structured Epsil program (crafted): `a[1] += v` with `a` an array and `v` an
+  expression that assigns `a`: `a` holds the first array after the statement,
+  and in the interpreter it holds the new value.
+- structured Epsil program (crafted): an array inside a tuple of a list literal.
+  With `let a = arrayFrom([1, 2], "any")` and `let m = [(a, 0)]`,
+  `m[1][1][1] = 9` stores 9 in the array, and the interpreter gives the error
+  `incompatible-type`.
 - structured Epsil program (crafted): a function that changes an element of an
   array which its own recursive call returns, in a list with a `map` that reads
   the array. With `let rows = [arrayFrom([1, 2], "number")]`,
@@ -2559,6 +2566,14 @@ error, and `and` and `or` give it unless another operand decides the result.
 test. When a collection can hold an error, a function used as a callback tests
 its parameters. Arithmetic, the comparisons of order, the functions of one
 number, `implies`, `nand` and `nor` have no test: they throw for an error.
+
+An assignment to an element (`b.xs[1] = 9`, `m[1][1] += 9`) whose target does
+not start with a variable, or meets an array on its path, stores a cell of an
+array in place. When the last collection of the path is a list, a dictionary or
+another value, the compiled program throws `immutable-value-assignment`, where
+the interpreter gives that error. The array is found before the value is
+computed. In an assignment to a tuple of targets, the objects and the indices of
+all the targets are computed before the values, as in the interpreter.
 
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from

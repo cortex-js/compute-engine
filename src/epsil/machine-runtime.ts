@@ -56,8 +56,10 @@ import {
 } from '../compute-engine/library/quantity-arithmetic.js';
 import { machineMath } from './machine-math.js';
 import {
+  arrayCell,
   assignAt,
   broadcast,
+  IMMUTABLE_VALUE,
   isMutableArray,
   isTuple,
   isSet,
@@ -746,10 +748,10 @@ function total(terms: Quantity[], negated: boolean[]) {
   );
 }
 
-function store(root: unknown[], ...args: unknown[]) {
+function storeElement(root: unknown[], ...args: unknown[]) {
   if (Array.isArray(root)) return assignAt(root, ...args);
-  if (args.length !== 2)
-    throw new TypeError('Expected a single dictionary key.');
+  if (typeof root !== 'object' || args.length !== 2)
+    throw new TypeError('Expected a dictionary and a single key.');
   return Object.assign(Object.create(null), root, {
     [String(args[0])]: args[1],
   });
@@ -820,6 +822,24 @@ export function machineRuntime(
     ? characterCollections
     : ordinaryCollections;
   const elements = distinguishCharacters ? characterElements : ordinaryElements;
+  /** The element of a string is replaced in the list of its characters. */
+  const store = (root: string | unknown[], ...args: unknown[]) =>
+    typeof root === 'string' && args.length === 2 && typeof args[0] === 'number'
+      ? assignAt(elements(root), ...args)
+      : storeElement(root as unknown[], ...args);
+  /** The array and the index of the cell that an assignment changes, or
+   * nothing when it changes the list that a variable holds. */
+  function cellOf(base: unknown, ...positions: unknown[]) {
+    const error = [base, ...positions].find(isError);
+    if (error) throw error;
+    return arrayCell(base, positions);
+  }
+  /** Add to one cell of an array, and give the new value of the cell. */
+  function addToCell([array, index]: [unknown[], number], rhs: () => unknown) {
+    const value = add(machineLists.At(array, index), rhs());
+    assignAt(array, index, value);
+    return value;
+  }
   const characters = distinguishCharacters
     ? (s: string) =>
         machineText.Characters(s).map((c) => new MachineCharacter(c))
@@ -1300,9 +1320,24 @@ export function machineRuntime(
     named,
     tag: kind,
     store,
+    /** The array and the index of the cell that an assignment changes, when
+     * its target does not start with a variable (`b.xs[1] = 9`). */
+    cell(base: unknown, ...positions: unknown[]) {
+      const cell = cellOf(base, ...positions);
+      if (!cell) throw new TypeError(IMMUTABLE_VALUE);
+      return cell;
+    },
+    cellOf,
+    addToCell,
     increment(xs: unknown[], indices: number[], rhs: () => unknown) {
       const error = indices.find(isError);
       if (error) throw error;
+      // `rhs` can change the path to the cell of an inner array.
+      const cell = indices.length > 1 ? cellOf(xs, ...indices) : undefined;
+      if (cell) {
+        addToCell(cell, rhs);
+        return list(xs) ? xs.slice() : xs;
+      }
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, add(old, rhs()));
     },

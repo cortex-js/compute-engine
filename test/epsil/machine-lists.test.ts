@@ -19,11 +19,23 @@ describe('machine program collections', () => {
   });
 
   test('selectors act on successive axes and list updates copy changed paths', () => {
-    const rows = [[1, 2], [3, 4]];
+    const rows = [
+      [1, 2],
+      [3, 4],
+    ];
     expect(op.At(rows, [2, 1], -1)).toEqual([4, 2]);
-    expect(op.ReplaceAt(rows, [1, 2], 1, [8, 9])).toEqual([[8, 2], [9, 4]]);
-    expect(assignAt(rows, 1, -1, 7)).toEqual([[1, 7], [3, 4]]);
-    expect(rows).toEqual([[1, 2], [3, 4]]);
+    expect(op.ReplaceAt(rows, [1, 2], 1, [8, 9])).toEqual([
+      [8, 2],
+      [9, 4],
+    ]);
+    expect(assignAt(rows, 1, -1, 7)).toEqual([
+      [1, 7],
+      [3, 4],
+    ]);
+    expect(rows).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
     expect(() => op.ReplaceAt(rows, 0, 5)).toThrow(RangeError);
     expect(() => op.ReplaceAt(rows, [2, -1], 5)).toThrow(RangeError);
     expect(() => op.ReplaceAt(rows, [1, 2], [5])).toThrow(RangeError);
@@ -34,7 +46,9 @@ describe('machine program collections', () => {
     const snapshot = op.ListFrom(cells);
     expect(assignAt(cells, 1, 12)).toBe(cells);
     assignAt([cells], 1, -1, 6);
-    expect(() => assignAt(cells, [1, 4], 10)).toThrow(RangeError);
+    // An assignment stores one cell of an array, never a selection.
+    expect(() => assignAt(cells, [1, 2], 10)).toThrow(TypeError);
+    expect(() => assignAt([cells], [1], 1, 10)).toThrow(TypeError);
     expect(cells).toEqual([12, 0, 6]);
     expect(cells).toHaveProperty('_cellType', 'integer');
     expect(snapshot).toEqual([0, 0, 0]);
@@ -79,13 +93,19 @@ describe('machine program collections', () => {
   test('sort uses each key once and accepts signed and predicate comparators', () => {
     const xs = [2, -1, 1, 10];
     const keys: unknown[] = [];
-    expect(op.Sort(xs, (x) => {
-      keys.push(x);
-      return Math.abs(Number(x));
-    })).toEqual([-1, 1, 2, 10]);
+    expect(
+      op.Sort(xs, (x) => {
+        keys.push(x);
+        return Math.abs(Number(x));
+      })
+    ).toEqual([-1, 1, 2, 10]);
     expect(keys).toEqual(xs);
-    expect(op.Sort(xs, (x, y) => Number(y) - Number(x))).toEqual([10, 2, 1, -1]);
-    expect(op.Sort(xs, (x, y) => Number(x) > Number(y))).toEqual([10, 2, 1, -1]);
+    expect(op.Sort(xs, (x, y) => Number(y) - Number(x))).toEqual([
+      10, 2, 1, -1,
+    ]);
+    expect(op.Sort(xs, (x, y) => Number(x) > Number(y))).toEqual([
+      10, 2, 1, -1,
+    ]);
     expect(op.Sort(xs)).toEqual([-1, 1, 2, 10]);
     expect(xs).toEqual([2, -1, 1, 10]);
   });
@@ -97,10 +117,12 @@ describe('machine program collections', () => {
     expect(op.All([true, false])).toBe(false);
     expect(op.Any([false, true])).toBe(true);
     const seen: unknown[] = [];
-    expect(op.All([2, 3, 4], (x) => {
-      seen.push(x);
-      return even(x);
-    })).toBe(false);
+    expect(
+      op.All([2, 3, 4], (x) => {
+        seen.push(x);
+        return even(x);
+      })
+    ).toBe(false);
     expect(seen).toEqual([2, 3]);
     expect(op.Any([1, 3, 4], even)).toBe(true);
     expect(op.IndexWhere([1, 4, 6], even)).toBe(2);
@@ -111,7 +133,7 @@ describe('machine program collections', () => {
 
   test('frontier search chooses the first minimum and removes only that entry', () => {
     const queue = [tuple(3, 'a'), tuple(1, 'b'), tuple(1, 'c')];
-    const cost = (x: unknown) => Array.isArray(x) ? x[0] : NaN;
+    const cost = (x: unknown) => (Array.isArray(x) ? x[0] : NaN);
     expect(op.MinBy(queue, cost)).toBe(queue[1]);
     expect(op.ArgMin(queue, cost)).toBe(2);
     expect(op.ArgMin([4, 3, 2])).toBe(3);
@@ -123,9 +145,10 @@ describe('machine program collections', () => {
 
   test('descending By is a callable pipe stage with stable ties', () => {
     const components = [[1], [2, 3], [4]];
-    const size = (x: unknown) => Array.isArray(x) ? x.length : 0;
+    const size = (x: unknown) => (Array.isArray(x) ? x.length : 0);
     const lengths = op.Map(size);
-    if (typeof lengths !== 'function') throw new Error('Expected a pipe stage.');
+    if (typeof lengths !== 'function')
+      throw new Error('Expected a pipe stage.');
     expect(lengths(components)).toEqual([1, 2, 1]);
     const order = op.By(size);
     const descending = op.Reverse(order);
@@ -135,16 +158,19 @@ describe('machine program collections', () => {
   });
 
   test('tally preserves first occurrence order for strings and compound values', () => {
-    const { Tally, Unique } = machineGrouping((x, y) =>
-      Array.isArray(x) && Array.isArray(y) && x[0] === y[0]
+    const { Tally, Unique } = machineGrouping(
+      (x, y) => Array.isArray(x) && Array.isArray(y) && x[0] === y[0]
     );
     const result = Tally(['CG', 'AG', 'CG', 'GC', 'CG']);
     expect(result).toHaveProperty('_tuple', true);
-    expect(result).toEqual([['CG', 'AG', 'GC'], [3, 1, 1]]);
+    expect(result).toEqual([
+      ['CG', 'AG', 'GC'],
+      [3, 1, 1],
+    ]);
     expect(Unique('cabca')).toBe('cab');
     expect(Unique([[3], [2], [3]])).toEqual([[3], [2]]);
-    expect(Unique([1, -1, 2], (a, b) =>
-      Math.abs(Number(a)) === Math.abs(Number(b))
-    )).toEqual([1, 2]);
+    expect(
+      Unique([1, -1, 2], (a, b) => Math.abs(Number(a)) === Math.abs(Number(b)))
+    ).toEqual([1, 2]);
   });
 });

@@ -24,7 +24,7 @@ import {
   symbol,
   stringValue,
 } from '../math-json/utils.js';
-import { machineMath } from './machine-math.js';
+import { machineMath, mathHeads } from './machine-math.js';
 import type { Slice } from './machine-formulas.js';
 import type { WordPlan } from './machine-words.js';
 import type { HostPlan } from './machine-host.js';
@@ -1763,6 +1763,15 @@ export function lowerMachineProgram(
     return 'if(' + value + ' instanceof Error)' + exit + value + ';';
   }
 
+  /** Whether the expression only reads variables and computes numbers. */
+  function isArithmetic(n: Node): boolean {
+    const head = operator(n);
+    return (
+      (!head || head === 'At' || mathHeads.has(head)) &&
+      operands(n).every(isArithmetic)
+    );
+  }
+
   function statement(
     node: Node,
     env: Scope,
@@ -1845,28 +1854,69 @@ export function lowerMachineProgram(
             parts.map((x, i) => guards(rhs + '[' + i + ']', x)).join('')
           );
         };
-        if (
-          operator(a) === 'Tuple' &&
-          operands(a).some((x) => operator(x) === 'At')
-        ) {
-          const rhs = fresh();
-          const writes = operands(a).map((target, i) => {
-            if (operator(target) !== 'At')
-              return pattern(target, env, false) + '=' + rhs + '[' + i + '];';
-            selection?.record(target, 'helper', { helper: 'store' });
+        const isCell = (x: Node) => operator(x) === 'At';
+        const isPlace = (x: Node): boolean =>
+          isCell(x) ||
+          operator(x) === 'Field' ||
+          (operator(x) === 'Tuple' && operands(x).some(isPlace));
+        const isFixed = (x: Node) =>
+          operator(x) === 'Tuple' &&
+          !operands(x).some((y) =>
+            ['Spread', 'Optional'].includes(operator(y))
+          );
+        if (isFixed(a) && isPlace(a)) {
+          // The object, the array and the indices of every target are computed
+          // before the values. A list that a variable holds is read at the
+          // write.
+          const constants: string[] = [];
+          const constant = (value: string) => {
+            const name = fresh();
+            constants.push(name + '=' + value);
+            return name;
+          };
+          const resolve = (target: Node): ((value: string) => string) => {
             const [root, ...ix] = operands(target);
-            const values = [read(root), ...ix.map(read), rhs + '[' + i + ']'];
-            const code = call(target, env, 'R.store', values.join(',')) + ';';
-            return symbol(root) ? pattern(root, env, false) + '=' + code : code;
-          });
+            if (symbol(target) === '_' && !plan.references.has(target))
+              return () => '';
+            if (isFixed(target)) {
+              if (target !== a && operands(target).some(isCell))
+                return fail(target);
+              const parts = operands(target).map(resolve);
+              return (value) =>
+                parts.map((write, i) => write(`${value}[${i}]`)).join('');
+            }
+            if (operator(target) === 'Field') {
+              const place = `${constant(read(root))}[${fieldKey(target)}]`;
+              return (value) => `${place}=${value};`;
+            }
+            if (operator(target) !== 'At') {
+              const name = pattern(target, env, false);
+              return (value) => `${name}=${value};`;
+            }
+            selection?.record(target, 'helper', { helper: 'store' });
+            if (!symbol(root)) {
+              const operandsCode = operands(target).map(read).join(',');
+              const cell = constant(`R.cell(${operandsCode})`);
+              return (value) => `R.store(...${cell},${value});`;
+            }
+            const values = [read(root), ...ix.map((x) => constant(read(x)))];
+            const cell = constant(`R.cellOf(${values.join(',')})`);
+            return (value) =>
+              `if(${cell})R.store(...${cell},${value});else ` +
+              pattern(root, env, false) +
+              '=' +
+              call(target, env, 'R.store', [...values, value].join(',')) +
+              ';';
+          };
+          const write = resolve(a);
+          const rhs = constant(read(b));
           return (
-            '{const ' +
-            rhs +
-            '=' +
-            read(b) +
-            ';' +
+            `{const ${constants.join(',')};` +
             guards(rhs) +
-            writes.join('') +
+            write(rhs) +
+            (host?.writes && !operands(a).some(isCell)
+              ? written(rhs) + ';'
+              : '') +
             '}' +
             done
           );
@@ -1886,25 +1936,23 @@ export function lowerMachineProgram(
             .map((x, i) => (canBeError(x) ? guard(names[i + 1]) : ''))
             .join('');
         if (operator(a) === 'At') {
+          // The target does not start with a variable: that assignment has a
+          // `ReplaceAt`. The cell is found before the value is computed.
           selection?.record(a, 'helper', { helper: 'store' });
-          if (mayFail) {
-            const { names, code } = operandsOf([...operands(a), b]);
+          if (!mayFail)
             return (
-              code +
-              guardIndices(names, operands(a).slice(1)) +
-              guard(names.at(-1)!) +
-              'R.store(' +
-              names.join(',') +
-              ');}' +
-              done
+              `R.store(...R.cell(${operands(a).map(read).join(',')}),` +
+              `${read(b)});${done}`
             );
-          }
+          const { names, code } = operandsOf(operands(a));
+          const [cell, value] = [fresh(), fresh()];
           return (
-            'R.store(' +
-            operands(a).map(read).join(',') +
-            ',' +
-            read(b) +
-            ');' +
+            code +
+            guardIndices(names, operands(a).slice(1)) +
+            `const ${cell}=R.cell(${names.join(',')}),` +
+            `${value}=${read(b)};` +
+            guard(value) +
+            `R.store(...${cell},${value});}` +
             done
           );
         }
@@ -1913,17 +1961,26 @@ export function lowerMachineProgram(
           symbol(a) &&
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
-        if (store && mayFail) {
-          const { names, code: values } = operandsOf(operands(b));
+        if (store && (mayFail || !isArithmetic(operands(b).at(-1)!))) {
+          // The cell of an array is found before the value is computed: the
+          // value can call a function that changes the path to it.
+          const { names, code: values } = operandsOf(operands(b).slice(0, -1));
           const [root, index] = names;
-          const code = values + guardIndices(names, operands(b).slice(1, -1));
-          const rhs = names.at(-1)!;
+          const [cell, rhs] = [fresh(), fresh()];
+          const code =
+            values +
+            guardIndices(names, operands(b).slice(1, -1)) +
+            `const ${cell}=R.cellOf(${names.join(',')}),` +
+            `${rhs}=${read(operands(b).at(-1)!)};`;
+          const name = pattern(a, env, false);
+          const list = [name, ...names.slice(1), rhs].join(',');
+          const changed = call(b, env, 'R.store', list);
           const write =
-            pattern(a, env, false) +
-            '=' +
-            call(b, env, 'R.store', names.join(',')) +
-            ';';
-          if (names.length !== 3) return code + guard(rhs) + write + '}' + done;
+            `{if(${cell})R.store(...${cell},${rhs});else ${name}=${changed};` +
+            (host?.writes && !mayFail ? written(name) + ';' : '') +
+            '}';
+          if (!mayFail) return code + write + '}' + done;
+          if (names.length !== 2) return code + guard(rhs) + write + '}' + done;
           // One element of a list or a dictionary keeps its value, and the
           // next statement runs. An array, a range and an index that selects
           // no element end the body.
@@ -1992,6 +2049,10 @@ export function lowerMachineProgram(
         if (operator(a) === 'At') {
           helper(node, 'increment');
           const [root, ...indices] = operands(a);
+          if (!symbol(root)) {
+            const cell = `R.cell(${operands(a).map(read).join(',')})`;
+            return `${prefix}R.addToCell(${cell},()=>${read(b)});`;
+          }
           const target = prefix + pattern(root, env, false) + '=';
           const cells = indices.map(read).join(',');
           if (!plan.previews.origins.has(node))

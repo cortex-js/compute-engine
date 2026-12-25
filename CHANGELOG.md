@@ -17,6 +17,21 @@
 
 ### Resolved Issues
 
+- **A structured Epsil program refuses the assignment of an element of a list
+  that is not held by a variable** (CE-4613), as the interpreter does. With
+  `type L = object{xs: list<any>}` and `let b = L(xs: [1, 2])`, `b.xs[1] = 9`
+  did nothing in a program compiled with `structured: true`, and `b.xs[1] += 9`
+  changed the field. Both now throw `immutable-value-assignment`. The same
+  applies to an element of a list in a cell of an array (`m[1][1] = 9` with
+  `m = arrayFrom([[1, 2]], "any")`), and the assignment of an element of a tuple
+  or a set, or of several cells of an array at once, throws too. To change the
+  value, assign the whole list (`b.xs = replaceAt(b.xs, 1, 9)`) or make the field
+  an array. With an array in the field, `next().xs[1] += 9` now calls `next`
+  once, and not twice. An assignment to a tuple of targets now finds every target
+  before it stores a value: with `i = 1`, `(i, xs[i]) := (2, 9)` changed `xs[2]`
+  and now changes `xs[1]`. An assignment to an element of a string gives a list,
+  as in the interpreter.
+
 - **`simplify()` keeps a root or an absolute value of a power of a logarithm that
   can be a complex number** (CE-4615). With `r` declared `real`,
   `root(ln(r)^3, 3)` simplified to `ln(r)`, which has another value for a

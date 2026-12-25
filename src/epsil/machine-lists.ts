@@ -58,19 +58,16 @@ function indexes(items: unknown[], selector: Exclude<Selector, number>) {
   );
 }
 
-function replace(root: unknown[], args: unknown[], assignment: boolean) {
+/** The code of the error for an assignment to an element of a value that no
+ * variable holds: a list in a field of an object or in a cell of an array. */
+export const IMMUTABLE_VALUE = 'immutable-value-assignment';
+
+function replace(root: unknown[], args: unknown[]) {
   const replacement = args.pop();
   if (!args.length) throw new TypeError('Expected a position.');
-  // Validate the entire selection before changing any aliased array cells.
-  const pending: [unknown[], number, unknown][] | undefined =
-    assignment && args.some((x) => typeof x !== 'number') ? [] : undefined;
   function write(current: unknown, axis: number, value: unknown): unknown {
     if (axis === args.length) return value;
-    if (!Array.isArray(current))
-      throw new TypeError('Expected a list or array.');
-    const mutable = isMutableArray(current);
-    if (mutable && !assignment)
-      throw new TypeError('ReplaceAt requires a list.');
+    if (!list(current)) throw new TypeError('Expected a list.');
     const selector = args[axis] as Selector;
     const many = typeof selector !== 'number';
     const selected = many
@@ -81,25 +78,58 @@ function replace(root: unknown[], args: unknown[], assignment: boolean) {
       throw new RangeError('Incompatible replacement shape.');
     if (many && new Set(selected).size !== selected.length)
       throw new RangeError('Repeated destination.');
-    const result = mutable ? current : current.slice();
+    const result = current.slice();
     for (const [k, index] of selected.entries()) {
-      if (!Number.isInteger(index) || index < 0 || index >= current.length)
-        throw new RangeError('out-of-range');
-      const next = write(current[index], axis + 1, values ? values[k] : value);
-      if (mutable && pending) pending.push([current, index, next]);
-      else result[index] = next;
+      checkPosition(index, current);
+      result[index] = write(
+        current[index],
+        axis + 1,
+        values ? values[k] : value
+      );
     }
     return result;
   }
-  const result = write(root, 0, replacement);
-  if (pending)
-    for (const [array, index, value] of pending) array[index] = value;
-  return result;
+  return write(root, 0, replacement) as unknown[];
 }
 
-/** An indexed assignment can encounter an array inside a persistent list. */
-export function assignAt(root: unknown[], ...args: unknown[]) {
-  return replace(root, args, true);
+function checkPosition(index: number, items: unknown[]) {
+  if (!Number.isInteger(index) || index < 0 || index >= items.length)
+    throw new RangeError('out-of-range');
+}
+
+/** The array and the index of the cell at `positions`, when the last collection
+ * on the path is an array. Throws when an array on the path holds another
+ * collection there, because nothing can store an element of that value. */
+export function arrayCell(
+  root: unknown,
+  positions: readonly unknown[]
+): [unknown[], number] | undefined {
+  if (!positions.every((x) => typeof x === 'number')) return;
+  let base = root;
+  let inArray = isMutableArray(base);
+  for (const i of positions.slice(0, -1)) {
+    if (!Array.isArray(base) || isSet(base)) break;
+    base = base[position(i, base.length)];
+    inArray ||= isMutableArray(base);
+  }
+  if (isMutableArray(base)) return [base, positions.at(-1)!];
+  if (inArray) throw new TypeError(IMMUTABLE_VALUE);
+  return;
+}
+
+/** The value that a variable has after the assignment of an element of the
+ * collection `root` that it holds. A cell of an array changes in place.
+ * Otherwise the result is a changed copy, and no array can be on the path. */
+export function assignAt(root: unknown[], ...args: unknown[]): unknown[] {
+  // The frequent case: one element of a list.
+  if (args.length === 2 && !isMutableArray(root)) return replace(root, args);
+  const cell = arrayCell(root, args.slice(0, -1));
+  if (!cell) return replace(root, args);
+  const [array, i] = cell;
+  const index = position(i, array.length);
+  checkPosition(index, array);
+  array[index] = args.at(-1);
+  return list(root) ? root.slice() : root;
 }
 
 export function isTuple(value: unknown): value is unknown[] & { _tuple: true } {
@@ -381,7 +411,7 @@ function collections(elements: (value: unknown) => unknown[]) {
       step,
     }),
     At: at,
-    ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args, false),
+    ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args),
     ArrayFrom: (xs: Sequence, type?: string) =>
       Object.defineProperties(elements(xs).slice(), {
         _array: { value: true },
