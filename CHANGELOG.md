@@ -625,8 +625,18 @@
   reads a constant list now gives the list of the integrals, also when they
   converge: with `const c = [2, 9]`, `Integrate(c*x, Limits(x, 0, 5))` was
   `25/2 * c` and is now `[25,225/2]`. An integral that reads one element or the
-  sum of the list still keeps the name. Not fixed: a range of more than 10,000
-  numbers.
+  sum of the list still keeps the name.
+
+- **A definite integral over a point where the function is infinite diverges
+  also when the position of that point is an element of a range of more than
+  10,000 numbers** (CE-4825).
+  `At(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5)), 1)` was `-5/4` and is
+  now `+oo`, as with a shorter range. The integral of such a list is now a lazy
+  list, `Map(k ↦ Integrate(1/(x - k)^2, Limits(x, 0, 5)), 1..10001)`: each
+  element is integrated when it is read. A list that is only a coefficient, as in
+  `Integrate((1..10001)*x, Limits(x, 0, 5))`, still has one closed form for all
+  its elements. The integral stays unevaluated when a function that the program
+  defines receives the whole list in the integrand.
 
 - **A definite integral does not take a symbol of a constant list for its
   variable** (CE-4823). The `x` of `const c = [x, 1]` is the `x` of the

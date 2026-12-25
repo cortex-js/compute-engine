@@ -393,6 +393,7 @@ import { accurateLimit } from './accurate-limit.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
   asWrittenList,
+  isLongList,
   listElements,
   mapsOperand,
   listLengthError,
@@ -400,6 +401,7 @@ import {
   readsGlobalList,
   readsParameterList,
   rebuildWithBinding,
+  splitLongLists,
   withParameterLists,
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
@@ -1426,7 +1428,7 @@ function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
   ): Expression => {
     if (shadowed?.has(s.symbol)) return s;
     const list = listOf(s);
-    if (list === undefined) return s;
+    if (list === undefined || isLongList(list)) return s;
     return shadowed && list.freeVariables.some((name) => shadowed.has(name))
       ? s
       : list;
@@ -1459,8 +1461,9 @@ function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
   );
 }
 
-/** The reader of the lists that `withConstantLists()` puts in: the list that
- * the constant `s` of the program holds, or `undefined`. */
+/** The reader of the lists that the constants of the program hold: the list
+ * that the constant `s` holds, or `undefined`. A list that is too long to be
+ * written out (`isLongList()`) is a lazy collection. */
 function constantListReader(
   ce: ComputeEngine
 ): (s: Expression & { symbol: string }) => Expression | undefined {
@@ -1487,12 +1490,217 @@ function constantListReader(
       // free symbol of the list: in `∫₀¹ ∫₀² c·x dx dy` with
       // `const c = [y, 9]`, the `y` of the list is not the variable.
       const usable =
-        isFunction(value, 'List') &&
+        value !== undefined &&
+        (isFunction(value, 'List') || isLongList(value)) &&
         !(isEnclosingCoefficient(def) && value.freeVariables.length > 0);
       lists.set(def, usable ? value : undefined);
     }
     return lists.get(def);
   };
+}
+
+/**
+ * The definite integral of an integrand that maps over a list that is too long
+ * to be written out (`isLongList()`): the lazy list of the integrals of its
+ * elements. `∫₀⁵ (x − (1..20000))⁻² dx` is `Map(k ↦ ∫₀⁵ (x − k)⁻² dx,
+ * 1..20000)`. One closed form for the whole list cannot be used, because the
+ * integrand has a pole between the bounds for some of the elements only. An
+ * element is integrated when it is read, by the route of a scalar integrand.
+ *
+ * Return `undefined` when the integrand maps over no such list, or when one
+ * closed form is correct for every element (`factorsOfVariables()`). Return
+ * `null` when the integral cannot be split: it stays unevaluated.
+ */
+function integrateLongLists(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): Expression | null | undefined {
+  const [integrand, ...limits] = ops;
+  if (
+    severalStatementsBody(integrand) ||
+    !limits.every(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        sym(l.op2) !== 'Nothing' &&
+        sym(l.op3) !== 'Nothing'
+    )
+  )
+    return undefined;
+  const formula = liftIntegrand(integrand).canonical;
+  const named = limitsWithImplicitVariables(integrand, limits);
+  const variables = new Set(integrationVariableNames(ops));
+  const constantList = constantListReader(ce);
+  const split = (e: Expression, points: ReadonlyArray<Expression>) =>
+    splitLongLists(ce, e, points, variables, constantList);
+  const valueOf = (e: Expression) =>
+    numericApproximation ? e.N() : e.evaluate();
+
+  const isWritten = isFunction(formula, 'List') || isFunction(formula, 'Tuple');
+  if (
+    isWritten
+      ? formula.ops.every((e) => split(e, []) === undefined)
+      : split(formula, []) === undefined
+  )
+    return undefined;
+
+  // The bounds are read now: a later assignment must not change an element. A
+  // bound can read the variables of the limits before it.
+  const outer: string[] = [];
+  const bounds = limits.flatMap((l, i) => {
+    const values = withValueShield(ce, outer, () =>
+      (l as Expression & FunctionInterface).ops.slice(1).map(valueOf)
+    );
+    const v = limitVariable(integrand, limits, i);
+    if (v) outer.push(v);
+    return values;
+  });
+  const read = named.map((l, i) =>
+    ce.function('Limits', [
+      (l as Expression & FunctionInterface).op1,
+      bounds[2 * i],
+      bounds[2 * i + 1],
+    ])
+  );
+  const hasListBound = bounds.some(
+    (b) => b.isIndexedCollection && !isFunction(b, 'Tuple')
+  );
+
+  // Each element of a list or a tuple has an integral of its own.
+  if (isWritten) {
+    if (hasListBound) return null;
+    return ce.function(
+      formula.operator,
+      formula.ops.map((e) => valueOf(componentIntegral(ce, e, read)))
+    );
+  }
+
+  const parts = split(formula, bounds);
+  if (!parts) return parts;
+  const { element, lists, points } = parts;
+  // The closed form of an integrand that holds an integral is not used: the
+  // inner integral would be a lazy list in it.
+  if (!hasListBound && !formula.has('Integrate')) {
+    const names = new Set(lists.map((x) => x.name));
+    const isFiniteBound = bounds.every((b) => b.isInfinity !== true);
+    const factors = factorsOfVariables(element, names, variables);
+    if (
+      factors?.every(
+        (f) =>
+          (isFiniteBound && isFiniteEverywhere(f, variables)) ||
+          componentIntegral(ce, f, read).evaluate().isFinite === true
+      )
+    ) {
+      if (!numericApproximation) return undefined;
+      // The quadrature cannot sample the whole list.
+      const exact = ce.function('Integrate', [integrand, ...read]).evaluate();
+      if (!exact.has('Integrate')) return exact.N();
+    }
+  }
+
+  // The nodes are not canonical here: the canonical form of the literal binds
+  // the names of the elements, also in the bounds.
+  const raw = (operator: string, ops: ReadonlyArray<Expression>) =>
+    ce._fn(operator, ops, { canonical: false });
+  const integral = raw('Integrate', [
+    raw('Function', [
+      element,
+      ...[...variables].map((v) => ce.symbol(v, { canonical: false })),
+    ]),
+    ...named.map((l, i) =>
+      raw('Limits', [
+        (l as Expression & FunctionInterface).op1,
+        points[2 * i],
+        points[2 * i + 1],
+      ])
+    ),
+  ]);
+  return ce.function('Map', [
+    ce.function('Function', [
+      numericApproximation ? raw('NumericApproximation', [integral]) : integral,
+      ...lists.map(({ name }) => ce.symbol(name, { canonical: false })),
+    ]),
+    ...lists.map(({ list }) => list),
+  ]);
+}
+
+/** True when `e` reads one of `names`. */
+function readsAny(e: Expression, names: ReadonlySet<string>): boolean {
+  return e.symbols.some((name) => names.has(name));
+}
+
+/** True when `e` is known to be finite for every finite value of `names`: a
+ * polynomial, a sine, a cosine or an exponential of these names. */
+function isFiniteEverywhere(
+  e: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  if (isSymbol(e) || !readsAny(e, names)) return true;
+  if (!isFunction(e) || !isLibraryOperator(e)) return false;
+  const isFinite = (op: Expression) => isFiniteEverywhere(op, names);
+  switch (e.operator) {
+    case 'Add':
+    case 'Multiply':
+    case 'Negate':
+    case 'Sin':
+    case 'Cos':
+    case 'Exp':
+      return e.ops.every(isFinite);
+    case 'Divide':
+      return isFinite(e.op1) && !readsAny(e.op2, names);
+    case 'Power':
+      return isSymbol(e.op1, 'ExponentialE')
+        ? isFinite(e.op2)
+        : isNumber(e.op2) &&
+            e.op2.isInteger === true &&
+            e.op2.isNonNegative === true &&
+            isFinite(e.op1);
+    default:
+      return false;
+  }
+}
+
+/**
+ * The factors that do not read `elements` when `e` is a sum of products
+ * `c·f`, where `c` is finite and does not read `variables`, and `f` does not
+ * read `elements`: `x²` and `1` for `k·x² + k`. When the integral of each
+ * factor is finite, one closed form of the integral over `variables` is
+ * correct for every value of `elements`. Return `undefined` for another
+ * expression, such as `sin(k·x)`: `-cos(k·x)/k` has no value at `k = 0`.
+ */
+function factorsOfVariables(
+  e: Expression,
+  elements: ReadonlySet<string>,
+  variables: ReadonlySet<string>
+): Expression[] | undefined {
+  const ce = e.engine;
+  if (!readsAny(e, elements)) return [e];
+  if (!readsAny(e, variables))
+    return isFiniteEverywhere(e, elements) ? [ce.One] : undefined;
+  if (!isFunction(e) || !isLibraryOperator(e)) return undefined;
+  const factorsOf = (op: Expression) =>
+    factorsOfVariables(op, elements, variables);
+  if (e.operator === 'Negate') return factorsOf(e.op1);
+  if (e.operator === 'Add') {
+    const terms = e.ops.map(factorsOf);
+    return terms.every((x) => x !== undefined) ? terms.flat() : undefined;
+  }
+  if (e.operator === 'Divide') {
+    if (readsAny(e.op2, elements)) return undefined;
+    return factorsOf(e.op1)?.map((f) => ce.function('Divide', [f, e.op2]));
+  }
+  if (e.operator !== 'Multiply') return undefined;
+  // The products of the factors: `(k + 1)·(k + x)·x` has `x` and `x²`.
+  let products: Expression[] = [ce.One];
+  for (const op of e.ops) {
+    const factors = factorsOf(op);
+    if (factors === undefined) return undefined;
+    products = products.flatMap((p) =>
+      factors.map((f) => ce.function('Multiply', [p, f]))
+    );
+    if (products.length > 16) return undefined;
+  }
+  return products;
 }
 
 /**
@@ -1680,6 +1888,8 @@ function withSymbolicIntegrand(
   if (!body) return undefined;
   const ce = body.engine;
   const limits = ops.slice(1);
+  const perElement = integrateLongLists(ce, ops, numeric ?? false);
+  if (perElement !== undefined) return perElement ?? undefined;
   const run = (
     prepared: readonly Expression[],
     hidden?: Iterable<string>,

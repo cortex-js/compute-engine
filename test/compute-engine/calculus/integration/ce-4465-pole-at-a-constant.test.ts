@@ -66,6 +66,175 @@ describe('CE-4465: A POLE WHOSE POSITION IS A CONSTANT OF THE PROGRAM', () => {
     expect(run(written).toString()).toBe(expected);
   });
 
+  // A list of more than 10,000 elements is not written out: the integral is a
+  // lazy list, and each element checks its own poles (CE-4825).
+  describe('a list of more than 10,000 elements', () => {
+    test.each([
+      // The witnesses of CE-4825, as written.
+      ['At(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5)), 1)', '+oo'],
+      [
+        'const c = 1..10001\nAt(Integrate(1/(x - c)^2, Limits(x, 0, 5)), 1)',
+        '+oo',
+      ],
+      // No pole between the bounds.
+      ['At(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5)), 9)', '5/36'],
+      // The variable has a value in the program.
+      [
+        'let x = 7\nAt(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5)), 1)',
+        '+oo',
+      ],
+      // A list that a function gives, and two lists.
+      [
+        'At(Integrate(1/(x - Reverse(1..10001))^2, Limits(x, 0, 5)), 10001)',
+        '+oo',
+      ],
+      [
+        'At(Integrate(1/(x - (1..10001))^2 + (0..10000)*x, Limits(x, 0, 5)), 6)',
+        '190/3',
+      ],
+      // The list is a factor, and the pole is at a number.
+      ['At(Integrate((1..10001)/(x - 1)^2, Limits(x, 0, 5)), 1)', '+oo'],
+      // The closed form `-cos(k*x)/k` has no value at the first element.
+      ['At(Integrate(Sin((0..10001)*x), Limits(x, 0, Pi)), 1)', '0'],
+      // An infinite bound, a bound that is a list, several limits.
+      ['At(Integrate((1..10001)*x, Limits(x, 0, +oo)), 1)', '+oo'],
+      ['At(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5..10005)), 9)', '+oo'],
+      [
+        'At(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5), Limits(y, 0, 2)), 9)',
+        '5/18',
+      ],
+      // An element of a tuple, and a numeric value.
+      [
+        'At(At(Integrate((1/(x - (1..10001))^2, x), Limits(x, 0, 5)), 1), 1)',
+        '+oo',
+      ],
+      ['At(N(Integrate(1/(x - (1..10001))^2, Limits(x, 0, 5))), 1)', '+oo'],
+    ])('%s', (source, expected) => {
+      expect(run(source).toString()).toBe(expected);
+    });
+
+    test('an integral in the integrand', () => {
+      const inner = (a: string) =>
+        `Integrate(x*Integrate(1/(y - ${a})^2, Limits(y, 0, 5)), Limits(x, 0, 1))`;
+      expect(
+        run(`let m = ${inner('(1..10001)')}\n[m[1], m[9]]`).toString()
+      ).toBe('[+oo,5/72]');
+      expect(
+        run(
+          `f(p) = ${inner('p')}\nlet m = f(1..10001)\n[m[1], m[9]]`
+        ).toString()
+      ).toBe('[+oo,5/72]');
+      // The inner integral reads the outer variable. No element holds the name
+      // of the parameter of the lazy list.
+      const e = run(
+        'At(Integrate(Integrate(1/(x + y + (1..10001))^2, Limits(y, 0, 1)), Limits(x, 0, 1)), 1)'
+      );
+      expect(e.freeVariables).toEqual([]);
+      expect(e.N().re).toBeCloseTo(2 * Math.log(2) - Math.log(3), 10);
+    });
+
+    test('an integration variable that has the name of the parameter', () => {
+      expect(
+        run('At(Integrate(1/(1..10001)^2, Limits(k, 1, 2)), 1)').toString()
+      ).toBe('1');
+    });
+
+    test('a list in an arm of a conditional', () => {
+      expect(
+        run('Integrate(If(False, 1..10001, x), Limits(x, 0, 1))').toString()
+      ).toBe('1/2');
+      // The value is one arm when the condition is known: a number, or a list.
+      for (const integrand of [
+        'If(b > 3, 1..10001, x)',
+        'Which(b > 3, x, (1..10001) > 3, x, True, 0)',
+      ])
+        expect(run(`Integrate(${integrand}, Limits(x, 0, 1))`).operator).toBe(
+          'Integrate'
+        );
+      const e =
+        'Integrate(If(x > 1, 1/(x - (1..10001))^2, 0), Limits(x, 0, 5))';
+      expect(run(`At(${e}, 3)`).toString()).toBe('+oo');
+      expect(run(`At(${e}, 9)`).toString()).toBe('1/8');
+    });
+
+    test.each([
+      // A clause that is known to be false is not read.
+      [
+        'Integrate(Which(False, 1..10001, x > 0, x, True, 0), Limits(x, 0, 1))',
+        '1/2',
+      ],
+      // The condition is a list.
+      ['At(Integrate(If((1..10001) > 3, x, 0), Limits(x, 0, 1)), 5)', '1/2'],
+      ['At(Integrate(If((1..10001) > 3, x, 0), Limits(x, 0, 1)), 2)', '0'],
+      [
+        'f(p) = Integrate(If(p > 3, x, 0), Limits(x, 0, 1))\nAt(f(1..10001), 5)',
+        '1/2',
+      ],
+      // The arms of a condition that is not known hold no list.
+      [
+        'At(Integrate(If(b > 3, 1, 2)/(x + (1..10001))^2, Limits(x, 0, 1)), 1)',
+        '1/2 * If(3 < b, 1, 2)',
+      ],
+    ])('%s', (source, expected) => {
+      expect(run(source).toString()).toBe(expected);
+    });
+
+    test('a factor of an integrand with a finite integral has one closed form', () => {
+      const e = run(
+        'const c = 1..10001\nIntegrate(c/(x + 1)^2, Limits(x, 0, 1))'
+      );
+      expect(e.toString()).toBe('1/2 * c');
+      expect(
+        run('At(N(Integrate((1..10001)/(x + 1)^2, Limits(x, 0, 1))), 3)').re
+      ).toBeCloseTo(1.5, 12);
+    });
+
+    test('a list argument of a function', () => {
+      const f = 'f(p) = Integrate(1/(x - p)^2, Limits(x, 0, 5))\n';
+      expect(run(`${f}At(f(1..10001), 1)`).toString()).toBe('+oo');
+      expect(run(`${f}At(f(1..10001), 9)`).toString()).toBe('5/36');
+      // The list is also at a bound: `∫₀ᵖ (x - p - 1)⁻² dx`.
+      const g = 'g(p) = Integrate(1/(x - p - 1)^2, Limits(x, 0, p))\n';
+      expect(run(`${g}At(g(1..10001), 3)`).toString()).toBe('3/4');
+    });
+
+    test('the elements do not follow a later assignment of a bound', () => {
+      const source =
+        'let b = 5\nlet r = Integrate(1/(x - (1..10001))^2, Limits(x, 0, b))\n';
+      expect(run(`${source}b = 1/2\nr[1]`).toString()).toBe('+oo');
+    });
+
+    test('a factor of a finite integrand has one closed form', () => {
+      const e = run('const c = 1..10001\nIntegrate(c*x, Limits(x, 0, 5))');
+      expect(e.toString()).toBe('25/2 * c');
+      expect(
+        run(
+          'At(Integrate((1..10001)*x + (1..10001), Limits(x, 0, 2)), 3)'
+        ).toString()
+      ).toBe('12');
+    });
+
+    test('lists of different lengths', () => {
+      expect(
+        run(
+          'Integrate(1/(x - (1..10001))^2 + [1, 2], Limits(x, 0, 5))'
+        ).toString()
+      ).toMatch(/incompatible-dimensions/);
+    });
+
+    test('a list that cannot be split leaves the integral unevaluated', () => {
+      for (const source of [
+        // The called function receives the whole list.
+        'g(t, k) = 1/(t - k)^2\nIntegrate(g(x, 1..10001), Limits(x, 0, 5))',
+        // The argument is a formula in the variable of the integral.
+        'f(p) = Integrate(p, Limits(x, 0, 5))\nf(1/(x - (1..10001))^2)',
+        // The integral of the tuple for each element of the bound.
+        'Integrate((1/(x - (1..10001))^2, x), Limits(x, 0, [1, 2]))',
+      ])
+        expect(run(source).operator).toBe('Integrate');
+    });
+  });
+
   test('a constant list that another constant or a function reads', () => {
     const integral = 'Integrate(1/(x - d)^2, Limits(x, 0, 5))';
     expect(

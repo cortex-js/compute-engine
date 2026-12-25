@@ -13,6 +13,7 @@ import {
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import { isEnclosingCoefficient } from '../boxed-expression/hidden-values.js';
+import { isSubtype } from '../../common/type/subtype.js';
 import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
@@ -46,16 +47,28 @@ export function listElements(
 ): ReadonlyArray<Expression> | undefined {
   if (value === undefined) return undefined;
   if (isFunction(value, 'List')) return value.ops;
-  if (
-    !isFunction(value) ||
-    value.operator === 'Tuple' ||
-    !value.isIndexedCollection ||
-    !isWalkableFiniteCollection(value) ||
-    value.count === undefined ||
-    value.count > MAX_PAIRED_ELEMENTS
-  )
-    return undefined;
+  const count = lazyListCount(value);
+  if (count === undefined || count > MAX_PAIRED_ELEMENTS) return undefined;
   return [...value.each()];
+}
+
+/** The number of elements of `value` when it is a finite indexed collection
+ * other than a written list or a tuple, and its elements can be computed. */
+function lazyListCount(value: Expression): number | bigint | undefined {
+  return isFunction(value) &&
+    value.operator !== 'List' &&
+    value.operator !== 'Tuple' &&
+    value.isIndexedCollection &&
+    isWalkableFiniteCollection(value)
+    ? value.count
+    : undefined;
+}
+
+/** True when `value` is a finite list that `listElements()` does not read
+ * because it has too many elements. */
+export function isLongList(value: Expression): boolean {
+  const count = lazyListCount(value);
+  return count !== undefined && count > MAX_PAIRED_ELEMENTS;
 }
 
 /** `value`, written as a `List` when it is another collection that
@@ -249,6 +262,205 @@ function writtenElements(e: Expression): ReadonlyArray<Expression> | undefined {
   return isFunction(e) && e.isLazyCollection && e.freeVariables.length === 0
     ? listElements(e)
     : undefined;
+}
+
+/** A formula for one element of the lists that it maps over
+ * (`splitLongLists()`). */
+export type SplitFormula = {
+  /** The formula with a name in the place of each list. */
+  element: Expression;
+  /** The lists, which have the same number of elements, with their names. */
+  lists: ReadonlyArray<{ name: string; list: Expression }>;
+};
+
+/**
+ * Split `formula` when it maps over a list that is too long to be written out
+ * (`isLongList()`): `1/(x - (1..20000))^2` is `1/(x - k)^2` for each `k` of
+ * `1..20000`. `points` are the values of the points or the bounds of the
+ * operator: a list in them is paired with the lists of the formula.
+ *
+ * The lists are those that the formula writes, those of the parameters of the
+ * running call, and those that `constantList` gives for a symbol. The names
+ * `variables` are bound by the operator of the formula.
+ *
+ * Return `undefined` when the formula maps over no long list, or when the
+ * lists have different lengths. Return `null` when it maps over one but cannot
+ * be split: a list depends on a bound variable, is an element of a list that
+ * the formula writes, or is the value of a call of a user function.
+ */
+export function splitLongLists(
+  ce: ComputeEngine,
+  formula: Expression,
+  points: ReadonlyArray<Expression>,
+  variables: ReadonlySet<string>,
+  constantList: (s: Expression & { symbol: string }) => Expression | undefined
+): (SplitFormula & { points: ReadonlyArray<Expression> }) | null | undefined {
+  const isList = (e: Expression | undefined): e is Expression =>
+    e !== undefined &&
+    (isFunction(e, 'List') || lazyListCount(e) !== undefined);
+  const used = new Set([
+    ...variables,
+    ...[formula, ...points].flatMap((e) => e.symbols),
+  ]);
+  const lists: { name: string; list: Expression }[] = [];
+  let holdsLongList = false;
+  let cannotSplit = false;
+
+  const nameOf = (list: Expression): Expression => {
+    let entry = lists.find((x) => x.list === list || x.list.isSame(list));
+    if (entry === undefined) {
+      let name = 'k';
+      for (let i = 1; used.has(name); i++) name = `k_${i}`;
+      used.add(name);
+      entry = { name, list };
+      lists.push(entry);
+      if (isLongList(list)) holdsLongList = true;
+      // An element would give its free name to the variable of the operator.
+      if (list.freeVariables.some((v) => variables.has(v))) cannotSplit = true;
+    }
+    return ce.symbol(entry.name, { canonical: false });
+  };
+
+  const listOf = (
+    s: Expression & { symbol: string },
+    shadowed: ReadonlySet<string>
+  ): Expression | undefined => {
+    if (shadowed.has(s.symbol)) return undefined;
+    const value = parameterValue(ce, s) ?? constantList(s);
+    return isList(value) ? value : undefined;
+  };
+  const isListType = (e: Expression): boolean =>
+    e.isIndexedCollection || isSubtype(e.type.type, 'indexed_collection');
+  const readsLongList = (
+    e: Expression,
+    shadowed: ReadonlySet<string>
+  ): boolean => {
+    if (isSymbol(e)) {
+      const list = listOf(e, shadowed);
+      return list !== undefined && isLongList(list);
+    }
+    return (
+      isFunction(e) &&
+      (isLongList(e) || e.ops.some((op) => readsLongList(op, shadowed)))
+    );
+  };
+
+  // An `If` or a `Which` without the arms that a known condition excludes: a
+  // list in such an arm is not a list of the formula. `isUndecided` tells that
+  // a condition is one boolean that is not known and that reads no variable:
+  // the value is then one arm for the whole operator.
+  const reachableArms = (
+    e: Expression & FunctionInterface,
+    shadowed: ReadonlySet<string>
+  ): { e: Expression; isUndecided: boolean } => {
+    const isIf = e.operator === 'If';
+    if ((!isIf && e.operator !== 'Which') || !isLibraryOperator(e))
+      return { e, isUndecided: false };
+    let isUndecided = false;
+    const ops: Expression[] = [];
+    for (let i = 0; i + 1 < e.nops; i += 2) {
+      const condition = e.ops[i];
+      const arm = e.ops[i + 1];
+      const value =
+        !condition.freeVariables.some((v) => shadowed.has(v)) &&
+        isTransitivelyPure(condition)
+          ? condition.evaluate()
+          : undefined;
+      if (isSymbol(value, 'False')) {
+        if (isIf && e.nops > 2) return { e: e.ops[2], isUndecided };
+        continue;
+      }
+      if (isSymbol(value, 'True') && ops.length === 0)
+        return { e: arm, isUndecided };
+      ops.push(condition, arm);
+      if (isSymbol(value, 'True')) break;
+      if (value !== undefined && !isList(value)) isUndecided = true;
+    }
+    if (ops.length === 0 && e.nops > 1)
+      return { e: ce.symbol('Missing'), isUndecided };
+    return isIf || ops.length === e.nops
+      ? { e, isUndecided }
+      : { e: rebuildWithBinding(ce, e, ops), isUndecided };
+  };
+
+  const memo = new Map<string, Map<Expression, Expression>>();
+  const visit = (e: Expression, shadowed: ReadonlySet<string>): Expression => {
+    if (isSymbol(e)) {
+      const list = listOf(e, shadowed);
+      return list === undefined ? e : nameOf(list);
+    }
+    if (!isFunction(e)) return e;
+    const key = [...shadowed].join(' ');
+    let known = memo.get(key);
+    if (known === undefined) memo.set(key, (known = new Map()));
+    let result = known.get(e);
+    if (result === undefined) {
+      result = visitFunction(e, shadowed);
+      known.set(e, result);
+    }
+    return result;
+  };
+  const visitFunction = (
+    e: Expression & FunctionInterface,
+    shadowed: ReadonlySet<string>
+  ): Expression => {
+    const reachable = reachableArms(e, shadowed);
+    if (reachable.e !== e) return visit(reachable.e, shadowed);
+    const inner = shadowedIn(e, shadowed);
+    // An integral that reads no variable of the operator is a list of its own.
+    if (
+      e.operator === 'Integrate' &&
+      isLibraryOperator(e) &&
+      !e.freeVariables.some((v) => shadowed.has(v)) &&
+      isTransitivelyPure(e) &&
+      e.ops.some((op) => readsLongList(op, inner))
+    ) {
+      const value = e.evaluate();
+      if (isList(value)) return nameOf(value);
+    }
+    const written = e.operator === 'List' || e.operator === 'Tuple';
+    const ops = e.ops.map((op, i) =>
+      written || mapsOperand(e, i) ? visit(op, inner) : op
+    );
+    if (ops.some((op, i) => op !== e.ops[i])) {
+      if (written || reachable.isUndecided) cannotSplit = true;
+      // A scope of `e` would bind the names of the lists: the node gets a new
+      // scope when the caller makes the formula canonical.
+      return e.localScope === undefined && ops.every((op) => op.isCanonical)
+        ? rebuildWithBinding(ce, e, ops)
+        : ce._fn(e.operator, ops, { canonical: false });
+    }
+    if (!isLibraryOperator(e) && e.nops > 0) {
+      // The body of a called function can map over a list that it receives
+      // whole, and use it in another way too (`k/Length(k)`).
+      if (
+        (isListType(e) || e.ops.some((op) => readsLongList(op, inner))) &&
+        isTransitivelyPure(e) &&
+        isLongList(pointValue(ce, e, shadowed))
+      )
+        holdsLongList = cannotSplit = true;
+      return e;
+    }
+    if (e.operator === 'Tuple' || !isListType(e)) return e;
+    // `e` is a list of its own, such as `Range(1, n)` or `Reverse(c)`.
+    if (
+      !e.freeVariables.some((v) => shadowed.has(v)) &&
+      isTransitivelyPure(e)
+    ) {
+      const value = e.evaluate();
+      if (isList(value)) return nameOf(value);
+    }
+    cannotSplit = true;
+    return e;
+  };
+
+  const element = visit(formula, variables);
+  if (!holdsLongList) return undefined;
+  if (cannotSplit) return null;
+  const pointElements = points.map((p) => (isList(p) ? nameOf(p) : p));
+  const count = lists[0].list.count;
+  if (lists.some(({ list }) => list.count !== count)) return undefined;
+  return { element, lists, points: pointElements };
 }
 
 /** The value of `point`, a point or a bound of an operator, with the values of
