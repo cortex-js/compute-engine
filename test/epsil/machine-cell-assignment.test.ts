@@ -20,6 +20,12 @@ function interpret(source: string) {
   return { value: value!, lines };
 }
 
+type Nested = number | Nested[];
+
+/** The MathJSON of a number or of nested lists. */
+const literal = (x: Nested): any =>
+  Array.isArray(x) ? ['List', ...x.map(literal)] : x;
+
 function link(source: string) {
   const unit = compileEpsil(source, { structured: true });
   if (unit.kind !== 'compiled') throw Error(unit.message);
@@ -218,6 +224,65 @@ s[1][1] * 100 + s[2][1]`,
     expect(link(source).run()).toBe(value);
   }
 );
+
+describe('the value of `+=` as the last statement (CE-4813)', () => {
+  const array = 'arrayFrom([1, 2], "any")';
+  test.each([
+    // The programs of CE-4813, as written there.
+    [`function f() { let a = ${array}; a[1] += 5 }\nf()`, 6],
+    [`function f() { let m = [${array}]; m[1][1] += 7 }\nf()`, 8],
+    ['function f() { let a = [1, 2]; a[1] += 5 }\nf()', [6, 2]],
+    [
+      'function f() { let m = [[1, 2], [3]]; m[1][1] += 5 }\nf()',
+      [[6, 2], [3]],
+    ],
+    [`let a = ${array}\na[1] += 5`, 6],
+    [`function f() { let a = ${array}; a[1] += 5 }\nf() + 1`, 7],
+    [`function f() { let a = ${array}; a[-1] -= 5 }\nf()`, -3],
+    [
+      `function f() { let a = ${array}; if a[1] > 0 { a[1] += 5 } else { 0 } }\nf()`,
+      6,
+    ],
+    [`function f() { let a = ${array}; let y = do { a[1] += 5 }; y }\nf()`, 6],
+    // One function gets an array and a list.
+    [
+      `function f(v) { v[1] += 5 }\nlet a = ${array}\n[f(a), f([1, 2]), a[1]]`,
+      [6, [6, 2], 6],
+    ],
+    // The cell holds a long list.
+    [
+      'function f() { let a = arrayFrom([[i for i in 1..12], 3], "any"); a[1] += 1 }\nprint(f())\nlength(f())',
+      12,
+    ],
+    // The base, the index and the value are computed once, in this order.
+    [
+      `function f() { let a = ${array}; a[do { print("i"); a = arrayFrom([10, 20], "any"); 1 }] += do { print("v"); 5 } }\nf()`,
+      6,
+    ],
+    [
+      `let a = ${array}
+function f() scope state { a[1] += do { a = arrayFrom([10, 20], "any"); 2 } }
+let r = f()
+r * 100 + a[1]`,
+      310,
+    ],
+  ])('%s', (source, value) => {
+    const expected = interpret(source);
+    expect(expected.value.isSame(new ComputeEngine().box(literal(value)))).toBe(
+      true
+    );
+    const { run, lines } = link(source);
+    expect(run()).toEqual(value);
+    expect(lines).toEqual(expected.lines);
+  });
+
+  test('a cell that holds a list is not changed', () => {
+    const source =
+      'function f() { let m = arrayFrom([[1, 2]], "any"); m[1][1] += 5 }\nf()';
+    expect(interpret(source).value.toString()).toContain(immutable);
+    expect(link(source).run).toThrow(immutable);
+  });
+});
 
 test('a discarded position in an assignment of the program', () => {
   const source =

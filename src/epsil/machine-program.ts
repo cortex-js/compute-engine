@@ -2130,16 +2130,25 @@ export function lowerMachineProgram(
             const cell = `R.cell(${operands(a).map(read).join(',')})`;
             return `${prefix}R.addToCell(${cell},()=>${read(b)});`;
           }
-          const target = prefix + pattern(root, env, false) + '=';
+          const name = pattern(root, env, false);
+          const update = (list: string, positions: string, rhs: string) => {
+            if (!plan.previews.origins.has(node))
+              return `${name}=R.increment(${list},[${positions}],${rhs});`;
+            const [xs, ix] = [fresh(), fresh()];
+            const callee = `(${xs},...${ix})=>R.increment(${xs},${ix},${rhs})`;
+            return `${name}=${call(node, env, callee, list + ',' + positions)};`;
+          };
           const cells = indices.map(read).join(',');
-          if (!plan.previews.origins.has(node))
-            return (
-              target + `R.increment(${read(root)},[${cells}],()=>${read(b)});`
-            );
-          const [xs, ix] = [fresh(), fresh()];
-          const callee = `(${xs},...${ix})=>R.increment(${xs},${ix},()=>${read(b)})`;
+          const added = `()=>${read(b)}`;
+          if (!tail) return update(read(root), cells, added);
+          // The value of the statement is the new value of the cell of an array,
+          // or the changed list. Only the value of the variable tells which.
+          const [base, ix, rhs, cell] = [fresh(), fresh(), fresh(), fresh()];
           return (
-            target + call(node, env, callee, read(root) + ',' + cells) + ';'
+            `{const ${base}=${read(root)},${ix}=[${cells}],${rhs}=${added},` +
+            `${cell}=R.cellOf(${base},...${ix});` +
+            `if(${cell})return R.addToCell(${cell},${rhs});` +
+            `return ${update(base, '...' + ix, rhs)}}`
           );
         }
         helper(node, 'Add');

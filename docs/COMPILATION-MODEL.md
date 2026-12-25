@@ -304,7 +304,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   expression that assigns `a`: `a` holds the first array after the statement,
   and in the interpreter it holds the new value. The same applies to
   `m[1][1] += v` with an array on the path and `v` an expression that assigns
-  `m`.
+  `m`. Neither has this difference as the last statement of a body.
 - structured Epsil program (crafted): `s[i] += v` with an index that changes
   `s`. `let s = [1, 2]; s[do { s[2] = 20; 1 }] += 5; s` gives `[6, 2]`, and the
   interpreter, which reads `s` after the index, gives `[6, 20]`.
@@ -2636,6 +2636,11 @@ another value, the compiled program throws `immutable-value-assignment`, where
 the interpreter gives that error. The array is found before the value is
 computed. In an assignment to a tuple of targets, the objects and the indices of
 all the targets are computed before the values, as in the interpreter.
+
+The value of `a[1] += 5` as the last statement of a body is the new value of the
+cell when `a` holds an array, and the changed list when it holds a list. The type
+of `a` does not always tell which, so the compiled code reads it from the value
+of `a`, once, and only for the last statement.
 
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from

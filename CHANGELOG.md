@@ -72,6 +72,12 @@
 
 ### Resolved Issues
 
+- **The value of `a[1] += 5` as the last statement of a compiled function is the
+  new value of the element when `a` is an array** (CE-4813), as in the
+  interpreter. After `let a = arrayFrom([1, 2], "any")`, a function that ends
+  with `a[1] += 5` gave `[6, 2]` in a program compiled with `structured: true`,
+  and now gives `6`. With a list, `let a = [1, 2]`, the value is still `[6, 2]`.
+
 - **A derivative or an integral of a block that declares a local variable with
   `let` or `const` has a value** (CE-4663). `D(do { let w = x*x; w }, x)` stayed
   unevaluated and is now `2x`. The same applies to a branch or a condition of a
