@@ -14,6 +14,7 @@ import {
 } from '../boxed-expression/binders.js';
 import { isEnclosingCoefficient } from '../boxed-expression/hidden-values.js';
 import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
+import { isWalkableFiniteCollection } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
@@ -32,7 +33,8 @@ const MAX_PAIRED_ELEMENTS = 10_000;
 
 /** The elements of `value` when it is a list, or a finite indexed collection
  * such as `Range(1, 3)` or the lazy value of a broadcast over a long list. A
- * tuple is a point, not a list. */
+ * tuple is a point, not a list. A collection with a count but no computable
+ * elements, such as `Linspace(a, 1, 3)`, is not read as an empty list. */
 export function listElements(
   value: Expression | undefined
 ): ReadonlyArray<Expression> | undefined {
@@ -42,7 +44,7 @@ export function listElements(
     !isFunction(value) ||
     value.operator === 'Tuple' ||
     !value.isIndexedCollection ||
-    value.isFiniteCollection !== true ||
+    !isWalkableFiniteCollection(value) ||
     value.count === undefined ||
     value.count > MAX_PAIRED_ELEMENTS
   )

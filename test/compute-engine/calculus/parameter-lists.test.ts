@@ -626,4 +626,13 @@ describe('A LIST ARGUMENT AND A LIST IN A DEFINITE INTEGRAL', () => {
     expect([...alone.each()]).toHaveLength(101);
     expect(alone.at(100)?.toString()).toBe('500000');
   });
+
+  test('a collection with no computable elements is not an empty list', () => {
+    const ce = new ComputeEngine();
+    const linspace = ['Linspace', 'a', 1, 3];
+    for (const limits of ['a', ['Limits', 'a', 0, 1]])
+      expect(
+        ce.box(['Integrate', linspace, limits] as never).evaluate().operator
+      ).toBe('Integrate');
+  });
 });
