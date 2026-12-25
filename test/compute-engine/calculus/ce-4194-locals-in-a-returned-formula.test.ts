@@ -293,6 +293,26 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     }
   );
 
+  test.each([
+    // The witnesses, as written.
+    ['let r = 3\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
+    ['let w = 3\nD(0*w*x + sin(0)*w*x, x)', '0'],
+    // The value of the variable is not read, also when it is `NaN`.
+    ['let r = NaN\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
+    ['let r = 3\n[D(k*2.5*sin(r), r) for k in 0..1]', '[0,2.5 * cos(r)]'],
+    ['let r = 3\n[D(k*[r, r^2], r) for k in 0..1]', '[[0,0],[1,2r]]'],
+    ['let r = 3\nfunction f() { let k = 0; D(k*sin(r), r) }\nf()', '0'],
+    ['let w = 3\n[limit(k*w*x, x, 1) for k in 0..1]', '[0,w]'],
+    ['let r = 3\n[integrate(k*sin(r), r) for k in 0..1]', '[0,-cos(r)]'],
+    ['let w = 3\n[integrate(k*w*x, (x, 0, 1)) for k in 0..1]', '[0,1/2 * w]'],
+    ['let w = 3\nintegrate(exp(w*x), (x, 0, 1))', '-1 / w + e^w / w'],
+  ])(
+    'CE-4621: a product with 0 is 0 where a variable with a value is a symbol: %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
   test('CE-4357: a part that occurs many times is computed once', () => {
     const ce = new ComputeEngine();
     const cos = ce.box(['Cos', 'r']);

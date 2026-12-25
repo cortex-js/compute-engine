@@ -814,9 +814,14 @@ When an index or a local leaves its scope, each part of the value that the
 replacement changed is evaluated again, with the values of its remaining names
 hidden (`foldReplacedValue()`, `boxed-expression/replaced-formula.ts`):
 `[D(k*sin(r), r) for k in 0..1]` is `[0, cos(r)]`, not `[0cos(r), cos(r)]`, and
-the derivative `2r` stays `2r` when `r` has a value. A function literal, a lazy
-collection, a part with an effect and a part that holds a calculus operator or a
-solver with no closed form are not evaluated again.
+the derivative `2r` stays `2r` when `r` has a value. A product of 0 and a name
+whose value is hidden is `0`, as for a name with no value
+(`zeroProductReadsVariable()`, `boxed-expression/utils.ts`), so the list is
+`[0, cos(r)]` also when `r` has a value. The code that takes a limit keeps the
+product (`withZeroProductsKept()`), because it shows that the limit is 0 for a
+generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. A
+function literal, a lazy collection, a part with an effect and a part that holds
+a calculus operator or a solver with no closed form are not evaluated again.
 
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds

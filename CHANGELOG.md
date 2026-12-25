@@ -886,6 +886,17 @@
   called again** (CE-4595). After `let x = 5` and `function f(k) { k < x }`, once
   `HoldValues(f(1), x)` was computed, `f(1)` was `1 < x` and is now `True`.
 
+- **A derivative no longer shows a product with 0 when a variable in it has a
+  value** (CE-4621). After `let r = 3`, `[D(k*sin(r), r) for k in 0..1]` was
+  `[0cos(r),cos(r)]` and is now `[0,cos(r)]`, as it is when `r` has no value.
+  After `let w = 3`, `D(0*w*x + sin(0)*w*x, x)` was `0w` and is now `0`. The
+  value of the variable is not read, so the result can also be `0` after
+  `let w = NaN`. The same applies to `HoldValues(0*w)`, to a definite
+  integral, and to a limit in a list or a function where a loop index or a local
+  variable is 0: after `let w = 3`, `integrate(exp(w*x), (x, 0, 1))` was
+  `-(e^(0w)) / w + e^w / w` and is now `-1 / w + e^w / w`. Not fixed: after
+  `let w = 3`, `limit(w*t, t, 0)` is still `0w`.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

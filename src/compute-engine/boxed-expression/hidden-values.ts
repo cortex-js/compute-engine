@@ -124,6 +124,30 @@ export function withVisibleValues<T>(
   }
 }
 
+let zeroProductsKept = false;
+
+/** True while `withZeroProductsKept()` runs. */
+export function keepsZeroProducts(): boolean {
+  return zeroProductsKept;
+}
+
+/**
+ * Run `fn` with each product of 0 and a variable whose value is hidden kept as
+ * a product. Elsewhere the product is 0 (`zeroProductReadsVariable()` in
+ * `utils.ts`). The code that takes a limit reads the product as the sign that
+ * the limit is 0 for a generic value only: with `k := 0`,
+ * `t·ln(k)·sin(1/t)` has no limit at 0.
+ */
+export function withZeroProductsKept<T>(fn: () => T): T {
+  const outer = zeroProductsKept;
+  zeroProductsKept = true;
+  try {
+    return fn();
+  } finally {
+    zeroProductsKept = outer;
+  }
+}
+
 /** The shields that the running calls of `inFormulaCaller()` set aside. */
 const enclosingFormulas: ReadonlyArray<Shield>[] = [];
 

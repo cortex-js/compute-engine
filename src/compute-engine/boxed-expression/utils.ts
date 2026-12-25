@@ -2,6 +2,7 @@ import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import {
   hiddenVariableNames,
+  keepsZeroProducts,
   valueIsHidden,
   withHiddenValues,
   type ShieldMode,
@@ -3858,11 +3859,39 @@ export function declaredOperator(ce: ComputeEngine, name: string) {
  * name `Pi` finds the user variable, but `ce.Pi` is still bound to the
  * library constant π. So `ce.Pi.mul(0)` is `0`, and is not held as the
  * product `0·Pi`, whose MathJSON would box again with the user value.
+ *
+ * A variable whose value is hidden (`withValueShield()`) is counted:
+ * `simplify()` hides the values, and its folds must still find the variables.
  */
 export function hasAssignedVariable(expr: Expression): boolean {
   const ce = expr.engine;
   for (const name of expr.symbols) {
     if (isAssignedVariableName(ce, name) && !isBoundToConstant(expr, name))
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a product of 0 and `expr` keeps `expr` because of a variable with an
+ * assigned value: the variable can hold `NaN` or an infinity when the product
+ * is evaluated.
+ *
+ * This is {@link hasAssignedVariable} without the variables whose value is a
+ * hidden number (`withValueShield()`). Such a variable is a symbol with no
+ * value, and `0·x` is `0` for a symbol with no value: the derivative of
+ * `0·sin(r)` with respect to `r` is `0`, not `0·cos(r)`, also when the program
+ * gives `r` a value. It is counted while a limit is taken (`withZeroProductsKept()`).
+ */
+export function zeroProductReadsVariable(expr: Expression): boolean {
+  if (keepsZeroProducts()) return hasAssignedVariable(expr);
+  const ce = expr.engine;
+  for (const name of expr.symbols) {
+    if (
+      isAssignedVariableName(ce, name) &&
+      !isHiddenNumber(ce, name) &&
+      !isBoundToConstant(expr, name)
+    )
       return true;
   }
   return false;
@@ -3900,6 +3929,17 @@ export function assignedVariableNames(expr: Expression): string[] {
     if (isAssignedVariableName(ce, name)) names.push(name);
   }
   return names;
+}
+
+/** True when a value shield hides the value of the variable `name` of the
+ * current scope, and the type of the variable is a number that can be finite.
+ * With another type, a product of 0 and the variable is not the number 0: it is
+ * a tuple, a quantity, an error, or `NaN` for the type `infinity`. */
+function isHiddenNumber(ce: Expression['engine'], name: string): boolean {
+  const def = ce.lookupDefinition(name);
+  if (!isValueDef(def) || !valueIsHidden(def.value)) return false;
+  const type = def.value.type;
+  return type.matches('number') && !type.isDisjointFrom('complex');
 }
 
 function isAssignedVariableName(

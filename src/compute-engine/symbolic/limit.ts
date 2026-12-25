@@ -20,6 +20,7 @@ import {
   reduceTransformerHead,
   withValueShield,
 } from '../boxed-expression/utils.js';
+import { withZeroProductsKept } from '../boxed-expression/hidden-values.js';
 import { implicitCompile } from '../implicit-compile.js';
 import {
   callsOnlyPureLibraryOperators,
@@ -136,7 +137,9 @@ export function symbolicLimit(
   const ownsLHopitalBudget = lHopitalStepsLeft === undefined;
   if (ownsLHopitalBudget) lHopitalStepsLeft = MAX_LHOPITAL_STEPS;
   try {
-    return symbolicLimitUncached(body, x, point, dir, ce);
+    return withZeroProductsKept(() =>
+      symbolicLimitUncached(body, x, point, dir, ce)
+    );
   } finally {
     allowGenericParameters = savedGeneric;
     growthCache = savedCache;

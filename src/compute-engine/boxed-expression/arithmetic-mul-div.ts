@@ -38,7 +38,7 @@ import {
   isStoredAsDouble,
   machinePairBroadcast,
 } from './machine-broadcast.js';
-import { bignumPreferred, hasAssignedVariable } from './utils.js';
+import { bignumPreferred, zeroProductReadsVariable } from './utils.js';
 import {
   isLibraryOperator,
   libraryFn,
@@ -3323,7 +3323,7 @@ export function canonicalMultiply(
           (!nonNumeric.some(
             (x) => isNumber(x) && (x.isInfinity === true || x.isNaN === true)
           ) &&
-            nonNumeric.some((x) => hasAssignedVariable(x)))
+            nonNumeric.some((x) => zeroProductReadsVariable(x)))
         )
           return ce._fn(
             'Multiply',
@@ -4195,11 +4195,11 @@ function mulImpl(
   ) {
     // A factor with no finite value is kept beside the held factors:
     // `0·w·ln(∞·x)` is `NaN` for each value of `w`.
-    const held = xs.some((x) => !isNumber(x) && hasAssignedVariable(x))
+    const held = xs.some((x) => !isNumber(x) && zeroProductReadsVariable(x))
       ? xs.filter(
           (x) =>
             !isNumber(x) &&
-            (hasAssignedVariable(x) ||
+            (zeroProductReadsVariable(x) ||
               isNeverFinite(x) ||
               holdsErrorAtInfinity(x))
         )
