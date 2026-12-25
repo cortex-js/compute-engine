@@ -60,6 +60,16 @@ function pathEngine(n: number): ComputeEngine {
 }
 
 describe('the closed form of a D node is worked out once', () => {
+  test('a coefficient with a value, which the derivative hides (CE-4595)', () => {
+    const ce = new ComputeEngine();
+    ce.assign('c', 3);
+    const d = ce.box(['D', ['Multiply', 'c', ['Sin', 'u']], 'u']);
+    expect(attempts(() => d.evaluate())).toBe(1);
+    expect(attempts(() => d.evaluate())).toBe(0);
+    ce.assign('c', 4);
+    expect(attempts(() => d.evaluate())).toBe(1);
+  });
+
   test('the derivative of a path of 29 pieces, evaluated again', () => {
     const ce = pathEngine(29);
     const d = ce.box(['D', ['PointY', ['h', 'u']], 'u']);

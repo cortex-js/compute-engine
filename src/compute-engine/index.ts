@@ -1656,6 +1656,12 @@ export class ComputeEngine implements IComputeEngine {
           objectStoreEpoch: number;
           deps: unknown;
           results: Map<string, Expression>;
+          otherStates?: ReadonlyArray<{
+            worldVersion: number;
+            objectStoreEpoch: number;
+            deps: unknown;
+            results: Map<string, Expression>;
+          }>;
         }
       >
     | undefined = undefined;

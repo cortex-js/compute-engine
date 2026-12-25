@@ -225,6 +225,7 @@ import {
   listedBroadcastCells,
   listedBroadcastOperands,
   listedHostArguments,
+  listedStoredValues,
   producesKeyed,
   producesSet,
 } from '../boxed-expression/listed-element.js';
@@ -4793,6 +4794,51 @@ function operatorDefinitionOfHeldSymbol(
   if (!isSymbol(x)) return undefined;
   const def = ce.lookupDefinition(x.symbol);
   return def && 'operator' in def ? def.operator : undefined;
+}
+
+/**
+ * The value of a `HoldValues`, computed while its names are hidden, with a
+ * finite lazy collection (a comprehension, a `Map`) replaced by the list of its
+ * elements, as an element of a list literal is. The elements of a lazy
+ * collection are computed when they are read, so a read after the names are
+ * visible again would give them the values of the names.
+ *
+ * The result is `value` itself when it cannot be listed at every depth: a
+ * collection with no end, one with more than `ce.maxCollectionSize` elements,
+ * rows included, or one whose length or condition depends on a hidden name. A
+ * list with a view left in it would hold the names in some rows and their
+ * values in the others. A list whose elements have an effect is kept as it is
+ * listed: a read of `value` would make the effects again.
+ */
+function listedHeldValue(
+  ce: ComputeEngine,
+  value: Expression,
+  numericApproximation: boolean | undefined
+): Expression {
+  if (!value.isValid || !value.isLazyCollection) return value;
+  const [listed] = listedStoredValues(ce, [value], numericApproximation);
+  return holdsUnlistedView(listed) && isTransitivelyPure(value)
+    ? value
+    : listed;
+}
+
+/** Whether `e` is a lazy collection, or a literal that holds one at any depth.
+ * A range between numbers or constants does not count: it reads no name. */
+function holdsUnlistedView(e: Expression): boolean {
+  if (isDictionaryNode(e)) return e.values.some(holdsUnlistedView);
+  if (!isFunction(e)) return false;
+  if (e.isLazyCollection)
+    return !(
+      isFunction(e, 'Range') &&
+      e.ops.every((op) => isNumber(op) || op.isConstant)
+    );
+  if (
+    !isFunction(e, 'List') &&
+    !isFunction(e, 'Tuple') &&
+    !isFunction(e, 'Set')
+  )
+    return false;
+  return e._numericStore === undefined && e.ops.some(holdsUnlistedView);
 }
 
 /** The symbol names named by a `HoldValues` subset spec: a single symbol,
@@ -13876,9 +13922,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The names stay symbols in the value, also when the value is the
         // value of a block or a call that ends (`noteShieldedResult`).
         return noteShieldedResult(
-          withValueShield(ce, names, () =>
-            body.evaluate({ numericApproximation })
-          ),
+          withValueShield(ce, names, () => {
+            const value = body.evaluate({ numericApproximation });
+            return names.length === 0
+              ? value
+              : listedHeldValue(ce, value, numericApproximation);
+          }),
           names
         );
       },

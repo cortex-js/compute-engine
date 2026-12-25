@@ -27,6 +27,7 @@ import { bindingInContext, pointDefinition } from './binders.js';
 import { WalkUnitWrites } from '../binding-unit.js';
 import { pointVariableNames } from './binding-sites.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
+import { valueIsHidden } from './hidden-values.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
 import {
   accumulateObjectDeps,
@@ -142,6 +143,12 @@ interface ElementMemoDep {
    * value at fill time (`activationRecordOf()`): another evaluation of its
    * node holds another value. */
   record?: object;
+  /** Set when the value of `valueDef` was hidden at fill time
+   * (`withHiddenValues()`). A read of a hidden value finds none, and the write
+   * version of the definition does not move, so an answer computed while the
+   * value is hidden is valid only while it is hidden, and the other way
+   * round. */
+  hidden?: true;
   /** Set on an OPERATOR dependency — a walked user-lambda head, or a
    * FORWARD REFERENCE (the occurrence's pinned binding is a valueless
    * auto-declared value definition because the name was used before it was
@@ -475,9 +482,12 @@ function snapshotDeps(
   // evaluation of its node: the record read now is a dependency too.
   const from = expr.engine.context?.lexicalScope;
   if (deps !== undefined)
-    for (const d of deps)
-      if (d.valueDef !== undefined && isActivatedDefinition(d.valueDef))
+    for (const d of deps) {
+      if (d.valueDef === undefined) continue;
+      if (isActivatedDefinition(d.valueDef))
         d.record = activationRecordOf(d.valueDef, from);
+      if (valueIsHidden(d.valueDef)) d.hidden = true;
+    }
   return deps;
 }
 
@@ -1609,12 +1619,23 @@ export type MemoDeps = ElementMemoDep[];
  * `_semanticVersion` fast path), and the instance's resolution chain still
  * resolves the name to the same binding (shadowing declarations bump no
  * counter and touch no tracked definition, but change what a walk computes —
- * see `ElementMemoDep.resolved`). Callers must ALSO check their entry's
+ * see `ElementMemoDep.resolved`), and the value of the definition is hidden now
+ * if and only if it was hidden then (`ElementMemoDep.hidden`). Callers must ALSO check their entry's
  * `worldVersion` stamp against `ce._worldVersion`; that axis is not this
  * function's job.
  */
 export function memoDepsStillValid(expr: Expression, deps: MemoDeps): boolean {
   return memoDepsStillValidUnderChain(expr, deps);
+}
+
+/** Whether the snapshots `a` and `b` were taken while the same dependencies
+ * had their value hidden (`ElementMemoDep.hidden`). */
+export function sameHiddenDeps(a: MemoDeps, b: MemoDeps): boolean {
+  const hiddenIn = (deps: MemoDeps) =>
+    new Set(deps.filter((d) => d.hidden).map((d) => d.valueDef));
+  const x = hiddenIn(a);
+  const y = hiddenIn(b);
+  return x.size === y.size && [...x].every((def) => y.has(def));
 }
 
 function memoDepsStillValidUnderChain(
@@ -1625,6 +1646,11 @@ function memoDepsStillValidUnderChain(
   const depScope = depResolutionScope(expr);
   const from = ce.context?.lexicalScope;
   for (const d of deps) {
+    if (
+      d.valueDef !== undefined &&
+      valueIsHidden(d.valueDef) !== (d.hidden === true)
+    )
+      return false;
     if (
       d.valueDef !== undefined &&
       isActivatedDefinition(d.valueDef) &&

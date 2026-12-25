@@ -19,6 +19,12 @@
   `[integrate(j => k*j) for k in 1..2]` gave `int(j * k dj)` twice, and now gives
   `[int(j dj),int(2j dj)]`.
 
+- **A condition of a list inside `HoldValues` does not read the value of a held
+  variable** (CE-4595). It is not decided, as when the variable has no value.
+  After `let x = 5`, `HoldValues([k for k in 1..9 if k > x])` was `[6,7,8,9]` and
+  is now `[]`. To keep the value of `x`, name the variables to hold:
+  `HoldValues([k*y for k in 1..9 if k > x], y)`.
+
 - **The search for the next element of an endless list stops when it meets more
   than 1024 elements that the condition does not decide** (CE-4593), or more than
   `iterationLimit` when the engine has a limit. With `x` that has no value,
@@ -436,6 +442,18 @@
   `8.427777777777777`, the value for the real magnitude `15.17`, so the sum is
   equal to `q`. The same applies to a product, a quotient, a negation and a
   power of a complex temperature in `degF`.
+
+- **`HoldValues` of a list made by a comprehension or a `map` gives the list with
+  the variables, not with their values** (CE-4595). After `let x = 5`,
+  `HoldValues([x * k for k in 1..2])` was `[5,10]` and is now `[x,2x]`, as
+  `HoldValues([x, 2x])` is. The same applies to a call that returns such a list.
+  Not covered: a list with no end or with more than `maxCollectionSize`
+  elements, rows included, and a list or a range whose length depends on a held
+  variable, such as `HoldValues(1..x)` or a `takeWhile`.
+
+- **A function that was called inside `HoldValues` gives its value when it is
+  called again** (CE-4595). After `let x = 5` and `function f(k) { k < x }`, once
+  `HoldValues(f(1), x)` was computed, `f(1)` was `1 < x` and is now `True`.
 
 ## 0.237.0 _2026-12-24_
 

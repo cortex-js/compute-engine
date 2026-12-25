@@ -961,6 +961,10 @@ export interface IComputeEngine {
    * the element memo and `BoxedFunction._memoizedFacet`, which key on the
    * same axis. `deps` is the element memo's `MemoDeps`, typed opaquely here
    * to keep this interface free of that module.
+   *
+   * `otherStates` holds the records made while other values were hidden
+   * (`withHiddenValues()`): a function that calls itself both inside and
+   * outside the operand of a `D` or a `Limit` keeps the results of each side.
    * @internal */
   _applicationMemo:
     | WeakMap<
@@ -970,6 +974,12 @@ export interface IComputeEngine {
           objectStoreEpoch: number;
           deps: unknown;
           results: Map<string, Expression>;
+          otherStates?: ReadonlyArray<{
+            worldVersion: number;
+            objectStoreEpoch: number;
+            deps: unknown;
+            results: Map<string, Expression>;
+          }>;
         }
       >
     | undefined;

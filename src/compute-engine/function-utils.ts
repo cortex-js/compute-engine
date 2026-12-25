@@ -316,6 +316,7 @@ import {
 } from './boxed-expression/inferred-annotations.js';
 import {
   memoDepsStillValid,
+  sameHiddenDeps,
   snapshotMemoDeps,
   type MemoDeps,
 } from './boxed-expression/collection-element-memo.js';
@@ -16098,6 +16099,12 @@ function appliesLiteral(
  */
 export const MAX_APPLICATION_MEMO_RESULTS = 4096;
 
+/** How many records a function literal keeps for the states of the hidden
+ * values other than the last one (`ApplicationMemo.otherStates`). A recursion
+ * that hides `k` variables one at a time has up to `2^k` states: this keeps
+ * all of them for four variables. */
+const MAX_OTHER_STATES = 15;
+
 type ApplicationMemo = NonNullable<
   ReturnType<NonNullable<ComputeEngine['_applicationMemo']>['get']>
 >;
@@ -16107,7 +16114,8 @@ type ApplicationMemo = NonNullable<
  * world version, the object-store epoch and the dependency snapshot
  * (`memoDepsStillValid`). `undefined` when there is no record or a stamp
  * moved; the record is then stale in its entirety, because every result in
- * it was computed under the same stamps.
+ * it was computed under the same stamps. The snapshot includes which values
+ * were hidden, so the record can be one of `otherStates`.
  *
  * The WORLD axis, not the semantic one: a plain value write moves `semantic`
  * but not `world`, and a write the entries do not depend on must not empty
@@ -16130,14 +16138,12 @@ function validApplicationMemo(
   const memo = cacheOff('appmemo')
     ? undefined
     : ce._applicationMemo?.get(fnExpr);
-  if (
-    memo !== undefined &&
-    memo.worldVersion === ce._worldVersion &&
-    memo.objectStoreEpoch === ce._objectStoreEpoch &&
-    memoDepsStillValid(fnExpr, memo.deps as MemoDeps)
-  )
-    return memo;
-  return undefined;
+  if (memo === undefined) return undefined;
+  const isCurrent = (record: ApplicationMemo): boolean =>
+    record.worldVersion === ce._worldVersion &&
+    record.objectStoreEpoch === ce._objectStoreEpoch &&
+    memoDepsStillValid(fnExpr, record.deps as MemoDeps);
+  return isCurrent(memo) ? memo : memo.otherStates?.find(isCurrent);
 }
 
 /**
@@ -16160,11 +16166,24 @@ function applicationMemoForStore(
   if (memo === undefined) {
     const deps = snapshotMemoDeps(fnExpr);
     if (deps === undefined) return undefined;
+    // The new record replaces the one of the same hidden values.
+    const last = ce._applicationMemo.get(fnExpr);
+    const others = (
+      last === undefined ? [] : [last, ...(last.otherStates ?? [])]
+    ).filter(
+      (record) =>
+        record.worldVersion === ce._worldVersion &&
+        record.objectStoreEpoch === ce._objectStoreEpoch &&
+        !sameHiddenDeps(record.deps as MemoDeps, deps)
+    );
+    if (last !== undefined) last.otherStates = undefined;
     memo = {
       worldVersion: ce._worldVersion,
       objectStoreEpoch: ce._objectStoreEpoch,
       deps,
       results: new Map(),
+      otherStates:
+        others.length === 0 ? undefined : others.slice(0, MAX_OTHER_STATES),
     };
     ce._applicationMemo.set(fnExpr, memo);
   } else if (memo.results.size + 2 > MAX_APPLICATION_MEMO_RESULTS) {

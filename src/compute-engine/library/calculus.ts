@@ -8894,6 +8894,9 @@ const DERIVATIVE_RECORDS = new WeakMap<
  * `expression` itself when the differentiation declined. Otherwise
  * `undefined`. A hit hands the object dependencies of the record to the
  * enclosing cache-backed computations, as the other value memos do.
+ *
+ * Call it with the values hidden that the differentiation hides: the record
+ * is valid only while the same values are hidden.
  */
 function recordedDerivative(
   expression: Expression | undefined,
@@ -8903,11 +8906,15 @@ function recordedDerivative(
   const entry = DERIVATIVE_RECORDS.get(expression)?.[numeric ? 1 : 0];
   if (entry === undefined) return undefined;
   const ce = expression.engine;
+  // Read the values that the snapshot of `withDerivativeMemo()` read.
+  const isValid = () => memoDepsStillValid(expression, entry.deps);
+  const depsStillValid = () =>
+    entry.readsHiddenValue ? inFormulaCaller(isValid) : isValid();
   if (
     ce._atTransientConfiguration ||
     entry.worldVersion !== ce._worldVersion ||
     entry.factsHidden !== ce._factsHidden() ||
-    !memoDepsStillValid(expression, entry.deps) ||
+    !depsStillValid() ||
     !variableStampsValid(entry.variables) ||
     !objectDepsValid(entry.objectDeps)
   )
@@ -11541,9 +11548,14 @@ volumes
           // changed (see `withDerivativeMemo`): a derivative with no closed
           // form is its own node, and a closed form is the recorded one,
           // re-bound below as a new result is.
-          const recorded = recordedDerivative(
-            expression,
-            numericApproximation === true
+          // A nested formula can read a coefficient in its caller. All
+          // variables of this derivative stay bound across that read.
+          const withHiddenNames = <T>(fn: () => T): T =>
+            withValueShield(ce, diffVars, () =>
+              withValueShield(ce, names, fn, 'formula')
+            );
+          const recorded = withHiddenNames(() =>
+            recordedDerivative(expression, numericApproximation === true)
           );
           // A handler called with no `expression` has no record: `recorded`
           // is then `undefined`, and so is `expression`.
@@ -11629,13 +11641,7 @@ volumes
               }
             );
           // The memo's purity check must see the same values as the formula.
-          const result =
-            recorded ??
-            // A nested formula can read a coefficient in its caller. All
-            // variables of this derivative stay bound across that read.
-            withValueShield(ce, diffVars, () =>
-              withValueShield(ce, names, calculate, 'formula')
-            );
+          const result = recorded ?? withHiddenNames(calculate);
           // The memo recorded the decline: the node is its value.
           if (result === expression) return result;
 
