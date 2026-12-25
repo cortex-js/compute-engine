@@ -1,6 +1,6 @@
 # Internal Architecture Status
 
-Last updated: 2026-12-23.
+Last updated: 2026-12-24.
 
 This report records the internal and architectural history that remains useful
 after an implementation initiative is complete. It is not a user-facing
@@ -44,6 +44,18 @@ moved from eleven copies to one function, `checkEffectContract()`
 [EFFECTS-MODEL.md](EFFECTS-MODEL.md), "Definition-annotation check", and
 `effect-contract-routes.test.ts` has the outcome of 680 cases: seventeen ways to
 define a function, five contracts and eight bodies.
+
+### Facts of the lazy views — complete
+
+In December 2026 the facts of the lazy views moved from fifteen lists of operator
+names to the definition of each view (`ViewFacts`). Two lists disagreed on `ChunkBy`,
+and no list said that a read of one position of a `Scan` walks it from its start: the
+views over them mixed the elements of several walks (CE-4786). Listing the source
+first in every view was measured and not done: it applied the callbacks 37,296 times
+over the test programs, where one walk in order applies them 23,159 times and the old
+code 35,231 times. `callsCallbackOnRead` stays apart from `ViewFacts.callback`, because
+a comprehension applies its body when it is read but its value is a table that a
+module can export. The rules are in [COLLECTIONS-MODEL.md](COLLECTIONS-MODEL.md).
 
 ### Compiler capability record — complete
 

@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { rewriteEmitter } from './machine-rewrite.js';
 import { symbolicProvider } from './machine-symbolic.js';
 import { boundedReduction, prefixPlans, prefixes } from './machine-prefix.js';
 import type { ScalarCatalog } from './machine-catalog.js';
@@ -121,9 +122,13 @@ export function lowerMachineProgram(
   const { formulas, analytic } = plan;
   const materialized = formulas.materialized;
   if (host && materialized) fail(materialized.firstInput);
-  const core = host
-    ? undefined
-    : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
+  const rewrite =
+    formulas.rewrite && rewriteEmitter(formulas.rewrite, plan.kernels);
+  if (rewrite && (host || names.length)) fail(statements[0]);
+  const core =
+    host || rewrite
+      ? undefined
+      : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
@@ -354,6 +359,12 @@ export function lowerMachineProgram(
         continue;
       const binding = plan.bindings[index];
       if (
+        rewrite &&
+        binding.form === 'parameter' &&
+        operator(binding.owner) === 'Program'
+      )
+        continue;
+      if (
         !env.has(index) &&
         !(binding.form === 'type' && env.has(binding.name))
       )
@@ -388,6 +399,7 @@ export function lowerMachineProgram(
       : '';
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
     const slice =
+      !rewrite &&
       operator(value) === 'Block' &&
       !words?.parents.has(value) &&
       numericalSlice(engine, plan, value, local, host, selection);
@@ -404,7 +416,10 @@ export function lowerMachineProgram(
         code +
         '}finally{H.leave();}'
       : tests + code;
-    return 'function ' + name + '(' + args.join(',') + '){' + bodyCode + '}';
+    const scoped = formulas.rewrite?.scoped.has(node)
+      ? 'return R.q.scope(()=>{' + bodyCode + '});'
+      : bodyCode;
+    return 'function ' + name + '(' + args.join(',') + '){' + scoped + '}';
   }
 
   function condition(node: Node, env: Scope) {
@@ -421,7 +436,7 @@ export function lowerMachineProgram(
         head === 'IsTrue' ||
         head === 'IsMissing' ||
         head === 'IsError' ||
-        (relations.has(head) && sites.scalar.has(node)))
+        (!rewrite && relations.has(head) && sites.scalar.has(node)))
     )
       return code;
     return 'R.condition(' + code + ')';
@@ -510,34 +525,53 @@ export function lowerMachineProgram(
     let code = asStatement
       ? '{const ' + v + '=' + expr(subject, env) + ';'
       : '((' + v + ')=>{';
-    const captures = materialized?.patterns.size ? fresh() : undefined;
+    const captures =
+      rewrite || materialized?.patterns.size ? fresh() : undefined;
     if (captures) code += 'let ' + captures + ';';
     for (const c of cases) {
       if (operator(c) !== 'MatchCase') return fail(c);
       const [pattern, ...parts] = operands(c);
       // Each matching alternative runs its guard in source order.
       const arms =
-        operator(pattern) === 'Alternatives' && parts.length === 2
+        operator(pattern) === 'Alternatives' && (parts.length === 2 || rewrite)
           ? operands(pattern)
           : [pattern];
       for (const p of arms) {
         const local = new Map(env);
         let conditions: string[];
-        if (captures && materialized?.patterns.has(p)) {
-          const names = operands(p).map((x) => symbol(x)!);
-          for (const part of operands(p)) {
-            const k = symbol(part)!;
-            const name = k.replace(/^_+/, '');
-            if (name)
-              local.set(key(part, name), captures + '[' + quote(k) + ']');
-          }
+        const quoted =
+          rewrite &&
+          operator(p) &&
+          !['List', 'Tuple', 'Pin', 'Range'].includes(operator(p));
+        if (captures && (quoted || materialized?.patterns.has(p))) {
+          const bind = (part: Node) => {
+            const k = symbol(part);
+            if (k?.startsWith('_')) {
+              const name = k.replace(/^_+/, '');
+              const ref = captures + '[' + quote(k) + ']';
+              if (name) {
+                if (quoted && k.startsWith('__'))
+                  fail(part, 'Cannot export a named sequence capture.');
+                local.set(key(part, name), ref);
+                if (quoted) local.set(name, ref);
+              }
+            }
+            operands(part).forEach(bind);
+          };
+          bind(p);
+          const service = quoted ? 'R.q' : 'R.sym';
+          const data = quoted
+            ? rewrite.emit(p, (x) => expr(x, env), true)
+            : JSON.stringify([operator(p), ...operands(p).map(symbol)]);
           conditions = [
             '(' +
               captures +
-              '=R.sym.match(' +
+              '=' +
+              service +
+              '.match(' +
               v +
               ',' +
-              JSON.stringify([operator(p), ...names]) +
+              data +
               '))!==null',
           ];
         } else
@@ -725,6 +759,29 @@ export function lowerMachineProgram(
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
+    if (rewrite && formulas.rewrite) {
+      const held = formulas.rewrite.syntax;
+      const [a] = operands(node);
+      if (plan.kernels.op(node) === 'Head' && held.has(plan.kernels.id(a)))
+        return env.get(plan.kernels.id(a)) + '.head()';
+      if (
+        operator(node) === 'List' &&
+        operands(node).length === 1 &&
+        plan.kernels.op(a) === 'Tail'
+      ) {
+        const [target] = operands(a);
+        if (held.has(plan.kernels.id(target)))
+          return env.get(plan.kernels.id(target)) + '.tail()';
+      }
+      if (symbol(node) && held.has(plan.kernels.id(node)))
+        return env.get(plan.kernels.id(node)) + '.read()';
+    }
+    const rewritten = rewrite?.emit(node, (x) => expr(x, env), false, env);
+    if (rewritten !== undefined) {
+      if (operator(node))
+        selection?.record(node, 'injected-core', { name: operator(node) });
+      return rewritten;
+    }
     const operation = materialized?.operation(node);
     if (operation) {
       const provider = 'R.sym';
@@ -919,6 +976,7 @@ export function lowerMachineProgram(
         : code;
     }
     const slice =
+      !rewrite &&
       !words?.parents.has(node) &&
       numericalSlice(engine, plan, node, env, host, selection);
     if (slice) return slice;
@@ -958,6 +1016,11 @@ export function lowerMachineProgram(
             return fail(x);
           return value;
         });
+      }
+      const params = formulas.rewrite?.held.get(plan.kernels.id(node));
+      if (rewrite && params) {
+        const held = actual.map((x, i) => rewrite.argument(params[i], x, read));
+        return env.get(key(node, head)) + '(' + held.join(',') + ')';
       }
       return (
         env.get(key(node, head)) + '(' + actual.map(argument).join(',') + ')'
@@ -2112,7 +2175,11 @@ export function lowerMachineProgram(
         if (
           attributes &&
           operands(attributes).some(
-            (pair) => symbol(operands(pair)[0]) !== 'description'
+            (pair) =>
+              symbol(operands(pair)[0]) !== 'description' &&
+              !(
+                rewrite && ['hold', 'bind'].includes(symbol(operands(pair)[0])!)
+              )
           )
         )
           fail(attributes, 'Cannot preserve these function attributes.');
@@ -2236,7 +2303,11 @@ export function lowerMachineProgram(
     return code.join('\n');
   }
 
-  const code = prelude.join('\n') + '\n' + block(statements, globals, true);
+  const body = block(statements, globals, true);
+  const code =
+    prelude.join('\n') +
+    '\n' +
+    (rewrite ? 'return R.q.exit((()=>{' + body + '})());' : body);
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
     ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
@@ -2254,6 +2325,7 @@ export function lowerMachineProgram(
     scalarSites,
     runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
+      q: rewrite && symbolicProvider(new Map(), new Map()).rewrite(),
       sym:
         materialized &&
         symbolicProvider(materialized.coordinates, materialized.services),

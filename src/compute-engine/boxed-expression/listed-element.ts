@@ -13,7 +13,7 @@ import { isDebugHookFailure } from '../../common/debug-hook.js';
 import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 import {
   collectionSourceOperands,
-  countBeforeListing,
+  isWalkedInOrder,
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
   isWalkableFiniteCollection,
@@ -497,11 +497,10 @@ function sourceLeavesOutUndecided(x: Expression): boolean {
     case 'Rest': {
       const source = symbolValue(x.op1);
       return (
-        source.isLazyCollection &&
         leavesOutUndecidedElements(source) &&
-        // Last: the count of a source that is not in the table (`Zip`) can
-        // apply a callback.
-        countBeforeListing(source) === undefined
+        // Last: the count of a source that is not in the table can apply a
+        // callback.
+        isWalkedInOrder(source)
       );
     }
     // The other operands of `Append` are elements.

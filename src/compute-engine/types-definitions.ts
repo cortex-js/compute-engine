@@ -1905,6 +1905,13 @@ export interface ViewFacts {
    * - absent: in another way (`Map`, `Range`). */
   count?: 'walk' | 'source';
 
+  /** A read of one position walks the view from its start, but a read of its
+   * count makes no walk: the count of a `Scan` is the one of its source, an
+   * `Iterate` is endless, and the count of a `FlatMap` is unknown when its
+   * source is not empty. A reader of several elements uses one walk
+   * (`isReadByOneWalk()`, `collection-utils.ts`). */
+  positionWalks?: true;
+
   /** The view has at most the elements of its first operand. */
   atMostSource?: true;
 
@@ -1913,6 +1920,12 @@ export interface ViewFacts {
    * that operand (`Reverse` reads it from the end). Absent for a view that
    * reads its sources in order. */
   reads?: 'position' | 'from-count';
+
+  /** The walk of the view reads its source in another order than the walk of
+   * the source (`Reverse`, a rotation), so a source that must be read by one
+   * walk (`isReadByOneWalk()`) is listed first. Any other view walks such a
+   * source in order. */
+  outOfOrder?: true;
 
   /** The operands that decide the kind of the view (a list, a set, a
    * dictionary): the first one, or all but the first one, a callback. Absent
@@ -2099,6 +2112,10 @@ export interface BaseCollectionHandlers {
    * Leave it off an operator that calls its function operand when it is
    * evaluated (`Reduce`, `Sort`), and off an operator with no function
    * operand.
+   *
+   * It is not the same fact as `ViewFacts.callback`. A comprehension applies
+   * its body when it is read, but its value is a table, which a module can
+   * export (`epsil/modules.ts`): it states `callback` and not this flag.
    *
    * Default: `false`
    */

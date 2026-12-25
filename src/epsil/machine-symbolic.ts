@@ -1,3 +1,4 @@
+import { inspection, rewriteService } from './machine-rewrite-service.js';
 import { totalDegree } from '../compute-engine/boxed-expression/polynomial-degree.js';
 import {
   symbolicService,
@@ -246,31 +247,13 @@ export function symbolicProvider(
       held
     );
   }
+  const inspect = inspection(
+    box,
+    (head) => handle(ce.symbol(head), 0),
+    (v, x, capture) => result(v, boundOf(x), capture)
+  );
   function match(value: unknown, pattern: [string, ...string[]]) {
-    const captures = box(value).match(ce.box(pattern, { form: 'raw' }));
-    if (!captures) return null;
-    return Object.fromEntries(
-      Object.entries(captures).map(([name, v]) => [
-        name,
-        result(v, boundOf(value), true),
-      ])
-    );
-  }
-  function name(head: string) {
-    return handle(ce.symbol(head), 0);
-  }
-
-  function Head(value: unknown) {
-    return name(box(value).operator);
-  }
-
-  function Tail(value: unknown) {
-    const expr = box(value);
-    // The surrounding list contains Nothing for an atom. A Sequence
-    // contributes its individual operands instead.
-    return isFunction(expr)
-      ? expr.ops.map((v) => result(v, boundOf(value)))
-      : [null];
+    return inspect.match(value, ce.box(pattern, { form: 'raw' }));
   }
 
   function Apply(head: unknown, ...args: unknown[]) {
@@ -342,6 +325,7 @@ export function symbolicProvider(
       : convert(answer);
   }
   return {
+    rewrite: () => rewriteService(ce, box, handle),
     variables,
     solve,
     rule,
@@ -349,10 +333,8 @@ export function symbolicProvider(
     replace,
     apply,
     substitute,
+    ...inspect,
     match,
-    name,
-    Head,
-    Tail,
     Apply,
     native,
   };

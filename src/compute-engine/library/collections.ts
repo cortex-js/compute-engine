@@ -168,6 +168,8 @@ import {
   walkedElements,
   countBeforeListing,
   impureCountIsReadByWalk,
+  isReadByOneWalk,
+  isWalkedInOrder,
   countWalkEvaluatesElements,
   listedByOneWalk,
   uncountedCollectionCount,
@@ -5487,6 +5489,25 @@ function walkOfListedSource(
     return { next: () => ({ value: undefined, done: true }) };
   }
   return listed.each();
+}
+
+/**
+ * The elements of the finite source `xs` for an eager handler that makes its
+ * result from all of them (`SlidingWindow`, `Partition`), or `undefined` when
+ * the handler must leave `xs` to its lazy `collection` handlers: `xs` has no
+ * count, or more than `MAX_SIZE_EAGER_COLLECTION` elements.
+ *
+ * The count of a source that a walk reads and that is not pure
+ * (`impureCountIsReadByWalk()`) is not read, because it applies the callbacks
+ * once more: `slidingWindow(takeWhile(xs, keep), 2)` was `[]` when `keep`
+ * counted its calls. Such a source is listed by one walk, whatever its
+ * length, within `maxCollectionSize` elements, as in `eagerElementsOf()`.
+ */
+export function eagerSourceElements(xs: Expression): Expression[] | undefined {
+  if (impureCountIsReadByWalk(xs)) return listedByOneWalk(xs);
+  const size = xs.count;
+  if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION) return undefined;
+  return Array.from(xs.each()) as Expression[];
 }
 
 /**
@@ -18969,7 +18990,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return engine._fn('Scan', [collection, fn]);
       }),
     collection: refusingUnindexedSource({
-      view: { callback: true, sources: 'first' },
+      view: { callback: true, sources: 'first', positionWalks: true },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -19622,7 +19643,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       );
     },
     collection: {
-      view: { callback: true, count: 'walk' },
+      view: { callback: true, count: 'walk', positionWalks: true },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -23177,7 +23198,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     ],
     collection: refusingUnindexedSource({
-      view: { count: 'source', atMostSource: true, reads: 'from-count' },
+      view: {
+        count: 'source',
+        atMostSource: true,
+        reads: 'from-count',
+        outOfOrder: true,
+      },
       isCollection: (expr) =>
         isFunction(expr) && !isOrderingType(expr.op1.type.type),
       isEnumerable: enumerableFromSmallSource,
@@ -23843,7 +23869,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     },
     collection: refusingUnindexedSource({
-      view: { count: 'source', atMostSource: true, reads: 'from-count' },
+      view: {
+        count: 'source',
+        atMostSource: true,
+        reads: 'from-count',
+        outOfOrder: true,
+      },
       isEnumerable: enumerableFromSmallSource,
       isLazy: (_expr) => true,
       // A rotation is a permutation, so length/emptiness/finiteness are
@@ -23928,7 +23959,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     },
     collection: refusingUnindexedSource({
-      view: { count: 'source', atMostSource: true, reads: 'from-count' },
+      view: {
+        count: 'source',
+        atMostSource: true,
+        reads: 'from-count',
+        outOfOrder: true,
+      },
       isEnumerable: enumerableFromSmallSource,
       isLazy: (_expr) => true,
       // See `RotateLeft`: knowable, but suppressed while `at`/`iterator`
@@ -26322,7 +26358,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       { kind: 'value' },
     ],
     collection: {
-      view: { callback: true, count: 'walk' },
+      view: { callback: true, count: 'walk', positionWalks: true },
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
       elementMemo: true,
@@ -34331,10 +34367,8 @@ function* partitionWalk(
     // first (`listedReaderOperands()`, `boxed-function.ts`).
     if (route !== undefined && facetsApplyAsyncOnlyOperator(xs))
       return undefined;
-    const size = xs.count;
-    if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
-      return undefined;
-    const all = Array.from(xs.each()) as Expression[];
+    const all = eagerSourceElements(xs);
+    if (all === undefined) return undefined;
     const result: Expression[] = [];
 
     // Every inner run below is emitted through `innerRun`, which makes it a
@@ -34464,8 +34498,13 @@ function* chunkByWalk(
   // operator with only an `evaluateAsync` handler is not read: it would
   // apply that operator synchronously. The view is served lazily then.
   if (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) return undefined;
-  const size = xs.count;
-  if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION) return undefined;
+  // The count is not read when it would apply the callbacks of the source
+  // once more (`eagerSourceElements()`).
+  if (!impureCountIsReadByWalk(xs)) {
+    const size = xs.count;
+    if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
+      return undefined;
+  }
   const f = applicable(fn);
   if (!f) return undefined;
 
@@ -35780,13 +35819,17 @@ function negativeCountWalkOfImpureSource(
 
 /** Walk the source elements selected by {@link negativeCountWindow}, on
  * `route` (see `CallbackRoute`): on the asynchronous route each element is
- * read with the read by position of the source (`atSteps`). */
+ * read with the read by position of the source (`atSteps`). A source that
+ * must be read by one walk (`isReadByOneWalk()`, a `Scan`) is walked in
+ * order. */
 function windowCells(
   xs: Expression,
   window: { start: number; length: number } | undefined,
   route: CallbackRoute
 ): ElementSteps {
   if (window === undefined) return noSteps();
+  if (route === undefined && isReadByOneWalk(xs))
+    return walkAfter(xs, window.start - 1, window.start - 1 + window.length);
   return (function* () {
     for (let i = 0; i < window.length; i++) {
       const value =
@@ -35888,10 +35931,26 @@ function countByWalk(
  * not known can be cycled too (its first walk can be infinite, and the cycle
  * is then the source). A source with an element memo (`FlatMap`) serves the
  * later walks from the memo, so its callback is not applied again.
+ *
+ * With `once`, the elements of the first walk are kept, and the later cycles
+ * read them, so each cycle gives the same elements also when the callback of
+ * the source changes a variable (`isReadByOneWalk()`). A source of more than
+ * `maxCollectionSize` elements is walked again at each cycle, and nothing is
+ * kept when the source is known to be longer than that.
  */
-function cycleWalk(source: Expression, route: CallbackRoute): ElementSteps {
-  const open = (): ElementSteps =>
-    route === undefined ? source.each() : eachSteps(source, route);
+function cycleWalk(
+  source: Expression,
+  route: CallbackRoute,
+  once = false
+): ElementSteps {
+  let kept: Expression[] | undefined = once ? [] : undefined;
+  let complete = false;
+  const cap = source.engine.maxCollectionSize;
+  const open = (): ElementSteps => {
+    if (complete && kept !== undefined)
+      return kept[Symbol.iterator]() as Iterator<Expression, undefined>;
+    return route === undefined ? source.each() : eachSteps(source, route);
+  };
   // The synchronous iterator opens its source when it is made. The walk
   // opens it at its first step, so that a walk closed before its first
   // step leaves no source open (rule 6 of the spec).
@@ -35918,6 +35977,7 @@ function cycleWalk(source: Expression, route: CallbackRoute): ElementSteps {
               ? (walk.next() as IteratorResult<Expression, undefined>)
               : yield* pull();
           if (step.done && yielded) {
+            complete = true;
             walk = open();
             yielded = false;
             step =
@@ -35948,6 +36008,10 @@ function cycleWalk(source: Expression, route: CallbackRoute): ElementSteps {
           return undefined;
         }
         yielded = true;
+        if (!complete && kept !== undefined) {
+          if (kept.length < cap) kept.push(step.value);
+          else kept = undefined;
+        }
         yield step.value;
       }
     } finally {
@@ -36058,7 +36122,7 @@ function takeCells(
   const xs = expr.op1;
   if (
     (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) ||
-    (countBeforeListing(xs) === undefined && xs.isLazyCollection === true)
+    isWalkedInOrder(xs)
   ) {
     // The synchronous iterator opens its source when it is made. The walk
     // opens it at its first step, so that a walk closed before its first
@@ -36194,8 +36258,7 @@ function dropCells(
     if (n === 0) return xs.each();
     // A lazy source whose count is read by a walk (a `Filter`) or that has
     // no count is walked once, in order, as in `takeCells`.
-    if (countBeforeListing(xs) === undefined && xs.isLazyCollection === true)
-      return walkAfter(xs, n);
+    if (isWalkedInOrder(xs)) return walkAfter(xs, n);
   } else if (n === 0 || facetsApplyAsyncOnlyOperator(xs)) {
     return (function* () {
       // Opened at the first step: see `takeCells`.
@@ -36322,12 +36385,7 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const op1 = expr.op1;
   // A lazy source whose count is read by a walk (a `Filter`) or that has no
   // count is walked once, in order (`walkAfter()`).
-  if (
-    route === undefined &&
-    op1.isLazyCollection === true &&
-    countBeforeListing(op1) === undefined
-  )
-    return walkAfter(op1, 1);
+  if (route === undefined && isWalkedInOrder(op1)) return walkAfter(op1, 1);
   // The count of the `count` handler: an empty eager source
   // (`Characters("")`) ends the walk with no missed element.
   const count = viewSourceCount(op1);
@@ -36418,6 +36476,8 @@ function mostCells(expr: Expression, route: CallbackRoute): ElementSteps {
   }
   if (l <= 1) return noSteps();
   const last = l - 1;
+  if (route === undefined && isReadByOneWalk(op1))
+    return walkAfter(op1, 0, last);
   return (function* () {
     for (let index = 1; index <= last; index++) {
       // A read that misses (`atSteps()` on a walk that missed) ends the walk.
@@ -36472,6 +36532,8 @@ function sliceCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (!bounds || !isFunction(expr)) return noSteps();
   const op1 = expr.op1;
   const last = bounds.end; // May be Infinity: an unbounded tail streams.
+  if (route === undefined && isReadByOneWalk(op1))
+    return walkAfter(op1, bounds.start - 1, last);
   return (function* () {
     for (let index = bounds.start; index <= last; index++) {
       const value =
@@ -36702,12 +36764,21 @@ function* differencesAtSteps(
  * The elements of the `Cycle` `expr` on `route` (see `CallbackRoute`): the
  * synchronous iterator, and the asynchronous walk (the `walkSteps`
  * handler), where the source is read with its own read by position
- * (`atSteps`), or with its own walk when its count is not known
- * (`cycleWalk`).
+ * (`atSteps`), or with its own walk when its count is not known, or when
+ * it must be read by one walk (`cycleWalk`).
  */
 function cycleCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (!isFunction(expr)) return noSteps();
   const op1 = expr.op1;
+  // Before the count is read: that read can be a walk of the source.
+  if (route === undefined && isReadByOneWalk(op1)) {
+    // Keep nothing of a source that is known to be endless or too long. A
+    // `TakeWhile` over an endless source can end, and is kept.
+    const tooLong =
+      op1.isFiniteCollection === false ||
+      (countBeforeListing(op1) ?? 0) > expr.engine.maxCollectionSize;
+    return cycleWalk(op1, route, !tooLong);
+  }
   const count = op1.count;
   // A source count that is not a safe integer (a `bigint`) is larger than
   // every index this walk can reach, so the walk never wraps around: it

@@ -165,11 +165,13 @@ export function isBoundWithFailedCells(expr: Expression): boolean {
 const CELL_COUNT_OPERATORS = new Set(['Length', 'Count', 'IsEmpty']);
 
 /**
- * Collection views that keep or drop cells by their position, never by their
- * value: the number of cells of the view does not depend on the value of a
- * failed cell. A view that compares cells to get its cells (`Dedup`, `Union`,
+ * Whether `x` is a collection view that keeps or drops cells by their
+ * position, never by their value: the number of cells of the view does not
+ * depend on the value of a failed cell. It is so for a `Join`, a `Map`, and a
+ * view whose count follows from the count of its source (`ViewFacts.count`:
+ * `Take`, `Reverse`, `Insert`). A view that compares cells to get its cells (`Dedup`, `Union`,
  * `Intersection`, `Difference`, `Sort`, …) or applies a predicate to them
- * (`Filter`) is not in this set: over a failed cell, its count, and so the
+ * (`Filter`) is not one: over a failed cell, its count, and so the
  * value of `Length` over it, can be the error of that cell.
  *
  * `Map` keeps one cell for each cell of a list, but a `Map` over a set
@@ -177,21 +179,20 @@ const CELL_COUNT_OPERATORS = new Set(['Length', 'Count', 'IsEmpty']);
  * `Map` is accepted only when the literals under it are lists
  * (`countsCellsWithoutValues()`).
  */
-const POSITIONAL_VIEW_OPERATORS = new Set([
-  'Rest',
-  'Most',
-  'Reverse',
-  'Take',
-  'Drop',
-  'Join',
-  'Map',
-]);
+function isPositionalView(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  return (
+    x.operator === 'Join' ||
+    x.operator === 'Map' ||
+    x.operatorDefinition?.collection?.view?.count === 'source'
+  );
+}
 
 /**
  * True when the number of cells of the collection value `expr` does not
  * depend on the value of a failed cell: `expr` is valid, or a `List` or
- * `Set` literal, or a view of `POSITIONAL_VIEW_OPERATORS` whose operands are
- * such values. When `listsOnly` is true, a `Set` literal gives `false`.
+ * `Set` literal, or a view (`isPositionalView()`) whose operands are such
+ * values. When `listsOnly` is true, a `Set` literal gives `false`.
  */
 function countsCellsWithoutValues(
   expr: Expression,
@@ -200,8 +201,7 @@ function countsCellsWithoutValues(
   if (expr.isValid) return true;
   if (isIterableWithFailedCells(expr))
     return !listsOnly || expr.operator === 'List';
-  if (!isFunction(expr) || !POSITIONAL_VIEW_OPERATORS.has(expr.operator))
-    return false;
+  if (!isFunction(expr) || !isPositionalView(expr)) return false;
   const lists = listsOnly || expr.operator === 'Map';
   return expr.ops.every((op) => countsCellsWithoutValues(op, lists));
 }

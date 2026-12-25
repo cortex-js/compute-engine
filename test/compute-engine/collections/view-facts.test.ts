@@ -154,6 +154,13 @@ describe('THE FACTS OF THE LAZY VIEWS', () => {
       'Iterate',
     ]);
     expect(where((v) => !v.count && v.atMostSource)).toEqual([]);
+    // A read of one position walks these from their start, and a read of their
+    // count does not show it.
+    expect(where((v) => v.positionWalks)).toEqual([
+      'FlatMap',
+      'Iterate',
+      'Scan',
+    ]);
   });
 
   test('the views that read their source by position', () => {
@@ -162,6 +169,11 @@ describe('THE FACTS OF THE LAZY VIEWS', () => {
       'Insert',
       'Most',
       'ReplaceAt',
+      'Reverse',
+      'RotateLeft',
+      'RotateRight',
+    ]);
+    expect(where((v) => v.outOfOrder)).toEqual([
       'Reverse',
       'RotateLeft',
       'RotateRight',
