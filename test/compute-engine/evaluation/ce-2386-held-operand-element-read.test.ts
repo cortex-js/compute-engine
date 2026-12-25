@@ -136,7 +136,12 @@ describe('CE-2386: a held operand that reads an element', () => {
         ],
         999,
       ];
-      expect(() => ce.box(read as any).evaluate()).toThrow();
+      expect(
+        ce
+          .box(read as any)
+          .evaluate()
+          .toString()
+      ).toBe('At(Comprehension(k^2, Element(k, Range(1, 1000))), 999)');
       expect(
         ce
           .box(['Expand', ['Multiply', 'x', read]] as any)

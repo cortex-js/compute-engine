@@ -848,4 +848,22 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a name with no value (C
     expect(read(['At', guarded(4), 3]).toString()).toBe('3');
     expect(read(['At', guarded(4), 5]).operator).toBe('At');
   });
+
+  test('an element of a finite comprehension that is after the limit is not absent', () => {
+    const ce = new ComputeEngine();
+    ce.iterationLimit = 100;
+    const squares = [
+      'Comprehension',
+      ['Power', 'k', 2],
+      ['Element', 'k', ['Range', 1, 1000]],
+    ];
+    const at = (index: number) =>
+      ce.box(['At', squares, index] as any).evaluate();
+    expect(at(5).json).toBe(25);
+    expect(at(450).operator).toBe('At');
+    ce.iterationLimit = 2000;
+    expect(at(450).json).toBe(202500);
+    // A position that the list does not have.
+    expect(at(1001).isNaN).toBe(true);
+  });
 });

@@ -622,12 +622,13 @@ describe('a local that holds a function, passed by name to a recursive call', ()
     expect(twice([['f', g]], ['f', 1, ['Function', 0, 'y']])).toEqual([7, 7]);
   });
 
-  test('a function of the top level passed by name is not frozen', () => {
+  test('a function of the top level passed by name keeps its definition', () => {
     // The callee has a parameter with the name of the argument, and
     // assigns another function to the global `q` (through `reset`) before
-    // it applies its parameter. The call reads the function that the
-    // global binding holds then (`docs/SCOPING-MODEL.md`, "Callable
-    // resolution"): only a local of the caller is replaced by its literal.
+    // it applies its parameter. The argument is evaluated before the call,
+    // and the value of the name of a function keeps the function of that
+    // moment (`docs/SCOPING-MODEL.md`, "Callable resolution"). The name `q`
+    // read after the call has the new function.
     const ce = new ComputeEngine();
     ce.assign('q', ce.box(['Function', 1, 'x']));
     ce.declare('reset', '() scope -> integer');
@@ -637,6 +638,7 @@ describe('a local that holds a function, passed by name to a recursive call', ()
     );
     ce.declare('use', '(function) scope -> integer');
     ce.assign('use', ce.box(['Function', ['Block', ['reset'], ['q', 0]], 'q']));
-    expect(ce.box(['use', 'q']).evaluate().json).toEqual(2);
+    expect(ce.box(['use', 'q']).evaluate().json).toEqual(1);
+    expect(ce.box(['q', 0]).evaluate().json).toEqual(2);
   });
 });

@@ -379,6 +379,33 @@ describe('CE-4599: A STORED FUNCTION, AFTER A NEW FUNCTION STATEMENT OR AN ASSIG
       expect(run(new ComputeEngine(), F + store, again, read)).toBe(value);
   });
 
+  // `Derivative` reads the function by its name: the name must resolve to the
+  // function that the value keeps.
+  test('Derivative of a stored function is that of the earlier function', () => {
+    const cube = 'function f(x: real) { x^3 }\n';
+    for (const again of [
+      'function f(x: real) { x^2 }',
+      'f = (x: real) => x^2',
+      'let f = (x: real) => x^2',
+    ]) {
+      const ce = new ComputeEngine();
+      run(ce, cube + 'let h = f\nlet hs = [f]', again);
+      expect(
+        run(ce, '[Derivative(h)(2), Derivative(h, 2)(2), Derivative(hs[1])(2)]')
+      ).toBe('[12,12,12]');
+      expect(run(ce, 'Derivative(f)(2)')).toBe('4');
+    }
+    const ce = new ComputeEngine();
+    run(
+      ce,
+      'function f(x: real, y: real) { x^2 * y }\nlet h = f',
+      'function f(x: real, y: real) { 7 * x * y }'
+    );
+    expect(
+      run(ce, '[Derivative(h, 1, 0)(3, 5), Derivative(f, 1, 0)(3, 5)]')
+    ).toBe('[30,35]');
+  });
+
   test('a stored function with several clauses', () => {
     const clauses =
       'function f(0) { 10 }\nfunction f(n: integer) { n }\nlet h = f';

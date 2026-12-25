@@ -9154,32 +9154,46 @@ function functionLiteralOf(
 }
 
 /**
- * The scope that the canonical symbol `op` reads its definition from
- * (`_resolutionScope()`), when the current scope gives its name another
- * definition: a scope pushed after `op` was boxed declares the name again.
+ * Run a function where the name of the canonical symbol `op` resolves to the
+ * definition that `op` reads, when the current scope gives the name another
+ * definition: a scope pushed after `op` was boxed declares the name again, or
+ * `op` is a function value whose name has a new function (after `let h = f`
+ * and a new `f`, the value of `h` is the name `f` with the earlier function).
+ *
+ * The function runs in the scope that `op` was bound in
+ * (`_resolutionScope()`). When that scope no longer holds the definition of a
+ * function value, the definition is lent to it (`withBorrowedBinding()`).
+ *
  * `undefined` when the current scope gives the name the definition that `op`
  * reads, for a parameter, a binder variable or a block local (each reads its
- * activation), and when the name does not resolve to that definition from
- * the scope either.
+ * activation), and for another symbol whose name does not resolve to that
+ * definition from its scope either.
  */
-function scopeOfShadowedFunction(
+function runnerForShadowedFunction(
   ce: ComputeEngine,
   op: Expression
-): Scope | undefined {
+): (<T>(fn: () => T) => T) | undefined {
   if (!isSymbol(op) || !op.isCanonical) return undefined;
   const occurrence = op as unknown as {
+    _isFunctionValue?: boolean;
     _readDefinition?(): BoxedDefinition | undefined;
     _resolutionScope?(): Scope | undefined;
   };
   const def = occurrence._readDefinition?.();
-  if (def === undefined || def === ce.lookupDefinition(op.symbol))
-    return undefined;
+  // The operator definitions are compared, not the binding records: a
+  // function value has a record of its own (`BoxedSymbol._asFunctionValue()`).
+  const resolves = () =>
+    definitionOf(ce.lookupDefinition(op.symbol)) === definitionOf(def);
+  if (def === undefined || resolves()) return undefined;
   const scope = occurrence._resolutionScope?.();
-  if (scope === undefined) return undefined;
   // Checked so that the evaluation in `scope` does not come back here.
-  return ce._inScope(scope, () => ce.lookupDefinition(op.symbol)) === def
-    ? scope
-    : undefined;
+  if (scope !== undefined && ce._inScope(scope, resolves))
+    return (fn) => ce._inScope(scope, fn);
+  if (occurrence._isFunctionValue !== true) return undefined;
+  return (fn) => {
+    const lent = () => withBorrowedBinding(ce, op.symbol, def, fn);
+    return scope === undefined ? lent() : ce._inScope(scope, lent);
+  };
 }
 
 /**
@@ -10374,17 +10388,18 @@ volumes
         // The steps below read the function by its name in the current scope
         // (its function literal, the application `f(_)` that `derivative()`
         // differentiates). When a scope pushed after the boxing declares the
-        // name again, they read that other function: `Derivative(d)` boxed
+        // name again, or when the name of a function value has a new
+        // function, they read that other function: `Derivative(d)` boxed
         // with `d := y ↦ y^3` gave the derivative of the `d` of the pushed
-        // scope. The node is evaluated again in the scope that the symbol
-        // reads its definition from, as the rest of the expression is. The
+        // scope. The node is evaluated again where the name resolves to the
+        // definition that the symbol reads (`runnerForShadowedFunction()`). The
         // node is made of the values of its operands, evaluated and checked
         // above: an order can read a local of the current evaluation (a block
         // local), which the home scope does not hold, and no operand is
         // evaluated twice.
-        const home = scopeOfShadowedFunction(ce, op);
-        if (home !== undefined)
-          return ce._inScope(home, () =>
+        const runWithFunction = runnerForShadowedFunction(ce, op);
+        if (runWithFunction !== undefined)
+          return runWithFunction(() =>
             ce._fn('Derivative', [op, ...orderValues]).evaluate()
           );
         // Each unit of order is one differentiation pass, and each pass keeps

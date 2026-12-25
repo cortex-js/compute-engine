@@ -234,6 +234,7 @@ import {
 import {
   incompleteWalkCount,
   noteFailedWalk,
+  noteIncompleteWalk,
 } from '../boxed-expression/incomplete-walks.js';
 import { admissionOf } from '../boxed-expression/value-membership.js';
 import {
@@ -10253,10 +10254,12 @@ function comprehensionCollectionHandlers(): CollectionHandlers {
           );
           return elements[index - 1];
         } catch (e) {
-          // The walk gave up before the element: the element is not known, as
-          // for a `Filter`, and the read stays unevaluated.
-          if (isIterationLimitCancellation(e)) return undefined;
-          throw e;
+          // The walk gave up before the element: the element is not known, and
+          // the read stays unevaluated. Without the note, a read of a finite
+          // comprehension would take the position for an absent one (`NaN`).
+          if (!isIterationLimitCancellation(e)) throw e;
+          noteIncompleteWalk();
+          return undefined;
         }
       }
       // Negative index (from the end) needs the length: decline unless the

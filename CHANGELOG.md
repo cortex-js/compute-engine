@@ -10,10 +10,11 @@
   not change, and neither does a list over a `takeWhile` with no effect that has
   at most `maxCollectionSize` elements.
 
-- **An element by position of an endless comprehension stays unevaluated when the
-  search for it reaches `iterationLimit`** (CE-4593), as for `Filter`. With the
-  default limit, `First` of `m` for `m` in `Range(1, PositiveInfinity)` with the
-  condition `m < 0` threw a `CancellationError`.
+- **An element by position of a comprehension stays unevaluated when the search
+  for it reaches `iterationLimit`** (CE-4593). With the default limit, `First` of
+  `m` for `m` in `Range(1, PositiveInfinity)` with the condition `m < 0` threw a
+  `CancellationError`. The same applies to an element of a finite comprehension
+  that is after the limit.
 
 ### Resolved Issues
 
@@ -106,8 +107,9 @@
   now `20`. The same applies to a function in a list (`let h = [f]`) and to a
   function made with it: with `function wrap(k) { (x: real) => k(x) * 10 }`,
   `let h = wrap(f)` keeps the earlier `f`, and `f = wrap(f)` is no longer a
-  recursion error. After the new `f`, `h == f` is `False`, because they are two
-  functions. In JavaScript, the value `ce.symbol('f').evaluate()` keeps its
+  recursion error. `Derivative(h)` is the derivative of the earlier `f`, also
+  after a later `let f`, where it was the derivative of the new one. After the
+  new `f`, `h == f` is `False`, because they are two functions. In JavaScript, the value `ce.symbol('f').evaluate()` keeps its
   function after `ce.assign('f', …)`, and the symbol `ce.symbol('f')` still
   gives the new one.
 
