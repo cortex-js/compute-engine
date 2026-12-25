@@ -15,7 +15,10 @@ import {
 } from './abstract-boxed-expression.js';
 
 import { Product } from './arithmetic-mul-div.js';
-import { getPolynomialCoefficients, polynomialDegree } from './polynomials.js';
+import {
+  polynomialDegree,
+  reducedPolynomialCoefficients,
+} from './polynomials.js';
 
 import { findUnivariateRoots } from './solve.js';
 
@@ -59,7 +62,7 @@ _setProduct(Product);
 _setCompile(
   (expr) => implicitCompile(expr.engine, expr, 'stochastic-equal') ?? {}
 );
-_setGetPolynomialCoefficients(getPolynomialCoefficients);
+_setGetPolynomialCoefficients(reducedPolynomialCoefficients);
 _setGetPolynomialDegree(polynomialDegree);
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);

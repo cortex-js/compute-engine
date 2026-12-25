@@ -26,8 +26,10 @@ test.each([
   ],
   ['coefficientList(expand((x-i)*(x+i)),x)', [1, 0, 1]],
   ['coefficientList((x+2)*(x-3),x)', [1, -1, -6]],
-  ['coefficientList(x-x,x)', [0, 0]],
+  ['coefficientList(x-x,x)', [0]],
   ['let p=x-x\ncoefficientList(p,x)', [0]],
+  // CE-4597: the leading terms cancel.
+  ['coefficientList((x+1)^2-x^2,x)', [2, 1]],
   ['let p=polynomial([1e-20,2,1],x)\ncoefficientList(p,x)', [1e-20, 2, 1]],
   ['let p=polynomial([1,2,1],x)\nisTrue(expand(p)==(x+1)^2)', false],
   ['let p=polynomial([1,2,1],x)\nisTrue(expand(p)==x^2+2*x+1)', true],

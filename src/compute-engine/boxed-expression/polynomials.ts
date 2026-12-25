@@ -53,6 +53,10 @@ function _getDegree(expr: Expression | undefined): number {
  * Get the degree of a polynomial in a specific variable.
  * Returns -1 if the expression is not a polynomial in the variable.
  *
+ * The degree is read from the form of the expression, with no expansion. It is
+ * an upper bound when the leading terms cancel or have the coefficient 0:
+ * `(x+1)^2 - x^2` gives 2. `reducedPolynomialDegree()` gives 1.
+ *
  * Examples:
  * - `polynomialDegree(x^3 + 2x + 1, 'x')` → 3
  * - `polynomialDegree(x*y + y^2, 'x')` → 1
@@ -497,6 +501,212 @@ function withCoefficients(
   if (coeffs !== null) return [expr, coeffs];
   const expanded = expandAll(expr);
   return [expanded, getPolynomialCoefficients(expanded, variable)];
+}
+
+/**
+ * True if the polynomial coefficient `coef` is known not to be 0. A symbol is
+ * not 0: it stands for any value.
+ *
+ * A sum or a call is computed at a few points, where each unknown is a
+ * different small integer: a value away from 0 at one of them shows that it is
+ * not 0 everywhere. Several points are needed because one can be a pole or a
+ * root (`a - 3`). `false` means that nothing is known.
+ */
+function isNonzeroCoefficient(coef: Expression): boolean {
+  if (!isFunction(coef)) return !coef.isSame(0) && coef.isNaN !== true;
+  if (
+    coef.operator === 'Negate' ||
+    coef.operator === 'Divide' ||
+    coef.operator === 'Power'
+  )
+    return isNonzeroCoefficient(coef.op1);
+  if (coef.operator === 'Multiply') return coef.ops.every(isNonzeroCoefficient);
+  if (!coef.isPure) return false;
+
+  const unknowns = coef.unknowns;
+  if (unknowns.length === 0) return isNonzeroAt(coef, {});
+  return [
+    [3, 2],
+    [11, 3],
+    [23, 5],
+  ].some(([start, step]) =>
+    isNonzeroAt(
+      coef,
+      Object.fromEntries(unknowns.map((x, i) => [x, start + i * step]))
+    )
+  );
+}
+
+/** True if the value of `coef` at `point` is a finite number away from 0. */
+function isNonzeroAt(coef: Expression, point: Record<string, number>): boolean {
+  const terms = isFunction(coef, 'Add') ? coef.ops : [coef];
+  let re = 0;
+  let im = 0;
+  let largest = 1;
+  for (const term of terms) {
+    const value = term.subs(point).N();
+    if (!isNumber(value)) return false;
+    re += value.re;
+    im += value.im;
+    largest = Math.max(largest, Math.abs(value.re), Math.abs(value.im));
+  }
+  // The tolerance is far above the rounding error of the terms.
+  const size = Math.max(Math.abs(re), Math.abs(im));
+  return Number.isFinite(size) && size > 1e-6 * largest;
+}
+
+/**
+ * True if the polynomial coefficient `coef` is 0, also when it is 0 only once
+ * a sum is expanded (`(a+1)^2 - a^2 - 2a - 1`), once its terms have a common
+ * denominator (`1/(a+1) + a/(a+1) - 1`), or once a constant is evaluated
+ * (`sin(0)`). `false` when no such step gives 0, and when the coefficient has
+ * no value (`sin(0)/0`).
+ */
+function isZeroCoefficient(coef: Expression): boolean {
+  if (coef.isSame(0)) return true;
+  if (!isFunction(coef) || isNonzeroCoefficient(coef)) return false;
+  if (coef.isPure && coef.isConstant) {
+    if (coef.evaluate().isSame(0)) return true;
+    if (!isFunction(coef, 'Add')) return false;
+  }
+  if (coef.operator === 'Negate') return isZeroCoefficient(coef.op1);
+  if (coef.operator === 'Divide')
+    return isZeroCoefficient(coef.op1) && !isZeroCoefficient(coef.op2);
+  if (coef.operator === 'Multiply') {
+    return (
+      coef.ops.some(isZeroCoefficient) &&
+      coef.ops.every((x) => !x.isConstant || x.evaluate().isFinite !== false)
+    );
+  }
+  if (coef.operator === 'Power') {
+    const exp = asExactSmallInteger(coef.op2);
+    return exp !== null && exp > 0 && isZeroCoefficient(coef.op1);
+  }
+  if (!isFunction(coef, 'Add')) return false;
+  if (expandAll(coef).isSame(0)) return true;
+
+  const ce = coef.engine;
+  let numerator: Expression = ce.Zero;
+  let denominator: Expression = ce.One;
+  for (const term of coef.ops) {
+    const [n, d] = writtenQuotient(term);
+    if (d.isSame(denominator)) {
+      numerator = ce.function('Add', [numerator, n]);
+      continue;
+    }
+    numerator = ce.function('Add', [
+      ce.function('Multiply', [numerator, d]),
+      ce.function('Multiply', [n, denominator]),
+    ]);
+    denominator = ce.function('Multiply', [denominator, d]);
+  }
+  return (
+    !denominator.isSame(1) &&
+    expandAll(numerator).isSame(0) &&
+    !isZeroCoefficient(denominator)
+  );
+}
+
+/**
+ * The numerator and the denominator of `expr` when it is written as a quotient,
+ * else `expr` and 1. `numeratorDenominator` is not used, because it writes
+ * `√(a/b)` as `√a/√b`, which has another value for a negative `b`.
+ */
+function writtenQuotient(expr: Expression): [Expression, Expression] {
+  if (isFunction(expr, 'Divide')) return [expr.op1, expr.op2];
+  if (isFunction(expr, 'Power') && expr.op2.isSame(-1))
+    return [expr.engine.One, expr.op1];
+  if (isFunction(expr, 'Negate')) {
+    const [n, d] = writtenQuotient(expr.op1);
+    return [n.neg(), d];
+  }
+  return [expr, expr.engine.One];
+}
+
+/**
+ * The coefficient of `variable^d` in `expr`, where `d` is
+ * `polynomialDegree(expr, variable)`, which must not be negative. It is
+ * computed from the leading coefficients of the operands, with no expansion of
+ * `expr`, and can be 0.
+ */
+function leadingCoefficient(expr: Expression, variable: string): Expression {
+  const degree = polynomialDegree(expr, variable);
+  if (degree === 0 || !isFunction(expr)) {
+    return isSymbol(expr, variable) ? expr.engine.One : expr;
+  }
+
+  const ce = expr.engine;
+  const leading = (x: Expression) => leadingCoefficient(x, variable);
+
+  if (expr.operator === 'Power')
+    return ce.function('Power', [leading(expr.op1), expr.op2]);
+  if (expr.operator === 'Divide')
+    return ce.function('Divide', [leading(expr.op1), expr.op2]);
+  if (expr.operator === 'Add' || expr.operator === 'Subtract') {
+    return ce.function(
+      expr.operator,
+      expr.ops.map((x) =>
+        polynomialDegree(x, variable) === degree ? leading(x) : ce.Zero
+      )
+    );
+  }
+  // `Negate` or `Multiply`
+  return ce.function(expr.operator, expr.ops.map(leading));
+}
+
+/**
+ * The coefficients of `expr` in `variable`, in ascending order of degree, with
+ * no leading coefficient that is 0: the coefficients of `(x+1)^2 - x^2` are
+ * `[1, 2]`. The zero polynomial has the one coefficient 0.
+ *
+ * Returns `null` when `expr` is not a polynomial in `variable`, or when its
+ * coefficients cannot be read.
+ */
+export function reducedPolynomialCoefficients(
+  expr: Expression,
+  variable: string
+): Expression[] | null {
+  const [, coeffs] = withCoefficients(expr, variable);
+  if (coeffs === null) return null;
+  let length = coeffs.length;
+  while (length > 0 && isZeroCoefficient(coeffs[length - 1])) length -= 1;
+  return length === 0 ? [expr.engine.Zero] : coeffs.slice(0, length);
+}
+
+/**
+ * The largest degree for which `reducedPolynomialDegree()` reads the
+ * coefficients: the list of the coefficients has one element for each power.
+ */
+const MAX_LISTED_DEGREE = 1_000_000;
+
+/**
+ * The degree of `expr` in `variable`, not counting a term whose coefficient is
+ * 0: the degree of `(x+1)^2 - x^2` is 1. A constant, 0 included, has degree 0.
+ *
+ * `expr` is expanded only when the coefficient of its highest power is not
+ * known to be different from 0, so the degree of `(x+1)^2000` costs no
+ * expansion. The degree is then the one that `reducedPolynomialCoefficients()`
+ * gives, so that the two agree.
+ *
+ * Returns `undefined` when `expr` is not a polynomial in `variable`, or when
+ * the leading terms cancel and the other coefficients cannot be read
+ * (`(x+1)^100000 - x^100000`).
+ */
+export function reducedPolynomialDegree(
+  expr: Expression,
+  variable: string
+): number | undefined {
+  const degree = polynomialDegree(expr, variable);
+  if (degree < 0) return undefined;
+  if (degree === 0) return 0;
+  const leading = leadingCoefficient(expr, variable);
+  if (isNonzeroCoefficient(leading)) return degree;
+  const coeffs =
+    degree > MAX_LISTED_DEGREE
+      ? null
+      : reducedPolynomialCoefficients(expr, variable);
+  if (coeffs !== null) return coeffs.length - 1;
+  return isZeroCoefficient(leading) ? undefined : degree;
 }
 
 /**

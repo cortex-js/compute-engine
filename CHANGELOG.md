@@ -33,6 +33,17 @@
   `limit`, `factor`, `Derivative` and the other operators that read the body of a
   function.
 
+- **`PolynomialDegree`, `CoefficientList` and `polynomialCoefficients()` no longer
+  count a leading term whose coefficient is 0** (CE-4597).
+  `polynomialDegree((t+1)^2 - t^2, t)` was `2` and is now `1`, and
+  `coefficientList((t+1)^2 - t^2, t)` was `[0,2,1]` and is now `[2,1]`. With
+  `let a = 0`, `polynomialDegree(a*t + 1, t)` was `1` and is now `0`. The
+  coefficients of the zero polynomial are `[0]`. `Discriminant` uses the same
+  degree: `discriminant((t+1)^2 - t^2, t)` was `4` and now stays unevaluated, as
+  for any polynomial of degree 1. `CoefficientList` also gives the coefficients of
+  a sum with a nested product, such as `((t+1)*(t+2) + 1)*t - t^3`, where it
+  stayed unevaluated.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 
@@ -40,7 +41,9 @@ describe('polynomialCoefficients', () => {
   });
 
   test('1/x returns undefined', () => {
-    expect(ce.parse('\\frac{1}{x}').polynomialCoefficients('x')).toBeUndefined();
+    expect(
+      ce.parse('\\frac{1}{x}').polynomialCoefficients('x')
+    ).toBeUndefined();
   });
 
   // Variable auto-detection
@@ -96,6 +99,101 @@ describe('polynomialCoefficients multivariate', () => {
 
   test('empty array returns undefined', () => {
     expect(ce.parse('x^2 + 1').polynomialCoefficients([])).toBeUndefined();
+  });
+});
+
+describe('a leading term whose coefficient is 0 is not counted (CE-4597)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value?.toString();
+
+  test('a coefficient that is 0', () => {
+    expect(
+      run(
+        'let a = 0\n(polynomialDegree(a*t + 1, t), coefficientList(a*t^2 + t, t), polynomialDegree(0*t + 1, t))'
+      )
+    ).toBe('(0, [1,0], 0)');
+  });
+
+  test('leading terms that cancel', () => {
+    expect(
+      run(
+        '(polynomialDegree((t+1)^2 - t^2, t), coefficientList((t+1)^2 - t^2, t))'
+      )
+    ).toBe('(1, [2,1])');
+  });
+
+  test.each([
+    // The zero polynomial has degree 0 and the one coefficient 0.
+    ['t - t', '0', '[0]'],
+    ['0*t^2 - 0*t', '0', '[0]'],
+    // Several leading terms.
+    ['t*(t+1)*(t+2) - t^3 - 3t^2', '1', '[2,0]'],
+    ['(0*t^2 + t)^3', '3', '[1,0,0,0]'],
+    ['(0*t^2 + t)/b', '1', '[1 / b,0]'],
+    // A coefficient that is 0 only once it is expanded.
+    ['((a+1)^2 - a^2 - 2a - 1)*t^2 + t', '1', '[1,0]'],
+    ['(sqrt(a)*t + 1)^2 - a*t^2', '1', '[2sqrt(a),1]'],
+    // A coefficient that is 0 only over a common denominator.
+    ['t/(a+1) + a*t/(a+1) - t + 1', '0', '[1]'],
+    ['(1/(pi+1) + pi/(pi+1) - 1)*t^2 + t', '1', '[1,0]'],
+    ['(a - a)*t/a', '0', '[0]'],
+    // A constant call whose value is 0.
+    ['sin(0)*t^2 + t', '1', '[1,0]'],
+    ['(cos(0) - 1)*t^2 + t', '1', '[1,0]'],
+    ['abs(0)*t^2 + t', '1', '[1,0]'],
+    ['sin(0)^(3/2)*t + 1', '0', '[1]'],
+    // A coefficient with no value is not 0.
+    ['sin(0)/0*t + 1', '1', '[sin(0) / 0,1]'],
+    ['a*sin(0)*(1/0)*t + 1', '1', '[~oo * a * sin(0),1]'],
+    // `exp(1000)` is finite, although a machine number cannot hold it.
+    ['a*sin(0)*exp(1000)*t + 1', '0', '[1]'],
+    // 2i at a = 1, b = -1: not 0, although it is 0 for positive values.
+    [
+      '(sqrt(a/b) - sqrt(a)/sqrt(b))*t + 1',
+      '1',
+      '[-sqrt(a) / sqrt(b) + sqrt(a / b),1]',
+    ],
+    // A float that cancels.
+    ['2^0.5*t - sqrt(2)*t + 1', '0', '[1]'],
+    // A product of sums inside a sum.
+    ['((t+1)*(t+2) + 1)*t - t^3', '2', '[3,3,0]'],
+    // A coefficient with no value is kept, and so is a 0 below the first one.
+    ['a*t^2 + 1', '2', '[a,0,1]'],
+  ])('%s', (poly, degree, coefficients) => {
+    expect(run(`polynomialDegree(${poly}, t)`)).toBe(degree);
+    expect(run(`coefficientList(${poly}, t)`)).toBe(coefficients);
+  });
+
+  test('the degree of a large power needs no expansion', () => {
+    expect(run('polynomialDegree((2t + 1)^100000 * (s*t + 1), t)')).toBe(
+      '100001'
+    );
+  });
+
+  test('the degree stays unevaluated when the powers are too large to expand', () => {
+    expect(run('polynomialDegree((t + 1)^100000 - t^100000, t)')).toMatch(
+      /^PolynomialDegree/
+    );
+    expect(
+      run('polynomialDegree((t^100000 + 1)^100000 - (t^100000 + 2)^100000, t)')
+    ).toMatch(/^PolynomialDegree/);
+  });
+
+  test('polynomialCoefficients()', () => {
+    const coefficients = ce
+      .parse('(x+1)^2 - x^2')
+      .polynomialCoefficients('x')
+      ?.map((c) => c.json);
+    expect(coefficients).toEqual([2, 1]);
+  });
+
+  test('Discriminant uses the degree without the zero terms', () => {
+    // b² - 4ac of 3t² + 3t, not the discriminant of a cubic.
+    expect(run('discriminant((t+1)^3 - t^3 - 1, t)')).toBe('9');
+    // Degree 1: there is no discriminant.
+    expect(run('discriminant((t+1)^2 - t^2, t)')).toBe(
+      'Discriminant((t + 1)^2 - t^2, t)'
+    );
   });
 });
 
