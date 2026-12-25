@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- **A derivative or a series of a function literal with no variable written is no
+  longer taken in a coefficient of the literal** (CE-4757). `D(j => a*j)` gave
+  `j`, the derivative in `a`, and now stays `D((j) => a * j)`, as `D(j => 2*j)`
+  does. `Series(j => a*j)`, and the derivative of a list or a tuple of function
+  literals such as `D((t => a*t, t => a*t^2))`, took `a` as the variable too.
+  Write the variable to get a value: `D(j => a*j, j)` is `a`. Such a formula, and
+  an integral with no bounds of a function literal, now also takes the value of a
+  local variable or of an index when it leaves its function or its list:
+  `[integrate(j => k*j) for k in 1..2]` gave `int(j * k dj)` twice, and now gives
+  `[int(j dj),int(2j dj)]`.
+
 - **The search for the next element of an endless list stops when it meets more
   than 1024 elements that the condition does not decide** (CE-4593), or more than
   `iterationLimit` when the engine has a limit. With `x` that has no value,

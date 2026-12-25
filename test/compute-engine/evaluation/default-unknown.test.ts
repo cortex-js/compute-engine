@@ -1,3 +1,5 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import { engine as ce } from '../../utils';
 
 // Operators whose variable/unknown argument may be omitted. The default is
@@ -42,9 +44,11 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
     });
 
     test('pipeline: x^2 |> D', () => {
-      expect(
-        ce.parse('x^2 \\rhd \\operatorname{D}').evaluate().json
-      ).toEqual(['Multiply', 2, 'x']);
+      expect(ce.parse('x^2 \\rhd \\operatorname{D}').evaluate().json).toEqual([
+        'Multiply',
+        2,
+        'x',
+      ]);
     });
   });
 
@@ -61,6 +65,88 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
         .expr(['Series', ce.parse('a\\sin x'), 'x'])
         .evaluate();
       expect(implicit.isSame(explicit)).toBe(true);
+    });
+  });
+
+  // The parameter of a literal is its variable: a coefficient is never taken as
+  // the variable, and the operator stays unevaluated (CE-4757).
+  describe('a function literal with no variable written', () => {
+    const run = (source: string): string => {
+      const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+      expect(diagnostics).toEqual([]);
+      return String(value);
+    };
+
+    test('the derivative of a literal with a coefficient, as printed', () => {
+      const lines: string[] = [];
+      const engine = new ComputeEngine();
+      engine.effects = {
+        console: {
+          log: (line) => void lines.push(line),
+          readLine: () => undefined,
+        },
+      };
+      const { diagnostics } = executeEpsil(engine, 'print(D(j => a*j))');
+      expect(diagnostics).toEqual([]);
+      expect(lines).toEqual(['D((j) => a * j)']);
+    });
+
+    test.each([
+      ['D(j => 2*j)', 'D((j) => 2j)'],
+      ['integrate(j => a*j)', 'int(a * j dj)'],
+      ['D(j => a*j, j)', 'a'],
+      ['let G = 3\nD(j => G*j)', 'D((j) => G * j)'],
+      ['D(j => a*x*j)', 'D((j) => a * j * x)'],
+      ['D((j, k) => a*j*k)', 'D((j, k) => a * j * k)'],
+      ['(j => a*j) |> D', 'D((j) => a * j)'],
+      ['D(D(j => a*j), a)', 'D(D((j) => a * j), a)'],
+      ['series(j => a*j)', 'Series((j) => a * j)'],
+      ['D((t => a*t, t => a*t^2))', 'D(((t) => a * t, (t) => a * t^2))'],
+      ['D((t => a*t, t => a*t^2), t)', '(a, 2a * t)'],
+      ['D([j => a*j])', 'D([(j) => a * j])'],
+      ['D(D(j => a*j))', 'D(D((j) => a * j))'],
+      ['series(D(j => a*j))', 'Series(D((j) => a * j))'],
+      // A literal that is an argument of the formula leaves the choice.
+      ['D(a^2 * (t => a*t)(3))', '9a^2'],
+    ])('%s', (source, expected) => {
+      expect(run(source)).toBe(expected);
+    });
+
+    // The formula takes the value of a local or of an index when it leaves the
+    // scope of that name.
+    test.each([
+      ['function g(p) { let q = p; D(j => q*j) }\ng(3)', 'D((j) => 3j)'],
+      [
+        'function g(p) { let q = p; D(j => q*j) }\ng(j)',
+        'D(("j_1") => j * "j_1")',
+      ],
+      [
+        'function g(p) { let q = p; D(j => sum(m*q*j, (m, 1, 3))) }\ng(m)',
+        'D((j) => sum_(m_1=1)^(3)(j * m * "m_1"))',
+      ],
+      ['function g(p) { let q = p; integrate(j => q*j) }\ng(3)', 'int(3j dj)'],
+      [
+        'function g(p) { let q = p; series(j => q*j) }\ng(3)',
+        'Series((j) => 3j)',
+      ],
+      ['[D(j => k*j) for k in 1..2]', '[D((j) => j),D((j) => 2j)]'],
+      ['function g(p) { let q = p; D([j => q*j]) }\ng(3)', 'D([(j) => 3j])'],
+      ['function g(p) { let q = p; D(D(j => q*j)) }\ng(3)', 'D(D((j) => 3j))'],
+      ['[integrate(j => k*j) for k in 1..2]', '[int(j dj),int(2j dj)]'],
+      [
+        'function g(p) { let r = [D(j => p*j*k) for k in 1..2]; r }\ng(k)',
+        '[D((j) => j * k),D((j) => 2j * k)]',
+      ],
+    ])('%s', (source, expected) => {
+      expect(run(source)).toBe(expected);
+    });
+
+    test('the MathJSON form writes no variable', () => {
+      const literal = ['Function', ['Multiply', 'a', 'j'], 'j'];
+      const engine = new ComputeEngine();
+      expect(engine.expr(['D', literal]).nops).toBe(1);
+      expect(engine.function('D', [engine.expr(literal)]).nops).toBe(1);
+      expect(engine.expr(['Series', literal]).nops).toBe(1);
     });
   });
 
@@ -103,16 +189,13 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
 
     test('Resultant', () => {
       expect(
-        ce.expr(['Resultant', ce.parse('x^2-1'), ce.parse('x-1')]).evaluate()
-          .re
+        ce.expr(['Resultant', ce.parse('x^2-1'), ce.parse('x-1')]).evaluate().re
       ).toBe(0);
     });
 
     test('Cancel', () => {
       expect(
-        ce
-          .expr(['Cancel', ce.parse('\\frac{y^2-1}{y-1}')])
-          .evaluate().json
+        ce.expr(['Cancel', ce.parse('\\frac{y^2-1}{y-1}')]).evaluate().json
       ).toEqual(['Add', 'y', 1]);
     });
 
@@ -139,9 +222,7 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
     });
 
     test('no default: stays inert', () => {
-      const e = ce
-        .expr(['PolynomialDegree', ce.parse('a b^2')])
-        .evaluate();
+      const e = ce.expr(['PolynomialDegree', ce.parse('a b^2')]).evaluate();
       expect(e.operator).toBe('PolynomialDegree');
     });
   });

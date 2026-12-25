@@ -18,6 +18,7 @@ import {
   solverDomain,
   solverVariables,
   variableItems,
+  writesOwnVariable,
 } from '../boxed-expression/quotation.js';
 import { isVariableRequest } from '../boxed-expression/operand-evaluation.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
@@ -9476,6 +9477,20 @@ function canonicalImplicitLimitFunction(
 }
 
 /**
+ * The variable of `D(formula)` and `Series(formula)`, where none is written:
+ * the single candidate of the canonical `formula`, or `x` among several.
+ *
+ * None is chosen for a function literal, which writes its own variable
+ * (`writesOwnVariable()`): `D(j ↦ a·j)` stays unevaluated, as `D(j ↦ 2j)` does.
+ */
+function singleImplicitVariable(formula: Expression): string | undefined {
+  if (writesOwnVariable(formula)) return undefined;
+  const names = implicitVariableCandidatesAsWritten(formula);
+  if (names.length === 1) return names[0];
+  return names.includes('x') ? 'x' : undefined;
+}
+
+/**
  * The canonical first operand of `NIntegrate`, `NLimit` and `ND`. An
  * operand that holds a request (`Evaluate(F)`, `ReleaseHold(h)`) and is not
  * a function literal has no variable yet: the request gives the formula at
@@ -11193,7 +11208,7 @@ volumes
         // when there are several and one of them is `x`. A symbol with an
         // assigned value is a candidate too, so the variable does not depend
         // on whether the value was assigned before or after boxing
-        // (`defaultImplicitVariable`). The variable becomes the parameter of
+        // (`singleImplicitVariable`). The variable becomes the parameter of
         // the function literal below, which hides the assigned value. The
         // candidates are read from the CANONICAL operand, as for `Series` and
         // `Limit`: in the held operand, an integral with no variable,
@@ -11215,15 +11230,7 @@ volumes
           (operand.canonical.operatorDefinition !== undefined ||
             isFunctionSymbolName(ce, operand.symbol));
         if (ops.length === 1 && !isFunctionSymbol) {
-          const candidates = implicitVariableCandidatesAsWritten(
-            ops[0].canonical
-          );
-          const v =
-            candidates.length === 1
-              ? candidates[0]
-              : candidates.includes('x')
-                ? 'x'
-                : undefined;
+          const v = singleImplicitVariable(ops[0].canonical);
           if (v !== undefined) ops = [ops[0], ce.symbol(v)];
         }
 
@@ -15163,7 +15170,7 @@ volumes
         },
         {
           description:
-            'The variable of the expansion; by default, the single symbol of the expression, or `x` among several; with several symbols and no `x`, the call stays unevaluated.',
+            'The variable of the expansion; by default, the single symbol of the expression, or `x` among several; with several symbols and no `x`, or a function literal, the call stays unevaluated.',
         },
         {
           description:
@@ -15188,13 +15195,7 @@ volumes
         // boxing. Box again with the variable written so the framework
         // binds that name in the formula.
         if (x === undefined) {
-          const names = implicitVariableCandidatesAsWritten(f);
-          const v =
-            names.length === 1
-              ? names[0]
-              : names.includes('x')
-                ? 'x'
-                : undefined;
+          const v = singleImplicitVariable(f);
           if (v === undefined) return null;
           return ce.function('Series', [
             ops[0],

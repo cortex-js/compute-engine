@@ -1044,6 +1044,13 @@ not candidates. The variable is a bound variable that hides the assigned
 value: after `x := 4`, `\int_0^1 \sqrt{x}` is 2/3, and `D(x^3)` is `3x^2`.
 When nothing is assigned, the candidates are the unknowns of `expr`.
 
+In `D(expr)` and `Series(expr)`, a function literal with a parameter writes its
+own variable, so its free names are never candidates: `D(j ↦ a·j)` stays
+unevaluated, and `D(j ↦ a·j, j)` is `a`. The same applies to a list or a tuple
+with such a literal, and to `D(D(j ↦ a·j))`. When such a formula leaves a
+function, it takes the values of the locals, as with a written variable: with
+`g(p) = { let q = p; D(j ↦ q·j) }`, `g(3)` is `D(j ↦ 3j)`.
+
 Boxing before or after an assignment gives the same result only when one of
 these is true for each assigned symbol of `expr`:
 

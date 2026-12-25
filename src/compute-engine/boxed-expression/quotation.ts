@@ -537,18 +537,39 @@ export function quotationArgument(request: Call): Expression {
   return request.ops[offset];
 }
 
+/** True for a formula that is a function literal with a parameter, a list or a
+ * tuple with such a literal, or a derivative or a series of one of these with
+ * no variable written.
+ *
+ * The literal writes its own variable: the free names of `j => a*j` are
+ * coefficients, never the variable of `D(j => a*j)`. */
+export function writesOwnVariable(formula: Expression): boolean {
+  while (
+    isFunction(formula) &&
+    formula.nops === 1 &&
+    (isLibraryOperator(formula, 'D') || isLibraryOperator(formula, 'Series'))
+  )
+    formula = formula.op1;
+  if (isFunction(formula, 'Function')) return formula.nops > 1;
+  return (
+    (isFunction(formula, 'List') || isFunction(formula, 'Tuple')) &&
+    formula.ops.some(writesOwnVariable)
+  );
+}
+
 /** True for a prepared formula whose variable is written and bound by the
  * scope of the node, as in `D(f, x)`. The other names of the formula are
  * ordinary free names, and a parameter or a local of a call has no meaning
  * once the call has ended. With no variable written, `D(y*t)` keeps both
- * names, since replacing one would choose the other. The unknowns of a
+ * names, since replacing one would choose the other. A function literal
+ * writes its own variable: `D(j => q*j)` never chooses `q`. The unknowns of a
  * solver and the variables of a Jacobian have no scope, so a rewrite of the
  * formula could replace or capture them: `closeFormula()`
  * (`function-utils.ts`) rewrites these formulas, and the pending ones. */
 function bindsWrittenVariable(expr: Expression, head: FormulaHead): boolean {
   return (
     isFunction(expr) &&
-    expr.nops > 1 &&
+    (expr.nops > 1 || writesOwnVariable(expr.op1)) &&
     head !== 'JacobianMatrix' &&
     !isSolverHead(head)
   );
