@@ -627,7 +627,9 @@ clauses and in the body, and nowhere outside the brackets. An element is kept
 only when its guard evaluates to `true`; a guard that cannot be decided
 excludes the element, and the run gives the warning
 [`undecided-predicate`](/epsil/errors/#undecided-predicate): with `q` that has no
-definition, `[k for k in 1..3 if q(k) != 5]` is `[]`, with the warning. Write
+definition, `[k for k in 1..3 if q(k) != 5]` is `[]`, with the warning. Over an
+endless range, the search for the next element stops when it meets more than 1024
+such elements, and `take([k for k in 1..oo if q(k) != 5], 3)` stays unevaluated. Write
 `isTrue(…)` around such a guard to decide it. An element that does not match a tuple pattern is the
 `incompatible-type` error value in its position, and the comprehension goes
 on with the next element: `[p + q for (p, q) in [(1, 2), 5, (3, 4)]]` has

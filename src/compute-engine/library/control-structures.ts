@@ -141,6 +141,7 @@ import {
   isBroadcastableCollection,
   isEnumerableSource,
   isFiniteBroadcastParticipant,
+  isFiniteWhenCounted,
   isUnresolvedCollectionOperand,
   isTuple,
   isTupleShapedType,
@@ -152,6 +153,7 @@ import {
   mayCarryDimensions,
   nanPoint,
   pointArity,
+  undecidedRunLimit,
   unmatchedCellKind,
 } from '../collection-utils.js';
 import { parseType } from '../../common/type/parse.js';
@@ -202,6 +204,7 @@ import {
   CancellationError,
   checkDeadline,
   DEFAULT_ITERATION_LIMIT,
+  isIterationLimitCancellation,
   run,
   runAsync,
 } from '../../common/interruptible.js';
@@ -8630,6 +8633,12 @@ interface LoopState {
   /** The elements that the guards rejected since the last leaf, read
    * against `limit`. */
   rejected?: number;
+  /** The elements since the last leaf for which a guard was undecided or a
+   * later domain was not resolved (`countUndecided()`). */
+  undecided?: number;
+  /** The value of the domain of each clause that the walk is in, by the index
+   * of the clause. */
+  domains?: Expression[];
   /** The error value of a clause domain that stopped the walk (`runNested`).
    * It is not an element: a `Loop` takes it as its value, and a
    * `Comprehension` records a failed walk with it (`noteFailedWalk()`), so
@@ -10220,28 +10229,35 @@ function comprehensionCollectionHandlers(): CollectionHandlers {
       if (typeof index !== 'number' || !Number.isInteger(index) || index === 0)
         return undefined;
       if (index > 0) {
-        // Beyond the cache cap: stream directly rather than pinning a huge
-        // prefix in memory.
-        if (index > ELEMENT_MEMO_CAP) {
-          let i = 0;
-          const iter = comprehensionStream(expr);
-          try {
-            let r = iter.next();
-            while (!r.done) {
-              if (++i === index) return r.value;
-              r = iter.next();
+        try {
+          // Beyond the cache cap: stream directly rather than pinning a huge
+          // prefix in memory.
+          if (index > ELEMENT_MEMO_CAP) {
+            let i = 0;
+            const iter = comprehensionStream(expr);
+            try {
+              let r = iter.next();
+              while (!r.done) {
+                if (++i === index) return r.value;
+                r = iter.next();
+              }
+              return undefined;
+            } finally {
+              // Close the stream (and its nested source iterators) when the
+              // element was found before exhaustion.
+              if (i === index) iter.return?.(undefined);
             }
-            return undefined;
-          } finally {
-            // Close the stream (and its nested source iterators) when the
-            // element was found before exhaustion.
-            if (i === index) iter.return?.(undefined);
           }
+          const elements = elementMemoFillTo(expr, index, () =>
+            comprehensionStream(expr)
+          );
+          return elements[index - 1];
+        } catch (e) {
+          // The walk gave up before the element: the element is not known, as
+          // for a `Filter`, and the read stays unevaluated.
+          if (isIterationLimitCancellation(e)) return undefined;
+          throw e;
         }
-        const elements = elementMemoFillTo(expr, index, () =>
-          comprehensionStream(expr)
-        );
-        return elements[index - 1];
       }
       // Negative index (from the end) needs the length: decline unless the
       // comprehension is provably finite, so we never try to materialize an
@@ -10424,12 +10440,49 @@ function countIteration(
   leaf: boolean
 ): void {
   state.count += 1;
+  if (leaf) state.undecided = 0;
   if (state.count > Math.min(ce.iterationLimit, state.countLimit ?? Infinity))
     throw new CancellationError({ cause: 'iteration-limit-exceeded' });
   if (state.limit === undefined) return;
   state.rejected = leaf ? 0 : (state.rejected ?? 0) + 1;
   if (state.rejected > state.limit)
     throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+}
+
+/**
+ * Count an element that the walk `state` can neither keep nor reject: the
+ * guard of clause `index` is undecided, or the domain of clause `index` is not
+ * resolved. After more than `undecidedRunLimit()` such elements since the last
+ * leaf, the walk stops with `iteration-limit-exceeded` when a clause that it
+ * is in has a domain that is not known to be finite, because it would possibly
+ * not end: `Take([m for k in 1..oo, m in h(k)], 3)`, with `h` that has no
+ * definition, then stays unevaluated. The walk of finite domains ends, and is
+ * not stopped; a pure `TakeWhile` is finite here when a walk of at most
+ * `maxCollectionSize` elements finds its end. An element that a guard rejects
+ * does not start the count again: with the guard `m % 2 == 0 && m > x`, every
+ * second element is rejected.
+ *
+ * A `Loop` is not stopped: it is a statement, and its value is not a
+ * collection with elements that are not known.
+ */
+function countUndecided(
+  ce: ComputeEngine,
+  state: LoopState,
+  index: number
+): void {
+  if (state.loop === true) return;
+  state.undecided = (state.undecided ?? 0) + 1;
+  if (state.undecided <= undecidedRunLimit(ce)) return;
+  if (
+    state.domains
+      ?.slice(0, index + 1)
+      .some((domain) => !isFiniteWhenCounted(domain))
+  )
+    throw new CancellationError({
+      cause: 'iteration-limit-exceeded',
+      message: `The clauses of Comprehension() are undecided for ${state.undecided} elements since the last element found`,
+    });
+  state.undecided = 0;
 }
 
 function* runNested(
@@ -10528,8 +10581,10 @@ function* runNested(
     // Not a collection — nothing to iterate.
     state.unresolvedDomain = true;
     if (state.domainWalk === 'first') state.stopped = true;
+    else if (index > 0) countUndecided(ce, state, index - 1);
     return;
   }
+  (state.domains ??= [])[index] = collection;
   if (state.domainWalk === 'count' && collection.isFiniteCollection === false) {
     state.stopped = true;
     state.infiniteDomain =
@@ -10639,8 +10694,10 @@ function* runNested(
         // whose evaluation is where the limit is otherwise enforced, and the
         // walk would never end.
         countIteration(ce, state, false);
-        if (sym(verdict) !== 'False')
+        if (sym(verdict) !== 'False') {
           ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
+          countUndecided(ce, state, index);
+        }
         continue;
       }
     }
@@ -10680,5 +10737,6 @@ function* runNested(
   ) {
     state.unresolvedDomain = true;
     if (state.domainWalk === 'first') state.stopped = true;
+    else if (index > 0) countUndecided(ce, state, index - 1);
   }
 }

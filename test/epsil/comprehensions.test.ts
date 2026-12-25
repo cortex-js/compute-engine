@@ -686,3 +686,166 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a dependent clause (CE-
     expect(printed(source)).toBe(expected);
   });
 });
+
+describe('EPSIL COMPREHENSIONS — an endless clause and a name with no value (CE-4593)', () => {
+  /** What the program prints, its value and the codes of its warnings. The
+   * time limit stops a walk that does not end. */
+  function run(source: string): {
+    printed: string;
+    value: unknown;
+    codes: unknown[];
+  } {
+    const lines: string[] = [];
+    const log = jest
+      .spyOn(console, 'log')
+      .mockImplementation((...args) => void lines.push(args.join(' ')));
+    try {
+      const { value, diagnostics } = executeEpsil(new ComputeEngine(), source, {
+        timeLimitMs: 30_000,
+      });
+      return {
+        printed: lines.join('\n'),
+        value: value.json,
+        codes: diagnostics.map((d) =>
+          Array.isArray(d.message) ? d.message[0] : d.message
+        ),
+      };
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  const UNDECIDED = ['undecided-predicate'];
+
+  // The value of `print` is `Nothing`: a `Print(…)` that stays unevaluated
+  // would be written as the value of the program.
+  test.each([
+    [
+      'print(take([m for m in 1..oo if m > x], 3))',
+      'Take(Comprehension(m, Element(m, 1..oo, x < m)), 3)',
+      UNDECIDED,
+    ],
+    [
+      'print(take([m for m in 1..oo if h(m)], 3))',
+      'Take(Comprehension(m, Element(m, 1..oo, h(m))), 3)',
+      UNDECIDED,
+    ],
+    [
+      'print(take([m for k in 1..oo, m in h(k)], 3))',
+      'Take(Comprehension(m, Element(k, 1..oo), Element(m, h(k))), 3)',
+      [],
+    ],
+    [
+      'print(take([m for k in 1..oo, m in 1..k if m > x], 3))',
+      'Take(Comprehension(m, Element(k, 1..oo), Element(m, 1..k, x < m)), 3)',
+      UNDECIDED,
+    ],
+    // The test decides the first two elements only.
+    [
+      'print(take([m for m in 1..oo if m < 3 || m > x], 3))',
+      'Take(Comprehension(m, Element(m, 1..oo, m < 3 || x < m)), 3)',
+      UNDECIDED,
+    ],
+    [
+      'print(first([m for m in 1..oo if m > x]))',
+      'First(Comprehension(m, Element(m, 1..oo, x < m)))',
+      UNDECIDED,
+    ],
+    [
+      'print(take(filter(1..oo, m => m > x), 3))',
+      'Take(Filter(1..oo, (m) => x < m), 3)',
+      UNDECIDED,
+    ],
+    // A rejected element between two undecided ones does not start the count
+    // again.
+    [
+      'print(take([m for m in 1..oo if m % 2 == 0 && m > x], 3))',
+      'Take(Comprehension(m, Element(m, 1..oo, mod(m, 2) == 0 && x < m)), 3)',
+      UNDECIDED,
+    ],
+    // The prefix has no end.
+    [
+      'print(take([m for m in takeWhile(1..oo, k => k > 0) if m > x], 3))',
+      'Take(Comprehension(m, Element(m, TakeWhile(1..oo, (k) => 0 < k), x < m)), 3)',
+      UNDECIDED,
+    ],
+  ])('%s stays unevaluated', (source, printed, codes) => {
+    expect(run(source)).toEqual({ printed, value: 'Nothing', codes });
+  });
+
+  test.each([
+    // An undecided element between two accepted ones is left out.
+    ['print(take([m for m in 1..oo if isPrime(m) || m > x], 3))', '[2,3,5]'],
+    // The walk of a finite domain ends, whatever its length.
+    ['print([m for m in 1..3000 if m > x])', '[]'],
+    // So does the walk of a prefix whose end only a walk finds.
+    [
+      'print(length([m for m in takeWhile(1..oo, k => k < 3000) if m > x || m > 2990]))',
+      '9',
+    ],
+    // The elements before the undecided ones can be read by position.
+    [
+      'let c = [m for m in 1..oo if m < 4 || m > x]\nprint(c[1], c[2], c[3])',
+      '1 2 3',
+    ],
+  ])('%s gives its elements', (source, printed) => {
+    expect(run(source)).toEqual({
+      printed,
+      value: 'Nothing',
+      codes: UNDECIDED,
+    });
+  });
+
+  test('the elements are read when the name gets a value', () => {
+    const ce = new ComputeEngine();
+    ce.iterationLimit = Infinity;
+    ce.timeLimit = 30_000;
+    const endless = ['Range', 1, 'PositiveInfinity'];
+    const guarded = ce.box([
+      'Take',
+      ['Comprehension', 'm', ['Element', 'm', endless, ['Greater', 'm', 'x']]],
+      3,
+    ] as any);
+    const filtered = ce.box([
+      'Take',
+      ['Filter', endless, ['Function', ['Greater', 'm', 'x'], 'm']],
+      3,
+    ] as any);
+    expect(guarded.evaluate().operator).toBe('Take');
+    expect(filtered.evaluate().operator).toBe('Take');
+    ce.assign('x', 4);
+    expect(guarded.evaluate().toString()).toBe('[5,6,7]');
+    expect(filtered.evaluate().toString()).toBe('[5,6,7]');
+  });
+
+  test('a domain that is not a collection, on an engine with the default limit', () => {
+    const ce = new ComputeEngine();
+    ce.timeLimit = 30_000;
+    const taken = ce.box([
+      'Take',
+      [
+        'Comprehension',
+        'm',
+        ['Element', 'k', ['Range', 1, 'PositiveInfinity']],
+        ['Element', 'm', ['h', 'k']],
+      ],
+      3,
+    ] as any);
+    expect(ce.box(['ListFrom', taken]).evaluate().operator).toBe('ListFrom');
+    expect(ce.box(['First', taken]).evaluate().operator).toBe('First');
+  });
+
+  test('a guard that rejects every element, on an engine with the default limit', () => {
+    // The search gives up at the limit, and the read stays unevaluated.
+    const ce = new ComputeEngine();
+    const guarded = (bound: number) => [
+      'Comprehension',
+      'm',
+      ['Element', 'm', ['Range', 1, 'PositiveInfinity'], ['Less', 'm', bound]],
+    ];
+    const read = (json: unknown) => ce.box(json as any).evaluate();
+    expect(read(['First', guarded(0)]).operator).toBe('First');
+    expect(read(['At', guarded(4), 3]).toString()).toBe('3');
+    expect(read(['At', guarded(4), 5]).operator).toBe('At');
+  });
+});

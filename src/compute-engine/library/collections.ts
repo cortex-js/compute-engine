@@ -187,6 +187,7 @@ import {
   pointArity,
   hasNoPositionsByValue,
   pairsUnindexedSource,
+  undecidedRunLimit,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -32841,6 +32842,9 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
   // 1024 for a walk that rejects nothing.
   let sinceEmit = 0;
+  // The undecided verdicts since the last element was emitted
+  // (`undecidedRunLimit()`).
+  let undecided = 0;
   const limit = expr.engine._walkIterationLimit(expr);
   const reject = () => {
     if (++sinceEmit > limit)
@@ -32871,6 +32875,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
         const fast = compiled?.([value]);
         if (fast === true) {
           sinceEmit = 0;
+          undecided = 0;
           yield value;
           continue;
         }
@@ -32885,6 +32890,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
         const verdict = selectionVerdict(pred);
         if (verdict === 'True') {
           sinceEmit = 0;
+          undecided = 0;
           yield value;
           continue;
         }
@@ -32898,6 +32904,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
           // productive too and resets the counter.
           if (err) {
             sinceEmit = 0;
+            undecided = 0;
             yield err;
             continue;
           }
@@ -32913,6 +32920,21 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
             throw predicateResultError('Filter', expr.op2);
           reportUndecidedVerdict('Filter', value, pred);
           noteUndecidedElement();
+          // Too many undecided elements since the last one emitted end the
+          // walk, also on an engine with no iteration limit, when the source
+          // is not known to be finite: `Take(Filter(1..oo, m => m > x), 3)`
+          // stays unevaluated.
+          if (++undecided > undecidedRunLimit(expr.engine)) {
+            if (
+              expr.isFiniteCollection !== true &&
+              !isFiniteWhenCounted(expr.op1)
+            )
+              throw new CancellationError({
+                cause: 'iteration-limit-exceeded',
+                message: `The predicate of Filter() is undecided for ${undecided} elements since the last element found`,
+              });
+            undecided = 0;
+          }
         }
         // REJECTED — the only pull that counts toward the cap.
         reject();

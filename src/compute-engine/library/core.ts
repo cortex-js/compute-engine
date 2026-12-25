@@ -47,6 +47,11 @@ import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
 import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
 import {
+  failedWalkErrorSince,
+  incompleteWalkCount,
+  takeBackIncompleteWalks,
+} from '../boxed-expression/incomplete-walks.js';
+import {
   runOperandSteps,
   runOperandStepsAsync,
   type OperandSteps,
@@ -16988,6 +16993,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // has an effect: it writes the call (`Map(f, [1, 2])`). So such an
         // operand is listed first, as an argument of a function of the
         // program is.
+        const walks = incompleteWalkCount();
         const values = listedHostArguments(
           ce,
           ops,
@@ -16995,6 +17001,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           true
         );
         console_.log(values.map(valueText).join(' '));
+        // The result does not depend on the elements of the operands: a text
+        // form whose walk missed elements (`Take([m for m in 1..oo if h(m)], 3)`
+        // with `h` that has no definition) is written as the call, and the
+        // line is printed. So the evaluator must not discard the result, which
+        // would leave the `Print` unevaluated. The note of a failed walk is
+        // kept, because its error is the value of the operand.
+        if (failedWalkErrorSince(walks) === undefined)
+          takeBackIncompleteWalks(walks);
         return ce.Nothing;
       },
     },

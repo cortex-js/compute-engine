@@ -1,5 +1,20 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **The search for the next element of an endless list stops when it meets more
+  than 1024 elements that the condition does not decide** (CE-4593), or more than
+  `iterationLimit` when the engine has a limit. With `x` that has no value,
+  `take([m for m in 1..oo if m > x || m > 2990], 3)` was `[2991,2992,2993]` and
+  now stays unevaluated. A list over a collection that is known to be finite does
+  not change, and neither does a list over a `takeWhile` with no effect that has
+  at most `maxCollectionSize` elements.
+
+- **An element by position of an endless comprehension stays unevaluated when the
+  search for it reaches `iterationLimit`** (CE-4593), as for `Filter`. With the
+  default limit, `First` of `m` for `m` in `Range(1, PositiveInfinity)` with the
+  condition `m < 0` threw a `CancellationError`.
+
 ### Resolved Issues
 
 - **A call whose argument is an error has that error as its value in a
@@ -71,6 +86,18 @@
   now `true`. At machine precision, only the last digit of a converted measured
   quantity can change. A conversion between `dB` and `Np` still has only 16
   correct digits.
+
+- **Taking the first elements of an endless list ends when its condition or a
+  later clause uses a name that has no value** (CE-4593). With `x` and `h` that
+  have no definition, `take([m for m in 1..oo if m > x], 3)`,
+  `take([m for k in 1..oo, m in h(k)], 3)` and `take(filter(1..oo, m => m > x), 3)`
+  ran until the time limit, and now stay unevaluated. The first element, or an
+  element by position, of such a list also stays unevaluated.
+
+- **`Print` evaluates to `Nothing` when the elements of its operand are not
+  known** (CE-4593). With `x` that has no value, the program
+  `print(filter(1..3000, m => m > x))` printed the call and then also gave
+  `Print(Filter(…))` as its value.
 
 ## 0.237.0 _2026-12-24_
 

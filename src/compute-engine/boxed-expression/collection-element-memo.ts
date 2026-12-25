@@ -46,7 +46,11 @@ import {
 } from './transitive-purity.js';
 import { beginStoreGuard, type StoreGuard } from './store-guard.js';
 import { cacheOff } from '../../common/cache-switches.js';
-import { CancellationError, isThenable } from '../../common/interruptible.js';
+import {
+  CancellationError,
+  isIterationLimitCancellation,
+  isThenable,
+} from '../../common/interruptible.js';
 import { staticViewDiverges } from '../static-typing-view.js';
 
 /**
@@ -2238,6 +2242,10 @@ export function elementMemoFillTo(
       }
       elements.push(r.value);
     }
+  } catch (e) {
+    // The fill reads past `n`. A walk that gives up there has found the `n`
+    // elements that the caller asked for, and they are the answer.
+    if (elements.length < n || !isIterationLimitCancellation(e)) throw e;
   } finally {
     objectDeps = endObjectDeps();
     if (!complete) iter.return?.();
