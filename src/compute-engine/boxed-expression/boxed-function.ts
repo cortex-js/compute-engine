@@ -40,6 +40,7 @@ import {
   currentDefinition,
   markCallableHome,
   hasCallableHome,
+  keptDefinition,
   sameBindingDef,
   withBorrowedBinding,
   withCallableBinding,
@@ -170,6 +171,7 @@ import {
   parameterAdmitsTuple,
   parameterReachesBody,
   runsLibraryCanonicalForm,
+  spreadCallResultType,
   typeHandlerContext,
   withCodomainForAbsentAnswer,
 } from './derive-application-type.js';
@@ -211,7 +213,11 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
+  evaluatedListOperand,
+  hasLazyEffect,
   listedBroadcastCells,
+  listedBroadcastOperands,
+  listedComparisonOperands,
   listedHostArguments,
   listingDepth,
   listedLiteralElements,
@@ -414,12 +420,14 @@ import { mayBeMatrixValued, typeMayHoldMatrix } from './matrix-operand.js';
 import {
   callCellsShape,
   hasCellsOfUnknownRank,
+  hasRowsWithoutValue,
   mayBeRow,
 } from './call-cells.js';
 import {
   candidateShape,
   isCollectionOfNumericRows,
   isMatrixProductOfValues,
+  rankFromRowTypes,
   lazyMatrixAsList,
   listOfLazyRowsRank,
 } from './tensor-view.js';
@@ -599,6 +607,7 @@ import type { ErrorFrame } from './error-value.js';
 import { match } from './match.js';
 import { factor } from './factor.js';
 import { holdMap, holdMapAsync, isValueRole } from './hold.js';
+import { mapToValues, recordPendingValues } from './pending-values.js';
 import { holdsSpreadArgument, isSpreadArithmetic } from './spread-argument.js';
 import {
   positiveSign,
@@ -785,6 +794,7 @@ import { isRealLogExponent } from './logarithm.js';
 import {
   applyPoleOverride,
   isEligibleRealRewrite,
+  mayBeNonReal,
   onBranchCut,
 } from '../function-properties/index.js';
 import {
@@ -792,7 +802,7 @@ import {
   setCanonicalReadMemo,
 } from './transient-canonical.js';
 import { isSameValue } from './same-value.js';
-import { keepsComplexFactor, mayBeNonReal } from './branch-exponents.js';
+import { keepsComplexFactor } from './branch-exponents.js';
 
 /** One memoized collection-facet answer (see `BoxedFunction._facetMemo`). The
  * value is wrapped so that a facet legitimately answering `undefined` is
@@ -1076,8 +1086,10 @@ let _enteredScopes: readonly Scope[] = [];
 /**
  * The binding of the call that each raw call was rebuilt from, recorded by
  * the raw rebuild of the substitution at a point when the current scope
- * gives the name of the call another definition, and by the structural form
- * of a call bound to an operator of a file module. A raw node is not bound,
+ * gives the name of the call another definition, by the structural form
+ * of a call bound to an operator of a file module, and by each raw or
+ * structural form of a call of a function value
+ * (`BoxedFunction._keepFunctionValueOf()`). A raw node is not bound,
  * and its canonical form reads its name in the current scope, so without
  * the record, `D(Sin(x), x)` (the library `Sin`) with `x` replaced by `1`,
  * in a scope that declares a user function `Sin`, was the derivative of the
@@ -1467,6 +1479,46 @@ export class BoxedFunction
    * the name again (`BoxedSymbol._asFunctionValue()`).
    * @internal */
   _callsFunctionValue = false;
+
+  /** Mark this call, which was just made, as a call of a function value. It
+   * gets a record of its own, as the value has: a `function` statement and an
+   * assignment write a new definition in the record of the scope.
+   * @internal */
+  _keepFunctionValue(): void {
+    const def = this._def;
+    if (def) this._def = keptDefinition(def);
+    this._callsFunctionValue = true;
+  }
+
+  /** When `call` is a call of a function value, make this node, a rebuild of
+   * it, a call of the same value. A raw or a structural node records the
+   * definition for its canonical form ({@link KEPT_BINDINGS}). A node that is
+   * bound to another function is another call, and does not change, unless
+   * `isSameCall`: the structural form of `call` is boxed by its name, which can
+   * have a new definition.
+   * @internal */
+  _keepFunctionValueOf(call: Expression, isSameCall = false): void {
+    if (
+      !(call instanceof BoxedFunction) ||
+      !call._callsFunctionValue ||
+      call === this ||
+      call._operator !== this._operator
+    )
+      return;
+    const def = keptBindingOf(call) ?? call._def;
+    if (!def || !('operator' in def)) return;
+    const own = this._def;
+    if (own) {
+      if (
+        !isSameCall &&
+        (!('operator' in own) || own.operator !== def.operator)
+      )
+        return;
+      this._def = def;
+    }
+    if (!this.isCanonical) KEPT_BINDINGS.set(this, def);
+    this._callsFunctionValue = true;
+  }
   private set _def(def: BoxedDefinition | undefined | null) {
     this.#def = def;
   }
@@ -3467,8 +3519,11 @@ export class BoxedFunction
         if (
           kept !== undefined &&
           this.engine.lookupDefinition(this._operator) !== kept
-        )
-          return this.engine._callBoundTo(this._operator, ops, kept);
+        ) {
+          const call = this.engine._callBoundTo(this._operator, ops, kept);
+          if (call instanceof BoxedFunction) call._keepFunctionValueOf(this);
+          return call;
+        }
         // The structural form of a call whose head is a free name of a file
         // module keeps the home of its head (`_memoizedStructural()`): its
         // canonical form is that call of the module again, as the boxing of
@@ -3613,6 +3668,8 @@ export class BoxedFunction
           moduleOfName(this._operator, def, undefined) !== undefined
         )
           KEPT_BINDINGS.set(structural, def);
+        if (structural instanceof BoxedFunction)
+          structural._keepFunctionValueOf(this, true);
         // The structural form of a call whose head is a free name of a file
         // module (`u(x)` in a module that does not define `u`) keeps the
         // module scope as the home of its head. It is boxed by its name in
@@ -5103,6 +5160,9 @@ export class BoxedFunction
     // which only worked while a `Nothing` factor was dropped from a product.
     if (this.isNumber !== true) return [this, this.engine.One];
 
+    // The factors of a call with a spread argument are not known.
+    if (isSpreadArithmetic(this)) return [this, this.engine.One];
+
     const operator = this.operator;
     if (operator === 'Divide') return [this.op1, this.op2];
 
@@ -5142,13 +5202,8 @@ export class BoxedFunction
       return [num.abs(), denom.abs()];
     }
 
-    // A call of a user function `Multiply` is not a product, and the factors
-    // of a product with a spread argument are not known.
-    if (
-      operator === 'Multiply' &&
-      !callsLibraryReplacement(this, 'Multiply') &&
-      !isSpreadArithmetic(this)
-    )
+    // A call of a user function `Multiply` is not a product
+    if (operator === 'Multiply' && !callsLibraryReplacement(this, 'Multiply'))
       return new Product(this.engine, this.ops!).asNumeratorDenominator();
 
     if (operator === 'Add') {
@@ -5238,8 +5293,10 @@ export class BoxedFunction
     // The cases below select the node by its operator name. A call bound to
     // a user definition of a library name (a user function `Divide`) is a
     // value: reading it as a quotient gave `Divide(x, 2)^{-1}` the value
-    // `2/x`.
-    if (shadowsLibraryOperator(this)) return reciprocal();
+    // `2/x`. A call with a spread argument is a value too: `Divide(...xs)` has
+    // no second operand yet.
+    if (shadowsLibraryOperator(this) || isSpreadArithmetic(this))
+      return reciprocal();
 
     // 1/√u = √(1/u) only holds for u ≥ 0: on the negative real axis the
     // principal branch gives 1/√(-a) = -i/√a but √(-1/a) = +i/√a
@@ -5376,9 +5433,10 @@ export class BoxedFunction
 
     // The rewrites below select the node by its operator name. A call bound
     // to a user definition of a library name (a user function `Power`) is a
-    // value: its root is not taken apart. A negative index is still the
-    // reciprocal of a root (#13).
-    if (shadowsLibraryOperator(this)) {
+    // value: its root is not taken apart, and neither is the root of a call
+    // with a spread argument. A negative index is still the reciprocal of a
+    // root (#13).
+    if (shadowsLibraryOperator(this) || isSpreadArithmetic(this)) {
       if (e !== undefined && e < 0 && Number.isInteger(e))
         return libraryFn(this.engine, 'Divide', [
           this.engine.One,
@@ -5452,7 +5510,6 @@ export class BoxedFunction
     if (
       this.operator === 'Multiply' &&
       !callsLibraryReplacement(this, 'Multiply') &&
-      !isSpreadArithmetic(this) &&
       (indexIsOdd ||
         this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
     ) {
@@ -5523,9 +5580,13 @@ export class BoxedFunction
       return this.engine.One.div(base.ln()); // log_c(e) = 1/ln(c)
     }
 
+    // The base and the exponent of `Power(...xs)`, and the radicand and the
+    // index of `Root(...xs)`, are not known.
+    const isOpaque = isSpreadArithmetic(this);
+
     // ln(e^x) = x (for natural log)
     // ln_c(e^x) = x / ln(c) (for other bases)
-    if (this.operator === 'Power' && isRealLogExponent(this.op2)) {
+    if (this.operator === 'Power' && !isOpaque && isRealLogExponent(this.op2)) {
       const [b, exp] = this.ops;
       if (b.isSame(this.engine.E)) {
         if (!base) return exp; // natural log: ln(e^x) = x
@@ -5555,7 +5616,7 @@ export class BoxedFunction
 
     // ln_c(a^(1/b)) = ln_c(root(a, b)) = 1/b ln_c(a) — real-eligible base, not
     // provably on the cut (D3/D4 generic-real convention).
-    if (this.operator === 'Root') {
+    if (this.operator === 'Root' && !isOpaque) {
       const [a, b] = this.ops;
       if (
         a.isNonNegative === true ||
@@ -6531,6 +6592,7 @@ export class BoxedFunction
         : undefined
     );
     result._def = this._def;
+    result._callsFunctionValue = this._callsFunctionValue;
     if (this._freeHeadScope !== undefined)
       result._freeHeadScope = this._freeHeadScope;
     if (this._freeHeadEnv !== undefined)
@@ -11590,6 +11652,28 @@ export class BoxedFunction
     if (liftError !== undefined) return { result: liftError, evaluate: false };
     if (comparesWithNothing(def, bops))
       return { result: this._withSameBinding(bops), evaluate: true };
+    // A comparison lists an operand with an effect, as its handler does for two
+    // collections. The cells are read by position, and each such read of a
+    // `Filter` would compute the elements from the first one again. The elements
+    // of a list literal are not evaluated yet, and they are evaluated first, so
+    // that they do not read a variable that the listing changes. Another
+    // operator lists only the operands whose count is read by such a walk
+    // (`listedBroadcastOperands()`).
+    if (
+      COMPARISON_OPERATORS.has(this.operator) &&
+      this._isBoundToLibraryDefinition() &&
+      bops.some(hasLazyEffect)
+    ) {
+      const listed = listedComparisonOperands(bops.map(evaluatedListOperand));
+      if (listed.isUndecided)
+        return { result: this._withSameBinding(bops), evaluate: false };
+      bops = listed.values;
+    } else
+      bops = listedBroadcastOperands(
+        bops,
+        isBroadcastableCollection,
+        (i) => !isValueRole(roles, i)
+      );
     // An integer power of a square matrix is the matrix power, not the
     // element-wise power. See `squareMatrixPower()`.
     if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
@@ -11770,6 +11854,13 @@ export class BoxedFunction
           return hasAsyncOnlyApplication(exact, true) ? x : exact;
         });
     }
+
+    // As in step 2.
+    tail = listedBroadcastOperands(
+      tail,
+      isBroadcastableCollection,
+      (i) => !isValueRole(def.operandRoles(original), i)
+    );
 
     const numericApproximation = options?.numericApproximation ?? false;
     // An operand that only became a square matrix at evaluation
@@ -13495,7 +13586,15 @@ export class BoxedFunction
             _precisionWindow: options?._precisionWindow,
           };
           const values: Expression[] = [];
-          for (const x of tail) values.push(await x.evaluateAsync(operandOpts));
+          const endPending = recordPendingValues(this.engine, values, {
+            stack: contextStack,
+          });
+          try {
+            for (const x of tail)
+              values.push(await x.evaluateAsync(operandOpts));
+          } finally {
+            endPending?.();
+          }
           // What an absent value (`Missing`) means can depend on the declared
           // type of the operand it came from (`x: number | missing` reads as
           // `NaN`), which only the operand as written carries: at such a
@@ -14616,8 +14715,9 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
 /** Whether `x` is a list with a row written as a list, or with elements that
  * can all be rows (`[p, q]` with `p` and `q` declared `any`), at most two axes,
  * and a cell whose value tells whether the list is a matrix
- * (`hasCellsOfUnknownRank()`). A list with an absent cell is excluded: its
- * power applies to each entry, whatever the value of the other cells. */
+ * (`hasCellsOfUnknownRank()`), or a row that is a vector by its type and has no
+ * value yet (`hasRowsWithoutValue()`). A list with an absent cell is excluded:
+ * its power applies to each entry, whatever the value of the other cells. */
 function mayBecomeMatrix(x: Expression): boolean {
   return (
     isFunction(x, 'List') &&
@@ -14629,7 +14729,8 @@ function mayBecomeMatrix(x: Expression): boolean {
           (cell) => isFunction(cell, 'List') || isSymbol(cell, 'Missing')
         )
     ) &&
-    hasCellsOfUnknownRank(x)
+    (hasCellsOfUnknownRank(x) ||
+      (rankFromRowTypes(x) === 2 && hasRowsWithoutValue(x)))
   );
 }
 
@@ -14773,7 +14874,8 @@ function squareMatrixPower(
     }
     if (shape !== 'square' && shape !== 'non-square') {
       // `[[w, 1], [2, 3]]` with `w: any` that has no value is a matrix only if
-      // `w` is a number: the power stays as it is until `w` has a value, as a
+      // `w` is a number, and `[v, v]` with `v: list<number>` only if `v` has two
+      // elements: the power stays as it is until the symbol has a value, as a
       // product does (`mulTensors()`), unless the exponent is known not to
       // give a matrix power. A list of matrices is not concerned: its power
       // applies to each matrix.
@@ -15897,6 +15999,18 @@ function comparesWithNothing(
   );
 }
 
+/** The comparisons that `_broadcastStep()` applies to each element. */
+const COMPARISON_OPERATORS: ReadonlySet<string> = new Set([
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
+]);
+
 /**
  * True when the generic element-wise broadcast (fan-out and result-type
  * lift) must NOT apply to this application, because the operator's own
@@ -16363,6 +16477,36 @@ const BARE_FUNCTION_CALLBACK_SLOTS: Readonly<
 > = { Tabulate: [0] };
 
 /**
+ * The operands `written` of the lazy operator `op`, evaluated in order, for
+ * `threadConditional`.
+ *
+ * `threadConditional` applies `op` to these values, and that application does
+ * not hold the operands as written. A comparison under `.N()` reads them where
+ * the floats cannot decide it, so each number records the expression that it
+ * comes from (`exactComparisonOperands()`): with `x` just below 25, the float
+ * of `If(True, x)` is `25`, and `If(True, x) < 25` is `True`.
+ */
+function evaluatedLazyTail(
+  op: string,
+  written: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions> | undefined
+): ReadonlyArray<Expression> {
+  const ce = written[0]?.engine;
+  if (ce === undefined) return written;
+  if (!isExactComparisonLift(options, op))
+    return mapToValues(ce, written, (x) => x.evaluate(operandOptions(options)));
+  // The operands as they read before a later one assigns a variable
+  const record = recordOperands(written, true);
+  const values = mapToValues(ce, written, (x, i) => {
+    record?.before(i);
+    const value = x.evaluate(operandOptions(options));
+    record?.after(i, value);
+    return value;
+  });
+  return exactComparisonOperands(values, record?.operands ?? written);
+}
+
+/**
  * Threading pre-pass for conditional values (a restriction, the
  * single-branch `If(c, v)`, and `Which`), modeled on the broadcast lift
  * (step 4b). Given the already-evaluated `tail` of operator `op`, lift a
@@ -16420,9 +16564,7 @@ function* threadConditional(
   propagate: boolean,
   threadsAt?: (i: number) => boolean
 ): ConditionalThreadingSteps {
-  const tail = lazy
-    ? rawTail.map((x) => x.evaluate(operandOptions(options)))
-    : rawTail;
+  const tail = lazy ? evaluatedLazyTail(op, rawTail, options) : rawTail;
   // A `Which` with a list of conditions selects at each position, so its value
   // is a list, and no condition applies to the whole value. An operator with
   // `threadsAt` reads that list whole, and stays around it: applied to each
@@ -19375,7 +19517,19 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // stripped operand types via the `operandTypes` context override — a
     // handler consults `options.operandTypes[i]` before `ops[i].type` (no proxy
     // expressions, no interaction with the `_type` cache).
-    if (typeof def.type === 'function') {
+    //
+    // A handler reads its operands by position, and a spread argument stands
+    // for any number of them: `Power(...xs)` has one operand until the
+    // evaluation splices `xs`. Such a call is typed from the declared result
+    // (`spreadCallResultType()`).
+    const callsTypeHandler =
+      typeof def.type === 'function' && !holdsSpreadArgument(expr);
+    const spreadResult =
+      typeof def.type === 'function' && !callsTypeHandler
+        ? spreadCallResultType(def)
+        : undefined;
+    if (spreadResult === 'unknown') return 'unknown';
+    if (callsTypeHandler) {
       // An operand that passes its absent cells through
       // (`passesAbsentCellsThrough`) is given to the handler as it is.
       const stripsAny =
@@ -19566,7 +19720,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
     // The handler declined (or there is none): the result is the declared
     // one, solved at this call site.
     if (!typeHandlerAnswered && sigResult !== 'never')
-      sigResult = declaredResultType();
+      sigResult = spreadResult ?? declaredResultType();
     // With no per-operator type handler, the declared result type is taken
     // verbatim. Do not add a generic argument-based narrowing here (e.g.
     // narrowing a handler-less `-> number` result to the join of the operand
@@ -19630,7 +19784,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         cells: ReadonlyArray<Type | undefined>,
         byTypeOnly = false
       ): Type | undefined => {
-        if (typeof def.type !== 'function') return undefined;
+        if (!callsTypeHandler) return undefined;
         if (cells.every((c) => c === undefined)) return undefined;
         const descriptors = expr.ops.map((x, i) => {
           const cell = cells[i];
@@ -20979,11 +21133,18 @@ async function applyFunctionLiteralAsync(
     record = engine.withEvaluationContext(carried, () =>
       recordOperands(expr.ops, carried.numericApproximation)
     );
-    for (const [i, x] of expr.ops.entries()) {
-      engine.withEvaluationContext(carried, () => record?.before(i));
-      const v = await x.evaluateAsync(operandOptions(carried));
-      engine.withEvaluationContext(carried, () => record?.after(i, v));
-      ops.push(v);
+    const endPending = recordPendingValues(engine, ops, {
+      stack: carried._contextStack,
+    });
+    try {
+      for (const [i, x] of expr.ops.entries()) {
+        engine.withEvaluationContext(carried, () => record?.before(i));
+        const v = await x.evaluateAsync(operandOptions(carried));
+        engine.withEvaluationContext(carried, () => record?.after(i, v));
+        ops.push(v);
+      }
+    } finally {
+      endPending?.();
     }
     // As on the synchronous route (`applyFunctionLiteralWith`): a held name
     // at a parameter that maps is read through its stored restriction.
@@ -21224,20 +21385,25 @@ function evaluateUnresolvedCall(
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const ops: Expression[] = [];
-  for (const [i, x] of expr.ops.entries()) {
-    if (!isFunction(x, 'Spread') || x.nops !== 1) {
-      ops.push(x.evaluate(operandOptions(options)));
-      continue;
+  const endPending = recordPendingValues(expr.engine, ops);
+  try {
+    for (const [i, x] of expr.ops.entries()) {
+      if (!isFunction(x, 'Spread') || x.nops !== 1) {
+        ops.push(x.evaluate(operandOptions(options)));
+        continue;
+      }
+      // The argument is evaluated exactly, for its elements: the numeric
+      // request applies to each element.
+      const v = x.op1.canonical.evaluate(exactOperandOptions(options));
+      const elements = expr._spreadElements(i, x.op1, v);
+      if (elements === undefined) ops.push(unresolvedSpread(x, v));
+      else if (!Array.isArray(elements)) return elements as Expression;
+      else
+        for (const el of elements as Expression[])
+          ops.push(el.evaluate(operandOptions(options)));
     }
-    // The argument is evaluated exactly, for its elements: the numeric
-    // request applies to each element.
-    const v = x.op1.canonical.evaluate(exactOperandOptions(options));
-    const elements = expr._spreadElements(i, x.op1, v);
-    if (elements === undefined) ops.push(unresolvedSpread(x, v));
-    else if (!Array.isArray(elements)) return elements as Expression;
-    else
-      for (const el of elements as Expression[])
-        ops.push(el.evaluate(operandOptions(options)));
+  } finally {
+    endPending?.();
   }
   return evaluatedUnresolvedCall(expr, ops);
 }
@@ -21255,20 +21421,29 @@ async function evaluatedUnresolvedCallAsync(
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
   const ops: Expression[] = [];
-  for (const [i, x] of expr.ops.entries()) {
-    if (!isFunction(x, 'Spread') || x.nops !== 1) {
-      ops.push(await x.evaluateAsync(operandOptions(options)));
-      continue;
+  const endPending = recordPendingValues(expr.engine, ops, {
+    stack: options?._contextStack,
+  });
+  try {
+    for (const [i, x] of expr.ops.entries()) {
+      if (!isFunction(x, 'Spread') || x.nops !== 1) {
+        ops.push(await x.evaluateAsync(operandOptions(options)));
+        continue;
+      }
+      const v = await x.op1.canonical.evaluateAsync(
+        exactOperandOptions(options)
+      );
+      const elements = expr.engine.withEvaluationContext(options, () =>
+        expr._spreadElements(i, x.op1, v)
+      );
+      if (elements === undefined) ops.push(unresolvedSpread(x, v));
+      else if (!Array.isArray(elements)) return elements as Expression;
+      else
+        for (const el of elements as Expression[])
+          ops.push(await el.evaluateAsync(operandOptions(options)));
     }
-    const v = await x.op1.canonical.evaluateAsync(exactOperandOptions(options));
-    const elements = expr.engine.withEvaluationContext(options, () =>
-      expr._spreadElements(i, x.op1, v)
-    );
-    if (elements === undefined) ops.push(unresolvedSpread(x, v));
-    else if (!Array.isArray(elements)) return elements as Expression;
-    else
-      for (const el of elements as Expression[])
-        ops.push(await el.evaluateAsync(operandOptions(options)));
+  } finally {
+    endPending?.();
   }
   return expr.engine.withEvaluationContext(options, () =>
     evaluatedUnresolvedCall(expr, ops)
@@ -21468,7 +21643,10 @@ function applyFunctionLiteralWith(
       return awaitBody ? call.evaluateAsync(options) : call.evaluate(options);
     }
     const evaluated =
-      evaluatedOps ?? expr.ops.map((x) => x.evaluate(operandOptions(options)));
+      evaluatedOps ??
+      mapToValues(expr.engine, expr.ops, (x) =>
+        x.evaluate(operandOptions(options))
+      );
     // A name with no binding in the current scope: the application was
     // bound in a scope that is not on the chain now (the scope of a block
     // whose run ended, read again by an enclosing `Sum`). A rebuild through
@@ -21518,7 +21696,7 @@ function applyFunctionLiteralWith(
   let ops = evaluatedOps;
   if (ops === undefined) {
     const record = recordOperands(expr.ops, options?.numericApproximation);
-    ops = expr.ops.map((x, i) => {
+    ops = mapToValues(expr.engine, expr.ops, (x, i) => {
       record?.before(i);
       const v = x.evaluate(operandOptions(options));
       record?.after(i, v);
@@ -22103,7 +22281,7 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
  * The error of an argument that a function literal refused, when `result`
  * is the inert application that `apply()` (`function-utils.ts`) returns for
  * it: an `Apply` of the literal whose argument `k` is now an `Error`, where
- * the argument `args[k - 1]` given to the literal was valid. The error is
+ * the argument `args[k - 1]` given to the literal was not one. The error is
  * the value of the call, with the breadcrumb frame `operator` and the
  * position `k + offset` of the argument in that call, as a call of a named
  * function gives it (`_refusedArgumentError`). When `offset` is a function,
@@ -22111,8 +22289,8 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
  * gives the position of the operand that supplied argument `k`. `undefined`
  * for any other result.
  *
- * An argument that was already invalid (a list with a failed cell) is not
- * changed: such an application stays as it is written.
+ * An argument that holds an error and is not refused (a list with a failed
+ * cell) is not changed: such an application stays as it is written.
  */
 export function refusedLiteralArgumentError(
   result: Expression,
@@ -22126,7 +22304,7 @@ export function refusedLiteralArgumentError(
   for (let k = 1; k < ops.length; k++) {
     if (!isFunction(ops[k], 'Error')) continue;
     const arg = args[k - 1];
-    if (arg === undefined || !arg.isValid) continue;
+    if (arg === undefined || isFunction(arg, 'Error')) continue;
     const index = typeof offset === 'number' ? k + offset : offset(k);
     return errorValue(ops[k], { operator, index });
   }
@@ -23434,6 +23612,7 @@ function setupDeclaredBroadcast(
   if (refusal === 'hold') return { value: ce.function(operator, ops) };
   if (refusal !== undefined) return { value: refusal };
 
+  ops = listedBroadcastOperands(ops, (_x, i) => mask[i]);
   const mapped = ops.filter((_, i) => mask[i]);
   // Strict length policy, over the MAPPED slots only: a collection bound whole
   // at a non-mapped slot is not a broadcast participant and must not mismatch.

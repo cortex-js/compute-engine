@@ -58,7 +58,7 @@ export type MachineEffects = ReturnType<typeof machineEffects>;
 
 export const NOTHING: Touch = { reads: new Set(), writes: new Set() };
 
-const RANDOM = new Set(
+export const RANDOM = new Set(
   `Random RandomChoice RandomShuffle RandomSample RandomPrime
   RandomExpression`.split(/\s+/)
 );
@@ -809,6 +809,11 @@ export function machineEffects({
     // Selecting p[1] can have effects of its own, before any call of p[1].
     beforeCall: (n: Node) => expanded(n, undefined, true),
     interferes,
+    isLocal,
+    rootsOf: (n: Node) => rootsOf(n),
+    /** What a call of the function `f` touches. A part of an argument is a
+     * part of the parameter. */
+    touchOfCall: (f: Node): Touch => functionTouches.get(f) ?? touch(f),
     functionValues,
     functionsIn,
     calleesOf,

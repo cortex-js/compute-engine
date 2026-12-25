@@ -5,7 +5,6 @@ import {
   canAddExponents,
   canMultiplyExponents,
   canNestRoots,
-  mayBeNonReal,
 } from '../boxed-expression/branch-exponents.js';
 import {
   factorPerfectSquare,
@@ -14,7 +13,10 @@ import {
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
-import { isEligibleRealRewrite } from '../function-properties/index.js';
+import {
+  isEligibleRealRewrite,
+  mayBeNonReal,
+} from '../function-properties/index.js';
 import { staticallyTrue } from '../boxed-expression/static-fact.js';
 import { isCollectionShaped } from '../collection-utils.js';
 import { add } from '../boxed-expression/arithmetic-add.js';

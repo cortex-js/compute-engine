@@ -929,7 +929,7 @@ export function symbolicPlan(
   }
   sites.forEach(degree);
   // CoefficientList inspects its operand before evaluation. In particular
-  // x - x has two zero coefficients here, but one after assignment.
+  // x * x / x is not a polynomial here, but it is after assignment.
   const held = new Set<Node>();
   function hold(x: Node) {
     if (

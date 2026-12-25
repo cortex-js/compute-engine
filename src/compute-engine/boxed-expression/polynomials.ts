@@ -1,6 +1,6 @@
 import { checkDeadline } from '../../common/interruptible.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import type { Expression } from '../global-types.js';
+import type { Expression, FunctionInterface } from '../global-types.js';
 import { asExactSmallInteger } from './numerics.js';
 import { add } from './arithmetic-add.js';
 import { expand, expandAll } from './expand.js';
@@ -13,7 +13,7 @@ import {
 } from './multivariate-poly.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
 import { isConstantThatMayBeZero } from './maybe-zero.js';
-import { typeMayHoldMatrix } from './matrix-operand.js';
+import { orderedProductOperands, typeMayHoldMatrix } from './matrix-operand.js';
 import { rewriteWithBinders } from './binders.js';
 import { isCollectionShaped } from '../collection-utils.js';
 
@@ -52,6 +52,10 @@ function _getDegree(expr: Expression | undefined): number {
 /**
  * Get the degree of a polynomial in a specific variable.
  * Returns -1 if the expression is not a polynomial in the variable.
+ *
+ * The degree is read from the form of the expression, with no expansion. It is
+ * an upper bound when the leading terms cancel or have the coefficient 0:
+ * `(x+1)^2 - x^2` gives 2. `reducedPolynomialDegree()` gives 1.
  *
  * Examples:
  * - `polynomialDegree(x^3 + 2x + 1, 'x')` → 3
@@ -497,6 +501,451 @@ function withCoefficients(
   if (coeffs !== null) return [expr, coeffs];
   const expanded = expandAll(expr);
   return [expanded, getPolynomialCoefficients(expanded, variable)];
+}
+
+/**
+ * True if the polynomial coefficient `coef` is known not to be 0. A symbol is
+ * not 0: it stands for any value.
+ *
+ * A sum or a call is computed at a few points, where each unknown is a
+ * different small integer: a value away from 0 at one of them shows that it is
+ * not 0 everywhere. Several points are needed because one can be a pole or a
+ * root (`a - 3`). `false` means that nothing is known.
+ */
+function isNonzeroCoefficient(coef: Expression): boolean {
+  if (!isFunction(coef)) return !coef.isSame(0) && coef.isNaN !== true;
+  if (
+    coef.operator === 'Negate' ||
+    coef.operator === 'Divide' ||
+    coef.operator === 'Power'
+  )
+    return isNonzeroCoefficient(coef.op1);
+  if (coef.operator === 'Multiply') return coef.ops.every(isNonzeroCoefficient);
+  if (!coef.isPure) return false;
+
+  const unknowns = coef.unknowns;
+  if (unknowns.length === 0) return isNonzeroAt(coef, {});
+  return [
+    [3, 2],
+    [11, 3],
+    [23, 5],
+  ].some(([start, step]) =>
+    isNonzeroAt(
+      coef,
+      Object.fromEntries(unknowns.map((x, i) => [x, start + i * step]))
+    )
+  );
+}
+
+/** True if the value of `coef` at `point` is a finite number away from 0. */
+function isNonzeroAt(coef: Expression, point: Record<string, number>): boolean {
+  const terms = isFunction(coef, 'Add') ? coef.ops : [coef];
+  let re = 0;
+  let im = 0;
+  let largest = 1;
+  for (const term of terms) {
+    const value = term.subs(point).N();
+    if (!isNumber(value)) return false;
+    re += value.re;
+    im += value.im;
+    largest = Math.max(largest, Math.abs(value.re), Math.abs(value.im));
+  }
+  // The tolerance is far above the rounding error of the terms.
+  const size = Math.max(Math.abs(re), Math.abs(im));
+  return Number.isFinite(size) && size > 1e-6 * largest;
+}
+
+/**
+ * True if the polynomial coefficient `coef` is 0, also when it is 0 only once
+ * a sum is expanded (`(a+1)^2 - a^2 - 2a - 1`), once its terms have a common
+ * denominator (`1/(a+1) + a/(a+1) - 1`), or once a constant is evaluated
+ * (`sin(0)`). `false` when no such step gives 0, and when the coefficient has
+ * no value (`sin(0)/0`). A factor that holds a symbol is not checked for a
+ * value: `sin(0)*abs(b/sin(0))` is taken as 0.
+ */
+function isZeroCoefficient(coef: Expression): boolean {
+  if (coef.isSame(0)) return true;
+  if (!isFunction(coef) || isNonzeroCoefficient(coef)) return false;
+  if (coef.isPure && coef.isConstant && coef.evaluate().isSame(0)) return true;
+  if (coef.operator === 'Negate') return isZeroCoefficient(coef.op1);
+  if (coef.operator === 'Divide')
+    return isZeroCoefficient(coef.op1) && !isZeroCoefficient(coef.op2);
+  if (coef.operator === 'Multiply') {
+    return (
+      coef.ops.some(isZeroCoefficient) &&
+      coef.ops.every((x) => !x.isConstant || x.evaluate().isFinite !== false)
+    );
+  }
+  if (coef.operator === 'Power') {
+    const exp = asExactSmallInteger(coef.op2);
+    return exp !== null && exp > 0 && isZeroCoefficient(coef.op1);
+  }
+  if (!isFunction(coef, 'Add')) return false;
+  if (coef.ops.every(isZeroCoefficient)) return true;
+  if (expandAll(coef).isSame(0)) return true;
+
+  const ce = coef.engine;
+  let numerator: Expression = ce.Zero;
+  let denominator: Expression = ce.One;
+  for (const term of coef.ops) {
+    const [n, d] = writtenQuotient(term);
+    if (d.isSame(denominator)) {
+      numerator = ce.function('Add', [numerator, n]);
+      continue;
+    }
+    numerator = ce.function('Add', [
+      ce.function('Multiply', [numerator, d]),
+      ce.function('Multiply', [n, denominator]),
+    ]);
+    denominator = ce.function('Multiply', [denominator, d]);
+    if (expandedTermCount(denominator) > MAX_DENOMINATOR_TERMS) return false;
+  }
+  return (
+    !denominator.isSame(1) &&
+    expandAll(numerator).isSame(0) &&
+    !isZeroCoefficient(denominator)
+  );
+}
+
+/**
+ * The most terms of a common denominator that `isZeroCoefficient()` expands.
+ * The common denominator of `1/(a+1)^12`, `1/(b+1)^12`, `1/(c+1)^12` and
+ * `1/(d+1)^12` has 28,561 terms, and its expansion takes seconds.
+ */
+const MAX_DENOMINATOR_TERMS = 1000;
+
+/** An upper bound of the number of terms of the expansion of `expr`. */
+function expandedTermCount(expr: Expression): number {
+  if (!isFunction(expr)) return 1;
+  if (expr.operator === 'Add')
+    return expr.ops.reduce((n, x) => n + expandedTermCount(x), 0);
+  if (expr.operator === 'Multiply')
+    return expr.ops.reduce((n, x) => n * expandedTermCount(x), 1);
+  if (expr.operator === 'Negate') return expandedTermCount(expr.op1);
+  if (expr.operator === 'Power') {
+    const exp = asExactSmallInteger(expr.op2);
+    if (exp !== null && exp > 0) {
+      // The number of monomials of degree `exp` in the terms of the base
+      const terms = expandedTermCount(expr.op1);
+      let count = 1;
+      for (let i = 1; i < terms && count <= MAX_DENOMINATOR_TERMS; i++)
+        count = (count * (exp + i)) / i;
+      return count;
+    }
+  }
+  return 1;
+}
+
+/**
+ * The numerator and the denominator of `expr` when it is written as a quotient,
+ * else `expr` and 1. `numeratorDenominator` is not used, because it writes
+ * `√(a/b)` as `√a/√b`, which has another value for a negative `b`.
+ */
+function writtenQuotient(expr: Expression): [Expression, Expression] {
+  if (isFunction(expr, 'Divide')) return [expr.op1, expr.op2];
+  if (isFunction(expr, 'Power')) {
+    const exp = asExactSmallInteger(expr.op2);
+    if (exp !== null && exp < 0) return [expr.engine.One, expr.op1.pow(-exp)];
+  }
+  if (isFunction(expr, 'Negate')) {
+    const [n, d] = writtenQuotient(expr.op1);
+    return [n.neg(), d];
+  }
+  return [expr, expr.engine.One];
+}
+
+/**
+ * The coefficient of `variable^d` in `expr`, where `d` is
+ * `polynomialDegree(expr, variable)`, which must not be negative. It is
+ * computed from the leading coefficients of the operands, with no expansion of
+ * `expr`, and can be 0.
+ */
+function leadingCoefficient(expr: Expression, variable: string): Expression {
+  const degree = polynomialDegree(expr, variable);
+  if (degree === 0 || !isFunction(expr)) {
+    return isSymbol(expr, variable) ? expr.engine.One : expr;
+  }
+
+  const ce = expr.engine;
+  const leading = (x: Expression) => leadingCoefficient(x, variable);
+
+  if (expr.operator === 'Power')
+    return ce.function('Power', [leading(expr.op1), expr.op2]);
+  if (expr.operator === 'Divide')
+    return ce.function('Divide', [leading(expr.op1), expr.op2]);
+  if (expr.operator === 'Add' || expr.operator === 'Subtract') {
+    return ce.function(
+      expr.operator,
+      expr.ops.map((x) =>
+        polynomialDegree(x, variable) === degree ? leading(x) : ce.Zero
+      )
+    );
+  }
+  // `Negate` or `Multiply`
+  return ce.function(expr.operator, expr.ops.map(leading));
+}
+
+/**
+ * The coefficients of `expr` in `variable`, in ascending order of degree, with
+ * no leading coefficient that is 0: the coefficients of `(x+1)^2 - x^2` are
+ * `[1, 2]`. The zero polynomial has the one coefficient 0.
+ *
+ * Returns `null` when `expr` is not a polynomial in `variable`, or when its
+ * coefficients cannot be read.
+ */
+export function reducedPolynomialCoefficients(
+  expr: Expression,
+  variable: string
+): Expression[] | null {
+  const [, coeffs] = withCoefficients(expr, variable);
+  if (coeffs === null) return null;
+  let length = coeffs.length;
+  while (length > 0 && isZeroCoefficient(coeffs[length - 1])) length -= 1;
+  return length === 0 ? [expr.engine.Zero] : coeffs.slice(0, length);
+}
+
+/**
+ * The largest degree for which `reducedPolynomialDegree()` reads the
+ * coefficients: the list of the coefficients has one element for each power.
+ */
+const MAX_LISTED_DEGREE = 1_000_000;
+
+/**
+ * The degree of `expr` in `variable`, not counting a term whose coefficient is
+ * 0: the degree of `(x+1)^2 - x^2` is 1. A constant, 0 included, has degree 0.
+ *
+ * `expr` is expanded only when the coefficient of its highest power is 0, so
+ * the degree of `(x+1)^2000` or of `f(a)*(x+y+1)^25` costs no expansion. The
+ * degree is then the one that `reducedPolynomialCoefficients()` gives.
+ *
+ * Returns `undefined` when `expr` is not a polynomial in `variable`, or when
+ * the leading terms cancel and the other coefficients cannot be read
+ * (`(x+1)^100000 - x^100000`).
+ */
+export function reducedPolynomialDegree(
+  expr: Expression,
+  variable: string
+): number | undefined {
+  const degree = polynomialDegree(expr, variable);
+  if (degree < 0) return undefined;
+  if (degree === 0) return 0;
+  const leading = leadingCoefficient(expr, variable);
+  if (isNonzeroCoefficient(leading)) return degree;
+  // The coefficients of `leading·x` tell if `leading` is 0, by the same test as
+  // the coefficients of `expr`. `leading` alone does not: `√a² - a` stays as it
+  // is, and `√a²·x - a·x` expands to 0.
+  const ce = expr.engine;
+  const term = expandAll(
+    ce.function('Multiply', [leading, ce.symbol(variable)])
+  );
+  if (reducedPolynomialCoefficients(term, variable)?.length === 2)
+    return degree;
+  const coeffs =
+    degree > MAX_LISTED_DEGREE
+      ? null
+      : reducedPolynomialCoefficients(expr, variable);
+  return coeffs === null ? undefined : coeffs.length - 1;
+}
+
+/** A degree, and the sum of the terms of that degree as written. */
+type LeadingForm = { degree: number; form: Expression };
+
+/**
+ * The total degree of the polynomial `expr` as it is written, and its form of
+ * that degree: `x^2*y^2 + x^4` for `(x*y + 1)^2 + x^4`. There is no expansion,
+ * so the form can be 0 when terms cancel: the degree is then an upper bound.
+ *
+ * Every symbol that is not a constant is a variable, and an operand that is not
+ * a sum, a product, a quotient or a power is a coefficient. Returns `null` when
+ * a power of a variable has no exact non-negative integer exponent, or when the
+ * degree is too large to be exact.
+ */
+function leadingForm(
+  expr: Expression,
+  memo: Map<Expression, LeadingForm | null>
+): LeadingForm | null {
+  if (isSymbol(expr)) return { degree: expr.isConstant ? 0 : 1, form: expr };
+  if (!isFunction(expr)) return { degree: 0, form: expr };
+  let result = memo.get(expr);
+  if (result === undefined) {
+    result = leadingFormOfFunction(expr, memo);
+    memo.set(expr, result);
+  }
+  return result;
+}
+
+function leadingFormOfFunction(
+  expr: Expression & FunctionInterface,
+  memo: Map<Expression, LeadingForm | null>
+): LeadingForm | null {
+  const ce = expr.engine;
+  const op = expr.operator;
+
+  if (op === 'Power' || op === 'Divide') {
+    const base = leadingForm(expr.op1, memo);
+    if (base === null) return null;
+    if (base.degree === 0) return { degree: 0, form: expr };
+    let degree = base.degree;
+    if (op === 'Power') {
+      // Not `asExactSmallInteger()`: nothing is expanded here, so an exponent
+      // larger than its limit is read too.
+      const exp = expr.op2;
+      if (!isNumber(exp) || !exp.isExact || !exp.isInteger || exp.re < 0)
+        return null;
+      degree *= exp.re;
+      if (!Number.isSafeInteger(degree)) return null;
+    }
+    return { degree, form: ce.function(op, [base.form, expr.op2]) };
+  }
+
+  if (op !== 'Add' && op !== 'Subtract' && op !== 'Multiply' && op !== 'Negate')
+    return { degree: 0, form: expr };
+
+  const operands: LeadingForm[] = [];
+  for (const x of expr.ops) {
+    const operand = leadingForm(x, memo);
+    if (operand === null) return null;
+    operands.push(operand);
+  }
+
+  const isSum = op === 'Add' || op === 'Subtract';
+  const degree = operands.reduce(
+    (d, x) => (isSum ? Math.max(d, x.degree) : d + x.degree),
+    0
+  );
+  if (!Number.isSafeInteger(degree)) return null;
+  if (degree === 0) return { degree, form: expr };
+  const forms = operands.map((x) =>
+    isSum && x.degree < degree ? ce.Zero : x.form
+  );
+  return { degree, form: ce.function(op, forms) };
+}
+
+/**
+ * Add the monomials of the expanded polynomial `expr`, multiplied by `scale`,
+ * to `monomials`. The key of a monomial is its variables with their exponents,
+ * sorted by name. The factors whose product does not commute, such as two
+ * matrices or a matrix and a vector, keep their written order: `A*B - B*A` is
+ * not 0.
+ * Returns `false` when a term is not a product of coefficients and of powers of
+ * variables, for example a power that is too large to expand.
+ */
+function collectMonomials(
+  expr: Expression,
+  scale: Expression,
+  monomials: Map<string, { degree: number; coefficients: Expression[] }>
+): boolean {
+  const ce = expr.engine;
+  if (isFunction(expr, 'Add'))
+    return expr.ops.every((x) => collectMonomials(x, scale, monomials));
+  if (isFunction(expr, 'Negate'))
+    return collectMonomials(expr.op1, scale.neg(), monomials);
+  if (isFunction(expr, 'Divide'))
+    return collectMonomials(
+      expr.op1,
+      ce.function('Divide', [scale, expr.op2]),
+      monomials
+    );
+
+  const exponents = new Map<string, number>();
+  const addFactor = (name: string, exponent: number) =>
+    exponents.set(name, (exponents.get(name) ?? 0) + exponent);
+  const factors = isFunction(expr, 'Multiply') ? expr.ops : [expr];
+  const isOrdered = orderedProductOperands(factors);
+  const ordered: [string, number][] = [];
+  const coefficient = [scale];
+  let degree = 0;
+  for (const [i, x] of factors.entries()) {
+    const factor = leadingForm(x, new Map());
+    if (factor === null) return false;
+    if (factor.degree === 0) {
+      if (isOrdered?.[i]) ordered.push([JSON.stringify(x.json), 0]);
+      else coefficient.push(x);
+      continue;
+    }
+    const base = isFunction(x, 'Power') ? x.op1 : x;
+    if (!isSymbol(base)) return false;
+    if (isOrdered?.[i]) {
+      const last = ordered.at(-1);
+      if (last?.[0] === base.symbol) last[1] += factor.degree;
+      else ordered.push([base.symbol, factor.degree]);
+    } else addFactor(base.symbol, factor.degree);
+    degree += factor.degree;
+  }
+
+  // `A*A` has the key of `A^2`
+  if (ordered.length === 1) addFactor(...ordered.pop()!);
+
+  const key = JSON.stringify([
+    [...exponents].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    ordered,
+  ]);
+  const monomial = monomials.get(key) ?? { degree, coefficients: [] };
+  monomial.coefficients.push(ce.function('Multiply', coefficient));
+  monomials.set(key, monomial);
+  return true;
+}
+
+/**
+ * The largest total degree of the monomials of `expr`, once expanded, whose
+ * coefficient is not 0. A polynomial that is 0 gives 0. Returns `undefined`
+ * when `expr` cannot be expanded.
+ */
+function expandedTotalDegree(expr: Expression): number | undefined {
+  const ce = expr.engine;
+  const monomials = new Map<
+    string,
+    { degree: number; coefficients: Expression[] }
+  >();
+  if (!collectMonomials(expandAll(expr), ce.One, monomials)) return undefined;
+  let result = 0;
+  for (const { degree, coefficients } of monomials.values())
+    if (degree > result && !isZeroCoefficient(ce.function('Add', coefficients)))
+      result = degree;
+  return result;
+}
+
+/**
+ * The total degree of the polynomial `expr` in all its variables, not counting
+ * the terms that cancel: the total degree of `(x^2*y + 1)^3` is 9, and the one
+ * of `(x+y)^2 - x^2 - 2*x*y - y^2 + x` is 1. A constant, 0 included, has
+ * degree 0.
+ *
+ * `expr` is expanded only when its terms of highest degree cancel.
+ *
+ * This is not `totalDegree()`, which orders the terms of a sum and reads the
+ * exponent of a power as its degree, whatever the base is.
+ *
+ * The caller checks that `expr` is a polynomial. Returns `undefined` when an
+ * exponent is not an exact non-negative integer, or when the terms of highest
+ * degree may cancel and `expr` cannot be expanded.
+ */
+export function reducedTotalDegree(expr: Expression): number | undefined {
+  const leading = leadingForm(expr, new Map());
+  if (leading === null) return undefined;
+  const { degree, form } = leading;
+  if (degree === 0 || isNonzeroCoefficient(form)) return degree;
+  // The value of a large power such as `(x+y+z)^400` overflows at the points
+  // that `isNonzeroCoefficient()` uses, but not where one variable is 1 and the
+  // others are 0. The value of `(x*y+y*z+z*x)^250 + (x*y)^250` is 0 there, but
+  // not where each variable is 1.
+  if (form.isPure) {
+    const variables = form.unknowns;
+    const isNonzeroWhere = (value: (x: string) => number) =>
+      isNonzeroAt(
+        form,
+        Object.fromEntries(variables.map((x) => [x, value(x)]))
+      );
+    if (
+      variables.some((v) => isNonzeroWhere((x) => (x === v ? 1 : 0))) ||
+      isNonzeroWhere(() => 1)
+    )
+      return degree;
+  }
+  // The form has fewer terms than `expr`, so it is expanded first.
+  const formDegree = expandedTotalDegree(form);
+  if (formDegree === undefined || formDegree === degree) return formDegree;
+  return expandedTotalDegree(expr);
 }
 
 /**

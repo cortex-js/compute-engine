@@ -189,6 +189,7 @@ import {
   pointArity,
   hasNoPositionsByValue,
   pairsUnindexedSource,
+  undecidedRunLimit,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -428,17 +429,19 @@ import {
   evaluatedSetLiteralAsync,
   collectionKindUnknown,
   hasConstantTimeCount,
-  hasListingEffect,
+  hasLazyEffect,
   holdsAsyncOnlyOperator,
+  listedBroadcastOperands,
   listedElement,
   listedLiteralElements,
+  listedRereadOperand,
   listedStoredValues,
   listingCountUpperBound,
   producesKeyed,
   producesSet,
-  symbolValue,
   type SnapshotBudget,
 } from '../boxed-expression/listed-element.js';
+import { recordPendingValues } from '../boxed-expression/pending-values.js';
 import {
   machineListFrom,
   machineListOfCopies,
@@ -485,6 +488,7 @@ import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
+import { searchExactly } from './exact-search.js';
 import { everyOperand, HELD_ROLE, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
 import { RING_CONSTANTS } from '../latex-syntax/utils.js';
@@ -2956,6 +2960,87 @@ function countAtLevels(
     return true;
   };
   return walk(xs, 0) ? ce.number(n) : undefined;
+}
+
+/**
+ * `Count(xs, what)` for a value `what`: how many elements are structurally the
+ * same (`isSameValue()`: the `.isSame` semantics of the `Same`/`===` operator,
+ * and two type values of one text that name two types are two values; number
+ * leaves compare by exact value, so `0.5` counts as `1/2`).
+ */
+function countOfValue(
+  ce: ComputeEngine,
+  xs: Expression,
+  what: Expression
+): Expression | undefined {
+  // Only a finite collection has a knowable count; anything else stays
+  // symbolic, mirroring the 1-arg form.
+  if (xs.isEmptyCollection) return ce.Zero;
+  if (searchedValueStatus(what) === 'undecided') return undefined;
+  if (!isFiniteWhenCounted(xs)) return undefined;
+  // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
+  // finite yet has nothing to walk (see `isEnumerableSource`).
+  if (!isEnumerableSource(xs)) return undefined;
+  // A collection with a `countOf` facet computes the count with no walk:
+  // `Permutations(Range(1, 25))` has 25! elements, which no walk can visit.
+  const countOf = xs.baseDefinition?.collection?.countOf;
+  if (countOf !== undefined) {
+    const c = unlessWalkMissedElements(() => countOf(xs, what));
+    if (c !== undefined) return ce.number(c);
+  }
+  let n = 0;
+  for (const x of xs.each()) {
+    // A failed cell could hold the value: the count depends on it.
+    const failed = failedCellError(x);
+    if (failed !== undefined) return failed;
+    if (isSameValue(x, what)) n += 1;
+  }
+  return ce.number(n);
+}
+
+/**
+ * `IndexOf(xs, value)`: the 1-based index of the first element that is the same
+ * as `value`, or 0.
+ */
+function indexOfValue(
+  ce: ComputeEngine,
+  xs: Expression,
+  value: Expression
+): Expression | undefined {
+  // An unbounded source may refute membership without a walk: `Repeat(6)`
+  // and `Cycle([1, 2])` compare the value against what they repeat. That
+  // refutation is the not-found `0` a capped walk could never claim
+  // (`searchIndex`); a finite source is walked instead, so the answer and
+  // the walk never disagree.
+  if (xs.isFiniteCollection === false && xs.contains(value) === false)
+    return ce.Zero;
+  // A collection with an `indexOf` facet computes the position with no
+  // walk: `Permutations(Range(1, 25))` has 25! elements, which no walk
+  // can visit.
+  const indexOf = xs.baseDefinition?.collection?.indexOf;
+  if (indexOf !== undefined && value !== undefined) {
+    const position = unlessWalkMissedElements(() => indexOf(xs, value));
+    if (position !== undefined) return ce.number(position);
+  }
+  const gridIndex = unboundedIntegerRangeIndex(xs, value);
+  if (gridIndex !== undefined) return ce.number(gridIndex);
+  // A failed cell (an element that is, or holds, an `Error`) could hold
+  // the value: a match before the first failed cell decides the
+  // position, otherwise the answer is the error of that cell
+  // (`IndexOf([1, <error>, 3], 3)`).
+  const seen: { failed?: Expression } = {};
+  const index = searchIndex(xs, (x) => {
+    seen.failed = failedCellError(x);
+    return seen.failed !== undefined || isSameValue(x, value);
+  });
+  if (seen.failed !== undefined) return seen.failed;
+  return index === undefined ? undefined : ce.number(index);
+}
+
+/** True when the result of `Count(xs, v)` or `IndexOf(xs, v)` says that the
+ * value was found: it is not 0. */
+function isCounted(result: Expression): boolean {
+  return !result.isSame(0);
 }
 
 /**
@@ -12527,7 +12612,9 @@ function missIsNotAProof(walksBefore: number): boolean {
  * An enumerable collection that is not known to be finite does not decide
  * the miss. Its handler walks the elements only up to the iteration limit
  * and answers `undefined` when it reaches the limit (`Filter.at` catches the
- * `iteration-limit-exceeded` error). That is a give-up, not a proof: in
+ * `iteration-limit-exceeded` error, and records an incomplete walk, which
+ * `missIsNotAProof()` reads for a finite collection too). That is a give-up,
+ * not a proof: in
  * `At(Filter(Range(1, ∞), x ↦ x > 10^6), 1)` the element exists past the
  * limit, and in `Last(Filter(Range(1, ∞), x ↦ x < 5))` the walk never ends.
  * Such a read stays unevaluated.
@@ -14455,8 +14542,10 @@ const reduceEvaluate = <R>(
           const walk = new ReaderWalk(collection, route);
           try {
             for (;;) {
-              const pulled =
-                route === undefined ? walk.nextSync() : yield* walk.next();
+              const held: Expression[] =
+                first || typeof accumulator === 'number' ? [] : [accumulator];
+              const pulled = yield* pullKeeping(ce, walk, route, held);
+              if (held.length > 0) accumulator = held[0];
               if (pulled.done) break;
               const item = pulled.value;
               empty = false;
@@ -14537,8 +14626,9 @@ const reduceEvaluate = <R>(
         const walk = new ReaderWalk(collection, route);
         try {
           for (;;) {
-            const pulled =
-              route === undefined ? walk.nextSync() : yield* walk.next();
+            const held: Expression[] = acc === undefined ? [] : [acc];
+            const pulled = yield* pullKeeping(ce, walk, route, held);
+            acc = held[0];
             if (pulled.done) break;
             const x = pulled.value;
             noteValue(x);
@@ -14571,8 +14661,9 @@ const reduceEvaluate = <R>(
       const walk = new ReaderWalk(collection, route);
       try {
         for (;;) {
-          const pulled =
-            route === undefined ? walk.nextSync() : yield* walk.next();
+          const held: Expression[] = acc === undefined ? [] : [acc];
+          const pulled = yield* pullKeeping(ce, walk, route, held);
+          acc = held[0];
           if (pulled.done) break;
           const x = pulled.value;
           if (acc === undefined) noteValue(initial!);
@@ -15872,6 +15963,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           ops[pointIndex]
         );
       }
+      ops = listedBroadcastOperands(ops);
       const isListComponent = (op: Expression): boolean =>
         isFiniteBroadcastParticipant(op);
       // A component whose length is NOT YET KNOWN — a view over `Range(0, n)`
@@ -17219,14 +17311,29 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       );
       return ce._fn('Contains', adjusted ?? stripped);
     },
-    evaluate: ([operand, value], { engine: ce }) => {
+    evaluate: (
+      [operand, value],
+      { engine: ce, numericApproximation, expression }
+    ) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
       // The evaluated operand loses the wrappers that `canonical` strips, as
       // in `Length`.
-      const xs = peekMembershipPreserving(operand) ?? operand;
+      const source = (x: Expression) => peekMembershipPreserving(x) ?? x;
       // Three-valued: an indeterminate membership (e.g. a bounded walk that
       // hits its iteration limit) stays inert rather than collapsing to False.
-      const found = xs.contains(value);
+      const search = searchExactly(
+        value,
+        operand,
+        { numericApproximation, expression, count: 2, positions: [1, 0] },
+        (x, xs) => source(xs).contains(x),
+        (isMember) => isMember
+      );
+      const found = search.answer;
+      const xs = source(search.collection);
+      // The approximated operands could decide it wrongly in a later
+      // evaluation.
+      if (found === undefined && xs.isValid && search.isExact)
+        return ce._fn('Contains', [search.collection, search.value]);
       // An undecided search stays undecided, unless a failed cell of an
       // invalid collection is what leaves it undecided. A valid lazy view
       // whose own `contains` handler declines stays undecided too, also
@@ -17425,7 +17532,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const adjusted = validateAgainstDeclaration(ce, 'Count', stripped, true);
       return ce._fn('Count', adjusted ?? stripped);
     },
-    evaluate: ([operand, what, levels], { engine }) => {
+    evaluate: (ops, { engine, numericApproximation, expression }) => {
+      const [operand, what, levels] = ops;
       // The count of the elements and the count of a value do not depend on
       // the order of the elements, so a `Sort` that could not order them
       // (`Sort([3, x, 1])`, also as the value of a symbol) is read as its
@@ -17445,7 +17553,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const wrongKind = nonCollectionSizeOperandError(engine, xs, 'Count');
       if (wrongKind !== undefined) return wrongKind;
 
-      if (levels !== undefined) return countAtLevels(engine, xs, what, levels);
+      const call = {
+        numericApproximation,
+        expression,
+        count: ops.length,
+        positions: [1, 0] as const,
+      };
+      if (levels !== undefined)
+        return searchExactly(
+          what,
+          operand,
+          call,
+          (x, xs) =>
+            countAtLevels(engine, orderIndependentSource(xs), x, levels),
+          isCounted
+        ).answer;
 
       // A lazy emptiness query can run the predicate. Read structural
       // emptiness here and let the counting walk determine the other cases.
@@ -17549,35 +17671,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return n === undefined ? undefined : engine.number(n);
       }
 
-      // 2-arg VALUE form: how many elements are structurally the same as
-      // `what` (`isSameValue()`: the `.isSame` semantics of the `Same`/`===`
-      // operator, and two type values of one text that name two types are
-      // two values — number leaves compare by exact value, so `0.5` counts
-      // as `1/2`).
-      // Only a finite collection has a knowable count; anything else stays
-      // symbolic, mirroring the 1-arg form.
-      if (xs.isEmptyCollection) return engine.Zero;
-      if (searchedValueStatus(what) === 'undecided') return undefined;
-      if (!isFiniteWhenCounted(xs)) return undefined;
-      // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
-      // finite yet has nothing to walk (see `isEnumerableSource`).
-      if (!isEnumerableSource(xs)) return undefined;
-      // A collection with a `countOf` facet computes the count with no walk:
-      // `Permutations(Range(1, 25))` has 25! elements, which no walk can
-      // visit.
-      const countOf = xs.baseDefinition?.collection?.countOf;
-      if (countOf !== undefined) {
-        const c = unlessWalkMissedElements(() => countOf(xs, what));
-        if (c !== undefined) return engine.number(c);
-      }
-      let n = 0;
-      for (const x of xs.each()) {
-        // A failed cell could hold the value: the count depends on it.
-        const failed = failedCellError(x);
-        if (failed !== undefined) return failed;
-        if (isSameValue(x, what)) n += 1;
-      }
-      return engine.number(n);
+      return searchExactly(
+        what,
+        operand,
+        call,
+        (x, xs) => countOfValue(engine, orderIndependentSource(xs), x),
+        isCounted
+      ).answer;
     },
     // Emptiness is read from pure sources only — never `isEmptyCollection`:
     // that facet dispatches per-operator collection handlers which may
@@ -18592,9 +18692,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // caps the source walk at `ce.iterationLimit`, throwing
         // `iteration-limit-exceeded` — unlike a raw `expr.op1.each()` walk,
         // which has no guard and would run unbounded once the deadline is
-        // removed. Swallow that cause and report `undefined` (unknown),
-        // mirroring `count`/`isEmpty`; any other cancellation
-        // (deadline/timeout) propagates.
+        // removed. Swallow that cause and report `undefined` (unknown), with
+        // the incomplete walk recorded so that the reader stays unevaluated;
+        // any other cancellation (deadline/timeout) propagates.
         try {
           let count = 0;
           for (const item of expr.each()) {
@@ -18605,8 +18705,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined; // Not enough matching elements
@@ -19270,8 +19373,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // ends. Iterating the raw `expr.op1.each()` instead would bypass the
       // guard and run unbounded on an infinite source once the deadline is
       // removed. Swallow `iteration-limit-exceeded` and report `undefined`
-      // (unknown), mirroring `count`/`isEmpty`; any other cancellation
-      // (deadline/timeout) propagates.
+      // (unknown), as the `at` handler of `Filter` does; any other
+      // cancellation (deadline/timeout) propagates.
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
@@ -19285,8 +19388,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined;
@@ -19401,8 +19507,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined;
@@ -20377,25 +20486,28 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (isAbsentValue(base)) return base;
       }
 
-      // A plain dictionary/record VALUE: exactly `d["x"]` — delegate to `At`
-      // so the two surfaces can never drift (absence markers included).
-      // One difference: a key that the value leaves out, read through an
-      // operand whose type lists it (an optional field,
-      // `r: record{a: integer, b: string?}`), gives the absent value of the
-      // field type (`optionalFieldAbsenceMarker()`): `Missing` for `r.b`
-      // with `r = {a -> 1}`, not the `NaN` that the integer field `a` of the
-      // value would choose.
-      if (isDictionary(base)) {
-        if (base.get(name) === undefined && isFunction(expression)) {
-          const marker = optionalFieldAbsenceMarker(
+      // A plain dictionary/record VALUE is read as the `evaluate` handler of
+      // `At` reads it for `d["x"]`. The entry is read here, and not through an
+      // `At` made over `base`: when another entry holds an error, `base` is
+      // not valid, and an application over an invalid dictionary stays
+      // unevaluated.
+      // A key that the value leaves out gives the absent value of the field
+      // type when the type of the operand as written lists the key (an
+      // optional field): `Missing` for `r.b` with
+      // `r: record{a: integer, b: string?}` and `r = {a -> 1}`, not the `NaN`
+      // that the integer field `a` of the value would choose. For another key,
+      // the value decides, and then the type of the read as written
+      // (`absenceMarker()`).
+      if (isDictionary(base))
+        return (
+          base.get(name) ??
+          optionalFieldAbsenceMarker(
             ce,
-            expression.ops[0]?.type.type,
+            isFunction(expression) ? expression.ops[0]?.type.type : undefined,
             name
-          );
-          if (marker !== undefined) return marker;
-        }
-        return ce.function('At', [base, field]).evaluate();
-      }
+          ) ??
+          absenceMarker(ce, base, expression?.type.type)
+        );
       // A lazy view that is a dictionary (`u.b` with `u := Filter(d, p)` and
       // `d` holding a dictionary) is read as `u["b"]` is: `At` lists it.
       if (base.isLazyCollection && producesKeyed(base))
@@ -24045,36 +24157,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         sample: '20',
       },
     },
-    evaluate: ([xs, value], { engine: ce }) => {
+    evaluate: (
+      [xs, value],
+      { engine: ce, numericApproximation, expression }
+    ) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
-      // An unbounded source may refute membership without a walk: `Repeat(6)`
-      // and `Cycle([1, 2])` compare the value against what they repeat. That
-      // refutation is the not-found `0` a capped walk could never claim
-      // (`searchIndex`); a finite source is walked instead, so the answer and
-      // the walk never disagree.
-      if (xs.isFiniteCollection === false && xs.contains(value) === false)
-        return ce.Zero;
-      // A collection with an `indexOf` facet computes the position with no
-      // walk: `Permutations(Range(1, 25))` has 25! elements, which no walk
-      // can visit.
-      const indexOf = xs.baseDefinition?.collection?.indexOf;
-      if (indexOf !== undefined && value !== undefined) {
-        const position = unlessWalkMissedElements(() => indexOf(xs, value));
-        if (position !== undefined) return ce.number(position);
-      }
-      const gridIndex = unboundedIntegerRangeIndex(xs, value);
-      if (gridIndex !== undefined) return ce.number(gridIndex);
-      // A failed cell (an element that is, or holds, an `Error`) could hold
-      // the value: a match before the first failed cell decides the
-      // position, otherwise the answer is the error of that cell
-      // (`IndexOf([1, <error>, 3], 3)`).
-      const seen: { failed?: Expression } = {};
-      const index = searchIndex(xs, (x) => {
-        seen.failed = failedCellError(x);
-        return seen.failed !== undefined || isSameValue(x, value);
-      });
-      if (seen.failed !== undefined) return seen.failed;
-      return index === undefined ? undefined : ce.number(index);
+      return searchExactly(
+        value,
+        xs,
+        { numericApproximation, expression, count: 2, positions: [1, 0] },
+        (x, source) => indexOfValue(ce, source, x),
+        isCounted
+      ).answer;
     },
   },
 
@@ -25554,7 +25648,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const xs = dedupSource(source, () =>
         source.evaluate({ numericApproximation })
       );
-      const listed = listedDedupSource(xs, numericApproximation === true);
+      const listed = listedRereadOperand(xs, numericApproximation === true);
       const failed = runWalk(dedupFailedCellWalk(listed), engine);
       if (failed !== undefined) return failed;
       if (listed !== xs) return engine._fn('Dedup', [listed]);
@@ -25571,7 +25665,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         : await source.evaluateAsync(awaitedOperandOptions(options));
       const xs = dedupSource(source, () => value);
       if (!holdsAsyncOnlyOperator(xs)) {
-        const listed = listedDedupSource(
+        const listed = listedRereadOperand(
           xs,
           options.numericApproximation === true
         );
@@ -25689,8 +25783,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // raw `expr.op1.each()` would bypass the guard and run unbounded on a
       // source that repeats one value forever (e.g. `Cycle([1,1])`) once the
       // deadline is removed. Swallow `iteration-limit-exceeded` and report
-      // `undefined` (→ `Nothing` for `Second`/`Third`); any other cancellation
-      // (deadline/timeout) propagates.
+      // `undefined` (unknown), as the `at` handler of `Filter` does; any other
+      // cancellation (deadline/timeout) propagates.
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
@@ -25704,8 +25798,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined;
@@ -28150,6 +28247,28 @@ class ReaderWalk {
   }
 }
 
+/** The next element of `walk`, for a fold. `held` holds the value accumulated so
+ * far: an assignment that the evaluation of the element makes finds it there
+ * (`pending-values.ts`). */
+function* pullKeeping(
+  ce: ComputeEngine,
+  walk: ReaderWalk,
+  route: CallbackRoute,
+  held: Expression[]
+): Generator<
+  PromiseLike<unknown>,
+  IteratorResult<Expression, undefined>,
+  unknown
+> {
+  const endRecord =
+    held.length === 0 ? undefined : recordPendingValues(ce, held);
+  try {
+    return route === undefined ? walk.nextSync() : yield* walk.next();
+  } finally {
+    endRecord?.();
+  }
+}
+
 /**
  * Shared evaluation for the `Any`/`All` quantifiers.
  *
@@ -30355,74 +30474,6 @@ function dedupSource(
 }
 
 /**
- * The source `xs` of a `Dedup`, listed when it is a lazy collection with an
- * effect (`hasListingEffect()`: its function assigns a variable outside
- * itself, prints or draws a random number).
- *
- * The handler of `Dedup` walks its source to find a failed cell, and the
- * view that it gives walks the source again at each read. Listed, the
- * source runs its effects once for each element. `listedElement()` does not
- * list a source with an effect whose length has no bound before the walk. A
- * `FlatMap` is one: it is listed here when its own source is known to have at
- * most `ce.maxCollectionSize` elements. That walk has no limit on its length,
- * because a walk that stopped early would have run effects that the next walk
- * runs again. Any other source that is not listed (no known end, no bound, as
- * a `Map` over `Permutations`, too many elements) is returned as it is, and
- * `dedupFailedCellWalk()` does not walk it.
- *
- * A symbol is read through its value: the host can assign a lazy collection
- * with an effect to it (`ce.assign()` does not list it).
- */
-function listedDedupSource(
-  xs: Expression,
-  numericApproximation: boolean
-): Expression {
-  if (!hasLazyEffect(xs)) return xs;
-  const ce = xs.engine;
-  const budget = { used: 0, max: ce.maxCollectionSize };
-  const view = symbolValue(xs);
-  let listed = listedElement(ce, view, budget, true, true);
-  if (
-    listed === view &&
-    isFunction(view, 'FlatMap') &&
-    view.isIndexedCollection &&
-    !holdsAsyncOnlyOperator(view) &&
-    (listingCountUpperBound(view.op1) ?? Infinity) <= ce.maxCollectionSize &&
-    isWalkableFiniteCollection(view)
-  ) {
-    const walk = new MeasuredWalk(() => view.each());
-    let elements: Expression[];
-    try {
-      elements = [...walk];
-    } catch (e) {
-      // A long run of elements that a `Filter` rejects decides nothing.
-      if (
-        e instanceof CancellationError &&
-        e.cause === 'iteration-limit-exceeded'
-      )
-        return xs;
-      throw e;
-    }
-    if (walk.complete)
-      listed = ce._fn(
-        'List',
-        listedLiteralElements(ce, elements, numericApproximation) ?? elements
-      );
-  }
-  if (listed === view) return xs;
-  return numericApproximation
-    ? listed.evaluate({ numericApproximation })
-    : listed;
-}
-
-/** Whether `xs`, or the value of the symbol `xs`, is a lazy collection that
- * has an effect at each walk. */
-function hasLazyEffect(xs: Expression): boolean {
-  const view = symbolValue(xs);
-  return view.isLazyCollection === true && hasListingEffect(view);
-}
-
-/**
  * A walk that gives the error of a failed cell of the finite source `xs`
  * of a `Dedup` when deciding a duplicate needs its value, or `undefined`.
  *
@@ -30443,7 +30494,7 @@ function hasLazyEffect(xs: Expression): boolean {
  * `Range` is not walked. An infinite source, or a walk past
  * `maxCollectionSize` elements or the iteration limit, decides nothing:
  * its view stays as it is. A lazy source with an effect, which
- * `listedDedupSource()` could not list, is not walked, because the walk
+ * `listedRereadOperand()` could not list, is not walked, because the walk
  * would run the effects one more time: a failed cell stays an element of the
  * view. Driven by `runWalk()` or `runWalkAsync()`.
  */
@@ -31809,7 +31860,7 @@ function* mapAtCell(
     // A failed level short-circuits the whole access to `undefined` —
     // the general `at` path returns `undefined` (never a marker) as
     // soon as one level's application declines.
-    return makeSpineRunner(ce, spine, () => undefined)(items);
+    return makeSpineRunner(ce, spine, () => undefined, generalMapCell)(items);
   }
 
   if (expr.nops > 2) {
@@ -31941,6 +31992,21 @@ function mapCellValue(
   const v = f?.(items);
   if (v === undefined) return undefined;
   return refusedLiteralArgumentError(v, items, 'Map', 1) ?? v;
+}
+
+/**
+ * The cell of the `Map` `expr` for the row `items`, computed by a call of its
+ * callback: the value of the callback, or the error of a failed argument when
+ * the callback gives none, or `undefined`.
+ */
+function generalMapCell(
+  expr: Expression,
+  items: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!isFunction(expr)) return undefined;
+  return (
+    mapCellValue(applicable(expr.op1), items) ?? failedArgumentError(items)
+  );
 }
 
 /**
@@ -32670,7 +32736,12 @@ function mapCells(
       spine.levels.flatMap((level) =>
         isFunction(level.expr) ? [level.expr.op1] : []
       ),
-      makeSpineRunner(ce, spine, (levelExpr) => absenceMarker(ce, levelExpr))
+      makeSpineRunner(
+        ce,
+        spine,
+        (levelExpr) => absenceMarker(ce, levelExpr),
+        generalMapCell
+      )
     );
     // The base row is the row of the sources of `expr` when the spine has
     // one level.
@@ -32877,6 +32948,9 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // made `Take(Filter(1..∞, _ > 0), 1025)` fail at the default limit of
   // 1024 for a walk that rejects nothing.
   let sinceEmit = 0;
+  // The undecided verdicts since the last element was emitted
+  // (`undecidedRunLimit()`).
+  let undecided = 0;
   const limit = expr.engine._walkIterationLimit(expr);
   const reject = () => {
     if (++sinceEmit > limit)
@@ -32907,6 +32981,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
         const fast = compiled?.([value]);
         if (fast === true) {
           sinceEmit = 0;
+          undecided = 0;
           yield value;
           continue;
         }
@@ -32921,6 +32996,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
         const verdict = selectionVerdict(pred);
         if (verdict === 'True') {
           sinceEmit = 0;
+          undecided = 0;
           yield value;
           continue;
         }
@@ -32934,6 +33010,7 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
           // productive too and resets the counter.
           if (err) {
             sinceEmit = 0;
+            undecided = 0;
             yield err;
             continue;
           }
@@ -32949,6 +33026,21 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
             throw predicateResultError('Filter', expr.op2);
           reportUndecidedVerdict('Filter', value, pred);
           noteUndecidedElement();
+          // Too many undecided elements since the last one emitted end the
+          // walk, also on an engine with no iteration limit, when the source
+          // is not known to be finite: `Take(Filter(1..oo, m => m > x), 3)`
+          // stays unevaluated.
+          if (++undecided > undecidedRunLimit(expr.engine)) {
+            if (
+              expr.isFiniteCollection !== true &&
+              !isFiniteWhenCounted(expr.op1)
+            )
+              throw new CancellationError({
+                cause: 'iteration-limit-exceeded',
+                message: `The predicate of Filter() is undecided for ${undecided} elements since the last element found`,
+              });
+            undecided = 0;
+          }
         }
         // REJECTED — the only pull that counts toward the cap.
         reject();
@@ -33457,8 +33549,11 @@ function distinctAt(
     if (
       e instanceof CancellationError &&
       e.cause === 'iteration-limit-exceeded'
-    )
+    ) {
+      // The element is not known, which is not a proof that it is absent.
+      noteIncompleteWalk();
       return undefined;
+    }
     throw e;
   }
   return undefined;

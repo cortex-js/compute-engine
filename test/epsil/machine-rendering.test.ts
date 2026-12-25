@@ -471,6 +471,181 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4659: the canonical form of `ys + ys^2 + 3` is one sum of three terms, so
+// the inner sum of the source has no expression of its own.
+test.each([
+  [
+    'let ys = 1..110\nprint(ys + ys^2 + 3)',
+    '[5,9,15,23,33,...,11345,11559,11775,11993,12213]',
+  ],
+  [
+    'let ys = 1..110\nprint(ys^2 + 3 * ys - 1)',
+    '[3,9,17,27,39,...,11553,11769,11987,12207,12429]',
+  ],
+  [
+    'function f(ys: list<number>) { ys^2 + ys + 1 }\nprint(f(1..110))',
+    '[3,7,13,21,31,...,11343,11557,11773,11991,12211]',
+  ],
+])(
+  'a sum of three terms of a range prints its two ends: %s',
+  (source, text) => {
+    expect(printed(source + '\n42')).toEqual({
+      interpreted: [text],
+      compiled: [text],
+      value: 42,
+    });
+  }
+);
+
+test.each([
+  [
+    'three terms of a list',
+    'print(xs + xs^2 + 3, xs^2 + 3 * xs - 1, 2 * xs * 3, (xs + 0) + 1)',
+  ],
+  [
+    'products, signs and terms that cancel',
+    'let r = 1..110\nlet q = 3\nprint(2 * r * 3, r * 0.5 * r * 3, -r + 2 + 3)\n' +
+      'print((r + 0) + 1, r + q - q, r - r + 1, xs + r - r)',
+  ],
+  [
+    'an operator on a merged sum',
+    'let r = 1..110\nprint((2 * r)^2, abs(r + 1 + 2), r + 1 + 2 > 5)\n' +
+      'print(reverse(r + 1 + 2), append(r + 1 + 2, 4), sort(r + 1 + 2))',
+  ],
+  [
+    'other sources',
+    'let r = reverse(xs)\nprint(r + r^2 + 3, insert(xs, 1, 0) + 1 + 2)\n' +
+      'print([1..110, 1..3][1] + 1 + 2, (1..110 |> abs) + 1 + 2)',
+  ],
+  [
+    '100 and 101 elements',
+    'let a = 1..100\nlet b = 1..101\nprint(a + a^2 + 3, b + b^2 + 3)',
+  ],
+  [
+    'an assignment',
+    'let k = 2\nlet r = 1..110\nlet a = r + r^2 + 1\nprint(a)\n' +
+      'let b = (1..110) + (1..110)^2 + k\nprint(b)\nlet c = xs + xs^2 + (1..110)\n' +
+      'print(c)\nlet t = zeros(110)\nt += r + r^2 + 1\nprint(t)',
+  ],
+  [
+    'a parameter with no type',
+    'function f(v) { print(v^2 + v + 1) }\nf(xs)\nf(1..110)\nf(3)\n' +
+      'function g(v) { v + mean(v) + 1 }\nprint(g(xs * 0.5))',
+  ],
+  [
+    'points and rows',
+    'let n = listFrom([(i, i) for i in 1..110])\n' +
+      'let m = listFrom([[i, 1] for i in 1..110])\n' +
+      'print(n + (1, 2) + (3, 4), m + m + 1)',
+  ],
+  [
+    'a long sum',
+    'let r = 1..110\nprint(r + r * 2 + r * 3 + r * 4 + r * 5 + r * 6 + r^2 +\n' +
+      'r * 7 + r * 8 + r * 9 + r * 10 + r * 11 + r * 12 + 13)',
+  ],
+])('a merged sum prints as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(long + source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+// CE-4667: the interpreter computes each term of a sum that has a point, so a
+// term that is only a name gives a view with no name. An assignment keeps it.
+const pointLists =
+  'let n = listFrom([(i, i) for i in 1..110])\n' +
+  'let m = listFrom([(i, 2 * i) for i in 1..110])\nlet p = (1, 2)\n';
+test('a variable that holds points plus one point prints its two ends', () => {
+  const text =
+    '[(2, 3),(3, 4),(4, 5),(5, 6),(6, 7),...,' +
+    '(107, 108),(108, 109),(109, 110),(110, 111),(111, 112)]';
+  expect(
+    printed(
+      'let n = listFrom([(i, i) for i in 1..110])\nlet q = n + (1, 2)\n' +
+        'print(q)\n42'
+    )
+  ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
+});
+
+// Whether each line shows only the two ends of its list.
+test.each<[string, boolean[]]>([
+  ...[
+    '(1, 2) + n',
+    'n + p * 2',
+    '2 * (n + p)',
+    '-(n + p)',
+    'n + m + p',
+    'n + (m + p)',
+    'n + n[1]',
+    'reverse(n) + p',
+    'insert(n, 1, p) + p',
+    '-(-n) + p',
+    '(if length(n) > 2 { n } else { m }) + p',
+  ].map((x): [string, boolean[]] => ['let q = ' + x + '\nprint(q)', [true]]),
+  // The value of another term can keep the name.
+  ...[
+    'n * 2',
+    'n + m',
+    'n * 2 + p',
+    'p - n',
+    'n - m + p',
+    'map(x => x * 2, n) + p',
+    '(n * 2 + p) * 2',
+  ].map((x): [string, boolean[]] => ['let q = ' + x + '\nprint(q)', [false]]),
+  ...['m + p', '(1, 2) + m', 'm + p * 2', '2 * (m + p)', '-(m + p)'].map(
+    (x): [string, boolean[]] => ['let t = n\nt += ' + x + '\nprint(t)', [true]]
+  ),
+  ['let t = n\nt += m * 2 + p\nprint(t)', [false]],
+  ['let t = n\nfor i in 1..3 { t = t + p }\nprint(t)', [true]],
+  // The argument can keep a name.
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(n * 2)\nf(reverse(n))',
+    [true, false, true],
+  ],
+  ['function f(z) { let w = z * 2 + p\nprint(w) }\nf(n)', [false]],
+  ['function g(z) { z * 2 }\nlet w = g(n) + p\nprint(w)', [false]],
+  // The runtime has no record of these views, unless a call passes them.
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(reverse(n * 2))\nf(map(x => x * 2, n))',
+    [true, false, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(map(x => x * 2, n))\nf(n * 2)',
+    [false, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(n |> map(x => x * 2))',
+    [true, false],
+  ],
+  [
+    'function g(y) { y * 2 }\nfunction f(z) { let w = z + p\nprint(w) }\nf(g(n))',
+    [false],
+  ],
+  [
+    'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z, d - 1) } }\n' +
+      'f(n, 1)\nf(n * 2, 1)',
+    [true, true, false, false],
+  ],
+  // A recursive call can pass a sum that reads the parameter.
+  [
+    'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z + p, d - 1) } }\n' +
+      'f(n, 1)\nf(n * 2, 1)\nf(map(x => x * 2, n), 1)',
+    [true, true, false, false, false, false],
+  ],
+  // The calls of the function are not known.
+  ['let g = z => { let w = z + p\nprint(w) }\ng(n * 2)', [false]],
+  ['function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n * 2)', [false]],
+  // The argument can be a point.
+  [
+    'function f(z: list<tuple<number, number>>, v: any) { let w = z + v\n' +
+      'print(w) }\nf(n, p)\nf(n, m)',
+    [true, false],
+  ],
+])('points plus a point print as in the interpreter: %s', (source, isShort) => {
+  const { interpreted, compiled } = printed(pointLists + source + '\n42');
+  expect(interpreted.map((x) => x.includes('...'))).toEqual(isShort);
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
 test('a parameter with no type maps over the long list it receives', () => {
   const compared = '[false,false,false,true,true,...,true,true,true,true,true]';
@@ -481,6 +656,13 @@ test('a parameter with no type maps over the long list it receives', () => {
   expect(
     printed('function show(ys) { print(ys + 1) }\nshow(1..110)\n42')
   ).toEqual({ interpreted: [sums], compiled: [sums], value: 42 });
+  // The second argument is the list, also beside a formula with `_`.
+  const stage = '1..110 |> pr(reverse(_), _)\n42';
+  expect(printed('function pr(a, b) { print(b > 3) }\n' + stage)).toEqual({
+    interpreted: [compared],
+    compiled: [compared],
+    value: 42,
+  });
 });
 
 test.each([
@@ -585,6 +767,88 @@ test.each([
     const { interpreted, compiled } = printed(long + source + '\n42');
     expect(interpreted.length).toBeGreaterThan(0);
     expect(compiled).toEqual(interpreted);
+  }
+);
+
+// CE-4655: `v / mean(v)` is a `broadcastable<number>`. The interpreter computes
+// a list of numbers at once, and keeps a long list of rows as a view.
+test.each(['v - mean(v)', 'v / mean(v)', 'let m = mean(v)\nv - m'])(
+  'a function shows every number of a long list less its mean: %s',
+  (body) => {
+    const source = `let xs = listFrom(1..110)
+function c(v) { ${body} }
+print(c(xs * 0.5))
+42`;
+    const { interpreted, compiled, value } = printed(source);
+    const shown = JSON.parse(compiled[0]);
+    expect(shown).toHaveLength(110);
+    if (body.includes('/')) {
+      expect(shown[0]).toBeCloseTo(0.5 / 27.75, 12);
+      expect(shown[109]).toBeCloseTo(55 / 27.75, 12);
+    } else {
+      expect(compiled[0].startsWith('[-27.25,-26.75,')).toBe(true);
+      expect(compiled[0].endsWith(',26.75,27.25]')).toBe(true);
+    }
+    expect(compiled).toEqual(interpreted);
+    expect(value).toBe(42);
+  }
+);
+
+test.each([
+  [
+    'other operators and other statistics',
+    'function f(v) { print(v + mean(v), v * mean(v), mean(v) / v,\n' +
+      'v / median(v), v / variance(v), v / standardDeviation(v)) }\nf(ds)',
+  ],
+  [
+    'an operator on the result',
+    'function f(v) { (v / mean(v) + 1) * (v + mean(v)) }\n' +
+      'print(f(ds), f([0.5, 1.5]), exp(f(ds) / 10000))',
+  ],
+  [
+    'a view',
+    'function f(v) { v / mean(v) }\n' +
+      'print(f(reverse(ds)), f((1..110) * 0.5))',
+  ],
+  [
+    'a list that the size of its source makes a view',
+    'function f(v) { v / mean(v) }\nprint(f(insert(1..110, 1, 0.5)), f(ds))',
+  ],
+  [
+    'a call through another function, a `map` or a pipe',
+    'function f(v) { v / mean(v) }\nfunction g(v) { f(v) }\n' +
+      'print(g(ds), map(f, [ds, ds]), ds |> f)',
+  ],
+  [
+    'rows',
+    'function f(v, k) { let m = if k > 0 { mean(v) } else { 2 }\nv / m }\n' +
+      'print(f(listFrom([[k * 0.5, k * 0.25] for k in 1..110]), 0))',
+  ],
+  [
+    'points',
+    'function f(v, k) { let m = if k > 0 { mean(v) } else { 2 }\nv / m }\n' +
+      'print(f(listFrom([(k * 0.5, k * 1.5) for k in 1..110]), 0))',
+  ],
+])('a list and its mean print as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(
+    long + 'let ds = xs * 0.5\n' + source + '\n42'
+  );
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+// The runtime does not know that `reverse(ds)` is a view.
+test.each(['f(ds)\nf(reverse(ds))', 'f(reverse(ds))\nf(ds)'])(
+  'a call with a list does not change what a call with a view prints: %#',
+  (calls) => {
+    const source = `let ds = listFrom(1..110) * 0.5
+function f(v) { print(v / mean(v)) }
+${calls}
+42`;
+    const { interpreted, compiled } = printed(source);
+    const view = calls.startsWith('f(ds)') ? 1 : 0;
+    expect(interpreted[view]).toContain('...');
+    expect(compiled[view]).toEqual(interpreted[view]);
   }
 );
 
@@ -832,9 +1096,196 @@ test.each([
   }
 );
 
+// CE-4677: the programs of the issue, as written.
 test.each([
-  // The interpreter replaces `m` with its value in the first program only.
-  'function mk(m) { n => map(k => k + m, 1..n) }\nlet y = mk(3)(12)\nprint(y)',
+  [
+    'a pipe with `_`',
+    `function ls(xs) { map(k => k + 1, xs) }
+show(reverse([1,2,3,4,5,6,7,8,9,10,11]) |> ls(_))`,
+    '[12,11,10,9,8,...,6,5,4,3,2]',
+  ],
+  [
+    'a recursive call',
+    `function rep(xs, n) { if n == 0 { xs } else { rep(reverse(xs), n - 1) } }
+show(rep([1,2,3,4,5,6,7,8,9,10,11], 1))`,
+    '[11,10,9,8,7,...,5,4,3,2,1]',
+  ],
+  [
+    'the stored result of a returned function',
+    `function mk(m) { n => map(k => k + m, 1..n) }
+let y = mk(3)(12)
+show(y)`,
+    '[4,5,6,7,8,...,11,12,13,14,15]',
+  ],
+  [
+    'a function of the library',
+    `function app(f, x) { f(x) }
+show(app(abs, 1..110))`,
+    '[1,2,3,4,5,...,106,107,108,109,110]',
+  ],
+])(
+  'a function prints the two ends of a list from %s',
+  (_name, source, text) => {
+    expect(
+      printed('function show(xs) { print(xs) }\n' + source + '\n42')
+    ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
+  }
+);
+
+test.each([
+  [
+    'a piped list in the place of `_`',
+    'function ls(a, xs) { map(k => k + a, xs) }\n' +
+      'function two(a, b = 2) { print(a, b) }\n' +
+      'show(v |> ls(2, _))\nlet y = v |> ls(2, _)\nshow(y)\n' +
+      'v |> show(_)\nreverse(v) |> show(_)\nreverse(v) |> two(_, _)\n' +
+      'v |> two(_, reverse(v))\nreverse(v) |> two(_)\n' +
+      'show(v |> ls(1, _) |> reverse(_) |> ls(1, _))\n' +
+      'let r = {g: ls}\nshow(reverse(v) |> r.g(1, _))',
+  ],
+  [
+    'a pipe into the name of a function',
+    'function id(xs) { xs }\nshow(reverse(v) |> id)\nshow(v |> id)\n' +
+      'show(reverse(v) |> (x => x))',
+  ],
+  [
+    'an effect in a piped list',
+    'function id(xs) { xs }\n' +
+      'show([floor(random()) for i in 1..12] |> id(_))',
+  ],
+  // The parameter of `below` has the type of one value.
+  [
+    'a comparison of the piped list',
+    'function below(row) { print(row > 3) }\n1..110 |> below(_)\nlong |> below(_)',
+  ],
+  // The result of `abs(_)` keeps the name `_`, so an assignment lists it.
+  [
+    'the stored result of an operator',
+    'let y = 1..110 |> abs(_)\nprint(y)\nprint(1..110 |> abs(_))\n' +
+      'let z = 1..110 |> abs\nprint(z)\nprint(long |> abs(_))\n' +
+      'function f(x) { let y = x |> abs(_)\nprint(y) }\nf(3)',
+  ],
+  // One program gives a list and a view in turn.
+  [
+    'recursive calls of different depths',
+    'function rep(xs, n) { if n == 0 { xs } else { rep(reverse(xs), n - 1) } }\n' +
+      'print(rep(v, 1))\n' +
+      'for n in 0..3 { show(rep(v, n)) }\nshow(rep(1..11, 0))\n' +
+      'let y = rep(v, 3)\nshow(y)\ny[1] = 5\nshow(y)',
+  ],
+  [
+    'recursive calls that build a list',
+    'function grow(xs, n) { if n == 0 { xs } else { grow(append(reverse(xs), n), n - 1) } }\n' +
+      'show(grow(v, 3))\nshow(grow(v, 0))\nshow(grow([], 12))',
+  ],
+  [
+    'two functions that call each other',
+    'function even(xs, n) { if n == 0 { xs } else { odd(reverse(xs), n - 1) } }\n' +
+      'function odd(xs, n) { if n == 0 { rest(xs) } else { even(listFrom(xs), n - 1) } }\n' +
+      'show(even(v, 0))\nshow(even(v, 1))\nshow(even(v, 2))\nshow(odd(v, 0))',
+  ],
+  [
+    'the branches of a condition',
+    'let c = length(v) > 3\nlet y = if c { reverse(v) } else { v }\n' +
+      'let z = if c { map(k => k * 2, v) } else { v }\n' +
+      'print(y, z, append(y, 1), listFrom(y), [y, y], [y][1])\n' +
+      'print(if c { v } else { reverse(v) }, v)\n' +
+      'print({a: if c { reverse(v) } else { v }}.a)\n' +
+      'print(if c { 1..12 } else { v }, if c { linspace(0, 11, 12) } else { v })',
+  ],
+  [
+    'a variable that holds a list and a view in turn',
+    'let xs = v\nprint(xs)\nxs = reverse(xs)\nprint(xs, v)\nxs[1] = 0\n' +
+      'print(xs, v)\nxs = map(k => k + v[1], v)\nprint(xs)\nxs = 1..12\n' +
+      'print(xs, [xs])',
+  ],
+  [
+    'the parameters of the calls that returned the function',
+    'function mk(m) { n => map(k => k + m, 1..n) }\nlet g = mk(3)\n' +
+      'let y = g(12)\nprint(y)\nlet a = 4\nlet z = mk(a)(12)\nprint(z)\n' +
+      'function mk2(a) { b => n => map(k => k + a + b, 1..n) }\n' +
+      'let u = mk2(3)(4)(12)\nprint(u)\n' +
+      'function mk3(m = 3) { n => tabulate(k => k + m, 12) }\n' +
+      'let w = mk3()(12)\nprint(w)\nlet r = {f: mk(3)}\nlet t = r.f(12)\nprint(t)',
+  ],
+  [
+    'a comprehension in the returned function',
+    'function mk(m) { n => [k + m for k in 1..n] }\nlet y = mk(3)(12)\nshow(y)',
+  ],
+  // The runtime reads the operand of each call.
+  // The value that replaces a parameter can read a variable.
+  [
+    'a returned function whose argument reads a variable',
+    'let a = 3\nfunction wrap(f) { n => map(f, 1..n) }\n' +
+      'let y = wrap(k => k + a)(12)\nshow(y)\n' +
+      'function wrap2(m) { n => map(k => k + m[1], 1..n) }\n' +
+      'let z = wrap2(map(k => k + a, 1..12))(12)\nshow(z)\n' +
+      'let w = wrap(k => k + 1)(12)\nshow(w)',
+  ],
+  // A stage with `_` computes the piped view before the call.
+  [
+    'a function that gives a view of a piped view',
+    'function f(n) { map(k => k + 2, 1..n) |> map(k => k + 1, _) }\n' +
+      'let y = f(14)\nprint(y)\n' +
+      'function g(n) { map(k => k + 2, 1..n) |> filter(_, k => k > 1) }\n' +
+      'let z = g(14)\nprint(z)\n' +
+      'function h(n) { map(k => k + 2, 1..n) |> dedup }\n' +
+      'let w = h(14)\nshow(w)',
+  ],
+  // A row keeps the names of the inner function when it uses the parameter.
+  [
+    'a row of a map that gives a view of a view',
+    'let y = map(n => map(k => k + 1, map(k => k + 2, 1..11)), 1..12)\n' +
+      'let a = first(y)\nprint(a)\nlet b = y[2]\nprint(b)\n' +
+      'let z = map(n => map(k => k + 1, map(k => k + 2, 1..n)), 11..14)\n' +
+      'let c = z[2]\nshow(c)',
+  ],
+  // The value of a function keeps the names of the inner function.
+  [
+    'a function that gives a view of a view',
+    'function f(n) { map(k => k + 1, map(k => k + 2, 1..n)) }\nlet y = f(14)\n' +
+      'print(y)\nprint(f(14))\n' +
+      'function g(n) { dedup(reverse(map(k => k + 2, 1..n))) }\nlet z = g(14)\n' +
+      'print(z)\nfunction h(n) { map(k => k + 1, sort(map(k => k + 2, 1..n))) }\n' +
+      'let w = h(14)\nprint(w)\n' +
+      'function mk(m) { n => differences(map(k => k + m, 1..n)) }\n' +
+      'let u = mk(3)(14)\nshow(u)',
+  ],
+  [
+    'a function of the program with the name of an operator',
+    'function Range(lo, hi) { hi - lo }\nprint(Range(2, 5))\nshow(1..11)',
+  ],
+  [
+    'a function of the library with a list and a view',
+    'function app(f, x) { f(x) }\nshow(app(abs, long))\n' +
+      'show(app(abs, reverse(long)))\nshow(app(abs, 1..110))\n' +
+      'show(app(abs, 1..12))\nshow(app(abs, -3))\n' +
+      'let y = app(abs, 1..110)\nshow(y)',
+  ],
+  [
+    'a function of the library that gives a view',
+    'function app(f, x) { f(x) }\nshow(app(reverse, v))\n' +
+      'show(if length(v) > 3 { app(reverse, v) } else { v })',
+  ],
+  [
+    'a function of the library in a pipe or a variable',
+    'function app(f, x) { x |> f(_) }\nshow(app(abs, 1..110))\n' +
+      'function app2(f, x) { let z = f(x)\nz }\nshow(app2(abs, 1..110))',
+  ],
+])('a list from a call prints as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(
+    'function show(xs) { print(xs) }\n' +
+      'let v = [1,2,3,4,5,6,7,8,9,10,11]\nlet long = listFrom(1..110)\n' +
+      source +
+      '\n42'
+  );
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+test.each([
+  // The interpreter replaces a parameter of `mk` with its value, but not `n` or
+  // a variable.
   'function mk(m) { n => map(k => k + n, 1..n) }\nlet y = mk(3)(12)\nprint(y)',
   'function mk(m) { let h = n => map(k => k + m, 1..n)\nh }\nlet y = mk(3)(12)\nprint(y)',
   'function mk(m) { let r = {f: n => map(k => k + m, 1..n)}\nr }\nlet y = mk(3).f(12)\nprint(y)',
@@ -843,14 +1294,18 @@ test.each([
   'function app(f, x, y) { f(x, y) }\nprint(app(last, [], reverse(1..11)))',
   // The object can have another function when the program calls it.
   'type Op = object{f: any}\nlet g = Op(f: n => reverse(1..n))\ng.f = n => [n]\nprint(g.f(11))',
-  // One variable holds a list and a view at different times.
-  `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
   // The canonical form of the sum is the range.
   'print((1..11) + 0)',
   // CE-4295: arithmetic that disappears can leave the original view.
   long + 'let a = insert(xs, 1, 5) + 0\nprint(a)',
   long + 'let a = deleteAt(xs, 1) * 1\nprint(a)',
   long + 'let a = xs * 2 > xs\nprint(a)',
+  // One call gives a view that keeps the name of a variable, another does not.
+  'let v = [1,2,3,4,5,6,7,8,9,10,11]\nfunction r(xs) { reverse(xs) }\nlet y = v\n' +
+    'y = r(v)\nprint(y)\ny = r(map(k => k + v[1], v))\nprint(y)',
+  // The stage has `_` in a second formula.
+  'function pr(a, b) { print(a); print(b) }\n1..11 |> pr(reverse(_), _)',
+  'function pr(a, b) { print(a + 1) }\n1..11 |> pr(reverse(_), _)',
   // A view inserted as a single element has its own display rules.
   long + 'let a = insert(xs, 2, reverse(xs))\nprint(a)',
   long + 'let a = replaceAt(xs, 2, insert(xs, 1, 5))\nprint(a)',
@@ -858,9 +1313,8 @@ test.each([
   'let r = [1..12, 1..3]\nfunction g(i) { append(r[i], 4) }\nprint(g(1))',
   // The program cannot compute the elements.
   'print([1..oo])',
-  // The calls of a function value, or of a pipe stage, are not known.
+  // The calls of a function value are not known.
   'let f = xs => print(xs)\nf(1..11)',
-  'function show(xs) { print(xs) }\n1..11 |> show(_)',
   // Only the value tells whether the pipe gives a list.
   'function f(x) { 7 }\nfunction g(v) { print(v |> f |> f) }\ng(1..11)',
   'function f(x) { 7 }\nfunction g(v) { print(v |> f) }\ng(1..11)',
@@ -869,8 +1323,6 @@ test.each([
   'function f(x) { 7 }\nfunction g(v) { if true { v |> f } else { 1 } }\nprint(g(1..11))',
   // An effect in the elements of the function result lists the view.
   'function roll(n) { [floor(random()) for i in 1..n] }\nprint(reverse(roll(12)))',
-  // A recursive call with another argument has another result.
-  `function f(xs, n) { if n == 0 { xs } else { f(reverse(xs), n - 1) } }\nprint(f(${literal}, 1))`,
 ])('an undetermined list declines before an effect: %s', (source) => {
   expect(
     compileEpsil('print(1)\n' + source, { structured: true })
@@ -1202,8 +1654,8 @@ test('groupBy() reads the characters of a string, not its code points', () => {
   const { interpreted, compiled } = printed(
     'print(groupBy("ae\\u{301}", x => x))\n42'
   );
-  expect(compiled).toEqual(['{"a" -> ["a"], "e\u0301" -> ["e\u0301"]}']);
-  expect(compiled[0].normalize()).toBe(interpreted[0].normalize());
+  expect(compiled).toEqual(['{"a" -> ["a"], "\u00e9" -> ["\u00e9"]}']);
+  expect(compiled).toEqual(interpreted);
 });
 
 test.each([

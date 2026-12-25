@@ -15,6 +15,8 @@ import { isVariableRequest, variableNames } from './operand-evaluation.js';
 import {
   awaitedOperandOptions,
   holdsComputedName,
+  isBoundOutsideActivations,
+  valueDefinitionOfOccurrence,
   withDecidedJuxtapositions,
 } from './utils.js';
 import {
@@ -46,6 +48,7 @@ import {
   formulaVariableNames,
   solverDomain,
   spliceNestedFormulas,
+  symbolsOf,
   withValuesOfSharedNames,
   variableItems,
   quotationArgument,
@@ -758,14 +761,21 @@ function spreadFormula(
 }
 
 /** Whether the value `value` of the formula operator `call` shows that it has
- * elements: it is a collection, or it reads a list, written or held by a name. */
+ * elements: it is a collection, or it reads a list, written or held by a name. A
+ * name of the caller is not the parameter or the local with its spelling. */
 function showsList(call: Expression, value: Expression): boolean {
   if (value.isCollection || value.has('List')) return true;
-  return value.symbols.some(
-    (name) =>
-      requestOperand(call, call.engine.symbol(name, { canonical: false })).value
-        ?.isCollection === true
-  );
+  const names = new Set(value.symbols);
+  return [...symbolsOf(value)].some((symbol) => {
+    if (!names.has(symbol.symbol)) return false;
+    const held = isBoundOutsideActivations(symbol)
+      ? valueDefinitionOfOccurrence(symbol)?.value
+      : requestOperand(
+          call,
+          call.engine.symbol(symbol.symbol, { canonical: false })
+        ).value;
+    return held?.isCollection === true;
+  });
 }
 
 /**

@@ -23,7 +23,8 @@ import { expand, expandAll } from '../boxed-expression/expand.js';
 import { piecewiseExpand } from '../boxed-expression/piecewise-expand.js';
 import {
   polynomialDegree,
-  getPolynomialCoefficients,
+  reducedPolynomialCoefficients,
+  reducedPolynomialDegree,
   polynomialDivide,
   polynomialGCDWithParameters,
   polynomialResultant,
@@ -712,8 +713,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if ('refused' in resolved) return resolved.refused;
         const [target] = resolved.targets;
         const { variable } = resolved;
-        const deg = polynomialDegree(target, variable);
-        return deg >= 0 ? poly.engine.number(deg) : undefined;
+        const deg = reducedPolynomialDegree(target, variable);
+        return deg === undefined ? undefined : poly.engine.number(deg);
       },
     },
 
@@ -745,7 +746,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if ('refused' in resolved) return resolved.refused;
         const [target] = resolved.targets;
         const { variable } = resolved;
-        const coeffs = getPolynomialCoefficients(target, variable);
+        const coeffs = reducedPolynomialCoefficients(target, variable);
         if (!coeffs) return undefined;
         return poly.engine.expr(['List', ...coeffs.reverse()]);
       },
@@ -1187,7 +1188,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const [target] = resolved.targets;
         const { variable } = resolved;
 
-        const coeffsAsc = getPolynomialCoefficients(target, variable);
+        const coeffsAsc = reducedPolynomialCoefficients(target, variable);
         if (!coeffsAsc) return undefined;
 
         const coeffs = [...coeffsAsc].reverse();

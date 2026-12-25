@@ -134,7 +134,7 @@ test('the catalog cannot authorize local bindings or unproved arguments', () => 
   expect(compileEpsil('ToUpperCase', {
     structured: true, inputs: { ToUpperCase: 'real' }, catalog,
   }).kind).toBe('declined');
-  for (const arg of ['echoNumbers([x*x])', 'echoText("e\u0301")', 'echoText([1])'])
+  for (const arg of ['echoNumbers([x*x])', 'echoText([1])'])
     expect(build('print(1)\n' + arg, catalog).kind).not.toBe('compiled');
   const local = program('function echoText(t){t+2}\nechoText(x)', catalog);
   expect(local.services).toEqual([]);
@@ -285,7 +285,6 @@ let word=echoText("abc")
 test.each([
   'let xs=["a"]\nxs=["b"]\nechoWords(xs)',
   'let xs=["a"]\nfunction change() scope {xs=["b"]}\nchange()\nechoWords(xs)',
-  'let text="e\u0301"\nechoText(text)',
   'function f(xs){echoWords(map(k=>integerString(k),xs))}\nf([1])\nf(set(1,2))',
 
   'let xs=[x*x]\nechoNumbers(xs)',
@@ -293,6 +292,16 @@ test.each([
   'function reverse(xs) {xs}\nechoWords(reverse(["a"]))',
 ])('unproven value declines before output in %s', (source) => {
   expect(build('print(1)\n' + source, family()).kind).toBe('declined');
+});
+
+test.each([
+  'echoText("e\u0301")', 'let text="e\u0301"\nechoText(text)',
+  'function f(s){trim(s)}\nf("a")\nf("e\u0301")',
+])(
+  'a literal reaches Core in normal form: %s', (source) => {
+  const catalog = family();
+  const { run } = program(source, catalog).link({ scalars: catalog.provider() });
+  expect(run({ x: 1 })).toBe('\u00e9');
 });
 
 test.each([true, false])('standard producer with preferCore=%s', (preferCore) => {
@@ -502,7 +511,6 @@ test.each([
   'function f(p=false){not p}\nf(true)\nf()',
   'function f(p){if true {not p} else {f(p)}}\nf(true)',
   'function f(p){not p}\nlet alias=f\nalias([false])',
-  'function f(s){trim(s)}\nf("a")\nf("e\u0301")',
   'function f(s){trim(s)}\nf("a")\nf("abc"[1])',
   'function f(s){trim(s)}\nmap(f,[" a "])',
   'function isTrue(z){[true]}\nnot isTrue(0)',

@@ -604,6 +604,14 @@ Write one statement for each: \`type Circle is Shape { … }\`, then \`type Circ
 
 When the property must be assigned, declare it \`readwrite\` in the protocol, and give a \`get\` and a \`set\` function in the block. Only an object type can conform to a protocol with a \`readwrite\` property. Otherwise, remove the assignment or the \`set\` function.`,
 
+  'type-not-callable': `The name of a type was called as a function, and the type has no constructor. A \`record\` type declares none, because its fields have names and no order, and neither does a generic \`type alias\`, or a \`type alias\` of a tuple with named fields.
+
+For a type declared with \`type\`, declare a constructor function after the type. Its body gives the record: after \`type R = record{v: list<integer>}\`, write \`function R(v: list<integer>) { {v: v} }\`. Then \`R([1, 2])\` and \`R({v: [1, 2]})\` both give a value of the type. Write the types of the parameters: a function with one parameter that also accepts the record itself is refused. When the only field has the type \`any\` or a type variable, give the parameter a narrower type (after \`type Box<T> = record{v: T}\`, \`function Box(v: number) { {v: v} }\`). An annotation does not help here, because \`type\` makes a distinct type: \`const p: R = {v: [1, 2]}\` is an \`incompatible-type\` error.
+
+When a plain record must be accepted, declare the type with \`type alias R = record{v: list<integer>}\`. An alias is another name for the same type, so write it as an annotation, \`const p: R = {v: [1, 2]}\`, and not as a call. A generic alias takes its type arguments: \`const p: Pair<integer> = (1, 2)\`.
+
+A plain tuple is not a value of an alias of a tuple with named fields. Declare that type with \`type\`: after \`type Point = tuple<x: number, y: number>\`, \`Point(1, 2)\` is a value of the type.`,
+
   'protocol-property-not-callable': `A property of a protocol was called as a function: \`name(p)\`. A \`readonly\` or \`readwrite\` member is read with a dot and no parentheses, \`p.name\`.
 
 The opposite mistake, a \`function\` member read without parentheses, is reported as \`protocol-function-not-a-field\`.`,

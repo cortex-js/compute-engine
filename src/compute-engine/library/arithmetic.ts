@@ -62,7 +62,11 @@ import {
 } from '../boxed-expression/machine-broadcast.js';
 import { boxStoreElement } from '../boxed-expression/machine-number.js';
 import { isViewOverHeldEagerSource } from '../boxed-expression/boxed-function.js';
-import { isLiteralWithSequenceElement } from '../boxed-expression/listed-element.js';
+import {
+  isLiteralWithSequenceElement,
+  listedBroadcastOperands,
+} from '../boxed-expression/listed-element.js';
+import { recordPendingValues } from '../boxed-expression/pending-values.js';
 import {
   runWithEvaluationEffects,
   withEvaluationEffects,
@@ -219,6 +223,7 @@ import {
   roundToInteger,
   tieRoundsAway,
   floorModDouble,
+  isOutsideNormalDoubleRange,
   MACHINE_PRECISION,
 } from '../numerics/numeric.js';
 import {
@@ -9730,16 +9735,21 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // `map()` would be on the JavaScript stack at each level of a
         // recursion (`f(n) := 1 + f(n-1)`).
         const evaluated: Expression[] = [];
-        for (let i = 0; i < ops.length; i++) {
-          const x = ops[i];
-          if (!numericApproximation) {
-            evaluated.push(x.evaluate());
-            continue;
+        const endRecord = recordPendingValues(engine, evaluated);
+        try {
+          for (let i = 0; i < ops.length; i++) {
+            const x = ops[i];
+            if (!numericApproximation) {
+              evaluated.push(x.evaluate());
+              continue;
+            }
+            const value = x.evaluate({ numericApproximation: true });
+            if (recordReadOnceForm(again, ops, i, value, notNumber))
+              again![i] = x.evaluate();
+            evaluated.push(value);
           }
-          const value = x.evaluate({ numericApproximation: true });
-          if (recordReadOnceForm(again, ops, i, value, notNumber))
-            again![i] = x.evaluate();
-          evaluated.push(value);
+        } finally {
+          endRecord?.();
         }
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
@@ -10464,9 +10474,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // The canonical form is the one `makeNumericFunction` (`box.ts`) also
       // computes by name. See `numericCanonicalHandler`.
       canonical: numericCanonicalHandler('Divide'),
-      evaluate: ([num, den], { numericApproximation, engine, expression }) => {
+      evaluate: (ops, { numericApproximation, engine, expression }) => {
         // Non-lazy operator: operands arrive already evaluated by the
         // driver (`_computeValue` step 4) — do not re-evaluate them.
+        const [num, den] = listedBroadcastOperands(ops);
         const nonNumeric = nonNumericOperandError(
           engine!,
           [num, den],
@@ -10492,21 +10503,29 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             writtenOperands(expression, 2),
             numericApproximation === true
           );
-        // An operand whose float is 0 or ±∞ can have an exact value that is
-        // not: `10^{400} + 1` is an integer above the largest double. The
-        // quotient is then computed from the exact values, and it can be in
-        // the double range: `10^{300} / (10^{400} + 1)` is about `1e-100`,
-        // not `1e300 / ∞ = 0`. Only a pure operand is evaluated again.
+        // An operand whose float is 0 or ±∞ can have a value that is not:
+        // `10^{400} + 1` is an integer above the largest double, and so is
+        // the value of `180!·π`. The quotient is then computed from the exact
+        // or the big-decimal values, and it can be in the double range:
+        // `10^{300} / (10^{400} + 1)` is about `1e-100`, not
+        // `1e300 / ∞ = 0`. Only a pure operand is evaluated again.
+        const originals =
+          numericApproximation && expression && isFunction(expression)
+            ? expression.ops
+            : undefined;
         if (
           numericApproximation &&
-          (isOutOfDoubleRangeLiteral(num) || isOutOfDoubleRangeLiteral(den))
+          (isOutsideDoubleRange(num) || isOutsideDoubleRange(den))
         ) {
-          const originals =
-            expression && isFunction(expression) ? expression.ops : undefined;
-          const q = divideFromExactValues(engine!, originals, [num, den]);
+          const q = divideOutsideDoubleRange(engine!, originals, [num, den]);
           if (q !== undefined) return q;
         }
-        const res = num.div(den);
+        // The numeric value of `180!·x` is `∞·x`: the division reads the
+        // exact coefficient, and `(180!·x) / 10^{100}` is `2.0…e229·x`.
+        const exact = numericApproximation
+          ? operandsWithExactCoefficient(engine!, originals, [num, den])
+          : undefined;
+        const res = exact ? exact[0].div(exact[1]) : num.div(den);
         if (numericApproximation && res.operator !== 'Divide') return res.N();
         // A quotient that stays a `Divide` can hold an exact factor that
         // the division made: `1/∛(2x + 2)` is `1/(∛2·∛(x + 1))`. Under `N()`
@@ -14484,18 +14503,23 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
         // A loop, not `ops.map()`, for the reason given in `Add`.
         const evaluated: Expression[] = [];
-        for (let i = 0; i < ops.length; i++) {
-          const x = ops[i];
-          if (!numericApproximation) {
-            evaluated.push(
-              cellProductOperandIsValue(expression, x) ? x : x.evaluate()
-            );
-            continue;
+        const endRecord = recordPendingValues(engine, evaluated);
+        try {
+          for (let i = 0; i < ops.length; i++) {
+            const x = ops[i];
+            if (!numericApproximation) {
+              evaluated.push(
+                cellProductOperandIsValue(expression, x) ? x : x.evaluate()
+              );
+              continue;
+            }
+            const value = x.evaluate({ numericApproximation: true });
+            if (recordReadOnceForm(again, ops, i, value, notNumber))
+              again![i] = x.evaluate();
+            evaluated.push(value);
           }
-          const value = x.evaluate({ numericApproximation: true });
-          if (recordReadOnceForm(again, ops, i, value, notNumber))
-            again![i] = x.evaluate();
-          evaluated.push(value);
+        } finally {
+          endRecord?.();
         }
         if (evaluated.some((x) => containsContinuationOperand(x)))
           return mulAroundFoldBarriers(ops, evaluated, {
@@ -18056,28 +18080,41 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // `Sum` passes (the fold, and with it the numeric-route evaluation of
         // a body with no indexing set) are not passed here: the body is
         // evaluated exactly and the factors are numericized one by one.
-        const result = run(
-          reduceBigOp(
-            ops[0],
-            bounds,
-            (acc: Expression, x, bindings) => {
-              const xe = evaluateBigOpTerm(x, bindings, numeric);
-              if (xe === undefined) {
-                captureUnsafe = true;
-                return null;
-              }
-              if (numeric)
-                noteNonFiniteTerm(nonFinite, options.expression, xe, () =>
-                  evaluateBigOpTerm(x, bindings, false)
-                );
-              terms += 1;
-              return productAccumulate(acc, xe, numeric);
-            },
-            ce.One
-          ),
-          ce._timeRemaining,
-          ce._deadlineFrame
-        );
+        // The product of the terms folded so far. The evaluation of a term, or
+        // the walk to the next one, can assign a variable that it names.
+        const held: Expression[] = [ce.One];
+        let last: Expression = held[0];
+        const endRecord = recordPendingValues(ce, held);
+        const folded = (() => {
+          try {
+            return run(
+              reduceBigOp(
+                ops[0],
+                bounds,
+                (_acc: Expression, x, bindings) => {
+                  const xe = evaluateBigOpTerm(x, bindings, numeric);
+                  if (xe === undefined) {
+                    captureUnsafe = true;
+                    return null;
+                  }
+                  if (numeric)
+                    noteNonFiniteTerm(nonFinite, options.expression, xe, () =>
+                      evaluateBigOpTerm(x, bindings, false)
+                    );
+                  terms += 1;
+                  return (last = held[0] =
+                    productAccumulate(held[0], xe, numeric));
+                },
+                ce.One
+              ),
+              ce._timeRemaining,
+              ce._deadlineFrame
+            );
+          } finally {
+            endRecord?.();
+          }
+        })();
+        const result = folded === last ? held[0] : folded;
         if (captureUnsafe) return undefined;
         // If domain is non-enumerable, keep expression unevaluated (symbolic)
         if (result === NON_ENUMERABLE_DOMAIN) {
@@ -18239,16 +18276,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // whatever the other factors are, so the exact evaluation is skipped
         // only when such a factor exists and the result is not NaN.
         const nonFinite = new NonFiniteTerm();
-        const accumulate = (
-          acc: Expression,
-          xe: Expression | undefined
-        ): Expression | null => {
+        // The product of the terms folded so far, as in the synchronous handler.
+        const held: Expression[] = [ce.One];
+        let last: Expression = held[0];
+        const accumulate = (xe: Expression | undefined): Expression | null => {
           if (xe === undefined) {
             captureUnsafe = true;
             return null;
           }
           terms += 1;
-          return productAccumulate(acc, xe, numeric);
+          return (last = held[0] = productAccumulate(held[0], xe, numeric));
         };
         const numericTerm = (
           x: Expression,
@@ -18261,7 +18298,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             );
           return xe;
         };
-        const result = await runAsync(
+        const endRecord = recordPendingValues(ce, held, {
+          stack: options._contextStack,
+        });
+        const folded = await runAsync(
           // The terms are evaluated synchronously, and `runAsync`
           // suspends this handler between time slices: every step must run
           // with the host capability registry and the context stack (the
@@ -18272,7 +18312,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             reduceBigOp(
               ops[0],
               bounds,
-              (acc: Expression, x, bindings) =>
+              (_acc: Expression, x, bindings) =>
                 asyncTerms
                   ? evaluateBigOpTermAsync(
                       x,
@@ -18288,12 +18328,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                       runWithEvaluationEffects(
                         ce,
                         options.effects,
-                        () => accumulate(acc, xe),
+                        () => accumulate(xe),
                         options._contextStack,
                         options._precisionWindow
                       )
                     )
-                  : accumulate(acc, numericTerm(x, bindings)),
+                  : accumulate(numericTerm(x, bindings)),
               ce.One
             ),
             options._contextStack,
@@ -18302,7 +18342,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           ce._timeRemaining,
           options.signal,
           ce._deadlineFrame
-        );
+        ).finally(() => endRecord?.());
+        const result = folded === last ? held[0] : folded;
         if (captureUnsafe) return undefined;
         // If domain is non-enumerable, keep expression unevaluated (symbolic)
         if (result === NON_ENUMERABLE_DOMAIN) {
@@ -18522,19 +18563,26 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // the sum: `Sum(Take(FlatMap([1, 2], x ↦ Join([x], v)), 3))` was `0`
           // for a valueless `v`. The sum then stays unevaluated.
           const walk = new MeasuredWalk(() => source.each());
-          const result = run(
-            reduceCollection(walk, new SumTerms(), (acc, x) => {
-              walked += 1;
-              const term = x.evaluate({ numericApproximation });
-              if (numericApproximation)
-                noteNonFiniteTerm(nonFinite, expression, term, () =>
-                  x.evaluate()
-                );
-              return addSumTerm(acc, term, numericApproximation);
-            }),
-            engine._timeRemaining,
-            engine._deadlineFrame
-          );
+          const total = new SumTerms();
+          const endRecord = recordPendingValues(engine, total.terms);
+          let result: SumTerms | undefined;
+          try {
+            result = run(
+              reduceCollection(walk, total, (acc, x) => {
+                walked += 1;
+                const term = x.evaluate({ numericApproximation });
+                if (numericApproximation)
+                  noteNonFiniteTerm(nonFinite, expression, term, () =>
+                    x.evaluate()
+                  );
+                return addSumTerm(acc, term, numericApproximation);
+              }),
+              engine._timeRemaining,
+              engine._deadlineFrame
+            );
+          } finally {
+            endRecord?.();
+          }
           if (walk.missedElements) return undefined;
           if (enumerationDeclinedAfterWalk(first, walked)) return undefined;
           if (result === undefined) return engine.NaN;
@@ -18620,40 +18668,49 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // range with no term has the value of `emptyBigOpValue()`.
         let terms = 0;
         const nonFinite = new NonFiniteTerm();
-        const result = run(
-          reduceBigOp(
-            first,
-            rest,
-            (acc: SumTerms, x, bindings) => {
-              const term = evaluateBigOpTerm(x, bindings, numeric);
-              if (term === undefined) {
-                captureUnsafe = true;
-                return null;
-              }
-              if (numeric)
-                noteNonFiniteTerm(nonFinite, expression, term, () =>
-                  evaluateBigOpTerm(x, bindings, false)
-                );
-              terms += 1;
-              return addSumTerm(acc, term, numeric);
-            },
-            new SumTerms(),
-            {
-              // A body that evaluates to a list of machine numbers
-              // (`Sum(PointX(C))`) is summed on its doubles: `machineSum`.
-              foldValue: (collection) => {
-                const total = machineListTotal(collection);
-                if (total === undefined) return undefined;
-                // The whole list is folded at once, and its elements are terms.
+        const total = new SumTerms();
+        const endRecord = recordPendingValues(engine, total.terms);
+        const sumTerms = () =>
+          run(
+            reduceBigOp(
+              first,
+              rest,
+              (acc: SumTerms, x, bindings) => {
+                const term = evaluateBigOpTerm(x, bindings, numeric);
+                if (term === undefined) {
+                  captureUnsafe = true;
+                  return null;
+                }
+                if (numeric)
+                  noteNonFiniteTerm(nonFinite, expression, term, () =>
+                    evaluateBigOpTerm(x, bindings, false)
+                  );
                 terms += 1;
-                return sumOf(boxMachineTotal(engine, total));
+                return addSumTerm(acc, term, numeric);
               },
-              numericApproximation: numeric,
-            }
-          ),
-          engine._timeRemaining,
-          engine._deadlineFrame
-        );
+              total,
+              {
+                // A body that evaluates to a list of machine numbers
+                // (`Sum(PointX(C))`) is summed on its doubles: `machineSum`.
+                foldValue: (collection) => {
+                  const listTotal = machineListTotal(collection);
+                  if (listTotal === undefined) return undefined;
+                  // The whole list is folded at once, and its elements are terms.
+                  terms += 1;
+                  return sumOf(boxMachineTotal(engine, listTotal));
+                },
+                numericApproximation: numeric,
+              }
+            ),
+            engine._timeRemaining,
+            engine._deadlineFrame
+          );
+        let result: ReturnType<typeof sumTerms>;
+        try {
+          result = sumTerms();
+        } finally {
+          endRecord?.();
+        }
         if (captureUnsafe) return undefined;
         // Non-enumerable domain: keep the expression symbolic.
         if (result === NON_ENUMERABLE_DOMAIN) return undefined;
@@ -18846,30 +18903,39 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           let walked = 0;
           const nonFinite = new NonFiniteTerm();
           const walk = new MeasuredWalk(() => source.each());
-          const result = await runAsync(
-            // The elements are evaluated synchronously, and `runAsync`
-            // suspends this handler between time slices: every step must run
-            // with the host capability registry and the context stack this
-            // evaluation captured.
-            withEvaluationEffects(
-              engine,
-              effects,
-              reduceCollection(walk, new SumTerms(), (acc, x) => {
-                walked += 1;
-                const term = x.evaluate({ numericApproximation });
-                if (numericApproximation)
-                  noteNonFiniteTerm(nonFinite, expression, term, () =>
-                    x.evaluate()
-                  );
-                return addSumTerm(acc, term, numericApproximation);
-              }),
-              _contextStack,
-              _precisionWindow
-            ),
-            engine._timeRemaining,
-            signal,
-            engine._deadlineFrame
-          );
+          const total = new SumTerms();
+          const endRecord = recordPendingValues(engine, total.terms, {
+            stack: _contextStack,
+          });
+          let result: SumTerms | undefined;
+          try {
+            result = await runAsync(
+              // The elements are evaluated synchronously, and `runAsync`
+              // suspends this handler between time slices: every step must run
+              // with the host capability registry and the context stack this
+              // evaluation captured.
+              withEvaluationEffects(
+                engine,
+                effects,
+                reduceCollection(walk, total, (acc, x) => {
+                  walked += 1;
+                  const term = x.evaluate({ numericApproximation });
+                  if (numericApproximation)
+                    noteNonFiniteTerm(nonFinite, expression, term, () =>
+                      x.evaluate()
+                    );
+                  return addSumTerm(acc, term, numericApproximation);
+                }),
+                _contextStack,
+                _precisionWindow
+              ),
+              engine._timeRemaining,
+              signal,
+              engine._deadlineFrame
+            );
+          } finally {
+            endRecord?.();
+          }
           if (walk.missedElements) return undefined;
           if (enumerationDeclinedAfterWalk(first, walked)) return undefined;
           if (result === undefined) return engine.NaN;
@@ -18994,61 +19060,72 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             );
           return term;
         };
-        const result = await runAsync(
-          // The terms are evaluated synchronously, and `runAsync`
-          // suspends this handler between time slices: every step must run
-          // with the host capability registry and the context stack (the
-          // scope of the index) this evaluation captured.
-          withEvaluationEffects(
-            engine,
-            effects,
-            reduceBigOp(
-              first,
-              rest,
-              (acc: SumTerms, x, bindings) =>
-                asyncTerms
-                  ? evaluateBigOpTermAsync(
-                      x,
-                      bindings,
-                      numeric,
-                      signal,
-                      effects,
-                      _contextStack,
-                      _precisionWindow
-                    ).then((term) =>
-                      // After the `await`: the accumulation rounds at the
-                      // working precision, so it runs inside the window.
-                      runWithEvaluationEffects(
-                        engine,
+        const total = new SumTerms();
+        const endRecord = recordPendingValues(engine, total.terms, {
+          stack: _contextStack,
+        });
+        const sumTerms = () =>
+          runAsync(
+            // The terms are evaluated synchronously, and `runAsync`
+            // suspends this handler between time slices: every step must run
+            // with the host capability registry and the context stack (the
+            // scope of the index) this evaluation captured.
+            withEvaluationEffects(
+              engine,
+              effects,
+              reduceBigOp(
+                first,
+                rest,
+                (acc: SumTerms, x, bindings) =>
+                  asyncTerms
+                    ? evaluateBigOpTermAsync(
+                        x,
+                        bindings,
+                        numeric,
+                        signal,
                         effects,
-                        () => accumulate(acc, term),
                         _contextStack,
                         _precisionWindow
+                      ).then((term) =>
+                        // After the `await`: the accumulation rounds at the
+                        // working precision, so it runs inside the window.
+                        runWithEvaluationEffects(
+                          engine,
+                          effects,
+                          () => accumulate(acc, term),
+                          _contextStack,
+                          _precisionWindow
+                        )
                       )
-                    )
-                  : accumulate(acc, numericTerm(x, bindings)),
-              new SumTerms(),
-              {
-                // The same fold as the synchronous handler, so that both
-                // answer the same value for a body that is a list of machine
-                // numbers.
-                foldValue: (collection) => {
-                  const total = machineListTotal(collection);
-                  if (total === undefined) return undefined;
-                  // The whole list is folded at once, and its elements are terms.
-                  terms += 1;
-                  return sumOf(boxMachineTotal(engine, total));
-                },
-                numericApproximation: numeric,
-              }
+                    : accumulate(acc, numericTerm(x, bindings)),
+                total,
+                {
+                  // The same fold as the synchronous handler, so that both
+                  // answer the same value for a body that is a list of machine
+                  // numbers.
+                  foldValue: (collection) => {
+                    const listTotal = machineListTotal(collection);
+                    if (listTotal === undefined) return undefined;
+                    // The whole list is folded at once, and its elements are terms.
+                    terms += 1;
+                    return sumOf(boxMachineTotal(engine, listTotal));
+                  },
+                  numericApproximation: numeric,
+                }
+              ),
+              _contextStack,
+              _precisionWindow
             ),
-            _contextStack,
-            _precisionWindow
-          ),
-          engine._timeRemaining,
-          signal,
-          engine._deadlineFrame
-        );
+            engine._timeRemaining,
+            signal,
+            engine._deadlineFrame
+          );
+        let result: Awaited<ReturnType<typeof sumTerms>>;
+        try {
+          result = await sumTerms();
+        } finally {
+          endRecord?.();
+        }
         if (captureUnsafe) return undefined;
         if (result === NON_ENUMERABLE_DOMAIN) return undefined;
         // No index and a free variable: the sum over the evaluated body.
@@ -21468,40 +21545,202 @@ function evaluateGcdLcm(
   return ce._fn(mode, [ce.number(result), ...rest]);
 }
 
+/** The digits of the big-decimal values that `divideOutsideDoubleRange()`
+ * divides: twice the digits of a double, so that the only rounding that
+ * matters is the conversion of the quotient to a double. */
+const OUTSIDE_DOUBLE_RANGE_DIGITS = 2 * MACHINE_PRECISION;
+
+/**
+ * Whether the number literal `x` is outside the normal double range. For a
+ * real number, this is `isOutOfDoubleRangeLiteral()`. For a complex number,
+ * its larger part is 0, subnormal or not finite: the numeric value of
+ * `180!·π·i` is `~oo` at machine precision.
+ */
+function isOutsideDoubleRange(x: Expression): boolean {
+  if (!isNumber(x)) return false;
+  if (!x.isComplex) return isOutOfDoubleRangeLiteral(x);
+  return isOutsideNormalDoubleRange(Math.max(Math.abs(x.re), Math.abs(x.im)));
+}
+
 /**
  * The numeric value of `num / den`, where `num` and `den` are the operands
- * after a numeric evaluation, and one of them is a real float literal whose
- * value is 0 or ±∞. `originals` are the operands before the evaluation.
+ * after a numeric evaluation, and one of them is a literal outside the double
+ * range (`isOutsideDoubleRange()`). `originals` are the operands before the
+ * evaluation.
  *
- * Each such operand is replaced by the exact value of its original when the
- * original is pure and evaluates to an exact, non-zero, real number. The
- * quotient is then computed with the numeric values, which use the
- * big-decimal value of an exact operand whose double is out of range.
+ * Each such operand is replaced by its value from
+ * `valueOutsideDoubleRange()`, when it has one. The quotient is then computed
+ * with big decimals and converted to a double.
  *
- * Returns `undefined` when no operand has such an exact value, or when an
- * operand is not a real number literal. The caller then divides as usual.
+ * Returns `undefined` when no operand has such a value, when an operand is
+ * not a number literal, or when the 0 or the ±∞ of an operand is not known to
+ * be its true value (`isTrueZeroOrInfinity()`): the float of `10^{399.5}`
+ * overflows, and `10^{400} / 10^{399.5}` is not `10^{400} / ∞ = 0`. The caller
+ * then divides as usual.
  */
-function divideFromExactValues(
+function divideOutsideDoubleRange(
   ce: ComputeEngine,
   originals: ReadonlyArray<Expression> | undefined,
   operands: [Expression, Expression]
 ): Expression | undefined {
-  if (originals?.length !== 2) return undefined;
-  let rescued = false;
-  const values: NumericValue[] = [];
+  if (originals?.length !== 2 || bignumPreferred(ce)) return undefined;
+  if (!isNumber(operands[0]) || !isNumber(operands[1])) return undefined;
+  const values = operands.map((x, i) =>
+    canReadAgain(originals, i)
+      ? valueOutsideDoubleRange(ce, originals[i], x)
+      : undefined
+  );
+  if (values.every((x) => x === undefined)) return undefined;
   for (let i = 0; i < 2; i++) {
-    let x = operands[i];
-    const exact = exactValueOutOfDoubleRange(ce, originals[i], x);
-    if (exact !== undefined) {
-      x = exact;
-      rescued = true;
-    }
-    if (!isNumber(x) || x.isComplex) return undefined;
-    const nv = x.numericValue;
-    values.push(typeof nv === 'number' ? ce._numericValue(nv) : nv);
+    const x = operands[i];
+    if (values[i] !== undefined || !(x.isSame(0) || x.isFinite !== true))
+      continue;
+    // A division by 0 is the usual one, which gives `~oo`.
+    if ((i === 1 && x.isSame(0)) || !isTrueZeroOrInfinity(originals, i))
+      return undefined;
   }
-  if (!rescued) return undefined;
-  return ce.number(values[0].div(values[1], ce.precision)).N();
+  const q = ce._withTransientPrecision(OUTSIDE_DOUBLE_RANGE_DIGITS, () => {
+    const [n, d] = operands.map((x, i) => values[i] ?? bigValue(x)!);
+    return n.div(d, ce.precision);
+  });
+  // An engine can have fewer digits than a double.
+  const part = (x: BigDecimal | undefined, float: number) =>
+    ce.precision < MACHINE_PRECISION && x?.isFinite()
+      ? x.toPrecision(ce.precision).toNumber()
+      : float;
+  const re = part(q.bignumRe, q.re);
+  return ce.number(q.isComplex ? ce.complex(re, part(q.bignumIm, q.im)) : re);
+}
+
+/** Whether the operand `i` of a quotient, whose numeric value is 0 or not
+ * finite, is known to have that value: it is not a float that underflowed or
+ * overflowed in a computation. A symbol that holds a number is known. A number
+ * literal is known only for a numerator above a pure divisor that is not a
+ * literal: with an operand that has a side effect, the expression given to a
+ * handler holds computed values, such as the `+oo` of `tick()·e^{790}`. */
+function isTrueZeroOrInfinity(
+  originals: ReadonlyArray<Expression>,
+  i: number
+): boolean {
+  const x = originals[i];
+  if (isSymbol(x)) return x.value !== undefined && isNumber(x.value);
+  return (
+    i === 0 &&
+    isNumber(x) &&
+    !isNumber(originals[1]) &&
+    isTransitivelyPure(originals[1])
+  );
+}
+
+/** Whether the operand `i` of a quotient can be evaluated again: it is pure,
+ * and no operand evaluated after it can change a variable that it reads (see
+ * `ReadAgainForms`). */
+function canReadAgain(
+  originals: ReadonlyArray<Expression>,
+  i: number
+): boolean {
+  const x = originals[i];
+  return (
+    isTransitivelyPure(x) &&
+    (x.isConstant || !hasEffectOperand(originals.slice(i + 1)))
+  );
+}
+
+/** The value of the number literal `x` as big decimals, at the current
+ * precision, or `undefined` when `x` is not a number literal. */
+function bigValue(x: Expression): NumericValue | undefined {
+  if (!isNumber(x)) return undefined;
+  const ce = x.engine;
+  const nv = x.numericValue;
+  if (typeof nv === 'number') return ce._numericValue(ce.bignum(nv));
+  const re = nv.bignumReAt(ce.precision) ?? ce.bignum(nv.re);
+  if (!nv.isComplex) return ce._numericValue(re);
+  const im = nv.bignumImAt(ce.precision) ?? ce.bignum(nv.im);
+  return ce._numericValue({ re, im });
+}
+
+/**
+ * The value of `original`, when `value` (its numeric value at machine
+ * precision) is outside the double range, while the true value is a finite
+ * number that is not zero. Otherwise, `undefined`.
+ *
+ * When `original` evaluates to an exact number, that number is the value.
+ * When it evaluates to an expression (`180!·π`, `e^{800}`), the value of that
+ * expression is computed with big decimals. This value can be a rounding error
+ * where the true value is 0: the big-decimal value of
+ * `(1 + √2)^2 - 3 - 2√2` can be `1e-30`. So it is used only when it is outside
+ * the double range too, and when a computation with more digits gives the same
+ * value: a rounding error times `e^{800}` is also outside the range. A number
+ * that is not exact is not computed again: its float is its value.
+ *
+ * The caller checks that `original` can be evaluated again
+ * (`canReadAgain()`).
+ */
+function valueOutsideDoubleRange(
+  ce: ComputeEngine,
+  original: Expression,
+  value: Expression
+): NumericValue | undefined {
+  if (!isOutsideDoubleRange(value)) return undefined;
+  const exact = isNumber(original) ? original : original.evaluate();
+  if (
+    isNumber(exact) &&
+    (!exact.isExact || exact.isFinite !== true || exact.isSame(0))
+  )
+    return undefined;
+  const valueAt = (digits: number) =>
+    ce._withTransientPrecision(digits, () => {
+      const big = isNumber(exact) ? exact : exact.N();
+      return big.isFinite === true && !big.isSame(0)
+        ? bigValue(big)
+        : undefined;
+    });
+  const v = valueAt(OUTSIDE_DOUBLE_RANGE_DIGITS);
+  if (v === undefined || isNumber(exact)) return v;
+  const size = Math.max(Math.abs(v.re), Math.abs(v.im));
+  if (!isOutsideNormalDoubleRange(size)) return undefined;
+  const check = valueAt(OUTSIDE_DOUBLE_RANGE_DIGITS + MACHINE_PRECISION);
+  if (check === undefined) return undefined;
+  const ratio = v.div(check, OUTSIDE_DOUBLE_RANGE_DIGITS);
+  return Math.hypot(ratio.re - 1, ratio.im) < 1e-12 ? v : undefined;
+}
+
+/**
+ * The operands of a quotient where each operand whose numeric value is outside
+ * the double range, or has a coefficient outside it, is replaced by its exact
+ * value: `∞·x` by `180!·x`. `operands` are the operands after a numeric
+ * evaluation, `originals` the operands before it.
+ *
+ * Returns `undefined` when there is no such operand, when both operands are
+ * number literals (`divideOutsideDoubleRange()` divides them), or when the
+ * exact value of one of them is not a finite exact number that a double cannot
+ * hold, alone or as a coefficient: `180!·x` divided by the `∞` of a divisor
+ * such as `e^{800}` would give 0. An operand is evaluated again only when
+ * `canReadAgain()` allows it.
+ */
+function operandsWithExactCoefficient(
+  ce: ComputeEngine,
+  originals: ReadonlyArray<Expression> | undefined,
+  operands: [Expression, Expression]
+): [Expression, Expression] | undefined {
+  const coefficientOf = (x: Expression) =>
+    isFunction(x, 'Multiply') || isFunction(x, 'Divide') ? x.ops[0] : x;
+  const outside = operands.map((x) => isOutsideDoubleRange(coefficientOf(x)));
+  if (!outside[0] && !outside[1]) return undefined;
+  if (operands.every((x) => isNumber(x))) return undefined;
+  if (originals?.length !== 2 || bignumPreferred(ce)) return undefined;
+  const result: [Expression, Expression] = [...operands];
+  for (let i = 0; i < 2; i++) {
+    if (!outside[i]) continue;
+    if (!canReadAgain(originals, i)) return undefined;
+    const exact = originals[i].evaluate();
+    const coefficient = coefficientOf(exact);
+    // ±∞ is not such a value: it can be the overflow of a float.
+    if (coefficient.isFinite !== true || !isExactOutOfDoubleRange(coefficient))
+      return undefined;
+    result[i] = exact;
+  }
+  return result;
 }
 
 /**
@@ -21692,40 +21931,47 @@ async function evaluateOperandsAsync(
   const again = readOnceForms(ops, numericApproximation);
   const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
   const values: Expression[] = [];
-  for (const [i, x] of ops.entries()) {
-    const value = await x.evaluateAsync(
-      numericApproximation
-        ? {
-            numericApproximation: true,
-            signal,
-            _effects: effects,
-            _contextStack,
-            _precisionWindow,
-          }
-        : {
-            signal,
-            _effects: effects,
-            _contextStack,
-            _precisionWindow,
-          }
-    );
-    values.push(value);
-    if (
-      again !== undefined &&
-      runWithEvaluationEffects(
-        engine,
-        effects,
-        () => recordReadOnceForm(again, ops, i, value, notNumber),
-        _contextStack,
-        _precisionWindow
+  const endRecord = recordPendingValues(engine, values, {
+    stack: _contextStack,
+  });
+  try {
+    for (const [i, x] of ops.entries()) {
+      const value = await x.evaluateAsync(
+        numericApproximation
+          ? {
+              numericApproximation: true,
+              signal,
+              _effects: effects,
+              _contextStack,
+              _precisionWindow,
+            }
+          : {
+              signal,
+              _effects: effects,
+              _contextStack,
+              _precisionWindow,
+            }
+      );
+      values.push(value);
+      if (
+        again !== undefined &&
+        runWithEvaluationEffects(
+          engine,
+          effects,
+          () => recordReadOnceForm(again, ops, i, value, notNumber),
+          _contextStack,
+          _precisionWindow
+        )
       )
-    )
-      again[i] = await x.evaluateAsync({
-        signal,
-        _effects: effects,
-        _contextStack,
-        _precisionWindow,
-      });
+        again[i] = await x.evaluateAsync({
+          signal,
+          _effects: effects,
+          _contextStack,
+          _precisionWindow,
+        });
+    }
+  } finally {
+    endRecord?.();
   }
   return { values, again };
 }
@@ -21955,6 +22201,7 @@ function addEvaluatedOperands(
   > & { again?: ReadAgainForms }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
+  evaluated = listedBroadcastOperands(evaluated);
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
     'Add',
@@ -22191,6 +22438,7 @@ function mulEvaluatedOperands(
   }
 ): Expression | undefined {
   checkFoldDeadline(engine!);
+  evaluated = listedBroadcastOperands(evaluated);
   const rethreaded = threadOperandsThatBecameConditional(
     engine!,
     'Multiply',

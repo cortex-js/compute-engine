@@ -54,14 +54,21 @@ import {
 } from '../compute-engine/library/quantity-arithmetic.js';
 import { machineMath } from './machine-math.js';
 import {
+  arrayCell,
   assignAt,
   broadcast,
+  IMMUTABLE_VALUE,
+  errorIn,
+  isError,
   isMutableArray,
   isTuple,
   isSet,
+  joinText,
   elements as ordinaryElements,
   characterElements,
   MachineCharacter,
+  mutable,
+  noError,
   plain,
   list,
   thread,
@@ -90,7 +97,6 @@ function sampleVariance(args: unknown[]) {
 }
 
 const tag = Symbol('constructor');
-const mutable = Symbol('mutable');
 function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
@@ -104,6 +110,8 @@ function equal(a: unknown, b: unknown): boolean {
       colorMatches(a, b, 1e-6)
     );
   if (a === b) return true;
+  if (isError(a) || isError(b))
+    return isError(a) && isError(b) && a.message === b.message;
   // Unequal primitive values cannot alias. The only mixed representation
   // with value equality is a character and its grapheme string.
   if (typeof a !== 'object' || typeof b !== 'object')
@@ -150,6 +158,66 @@ function equal(a: unknown, b: unknown): boolean {
       (k) => Object.hasOwn(b, k) && equal(Reflect.get(a, k), Reflect.get(b, k))
     )
   );
+}
+
+/** Whether two values are a set and a list, or two sets of different sizes. */
+function setsDiffer(a: unknown, b: unknown): boolean {
+  if (isSet(a)) return list(b) || (isSet(b) && a.length !== b.length);
+  return list(a) && isSet(b);
+}
+
+/** Whether two lists have equal elements, or the first error met when no pair
+ * of elements differs. */
+function compareLists(a: unknown[], b: unknown[]): boolean | Error {
+  if (a.length !== b.length) return false;
+  let error: Error | undefined;
+  for (let i = 0; i < a.length; i++) {
+    const [x, y] = [a[i], b[i]];
+    if (setsDiffer(x, y)) return false;
+    const pair =
+      list(x) && list(y)
+        ? compareLists(x, y)
+        : (errorIn(x) ?? errorIn(y) ?? equal(x, y));
+    if (pair === false) return false;
+    if (pair !== true) error ??= pair;
+  }
+  return error ?? true;
+}
+
+/** Whether two tuples or two records are different whatever the value of the
+ * errors that they hold. */
+function fieldsDiffer(a: object, b: object): boolean {
+  const keys = Object.keys(a);
+  if (kind(a) !== kind(b) || keys.length !== Object.keys(b).length) return true;
+  return keys.some((k) => {
+    const [x, y] = [Reflect.get(a, k), Reflect.get(b, k)];
+    if (isTuple(x) && isTuple(y)) return fieldsDiffer(x, y);
+    return !errorIn(x) && !errorIn(y) && !equal(x, y);
+  });
+}
+
+/** The value of `a == b`. When it depends on the value of an error that a
+ * collection holds, that error is thrown. Two dictionaries are compared as
+ * they are written. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' && typeof b !== 'object') return equal(a, b);
+  if (list(a) && list(b)) return noError(compareLists(a, b));
+  noError(a);
+  noError(b);
+  if (setsDiffer(a, b)) return false;
+  const result = equal(a, b);
+  const isTagged = kind(a) !== undefined && kind(b) !== undefined;
+  if ((isTuple(a) && isTuple(b)) || isTagged) {
+    if (!result && !fieldsDiffer(a as object, b as object))
+      noError(errorIn(a) ?? errorIn(b));
+  } else if (
+    isSet(a) !== isSet(b)
+      ? !isTuple(a) && !isTuple(b)
+      : isSet(a) ||
+        (isMutableArray(a) && isMutableArray(b) && a.length === b.length)
+  )
+    noError(errorIn(a) ?? errorIn(b));
+  return result;
 }
 
 // The numerical test of ApproxEqual: each part of the difference chops to 0.
@@ -219,7 +287,12 @@ function comparison(
         a instanceof Complex ||
         b instanceof Complex
       );
-    return whole ? test(a, b) : thread(apply, a, b);
+    return whole ? test(a, b) : thread(equality ? cell : apply, a, b);
+  }
+  // An element that is an error is the result for that element.
+  function cell(a: unknown, b: unknown): unknown {
+    if (isError(a)) return a;
+    return isError(b) ? b : apply(a, b);
   }
   return apply;
 }
@@ -238,6 +311,33 @@ function condition(value: unknown) {
   if (typeof value === 'boolean') return value;
   if (missing(value)) return false;
   throw new TypeError('Expected a scalar condition.');
+}
+
+/** The error in the arguments that `f(...xs)` gives, if any. */
+function firstError(xs: unknown): unknown {
+  if (isError(xs)) return xs;
+  return Array.isArray(xs) ? xs.find(isError) : undefined;
+}
+
+/** A function of the runtime as a callback: its value is the first argument
+ * that is an error. */
+function strict(fn: (...args: unknown[]) => unknown) {
+  const call = (...args: unknown[]) => args.find(isError) ?? fn(...args);
+  // The number of parameters of a callback can select what it receives.
+  return Object.defineProperty(call, 'length', { value: fn.length });
+}
+
+/** The value of `And` (`all`) or `Or` when an operand can be an error. An
+ * operand that decides the result wins, wherever it is. Otherwise the value
+ * is the first error. */
+function decide(all: boolean, ...operands: (() => unknown)[]) {
+  let error: Error | undefined;
+  for (const operand of operands) {
+    const value = operand();
+    if (isError(value)) error ??= value;
+    else if (condition(value) !== all) return !all;
+  }
+  return error ?? all;
 }
 
 function construct(shape: string, name: string, fields: string[]) {
@@ -447,9 +547,10 @@ function rangeOf(...args: number[]): unknown[] {
 }
 
 // The arrays that are lazy views in the interpreter because their source is
-// long. `rebuilds` is the number of nested rebuilds (`insert`, `deleteAt`,
-// `replaceAt`) at the start of the view. A view that keeps the name of a
-// variable with a list is `named`: an assignment makes it a list.
+// long, or because the operator always gives a view and another branch of the
+// program gives a list. `rebuilds` is the number of nested rebuilds (`insert`,
+// `deleteAt`, `replaceAt`) at the start of the view. A view that keeps the name
+// of a variable with a list is `named`: an assignment makes it a list.
 const longViews = new WeakMap<
   unknown[],
   { rebuilds: number; named: boolean }
@@ -461,6 +562,19 @@ function longCells(x: unknown, named: boolean): unknown {
   if (list(x) && x.length > MAX_SIZE_EAGER_COLLECTION)
     longViews.set(x, { rebuilds: 0, named });
   return x;
+}
+
+/** Record that an array is a lazy view of any length. */
+function lazyView(x: unknown, named: boolean): unknown {
+  if (list(x)) longViews.set(x, { rebuilds: 0, named });
+  return x;
+}
+
+/** Whether a sum keeps the name of a variable that is one of its terms, when
+ * the types of the terms `xs` are not known (`NameTest`). */
+function keepsName(test: 'view' | 'sum', ...xs: unknown[]): boolean {
+  if (test === 'sum' && !xs.some(isTuple)) return xs.some(list);
+  return xs.some((x) => list(x) && longViews.get(x)?.named);
 }
 
 /** The lengths of a list of numbers, or of rows of equal lengths, that the
@@ -546,7 +660,7 @@ function preview(
 
 function concatenate(x: unknown, y: unknown): unknown {
   if (list(x) || list(y)) return thread(concatenate, x, y);
-  return text(x) + text(y);
+  return joinText([text(x), text(y)]);
 }
 
 function missing(x: unknown): boolean {
@@ -557,12 +671,30 @@ function missing(x: unknown): boolean {
   );
 }
 
-function matches(predicate: unknown) {
-  return (value: unknown) =>
-    typeof predicate === 'function'
-      ? predicate(value) === true
-      : equal(predicate, value) ||
-        (Number.isNaN(predicate) && Number.isNaN(value));
+function matches(value: unknown) {
+  return (x: unknown) =>
+    equal(value, x) || (Number.isNaN(value) && Number.isNaN(x));
+}
+
+/** Whether an element of `xs` is `value`. When none is, an error that `xs`
+ * holds is thrown: it could be the value. */
+function member(xs: unknown[], value: unknown): boolean {
+  if (xs.some(matches(value))) return true;
+  noError(errorIn(xs));
+  return false;
+}
+
+/** Whether `predicate` selects `value`, or the error that it gives. An absent
+ * answer does not select the value. */
+function verdict(
+  predicate: (x: unknown) => unknown,
+  value: unknown
+): boolean | Error {
+  const answer = predicate(value);
+  if (isError(answer)) return answer;
+  if (typeof answer !== 'boolean' && !missing(answer))
+    throw new TypeError('Expected a boolean from the predicate.');
+  return answer === true;
 }
 
 function unitOf(unit: UnitExpression) {
@@ -705,10 +837,10 @@ function total(terms: Quantity[], negated: boolean[]) {
   );
 }
 
-function store(root: unknown[], ...args: unknown[]) {
+function storeElement(root: unknown[], ...args: unknown[]) {
   if (Array.isArray(root)) return assignAt(root, ...args);
-  if (args.length !== 2)
-    throw new TypeError('Expected a single dictionary key.');
+  if (typeof root !== 'object' || args.length !== 2)
+    throw new TypeError('Expected a dictionary and a single key.');
   return Object.assign(Object.create(null), root, {
     [String(args[0])]: args[1],
   });
@@ -730,8 +862,12 @@ function sum(xs: number[]) {
 
 function extremum(largest: boolean, xs: (number | Quantity | number[])[]) {
   const values = xs.flat();
-  if (!values.every((x) => typeof x === 'number'))
+  if (!values.every((x) => typeof x === 'number')) {
+    // A comparison with an error is false: the other value would win.
+    const error = errorIn(values);
+    if (error) return error;
     return values.reduce((x, y) => ((largest ? x >= y : x <= y) ? x : y));
+  }
   return largest ? Math.max(...values) : Math.min(...values);
 }
 
@@ -779,10 +915,41 @@ export function machineRuntime(
     ? characterCollections
     : ordinaryCollections;
   const elements = distinguishCharacters ? characterElements : ordinaryElements;
+  /** The element of a string is replaced in the list of its characters. */
+  const store = (root: string | unknown[], ...args: unknown[]) =>
+    typeof root === 'string' && args.length === 2 && typeof args[0] === 'number'
+      ? assignAt(elements(root), ...args)
+      : storeElement(root as unknown[], ...args);
+  /** The array and the index of the cell that an assignment changes, or
+   * nothing when it changes the list that a variable holds. */
+  function cellOf(base: unknown, ...positions: unknown[]) {
+    const error = [base, ...positions].find(isError);
+    if (error) throw error;
+    return arrayCell(base, positions);
+  }
+  /** Add to one cell of an array, and give the new value of the cell. */
+  function addToCell([array, index]: [unknown[], number], rhs: () => unknown) {
+    const value = add(machineLists.At(array, index), rhs());
+    assignAt(array, index, value);
+    return value;
+  }
   const characters = distinguishCharacters
     ? (s: string) =>
         machineText.Characters(s).map((c) => new MachineCharacter(c))
     : machineText.Characters;
+  function countIf(
+    items: unknown[],
+    predicate: (x: unknown) => unknown
+  ): number | Error {
+    let count = 0;
+    for (const x of items) {
+      const passes = verdict(predicate, x);
+      // An error that the predicate gives is the value of the call.
+      if (isError(passes)) return passes;
+      if (passes) count++;
+    }
+    return count;
+  }
   function partition(
     xs: string | unknown[],
     size: number | ((x: unknown) => unknown),
@@ -793,15 +960,12 @@ export function machineRuntime(
       // The elements that pass, then the others.
       const groups: [unknown[], unknown[]] = [[], []];
       for (const x of items) {
-        const passes = size(x);
+        const passes = verdict(size, x);
         // An error that the predicate gives is the value of the call.
-        if (passes instanceof Error) return passes;
-        // An element whose answer is absent does not pass.
-        if (typeof passes !== 'boolean' && !missing(passes))
-          throw new TypeError('Expected a boolean from the predicate.');
-        groups[passes === true ? 0 : 1].push(x);
+        if (isError(passes)) return passes;
+        groups[passes ? 0 : 1].push(x);
       }
-      return typeof xs === 'string' ? groups.map((g) => g.join('')) : groups;
+      return typeof xs === 'string' ? groups.map(joinText) : groups;
     }
     if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
       throw new TypeError('Expected integer window parameters.');
@@ -821,11 +985,11 @@ export function machineRuntime(
             },
             (_, i) => items.slice(i * step, i * step + n)
           );
-    return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+    return typeof xs === 'string' ? rows.map(joinText) : rows;
   }
   /** Call `fn`, and record that its result is a long view. */
   function viewOf(
-    origin: Exclude<Origin, 'cells' | 'added'>,
+    origin: Exclude<Origin, 'cells' | 'added' | 'lazy'>,
     named: boolean,
     fn: (...args: unknown[]) => unknown,
     ...args: unknown[]
@@ -834,11 +998,13 @@ export function machineRuntime(
     if (!list(result)) return result;
     const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
     named ||= views.some((v) => v?.named);
-    if (origin === 'mapped' || origin === 'parts') {
+    if (origin === 'mapped' || origin === 'numbers' || origin === 'parts') {
       // `r[1] + 1` is a view when `r[1]` is a range.
       const onRange =
-        origin === 'mapped' && args.some((x) => list(x) && ranges.has(x));
-      if (onRange || views.some((v) => v))
+        origin !== 'parts' && args.some((x) => list(x) && ranges.has(x));
+      const hasRows =
+        origin === 'numbers' && result.some((x) => list(x) || isTuple(x));
+      if (onRange || hasRows || views.some((v) => v))
         if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
         else longCells(result, named);
       return result;
@@ -892,8 +1058,12 @@ export function machineRuntime(
       if (route === 'project') {
         if (!list(xs)) return fn(xs);
         const fields = xs.map((v) => fn(v));
-        return fields.every((x) => typeof x === 'boolean')
-          ? xs.filter((_, i) => fields[i])
+        // An error takes the place of its element.
+        return fields.every((x) => typeof x === 'boolean' || isError(x))
+          ? xs.flatMap((x, i) => {
+              const field = fields[i];
+              return isError(field) ? [field] : field ? [x] : [];
+            })
           : fields;
       }
       if (route === 'Sort') return machineLists.Sort(xs, fn);
@@ -925,10 +1095,19 @@ export function machineRuntime(
       if (xs.length !== 1) throw new TypeError('Expected a single character.');
       return xs[0];
     },
-    Median: (xs: number[]) => (xs.some(Number.isNaN) ? NaN : median(xs)),
-    Quartiles: (xs: number[]) =>
-      tuple(...(xs.some(Number.isNaN) ? [NaN, NaN, NaN] : quartiles(xs))),
+    Median(xs: number[]) {
+      const error = errorIn(xs);
+      if (error) return error;
+      return xs.some(Number.isNaN) ? NaN : median(xs);
+    },
+    Quartiles(xs: number[]) {
+      noError(errorIn(xs));
+      return tuple(
+        ...(xs.some(Number.isNaN) ? [NaN, NaN, NaN] : quartiles(xs))
+      );
+    },
     InterquartileRange(xs: number[]) {
+      noError(errorIn(xs));
       if (xs.some(Number.isNaN)) return NaN;
       const [a, , b] = quartiles(xs);
       return b - a;
@@ -957,7 +1136,7 @@ export function machineRuntime(
       if (!Number.isSafeInteger(n))
         throw new RangeError('Expected an integer group count.');
       const chunks = SYS_HELPERS.chunk(elements(xs), n);
-      return typeof xs === 'string' ? chunks.map((x) => x.join('')) : chunks;
+      return typeof xs === 'string' ? chunks.map(joinText) : chunks;
     },
     SlidingWindow: (xs: string | unknown[], size: number, step = 1) =>
       partition(xs, size, step),
@@ -980,10 +1159,12 @@ export function machineRuntime(
       ),
     NthPrime: unary(REAL_FUNCTIONS.nthprime),
     ModularInverse: binary(REAL_FUNCTIONS.modularinverse),
-    FromDigits: (digits: number[], base = 10) =>
-      digits.reduce((a, b) => a * base + b, 0),
+    FromDigits(digits: number[], base = 10) {
+      noError(errorIn(digits));
+      return digits.reduce((a, b) => a * base + b, 0);
+    },
     NotElement: (x: unknown, xs: unknown[] | string) =>
-      !elements(xs).some(matches(x)),
+      !member(elements(xs), x),
     ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
     Mean(...args: unknown[]) {
       if (args.length === 1 && args[0] instanceof MachineDistribution)
@@ -1068,9 +1249,9 @@ export function machineRuntime(
       }
       return groups;
     },
-    CountIf: (xs: unknown[], f: (x: unknown) => boolean) =>
-      xs.filter(matches(f)).length,
-    Contains: (xs: unknown[], x: unknown) => xs.some(matches(x)),
+    CountIf: (xs: string | unknown[], predicate: (x: unknown) => unknown) =>
+      countIf(elements(xs), predicate),
+    Contains: (xs: string | unknown[], x: unknown) => member(elements(xs), x),
     ContainsSequence(xs: string | unknown[], part: string | unknown[]) {
       if (typeof xs === 'string' && typeof part === 'string')
         return xs.includes(part);
@@ -1104,7 +1285,11 @@ export function machineRuntime(
           return value instanceof Quantity ? value.valueOf() : value;
         })
       ),
-    IsError: (x: unknown) => x instanceof Error,
+    IsError: isError,
+    strict,
+    decide,
+    firstError,
+    noError,
     residue: (x: number, y: number, z: number, m: number) =>
       m >= 1 &&
       m <= 2 ** 32 &&
@@ -1112,12 +1297,12 @@ export function machineRuntime(
       [x, y, z].every(Number.isSafeInteger)
         ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
         : math.Mod(math.Add(math.Multiply(x, y), z), m),
-    items: (x: unknown[]) =>
-      Array.isArray(x)
-        ? x
-        : typeof x === 'string'
-          ? characters(x)
-          : Object.entries(x).map(([k, v]) => tuple(k, v)),
+    items(x: unknown[]) {
+      if (Array.isArray(x)) return x;
+      if (typeof x === 'string') return characters(x);
+      if (isError(x)) throw x;
+      return Object.entries(x).map(([k, v]) => tuple(k, v));
+    },
     ReplaceAt: (xs: unknown[], ...args: unknown[]) =>
       Array.isArray(xs)
         ? machineLists.ReplaceAt(xs, ...args)
@@ -1226,7 +1411,7 @@ export function machineRuntime(
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
-        : xs.some(matches(x)),
+        : member(xs, x),
     record(
       name: string,
       fields: string[],
@@ -1255,12 +1440,31 @@ export function machineRuntime(
     named,
     tag: kind,
     store,
+    /** The array and the index of the cell that an assignment changes, when
+     * its target does not start with a variable (`b.xs[1] = 9`). */
+    cell(base: unknown, ...positions: unknown[]) {
+      const cell = cellOf(base, ...positions);
+      if (!cell) throw new TypeError(IMMUTABLE_VALUE);
+      return cell;
+    },
+    cellOf,
+    addToCell,
     increment(xs: unknown[], indices: number[], rhs: () => unknown) {
+      const error = indices.find(isError);
+      if (error) throw error;
+      // `rhs` can change the path to the cell of an inner array.
+      const cell = indices.length > 1 ? cellOf(xs, ...indices) : undefined;
+      if (cell) {
+        addToCell(cell, rhs);
+        return list(xs) ? xs.slice() : xs;
+      }
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, add(old, rhs()));
     },
     addTo,
     longCells,
+    lazyView,
+    keepsName,
     viewOf,
     listed,
     stored,
@@ -1330,8 +1534,8 @@ export function machineRuntime(
     condition,
     same: equal,
     chainAnd: comparison((x, y) => condition(x) && condition(y)),
-    Equal: comparison(equal, true),
-    NotEqual: comparison((x, y) => !equal(x, y), true),
+    Equal: comparison(sameValue, true),
+    NotEqual: comparison((x, y) => !sameValue(x, y), true),
     ApproxEqual: comparison(close, true),
     NotApproxEqual: comparison((x, y) => !close(x, y), true),
     Less: comparison((x, y) => ordered(x) < ordered(y)),
@@ -1353,9 +1557,24 @@ export function machineRuntime(
     },
     Count(xs: unknown[] | string, ...test: unknown[]) {
       const items = typeof xs === 'string' ? characters(xs) : xs;
-      return test.length ? items.filter(matches(test[0])).length : items.length;
+      if (!test.length) return items.length;
+      const [value] = test;
+      if (typeof value === 'function')
+        return countIf(items, value as (x: unknown) => unknown);
+      // Whether an error is the value to count is not known.
+      noError(errorIn(items));
+      return items.filter(matches(value)).length;
     },
-    IndexOf: (xs: unknown[], x: unknown) => xs.findIndex(matches(x)) + 1,
+    IndexOf(xs: string | unknown[], value: unknown) {
+      const isValue = matches(value);
+      const seen = new Set<object>();
+      return (
+        elements(xs).findIndex((x) => {
+          noError(errorIn(x, seen));
+          return isValue(x);
+        }) + 1
+      );
+    },
     ...machineSets(equal),
 
     Sum: (xs: unknown[]) =>

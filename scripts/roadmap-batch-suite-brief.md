@@ -49,9 +49,11 @@ Write a temporary file only in `/tmp`, never in another repo and never in the
 main tree, because a file in the main tree enters the test runs and commits of
 the other sessions.
 
-Edit a source or test file with the Edit tool, not with a Python or sed
-script, because the Edit tool refuses a missing or ambiguous match and a script
-replaces every match or none without an error.
+Edit source and test files with the Edit tool, or with a script that checks the
+number of matches of each replacement and writes nothing when the number is not
+the expected one, because an unchecked replacement changes every match, or none,
+without an error. After a script edit, read its whole diff, because the right
+number of matches does not show that each one is the right place.
 
 Give each Jest test file by its path, never by a glob, because a glob that
 matches no file leaves Jest with no file argument, and Jest then runs the whole

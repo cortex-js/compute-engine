@@ -634,6 +634,28 @@ g(3)
 // ➔ 27
 ```
 
+A value that the body stores in a variable outside the function, in an array or
+in a field has the argument in the same way:
+
+```epsil
+let last = 0
+hold function keep(e, bind v) scope { last = D(e, v); 0 }
+function h(x) scope { keep(x^2, x) }
+h(3)
+last
+// ➔ 6
+```
+
+An assignment to a `bind` parameter does not change a value that is already
+computed, as for any other parameter:
+
+```epsil
+hold function both(e, bind v) { [D(e, v), do { v = 5; D(e, v) }] }
+function k(x) { both(x^2, x) }
+k(3)
+// ➔ [6, 10]
+```
+
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it
 also reaches any *other* use of that name in the body: do not reuse a `bind`
@@ -1335,7 +1357,8 @@ binds `px = 3` and `py = 4` (the extra `z` key is ignored) and evaluates to
 `7`.
 
 A name that a pattern repeats has one value: the case matches only when the
-values are the same. This holds for a list, a tuple and a dictionary:
+values are the same. This holds for a list, a tuple, a dictionary and a
+constructor:
 
 ```epsil
 match {x: 1, y: 2} {

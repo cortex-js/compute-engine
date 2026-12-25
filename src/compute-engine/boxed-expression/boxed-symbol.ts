@@ -416,9 +416,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   _isFunctionValue = false;
 
   /** The value of the name of a function made with `function` (or by the
-   * host) is the name, bound to its definition. The variable, the list or the
-   * parameter that receives it keeps that function when a program declares the
-   * name again: after `let h = f` and `let f = (x) => h(x) + 10`, `h` is the
+   * host) is the name, bound to a record of its own that holds the definition
+   * of now. The variable, the list or the parameter that receives it keeps that
+   * function when the name gets a new one: a `let` puts a new record in the
+   * scope, and a `function` statement or an assignment writes in the record that
+   * the scope holds. After `let h = f` and `f = (x) => h(x) + 10`, `h` is the
    * earlier function. The names of the library cannot be replaced, and their
    * shared symbols stay as they are. */
   private _asFunctionValue(): BoxedSymbol {
@@ -430,18 +432,6 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       isLibraryDefinition(this.engine, this._id, def)
     )
       return this;
-    const result = this._unshared();
-    result._isFunctionValue = true;
-    return result;
-  }
-
-  /** The name of a function, bound to a record of its own that holds the
-   * definition of now: a new definition written in the record of the scope
-   * (a `function` statement, an assignment) does not change it.
-   * @internal */
-  _withKeptDefinition(): BoxedSymbol {
-    const def = this._def;
-    if (def === undefined || !('operator' in def)) return this;
     const result = new BoxedSymbol(this.engine, this._id, {
       def: keptDefinition(def),
       defHome: this._defHome,

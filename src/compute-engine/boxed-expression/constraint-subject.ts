@@ -51,6 +51,8 @@ import {
   exactArgumentValueOf,
   exactValueOfNumber,
   hasExactSource,
+  hasExactSourceEntries,
+  sourceOfNumber,
 } from './exact-argument-source.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
@@ -230,6 +232,38 @@ export function exactSourceOf(written: Expression): Expression | undefined {
 }
 
 /**
+ * True when `value`, the value that `.N()` gave for the operand `written`, is
+ * an exact real number that can come from a rounding: `tanh(100)` is the
+ * machine number `1`, whose `isExact` is `true`.
+ *
+ * A number, a symbol that holds an exact number, and an expression of the type
+ * `integer` are not rounded to another number. Any other expression can be, and
+ * so can a number or a parameter that records such an expression.
+ *
+ * Reading the type of an application can be slow, so a caller tests first that
+ * the value is near a jump.
+ */
+export function mayBeRounded(written: Expression, value: Expression): boolean {
+  if (!isExactRealLiteral(value)) return false;
+  if (isNumber(written)) {
+    const source = hasExactSource(written)
+      ? sourceOfNumber(written)
+      : undefined;
+    return source !== undefined && mayBeRounded(source, value);
+  }
+  if (isSymbol(written)) {
+    const ce = written.engine;
+    const def = ce.lookupDefinition(written.symbol);
+    if (def === undefined || !('value' in def)) return false;
+    const source = exactArgumentSourceOf(def.value, ce.context.lexicalScope);
+    if (source !== undefined) return mayBeRounded(source, value);
+    const held = def.value.value;
+    return held !== undefined && !isNumber(held) && mayBeRounded(held, value);
+  }
+  return !written.type.matches('integer');
+}
+
+/**
  * `exactSourceOf()`, and `written` itself when it is pure but a parameter in
  * it cannot be replaced by the recorded argument (`Range(L[1], h(p), 1/3)`
  * for a user function `h`).
@@ -393,9 +427,26 @@ export function readsApproximatedParameter(
 }
 
 /**
+ * `readsApproximatedParameter()`, for a comparison: `value` can also be an exact
+ * number, because the argument `tanh(100)` is bound as the machine number `1`,
+ * which reads as exact (`mayBeRounded()`).
+ */
+export function readsRoundedParameter(
+  written: Expression | undefined,
+  value: Expression
+): boolean {
+  if (written === undefined || isNumber(written) || !isNumber(value))
+    return false;
+  // When no call has recorded its arguments, `written` is not walked.
+  if (!hasExactSourceEntries(value.engine.context.lexicalScope)) return false;
+  return readsRecordedParameter(written);
+}
+
+/**
  * True when the value bound to a parameter is exactly the argument it was
- * computed from: the bound value is itself exact, or the argument is an
- * integer literal that a double holds exactly (|n| < 2^53).
+ * computed from: the bound value is itself exact and does not come from a
+ * rounding (`mayBeRounded()`), or the argument is an integer literal that a
+ * double holds exactly (|n| < 2^53).
  *
  * The integrality is read from the exact value of the literal
  * (`isInteger`), not from its double: the double of the exact
@@ -407,7 +458,8 @@ export function boundValueIsExactSource(
   bound: Expression | undefined,
   source: Expression
 ): boolean {
-  if (bound !== undefined && isNumber(bound) && bound.isExact) return true;
+  if (bound !== undefined && isNumber(bound) && bound.isExact)
+    return !mayBeRounded(source, bound);
   if (!isNumber(source) || !source.isExact || source.isInteger !== true)
     return false;
   return Number.isSafeInteger(source.re);
@@ -1423,12 +1475,23 @@ export function typeWithFacts(
   symbolType: (symbol: Expression) => BoxedType = symbolTypeWithFacts
 ): BoxedType {
   if (!hasAssumptions(expr.engine)) return expr.type;
+  return typeFromSymbolTypes(expr, symbolType);
+}
+
+/** The type of `expr` when each symbol that it reads has the type that
+ * `symbolType` gives. The type of a function is never wider than `expr.type`.
+ * `types` keeps the answers for the operands. A caller that reads many
+ * expressions in one proof, with the same `symbolType`, can share it. */
+export function typeFromSymbolTypes(
+  expr: Expression,
+  symbolType: (symbol: Expression) => BoxedType,
+  types: Map<Expression, BoxedType> = new Map()
+): BoxedType {
   if (isSymbol(expr)) return symbolType(expr);
   if (!isFunction(expr)) return expr.type;
 
   // A shared operand can occur on many paths through one expression. Keep
   // the answers for this proof only. A later query can see different facts.
-  const types = new Map<Expression, BoxedType>();
   const read = (node: Expression): BoxedType => {
     const prior = types.get(node);
     if (prior) return prior;

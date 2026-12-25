@@ -78,3 +78,49 @@ describe('a field read on an absent base', () => {
     ).toBe('[NaN,NaN]');
   });
 });
+
+describe('a field read on a dictionary that holds an error (CE-4611)', () => {
+  const D = 'let d = {a: numberFrom("bad"), b: 2}\n';
+  const ERROR = 'Error(ErrorCode("invalid-number", "bad"), "\\"bad\\"")';
+
+  test('the witness: another entry gives its value', () => {
+    expect(run('let d = {a: numberFrom("bad"), b: 2}\nd.b')).toBe('2');
+    expect(run('let d = {a: numberFrom("bad"), b: 2}\nd["b"]')).toBe('2');
+    expect(run('let d = {a: numberFrom("bad"), b: 2}\nd.b + 1')).toBe('3');
+  });
+
+  test('a function that reads the entry computes with its value', () => {
+    expect(run(D + 'function f() { d.b + 1 }\nf()')).toBe('3');
+  });
+
+  test('the entry that holds the error gives the error', () => {
+    expect(run(D + 'd.a')).toBe(ERROR);
+    expect(run(D + 'd["a"]')).toBe(ERROR);
+    expect(run(D + 'd.a + 1')).toBe(ERROR);
+  });
+
+  test('a nested read, and a read of an element of a list', () => {
+    expect(run('let d = {a: numberFrom("bad"), b: {c: 3}}\nd.b.c')).toBe('3');
+    expect(
+      run(
+        'let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]\n[x.b for x in l]'
+      )
+    ).toBe('[2,5]');
+  });
+
+  test('a key that the dictionary leaves out gives the absent value', () => {
+    const declared = 'let d: dictionary<any> = {a: numberFrom("bad"), b: 2}\n';
+    expect(run(declared + 'd.zz')).toBe('"Missing"');
+    expect(run(declared + 'd["zz"]')).toBe('"Missing"');
+  });
+});
+
+describe('a key that an empty dictionary leaves out', () => {
+  test('the declared type of the values decides, as for the bracket read', () => {
+    const read = (type: string) =>
+      run(`let d: dictionary<${type}> = {}\n[d.zz, d["zz"]]`);
+    expect(read('integer')).toBe('[NaN,NaN]');
+    expect(read('string')).toBe('["Missing","Missing"]');
+    expect(read('tuple<number, number>')).toBe('[(NaN, NaN),(NaN, NaN)]');
+  });
+});

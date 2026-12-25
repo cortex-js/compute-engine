@@ -1309,6 +1309,15 @@ first three in `_invalidValue()`,
     `[1, 1]`), and a broadcast reaches the inner list (`[[1, err], 2] + 1`
     is `[[2, err], 3]`). The helper is `failedCellError()`.
 
+  - **A dictionary with a failed entry** is a value for a function literal, as
+    a list with a failed cell is: the body runs, and a read of another entry
+    gives its value. `map(x => x["b"], [{a: err, b: 2}, {a: 1, b: 5}])` is
+    `[2, 5]`, and `x => x["a"]` gives `[err, 1]`. `Filter`, `Reduce` and the
+    other operators that call a function literal do the same. The valid
+    entries must fit the declared type of the parameter. An operator that
+    calls a named function with such a dictionary keeps the call unevaluated
+    (CE-4807). The predicate is `isFrozenArgument()` (`boxed-expression/error-value.ts`).
+
   A `Tuple` is not included: it is one value (a point), so a failed
   coordinate keeps the whole tuple frozen, and `f((1, err))` stays as it is.
   A `Map` cell whose argument is such a tuple is the tuple's error:

@@ -1024,3 +1024,123 @@ describe('a local named by the result of a call or a block', () => {
     expect(run('do { let y = 3; Hold(D(y * t)) }')).toBe('Hold(D(y * t))');
   });
 });
+
+// The end of `mk` replaces its parameters in the function that it returns, not
+// in the local function `r`, which that function reads by its name.
+describe('CE-4799: a local function reads a parameter of a call that has ended', () => {
+  /** The value of `source`, and its value once `q` is 0.5. */
+  const values = (source: string): [string, string] => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(ce, source);
+    expect(diagnostics ?? []).toEqual([]);
+    const symbolic = value!.toString();
+    ce.assign('q', 0.5);
+    return [symbolic, value!.evaluate().toString()];
+  };
+
+  test.each([
+    [
+      'the branch is the parameter',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; z => r(z) }
+let f = mk(2)
+f(q)`,
+      'If(q < 1, {2}, {q})',
+      '2',
+    ],
+    [
+      'the call is an operand',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; z => z * r(z) }
+let f = mk(2)
+f(q)`,
+      'q * If(q < 1, {2}, {q})',
+      '1',
+    ],
+    [
+      'a global has the name of the parameter',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; z => r(z) }
+let f = mk(2)
+let a = 77
+f(q)`,
+      'If(q < 1, {2}, {q})',
+      '2',
+    ],
+    [
+      'the argument names a symbol of the caller with the name of the parameter',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; z => r(z) }
+let f = mk(a + 1)
+f(q)`,
+      'If(q < 1, {a + 1}, {q})',
+      'a + 1',
+    ],
+    [
+      'the arguments name the parameters in the other order',
+      `function mk(a, b) { let r = n => if n < 1 { a - b } else { n }; z => r(z) }
+let f = mk(b, a)
+f(q)`,
+      'If(q < 1, {-a + b}, {q})',
+      '-a + b',
+    ],
+    [
+      'two local functions',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; let s = m => r(m) + 1; z => s(z) }
+let f = mk(2)
+f(q)`,
+      'If(q < 1, {2}, {q}) + 1',
+      '3',
+    ],
+    [
+      'the parameter is a function',
+      `function mk(a) { let r = n => if n < 1 { a(3) } else { n }; z => r(z) }
+let f = mk(t => t^2)
+f(q)`,
+      'If(q < 1, {Apply((t) => t^2, 3)}, {q})',
+      '9',
+    ],
+    [
+      'the argument is a formula in the variable of the derivative',
+      `function mk(a) { let r = n => if n < 1 { D(a * x, x) } else { n }; z => r(z) }
+let f = mk(x)
+f(q)`,
+      'If(q < 1, {D(x * x, x)}, {q})',
+      '2x',
+    ],
+    [
+      'the argument has the name of the index of a sum',
+      `function mk(a) { let r = n => if n < 1 { sum(a * k, (k, 1, 3)) } else { n }; z => r(z) }
+let f = mk(k)
+f(q)`,
+      'If(q < 1, {sum_(k_1=1)^(3)(k * "k_1")}, {q})',
+      '6k',
+    ],
+    [
+      'another function writes the parameter',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; (() => { a = a + 1; a }, z => r(z)) }
+let (inc, f) = mk(1)
+let v = f(q)
+inc()
+(v, f(q))`,
+      '(If(q < 1, {1}, {q}), If(q < 1, {2}, {q}))',
+      '(1, 2)',
+    ],
+    [
+      'a function in the result writes the parameter',
+      `function mk(a) { let r = n => (if n < 1 { a } else { n }, y => { a = a + y; a }); z => r(z) }
+let f = mk(1)
+let v = f(q)
+(v[1], v[2](5), v[2](5), v[1])`,
+      '(If(q < 1, {1}, {q}), 6, 11, If(q < 1, {1}, {q}))',
+      '(1, 6, 11, 1)',
+    ],
+    [
+      'each call of a function has its own parameter',
+      `function mk(a) { let r = n => if n < 1 { a } else { n }; z => r(z) }
+let f = mk(2)
+let g = mk(3)
+(f(q), g(q), f(q))`,
+      '(If(q < 1, {2}, {q}), If(q < 1, {3}, {q}), If(q < 1, {2}, {q}))',
+      '(2, 3, 2)',
+    ],
+  ])('%s', (_, source, symbolic, decided) => {
+    expect(values(source)).toEqual([symbolic, decided]);
+  });
+});

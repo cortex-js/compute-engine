@@ -777,3 +777,182 @@ describe('Flatten of a collection that cannot be walked', () => {
     ).toBe('[1,2,3,x]');
   });
 });
+
+describe('CE-4038: an element read that stops at the iteration limit', () => {
+  const ENDLESS = ['Range', 1, 'PositiveInfinity'];
+  const late = [
+    'Filter',
+    ['Range', 1, 3000],
+    ['Function', ['Greater', 'k', 2000], 'k'],
+  ];
+  const lateRows = [
+    'Filter',
+    ['Map', ['Function', ['List', 'k', 1], 'k'], ['Range', 1, 3000]],
+    ['Function', ['Greater', ['First', 'r'], 2000], 'r'],
+  ];
+  const noneOfEndless = [
+    'Filter',
+    ENDLESS,
+    ['Function', ['Less', 'x', 0], 'x'],
+  ];
+  const allDropped = [
+    'DropWhile',
+    ENDLESS,
+    ['Function', ['Greater', 'x', 0], 'x'],
+  ];
+  const prefixOfLate = [
+    'TakeWhile',
+    late,
+    ['Function', ['Greater', 'x', 0], 'x'],
+  ];
+  const oneRun = ['Dedup', ['Cycle', ['List', 1, 1]]];
+
+  // Each read, with the operator that its value must keep.
+  const reads: [string, unknown][] = [
+    ['First', ['First', ['Take', noneOfEndless, 2]]],
+    ['First', ['First', ['Take', allDropped, 2]]],
+    ['At', ['At', ['Take', noneOfEndless, 2], 1]],
+    ['First', ['First', ['Zip', noneOfEndless, ['List', 1, 2]]]],
+    ['Second', ['Second', ['Take', oneRun, 2]]],
+    ['First', ['First', late]],
+    ['Second', ['Second', late]],
+    ['At', ['At', late, 1]],
+    ['At', ['At', late, ['List', 1, 2]]],
+    ['First', ['First', ['Take', late, 2]]],
+    ['First', ['First', ['Dedup', late]]],
+    ['First', ['First', prefixOfLate]],
+    // Neither the default of `First` nor a discharge replaces an element that
+    // is not known.
+    ['First', ['First', late, 0]],
+    ['Coalesce', ['Coalesce', ['First', late], 9]],
+    ['Coalesce', ['Coalesce', ['Add', ['First', late], 1], 9]],
+    ['AssertPresent', ['AssertPresent', ['First', late]]],
+    // The element that is not known is a list.
+    ['Coalesce', ['Coalesce', ['First', lateRows], 9]],
+    ['IsMissing', ['IsMissing', ['First', late]]],
+  ];
+
+  test('the read stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    for (const [operator, read] of reads)
+      expect([read, ce.box(read as any).evaluate().operator]).toEqual([
+        read,
+        operator,
+      ]);
+  });
+
+  test('the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    for (const [operator, read] of reads) {
+      const value = await ce.box(read as any).evaluateAsync();
+      expect([read, value.operator]).toEqual([read, operator]);
+    }
+  });
+
+  test('a higher limit gives the element', () => {
+    const ce = new ComputeEngine();
+    // The read that stopped at the lower limit is not kept.
+    const first = ce.box(['First', late] as any);
+    expect(first.evaluate().operator).toBe('First');
+    ce.iterationLimit = 5000;
+    expect(first.evaluate().json).toBe(2001);
+    expect(ce.box(['Second', ['Take', late, 2]] as any).evaluate().json).toBe(
+      2002
+    );
+  });
+
+  test('a discharge that stays unevaluated keeps its default', () => {
+    const ce = new ComputeEngine();
+    const two = [
+      'Filter',
+      ['Range', 1, 3000],
+      ['Function', ['Less', 'k', 3], 'k'],
+    ];
+    const coalesce = ce.box(['Coalesce', ['At', two, 3], 9] as any).evaluate();
+    const assertion = ce.box(['AssertPresent', ['At', two, 3]] as any);
+    const asserted = assertion.evaluate();
+    expect(coalesce.operator).toBe('Coalesce');
+    expect(asserted.operator).toBe('AssertPresent');
+    ce.iterationLimit = 5000;
+    expect(coalesce.evaluate().json).toBe(9);
+    expect(asserted.evaluate().operator).toBe('Error');
+  });
+
+  test('a discharge of a view of a list that is not known stays', () => {
+    const ce = new ComputeEngine();
+    const twoRows = [
+      'Filter',
+      ['Map', ['Function', ['List', 'k', 1], 'k'], ['Range', 1, 3000]],
+      ['Function', ['Less', ['First', 'r'], 3], 'r'],
+    ];
+    const row = ['At', twoRows, 3];
+    const views = [
+      ['Reverse', row],
+      ['Take', row, 1],
+      ['Map', ['Function', ['Add', 'x', 1], 'x'], row],
+      ['Reverse', ['Take', row, 1]],
+    ];
+    const held = views.map((view) => ({
+      view,
+      coalesce: ce.box(['Coalesce', view, 9] as any).evaluate(),
+      asserted: ce.box(['AssertPresent', view] as any).evaluate(),
+    }));
+    for (const { view, coalesce, asserted } of held)
+      expect([view, coalesce.operator, asserted.operator]).toEqual([
+        view,
+        'Coalesce',
+        'AssertPresent',
+      ]);
+    ce.iterationLimit = 5000;
+    for (const { view, coalesce, asserted } of held)
+      expect([
+        view,
+        coalesce.evaluate().json,
+        asserted.evaluate().operator,
+      ]).toEqual([view, 9, 'Error']);
+  });
+
+  test('a discharge of a present collection or a quotation gives it', () => {
+    const ce = new ComputeEngine();
+    const primes = ['List', 2, 3, 5];
+    const present = [
+      ['Comprehension', ['At', primes, 'i'], ['Element', 'i', ['Range', 1, 2]]],
+      // The element is not known, but the collection is present.
+      ['Comprehension', ['First', late], ['Element', 'i', ['Range', 1, 2]]],
+      ['Interval', ['First', primes], 9],
+      ['Hold', ['First', primes]],
+      [
+        'Map',
+        ['Function', ['Add', 'x', 1], 'x'],
+        ['First', ['List', ['List', 1, 2], ['List', 3, 4]]],
+      ],
+    ];
+    for (const x of present) {
+      const operator = ce.box(x as any).evaluate().operator;
+      for (const discharge of [
+        ['Coalesce', x, 9],
+        ['AssertPresent', x],
+      ])
+        expect([
+          discharge,
+          ce.box(discharge as any).evaluate().operator,
+        ]).toEqual([discharge, operator]);
+    }
+    const length = ['Length', ['Coalesce', present[0], 9]];
+    expect(ce.box(length as any).evaluate().json).toBe(2);
+  });
+
+  test('a walk that ends within the limit proves the absence', () => {
+    const ce = new ComputeEngine();
+    const none = [
+      'Filter',
+      ['Range', 1, 30],
+      ['Function', ['Less', 'x', 0], 'x'],
+    ];
+    expect(ce.box(['First', none] as any).evaluate().json).toBe('NaN');
+    expect(ce.box(['First', ['Take', none, 2]] as any).evaluate().json).toBe(
+      'NaN'
+    );
+    expect(ce.box(['First', none, 0] as any).evaluate().json).toBe(0);
+  });
+});

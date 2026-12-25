@@ -22,7 +22,8 @@ export function machineLogic(
   condition: (x: unknown) => boolean
 ) {
   function sym() {
-    if (!provider) throw new TypeError('Expected a symbolic value provider.');
+    // Without a provider the program has no symbolic value.
+    if (!provider) throw new TypeError('Expected a proposition.');
     return provider();
   }
   function Not(x: unknown): unknown {

@@ -442,6 +442,75 @@ describe('partition with a condition (CE-4511)', () => {
   });
 });
 
+describe('a count with a condition that gives an error (CE-4649)', () => {
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+  const odd =
+    'function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }\n';
+
+  // The first program is the witness as written.
+  test.each([
+    `function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }
+countIf([1, 5, 7], p)`,
+    odd + 'count([1, 5, 7], p)',
+    odd + '[1, 5, 7] |> countIf(_, p)',
+    odd +
+      'function g(xs) { let c = countIf(xs, p)\nprint("after")\nc }\ng([1, 7])',
+    odd +
+      'function g(xs) { let c = count(xs, p)\nprint("after")\nc }\ng([1, 7])',
+  ])('gives the error: %s', (source) => {
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    const { value } = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(value!.toString()).toBe('Error("bad")');
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    const result = compiled.program.link({ log: (x) => lines.push(x) }).run();
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toBe('bad');
+    expect(lines).toEqual([]);
+  });
+
+  test.each([
+    odd + '[countIf([1, 5, 4], p), count([1, 5, 4], p), countIf([], p)]',
+    odd + '[countIf([7, 5], p) is error, count([7, 5], p) is error]',
+    'countIf("a1b2", c => c in ["1", "2"])',
+    // An element whose answer is absent is not counted.
+    'const f = x => if x > 3 { true } else { missing }\n[countIf([1, 7], f), count([1, 7], f)]',
+    // The condition is not called after the error.
+    'let n = 0\nfunction q(x) scope { n = n + 1\nif x > 5 { RuntimeError("bad") } else { true } }\n[countIf([1, 7, 1], q) is error, n, count([1, 7, 1], q) is error, n]',
+    tick + '[countIf(map(t, [1, 2]), x => x > 1), n]',
+    tick + '[count(map(t, [1, 2]), x => x > 1), n]',
+    tick + odd + '[countIf(listFrom(map(t, [5, 7])), p), p(7) is error, n]',
+    // A value to count is not a function that can give an error.
+    tick + odd + '[count(map(t, [1, 2, 3]), 2), p(7) is error, n]',
+    // The length computes no element, and is never an error.
+    odd + 'function size(xs) { count(xs) + 1 }\nsize([p(7), 2])',
+  ])('matches the interpreter for %s', compare);
+
+  test.each(['countIf', 'count'])(
+    'a condition of %s that is not a boolean stops the program',
+    (name) => {
+      const source = `function q(x) { x }\n${name}([1, 5], q)`;
+      const compiled = compileEpsil(source, { structured: true });
+      if (compiled.kind !== 'compiled') throw Error(compiled.message);
+      const entry = compiled.program.link();
+      expect(() => entry.run()).toThrow('Expected a boolean');
+    }
+  );
+
+  // The error ends the call, and the interpreter computes no more elements.
+  test.each(['countIf', 'count'])(
+    '%s declines when the elements have an effect and the condition can fail',
+    (name) => {
+      const source =
+        tick + odd + `[${name}(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]`;
+      const compiled = compileEpsil(source, { structured: true });
+      expect(compiled.kind).toBe('declined');
+    }
+  );
+});
+
 describe('integer matrix powers', () => {
   test.each([
     'let a=[[1,1],[1,0]]\n[matrixPower(a,k) for k in 0..7]',
@@ -586,12 +655,6 @@ describe('A list whose elements change a variable', () => {
       'a closure that keeps a counter',
       'function acc() { let s = 0\nk => do { s = s + k\ns } }\nlet g = acc()\n[map(g, [1, 2]), g(5)]',
       list(list(6, 8), 5),
-      [],
-    ],
-    [
-      'a function that is made for each element',
-      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nmap(acc(), [1, 2])',
-      list(1, 2),
       [],
     ],
     [
@@ -870,6 +933,18 @@ describe('A list whose elements change a variable', () => {
       1,
       [],
     ],
+    [
+      'a comparison whose other operand reads the variable (CE-4603)',
+      tick + '[map(t, [1, 2]) == [n + 1, n + 2], n]',
+      list(true, 2),
+      [],
+    ],
+    [
+      'a comparison of a list that is too long (CE-4603)',
+      tick + 'let b = map(t, 1..20000) == [1]\n[b, n]',
+      list(false, 0),
+      [],
+    ],
   ])('declines for %s', (_name, source, expected, lines) => {
     expect(interpret(source)).toEqual({ expected, lines });
     const compiled = compileEpsil(source, { structured: true });
@@ -883,13 +958,31 @@ describe('A list whose elements change a variable', () => {
     // The workaround of the message.
     tick + 'let r = [listFrom(map(t, [1, 2])), t(9)]\n[r, n]',
     'let n = 0\nfunction f(x) scope { n = n + x }\nlistFrom(map(f, [1, 2]))\nprint(n)',
+    // A comparison lists its operands (CE-4603).
+    tick + 'let b = [t(k) for k in 1..3] == [1, 2, 3]\n(b, n)',
+    tick + 'let b = map(t, [1, 2, 3]) == [1, 2, 3]\n(b, n)',
+    tick + 'let b = map(t, [1, 2, 3]) != [1, 2, 3]\n(b, n)',
+    tick + 'let b = [1, 2] == map(t, 1..3)\n(b, n)',
+    tick + 'let b = map(t, 1..2) == 2\n[b, n]',
+    tick + 'let b = filter(1..3, k => t(k) > 1) == 2\n[b, n]',
+    tick + 'let b = filter(1..3, k => t(k) > 1) < 3\n[b, n]',
+    tick + 'let b = takeWhile(1..3, k => t(k) < 3) != 2\n[b, n]',
+    tick + 'let b = [t(k) for k in 1..3 if t(k) > 1] == 2\n[b, n]',
+    // So does an element-wise application of a filter (CE-4819).
+    tick + 'let r = abs(filter(1..3, k => t(k) > 1))\n(r, n)',
+    tick + 'let r = -filter(1..3, k => t(k) > 1)\n(r, n)',
+    tick + 'let r = filter(1..3, k => t(k) > 1) + 1\n(r, n)',
+    tick + 'let r = takeWhile(1..3, k => t(k) < 3) + 1\n(r, n)',
+    tick + 'let r = [t(k) for k in 1..3 if t(k) > 1] + 1\n(r, n)',
     // Nothing else reads or changes the variable before the elements exist.
     tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
     tick + '[t(9), map(t, [1, 2])]',
     tick + '[map(t, [1, 2]), map(t, [1, 2])]',
     tick + 'print(map(t, [1, 2]))\nn',
-    tick + 'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[listFrom(map(g, 1..2)), t(k)]',
-    tick + 'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), map(p[1], 1..2)]',
+    tick +
+      'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[listFrom(map(g, 1..2)), t(k)]',
+    tick +
+      'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), map(p[1], 1..2)]',
     tick +
       'const xs = [1, 2]\nfunction samples(ys) scope { map(t, ys) }\n' +
       'print(samples(xs))\nprint(samples(xs))',
@@ -948,7 +1041,9 @@ describe('A list whose elements change a variable', () => {
       'print(map(t, 1..10000))',
       '[map(t, 1..6000), map(k => k, 1..6000)]',
     ]) {
-      expect(compileEpsil(tick + body, { structured: true }).kind).toBe('compiled');
+      expect(compileEpsil(tick + body, { structured: true }).kind).toBe(
+        'compiled'
+      );
     }
   });
 
@@ -968,3 +1063,277 @@ describe('A list whose elements change a variable', () => {
     expect(Date.now() - start).toBeLessThan(10_000);
   });
 });
+
+// In `map(acc(), xs)`, the interpreter calls `acc` for each element, and a
+// compiled program would call it once (CE-4795).
+describe('An expression that gives the function of a list operator', () => {
+  const acc = 'function acc() { let s = 0\nk => do { s = s + k\ns } }\n';
+  const acc2 =
+    'function acc2() { let s = 0\n(a, b) => do { s = s + b\na + s } }\n';
+  const odd = 'function odd() { let s = 0\nk => do { s = s + k\ns > 1 } }\n';
+  const make = 'let n = 0\nfunction make() scope { n = n + 1\nk => k * n }\n';
+  const select =
+    'let n = 0\nfunction f(k) scope { n = n + 1\nk }\n' +
+    'function g(k) scope { n = n + 1\n10 * k }\n';
+  const object =
+    'type C = object { n: integer }\nfunction adv(c: C) { c.n = c.n + 1\nc.n }\n';
+  const bag =
+    'type S = object { xs: list<integer> }\nlet o = S(xs: [1])\n' +
+    'function push(q: S, k) { q.xs = [1, 2]\nk }\n';
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+
+  function list(...items: unknown[]): unknown[] {
+    return ['List', ...items];
+  }
+
+  // Each program, its value, and the program with the rewrite of the message.
+  test.each<[string, unknown, string]>([
+    [
+      acc + 'listFrom(map(acc(), [1, 2]))',
+      list(1, 2),
+      acc + 'listFrom(map(x => acc()(x), [1, 2]))',
+    ],
+    [
+      acc + 'map(acc(), [1, 2])',
+      list(1, 2),
+      acc + 'map(x => acc()(x), [1, 2])',
+    ],
+    [
+      acc + '[1, 2] |> map(acc())',
+      list(1, 2),
+      acc + '[1, 2] |> map(x => acc()(x))',
+    ],
+    [
+      acc + 'tabulate(acc(), 3)',
+      list(1, 2, 3),
+      acc + 'tabulate(x => acc()(x), 3)',
+    ],
+    [
+      odd + 'filter([1, 1, 2], odd())',
+      list(2),
+      odd + 'filter([1, 1, 2], x => odd()(x))',
+    ],
+    [
+      acc2 + 'scan([1, 2, 3], acc2(), 0)',
+      list(1, 3, 6),
+      acc2 + 'scan([1, 2, 3], (a, b) => acc2()(a, b), 0)',
+    ],
+    [
+      acc2 + 'reduce([1, 2, 3], acc2(), 0)',
+      6,
+      acc2 + 'reduce([1, 2, 3], (a, b) => acc2()(a, b), 0)',
+    ],
+    [
+      acc2 + 'fold(acc2(), 0, [1, 2, 3])',
+      6,
+      acc2 + 'fold((a, b) => acc2()(a, b), 0, [1, 2, 3])',
+    ],
+    [
+      acc + 'maxBy([1, -3, 2], acc())',
+      2,
+      acc + 'maxBy([1, -3, 2], x => acc()(x))',
+    ],
+    [
+      acc + 'minBy([3, 1, -3], acc())',
+      -3,
+      acc + 'minBy([3, 1, -3], x => acc()(x))',
+    ],
+    [odd + 'any([1, 1], odd())', false, odd + 'any([1, 1], x => odd()(x))'],
+    [odd + 'all([2, 1], odd())', false, odd + 'all([2, 1], x => odd()(x))'],
+    // The call that makes the function has an effect.
+    [
+      make + 'let r = listFrom(map(make(), [1, 2]))\n[r, n]',
+      list(list(1, 4), 2),
+      make + 'let r = listFrom(map(x => make()(x), [1, 2]))\n[r, n]',
+    ],
+    [
+      tick + 'function mul(a) { k => a * k }\nsum(map(mul(t(1)), [1, 2]))',
+      5,
+      tick +
+        'function mul(a) { k => a * k }\nsum(map(x => mul(t(1))(x), [1, 2]))',
+    ],
+    // The call is a part of the expression.
+    [
+      acc + 'listFrom(map(if 1 < 2 { acc() } else { k => k }, [1, 2]))',
+      list(1, 2),
+      acc + 'listFrom(map(x => if 1 < 2 { acc()(x) } else { x }, [1, 2]))',
+    ],
+    [
+      acc +
+        'let q = 1\nlistFrom(map(match q { 1 => acc()\n_ => k => k }, [1, 2]))',
+      list(1, 2),
+      acc +
+        'let q = 1\nlistFrom(map(x => match q { 1 => acc()(x)\n_ => x }, [1, 2]))',
+    ],
+    // One parameter for each list, and for each dimension.
+    [
+      acc2 + 'listFrom(map(acc2(), [1, 2], [3, 4]))',
+      list(4, 6),
+      acc2 + 'listFrom(map((a, b) => acc2()(a, b), [1, 2], [3, 4]))',
+    ],
+    [
+      acc2 + 'tabulate(acc2(), 2, 2)',
+      list(list(2, 3), list(3, 4)),
+      acc2 + 'tabulate((a, b) => acc2()(a, b), 2, 2)',
+    ],
+    // An arm of the expression makes the function.
+    [
+      'listFrom(map(if 1 < 2 { let s = 0\nk => do { s = s + k\ns } } else { k => k }, [1, 2]))',
+      list(1, 2),
+      acc + 'listFrom(map(x => acc()(x), [1, 2]))',
+    ],
+    // The expression reads a variable that its function changes.
+    [
+      select + 'listFrom(map(if n > 0 { f } else { g }, [1, 2, 3]))',
+      list(10, 2, 3),
+      select + 'listFrom(map(x => if n > 0 { f(x) } else { g(x) }, [1, 2, 3]))',
+    ],
+    [
+      select + 'let fs = [f, g, f, g]\nlistFrom(map(fs[n + 1], [1, 2, 3]))',
+      list(1, 20, 3),
+      select +
+        'let fs = [f, g, f, g]\nlistFrom(map(x => fs[n + 1](x), [1, 2, 3]))',
+    ],
+    // A library operator in the expression calls a function with an effect.
+    [
+      select +
+        'let fs = [k => k, k => 10 * k]\n' +
+        'let r = listFrom(map(fs[sum(map(f, [1]))], [1, 2]))\n[r, n]',
+      list(list(1, 2), 2),
+      select +
+        'let fs = [k => k, k => 10 * k]\n' +
+        'let r = listFrom(map(x => fs[sum(map(f, [1]))](x), [1, 2]))\n[r, n]',
+    ],
+    // The function changes an object that the call makes.
+    [
+      object +
+        'function bumper() { let c = C(n: 1)\nk => adv(c) }\nlistFrom(map(bumper(), [1, 2]))',
+      list(2, 2),
+      object +
+        'function bumper() { let c = C(n: 1)\nk => adv(c) }\nlistFrom(map(x => bumper()(x), [1, 2]))',
+    ],
+    // The function changes a list field that the expression reads.
+    [
+      bag +
+        'listFrom(map(if length(o.xs) > 1 { k => 10 * k } else { k => push(o, k) }, [1, 2, 3]))',
+      list(1, 20, 30),
+      bag +
+        'listFrom(map(x => if length(o.xs) > 1 { 10 * x } else { push(o, x) }, [1, 2, 3]))',
+    ],
+    // The function assigns another function to its own name.
+    [
+      'let f = k => 10 * k\nf = k => do { f = j => 100 * j\nk }\nlistFrom(map(f, [1, 2, 3]))',
+      list(1, 200, 300),
+      'let f = k => 10 * k\nf = k => do { f = j => 100 * j\nk }\nlistFrom(map(x => f(x), [1, 2, 3]))',
+    ],
+  ])('declines, and its rewrite compiles: %s', (source, expected, rewrite) => {
+    expect(interpret(source).expected).toEqual(expected);
+    const compiled = compileEpsil(source, { structured: true });
+    expect(compiled.kind).toBe('declined');
+    const message = 'message' in compiled ? compiled.message : '';
+    expect(message).toMatch(/`(x => f\(\)\(x\)|\(a, b\) => f\(\)\(a, b\))`/);
+    expect(message).not.toContain('listFrom');
+
+    expect(interpret(rewrite).expected).toEqual(expected);
+    compare(rewrite);
+  });
+
+  test.each([
+    // The workarounds of the message.
+    acc + 'print(listFrom(map(x => acc()(x), [1, 2])))',
+    acc + 'let g = acc()\nlistFrom(map(g, [1, 2]))',
+    acc2 + 'let g = acc2()\nreduce([1, 2, 3], g, 0)',
+    // The expression selects a function that exists.
+    acc + 'let fs = [acc()]\nlistFrom(map(fs[1], [1, 2]))',
+    tick + 'let fs = [t]\nlistFrom(map(fs[1], [1, 2]))',
+    tick + 'let q = 1\nlistFrom(map(match q { 1 => t\n_ => k => k }, [1, 2]))',
+    // The call has no effect, and neither has its function.
+    'function mul(a) { k => a * k }\n[map(mul(3), [1, 2]), maxBy([1, 2], mul(-1))]',
+    // The function that the call makes changes only a variable around the call.
+    'function sums() { (a, b) => do { print(b)\na + b } }\nreduce([1, 2], sums(), 0)',
+    'let n = 0\nfunction sums(m) scope { (a, b) => do { n = n + 1\na + m * b } }\n[reduce([1, 2], sums(2), 0), n]',
+    acc +
+      'let g = acc()\nfunction pick(h) { h }\nreduce([1, 2], pick((a, b) => a + g(b)), 0)',
+    // The call changes only its own variables.
+    'function pol(cs) { let t = 0\nfor c in cs { t = t + c }\nx => t * x }\nmap(pol([1, 2, 3]), [1, 2])',
+    'function pol(cs) { let t = 0\nfunction add(c) { t = t + c\nt }\nfor c in cs { add(c) }\nx => t * x }\nmap(pol([1, 2, 3]), [1, 2])',
+    // The function changes an object of the list.
+    object +
+      'let cs = [C(n: 1), C(n: 2)]\nfunction inc(by) { (a, c: C) => do { c.n = c.n + by\na + c.n } }\nreduce(cs, inc(2), 0)',
+    // The function changes another field than the one that holds it.
+    'type C = object { n: integer, step: (number) state -> number }\n' +
+      'let o = C(n: 0, step: k => k)\no.step = k => do { o.n = o.n + 1\nk * o.n }\n' +
+      'listFrom(map(o.step, [1, 2]))',
+    // The function changes no variable that the expression reads.
+    tick + 'let q = 1\nlistFrom(map(if q > 0 { t } else { k => k }, [1, 2]))',
+    // The interpreter evaluates the expression once for these.
+    acc + '[indexWhere([1, 1], k => k > 1), length(groupBy([1, 2, 3], acc()))]',
+    odd + '[countIf([1, 1, 1], odd()), find([1, 5], odd())]',
+  ])('compiles %s', compare);
+
+  test.each([
+    'let a = random()',
+    'let a = [1, 2, 3, 4, 5, 6, 7, 8] |> random(_)',
+  ])('declines when the call draws a random number: %s', (draw) => {
+    const noisy = `function noisy() { ${draw}\nk => k * a }\n`;
+    for (const body of [
+      'listFrom(map(noisy(), [1, 1]))',
+      'withRandomSeed(3, listFrom(map(noisy(), [1, 1])))',
+    ]) {
+      const program = noisy + `let r = ${body}\nr[1] == r[2]`;
+      expect(compileEpsil(program, { structured: true }).kind).toBe('declined');
+    }
+  });
+});
+
+// The interpreter stores each string in the Unicode normal form NFC.
+describe('two spellings of an accented letter (CE-4631)', () => {
+  test('are one string and one key', () => {
+    const source =
+      'print("e\\u{301}" == "\\u{e9}")\n' +
+      'print(length(keys(groupBy(["e\\u{301}", "\\u{e9}"], x => x))))\n42';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    const entry = compiled.program.link({ log: (x) => lines.push(x) });
+    expect(entry.run()).toBe(42);
+    expect(lines).toEqual(['true', '1']);
+    compare(source);
+  });
+
+  test('name one entry of a dictionary', () => {
+    const source =
+      'let g = {}\ng["e\\u{301}"] = 2\nprint(g["\\u{e9}"])\n' +
+      'print(counts(["e\\u{301}", "\\u{e9}"]))\n42';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    compiled.program.link({ log: (x) => lines.push(x) }).run();
+    expect(lines).toEqual(['2', '{"\u00e9" -> 2}']);
+    compare(source);
+  });
+
+  test.each([
+    'let d = {"e\\u{301}": 1, "\\u{e9}": 2}\nprint(d)\n[d["\\u{e9}"], d["e\\u{301}"], d.\u00e9]',
+    'let d = {"e\\u{301}": x => x + 1}\n(d["\\u{e9}"])(2)',
+    'let s = "\\u{e9}"\nmatch s {\n"e\\u{301}" => 1\n_ => 2 }',
+    'print("e\\u{301}")\n[length("\\u{1112}\\u{1161}\\u{11ab}"), "\\u{212b}" == "\\u{c5}"]',
+    // The source holds the letter `e` and the accent.
+    '["e\u0301" == "\\u{e9}", "e\\u{301}" < "f", indexOf(["\\u{e9}"], "e\\u{301}")]',
+    'print(tally(["e\\u{301}", "\\u{e9}"]))\nunique(["e\\u{301}", "\\u{e9}"])',
+    // Two parts join into an accented letter.
+    'let a = "e"\nlet b = "\\u{301}"\n["{a}{b}" == "\\u{e9}", length(utf8("{a}{b}"))]',
+    'let s = "e"\ns = join(s, "\\u{301}")\n[s == "\\u{e9}", "{s}x" == "\\u{e9}x"]',
+    '[reverse("\\u{301}e"), sort("\\u{301}e"), rotateLeft("\\u{301}e", 1)]',
+    '[filter("e\\n\\u{301}", c => c != "\\n"), deleteAt("e\\n\\u{301}", 2)]',
+    'print(partition("e\\n\\u{301}", c => c != "\\n"))\npermutations("\\u{301}e")',
+  ])('agree with the interpreter: %s', compare);
+});
+
+test.each([
+  'print(append("ab", "c"), insert("ab", 2, "c"))\n[append("ab", "cd"), append("", "c"), insert("ab", -1, "c")]',
+  'print(append("ab", "c") == "abc")\n[length(append("ab", "cd")), append("ab", 3)[3]]',
+  '[append("ab", "c") is string, append("ab", "c")[1] is character, append("ab", "c")[3] is string]',
+  'print(append("abcdefghijkl", "c"))\nlet s = "abcdefghijkl"\nlet t = append(s, "c")\ns = "zz"\nprint(t)\nlength(t)',
+  'print(join("abcdefghijkl", ["c"]))\n[join("ab", ["c"]), join(["c"], "ab"), join(append("ab", "c"), "de"), join("ab", "c")]',
+])('a string and an element, or a list, give a list: %s', compare);

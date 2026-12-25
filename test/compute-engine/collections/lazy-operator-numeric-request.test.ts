@@ -271,39 +271,51 @@ describe('the operands of a condition under .N() given to the relation as writte
     expect(calls).toBe(1);
   });
 
-  test('a recursive condition has a linear cost', () => {
-    // `g(n)` compares `g(n − 1)`: a second evaluation of `g(n − 1)` at each
-    // level makes the cost exponential in `n`. `tick` counts the calls.
-    const ce = new ComputeEngine();
-    let calls = 0;
-    ce.declare('tick', {
-      signature: '(number) -> number',
-      evaluate: ([v]) => {
-        calls += 1;
-        return v;
-      },
-    });
-    ce.assign(
-      'g',
-      ce.box([
-        'Function',
-        [
-          'If',
-          ['Less', 'n', 1],
-          0.5,
+  // With the bound 1/2, no comparison is near a tie. With the bound 1, the
+  // comparison `1 < 1` of the level `n = 1` is a tie: the value 1 of the
+  // argument `tick(n − 1)` can come from a rounding, as the value 1 of
+  // `tanh(100)` does, so this level evaluates the recorded argument again,
+  // exactly and once (CE-4729). That is one call for each of the 11 levels
+  // above it.
+  test.each([
+    [0.5, 12],
+    [1, 12 + 11],
+  ])(
+    'a recursive condition has a linear cost: n < %d',
+    (bound, expectedCalls) => {
+      // `g(n)` compares `g(n − 1)`: a second evaluation of `g(n − 1)` at each
+      // level makes the cost exponential in `n`. `tick` counts the calls.
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('tick', {
+        signature: '(number) -> number',
+        evaluate: ([v]) => {
+          calls += 1;
+          return v;
+        },
+      });
+      ce.assign(
+        'g',
+        ce.box([
+          'Function',
           [
             'If',
-            ['Greater', ['g', ['tick', ['Subtract', 'n', 1]]], 5],
-            1.5,
-            2.5,
+            ['Less', 'n', bound],
+            0.5,
+            [
+              'If',
+              ['Greater', ['g', ['tick', ['Subtract', 'n', 1]]], 5],
+              1.5,
+              2.5,
+            ],
           ],
-        ],
-        'n',
-      ])
-    );
-    expect(ce.box(['g', 12]).N().toString()).toBe('2.5');
-    expect(calls).toBe(12);
-  });
+          'n',
+        ])
+      );
+      expect(ce.box(['g', 12]).N().toString()).toBe('2.5');
+      expect(calls).toBe(expectedCalls);
+    }
+  );
 
   test('an exact constant expression is compared by its exact form', () => {
     // `√(10⁶⁰ + 10⁴⁰) − 10³⁰` is about `5·10⁹`, but its float at the working

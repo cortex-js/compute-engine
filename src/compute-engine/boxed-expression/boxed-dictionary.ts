@@ -4,6 +4,7 @@ import { beginStoreGuard } from './store-guard.js';
 import { sharedJsonOf } from './shared-json.js';
 import { repeatsWithoutEffect } from './transitive-purity.js';
 import { listedLiteralElements } from './listed-element.js';
+import { mapToValues, recordPendingValues } from './pending-values.js';
 import {
   beginObjectDeps,
   endObjectDeps,
@@ -708,7 +709,11 @@ export class BoxedDictionary
       let values: Expression[];
       let objectDeps: ObjectDeps | undefined;
       try {
-        values = entries.map(([, v]) => v.evaluate(options));
+        values = mapToValues(
+          ce,
+          entries.map(([, v]) => v),
+          (v) => v.evaluate(options)
+        );
         // A literal is a value: a value that evaluates to a finite lazy
         // collection is replaced by the list (or the set) of its elements,
         // as an element of a list literal is (`listedLiteralElements()`).
@@ -828,9 +833,16 @@ export class BoxedDictionary
     const ce = this.engine;
     const keys: string[] = [];
     let values: Expression[] = [];
-    for (const [k, v] of Object.entries(this._keyValues)) {
-      keys.push(k);
-      values.push(await v.evaluateAsync(options));
+    const endRecord = recordPendingValues(ce, values, {
+      stack: options._contextStack,
+    });
+    try {
+      for (const [k, v] of Object.entries(this._keyValues)) {
+        keys.push(k);
+        values.push(await v.evaluateAsync(options));
+      }
+    } finally {
+      endRecord?.();
     }
     return ce.withEvaluationContext(options, () => {
       // As on the synchronous route, a finite lazy value is listed.

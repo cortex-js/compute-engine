@@ -369,6 +369,38 @@ export function mayHoldRestriction(
 }
 
 /**
+ * Whether the evaluated value `expr`, which has no free variables, can still
+ * be absent: it is, or it holds, an element read that stopped at the
+ * iteration limit, or a restriction that is not decided.
+ *
+ * Unlike `mayHoldRestriction()`, which is true for some values that are
+ * present, this answers false for a quotation (`Hold(At(xs, 1))`), and for a
+ * lazy collection whose operands are present (`Comprehension(At(xs, i), …)`,
+ * `Interval(First(xs), 9)`). A view of an absent collection is absent
+ * (`Reverse(At(rows, 3))`), and a view can keep an operand that is decided but
+ * not replaced by its value, so an operand that holds a read is evaluated.
+ * `If` and `Tuple` have collection handlers too, but an `If` can select an
+ * absent arm, and a tuple of `NaN` is an absent point.
+ */
+export function closedValueMayBeAbsent(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  const def = expr.operatorDefinition;
+  if (def?.holdClass === 'quote') return false;
+  const h = expr.operator;
+  // The body of a comprehension gives its elements, not the collection.
+  if (h === 'Comprehension') return false;
+  if (def?.collection !== undefined && h !== 'If' && h !== 'Tuple')
+    return expr.ops.some(
+      (x) =>
+        x.freeVariables.length === 0 &&
+        mayHoldRestriction(x) &&
+        x.isPure &&
+        closedValueMayBeAbsent(x.evaluate())
+    );
+  return mayHoldRestriction(expr);
+}
+
+/**
  * `mayHoldRestriction()` for an operand that a `type` handler sees as a
  * descriptor, with no expression: true when the structural view of the
  * operand (`structureOf()`) is, or holds, a single-branch `If`, a `Which`

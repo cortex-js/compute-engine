@@ -23,7 +23,7 @@ import { toWellFormedString } from '../../common/well-formed-string.js';
 import { SMALL_INTEGER } from '../numerics/numeric.js';
 
 /** `s` as the engine stores a string (the `BoxedString` constructor). */
-function condition(s: string): string {
+export function condition(s: string): string {
   return toWellFormedString(s.normalize());
 }
 

@@ -458,9 +458,9 @@ describe('CE-604: the list route keeps the call', () => {
     }
   });
 
-  test('a list longer than the eager broadcast limit is not split', () => {
-    // Evaluate(B) inserts a literal list. The scalar product integrates
-    // element by element, while the user call exceeds the split limit.
+  test('a list longer than the eager broadcast limit has one integral for each element', () => {
+    // Evaluate(B) inserts a literal list. The value of the user call is a
+    // lazy collection, which is read as a shorter list is (CE-4625).
     const ce = new ComputeEngine();
     ce.assign(
       'B',
@@ -473,8 +473,11 @@ describe('CE-604: the list route keeps the call', () => {
       Array.from({ length: 101 }, (_, i) => (i + 1) / 2)
     );
     const call = ce.parse(String.raw`\int_0^1 x f(x,\operatorname{Evaluate}(B))\,dx`).evaluate();
-    expect(call.operator).toBe('Integrate');
-    expect(hasCall(call.json, 'f')).toBe(true);
+    expect(call.operator).toBe('List');
+    // `∫₀¹ x(x² + a) dx` is `1/4 + a/2`.
+    expect(call.ops!.map((x) => x.N().re)).toEqual(
+      Array.from({ length: 101 }, (_, i) => 1 / 4 + (i + 1) / 2)
+    );
   });
 
   test('which route runs', () => {

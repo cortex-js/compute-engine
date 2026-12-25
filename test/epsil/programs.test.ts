@@ -690,7 +690,7 @@ describe('EPSIL PROGRAMS — units and measurements', () => {
       `N(UnitConvert($30\\,\\mathrm{km/h}$, $\\mathrm{m/s}$))`
     );
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('8.333333333333334 m/s');
+    expect(text).toBe('8.33333333333333333333 m/s');
   });
 
   test('uncertainty propagates in quadrature through a product', () => {

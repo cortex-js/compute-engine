@@ -210,6 +210,17 @@ export function exactComparisonOperands(
       });
     // The value of each variable in its place, when that is possible
     const fixed = exactSourceOfComputed(original.engine, original, false);
+    // An operand that an operator reads as syntax can have another value then:
+    // `IsSame(y, 5)` compares the name `y`. Its exact value is computed now,
+    // because a cell of a lazy list can be read after a variable changed.
+    if (fixed !== undefined && !readsValuesOnly(original)) {
+      const exact = source.evaluate();
+      return numberWithExactSource(
+        x,
+        isExactRealLiteral(exact) ? exact : source,
+        { isFixed: isExactRealLiteral(exact), constant: undefined }
+      );
+    }
     return numberWithExactSource(x, fixed ?? source, {
       isFixed: fixed !== undefined,
       constant: undefined,

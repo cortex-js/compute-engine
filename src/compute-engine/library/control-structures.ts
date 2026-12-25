@@ -141,6 +141,7 @@ import {
   isBroadcastableCollection,
   isEnumerableSource,
   isFiniteBroadcastParticipant,
+  isFiniteWhenCounted,
   isUnresolvedCollectionOperand,
   isTuple,
   isTupleShapedType,
@@ -152,6 +153,7 @@ import {
   mayCarryDimensions,
   nanPoint,
   pointArity,
+  undecidedRunLimit,
   unmatchedCellKind,
 } from '../collection-utils.js';
 import { parseType } from '../../common/type/parse.js';
@@ -202,6 +204,7 @@ import {
   CancellationError,
   checkDeadline,
   DEFAULT_ITERATION_LIMIT,
+  isIterationLimitCancellation,
   run,
   runAsync,
 } from '../../common/interruptible.js';
@@ -231,6 +234,7 @@ import {
 import {
   incompleteWalkCount,
   noteFailedWalk,
+  noteIncompleteWalk,
 } from '../boxed-expression/incomplete-walks.js';
 import { admissionOf } from '../boxed-expression/value-membership.js';
 import {
@@ -289,10 +293,26 @@ import {
 import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import { recordOperands } from '../boxed-expression/operand-record.js';
-import { hasListingEffect } from '../boxed-expression/listed-element.js';
+import {
+  exactComparisonOperands,
+  recordOperands,
+} from '../boxed-expression/operand-record.js';
+import {
+  completelyListedOperand,
+  hasListingEffect,
+  listedRereadOperand,
+} from '../boxed-expression/listed-element.js';
+import {
+  computesElementsLater,
+  recordPendingValues,
+  recordsPendingValues,
+} from '../boxed-expression/pending-values.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
-import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
+import {
+  exactSourceOf,
+  mayBeRounded,
+  readsRoundedParameter,
+} from '../boxed-expression/constraint-subject.js';
 import {
   comparisonBesideWrittenList,
   evaluateChainForCondition,
@@ -2898,16 +2918,22 @@ function evaluateCondition(
     if (chain !== undefined && !Array.isArray(chain)) return twoValued(chain);
     const ops: Expression[] = [];
     if (chain !== undefined) ops.push(...chain);
-    else
-      for (const [i, x] of c.ops.entries()) {
-        record?.before(i);
-        const v = x.evaluate(options);
-        record?.after(i, v);
-        ops.push(v);
-        // An error operand decides the relation (it propagates); the
-        // remaining operands are not demanded.
-        if (errorValue(v) !== undefined) break;
+    else {
+      const endPending = recordPendingValues(ce, ops);
+      try {
+        for (const [i, x] of c.ops.entries()) {
+          record?.before(i);
+          const v = x.evaluate(options);
+          record?.after(i, v);
+          ops.push(v);
+          // An error operand decides the relation (it propagates); the
+          // remaining operands are not demanded.
+          if (errorValue(v) !== undefined) break;
+        }
+      } finally {
+        endPending?.();
       }
+    }
     // Under the numeric request, the relation decides a near tie from its
     // operands AS WRITTEN: it evaluates them again exactly (a pure
     // expression, the recorded argument of a parameter) or compares an
@@ -2935,7 +2961,7 @@ function evaluateCondition(
     //   exponential.
     // In an exact evaluation, an operand that reads a parameter bound to
     // the float of its argument is given as written in the same way
-    // (`readsApproximatedParameter`): a statement of a recursive body runs
+    // (`readsRoundedParameter`): a statement of a recursive body runs
     // exactly under `.N()`, and the relation then re-reads the recorded
     // argument near the tie, as `Floor(x)` in the same body does. With
     // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
@@ -2948,24 +2974,38 @@ function evaluateCondition(
     if (
       ops.length === c.nops &&
       (numericApproximation ||
-        c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
+        c.ops.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
       written.every((x) => isTransitivelyPure(x))
     ) {
-      const isNearJump = (v: Expression, i: number, other: Expression) =>
-        isNumber(other)
-          ? isNearTiePair(v, other)
-          : roundingCrossesBound(other, written[i], v);
-      // The value of an exact constant can be rounded to an integer, which
-      // reads as an exact number: `tanh(100)` is `1`.
-      relationOps = ops.map((v, i) =>
-        isNumber(v) &&
-        (isExactConstantExpression(written[i]) ||
-          (isInexactRealNumber(v) &&
-            ((i > 0 && isNearJump(v, i, ops[i - 1])) ||
-              (i + 1 < ops.length && isNearJump(v, i, ops[i + 1])))))
-          ? written[i]
-          : v
-      );
+      const isNearJump = (v: Expression, i: number, j: number) =>
+        isNumber(ops[j])
+          ? isNearTiePair(v, ops[j], written[i], written[j])
+          : roundingCrossesBound(ops[j], written[i], v);
+      // The value of an operand can be rounded to an integer, which reads as
+      // an exact number: `tanh(100)` is `1` (`mayBeRounded()`).
+      //
+      // The relation must not repeat the numeric evaluation of an operand near
+      // a tie: in two functions that call each other, each level would double
+      // the work of the level below. So under `.N()` it gets the number, which
+      // records the operand (`exactComparisonOperands()`), and evaluates the
+      // operand exactly at most once. In an exact evaluation, the operand is
+      // evaluated again only when its exact value can be read.
+      let recorded: ReadonlyArray<Expression> | undefined;
+      relationOps = ops.map((v, i) => {
+        if (!isNumber(v) || isExactConstantExpression(written[i]))
+          return isNumber(v) ? written[i] : v;
+        const neighbors = [i - 1, i + 1].filter(
+          (j) => j >= 0 && j < ops.length && isNearJump(v, i, j)
+        );
+        if (neighbors.length === 0) return v;
+        if (!isInexactRealNumber(v) && !mayBeRounded(written[i], v)) return v;
+        if (neighbors.some((j) => !isNumber(ops[j]))) return written[i];
+        if (numericApproximation) {
+          recorded ??= exactComparisonOperands(ops, written);
+          return recorded[i];
+        }
+        return exactSourceOf(written[i]) === undefined ? v : written[i];
+      });
     }
     const value = ce.function(op, relationOps).evaluate(options);
     return twoValued(value);
@@ -3047,28 +3087,43 @@ function evaluateConnective(
   // error is the one of the ordinary connective. Beside a list the operand is
   // refused in the cells instead, by the element-wise evaluation.
   let refused: Expression | undefined = undefined;
-  for (let i = 0; i < ops.length; i++) {
-    const value = evaluateCondition(ops[i], numericApproximation);
-    if (errorValue(value) !== undefined) {
-      if (listSurvivor || i <= lastList) return refused ?? value;
-      failed ??= value;
-      continue;
+  const endValues = recordPendingValues(ce, values);
+  const endSurvivors = recordPendingValues(ce, survivors);
+  try {
+    for (let i = 0; i < ops.length; i++) {
+      const value = evaluateCondition(ops[i], numericApproximation);
+      // An assignment that this operand made can decide an earlier one.
+      if (
+        endSurvivors !== undefined &&
+        !listSurvivor &&
+        i >= lastList &&
+        survivors.some((r) => sym(r) === decider)
+      )
+        return result(ce.symbol(decider));
+      if (errorValue(value) !== undefined) {
+        if (listSurvivor || i <= lastList) return refused ?? value;
+        failed ??= value;
+        continue;
+      }
+      values.push(value);
+      const refusal = nonBooleanOperandError(value, name, i);
+      if (refusal !== undefined) {
+        if (failed === undefined) refused ??= refusal;
+        continue;
+      }
+      if (isCollectionShaped(value)) {
+        listSurvivor = true;
+        continue;
+      }
+      const r = name === 'Implies' && i === 0 ? negateCondition(value) : value;
+      survivors.push(r);
+      if (sym(r) === decider) decided = true;
+      if (decided && !listSurvivor && i >= lastList)
+        return result(ce.symbol(decider));
     }
-    values.push(value);
-    const refusal = nonBooleanOperandError(value, name, i);
-    if (refusal !== undefined) {
-      if (failed === undefined) refused ??= refusal;
-      continue;
-    }
-    if (isCollectionShaped(value)) {
-      listSurvivor = true;
-      continue;
-    }
-    const r = name === 'Implies' && i === 0 ? negateCondition(value) : value;
-    survivors.push(r);
-    if (sym(r) === decider) decided = true;
-    if (decided && !listSurvivor && i >= lastList)
-      return result(ce.symbol(decider));
+  } finally {
+    endValues?.();
+    endSurvivors?.();
   }
   if (failed) return refused ?? failed;
   // A collection-shaped value: the element-wise contract of the connective as
@@ -3453,8 +3508,10 @@ type MaskList = { value: Expression; cells: MaskCell[] };
  * symbolic `Which` PRODUCER (Solve validity guards, the conditional-value
  * adopters) keeps round-tripping unreduced.
  */
-function conditionCells(c: Expression): MaskList | undefined {
-  if (!isBroadcastableCollection(c)) return undefined;
+function conditionCells(condition: Expression): MaskList | undefined {
+  if (!isBroadcastableCollection(condition)) return undefined;
+  const c = completelyListedOperand(condition);
+  if (c === undefined) return undefined;
   if (!isWalkableFiniteCollection(c)) return undefined;
   const n = c.count;
   if (n === undefined || !Number.isFinite(n)) return undefined;
@@ -3567,7 +3624,13 @@ function evaluateElementwiseSelection(
       // cell, a collection whose length is not yet known — leaves the whole
       // expression inert (§3 gate), whatever its length: the gate must not
       // report a dimension error about a condition it never admitted.
-      if (isBroadcastableCollection(c) && c.count === Infinity)
+      // The finiteness is tested first: the count of a finite `Filter` is read
+      // by a walk, which would run the effects of its condition again.
+      if (
+        isBroadcastableCollection(c) &&
+        c.isFiniteCollection !== true &&
+        c.count === Infinity
+      )
         return broadcastLengthMismatch(ce, [...participants, c]);
       return undefined;
     }
@@ -3577,7 +3640,7 @@ function evaluateElementwiseSelection(
     // a condition whose type is a nested list (`conditionOperand()`).
     if (mask.cells.some((cell) => typeof cell !== 'string'))
       return ce.typeError(FLAT_MASK_TYPE, c.type, c);
-    participants.push(c);
+    participants.push(mask.value);
     selectors.push(mask);
     arms.push(arm);
     clauseOfArm.push(k);
@@ -3682,6 +3745,7 @@ function selectionArmCells(
   conds: ReadonlyArray<Expression>,
   value: Expression
 ): Expression[] | Expression | undefined {
+  value = listedRereadOperand(value, false);
   // A list-valued arm is a participant too: check its length before
   // materializing it, so an unbounded arm errors rather than hanging.
   const armMismatch = broadcastLengthMismatch(ce, [...conds, value]);
@@ -4531,6 +4595,7 @@ function evaluateRestriction(
   options: Partial<EvaluateOptions> & { engine: ComputeEngine },
   deferArm?: (hold: HoldArm) => void
 ): Expression {
+  if (isBroadcastableCollection(c)) c = listedRereadOperand(c, false);
   const held = (value: Expression) => ce._fn('If', [c, value]);
   if (c.isCollection && isWalkableFiniteCollection(c)) {
     const conds = Array.from(c.each()) as Expression[];
@@ -8630,6 +8695,12 @@ interface LoopState {
   /** The elements that the guards rejected since the last leaf, read
    * against `limit`. */
   rejected?: number;
+  /** The elements since the last leaf for which a guard was undecided or a
+   * later domain was not resolved (`countUndecided()`). */
+  undecided?: number;
+  /** The value of the domain of each clause that the walk is in, by the index
+   * of the clause. */
+  domains?: Expression[];
   /** The error value of a clause domain that stopped the walk (`runNested`).
    * It is not an element: a `Loop` takes it as its value, and a
    * `Comprehension` records a failed walk with it (`noteFailedWalk()`), so
@@ -8710,6 +8781,45 @@ function* parallelPassValues(
     }
   } finally {
     ce._randomFrame = enclosing;
+  }
+}
+
+/**
+ * The elements of `collection`, the domain of a `for` loop. The elements of a
+ * list are computed before the loop starts. In a call with `bind` parameters,
+ * they are recorded, so that an element not visited yet keeps the value that a
+ * parameter had before the body assigned it (`pending-values.ts`). So are those
+ * of a finite view that names a variable, such as `reverse([D(e, v), v])`. A
+ * view with a callback computes an element when the loop reads it.
+ */
+function* loopValues(
+  ce: ComputeEngine,
+  collection: Expression
+): Generator<Expression> {
+  if (
+    !recordsPendingValues() ||
+    (collection.isLazyCollection &&
+      (collection.symbols.length === 0 ||
+        collection.isFiniteCollection !== true ||
+        computesElementsLater(collection)))
+  ) {
+    yield* collection.each();
+    return;
+  }
+  const values = [...collection.each()];
+  // Only the elements that name a symbol, and that the loop has not visited,
+  // can change.
+  const open = new Set<number>();
+  for (const [i, x] of values.entries()) if (x.symbols.length > 0) open.add(i);
+  const endRecord =
+    open.size === 0 ? undefined : recordPendingValues(ce, values, { open });
+  try {
+    for (let i = 0; i < values.length; i++) {
+      open.delete(i);
+      yield values[i];
+    }
+  } finally {
+    endRecord?.();
   }
 }
 
@@ -8937,6 +9047,22 @@ function evaluateAddTo(
  */
 const parallelUpdates = new WeakSet<Expression>();
 
+/** The step that evaluates `increment`, the right-hand side of an update. `read`
+ * holds the values read before it: an assignment that the increment makes finds
+ * them there (`pending-values.ts`). */
+function* incrementAfter(
+  ce: ComputeEngine,
+  read: Expression[],
+  increment: Expression
+): OperandSteps<Expression> {
+  const endRecord = recordPendingValues(ce, read);
+  try {
+    return yield increment;
+  } finally {
+    endRecord?.();
+  }
+}
+
 function* addToSteps(
   ce: ComputeEngine,
   target: Expression | undefined,
@@ -8963,12 +9089,12 @@ function* addToSteps(
       }
     }
     if (!isMutableArray(base)) return immutableCellAssignmentError(ce, base);
-    const cell = yield ce._fn('At', [base, last!]);
-    const increment = yield value;
+    const read = [yield ce._fn('At', [base, last!])];
+    const increment = yield* incrementAfter(ce, read, value);
     if (increment.operator === 'Error') return increment;
     return yield ce._fn('Assign', [
       ce._fn('At', [base, last!]),
-      ce._fn('Add', [cell, increment]),
+      ce._fn('Add', [read[0], increment]),
     ]);
   }
   if (isFunction(target, 'At') && isSymbol(target.op1)) {
@@ -9028,12 +9154,12 @@ function* addToSteps(
       }
       const last = positions[positions.length - 1];
       if (isMutableArray(base)) {
-        const cell = yield ce._fn('At', [base, last]);
-        const increment = yield value;
+        const read = [yield ce._fn('At', [base, last])];
+        const increment = yield* incrementAfter(ce, read, value);
         if (increment.operator === 'Error') return increment;
         return yield ce._fn('Assign', [
           ce._fn('At', [base, last]),
-          ce._fn('Add', [cell, increment]),
+          ce._fn('Add', [read[0], increment]),
         ]);
       }
       if (metArray) return immutableCellAssignmentError(ce, base);
@@ -9053,13 +9179,13 @@ function* addToSteps(
       computedEffectsInclude(effects, 'scope') ||
       computedEffectsInclude(effects, 'state')
     ) {
-      const before = yield list;
-      const increment = yield value;
+      const read = [yield list, element];
+      const increment = yield* incrementAfter(ce, read, value);
       if (increment.operator === 'Error') return increment;
       const replaced = yield ce._fn('ReplaceAt', [
-        before,
+        read[0],
         ...positions,
-        ce._fn('Add', [element, increment]),
+        ce._fn('Add', [read[1], increment]),
       ]);
       const failed = elementRebindingFailure(ce, list.symbol, replaced);
       if (failed !== undefined) return failed;
@@ -9077,10 +9203,10 @@ function* addToSteps(
     ]);
   }
   if (!isSymbol(target)) return undefined;
-  const current = yield target;
-  const increment = yield value;
+  const read = [yield target];
+  const increment = yield* incrementAfter(ce, read, value);
   if (increment.operator === 'Error') return increment;
-  return yield ce._fn('Assign', [target, ce._fn('Add', [current, increment])]);
+  return yield ce._fn('Assign', [target, ce._fn('Add', [read[0], increment])]);
 }
 
 /**
@@ -10220,28 +10346,37 @@ function comprehensionCollectionHandlers(): CollectionHandlers {
       if (typeof index !== 'number' || !Number.isInteger(index) || index === 0)
         return undefined;
       if (index > 0) {
-        // Beyond the cache cap: stream directly rather than pinning a huge
-        // prefix in memory.
-        if (index > ELEMENT_MEMO_CAP) {
-          let i = 0;
-          const iter = comprehensionStream(expr);
-          try {
-            let r = iter.next();
-            while (!r.done) {
-              if (++i === index) return r.value;
-              r = iter.next();
+        try {
+          // Beyond the cache cap: stream directly rather than pinning a huge
+          // prefix in memory.
+          if (index > ELEMENT_MEMO_CAP) {
+            let i = 0;
+            const iter = comprehensionStream(expr);
+            try {
+              let r = iter.next();
+              while (!r.done) {
+                if (++i === index) return r.value;
+                r = iter.next();
+              }
+              return undefined;
+            } finally {
+              // Close the stream (and its nested source iterators) when the
+              // element was found before exhaustion.
+              if (i === index) iter.return?.(undefined);
             }
-            return undefined;
-          } finally {
-            // Close the stream (and its nested source iterators) when the
-            // element was found before exhaustion.
-            if (i === index) iter.return?.(undefined);
           }
+          const elements = elementMemoFillTo(expr, index, () =>
+            comprehensionStream(expr)
+          );
+          return elements[index - 1];
+        } catch (e) {
+          // The walk gave up before the element: the element is not known, and
+          // the read stays unevaluated. Without the note, a read of a finite
+          // comprehension would take the position for an absent one (`NaN`).
+          if (!isIterationLimitCancellation(e)) throw e;
+          noteIncompleteWalk();
+          return undefined;
         }
-        const elements = elementMemoFillTo(expr, index, () =>
-          comprehensionStream(expr)
-        );
-        return elements[index - 1];
       }
       // Negative index (from the end) needs the length: decline unless the
       // comprehension is provably finite, so we never try to materialize an
@@ -10424,12 +10559,49 @@ function countIteration(
   leaf: boolean
 ): void {
   state.count += 1;
+  if (leaf) state.undecided = 0;
   if (state.count > Math.min(ce.iterationLimit, state.countLimit ?? Infinity))
     throw new CancellationError({ cause: 'iteration-limit-exceeded' });
   if (state.limit === undefined) return;
   state.rejected = leaf ? 0 : (state.rejected ?? 0) + 1;
   if (state.rejected > state.limit)
     throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+}
+
+/**
+ * Count an element that the walk `state` can neither keep nor reject: the
+ * guard of clause `index` is undecided, or the domain of clause `index` is not
+ * resolved. After more than `undecidedRunLimit()` such elements since the last
+ * leaf, the walk stops with `iteration-limit-exceeded` when a clause that it
+ * is in has a domain that is not known to be finite, because it would possibly
+ * not end: `Take([m for k in 1..oo, m in h(k)], 3)`, with `h` that has no
+ * definition, then stays unevaluated. The walk of finite domains ends, and is
+ * not stopped; a pure `TakeWhile` is finite here when a walk of at most
+ * `maxCollectionSize` elements finds its end. An element that a guard rejects
+ * does not start the count again: with the guard `m % 2 == 0 && m > x`, every
+ * second element is rejected.
+ *
+ * A `Loop` is not stopped: it is a statement, and its value is not a
+ * collection with elements that are not known.
+ */
+function countUndecided(
+  ce: ComputeEngine,
+  state: LoopState,
+  index: number
+): void {
+  if (state.loop === true) return;
+  state.undecided = (state.undecided ?? 0) + 1;
+  if (state.undecided <= undecidedRunLimit(ce)) return;
+  if (
+    state.domains
+      ?.slice(0, index + 1)
+      .some((domain) => !isFiniteWhenCounted(domain))
+  )
+    throw new CancellationError({
+      cause: 'iteration-limit-exceeded',
+      message: `The clauses of Comprehension() are undecided for ${state.undecided} elements since the last element found`,
+    });
+  state.undecided = 0;
 }
 
 function* runNested(
@@ -10528,8 +10700,10 @@ function* runNested(
     // Not a collection — nothing to iterate.
     state.unresolvedDomain = true;
     if (state.domainWalk === 'first') state.stopped = true;
+    else if (index > 0) countUndecided(ce, state, index - 1);
     return;
   }
+  (state.domains ??= [])[index] = collection;
   if (state.domainWalk === 'count' && collection.isFiniteCollection === false) {
     state.stopped = true;
     state.infiniteDomain =
@@ -10563,7 +10737,9 @@ function* runNested(
   const loopScope = ce.context.lexicalScope;
   for (const element of passes
     ? parallelPassValues(ce, collection.each())
-    : collection.each()) {
+    : state.loop === true
+      ? loopValues(ce, collection)
+      : collection.each()) {
     walked = true;
     let value = element;
     if (earlierValues !== undefined && element.has(earlierNames)) {
@@ -10639,8 +10815,10 @@ function* runNested(
         // whose evaluation is where the limit is otherwise enforced, and the
         // walk would never end.
         countIteration(ce, state, false);
-        if (sym(verdict) !== 'False')
+        if (sym(verdict) !== 'False') {
           ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
+          countUndecided(ce, state, index);
+        }
         continue;
       }
     }
@@ -10680,5 +10858,6 @@ function* runNested(
   ) {
     state.unresolvedDomain = true;
     if (state.domainWalk === 'first') state.stopped = true;
+    else if (index > 0) countUndecided(ce, state, index - 1);
   }
 }

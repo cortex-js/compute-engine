@@ -451,7 +451,7 @@ function nonRealQuantityOperands(
   // convert into each other (`compareQuantities()`)
   if (!compatibleUnitKinds(xUnit, yUnit)) return undefined;
   const nonReal = (m: Expression): boolean =>
-    isNumber(m) && m.im !== 0 && !Number.isNaN(m.im);
+    isNumber(m) && m.isComplex && !m.isNaN;
   if (!nonReal(xMag) && !nonReal(yMag)) return undefined;
   return [xMag, xUnit, yMag, yUnit];
 }

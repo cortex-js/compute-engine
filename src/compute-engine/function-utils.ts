@@ -26,9 +26,11 @@ import {
   pendingFormula,
   carryParameterPath,
   carryParameterFormula,
+  renamedParameterRead,
   preserveConstruction,
   quotationArgument,
   rewriteQuotedOperand,
+  isFormulaWithoutVariable,
 } from './boxed-expression/quotation.js';
 import {
   activeQuotationOperands,
@@ -102,6 +104,7 @@ import {
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
 import { serialize as serializeLatex } from './latex-syntax/latex-syntax.js';
 import type {
+  DictionaryInterface,
   BoxedDefinition,
   BoxedOperatorDefinition,
   BoxedValueDefinition,
@@ -155,6 +158,7 @@ import {
   shareLazyViewRecord,
   wasCanonicalizedIn,
 } from './boxed-expression/lazy-view-context.js';
+import { mapToValues } from './boxed-expression/pending-values.js';
 import { hasListingEffect } from './boxed-expression/listed-element.js';
 import {
   isAssignedLocal,
@@ -244,7 +248,7 @@ import {
 } from './boxed-expression/implicit-variable-rule.js';
 import {
   errorValue,
-  isInvalidNonCollection,
+  isFrozenArgument,
   withErrorFrames,
 } from './boxed-expression/error-value.js';
 import { canonicalFailureOf } from './boxed-expression/canonical-failure.js';
@@ -315,6 +319,7 @@ import {
 } from './boxed-expression/inferred-annotations.js';
 import {
   memoDepsStillValid,
+  sameHiddenDeps,
   snapshotMemoDeps,
   type MemoDeps,
 } from './boxed-expression/collection-element-memo.js';
@@ -337,7 +342,10 @@ import type {
 } from '../common/type/types.js';
 import { hasRecordField } from '../common/type/types.js';
 import { parseType } from '../common/type/parse.js';
-import { isPolymorphicType } from '../common/type/instantiate.js';
+import {
+  isPolymorphicType,
+  readTypeVariablesAsBounds,
+} from '../common/type/instantiate.js';
 import {
   GENERIC_ANNOTATION_COVERAGE_MESSAGE,
   GENERIC_PARTIAL_APPLICATION_MESSAGE,
@@ -525,6 +533,19 @@ export function _setOpenNumericalOperands(fn: OpenNumericalOperandsFn): void {
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
   _validateArguments = fn;
+}
+
+/** `failedDictionaryCouldFit()` of `boxed-expression/validate.ts`, set the
+ * same way. */
+type FailedDictionaryCouldFitFn = (
+  x: Expression & DictionaryInterface,
+  param: Type
+) => boolean;
+let _failedDictionaryCouldFit: FailedDictionaryCouldFitFn | undefined;
+export function _setFailedDictionaryCouldFit(
+  fn: FailedDictionaryCouldFitFn
+): void {
+  _failedDictionaryCouldFit = fn;
 }
 
 // Lazy reference to `declaredArgumentUndecided` (from
@@ -984,7 +1005,7 @@ export function canonicalFunctionLiteral(
       !explicitBlock &&
       isFunction(body) &&
       body.nops === 1 &&
-      (isHeldCallee(body.op1) || denotesFunction(body.op1))
+      (isHeldCallee(body.op1, options?.liftedBody) || denotesFunction(body.op1))
     )
       return written.canonical;
     // A slot name (`_`, `_1`…`_9`) is never a parameter here: the body has
@@ -3272,6 +3293,35 @@ export function canonicalWithFreshPlaceholders(expr: Expression): Expression {
  */
 export type ErrorArgPolicy = 'bubble' | 'bind';
 
+/**
+ * The arguments `args` with an `incompatible-type` error in place of each
+ * dictionary that holds an error and whose valid entries do not fit the
+ * parameter of `signature`. The validation of the arguments gives back an
+ * invalid argument with no check of its type, and the body of a function
+ * literal runs for such a dictionary (`isFrozenArgument()`).
+ */
+function checkFailedDictionaries(
+  ce: ComputeEngine,
+  args: ReadonlyArray<Expression>,
+  signature: Type
+): ReadonlyArray<Expression> {
+  if (args.every((x) => x.isValid || !isDictionary(x))) return args;
+  const paramAt = (sig: Type, i: number): Type | undefined => {
+    if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
+    const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+    const t = (params[i] ?? sig.variadicArg)?.type;
+    return t === undefined ? undefined : (broadcastableElement(t) ?? t);
+  };
+  const ground = readTypeVariablesAsBounds(signature);
+  return args.map((x, i) => {
+    if (x.isValid || !isDictionary(x)) return x;
+    const param = paramAt(ground, i);
+    if (param === undefined || _failedDictionaryCouldFit?.(x, param) !== false)
+      return x;
+    return ce.typeError(paramAt(signature, i) ?? param, x.type, x);
+  });
+}
+
 /** The first argument that is — or embeds — an `Error`, as its error value.
  * A plain loop: this runs on every application. */
 function firstErrorArg(
@@ -3328,7 +3378,15 @@ function denotesFunction(e: Expression | undefined | null): boolean {
  * application stays `Apply(g(f), x)` and evaluates once the callee has a
  * value (GitHub issue #426).
  *
- * The shorthand literal keeps every callee of a KNOWN non-function type:
+ * A derivative, a series or an integral of a function with no variable written
+ * (`D(j ↦ a·j)`), alone or in an expression with no other free name, is held
+ * too: its free names are coefficients. Read as a shorthand literal,
+ * `D(j ↦ a·j)` applied to 3 would put 3 in place of `a`, and `D(j ↦ 2j)`
+ * applied to 3 would lose the 3 (`isFormulaWithoutVariable()`). This does not
+ * apply to a lifted body (`liftedBody`: the operand of `Limit` or `ND`), which
+ * is a formula in its variable and not a callee.
+ *
+ * The shorthand literal keeps every other callee of a KNOWN non-function type:
  * `Apply(x + 1, 2)` is `3` because `x + 1` is a `number`, and `Apply(3, 5)`
  * is `3`. A body with a wildcard (`_`, `_1`…) is a shorthand literal
  * whatever its type. A `Block` is never a callee: it is the body of a
@@ -3338,12 +3396,16 @@ function denotesFunction(e: Expression | undefined | null): boolean {
  * `canonicalFunctionLiteral` (on the canonical body, since a raw operand of
  * a lazy operator reads `unknown` whatever it is).
  */
-function isHeldCallee(e: Expression | undefined | null): boolean {
+function isHeldCallee(
+  e: Expression | undefined | null,
+  liftedBody = false
+): boolean {
+  if (!isFunction(e) && !isDictionary(e)) return false;
   return (
-    isFunction(e) &&
     e.operator !== 'Function' &&
     e.operator !== 'Block' &&
-    e.type.isUnknown &&
+    ((isFunction(e) && e.type.isUnknown) ||
+      (!liftedBody && isFormulaWithoutVariable(e))) &&
     freeAnonymousSlots(e).size === 0
   );
 }
@@ -6997,9 +7059,9 @@ function variablesWrittenByFunctions(
 
 /**
  * The value `result` of the application of a function value, or of an element
- * of a lazy collection (`isElement`), with the locals of the calls and the
- * blocks that made the function or the collection replaced with their values.
- * `from` is the activation that it keeps. With
+ * of a lazy collection (`isElement`), with the parameters and the locals of the
+ * calls and the blocks that made the function or the collection replaced with
+ * their values. `from` is the activation that it keeps. With
  * `function g(x) { let k = 2; z => D(k*t, t) }`, the derivative is `k` in the
  * activation of `g`, and `g(3)(1)` is 2.
  *
@@ -7007,11 +7069,15 @@ function variablesWrittenByFunctions(
  * holds it is running, and the reader is evaluated in its scope. The
  * evaluation can read a local again (it pairs a list that a local holds with
  * the list of a bound), and the end of the call replaces it. An element can be
- * kept and read after the call, so its locals are always replaced. The end of
- * the call puts the arguments in place of the parameters
- * (`bindingKeyedSubs()`), where a formula of the caller is read in the variable
- * of a calculus operator, and an iteration replaces its index in the complete
- * element.
+ * kept and read after the call, so its locals are always replaced. While the
+ * reader can resolve them, the parameters of a running call stay, because its
+ * end replaces them (`bindingKeyedSubs()`), and so does the index of a running
+ * iteration, which replaces it in the complete element.
+ *
+ * The end of a call replaces its parameters in its result only, not in a local
+ * function that the result calls by its name. With `function mk(a) { let r = n
+ * => if n < 1 { a } else { n }; z => r(z) }`, the value of `mk(2)(q)` still
+ * names `a` after `mk(2)` has ended, so the parameters are replaced here.
  *
  * Must be called while `from` is on the links from the current lexical scope.
  */
@@ -7040,15 +7106,13 @@ export function resultOverKeptLocals(
     for (const [name, binding] of scope.bindings)
       if (
         'value' in binding &&
-        ((isFunctionLiteralParameter(binding.value) &&
-          (readable || !running)) ||
-          (isBinderVariable(binding.value) && readable) ||
+        ((readable &&
+          (isFunctionLiteralParameter(binding.value) ||
+            isBinderVariable(binding.value))) ||
           (running && valueIsHidden(binding.value)))
       )
         kept.push(name);
-    // The parameters of a call that has ended have no later replacement.
-    const keptInFunctions = running ? kept : [];
-    result = resultOverRunLocals(ce, result, kept, scope, keptInFunctions);
+    result = resultOverRunLocals(ce, result, kept, scope, kept);
   }
   return isElement && from ? overEndedScopes(ce, result, from) : result;
 }
@@ -9386,13 +9450,15 @@ export function renameBinderCapturingValues(
  * another name. The variable of the call and the names bound below it keep their
  * name, except the variable of a nested `D`, `Series` or indefinite `Integrate`,
  * whose value is a function of it. `isOther`, when given, tells that a symbol or
- * a call does not denote the name that it is written with.
+ * a call does not denote the name that it is written with. `replace`, when given,
+ * makes the copy of the new symbol `value` that takes the place of `sym`.
  */
 function renameInFormula(
   head: string,
   raw: readonly Expression[],
   names: ReadonlyMap<string, Expression>,
-  isOther?: (occurrence: Expression) => boolean
+  isOther?: (occurrence: Expression) => boolean,
+  replace?: (sym: Expression, value: Expression) => Expression
 ): readonly Expression[] {
   if (names.size === 0) return raw;
   const memo = new Map<Expression, Map<string, Expression>>();
@@ -9401,7 +9467,8 @@ function renameInFormula(
       part,
       (sym, here) => {
         const value = here?.has(sym.symbol) ? undefined : names.get(sym.symbol);
-        return value === undefined || isOther?.(sym) ? sym : value;
+        if (value === undefined || isOther?.(sym)) return sym;
+        return replace ? replace(sym, value) : value;
       },
       shadowed,
       false,
@@ -10697,7 +10764,15 @@ function renameBoundVariables(
           const formula = parameterFormula(node);
           if (!formula) return;
           const names = visible(shadowed);
-          const raw = renameInFormula(node.operator, formula.raw, names);
+          // The formula of the caller is read in the parameters of the literal
+          // too, under their new names: the `j` of `map(j => D(t*p*j, t), [t, 2])`.
+          const raw = renameInFormula(
+            node.operator,
+            formula.raw,
+            names,
+            undefined,
+            renamedParameterRead
+          );
           carryParameterFormula(node, copy, raw);
         },
       }
@@ -14943,6 +15018,10 @@ function makeLambda(
         return heldArgumentValue(ce, a, capturedScope);
       return a.evaluate();
     };
+    const argumentValues = (): Expression[] =>
+      mapToValues(ce, args, argValue, (i) =>
+        holdsArgumentAt(options, i, restIndex)
+      );
     //
     // 1/ If there are more arguments than expected, exit
     //
@@ -14987,14 +15066,13 @@ function makeLambda(
       // Not dead: `errorValue` does NOT descend into collection values, so an
       // argument like `[1, "a" + 1]` is invalid without yielding an error to
       // bubble. A `List` or `Set` literal whose only errors are failed cells
-      // is a collection value (`isInvalidNonCollection()` is `false` for
-      // it): the body runs with it, as a `Map` callback receives the inner
-      // list of `[[1, "a" + 1], [3]]` and `(u) => 1` gives `1` for it. Any
-      // other invalid argument (a `Tuple` with a failed coordinate) FREEZES
-      // the application (`docs/ERROR-MODEL.md` §3), so the body does not
-      // run for it.
-      if (ce.strict && args.some((x) => isInvalidNonCollection(x)))
-        return undefined;
+      // is a collection value (`isFrozenArgument()` is `false` for it): the
+      // body runs with it, as a `Map` callback receives the inner list of
+      // `[[1, "a" + 1], [3]]` and `(u) => 1` gives `1` for it. So is a
+      // `Dictionary` with a failed entry. Any other invalid argument (a
+      // `Tuple` with a failed coordinate) FREEZES the application
+      // (`docs/ERROR-MODEL.md` §3), so the body does not run for it.
+      if (ce.strict && args.some((x) => isFrozenArgument(x))) return undefined;
     }
 
     //
@@ -15066,7 +15144,7 @@ function makeLambda(
       }
 
       // Evaluate the supplied arguments in the calling scope
-      let evaluatedKnownArgs = args.map(argValue);
+      let evaluatedKnownArgs = argumentValues();
 
       // An argument that only became an error when EVALUATED (`f(g(1))` with
       // `g(1)` failing) bubbles like a literal one — see step 2.
@@ -15117,9 +15195,11 @@ function makeLambda(
           );
           if (validated !== null) {
             // Any invalid operand: mismatch — return the inert application.
-            // A `List` or `Set` with a failed cell is a value (see step 2).
-            if (validated.some((x) => isInvalidNonCollection(x)))
-              return ce._fn('Apply', [fnExpr, ...validated]);
+            // A `List` or `Set` with a failed cell, or a `Dictionary` with a
+            // failed entry that fits its parameter, is a value (see step 2).
+            const checked = checkFailedDictionaries(ce, validated, prefixSig);
+            if (checked.some((x) => isFrozenArgument(x)))
+              return ce._fn('Apply', [fnExpr, ...checked]);
             // All valid: an operand was substituted (e.g. devolved); proceed
             // with the substituted arguments.
             evaluatedKnownArgs = [...validated];
@@ -15269,7 +15349,7 @@ function makeLambda(
     //
     // An argument that evaluates to an absent value (`At(L, 100)`) is passed
     // as it is, also at a parameter with a default.
-    let evaluatedArgs: Expression[] = args.map(argValue);
+    let evaluatedArgs: Expression[] = argumentValues();
 
     // An argument that only became an error when EVALUATED (`f(g(1))` with
     // `g(1)` failing) bubbles like a literal one — see step 2.
@@ -15312,13 +15392,14 @@ function makeLambda(
     //     `boxed-expression/boxed-function.ts`; `docs/ERROR-MODEL.md`).
     //
     if (ce.strict && validateApplication && _validateArguments) {
+      const signature = acceptNaNAtNumericParams(
+        relaxBareParams(parameterSignature()),
+        evaluatedArgs
+      );
       const validated = _validateArguments(
         ce,
         evaluatedArgs,
-        acceptNaNAtNumericParams(
-          relaxBareParams(parameterSignature()),
-          evaluatedArgs
-        ),
+        signature,
         undefined,
         undefined,
         undefined,
@@ -15332,9 +15413,11 @@ function makeLambda(
       );
       if (validated !== null) {
         // Any invalid operand: mismatch — return the inert application.
-        // A `List` or `Set` with a failed cell is a value (see step 2).
-        if (validated.some((x) => isInvalidNonCollection(x)))
-          return ce._fn('Apply', [fnExpr, ...validated]);
+        // A `List` or `Set` with a failed cell, or a `Dictionary` with a
+        // failed entry that fits its parameter, is a value (see step 2).
+        const checked = checkFailedDictionaries(ce, validated, signature);
+        if (checked.some((x) => isFrozenArgument(x)))
+          return ce._fn('Apply', [fnExpr, ...checked]);
         // All valid: an operand was substituted (e.g. devolved); proceed with
         // the substituted arguments.
         evaluatedArgs = [...validated];
@@ -16083,6 +16166,12 @@ function appliesLiteral(
  */
 export const MAX_APPLICATION_MEMO_RESULTS = 4096;
 
+/** How many records a function literal keeps for the states of the hidden
+ * values other than the last one (`ApplicationMemo.otherStates`). A recursion
+ * that hides `k` variables one at a time has up to `2^k` states: this keeps
+ * all of them for four variables. */
+const MAX_OTHER_STATES = 15;
+
 type ApplicationMemo = NonNullable<
   ReturnType<NonNullable<ComputeEngine['_applicationMemo']>['get']>
 >;
@@ -16092,7 +16181,8 @@ type ApplicationMemo = NonNullable<
  * world version, the object-store epoch and the dependency snapshot
  * (`memoDepsStillValid`). `undefined` when there is no record or a stamp
  * moved; the record is then stale in its entirety, because every result in
- * it was computed under the same stamps.
+ * it was computed under the same stamps. The snapshot includes which values
+ * were hidden, so the record can be one of `otherStates`.
  *
  * The WORLD axis, not the semantic one: a plain value write moves `semantic`
  * but not `world`, and a write the entries do not depend on must not empty
@@ -16115,14 +16205,12 @@ function validApplicationMemo(
   const memo = cacheOff('appmemo')
     ? undefined
     : ce._applicationMemo?.get(fnExpr);
-  if (
-    memo !== undefined &&
-    memo.worldVersion === ce._worldVersion &&
-    memo.objectStoreEpoch === ce._objectStoreEpoch &&
-    memoDepsStillValid(fnExpr, memo.deps as MemoDeps)
-  )
-    return memo;
-  return undefined;
+  if (memo === undefined) return undefined;
+  const isCurrent = (record: ApplicationMemo): boolean =>
+    record.worldVersion === ce._worldVersion &&
+    record.objectStoreEpoch === ce._objectStoreEpoch &&
+    memoDepsStillValid(fnExpr, record.deps as MemoDeps);
+  return isCurrent(memo) ? memo : memo.otherStates?.find(isCurrent);
 }
 
 /**
@@ -16145,11 +16233,24 @@ function applicationMemoForStore(
   if (memo === undefined) {
     const deps = snapshotMemoDeps(fnExpr);
     if (deps === undefined) return undefined;
+    // The new record replaces the one of the same hidden values.
+    const last = ce._applicationMemo.get(fnExpr);
+    const others = (
+      last === undefined ? [] : [last, ...(last.otherStates ?? [])]
+    ).filter(
+      (record) =>
+        record.worldVersion === ce._worldVersion &&
+        record.objectStoreEpoch === ce._objectStoreEpoch &&
+        !sameHiddenDeps(record.deps as MemoDeps, deps)
+    );
+    if (last !== undefined) last.otherStates = undefined;
     memo = {
       worldVersion: ce._worldVersion,
       objectStoreEpoch: ce._objectStoreEpoch,
       deps,
       results: new Map(),
+      otherStates:
+        others.length === 0 ? undefined : others.slice(0, MAX_OTHER_STATES),
     };
     ce._applicationMemo.set(fnExpr, memo);
   } else if (memo.results.size + 2 > MAX_APPLICATION_MEMO_RESULTS) {

@@ -274,6 +274,23 @@ genuinely non-real values: its type matches `complex` or `imaginary`, but not
 
 - An unconstrained symbol is eligible.
 - A symbol declared `complex` or `imaginary` is not eligible.
+- An infinity in the type does not count when every variable has a declared
+  type. With `r` declared `real`, `ln(r)` has the type
+  `complex | signed_infinity` and is not eligible, because it is not real for a
+  negative `r`: `root(ln(r)^3, 3)` stays as written. With `r` declared
+  `real<0..>`, it simplifies to `ln(r)`. For an `x` that is not declared,
+  `root(ln(x)^3, 3)` simplifies to `ln(x)`.
+- With `t` declared `real | nan` or `number`, `ln(t)` has the type `number`,
+  which does not tell that it is not real for a negative `t`. When every
+  variable has a declared type, a function that is not real for some real
+  operands (a logarithm, an even root, `arcsin`, `LogGamma`) is eligible only
+  when the types of its operands prove that it is real. `NaN` and the
+  infinities of a declared type do not count: with `t` declared
+  `real<0..> | nan`, `ln(t)` is eligible. The table `REAL_DOMAINS` in
+  `src/compute-engine/boxed-expression/branch-exponents.ts` gives the functions
+  and their domains.
+- An expression that holds such a part is not eligible: with `r` declared
+  `real`, `root((x + ln(r))^3, 3)` stays as written.
 - A symbol known positive through assumptions may use a stronger form without
   an absolute value.
 - Declared real subtypes, such as `integer`, use the real-safe absolute-value

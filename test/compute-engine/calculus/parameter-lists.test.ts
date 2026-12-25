@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 
 // A function whose body is a definite integral, a limit or a series, called
 // with a list for its input and a list for a coefficient: element `i` of the
@@ -558,5 +559,351 @@ describe('An integral beside a parameter that holds a list (CE-3495)', () => {
         .N()
         .toString();
     expect(after(['F', 0, ['List', 1, 2]])).toBe(after(0));
+  });
+});
+
+// The integrand holds a list of its own, or reads a constant that holds one:
+// the lists are combined as in the integrand, and there is one integral for
+// each element (CE-4625).
+describe('A LIST ARGUMENT AND A LIST IN A DEFINITE INTEGRAL', () => {
+  const T = ['List', 7, 9];
+  const evaluated = (list: Json, body: Json, upper: Json, args: Json[]) => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { isConstant: true, value: ce.box(list as never) });
+    ce.assign(
+      'F',
+      ce.box(['Function', integral(body, 0, upper), 'x', 'p'] as never)
+    );
+    return ce.box(['F', ...args] as never).evaluate();
+  };
+
+  test.each<[string, Json]>([
+    ['a constant', 'c'],
+    ['a written list', T],
+  ])('%s', (_, list) => {
+    const product = ['Multiply', 'p', list, 't'];
+    // Each result is that of the same product outside the integral, times 2.
+    expect(evaluated(T, product, 2, [0, ['List', 1, 2]]).toString()).toBe(
+      '[14,36]'
+    );
+    const matrix = ['List', ['List', 1, 2], ['List', 3, 4]];
+    expect(evaluated(T, product, 2, [0, matrix]).toString()).toBe('[50,114]');
+    // A list bound.
+    expect(evaluated(T, product, 'x', [X, ['List', 1, 2]]).toString()).toBe(
+      '[7/2,36]'
+    );
+    for (const upper of [2, 'x'])
+      expect(
+        evaluated(T, product, upper, [X, ['List', 1, 2, 3]]).toString()
+      ).toBe('Error("incompatible-dimensions", "3 vs 2")');
+  });
+
+  test('a product of a list and a matrix, with a list bound', () => {
+    // The product `[2, 3, 0]` has three elements, as the bound does.
+    const matrix = ['List', ['List', 1, 0, 0], ['List', 0, 1, 0]];
+    const product = ['Multiply', 'p', matrix, 't'];
+    const upper = ['List', 1, 2, 3];
+    expect(evaluated(T, product, 'x', [upper, ['List', 2, 3]]).toString()).toBe(
+      '[1,6,0]'
+    );
+  });
+
+  test('a pole for one element of the constant', () => {
+    const pole = ['Divide', 'p', ['Square', ['Subtract', 't', 'c']]];
+    const list = ['List', 1, 9];
+    expect(evaluated(list, pole, 5, [0, ['List', 1, 2]]).toString()).toBe(
+      '[+oo,5/18]'
+    );
+  });
+
+  test('lists of more than 100 elements', () => {
+    const range = ['Range', 1, 101];
+    const product = ['Multiply', 'p', 'c', 't'];
+    const withConstant = evaluated(range, product, 'x', [range, range]);
+    expect([...withConstant.each()]).toHaveLength(101);
+    // `100·100·100²/2`
+    expect(withConstant.at(100)?.toString()).toBe('50000000');
+    const alone = evaluated(range, PT, 'x', [range, range]);
+    expect([...alone.each()]).toHaveLength(101);
+    expect(alone.at(100)?.toString()).toBe('500000');
+  });
+
+  test('a collection with no computable elements is not an empty list', () => {
+    const ce = new ComputeEngine();
+    const linspace = ['Linspace', 'a', 1, 3];
+    for (const limits of ['a', ['Limits', 'a', 0, 1]])
+      expect(
+        ce.box(['Integrate', linspace, limits] as never).evaluate().operator
+      ).toBe('Integrate');
+  });
+});
+
+describe('CE-4755: a limit or an integral in another formula pairs its lists', () => {
+  const run = (...lines: string[]) => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      lines.join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    return value!;
+  };
+  const DLIMIT = 'function d(p, x) { D(limit(p*t*j, t, x), j) }';
+  const DINTEGRAL = 'function e(p, x) { D(integrate(p*t*j, (t, 0, x)), j) }';
+
+  test('the witnesses', () => {
+    expect(run(DLIMIT, 'd([1, 2], [3, 4])').toString()).toBe('[3,8]');
+    expect(run(DINTEGRAL, 'e([1, 2], [3, 4])').toString()).toBe('[9/2,16]');
+    const integral = run(
+      'function c(p, x) { integrate(j => D(p*x^2*j, x)) }',
+      'c([1, 2], [3, 4])'
+    );
+    expect(integral.has('p')).toBe(false);
+  });
+
+  test.each([
+    ['integrate(integrate(p*t*j, (t, 0, x)), j)', '[9/4 * j^2,8j^2]'],
+    ['integrate(limit(p*t*j, t, x), (j, 0, 1))', '[3/2,4]'],
+    ['integrate(limit(p*t, t, x)*u, (u, 0, x))', '[27/2,64]'],
+    ['series(limit(p*t*j, t, x), j, 0, 2)', '[3j + BigO(j^3),8j + BigO(j^3)]'],
+    ['limit(limit(p*t*j, t, x), j, 1)', '[3,8]'],
+    ['limit(integrate(p*t*j, (t, 0, x)), j, 1)', '[9/2,16]'],
+    ['D(D(limit(p*t*j^2, t, x), j), j)', '[6,16]'],
+    ['D(sin(limit(p*t*j, t, x)), j)', '[3cos(3j),8cos(8j)]'],
+    ['D(limit(length(p)*p*t*j, t, x), j)', '[6,16]'],
+    ['let q = 2*p; D(limit(q*t*j, t, x), j)', '[6,16]'],
+    ['D(integrate(p*t*j^2, (t, x, 10)), j)', '[91j,168j]'],
+    // The coefficient of the outer formula is a symbol of the inner one.
+    ['D(integrate(p*t*k*j, (t, 0, x)), j)', '[9/2 * k,16k]'],
+    // The outer formula reads a list too.
+    ['D(integrate(p*t*j, (t, 0, x))/p, j)', '[9/2,8]'],
+    ['limit(integrate(p*t*j, (t, 0, x))/p, j, 1)', '[9/2,8]'],
+    ['D(limit(p*t*j, t, x) - p*limit(t*j, t, x), j)', '[0,0]'],
+    ['D(p*limit(t*j/p, t, x), j)', '[3,4]'],
+    ['D(limit(p*t*j, t, x)*x, j)', '[9,32]'],
+    ['D(limit([1, j]*t*p, t, x), j)', '[0,8]'],
+  ])('%s', (body, expected) => {
+    expect(
+      run(`function f(p, x) { ${body} }`, 'f([1, 2], [3, 4])').toString()
+    ).toBe(expected);
+  });
+
+  test('one list, or lists of other values, after a first call', () => {
+    const calls = 'd([1, 2], [3, 4])';
+    const last = (call: string) => run(DLIMIT, calls, call).toString();
+    expect(last('d([5, 6], [3, 4])')).toBe('[15,24]');
+    expect(last('d(2, [3, 4])')).toBe('[6,8]');
+    expect(last('d([5, 6], 7)')).toBe('7 * [5,6]');
+  });
+
+  test('a list outside the function', () => {
+    const lines = [
+      'let H = [1, 2]',
+      'function f(p, x) { D(limit(p*H*t*j, t, x), j) }',
+      'let first = f([1, 2], [3, 4])',
+    ];
+    expect(run(...lines, 'first').toString()).toBe('[3,16]');
+    expect(run(...lines, 'H = [5, 6]', 'f([1, 2], [3, 4])').toString()).toBe(
+      '[15,48]'
+    );
+  });
+
+  test('lists of different lengths are an error', () => {
+    expect(run(DLIMIT, 'd([1, 2, 3], [3, 4])').toString()).toBe(
+      'Error("incompatible-dimensions", "3 vs 2")'
+    );
+  });
+
+  test('a nested limit that is read whole', () => {
+    const f =
+      'function f(x) { integrate(length(limit(t, t, x))*j, (j, 0, [1, 2, 3])) }';
+    expect(run(f, 'f([3, 4])').toString()).toBe('[1,4,9]');
+  });
+
+  test.each([
+    ['let c = 7; D([1, 2]*c*limit(t*j, t, x), j)', '[21,56]'],
+    ['let c = 7; D(limit(p*t*j*c, t, x), j)', '[21,56]'],
+    ['let c = 7; integrate(p*c*limit(t*j, t, x), (j, 0, 1))', '[21/2,28]'],
+    ['let c = 2; D(limit(p*t*j, t, c*x), j)', '[6,16]'],
+    ['let g = z => 2*z; D(limit(p*g(t)*j, t, x), j)', '[6,16]'],
+    ['[D(limit(p*t*j*k, t, x), j) for k in 1..2]', '[[3,8],[6,16]]'],
+  ])('a local variable: %s', (body, expected) => {
+    expect(
+      run(`function f(p, x) { ${body} }`, 'f([1, 2], [3, 4])').toString()
+    ).toBe(expected);
+  });
+
+  test('a local variable with the name of a symbol of the caller', () => {
+    const f = 'function f(p, x) { let c = 7; D(limit(p*t*j*c, t, x), j) }';
+    expect(run(f, 'f([c, 2], [3, 4])').toString()).toBe('[21c,56]');
+  });
+
+  test('a point that a function gives', () => {
+    expect(
+      run(
+        'function h() { [3, 4] }',
+        'function f(p) { D(limit(p*t*j, t, h()), j) }',
+        'f([1, 2])'
+      ).toString()
+    ).toBe('[3,8]');
+  });
+
+  test('an empty list of points', () => {
+    const f = 'function f(p) { D(limit(p*t*j, t, h()), j) }';
+    const call = (list: string) =>
+      run('function h() { [] }', f, `f(${list})`).toString();
+    expect(call('[]')).toBe('[]');
+    expect(call('[1, 2]')).toBe('Error("incompatible-dimensions", "2 vs 0")');
+    expect(run(DLIMIT, 'd([], [])').toString()).toBe('[]');
+  });
+
+  // The value of the formula at one point is a list.
+  test('a formula whose value is a list', () => {
+    const matrix = '[[3,4],[6,8]]';
+    for (const body of ['[t, 2*t]*j', '[t*j, 2*t*j]'])
+      expect(
+        run(
+          `function f(x) { D(limit(${body}, t, x), j) }`,
+          'f([3, 4])'
+        ).toString()
+      ).toBe(matrix);
+    expect(run('D(limit([t, 2*t]*j, t, [3, 4]), j)').toString()).toBe(matrix);
+    expect(
+      run(
+        'function f(x) { D(limit([t, 2*t, 3*t]*j, t, x), j) }',
+        'f([3, 4])'
+      ).toString()
+    ).toBe('[[3,4],[6,8],[9,12]]');
+    expect(
+      run(
+        'function w(t) { [t, 2*t] }',
+        'function f(p, x) { D(limit(w(t)*j*sum(p), t, x), j) }',
+        'N(f([1, 2], [3, 4]))'
+      ).toString()
+    ).toBe('[[9,12],[18,24]]');
+  });
+
+  test('a list for the variable of the derivative', () => {
+    const f = 'function f(p, x, j) { D(limit(p*t*j^2, t, x), j) }';
+    const at = (j: string) => run(f, `f([1, 2], [3, 4], ${j})`).toString();
+    expect(at('[5, 6]')).toBe('[30,96]');
+    expect(at('5')).toBe('[30,80]');
+  });
+
+  test('a name of a list that is also the name of a parameter', () => {
+    expect(run(DLIMIT, 'd([x, 2], [3, 4])').toString()).toBe('[3x,8]');
+    expect(run(DLIMIT, 'd([p, x], [x, 4])').toString()).toBe('[p * x,4x]');
+  });
+
+  // The `k` of the argument is a name of the caller, not the list of the function.
+  describe('CE-4431: a list with the name of a symbol of the caller', () => {
+    test('the witnesses', () => {
+      expect(
+        run(
+          'function g(p) { let k = 3; [D(D(p*u/k, u), t) for i in 1..2] }',
+          'function h(p) { let k = t^2; D(D(p*u/k, u), t) }',
+          '[g(k*t), g(m*t), h(k*t), h(m*t)]'
+        ).toString()
+      ).toBe('[[1/3 * k,1/3 * k],[1/3 * m,1/3 * m],k / t^2,m / t^2]');
+      const f = 'function f(t, k, p) { integrate(k*p*t, t) }';
+      expect(run(f, 'f([1, 2], [3, 4], k*s)').toString()).toBe(
+        '[3/2 * k * s,8k * s]'
+      );
+      expect(run(f, 'f([1, 2], [3, 4], m*s)').toString()).toBe(
+        '[3/2 * m * s,8m * s]'
+      );
+    });
+
+    test.each([
+      ['integrate(k*p*x, (x, 0, t))', '[3/2 * k * s,8k * s]'],
+      ['integrate(p*x/k, (x, 0, t))', '[1/6 * k * s,1/2 * k * s]'],
+      ['limit(k*p*x, x, t)', '[3k * s,8k * s]'],
+      [
+        'series(k*p*x, x, t, 2)',
+        '[3k * s * (x - 1) + 3k * s,4k * s * (x - 2) + 8k * s]',
+      ],
+      ['D(k*p*t^2, t)', '[6k * s,16k * s]'],
+      ['let q = k; integrate(q*p*t, t)', '[3/2 * k * s,8k * s]'],
+    ])('at a list: %s', (body, expected) => {
+      const f = `function f(t, k, p) { ${body} }`;
+      expect(run(f, 'f([1, 2], [3, 4], k*s)').toString()).toBe(expected);
+    });
+
+    test('a local variable', () => {
+      const f = 'function f(t, p) { let k = [3, 4]; integrate(k*p*t, t) }';
+      expect(run(f, 'f([1, 2], k*s)').toString()).toBe('[3/2 * k * s,8k * s]');
+    });
+
+    // The value keeps its two elements when the list is not in the closed form.
+    test.each([
+      ['limit(k*x + p, x, 0)', '[k,k]'],
+      ['limit(x^k*p, x, 1)', '[k,k]'],
+      ['D(k + p*x, x)', '[k,k]'],
+      ['integrate(k*x + p, (x, -1, 1))', '[2k,2k]'],
+    ])('no list in the closed form: %s', (body, expected) => {
+      const f = `function f(k, p) { ${body} }`;
+      expect(run(f, 'f([3, 4], k)').toString()).toBe(expected);
+    });
+
+    test.each([
+      [
+        'function f(t, k, p) { limit(k*x + p, x, t) }',
+        'f(0, [3, 4], k)',
+        '[k,k]',
+      ],
+      [
+        'function f(t, p) { let k = [3, 4]; limit(k*x + p, x, t) }',
+        'f(0, k)',
+        '[k,k]',
+      ],
+      [
+        'function f(t, k, p) { integrate(k*p*t, t) }',
+        'f([1, 2], [3, 4], k)',
+        '[3/2 * k,8k]',
+      ],
+      [
+        'function f(t, p) { let k = [3, 4]; integrate(k*p*t, t) }',
+        'f([1, 2], k)',
+        '[3/2 * k,8k]',
+      ],
+    ])('a symbol that the host declared: %s', (f, call, expected) => {
+      const ce = new ComputeEngine();
+      ce.declare('k', 'real');
+      const { value, diagnostics } = executeEpsil(ce, `${f}\n${call}`);
+      expect(diagnostics).toEqual([]);
+      expect(value!.toString()).toBe(expected);
+    });
+  });
+
+  test('ranges, and a numeric value', () => {
+    expect(run(DLIMIT, 'd(1..3, 4..6)').toString()).toBe('[4,10,18]');
+    expect(run(DINTEGRAL, 'e(1..3, 4..6)').toString()).toBe('[8,25,54]');
+    expect(run(DINTEGRAL, 'N(e([1, 2], [3, 4]))').toString()).toBe('[4.5,16]');
+  });
+
+  // The element of the coefficient goes with the row, not with the numbers of
+  // the row, although the integral up to the matrix computes one up to each row.
+  test('a square matrix at the bound or the point', () => {
+    const args = '([1, 2], [[3, 4], [5, 6]])';
+    expect(
+      run(
+        'function g(p, x) { integrate(p*t, (t, 0, x)) }',
+        `g${args}`
+      ).toString()
+    ).toBe('[[9/2,8],[25,36]]');
+    expect(run(DINTEGRAL, `e${args}`).toString()).toBe('[[9/2,8],[25,36]]');
+    expect(run(DLIMIT, `d${args}`).toString()).toBe('[[3,4],[10,12]]');
+  });
+
+  test('a list longer than the limit of an eager broadcast', () => {
+    const list = (f: (i: number) => number) =>
+      `[${Array.from({ length: 205 }, (_, i) => f(i)).join(', ')}]`;
+    const args = `(${list((i) => i + 1)}, ${list(() => 2)})`;
+    for (const [definition, call] of [
+      [DLIMIT, 'd'],
+      [DINTEGRAL, 'e'],
+    ])
+      expect(numbers(run(definition, `${call}${args}`))).toEqual(
+        Array.from({ length: 205 }, (_, i) => 2 * (i + 1))
+      );
   });
 });

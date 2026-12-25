@@ -98,7 +98,7 @@ describe('MINTING — signature derivation (D4)', () => {
         ce,
         'type alias npt2 = tuple<x: number, y: number>\nnpt2(1, 2)'
       ).diagnostics.map((d) => d.message)
-    ).toEqual([['type-not-callable', 'npt2']]);
+    ).toEqual([['type-not-callable', 'npt2', 'named-tuple-alias']]);
   });
 
   test('an UNNAMED tuple ALIAS still mints, and its result fits the alias', () => {

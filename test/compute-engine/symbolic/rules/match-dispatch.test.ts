@@ -214,6 +214,26 @@ describe('MATCH ladder — `_r`, `__r` and `___r` are one name (CE-4219)', () =>
   });
 });
 
+describe('MATCH ladder — a computed list and an anonymous rest (CE-4435)', () => {
+  it.each([
+    [['List', '_a', '_a', '___'], '"no"'],
+    [['List', 1, ['List'], '___'], '"no"'],
+    [['List', ['WildcardSequence', 'x'], 3, '___'], '"hit"'],
+    [['List', ['WildcardOptionalSequence', 'x'], 3, '___'], '"hit"'],
+    [['List', '___', 3, ['WildcardSequence', 'x']], '"hit"'],
+    [['List', ['WildcardSequence', 'x'], 5, '___'], '"no"'],
+  ] as [MathJsonExpression, string][])('%j', (pattern, expected) => {
+    const expr: MathJsonExpression = [
+      'Match',
+      ['Range', 1, 4],
+      ['MatchCase', pattern, { str: 'hit' }],
+      ['MatchCase', '_', { str: 'no' }],
+    ];
+    expect(ladder(expr)).toBe(expected);
+    expect(reference(expr)).toBe(expected);
+  });
+});
+
 // ─── Faithfulness of the fast tiers vs the tier-3 reference ──────────────────
 
 describe('MATCH ladder — number equality follows the matcher (isEqual)', () => {

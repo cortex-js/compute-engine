@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import { compile, ComputeEngine } from '../../../../src/compute-engine';
+import { isEligibleRealRewrite } from '../../../../src/compute-engine/function-properties';
 import type { MathJsonExpression } from '../../../../src/math-json';
 import * as interruptible from '../../../../src/common/interruptible';
 
@@ -196,6 +197,257 @@ describe('The absolute value of an inverse function that is not always real', ()
   });
 });
 
+describe('A power of a function that is not real for a negative variable (CE-4615)', () => {
+  const cubeRoot = (x: MathJsonExpression): MathJsonExpression => [
+    'Root',
+    ['Power', x, 3],
+    3,
+  ];
+
+  test('the cube root of the cube of a logarithm keeps its value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('r', 'real');
+    const simplified = ce
+      .box(['Root', ['Power', ['Ln', 'r'], 3], 3])
+      .simplify();
+    ce.assign('r', -1);
+    const value = simplified.N();
+    expect(value.re).toBeCloseTo(2.7207, 4);
+    expect(value.im).toBeCloseTo(-1.5708, 4);
+  });
+
+  const forms: [string, (x: MathJsonExpression) => MathJsonExpression][] = [
+    ['∛(x³)', cubeRoot],
+    ['√(x²)', (x) => ['Sqrt', ['Power', x, 2]]],
+    ['∛(x⁶)', (x) => ['Root', ['Power', x, 6], 3]],
+    ['|x²|', (x) => ['Abs', ['Power', x, 2]]],
+    ['|x|²', (x) => ['Power', ['Abs', x], 2]],
+    ['ln(x³)', (x) => ['Ln', ['Power', x, 3]]],
+    ['ln(x²)', (x) => ['Ln', ['Power', x, 2]]],
+  ];
+  const bases: [string, MathJsonExpression][] = [
+    ['ln(r)', ['Ln', 'r']],
+    ['log₂(r)', ['Log', 'r', 2]],
+    ['artanh(r)', ['Artanh', 'r']],
+    ['ln(r) + 1', ['Add', ['Ln', 'r'], 1]],
+    ['ln(ln(r))', ['Ln', ['Ln', 'r']]],
+    // `x` is not declared, and `ln(r)` is not real for any `x`
+    ['ln(r) + |x|', ['Add', ['Ln', 'r'], ['Abs', 'x']]],
+    ['ln(r) + x', ['Add', ['Ln', 'r'], 'x']],
+    ['√r + x', ['Add', ['Sqrt', 'r'], 'x']],
+  ];
+  describe.each(forms)('%s', (_name, form) => {
+    test.each(bases)('with x = %s', (_base, base) => {
+      const ce = new ComputeEngine();
+      ce.declare('r', 'real');
+      const expr = ce.box(form(base));
+      const simplified = expr.simplify();
+      for (const r of [-3, -0.5, 0.5, 3]) {
+        const expected = expr.subs({ r, x: 0.4 }).N();
+        const value = simplified.subs({ r, x: 0.4 }).N();
+        expect(value.re).toBeCloseTo(expected.re, 10);
+        expect(value.im).toBeCloseTo(expected.im, 10);
+      }
+    });
+  });
+
+  test('the logarithm of a variable that is not negative is real', () => {
+    const ce = new ComputeEngine();
+    ce.declare('p', 'real<0..>');
+    expect(ce.box(cubeRoot(['Ln', 'p'])).simplify().json).toEqual(['Ln', 'p']);
+    expect(ce.box(['Sqrt', ['Power', ['Ln', 'p'], 2]]).simplify().json).toEqual(
+      ['Abs', ['Ln', 'p']]
+    );
+  });
+
+  // `|x|` gives `x` the type `complex | infinity`, and `x` stands for a real
+  // number all the same.
+  test('a variable that is not declared is a real number', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['Power', ['Abs', 'x'], 2]).simplify().json).toEqual([
+      'Power',
+      'x',
+      2,
+    ]);
+    expect(ce.box(cubeRoot(['Ln', 'x'])).simplify().json).toEqual(['Ln', 'x']);
+  });
+
+  describe('a declared type that admits an infinity or NaN (CE-4815)', () => {
+    const engineWith = (name: string, type: string) => {
+      const ce = new ComputeEngine();
+      ce.declare(name, type);
+      return ce;
+    };
+
+    test.each<[MathJsonExpression, number, number]>([
+      [['Root', ['Power', ['Ln', 't'], 3], 3], 2.1714, -2.5222],
+      [['Sqrt', ['Power', ['Ln', 't'], 2]], 1.0986, 3.1416],
+      [['Root', ['Power', ['Sqrt', 't'], 3], 3], 1.5, -0.866],
+      [['Power', ['Abs', ['Sqrt', 't']], 2], 3, 0],
+    ])('%j keeps its value at t = -3', (json, re, im) => {
+      const ce = engineWith('t', 'real | signed_infinity | nan');
+      const simplified = ce.box(json).simplify();
+      expect(simplified.json).toEqual(json);
+      ce.assign('t', -3);
+      const value = simplified.N();
+      expect(value.re).toBeCloseTo(re, 3);
+      expect(value.im).toBeCloseTo(im, 3);
+    });
+
+    const complexForSomeReals: MathJsonExpression[] = [
+      ['Ln', 't'],
+      ['Log', 2, 't'],
+      ['Add', ['Ln', 't'], 'x'],
+      ['Arcsin', 't'],
+      ['Arccos', 't'],
+      ['Artanh', 't'],
+      ['Arcosh', 't'],
+      ['Arcsec', 't'],
+      ['Arsech', 't'],
+      ['Arcoth', 't'],
+      ['LogGamma', 't'],
+      ['LambertW', 't'],
+      ['LambertW', 't', 2],
+      ['LambertW', 't', -1],
+      ['BesselK', 2, 't'],
+      ['Gamma', 0.5, 't'],
+      ['EllipticK', 't'],
+      ['PolyLog', 2, 't'],
+      ['Power', 't', 0.5],
+    ];
+    test.each(
+      complexForSomeReals.flatMap((x) =>
+        ['real', 'real | nan', 'real | signed_infinity', 'number'].map(
+          (type): [MathJsonExpression, string] => [x, type]
+        )
+      )
+    )('the cube root of the cube of %j, with t: %s', (x, type) => {
+      const ce = engineWith('t', type);
+      const expr = ce.box(cubeRoot(x));
+      const simplified = expr.simplify();
+      for (const t of [-3.3, -0.7, 0.7, 3.3]) {
+        const expected = expr.subs({ t, x: 0.4 }).N();
+        const value = simplified.subs({ t, x: 0.4 }).N();
+        expect(value.re).toBeCloseTo(expected.re, 8);
+        expect(value.im).toBeCloseTo(expected.im, 8);
+      }
+    });
+
+    test.each<[MathJsonExpression, string]>([
+      [['Ln', 't'], 'real<0..> | nan'],
+      [['Sqrt', 't'], 'real<0..> | signed_infinity'],
+      [['Ln', 't'], 'list<real<0..>>'],
+      [['Ln', ['Abs', 't']], 'real | nan'],
+      [['Arcsin', 't'], 'real<-1..1> | nan'],
+      [['Arcosh', 't'], 'real<1..> | nan'],
+      [['Arcsec', 't'], 'real<1..> | nan'],
+      [['EllipticK', 't'], 'real<..1> | nan'],
+      [['LambertW', 't'], 'real<0..> | nan'],
+      [['Sqrt', ['Divide', 2, 't']], 'real<0..>'],
+      [['Ln', ['Divide', 1, 't']], 'real<0..> | nan'],
+      [['Ln', ['Add', 't', ['Sqrt', 't']]], 'real<0..> | nan'],
+      [['LambertW', 't', -1], 'real<-0.3..-0.1> | nan'],
+      [['LambertW', 't'], 'real<-0.3678794411714423..> | nan'],
+      // Real for every real number, because of the integer order
+      [['BesselJ', 2, 't'], 'real | nan'],
+      [['Gamma', 2, 't'], 'real | nan'],
+      [['GammaRegularized', 2, 't'], 'real'],
+      [['HurwitzZeta', 2, 't'], 'real'],
+      [['PolyLog', -1, 't'], 'real | nan'],
+      // Real for every real number
+      [['Gamma', 't'], 'real | nan'],
+      [['Arctan', 't'], 'real | nan'],
+      // `f` is not declared, so `f(t)` stands for a real number, as `x` does
+      [['Ln', ['f', 't']], 'real'],
+    ])('the cube root of the cube of %j is removed, with t: %s', (x, type) => {
+      const ce = engineWith('t', type);
+      expect(ce.box(cubeRoot(x)).simplify().json).toEqual(x);
+    });
+
+    // The first two have no numeric value for a negative `t`
+    test.each<[MathJsonExpression]>([
+      [['LogIntegral', 't']],
+      [['BesselJ', 0.5, 't']],
+      [['Hypergeometric2F1', 1, 1, 2, 't']],
+      [['Add', ['Hypergeometric2F1', 1, 1, 2, 't'], 1]],
+    ])('the cube root of the cube of %j stays', (x) => {
+      const ce = engineWith('t', 'real | nan');
+      expect(ce.box(cubeRoot(x)).simplify().json).toEqual(cubeRoot(x));
+    });
+
+    // `-1/Math.E` is below the branch point `-1/e`
+    test('Lambert W is not real at the double below its branch point', () => {
+      const ce = engineWith('t', 'real<-0.36787944117144233..-0.1> | nan');
+      for (const x of [
+        ['LambertW', 't'],
+        ['LambertW', 't', -1],
+      ] as MathJsonExpression[])
+        expect(ce.box(cubeRoot(x)).simplify().json).toEqual(cubeRoot(x));
+    });
+
+    test.each(['BesselJ', 'BesselI'])(
+      '%s of an order that is an integer or NaN is real',
+      (name) => {
+        const ce = engineWith('t', 'real | nan');
+        ce.declare('n', 'integer | nan');
+        const x: MathJsonExpression = [name, 'n', 't'];
+        expect(ce.box(cubeRoot(x)).simplify().json).toEqual(x);
+      }
+    );
+
+    test('a constant whose value reads a variable keeps the simplifications', () => {
+      const ce = engineWith('t', 'real | nan');
+      ce.declare('r', 'real');
+      ce.declare('p', 'real<0..> | nan');
+      ce.declare('d', {
+        isConstant: true,
+        type: 'real',
+        value: ce.box(['Add', 'r', 1]),
+      });
+      const simplify = (x: MathJsonExpression) =>
+        ce.box(cubeRoot(x)).simplify().operator;
+      expect(simplify(['Add', 't', 'd'])).toBe('Add');
+      expect(simplify(['Add', 'd', ['Ln', 'p']])).toBe('Add');
+      expect(simplify(['Add', 'd', ['Ln', 't']])).toBe('Root');
+    });
+
+    test('a logarithm in an absolute value counts where it is used again', () => {
+      const ce = engineWith('t', 'real | nan');
+      const x: MathJsonExpression = ['Add', ['Abs', ['Ln', 't']], ['Ln', 't']];
+      expect(ce.box(cubeRoot(x)).simplify().operator).toBe('Root');
+      for (const name of ['Abs', 'Real', 'Imaginary', 'Argument'])
+        expect(isEligibleRealRewrite(ce.box([name, ['Ln', 't']]))).toBe(true);
+    });
+
+    test('a deep expression of a variable with a value', () => {
+      const ce = engineWith('p', 'real<0..> | nan');
+      ce.assign('p', 3);
+      let x = ce.box('p');
+      for (let i = 0; i < 400; i++)
+        x = ce.function('Sqrt', [ce.function('Add', [x, ce.One])]);
+      expect(isEligibleRealRewrite(x)).toBe(true);
+    });
+
+    test('an exponent that is not real stays in the logarithm', () => {
+      const ce = engineWith('t', 'real | nan');
+      const expr = ce.box(['Ln', ['Power', 2, ['Multiply', 5, ['Ln', 't']]]]);
+      const expected = expr.subs({ t: -3 }).N();
+      const value = expr.simplify().subs({ t: -3 }).N();
+      expect(value.re).toBeCloseTo(expected.re, 10);
+      expect(value.im).toBeCloseTo(expected.im, 10);
+    });
+
+    // The stored value 3 is in the domain of `ln`, and a later value may not be
+    test('a value of the variable does not make the logarithm real', () => {
+      const ce = engineWith('t', 'real | nan');
+      ce.assign('t', 3);
+      const simplified = ce.box(cubeRoot(['Ln', 't'])).simplify();
+      ce.assign('t', -3);
+      expect(simplified.N().im).toBeCloseTo(-2.5222, 3);
+    });
+  });
+});
+
 describe('A lazy operator over an operand that evaluates to itself', () => {
   // `Map` holds its operands and evaluates one that can be absent. An operand
   // that holds a read (`At`) qualifies, and with a length that is not known it
@@ -292,9 +544,7 @@ describe('simplify() under a time limit', () => {
           .split('\n')
           .slice(1)
           .find(
-            (line) =>
-              !line.includes(testFile) &&
-              !line.includes('jest-mock')
+            (line) => !line.includes(testFile) && !line.includes('jest-mock')
           );
         if (caller?.includes('simplify-trig'))
           throw new interruptible.CancellationError({ message: 'pair loop' });

@@ -352,6 +352,176 @@ describe('a later operand that assigns a variable of an earlier one', () => {
     }
   );
 
+  // CE-4725. A comparison evaluates an `If` or a `Which` that can have no value
+  // before its handler runs, to lift a condition that is not decided.
+  const IF: MathJsonExpression = ['If', 'True', 'x'];
+  const WHICH: MathJsonExpression = ['Which', 'True', 'x'];
+  test.each([
+    // The witnesses
+    ['If', ['Less', IF, 25], 'True'],
+    ['Which', ['Less', WHICH, 25], 'True'],
+    ['If with a final branch', ['Less', ['If', 'True', 'x', 0], 25], 'True'],
+    ['Floor of a Which', ['Floor', WHICH], '24'],
+    // The number in place of `x`
+    ['If of a number', ['Less', ['If', 'True', BELOW_25], 25], 'True'],
+    ['Which of a number', ['Less', ['Which', 'True', BELOW_25], 25], 'True'],
+    // The other comparisons and positions
+    ['the second operand', ['LessEqual', 25, IF], 'False'],
+    ['Greater', ['Greater', IF, 25], 'False'],
+    ['Equal', ['Equal', IF, 25], 'False'],
+    ['NotEqual', ['NotEqual', WHICH, 25], 'True'],
+    ['a chain', ['Less', 1, IF, 25], 'True'],
+    ['no value', ['Less', ['If', 'False', 'x'], 25], 'False'],
+    [
+      'a list of the values',
+      ['Less', ['If', 'True', ['List', 'x', 1]], 25],
+      '[True,True]',
+    ],
+    // A later operand assigns `x`
+    ['an assignment', ['Less', IF, assign(99, 25)], 'True'],
+    // One condition is not decided: `t` has no value
+    [
+      'beside a condition with no value',
+      ['Less', IF, ['If', ['Less', 0, 't'], 25]],
+      'If(0 < t, True)',
+    ],
+    [
+      'a variable beside a Which with no value',
+      ['Less', 'x', ['Which', ['Less', 0, 't'], 25]],
+      'Which(0 < t, True, True, False)',
+    ],
+  ] as [string, MathJsonExpression, string][])(
+    'a comparison of a selection with no final branch: %s',
+    async (_name, expr, expected) => {
+      const { exact, numeric } = await routes(BELOW_25, expr);
+      expect(exact).toEqual([expected, expected]);
+      expect(numeric).toEqual([expected, expected]);
+    }
+  );
+
+  // `IsSame(y, 5)` compares the name `y`, so it is false when `y` holds 5.
+  test.each([
+    ['a number', 'False', (x: MathJsonExpression) => x],
+    ['a list', '[False]', (x: MathJsonExpression) => ['List', x]],
+  ] as [string, string, Operation][])(
+    'a condition that reads a name as syntax, beside %s',
+    async (_name, expected, wrap) => {
+      const ce = new ComputeEngine();
+      ce.assign('y', 5);
+      const selection: MathJsonExpression = [
+        'Which',
+        ['IsSame', 'y', 5],
+        0,
+        'True',
+        R(1, 3),
+      ];
+      const e = ce.box(['Less', selection, wrap(R(1, 3))]);
+      expect(e.evaluate().toString()).toBe(expected);
+      expect(e.N().toString()).toBe(expected);
+    }
+  );
+
+  test('a condition that reads a name as syntax, beside a number larger than a double', () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', 5);
+    const large: MathJsonExpression = ['Power', 10, 400];
+    const e = ce.box([
+      'Less',
+      ['Which', ['IsSame', 'y', 6], 0, 'True', ['Subtract', large, R(1, 3)]],
+      large,
+    ]);
+    expect(e.evaluate().toString()).toBe('True');
+    expect(e.N().toString()).toBe('True');
+  });
+
+  // The cells of a long list are computed when they are read.
+  test.each([
+    ['Any', ['If', ['Any', ['List', 'True']], 'x', 0]],
+    ['Numerator', ['Divide', ['Numerator', 'x'], ['Denominator', 'x']]],
+    ['Expand', ['Expand', 'x']],
+    ['If', ['If', 'True', 'x', 0]],
+  ] as [string, MathJsonExpression][])(
+    'a cell read after an assignment has the value from before it: %s',
+    (_name, operand) => {
+      const ce = new ComputeEngine();
+      ce.assign('x', ce.box(BELOW_25).evaluate());
+      const list = ce.box(['Less', operand, ['Range', 20, 200000]]).N();
+      ce.assign('x', 99);
+      expect(list.at(6)!.evaluate().toString()).toBe('True');
+    }
+  );
+
+  /** `(25! + 1)/24!`: just above 25, and 25 at 21 digits. */
+  const ABOVE_25: MathJsonExpression = [
+    'Divide',
+    ['Add', ['Factorial', 25], 1],
+    ['Factorial', 24],
+  ];
+
+  test.each([
+    ['the other branch is 0', 0, BELOW_25, 'True'],
+    ['the other branch rounds to the same number', BELOW_25, ABOVE_25, 'False'],
+  ] as [string, MathJsonExpression, MathJsonExpression, string][])(
+    'a cell of a selection whose condition reads a name as syntax: %s',
+    (_name, other, selected, expected) => {
+      const ce = new ComputeEngine();
+      ce.assign('y', 5);
+      const selection: MathJsonExpression = [
+        'Which',
+        ['IsSame', 'y', 5],
+        other,
+        'True',
+        selected,
+      ];
+      const list = ce.box(['Less', selection, ['Range', 20, 200000]]).N();
+      ce.assign('y', 6);
+      expect(list.at(6)!.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  test('a cell of a user function of a held variable, read after an assignment', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', 'z', 'z']));
+    ce.assign('x', ce.box(BELOW_25).evaluate());
+    const range: MathJsonExpression = ['Range', 20, 200000];
+    const list = ce.box(['Less', range, ['Expand', ['h', 'x']]]).N();
+    ce.assign('x', ce.box(ABOVE_25).evaluate());
+    expect(list.at(6)!.evaluate().toString()).toBe('False');
+  });
+
+  test('a user function with a value larger than a double, beside a list', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', ['Subtract', 'z', R(1, 3)], 'z']));
+    const large: MathJsonExpression = ['Power', 10, 400];
+    const e = ce.box(['Less', ['h', large], ['List', large]]);
+    expect(e.evaluate().toString()).toBe('[True]');
+    expect(e.N().toString()).toBe('[True]');
+  });
+
+  test('an undecided comparison of a selection keeps its exact number', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Less', ['If', 'True', 'z'], R(2, 3)]);
+    expect(e.N().toString()).toBe('z < 2/3');
+    expect(
+      ce
+        .box(['Less', 'z', R(2, 3)])
+        .N()
+        .toString()
+    ).toBe('z < 2/3');
+  });
+
+  test('an effect in a selection with no final branch runs once', () => {
+    const ce = new ComputeEngine();
+    ce.assign('k', 0);
+    const arm: MathJsonExpression = [
+      'Block',
+      ['Assign', 'k', ['Add', 'k', 1]],
+      BELOW_25,
+    ];
+    ce.box(['Less', ['If', 'True', arm], 25]).N();
+    expect(ce.box('k').evaluate().toString()).toBe('1');
+  });
+
   // The scalar has its exact value in each cell of a list that the operand
   // with the assignment gives.
   const LIST: MathJsonExpression = ['List', 25, 3];
@@ -694,6 +864,289 @@ describe('a function body that assigns a variable of its argument', () => {
       expect(ce.box('a').value!.toString()).toBe(String(after));
     }
   );
+});
+
+describe('a search next to an element (CE-4721)', () => {
+  const engine = () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', ce.box(BELOW_25));
+    return ce;
+  };
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    const x: MathJsonExpression = [
+      'Divide',
+      ['Subtract', ['Factorial', 25], 1],
+      ['Factorial', 24],
+    ];
+    const e = ce.box(['Element', x, ['Set', 25, 3]]);
+    expect(e.evaluate().toString()).toBe('False');
+    expect(e.N().toString()).toBe('False');
+  });
+
+  const EPS: MathJsonExpression = ['Power', 10, -30];
+  const ONE: MathJsonExpression = [
+    'Add',
+    ['Power', ['Sin', 1], 2],
+    ['Power', ['Cos', 1], 2],
+  ];
+  const cases: [MathJsonExpression, string][] = [
+    [['Element', BELOW_25, ['List', 25, 3]], 'False'],
+    [['Element', 'x', ['Set', 25, 3]], 'False'],
+    [['Element', 'x', ['List', 25, 3]], 'False'],
+    [['NotElement', BELOW_25, ['Set', 25, 3]], 'True'],
+    [['NotElement', 'x', ['List', 25, 3]], 'True'],
+    // The approximated operand is an element
+    [['Element', 25, ['Set', 'x', 3]], 'False'],
+    [['Element', 'x', ['Set', 'x', 3]], 'True'],
+    [['Element', ['Tuple', 'x', 3], ['Set', ['Tuple', 25, 3]]], 'False'],
+    [['Element', 'x', ['Range', 1, 30]], 'False'],
+    [['Element', 'x', ['Interval', 25, 30]], 'False'],
+    [['Element', 'x', ['Interval', 20, ['Open', 25]]], 'True'],
+    [['Element', ['Subtract', 'Pi', EPS], ['Interval', 'Pi', 4]], 'False'],
+    [['Element', 'x', 'Integers'], 'False'],
+    [['Element', 'x', ['SetMinus', 'RealNumbers', ['Set', 25]]], 'True'],
+    [['Contains', ['List', 25, 3], 'x'], 'False'],
+    [['IndexOf', ['List', 25, 3], 'x'], '0'],
+    [['IndexOf', ['List', 'x', 25], 25], '2'],
+    [['Count', ['List', 25, 'x', 'x'], 'x'], '2'],
+    [['Count', ['List', 25, ['List', 'x']], 'x', 2], '1'],
+    [['If', ['Element', 'x', ['Set', 25]], 1, 2], '2'],
+    [['f', 'x'], 'False'],
+    // In a statement that is not the last one
+    [['g', 'x'], '2'],
+    // A float has no exact value
+    [['Element', 0.1, ['Set', R(1, 10)]], 'True'],
+    [['Element', ['Multiply', R(1, 49), 49], ['Set', 1]], 'True'],
+    [['h', 'x'], '2'],
+    // The float of `3t` is not `1`
+    [['Element', ['Multiply', 3, 't'], ['Set', 1, 2]], 'True'],
+    [['Element', ['Add', 't', 't'], ['List', R(2, 3)]], 'True'],
+    [['Contains', ['List', 1, 2], ['Multiply', 3, 't']], 'True'],
+    [['IndexOf', ['List', 2, 1], ['Multiply', 3, 't']], '2'],
+    [['Count', ['List', 1, 2], ['Multiply', 3, 't']], '1'],
+    [['IndexOf', ['Range', 1, 3], ['Multiply', 3, 't']], '1'],
+    [['Count', ['Range', 0, 1, R(1, 3)], ['Add', 't', 't']], '1'],
+    [
+      [
+        'IndexOf',
+        ['Map', ['Function', ['Divide', 'k', 3], 'k'], ['Range', 1, 5]],
+        ['Add', 't', 't'],
+      ],
+      '2',
+    ],
+    // The other element is not a number
+    [
+      ['Element', 'x', ['List', 25, ['Function', ['Add', 'k', 1], 'k']]],
+      'False',
+    ],
+    [
+      ['Element', ['Tuple', ['Multiply', 3, 't'], 2], ['Set', ['Tuple', 1, 2]]],
+      'True',
+    ],
+  ];
+  test.each(cases)('%j is %s', async (expr, expected) => {
+    const ce = engine();
+    ce.assign('f', ce.box(['Function', ['Element', 'p', ['Set', 25]], 'p']));
+    ce.assign(
+      'g',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 't', "'boolean'"],
+          ['Assign', 't', ['Element', 'p', ['Set', 25]]],
+          ['If', 't', 1, 2],
+        ],
+        'p',
+      ])
+    );
+    ce.assign(
+      'h',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 'b', "'boolean'"],
+          ['Assign', 'b', ['Element', 25, ['Set', 'p']]],
+          ['If', 'b', 1, 2],
+        ],
+        'p',
+      ])
+    );
+    ce.assign('t', ce.box(R(1, 3)));
+    const e = ce.box(expr);
+    expect([
+      e.evaluate().toString(),
+      e.N().toString(),
+      (await e.evaluateAsync({ numericApproximation: true })).toString(),
+    ]).toEqual([expected, expected, expected]);
+  });
+
+  // The numeric value of `tanh(100)` is the machine number 1 (CE-4729).
+  const rounding = new ComputeEngine();
+  rounding.declare('q', 'real');
+  rounding.assign('q', 100);
+  test.each([
+    [['Element', ['Tanh', 'q'], ['Set', 1, 3]], 'False'],
+    [['Element', ['Tanh', 100], ['Set', 1, 3]], 'False'],
+    [['Element', ['Tanh', 'q'], ['Interval', 1, 2]], 'False'],
+    [['Element', 1, ['Set', ['Tanh', 'q']]], 'False'],
+    [['Element', 1, ['Interval', 0, ['Tanh', 'q']]], 'False'],
+    [['Contains', ['List', 1], ['Tanh', 'q']], 'False'],
+    [['IndexOf', ['List', 1], ['Tanh', 'q']], '0'],
+    [['Count', ['List', 1, 1], ['Tanh', 'q']], '0'],
+    [['Element', ['Multiply', 2, 'q'], ['Set', 200]], 'True'],
+    [['Element', ['Multiply', 2, 'q'], ['Range', 1, 300]], 'True'],
+    // A list that is the argument of a function, read before the last statement
+    [
+      [
+        [
+          'Function',
+          [
+            'Block',
+            ['Declare', 't', "'boolean'"],
+            ['Assign', 't', ['Contains', 'p', 1]],
+            ['If', 't', 1, 2],
+          ],
+          'p',
+        ],
+        ['List', ['Tanh', 'q'], 3],
+      ],
+      '2',
+    ],
+  ] as [MathJsonExpression, string][])(
+    'a value that is rounded to a whole number: %j is %s',
+    (expr, expected) => {
+      const e = rounding.box(expr);
+      expect(e.evaluate().toString()).toBe(expected);
+      expect(e.N().toString()).toBe(expected);
+    }
+  );
+
+  test('an undecided exact search between constants keeps the approximation', () => {
+    const e = engine().box(['Element', ONE, 'Integers']);
+    expect(e.evaluate().operator).toBe('Element');
+    expect(e.N().toString()).toBe('True');
+  });
+
+  test.each([
+    [['IndexOf', ['List', 1, 2], ONE], '1'],
+    [['IndexOf', ['List', 2, ONE], 1], '2'],
+    [['Count', ['List', 1, 2], ONE], '1'],
+    [['Contains', ['List', 1, 2], ONE], 'True'],
+    [['Element', ONE, ['List', 1, 2]], 'True'],
+    [['IndexOf', ['Range', 1, 2], ONE], '1'],
+    [['Count', ['Range', 1, 2000], ONE], '1'],
+    // The two constants differ
+    [['IndexOf', ['Range', 1, 2], ['Add', ONE, EPS]], '0'],
+    [['Contains', ['List', 1, 2], ['Add', ONE, EPS]], 'False'],
+  ] as [MathJsonExpression, string][])(
+    'a constant that is equal to an element is found: %j is %s',
+    (expr, expected) => {
+      expect(engine().box(expr).N().toString()).toBe(expected);
+    }
+  );
+
+  test('the operands are not evaluated exactly far from a jump', () => {
+    // The exact value of the iteration has more than 10⁵ digits.
+    const ce = new ComputeEngine();
+    const value: MathJsonExpression = [
+      'Reduce',
+      ['Range', 1, 40],
+      [
+        'Function',
+        ['Multiply', R(39, 10), 'a', ['Subtract', 1, 'a']],
+        'a',
+        'b',
+      ],
+      R(1, 3),
+    ];
+    const set: MathJsonExpression = ['SetMinus', 'RealNumbers', ['Set', 0]];
+    expect(ce.box(['Element', value, set]).N().toString()).toBe('True');
+    expect(
+      ce
+        .box(['Element', value, ['Set', 5]])
+        .N()
+        .toString()
+    ).toBe('False');
+    const nearOne: MathJsonExpression = [
+      'Add',
+      1,
+      ['Multiply', ['Power', 10, -12], value],
+    ];
+    expect(ce.box(['Element', nearOne, 'RealNumbers']).N().toString()).toBe(
+      'True'
+    );
+  });
+
+  test.each([
+    ['Element', (v, xs) => ['Element', v, xs], 'False'],
+    ['NotElement', (v, xs) => ['NotElement', v, xs], 'True'],
+    ['Contains', (v, xs) => ['Contains', xs, v], 'False'],
+  ] as [
+    string,
+    (v: MathJsonExpression, xs: MathJsonExpression) => MathJsonExpression,
+    string,
+  ][])('%s stays undecided with an unknown', (name, op, expected) => {
+    const ce = engine();
+    ce.declare('q', 'number');
+    const v: MathJsonExpression = ['Add', 1, EPS];
+    const e = ce.box(op(v, ['Set', 1, 'q'])).N();
+    expect(e.operator).toBe(name);
+    // The approximated element is in the collection
+    const reversed = ce.box(op(1, ['Set', v, 'q'])).N();
+    expect(reversed.operator).toBe(name);
+    ce.assign('q', 7);
+    expect(e.N().toString()).toBe(expected);
+    expect(reversed.N().toString()).toBe(expected);
+  });
+
+  test('a predicate with an effect is not applied again', () => {
+    const calls = (set: (filter: MathJsonExpression) => MathJsonExpression) => {
+      const ce = new ComputeEngine();
+      let n = 0;
+      ce.declare('keep', {
+        signature: '(number) -> boolean',
+        pure: false,
+        evaluate: () => {
+          n += 1;
+          return ce.True;
+        },
+      });
+      const e = ce.box([
+        'Element',
+        0.5,
+        set(['Filter', ['Range', 0.5, 'PositiveInfinity'], 'keep']),
+      ]);
+      e.evaluate();
+      const exact = n;
+      n = 0;
+      e.N();
+      return [exact, n];
+    };
+    const [exact, numeric] = calls((f) => ['SetMinus', 'RealNumbers', f]);
+    expect(exact).toBeGreaterThan(0);
+    expect(numeric).toBe(exact);
+  });
+
+  test('an operand with an effect is evaluated once', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.box(R(1, 3));
+      },
+    });
+    const third = ['Divide', ['tick'], 1] as MathJsonExpression;
+    const e = ce.box(['Element', R(1, 3), ['List', third, 25]]);
+    expect(e.N().toString()).toBe('True');
+    expect(calls).toBe(1);
+  });
 });
 
 test('GCD of many operands is linear in their number', () => {

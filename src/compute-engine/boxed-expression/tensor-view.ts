@@ -30,7 +30,10 @@ import { Complex } from 'complex.js';
 
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
-import { collectionElementType } from '../../common/type/utils.js';
+import {
+  collectionElementType,
+  resolveTypeAlias,
+} from '../../common/type/utils.js';
 import type { Type } from '../../common/type/types.js';
 import {
   complexCellExpression,
@@ -282,6 +285,80 @@ export function lazyMatrixAsList(x: Expression): Expression | undefined {
   return lazyCollectionAsList(x);
 }
 
+/** Whether a value of type `t` can be a number: `t` is not known, holds the
+ * numbers (`any`, `value`), or is a union with a number arm, whatever its
+ * other arms are. */
+export function mayHoldNumber(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (r === 'never' || r === 'error') return false;
+  if (r === 'unknown' || isSubtype(r, 'number') || isSubtype('number', r))
+    return true;
+  if (typeof r === 'string') return false;
+  if (r.kind === 'broadcastable') return mayHoldNumber(r.elements);
+  return r.kind === 'union' && r.types.some(mayHoldNumber);
+}
+
+/** Whether a value of type `t` can be a list: `t` is a list, is not known, or
+ * is a union with a list arm. */
+export function mayHoldList(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (r === 'never' || r === 'error') return false;
+  if (r === 'unknown' || isSubtype(r, 'list') || isSubtype('list<number>', r))
+    return true;
+  if (typeof r === 'string') return false;
+  return (
+    r.kind === 'broadcastable' ||
+    (r.kind === 'union' && r.types.some(mayHoldList))
+  );
+}
+
+/** Whether the element `x` of a list can be a row of a matrix: a `List`
+ * literal, or a value whose type can hold a list of numbers or of lists. A list
+ * of points or of strings is not such a row. */
+export function mayBeRowOfNumbers(x: Expression): boolean {
+  if (isFunction(x, 'List')) return true;
+  const t = resolveTypeAlias(x.type.type);
+  if (!mayHoldList(t)) return false;
+  if (typeof t === 'string' || t.kind !== 'list') return true;
+  return mayHoldNumber(t.elements) || mayHoldList(t.elements);
+}
+
+/**
+ * The rank of the `List` literal `x`, when its elements can all be rows and one
+ * of them is a list by its type or is a `List` literal: 2 for `[v, v]` with
+ * `v: list<number>`, 3 with `v: matrix`. A row whose type does not give its
+ * rank (`list`) counts as a vector. `undefined` for any other list, such as a
+ * list of numbers.
+ *
+ * This reads the type of the first element only, unless that element can be a
+ * row.
+ */
+export function rankFromRowTypes(x: Expression): number | undefined {
+  if (!isFunction(x, 'List') || x.nops === 0) return undefined;
+  if (x._numericStore !== undefined) return undefined;
+  if (!x.ops.every(mayBeRowOfNumbers)) return undefined;
+  const row = x.ops.find(
+    (op) => isFunction(op, 'List') || !mayHoldNumber(op.type.type)
+  );
+  if (row === undefined) return undefined;
+  const rowRank =
+    candidateShape(row)?.length ?? numericListRank(row.type.type) ?? 1;
+  return 1 + Math.max(rowRank, 1);
+}
+
+/** The `List` literal at the end of the chain of first elements of `x` that
+ * `candidateShape()` follows. */
+function innermostFirstList(x: Expression): Expression {
+  let cur = x;
+  while (
+    isFunction(cur, 'List') &&
+    cur._numericStore === undefined &&
+    isFunction(cur.ops[0], 'List')
+  )
+    cur = cur.ops[0];
+  return cur;
+}
+
 /** The rank of a list type whose cells are numbers: 0 for a number, the
  * number of axes of a tensor type, and one more than the rank of the
  * elements for a plain list. `undefined` for any other type. */
@@ -382,7 +459,8 @@ export function lazyCollectionAsList(x: Expression): Expression | undefined {
  * `false`: it stays the product of each entry.
  *
  * O(rank) for each factor (`candidateShape()`), so a hot dispatch site may
- * call it.
+ * call it. A factor whose rows are not written as lists (`[v, v]`) also costs
+ * one type read for each row.
  */
 export function isMatrixProductOfValues(
   xs: ReadonlyArray<Expression>
@@ -421,9 +499,11 @@ export function isMatrixProductOfValues(
     }
     tensors += 1;
     // A list whose rows are lazy collections (`[reverse(r) for r in M]`) has
-    // the rank of the same rows written as lists.
+    // the rank of the same rows written as lists. So does a list whose rows
+    // are lists by their type (`[v, v]` with `v: list<number>`).
     const rank =
-      shape.length === 1 ? (listOfLazyRowsRank(v) ?? 1) : shape.length;
+      (shape.length === 1 ? listOfLazyRowsRank(v) : undefined) ??
+      shape.length - 1 + (rankFromRowTypes(innermostFirstList(v)) ?? 1);
     if (rank >= 2) matrix = true;
     if (rank < 3) belowRank3 = true;
   }

@@ -43,6 +43,7 @@ import type {
   Expression,
   IComputeEngine,
   OperatorDefinition,
+  Scope,
 } from './global-types.js';
 
 import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
@@ -59,7 +60,12 @@ import {
   isMoreSpecific,
   triStateSelect,
 } from './boxed-expression/overload.js';
-import { callVariables } from './call-variables.js';
+import { beginCallVariables, callVariables } from './call-variables.js';
+import {
+  beginBindCall,
+  endBindCall,
+} from './boxed-expression/pending-values.js';
+import { rewriteWithBinders } from './boxed-expression/binders.js';
 import { endCallVariables } from './boxed-expression/ambient-chain.js';
 import { carryLazyViewContexts } from './boxed-expression/lazy-view-context.js';
 import { hasValueComponent } from './boxed-expression/value-membership.js';
@@ -1783,18 +1789,58 @@ function selectAndApply(
   }
   const choice = selectClause(ce, id, clauses, ops, options, hold, attrs);
   if (choice.kind === 'answer') return choice.value;
-  return leavingBindScope(
-    ce,
+  const application = (): Expression | undefined =>
     apply(
       choice.literal,
       choice.ops,
       choice.options,
       'bubble',
       choice.declined
-    ),
-    choice,
-    options.expression
-  );
+    );
+  if (choice.options.bindParameters === undefined) return application();
+  enterBindScope(ce, choice, options.expression);
+  let value: Expression | undefined;
+  beginBindCall();
+  try {
+    value = application();
+  } finally {
+    endBindCall();
+  }
+  return leavingBindScope(ce, value, choice, options.expression);
+}
+
+/** True when `value` holds a free symbol that has a name of `bindings` and
+ * another definition. */
+function holdsOtherVariable(
+  value: Expression,
+  bindings: Scope['bindings']
+): boolean {
+  let found = false;
+  rewriteWithBinders(value, (sym, shadowed) => {
+    const binding = bindings.get(sym.symbol);
+    if (
+      isValueDef(binding) &&
+      !shadowed?.has(sym.symbol) &&
+      sym.valueDefinition !== binding.value
+    )
+      found = true;
+    return sym;
+  });
+  return found;
+}
+
+/** Record the variables that the call `call` binds before its body runs
+ * (`beginCallVariables()`). Must run in the frame of the call. */
+function enterBindScope(
+  ce: IComputeEngine,
+  choice: ClauseChoice & { kind: 'apply' },
+  call: Expression | undefined
+): void {
+  if (
+    choice.options.bindParameters !== undefined &&
+    call?.localScope !== undefined
+  )
+    beginCallVariables(ce, call.localScope.bindings);
 }
 
 /**
@@ -1870,9 +1916,12 @@ function leavingBindScope(
   carryLazyViewContexts(value, rebound);
   // A value that reads none of these variables stays as it is. One that still
   // names a variable is a value where the substitution would capture a name.
+  // A value that already held the symbol of the caller has terms that combine
+  // now: the `2w` of a cell (`storedOutsideCalls()`) and the `2w` of a `D`.
   if (
     substituted === value &&
-    !parameters.some(({ name }) => rebound.has(name))
+    !parameters.some(({ name }) => rebound.has(name)) &&
+    !holdsOtherVariable(value, callNames)
   )
     return rebound;
   return ce._inScope(around, () =>
@@ -1928,13 +1977,23 @@ async function selectAndApplyAwaiting(
   }
   const choice = selectClause(ce, id, clauses, ops, options, hold, attrs);
   if (choice.kind === 'answer') return choice.value;
-  const value = await apply(
-    choice.literal,
-    choice.ops,
-    { ...evaluation, ...choice.options, awaitStatements: true },
-    'bubble',
-    choice.declined
+  ce.withEvaluationContext(evaluation, () =>
+    enterBindScope(ce, choice, options.expression)
   );
+  const isBindCall = choice.options.bindParameters !== undefined;
+  let value: Expression | undefined;
+  if (isBindCall) beginBindCall();
+  try {
+    value = await apply(
+      choice.literal,
+      choice.ops,
+      { ...evaluation, ...choice.options, awaitStatements: true },
+      'bubble',
+      choice.declined
+    );
+  } finally {
+    if (isBindCall) endBindCall();
+  }
   return ce.withEvaluationContext(evaluation, () =>
     leavingBindScope(ce, value, choice, options.expression)
   );

@@ -603,34 +603,39 @@ describe('Map fusion — a scope-writing body is NOT lowered', () => {
 });
 
 describe('Map fusion — level-failure semantics per route (R3)', () => {
-  // A level fails when the strict-mode input gate fires or the level's own
-  // application produces an invalid value that is not an error. A level whose
-  // application produces an `Error` value does not fail: the error is the
-  // element's value, as on the general route
-  // (`collection-of-missing-elements.test.ts`, the `ToUpperCase` rows). No
+  // A level fails when its application, or the general route for a row that
+  // holds an error, gives no value. A level whose application produces an
+  // `Error` value does not fail: the error is the element's value, as on the
+  // general route (`collection-of-missing-elements.test.ts`, the `ToUpperCase` rows). No
   // lowerable stack reachable from the public surface fails this way, so the
   // mechanism is pinned directly on the runner.
   const ce = new ComputeEngine();
 
   const spineOf = () => lowerMapSpine(ce.box(WITNESS as any).evaluate())!;
-  /** An invalid element: the strict-mode input gate declines on it, exactly as
-   * `makeLambda` step 2 does.
+  /** An invalid element: the runner gives its row to the general route, which
+   * gives no value here (`noValue`).
    *
    * It has to be invalid WITHOUT yielding an error to bubble — `errorValue`
    * does not descend into collection values, so a list with an invalid element
-   * is exactly that case, and it is the one `invoke`'s strict gate exists for.
+   * is exactly that case.
    * An element that DOES carry an error (`Sqrt(1, 2, 3)`) takes the
    * error-propagation route instead, on both the fused and the general path —
    * see the "Error elements" block below. */
   const invalid = () => ce.box(['List', 1, ['Sqrt', 1, 2, 3]]);
+  const noValue = () => undefined;
 
   test('marker mode substitutes the FAILING level marker and continues', () => {
     const spine = spineOf();
     const failed: any[] = [];
-    const run = makeSpineRunner(ce, spine, (levelExpr) => {
-      failed.push(levelExpr);
-      return ce.NaN;
-    });
+    const run = makeSpineRunner(
+      ce,
+      spine,
+      (levelExpr) => {
+        failed.push(levelExpr);
+        return ce.NaN;
+      },
+      noValue
+    );
     const v = run([invalid()]);
     // Only the innermost level failed; the marker then flowed through the two
     // remaining levels as an ordinary element value.
@@ -641,7 +646,7 @@ describe('Map fusion — level-failure semantics per route (R3)', () => {
   });
 
   test('undefined mode short-circuits the whole access', () => {
-    const run = makeSpineRunner(ce, spineOf(), () => undefined);
+    const run = makeSpineRunner(ce, spineOf(), () => undefined, noValue);
     expect(run([invalid()])).toBeUndefined();
     // A well-formed row is unaffected in either mode.
     expect(run([ce.box(0)])?.re).toBe(EXPECTED[0]);

@@ -15,19 +15,23 @@ import {
 } from './abstract-boxed-expression.js';
 
 import { Product } from './arithmetic-mul-div.js';
-import { getPolynomialCoefficients, polynomialDegree } from './polynomials.js';
+import {
+  polynomialDegree,
+  reducedPolynomialCoefficients,
+} from './polynomials.js';
 
 import { findUnivariateRoots } from './solve.js';
 
 import { implicitCompile } from '../implicit-compile.js';
 import { _setCompile } from './stochastic-equal.js';
 
-import { validateArguments } from './validate.js';
+import { failedDictionaryCouldFit, validateArguments } from './validate.js';
 import { declaredArgumentUndecided } from './boxed-function.js';
 import { foldReplacedValue } from './replaced-formula.js';
 import {
   _setDeclaredArgumentUndecided,
   _setFoldReplacedValue,
+  _setFailedDictionaryCouldFit,
   _setValidateArguments,
   functionWithReachableNames,
   namesReadIn,
@@ -59,10 +63,11 @@ _setProduct(Product);
 _setCompile(
   (expr) => implicitCompile(expr.engine, expr, 'stochastic-equal') ?? {}
 );
-_setGetPolynomialCoefficients(getPolynomialCoefficients);
+_setGetPolynomialCoefficients(reducedPolynomialCoefficients);
 _setGetPolynomialDegree(polynomialDegree);
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);
+_setFailedDictionaryCouldFit(failedDictionaryCouldFit);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);

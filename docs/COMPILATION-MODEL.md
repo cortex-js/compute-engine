@@ -252,14 +252,27 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): a sum of two units of the same scale has
   the unit of the first term: `print(1 kg*m/s^2 + 1 N)` prints `2 kg⋅m/s^2`, and
   the interpreter, which orders the terms, prints `2 N`.
-- structured Epsil program (crafted): `print((1..110) + q - q)`, a sum whose
-  terms cancel, prints every element, and the interpreter prints only the two
-  ends.
 - structured Epsil program (plausible): with `let xs = listFrom(1..110)`,
   `print(xs - mean(xs))` prints all 110 elements, and the interpreter prints
   only the ends, because an element of the result is an exact fraction or root
   and the program holds doubles. The same applies to `xs / 3`, `sin(xs)` and
-  `sqrt(xs)`. `print(listFrom(xs - mean(xs)))` prints every element in both.
+  `sqrt(xs)`, and to `v / mean(v)` in a function that receives `xs`.
+  `print(listFrom(xs - mean(xs)))` prints every element in both.
+- structured Epsil program (crafted): with `let xs = listFrom(1..110)`,
+  `print(xs * (0.5 + 1i) / 2)`, a list of complex numbers divided by an integer,
+  prints every element, and the interpreter prints only the two ends.
+- structured Epsil program (crafted): with `function show(xs) { print(xs) }`,
+  `show` prints every element of a list, and the interpreter prints only the two
+  ends, for the result of a function `app(f, x) { f(x) }` that the program calls
+  both with `abs` and with a function of its own; of `app(abs, app(abs, 1..110))`;
+  of `12 |> mk(3)` with `function mk(m) { n => map(k => k + m, 1..n) }`; and of
+  `let y = mk(3)(12)` when `mk` assigns `m`. The opposite difference exists for
+  `let y = 1..110 |> abs(_) |> abs`. `show(listFrom(…))` prints every element in
+  both.
+- structured Epsil program (crafted): with
+  `let y = 11..14 |> map(n => map(k => k + 1, map(k => k + 2, 1..14)))` and
+  `let z = y[2]`, `print(z)` prints every element, and the interpreter prints
+  only the two ends. The rows do not use the parameter `n`.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
@@ -275,10 +288,52 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): `groupBy(["1", "b"], x => [numberFrom(x)])`
   throws the error of `numberFrom("b")`, and the interpreter writes the error in
   the text of the key.
+- structured Epsil program (crafted): `append("ab", numberFrom("bad"))` puts the
+  error in the list, where the interpreter gives the error.
+- structured Epsil program (crafted): `print(append(append(s, "c"), "d"))` with a
+  string `s` of 12 letters prints every element, and the interpreter prints the
+  first five, `...` and the last five. The same applies to
+  `join(join(s, ["c"]), ["d"])`, and to `append(s, "c")` in a function whose
+  parameter `s` has no type. The value is the same.
+- structured Epsil program (crafted): `join("ab", set("x"))` gives the list
+  `["a","b",Set("x")]`, and the interpreter gives a set of the three characters.
+- structured Epsil program (crafted): a pattern that repeats a name matches two
+  lists that hold the same error. With
+  `function f(xs, ys) { match (xs, ys) { (a, a) => "same"; _ => "other" } }`,
+  `f([numberFrom("bad")], [numberFrom("bad")])` is `"same"`, and the interpreter
+  gives `"other"`.
+- structured Epsil program (crafted): a tuple or a dictionary that holds `NaN` is
+  equal to itself when it is the same value: with `let t = (NaN, 1)`, `t == t` is
+  `true`, and the interpreter gives `False`. A list of numbers is not.
+- structured Epsil program (crafted): `filter("ab", c => c == numberFrom("bad"))`
+  is a list of two errors, as in the interpreter, but its comparison with `"ab"`
+  is also a list of two errors, where the interpreter gives `False`.
 - structured Epsil program (crafted): `groupBy([1, 2], x => [i for i in 1..12])`
   has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
   key of a lazy list of more than ten elements:
   `"[1,2,3,4,5,...,8,9,10,11,12]"`.
+- structured Epsil program (crafted): `a[1] += v` with `a` an array and `v` an
+  expression that assigns `a`: `a` holds the first array after the statement,
+  and in the interpreter it holds the new value. The same applies to
+  `m[1][1] += v` with an array on the path and `v` an expression that assigns
+  `m`. Neither has this difference as the last statement of a body.
+- structured Epsil program (crafted): `s[i] += v` with an index that changes
+  `s`. `let s = [1, 2]; s[do { s[2] = 20; 1 }] += 5; s` gives `[6, 2]`, and the
+  interpreter, which reads `s` after the index, gives `[6, 20]`.
+- structured Epsil program (crafted): an index that replaces a row of an array.
+  With `let r = arrayFrom([1], "any")`, `let m = arrayFrom([r], "any")` and
+  `reset(m)` a function that assigns another array to `m[1]` and gives 1,
+  `m[1, reset(m)] = 9` stores 9 in the new row, and the interpreter stores it
+  in `r`: the compiled code computes all the indices before it reads the row.
+- structured Epsil program (crafted): `print` or a comparison of nested lists
+  whose elements have an effect and are more than `ce.maxCollectionSize` in
+  total. With `t` a function that counts its calls,
+  `map(i => map(t, 1..150), 1..150) == [1]` calls `t` 22500 times, and the
+  interpreter, which stops the listing at the limit, 9750 times.
+- structured Epsil program (crafted): an array inside a tuple of a list literal.
+  With `let a = arrayFrom([1, 2], "any")` and `let m = [(a, 0)]`,
+  `m[1][1][1] = 9` stores 9 in the array, and the interpreter gives the error
+  `incompatible-type`.
 - structured Epsil program (crafted): a function that changes an element of an
   array which its own recursive call returns, in a list with a `map` that reads
   the array. With `let rows = [arrayFrom([1, 2], "number")]`,
@@ -2525,9 +2580,24 @@ changes the same state in the meantime. With `t` a function that counts its
 calls, `[map(t, [1, 2]), t(9)]` declines, and
 `[listFrom(map(t, [1, 2])), t(9)]` compiles.
 
-For a call or for `print`, the interpreter can skip a view longer than
-`ce.maxCollectionSize` (10,000 by default). If computing the elements has
-an effect, the compiler needs an upper bound on the length. For example,
+The interpreter evaluates an expression that gives the function of a `map`, a
+`filter`, a `scan`, a `flatMap`, a `tabulate`, a `takeWhile`, a `dropWhile`, a
+`reduce`, a `fold`, a `maxBy`, a `minBy`, an `any` or an `all` again for each
+element, and the compiled program would evaluate it once. `checkViewEffects()`
+declines when the number of evaluations can change a result: the evaluation
+prints, draws a random number or changes a variable, makes a function that
+changes a variable which is new at each call, or reads a variable that the
+function changes (`map(if n > 0 { f } else { g }, xs)`, where `f` changes `n`).
+With `function acc() { let s = 0; k => do { s = s + k; s } }`,
+`map(acc(), [1, 2])` declines, and `listFrom(…)` around it does not help.
+`map(x => acc()(x), [1, 2])` compiles and gives the interpreter's value,
+`[1, 2]`. After `let g = acc()`, `map(g, [1, 2])` compiles too, and gives
+`[1, 3]` in both.
+
+For a call, for `print`, or for a comparison, the interpreter does not list a
+view longer than `ce.maxCollectionSize` (10,000 by default). If computing the
+elements has an effect, the compiler needs an upper bound on the length. For
+example,
 `print(map(t, linspace(0, 1, 10001)))` declines, as does
 `print(map(t, 1..k))` when the program changes `k`. To run the callback
 for every element, write `print(listFrom(map(t, 1..k)))`.
@@ -2544,6 +2614,45 @@ A compiled program cannot report it: the program declines when the statement
 calls a function whose last expression can be an error, and otherwise throws
 the error when it occurs. The error of the last statement is the result of
 the program.
+
+A call with an argument that is an error has that error as its value, and does
+not run: with `function f(s) { print("in"); 3 }`, `f(numberFrom("bad"))` is the
+error and prints nothing. All the arguments are computed first, and the first
+error is the value. The same rule applies to a constructor, a pipe, `print`,
+`==`, `!=` and the other functions of the runtime, except `isError` and the
+functions that make a collection of their arguments (`append`, `set`). An `if`,
+a `while` and a `for` with an error as the condition or the domain have that
+error, and `and` and `or` give it unless another operand decides the result.
+`machineErrors()` finds the operands that can be an error, and only those get a
+test. When a collection can hold an error, a function used as a callback tests
+its parameters. Arithmetic, the comparisons of order, the functions of one
+number, `implies`, `nand` and `nor` have no test: they throw for an error.
+
+A function of the runtime that compares the elements of a list, or that calls a
+predicate on them, does not take an error for another element. `contains`, `in`,
+`any`, `all`, `==` and `!=` give the answer that a valid element decides, as in
+the interpreter (`contains([numberFrom("bad"), 2], 2)` is `true`), and otherwise
+throw the error. `indexOf`, `indexWhere`, `count` of a value, `unique`, `tally`,
+`dedup`, `union`, `intersection`, `sort`, `minBy` and `maxBy` throw it too.
+`machineErrors()` does not follow such an error, so an operand after it cannot
+decide: `contains([numberFrom("bad"), 2], 5) or true` throws, where the
+interpreter gives `True`. `find`, `max`, `min` and `median` have the error as
+their value. For `filter`, `takeWhile`, `dropWhile` and `chunkBy`, an error of
+the callback is an element of the result:
+`length(filter([1, 9], x => x == numberFrom("bad")))` is 2.
+
+An assignment to an element (`b.xs[1] = 9`, `m[1][1] += 9`) whose target does
+not start with a variable, or meets an array on its path, stores a cell of an
+array in place. When the last collection of the path is a list, a dictionary or
+another value, the compiled program throws `immutable-value-assignment`, where
+the interpreter gives that error. The array is found before the value is
+computed. In an assignment to a tuple of targets, the objects and the indices of
+all the targets are computed before the values, as in the interpreter.
+
+The value of `a[1] += 5` as the last statement of a body is the new value of the
+cell when `a` holds an array, and the changed list when it holds a list. The type
+of `a` does not always tell which, so the compiled code reads it from the value
+of `a`, once, and only for the last statement.
 
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from

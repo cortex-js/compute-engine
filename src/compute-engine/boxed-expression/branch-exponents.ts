@@ -18,7 +18,19 @@ import type { NumericValue } from '../numeric-value/types.js';
 import { exactRationalExponent } from './numerics.js';
 import { staticallyTrue } from './static-fact.js';
 import { isFunction, isNumber } from './type-guards.js';
-import { isEligibleRealRewrite } from '../function-properties/index.js';
+import { typeFromSymbolTypes, typeWithFacts } from './constraint-subject.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import {
+  intervalOfType,
+  type Interval,
+} from '../numerics/interval-arithmetic.js';
+import {
+  collectionElementType,
+  unionMembers,
+} from '../../common/type/utils.js';
+import { isSubtype } from '../../common/type/subtype.js';
+import type { BoxedType } from '../../common/type/boxed-type.js';
+import type { Type } from '../../common/type/types.js';
 
 // A power of a negative real base with a rational exponent has one of two
 // values, selected by the denominator of the reduced exponent:
@@ -186,44 +198,267 @@ export function canMultiplyExponents(
   );
 }
 
+/** An operand of a function and the interval where it must be for the function
+ * to be real. A negative index counts from the last operand, and `outside`
+ * takes the values that are not between `lo` and `hi`. */
+type RealDomain = { index: number; lo: number; hi: number; outside?: true };
+
+const FIRST_NON_NEGATIVE: RealDomain[] = [{ index: 0, lo: 0, hi: Infinity }];
+const LAST_NON_NEGATIVE: RealDomain[] = [{ index: -1, lo: 0, hi: Infinity }];
+const ALL_NON_NEGATIVE = [...FIRST_NON_NEGATIVE, ...LAST_NON_NEGATIVE];
+const TAIL_NON_NEGATIVE: RealDomain[] = [
+  { index: 1, lo: 0, hi: Infinity },
+  ...LAST_NON_NEGATIVE,
+];
+const LAST_AT_MOST_ONE: RealDomain[] = [{ index: -1, lo: -Infinity, hi: 1 }];
+const FIRST_IN_UNIT_INTERVAL: RealDomain[] = [{ index: 0, lo: 0, hi: 1 }];
+const FIRST_WITHIN_ONE: RealDomain[] = [{ index: 0, lo: -1, hi: 1 }];
+const FIRST_BEYOND_ONE: RealDomain[] = [
+  { index: 0, lo: -1, hi: 1, outside: true },
+];
+
+/** The first double above `-1/e`: `-1/Math.E` is below the branch point, where
+ * `W` is not real. */
+const LAMBERT_W_BRANCH_POINT = -0.3678794411714423;
+
 /**
- * Can `x` have a non-real value for real values of its variables? A symbol
- * that is not declared stands for a real number, but `ln(x)`, `√x` and
- * `x^(3/2)` are not real for a negative `x`, also when their type is
- * `number`. An operand of a part that is real (`|ln(x)|`) does not count.
+ * The functions that are not real for some real operands, with a domain where
+ * they are real. `Power` and `Root` are not here, because their domain depends
+ * on the exponent (`isNonRealForRealOperands()`).
  */
-export function mayBeNonReal(x: Expression): boolean {
-  if (!isEligibleRealRewrite(x)) return true;
-  const seen = new Set<Expression>();
-  const visit = (x: Expression): boolean => {
-    if (!isFunction(x) || x.isExtendedReal === true || seen.has(x))
-      return false;
-    seen.add(x);
-    return isNonRealBelowZero(x) || x.ops.some(visit);
-  };
-  return visit(x);
+const REAL_DOMAINS: ReadonlyMap<string, RealDomain[]> = new Map([
+  ['Sqrt', FIRST_NON_NEGATIVE],
+  ['Ln', ALL_NON_NEGATIVE],
+  // The second operand is the base: `log_b(x)` is `ln(x)/ln(b)`
+  ['Log', ALL_NON_NEGATIVE],
+  ['LogGamma', FIRST_NON_NEGATIVE],
+  ['LogBarnesG', FIRST_NON_NEGATIVE],
+  ['LogIntegral', FIRST_NON_NEGATIVE],
+  ['CosIntegral', FIRST_NON_NEGATIVE],
+  ['CoshIntegral', FIRST_NON_NEGATIVE],
+  ['AGM', ALL_NON_NEGATIVE],
+  ['LambertW', [{ index: 0, lo: LAMBERT_W_BRANCH_POINT, hi: Infinity }]],
+  ['Arcsin', FIRST_WITHIN_ONE],
+  ['Arccos', FIRST_WITHIN_ONE],
+  ['Artanh', FIRST_WITHIN_ONE],
+  ['Arcsec', FIRST_BEYOND_ONE],
+  ['Arccsc', FIRST_BEYOND_ONE],
+  ['Arcoth', FIRST_BEYOND_ONE],
+  ['Arcosh', [{ index: 0, lo: 1, hi: Infinity }]],
+  ['Arsech', FIRST_IN_UNIT_INTERVAL],
+  ['InverseHaversine', FIRST_IN_UNIT_INTERVAL],
+  ['BesselJ', LAST_NON_NEGATIVE],
+  ['BesselI', LAST_NON_NEGATIVE],
+  ['BesselK', LAST_NON_NEGATIVE],
+  ['BesselY', LAST_NON_NEGATIVE],
+  ['ExpIntegralE', LAST_NON_NEGATIVE],
+  ['HurwitzZeta', LAST_NON_NEGATIVE],
+  ['StieltjesGamma', LAST_NON_NEGATIVE],
+  // The operand is the parameter `m`
+  ['EllipticK', LAST_AT_MOST_ONE],
+  ['EllipticE', LAST_AT_MOST_ONE],
+  ['EllipticF', LAST_AT_MOST_ONE],
+  ['EllipticPi', LAST_AT_MOST_ONE],
+  ['PolyLog', LAST_AT_MOST_ONE],
+  ['Hypergeometric2F1', LAST_AT_MOST_ONE],
+  // The incomplete functions `Γ(s, x)` and `Γ(s, x, y)`
+  ['Gamma', TAIL_NON_NEGATIVE],
+  ['GammaRegularized', TAIL_NON_NEGATIVE],
+  ['LerchPhi', [{ index: 0, lo: -Infinity, hi: 1 }, ...LAST_NON_NEGATIVE]],
+]);
+
+/** What the proofs of one walk found, so that the walk reads a shared operand
+ * once. It is valid only while the hidden values stay the same. */
+export type DomainFacts = {
+  types: Map<Expression, BoxedType>;
+  nonNegative: Map<Expression, boolean>;
+};
+
+export function newDomainFacts(): DomainFacts {
+  return { types: new Map(), nonNegative: new Map() };
 }
 
-/** Is `x` a logarithm or a principal power whose first operand can be
- * negative? */
-function isNonRealBelowZero(x: Expression & FunctionInterface): boolean {
+/**
+ * Is `x` a function that is not real for some real values of its operands,
+ * such as a logarithm, an even root or an arcsine? Operands that are known to
+ * be in the domain where the function is real (`ln(|x|)`) give `false`. Only
+ * the function itself is tested, not its operands.
+ *
+ * Without `facts`, each operand is read with the values of its variables
+ * hidden. A caller that walks an expression hides the values once for the whole
+ * walk, and gives `facts`.
+ */
+export function isNonRealForRealOperands(
+  x: Expression & FunctionInterface,
+  facts?: DomainFacts
+): boolean {
   if (x.nops === 0) return false;
+  const proves: Proof = (op, pred) =>
+    facts
+      ? pred(op, facts)
+      : staticallyTrue(op, (y) => pred(y, newDomainFacts()));
+
+  let domains = REAL_DOMAINS.get(x.operator);
   if (x.operator === 'Power' || x.operator === 'Root') {
     const r = branchExponent(x.op2);
     if (r === undefined) {
       // `x^s` is not real for `s = 1/2`
-      if (x.operator === 'Power' && staticallyTrue(x.op2, (y) => y.isInteger))
+      if (x.operator === 'Power' && proves(x.op2, isIntegerIfFinite))
         return false;
     } else if (
       isZero(r) ||
       !isPrincipal(reducedRational(x.operator === 'Root' ? inverse(r) : r))
     )
       return false;
-  } else if (x.operator === 'Log')
-    // The second operand is the base: `log_b(x)` is `ln(x)/ln(b)`
-    return !x.ops.every((op) => staticallyTrue(op, (y) => y.isNonNegative));
-  else if (x.operator !== 'Sqrt' && x.operator !== 'Ln') return false;
-  return !staticallyTrue(x.op1, (y) => y.isNonNegative);
+    domains = FIRST_NON_NEGATIVE;
+  }
+  if (domains === undefined || !isLibraryOperator(x)) return false;
+  return !domainsForOrder(x, domains, proves).every((domain) =>
+    proves(x.ops.at(domain.index)!, (op, facts) =>
+      isInDomain(op, domain, facts)
+    )
+  );
+}
+
+/** Does `pred` hold for the operand `op`, for all the values of its
+ * variables? */
+type Proof = (
+  op: Expression,
+  pred: (op: Expression, facts: DomainFacts) => boolean
+) => boolean;
+
+/** The domains of the call `x`, whose table entry is `domains`: the order of a
+ * function (`n` in `J_n(x)`) can make it real for more operands, or for none. */
+function domainsForOrder(
+  x: Expression & FunctionInterface,
+  domains: RealDomain[],
+  proves: Proof
+): RealDomain[] {
+  const isInteger = (n: Expression) => proves(n, isIntegerIfFinite);
+  const isNonPositiveInteger = (n: Expression) =>
+    isInteger(n) &&
+    proves(n, (y, facts) =>
+      isInDomain(y, { index: 0, lo: -Infinity, hi: 0 }, facts)
+    );
+  switch (x.operator) {
+    case 'Gamma':
+    case 'GammaRegularized':
+      // `Γ(s)` is real, and `Γ(n, x)` is a polynomial times `e^(-x)`
+      return x.nops === 1 ||
+        (isInteger(x.op1) &&
+          proves(x.op1, (y, facts) =>
+            isInDomain(y, { index: 0, lo: 1, hi: Infinity }, facts)
+          ))
+        ? []
+        : domains;
+    case 'BesselJ':
+    case 'BesselI':
+    case 'HurwitzZeta':
+      return isInteger(x.op1) ? [] : domains;
+    case 'LerchPhi':
+      return isInteger(x.op2) ? domains.slice(0, 1) : domains;
+    case 'PolyLog':
+    case 'ExpIntegralE':
+      return isNonPositiveInteger(x.op1) ? [] : domains;
+    case 'Hypergeometric2F1':
+      // The series ends: a polynomial in the last operand
+      return isNonPositiveInteger(x.op1) || isNonPositiveInteger(x.op2)
+        ? []
+        : domains;
+    case 'LambertW':
+      if (x.nops === 1 || x.op2.isSame(0)) return domains;
+      // Only the branches 0 and -1 have real values
+      return [
+        { index: 0, lo: LAMBERT_W_BRANCH_POINT, hi: 0 },
+        { index: 1, lo: -1, hi: -1 },
+      ];
+  }
+  return domains;
+}
+
+/** Is `x` an integer, or not a finite number? */
+function isIntegerIfFinite(x: Expression, facts: DomainFacts): boolean {
+  return x.isInteger === true || isSubtype(finiteType(x, facts), 'integer');
+}
+
+/** Is `x` a function that is real for each complex operand? Its type does not
+ * tell it when the type of an operand admits `NaN`. */
+export function isRealForComplexOperands(
+  x: Expression & FunctionInterface
+): boolean {
+  return (
+    ['Abs', 'Real', 'Imaginary', 'Argument'].includes(x.operator) &&
+    isLibraryOperator(x)
+  );
+}
+
+/** The type of `x` without `NaN` and the infinities, when its symbols are
+ * finite. */
+function finiteType(x: Expression, facts: DomainFacts): Type {
+  return finitePart(typeFromSymbolTypes(x, finiteRealType, facts.types).type);
+}
+
+/** Is `x` in the domain, or not a finite number? */
+function isInDomain(
+  x: Expression,
+  domain: RealDomain,
+  facts: DomainFacts
+): boolean {
+  const { lo, hi, outside } = domain;
+  if (lo === 0 && hi === Infinity) return isNonNegativeIfFinite(x, facts);
+  const interval = finiteInterval(x, facts);
+  if (interval === undefined) return false;
+  if (outside) return interval.lo >= hi || interval.hi <= lo;
+  return interval.lo >= lo && interval.hi <= hi;
+}
+
+/** Is `x` not negative, or not a finite number? The type of `1/p`, with `p` not
+ * negative, has no sign because of the pole at 0, so the operands of a sum, a
+ * product, a quotient and a square root are tested too. */
+function isNonNegativeIfFinite(x: Expression, facts: DomainFacts): boolean {
+  const known = facts.nonNegative.get(x);
+  if (known !== undefined) return known;
+  let result = x.isNonNegative === true;
+  if (!result) {
+    const interval = finiteInterval(x, facts);
+    result = interval !== undefined && interval.lo >= 0;
+  }
+  if (!result && isFunction(x) && x.nops > 0 && isLibraryOperator(x))
+    result =
+      ['Add', 'Multiply', 'Divide', 'Sqrt'].includes(x.operator) &&
+      x.ops.every((op) => isNonNegativeIfFinite(op, facts));
+  facts.nonNegative.set(x, result);
+  return result;
+}
+
+/** The interval of the finite values of `x`, or of its elements when `x` is a
+ * list, because a function of a list applies to each element. */
+function finiteInterval(
+  x: Expression,
+  facts: DomainFacts
+): Readonly<Interval> | undefined {
+  const type = typeFromSymbolTypes(x, finiteRealType, facts.types).type;
+  return intervalOfType(finitePart(collectionElementType(type) ?? type));
+}
+
+/** The type of the symbol `x` without `NaN` and the infinities. The type
+ * `number` is read as `real`, as `isEligibleRealRewrite()` reads it. */
+function finiteRealType(x: Expression): BoxedType {
+  const type = typeWithFacts(x);
+  if (type.type === 'number') return x.engine.type('real');
+  const finite = finitePart(type.type);
+  return finite === type.type ? type : x.engine.type(finite);
+}
+
+/** `t` without its members `NaN` and the infinities, or `t` when it has no
+ * other member. */
+function finitePart(t: Type): Type {
+  const members = unionMembers(t);
+  const finite = members.filter(
+    (m) => !isSubtype(m, 'nan') && !isSubtype(m, 'infinity')
+  );
+  if (finite.length === 0 || finite.length === members.length) return t;
+  return finite.length === 1 ? finite[0] : { kind: 'union', types: finite };
 }
 
 /**

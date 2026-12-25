@@ -27,9 +27,9 @@ import type { EpsilSiteBinding } from './program-sites.js';
  * range inside a list literal stays a range; `some` tells that the value is a
  * range in one branch of the program and another view in another branch. A
  * `mixed` view is a short list in another branch. A `long` view is a list,
- * unless the interpreter made it from more than 100 elements. Only the run
- * time knows that number, so the call that makes the value records it
- * (`Origin`). The elements of the last view of a value are `ITEM` when it
+ * unless the call that makes the value recorded it at run time (`Origin`): the
+ * interpreter made it from more than 100 elements, or it is always a view and
+ * another branch gives a list. The elements of the last view of a value are `ITEM` when it
  * `holds` ranges. */
 type View = {
   reads?: boolean;
@@ -42,18 +42,38 @@ type View = {
 /** How the runtime decides that the value of a call is a `long` view:
  * - `cells`: the operator maps over a list, and the result is long;
  * - `mapped`: the same, when an operand is such a view;
+ * - `numbers`: the same, or when the elements of the result are lists or
+ *   tuples, not numbers;
  * - `parts`: an operand is such a view, as in `append(insert(xs, 1, 2), 3)`;
  * - `rebuilt`: the source is long, for a copy with one change;
  * - `windows`: the source is long, for a list of parts of the source;
  * - `added`: `+=` on a whole variable, when the values of its two operands
- *   decide. `cells` is its origin when an operand is always a view. */
+ *   decide. `cells` is its origin when an operand is always a view;
+ * - `lazy`: the operator always gives a view, of any length. Another branch of
+ *   the program gives a list. */
 export type Origin =
-  'cells' | 'mapped' | 'parts' | 'rebuilt' | 'windows' | 'added';
+  | 'cells'
+  | 'mapped'
+  | 'numbers'
+  | 'parts'
+  | 'rebuilt'
+  | 'windows'
+  | 'added'
+  | 'lazy';
+
+/** A test that the runtime makes on the values of some names:
+ * - `list`: one of them is a list;
+ * - `view`: one of them is a long view that keeps the name of a variable;
+ * - `sum`: `view` when one of them is a point, and `list` when none is. */
+export type NameTest = {
+  names: readonly Node[];
+  test: 'list' | 'view' | 'sum';
+};
 
 /** `named` tells whether the view keeps the name of a variable that holds a
- * list, so that an assignment lists it. It holds the variables to test at run
- * time when their types are not known. */
-type LongOrigin = { origin: Origin; named: boolean | readonly Node[] };
+ * list, so that an assignment lists it. When that is not known, it holds the
+ * tests to make at run time: the view keeps a name when one of them passes. */
+type LongOrigin = { origin: Origin; named: boolean | readonly NameTest[] };
 
 /** The views of a value, from the outside in: the rows of
  * `[[j for j in 1..9] for i in 1..9]` are views in a view. A value with no
@@ -96,15 +116,29 @@ function listOf(views: Views | undefined): Views | undefined {
 
 /** What a call gives to a parameter: the views of the value, the views of its
  * elements when it is an ordered list, and where the functions in it come from.
- * With no `views`, only the sources are known. */
+ * With no `views`, only the sources are known. In a function that a call
+ * returned, the interpreter `replaced` a parameter of that call with its value.
+ * The flag is false when the value can read a variable. */
 type Argument = {
   views?: Views;
   elements?: Views;
   sources?: Sources;
+  replaced?: boolean;
 };
 
 type Environment = ReadonlyMap<number, Argument>;
 const EMPTY: Environment = new Map();
+
+/** A call that the program writes. `node` makes the value: the call, or the
+ * pipe around it. `callee` is the call, or the function itself when it is the
+ * whole stage of a pipe (`isStage`). */
+type Call = {
+  node: Node;
+  callee: Node;
+  isStage?: boolean;
+  args: readonly Node[];
+  env: Environment;
+};
 
 /** An expression that makes a value, and what the names around it hold. */
 type Source = {
@@ -141,6 +175,7 @@ const SOURCE_VIEWS = new Set(
   `Filter TakeWhile DropWhile Dedup Differences`.split(' ')
 );
 const CALLBACK_VIEWS = new Set(`Map Scan Tabulate Comprehension`.split(' '));
+const CALLBACK_FILTERS = new Set(`Filter TakeWhile DropWhile`.split(' '));
 const LISTS = new Set(
   `Sort Unique ListFrom Insert DeleteAt ReplaceAt Partition Chunk ChunkBy
   SlidingWindow RandomShuffle RandomSample Ordering Keys Values Tally
@@ -208,12 +243,22 @@ function levelsOf(views: Views): boolean[] {
   return views.map((v) => !v.long);
 }
 
+/** The number of calls of one function, with different arguments, that
+ * `settle()` follows inside each other. */
+const MAX_FORMS = 4;
+
 /** A text that tells two values apart, the empty ones included. */
 function key(views: Views | undefined): string {
   if (views === SHORT) return 'short';
   if (views === HOLDS) return 'holds';
   if (views === ITEM) return 'item';
-  return views === PENDING ? 'pending' : (JSON.stringify(views) ?? 'unknown');
+  if (views === PENDING) return 'pending';
+  if (!views) return 'unknown';
+  return views
+    .map(({ reads, range, mixed, long, holds }) =>
+      [reads, range || false, !!mixed, !!long, !!holds].join(' ')
+    )
+    .join('|');
 }
 
 /** The operators that can give the value of an operand unchanged. `Pipe` gives
@@ -287,8 +332,16 @@ export function planPreviews({
   let fuel = 0;
   let sourceFuel = 0;
   const longOrigins = new Map<Node, LongOrigin>();
+  /** The nodes that give a view with a name in one call and with no name in
+   * another one. One `lazy` record cannot describe both. */
+  const conflicts = new Set<Node>();
   const readsOperand = new Set<Node>();
   const lists = new Map<Node, 'listed' | 'stored'>();
+  /** The parameters whose arguments `nameKeepsName()` reads. */
+  const followed = new Set<number>();
+  /** The parameters that can receive a view with no record at run time. */
+  const unrecorded = new Set<number>();
+  /** The values that `settle()` is computing, the innermost one last. */
   const active = new Map<
     Node,
     {
@@ -297,18 +350,39 @@ export function planPreviews({
       isMixed: boolean;
       input: string;
       functions: string;
-    }
+    }[]
   >();
 
   function boxed(n: Node): Expression | undefined {
-    const own = checked.get(n);
+    n = pipes.pipedValue(n);
+    const own = checked.get(n) ?? pipes.held.get(n);
     if (own) return own;
     const parent = parents.get(n);
-    const call = parent && checked.get(parent);
+    const call = parent && (checked.get(parent) ?? pipes.held.get(parent));
     if (!call || !('ops' in call)) return;
     return (call.ops as readonly Expression[]).find(
       (x) => x.sourceOffsets && origins.get(x.sourceOffsets) === n
     );
+  }
+
+  /** Whether `n`, which has the canonical form `x`, can have an effect. A pipe
+   * holds its stage as it is written, so the canonical form of the stage
+   * tells. */
+  function hasEffect(n: Node, x: Expression): boolean {
+    n = pipes.pipedValue(n);
+    if (!hasListingEffect(x)) return false;
+    if (operator(n) !== 'Pipe') return true;
+    const [input, written] = operands(n);
+    const stage = pipes.stages.get(n);
+    if (stage ? hasListingEffect(stage) : !isNameOfView(written)) return true;
+    if (!operator(input)) return false;
+    const value = boxed(input);
+    return !value || hasEffect(input, value);
+  }
+
+  /** Whether a stage is only the name of a function such as `reverse`. */
+  function isNameOfView(stage: Node): boolean {
+    return PLAIN_VIEWS.has(symbol(stage) ?? '') && isLibrary(stage);
   }
 
   function isReadByValue(pipe: Node): boolean {
@@ -318,6 +392,7 @@ export function planPreviews({
 
   /** The type that the engine gives to an expression. */
   function engineType(n: Node): Type | undefined {
+    n = pipes.pipedValue(n);
     // The type of this pipe takes a value of no known type for one value,
     // and it can be a list.
     if (isReadByValue(n)) return;
@@ -341,6 +416,9 @@ export function planPreviews({
   // that has the type of one value. A program that receives only scalars then
   // compiles.
   let usesRecords = false;
+  // Whether the runtime records each view, because a value can be a view in
+  // one branch and a list in another one.
+  let recordsViews = false;
 
   function typeOf(n: Node): Type | undefined {
     const type = engineType(n);
@@ -422,10 +500,12 @@ export function planPreviews({
         ].join('|')
       ),
     ].join();
-    const outer = active.get(n);
+    const forms = active.get(n) ?? [];
+    active.set(n, forms);
+    // A recursive call with other arguments has a value of its own.
+    const outer = forms.find((x) => x.input === input);
+    if (!outer && forms.length >= MAX_FORMS) return;
     if (outer) {
-      // A recursive call with other arguments has a value of its own.
-      if (outer.input !== input) return;
       outer.read = true;
       outer.isMixed ||= outer.functions !== functions;
       return outer.views;
@@ -437,7 +517,7 @@ export function planPreviews({
       input,
       functions,
     };
-    active.set(n, entry);
+    forms.push(entry);
     let result = compute(false);
     const { isMixed } = entry;
     if (isMixed) result = compute(true);
@@ -449,7 +529,7 @@ export function planPreviews({
       stable =
         key(compute(isMixed)) === key(result) && entry.isMixed === isMixed;
     }
-    active.delete(n);
+    forms.pop();
     return stable ? result : undefined;
   }
 
@@ -496,11 +576,13 @@ export function planPreviews({
 
   /** Whether the names in a view include a variable that is bound outside
    * it. The value of a local that is only the source of the view has already
-   * replaced its name (`replaced`). */
+   * replaced its name (`replaced`), and so has the value of a parameter that
+   * `env` says is replaced. */
   function readsVariable(
     view: Node,
     replaced?: Node,
-    computed = false
+    computed = false,
+    env = EMPTY
   ): boolean {
     const inside = new Set<Node>();
     const own = new Set<number>();
@@ -538,7 +620,8 @@ export function planPreviews({
           ((kind === 'program' || kind === 'local') &&
             form !== 'function' &&
             form !== 'type' &&
-            !isConstant(index));
+            !isConstant(index) &&
+            (bindings[index].mutable || !env.get(index)?.replaced));
         if (variable && !(kind === 'local' && inside.has(n))) result = true;
       }
       for (const child of operands(n)) visit(child);
@@ -599,6 +682,7 @@ export function planPreviews({
   }
 
   function findSources(n: Node, env: Environment): Sources | undefined {
+    n = pipes.pipedValue(n);
     const head = operator(n);
     if (!head) {
       const index = references.get(n);
@@ -622,8 +706,25 @@ export function planPreviews({
     if (given.some((x) => operator(x) === 'Spread')) return;
     const functions = functionsCalled(n, env);
     if (!functions) return;
-    const values = given.map((x) => ({ sources: sourcesOf(actual(x), env) }));
+    const values = given.map((x) => ({
+      sources: sourcesOf(actual(x), env),
+      replaced: readsNothing(actual(x), env),
+    }));
     return union(functions.map((fn) => resultSources(fn, values)));
+  }
+
+  /** Whether the value of an argument is known to read no variable. */
+  function readsNothing(n: Node, env: Environment): boolean {
+    if (isScalarValue(n)) return true;
+    const sources = sourcesOf(n, env);
+    if (sources?.some((x) => holdsFunction(x.node)))
+      return sources.every(({ node, env }) =>
+        operator(node) === 'Function'
+          ? !readsVariable(node, undefined, false, env)
+          : !operator(node) && isLibrary(node)
+      );
+    const views = valueOf(n, env);
+    return !!views && views.every((v) => v.reads === false);
   }
 
   /** The sources of the value of a call of `fn`. */
@@ -633,7 +734,7 @@ export function planPreviews({
   ): Sources | undefined {
     // A recursive call can receive another function.
     if (operator(node) !== 'Function' || following.has(node)) return;
-    const local = bind(node, args, env);
+    const local = bind(node, args, env, true);
     if (!local) return;
     following.add(node);
     const sources = sourcesOf(operands(node)[0], local);
@@ -757,6 +858,7 @@ export function planPreviews({
   }
 
   function argument(n: Node, env: Environment): Argument {
+    n = pipes.pipedValue(n);
     const index = operator(n) ? undefined : references.get(n);
     const given =
       index === undefined || bindings[index].mutable
@@ -775,18 +877,24 @@ export function planPreviews({
     };
   }
 
-  /** The names that the body of a function reads in one call. */
+  /** The names that the body of a function reads in one call. `isReturned`
+   * tells that they are for a function that the call returns. */
   function bind(
     fn: Node,
     args: readonly Argument[],
-    env: Environment
+    env: Environment,
+    isReturned = false
   ): Environment | undefined {
     const local = new Map(env);
     for (const [i, param] of operands(fn).slice(1).entries()) {
       if (i >= args.length && operator(param) !== 'Optional') return;
       const binder = references.get(parameterName(param));
       if (binder === undefined) continue;
-      local.set(binder, args[i] ?? argument(operands(param)[1], EMPTY));
+      const initial = operands(param)[1];
+      const given = args[i] ?? argument(initial, EMPTY);
+      const replaced =
+        isReturned && (args[i]?.replaced ?? readsNothing(initial, EMPTY));
+      local.set(binder, { ...given, replaced });
     }
     return local;
   }
@@ -809,19 +917,23 @@ export function planPreviews({
     return settle(fn, compute, args, env);
   }
 
-  /** The value of a call of one of these functions. */
+  /** The value of a call of one of these functions. There is no `call` for a
+   * function that an operator such as `map` calls. */
   function resultOf(
     functions: Sources | undefined,
-    args: readonly Argument[]
+    args: readonly Argument[],
+    call?: Call
   ): Views | undefined {
     if (!functions?.length) return;
     return join(
       functions.map(({ node, env, returned }) => {
-        if (operator(node) !== 'Function') return libraryResult(node, args);
+        if (operator(node) !== 'Function')
+          return libraryResult(node, args, call);
         const views = callback(node, args, env);
-        // When a call returned the function, the interpreter can replace a
-        // parameter of that call with its value: the view then keeps no name.
-        if (!returned || !views?.[0]?.reads || views[0].long) return views;
+        // When a call returned the function, it is not always known whether the
+        // interpreter replaced each name that the view reads.
+        if (!returned || !views?.[0]?.reads) return views;
+        if (views[0].long) return recordsViews ? undefined : views;
         return [{ ...views[0], reads: undefined }, ...views.slice(1)];
       })
     );
@@ -831,17 +943,67 @@ export function planPreviews({
    * call computes its arguments first, with the effects of their elements. */
   function libraryResult(
     fn: Node,
-    [list, other]: readonly Argument[]
+    [list, other]: readonly Argument[],
+    call?: Call
   ): Views | undefined {
     const name = operator(fn) ? undefined : binding(fn)?.name;
     if (!name || !list?.elements) return;
+    if (call && !other && mathHeads.has(name))
+      return heldArithmetic(call, list);
     if (ELEMENTS.has(name))
       return other && WITH_DEFAULT.has(name)
         ? join([list.elements, other.views])
         : list.elements;
     if (!PLAIN_VIEWS.has(name)) return;
     const holds = canHoldRange(list.elements);
-    return [{ reads: readsOf(list.views), holds }, ...list.elements];
+    const reads = readsOf(list.views);
+    if (recordsViews) {
+      if (!call || !callsOnly(call, (x) => PLAIN_VIEWS.has(x))) return;
+      return lazyView(call.node, reads, list.elements);
+    }
+    return [{ reads, holds }, ...list.elements];
+  }
+
+  /** Whether each function that the program can call at `call` is a function
+   * of the library with such a name. The runtime makes one record for all. */
+  function callsOnly(call: Call, test: (name: string) => boolean): boolean {
+    const functions = call.isStage
+      ? sourcesOf(call.callee, EMPTY)
+      : functionsCalled(call.callee, EMPTY);
+    return (
+      !!functions?.length &&
+      functions.every(({ node }) => {
+        const name = operator(node) ? undefined : binding(node)?.name;
+        return name !== undefined && test(name);
+      })
+    );
+  }
+
+  /** The value of a call of a function such as `abs` that a name holds, with
+   * one list of numbers. The interpreter computes the result at once, unless
+   * the list is a range or a view of more than 100 elements. */
+  function heldArithmetic(
+    call: Call,
+    { views, elements }: Argument
+  ): Views | undefined {
+    const { node, args, env } = call;
+    if (!views || elements !== FULL || views[0]?.holds) return;
+    if (!views.length) return FULL;
+    if (args.length !== 1 || !callsOnly(call, (x) => mathHeads.has(x))) return;
+    // Another call of the function around it can give a list to this call.
+    const all = valueOf(args[0], EMPTY);
+    if (!all?.length) return;
+    let origin: Origin = 'cells';
+    if (all[0].long) {
+      // Only a direct call reads the record of its operand.
+      const direct = node === call.callee ? !isLibrary(node) : call.isStage;
+      if (!direct) return;
+      origin = 'mapped';
+    }
+    const named = isResultOfFunction(node) || keepsName(args[0], env);
+    setOrigin(node, { origin, named });
+    const reads = typeof named === 'boolean' ? named : undefined;
+    return [{ reads, long: true }];
   }
 
   /** Whether a view of a value that is computed first keeps a name. */
@@ -933,7 +1095,7 @@ export function planPreviews({
     const view = valueOf(n, env)?.[0];
     if (!view || view.long || view.range || view.reads) return true;
     if (view.reads === undefined) return false;
-    longOrigins.set(n, { origin: 'cells', named: false });
+    setOrigin(n, { origin: 'cells', named: false });
     return true;
   }
 
@@ -990,10 +1152,11 @@ export function planPreviews({
   }
 
   /** What each call of its function gives to a parameter: an argument, or the
-   * default value. Undefined when a call is not known. */
+   * default value. `written` is the operand that the call emits, which is `_`
+   * for a piped value. Undefined when a call is not known. */
   function received(
     index: number
-  ): { node: Node; given: boolean }[] | undefined {
+  ): { node: Node; written: Node; given: boolean }[] | undefined {
     let param: Node | undefined;
     let fn: Node | undefined;
     for (const name of facts.matched(index)) {
@@ -1013,19 +1176,23 @@ export function planPreviews({
     const uses = facts.completeUses(operands(definition)[0]);
     if (position < 0 || !uses) return;
     const initial = operator(param) === 'Optional' && operands(param)[1];
-    const result: { node: Node; given: boolean }[] = [];
+    const result: { node: Node; written: Node; given: boolean }[] = [];
     for (const call of uses) {
       // A pipe supplies one of the arguments of its stage.
       const pipe = parents.get(call);
       const isStage =
         pipe && operator(pipe) === 'Pipe' && operands(pipe)[0] !== call;
-      const args = isStage ? pipes.completed.get(pipe) : operands(call);
+      if (isStage && pipes.hasMixedSlots(pipe)) {
+        metPipe = true;
+        return;
+      }
+      const args = isStage ? pipes.stageArguments(pipe) : operands(call);
       if (!args) return;
       if (!operator(call) || args.some((x) => operator(x) === 'Spread')) return;
       const given = args[position] !== undefined;
-      const node = given ? actual(args[position]) : initial;
-      if (!node) return;
-      result.push({ node, given });
+      const written = given ? actual(args[position]) : initial;
+      if (!written) return;
+      result.push({ node: pipes.pipedValue(written), written, given });
     }
     return result;
   }
@@ -1085,7 +1252,7 @@ export function planPreviews({
     const node = boxed(n);
     if (!elements || !node) return;
     // An effect must happen once, so the elements are computed and kept.
-    if (hasListingEffect(node)) {
+    if (hasEffect(n, node)) {
       const kept = keepsEffect(n);
       if (kept === undefined || elements.some((v) => v.range)) return;
       if (kept)
@@ -1093,7 +1260,31 @@ export function planPreviews({
           ? HOLDS
           : FULL;
     }
+    if (recordsViews) return lazyView(n, reads, elements);
     return [{ reads, holds: canHoldRange(elements) }, ...elements];
+  }
+
+  /** Make the runtime record the value of `n`. A node that always gives a view
+   * keeps that record. */
+  function setOrigin(n: Node, origin: LongOrigin): void {
+    if (longOrigins.get(n)?.origin !== 'lazy') longOrigins.set(n, origin);
+  }
+
+  /** The value of `n`, which is always a view, for a program that has a list in
+   * another branch. The runtime must know whether an assignment lists it. */
+  function lazyView(
+    n: Node,
+    reads: boolean | undefined,
+    elements: Views
+  ): Views | undefined {
+    if (reads === undefined || conflicts.has(n)) return;
+    const known = longOrigins.get(n);
+    if (known?.origin === 'lazy' && known.named !== reads) {
+      conflicts.add(n);
+      return;
+    }
+    setOrigin(n, { origin: 'lazy', named: reads });
+    return [{ reads, long: true, holds: canHoldRange(elements) }, ...elements];
   }
 
   /** The value of a call that gives a long view or a list. The runtime adds
@@ -1110,7 +1301,11 @@ export function planPreviews({
     // gives a list or a view. The runtime then reads the operand of each call.
     if (usesRecords && origin === 'mapped') readsOperand.add(call);
     else if (origin === 'cells' && readsOperand.has(call)) origin = 'mapped';
-    longOrigins.set(call, { origin, named });
+    // The runtime has no record of a view such as `reverse(xs)`, which another
+    // call of the function gives to the operator.
+    else if (origin === 'numbers' && longOrigins.get(call)?.origin === 'cells')
+      origin = 'cells';
+    setOrigin(call, { origin, named });
     return [{ reads, long: true, holds }];
   }
 
@@ -1130,27 +1325,172 @@ export function planPreviews({
     return boxed(n)?.operatorDefinition?._mapsEveryOperand === true;
   }
 
+  /** Whether `n` is arithmetic that the canonical form of an outer operator
+   * merges with its own operands: `xs + xs^2` in `xs + xs^2 + 3`. The operands
+   * of such an operator have no expression that `boxed()` finds. */
+  function isMerged(n: Node): boolean {
+    let node: Expression | undefined;
+    for (let x: Node | undefined = n; x && !node; x = parents.get(x)) {
+      if (!mathHeads.has(operator(x)) || !isLibrary(x)) return false;
+      node = boxed(x);
+      if (node && x === n) return false;
+    }
+    return node !== undefined && mathHeads.has(node.operator);
+  }
+
   /** Whether the lazy result of an operator that maps over `n` keeps the name
    * of a variable. The interpreter replaces a scalar with its value, and
    * computes the operand of a function that gives a list. When the type of a
    * variable is not known, it can hold a scalar or a list: the result is the
-   * variables to test. */
+   * tests to make. */
   function keepsName(n: Node, env: Environment): LongOrigin['named'] {
     if (isScalarValue(n)) return false;
+    // The interpreter keeps `_` in the result, as the name of the piped list.
+    if (pipes.pipedValue(n) !== n)
+      return isUnknown(typeOf(n)) ? [{ names: [n], test: 'list' }] : true;
     const head = operator(n);
     if (!head) {
       if (!readsVariable(n)) return false;
       const type = typeOf(n);
-      return type === undefined || type === 'unknown' || type === 'any'
-        ? [n]
-        : true;
+      return isUnknown(type) ? [{ names: [n], test: 'list' }] : true;
     }
     const views = valueOf(n, env);
     if (views?.length === 0) return false;
     if (!isLibrary(n)) return views?.[0].reads === true || readsVariable(n);
-    return mapsCells(n, head)
-      ? anyKeepsName(operands(n), env)
-      : readsVariable(n);
+    return mapsCells(n, head) ? operandsKeepName(n, env) : readsVariable(n);
+  }
+
+  function isUnknown(type: Type | undefined): boolean {
+    return type === undefined || type === 'unknown' || type === 'any';
+  }
+
+  /** The terms of a sum, as the canonical form of the sum holds them: it
+   * merges the inner sums, and a subtraction changes the sign of each term of
+   * its second operand. A minus sign before a sum keeps the sum. */
+  function termsOf(
+    n: Node,
+    negated = false
+  ): readonly { node: Node; negated: boolean }[] {
+    const [a, b] = operands(n);
+    if (isLibrary(n))
+      switch (operator(n)) {
+        case 'Add':
+          return operands(n).flatMap((x) => termsOf(x, negated));
+        case 'Subtract':
+          return [...termsOf(a, negated), ...termsOf(b, !negated)];
+        case 'Negate':
+          if (negated) return termsOf(a);
+          if (operator(a) === 'Negate' && isLibrary(a))
+            return termsOf(operands(a)[0]);
+      }
+    return [{ node: n, negated }];
+  }
+
+  function isSum(n: Node): boolean {
+    return isLibrary(n) && ['Add', 'Subtract'].includes(operator(n));
+  }
+
+  /** Whether a term of a sum is a point. */
+  function hasPoint(terms: readonly { node: Node }[]): boolean {
+    return terms.some(({ node }) => {
+      const type = typeOf(node);
+      if (type === undefined || type === 'never') return false;
+      return !isUnknown(type) && isSubtype(type, 'tuple');
+    });
+  }
+
+  /** Whether the lazy result of the operator `n`, which maps over its
+   * operands, keeps the name of a variable. The interpreter maps over the
+   * operands as they are written, but it computes each term of a sum that has a
+   * point: a term that is only a name is then a list with no name. */
+  function operandsKeepName(n: Node, env: Environment): LongOrigin['named'] {
+    if (!isSum(n)) return anyKeepsName(operands(n), env);
+    const terms = termsOf(n);
+    const names = terms
+      .filter((x) => !x.negated && !operator(x.node) && readsVariable(x.node))
+      .map((x) => x.node);
+    if (hasPoint(terms))
+      return anyOf(
+        terms.map(({ node, negated }) =>
+          negated ? keepsName(node, env) : valueKeepsName(node, env)
+        )
+      );
+    // A name with no known type can hold a point.
+    const kept = anyOf(names.map((x) => valueKeepsName(x, env)));
+    const isRecorded =
+      kept === false || (kept !== true && kept.every((x) => x.test === 'view'));
+    if (
+      names.length > 1 &&
+      isRecorded &&
+      names.some((x) => isUnknown(typeOf(x)))
+    )
+      return anyOf([
+        [{ names, test: 'sum' }],
+        ...terms
+          .filter((x) => !names.includes(x.node))
+          .map((x) => keepsName(x.node, env)),
+      ]);
+    return anyKeepsName(operands(n), env);
+  }
+
+  /** Whether the value of a term keeps the name of a variable. An assignment
+   * lists a view that keeps one, so only a parameter can hold such a view. */
+  function valueKeepsName(n: Node, env: Environment): LongOrigin['named'] {
+    n = pipes.pipedValue(n);
+    if (isScalarValue(n)) return false;
+    if (!operator(n)) return nameKeepsName(n, env);
+    const views = valueOf(n, env);
+    if (views?.length) return views[0].reads ?? keepsName(n, env);
+    // With no known type, the value of an arithmetic operator or of a call can
+    // be a view of points.
+    if (
+      typeOf(n) !== undefined ||
+      (isLibrary(n) && !mathHeads.has(operator(n)))
+    )
+      return views ? false : keepsName(n, env);
+    return isLibrary(n) ? operandsKeepName(n, env) : readsVariable(n);
+  }
+
+  /** `valueKeepsName()` for a name. */
+  function nameKeepsName(n: Node, env: Environment): LongOrigin['named'] {
+    const index = references.get(n);
+    if (index === undefined || bindings[index].form !== 'parameter')
+      return false;
+    if (unrecorded.has(index)) return keepsName(n, env);
+    // The argument of a recursive call can read the parameter.
+    if (followed.has(index)) return [{ names: [n], test: 'view' }];
+    const values = bindings[index].mutable ? undefined : received(index);
+    if (fuel-- <= 0 || !values?.length) return keepsName(n, env);
+    followed.add(index);
+    const kept = values.map(({ node }) => argumentKeepsName(node));
+    followed.delete(index);
+    if (kept.includes(undefined)) {
+      // The arguments that read the parameter must not use the test either.
+      unrecorded.add(index);
+      for (const { node } of values) argumentKeepsName(node);
+      return keepsName(n, env);
+    }
+    if (kept.every((x) => x === kept[0]) && kept[0] !== 'recorded')
+      return kept[0] === true;
+    // Only some calls pass a view that keeps a name. The runtime must have a
+    // record of each one.
+    for (const [i, { node }] of values.entries())
+      if (kept[i] === true && !valueOf(node, EMPTY)?.[0]?.long)
+        setOrigin(node, { origin: 'cells', named: true });
+    return [{ names: [n], test: 'view' }];
+  }
+
+  /** Whether an argument keeps the name of a variable: `'recorded'` when only
+   * the runtime knows, and undefined when it does not know either. */
+  function argumentKeepsName(n: Node): boolean | 'recorded' | undefined {
+    const kept = valueKeepsName(n, EMPTY);
+    if (!operator(n) || kept === false) {
+      if (typeof kept === 'boolean') return kept;
+      return kept.every((x) => x.test === 'view') ? 'recorded' : undefined;
+    }
+    const view = valueOf(n, EMPTY)?.[0];
+    if (!view) return;
+    return kept === true ? true : view.long ? 'recorded' : undefined;
   }
 
   function isScalarValue(n: Node): boolean {
@@ -1163,7 +1503,10 @@ export function planPreviews({
     args: readonly Node[],
     env: Environment
   ): LongOrigin['named'] {
-    const kept = args.map((x) => keepsName(x, env));
+    return anyOf(args.map((x) => keepsName(x, env)));
+  }
+
+  function anyOf(kept: readonly LongOrigin['named'][]): LongOrigin['named'] {
     if (kept.includes(true)) return true;
     const tested = kept.flatMap((x) => (typeof x === 'boolean' ? [] : x));
     return tested.length > 0 && tested;
@@ -1210,7 +1553,8 @@ export function planPreviews({
     if (mathHeads.has(head)) {
       const node = boxed(n);
       // `xs + 0` and `1 * xs` have the canonical form `xs`. The operand and
-      // the stage of `abs(xs) |> sqrt` have no expression of their own.
+      // the stage of `abs(xs) |> sqrt` have no expression of their own. The
+      // canonical form of a merged operator still maps over its operands.
       const isPiped =
         args.length === 1 &&
         values[0] !== undefined &&
@@ -1218,6 +1562,7 @@ export function planPreviews({
         (!node || node.operator === 'Pipe');
       if (
         !isPiped &&
+        !isMerged(n) &&
         (!values.every(isListOrLong) ||
           ((head === 'Add' || head === 'Multiply') &&
             values.some((v) => v?.[0]?.long))) &&
@@ -1230,28 +1575,43 @@ export function planPreviews({
       // The interpreter computes the arithmetic of a list of numbers at once.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
-      // Arithmetic on a list of points is a view.
-      if (
-        element === undefined ||
-        (isScalar(element) && !isSubtype(element, 'tuple'))
-      ) {
+      // Arithmetic on a list of points is a view. When the type of the list is
+      // not known, a point in the sum tells that it holds points.
+      const hasNumbers =
+        element === undefined
+          ? !(isSum(n) && hasPoint(termsOf(n)))
+          : isScalar(element) && !isSubtype(element, 'tuple');
+      // With `v` of no known type, `v / mean(v)` is a `broadcastable<number>`:
+      // only the run time knows whether its elements are numbers or rows.
+      const isTested =
+        !hasNumbers &&
+        typeof type === 'object' &&
+        type.kind === 'broadcastable';
+      if (hasNumbers || isTested) {
         if (values.some((v, i) => !v && isLoose(args[i]))) return;
-        if (!values.some((v) => v?.length || v === ITEM)) return FULL;
+        if (!isTested && !values.some((v) => v?.length || v === ITEM))
+          return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
         // call such as `insert(1..100, 1, 0)` is a view of its own.
         const isView = (x: Node) => {
           const inner = longOrigins.get(maker(x))?.origin;
-          return inner !== undefined && inner !== 'mapped';
+          return (
+            inner !== undefined && inner !== 'mapped' && inner !== 'numbers'
+          );
         };
         if (
           values.every((v) => canHoldRange(v) || isListOrLong(v)) &&
           !args.some(isView)
         )
-          origin = 'mapped';
+          origin = isTested ? 'numbers' : 'mapped';
       }
     }
-    const named = isResultOfFunction(n) || anyKeepsName(args, env);
+    const named =
+      isResultOfFunction(n) ||
+      (operator(n) === head
+        ? operandsKeepName(n, env)
+        : anyKeepsName(args, env));
     const reads = typeof named === 'boolean' ? named : undefined;
     return longView(n, origin, reads, named);
   }
@@ -1261,7 +1621,7 @@ export function planPreviews({
   function keepsEffect(n: Node): boolean | undefined {
     const node = boxed(n);
     if (!node) return;
-    if (!hasListingEffect(node)) return false;
+    if (!hasEffect(n, node)) return false;
     const head = operator(n);
     if (isScalar(typeOf(n)) || head === 'List') return false;
     if (!isLibrary(n) || head === 'Dedup') return;
@@ -1302,6 +1662,47 @@ export function planPreviews({
     return view(n, sourceReads(n, sources, env), elements);
   }
 
+  /** Whether a written source is a view that calls a function for each element,
+   * or a view of one. A pipe or `sort` computes its value first. */
+  function holdsCallback(n: Node): boolean {
+    const head = operator(n);
+    if (!isLibrary(n)) return false;
+    if (CALLBACK_VIEWS.has(head) || CALLBACK_FILTERS.has(head)) return true;
+    return (
+      (PLAIN_VIEWS.has(head) || SOURCE_VIEWS.has(head)) &&
+      holdsCallback(operands(n)[0])
+    );
+  }
+
+  /** Whether a view keeps its names because a function gives it, and the source
+   * that it is written with holds a function of its own. A stage computes the
+   * value of its `_` first. A literal that `map` calls keeps the names only of
+   * a view that uses its parameter. */
+  function keepsCallback(n: Node, source: Node): boolean {
+    if (!isResultOfFunction(n) || !holdsCallback(source)) return false;
+    if (operator(n) === 'Pipe') {
+      const [input, stage] = operands(n);
+      if (source === input && pipes.hasSlot(stage)) return false;
+    }
+    let fn = n;
+    while (operator(fn) !== 'Function') fn = parents.get(fn)!;
+    const caller = parents.get(fn);
+    const isMapped =
+      caller &&
+      isLibrary(caller) &&
+      (operator(caller) === 'Map' || pipes.routes.get(caller) === 'Map');
+    if (!isMapped) return true;
+    const params = operands(fn)
+      .slice(1)
+      .map((param) => references.get(parameterName(param)));
+    const usesParameter = (x: Node): boolean => {
+      if (operator(x)) return operands(x).some(usesParameter);
+      const index = references.get(x);
+      return index !== undefined && params.includes(index);
+    };
+    return usesParameter(n);
+  }
+
   function sourceReads(n: Node, sources: readonly Node[], env: Environment) {
     const values = sources.map((s) => valueOf(s, env));
     if (values.some((v) => v?.[0]?.reads)) return true;
@@ -1310,7 +1711,8 @@ export function planPreviews({
       isFull(values[0]) &&
       mathHeads.has(operator(sources[0])) &&
       isLibrary(sources[0]);
-    const reads = readsVariable(n, sources[0], computed);
+    if (keepsCallback(n, sources[0])) return true;
+    const reads = readsVariable(n, sources[0], computed, env);
     return reads === false &&
       values.some((v) => !v || (v[0] && v[0].reads !== false))
       ? undefined
@@ -1329,9 +1731,15 @@ export function planPreviews({
     if (head === 'Range') {
       // The program cannot compute the elements of `1..oo`.
       if (args.some((x) => Math.abs(machineValue(x) ?? 0) === Infinity)) return;
+      // The runtime has a record of each range that the program can print.
+      if (recordsViews)
+        return recordsRange(n)
+          ? [{ reads: false, range: true, long: true }]
+          : undefined;
       return [{ reads: false, range: true }];
     }
-    if (head === 'Linspace') return [{ reads: false }];
+    if (head === 'Linspace')
+      return recordsViews ? lazyView(n, false, FULL) : [{ reads: false }];
     if (PLAIN_VIEWS.has(head)) {
       return view(n, readsOf(valueOf(a, env)), elementsOf(a, env));
     }
@@ -1346,7 +1754,11 @@ export function planPreviews({
           : undefined;
       case 'Tabulate':
         return args.length === 2
-          ? view(n, readsVariable(n), callback(a, [{ views: FULL }], env))
+          ? view(
+              n,
+              readsVariable(n, undefined, false, env),
+              callback(a, [{ views: FULL }], env)
+            )
           : undefined;
       case 'Zip': {
         const values = args.map((x) => valueOf(x, env));
@@ -1364,9 +1776,16 @@ export function planPreviews({
         if (lists.includes(undefined) || values.includes(ITEM)) return;
         const views = values.filter((v) => v!.length);
         const list = lists.includes(HOLDS) ? HOLDS : FULL;
+        // The list of the characters of a string is a view. It holds the text,
+        // not the name of a variable.
+        const isText = (x: Node) => typeOf(x) === 'string';
+        if (!isText(n) && !views.length && sources.some(isText))
+          return view(n, false, list);
         if (!views.length)
           return list === FULL && values.includes(PENDING) ? PENDING : list;
         if (views.every(isListOrLong)) {
+          // The runtime does not read the record of a range here.
+          if (views.some((v) => v![0].range)) return;
           const reads = anyReads(views);
           return longView(n, 'parts', reads, reads === true, list === HOLDS);
         }
@@ -1492,30 +1911,30 @@ export function planPreviews({
     const named = symbol(stage) !== null;
     // A function that a value holds receives a piped list as it is.
     if ((head === 'Field' || head === 'At') && isLibrary(stage))
-      return callback(stage, [argument(input, env)], env);
+      return calledStage(n, env);
     if (named || head === 'Function') {
       const route = pipes.routes.get(n);
       if (route === 'Map') return library(n, 'Map', [stage, input], env);
       if (route === 'Filter') return library(n, 'Filter', [input, stage], env);
-      if (!named || !isLibrary(stage))
-        return route === 'whole'
+      if (!named || !isLibrary(stage)) {
+        if (route !== 'whole') return;
+        return head === 'Function'
           ? callback(stage, [argument(input, env)], env)
-          : undefined;
+          : calledStage(n, env);
+      }
     }
     if (!isLibrary(stage)) {
-      const given = pipes.completed.get(n);
-      return given && called(stage, given, env);
+      const given = pipes.stageArguments(n);
+      if (!given || pipes.hasMixedSlots(n)) return;
+      return called(stage, given, env, pipes.hasSlot(stage) ? stage : n);
     }
     if (head === 'MemberCall' || head === 'Apply') {
       const given = argumentsOf(stage);
-      if (given.filter((x) => symbol(x) === '_').length !== 1) return;
-      return called(
-        stage,
-        given.map((x) => (symbol(x) === '_' ? input : x)),
-        env
-      );
+      return pipes.hasSlot(stage) ? called(stage, given, env) : undefined;
     }
     const rest = operands(stage);
+    if (mathHeads.has(head) && !isSum(stage) && pipes.hasSlot(stage))
+      return library(n, head, rest, env);
     const hole = rest.findIndex((x) => symbol(x) === '_');
     const args =
       hole >= 0
@@ -1526,27 +1945,44 @@ export function planPreviews({
     return library(n, head, args, env);
   }
 
+  /** The value of a pipe whose stage is a function that a name or a field
+   * holds. */
+  function calledStage(n: Node, env: Environment): Views | undefined {
+    const [input, callee] = operands(n);
+    return resultOf(sourcesOf(callee, env), [argument(input, env)], {
+      node: n,
+      callee,
+      isStage: true,
+      args: [input],
+      env,
+    });
+  }
+
   /** The value of the call `n` of a function of the program, or of a function
-   * that a value holds. */
+   * that a value holds. `node` is the pipe that adds an argument to it. */
   function called(
     n: Node,
     args: readonly Node[],
-    env: Environment
+    env: Environment,
+    node = n
   ): Views | undefined {
     if (args.some((x) => operator(x) === 'Spread')) return;
     const functions = functionsCalled(n, env);
     if (!functions?.length) return;
     return resultOf(
       functions,
-      args.map((x) => argument(actual(x), env))
+      args.map((x) => argument(actual(x), env)),
+      { node, callee: n, args: args.map(actual), env }
     );
   }
 
-  /** Whether the walk met a pipe with no reliable type. */
+  /** Whether the walk met a pipe with no reliable type, or a parameter that
+   * gets a value from a stage with `_` in two forms. */
   let metPipe = false;
   const hasPipe = [...pipes.routes.keys()].some(isReadByValue);
 
   function valueOf(n: Node, env: Environment): Views | undefined {
+    n = pipes.pipedValue(n);
     const views = settledValue(n, env);
     if (views || !usesRecords) return views;
     const isValue = !metPipe && isLoose(n) && isScalar(engineType(n));
@@ -1645,12 +2081,16 @@ export function planPreviews({
 
   /** The value of `n`, as far as the runtime can record it. */
   function recorded(n: Node): Views | undefined {
-    fuel = 5000;
-    sourceFuel = 5000;
     usesRecords = true;
-    metPipe = false;
-    const known = valueOf(n, EMPTY);
-    usesRecords = false;
+    let known: Views | undefined;
+    for (recordsViews of [false, true]) {
+      fuel = 5000;
+      sourceFuel = 5000;
+      metPipe = false;
+      known = valueOf(n, EMPTY);
+      if (known) break;
+    }
+    usesRecords = recordsViews = false;
     return known;
   }
 
@@ -1666,7 +2106,7 @@ export function planPreviews({
    * operators read the elements only, and give another value. */
   let printsValue = false;
   function recordsRange(n: Node): boolean {
-    if (!printsValue || operator(n) !== 'Range') return false;
+    if (!printsValue || operator(n) !== 'Range' || !isLibrary(n)) return false;
     let parent = parents.get(n);
     if (!parent) return true;
     if (operator(parent) === 'Element') return false;
@@ -1679,81 +2119,98 @@ export function planPreviews({
     );
   }
 
-  const shown = new Map<Node, boolean[] | 'marked' | 'unknown'>();
-  const printed = new Map<Node, number>();
-  for (const print of prints)
-    for (const n of operands(print)) {
-      printsValue ||= machineValue(n) === null && stringValue(n) === null;
-      const known = views(n);
-      const index = known ? undefined : parameter(n);
-      if (index !== undefined) printed.set(n, index);
-      else if (!known) shown.set(n, 'unknown');
+  /** Find the views of each value that the program prints. */
+  function planPrints() {
+    const shown = new Map<Node, boolean[] | 'marked' | 'unknown'>();
+    const printed = new Map<Node, number>();
+    for (const print of printCalls)
+      for (const n of operands(print)) {
+        printsValue ||= machineValue(n) === null && stringValue(n) === null;
+        const known = views(n);
+        const index = known ? undefined : parameter(n);
+        if (index !== undefined) printed.set(n, index);
+        else if (!known) shown.set(n, 'unknown');
+        else if (known.length) shown.set(n, levelsOf(known));
+      }
+
+    const hasRange = [...parents.keys()].some(recordsRange);
+
+    /** The views of an argument whose elements are not known. Most programs
+     * have a function that prints any value when a check fails, so an unknown
+     * argument does not decline: its inner views print in full. The result is
+     * null when the runtime must not write a range of the argument as `1..11`,
+     * because the argument can be a view. */
+    function outerView(n: Node): boolean[] | null {
+      const stage = operator(n) === 'Pipe' ? operands(n)[1] : n;
+      const head = operator(stage) || symbol(stage) || '';
+      const node = boxed(n);
+      const generator =
+        PLAIN_VIEWS.has(head) ||
+        SOURCE_VIEWS.has(head) ||
+        CALLBACK_VIEWS.has(head) ||
+        head === 'Zip';
+      return generator && isLibrary(stage) && node && !hasListingEffect(node)
+        ? [true]
+        : hasRange && !(head === 'List' && isLibrary(stage))
+          ? null
+          : [];
+    }
+
+    // Each call of a function that prints a parameter gives the views, or
+    // passes on a parameter of its own that carries them.
+    const marks = new Map<Node, boolean[] | null>();
+    const carried = new Set(printed.values());
+    const unknown = new Set<number>();
+    const passed: [source: number, index: number][] = [];
+    for (const index of carried) {
+      const calls = received(index);
+      if (!calls) unknown.add(index);
+      for (const { node, written, given } of calls ?? []) {
+        const known = views(node);
+        const source = known ? undefined : parameter(node);
+        if (source !== undefined) {
+          carried.add(source);
+          passed.push([source, index]);
+        } else if (!given) {
+          // A default value has no call site that can carry the views, or
+          // remove them from the list that a name holds.
+          const held = !operator(node) && !isLibrary(node);
+          if (known?.length !== 0 || held) unknown.add(index);
+        } else if (!isScalar(typeOf(node)))
+          // An empty list removes the views of an earlier call from a value
+          // that its function returned.
+          marks.set(written, known ? levelsOf(known) : outerView(node));
+      }
+    }
+    for (let size = -1; size !== unknown.size;) {
+      size = unknown.size;
+      for (const [source, index] of passed)
+        if (unknown.has(source)) unknown.add(index);
+    }
+    for (const [n, index] of printed) {
+      const known = unknown.has(index) ? recorded(n) : undefined;
+      if (!known) shown.set(n, unknown.has(index) ? 'unknown' : 'marked');
       else if (known.length) shown.set(n, levelsOf(known));
     }
-
-  const hasRange = [...parents.keys()].some(recordsRange);
-
-  /** The views of an argument whose elements are not known. Most programs
-   * have a function that prints any value when a check fails, so an unknown
-   * argument does not decline: its inner views print in full. The result is
-   * null when the runtime must not write a range of the argument as `1..11`,
-   * because the argument can be a view. */
-  function outerView(n: Node): boolean[] | null {
-    const stage = operator(n) === 'Pipe' ? operands(n)[1] : n;
-    const head = operator(stage) || symbol(stage) || '';
-    const node = boxed(n);
-    const generator =
-      PLAIN_VIEWS.has(head) ||
-      SOURCE_VIEWS.has(head) ||
-      CALLBACK_VIEWS.has(head) ||
-      head === 'Zip';
-    return generator && isLibrary(stage) && node && !hasListingEffect(node)
-      ? [true]
-      : hasRange && !(head === 'List' && isLibrary(stage))
-        ? null
-        : [];
+    if ([...marks.values()].every((x) => x?.length === 0)) marks.clear();
+    return { shown, marks };
   }
 
-  // Each call of a function that prints a parameter gives the views, or
-  // passes on a parameter of its own that carries them.
-  const marks = new Map<Node, boolean[] | null>();
-  const carried = new Set(printed.values());
-  const unknown = new Set<number>();
-  const passed: [source: number, index: number][] = [];
-  for (const index of carried) {
-    const calls = received(index);
-    if (!calls) unknown.add(index);
-    for (const { node, given } of calls ?? []) {
-      const known = views(node);
-      const source = known ? undefined : parameter(node);
-      if (source !== undefined) {
-        carried.add(source);
-        passed.push([source, index]);
-      } else if (!given) {
-        // A default value has no call site that can carry the views, or
-        // remove them from the list that a name holds.
-        const held = !operator(node) && !isLibrary(node);
-        if (known?.length !== 0 || held) unknown.add(index);
-      } else if (!isScalar(typeOf(node)))
-        // An empty list removes the views of an earlier call from a value
-        // that its function returned.
-        marks.set(node, known ? levelsOf(known) : outerView(node));
-    }
-  }
-  for (let size = -1; size !== unknown.size;) {
-    size = unknown.size;
-    for (const [source, index] of passed)
-      if (unknown.has(source)) unknown.add(index);
-  }
-  for (const [n, index] of printed) {
-    const known = unknown.has(index) ? recorded(n) : undefined;
-    if (!known) shown.set(n, unknown.has(index) ? 'unknown' : 'marked');
-    else if (known.length) shown.set(n, levelsOf(known));
-  }
-  if ([...marks.values()].every((x) => x?.length === 0)) marks.clear();
+  // An iterator gives its items only once.
+  const printCalls = [...prints];
+  // A conflict changes the value of a call that an earlier print used.
+  let plan: ReturnType<typeof planPrints>;
+  let found: number;
+  do {
+    found = conflicts.size;
+    longOrigins.clear();
+    readsOperand.clear();
+    lists.clear();
+    plan = planPrints();
+  } while (conflicts.size !== found);
   return {
-    arguments: shown,
-    marks,
+    arguments: plan.shown,
+    marks: plan.marks,
     origins: longOrigins,
     lists,
     recordsRange,

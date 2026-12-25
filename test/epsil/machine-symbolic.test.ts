@@ -100,7 +100,7 @@ let s=simplify(p)
 
 test.each([
   ['let p=x+1\ncoefficientList(p,x)\nlet q=y\ncoefficientList(q,y)', [1, 0]],
-  ['[coefficientList(x-x,x),coefficientList(y^2,y)]', [[0, 0], [1, 0, 0]]],
+  ['[coefficientList(x-x,x),coefficientList(y^2,y)]', [[0], [1, 0, 0]]],
   ['let p=polynomial([2,3],x)\nlet q=polynomial(coefficientList(p,x),y)\nreplaceAll(evaluate(q),Rule(y,4))', 11],
 ] as const)('numerical exits separate symbolic uses in %s', (source, value) => {
   expect(compile(source).link().run()).toEqual(value);

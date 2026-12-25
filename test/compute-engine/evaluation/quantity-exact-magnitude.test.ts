@@ -215,7 +215,7 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
   test('a float or a measured angle is converted to a decimal number', () => {
     expect(
       evaluate(['UnitConvert', ['Quantity', { num: '0.5' }, 'rad'], 'deg'])
-    ).toBe('28.64788975654116 deg');
+    ).toBe('28.6478897565411604384 deg');
     expect(
       evaluate([
         'Divide',
@@ -235,6 +235,21 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     expect(evaluate(['UnitConvert', measured, 'rad'])).toBe(
       '(0.524 ± 0.017) rad'
     );
+    // Only the error, or only the nominal value, is an integer
+    expect(
+      evaluate([
+        'UnitConvert',
+        ['Quantity', ['Measurement', { num: '30.5' }, 1], 'deg'],
+        'rad',
+      ])
+    ).toBe('(0.532 ± 0.017) rad');
+    expect(
+      evaluate([
+        'UnitConvert',
+        ['Quantity', ['Measurement', 1, { num: '0.1' }], 'rad'],
+        'deg',
+      ])
+    ).toBe('(57.3 ± 5.7) deg');
     expect(evaluate(['Add', measured, ['Quantity', 1, 'rad']])).toBe(
       '(1.524 ± 0.017) rad'
     );
@@ -252,14 +267,14 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
         ['Quantity', ['Divide', half, 'Pi'], 'rad'],
         'deg',
       ])
-    ).toBe('28.64788975654116 / pi deg');
+    ).toBe('28.6478897565411604384 / pi deg');
     expect(
       evaluate([
         'UnitConvert',
         ['Quantity', ['Multiply', half, 'x'], 'rad'],
         'deg',
       ])
-    ).toBe('28.64788975654116 * x deg');
+    ).toBe('28.6478897565411604384 * x deg');
   });
 
   test('another ratio is the float of the exact value', () => {
@@ -283,7 +298,7 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
 
   test('a conversion by a float factor or with an offset gives a float', () => {
     expect(evaluate(['UnitConvert', ['Quantity', 'Pi', 'cm'], 'm'])).toBe(
-      '0.031415926535897934 m'
+      '0.0314159265358979323846 m'
     );
     expect(
       evaluate([

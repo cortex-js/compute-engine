@@ -11,6 +11,12 @@ function d(ce: ComputeEngine, json: unknown): string {
     .toString();
 }
 
+/** The attributes of the declaration `let k = value`. */
+const initial = (value: unknown) => [
+  'Dictionary',
+  ['KeyValuePair', { str: 'value' }, value],
+];
+
 describe('the derivative of a block with local variables', () => {
   test('a local assigned a constant', () => {
     const ce = new ComputeEngine();
@@ -35,6 +41,71 @@ describe('the derivative of a block with local variables', () => {
         .evaluate()
         .toString()
     ).toBe('4x');
+  });
+
+  // The forms of `let k = 2`, `let k: real = 2` and `const k = 2`.
+  test.each([
+    [[{ dict: { value: 2 } }]],
+    [["'unknown'", { dict: { value: 2 } }]],
+    [["'real'", { dict: { value: 2 } }]],
+    [[{ dict: { value: 2, type: 'real' } }]],
+    [[{ dict: { value: 2, constant: 'True' } }]],
+    [["'real'", 2, { dict: { constant: 'True' } }]],
+  ])('a value in the attributes of the declaration: %j', (operands) => {
+    const ce = new ComputeEngine();
+    const block = [
+      'Block',
+      ['Declare', 'k', ...operands],
+      ['Multiply', 'k', 'x'],
+    ];
+    expect(d(ce, ['D', block, 'x'])).toBe('2');
+  });
+
+  test('a declaration with `constant: False` can get a new value', () => {
+    const block = [
+      'Block',
+      ['Declare', 'k', { dict: { value: 2, constant: 'False' } }],
+      ['Assign', 'k', 3],
+      ['Multiply', 'k', 'x'],
+    ];
+    expect(d(new ComputeEngine(), ['D', block, 'x'])).toBe('3');
+  });
+
+  // The size of the block takes nothing from the budget of the derivative, which
+  // is for each element of a list.
+  test('a long list that reads a local', () => {
+    const elements = Array.from({ length: 4000 }, (_, i) => [
+      'Add',
+      ['Multiply', 'k', 'x', ['Sin', i + 2]],
+      ['Multiply', i + 2, 'y'],
+    ]);
+    const block = [
+      'Block',
+      ['Declare', 'k', initial(2)],
+      ['List', ...elements],
+    ];
+    const result = new ComputeEngine().box(['D', block, 'x'] as any).evaluate();
+    expect(result.operator).toBe('List');
+    expect(result.at(1)?.toString()).toBe('2sin(2)');
+  });
+
+  // The evaluation of the block refuses the first two declarations and the
+  // assignment to a constant.
+  test.each([
+    [[['Declare', 'k', "'integer'", { dict: { value: 0.5 } }]]],
+    [[['Declare', 'k', initial(['AssertPresent', 'Missing'])]]],
+    [
+      [
+        ['Declare', 'k', { dict: { value: 2, constant: 'True' } }],
+        ['Assign', 'k', 3],
+      ],
+    ],
+    [[['Declare', 'k', initial(['Random'])]]],
+    [[['Declare', 'k', "'real'", 2, { dict: { value: 3 } }]]],
+  ])('stays unevaluated for the declaration %j', (statements) => {
+    const ce = new ComputeEngine();
+    const block = ['Block', ...statements, ['If', ['Less', 'x', 0], 'k', 'x']];
+    expect(ce.box(['D', block, 'x'] as any).evaluate().operator).toBe('D');
   });
 
   test('locals that depend on the variable and on each other', () => {
@@ -109,11 +180,7 @@ describe('the derivative of a block with local variables', () => {
       derivative: [
         [
           'Function',
-          [
-            'Block',
-            ['Declare', 'c', "'unknown'", 5],
-            ['Multiply', 'c', 'x'],
-          ],
+          ['Block', ['Declare', 'c', "'unknown'", 5], ['Multiply', 'c', 'x']],
           'x',
         ],
       ],

@@ -1,6 +1,12 @@
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { CancellationError } from '../../common/interruptible.js';
-import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isNumber,
+  isString,
+  isSymbol,
+} from './type-guards.js';
 
 /**
  * Structural containers whose contents are DATA, not the structure of a
@@ -83,6 +89,21 @@ export function isInvalidNonCollection(expr: Expression): boolean {
 }
 
 /**
+ * True when a function literal does not run its body for the argument `arg`:
+ * an invalid tree that is not a value the body can read.
+ *
+ * `false` for a valid tree, for a collection value with a failed cell
+ * (`isInvalidNonCollection()`), and for a `Dictionary` with a failed entry:
+ * its entries are independent of each other, so `d ↦ d["b"]` gives the value
+ * of `b` when another entry holds an error. A `Tuple` is one value (a point),
+ * so a failed coordinate gives `true` (`docs/ERROR-MODEL.md` §3).
+ */
+export function isFrozenArgument(arg: Expression): boolean {
+  if (isDictionary(arg) || isFunction(arg, 'Dictionary')) return false;
+  return isInvalidNonCollection(arg);
+}
+
+/**
  * True when `expr` is an invalid tree that is not canonical. `.canonical`
  * returns an invalid tree as it is, so an element of a list literal that
  * embeds an error (`[If(0 < x, Error("bad"), 0), 1]`), or an operand that a
@@ -146,13 +167,19 @@ export function failedCellsAreIterable(expr: Expression): boolean {
 /**
  * True when the `canonical` getter binds the invalid tree `expr`, as it binds
  * a valid one: `expr` is a `List` or `Set` literal that holds a failed cell,
- * or an application whose only errors sit in the cells of such literals. The
+ * a `Dictionary` literal with a failed entry (the operators that read an entry
+ * need the bound form, also when the dictionary is an element of a list), or an
+ * application whose only errors sit in the cells of such literals. The
  * getter returns any other invalid tree as it is, except a `Program`: it binds
  * an invalid one whatever its errors are, because a statement that fails does
  * not stop the next one.
  */
 export function isBoundWithFailedCells(expr: Expression): boolean {
-  return isIterableWithFailedCells(expr) || failedCellsAreIterable(expr);
+  return (
+    isIterableWithFailedCells(expr) ||
+    isFunction(expr, 'Dictionary') ||
+    failedCellsAreIterable(expr)
+  );
 }
 
 /**

@@ -19,7 +19,11 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
  * count is the evidence, not the wall clock.
  */
 
-function setup(): { ce: ComputeEngine; calls: () => number; reset: () => void } {
+function setup(): {
+  ce: ComputeEngine;
+  calls: () => number;
+  reset: () => void;
+} {
   let stepCalls = 0;
   const ce = new ComputeEngine();
   // s(Q) = Q + (cos Q.x, sin Q.y)
@@ -137,9 +141,16 @@ describe('pure-application memo across top-level evaluations', () => {
       'f',
       ['Function', ['Add', 'x', 'r'], 'x'],
     ]).evaluate();
-    expect(ce.box(['Add', ['f', 1], ['f', 1]]).evaluate().re).toBe(1 + 1 + 1 + 2);
+    expect(ce.box(['Add', ['f', 1], ['f', 1]]).evaluate().re).toBe(
+      1 + 1 + 1 + 2
+    );
     expect(draws).toBe(2);
-    expect(ce.box(['List', ['f', 1], ['f', 1]]).N().toString()).toBe('[4,5]');
+    expect(
+      ce
+        .box(['List', ['f', 1], ['f', 1]])
+        .N()
+        .toString()
+    ).toBe('[4,5]');
     expect(draws).toBe(4);
   });
 
@@ -157,18 +168,30 @@ describe('pure-application memo across top-level evaluations', () => {
   test('a redefinition of the recursive function between two evaluations is honored', () => {
     const { ce } = setup();
     expect(ce.parse('P\\left(3\\right)').N().toString()).toBe(
-      ce.box(['s', ['s', ['s', ['Tuple', 0, 0]]]]).N().toString()
+      ce
+        .box(['s', ['s', ['s', ['Tuple', 0, 0]]]])
+        .N()
+        .toString()
     );
     ce.assign(
       'P',
       ce.box([
         'Function',
-        ['Which', ['Equal', 'i', 0], ['Tuple', 1, 1], 'True', ['s', ['P', ['Subtract', 'i', 1]]]],
+        [
+          'Which',
+          ['Equal', 'i', 0],
+          ['Tuple', 1, 1],
+          'True',
+          ['s', ['P', ['Subtract', 'i', 1]]],
+        ],
         'i',
       ])
     );
     expect(ce.parse('P\\left(3\\right)').N().toString()).toBe(
-      ce.box(['s', ['s', ['s', ['Tuple', 1, 1]]]]).N().toString()
+      ce
+        .box(['s', ['s', ['s', ['Tuple', 1, 1]]]])
+        .N()
+        .toString()
     );
   });
 
@@ -256,5 +279,31 @@ b.age`
     );
     expect(diagnostics).toEqual([]);
     expect(String(value)).toBe('1');
+  });
+
+  test('a recursion that calls itself inside and outside HoldValues (CE-4595)', () => {
+    // The results made while `c` is hidden and those made while it is visible
+    // are kept side by side. If one replaced the other, the lower terms
+    // would be computed again at each level, and the count would grow as the
+    // Fibonacci numbers do.
+    let calls = 0;
+    const ce = new ComputeEngine();
+    ce.declare('step', {
+      signature: '(number) -> number',
+      pure: true,
+      evaluate: (ops) => {
+        calls += 1;
+        return ops[0];
+      },
+    });
+    const { diagnostics } = executeEpsil(
+      ce,
+      `let c = 2
+function f(n) { if n < 2 { c } else { f(n - 1) + step(n) + HoldValues(f(n - 1), c) + f(n - 2) } }
+f(12)`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThan(60);
   });
 });

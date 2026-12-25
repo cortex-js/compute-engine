@@ -5,7 +5,13 @@ import {
 } from '../compute-engine/library/combinatorics.js';
 import { bellNumber } from '../compute-engine/numerics/integer-functions.js';
 import { REAL_FUNCTIONS } from '../compute-engine/compilation/javascript-runtime.js';
-import { elements, tuple } from './machine-lists.js';
+import {
+  elements,
+  errorIn,
+  joinText,
+  noError,
+  tuple,
+} from './machine-lists.js';
 
 // These views are eager on the structured target. Bound exponential
 // materialization before allocating the product or the next arrangement.
@@ -33,18 +39,23 @@ function arrangements(
   const result: (unknown[] | string)[] = [];
   for (const row of ordered ? permutationRows(xs, k) : combinationRows(xs, k)) {
     checkSize(result.length + 1);
-    result.push(text ? row.join('') : row);
+    result.push(text ? joinText(row) : row);
   }
   return result;
 }
 
+/** The functions that compare the elements of two sets throw an error that a
+ * set holds, because whether it is the same as another element is not known. */
 export function machineSets(equal: (a: unknown, b: unknown) => boolean) {
   const same = (a: unknown, b: unknown) =>
     equal(a, b) || (Number.isNaN(a) && Number.isNaN(b));
   const has = (xs: unknown[], x: unknown) => xs.some((y) => same(x, y));
   const subset = (a: unknown[], b: unknown[]) => a.every((x) => has(b, x));
-  const minus = (a: unknown[], b: unknown[]) =>
-    tag(a.filter((x) => !has(b, x)));
+  const check = (...xs: unknown[][]) => void noError(errorIn(xs));
+  function minus(a: unknown[], b: unknown[]) {
+    check(a, b);
+    return tag(a.filter((x) => !has(b, x)));
+  }
   function set(xs: unknown[]) {
     const values = xs.filter((x, i) => xs.findIndex((y) => same(x, y)) === i);
     if (values.every((v) => typeof v === 'number'))
@@ -54,15 +65,27 @@ export function machineSets(equal: (a: unknown, b: unknown) => boolean) {
   return {
     SetFrom: set,
     Set: (...args: unknown[]) => set(args),
-    Union: (...xs: unknown[][]) => set(xs.flat()),
-    Intersection: (a: unknown[], b: unknown[]) =>
-      tag(a.filter((x) => has(b, x))),
+    Union(...xs: unknown[][]) {
+      check(...xs);
+      return set(xs.flat());
+    },
+    Intersection(a: unknown[], b: unknown[]) {
+      check(a, b);
+      return tag(a.filter((x) => has(b, x)));
+    },
     SetMinus: minus,
     Complement: minus,
     SymmetricDifference: (a: unknown[], b: unknown[]) =>
       set([...minus(a, b), ...minus(b, a)]),
-    SubsetEqual: subset,
-    Subset: (a: unknown[], b: unknown[]) => a.length < b.length && subset(a, b),
+    SubsetEqual(a: unknown[], b: unknown[]) {
+      if (subset(a, b)) return true;
+      check(a, b);
+      return false;
+    },
+    Subset(a: unknown[], b: unknown[]) {
+      check(a, b);
+      return a.length < b.length && subset(a, b);
+    },
     PowerSet(xs: unknown[]) {
       checkSize(2 ** xs.length);
       return tag(Array.from(powerSetRows(xs), tag));

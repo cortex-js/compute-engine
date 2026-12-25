@@ -2090,6 +2090,10 @@ export interface Expression {
    * in descending order of degree. Returns `undefined` if the expression is
    * not a polynomial in the given variable.
    *
+   * The first coefficient is not 0, also when the leading terms cancel: the
+   * coefficients of `(x+1)^2 - x^2` are `[2, 1]`. The zero polynomial has the
+   * coefficients `[0]`.
+   *
    * If `variable` is omitted, auto-detects when the expression has exactly
    * one unknown. Returns `undefined` if there are zero or multiple unknowns.
    *

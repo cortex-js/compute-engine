@@ -10,6 +10,7 @@ import {
   isContinuationOperand,
   containsContinuationOperand,
 } from './type-guards.js';
+import { recordPendingValues, recordsPendingValues } from './pending-values.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 
@@ -62,14 +63,23 @@ export function holdMap(
   // is.
   const roles = def.operandRoles(expr.ops);
   const result: Expression[] = [];
-  for (const [k, x] of xs.entries()) {
-    const position = positions?.[k] ?? k;
-    if (!isValueRole(roles, position)) result.push(x);
-    else {
-      // ReleaseHold must itself run to remove one layer from a held value.
-      const y = f(x, position);
-      if (y !== null) result.push(y);
+  const asWritten = recordsPendingValues() ? new Set<number>() : undefined;
+  const endRecord =
+    asWritten && recordPendingValues(expr.engine, result, { asWritten });
+  try {
+    for (const [k, x] of xs.entries()) {
+      const position = positions?.[k] ?? k;
+      if (!isValueRole(roles, position)) {
+        asWritten?.add(result.length);
+        result.push(x);
+      } else {
+        // ReleaseHold must itself run to remove one layer from a held value.
+        const y = f(x, position);
+        if (y !== null) result.push(y);
+      }
     }
+  } finally {
+    endRecord?.();
   }
   return def?.associative && !hasContinuation
     ? flattenOperands(result, expr)
@@ -128,19 +138,32 @@ export async function holdMapAsync(
   const signal = options?.signal;
   const result: Expression[] = [];
   const pacer = new EventLoopPacer();
-  for (const [k, x] of xs.entries()) {
-    const position = positions?.[k] ?? k;
-    if (!isValueRole(roles, position)) result.push(x);
-    else {
-      // ReleaseHold must itself run to remove one layer from a held value.
-      const y = await f(x, position);
-      if (y !== null) result.push(y);
+  const asWritten = recordsPendingValues() ? new Set<number>() : undefined;
+  const endRecord =
+    asWritten &&
+    recordPendingValues(expr.engine, result, {
+      asWritten,
+      stack: options?._contextStack,
+    });
+  try {
+    for (const [k, x] of xs.entries()) {
+      const position = positions?.[k] ?? k;
+      if (!isValueRole(roles, position)) {
+        asWritten?.add(result.length);
+        result.push(x);
+      } else {
+        // ReleaseHold must itself run to remove one layer from a held value.
+        const y = await f(x, position);
+        if (y !== null) result.push(y);
+      }
+      if (pacer.due) {
+        await pacer.pace();
+        if (signal?.aborted)
+          throw new CancellationError({ cause: signal.reason });
+      }
     }
-    if (pacer.due) {
-      await pacer.pace();
-      if (signal?.aborted)
-        throw new CancellationError({ cause: signal.reason });
-    }
+  } finally {
+    endRecord?.();
   }
   return def?.associative && !hasContinuation
     ? flattenOperands(result, expr)

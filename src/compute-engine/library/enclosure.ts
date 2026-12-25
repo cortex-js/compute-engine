@@ -38,6 +38,10 @@ import type {
   SymbolDefinitions,
 } from '../global-types.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import {
+  mapToValues,
+  recordPendingValues,
+} from '../boxed-expression/pending-values.js';
 import { isKindValue } from '../boxed-expression/kind-compare.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import type { Type } from '../../common/type/types.js';
@@ -95,14 +99,21 @@ function heldOperandHandlers(
       const { engine: ce, numericApproximation, ...rest } = options;
       return finish(
         ce,
-        ops.map((x) => x.evaluate(rest)),
+        mapToValues(ce, ops, (x) => x.evaluate(rest)),
         numericApproximation
       );
     },
     evaluateAsync: async (ops, options) => {
       const { engine: ce, numericApproximation, ...rest } = options;
       const xs: Expression[] = [];
-      for (const x of ops) xs.push(await x.evaluateAsync(rest));
+      const endRecord = recordPendingValues(ce, xs, {
+        stack: options._contextStack,
+      });
+      try {
+        for (const x of ops) xs.push(await x.evaluateAsync(rest));
+      } finally {
+        endRecord?.();
+      }
       return finish(ce, xs, numericApproximation);
     },
   };

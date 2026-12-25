@@ -20,6 +20,7 @@ import type {
   IdentityCheck,
   IntervalBounds,
   Scope,
+  SymbolInterface,
 } from '../global-types.js';
 import { getInequalityBoundsFromAssumptions } from './inequality-bounds.js';
 import { beginStoreGuard } from './store-guard.js';
@@ -29,6 +30,7 @@ import {
   contextAssumptions,
   exactCompareNumbers,
   exactRealValueOf,
+  exactSourceOf,
   factsAreAbout,
   factsAreAboutSubject,
   isExactRealLiteral,
@@ -41,6 +43,7 @@ import {
   relationFromChains,
   subjectOf,
 } from './constraint-subject.js';
+import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import { isHostFunctionDefinition } from './definition-guards.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
 import {
@@ -1283,6 +1286,18 @@ function sameUnorderedWritten(
   return xs.every((_, i) => findMatch(i));
 }
 
+/** Whether two symbols of the same name are the same thing. Two function values
+ * can be two functions: after `let h = f` and a new `f`, the values of `h` and
+ * `f` both have the name `f`. */
+function isSameOfName(
+  a: Expression & SymbolInterface,
+  b: Expression & SymbolInterface
+): boolean {
+  const isValue = (x: Expression) =>
+    (x as { _isFunctionValue?: boolean })._isFunctionValue === true;
+  return !(isValue(a) || isValue(b)) || a.isSame(b);
+}
+
 /**
  * Arithmetic equality of two boxed expressions.
  *
@@ -1851,7 +1866,8 @@ function eqImpl(
   // assumption (e.g. `assume(a = b)`), or be entirely free (indeterminate).
   // Fall through to the assumptions-DB consult below rather than deciding
   // from the names alone.
-  if (isSymbol(a) && isSymbol(b) && a.symbol === b.symbol) return true;
+  if (isSymbol(a) && isSymbol(b) && a.symbol === b.symbol)
+    return isSameOfName(a, b);
 
   const ce = a.engine;
 
@@ -2230,6 +2246,18 @@ function relationAcrossBound(
     bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
+  // The exact value of `written` when it reads a variable: `tanh(q)` with
+  // `q := 100`. It is computed once, near a bound only.
+  let evaluated: Expression | undefined;
+  const orderOfValue = (bound: Expression) => {
+    if (isNumber(written) || isExactConstantExpression(written))
+      return undefined;
+    evaluated ??= exactSourceOf(written)?.evaluate() ?? value;
+    return isExactConstantExpression(evaluated) &&
+      !hasAsyncOnlyApplication(evaluated, true)
+      ? exactValueOrder(bound, evaluated)
+      : undefined;
+  };
   const orderOf = (bound: Expression, side: 'lower' | 'upper') => {
     const rounded = orderOfBoundBeside(bound, value, side);
     if (
@@ -2239,7 +2267,7 @@ function relationAcrossBound(
         !agreeWithinTolerance(bound, value))
     )
       return rounded;
-    const order = exactValueOrder(bound, written);
+    const order = exactValueOrder(bound, written) ?? orderOfValue(bound);
     if (order === undefined || order === rounded) return rounded;
     crossed = true;
     return order;
@@ -2757,7 +2785,8 @@ function cmpWithTolerance(
   //
   if (isSymbol(a)) {
     // A symbol without a value is equal to itself
-    if (isSymbol(b) && a.symbol === b.symbol) return '=';
+    if (isSymbol(b) && a.symbol === b.symbol)
+      return isSameOfName(a, b) ? '=' : undefined;
 
     // Symbols may have special comparision handlers
     const cmpResult = a.valueDefinition?.cmp?.(b);

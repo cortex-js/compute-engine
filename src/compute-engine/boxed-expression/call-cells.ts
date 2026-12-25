@@ -7,7 +7,12 @@ import type { Type } from '../../common/type/types.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { withCallableBinding } from './binders.js';
-import { structuralShape } from './tensor-view.js';
+import {
+  mayBeRowOfNumbers,
+  mayHoldList,
+  mayHoldNumber,
+  structuralShape,
+} from './tensor-view.js';
 import { isFunction, isString, isSymbol, isTensor } from './type-guards.js';
 
 /**
@@ -127,25 +132,45 @@ export function hasCellsOfUnknownRank(x: Expression): boolean {
   );
 }
 
+/**
+ * Whether the `List` literal `x` has a row, at any depth, that is a list by
+ * its type and has no value yet: `[v, v]` with `v` declared `list<number>`, or
+ * with the value of `v` hidden by `simplify()`.
+ *
+ * Such a list is a matrix when its rows have one length. Its product with a
+ * vector or a matrix is then the matrix product, and not the product of each
+ * row, so it cannot be computed before the rows have values. This is `false`
+ * for a list that is not a matrix, whatever the value of the rows: an element
+ * that cannot be a row of numbers (`[v, 1]`), an endless row (`[1..oo, v]`), or
+ * rows written with different lengths (`[[1, 2], [3], v]`). But a row of such a
+ * list can itself become a matrix (`[[v, v], [1, 2, 3]]`).
+ *
+ * `x` is a value: a symbol that is still a row of it has no value.
+ */
+export function hasRowsWithoutValue(x: Expression): boolean {
+  if (!isFunction(x, 'List')) return false;
+  // The numbers of a list with a store are not read: each would be boxed.
+  if (x._numericStore !== undefined) return false;
+  if (!x.ops.every(mayBeRowOfNumbers)) return false;
+  // `isFiniteCollection` is `false` for a row that is known to be endless, and
+  // `undefined` for a row that has no value yet.
+  if (x.ops.some((row) => !isSymbol(row) && row.isFiniteCollection === false))
+    return false;
+  const waits = x.ops.some(
+    (row) =>
+      !isFunction(row, 'List') &&
+      !mayHoldNumber(row.type.type) &&
+      (isSymbol(row) || row.isFiniteCollection === undefined)
+  );
+  return (waits && mayBeRegular(x.ops)) || x.ops.some(hasRowsWithoutValue);
+}
+
 /** Whether the cell or the row `x` is, or holds, a cell that can be a number
  * or a list. */
 function hasCellOfUnknownRank(x: Expression): boolean {
   if (isFunction(x, 'List')) return x.ops.some(hasCellOfUnknownRank);
   const t = x.type.type;
   return mayHoldNumber(t) && !isSubtype(t, 'number');
-}
-
-/** Whether a value of type `t` can be a number: `t` is not known, holds the
- * numbers (`any`, `value`), or is a union with a number arm, whatever its
- * other arms are. */
-function mayHoldNumber(t: Type): boolean {
-  const r = resolveTypeAlias(t);
-  if (r === 'never' || r === 'error') return false;
-  if (r === 'unknown' || isSubtype(r, 'number') || isSubtype('number', r))
-    return true;
-  if (typeof r === 'string') return false;
-  if (r.kind === 'broadcastable') return mayHoldNumber(r.elements);
-  return r.kind === 'union' && r.types.some(mayHoldNumber);
 }
 
 /** Whether the elements `ops` of a list can be the numbers of a vector, or
@@ -172,18 +197,6 @@ function mayBeRegular(ops: ReadonlyArray<Expression>): boolean {
  * its type is a list, is not known, or is a union with a list arm. */
 export function mayBeRow(x: Expression): boolean {
   return mayHoldList(x.type.type);
-}
-
-function mayHoldList(t: Type): boolean {
-  const r = resolveTypeAlias(t);
-  if (r === 'never' || r === 'error') return false;
-  if (r === 'unknown' || isSubtype(r, 'list') || isSubtype('list<number>', r))
-    return true;
-  if (typeof r === 'string') return false;
-  return (
-    r.kind === 'broadcastable' ||
-    (r.kind === 'union' && r.types.some(mayHoldList))
-  );
 }
 
 /**

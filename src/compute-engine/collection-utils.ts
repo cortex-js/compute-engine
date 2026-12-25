@@ -76,6 +76,7 @@ import {
   CancellationError,
   checkAllocation,
   checkDeadline,
+  DEFAULT_ITERATION_LIMIT,
 } from '../common/interruptible.js';
 import {
   incompleteWalkCount,
@@ -9129,4 +9130,21 @@ export function pushDistinct(
   else bucket.push(x);
   elements.push(x);
   return true;
+}
+
+/**
+ * The most elements since the last element found that a walk of an endless
+ * source can leave undecided (the test is neither true nor false, or the
+ * later domain is not a collection). One more, and the walk stops with
+ * `iteration-limit-exceeded`. It is the iteration limit of the engine, or the
+ * default limit on an engine with none (the engine of an Epsil program).
+ *
+ * In `take([m for m in 1..oo if m > x], 3)` with `x` that has no value, no
+ * element is ever accepted, so without this limit one pull of the walk does
+ * not return.
+ */
+export function undecidedRunLimit(ce: ComputeEngine): number {
+  return Number.isFinite(ce.iterationLimit)
+    ? ce.iterationLimit
+    : DEFAULT_ITERATION_LIMIT;
 }

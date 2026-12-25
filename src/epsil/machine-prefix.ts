@@ -135,7 +135,12 @@ export const prefixes = {
     const out: unknown[] = [];
     if (limit === 0) return out;
     for (const x of source()) {
-      if (typeof limit === 'function' && limit(x) !== true) break;
+      if (typeof limit === 'function') {
+        const answer = limit(x);
+        // An error that the predicate gives is the last element.
+        if (answer instanceof Error) out.push(answer);
+        if (answer !== true) break;
+      }
       out.push(x);
       if (out.length === limit) break;
     }

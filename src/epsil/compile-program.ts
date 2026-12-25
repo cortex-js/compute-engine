@@ -40,6 +40,7 @@ import {
   createSysRuntime,
   twoStageRunner,
 } from '../compute-engine/compilation/javascript-runtime.js';
+import { condition as conditionText } from '../compute-engine/compilation/text-runtime.js';
 import { parseEpsil } from './parse-epsil.js';
 import {
   isUnownedLibraryFunction,
@@ -136,6 +137,17 @@ function rangeOf(node: Node | undefined, source: string): Range {
       ? node.sourceOffsets
       : undefined) ?? [0, source.length]
   );
+}
+
+/** Give, in place, the text of each string literal of `node` the form in which
+ * the engine stores it. The compiled code and the plan read the text from this
+ * tree, and compare it with strings of the engine. */
+function conditionLiterals(node: Node): void {
+  if (typeof node !== 'object' || node === null) return;
+  if ('str' in node) {
+    const text = conditionText(node.str);
+    if (text !== node.str) (node as { str: string }).str = text;
+  } else for (const child of operands(node)) conditionLiterals(child);
 }
 
 // The parser stores doc comments alongside semantic attributes such as
@@ -347,6 +359,7 @@ function compileUnit(
         };
     }
     let ast = resolveLibraryNames(parsed, source, ce);
+    conditionLiterals(ast);
     let reserved = new Set(sites.bindings.map((b) => b.name));
     if (cell && !diagnostics.some((d) => d.severity === 'error')) {
       const prepared = cell.prepare(ast, sites, ce);

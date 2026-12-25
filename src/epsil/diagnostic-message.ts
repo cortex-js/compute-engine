@@ -56,7 +56,13 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'print-not-available':
       return `There is no function \`${args[0]}\`. Did you mean \`print\`?`;
     case 'type-not-callable':
-      return `\`${args[0]}\` is a type, not a function. To give a value this type, annotate its declaration: \`const p: ${args[0]} = …\``;
+      // A plain value is refused where a distinct type, or an alias of a tuple
+      // with named fields, is declared: an annotation does not help there.
+      if (args[1] === 'distinct')
+        return `\`${args[0]}\` is a type with no constructor. Declare a constructor function with typed parameters after the type: \`function ${args[0]}(…) { {…} }\`. To accept a plain record instead, declare the type with \`type alias\``;
+      if (args[1] === 'named-tuple-alias')
+        return `\`${args[0]}\` is an alias of a tuple with named fields, and has no constructor. Declare it with \`type\`, not with \`type alias\`, to call \`${args[0]}(…)\``;
+      return `\`${args[0]}\` is a type, not a function. To give a value this type, annotate its declaration: \`const p: ${args[0]}${args[1] === 'generic-alias' ? '<…>' : ''} = …\``;
     case 'type-declaration-not-top-level':
       return `The type \`${args[0]}\` is declared inside a block. Declare a type at the top level of the program`;
     case 'type-redefinition':

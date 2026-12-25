@@ -45,7 +45,15 @@ import {
 } from '../protocol-member-index.js';
 import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
-import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
+import {
+  closedValueMayBeAbsent,
+  mayHoldRestriction,
+} from '../boxed-expression/conditional-value.js';
+import {
+  failedWalkErrorSince,
+  incompleteWalkCount,
+  takeBackIncompleteWalks,
+} from '../boxed-expression/incomplete-walks.js';
 import {
   runOperandSteps,
   runOperandStepsAsync,
@@ -175,8 +183,13 @@ import {
 import {
   assignedToCallVariable,
   replaceStoredValue,
+  storedOutsideCalls,
   visitStoredActivations,
 } from '../call-variables.js';
+import {
+  mapToValues,
+  recordPendingValues,
+} from '../boxed-expression/pending-values.js';
 import {
   activationRecordOf,
   markValueFreeScope,
@@ -215,7 +228,9 @@ import {
   hasListingEffect,
   listingCountUpperBound,
   listedBroadcastCells,
+  listedBroadcastOperands,
   listedHostArguments,
+  listedStoredValues,
   producesKeyed,
   producesSet,
 } from '../boxed-expression/listed-element.js';
@@ -2310,8 +2325,8 @@ function applyLiteralMapped(
   const refusal = wholeBoundRefusal(fn, args, 'Apply', 1);
   if (refusal === 'hold') return ce._fn('Apply', [fn, ...args]);
   if (refusal !== undefined) return refusal;
-  args = args.slice(0, fixed);
   const mapped = (x: Expression, i: number) => literalArgumentMaps(sig, x, i);
+  args = listedBroadcastOperands(args.slice(0, fixed), mapped);
   // Two mapped collections of different lengths are
   // `incompatible-dimensions`, as on the named route (`zipLengthMismatch`,
   // `setupDeclaredBroadcast`).
@@ -4786,6 +4801,51 @@ function operatorDefinitionOfHeldSymbol(
   return def && 'operator' in def ? def.operator : undefined;
 }
 
+/**
+ * The value of a `HoldValues`, computed while its names are hidden, with a
+ * finite lazy collection (a comprehension, a `Map`) replaced by the list of its
+ * elements, as an element of a list literal is. The elements of a lazy
+ * collection are computed when they are read, so a read after the names are
+ * visible again would give them the values of the names.
+ *
+ * The result is `value` itself when it cannot be listed at every depth: a
+ * collection with no end, one with more than `ce.maxCollectionSize` elements,
+ * rows included, or one whose length or condition depends on a hidden name. A
+ * list with a view left in it would hold the names in some rows and their
+ * values in the others. A list whose elements have an effect is kept as it is
+ * listed: a read of `value` would make the effects again.
+ */
+function listedHeldValue(
+  ce: ComputeEngine,
+  value: Expression,
+  numericApproximation: boolean | undefined
+): Expression {
+  if (!value.isValid || !value.isLazyCollection) return value;
+  const [listed] = listedStoredValues(ce, [value], numericApproximation);
+  return holdsUnlistedView(listed) && isTransitivelyPure(value)
+    ? value
+    : listed;
+}
+
+/** Whether `e` is a lazy collection, or a literal that holds one at any depth.
+ * A range between numbers or constants does not count: it reads no name. */
+function holdsUnlistedView(e: Expression): boolean {
+  if (isDictionaryNode(e)) return e.values.some(holdsUnlistedView);
+  if (!isFunction(e)) return false;
+  if (e.isLazyCollection)
+    return !(
+      isFunction(e, 'Range') &&
+      e.ops.every((op) => isNumber(op) || op.isConstant)
+    );
+  if (
+    !isFunction(e, 'List') &&
+    !isFunction(e, 'Tuple') &&
+    !isFunction(e, 'Set')
+  )
+    return false;
+  return e._numericStore === undefined && e.ops.some(holdsUnlistedView);
+}
+
 /** The symbol names named by a `HoldValues` subset spec: a single symbol,
  * or the symbol members of a `List`/`Set`/`Tuple`. Non-symbol members are
  * ignored. */
@@ -6096,11 +6156,22 @@ function randomListType(
  * is then a symbol with no value. The declaration stays when the statement
  * then fails (a tuple pattern of another length), as a later read of the
  * name declares it too.
+ *
+ * With `isDeclaration`, the statement declares `target` in the current scope.
+ * `listElements` gives the variable of each leaf of a tuple pattern that is an
+ * element of a list variable.
  */
 function assignedValue(
   ce: ComputeEngine,
   value: Expression,
-  target?: Expression
+  target?: Expression,
+  {
+    isDeclaration = false,
+    listElements,
+  }: {
+    isDeclaration?: boolean;
+    listElements?: ReadonlyMap<Expression, string>;
+  } = {}
 ): Expression {
   // Only a value that holds a lazy collection uses the targets.
   const targets: AssignTargets = {
@@ -6110,15 +6181,17 @@ function assignedValue(
   const names = isFunction(target, 'Tuple')
     ? tuplePatternNames(target)
     : [sym(target)];
-  value = assignedToCallVariable(ce, value, names, (held) =>
+  const stored = (held: Expression): Expression =>
     snapshotRunVariables(
       ce,
       listedAssignedValue(ce, held, {
         uninitialized: new Set(),
         undeclared: new Set(),
       })
-    )
-  );
+    );
+  value = assignedToCallVariable(ce, value, names, stored);
+  if (!isDeclaration)
+    value = storedOutsideCalls(ce, value, target, listElements, stored);
   if (isFunction(value) || isDictionaryNode(value)) {
     for (const name of names) {
       if (name === undefined) continue;
@@ -6667,12 +6740,10 @@ function withOperandValues(
       return (
         letFunctionLiteral(ce, op.symbol) ??
         (op.symbol === replaced
-          ? // A function with several clauses has no literal.
-            (op.operatorDefinition._lambdaLiteral ??
-            (
-              op as { _withKeptDefinition?: () => Expression }
-            )._withKeptDefinition?.())
+          ? op.operatorDefinition._lambdaLiteral
           : undefined) ??
+        // A function with several clauses has no literal: the value of its
+        // name keeps its definition.
         op.evaluate()
       );
     // A free name (boxed before its declaration) reads the binding it has
@@ -9153,7 +9224,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
         return ce._fn(
           'Tuple',
-          ops.map((x) => x.evaluate(options))
+          mapToValues(ce, ops, (x) => x.evaluate(options))
         );
       },
       // The operands are awaited in order.
@@ -9165,7 +9236,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1) return ops[0].evaluateAsync(awaited);
 
         const values: Expression[] = [];
-        for (const x of ops) values.push(await x.evaluateAsync(awaited));
+        const endRecord = recordPendingValues(ce, values, {
+          stack: options._contextStack,
+        });
+        try {
+          for (const x of ops) values.push(await x.evaluateAsync(awaited));
+        } finally {
+          endRecord?.();
+        }
         return ce._fn('Tuple', values);
       },
     },
@@ -9365,7 +9443,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (typeCannotBeAbsent(v.type.type) && !mayHoldRestriction(v))
             return v;
           // An operand whose absence cannot be decided (it still carries free
-          // variables and its type admits an absent outcome) leaves the
+          // variables and its type admits an absent outcome, or it holds an
+          // element read that stopped at the iteration limit) leaves the
           // expression partially unevaluated from here
           // on: return `Coalesce` of this operand and the remaining tail —
           // with the tail left UNEVALUATED. `Coalesce` short-circuits, so an
@@ -9375,7 +9454,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // `Coalesce(a, Coalesce(b, c))` and the flat `Coalesce(a, b, c)`
           // observationally equal, which is what lets `a ?? b ?? c` be
           // flattened.
-          if (v.freeVariables.length > 0) {
+          if (v.freeVariables.length > 0 || closedValueMayBeAbsent(v)) {
             const tail = [v, ...ops.slice(i + 1)];
             return tail.length === 1 ? tail[0] : ce._fn('Coalesce', tail);
           }
@@ -9451,9 +9530,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // restriction.
         if (typeCannotBeAbsent(v.type.type) && !mayHoldRestriction(v)) return v;
         // Undecided (the operand still carries free variables and its type
-        // admits an absent outcome): the assertion stays, on the evaluated
+        // admits an absent outcome, or it holds an element read that stopped
+        // at the iteration limit): the assertion stays, on the evaluated
         // operand, as `Coalesce` does with an undecided operand.
-        if (v.freeVariables.length > 0) return ce._fn('AssertPresent', [v]);
+        if (v.freeVariables.length > 0 || closedValueMayBeAbsent(v))
+          return ce._fn('AssertPresent', [v]);
         return v;
       },
     },
@@ -10652,8 +10733,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             const result = ce.function(s, args.slice(1));
             if (own !== undefined && isFunction(result, s))
               (
-                result as { _callsFunctionValue?: boolean }
-              )._callsFunctionValue = true;
+                result as { _keepFunctionValue?: () => void }
+              )._keepFunctionValue?.();
             return result;
           };
           return kept === undefined
@@ -13866,9 +13947,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The names stay symbols in the value, also when the value is the
         // value of a block or a call that ends (`noteShieldedResult`).
         return noteShieldedResult(
-          withValueShield(ce, names, () =>
-            body.evaluate({ numericApproximation })
-          ),
+          withValueShield(ce, names, () => {
+            const value = body.evaluate({ numericApproximation });
+            return names.length === 0
+              ? value
+              : listedHeldValue(ce, value, numericApproximation);
+          }),
           names
         );
       },
@@ -16988,6 +17072,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // has an effect: it writes the call (`Map(f, [1, 2])`). So such an
         // operand is listed first, as an argument of a function of the
         // program is.
+        const walks = incompleteWalkCount();
         const values = listedHostArguments(
           ce,
           ops,
@@ -16995,6 +17080,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           true
         );
         console_.log(values.map(valueText).join(' '));
+        // The result does not depend on the elements of the operands: a text
+        // form whose walk missed elements (`Take([m for m in 1..oo if h(m)], 3)`
+        // with `h` that has no definition) is written as the call, and the
+        // line is printed. So the evaluator must not discard the result, which
+        // would leave the `Print` unevaluated. The note of a failed walk is
+        // kept, because its error is the value of the operand.
+        if (failedWalkErrorSince(walks) === undefined)
+          takeBackIncompleteWalks(walks);
         return ce.Nothing;
       },
     },
@@ -19884,17 +19977,24 @@ function* assignSteps(
   //
   if (isFunction(op1, 'Tuple')) {
     const places: AssignmentPlace[] = [];
-    for (const leaf of tuplePatternPlaces(op1)) {
+    const listElements = new Map<Expression, string>();
+    const leaves = tuplePatternPlaces(op1);
+    for (const leaf of leaves) {
       const resolved = yield* placeSteps(ce, leaf, numericApproximation);
       if (!('place' in resolved)) return resolved.refused;
       places.push(resolved.place);
+      if (resolved.place.list) listElements.set(leaf, resolved.place.list.name);
     }
+    // One node can be two leaves, one of them a cell: both are then cells.
+    places.forEach((place, i) => {
+      if (place.list === undefined) listElements.delete(leaves[i]);
+    });
     // The whole right-hand side is prepared for storage
     // (`assignedValue`) once, before any target is written: the
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    let val = assignedValue(ce, yield op2, op1);
+    let val = assignedValue(ce, yield op2, op1, { listElements });
     for (const name of tuplePatternNames(op1))
       if (name !== undefined)
         val = listCollectionsBeforeAssignment(ce, name, val);
@@ -20818,7 +20918,9 @@ function* declareValueSteps(
     // of its elements (`assignedValue`).
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
-      (hasValue ? assignedValue(ce, yield valueSource!, ops[0]) : undefined);
+      (hasValue
+        ? assignedValue(ce, yield valueSource!, ops[0], { isDeclaration: true })
+        : undefined);
     if (
       value !== undefined &&
       isNumber(value) &&

@@ -3237,6 +3237,52 @@ function zeroOfHiddenValue(expr: Expression): Expression | undefined {
   });
 }
 
+/** The most elements of a constant collection whose sum is computed to read the
+ * shape of its derivative. The exact sum of a long list of rationals is slow, and
+ * the derivative does not need its value. */
+const MAX_REDUCTION_ELEMENTS = 1000;
+
+/**
+ * The zero of the shape of `reduction`, the `Sum` or the `Product` of the
+ * elements of a collection that does not depend on the variable: `[0, 0]` for
+ * the sum of `[[1, 2], [3, 4]]`, and `(0, 0)` for a list of points.
+ *
+ * The shape is the one of the value, read outside the shield that hides the
+ * values of the coefficients (`inFormulaCaller()`). The type does not give it:
+ * the type of `sum(2p)` is `number` for a parameter `p` with no declared type,
+ * which can hold a list of rows. `undefined` when the value is not known, and
+ * when the collection has more than `MAX_REDUCTION_ELEMENTS` elements or an
+ * unknown number of them.
+ */
+function zeroOfConstantReduction(
+  reduction: Expression & FunctionInterface
+): Expression | undefined {
+  noteHiddenValueRead();
+  return inFormulaCaller(() => {
+    if (!isTransitivelyPure(reduction)) return undefined;
+    const count = reduction.op1.evaluate().count;
+    if (count === undefined || !(count <= MAX_REDUCTION_ELEMENTS))
+      return undefined;
+    const value = reduction.evaluate();
+    if (
+      !value.isValid ||
+      containsOperator(value, 'Sum') ||
+      containsOperator(value, 'Product') ||
+      containsOperator(value, 'Reduce')
+    )
+      return undefined;
+    if (isNumber(value))
+      return value.isFinite ? reduction.engine.Zero : undefined;
+    const zero =
+      zeroOfConstantContainerValue(value) ??
+      zeroOfType(reduction.engine, value.type.type);
+    if (zero !== undefined && !zero.isSame(0)) return zero;
+    return isSubtype(value.type.type, 'number')
+      ? reduction.engine.Zero
+      : undefined;
+  });
+}
+
 /**
  * The type `t` without the ranges of its numbers, also inside a transparent
  * alias (`stripNumericRanges()` keeps a reference as it is): the derivative
@@ -3341,6 +3387,7 @@ function typeMayHoldPoint(t: Type, seen: AliasDescent = undefined): boolean {
   const unfolded = unfoldAliasOnDescent(t, seen);
   if (unfolded === undefined) return false;
   const r = unfolded.type;
+  if (r === 'range') return false;
   if (typeof r === 'string')
     return !isSubtype(r, 'string') && !isSubtype(r, 'boolean');
   if (r.kind === 'tuple') return true;
@@ -3650,6 +3697,176 @@ function zeroOfConstantValue(
     ce.function('Function', [cell, ce.symbol('x')]),
     expr,
   ]);
+}
+
+/**
+ * `terms`, the derivatives of the terms of the sum `sum`, with a list of zeros
+ * for a term that is a list of numbers and does not depend on `v`. The sum of
+ * a list and a number is a list, so the derivative of `|[1, 2]| + v` is
+ * `[0, 0] + 1 = [1, 1]`, and `0 + 1` is not.
+ *
+ * The scalar `0` is kept when it is enough: the derivative of another term is
+ * a collection with as many levels, and no element of the constant list can
+ * be absent.
+ *
+ * It is also used, in place of a list of zeros too, when the derivative of
+ * another term can be a list that its type does not show (a parameter `u`
+ * with no declared type): `add()` reads such a term as a number, and
+ * `[0, 0] + u` would be `[u, u]`, a list whose elements each hold the list
+ * `u`. The result then has the shape of `u` only: the levels of a constant
+ * matrix and an absent element of the constant list are lost. A symbol with no
+ * value whose type is a number is read as a number. When a conditional hides
+ * the list, one branch can be a list and another a number, and `terms` is not
+ * changed.
+ *
+ * A sum that does not depend on `v` is not changed.
+ */
+function withZerosOfListTerms(
+  sum: Expression & FunctionInterface,
+  terms: Expression[],
+  v: string
+): Expression[] {
+  const isConstantList = sum.ops.map((op) => {
+    const type = stripMissingFromType(op.type.type);
+    return (
+      isSubtype(type, 'indexed_collection') &&
+      !isSubtype(type, 'tuple | string') &&
+      !typeMayHoldPoint(type) &&
+      !dependsOnVariable(op, v)
+    );
+  });
+  if (!isConstantList.includes(true) || !dependsOnVariable(sum, v))
+    return terms;
+  // The number of elements of a list can come from the value of a symbol.
+  noteHiddenValueRead();
+  const others = terms.filter((_, i) => !isConstantList[i]);
+  if (inFormulaCaller(() => others.some((x) => mayHideList(x, v)))) {
+    if (others.some((x) => CONDITIONALS.some((op) => containsOperator(x, op))))
+      return terms;
+    return terms.map((term, i) => (isConstantList[i] ? sum.engine.Zero : term));
+  }
+  const levels = Math.max(...others.map((x) => collectionLevels(x.type.type)));
+  return terms.map((term, i) => {
+    if (!isConstantList[i]) return term;
+    const isZero = term.isSame(0);
+    if (!isZero && isZeroValue(term)) return term;
+    const type = sum.ops[i].type.type;
+    if (
+      isZero &&
+      !typeContainsMissing(type) &&
+      collectionLevels(type) <= levels
+    )
+      return term;
+    return zeroOfNumericCollection(sum.ops[i]) ?? term;
+  });
+}
+
+/** The number of nested levels of a value of type `t`: 0 for a number, 1 for a
+ * list of numbers, 2 for a matrix. A level that can be a number or a list
+ * (the elements of a tensor of unknown rank) is not counted. */
+function collectionLevels(t: Type): number {
+  let levels = 0;
+  let type: Type | undefined = stripMissingFromType(t);
+  while (
+    type !== undefined &&
+    isSubtype(type, 'collection') &&
+    !isSubtype(type, 'string')
+  ) {
+    levels += 1;
+    type = collectionElementType(type);
+  }
+  return levels;
+}
+
+/** The operators that read a part of a collection, which can be a list. */
+const PART_READERS: ReadonlySet<string> = new Set([
+  'At',
+  'First',
+  'Last',
+  'Field',
+]);
+
+/** The operators whose value is the value of one of their operands. */
+const CONDITIONALS: readonly string[] = ['If', 'Which', 'When'];
+
+/**
+ * Whether the value of `expr` can be a list that its type does not show: a
+ * symbol holds a list, or `expr` maps over the elements of an operand that
+ * holds one, or has such an operand as a branch. A type that shows a possible
+ * list (`number | list<number>`, `broadcastable<number>`) hides nothing:
+ * `add()` keeps the sum `u + [0, 0]` for it, which is right for a number and
+ * for a list. The value of a symbol, and
+ * of a part of a collection that does not depend on `v`, is read, so the caller
+ * sets aside the shield of the coefficients (`inFormulaCaller()`). A function
+ * that reduces a list to a number (`Max(w)`, `Length(w)`) is not read.
+ */
+function mayHideList(expr: Expression, v: string): boolean {
+  const t = resolveTypeAlias(expr.type.type);
+  if (canBeCollection(t)) return false;
+  if (typeof t === 'object' && t.kind === 'broadcastable') return false;
+  if (isSymbol(expr)) {
+    const value = expr.value;
+    return value !== undefined && canBeCollection(value.type.type);
+  }
+  if (!isFunction(expr)) return false;
+  if (PART_READERS.has(expr.operator))
+    return (
+      !dependsOnVariable(expr, v) &&
+      isTransitivelyPure(expr) &&
+      canBeCollection(expr.evaluate().type.type)
+    );
+  if (CONDITIONALS.includes(expr.operator))
+    return expr.ops.some((op) => mayHideList(op, v));
+  const opSym = expr.engine.symbol(expr.operator);
+  // `mappedSlots()` does not read the variadic operators (`Add`, `Multiply`).
+  const mapsAll = opSym.operatorDefinition?._mapsEveryOperand === true;
+  const slotAt = mappedSlots(opSym);
+  return expr.ops.some(
+    (op, i) => (mapsAll || slotAt?.(i) !== undefined) && mayHideList(op, v)
+  );
+}
+
+/**
+ * The zeros of the shape of `expr`, a collection of numbers that does not
+ * depend on the variable. The value of `expr` gives the shape when it is
+ * known (an absent element stays absent), then the lengths of its type, then
+ * its number of elements. When none of them is known, or when the list is
+ * over the size limit (`zeroListFitsBudget()`), the result is `0 · expr`,
+ * which the other terms of the sum do not enter: a `Map` would take them into
+ * its function, and the sum would have no second derivative.
+ * An infinite element that `expr` receives later then gives `NaN`.
+ *
+ * `undefined` when an element can be absent and the value is not known.
+ */
+function zeroOfNumericCollection(expr: Expression): Expression | undefined {
+  const ce = expr.engine;
+  return inFormulaCaller(() => {
+    const known = isTransitivelyPure(expr)
+      ? zeroOfConstantContainerValue(expr)
+      : undefined;
+    if (known !== undefined && !known.isSame(0)) return known;
+    const t = expr.type.type;
+    if (typeContainsMissing(t)) return undefined;
+    const type = resolveTypeAlias(t);
+    if (typeof type === 'object' && type.kind === 'list') {
+      const dims = type.dimensions;
+      if (dims?.every((n) => n >= 0) && zeroListFitsBudget(ce.Zero, dims)) {
+        const zero = zeroOfType(ce, type);
+        if (zero !== undefined) return zero;
+      }
+    }
+    const element = collectionElementType(type);
+    const count = expr.count;
+    if (
+      element !== undefined &&
+      isSubtype(element, 'number') &&
+      typeof count === 'number' &&
+      Number.isInteger(count) &&
+      zeroListFitsBudget(ce.Zero, [count])
+    )
+      return zeroList(ce.Zero, [count]);
+    return ce.Zero.mul(expr);
+  });
 }
 
 /**
@@ -4629,7 +4846,7 @@ function differentiateNode(
       return ce._fn('D', [op, ce.symbol(v)]);
     });
     if (terms.some((term) => !term.isValid)) return undefined;
-    return simplifyDerivative(add(...terms));
+    return simplifyDerivative(add(...withZerosOfListTerms(expr, terms, v)));
   }
 
   // Product rule
@@ -5915,11 +6132,20 @@ function differentiateBigOp(
   const isSum = expr.operator === 'Sum';
   const [body, ...sets] = expr.ops;
   // A big operator without an indexing set is the reduction of a collection
-  // (`Sum([1, 2, 3])`): it is not a function of a term. Its derivative is
-  // that of its closed form when it has one (`Sum([x², x])` is `x² + x`).
+  // (`Sum([1, 2, 3])`): it is not a function of a term. Its derivative is 0
+  // when the collection does not depend on `v`, else that of its closed form
+  // when it has one (`Sum([x², x])` is `x² + x`).
   if (body === undefined) return undefined;
-  if (sets.length === 0)
+  if (sets.length === 0) {
+    const zero = dependsOnVariable(body, v)
+      ? undefined
+      : zeroOfConstantReduction(expr);
+    if (zero !== undefined) {
+      recordD(trace, expr, v, 'derivative.zero', () => zero);
+      return zero;
+    }
     return differentiateClosedForm(expr, v, depth, trace) ?? undefined;
+  }
 
   const indexes: string[] = [];
   for (const set of sets) {
@@ -7556,6 +7782,10 @@ const BLOCK_EFFECT_OPERATORS = [
   'Continue',
 ];
 
+/** The most nodes of an expression in which `blockValue()` copies the value of a
+ * local. */
+const MAX_BLOCK_VALUE_NODES = 1000;
+
 /** The operators whose evaluation can skip an operand: the branches of a
  * conditional, the operands after the first one that decides a logical
  * connective, and an expression that is held. */
@@ -7576,16 +7806,18 @@ const SKIPPABLE_OPERAND_OPERATORS = [
  *
  * Returns `undefined` when the block is not a plain sequence of local
  * declarations and assignments followed by an expression:
- * - a statement other than `Declare(k)` (with no type and no initial value),
- *   `Declare(k, type, value)` or `Assign(k, value)` before the last one;
+ * - a statement before the last one other than `Declare(k)` (with no type and
+ *   no initial value), `Assign(k, value)`, or a declaration with a value
+ *   (`initializedDeclaration()`): `Declare(k, type, value)`, or the form
+ *   `Declare(k, {"value" -> value})` of `let k = value`;
  * - an assignment to a name the block does not declare: it changes a variable
  *   outside the block. When the caller gives `parameters`, a name that the
  *   scope of the block binds and that is not a parameter is a local too: the
  *   canonical form of a function literal declares a name with no other
  *   binding in that scope, so `Block(c := 2, c·x)` changes no outer variable;
  * - a value that does not have the written type of its declaration, or a new
- *   value for a local declared with a written type: the substitution skips
- *   the check that the evaluation of the block does;
+ *   value for a constant or for a local declared with a written type: the
+ *   substitution skips the check that the evaluation of the block does;
  * - a declaration of the differentiation variable `v` (it would shadow it);
  * - a local name that is still in an expression after the substitution: a
  *   local read before it is assigned, a name read before it is declared,
@@ -7599,7 +7831,9 @@ const SKIPPABLE_OPERAND_OPERATORS = [
  *   give an error that stops the block (`c := AssertPresent(Missing); x`);
  * - control flow or an assignment inside a value or the last statement;
  * - a binder (the index of a `Sum`, the parameter of a function literal)
- *   with the name of a local, which a substitution by name cannot handle.
+ *   with the name of a local, which a substitution by name cannot handle;
+ * - values that are copied into an expression of more than
+ *   `MAX_BLOCK_VALUE_NODES` nodes.
  */
 export function blockValue(
   ce: Expression['engine'],
@@ -7610,7 +7844,8 @@ export function blockValue(
   if (!isFunction(block, 'Block') || block.nops === 0) return undefined;
   if (block.nops === 1) return block.op1;
   const locals = new Set<string>();
-  const typedLocals = new Set<string>();
+  // The locals that get no new value: a constant, or one with a written type.
+  const fixedLocals = new Set<string>();
   // The locals whose current value can fail and no later statement read yet.
   const unread = new Set<string>();
   // No prototype: a local named `toString` must not find an inherited value.
@@ -7630,6 +7865,13 @@ export function blockValue(
     // The values hold no local name, so a local name that is left was not
     // substituted: the block cannot be reduced to one expression.
     for (const name of locals) if (result.has(name)) return undefined;
+    // A value that `e` reads more than once is copied: each `z = z*z - z` can
+    // double the size. An expression with no copied value has no limit.
+    if (result !== e) {
+      const size = writtenSize([result]);
+      if (size > MAX_BLOCK_VALUE_NODES && size > writtenSize([e, ...assigned]))
+        return undefined;
+    }
     return result;
   };
   const statements = block.ops;
@@ -7640,25 +7882,24 @@ export function blockValue(
       locals.add(name);
       continue;
     }
-    // A binding `Declare(k, type, value)` is a declaration followed by an
-    // assignment. The type `unknown` is the parse of `k \coloneq value;` at the
-    // start of a block, and of a `where` item. A declaration with a written
-    // type is reduced only when the static type of the value proves the check
-    // of the value against that type.
-    if (
-      isFunction(statement, 'Declare') &&
-      statement.nops === 3 &&
-      isString(statement.op2)
-    ) {
+    // A declaration with a value is a declaration followed by an assignment.
+    // The type `unknown` is the parse of `k \coloneq value;` at the start of a
+    // block, and of a `where` item. A declaration with a written type is
+    // reduced only when the static type of the value proves the check of the
+    // value against that type.
+    if (isFunction(statement, 'Declare')) {
+      const declaration = initializedDeclaration(statement);
+      if (declaration === undefined) return undefined;
       const name = sym(statement.op1);
       if (!name || name === v || locals.has(name)) return undefined;
-      const value = substitute(statement.op3);
+      const value = substitute(declaration.value);
       if (value === undefined || value.isPure === false) return undefined;
-      if (statement.op2.string !== 'unknown') {
-        if (!valueHasDeclaredType(ce, value, statement.op2.string))
+      if (declaration.type !== 'unknown') {
+        if (!valueHasDeclaredType(ce, value, declaration.type))
           return undefined;
-        typedLocals.add(name);
+        fixedLocals.add(name);
       }
+      if (declaration.isConstant) fixedLocals.add(name);
       locals.add(name);
       values[name] = value;
       if (isFunction(value)) unread.add(name);
@@ -7666,7 +7907,7 @@ export function blockValue(
     }
     if (isFunction(statement, 'Assign') && statement.nops === 2) {
       const name = sym(statement.op1);
-      if (!name || typedLocals.has(name)) return undefined;
+      if (!name || fixedLocals.has(name)) return undefined;
       if (
         !locals.has(name) &&
         (parameters === undefined ||
@@ -7687,6 +7928,61 @@ export function blockValue(
   }
   const result = substitute(statements[statements.length - 1]);
   return unread.size === 0 ? result : undefined;
+}
+
+/**
+ * The written type (`unknown` when there is none) and the value of the canonical
+ * `Declare` statement `statement`. The value is an operand,
+ * `Declare(k, type, value)`, or the `value` entry of the attributes dictionary,
+ * which is the last operand: `Declare(k, {"value" -> value})` is
+ * `let k = value`, and `Declare(k, type, {"value" -> value})` is
+ * `let k: type = value`.
+ *
+ * Returns `undefined` for a declaration with no value, with a type that is not
+ * a string, with a type or a value given twice, or with another attribute
+ * (`holdUntil`).
+ */
+function initializedDeclaration(
+  statement: Expression & FunctionInterface
+): { type: string; value: Expression; isConstant: boolean } | undefined {
+  const operands = statement.ops.slice(1);
+  const last = operands.at(-1);
+  const attributes = isDictionary(last) ? last : undefined;
+  if (attributes) operands.pop();
+  if (operands.length > 2) return undefined;
+  let [type, value]: (Expression | undefined)[] = operands;
+  for (const key of attributes?.keys ?? []) {
+    const attribute = attributes!.get(key);
+    if (key === 'type' && type === undefined) type = attribute;
+    else if (key === 'value' && value === undefined) value = attribute;
+    else if (key !== 'constant') return undefined;
+  }
+  if (value === undefined) return undefined;
+  if (type !== undefined && !isString(type)) return undefined;
+  const constant = attributes?.get('constant');
+  return {
+    type: type?.string ?? 'unknown',
+    value,
+    isConstant:
+      (isString(constant) ? constant.string : sym(constant)) === 'True',
+  };
+}
+
+/** The number of nodes of `exprs`, where a node that occurs several times counts
+ * each time. Unlike `boundedNodeCount()`, it takes nothing from the budget of
+ * the current differentiation. */
+function writtenSize(exprs: ReadonlyArray<Expression>): number {
+  const known = new Map<Expression, number>();
+  const sizeOf = (e: Expression): number => {
+    if (!isFunction(e)) return 1;
+    let size = known.get(e);
+    if (size === undefined) {
+      size = e.ops.reduce((n, op) => n + sizeOf(op), 1);
+      known.set(e, size);
+    }
+    return size;
+  };
+  return exprs.reduce((n, e) => n + sizeOf(e), 0);
 }
 
 /** Whether `e` reads the symbol `name` outside an operand that its evaluation

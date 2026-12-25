@@ -59,6 +59,7 @@ import {
 import { _BoxedValueDefinition } from './boxed-value-definition.js';
 import { _BoxedExpression } from './abstract-boxed-expression.js';
 import {
+  isFreeName,
   isNumber,
   isFunction,
   isString,
@@ -108,6 +109,7 @@ import {
   isBinderVariable,
   isBorrowedBindingScope,
   pointDefinition,
+  readsActivation,
   rewriteWithBinders,
   withCallableBinding,
 } from './binders.js';
@@ -730,6 +732,33 @@ export function holdsComputedName(
     unknown: true,
     skipProviders: true,
   });
+}
+
+/** Whether the value of the constant `def`, which the symbol `sym` reads, is
+ * searched for the names of a formula: a constant of a program or of a host. The
+ * value of a constant of the library, of one with a value provider (the search
+ * would call the host), and of one that `evaluate()` keeps as a symbol
+ * (`holdUntil: 'N'`) is not. */
+function isFormulaConstant(
+  sym: Expression & { symbol: string },
+  def: BoxedValueDefinition
+): boolean {
+  return (
+    !def._hasValueProvider &&
+    def.holdUntil !== 'N' &&
+    !isSystemConstant(sym, def)
+  );
+}
+
+/** Whether the constant `def`, which the symbol `sym` reads, is a constant of
+ * the library. */
+function isSystemConstant(
+  sym: Expression & { symbol: string },
+  def: BoxedValueDefinition
+): boolean {
+  const library = sym.engine.contextStack[0]?.lexicalScope;
+  const constant = library?.bindings.get(sym.symbol);
+  return isValueDef(constant) && constant.value === def;
 }
 
 /** Whether `def` is a constant whose value a host value provider computes. */
@@ -1765,7 +1794,7 @@ export function namesReadByCalledFunctions(
   let direct = indirect === undefined;
   const readValue = (sym: Expression & { symbol: string }): void => {
     const def = valueDefinitionOfOccurrence(sym);
-    if (!def || def.isConstant) return;
+    if (!def || (def.isConstant && !isFormulaConstant(sym, def))) return;
     const value = def.value;
     if (value && !isFunction(value, 'Function')) values.add(value);
   };
@@ -2391,6 +2420,20 @@ export function valueDefinitionOfOccurrence(
   )._readDefinition?.();
   if (read !== undefined) return isValueDef(read) ? read.value : undefined;
   return sym.valueDefinition;
+}
+
+/**
+ * True when the symbol occurrence `sym` is a free name, or is bound to a
+ * definition that is not a parameter, the variable of a binder or a local. A
+ * search by name in a running call could find a parameter or a local with its
+ * spelling: `valueDefinitionOfOccurrence()` gives the definition that it reads.
+ */
+export function isBoundOutsideActivations(
+  sym: Expression & { symbol: string }
+): boolean {
+  if (isFreeName(sym)) return true;
+  const def = sym.valueDefinition;
+  return def !== undefined && !readsActivation({ value: def });
 }
 
 /**
@@ -4038,7 +4081,6 @@ export function coefficientValues(
   const definitions = new Set<object>();
   if (coefficients.size === 0) return { definitions, valued: undefined };
 
-  const library = ce.contextStack[0]?.lexicalScope;
   let allNumbers = true;
   // The value to put in place of a coefficient with the definition `def`.
   const read = (
@@ -4067,10 +4109,7 @@ export function coefficientValues(
   ): Expression | undefined => {
     const def = valueDefinitionOfOccurrence(symbol);
     if (def === undefined) return undefined;
-    if (def.isConstant) {
-      const constant = library?.bindings.get(symbol.symbol);
-      if (isValueDef(constant) && constant.value === def) return undefined;
-    }
+    if (def.isConstant && isSystemConstant(symbol, def)) return undefined;
     return read(def, () => (symbol.isCanonical ? symbol.value : def.value));
   };
 

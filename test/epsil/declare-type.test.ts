@@ -1041,7 +1041,7 @@ describe('EPSIL TYPE NAME IN CALL POSITION', () => {
       'type rec = record{x: number, y: number}\nconst p = rec(1, 2)\np'
     );
     expect(r.diagnostics.map((d) => d.message)).toEqual([
-      ['type-not-callable', 'rec'],
+      ['type-not-callable', 'rec', 'distinct'],
     ]);
     expect(r.diagnostics.every((d) => d.severity === 'warning')).toBe(true);
   });
@@ -1053,7 +1053,7 @@ describe('EPSIL TYPE NAME IN CALL POSITION', () => {
       'type alias reca = record{x: number, y: number}\nreca(1, 2)'
     );
     expect(r.diagnostics.map((d) => d.message)).toEqual([
-      ['type-not-callable', 'reca'],
+      ['type-not-callable', 'reca', 'alias'],
     ]);
   });
 
@@ -1062,7 +1062,7 @@ describe('EPSIL TYPE NAME IN CALL POSITION', () => {
     ce.declareType('hostrec', 'record{x: number, y: number}', { alias: true });
     const r = executeEpsil(ce, 'hostrec(1, 2)');
     expect(r.diagnostics.map((d) => d.message)).toEqual([
-      ['type-not-callable', 'hostrec'],
+      ['type-not-callable', 'hostrec', 'alias'],
     ]);
   });
 
@@ -1105,7 +1105,7 @@ describe('EPSIL TYPE NAME IN CALL POSITION', () => {
       'type rp = record{x: number}\nlet a = rp(1)\nlet b = rp(3)\nb'
     );
     expect(r.diagnostics.map((d) => d.message)).toEqual([
-      ['type-not-callable', 'rp'],
+      ['type-not-callable', 'rp', 'distinct'],
     ]);
   });
 });
@@ -1316,7 +1316,7 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     // `type-not-callable` lint (record bodies mint no constructor), not a
     // stale-arity `static-type-error`.
     expect(r.diagnostics.map((d) => [d.severity, d.message])).toEqual([
-      ['warning', ['type-not-callable', 'po']],
+      ['warning', ['type-not-callable', 'po', 'distinct']],
     ]);
     // Inert application: record bodies mint no constructor.
     expect(r.value.operator).toBe('po');

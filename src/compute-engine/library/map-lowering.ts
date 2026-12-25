@@ -14,7 +14,6 @@ import {
 import { mapAutoCompileRunner } from './map-auto-compile.js';
 import {
   errorValue,
-  isInvalidNonCollection,
   withErrorFrames,
 } from '../boxed-expression/error-value.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
@@ -267,12 +266,19 @@ function rowError(
  * - `at()` short-circuits the whole access (return `undefined` to abort, which
  *   the runner propagates to its caller).
  *
+ * `applyGeneral` gives the element of a level for a row as the general route
+ * computes it. It is used for a row with an element that holds an error.
+ *
  * The returned function maps a base element row to the outer element.
  */
 export function makeSpineRunner(
   ce: ComputeEngine,
   spine: LoweredSpine,
-  onLevelFailure: (levelExpr: Expression) => Expression | undefined
+  onLevelFailure: (levelExpr: Expression) => Expression | undefined,
+  applyGeneral: (
+    levelExpr: Expression,
+    row: ReadonlyArray<Expression>
+  ) => Expression | undefined
 ): (row: ReadonlyArray<Expression>) => Expression | undefined {
   const levels = spine.levels;
   const runners = levels.map((l) =>
@@ -320,7 +326,6 @@ export function makeSpineRunner(
       let v: Expression | undefined;
       if (err === undefined) v = runners[i]?.(row);
       if (err === undefined && v === undefined) {
-        let invalidInput = false;
         // Under `.N()`, the row as written is the operand row of the first
         // level (`writtenBase` above): the evaluation of the application
         // evaluates each operand.
@@ -336,14 +341,15 @@ export function makeSpineRunner(
           // `invoke` step 4: an argument that only became an error when
           // EVALUATED bubbles like a literal one.
           err = rowError(level, row);
-          // `makeLambda` step 2: in strict mode an invalid argument declines
-          // the application.
-          invalidInput =
-            err === undefined &&
-            ce.strict &&
-            row.some((e) => e.isValid === false);
         }
-        if (err === undefined && !invalidInput) {
+        // An argument that holds an error without being one: the general
+        // route decides whether the body runs. It runs for a list, a set or a
+        // dictionary, and the element is the error for a tuple. The direct
+        // application below would stay unevaluated for a dictionary, because
+        // its operand is the invalid value itself and not a parameter.
+        if (err === undefined && row.some((e) => !e.isValid))
+          v = applyGeneral(level.expr, row);
+        else if (err === undefined) {
           if (level.identity) v = row[level.slots![0] as number];
           else {
             const slots = level.slots!;
@@ -462,13 +468,11 @@ export function makeSpineRunner(
         rowEvaluated = true;
         continue;
       }
-      // A collection whose only errors are in its cells (a broadcast such as
-      // `[(1, 2)] + 1`, which is `[<error>]`) is the value of the element, as
-      // on the general route: an error in a cell is not a failure of the
-      // collection. Read as a level failure, it was replaced by the absence
-      // marker, so `Map(x ↦ x + 1, [[(1, 2)], Missing])` gave `[NaN, NaN]`
-      // (CE-76).
-      if (v === undefined || isInvalidNonCollection(v)) {
+      // A value that holds an error without being one is the value of the
+      // element, as on the general route: a list with a failed cell (the
+      // broadcast `[(1, 2)] + 1` is `[<error>]`), or a dictionary with a
+      // failed entry. The absence marker in its place would hide the error.
+      if (v === undefined) {
         v = onLevelFailure(level.expr);
         if (v === undefined) return undefined;
       }

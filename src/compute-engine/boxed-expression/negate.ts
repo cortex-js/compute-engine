@@ -141,7 +141,9 @@ export function negate(expr: Expression): Expression {
 
   if (isFunction(expr)) {
     // Negate(Subtract(a, b)) -> Subtract(b, a)
-    if (expr.operator === 'Subtract') return expr.op2.sub(expr.op1);
+    // A difference or a quotient with a spread argument is negated whole.
+    if (expr.operator === 'Subtract' && !isSpreadArithmetic(expr))
+      return expr.op2.sub(expr.op1);
 
     // Distribute over addition
     // Negate(Add(a, b)) -> Add(Negate(a), Negate(b))
@@ -172,7 +174,8 @@ export function negate(expr: Expression): Expression {
 
     // Distribute over division
     // Negate(Divide(a, b)) -> Divide(Negate(a), b)
-    if (expr.operator === 'Divide') return negate(expr.op1).div(expr.op2);
+    if (expr.operator === 'Divide' && !isSpreadArithmetic(expr))
+      return negate(expr.op1).div(expr.op2);
   }
 
   return libraryFn(ce, 'Negate', [expr]);

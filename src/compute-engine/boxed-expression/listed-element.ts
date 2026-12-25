@@ -11,8 +11,11 @@ import {
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { isDebugHookFailure } from '../../common/debug-hook.js';
 import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
+import { mapToValues, recordPendingValues } from './pending-values.js';
 import {
   collectionSourceOperands,
+  impureCountIsReadByWalk,
+  isBroadcastableCollection,
   isWalkedInOrder,
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
@@ -30,6 +33,7 @@ import {
   repeatsWithoutEffect,
 } from './transitive-purity.js';
 import {
+  MeasuredWalk,
   incompleteWalkCount,
   missedElementsSince,
   takeBackIncompleteWalks,
@@ -887,6 +891,165 @@ export function hasListingEffect(x: Expression): boolean {
   return x.isPure !== true && !isTransitivelyPure(x);
 }
 
+/** Whether `xs`, or the value of the symbol `xs`, is a lazy collection that
+ * has an effect at each walk. */
+export function hasLazyEffect(xs: Expression): boolean {
+  const view = symbolValue(xs);
+  return view.isLazyCollection === true && hasListingEffect(view);
+}
+
+/**
+ * The operand `xs` of an operator that reads its elements more than once
+ * (`Dedup`, a comparison), listed when it is a lazy collection with an effect
+ * (`hasListingEffect()`: its function assigns a variable outside itself,
+ * prints or draws a random number). Listed, the operand runs its effects once
+ * for each element.
+ *
+ * `listedElement()` does not list a collection with an effect whose length has
+ * no bound before the walk. A `FlatMap` is one: it is listed here when its own
+ * source is known to have at most `ce.maxCollectionSize` elements. That walk
+ * has no limit on its length, because a walk that stopped early would have run
+ * effects that the next walk runs again. Any other collection that is not
+ * listed (no known end, no bound, as a `Map` over `Permutations`, too many
+ * elements) is returned as it is.
+ *
+ * A symbol is read through its value: the host can assign a lazy collection
+ * with an effect to it (`ce.assign()` does not list it).
+ */
+export function listedRereadOperand(
+  xs: Expression,
+  numericApproximation: boolean
+): Expression {
+  if (!hasLazyEffect(xs)) return xs;
+  const ce = xs.engine;
+  const budget = { used: 0, max: ce.maxCollectionSize };
+  const view = symbolValue(xs);
+  let listed = listedElement(ce, view, budget, true, true);
+  if (
+    listed === view &&
+    isFunction(view, 'FlatMap') &&
+    view.isIndexedCollection &&
+    !holdsAsyncOnlyOperator(view) &&
+    (listingCountUpperBound(view.op1) ?? Infinity) <= ce.maxCollectionSize &&
+    isWalkableFiniteCollection(view)
+  ) {
+    const walk = new MeasuredWalk(() => view.each());
+    let elements: Expression[];
+    try {
+      elements = [...walk];
+    } catch (e) {
+      // A long run of elements that a `Filter` rejects decides nothing.
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      )
+        return xs;
+      throw e;
+    }
+    if (walk.complete)
+      listed = ce._fn(
+        'List',
+        listedLiteralElements(ce, elements, numericApproximation) ?? elements
+      );
+  }
+  if (listed === view) return xs;
+  return numericApproximation
+    ? listed.evaluate({ numericApproximation })
+    : listed;
+}
+
+/**
+ * The evaluated operands `ops` of a comparison, with each finite lazy
+ * collection that has an effect listed (`listedRereadOperand()`). A comparison
+ * reads the elements of a collection more than once, and the effects must
+ * happen once. The elements keep their exact value, also under `.N()`, because
+ * a comparison near a tie reads it.
+ *
+ * The listing of a `Filter` leaves out an element whose condition is not
+ * decided. A comparison with that list could be decided where the comparison
+ * with the view is not, so the view is kept, and `isUndecided` is true.
+ */
+export function listedComparisonOperands(ops: ReadonlyArray<Expression>): {
+  values: Expression[];
+  isUndecided: boolean;
+} {
+  let isUndecided = false;
+  const values = ops.map((x) => {
+    const listed = completelyListedOperand(x);
+    if (listed === undefined) isUndecided = true;
+    return listed ?? x;
+  });
+  return { values, isUndecided };
+}
+
+/** The operand `x` listed (`listedRereadOperand()`), with exact elements, or
+ * `undefined` when the listing left out an element: the condition of a `Filter`
+ * is not decided for it, so the length of the collection is not known. */
+export function completelyListedOperand(x: Expression): Expression | undefined {
+  const walks = incompleteWalkCount();
+  const listed = listedRereadOperand(x, false);
+  return incompleteWalkCount() === walks ? listed : undefined;
+}
+
+/**
+ * The operands `ops` of an element-wise application, with each operand that
+ * supplies cells listed (`listedRereadOperand()`) when it has an effect and its
+ * count is read by a walk of its elements (`impureCountIsReadByWalk()`: a
+ * `Filter`, a `TakeWhile`, a `Map` over one of them). The broadcast reads the
+ * count and then the elements, and each read of such a collection calls its
+ * function again, which can give another count. The answer is `ops` itself when
+ * nothing is listed.
+ *
+ * Any other operand with an effect stays a view, because the cells read the
+ * operands in step: with `t` a function that counts its calls,
+ * `map(t, [1, 2]) + map(t, [1, 2])` is `[3, 7]`.
+ *
+ * The elements of a list literal that supplies cells can still be unevaluated.
+ * They are evaluated before the listing, so that they do not read a variable
+ * that it changes, as a scalar operand is. A list for which `isHeld` is true
+ * stays as written.
+ *
+ * A listing leaves out an element whose condition is not decided. Beside another
+ * operand that supplies cells, the lengths can then not be compared, so that
+ * collection is kept, and the application stays a view.
+ *
+ * The elements keep their exact value, also under `.N()`: the application
+ * approximates its cells.
+ */
+export function listedBroadcastOperands(
+  ops: ReadonlyArray<Expression>,
+  suppliesCells: (
+    x: Expression,
+    i: number
+  ) => boolean = isBroadcastableCollection,
+  isHeld: (i: number) => boolean = () => false
+): ReadonlyArray<Expression> {
+  const isReread = (x: Expression, i: number): boolean =>
+    (isFunction(x) || isSymbol(x)) &&
+    impureCountIsReadByWalk(symbolValue(x)) &&
+    suppliesCells(x, i);
+  if (!ops.some(isReread)) return ops;
+  const values = ops.map((x, i) =>
+    suppliesCells(x, i) && !isHeld(i) ? evaluatedListOperand(x) : x
+  );
+  const isOnlySource = ops.filter(suppliesCells).length === 1;
+  for (const [i, x] of values.entries()) {
+    if (!isReread(x, i)) continue;
+    values[i] = isOnlySource
+      ? listedRereadOperand(x, false)
+      : (completelyListedOperand(x) ?? x);
+  }
+  return values;
+}
+
+/** The list literal `x` with its elements evaluated, or `x` itself when it is
+ * not a list literal or its value is not a list. */
+export function evaluatedListOperand(x: Expression): Expression {
+  if (!isFunction(x, 'List')) return x;
+  const value = x.evaluate();
+  return isFunction(value, 'List') ? value : x;
+}
+
 /**
  * Splice the `Sequence` operands of a list literal into the list.
  *
@@ -952,8 +1115,9 @@ export function evaluatedListLiteral(
   const compute = (): Expression => {
     // An element can evaluate to a `Sequence` (`Tail(u)`), which is spliced
     // too.
-    if (materialization) return ce._fn('List', enlist(enlist(ops).map(value)));
-    const elements = ops.map(value);
+    if (materialization)
+      return ce._fn('List', enlist(mapToValues(ce, enlist(ops), value)));
+    const elements = mapToValues(ce, ops, value);
     // A literal is a value: each finite lazy element is listed.
     return ce.function(
       'List',
@@ -1171,13 +1335,20 @@ export async function evaluatedListLiteralAsync(
   ): Promise<Expression[]> => {
     const result: Expression[] = [];
     const pacer = new EventLoopPacer();
-    for (const op of xs) {
-      result.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
-      if (pacer.due) {
-        await pacer.pace();
-        if (options.signal?.aborted)
-          throw new CancellationError({ cause: options.signal.reason });
+    const endRecord = recordPendingValues(ce, result, {
+      stack: options._contextStack,
+    });
+    try {
+      for (const op of xs) {
+        result.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
+        if (pacer.due) {
+          await pacer.pace();
+          if (options.signal?.aborted)
+            throw new CancellationError({ cause: options.signal.reason });
+        }
       }
+    } finally {
+      endRecord?.();
     }
     return result;
   };
@@ -1290,7 +1461,7 @@ export function evaluatedSetLiteral(
   keepsCell?: (cell: Expression) => boolean
 ): Expression {
   const { numericApproximation, materialization } = options;
-  const elements = ops.map((op) =>
+  const elements = mapToValues(ce, ops, (op) =>
     keepsCell?.(op)
       ? op
       : op.evaluate({ numericApproximation, materialization })
@@ -1315,8 +1486,15 @@ export async function evaluatedSetLiteralAsync(
   keepsCell?: (cell: Expression) => boolean
 ): Promise<Expression> {
   const elements: Expression[] = [];
-  for (const op of ops)
-    elements.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
+  const endRecord = recordPendingValues(ce, elements, {
+    stack: options._contextStack,
+  });
+  try {
+    for (const op of ops)
+      elements.push(keepsCell?.(op) ? op : await op.evaluateAsync(options));
+  } finally {
+    endRecord?.();
+  }
   return ce.withEvaluationContext(options, () =>
     ce.function(
       'Set',
