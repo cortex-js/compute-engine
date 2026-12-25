@@ -196,6 +196,7 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 | `limit(p, x, 3)`                                | `9`                     | the variable of the limit        |
 | `limit(x => p, 3)`                              | `9`                     | the written variable             |
 | `D((j => j*p)(3), x)`                           | `6x`                    | the variable of `D`              |
+| `limit(map(j => j*p, [1, 2]), x, 3)`            | `[9, 18]`               | the variable of the limit        |
 | `D(x => 2p, x)`                                 | `4x`                    | the variable of `D`              |
 | `limit(if x > 0 { p } else { 0 }, x, 3)`        | `9`                     | the variable of the limit        |
 | `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
@@ -261,7 +262,10 @@ outside its scope: in `D(sum(t, (p, 1, p)), t)`, the last `p` is the parameter. 
 function literal that the formula applies, `(j => j*t*p)(3)` or
 `3 |> (j => j*t*p)`, is a part of the formula (`appliedLiteral()`,
 `boxed-expression/quotation.ts`), and its parameter gets another name in the same
-way: with `g(p) = D((j => j*t*p)(3), t)`, `g(t*j)` is `6j*t`. The statements of a
+way: with `g(p) = D((j => j*t*p)(3), t)`, `g(t*j)` is `6j*t`. So are the function
+literal given to an operator that only calls it (`map`, `reduce`, `filter`, …), the
+literal that another literal returns, and the literal of a function that a block
+declares or assigns (`isFormulaLiteral()`, same file). The statements of a
 block are a part of the formula too (`blockParts()`, same file), and a local of
 the block gets another name in the same way: with
 `g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `12u`. The value of a
@@ -316,8 +320,7 @@ that reads a name of the caller with the spelling of its variable), CE-4779
 (a function literal around a list whose parameter is the variable of an inner
 derivative), CE-4781 (a function literal around a list that gives a formula to a
 bound or a point), CE-4425 (an indefinite integral in a stored list,
-or in a list of a function literal), CE-4427 (the function given to `map`, `reduce`
-or another literal in a calculus operator, or declared in a block there), CE-4429 (a derivative of an applied
+or in a list of a function literal), CE-4429 (a derivative of an applied
 literal and the parameter of a function given to `map`), CE-4431 (an integral
 at a list of points with a parameter that is a list), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4767 (a written
@@ -327,7 +330,9 @@ operand), CE-4771 (a written `evaluate` that calls a local function),
 CE-4775 (a written `evaluate` that reads a local of a block), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4743 (a record in the operand of a symbolic
-operator), CE-4753 (a list argument in a written list), CE-4847 (`reduce`, `map`, `filter` or a pipe over an argument), CE-4755 (a list argument in
+operator), CE-4753 (a list argument in a written list), CE-4911
+(a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
+its block), CE-4755 (a list argument in
 a derivative of a limit or an integral with a list as its point or its bound), CE-4415 (a `limit` of a literal in a numerical operand), CE-4747
 (a literal that calls a function whose body has a name of its parameter), CE-4749
 (a literal whose parameter has the name of a parameter of the function around

@@ -78,6 +78,19 @@
 
 ### Resolved Issues
 
+- **A calculus operator reads the argument of the function around it in the
+  function given to `map`, `reduce`, `filter` and the other operators that take
+  a function, and in a list given to them** (CE-4427, CE-4847). With
+  `function m(p) { limit(map(j => j*t*p, [1, 2]), t, 2) }`, `m(t)` was
+  `[2t,4t]` and is now `[4,8]`, as with `t` written in place of `p`. The same
+  applies to a function that another one returns, as in
+  `((j => (i => i*j*t*p))(3))(2)`, and to a function that a block declares: with
+  `function h(p) { limit(j => { let f = z => z*p; f(j) }, 2) }`, `h(j)` was `2j`
+  and is now 4. With `function r(p) { limit(reduce(p, (a, b) => a + b)*j, j, 2) }`,
+  `r([j, 2])` was `2(j + 2)` and is now 8, and with
+  `function s(p) { limit((p |> sum)*j, j, 2) }`, `s([j, 2])` is 8 too: the
+  argument is read in a pipe with any stage.
+
 - **Under `N()`, a comparison reads the exact value of an `If` or a `Which` that
   has no final branch** (CE-4725), as under `evaluate()`. With
   `x = (25! - 1)/24!`, which is just below 25, `(If(True, x) < 25).N()` and

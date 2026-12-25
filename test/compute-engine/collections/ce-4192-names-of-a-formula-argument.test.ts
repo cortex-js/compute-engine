@@ -892,6 +892,215 @@ describe('CE-4407: a block of several statements in a calculus operator', () => 
   });
 });
 
+function printed(source: string): string[] {
+  const lines: string[] = [];
+  const ce = new ComputeEngine();
+  ce.effects = {
+    console: {
+      log: (line) => void lines.push(line),
+      readLine: () => undefined,
+    },
+  };
+  expect(executeEpsil(ce, source).diagnostics).toEqual([]);
+  return lines;
+}
+
+describe('CE-4427: the function given to an operator or another literal, in a calculus operator', () => {
+  test('the witness', () => {
+    expect(
+      printed(
+        [
+          'function m(p) { limit(map(j => j*t*p, [1, 2]), t, 2) }',
+          'print(m(t))',
+          'function r(p) { limit(reduce([1, 2], (a, j) => a + j*t*p, 0), t, 2) }',
+          'print(r(t))',
+          'function c(p) { limit(((j => (i => i*j*t*p))(3))(2), t, 2) }',
+          'print(c(t))',
+        ].join('\n')
+      )
+    ).toEqual(['[4,8]', '12', '24']);
+  });
+
+  test('the witness with a function that a block declares', () => {
+    expect(
+      run('function h(p) { limit(j => { let f = z => z*p; f(j) }, 2) }\nh(j)')
+    ).toBe('4');
+    expect(
+      run(
+        'function h(p) { limit(j => { function f(z) { z*p }; f(j) }, 2) }\nh(j)'
+      )
+    ).toBe('4');
+  });
+
+  test.each([
+    ['D(sum(map(j => j*t*p, [1, 2])), t)', 't', '6t'],
+    ['integrate(sum(map(j => j*t*p, [1, 2])), (t, 0, 1))', 't', '1'],
+    ['integrate(map(j => j*t*p, [1, 2]), (t, 0, 1))', 't', '[1/3,2/3]'],
+    ['nIntegrate(t => sum(map(j => j*t*p, [1, 2])), 0, 1)', 't', '1'],
+    ['limit(fold((a, j) => a + j*t*p, 0, [1, 2]), t, 2)', 't', '12'],
+    ['limit(sum(scan([1, 2], (a, j) => a + j*t*p, 0)), t, 2)', 't', '16'],
+    ['limit(sum(flatMap([1, 2], j => [j*t*p, 1])), t, 2)', 't', '14'],
+    ['limit(t*maxBy([1, 2, 3], j => -j*p), t, 2)', 't', '2'],
+    ['limit(t*countIf([1, 2, 3], j => j >= p), t, 2)', 't', '4'],
+    ['limit(sum(tabulate(j => j*p, 3))*t, t, 2)', 't', '24'],
+    ['limit(composition(j => j*p, i => i + 1)(t), t, 2)', 't', '6'],
+    ['limit(sum(table(j => j*p, 3)), t, 2)', 't', '12'],
+    ['limit(sum(table(j => j*p, 3)), t, 2)', 't*j', '12j'],
+    // The index of a list, and a function that a statement assigns.
+    ['limit(t*p*sum([1, 2, 3][j => j > 1]), t, 2)', 't', '20'],
+    ['limit(j => { let f; f = z => z*p; f(j) }, 2)', 'j', '4'],
+    // The operator is a stage of a pipe, or is qualified.
+    ['limit([1, 2] |> map(j => j*t*p, _) |> sum, t, 2)', 't', '12'],
+    ['limit(sum(std::map(j => j*t*p, [1, 2])), t, 2)', 't', '12'],
+    // Literals in literals.
+    ['D(sum(map(j => sum(map(i => i*j*p, [1, 2])), [1, 2])), t)', 't', '9'],
+    ['limit((i => sum(map(j => i*j*t*p, [1, 2])))(3), t, 2)', 't', '36'],
+    ['limit(((j => { let u = 2; i => i*j*u*p })(3))(t), t, 2)', 't', '24'],
+    // A parameter does not capture a name of the argument.
+    ['limit(map(j => j*t*p, [1, 2]), t, 2)', 't*j', '[4j,8j]'],
+    ['limit(reduce([1, 2], (a, j) => a + j*t*p, 0), t, 2)', 't*a*j', '12a * j'],
+    ['limit(((j => (i => i*j*t*p))(3))(2), t, 2)', 't*i*j', '24i * j'],
+    ['limit(t => { let f = z => z*p; f(t) }, 2)', 't*z', '4z'],
+    ['limit(t => { let f = z => z*p; f(z: t) }, 2)', 't*z', '4z'],
+    ['limit(t => { function f(z) { z*p }; f(z: t) }, 2)', 't*z', '4z'],
+    [
+      'limit(t => { function f(z: number) -> number { z*p }; f(z: t) }, 2)',
+      't*z',
+      '4z',
+    ],
+    // The declared type of an assigned local gives the names of the arguments.
+    [
+      'limit(t => { let f: (z: number) -> number; f = z => z*p; f(z: t) }, 2)',
+      't*z',
+      '4z',
+    ],
+    // The iterator of a table hides a parameter of the function.
+    [
+      'limit(t*sum([f(2) for f in table(j => j*p, (p, 1, 2))]), t, 2)',
+      't',
+      '12',
+    ],
+    // A parameter hides a parameter of the function.
+    ['limit(sum(map(p => p*t, [p, 2])), t, 2)', 't', '8'],
+    // A calculus operator in the literal.
+    ['limit(sum(map(j => D(j*t^2*p, t), [1, 2])), t, 2)', 't', '36'],
+    ['D(sum(map(j => D(j*u*t*p, u), [1, 2])), t)', 't*u', '12t * u'],
+    // A written `evaluate`.
+    ['limit(sum(map(j => j*t*evaluate(p), [1, 2])), t, 2)', 't', '12'],
+    ['limit(sum(map(j => j*t*evaluate(p), [1, 2])), t, 2)', 't*j', '12j'],
+    ['limit(sum(map(j => j*t*evaluate(j*p), [1, 2])), t, 2)', 't', '20'],
+    ['limit(((i => (j => i*j*t*evaluate(p)))(3))(2), t, 2)', 't', '24'],
+    // The value leaves the call.
+    [
+      '[limit(sum(map(j => k*j*t*p, [1, 2])), t, 2) for k in 1..2]',
+      't',
+      '[12,24]',
+    ],
+    ['map(k => D(sum(map(j => k*j*t*p, [1, 2])), t), [1, 2])', 't', '[6t,12t]'],
+    ['(k => limit(sum(map(j => j*k*t*p, [1, 2])), t, 2))(3)', 'k*t', '36k'],
+    // The free names of a function argument are not the variable.
+    ['limit(t*sum(map(j => p(j), [1, 2])), t, 2)', 'x => x*t', '6t'],
+    // An operator that reads the formula in the parameter of its literal.
+    ['nIntegrate(x => p, 0, 1)', 'x', '0.5'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('in a returned function', () => {
+    expect(
+      run(
+        'function g(p) { k => limit(sum(map(j => k*j*t*p, [1, 2])), t, 2) }\ng(t*j)(5)'
+      )
+    ).toBe('60j');
+  });
+});
+
+// In an applied literal, an `evaluate` that reads the parameter of a literal runs
+// when that literal is called, and does not read a variable of the program.
+test.each([
+  ['limit((k => sum(map(j => t*evaluate(j), [1, 2])))(3), t, 2)', '6'],
+  ['limit(((i => (j => t*evaluate(j)))(3))(2), t, 2)', '4'],
+  ['limit((k => { let f = j => t*evaluate(j); f(2) })(3), t, 2)', '4'],
+])('CE-4427: evaluate of a parameter: %s', (body, expected) => {
+  expect(run(`let j = 9\n${body}`)).toBe(expected);
+});
+
+// The condition is not decided where the formula is bound, so the program has a
+// warning, as with the formula written.
+test('CE-4427: the condition of a filter in a calculus operator', () => {
+  const body = 'limit(sum(filter([1, 2, 30], j => j < 2*P))*t, t, 2)';
+  for (const source of [
+    `function g(p) { ${body.replace('P', 'p')} }\ng(t)`,
+    body.replace('P', 't'),
+  ])
+    expect(executeEpsil(new ComputeEngine(), source).value!.toString()).toBe(
+      '6'
+    );
+});
+
+test('CE-4427: a size of a table between parentheses', () => {
+  const ce = new ComputeEngine();
+  const literal = ['Function', ['Multiply', 'j', 'p'], 'j'];
+  const table = ['Table', literal, ['Delimiter', 3]];
+  const limit = ['Limit', ['Function', ['Sum', table], 't'], 2];
+  ce.assign('g', ce.expr(['Function', limit, 'p'] as any));
+  expect(ce.expr(['g', 't']).evaluate().toString()).toBe('12');
+});
+
+test('CE-4427: the condition of the index of a list in a calculus operator', () => {
+  expect(
+    executeEpsil(
+      new ComputeEngine(),
+      'function g(p) { limit(t*sum([1, 2, 3][j => j >= p]), t, 2) }\ng(t)'
+    ).value!.toString()
+  ).toBe('10');
+});
+
+describe('CE-4847: a stage of a pipe that is an operator with a variable', () => {
+  test.each([
+    ['limit((P |> integrate(_, (t, 0, 1)))*t, t, 2)', '4'],
+    ['limit((P |> limit(_*t, t, 3))*t, t, 2)', '12'],
+    ['limit((P |> sum(_*t, (t, 1, 2)))*t, t, 2)', '12'],
+  ])('%s', (body, expected) => {
+    expect(run(`function g(p) { ${body.replace('P', 'p')} }\ng(t)`)).toBe(
+      expected
+    );
+    expect(run(body.replace('P', 't'))).toBe(expected);
+  });
+});
+
+describe('CE-4847: a function operator or a pipe over a list argument, in a calculus operator', () => {
+  test('the witness', () => {
+    expect(
+      printed(
+        [
+          'function r(p) { limit(reduce(p, (a, b) => a + b)*j, j, 2) }',
+          'print(r([j, 2]))',
+          'print(limit(reduce([j, 2], (a, b) => a + b)*j, j, 2))',
+          'function m(p) { limit(sum(map(x => x^2, p))*j, j, 2) }',
+          'print(m([j, 2]))',
+          'print(limit(sum(map(x => x^2, [j, 2]))*j, j, 2))',
+          'function s(p) { limit((p |> sum)*j, j, 2) }',
+          'print(s([j, 2]))',
+          'print(limit(([j, 2] |> sum)*j, j, 2))',
+        ].join('\n')
+      )
+    ).toEqual(['8', '8', '16', '16', '8', '8']);
+  });
+
+  test.each([
+    ['limit(sum(filter(p, x => true))*j, j, 2)', '8'],
+    ['limit(sum(flatMap(p, x => [x]))*j, j, 2)', '8'],
+    ['limit(sum(scan(p, (a, b) => a + b))*j, j, 2)', '12'],
+    // The operand and the literal read the same parameter.
+    ['limit(reduce(p, (a, b) => a + b*p[1])*j, j, 2)', '12'],
+    ['integrate(sum(map(x => x^2, p))*j, (j, 0, 1))', '9/4'],
+    ['D(reduce(p, (a, b) => a + b)*j, j)', '2j + 2'],
+  ])('%s', (body, expected) => {
+    expect(run(`function g(p) { ${body} }\ng([j, 2])`)).toBe(expected);
+  });
+});
+
 describe('CE-4409: a function literal whose parameter is not the variable of the operator', () => {
   test('the witness', () => {
     const lines: string[] = [];
