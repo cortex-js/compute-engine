@@ -187,8 +187,8 @@ function holdsFactor(
  * Whether the scalar `x` has no finite value for any value of its variables,
  * because it holds an infinite number literal or a quotient by the number 0:
  * `∞·x` is infinite, or `NaN` when `x` is 0, and so are `ln(∞·x)`, `∛(∞·x)`,
- * `∞·x + 1` and `x/0`. A product of 0 and such a factor is `NaN`. Only number
- * literals are read, not the values of symbols.
+ * `∞·x + 1`, `sinh(∞·x)` and `x/0`. A product of 0 and such a factor is `NaN`.
+ * Only number literals are read, not the values of symbols.
  *
  * The answer is `false` where the value can be finite: a divisor
  * (`1/(∞·x)`), the base of a logarithm, an exponent, a negative power or
@@ -226,7 +226,110 @@ export function isNeverFinite(
         isNeverFinite(x.op1, visited)
       );
   }
-  return false;
+  // A second operand can make the value finite: `Γ(2, ∞)` is 0.
+  return (
+    x.nops === 1 &&
+    INFINITE_AT_INFINITY.has(x.operator) &&
+    isNeverFinite(x.op1, visited)
+  );
+}
+
+/**
+ * The functions of one operand, other than those that `isNeverFinite()` reads
+ * by name, that have no finite value at any infinity. Some of them (`Sinh`)
+ * give an error at `~∞`, so `0·sinh(x/0)` is `NaN` where its evaluation with
+ * `x = 2` gives that error: neither is a value.
+ */
+const INFINITE_AT_INFINITY: ReadonlySet<string> = new Set([
+  'Sinh',
+  'Cosh',
+  'Arsinh',
+  'Arcosh',
+  'Erfi',
+  'Gamma',
+  'GammaLn',
+  'Digamma',
+  'Factorial',
+  'Factorial2',
+  'Floor',
+  'Ceil',
+  'Round',
+  'Fract',
+  'Conjugate',
+  'LambertW',
+  'LogIntegral',
+  'Truncate',
+  'LogGamma',
+  'HarmonicNumber',
+  'BarnesG',
+  'LogBarnesG',
+  'SinhIntegral',
+  'CoshIntegral',
+  'AiryBiPrime',
+  'ErfInv',
+  'EllipticE',
+  'Real',
+  'Re',
+]);
+
+/** The functions whose evaluation gives an error at each infinity. */
+const ERROR_AT_INFINITY: ReadonlySet<string> = new Set([
+  'Sin',
+  'Cos',
+  'Tan',
+  'Cot',
+  'Sec',
+  'Csc',
+  'Arcsin',
+  'Arccos',
+  'Haversine',
+  'InverseHaversine',
+]);
+
+/**
+ * Whether `x` is or holds a call that has no value at an infinity, with an
+ * operand that is never finite (`isNeverFinite()`): `sin(∞·x)`,
+ * `1/(cos(∞·x) + 1)`. The evaluation of `x` gives an error when its variables
+ * have a value, so a product of 0 and `x`, and a quotient that has one of
+ * them, must keep `x`: a fold to 0 would hide the error.
+ *
+ * Only operands that are always evaluated are read. Those of a lazy operator
+ * are not (`If(b, sin(∞·x), 1)` can be 1), except for a sum and a product,
+ * which evaluate all their operands, and for an `If` whose condition or whose
+ * two branches give an error. Nor are the body of a function literal and the
+ * operands of an operator with its own scope, whose variables are not those of
+ * `x`.
+ *
+ * `known` holds the answers for the whole walk, so that an operand that several
+ * expressions share is read once.
+ */
+export function holdsErrorAtInfinity(
+  x: Expression,
+  known: Map<Expression, boolean> = new Map()
+): boolean {
+  if (!isFunction(x) || x._isLiteralData()) return false;
+  let result = known.get(x);
+  if (result !== undefined) return result;
+  const holds = (op: Expression) => holdsErrorAtInfinity(op, known);
+  const def = x.operatorDefinition;
+  if (
+    ERROR_AT_INFINITY.has(x.operator) &&
+    isLibraryOperator(x) &&
+    isNeverFinite(x.op1)
+  )
+    result = true;
+  else if (x.operator === 'Function' || def?.scoped === true) result = false;
+  else if (isLibraryOperator(x, 'If') && x.nops === 3)
+    result = holds(x.op1) || (holds(x.op2) && holds(x.op3));
+  else if (
+    def?.lazy === true &&
+    !isLibraryOperator(x, 'Add') &&
+    !isLibraryOperator(x, 'Multiply')
+  )
+    result = false;
+  else result = x.ops.some(holds);
+  known.set(x, result);
+  return result;
 }
 
 /**

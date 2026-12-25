@@ -92,6 +92,16 @@
 
 ### Resolved Issues
 
+- **A product of 0 and a function of an infinite value multiplied by a variable is
+  no longer `0`** (CE-4573). `0 * sinh(oo * x)` was `0` and is now `NaN`, as it is
+  when `x` has a value. The same applies to `Cosh`, `Arsinh`, `Arcosh`, `Gamma`,
+  `Floor` and other functions that have no finite value at infinity, and to a
+  difference such as `ln(oo * x) - ln(oo * x)`. `Sin`, `Cos`, `Tan`,
+  `Cot`, `Sec`, `Csc`, `Arcsin` and `Arccos` give an error for an infinite value,
+  so `0 * sin(oo * x)` was `0` and now stays as written: it gives the error when
+  `x` has a value. The quotients `0 / sin(oo * x)` and `sin(oo * x) / oo` stay as
+  written too.
+
 - **The quotient of an infinite value multiplied by a variable, and infinity, is
   `NaN`** (CE-4571). `(oo * x) / oo`, `ln(oo * x) / oo` and `(x + oo) / oo` were
   `0`, and `(oo * x) / (oo * x)` was `1`, although they have no value for any
