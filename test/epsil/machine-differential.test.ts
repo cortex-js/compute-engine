@@ -751,7 +751,7 @@ describe('A list whose elements change a variable', () => {
       'an array from the second call of a function in a map (CE-4793)',
       'let rows = [arrayFrom([1, 2], "number")]\n' +
         'let other = [arrayFrom([3, 4], "number")]\nfunction pick(xs) { xs[1] }\n' +
-        'let same = map(_ => [pick(other), pick(rows)], rows)\n' +
+        'let same = map(_ => [pick(other), pick(rows)], [1])\n' +
         'function bump(w) { w[1][2][1] = 9\nw[1][2][1] }\n' +
         '[map(k => rows[1][k], [1, 2]), bump(same)]',
       list(list(9, 2), 9),
@@ -763,6 +763,16 @@ describe('A list whose elements change a variable', () => {
         'let a = rows[1]\nlet same = map(_ => a, [1, 2])\n' +
         'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
         '[map(k => rows[1][k], [1, 2]), bump(same)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array that a callback stores in a variable (CE-4793)',
+      'let rows = [arrayFrom([1, 2], "number")]\n' +
+        'function last(v) scope { let r: any = 0\n' +
+        'listFrom(map(x => do { r = x\n0 }, v))\nmap(_ => r, v) }\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        '[map(k => rows[1][k], [1, 2]), bump(last(rows))]',
       list(list(9, 2), 9),
       [],
     ],

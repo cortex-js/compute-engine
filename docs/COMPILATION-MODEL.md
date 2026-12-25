@@ -279,6 +279,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
   key of a lazy list of more than ten elements:
   `"[1,2,3,4,5,...,8,9,10,11,12]"`.
+- structured Epsil program (crafted): a function that changes an element of an
+  array which its own recursive call returns, in a list with a `map` that reads
+  the array. With `let rows = [arrayFrom([1, 2], "number")]`,
+  `function bump(w) { w[1][1] = 9; w[1][1] }` and
+  `function f(v, n) { if n == 0 { v } else { bump(f(v, 0)) } }`,
+  `[map(k => rows[1][k], [1, 2]), f(rows, 1)]` gives `[[1, 2], 9]`, where the
+  interpreter gives `[[9, 2], 9]`.
 - `javascript` (crafted): the option `inputs` with a name that the program
   declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
   `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives

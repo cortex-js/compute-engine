@@ -342,6 +342,8 @@ export function machineEffects({
           } else if (root === '*' || isInside(n, bindings[root].owner))
             // A variable of `f` holds an object that is new at each call.
             result.add(root);
+          // A parameter of a callback in `f` holds an object from outside.
+          else if (isParameter(root)) result.add('*');
         }
       }
       return result;
