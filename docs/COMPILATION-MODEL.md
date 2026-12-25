@@ -2568,6 +2568,20 @@ changes the same state in the meantime. With `t` a function that counts its
 calls, `[map(t, [1, 2]), t(9)]` declines, and
 `[listFrom(map(t, [1, 2])), t(9)]` compiles.
 
+The interpreter evaluates an expression that gives the function of a `map`, a
+`filter`, a `scan`, a `flatMap`, a `tabulate`, a `takeWhile`, a `dropWhile`, a
+`reduce`, a `fold`, a `maxBy`, a `minBy`, an `any` or an `all` again for each
+element, and the compiled program would evaluate it once. `checkViewEffects()`
+declines when the number of evaluations can change a result: the evaluation
+prints, draws a random number or changes a variable, makes a function that
+changes a variable which is new at each call, or reads a variable that the
+function changes (`map(if n > 0 { f } else { g }, xs)`, where `f` changes `n`).
+With `function acc() { let s = 0; k => do { s = s + k; s } }`,
+`map(acc(), [1, 2])` declines, and `listFrom(…)` around it does not help.
+`map(x => acc()(x), [1, 2])` compiles and gives the interpreter's value,
+`[1, 2]`. After `let g = acc()`, `map(g, [1, 2])` compiles too, and gives
+`[1, 3]` in both.
+
 For a call, for `print`, or for a comparison, the interpreter does not list a
 view longer than `ce.maxCollectionSize` (10,000 by default). If computing the
 elements has an effect, the compiler needs an upper bound on the length. For

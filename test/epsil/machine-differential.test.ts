@@ -658,12 +658,6 @@ describe('A list whose elements change a variable', () => {
       [],
     ],
     [
-      'a function that is made for each element',
-      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nmap(acc(), [1, 2])',
-      list(1, 2),
-      [],
-    ],
-    [
       'two parameters that hold one object',
       counter +
         'function g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, a)',
@@ -1067,6 +1061,228 @@ describe('A list whose elements change a variable', () => {
     const start = Date.now();
     compileEpsil(source, { structured: true });
     expect(Date.now() - start).toBeLessThan(10_000);
+  });
+});
+
+// In `map(acc(), xs)`, the interpreter calls `acc` for each element, and a
+// compiled program would call it once (CE-4795).
+describe('An expression that gives the function of a list operator', () => {
+  const acc = 'function acc() { let s = 0\nk => do { s = s + k\ns } }\n';
+  const acc2 =
+    'function acc2() { let s = 0\n(a, b) => do { s = s + b\na + s } }\n';
+  const odd = 'function odd() { let s = 0\nk => do { s = s + k\ns > 1 } }\n';
+  const make = 'let n = 0\nfunction make() scope { n = n + 1\nk => k * n }\n';
+  const select =
+    'let n = 0\nfunction f(k) scope { n = n + 1\nk }\n' +
+    'function g(k) scope { n = n + 1\n10 * k }\n';
+  const object =
+    'type C = object { n: integer }\nfunction adv(c: C) { c.n = c.n + 1\nc.n }\n';
+  const bag =
+    'type S = object { xs: list<integer> }\nlet o = S(xs: [1])\n' +
+    'function push(q: S, k) { q.xs = [1, 2]\nk }\n';
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+
+  function list(...items: unknown[]): unknown[] {
+    return ['List', ...items];
+  }
+
+  // Each program, its value, and the program with the rewrite of the message.
+  test.each<[string, unknown, string]>([
+    [
+      acc + 'listFrom(map(acc(), [1, 2]))',
+      list(1, 2),
+      acc + 'listFrom(map(x => acc()(x), [1, 2]))',
+    ],
+    [
+      acc + 'map(acc(), [1, 2])',
+      list(1, 2),
+      acc + 'map(x => acc()(x), [1, 2])',
+    ],
+    [
+      acc + '[1, 2] |> map(acc())',
+      list(1, 2),
+      acc + '[1, 2] |> map(x => acc()(x))',
+    ],
+    [
+      acc + 'tabulate(acc(), 3)',
+      list(1, 2, 3),
+      acc + 'tabulate(x => acc()(x), 3)',
+    ],
+    [
+      odd + 'filter([1, 1, 2], odd())',
+      list(2),
+      odd + 'filter([1, 1, 2], x => odd()(x))',
+    ],
+    [
+      acc2 + 'scan([1, 2, 3], acc2(), 0)',
+      list(1, 3, 6),
+      acc2 + 'scan([1, 2, 3], (a, b) => acc2()(a, b), 0)',
+    ],
+    [
+      acc2 + 'reduce([1, 2, 3], acc2(), 0)',
+      6,
+      acc2 + 'reduce([1, 2, 3], (a, b) => acc2()(a, b), 0)',
+    ],
+    [
+      acc2 + 'fold(acc2(), 0, [1, 2, 3])',
+      6,
+      acc2 + 'fold((a, b) => acc2()(a, b), 0, [1, 2, 3])',
+    ],
+    [
+      acc + 'maxBy([1, -3, 2], acc())',
+      2,
+      acc + 'maxBy([1, -3, 2], x => acc()(x))',
+    ],
+    [
+      acc + 'minBy([3, 1, -3], acc())',
+      -3,
+      acc + 'minBy([3, 1, -3], x => acc()(x))',
+    ],
+    [odd + 'any([1, 1], odd())', false, odd + 'any([1, 1], x => odd()(x))'],
+    [odd + 'all([2, 1], odd())', false, odd + 'all([2, 1], x => odd()(x))'],
+    // The call that makes the function has an effect.
+    [
+      make + 'let r = listFrom(map(make(), [1, 2]))\n[r, n]',
+      list(list(1, 4), 2),
+      make + 'let r = listFrom(map(x => make()(x), [1, 2]))\n[r, n]',
+    ],
+    [
+      tick + 'function mul(a) { k => a * k }\nsum(map(mul(t(1)), [1, 2]))',
+      5,
+      tick +
+        'function mul(a) { k => a * k }\nsum(map(x => mul(t(1))(x), [1, 2]))',
+    ],
+    // The call is a part of the expression.
+    [
+      acc + 'listFrom(map(if 1 < 2 { acc() } else { k => k }, [1, 2]))',
+      list(1, 2),
+      acc + 'listFrom(map(x => if 1 < 2 { acc()(x) } else { x }, [1, 2]))',
+    ],
+    [
+      acc +
+        'let q = 1\nlistFrom(map(match q { 1 => acc()\n_ => k => k }, [1, 2]))',
+      list(1, 2),
+      acc +
+        'let q = 1\nlistFrom(map(x => match q { 1 => acc()(x)\n_ => x }, [1, 2]))',
+    ],
+    // One parameter for each list, and for each dimension.
+    [
+      acc2 + 'listFrom(map(acc2(), [1, 2], [3, 4]))',
+      list(4, 6),
+      acc2 + 'listFrom(map((a, b) => acc2()(a, b), [1, 2], [3, 4]))',
+    ],
+    [
+      acc2 + 'tabulate(acc2(), 2, 2)',
+      list(list(2, 3), list(3, 4)),
+      acc2 + 'tabulate((a, b) => acc2()(a, b), 2, 2)',
+    ],
+    // An arm of the expression makes the function.
+    [
+      'listFrom(map(if 1 < 2 { let s = 0\nk => do { s = s + k\ns } } else { k => k }, [1, 2]))',
+      list(1, 2),
+      acc + 'listFrom(map(x => acc()(x), [1, 2]))',
+    ],
+    // The expression reads a variable that its function changes.
+    [
+      select + 'listFrom(map(if n > 0 { f } else { g }, [1, 2, 3]))',
+      list(10, 2, 3),
+      select + 'listFrom(map(x => if n > 0 { f(x) } else { g(x) }, [1, 2, 3]))',
+    ],
+    [
+      select + 'let fs = [f, g, f, g]\nlistFrom(map(fs[n + 1], [1, 2, 3]))',
+      list(1, 20, 3),
+      select +
+        'let fs = [f, g, f, g]\nlistFrom(map(x => fs[n + 1](x), [1, 2, 3]))',
+    ],
+    // A library operator in the expression calls a function with an effect.
+    [
+      select +
+        'let fs = [k => k, k => 10 * k]\n' +
+        'let r = listFrom(map(fs[sum(map(f, [1]))], [1, 2]))\n[r, n]',
+      list(list(1, 2), 2),
+      select +
+        'let fs = [k => k, k => 10 * k]\n' +
+        'let r = listFrom(map(x => fs[sum(map(f, [1]))](x), [1, 2]))\n[r, n]',
+    ],
+    // The function changes an object that the call makes.
+    [
+      object +
+        'function bumper() { let c = C(n: 1)\nk => adv(c) }\nlistFrom(map(bumper(), [1, 2]))',
+      list(2, 2),
+      object +
+        'function bumper() { let c = C(n: 1)\nk => adv(c) }\nlistFrom(map(x => bumper()(x), [1, 2]))',
+    ],
+    // The function changes a list field that the expression reads.
+    [
+      bag +
+        'listFrom(map(if length(o.xs) > 1 { k => 10 * k } else { k => push(o, k) }, [1, 2, 3]))',
+      list(1, 20, 30),
+      bag +
+        'listFrom(map(x => if length(o.xs) > 1 { 10 * x } else { push(o, x) }, [1, 2, 3]))',
+    ],
+    // The function assigns another function to its own name.
+    [
+      'let f = k => 10 * k\nf = k => do { f = j => 100 * j\nk }\nlistFrom(map(f, [1, 2, 3]))',
+      list(1, 200, 300),
+      'let f = k => 10 * k\nf = k => do { f = j => 100 * j\nk }\nlistFrom(map(x => f(x), [1, 2, 3]))',
+    ],
+  ])('declines, and its rewrite compiles: %s', (source, expected, rewrite) => {
+    expect(interpret(source).expected).toEqual(expected);
+    const compiled = compileEpsil(source, { structured: true });
+    expect(compiled.kind).toBe('declined');
+    const message = 'message' in compiled ? compiled.message : '';
+    expect(message).toMatch(/`(x => f\(\)\(x\)|\(a, b\) => f\(\)\(a, b\))`/);
+    expect(message).not.toContain('listFrom');
+
+    expect(interpret(rewrite).expected).toEqual(expected);
+    compare(rewrite);
+  });
+
+  test.each([
+    // The workarounds of the message.
+    acc + 'print(listFrom(map(x => acc()(x), [1, 2])))',
+    acc + 'let g = acc()\nlistFrom(map(g, [1, 2]))',
+    acc2 + 'let g = acc2()\nreduce([1, 2, 3], g, 0)',
+    // The expression selects a function that exists.
+    acc + 'let fs = [acc()]\nlistFrom(map(fs[1], [1, 2]))',
+    tick + 'let fs = [t]\nlistFrom(map(fs[1], [1, 2]))',
+    tick + 'let q = 1\nlistFrom(map(match q { 1 => t\n_ => k => k }, [1, 2]))',
+    // The call has no effect, and neither has its function.
+    'function mul(a) { k => a * k }\n[map(mul(3), [1, 2]), maxBy([1, 2], mul(-1))]',
+    // The function that the call makes changes only a variable around the call.
+    'function sums() { (a, b) => do { print(b)\na + b } }\nreduce([1, 2], sums(), 0)',
+    'let n = 0\nfunction sums(m) scope { (a, b) => do { n = n + 1\na + m * b } }\n[reduce([1, 2], sums(2), 0), n]',
+    acc +
+      'let g = acc()\nfunction pick(h) { h }\nreduce([1, 2], pick((a, b) => a + g(b)), 0)',
+    // The call changes only its own variables.
+    'function pol(cs) { let t = 0\nfor c in cs { t = t + c }\nx => t * x }\nmap(pol([1, 2, 3]), [1, 2])',
+    'function pol(cs) { let t = 0\nfunction add(c) { t = t + c\nt }\nfor c in cs { add(c) }\nx => t * x }\nmap(pol([1, 2, 3]), [1, 2])',
+    // The function changes an object of the list.
+    object +
+      'let cs = [C(n: 1), C(n: 2)]\nfunction inc(by) { (a, c: C) => do { c.n = c.n + by\na + c.n } }\nreduce(cs, inc(2), 0)',
+    // The function changes another field than the one that holds it.
+    'type C = object { n: integer, step: (number) state -> number }\n' +
+      'let o = C(n: 0, step: k => k)\no.step = k => do { o.n = o.n + 1\nk * o.n }\n' +
+      'listFrom(map(o.step, [1, 2]))',
+    // The function changes no variable that the expression reads.
+    tick + 'let q = 1\nlistFrom(map(if q > 0 { t } else { k => k }, [1, 2]))',
+    // The interpreter evaluates the expression once for these.
+    acc + '[indexWhere([1, 1], k => k > 1), length(groupBy([1, 2, 3], acc()))]',
+    odd + '[countIf([1, 1, 1], odd()), find([1, 5], odd())]',
+  ])('compiles %s', compare);
+
+  test.each([
+    'let a = random()',
+    'let a = [1, 2, 3, 4, 5, 6, 7, 8] |> random(_)',
+  ])('declines when the call draws a random number: %s', (draw) => {
+    const noisy = `function noisy() { ${draw}\nk => k * a }\n`;
+    for (const body of [
+      'listFrom(map(noisy(), [1, 1]))',
+      'withRandomSeed(3, listFrom(map(noisy(), [1, 1])))',
+    ]) {
+      const program = noisy + `let r = ${body}\nr[1] == r[2]`;
+      expect(compileEpsil(program, { structured: true }).kind).toBe('declined');
+    }
   });
 });
 

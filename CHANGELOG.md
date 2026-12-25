@@ -90,6 +90,19 @@
   value `NaN`, and is now `-1`. `Integrate(x^c, x)` is `ln(|x|)` for `c = -1`. An
   integral whose closed form has a value still keeps the name of the constant.
 
+- **A structured Epsil program does not compile when a list operator gets its
+  function from a call that must run again for each element** (CE-4795). After
+  `function sums() { let s = 0; (a, b) => do { s = s + b; a + s } }`,
+  `reduce([1, 2, 3], sums(), 0)` gave `10` in a program compiled with
+  `structured: true`, and the interpreter gives `6`. `fold`, `maxBy`, `minBy`,
+  `any` and `all` were wrong in the same way, and so were `map`, `filter` and
+  the other operators that give a list when the call itself changes a variable
+  or prints, or when the program selects the function with a variable that the
+  function changes. `compileEpsil()` now declines these programs. The message
+  for `map(f(), xs)` recommended `listFrom(…)`, which gave the same message
+  again. It now recommends `x => f()(x)` in place of `f()`, or storing `f()` in a
+  variable first to use one function for all the elements.
+
 - **Arithmetic or a function such as `abs` on a filtered list whose condition
   changes a variable computes each element once** (CE-4819). With a function `t`
   that adds 1 to a counter and gives the counter,

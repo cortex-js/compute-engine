@@ -10,12 +10,14 @@ import {
   machineValue,
   operands,
   operator,
+  stringValue,
   symbol,
 } from '../math-json/utils.js';
 import {
   CALLBACK_POSITION,
   merge,
   NOTHING,
+  RANDOM,
   type MachineEffects,
   type Touch,
 } from './machine-effects.js';
@@ -98,6 +100,17 @@ const LISTING_READERS = words(
 );
 // These stop at the first error that their function gives.
 const STOPS_AT_ERROR = words(`Partition GroupBy CountIf Count`);
+// The interpreter evaluates the expression that gives the function of these
+// again for each element. It evaluates the one of `Find`, `CountIf`, `GroupBy`
+// and the others once.
+const REEVALUATES_CALLBACK = new Set([
+  ...CALLBACK_VIEWS,
+  ...words(`Reduce Fold MaxBy MinBy All Any`),
+]);
+// These have an effect each time.
+const ACTIONS = new Set([...RANDOM, 'Print']);
+// These change a variable or a part of its value.
+const STORES = words(`Assign AddTo Swap`);
 // The interpreter does not list a longer view for a call, `print` or a
 // comparison: the default of `ce.maxCollectionSize`.
 const MAX_LISTED_SIZE = 10_000;
@@ -107,6 +120,29 @@ const REASON =
   'Cannot compute the elements of this list when the interpreter does: they ' +
   'change a variable, or read one that changes. Write `listFrom(…)` around ' +
   'the list to compute them at once.';
+
+/** The reason for an expression that gives a function of `count` arguments. */
+function callbackReason(count: number): string {
+  let names = count === 1 ? 'x' : 'a, b';
+  if (count > 2)
+    names = Array.from({ length: count }, (_, i) => `x${i + 1}`).join(', ');
+  const parameters = count === 1 ? names : `(${names})`;
+  return (
+    'The interpreter evaluates this expression again for each element of the ' +
+    'list, and a compiled program would evaluate it once, which can give ' +
+    `another result. Write \`${parameters} => f()(${names})\` in place of ` +
+    '`f()` to evaluate it for each element, or store `f()` in a variable ' +
+    'first to use one function for all the elements.'
+  );
+}
+
+/** The number of arguments that `head` gives to its function. */
+function argumentCount(head: string, sources: number): number {
+  // `Map` gives an element of each list, and `Tabulate` an index of each
+  // dimension.
+  if (['Map', 'Tabulate'].includes(head)) return Math.max(1, sources);
+  return ['Scan', 'Reduce', 'Fold'].includes(head) ? 2 : 1;
+}
 
 function hasEffect(touch: Touch): boolean {
   return touch.writes.size > 0;
@@ -381,8 +417,8 @@ export function checkViewEffects({
     return passesViews(call.head) ? merge(call.args.map(immediate)) : touch(n);
   }
 
-  function fail(n: Node): never {
-    throw new UnsupportedProgram(n, REASON);
+  function fail(n: Node, reason = REASON): never {
+    throw new UnsupportedProgram(n, reason);
   }
 
   /** Nothing reads the value of `n`, or only a part of it is read. */
@@ -610,6 +646,123 @@ export function checkViewEffects({
     );
   }
 
+  /** Whether a result can depend on how many times the program evaluates
+   * `callback`, an expression that gives a function. This is so when the
+   * evaluation:
+   * - prints, draws a random number, or changes a variable around it;
+   * - makes a function that changes a variable which is new each time, as
+   *   `counter()` does;
+   * - reads a variable that a call of the function changes, as in
+   *   `if n > 0 { f } else { g }`.
+   * To select a function that exists, as in `fs[1]`, is none of these. */
+  function dependsOnCount(callback: Node): boolean {
+    if (operator(callback) === 'Function') return false;
+    // The expression, and each function that its evaluation calls.
+    const evaluated = new Set([callback]);
+    const literals: Node[] = [];
+    const reads: Touch['reads'][] = [];
+
+    /** Whether each evaluation makes the variable or the object anew. */
+    function isNew(state: string | number): boolean {
+      const root = String(state).split('.')[0];
+      if (root === '*') return true;
+      const index = Number(root);
+      return (
+        !Number.isNaN(index) &&
+        [...evaluated].some((x) => effects.isLocal(index, x))
+      );
+    }
+
+    /** Whether a statement gives the variable another value. */
+    function isReassigned(index: number): boolean {
+      return facts.matched(index).some((x) => {
+        const parent = parents.get(x);
+        const isPart = ['Field', 'At'].includes(operator(parent ?? ''));
+        return !isPart && isTarget(x);
+      });
+    }
+
+    function isTarget(n: Node): boolean {
+      const parent = parents.get(n);
+      if (!parent) return false;
+      if (operator(parent) === 'Tuple') return isTarget(parent);
+      return STORES.has(operator(parent)) && operands(parent)[0] === n;
+    }
+
+    /** Whether a call of one of the functions has an effect. */
+    function runs(functions: readonly Node[] | undefined): boolean {
+      if (!functions) return true;
+      return functions.some((f) => {
+        if (evaluated.has(f)) return false;
+        evaluated.add(f);
+        return acts(operands(f)[0]);
+      });
+    }
+
+    function acts(n: Node): boolean {
+      const head = operator(n);
+      if (!head) {
+        const index = references.get(n);
+        if (index !== undefined) reads.push(new Set([index]));
+        return false;
+      }
+      if (head === 'Function') {
+        literals.push(n);
+        return false;
+      }
+      if (STORES.has(head) && [...touch(n).writes].some((x) => !isNew(x)))
+        return true;
+      if (head === 'At' && effects.isScalar(n)) reads.push(touch(n).reads);
+      if (head === 'Field') {
+        const [object, name] = operands(n);
+        const field = stringValue(name) ?? '';
+        const states = [...effects.rootsOf(object)].map(
+          (root) => `${root}.${field}` as const
+        );
+        reads.push(new Set(states));
+        // A write of `o.x` is also a write of `o`.
+        const index = operator(object) ? undefined : references.get(object);
+        if (index !== undefined && !isReassigned(index)) return false;
+      }
+      const call = callOf(n);
+      if (!call) return operands(n).some(acts);
+      if (call.kind === 'program')
+        return (
+          (head === 'Apply' && acts(operands(n)[0])) ||
+          call.args.some(acts) ||
+          runs(call.callees)
+        );
+      if (ACTIONS.has(call.head)) return true;
+      const position = CALLBACK_POSITION.get(call.head);
+      return call.args.some(
+        (x, i) =>
+          (i === position && runs(functionsIn(x) ?? functionValues())) ||
+          acts(x)
+      );
+    }
+
+    /** Whether a call of `f`, which the evaluation makes, changes something
+     * new. An argument of `f` exists before the call. */
+    function changesNew(f: Node): boolean {
+      return [...effects.touchOfCall(f).writes].some((x) => {
+        const index = Number(String(x).split('.')[0]);
+        return isNew(x) && bindings[index]?.owner !== f;
+      });
+    }
+
+    if (acts(callback)) return true;
+    // The evaluation can also make a function that it only calls.
+    const given = functionsIn(callback);
+    const made = given?.length ? given : functionValues();
+    if (literals.some((f) => made.includes(f) && changesNew(f))) return true;
+    // A function of the host does not change a variable of the program.
+    const writes = [...touch(callback).writes].filter((x) => x !== 'any');
+    const changes = { reads: NOTHING.reads, writes: new Set(writes) };
+    return reads.some((x) =>
+      interferes({ reads: x, writes: NOTHING.writes }, changes)
+    );
+  }
+
   function checkCall(n: Node): void {
     const call = callOf(n);
     if (!call) {
@@ -648,16 +801,12 @@ export function checkViewEffects({
     const sources = args.filter((_, i) => i !== position);
     const callback = position === undefined ? undefined : args[position];
     checkStep(sources, callback === undefined ? [] : [touch(callback)]);
-    // In `map(counter(), xs)`, the interpreter calls `counter` for each
-    // element, so a variable that its result keeps is new each time.
-    const isMade =
+    if (
       callback !== undefined &&
-      operator(callback) !== '' &&
-      callOf(callback)?.kind === 'program';
-    if (isMade && CALLBACK_VIEWS.has(head)) {
-      const callees = functionsIn(callback) ?? functionValues();
-      if (callees.some((f) => hasEffect(touch(f)))) fail(callback);
-    }
+      REEVALUATES_CALLBACK.has(head) &&
+      dependsOnCount(callback)
+    )
+      fail(callback, callbackReason(argumentCount(head, sources.length)));
     const canStop =
       STOPS_AT_ERROR.has(head) &&
       callback !== undefined &&
