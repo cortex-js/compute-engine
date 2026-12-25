@@ -85,6 +85,16 @@
 
 ### Resolved Issues
 
+- **A map over a list of rows applies its function to a row that holds an error**
+  (CE-4821). With `let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]`,
+  `l |> map(x => x["b"])`, `l |> map(x => x.b)` and `l["b"]` gave `[NaN,5]` and
+  now give `[2,5]`, as `[x["b"] for x in l]` does. The rows can be lists:
+  `map(x => x[2], [[numberFrom("bad"), 2], [3, 4]])` was `[NaN,4]` and is now
+  `[2,4]`. `Filter`, `Reduce` and a call of a function literal also accept a
+  dictionary that holds an error: `l |> filter(x => x["b"] > 1)` was the error
+  "Invalid `Filter` predicate". A row that is a tuple with an error gives that
+  error in place of `NaN`.
+
 - **A derivative that a `hold` function has computed keeps its value when the
   body then assigns the `bind` parameter in the same expression or in a loop**
   (CE-4441). With

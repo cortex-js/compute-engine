@@ -104,6 +104,7 @@ import {
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
 import { serialize as serializeLatex } from './latex-syntax/latex-syntax.js';
 import type {
+  DictionaryInterface,
   BoxedDefinition,
   BoxedOperatorDefinition,
   BoxedValueDefinition,
@@ -247,7 +248,7 @@ import {
 } from './boxed-expression/implicit-variable-rule.js';
 import {
   errorValue,
-  isInvalidNonCollection,
+  isFrozenArgument,
   withErrorFrames,
 } from './boxed-expression/error-value.js';
 import { canonicalFailureOf } from './boxed-expression/canonical-failure.js';
@@ -341,7 +342,10 @@ import type {
 } from '../common/type/types.js';
 import { hasRecordField } from '../common/type/types.js';
 import { parseType } from '../common/type/parse.js';
-import { isPolymorphicType } from '../common/type/instantiate.js';
+import {
+  isPolymorphicType,
+  readTypeVariablesAsBounds,
+} from '../common/type/instantiate.js';
 import {
   GENERIC_ANNOTATION_COVERAGE_MESSAGE,
   GENERIC_PARTIAL_APPLICATION_MESSAGE,
@@ -529,6 +533,19 @@ export function _setOpenNumericalOperands(fn: OpenNumericalOperandsFn): void {
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
   _validateArguments = fn;
+}
+
+/** `failedDictionaryCouldFit()` of `boxed-expression/validate.ts`, set the
+ * same way. */
+type FailedDictionaryCouldFitFn = (
+  x: Expression & DictionaryInterface,
+  param: Type
+) => boolean;
+let _failedDictionaryCouldFit: FailedDictionaryCouldFitFn | undefined;
+export function _setFailedDictionaryCouldFit(
+  fn: FailedDictionaryCouldFitFn
+): void {
+  _failedDictionaryCouldFit = fn;
 }
 
 // Lazy reference to `declaredArgumentUndecided` (from
@@ -3275,6 +3292,35 @@ export function canonicalWithFreshPlaceholders(expr: Expression): Expression {
  *   have already decided on the error subject and are the rescue construct.
  */
 export type ErrorArgPolicy = 'bubble' | 'bind';
+
+/**
+ * The arguments `args` with an `incompatible-type` error in place of each
+ * dictionary that holds an error and whose valid entries do not fit the
+ * parameter of `signature`. The validation of the arguments gives back an
+ * invalid argument with no check of its type, and the body of a function
+ * literal runs for such a dictionary (`isFrozenArgument()`).
+ */
+function checkFailedDictionaries(
+  ce: ComputeEngine,
+  args: ReadonlyArray<Expression>,
+  signature: Type
+): ReadonlyArray<Expression> {
+  if (args.every((x) => x.isValid || !isDictionary(x))) return args;
+  const paramAt = (sig: Type, i: number): Type | undefined => {
+    if (typeof sig === 'string' || sig.kind !== 'signature') return undefined;
+    const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+    const t = (params[i] ?? sig.variadicArg)?.type;
+    return t === undefined ? undefined : (broadcastableElement(t) ?? t);
+  };
+  const ground = readTypeVariablesAsBounds(signature);
+  return args.map((x, i) => {
+    if (x.isValid || !isDictionary(x)) return x;
+    const param = paramAt(ground, i);
+    if (param === undefined || _failedDictionaryCouldFit?.(x, param) !== false)
+      return x;
+    return ce.typeError(paramAt(signature, i) ?? param, x.type, x);
+  });
+}
 
 /** The first argument that is — or embeds — an `Error`, as its error value.
  * A plain loop: this runs on every application. */
@@ -15020,14 +15066,13 @@ function makeLambda(
       // Not dead: `errorValue` does NOT descend into collection values, so an
       // argument like `[1, "a" + 1]` is invalid without yielding an error to
       // bubble. A `List` or `Set` literal whose only errors are failed cells
-      // is a collection value (`isInvalidNonCollection()` is `false` for
-      // it): the body runs with it, as a `Map` callback receives the inner
-      // list of `[[1, "a" + 1], [3]]` and `(u) => 1` gives `1` for it. Any
-      // other invalid argument (a `Tuple` with a failed coordinate) FREEZES
-      // the application (`docs/ERROR-MODEL.md` §3), so the body does not
-      // run for it.
-      if (ce.strict && args.some((x) => isInvalidNonCollection(x)))
-        return undefined;
+      // is a collection value (`isFrozenArgument()` is `false` for it): the
+      // body runs with it, as a `Map` callback receives the inner list of
+      // `[[1, "a" + 1], [3]]` and `(u) => 1` gives `1` for it. So is a
+      // `Dictionary` with a failed entry. Any other invalid argument (a
+      // `Tuple` with a failed coordinate) FREEZES the application
+      // (`docs/ERROR-MODEL.md` §3), so the body does not run for it.
+      if (ce.strict && args.some((x) => isFrozenArgument(x))) return undefined;
     }
 
     //
@@ -15150,9 +15195,11 @@ function makeLambda(
           );
           if (validated !== null) {
             // Any invalid operand: mismatch — return the inert application.
-            // A `List` or `Set` with a failed cell is a value (see step 2).
-            if (validated.some((x) => isInvalidNonCollection(x)))
-              return ce._fn('Apply', [fnExpr, ...validated]);
+            // A `List` or `Set` with a failed cell, or a `Dictionary` with a
+            // failed entry that fits its parameter, is a value (see step 2).
+            const checked = checkFailedDictionaries(ce, validated, prefixSig);
+            if (checked.some((x) => isFrozenArgument(x)))
+              return ce._fn('Apply', [fnExpr, ...checked]);
             // All valid: an operand was substituted (e.g. devolved); proceed
             // with the substituted arguments.
             evaluatedKnownArgs = [...validated];
@@ -15345,13 +15392,14 @@ function makeLambda(
     //     `boxed-expression/boxed-function.ts`; `docs/ERROR-MODEL.md`).
     //
     if (ce.strict && validateApplication && _validateArguments) {
+      const signature = acceptNaNAtNumericParams(
+        relaxBareParams(parameterSignature()),
+        evaluatedArgs
+      );
       const validated = _validateArguments(
         ce,
         evaluatedArgs,
-        acceptNaNAtNumericParams(
-          relaxBareParams(parameterSignature()),
-          evaluatedArgs
-        ),
+        signature,
         undefined,
         undefined,
         undefined,
@@ -15365,9 +15413,11 @@ function makeLambda(
       );
       if (validated !== null) {
         // Any invalid operand: mismatch — return the inert application.
-        // A `List` or `Set` with a failed cell is a value (see step 2).
-        if (validated.some((x) => isInvalidNonCollection(x)))
-          return ce._fn('Apply', [fnExpr, ...validated]);
+        // A `List` or `Set` with a failed cell, or a `Dictionary` with a
+        // failed entry that fits its parameter, is a value (see step 2).
+        const checked = checkFailedDictionaries(ce, validated, signature);
+        if (checked.some((x) => isFrozenArgument(x)))
+          return ce._fn('Apply', [fnExpr, ...checked]);
         // All valid: an operand was substituted (e.g. devolved); proceed with
         // the substituted arguments.
         evaluatedArgs = [...validated];

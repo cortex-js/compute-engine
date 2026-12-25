@@ -146,6 +146,7 @@ import {
 } from './effects-inference.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type {
+  DictionaryInterface,
   Expression,
   IComputeEngine as ComputeEngine,
   Scope,
@@ -3184,6 +3185,56 @@ function fieldCouldFit(x: Expression, t: Type): boolean {
     admittedByDeferredOverlap(x, t, true, true) ||
     overlapAdmission(x, t)
   );
+}
+
+/**
+ * Whether the dictionary `x`, which holds an error, can be an argument at a
+ * parameter of type `param`. A valid entry is judged as the entry of a valid
+ * dictionary is (`fieldCouldFit()`), so `Missing`, `NaN` and an entry with
+ * no value are accepted there too. An entry that holds an error is accepted at
+ * every type, because its type says nothing about the value it should have.
+ * The caller has replaced each type variable of `param` by its bound
+ * (`readTypeVariablesAsBounds()`).
+ */
+export function failedDictionaryCouldFit(
+  x: Expression & DictionaryInterface,
+  param: Type
+): boolean {
+  const fits = (v: Expression, t: Type): boolean => {
+    if (v.isValid) return fieldCouldFit(v, t);
+    return isDictionary(v) ? failedDictionaryCouldFit(v, t) : true;
+  };
+  return paramArms(param).some((arm) => {
+    if (typeof arm !== 'string' && arm.kind === 'record')
+      return (
+        requiredFieldKeys(arm).every((k) => x.hasKey(k)) &&
+        x.entries.every(
+          ([k, v]) => hasRecordField(arm, k) && fits(v, arm.elements[k])
+        )
+      );
+    if (typeof arm !== 'string' && arm.kind === 'dictionary')
+      return x.values.every((v) => fits(v, arm.values));
+    if (provablyDisjoint({ kind: 'dictionary', values: 'any' }, arm))
+      return false;
+    // The elements of a dictionary are its pairs of a key and a value.
+    const element = collectionElementType(arm);
+    return (
+      element === undefined ||
+      x.entries.every(
+        ([, v]) =>
+          !provablyDisjoint(
+            {
+              kind: 'tuple',
+              elements: [
+                { type: 'string' },
+                { type: v.isValid ? v.type.type : 'any' },
+              ],
+            },
+            element
+          )
+      )
+    );
+  });
 }
 
 /** Whether a record of type `t` can be a value of the record type `param`,

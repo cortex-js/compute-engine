@@ -515,3 +515,90 @@ describe('EPSIL AN OPERATOR OVER A COMPUTED LIST WITH A FAILED CELL (CE-4175)', 
     );
   });
 });
+
+describe('EPSIL A MAP OVER ROWS THAT HOLD AN ERROR (CE-4821)', () => {
+  const BAD = 'Error(ErrorCode("invalid-number", "bad"), "\\"bad\\"")';
+  const L = 'let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]\n';
+  const value = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+  const valueAsync = async (source: string) =>
+    (await executeEpsilAsync(new ComputeEngine(), source)).value.toString();
+
+  test('the witness: the callback reads the good entry of the row', () => {
+    expect(
+      value(
+        'let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]\nl |> map(x => x["b"])'
+      )
+    ).toBe('[2,5]');
+    expect(value(L + '[x["b"] for x in l]')).toBe('[2,5]');
+    expect(value(L + 'l |> map(x => x.b)')).toBe('[2,5]');
+    expect(value(L + 'l["b"]')).toBe('[2,5]');
+    expect(value(L + 'sum(l |> map(x => x.b))')).toBe('7');
+  });
+
+  test('text in the entry, and an absent marker that is not a number', () => {
+    expect(
+      value(
+        'let m = [{a: numberFrom("bad"), b: "u"}, {a: 1, b: "v"}]\nm |> map(x => x["b"])'
+      )
+    ).toBe('["u","v"]');
+  });
+
+  test('the asynchronous route gives the same values', async () => {
+    expect(await valueAsync(L + 'l |> map(x => x["b"])')).toBe('[2,5]');
+    expect(await valueAsync(L + 'l |> map(x => x.b + 1)')).toBe('[3,6]');
+  });
+
+  test.each([
+    ['l |> map(x => x["a"])', `[${BAD},1]`],
+    ['l |> map(x => 3)', '[3,3]'],
+    ['l |> map(x => length(x))', '[2,2]'],
+    ['l |> map(x => x.b + 1)', '[3,6]'],
+    ['l |> map(x => x["b"]) |> map(y => y + 1)', '[3,6]'],
+    ['(l |> map(x => x["b"]))[1]', '2'],
+    ['Map((x, y) => x["b"], l, l)', '[2,5]'],
+    ['(l |> map(x => x))[1]["b"]', '2'],
+  ])('%s', (source, expected) => {
+    expect(value(L + source)).toBe(expected);
+  });
+
+  test('a generic parameter accepts the row', () => {
+    const f = 'function f<T>(x: dictionary<T>) -> any { x["b"] }\n';
+    expect(value(L + f + '[f(l[1]), f(l[2])]')).toBe('[2,5]');
+    const g = 'function g(x: T) -> any where T { 3 }\n';
+    expect(value(L + g + '[g(l[1]), g(l[2])]')).toBe('[3,3]');
+  });
+
+  // The rows are typed `any`, so only the evaluation checks the type.
+  test.each([
+    'function f<T>(x: list<T>) -> any { 3 }',
+    'function f<T>(x: tuple<T, T>) -> any { 3 }',
+    'function f(x: T) -> any where T: number { 3 }',
+    'function f<T>(x: record{a: T, b: string}) -> any { 3 }',
+    'function f(x: collection<number>) { 3 }',
+    'function f(x: integer) { 3 }',
+  ])('a parameter that cannot hold the row refuses it: %s', (f) => {
+    for (const a of ['numberFrom("bad")', '1'])
+      expect(
+        value(`let m: list<any> = [{a: ${a}, b: 2}]\n${f}\nf(m[1])`)
+      ).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+  });
+
+  // A valid entry is judged as it is in a row with no error: `Missing` is
+  // accepted where a number is declared.
+  test('an annotated parameter accepts a row with a missing entry', () => {
+    const rows =
+      'let m: list<any> = [{a: numberFrom("bad"), b: Missing}, {a: 1, b: 5}]\n';
+    expect(value(rows + 'm |> map((x: dictionary<number>) => x["b"])')).toBe(
+      '["Missing",5]'
+    );
+  });
+
+  test('other operators that call a function with the row', () => {
+    expect(value(L + 'length(l |> filter(x => x["b"] > 1))')).toBe('2');
+    expect(value(L + 'l |> flatMap(x => [x.b])')).toBe('[2,5]');
+    expect(value(L + 'Reduce(l, (s, x) => s + x.b, 0)')).toBe('7');
+    expect(value(L + 'Any(l, x => x.b == 2)')).toBe('True');
+    expect(value(L + '(x => x.b)(l[1])')).toBe('2');
+  });
+});

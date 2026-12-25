@@ -380,3 +380,95 @@ describe('an operator over an operand that holds a failed cell (CE-4175)', () =>
     expect(ce.box(['Dedup', 'D']).evaluate().toString()).toBe('Error("no")');
   });
 });
+
+describe('a map over rows that hold an error (CE-4821)', () => {
+  const ce = new ComputeEngine();
+  const NO = ['Error', { str: 'no' }];
+  const ROWS = ['List', ['List', NO, 2], ['List', 3, 4]];
+  const POINTS = ['List', ['Tuple', NO, 2], ['Tuple', 3, 4]];
+  const map = (body: unknown, rows: unknown) =>
+    ce.box(['Map', ['Function', body, 'x'], rows] as any);
+
+  test('the callback receives a row that is a list', () => {
+    expect(map(['At', 'x', 2], ROWS).evaluate().toString()).toBe('[2,4]');
+    expect(map(['Length', 'x'], ROWS).evaluate().toString()).toBe('[2,2]');
+    expect(map(3, ROWS).evaluate().toString()).toBe('[3,3]');
+    expect(map(['At', 'x', 1], ROWS).evaluate().toString()).toBe(
+      '[Error("no"),3]'
+    );
+  });
+
+  test('the asynchronous, numeric and indexed routes agree', async () => {
+    const e = map(['At', 'x', 2], ROWS);
+    expect((await e.evaluateAsync()).toString()).toBe('[2,4]');
+    expect(e.N().toString()).toBe('[2,4]');
+    expect(e.at(1)?.toString()).toBe('2');
+  });
+
+  test('a map of a map', () => {
+    const inner = map(['At', 'x', 2], ROWS).json;
+    expect(map(['Add', 'x', 1], inner).evaluate().toString()).toBe('[3,5]');
+  });
+
+  test('the callback receives a row that is a dictionary', async () => {
+    const row = (a: unknown, b: number) => [
+      'Dictionary',
+      ['Tuple', { str: 'a' }, a],
+      ['Tuple', { str: 'b' }, b],
+    ];
+    const rows = ['List', row(NO, 2), row(1, 5)];
+    const e = map(['At', 'x', { str: 'b' }], rows);
+    expect(e.evaluate().toString()).toBe('[2,5]');
+    expect((await e.evaluateAsync()).toString()).toBe('[2,5]');
+    expect(e.N().toString()).toBe('[2,5]');
+    expect(e.at(1)?.toString()).toBe('2');
+    expect(
+      map(['At', 'x', { str: 'a' }], rows)
+        .evaluate()
+        .toString()
+    ).toBe('[Error("no"),1]');
+  });
+
+  test('a dictionary with a failed entry is checked against its parameter', () => {
+    // The variable is declared `any`, so only the evaluation checks the type.
+    ce.declare('failedRow', 'any');
+    ce.assign(
+      'failedRow',
+      ce.box([
+        'Dictionary',
+        ['Tuple', { str: 'a' }, NO],
+        ['Tuple', { str: 'b' }, 2],
+      ] as any)
+    );
+    const viaVariable = (type: string, body: unknown) =>
+      ce
+        .box([
+          'Apply',
+          ['Function', body, ['Typed', 'x', { str: type }]],
+          'failedRow',
+        ] as any)
+        .evaluate()
+        .toString();
+    for (const type of [
+      'dictionary<any>',
+      'dictionary<number>',
+      'record{a: number, b: number}',
+    ])
+      expect(viaVariable(type, ['At', 'x', { str: 'b' }])).toBe('2');
+    for (const type of ['integer', 'dictionary<string>', 'record{b: string}'])
+      expect(viaVariable(type, 3)).toMatch(
+        /^Error\(ErrorCode\("incompatible-type"/
+      );
+  });
+
+  // A tuple is one value (a point): a failed coordinate makes the whole
+  // tuple fail, so the function is not applied to it and the element is the
+  // error of the tuple (`docs/ERROR-MODEL.md` §3), never an absence marker.
+  test('a row that is a tuple gives its error for every body', () => {
+    for (const body of [['At', 'x', 2], 1, 'x'])
+      expect(map(body, POINTS).evaluate().at(1)?.toString()).toBe(
+        'Error("no")'
+      );
+    expect(map(['At', 'x', 2], POINTS).at(1)?.toString()).toBe('Error("no")');
+  });
+});

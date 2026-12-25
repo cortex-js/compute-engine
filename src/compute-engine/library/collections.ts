@@ -31860,7 +31860,7 @@ function* mapAtCell(
     // A failed level short-circuits the whole access to `undefined` —
     // the general `at` path returns `undefined` (never a marker) as
     // soon as one level's application declines.
-    return makeSpineRunner(ce, spine, () => undefined)(items);
+    return makeSpineRunner(ce, spine, () => undefined, generalMapCell)(items);
   }
 
   if (expr.nops > 2) {
@@ -31992,6 +31992,21 @@ function mapCellValue(
   const v = f?.(items);
   if (v === undefined) return undefined;
   return refusedLiteralArgumentError(v, items, 'Map', 1) ?? v;
+}
+
+/**
+ * The cell of the `Map` `expr` for the row `items`, computed by a call of its
+ * callback: the value of the callback, or the error of a failed argument when
+ * the callback gives none, or `undefined`.
+ */
+function generalMapCell(
+  expr: Expression,
+  items: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!isFunction(expr)) return undefined;
+  return (
+    mapCellValue(applicable(expr.op1), items) ?? failedArgumentError(items)
+  );
 }
 
 /**
@@ -32721,7 +32736,12 @@ function mapCells(
       spine.levels.flatMap((level) =>
         isFunction(level.expr) ? [level.expr.op1] : []
       ),
-      makeSpineRunner(ce, spine, (levelExpr) => absenceMarker(ce, levelExpr))
+      makeSpineRunner(
+        ce,
+        spine,
+        (levelExpr) => absenceMarker(ce, levelExpr),
+        generalMapCell
+      )
     );
     // The base row is the row of the sources of `expr` when the spine has
     // one level.

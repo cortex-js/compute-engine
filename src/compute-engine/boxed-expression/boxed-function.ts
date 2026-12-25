@@ -22281,7 +22281,7 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
  * The error of an argument that a function literal refused, when `result`
  * is the inert application that `apply()` (`function-utils.ts`) returns for
  * it: an `Apply` of the literal whose argument `k` is now an `Error`, where
- * the argument `args[k - 1]` given to the literal was valid. The error is
+ * the argument `args[k - 1]` given to the literal was not one. The error is
  * the value of the call, with the breadcrumb frame `operator` and the
  * position `k + offset` of the argument in that call, as a call of a named
  * function gives it (`_refusedArgumentError`). When `offset` is a function,
@@ -22289,8 +22289,8 @@ export function isDeclaredScalarType(t: Type | undefined): boolean {
  * gives the position of the operand that supplied argument `k`. `undefined`
  * for any other result.
  *
- * An argument that was already invalid (a list with a failed cell) is not
- * changed: such an application stays as it is written.
+ * An argument that holds an error and is not refused (a list with a failed
+ * cell) is not changed: such an application stays as it is written.
  */
 export function refusedLiteralArgumentError(
   result: Expression,
@@ -22304,7 +22304,7 @@ export function refusedLiteralArgumentError(
   for (let k = 1; k < ops.length; k++) {
     if (!isFunction(ops[k], 'Error')) continue;
     const arg = args[k - 1];
-    if (arg === undefined || !arg.isValid) continue;
+    if (arg === undefined || isFunction(arg, 'Error')) continue;
     const index = typeof offset === 'number' ? k + offset : offset(k);
     return errorValue(ops[k], { operator, index });
   }
