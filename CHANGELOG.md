@@ -78,6 +78,20 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a comparison reads the exact value of an `If` or a `Which` that
+  has no final branch** (CE-4725), as under `evaluate()`. With
+  `x = (25! - 1)/24!`, which is just below 25, `(If(True, x) < 25).N()` and
+  `(Which(True, x) < 25).N()` were `False` and are now `True`. The same applies
+  to a comparison beside a condition that is not decided:
+  `(x < If(t > 0, 25)).N()` was `If(0 < t, False)` and is now `If(0 < t, True)`.
+  A comparison that stays undecided keeps its exact number: with `z` that has no
+  value, `(If(True, z) < 2/3).N()` was `z < 0.666666666666666666667` and is now
+  `z < 2/3`, as `(z < 2/3).N()` is. A condition that tests the name of a variable
+  now selects the same branch beside a list too: with `y = 5`,
+  `(Which(IsSame(y, 5), 0, True, 1/3) < [1/3]).N()` was `[True]` and is now
+  `[False]`. Not fixed: the selection of a list, such as
+  `(Which(True, [x, 1]) < 25).N()`, still reads the rounded elements.
+
 - **Under `N()`, a value that is near an element of a collection, but not equal
   to it, is not found in the collection** (CE-4721), as under `evaluate()`. With
   `x = (25! - 1)/24!`, which is just below 25, `Element(x, Set(25, 3)).N()` was

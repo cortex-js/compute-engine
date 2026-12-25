@@ -16468,6 +16468,34 @@ const BARE_FUNCTION_CALLBACK_SLOTS: Readonly<
 > = { Tabulate: [0] };
 
 /**
+ * The operands `written` of the lazy operator `op`, evaluated in order, for
+ * `threadConditional`.
+ *
+ * `threadConditional` applies `op` to these values, and that application does
+ * not hold the operands as written. A comparison under `.N()` reads them where
+ * the floats cannot decide it, so each number records the expression that it
+ * comes from (`exactComparisonOperands()`): with `x` just below 25, the float
+ * of `If(True, x)` is `25`, and `If(True, x) < 25` is `True`.
+ */
+function evaluatedLazyTail(
+  op: string,
+  written: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions> | undefined
+): ReadonlyArray<Expression> {
+  if (!isExactComparisonLift(options, op))
+    return written.map((x) => x.evaluate(operandOptions(options)));
+  // The operands as they read before a later one assigns a variable
+  const record = recordOperands(written, true);
+  const values = written.map((x, i) => {
+    record?.before(i);
+    const value = x.evaluate(operandOptions(options));
+    record?.after(i, value);
+    return value;
+  });
+  return exactComparisonOperands(values, record?.operands ?? written);
+}
+
+/**
  * Threading pre-pass for conditional values (a restriction, the
  * single-branch `If(c, v)`, and `Which`), modeled on the broadcast lift
  * (step 4b). Given the already-evaluated `tail` of operator `op`, lift a
@@ -16525,9 +16553,7 @@ function* threadConditional(
   propagate: boolean,
   threadsAt?: (i: number) => boolean
 ): ConditionalThreadingSteps {
-  const tail = lazy
-    ? rawTail.map((x) => x.evaluate(operandOptions(options)))
-    : rawTail;
+  const tail = lazy ? evaluatedLazyTail(op, rawTail, options) : rawTail;
   // A `Which` with a list of conditions selects at each position, so its value
   // is a list, and no condition applies to the whole value. An operator with
   // `threadsAt` reads that list whole, and stays around it: applied to each

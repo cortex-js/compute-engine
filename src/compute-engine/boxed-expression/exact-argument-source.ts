@@ -91,7 +91,12 @@ function variableReads(
       };
       reads.set(read, called);
     }
-    const def = e.valueDefinition;
+    let def = e.valueDefinition;
+    // A symbol that a lazy operator holds has no definition yet: `Expand(x)`
+    if (def === undefined && isSymbol(e) && !e.isCanonical) {
+      const held = e.engine.lookupDefinition(e.symbol);
+      if (held !== undefined && 'value' in held) def = held.value;
+    }
     if (def === undefined || def.isConstant) continue;
     if (!withLocals && isActivatedDefinition(def)) continue;
     reads.set(def, def.value);
@@ -193,8 +198,16 @@ export function exactValueOfNumber(x: Expression): Expression | undefined {
   const n = value.N();
   if (!isNumber(n) || !isNumber(x)) return undefined;
   // The tolerance of `nearJumpTolerance()`, whose import would be circular
-  const tolerance =
-    Math.max(x.engine.tolerance, 1e-10) * Math.max(1, Math.abs(x.re));
+  const relativeTolerance = Math.max(x.engine.tolerance, 1e-10);
+  // The double of a number such as `10⁴⁰⁰` is `Infinity`: the distance is
+  // computed at the working precision.
+  if (!Number.isFinite(n.re) || !Number.isFinite(x.re)) {
+    const distance = n.sub(x).div(x).N();
+    return isNumber(distance) && Math.abs(distance.re) <= relativeTolerance
+      ? value
+      : undefined;
+  }
+  const tolerance = relativeTolerance * Math.max(1, Math.abs(x.re));
   return Math.abs(n.re - x.re) <= tolerance ? value : undefined;
 }
 
