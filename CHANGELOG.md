@@ -92,6 +92,16 @@
 
 ### Resolved Issues
 
+- **`+=` and `-=` with arithmetic on a local variable or a parameter store
+  a list of numbers, and `print` writes every element** (CE-4665).
+  With `let t = zeros(110)` and
+  `for k in 1..3 { let r = (1..110) * k; t += r * 2; print(t) }`, the first and
+  the third line were `[2,4,6,8,10,...,212,214,216,218,220]` and
+  `[12,24,36,48,60,...,1272,1284,1296,1308,1320]`, and the second had all the
+  elements. Now each line has all of them, as with `t = t + r * 2`. The same
+  applies to an element of an array, as in `a[1] += r * 2`. A range or a `map`
+  added as it is, as in `t += r`, still prints its two ends.
+
 - **The reciprocal of a product of roots of two constants has a value** (CE-4474).
   `\frac{1}{\sqrt[3]{\pi}\sqrt[3]{1+\sqrt{15}}}` evaluated to an `internal-error`
   ("Maximum call stack size exceeded") and is now

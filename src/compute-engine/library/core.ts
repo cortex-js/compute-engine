@@ -359,6 +359,7 @@ import {
   programStatementWrites,
   elementRebindingFailure,
   isDeclaredForAssignment,
+  lazyIncrementOf,
 } from './control-structures.js';
 // BoxedDictionary will be dynamically imported to avoid circular dependency
 import type {
@@ -6241,7 +6242,9 @@ function randomListType(
  *
  * With `isDeclaration`, the statement declares `target` in the current scope.
  * `listElements` gives the variable of each leaf of a tuple pattern that is an
- * element of a list variable.
+ * element of a list variable. With `isComputedFromVariable`, `value` counts as
+ * a collection that reads a variable, also when it no longer names one
+ * (`isSumOfVariable()`).
  */
 function assignedValue(
   ce: ComputeEngine,
@@ -6250,9 +6253,11 @@ function assignedValue(
   {
     isDeclaration = false,
     listElements,
+    isComputedFromVariable = false,
   }: {
     isDeclaration?: boolean;
     listElements?: ReadonlyMap<Expression, string>;
+    isComputedFromVariable?: boolean;
   } = {}
 ): Expression {
   // Only a value that holds a lazy collection uses the targets.
@@ -6283,7 +6288,17 @@ function assignedValue(
         targets.uninitialized.add(binding.value);
     }
   }
+  if (isComputedFromVariable) targets.computed = value;
   return snapshotRunVariables(ce, listedAssignedValue(ce, value, targets));
+}
+
+/** Whether `value`, the right-hand side of a store that is not evaluated yet,
+ * is the sum of an update (`t += r * 2`) whose increment is a lazy collection
+ * that reads a variable. Read before the evaluation of the sum, which can
+ * replace the variable with its value. */
+function isSumOfVariable(ce: ComputeEngine, value: Expression): boolean {
+  const increment = lazyIncrementOf(value);
+  return increment !== undefined && readsVariable(ce, increment, new Set());
 }
 
 /** The variables that an assignment writes, as `assignedValue()` reads them
@@ -6294,6 +6309,9 @@ type AssignTargets = {
   /** The names that have no definition yet: `ce.assign()` declares them when
    * it stores the value. */
   undeclared: Set<string>;
+  /** The collection that was computed from a variable that it no longer
+   * names. */
+  computed?: Expression;
   /** The name of the function that a declaration is replacing: only the
    * collections that call it are listed (`listCollectionsOfReplacedFunction()`). */
   replaced?: string;
@@ -6724,6 +6742,7 @@ function listedAssignedValueUncached(
     )
       return withOperandValues(ce, value, undefined, targets.replaced);
   } else if (
+    value !== targets.computed &&
     !readsVariable(ce, value, uninitialized) &&
     !hasListingEffect(value)
   )
@@ -20216,6 +20235,7 @@ function* assignSteps(
         held
       );
   }
+  const isComputedFromVariable = isSumOfVariable(ce, op2);
   // `c = "a"` where `c` was declared `character` — see
   // `narrowDeclaredCharacter`. The narrowed character IS the assigned
   // value, so it replaces the evaluation of the operand. The `isString`
@@ -20226,7 +20246,10 @@ function* assignSteps(
   let val =
     (isString(op2)
       ? narrowDeclaredCharacter(ce, declaredTypeOfSymbol(ce, symbolName), op2)
-      : undefined) ?? assignedValue(ce, selectionResult ?? (yield op2), symbol);
+      : undefined) ??
+    assignedValue(ce, selectionResult ?? (yield op2), symbol, {
+      isComputedFromVariable,
+    });
   // A property write in VALUE position — `x = ProtocolProperty(P, "n",
   // p, v)`, which a hand-built expression can spell — that was REFUSED
   // (a readonly property, a non-object receiver, a missing
@@ -20521,13 +20544,15 @@ function* cellAssignSteps(
 ): OperandSteps<Expression | undefined> {
   const cell = yield* cellSteps(ce, root, positions, rootValue);
   if ('refused' in cell) return cell.refused;
-  if ('array' in cell)
+  if ('array' in cell) {
+    const isComputedFromVariable = isSumOfVariable(ce, value);
     return storeCell(
       ce,
       cell.array,
       cell.index,
-      assignedValue(ce, yield value)
+      assignedValue(ce, yield value, undefined, { isComputedFromVariable })
     );
+  }
   return yield* assignSteps(
     ce,
     root,

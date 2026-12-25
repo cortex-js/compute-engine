@@ -273,6 +273,9 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `let y = 11..14 |> map(n => map(k => k + 1, map(k => k + 2, 1..14)))` and
   `let z = y[2]`, `print(z)` prints every element, and the interpreter prints
   only the two ends. The rows do not use the parameter `n`.
+- structured Epsil program (crafted): with `function f(z) { let a = z * 1; print(a) }`,
+  `f(1..110)` prints every element, and the interpreter, where `z * 1` is `z`,
+  prints only the two ends.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints

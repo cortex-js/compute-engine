@@ -373,6 +373,103 @@ test('a list increased by a view prints its two ends (CE-4525)', () => {
   ).toEqual({ interpreted: [sum], compiled: [sum], value: 42 });
 });
 
+// The right side is computed from a local variable, so each store lists the
+// sum, as an assignment `t = t + r * 2` does.
+const multiples = (k: number) =>
+  '[' + Array.from({ length: 110 }, (_, i) => (i + 1) * k).join(',') + ']';
+test.each([
+  [
+    'a local of the body of a loop',
+    `let t = zeros(110)
+for k in 1..3 { let r = (1..110) * k
+t += r * 2
+print(t) }
+42`,
+    [2, 6, 12],
+  ],
+  [
+    'a parameter',
+    `function f(z) { let t = zeros(110)
+t += z * 2
+print(t) }
+f(1..110)
+42`,
+    [2],
+  ],
+  [
+    'a bound of a range, and a local list',
+    `function f(n) { let t = zeros(n)
+for i in 1..3 { t += (1..n) * i }
+print(t) }
+f(110)
+function g() { let xs = listFrom(1..110)
+let t = zeros(110)
+t += xs + (1..110)
+print(t) }
+g()
+42`,
+    [6, 2],
+  ],
+  [
+    'an even number of turns',
+    `function f(n) { let t = zeros(n)
+for i in 1..2 { t += (1..n) * i }
+print(t) }
+f(110)
+42`,
+    [3],
+  ],
+  [
+    'a decrease, and a variable that holds a view',
+    `function f(z) { let t = zeros(110)
+t -= z * -2
+print(t)
+t = zeros(110)
+t += 1..110
+t += z * 2
+print(t) }
+f(1..110)
+42`,
+    [2, 3],
+  ],
+])(
+  'a list increased by a value computed from a local prints every element (CE-4665): %s',
+  (_name, source, factors) => {
+    const lines = factors.map(multiples);
+    expect(printed(source)).toEqual({
+      interpreted: lines,
+      compiled: lines,
+      value: 42,
+    });
+  }
+);
+
+test('an array cell increased by a value computed from a local holds a list (CE-4665)', () => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const lines: string[] = [];
+  ce.effects = {
+    console: {
+      log: (line) => void lines.push(line),
+      readLine: () => undefined,
+    },
+  };
+  // The second store has a computed base, `same(a)`.
+  const { diagnostics } = executeEpsil(
+    ce,
+    `function same(a) { a }
+function f(z) { let a = arrayFrom([zeros(110), zeros(110)])
+a[1] += z * 2
+same(a)[2] += z * 3
+print(a[1])
+print(a[2]) }
+f(1..110)`,
+    { mode: 'interpret' }
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  expect(lines).toEqual([multiples(2), multiples(3)]);
+});
+
 const rows =
   'let n = listFrom([[i, i] for i in 1..110])\n' +
   'let m = listFrom([[i, 1] for i in 1..110])\n';
@@ -395,6 +492,13 @@ test.each([
     'two lists of numbers',
     'let ys = zeros(110)\nys += xs\nlet a = listFrom(1..101)\n' +
       'a += insert(1..100, 1, 5)\nprint(ys, a)',
+  ],
+  // A local that holds a range, and a `map` of it, are added as views, which
+  // an assignment keeps.
+  [
+    'a view that a local holds, at each turn',
+    'for f in 1..2 { let t = zeros(110)\nfor k in 1..3 { let r = (1..110) * k\n' +
+      't += if f > 1 { r } else { map(x => x * 2, r) }\nprint(t) } }',
   ],
   // The number of elements of the result decides.
   [

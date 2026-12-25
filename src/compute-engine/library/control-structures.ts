@@ -9047,6 +9047,36 @@ function evaluateAddTo(
  */
 const parallelUpdates = new WeakSet<Expression>();
 
+/** The sums that `updatedSum()` made with a lazy increment. */
+const UPDATED_SUMS = new WeakSet<Expression>();
+
+/**
+ * The sum `Add(read, increment)` that an update stores, with both operands
+ * already evaluated.
+ *
+ * The sum is evaluated by the assignment that stores it. A lazy increment such
+ * as `Map(f, r)`, the value of `r * 2`, is then evaluated a second time, which
+ * replaces a local `r` with the value it holds (`withActivatedOperandValues()`,
+ * `boxed-expression/lazy-view-context.ts`). The sum no longer shows that it was
+ * computed from a variable, so the assignment reads that from the increment
+ * (`lazyIncrementOf()`).
+ */
+function updatedSum(
+  ce: ComputeEngine,
+  read: Expression,
+  increment: Expression
+): Expression {
+  const sum = ce._fn('Add', [read, increment]);
+  if (increment.isLazyCollection) UPDATED_SUMS.add(sum);
+  return sum;
+}
+
+/** The lazy increment of `value`, when `value` is a sum that `+=` or `-=`
+ * stores (`updatedSum()`). */
+export function lazyIncrementOf(value: Expression): Expression | undefined {
+  return UPDATED_SUMS.has(value) && isFunction(value) ? value.op2 : undefined;
+}
+
 /** The step that evaluates `increment`, the right-hand side of an update. `read`
  * holds the values read before it: an assignment that the increment makes finds
  * them there (`pending-values.ts`). */
@@ -9094,7 +9124,7 @@ function* addToSteps(
     if (increment.operator === 'Error') return increment;
     return yield ce._fn('Assign', [
       ce._fn('At', [base, last!]),
-      ce._fn('Add', [read[0], increment]),
+      updatedSum(ce, read[0], increment),
     ]);
   }
   if (isFunction(target, 'At') && isSymbol(target.op1)) {
@@ -9159,7 +9189,7 @@ function* addToSteps(
         if (increment.operator === 'Error') return increment;
         return yield ce._fn('Assign', [
           ce._fn('At', [base, last]),
-          ce._fn('Add', [read[0], increment]),
+          updatedSum(ce, read[0], increment),
         ]);
       }
       if (metArray) return immutableCellAssignmentError(ce, base);
@@ -9206,7 +9236,7 @@ function* addToSteps(
   const read = [yield target];
   const increment = yield* incrementAfter(ce, read, value);
   if (increment.operator === 'Error') return increment;
-  return yield ce._fn('Assign', [target, ce._fn('Add', [read[0], increment])]);
+  return yield ce._fn('Assign', [target, updatedSum(ce, read[0], increment)]);
 }
 
 /**
