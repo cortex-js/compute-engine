@@ -1,3 +1,4 @@
+import { rewritePlan } from './machine-rewrite.js';
 import { symbolicRules } from './machine-symbolic-rules.js';
 import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
@@ -71,6 +72,7 @@ export function planFormulas(
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
+    rewrite: rewritePlan(statements, facts),
     materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
     slices,
@@ -82,6 +84,7 @@ export function planFormulas(
     prepared,
     captures,
   };
+  if (result.rewrite) return result;
   const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
