@@ -199,6 +199,7 @@ import {
   isEnclosingCoefficient,
   valueIsHidden,
 } from '../boxed-expression/hidden-values.js';
+import { inScopeContext } from '../boxed-expression/lazy-view-context.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
@@ -395,6 +396,7 @@ import {
   listElements,
   mapsOperand,
   listLengthError,
+  nestedListLength,
   readsGlobalList,
   readsParameterList,
   rebuildWithBinding,
@@ -635,6 +637,65 @@ function apartFromCallees(
   };
 }
 
+/**
+ * The value of the calculus operator `expression` on its prepared operands
+ * `ops`, computed for each element of its lists, when an operator nested in its
+ * formula has a list at its bound or its point (`nestedListLength()`).
+ * `undefined` when there is no such operator, or when the lists cannot be put in.
+ *
+ * A variable of the result that holds a list in the running call is hidden while
+ * an element is computed. It then takes its own element.
+ */
+function valueForEachElement(
+  ops: readonly Expression[],
+  options: EvaluateHandlerOptions
+): Expression | undefined {
+  const { engine: ce, expression, numericApproximation } = options;
+  if (!isFunction(expression) || !ops[0]) return undefined;
+  const call = ops.every((op, i) => op === expression.ops[i])
+    ? expression
+    : ce._fn(expression.operator, [...ops], { scope: expression.localScope });
+  if (!isFunction(call)) return undefined;
+  const count = nestedListLength(ce, call);
+  if (count === undefined || !isTransitivelyPure(call)) return undefined;
+  const points = new Map<string, ReadonlyArray<Expression>>();
+  for (const name of pointVariableNames(expression) ?? []) {
+    const def = binderBindingOf(ce, name, expression.localScope?.parent);
+    const elements = isFunctionLiteralParameter(def)
+      ? listElements(def?.value)
+      : undefined;
+    if (elements === undefined) continue;
+    if (elements.length !== count)
+      return ce.error(
+        'incompatible-dimensions',
+        `${elements.length} vs ${count}`
+      );
+    points.set(name, elements);
+  }
+  const scope = ce.context.lexicalScope;
+  const around = (expression.localScope && scope.parent) ?? scope;
+  let index = 0;
+  return withParameterLists(ce, call, count, {
+    scope: expression.localScope,
+    each: true,
+    compute: (element) => {
+      const i = index++;
+      // The element is a node of the scope around `expression`. The parent of
+      // the scope on top of the stack is the activation of that scope, which
+      // holds the values of the locals of the running call.
+      return inScopeContext(ce, around, () => {
+        if (points.size === 0)
+          return element.evaluate({ numericApproximation });
+        const at: Record<string, Expression> = Object.create(null);
+        for (const [name, elements] of points) at[name] = elements[i];
+        return withValueShield(ce, points.keys(), () =>
+          element.evaluate().subs(at).evaluate({ numericApproximation })
+        );
+      });
+    },
+  });
+}
+
 /** `formulaEvaluation()` for an operator that binds the variable of its
  * formula (`apartFromCallees()`). The symbolic code runs with the library
  * definitions of the names that the program shadows
@@ -653,9 +714,9 @@ function calculusEvaluation(
   const separate = apartFromCallees(evaluate);
   return formulaEvaluation(
     (ops, options) => {
-      const value = withLibraryBindings(options.engine, ops, () =>
-        separate(ops, options)
-      );
+      const value =
+        valueForEachElement(ops, options) ??
+        withLibraryBindings(options.engine, ops, () => separate(ops, options));
       return value !== undefined && holdsHiddenLibraryDerivative(value)
         ? undefined
         : value;

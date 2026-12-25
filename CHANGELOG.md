@@ -239,6 +239,16 @@
   same applies to `limit`, to `solve` and to a constant of a function. A constant
   whose value is computed by a function of the host is not read.
 
+- **A limit or an integral inside a derivative or another formula pairs the
+  elements of two list arguments** (CE-4755). With
+  `function d(p, x) { D(limit(p*t*j, t, x), j) }`, `d([1, 2], [3, 4])` was
+  `[3 * [1,2],4 * [1,2]]` and is now `[3,8]`. With
+  `function e(p, x) { D(integrate(p*t*j, (t, 0, x)), j) }`, `e([1, 2], [3, 4])`
+  was `[9/2 * [1,2],8 * [1,2]]` and is now `[9/2,16]`. The same applies to
+  `limit`, `integrate` and `series` of a limit or an integral. Two lists of
+  different lengths give the error `incompatible-dimensions`. A limit written in
+  a list, as in `D([limit(p*t*j, t, x), j], j)`, is not changed.
+
 - **A derivative, an integral, a limit or a series reads a list argument inside
   `sum(p)` and `product(p)`** (CE-4763). With
   `function c(p) { integrate(sum(p)*j, j) }`, `c([j, 2])` was

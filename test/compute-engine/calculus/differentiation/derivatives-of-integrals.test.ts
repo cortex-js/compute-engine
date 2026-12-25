@@ -290,12 +290,14 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
         .evaluate().operator
     ).toBe('D'));
 
+  // One derivative for each element of the bound.
   test('a bound that is a list', () =>
     expect(
       ce
         .box(['D', ['Integrate', 'x', ['Limits', 'x', 0, ['List', 1, 2]]], 'y'])
-        .evaluate().operator
-    ).toBe('D'));
+        .evaluate()
+        .toString()
+    ).toBe('[D(int_(0)^(1)(x), y),D(int_(0)^(2)(x), y)]'));
 
   // A function literal with a parameter named `x` can call a user function
   // that reads the global `x`.

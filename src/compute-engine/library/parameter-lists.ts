@@ -14,6 +14,8 @@ import {
 } from '../boxed-expression/binders.js';
 import { isEnclosingCoefficient } from '../boxed-expression/hidden-values.js';
 import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { withValueShield } from '../boxed-expression/utils.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
@@ -95,6 +97,7 @@ const HELD_MAPPING_OPERATORS = new Map<
   ['Limits', (_e, i) => i > 0],
   ['Integrate', () => true],
   ['Limit', () => true],
+  ['Series', (_e, i) => i === 0 || i === 2],
   ['D', (_e, i) => i === 0],
   // With no index, `Sum(p)` reads the whole list `p`.
   ['Sum', (e) => e.ops.length > 1],
@@ -231,6 +234,115 @@ export function readsParameterList(
   return visit(formula, NO_NAMES, false) && reads;
 }
 
+/** The elements of `e`, a written list of values or another written collection
+ * that has no free name, such as `Range(1, 3)`. */
+function writtenElements(e: Expression): ReadonlyArray<Expression> | undefined {
+  if (isFunction(e, 'List')) return e.ops;
+  return isFunction(e) && e.isLazyCollection && e.freeVariables.length === 0
+    ? listElements(e)
+    : undefined;
+}
+
+/** The value of `point`, a point or a bound of an operator, with the values of
+ * the names `shadowed` hidden. */
+function pointValue(
+  ce: ComputeEngine,
+  point: Expression,
+  shadowed: ReadonlySet<string>
+): Expression {
+  return withValueShield(ce, shadowed, () => point.evaluate());
+}
+
+/** The operands of the library operator `e` that hold a point or a bound: the
+ * value of `e` is a list when one of them is a list. */
+function pointsOf(e: Expression & FunctionInterface): readonly Expression[] {
+  if (!['Limit', 'Series', 'Integrate'].includes(e.operator)) return [];
+  if (!isLibraryOperator(e)) return [];
+  if (e.operator === 'Limit') return e.ops.slice(1, 2);
+  if (e.operator === 'Series') return e.ops.slice(2, 3);
+  return e.ops
+    .slice(1)
+    .flatMap((l) => (isFunction(l, 'Limits') ? l.ops.slice(1) : []));
+}
+
+/**
+ * The length of the list at the point or the bound of an operator nested in the
+ * formula of `call`, when `call` reads a list elsewhere too. The value of `call`
+ * is then computed for each element of the lists (`withParameterLists()` with
+ * `each`), as `D(lim_{t→x} p·t·j, j)` with `p` and `x` at `[1, 2]` and `[3, 4]`.
+ * The formula of `call` keeps the names of its coefficients. The nested limit is
+ * a list, `[3p·j, 4p·j]`, and the whole list `p` would replace each `p` in it.
+ *
+ * An operator whose list is read whole, as in `Length(lim_{t→x} t)`, is not such
+ * an operator.
+ *
+ * `undefined` when there is no such operator, and when a list or such an
+ * operator is an element of a list or a tuple that the formula writes: the value
+ * of `[p, lim_{t→x} t]` is a list of two lists. It is also `undefined` when a
+ * written list holds a variable of a nested operator: `[t, 2t]` is the value of
+ * the formula at one point, not a list of coefficients, and the limit of it at a
+ * list of points is a matrix.
+ */
+export function nestedListLength(
+  ce: ComputeEngine,
+  call: Expression & FunctionInterface
+): number | undefined {
+  if (!call.op1.has(['Limit', 'Series', 'Integrate'])) return undefined;
+  let count: number | undefined;
+  let reads = false;
+  const own = shadowedIn(call, NO_NAMES);
+  const seen = new Map<string, Set<Expression>>();
+  const visit = (
+    e: Expression,
+    shadowed: ReadonlySet<string>,
+    written: boolean,
+    atPoint: boolean,
+    maps: boolean
+  ): boolean => {
+    if (isSymbol(e)) {
+      if (shadowed.has(e.symbol)) return true;
+      const value = parameterValue(ce, e);
+      const elements =
+        value === undefined ? globalListElements(ce, e) : listElements(value);
+      if (elements === undefined) return true;
+      if (!atPoint) reads = true;
+      return !written;
+    }
+    if (!isFunction(e)) return true;
+    const key = `${written} ${atPoint} ${maps} ${[...shadowed].join(' ')}`;
+    let visited = seen.get(key);
+    if (visited === undefined) seen.set(key, (visited = new Set()));
+    if (visited.has(e)) return true;
+    visited.add(e);
+    const inner = shadowedIn(e, shadowed);
+    const points = e === call ? [] : pointsOf(e);
+    for (const point of points) {
+      if (!maps || count !== undefined || !isTransitivelyPure(point)) continue;
+      count = listElements(pointValue(ce, point, inner))?.length;
+      if (count !== undefined && written) return false;
+    }
+    // Each element takes one element of a written list. The call for one row
+    // of a matrix has such a list at its point.
+    if (maps && !written && writtenElements(e) !== undefined) {
+      if (e.freeVariables.some((name) => shadowed.has(name) && !own.has(name)))
+        return false;
+      reads = true;
+    }
+    const writes = e.operator === 'List' || e.operator === 'Tuple';
+    return e.ops.every((op, i) =>
+      visit(
+        op,
+        inner,
+        // A list that a point writes is the list of the points.
+        !atPoint && (writes || (written && mapsOperand(e, i))),
+        atPoint || (points.length > 0 && i > 0),
+        maps && mapsOperand(e, i)
+      )
+    );
+  };
+  return visit(call, NO_NAMES, false, false, true) && reads ? count : undefined;
+}
+
 /**
  * The `incompatible-dimensions` error for a list that `formula` maps over
  * and whose length is not `count`, or `undefined`. The lengths are compared
@@ -280,6 +392,10 @@ export function listLengthError(
  * `compute` gives the value of one element; by default, it evaluates the
  * element, except when it holds an operator that stays unevaluated.
  *
+ * With `each`, `result` is the operator itself, not its closed form. Only the
+ * lists are put in it, and `compute` runs for each element. A name of a list
+ * that the call frame would give its own value to is hidden from it.
+ *
  * Return `undefined` when a free name of a list would be captured by a
  * variable that `result` binds, or when an operator reads a whole list and
  * an element is the row of a matrix: the value then does not show which of
@@ -295,12 +411,14 @@ export function withParameterLists(
     scope?: Expression['localScope'];
     compute?: (element: Expression) => Expression;
     slice?: { start: number; length: number };
+    each?: boolean;
   }
 ): Expression | undefined {
   const { start, length } = options.slice ?? { start: 0, length: count ?? 0 };
   let mismatch: number | undefined;
   let captured = false;
   let foldable = true;
+  const hidden = new Set<string>();
   let readsWhole = false;
   // True when one element is a list itself: a row of a matrix.
   let rows = false;
@@ -312,8 +430,10 @@ export function withParameterLists(
     for (const name of value.freeVariables) {
       if (shadowed.has(name)) captured = true;
       // The call frame would give its own value to this name.
-      if (binderBindingOf(ce, name, options.scope?.parent) !== undefined)
-        foldable = false;
+      if (binderBindingOf(ce, name, options.scope?.parent) !== undefined) {
+        if (options.each) hidden.add(name);
+        else foldable = false;
+      }
     }
     return value;
   };
@@ -334,6 +454,14 @@ export function withParameterLists(
     }
     return list;
   };
+  const writtenLists = new Map<
+    Expression,
+    ReadonlyArray<Expression> | undefined
+  >();
+  const elementsWrittenIn = (e: Expression) => {
+    if (!writtenLists.has(e)) writtenLists.set(e, writtenElements(e));
+    return writtenLists.get(e);
+  };
   const rowTests = new Map<ReadonlyArray<Expression>, boolean>();
   const holdsRow = (elements: ReadonlyArray<Expression>): boolean => {
     let known = rowTests.get(elements);
@@ -342,6 +470,26 @@ export function withParameterLists(
       rowTests.set(elements, known);
     }
     return known;
+  };
+
+  // The points and the bounds of the nested operators, with their elements when
+  // they are computed lists. A symbol and a written list are read by `visit`.
+  const pointLists = new Map<
+    Expression,
+    ReadonlyArray<Expression> | undefined
+  >();
+  const notePoints = (
+    e: Expression & FunctionInterface,
+    shadowed: ReadonlySet<string>
+  ) => {
+    for (const point of pointsOf(e))
+      if (!pointLists.has(point))
+        pointLists.set(
+          point,
+          isFunction(point) && writtenElements(point) === undefined
+            ? listElements(pointValue(ce, point, shadowed))
+            : undefined
+        );
   };
 
   const elementAt = (index: number | undefined): Expression => {
@@ -365,7 +513,9 @@ export function withParameterLists(
               ? globalListElements(ce, e)
               : elementsOf(value);
         if (elements === undefined)
-          return value === undefined ? e : insert(value, shadowed);
+          return value === undefined || options.each
+            ? e
+            : insert(value, shadowed);
         if (holdsRow(elements)) rows = true;
         if (!maps) {
           readsWhole = true;
@@ -379,6 +529,19 @@ export function withParameterLists(
       }
       if (!isFunction(e)) return e;
       const isList = maps && index !== undefined && e.operator === 'List';
+      const point = maps && !taken ? pointLists.get(e) : undefined;
+      if (point !== undefined) {
+        if (point.length !== count) mismatch ??= point.length;
+        else if (count > 0) return insert(point[index!], shadowed);
+        return e;
+      }
+      if (options.each && maps && !isList && !taken) {
+        const elements = elementsWrittenIn(e);
+        if (elements !== undefined) {
+          if (elements.length !== count) mismatch ??= elements.length;
+          return elements[index!] ?? e;
+        }
+      }
       if (isList && !taken) {
         if (e.nops !== length) mismatch ??= e.nops;
         else if (length > 0) {
@@ -394,6 +557,7 @@ export function withParameterLists(
       const done = known.get(e);
       if (done !== undefined) return done;
       const inner = shadowedIn(e, shadowed);
+      if (options.each && maps) notePoints(e, inner);
       const ops = e.ops.map((op, i) =>
         visit(op, inner, isList || (maps && mapsOperand(e, i)), taken)
       );
@@ -437,13 +601,18 @@ export function withParameterLists(
       }
       return ce.function('List', entries);
     }
-    const value = foldable ? compute(element) : element;
+    const value = !foldable
+      ? element
+      : hidden.size === 0
+        ? compute(element)
+        : withValueShield(ce, hidden, () => compute(element));
     // An operator that reads a whole list can give a list of its own, as
     // `Sort(p)` does, or a function that maps over it in its body. That list
     // is paired too. When an element is a row, the list can be that row.
     const own = readsWhole ? listElements(value) : undefined;
     if (own === undefined) return value;
-    if (rows) return undefined;
+    // With `each`, the list can also be the value of a formula that is a list.
+    if (rows || options.each) return undefined;
     if (own.length === count) return own[start + i];
     mismatch = own.length;
     return value;
@@ -459,6 +628,7 @@ export function withParameterLists(
   for (let i = 0; i < length; i++) {
     readsWhole = false;
     foldable = true;
+    hidden.clear();
     const element = elementAt(i);
     if (mismatch !== undefined)
       return ce.error('incompatible-dimensions', `${mismatch} vs ${count}`);

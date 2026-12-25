@@ -330,8 +330,9 @@ variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4743 (a record in the operand of a symbolic
 operator), CE-4753 (a list argument in a written list), CE-4911
 (a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
-its block), CE-4755 (a list argument in
-a derivative of a limit or an integral with a list as its point or its bound), CE-4415 (a `limit` of a literal in a numerical operand), CE-4747
+its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
+an integral at a list, in a written list or a called function inside another
+operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-4747
 (a literal that calls a function whose body has a name of its parameter), CE-4749
 (a literal whose parameter has the name of a parameter of the function around
 it).
