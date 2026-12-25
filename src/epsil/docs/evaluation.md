@@ -343,6 +343,16 @@ With `let p = x^2`, `D(p, x)` gives `2x` and `D(2*p, x)` gives `0`.
 In `function f(v) { D(2*v, x) }`, the call `f(x^2)` gives `4x` when
 `x` is unassigned. If `x` is 5, the function receives 25 and gives 0.
 
+A definite integral follows the same rule, also when the value of the name
+holds the variable of the integral. The `x` in the value of `c` is the `x` of
+the program:
+
+```epsil
+let c = x + 1
+(Integrate(c*x, Limits(x, 1, 3)), Integrate(evaluate(c)*x, Limits(x, 1, 3)))
+// ➔ (4c, 38/3)
+```
+
 `nIntegrate`, `nLimit` and `nd` also read the argument in their variable, during
 the call and in a list or a function that the call returns:
 

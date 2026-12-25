@@ -731,6 +731,10 @@ a compound formula other names stay literal. Both `D(2G, x)` and
 An inserted symbol is already a formula. If `G` stores the symbol `H`
 and `H` later gets the value `x²`, `D(G, x)` differentiates `H` and gives
 `0`. Use `D(Evaluate(G), x)` to follow the assignments and get `2x`.
+A definite integral follows the same rule. With `c := x + 1`,
+`Integrate(c*x, Limits(x, 1, 3))` gives `4c`, and with `Evaluate(c)` in
+place of `c` it gives `38/3`. With `k := 5`, `Integrate(k*x, Limits(x, 1, 3))`
+gives `4k`, and its `N()` reads the value and gives 20.
 A variable bound by the operation itself takes precedence. With
 `f(p) = D(2p, x)`, calling `f(x²)` with unassigned `x` gives `4x`.
 With `x = 5` the argument has already evaluated to 25 and the result is 0.
