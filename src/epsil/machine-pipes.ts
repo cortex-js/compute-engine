@@ -48,6 +48,47 @@ export function planPipes(
    * the piped value in its place, or undefined when that is not known. */
   const completed = new Map<Node, readonly Node[] | undefined>();
 
+  /** The canonical form of each call that a pipe holds: its piped value, the
+   * written arguments of its stage, and the calls in them. The canonical form
+   * of the pipe holds them as they are written, with no type and, when they
+   * read a variable, no origin. */
+  const held = new Map<Node, Expression>();
+  /** The canonical form of the stage of a pipe, when the stage is a call. */
+  const stages = new Map<Node, Expression>();
+  /** The calls of `held` that are pipes, by canonical form. */
+  const heldPipes = new Map<Expression, Node>();
+  function hold(n: Node, x: Expression): void {
+    if (!isFunction(x) || !x.isCanonical || x.operator !== operator(n)) return;
+    // The type of `abs(_)` takes the piped value for one number.
+    if (readsPipedValue(n)) return;
+    held.set(n, x);
+    if (operator(n) === 'Pipe') heldPipes.set(x, n);
+    else holdOperands(operands(n), x.ops);
+  }
+
+  /** Hold the operands of a call, unless its canonical form has other operands
+   * or another order. */
+  function holdOperands(
+    args: readonly Node[],
+    ops: readonly Expression[]
+  ): void {
+    if (args.length !== ops.length) return;
+    const heads = args.map(operator);
+    if (ops.some((x, i) => heads[i] && x.operator !== heads[i])) return;
+    for (const [i, x] of ops.entries())
+      if (heads.indexOf(heads[i]) === heads.lastIndexOf(heads[i]))
+        hold(args[i], x);
+  }
+
+  /** Whether `n` holds a `_` that stands for a piped value. */
+  function readsPipedValue(n: Node): boolean {
+    if (symbol(n) === '_') return true;
+    const args = operands(n);
+    return (operator(n) === 'Pipe' ? args.slice(0, 1) : args).some(
+      readsPipedValue
+    );
+  }
+
   const temporaries = new Map<string, Expression>();
   /** A symbol that stands for a piped value of the given type. The first call
    * for a type declares the symbol in the current scope. */
@@ -268,11 +309,49 @@ export function planPipes(
     );
   }
 
+  /** Whether `_` is an argument of a stage. */
   function hasSlot(call: Node): boolean {
     return operands(call).some(
       (x) =>
         symbol(x) === '_' ||
         (operator(x) === 'Spread' && symbol(operands(x)[0]) === '_')
+    );
+  }
+
+  /** The value that `_` stands for in the stage of a pipe. Any other node is
+   * its own value. */
+  function pipedValue(n: Node): Node {
+    while (symbol(n) === '_') {
+      let child = n;
+      let parent = facts.parents.get(n);
+      while (
+        parent &&
+        !(operator(parent) === 'Pipe' && operands(parent)[1] === child)
+      ) {
+        child = parent;
+        parent = facts.parents.get(child);
+      }
+      if (!parent) break;
+      n = operands(parent)[0];
+    }
+    return n;
+  }
+
+  /** The arguments of the call in the stage of a pipe. The piped value is
+   * `_` where the program writes it. Undefined when its position is not
+   * known. */
+  function stageArguments(pipe: Node): readonly Node[] | undefined {
+    const stage = operands(pipe)[1];
+    return hasSlot(stage) ? operands(stage) : completed.get(pipe);
+  }
+
+  /** Whether `_` is an argument of the stage of a pipe, and another argument
+   * is a formula with `_`. */
+  function hasMixedSlots(pipe: Node): boolean {
+    const stage = operands(pipe)[1];
+    return (
+      hasSlot(stage) &&
+      operands(stage).some((x) => !!operator(x) && readsPipedValue(x))
     );
   }
 
@@ -286,12 +365,16 @@ export function planPipes(
       if (raw) literals.set(raw, node);
     }
     if (isFunction(node, 'Pipe') && node.nops === 2) {
-      const [held, stage] = node.ops;
+      const [input, stage] = node.ops;
       const raw = origin(node);
+      const source = raw ?? heldPipes.get(node);
       ce._inScope(scope, () => {
         // The canonical form of a pipe holds the piped value unbound.
-        const topic = held.canonical;
+        const topic = input.canonical;
         const isPipe = raw && operator(raw) === 'Pipe';
+        const [written, call] =
+          source && operator(source) === 'Pipe' ? operands(source) : [];
+        if (written) hold(written, topic);
         if (isSymbol(stage) || isFunction(stage, 'Function')) {
           // A function can be used before the declaration that holds it.
           if (isPipe)
@@ -305,6 +388,14 @@ export function planPipes(
           const checked = ce._pipeStageAsCall(topic, stage);
           if (isPipe && checked?.topicAt !== undefined)
             completed.set(raw, complete(raw, topic, stage));
+          if (source && checked) stages.set(source, checked.call);
+          if (call && isFunction(checked?.call)) {
+            const at = checked.topicAt;
+            holdOperands(
+              operands(call),
+              checked.call.ops.filter((_, i) => i !== at)
+            );
+          }
           if (checked) visit(checked.call, scope);
         }
         visit(topic, scope);
@@ -360,5 +451,14 @@ export function planPipes(
   for (const n of facts.parents.keys())
     if (operator(n) === 'Pipe' && isPartial(operands(n)[1]))
       completed.set(n, undefined);
-  return { routes, completed };
+  return {
+    routes,
+    completed,
+    held,
+    stages,
+    hasSlot,
+    pipedValue,
+    stageArguments,
+    hasMixedSlots,
+  };
 }

@@ -12,7 +12,7 @@ import {
 import { integerLiteral } from './machine-kernels.js';
 import { parameterName, valueOperands } from './machine-errors.js';
 import { initializer } from './machine-facts.js';
-import type { NameTest } from './machine-previews.js';
+import type { NameTest, Origin } from './machine-previews.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
@@ -746,10 +746,18 @@ export function lowerMachineProgram(
   function viewed(node: Node, env: Scope, selector: boolean): string {
     let code = value(node, env, selector);
     const view = plan.previews.origins.get(node);
-    if (view?.origin === 'cells')
-      code = 'R.longCells(' + code + ',' + named(view.named, env) + ')';
+    if (view && recordsValue(view.origin)) {
+      const record = view.origin === 'lazy' ? 'R.lazyView(' : 'R.longCells(';
+      code = record + code + ',' + named(view.named, env) + ')';
+    }
     const list = plan.previews.lists.get(node);
     return list ? 'R.' + list + '(' + code + ')' : code;
+  }
+
+  /** Whether the value alone decides that it is a view. For the other origins,
+   * `R.viewOf` also reads the operands. */
+  function recordsValue(origin: Origin): boolean {
+    return origin === 'cells' || origin === 'lazy';
   }
 
   /** Whether a long view keeps the name of a variable that holds a list. */
@@ -1029,9 +1037,8 @@ export function lowerMachineProgram(
         const held = actual.map((x, i) => rewrite.argument(params[i], x, read));
         return env.get(key(node, head)) + '(' + held.join(',') + ')';
       }
-      return (
-        env.get(key(node, head)) + '(' + actual.map(argument).join(',') + ')'
-      );
+      const given = actual.map(argument).join(',');
+      return call(node, env, env.get(key(node, head))!, given);
     }
     switch (head) {
       case 'Take':
@@ -1453,7 +1460,7 @@ export function lowerMachineProgram(
           const stage = route === 'Sort' ? operands(b)[0] : b;
           const values = read(a) + ',' + read(stage);
           const view = plan.previews.origins.get(node);
-          return view && view.origin !== 'cells'
+          return view && !recordsValue(view.origin)
             ? call(node, env, `(x,f)=>R.pipe(${quote(route)},x,f)`, values)
             : 'R.pipe(' + quote(route) + ',' + values + ')';
         }
@@ -1532,7 +1539,7 @@ export function lowerMachineProgram(
             );
           const callee = env.get(key(b, operator(b)));
           const complete = () =>
-            callee + '(' + all.map(argument).join(',') + ')';
+            call(node, env, callee!, all.map(argument).join(','));
           const tested = all.filter(
             (x) =>
               !computed.has(x) &&
@@ -1820,7 +1827,7 @@ export function lowerMachineProgram(
   function call(node: Node, env: Scope, callee: string, args: string): string {
     if (plan.previews.recordsRange(node)) return 'R.rangeOf(' + args + ')';
     const view = plan.previews.origins.get(node);
-    if (!view || view.origin === 'cells') return callee + '(' + args + ')';
+    if (!view || recordsValue(view.origin)) return callee + '(' + args + ')';
     const first = [quote(view.origin), named(view.named, env), callee];
     return 'R.viewOf(' + first.join(',') + ',' + args + ')';
   }

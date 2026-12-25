@@ -656,6 +656,13 @@ test('a parameter with no type maps over the long list it receives', () => {
   expect(
     printed('function show(ys) { print(ys + 1) }\nshow(1..110)\n42')
   ).toEqual({ interpreted: [sums], compiled: [sums], value: 42 });
+  // The second argument is the list, also beside a formula with `_`.
+  const stage = '1..110 |> pr(reverse(_), _)\n42';
+  expect(printed('function pr(a, b) { print(b > 3) }\n' + stage)).toEqual({
+    interpreted: [compared],
+    compiled: [compared],
+    value: 42,
+  });
 });
 
 test.each([
@@ -1089,9 +1096,196 @@ test.each([
   }
 );
 
+// CE-4677: the programs of the issue, as written.
 test.each([
-  // The interpreter replaces `m` with its value in the first program only.
-  'function mk(m) { n => map(k => k + m, 1..n) }\nlet y = mk(3)(12)\nprint(y)',
+  [
+    'a pipe with `_`',
+    `function ls(xs) { map(k => k + 1, xs) }
+show(reverse([1,2,3,4,5,6,7,8,9,10,11]) |> ls(_))`,
+    '[12,11,10,9,8,...,6,5,4,3,2]',
+  ],
+  [
+    'a recursive call',
+    `function rep(xs, n) { if n == 0 { xs } else { rep(reverse(xs), n - 1) } }
+show(rep([1,2,3,4,5,6,7,8,9,10,11], 1))`,
+    '[11,10,9,8,7,...,5,4,3,2,1]',
+  ],
+  [
+    'the stored result of a returned function',
+    `function mk(m) { n => map(k => k + m, 1..n) }
+let y = mk(3)(12)
+show(y)`,
+    '[4,5,6,7,8,...,11,12,13,14,15]',
+  ],
+  [
+    'a function of the library',
+    `function app(f, x) { f(x) }
+show(app(abs, 1..110))`,
+    '[1,2,3,4,5,...,106,107,108,109,110]',
+  ],
+])(
+  'a function prints the two ends of a list from %s',
+  (_name, source, text) => {
+    expect(
+      printed('function show(xs) { print(xs) }\n' + source + '\n42')
+    ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
+  }
+);
+
+test.each([
+  [
+    'a piped list in the place of `_`',
+    'function ls(a, xs) { map(k => k + a, xs) }\n' +
+      'function two(a, b = 2) { print(a, b) }\n' +
+      'show(v |> ls(2, _))\nlet y = v |> ls(2, _)\nshow(y)\n' +
+      'v |> show(_)\nreverse(v) |> show(_)\nreverse(v) |> two(_, _)\n' +
+      'v |> two(_, reverse(v))\nreverse(v) |> two(_)\n' +
+      'show(v |> ls(1, _) |> reverse(_) |> ls(1, _))\n' +
+      'let r = {g: ls}\nshow(reverse(v) |> r.g(1, _))',
+  ],
+  [
+    'a pipe into the name of a function',
+    'function id(xs) { xs }\nshow(reverse(v) |> id)\nshow(v |> id)\n' +
+      'show(reverse(v) |> (x => x))',
+  ],
+  [
+    'an effect in a piped list',
+    'function id(xs) { xs }\n' +
+      'show([floor(random()) for i in 1..12] |> id(_))',
+  ],
+  // The parameter of `below` has the type of one value.
+  [
+    'a comparison of the piped list',
+    'function below(row) { print(row > 3) }\n1..110 |> below(_)\nlong |> below(_)',
+  ],
+  // The result of `abs(_)` keeps the name `_`, so an assignment lists it.
+  [
+    'the stored result of an operator',
+    'let y = 1..110 |> abs(_)\nprint(y)\nprint(1..110 |> abs(_))\n' +
+      'let z = 1..110 |> abs\nprint(z)\nprint(long |> abs(_))\n' +
+      'function f(x) { let y = x |> abs(_)\nprint(y) }\nf(3)',
+  ],
+  // One program gives a list and a view in turn.
+  [
+    'recursive calls of different depths',
+    'function rep(xs, n) { if n == 0 { xs } else { rep(reverse(xs), n - 1) } }\n' +
+      'print(rep(v, 1))\n' +
+      'for n in 0..3 { show(rep(v, n)) }\nshow(rep(1..11, 0))\n' +
+      'let y = rep(v, 3)\nshow(y)\ny[1] = 5\nshow(y)',
+  ],
+  [
+    'recursive calls that build a list',
+    'function grow(xs, n) { if n == 0 { xs } else { grow(append(reverse(xs), n), n - 1) } }\n' +
+      'show(grow(v, 3))\nshow(grow(v, 0))\nshow(grow([], 12))',
+  ],
+  [
+    'two functions that call each other',
+    'function even(xs, n) { if n == 0 { xs } else { odd(reverse(xs), n - 1) } }\n' +
+      'function odd(xs, n) { if n == 0 { rest(xs) } else { even(listFrom(xs), n - 1) } }\n' +
+      'show(even(v, 0))\nshow(even(v, 1))\nshow(even(v, 2))\nshow(odd(v, 0))',
+  ],
+  [
+    'the branches of a condition',
+    'let c = length(v) > 3\nlet y = if c { reverse(v) } else { v }\n' +
+      'let z = if c { map(k => k * 2, v) } else { v }\n' +
+      'print(y, z, append(y, 1), listFrom(y), [y, y], [y][1])\n' +
+      'print(if c { v } else { reverse(v) }, v)\n' +
+      'print({a: if c { reverse(v) } else { v }}.a)\n' +
+      'print(if c { 1..12 } else { v }, if c { linspace(0, 11, 12) } else { v })',
+  ],
+  [
+    'a variable that holds a list and a view in turn',
+    'let xs = v\nprint(xs)\nxs = reverse(xs)\nprint(xs, v)\nxs[1] = 0\n' +
+      'print(xs, v)\nxs = map(k => k + v[1], v)\nprint(xs)\nxs = 1..12\n' +
+      'print(xs, [xs])',
+  ],
+  [
+    'the parameters of the calls that returned the function',
+    'function mk(m) { n => map(k => k + m, 1..n) }\nlet g = mk(3)\n' +
+      'let y = g(12)\nprint(y)\nlet a = 4\nlet z = mk(a)(12)\nprint(z)\n' +
+      'function mk2(a) { b => n => map(k => k + a + b, 1..n) }\n' +
+      'let u = mk2(3)(4)(12)\nprint(u)\n' +
+      'function mk3(m = 3) { n => tabulate(k => k + m, 12) }\n' +
+      'let w = mk3()(12)\nprint(w)\nlet r = {f: mk(3)}\nlet t = r.f(12)\nprint(t)',
+  ],
+  [
+    'a comprehension in the returned function',
+    'function mk(m) { n => [k + m for k in 1..n] }\nlet y = mk(3)(12)\nshow(y)',
+  ],
+  // The runtime reads the operand of each call.
+  // The value that replaces a parameter can read a variable.
+  [
+    'a returned function whose argument reads a variable',
+    'let a = 3\nfunction wrap(f) { n => map(f, 1..n) }\n' +
+      'let y = wrap(k => k + a)(12)\nshow(y)\n' +
+      'function wrap2(m) { n => map(k => k + m[1], 1..n) }\n' +
+      'let z = wrap2(map(k => k + a, 1..12))(12)\nshow(z)\n' +
+      'let w = wrap(k => k + 1)(12)\nshow(w)',
+  ],
+  // A stage with `_` computes the piped view before the call.
+  [
+    'a function that gives a view of a piped view',
+    'function f(n) { map(k => k + 2, 1..n) |> map(k => k + 1, _) }\n' +
+      'let y = f(14)\nprint(y)\n' +
+      'function g(n) { map(k => k + 2, 1..n) |> filter(_, k => k > 1) }\n' +
+      'let z = g(14)\nprint(z)\n' +
+      'function h(n) { map(k => k + 2, 1..n) |> dedup }\n' +
+      'let w = h(14)\nshow(w)',
+  ],
+  // A row keeps the names of the inner function when it uses the parameter.
+  [
+    'a row of a map that gives a view of a view',
+    'let y = map(n => map(k => k + 1, map(k => k + 2, 1..11)), 1..12)\n' +
+      'let a = first(y)\nprint(a)\nlet b = y[2]\nprint(b)\n' +
+      'let z = map(n => map(k => k + 1, map(k => k + 2, 1..n)), 11..14)\n' +
+      'let c = z[2]\nshow(c)',
+  ],
+  // The value of a function keeps the names of the inner function.
+  [
+    'a function that gives a view of a view',
+    'function f(n) { map(k => k + 1, map(k => k + 2, 1..n)) }\nlet y = f(14)\n' +
+      'print(y)\nprint(f(14))\n' +
+      'function g(n) { dedup(reverse(map(k => k + 2, 1..n))) }\nlet z = g(14)\n' +
+      'print(z)\nfunction h(n) { map(k => k + 1, sort(map(k => k + 2, 1..n))) }\n' +
+      'let w = h(14)\nprint(w)\n' +
+      'function mk(m) { n => differences(map(k => k + m, 1..n)) }\n' +
+      'let u = mk(3)(14)\nshow(u)',
+  ],
+  [
+    'a function of the program with the name of an operator',
+    'function Range(lo, hi) { hi - lo }\nprint(Range(2, 5))\nshow(1..11)',
+  ],
+  [
+    'a function of the library with a list and a view',
+    'function app(f, x) { f(x) }\nshow(app(abs, long))\n' +
+      'show(app(abs, reverse(long)))\nshow(app(abs, 1..110))\n' +
+      'show(app(abs, 1..12))\nshow(app(abs, -3))\n' +
+      'let y = app(abs, 1..110)\nshow(y)',
+  ],
+  [
+    'a function of the library that gives a view',
+    'function app(f, x) { f(x) }\nshow(app(reverse, v))\n' +
+      'show(if length(v) > 3 { app(reverse, v) } else { v })',
+  ],
+  [
+    'a function of the library in a pipe or a variable',
+    'function app(f, x) { x |> f(_) }\nshow(app(abs, 1..110))\n' +
+      'function app2(f, x) { let z = f(x)\nz }\nshow(app2(abs, 1..110))',
+  ],
+])('a list from a call prints as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(
+    'function show(xs) { print(xs) }\n' +
+      'let v = [1,2,3,4,5,6,7,8,9,10,11]\nlet long = listFrom(1..110)\n' +
+      source +
+      '\n42'
+  );
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+test.each([
+  // The interpreter replaces a parameter of `mk` with its value, but not `n` or
+  // a variable.
   'function mk(m) { n => map(k => k + n, 1..n) }\nlet y = mk(3)(12)\nprint(y)',
   'function mk(m) { let h = n => map(k => k + m, 1..n)\nh }\nlet y = mk(3)(12)\nprint(y)',
   'function mk(m) { let r = {f: n => map(k => k + m, 1..n)}\nr }\nlet y = mk(3).f(12)\nprint(y)',
@@ -1100,14 +1294,18 @@ test.each([
   'function app(f, x, y) { f(x, y) }\nprint(app(last, [], reverse(1..11)))',
   // The object can have another function when the program calls it.
   'type Op = object{f: any}\nlet g = Op(f: n => reverse(1..n))\ng.f = n => [n]\nprint(g.f(11))',
-  // One variable holds a list and a view at different times.
-  `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
   // The canonical form of the sum is the range.
   'print((1..11) + 0)',
   // CE-4295: arithmetic that disappears can leave the original view.
   long + 'let a = insert(xs, 1, 5) + 0\nprint(a)',
   long + 'let a = deleteAt(xs, 1) * 1\nprint(a)',
   long + 'let a = xs * 2 > xs\nprint(a)',
+  // One call gives a view that keeps the name of a variable, another does not.
+  'let v = [1,2,3,4,5,6,7,8,9,10,11]\nfunction r(xs) { reverse(xs) }\nlet y = v\n' +
+    'y = r(v)\nprint(y)\ny = r(map(k => k + v[1], v))\nprint(y)',
+  // The stage has `_` in a second formula.
+  'function pr(a, b) { print(a); print(b) }\n1..11 |> pr(reverse(_), _)',
+  'function pr(a, b) { print(a + 1) }\n1..11 |> pr(reverse(_), _)',
   // A view inserted as a single element has its own display rules.
   long + 'let a = insert(xs, 2, reverse(xs))\nprint(a)',
   long + 'let a = replaceAt(xs, 2, insert(xs, 1, 5))\nprint(a)',
@@ -1115,9 +1313,8 @@ test.each([
   'let r = [1..12, 1..3]\nfunction g(i) { append(r[i], 4) }\nprint(g(1))',
   // The program cannot compute the elements.
   'print([1..oo])',
-  // The calls of a function value, or of a pipe stage, are not known.
+  // The calls of a function value are not known.
   'let f = xs => print(xs)\nf(1..11)',
-  'function show(xs) { print(xs) }\n1..11 |> show(_)',
   // Only the value tells whether the pipe gives a list.
   'function f(x) { 7 }\nfunction g(v) { print(v |> f |> f) }\ng(1..11)',
   'function f(x) { 7 }\nfunction g(v) { print(v |> f) }\ng(1..11)',
@@ -1126,8 +1323,6 @@ test.each([
   'function f(x) { 7 }\nfunction g(v) { if true { v |> f } else { 1 } }\nprint(g(1..11))',
   // An effect in the elements of the function result lists the view.
   'function roll(n) { [floor(random()) for i in 1..n] }\nprint(reverse(roll(12)))',
-  // A recursive call with another argument has another result.
-  `function f(xs, n) { if n == 0 { xs } else { f(reverse(xs), n - 1) } }\nprint(f(${literal}, 1))`,
 ])('an undetermined list declines before an effect: %s', (source) => {
   expect(
     compileEpsil('print(1)\n' + source, { structured: true })

@@ -111,6 +111,7 @@ export function listParameters({
 
   function isLoose(n: Node): boolean {
     if (!lists.size) return false;
+    n = pipes.pipedValue(n);
     let result = known.get(n);
     if (result === undefined) {
       result = computeLoose(n);
@@ -219,7 +220,7 @@ export function listParameters({
         else rest.unshift(input);
         addElementCall(name, rest);
       } else {
-        const args = pipes.completed.get(n);
+        const args = pipes.stageArguments(n);
         if (args)
           calls.push({ functions: functionsOf(references.get(stage)), args });
       }

@@ -261,6 +261,18 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): with `let xs = listFrom(1..110)`,
   `print(xs * (0.5 + 1i) / 2)`, a list of complex numbers divided by an integer,
   prints every element, and the interpreter prints only the two ends.
+- structured Epsil program (crafted): with `function show(xs) { print(xs) }`,
+  `show` prints every element of a list, and the interpreter prints only the two
+  ends, for the result of a function `app(f, x) { f(x) }` that the program calls
+  both with `abs` and with a function of its own; of `app(abs, app(abs, 1..110))`;
+  of `12 |> mk(3)` with `function mk(m) { n => map(k => k + m, 1..n) }`; and of
+  `let y = mk(3)(12)` when `mk` assigns `m`. The opposite difference exists for
+  `let y = 1..110 |> abs(_) |> abs`. `show(listFrom(…))` prints every element in
+  both.
+- structured Epsil program (crafted): with
+  `let y = 11..14 |> map(n => map(k => k + 1, map(k => k + 2, 1..14)))` and
+  `let z = y[2]`, `print(z)` prints every element, and the interpreter prints
+  only the two ends. The rows do not use the parameter `n`.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints

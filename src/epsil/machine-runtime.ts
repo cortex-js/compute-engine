@@ -554,9 +554,10 @@ function rangeOf(...args: number[]): unknown[] {
 }
 
 // The arrays that are lazy views in the interpreter because their source is
-// long. `rebuilds` is the number of nested rebuilds (`insert`, `deleteAt`,
-// `replaceAt`) at the start of the view. A view that keeps the name of a
-// variable with a list is `named`: an assignment makes it a list.
+// long, or because the operator always gives a view and another branch of the
+// program gives a list. `rebuilds` is the number of nested rebuilds (`insert`,
+// `deleteAt`, `replaceAt`) at the start of the view. A view that keeps the name
+// of a variable with a list is `named`: an assignment makes it a list.
 const longViews = new WeakMap<
   unknown[],
   { rebuilds: number; named: boolean }
@@ -567,6 +568,12 @@ const longViews = new WeakMap<
 function longCells(x: unknown, named: boolean): unknown {
   if (list(x) && x.length > MAX_SIZE_EAGER_COLLECTION)
     longViews.set(x, { rebuilds: 0, named });
+  return x;
+}
+
+/** Record that an array is a lazy view of any length. */
+function lazyView(x: unknown, named: boolean): unknown {
+  if (list(x)) longViews.set(x, { rebuilds: 0, named });
   return x;
 }
 
@@ -989,7 +996,7 @@ export function machineRuntime(
   }
   /** Call `fn`, and record that its result is a long view. */
   function viewOf(
-    origin: Exclude<Origin, 'cells' | 'added'>,
+    origin: Exclude<Origin, 'cells' | 'added' | 'lazy'>,
     named: boolean,
     fn: (...args: unknown[]) => unknown,
     ...args: unknown[]
@@ -1463,6 +1470,7 @@ export function machineRuntime(
     },
     addTo,
     longCells,
+    lazyView,
     keepsName,
     viewOf,
     listed,

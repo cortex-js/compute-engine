@@ -176,6 +176,21 @@
   same applies to `v + mean(v)`, and to `median`, `variance` and
   `standardDeviation`.
 
+- **A structured compiled program prints a list from a pipe with `_`, a
+  recursive call or a returned function as the interpreter does** (CE-4677).
+  With `function show(xs) { print(xs) }`, `function ls(xs) { map(k => k + 1, xs) }`
+  and a list `v` of the integers from 1 to 11, `show(reverse(v) |> ls(_))` wrote
+  every element in a program compiled with `structured: true`, and now writes
+  `[12,11,10,9,8,...,6,5,4,3,2]`. The same applies to a function that calls
+  itself with `reverse(xs)`, to `let y = mk(3)(12)` with
+  `function mk(m) { n => map(k => k + m, 1..n) }`, and to `app(abs, 1..110)` with
+  `function app(f, x) { f(x) }`. Some programs that did not compile now do:
+  `v |> show(_)`, `print(y)` for that `y`, and `print` of a value that is a list
+  in one branch and a computed list in another, as in
+  `print(if c { reverse(v) } else { v })`. Also, `let y = 1..110 |> abs(_)` holds
+  a list, so `print(y)` now writes every element. The same applies to
+  `let y = f(14)` with `function f(n) { map(k => k + 1, map(k => k + 2, 1..n)) }`.
+
 - **A structured compiled program prints a variable that holds a long list of
   points plus a point as the interpreter does** (CE-4667). With
   `let n = listFrom([(i, i) for i in 1..110])` and `let q = n + (1, 2)`,
