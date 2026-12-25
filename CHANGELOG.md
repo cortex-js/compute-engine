@@ -92,6 +92,11 @@
 
 ### Resolved Issues
 
+- **The quotient of an infinite value multiplied by a variable, and infinity, is
+  `NaN`** (CE-4571). `(oo * x) / oo`, `ln(oo * x) / oo` and `(x + oo) / oo` were
+  `0`, and `(oo * x) / (oo * x)` was `1`, although they have no value for any
+  value of `x`.
+
 - **`Expand` keeps a product of 0 and a constant that is infinite**
   (CE-4569). `Expand(0 * sec(Pi/2))` and `Expand(0 * ln(0))` were `0`, although
   the products have no value, and `Expand(x + 0 * sec(Pi/2))` was `x`. The

@@ -2357,6 +2357,14 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
     // [0, 0] at evaluation rather than collapsing to the scalar 0.
     if (typeMayCarryQuotientShape(op1.type.type))
       return libraryFn(ce, 'Divide', [op1, op2]);
+    // `∞·x` has no known finiteness, because it is `NaN` when `x` is 0, but
+    // it has no finite value: its quotient by `∞` is `NaN` for every `x`.
+    // A constant expression keeps the quotient, because its evaluation can
+    // give an error (`∞·Root(2, 0)`).
+    if (isNeverFinite(op1))
+      return op1.unknowns.length === 0
+        ? libraryFn(ce, 'Divide', [op1, op2])
+        : ce.NaN;
     // A float numerator gives the float `0` (`2.5/∞` is `0.0`): a float
     // operand makes a numeric result a float.
     return isNumber(op1) && !op1.isExact ? asFloat(ce.Zero) : ce.Zero;
@@ -2423,6 +2431,8 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
         return ce.function('Divide', [op1, op2], {
           form: 'structural',
         });
+      // `(∞·x)/(∞·x)` is `∞/∞` or `NaN/NaN` for every `x`
+      if (isNeverFinite(op1)) return ce.NaN;
       return ce.One;
     }
   }
@@ -2847,9 +2857,16 @@ export function div(num: Expression, denom: number | Expression): Expression {
     }
     // An infinite divisor reaches a/∞ = 0 through the Product tail below,
     // which would collapse a shaped numerator the same way — keep it inert
-    // instead ([1,2]/∞ → [0, 0] at evaluation). NaN was handled above.
-    if (!Number.isFinite(denom) && typeMayCarryQuotientShape(num.type.type))
+    // instead ([1,2]/∞ → [0, 0] at evaluation). NaN was handled above. An
+    // invalid numerator is kept too, so that its error is not lost.
+    if (
+      !Number.isFinite(denom) &&
+      (!num.isValid || typeMayCarryQuotientShape(num.type.type))
+    )
       return libraryFn(ce, 'Divide', [num, ce.number(denom)]);
+    // A scalar with no finite value for any value of its variables (`∞·x`),
+    // divided by an infinity, is `NaN`, as in `canonicalDivide`.
+    if (!Number.isFinite(denom) && isNeverFinite(num)) return ce.NaN;
 
     if (isNumber(num)) {
       const n = num.numericValue;
@@ -2921,9 +2938,16 @@ export function div(num: Expression, denom: number | Expression): Expression {
     // An infinite divisor reaches a/∞ = 0 through the Product tail below,
     // which would collapse a shaped numerator the same way — keep it inert
     // instead ([1,2]/∞ → [0, 0] at evaluation). A NaN divisor was handled
-    // above.
-    if (denom.isInfinity && typeMayCarryQuotientShape(num.type.type))
+    // above. An invalid numerator is kept too, so that its error is not lost.
+    if (
+      denom.isInfinity &&
+      (!num.isValid || typeMayCarryQuotientShape(num.type.type))
+    )
       return libraryFn(ce, 'Divide', [num, denom]);
+    // As in the JavaScript-number branch above. A divisor that is infinite
+    // only by the value that it holds now gives no answer here.
+    if (staticallyTrue(denom, (x) => x.isInfinity) && isNeverFinite(num))
+      return ce.NaN;
 
     // ∞/a = ±∞ for a finite and definitely nonzero (a known sign). The Product
     // path below returns NaN for an infinite numerator over a symbolic finite

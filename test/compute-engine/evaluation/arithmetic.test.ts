@@ -516,6 +516,81 @@ describe('MULTIPLY', () => {
     });
   });
 
+  describe('an infinite value times a variable, over infinity (CE-4571)', () => {
+    const c = new ComputeEngine();
+    const oo = 'PositiveInfinity';
+    const infinite: any = ['Multiply', 'x', oo];
+
+    test.each<[string, any]>([
+      ['(∞·x)/∞', ['Divide', infinite, oo]],
+      ['(∞·x)/(2·∞)', ['Divide', infinite, ['Multiply', 2, oo]]],
+      ['ln(∞·x)/∞', ['Divide', ['Ln', infinite], oo]],
+      ['(x + ∞)/∞', ['Divide', ['Add', 'x', oo], oo]],
+      ['∞/∞', ['Divide', oo, oo]],
+      ['(∞·x)/(-∞)', ['Divide', infinite, 'NegativeInfinity']],
+      ['(∞·x)/~∞', ['Divide', infinite, 'ComplexInfinity']],
+      ['((∞·x)/y)/∞', ['Divide', ['Divide', infinite, 'y'], oo]],
+      ['(x/0)/∞', ['Divide', ['Divide', 'x', 0], oo]],
+      ['(∞·x)/(∞·x)', ['Divide', infinite, infinite]],
+    ])('%s = NaN', (_, quotient) => {
+      const q = c.box(quotient);
+      expect(q.evaluate().isNaN).toBe(true);
+      expect(q.N().isNaN).toBe(true);
+      expect(q.simplify().isNaN).toBe(true);
+    });
+
+    test('div() gives NaN too', () => {
+      for (const n of [infinite, ['Ln', infinite], ['Add', 'x', oo]])
+        for (const d of [Infinity, -Infinity, c.box(oo), c.ComplexInfinity])
+          expect(c.box(n as any).div(d).isNaN).toBe(true);
+    });
+
+    test('a divisor that gets the value ∞ later', () => {
+      const e = new ComputeEngine();
+      const q = e.box(['Divide', infinite, 'w']);
+      e.assign('w', e.PositiveInfinity);
+      expect(q.evaluate().isNaN).toBe(true);
+    });
+
+    // The value of the numerator is finite for `x = 2`
+    test.each<[string, any]>([
+      ['x', 'x'],
+      ['1/(∞·x)', ['Divide', 1, infinite]],
+      ['arctan(∞·x)', ['Arctan', infinite]],
+    ])('%s over ∞ is 0', (_, numerator) => {
+      expect(c.box(['Divide', numerator, oo]).evaluate().isSame(0)).toBe(true);
+    });
+
+    test('div() of a value that can be finite, by ∞, is 0', () => {
+      for (const n of ['x', ['Arctan', infinite]])
+        expect(
+          c
+            .box(n as any)
+            .div(c.box(oo))
+            .isSame(0)
+        ).toBe(true);
+    });
+
+    test('a list or a tuple keeps its shape', () => {
+      const list = c.box(['Divide', ['List', infinite, 1], oo]);
+      expect(list.evaluate().toString()).toBe('[NaN,0]');
+      const point = c.box(['Divide', ['Tuple', infinite, 1], oo]);
+      expect(point.evaluate().toString()).toBe('(NaN, 0)');
+    });
+
+    test('an error in the numerator is kept', () => {
+      const q = c.box(['Divide', ['Multiply', oo, "'abc'"], oo]);
+      expect(q.isValid).toBe(false);
+      expect(q.evaluate().operator).toBe('Error');
+      for (const d of [Infinity, c.box(oo)])
+        expect(c.box(['Add', 'x', oo, "'abc'"]).div(d).isValid).toBe(false);
+      // A root of index 0 is an error only when it is evaluated
+      const n: any = ['Multiply', oo, ['Root', 2, 0]];
+      expect(c.box(['Divide', n, n]).evaluate().operator).toBe('Error');
+      expect(c.box(['Divide', n, oo]).evaluate().operator).toBe('Error');
+    });
+  });
+
   describe('0 times a function of an infinite value (CE-4345)', () => {
     const c = new ComputeEngine();
     const pole: any = ['Multiply', 'x', ['Sec', ['Divide', 'Pi', 2]]];
