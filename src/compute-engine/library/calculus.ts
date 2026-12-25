@@ -1190,6 +1190,165 @@ function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
   );
 }
 
+/**
+ * `e` with each constant of the program replaced by its value. A constant
+ * stays a symbol when its value has an effect, holds a free symbol or is a
+ * function, when a value function of the host computes it or a constant that
+ * it reads (the value of a formula does not call one), and when it is a
+ * constant of the library (`Pi`). The names `variables` are not constants:
+ * they are the integration variables.
+ */
+function withConstantValues(
+  ce: ComputeEngine,
+  e: Expression,
+  variables: ReadonlySet<string>
+): Expression {
+  const system = ce.contextStack[0]?.lexicalScope;
+  const isLibraryConstant = (name: string, def: object): boolean => {
+    const library = system?.bindings.get(name);
+    return isValueDef(library) && library.value === def;
+  };
+  const readsValueFunction = (e: Expression, seen: Set<object>): boolean => {
+    if (isFunction(e)) {
+      // A node reached through several operands is read once. Written data
+      // holds no symbol.
+      if (seen.has(e) || e._numericStore !== undefined || e._isLiteralData())
+        return false;
+      seen.add(e);
+      return e.ops.some((op) => readsValueFunction(op, seen));
+    }
+    if (!isSymbol(e)) return false;
+    const def = e.valueDefinition;
+    if (def?.isConstant !== true || seen.has(def)) return false;
+    seen.add(def);
+    if (isLibraryConstant(e.symbol, def)) return false;
+    if (def._hasValueProvider) return true;
+    const stored = def.storedValue;
+    return stored !== undefined && readsValueFunction(stored, seen);
+  };
+  const values = new Map<object, Expression | undefined>();
+  const visit = (
+    s: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression => {
+    if (shadowed?.has(s.symbol)) return s;
+    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    if (def?.isConstant !== true || def._hasValueProvider) return s;
+    if (isLibraryConstant(s.symbol, def)) return s;
+    if (!values.has(def)) {
+      // The value can read another constant that is hidden, in the scope of
+      // its declaration.
+      const value = inFormulaCaller(() => {
+        const stored = def.storedValue;
+        return stored &&
+          !readsValueFunction(stored, new Set()) &&
+          isTransitivelyPure(stored)
+          ? asWrittenList(ce, stored.evaluate())
+          : undefined;
+      });
+      const usable =
+        value !== undefined &&
+        value.isValid &&
+        !isFunction(value, 'Function') &&
+        value.freeVariables.length === 0;
+      values.set(def, usable ? value : undefined);
+    }
+    return values.get(def) ?? s;
+  };
+  return rewriteWithBinders(e, visit, variables);
+}
+
+/** True when a part of the evaluated expression `e` has no finite value:
+ * `NaN`, an infinity, an error, an absent value or a quotient by zero
+ * (`a/0`). The limits of a sum or an integral can be infinite. */
+function hasPartWithoutValue(e: Expression): boolean {
+  const visited = new Set<Expression>();
+  const visit = (node: Expression): boolean => {
+    if (isNumber(node)) return node.isNaN === true || node.isInfinity === true;
+    if (isSymbol(node, 'Missing')) return true;
+    if (!isFunction(node) || visited.has(node)) return false;
+    visited.add(node);
+    if (node.operator === 'Error') return true;
+    if (node.operator === 'Limits') return false;
+    if (node.operator === 'Divide' && node.op2.isSame(0)) return true;
+    return node.ops.some(visit);
+  };
+  return visit(e);
+}
+
+/**
+ * True when `value`, the integral of a formula that keeps the names of the
+ * constants of the program, has no finite value for the values of these
+ * constants. The antiderivative of `x^c` is `x^(c + 1)/(c + 1)`, which is not
+ * the one of `x^(-1)`, so with `const c = -1` the closed form is not the
+ * integral.
+ *
+ * The value is computed in exact arithmetic first: with `const c = 1/3`,
+ * `1 - 3c` is zero, and its approximation can be a small number. `variables`
+ * are the integration variables. The caller hides the values of the
+ * coefficients of the formula: those that are not replaced by a value stay
+ * symbols.
+ */
+function lacksValueAtConstants(
+  ce: ComputeEngine,
+  value: Expression,
+  variables: ReadonlySet<string>
+): boolean {
+  // The evaluation of an integral with no closed form would integrate again:
+  // a number stands for it. Its integrand is checked on its own, since it can
+  // be the closed form of an inner integral.
+  const parts = [value];
+  if (value.has('Integrate'))
+    for (const e of value.getSubexpressions('Integrate'))
+      if (isFunction(e)) parts.push(liftIntegrand(e.op1));
+  return parts.some((e) => {
+    const part = !e.has('Integrate')
+      ? e
+      : rewriteWithBinders(
+          e,
+          (s) => s,
+          undefined,
+          false,
+          undefined,
+          (app) => (app.operator === 'Integrate' ? ce.Pi : undefined)
+        );
+    const written = withConstantValues(ce, part, variables);
+    if (written === part || !isTransitivelyPure(part)) return false;
+    // `arctan(1/c)` at zero is an error as soon as it is written.
+    if (part.isValid && !written.isValid) return true;
+    const exact = written.evaluate();
+    return hasPartWithoutValue(exact) || hasPartWithoutValue(exact.N());
+  });
+}
+
+/**
+ * `value`, the integral of a formula that keeps the names of the constants of
+ * the program, or `again()`, the integral of the formula with the values of
+ * these constants, when `value` has no finite value for them
+ * (`lacksValueAtConstants()`). Each element of a list is an integral of its
+ * own: an element that has a value keeps the names.
+ */
+function withValueAtConstants(
+  value: Expression,
+  lacksValue: (value: Expression) => boolean,
+  again: () => Expression | undefined
+): Expression | undefined {
+  if (!isFunction(value, 'List')) return lacksValue(value) ? again() : value;
+  let list: { value: Expression | undefined } | undefined;
+  const ops: Expression[] = [];
+  for (const [i, op] of value.ops.entries()) {
+    const element = withValueAtConstants(op, lacksValue, () => {
+      list ??= { value: again() };
+      return isFunction(list.value, 'List') && list.value.nops === value.nops
+        ? list.value.ops[i]
+        : undefined;
+    });
+    if (element === undefined) return list?.value;
+    ops.push(element);
+  }
+  return list === undefined ? value : value.engine.function('List', ops);
+}
+
 /** A coefficient in the formula is syntax even if it has a value. A bound
  * can read that same name in the caller, as in Integrate(a*x, (x,0,a)).
  * Read such bounds before hiding assignments for the symbolic pass.
@@ -1200,7 +1359,12 @@ function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
  * variable and the coefficients go into the closed form together: with `x`
  * at `[1, 2]` and `p` at `[10, 100]`, `1/3·p·x^3` is `[10/3, 800/3]`. While
  * `p` is hidden, only the list of `x` is put in, and the call then puts the
- * whole list of `p` in each element. */
+ * whole list of `p` in each element.
+ *
+ * When the closed form has no value for the values of the constants of the
+ * program (`lacksValueAtConstants()`), the integral is computed again with
+ * these values in the integrand: with `const c = -1`, `∫₁² x^c dx` is
+ * `ln(2)`. */
 function withSymbolicIntegrand(
   ops: readonly Expression[],
   numeric: boolean | undefined,
@@ -1220,21 +1384,44 @@ function withSymbolicIntegrand(
     // value of a constant. It is done while the values are hidden, so that a
     // constant with a value function is not computed for an integral outside
     // a call. Applying the closed form at a point reads such a constant.
-    const value = hidden
-      ? withValueShield(
-          ce,
-          hidden,
-          () => {
-            const result = integrate(prepared);
-            return result && expression?.localScope
-              ? rebindVariablesOfResult(ce, result, [
-                  ...(indefiniteIntegralVariables(expression) ?? []),
-                ])
-              : result;
-          },
-          'formula'
-        )
-      : integrate(prepared);
+    const compute = (args: readonly Expression[]) =>
+      withValueShield(
+        ce,
+        hidden!,
+        () => {
+          const result = integrate(args);
+          return result && expression?.localScope
+            ? rebindVariablesOfResult(ce, result, [
+                ...(indefiniteIntegralVariables(expression) ?? []),
+              ])
+            : result;
+        },
+        'formula'
+      );
+    let value = hidden ? compute(prepared) : integrate(prepared);
+    if (hidden && value) {
+      const variables = new Set(
+        prepared
+          .slice(1)
+          .flatMap((l) => sym(isFunction(l, 'Limits') ? l.op1 : l) ?? [])
+      );
+      // The nodes that are built read the value of an operand, which would
+      // compute a constant with a value function.
+      const names = [...hidden, ...variables];
+      const shielded = <T>(fn: () => T): T =>
+        withValueShield(ce, names, fn, 'formula');
+      const [formula, ...rest] = prepared;
+      value = withValueAtConstants(
+        value,
+        (e) => shielded(() => lacksValueAtConstants(ce, e, variables)),
+        () => {
+          const written = shielded(() =>
+            withConstantValues(ce, formula, variables)
+          );
+          return compute([written, ...rest]);
+        }
+      );
+    }
     return (
       value && rebindIntegralResult(ce, value, expression, numeric, coordinate)
     );

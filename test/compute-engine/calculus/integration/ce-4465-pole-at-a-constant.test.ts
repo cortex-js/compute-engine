@@ -195,3 +195,116 @@ describe('CE-4465: A POLE WHOSE POSITION IS A CONSTANT OF THE PROGRAM', () => {
     ce.popScope();
   });
 });
+
+/**
+ * The closed form over the name of a constant (`x^(c + 1)/(c + 1)`) is not the
+ * integral for the values of the constant where it has no value (`c = -1`):
+ * the integral is then that of the program written with the number.
+ */
+describe('CE-4627: A CLOSED FORM WITH NO VALUE AT A CONSTANT OF THE PROGRAM', () => {
+  const written = (value: string, integral: string) =>
+    run(integral.replace(/\bc\b/g, `(${value})`)).toString();
+
+  test.each([
+    // The witnesses of CE-4627, as written.
+    ['1', 'Integrate(Ln(x - c), Limits(x, 1, 2))', '-1'],
+    ['-1', 'Integrate(x^c, Limits(x, 1, 2))', 'ln(2)'],
+    ['3', 'Integrate(1/(x - c)^2, Limits(x, 3, 5))', '+oo'],
+    ['2', 'Integrate(1/x^c, Limits(x, -1, 1))', '+oo'],
+    // Reversed bounds, an infinite bound, a list bound, a list integrand.
+    ['-1', 'Integrate(x^c, Limits(x, 2, 1))', '-ln(2)'],
+    ['1', 'Integrate(x^(-c), Limits(x, 1, +oo))', '+oo'],
+    ['-1', 'Integrate(x^c, Limits(x, 1, [2, 3]))', '[ln(2),ln(3)]'],
+    ['-1', 'Integrate([x^c, x], Limits(x, 1, 2))', '[ln(2),3/2]'],
+    ['Pi - Pi - 1', 'Integrate(x^c, Limits(x, 1, 2))', 'ln(2)'],
+    // The zero of the denominator is exact, and not zero in `N()`.
+    ['1/3', 'Integrate(x^(-3*c), Limits(x, 1, 2))', 'ln(2)'],
+    // The closed form is an error (`arctan(1/c)`), or a frequency is zero.
+    ['0', 'Integrate(1/(x^2 + c^2), Limits(x, 1, 2))', '1/2'],
+    ['0', 'Integrate(Sin(c*x), Limits(x, 0, 1))', '0'],
+    // A coefficient with no value: the closed form was `a/0 - a/0`.
+    ['-1', 'Integrate(a*x^c, Limits(x, 1, 2))', 'a * ln(2)'],
+    // Several limits.
+    ['-1', 'Integrate(x^c*y, Limits(x, 1, 2), Limits(y, 0, 1))', '1/2 * ln(2)'],
+    [
+      '-1',
+      'Integrate(Integrate(x^c*y, Limits(x, 1, 2)), Limits(y, 0, 1))',
+      '1/2 * ln(2)',
+    ],
+    // An integral with no bounds.
+    ['-1', 'Integrate(x^c, x)', 'ln(|x|)'],
+    ['[1, -1]', 'Integrate(x^c, x)', '[1/2 * x^2,ln(|x|)]'],
+    // A term with no closed form: the other term was `x^0/0`.
+    ['-1', 'Integrate(x^c + Sin(Sin(x)), x)', 'int(sin(sin(x)) dx) + ln(|x|)'],
+    // One element of a constant list.
+    ['[-1, 2]', 'Integrate(x^(c[1]), Limits(x, 1, 2))', 'ln(2)'],
+  ])('const c = %s; %s', (value, integral, expected) => {
+    expect(run(`const c = ${value}\n${integral}`).toString()).toBe(expected);
+    expect(written(value, integral)).toBe(expected);
+  });
+
+  test('a constant that another constant or a local constant gives', () => {
+    const integral = 'Integrate(x^d, Limits(x, 1, 2))';
+    expect(run(`const c = 1\nconst d = -c\n${integral}`).toString()).toBe(
+      'ln(2)'
+    );
+    expect(
+      run(`function f(k) {\n  const d = k\n  ${integral}\n}\nf(-1)`).toString()
+    ).toBe('ln(2)');
+  });
+
+  test('a closed form that has a value keeps the name of the constant', () => {
+    const e = run('const c = 2\nIntegrate(x^c, Limits(x, 0, 1))');
+    expect(e.symbols).toContain('c');
+    expect(e.N().re).toBeCloseTo(1 / 3, 12);
+  });
+
+  test('an element of a list that has a value keeps the name', () => {
+    expect(
+      run('const c = 2\nIntegrate([c*x, 1/x^2], Limits(x, 0, 1))').toString()
+    ).toBe('[1/2 * c,+oo]');
+    expect(
+      run('const c = -1\nIntegrate([c*x, x^c], Limits(x, 1, 2))').toString()
+    ).toBe('[3/2 * c,ln(2)]');
+  });
+
+  test('a value function of the host is not called', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('k', {
+      isConstant: true,
+      type: 'real',
+      value: () => {
+        calls += 1;
+        return ce.number(2);
+      },
+    });
+    ce.declare('c', { isConstant: true, value: -1 });
+    const integral = ['Integrate', ['Multiply', 'k', ['Power', 'x', 'c']], 'x'];
+    const e = ce.box(integral as any);
+    calls = 0;
+    ce.precision = 50;
+    expect(e.evaluate().toString()).toBe('k * ln(|x|)');
+    expect(calls).toBe(0);
+    // Nor for a constant that reads it.
+    ce.declare('d', { isConstant: true, value: ce.symbol('k') });
+    const alias = ce.box(['Integrate', ['Multiply', 'd', 'x'], 'x'] as any);
+    calls = 0;
+    ce.precision = 60;
+    expect(alias.evaluate().symbols).toContain('d');
+    expect(calls).toBe(0);
+  });
+
+  test('the value of a variable is not read', () => {
+    // The closed form has no value at `b = 1`, but it has one at `c = 2`.
+    const e = run(
+      'const c = 2\nlet b = 1\nIntegrate(c*Ln(x - b), Limits(x, 1, 2))'
+    );
+    expect(e.symbols).toEqual(expect.arrayContaining(['b', 'c']));
+    // Nor is the value of the integration variable outside the integral.
+    for (const kind of ['let', 'const'])
+      expect(
+        run(`const c = 2\n${kind} x = 0\nIntegrate(x^(-c), x)`).symbols
+      ).toContain('c');
+  });
+});

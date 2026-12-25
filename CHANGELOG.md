@@ -72,6 +72,14 @@
 
 ### Resolved Issues
 
+- **An integral that reads a constant of the program has a value when the closed
+  form with the name of the constant has none** (CE-4627). With `const c = -1`,
+  `Integrate(x^c, Limits(x, 1, 2))` gave `-1 / (1 + c) + 2^(1 + c) / (1 + c)`,
+  whose value is `~oo`, and is now `ln(2)`, as with the number `-1`. With
+  `const c = 1`, `Integrate(Ln(x - c), Limits(x, 1, 2))` gave a formula with the
+  value `NaN`, and is now `-1`. `Integrate(x^c, x)` is `ln(|x|)` for `c = -1`. An
+  integral whose closed form has a value still keeps the name of the constant.
+
 - **Arithmetic or a function such as `abs` on a filtered list whose condition
   changes a variable computes each element once** (CE-4819). With a function `t`
   that adds 1 to a counter and gives the counter,
