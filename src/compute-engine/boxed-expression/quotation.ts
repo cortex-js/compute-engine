@@ -21,6 +21,7 @@ import {
   pointVariableNames,
 } from './binding-sites.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
+import { isFunctionSymbolName } from './implicit-variable-rule.js';
 import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
@@ -555,6 +556,98 @@ export function writesOwnVariable(formula: Expression): boolean {
     (isFunction(formula, 'List') || isFunction(formula, 'Tuple')) &&
     formula.ops.some(writesOwnVariable)
   );
+}
+
+/** True when `formula` is a function given without its variable: a literal, a
+ * list or a tuple of literals (`writesOwnVariable()`), the name of a function,
+ * or the call `f()` that the canonical form of `D(f)` holds. */
+function isFunctionWithoutVariable(formula: Expression): boolean {
+  return (
+    isFunction(formula, 'Function') ||
+    writesOwnVariable(formula) ||
+    (isSymbol(formula) &&
+      isFunctionSymbolName(formula.engine, formula.symbol)) ||
+    (isFunction(formula) && formula.nops === 0)
+  );
+}
+
+/** True when `expr` is, or contains, a derivative, a series or an integral of
+ * a function with no variable written (`D(j => a*j)`, `2*integrate(f)`), and
+ * has no free name outside of it.
+ *
+ * Such a formula stays unevaluated and its free names are coefficients, so an
+ * application of `expr` must keep its argument. With a free name outside of
+ * the formula, `expr` is a shorthand function of that name:
+ * `x^2 + D(j => 2*j)` applied to 3 is `9 + D(j => 2*j)`.
+ *
+ * A formula in a collection that is an operand of another operator is not
+ * counted: `Length([D(j => 2*j)])` is 1. */
+export function isFormulaWithoutVariable(expr: Expression): boolean {
+  let found = false;
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  // Each node to read, whether a formula in it is counted, and the names that
+  // the literals and the calculus operators around it bind.
+  const stack: [Expression, boolean, ReadonlySet<string>][] = [
+    [expr, true, new Set()],
+  ];
+  while (stack.length > 0) {
+    const [node, counted, bound] = stack.pop()!;
+    if (isSymbol(node) && !bound.has(node.symbol)) names.add(node.symbol);
+    if (isDictionary(node)) {
+      if (!seen.has(node))
+        for (const x of node.values) stack.push([x, counted, bound]);
+      seen.add(node);
+      continue;
+    }
+    if (!isFunction(node)) continue;
+    if (seen.has(node)) continue;
+    if (
+      node.nops > 0 &&
+      (isLibraryOperator(node, 'D') ||
+        isLibraryOperator(node, 'Series') ||
+        isLibraryOperator(node, 'Integrate'))
+    ) {
+      if (node.nops === 1 && isFunctionWithoutVariable(node.op1))
+        found ||= counted;
+      else {
+        seen.add(node);
+        const written = node.ops
+          .slice(1)
+          .map((x) => (isFunction(x, 'Limits') ? x.op1 : x));
+        const inner = new Set(bound);
+        for (const x of written) if (isSymbol(x)) inner.add(x.symbol);
+        stack.push([node.op1, counted, inner]);
+        for (const x of node.ops.slice(1))
+          if (isFunction(x, 'Limits'))
+            for (const limit of x.ops.slice(1))
+              stack.push([limit, false, bound]);
+          else if (!isSymbol(x)) stack.push([x, false, bound]);
+      }
+      continue;
+    }
+    if (node.operator === 'Function') {
+      seen.add(node);
+      const params = node.ops.slice(1).flatMap(functionLiteralParameterNames);
+      stack.push([node.op1, counted, new Set([...bound, ...params])]);
+      continue;
+    }
+    seen.add(node);
+    const isCollection = node.operator === 'List' || node.operator === 'Tuple';
+    for (const x of node.ops)
+      stack.push([
+        x,
+        counted &&
+          (isCollection ||
+            !(
+              isFunction(x, 'List') ||
+              isFunction(x, 'Tuple') ||
+              isDictionary(x)
+            )),
+        bound,
+      ]);
+  }
+  return found && !expr.unknowns.some((name) => names.has(name));
 }
 
 /** True for a prepared formula whose variable is written and bound by the

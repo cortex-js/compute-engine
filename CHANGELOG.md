@@ -66,6 +66,15 @@
 
 ### Resolved Issues
 
+- **A derivative, a series or an integral of a function with no variable written
+  keeps the argument it is applied to** (CE-4759). `D(j => 2*j^2)(3)` was
+  `D((j) => 2j^2)`, without the 3, and `D(j => a*j)(3)` was `D((j) => 3j)`, with
+  the 3 in place of `a`. They now stay `Apply(D((j) => 2j^2), 3)` and
+  `Apply(D((j) => a * j), 3)`. The same applies to `integrate(j => a*j)(3)`, to
+  the name of a function (`integrate(f)(3)`) and to an expression such as
+  `(2*D(j => a*j))(3)`. Write the variable to get a value:
+  `D(j => 2*j^2, j)(3)` is `12`.
+
 - **A calculus operator and `solve` read the value of a constant in a called
   function when the value contains the variable** (CE-4691). With `const k = x` and
   `h(z) = z + k`, `D(h(x), x)` was `1` and is now `2`, and

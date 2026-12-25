@@ -576,7 +576,13 @@ curried function). The unknowns of such a callee are not read as the
 parameters of a shorthand function literal, which would make the answer change
 when `g` gets a value (`isHeldCallee()` in `function-utils.ts`; user decision
 2026-10-09). A callee with a known type that is not a function still uses the
-shorthand: `Apply(x + 1, 2)` is `3`.
+shorthand: `Apply(x + 1, 2)` is `3`. One exception: a `D`, a `Series`
+or an `Integrate` of a function with no variable written is held too, alone or
+in an expression with no other free name. It stays unevaluated and its free
+names are coefficients, so `D(j ↦ a·j)(3)` and `(2·D(j ↦ a·j))(3)` keep the `a`
+and the 3. An expression with a free name outside of the `D` is a shorthand
+function of its names: `(x² + D(j ↦ 2j))(3)` is `9 + D(j ↦ 2j)`
+(`isFormulaWithoutVariable()` in `quotation.ts`).
 
 `subs()` replaces only the free occurrences of a name: a name that a binder
 binds (the index of a `Sum`, a parameter of a `Function`, a local of a `Block`)

@@ -29,6 +29,7 @@ import {
   preserveConstruction,
   quotationArgument,
   rewriteQuotedOperand,
+  isFormulaWithoutVariable,
 } from './boxed-expression/quotation.js';
 import {
   activeQuotationOperands,
@@ -984,7 +985,7 @@ export function canonicalFunctionLiteral(
       !explicitBlock &&
       isFunction(body) &&
       body.nops === 1 &&
-      (isHeldCallee(body.op1) || denotesFunction(body.op1))
+      (isHeldCallee(body.op1, options?.liftedBody) || denotesFunction(body.op1))
     )
       return written.canonical;
     // A slot name (`_`, `_1`…`_9`) is never a parameter here: the body has
@@ -3328,7 +3329,15 @@ function denotesFunction(e: Expression | undefined | null): boolean {
  * application stays `Apply(g(f), x)` and evaluates once the callee has a
  * value (GitHub issue #426).
  *
- * The shorthand literal keeps every callee of a KNOWN non-function type:
+ * A derivative, a series or an integral of a function with no variable written
+ * (`D(j ↦ a·j)`), alone or in an expression with no other free name, is held
+ * too: its free names are coefficients. Read as a shorthand literal,
+ * `D(j ↦ a·j)` applied to 3 would put 3 in place of `a`, and `D(j ↦ 2j)`
+ * applied to 3 would lose the 3 (`isFormulaWithoutVariable()`). This does not
+ * apply to a lifted body (`liftedBody`: the operand of `Limit` or `ND`), which
+ * is a formula in its variable and not a callee.
+ *
+ * The shorthand literal keeps every other callee of a KNOWN non-function type:
  * `Apply(x + 1, 2)` is `3` because `x + 1` is a `number`, and `Apply(3, 5)`
  * is `3`. A body with a wildcard (`_`, `_1`…) is a shorthand literal
  * whatever its type. A `Block` is never a callee: it is the body of a
@@ -3338,12 +3347,16 @@ function denotesFunction(e: Expression | undefined | null): boolean {
  * `canonicalFunctionLiteral` (on the canonical body, since a raw operand of
  * a lazy operator reads `unknown` whatever it is).
  */
-function isHeldCallee(e: Expression | undefined | null): boolean {
+function isHeldCallee(
+  e: Expression | undefined | null,
+  liftedBody = false
+): boolean {
+  if (!isFunction(e) && !isDictionary(e)) return false;
   return (
-    isFunction(e) &&
     e.operator !== 'Function' &&
     e.operator !== 'Block' &&
-    e.type.isUnknown &&
+    ((isFunction(e) && e.type.isUnknown) ||
+      (!liftedBody && isFormulaWithoutVariable(e))) &&
     freeAnonymousSlots(e).size === 0
   );
 }
