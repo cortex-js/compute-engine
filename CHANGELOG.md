@@ -104,6 +104,16 @@
   same applies to `v + mean(v)`, and to `median`, `variance` and
   `standardDeviation`.
 
+- **A structured compiled program prints a variable that holds a long list of
+  points plus a point as the interpreter does** (CE-4667). With
+  `let n = listFrom([(i, i) for i in 1..110])` and `let q = n + (1, 2)`,
+  `print(q)` wrote every point in a program compiled with `structured: true`,
+  and now writes `[(2, 3),(3, 4),...,(110, 111),(111, 112)]`, with the first and
+  the last five points. The same applies to `2 * (n + (1, 2))`, to the right side
+  of `+=`, and to a sum in a function that receives the list. Not fixed: a
+  subtraction, as in `let q = n - (1, 2)`, and a sum in a function that a
+  variable holds, still write every point.
+
 - **A structured compiled program prints a sum or a product of three or more
   terms of a long range as the interpreter does** (CE-4659). With
   `let ys = 1..110`, `print(ys + ys^2 + 3)` wrote every element in a program

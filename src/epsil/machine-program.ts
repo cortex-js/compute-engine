@@ -12,6 +12,7 @@ import {
 import { integerLiteral } from './machine-kernels.js';
 import { parameterName, valueOperands } from './machine-errors.js';
 import { initializer } from './machine-facts.js';
+import type { NameTest } from './machine-previews.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
@@ -752,10 +753,16 @@ export function lowerMachineProgram(
   }
 
   /** Whether a long view keeps the name of a variable that holds a list. */
-  function named(names: boolean | readonly Node[], env: Scope): string {
-    return typeof names === 'boolean'
-      ? String(names)
-      : names.map((x) => 'R.isList(' + expr(x, env) + ')').join('||');
+  function named(tests: boolean | readonly NameTest[], env: Scope): string {
+    if (typeof tests === 'boolean') return String(tests);
+    return tests
+      .map(({ names, test }) => {
+        const values = names.map((x) => expr(x, env)).join(',');
+        return test === 'list'
+          ? 'R.isList(' + values + ')'
+          : 'R.keepsName(' + quote(test) + ',' + values + ')';
+      })
+      .join('||');
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {

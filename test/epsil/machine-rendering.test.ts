@@ -549,6 +549,103 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4667: the interpreter computes each term of a sum that has a point, so a
+// term that is only a name gives a view with no name. An assignment keeps it.
+const pointLists =
+  'let n = listFrom([(i, i) for i in 1..110])\n' +
+  'let m = listFrom([(i, 2 * i) for i in 1..110])\nlet p = (1, 2)\n';
+test('a variable that holds points plus one point prints its two ends', () => {
+  const text =
+    '[(2, 3),(3, 4),(4, 5),(5, 6),(6, 7),...,' +
+    '(107, 108),(108, 109),(109, 110),(110, 111),(111, 112)]';
+  expect(
+    printed(
+      'let n = listFrom([(i, i) for i in 1..110])\nlet q = n + (1, 2)\n' +
+        'print(q)\n42'
+    )
+  ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
+});
+
+// Whether each line shows only the two ends of its list.
+test.each<[string, boolean[]]>([
+  ...[
+    '(1, 2) + n',
+    'n + p * 2',
+    '2 * (n + p)',
+    '-(n + p)',
+    'n + m + p',
+    'n + (m + p)',
+    'n + n[1]',
+    'reverse(n) + p',
+    'insert(n, 1, p) + p',
+    '-(-n) + p',
+    '(if length(n) > 2 { n } else { m }) + p',
+  ].map((x): [string, boolean[]] => ['let q = ' + x + '\nprint(q)', [true]]),
+  // The value of another term can keep the name.
+  ...[
+    'n * 2',
+    'n + m',
+    'n * 2 + p',
+    'p - n',
+    'n - m + p',
+    'map(x => x * 2, n) + p',
+    '(n * 2 + p) * 2',
+  ].map((x): [string, boolean[]] => ['let q = ' + x + '\nprint(q)', [false]]),
+  ...['m + p', '(1, 2) + m', 'm + p * 2', '2 * (m + p)', '-(m + p)'].map(
+    (x): [string, boolean[]] => ['let t = n\nt += ' + x + '\nprint(t)', [true]]
+  ),
+  ['let t = n\nt += m * 2 + p\nprint(t)', [false]],
+  ['let t = n\nfor i in 1..3 { t = t + p }\nprint(t)', [true]],
+  // The argument can keep a name.
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(n * 2)\nf(reverse(n))',
+    [true, false, true],
+  ],
+  ['function f(z) { let w = z * 2 + p\nprint(w) }\nf(n)', [false]],
+  ['function g(z) { z * 2 }\nlet w = g(n) + p\nprint(w)', [false]],
+  // The runtime has no record of these views, unless a call passes them.
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(reverse(n * 2))\nf(map(x => x * 2, n))',
+    [true, false, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(map(x => x * 2, n))\nf(n * 2)',
+    [false, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(n |> map(x => x * 2))',
+    [true, false],
+  ],
+  [
+    'function g(y) { y * 2 }\nfunction f(z) { let w = z + p\nprint(w) }\nf(g(n))',
+    [false],
+  ],
+  [
+    'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z, d - 1) } }\n' +
+      'f(n, 1)\nf(n * 2, 1)',
+    [true, true, false, false],
+  ],
+  // A recursive call can pass a sum that reads the parameter.
+  [
+    'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z + p, d - 1) } }\n' +
+      'f(n, 1)\nf(n * 2, 1)\nf(map(x => x * 2, n), 1)',
+    [true, true, false, false, false, false],
+  ],
+  // The calls of the function are not known.
+  ['let g = z => { let w = z + p\nprint(w) }\ng(n * 2)', [false]],
+  ['function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n * 2)', [false]],
+  // The argument can be a point.
+  [
+    'function f(z: list<tuple<number, number>>, v: any) { let w = z + v\n' +
+      'print(w) }\nf(n, p)\nf(n, m)',
+    [true, false],
+  ],
+])('points plus a point print as in the interpreter: %s', (source, isShort) => {
+  const { interpreted, compiled } = printed(pointLists + source + '\n42');
+  expect(interpreted.map((x) => x.includes('...'))).toEqual(isShort);
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
 test('a parameter with no type maps over the long list it receives', () => {
   const compared = '[false,false,false,true,true,...,true,true,true,true,true]';

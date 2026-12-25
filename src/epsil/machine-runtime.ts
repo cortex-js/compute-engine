@@ -570,6 +570,13 @@ function longCells(x: unknown, named: boolean): unknown {
   return x;
 }
 
+/** Whether a sum keeps the name of a variable that is one of its terms, when
+ * the types of the terms `xs` are not known (`NameTest`). */
+function keepsName(test: 'view' | 'sum', ...xs: unknown[]): boolean {
+  if (test === 'sum' && !xs.some(isTuple)) return xs.some(list);
+  return xs.some((x) => list(x) && longViews.get(x)?.named);
+}
+
 /** The lengths of a list of numbers, or of rows of equal lengths, that the
  * interpreter holds in memory. A number has none. */
 function lengths(x: unknown): number[] | undefined {
@@ -1456,6 +1463,7 @@ export function machineRuntime(
     },
     addTo,
     longCells,
+    keepsName,
     viewOf,
     listed,
     stored,

@@ -52,10 +52,19 @@ type View = {
 export type Origin =
   'cells' | 'mapped' | 'numbers' | 'parts' | 'rebuilt' | 'windows' | 'added';
 
+/** A test that the runtime makes on the values of some names:
+ * - `list`: one of them is a list;
+ * - `view`: one of them is a long view that keeps the name of a variable;
+ * - `sum`: `view` when one of them is a point, and `list` when none is. */
+export type NameTest = {
+  names: readonly Node[];
+  test: 'list' | 'view' | 'sum';
+};
+
 /** `named` tells whether the view keeps the name of a variable that holds a
- * list, so that an assignment lists it. It holds the variables to test at run
- * time when their types are not known. */
-type LongOrigin = { origin: Origin; named: boolean | readonly Node[] };
+ * list, so that an assignment lists it. When that is not known, it holds the
+ * tests to make at run time: the view keeps a name when one of them passes. */
+type LongOrigin = { origin: Origin; named: boolean | readonly NameTest[] };
 
 /** The views of a value, from the outside in: the rows of
  * `[[j for j in 1..9] for i in 1..9]` are views in a view. A value with no
@@ -291,6 +300,10 @@ export function planPreviews({
   const longOrigins = new Map<Node, LongOrigin>();
   const readsOperand = new Set<Node>();
   const lists = new Map<Node, 'listed' | 'stored'>();
+  /** The parameters whose arguments `nameKeepsName()` reads. */
+  const followed = new Set<number>();
+  /** The parameters that can receive a view with no record at run time. */
+  const unrecorded = new Set<number>();
   const active = new Map<
     Node,
     {
@@ -1153,23 +1166,151 @@ export function planPreviews({
    * of a variable. The interpreter replaces a scalar with its value, and
    * computes the operand of a function that gives a list. When the type of a
    * variable is not known, it can hold a scalar or a list: the result is the
-   * variables to test. */
+   * tests to make. */
   function keepsName(n: Node, env: Environment): LongOrigin['named'] {
     if (isScalarValue(n)) return false;
     const head = operator(n);
     if (!head) {
       if (!readsVariable(n)) return false;
       const type = typeOf(n);
-      return type === undefined || type === 'unknown' || type === 'any'
-        ? [n]
-        : true;
+      return isUnknown(type) ? [{ names: [n], test: 'list' }] : true;
     }
     const views = valueOf(n, env);
     if (views?.length === 0) return false;
     if (!isLibrary(n)) return views?.[0].reads === true || readsVariable(n);
-    return mapsCells(n, head)
-      ? anyKeepsName(operands(n), env)
-      : readsVariable(n);
+    return mapsCells(n, head) ? operandsKeepName(n, env) : readsVariable(n);
+  }
+
+  function isUnknown(type: Type | undefined): boolean {
+    return type === undefined || type === 'unknown' || type === 'any';
+  }
+
+  /** The terms of a sum, as the canonical form of the sum holds them: it
+   * merges the inner sums, and a subtraction changes the sign of each term of
+   * its second operand. A minus sign before a sum keeps the sum. */
+  function termsOf(
+    n: Node,
+    negated = false
+  ): readonly { node: Node; negated: boolean }[] {
+    const [a, b] = operands(n);
+    if (isLibrary(n))
+      switch (operator(n)) {
+        case 'Add':
+          return operands(n).flatMap((x) => termsOf(x, negated));
+        case 'Subtract':
+          return [...termsOf(a, negated), ...termsOf(b, !negated)];
+        case 'Negate':
+          if (negated) return termsOf(a);
+          if (operator(a) === 'Negate' && isLibrary(a))
+            return termsOf(operands(a)[0]);
+      }
+    return [{ node: n, negated }];
+  }
+
+  function isSum(n: Node): boolean {
+    return isLibrary(n) && ['Add', 'Subtract'].includes(operator(n));
+  }
+
+  /** Whether a term of a sum is a point. */
+  function hasPoint(terms: readonly { node: Node }[]): boolean {
+    return terms.some(({ node }) => {
+      const type = typeOf(node);
+      if (type === undefined || type === 'never') return false;
+      return !isUnknown(type) && isSubtype(type, 'tuple');
+    });
+  }
+
+  /** Whether the lazy result of the operator `n`, which maps over its
+   * operands, keeps the name of a variable. The interpreter maps over the
+   * operands as they are written, but it computes each term of a sum that has a
+   * point: a term that is only a name is then a list with no name. */
+  function operandsKeepName(n: Node, env: Environment): LongOrigin['named'] {
+    if (!isSum(n)) return anyKeepsName(operands(n), env);
+    const terms = termsOf(n);
+    const names = terms
+      .filter((x) => !x.negated && !operator(x.node) && readsVariable(x.node))
+      .map((x) => x.node);
+    if (hasPoint(terms))
+      return anyOf(
+        terms.map(({ node, negated }) =>
+          negated ? keepsName(node, env) : valueKeepsName(node, env)
+        )
+      );
+    // A name with no known type can hold a point.
+    const kept = anyOf(names.map((x) => valueKeepsName(x, env)));
+    const isRecorded =
+      kept === false || (kept !== true && kept.every((x) => x.test === 'view'));
+    if (
+      names.length > 1 &&
+      isRecorded &&
+      names.some((x) => isUnknown(typeOf(x)))
+    )
+      return anyOf([
+        [{ names, test: 'sum' }],
+        ...terms
+          .filter((x) => !names.includes(x.node))
+          .map((x) => keepsName(x.node, env)),
+      ]);
+    return anyKeepsName(operands(n), env);
+  }
+
+  /** Whether the value of a term keeps the name of a variable. An assignment
+   * lists a view that keeps one, so only a parameter can hold such a view. */
+  function valueKeepsName(n: Node, env: Environment): LongOrigin['named'] {
+    if (isScalarValue(n)) return false;
+    if (!operator(n)) return nameKeepsName(n, env);
+    const views = valueOf(n, env);
+    if (views?.length) return views[0].reads ?? keepsName(n, env);
+    // With no known type, the value of an arithmetic operator or of a call can
+    // be a view of points.
+    if (
+      typeOf(n) !== undefined ||
+      (isLibrary(n) && !mathHeads.has(operator(n)))
+    )
+      return views ? false : keepsName(n, env);
+    return isLibrary(n) ? operandsKeepName(n, env) : readsVariable(n);
+  }
+
+  /** `valueKeepsName()` for a name. */
+  function nameKeepsName(n: Node, env: Environment): LongOrigin['named'] {
+    const index = references.get(n);
+    if (index === undefined || bindings[index].form !== 'parameter')
+      return false;
+    if (unrecorded.has(index)) return keepsName(n, env);
+    // The argument of a recursive call can read the parameter.
+    if (followed.has(index)) return [{ names: [n], test: 'view' }];
+    const values = bindings[index].mutable ? undefined : received(index);
+    if (fuel-- <= 0 || !values?.length) return keepsName(n, env);
+    followed.add(index);
+    const kept = values.map(({ node }) => argumentKeepsName(node));
+    followed.delete(index);
+    if (kept.includes(undefined)) {
+      // The arguments that read the parameter must not use the test either.
+      unrecorded.add(index);
+      for (const { node } of values) argumentKeepsName(node);
+      return keepsName(n, env);
+    }
+    if (kept.every((x) => x === kept[0]) && kept[0] !== 'recorded')
+      return kept[0] === true;
+    // Only some calls pass a view that keeps a name. The runtime must have a
+    // record of each one.
+    for (const [i, { node }] of values.entries())
+      if (kept[i] === true && !valueOf(node, EMPTY)?.[0]?.long)
+        longOrigins.set(node, { origin: 'cells', named: true });
+    return [{ names: [n], test: 'view' }];
+  }
+
+  /** Whether an argument keeps the name of a variable: `'recorded'` when only
+   * the runtime knows, and undefined when it does not know either. */
+  function argumentKeepsName(n: Node): boolean | 'recorded' | undefined {
+    const kept = valueKeepsName(n, EMPTY);
+    if (!operator(n) || kept === false) {
+      if (typeof kept === 'boolean') return kept;
+      return kept.every((x) => x.test === 'view') ? 'recorded' : undefined;
+    }
+    const view = valueOf(n, EMPTY)?.[0];
+    if (!view) return;
+    return kept === true ? true : view.long ? 'recorded' : undefined;
   }
 
   function isScalarValue(n: Node): boolean {
@@ -1182,7 +1323,10 @@ export function planPreviews({
     args: readonly Node[],
     env: Environment
   ): LongOrigin['named'] {
-    const kept = args.map((x) => keepsName(x, env));
+    return anyOf(args.map((x) => keepsName(x, env)));
+  }
+
+  function anyOf(kept: readonly LongOrigin['named'][]): LongOrigin['named'] {
     if (kept.includes(true)) return true;
     const tested = kept.flatMap((x) => (typeof x === 'boolean' ? [] : x));
     return tested.length > 0 && tested;
@@ -1251,10 +1395,12 @@ export function planPreviews({
       // The interpreter computes the arithmetic of a list of numbers at once.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
-      // Arithmetic on a list of points is a view.
+      // Arithmetic on a list of points is a view. When the type of the list is
+      // not known, a point in the sum tells that it holds points.
       const hasNumbers =
-        element === undefined ||
-        (isScalar(element) && !isSubtype(element, 'tuple'));
+        element === undefined
+          ? !(isSum(n) && hasPoint(termsOf(n)))
+          : isScalar(element) && !isSubtype(element, 'tuple');
       // With `v` of no known type, `v / mean(v)` is a `broadcastable<number>`:
       // only the run time knows whether its elements are numbers or rows.
       const isTested =
@@ -1281,7 +1427,11 @@ export function planPreviews({
           origin = isTested ? 'numbers' : 'mapped';
       }
     }
-    const named = isResultOfFunction(n) || anyKeepsName(args, env);
+    const named =
+      isResultOfFunction(n) ||
+      (operator(n) === head
+        ? operandsKeepName(n, env)
+        : anyKeepsName(args, env));
     const reads = typeof named === 'boolean' ? named : undefined;
     return longView(n, origin, reads, named);
   }
