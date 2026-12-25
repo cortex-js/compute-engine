@@ -327,6 +327,90 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
     }
   );
 
+  // The reduction of a restricted list, written in place or held by the name
+  // `L`, is absent where the condition fails (CE-4499).
+  test.each<[MathJsonExpression, number]>([
+    [['Product', ['Add', restricted, 1]], 6],
+    [['Sum', ['Multiply', 2, 'L']], 6],
+    [['Sum', 'L'], 3],
+    [['Product', 'L'], 2],
+    [['Product', ['Rest', 'L']], 2],
+    [['Reduce', 'L', 'Add', 0], 3],
+    [['Fold', 'Add', 0, ['Multiply', 2, 'L']], 6],
+  ])('%j is Missing when the condition is false', async (json, present) => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const engine = () => {
+        const ce = new ComputeEngine();
+        ce.assign('L', ce.box(restricted));
+        return ce;
+      };
+      const ce = engine();
+      const value = await ce.box(json)[route]();
+      expect(value.json).toEqual(['If', ['Less', 0, 'x'], present, 'Missing']);
+      ce.assign('x', -1);
+      expect((await value[route]()).json).toEqual('Missing');
+      ce.assign('x', 1);
+      expect((await value[route]()).json).toEqual(present);
+
+      const assigned = engine();
+      assigned.assign('x', -1);
+      expect((await assigned.box(json)[route]()).json).toEqual('Missing');
+    }
+  });
+
+  test('a list of conditions restricts the cells, not the collection', async () => {
+    const masked: MathJsonExpression = ['If', 'B', ['List', 1, 2]];
+    for (const route of ['evaluate', 'evaluateAsync'] as const)
+      for (const json of [
+        ['Sum', masked],
+        ['Product', masked],
+        ['Sum', 'L'],
+        ['Reduce', 'L', 'Add', 0],
+      ] as MathJsonExpression[]) {
+        const ce = new ComputeEngine();
+        ce.declare('B', 'list<boolean>');
+        ce.assign('L', ce.box(masked));
+        const value = await ce.box(json)[route]();
+        expect(value.json).toEqual(json);
+        ce.assign('B', ce.box(['List', 'True', 'False']));
+        expect((await value[route]()).json).toEqual('NaN');
+      }
+  });
+
+  test('the product of an infinite list held by a name stays unevaluated', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const ce = new ComputeEngine();
+      const infinite: MathJsonExpression = ['Range', 1, 'PositiveInfinity'];
+      ce.assign('L', ce.box(['If', ['Greater', 'x', 0], infinite]));
+      expect((await ce.box(['Product', 'L'])[route]()).json).toEqual([
+        'If',
+        ['Less', 0, 'x'],
+        ['Reduce', infinite, 'Multiply', 1],
+        'Missing',
+      ]);
+      ce.assign('x', 1);
+      const product = await ce.box(['Product', 'L'])[route]();
+      expect(product.json).toEqual(['Product', 'L']);
+    }
+  });
+
+  test('the sum of a restricted list evaluates an impure element once', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('Tick', {
+        signature: '() -> integer',
+        pure: false,
+        evaluate: () => ce.number(++calls),
+      });
+      ce.assign('x', 1);
+      const list: MathJsonExpression = ['List', ['Tick'], 10];
+      const sum = ce.box(['Sum', ['If', ['Greater', 'x', 0], list]]);
+      expect((await sum[route]()).json).toEqual(11);
+      expect(calls).toBe(1);
+    }
+  });
+
   // Known differences. A test here fails when the two values become equal:
   // move its expression to the tests above.
   test.failing.each<[string, MathJsonExpression]>([

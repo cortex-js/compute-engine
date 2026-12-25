@@ -565,6 +565,7 @@ import {
 import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
   isElementwiseWhich,
+  isListCondition,
   isRestriction,
   restrictionParts,
 } from '../boxed-expression/conditional-value.js';
@@ -9079,6 +9080,110 @@ function withAbsentableOperandResolvedAsync(
     const resolved = absentableOperandReplaced(ops, x);
     return awaited && resolved === ops ? [x] : resolved;
   });
+}
+
+/**
+ * The value of `Sum(xs)` or `Product(xs)` (no indexing set) over a restricted
+ * collection `If(c, xs)` whose condition is not decided: the reduction of
+ * `xs` under the condition, with `Missing` as the value where the condition
+ * fails. `Sum(If(c, [1, 2]))` is `If(c, 3, Missing)`. The reduction of the
+ * restricted cells, `If(c, 3)`, would be `NaN` there (a restricted number is
+ * `NaN`), where the sum of an absent collection is `Missing`. A list of
+ * conditions restricts each cell, not the collection, so it is not lifted.
+ *
+ * The result is `undefined` when `operand` is not a restriction, and otherwise
+ * the value of the reduction (`value`), or the operand to continue with
+ * (`operand`) when its condition is decided.
+ *
+ * The reduction of `xs` is made in its canonical form: a product of an
+ * infinite collection is then a `Reduce`, which stays unevaluated, where the
+ * handler of `Product` would fold its elements without end.
+ */
+function restrictedReduction(
+  operator: 'Sum' | 'Product',
+  operand: Expression,
+  numericApproximation: boolean | undefined
+): RestrictedReduction | undefined {
+  if (!isRestriction(operand)) return undefined;
+  const value = operand.evaluate();
+  const held = wholeRestriction(value);
+  if (held === undefined) return decidedRestriction(operator, operand, value);
+  const ce = operand.engine;
+  return {
+    value: ce
+      ._fn('If', [
+        held.condition,
+        ce.function(operator, [held.value]).evaluate({ numericApproximation }),
+        ce.Missing,
+      ])
+      .evaluate(),
+  };
+}
+
+type RestrictedReduction = { value: Expression } | { operand: Expression };
+
+/**
+ * The answer of `restrictedReduction` for a restriction `operand` whose
+ * condition is decided, with the value `value`. The value is kept when a
+ * second evaluation of the operand would repeat an effect: the operand is not
+ * pure, or it applies an operator with only an `evaluateAsync` handler.
+ */
+function decidedRestriction(
+  operator: 'Sum' | 'Product',
+  operand: Expression,
+  value: Expression
+): RestrictedReduction {
+  if (operand.isPure && !hasAsyncOnlyApplication(operand)) return { operand };
+  if (isAbsentScalarSymbol(value)) return { value: operand.engine.Missing };
+  const refusal = errorValue(value, { operator, index: 1 });
+  return refusal !== undefined ? { value: refusal } : { operand: value };
+}
+
+/** The parts of `x` when it is a collection restricted as a whole. */
+function wholeRestriction(
+  x: Expression
+): { value: Expression; condition: Expression } | undefined {
+  const parts = restrictionParts(x);
+  return parts?.value.isCollection && !isListCondition(parts.condition)
+    ? parts
+    : undefined;
+}
+
+/**
+ * `restrictedReduction` for the asynchronous handlers of `Sum` and
+ * `Product`. As for `withAbsentableOperandResolvedAsync`, the caller awaits
+ * only the promise.
+ */
+function restrictedReductionAsync(
+  operator: 'Sum' | 'Product',
+  operand: Expression,
+  options: EvaluateHandlerOptions
+): Promise<RestrictedReduction> | undefined {
+  if (!isRestriction(operand)) return undefined;
+  const ce = operand.engine;
+  const exact = awaitedOperandOptions(options, { numericApproximation: false });
+  return (async () => {
+    const value = await operand.evaluateAsync(exact);
+    const held = wholeRestriction(value);
+    // Each step after an `await` runs in the context of this evaluation.
+    if (held !== undefined) {
+      const reduced = await ce.withEvaluationContext(exact, () =>
+        ce
+          .function(operator, [held.value])
+          .evaluateAsync(awaitedOperandOptions(options))
+      );
+      return {
+        value: await ce.withEvaluationContext(exact, () =>
+          ce
+            ._fn('If', [held.condition, reduced, ce.Missing])
+            .evaluateAsync(exact)
+        ),
+      };
+    }
+    return ce.withEvaluationContext(exact, () =>
+      decidedRestriction(operator, operand, value)
+    );
+  })();
 }
 
 /**
@@ -18026,6 +18131,18 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1) {
           const refusal = heldTupleReduction(ops[0]);
           if (refusal !== undefined) return refusal;
+          const restricted = restrictedReduction(
+            'Product',
+            ops[0],
+            options.numericApproximation
+          );
+          if (restricted !== undefined) {
+            if ('value' in restricted) return restricted.value;
+            ops = [restricted.operand];
+          }
+          // The fold below would walk an infinite collection without end.
+          if (ops[0].isCollection && ops[0].isFiniteCollection === false)
+            return undefined;
         }
         // EL-4 (revised): see the matching comment in `Sum.evaluate` — an
         // infinite domain stays symbolic under exact evaluate (`.N()` owns
@@ -18211,6 +18328,19 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1) {
           const refusal = heldTupleReduction(ops[0]);
           if (refusal !== undefined) return refusal;
+          const pendingReduction = restrictedReductionAsync(
+            'Product',
+            ops[0],
+            options
+          );
+          if (pendingReduction !== undefined) {
+            const reduced = await pendingReduction;
+            if ('value' in reduced) return reduced.value;
+            ops = [reduced.operand];
+          }
+          // As in the synchronous handler.
+          if (ops[0].isCollection && ops[0].isFiniteCollection === false)
+            return undefined;
         }
         const numeric = options.numericApproximation;
         // A clause with no bounds runs over 1..+∞, as in the synchronous
@@ -18511,24 +18641,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const refusal = heldTupleReduction(first);
           if (refusal !== undefined) return refusal;
         }
-        // A restricted list whose condition is not decided, `[1, 2]{c}`, is
-        // summed under its condition, with `Missing` as the value where the
-        // condition fails: `If(c, 3, Missing)`. The sum of its restricted
-        // cells, `If(c, 3)`, would give `NaN` there (a restricted number is
-        // `NaN`), where a fresh evaluation gives `Missing`, the sum of an
-        // absent collection.
-        if (rest.length === 0 && first !== undefined && isRestriction(first)) {
-          const held = restrictionParts(first.evaluate());
-          if (held !== undefined && held.value.isCollection)
-            return engine
-              ._fn('If', [
-                held.condition,
-                engine
-                  ._fn('Sum', [held.value])
-                  .evaluate({ numericApproximation }),
-                engine.Missing,
-              ])
-              .evaluate();
+        if (rest.length === 0 && first !== undefined) {
+          const restricted = restrictedReduction(
+            'Sum',
+            first,
+            numericApproximation
+          );
+          if (restricted !== undefined) {
+            if ('value' in restricted) return restricted.value;
+            first = restricted.operand;
+          }
         }
         // A view over a source that is not a collection value yet
         // (`Rest(g(3))`) is not known to be finite before it is evaluated:
@@ -18806,40 +18928,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const refusal = heldTupleReduction(first);
           if (refusal !== undefined) return refusal;
         }
-        // A restricted list whose condition is not decided is summed under its
-        // condition, with `Missing` as its else branch: as in the synchronous
-        // handler.
-        if (rest.length === 0 && first !== undefined && isRestriction(first)) {
-          const exact = awaitedOperandOptions(options, {
-            numericApproximation: false,
-          });
-          const awaited = hasAsyncOnlyApplication(first);
-          const value = await first.evaluateAsync(exact);
-          const held = restrictionParts(value);
-          // Each step after an `await` runs in the context of this evaluation.
-          const pendingSum = engine.withEvaluationContext(exact, () =>
-            held?.value.isCollection
-              ? engine
-                  ._fn('Sum', [held.value])
-                  .evaluateAsync(awaitedOperandOptions(options))
-              : undefined
-          );
-          if (held !== undefined && pendingSum !== undefined) {
-            const sum = await pendingSum;
-            return engine.withEvaluationContext(exact, () =>
-              engine
-                ._fn('If', [held.condition, sum, engine.Missing])
-                .evaluateAsync(exact)
-            );
-          }
-          // The condition was decided. The value is kept, so that a handler
-          // that is only asynchronous does not run again.
-          if (awaited) {
-            if (isAbsentScalarSymbol(value)) return engine.Missing;
-            const refusal = errorValue(value, { operator: 'Sum', index: 1 });
-            if (refusal !== undefined) return refusal;
-            first = value;
-          }
+        const pendingReduction =
+          rest.length === 0 && first !== undefined
+            ? restrictedReductionAsync('Sum', first, options)
+            : undefined;
+        if (pendingReduction !== undefined) {
+          const reduced = await pendingReduction;
+          if ('value' in reduced) return reduced.value;
+          first = reduced.operand;
         }
         // A view over a source that is not a collection value yet: as in the
         // synchronous handler. (CE-97.1)

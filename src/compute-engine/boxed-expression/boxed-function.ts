@@ -379,6 +379,7 @@ import {
 } from './type-guards.js';
 import {
   isElementwiseWhich,
+  isListCondition,
   isRestriction,
   mayHoldRestriction,
   restrictionParts,
@@ -26145,6 +26146,7 @@ function resolveAbsentableLazyOperands(
   if (positions.length === 0) return undefined;
   return settleAbsentableLazyOperands(
     operator,
+    def,
     ops,
     positions,
     positions.map((i) => evaluate(ops[i]))
@@ -26163,7 +26165,7 @@ async function resolveAbsentableLazyOperandsAsync(
   if (positions.length === 0) return undefined;
   const values: Expression[] = [];
   for (const i of positions) values.push(await evaluate(ops[i]));
-  return settleAbsentableLazyOperands(operator, ops, positions, values);
+  return settleAbsentableLazyOperands(operator, def, ops, positions, values);
 }
 
 /** The positions of the operands `resolveAbsentableLazyOperands` evaluates:
@@ -26204,9 +26206,17 @@ const AWAITED_RESTRICTIONS = new WeakSet<Expression>();
  * replaced by its value all the same, so that the handler does not run a
  * second time. The value can still hold such an application (in an arm that is
  * not selected yet), so an operand that is already such a value is not
- * replaced again (`AWAITED_RESTRICTIONS`). */
+ * replaced again (`AWAITED_RESTRICTIONS`).
+ *
+ * An operand that holds its restriction in the value of a symbol (`L`,
+ * `Rest(L)` with `L` assigned `If(c, xs)`) is replaced by its value too, at a
+ * position where the operator threads a restriction: `Reduce(L, Add, 0)` is
+ * then `If(c, sum, Missing)`, as over the restriction written in place. The
+ * lift of the condition (step 4c) does not see a restriction through a name.
+ * A list of conditions restricts each cell, so it is not lifted. */
 function settleAbsentableLazyOperands(
   operator: string,
+  def: BoxedOperatorDefinition,
   ops: ReadonlyArray<Expression>,
   positions: ReadonlyArray<number>,
   values: ReadonlyArray<Expression>
@@ -26223,8 +26233,10 @@ function settleAbsentableLazyOperands(
   positions.forEach((i, k) => {
     const held =
       isRestriction(values[k]) &&
-      hasAsyncOnlyApplication(ops[i]) &&
-      !AWAITED_RESTRICTIONS.has(ops[i]);
+      ((hasAsyncOnlyApplication(ops[i]) && !AWAITED_RESTRICTIONS.has(ops[i])) ||
+        (def.threadsConditionalsAt(i) &&
+          !mayHoldRestriction(ops[i]) &&
+          !isListCondition(restrictionParts(values[k])?.condition)));
     if (held) AWAITED_RESTRICTIONS.add(values[k]);
     const value = held ? values[k] : settledAbsentableValue(values[k]);
     if (value === undefined) return;

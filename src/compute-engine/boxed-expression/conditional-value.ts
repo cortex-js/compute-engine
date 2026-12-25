@@ -369,6 +369,45 @@ export function mayHoldRestriction(
 }
 
 /**
+ * `mayHoldRestriction()`, or a restriction in the value of a symbol of
+ * `expr`: with `L` assigned `If(c, [1, 2])`, `L` and `2L` can be absent as a
+ * whole, although neither holds an `If` as written.
+ *
+ * In the value of a symbol, only a restriction counts, not a read
+ * (`ABSENT_READS`): the caller evaluates the operand, and a lazy view held by
+ * a name often reads its source with `At`. A collection constructor and a
+ * comprehension are present, whatever their elements are.
+ */
+export function mayHoldRestrictionInValue(expr: Expression): boolean {
+  if (mayHoldRestriction(expr)) return true;
+  // The names already walked: the values of two symbols can name each other.
+  const names = new Set<string>();
+  const nodes = new Set<Expression>();
+  const visit = (x: Expression): boolean => {
+    if (isSymbol(x)) {
+      if (names.has(x.symbol)) return false;
+      names.add(x.symbol);
+      const value = x.value;
+      if (value === undefined || value === x) return false;
+      return visit(value);
+    }
+    if (!isFunction(x) || nodes.has(x)) return false;
+    nodes.add(x);
+    if (isRestriction(x)) return true;
+    const h = x.operator;
+    if (
+      CONSTRUCTORS.has(h) ||
+      DISCHARGES.has(h) ||
+      h === 'Function' ||
+      h === 'Comprehension'
+    )
+      return false;
+    return x.ops.some(visit);
+  };
+  return visit(expr);
+}
+
+/**
  * Whether the evaluated value `expr`, which has no free variables, can still
  * be absent: it is, or it holds, an element read that stopped at the
  * iteration limit, or a restriction that is not decided.

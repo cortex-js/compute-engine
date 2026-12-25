@@ -92,6 +92,20 @@
 
 ### Resolved Issues
 
+- **The product of a list under a condition, and the sum or product of a name that
+  holds such a list, are `Missing` when the condition becomes false** (CE-4499).
+  With `L` assigned `If(x > 0, [1, 2])`, `Sum(L)` evaluated to `If(0 < x, 3)`,
+  which is `NaN` after `x := -1`; it is now `If(0 < x, 3, Missing)`. With `x := -1`
+  first, `Sum(L)` was `NaN` and `Product(L)` stayed unevaluated; both are now
+  `Missing`. `Product(If(x > 0, [1, 2]) + 1)`, `Sum(2L)`, `Reduce(L, Add, 0)`,
+  `Filter(L, f)` and `Scan(L, Add)` are corrected in the same way. A list
+  restricted by a list of conditions that has no value yet, `Sum(If(B, [1, 2]))`,
+  stays unevaluated: it was `If(B, 3, Missing)`, which gave `[3, Missing]` when `B`
+  became `[True, False]`, and it is now `NaN` there.
+  `Product(L)` over an endless list, `L` assigned `If(x > 0, 1..oo)`, did not return
+  and now stays unevaluated. `Sum(If(x > 0, [f(), 10]))` with `x > 0` true calls a
+  function `f` with an effect once, not twice.
+
 - **A record, a typed array and an object hold the elements of a computed list, and
   not the call that computes it** (CE-4485), as a tuple does. With
   `type R = record{v: list<number>}`, `print(R([k^2 for k in 1..3]))` printed
