@@ -195,13 +195,19 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     );
   });
 
-  // The point `t` would go below the parameter `t` of the literal: the call
-  // declines, and stays as it is.
+  // The point `t` goes below the parameter `t` of the literal, which gets
+  // another name.
   test('a point that a binder around the derivative would capture', () => {
-    const { value } = run(
+    const { ce, value } = run(
       'let g = (s) => if u > 0 { (t) => D(s^2, s) } else { 0 }; g(t)'
     );
-    expect(String(value)).toBe('g(t)');
+    expect(String(value)).toBe(
+      'If(0 < u, {("t_1") => ((s) => D(s^2, s))|_(t)}, {0})'
+    );
+    ce.assign('u', 1);
+    expect(String(ce.function('Apply', [value.evaluate(), 4]).evaluate())).toBe(
+      '2t'
+    );
   });
 
   test('a closure in the value', () => {

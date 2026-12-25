@@ -5799,6 +5799,9 @@ export function snapshotRunVariables(
         if (ownVariables.has(name)) return overScopeWithoutFormulas(held);
       return next;
     };
+    // True when a derivative below the operator `e` is taken at an argument of
+    // the call that names a variable of `e`.
+    let readsArgument = false;
     const renamed = atCapturingPoint(
       e,
       shadowed,
@@ -5814,11 +5817,24 @@ export function snapshotRunVariables(
       callerNames,
       {
         copied: (before, after) => renamedFrom.set(after, before),
-        pointValuesOf: holdsFormula
-          ? undefined
-          : (node, here) => pointValues(node, here).map(([, , held]) => held),
+        // A name in the argument of a call is the variable of the operator, and
+        // a name in the value of a local variable is not.
+        pointValuesOf: (node, here) => {
+          const values: Expression[] = [];
+          for (const [def, , held] of pointValues(node, here)) {
+            if (!holdsFormula || !isFunctionLiteralParameter(def))
+              values.push(held);
+            else
+              for (const name of freeNamesOf(held))
+                if (ownVariables.has(name)) readsArgument = true;
+          }
+          return values;
+        },
       }
     );
+    // The new name of the variable is right for the local variable only: the
+    // call declines, and is computed when the condition is decided.
+    if (renamed !== undefined && readsArgument) throw new UnavoidableCapture();
     if (renamed !== undefined) {
       const inHeldCopyAround = inHeldCopy;
       inHeldCopy = stateAt(e) === 'held';
@@ -6791,14 +6807,7 @@ function calculusAtArgument(
     if (shadowed?.has(name) === true) continue;
     // An assignment has saved the variable: it is no longer the one of the program.
     if (savedVariable(written.localScope?.parent, name) !== undefined) continue;
-    const sub = subs.find(
-      ([binding, param]) =>
-        param === name &&
-        binding !== undefined &&
-        // A pending formula has no scope yet. Its surrounding binders
-        // have already been checked against the shadowed names above.
-        (pendingFormula(written) || isParameterAround(written, name, binding))
-    );
+    const sub = pointSub(written, name, subs);
     if (sub === undefined) {
       // The replacement renamed the variable of the node, so that it does not
       // capture a name of a value. The node is taken at the old name. When a
@@ -6871,6 +6880,41 @@ function calculusAtArgument(
   );
   if (app.operator === 'D') points.set(result, { node, params, values });
   return result;
+}
+
+/** The substitution of `subs` for the parameter that the variable `name` of the
+ * calculus node `written` denotes. No binder around the node binds `name`. */
+function pointSub(
+  written: Expression,
+  name: string,
+  subs: ReadonlyArray<ParameterSub>
+): ParameterSub | undefined {
+  return subs.find(
+    ([binding, param]) =>
+      param === name &&
+      binding !== undefined &&
+      // A pending formula has no scope yet: the names that the binders around it
+      // bind are the only ones to exclude.
+      (pendingFormula(written) || isParameterAround(written, name, binding))
+  );
+}
+
+/** Whether `calculusAtArgument()` takes the calculus node `written` at the value
+ * of one of `subs`. `shadowed` holds the names bound around the node. */
+function isTakenAtValue(
+  written: Expression,
+  subs: ReadonlyArray<ParameterSub>,
+  shadowed: ReadonlySet<string> | undefined
+): boolean {
+  if (!isFunction(written)) return false;
+  for (const name of argumentVariables(written, written.op1) ?? [])
+    if (
+      shadowed?.has(name) !== true &&
+      savedVariable(written.localScope?.parent, name) === undefined &&
+      pointSub(written, name, subs) !== undefined
+    )
+      return true;
+  return false;
 }
 
 /**
@@ -7890,7 +7934,17 @@ function bindingKeyedSubs(
     expr,
     substituted,
     binds,
-    kept
+    kept,
+    (app, capturing, shadowed) => {
+      if (!isCalculusNodeWithVariable(app)) return false;
+      const written = writtenNode(app);
+      return (
+        kept?.has(app) !== true &&
+        kept?.has(written) !== true &&
+        isReadAtParameters(app, written) &&
+        isTakenAtValue(written, capturing, shadowed)
+      );
+    }
   );
   const renamedFrom = new Map<Expression, Expression>();
   const renamedNodes = new Set<Expression>();
@@ -7935,6 +7989,12 @@ function bindingKeyedSubs(
     }
     return node;
   };
+  // Whether the value of the calculus node `app` is read at the values of the
+  // parameters that are its variables. `written` is the node before every rename.
+  const isReadAtParameters = (app: Expression, written: Expression) => {
+    const state = stateOf(written);
+    return state === 'held' || (state === 'evaluated' && app.operator === 'D');
+  };
   const visitCall = (
     app: Expression,
     ops: ReadonlyArray<Expression>,
@@ -7958,9 +8018,7 @@ function bindingKeyedSubs(
     if (isCalculusNodeWithVariable(app)) {
       const written = writtenNode(app);
       if (kept?.has(app) || kept?.has(written)) return undefined;
-      const state = stateOf(written);
-      const atParameters =
-        state === 'held' || (state === 'evaluated' && app.operator === 'D');
+      const atParameters = isReadAtParameters(app, written);
       // A renamed variable needs its point in every state.
       if (!atParameters && written === app) return undefined;
       return calculusAtArgument(
@@ -9051,6 +9109,12 @@ function parameterSubVisitors(subs: ReadonlyArray<ParameterSub>): {
  * substitution replaces. Every other binder is kept as it is, with its
  * identity, so a value with no capture prints as before.
  *
+ * A derivative whose variable is the parameter counts as an occurrence too
+ * (`isAtValue`): the substitution takes it at the value (`calculusAtArgument()`),
+ * which puts the value below the binder. With `t` replaced by `s`,
+ * `Sum(s·D(t^3, t), s = 1..3)` is
+ * `Sum(s_1·EvaluateAt(t ↦ D(t^3, t), s), s_1 = 1..3)`.
+ *
  * The free names of the values and the names used in `expr` are computed
  * only when the walk reaches a binder, and once per substitution.
  *
@@ -9065,7 +9129,8 @@ function captureAvoidingBinderVisitor(
   expr: Expression,
   subs: ReadonlyArray<ParameterSub>,
   binds: (node: Expression, names: readonly string[]) => readonly string[],
-  kept?: ReadonlySet<Expression>
+  kept?: ReadonlySet<Expression>,
+  isAtValue?: IsAtValue
 ):
   | ((
       node: Expression,
@@ -9138,8 +9203,18 @@ function captureAvoidingBinderVisitor(
           shadowed?.has(sub[1]) !== true &&
           !isIdentity(sub, name)
       );
+      if (capturing.length === 0) return false;
       return (
-        capturing.length > 0 &&
+        (isAtValue !== undefined &&
+          capturesAtValue(
+            node,
+            capturing,
+            shadowed,
+            binds,
+            name,
+            mathematical,
+            isAtValue
+          )) ||
         substitutesIn(node, capturing, shadowed, binds, name, mathematical)
       );
     };
@@ -9170,6 +9245,87 @@ function captureAvoidingBinderVisitor(
       ? undefined
       : renameIntegrandParameters(renamed, names, used, chosen);
   };
+}
+
+/** Whether the substitution takes the calculus node `app`, below binders that
+ * bind the names `shadowed`, at the value of one of `subs`. */
+type IsAtValue = (
+  app: Expression,
+  subs: ReadonlyArray<ParameterSub>,
+  shadowed: ReadonlySet<string> | undefined
+) => boolean;
+
+/**
+ * True when the substitution of `subs` takes a calculus node below the binder
+ * `node` at a value (`isAtValue`), where the name `capture` is bound.
+ *
+ * Throws `UnavoidableCapture` when the calculus node is taken at the argument of
+ * a call, or reads one, and a calculus operator whose variable is `capture` is
+ * around it, `node` or an operator below it: the name in the argument is that
+ * variable. A
+ * rename of `node` also renames the variable of the operator below it, so with
+ * `c` replaced by `s`, `Sum(Integrate(s·D(c^3, c), s), s = 1..3)` would read
+ * the `s` of the argument as a constant. A variable that an assignment saves
+ * (`overSavedValues()`), and that is not a parameter, holds a name of the caller.
+ */
+function capturesAtValue(
+  node: Expression,
+  subs: ReadonlyArray<ParameterSub>,
+  shadowed: ReadonlySet<string> | undefined,
+  binds: (node: Expression, names: readonly string[]) => readonly string[],
+  capture: string,
+  mathematical: boolean,
+  isAtValue: IsAtValue
+): boolean {
+  const args = subs.filter(
+    ([binding, , , , saved]) =>
+      saved === undefined || isFunctionLiteralParameter(binding)
+  );
+  let found = false;
+  const atArgument = new Set<Expression>();
+  const inFormula = new Set<Expression>();
+  const addNodes = (e: Expression): void => {
+    if (!isFunction(e) || inFormula.has(e)) return;
+    inFormula.add(e);
+    e.ops.forEach(addNodes);
+  };
+  rewriteWithBinders(
+    node,
+    (sym) => sym,
+    shadowed,
+    false,
+    undefined,
+    (app, _ops, here) => {
+      if (here?.has(capture) !== true || !isAtValue(app, subs, here))
+        return undefined;
+      found = true;
+      if (
+        args.length > 0 &&
+        (isAtValue(app, args, here) || substitutesIn(app, args, here, binds))
+      )
+        atArgument.add(app);
+      return undefined;
+    },
+    (inner) => {
+      if (
+        inner !== node &&
+        args.length > 0 &&
+        isFunction(inner) &&
+        isFormulaHead(inner.operator) &&
+        isLibraryOperator(inner, inner.operator) &&
+        (boundVariableNames(inner).includes(capture) ||
+          boundVariableNames(inner.op1).includes(capture) ||
+          formulaVariableNames(inner.operator, inner.ops).has(capture))
+      )
+        inner.ops.forEach(addNodes);
+      return undefined;
+    },
+    binds
+  );
+  // Compared after the walk, which visits a shared node once.
+  for (const app of atArgument)
+    if (mathematical || inFormula.has(app)) throw new UnavoidableCapture();
+  return found;
 }
 
 /** True when the substitution of `subs` in `node`, under the names

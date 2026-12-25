@@ -85,6 +85,29 @@
 
 ### Resolved Issues
 
+- **An endless list that is stored keeps the value of a variable that a derivative
+  inside a sum or an integral reads, also when the index has a name of the value**
+  (CE-4451). With
+  `function g(c) { let t = c; let L = map(j => sum(D(t^3, t)*s, (s, 1, 3)), 1..oo); t = 9; L[1] }`,
+  `g(s)` was `1458`, the value at the later `9`, and is now `18s^2`. The same
+  applies to a product, a comprehension, a function or a block with a local of that
+  name. A call whose `if` is not decided, such as `f(s)` with
+  `function f(c) { if q > 0 { sum(D(c^3, c)*s, (s, 1, 3)) } else { 0 } }`, was
+  not computed and now gives the `if`. Not fixed: a stored list still reads the
+  later value in a derivative inside `solve` or `argmax`, and in a derivative in a
+  parameter of the function inside an integral, a limit or another derivative
+  whose variable is in the argument.
+
+- **An `if` that is not decided keeps the value of a local variable in a derivative
+  inside an integral or another derivative** (CE-4451). With
+  `function g(c) { let t = c; if q > 0 { D(D(t^3, t)*s, s) } else { 0 } }`,
+  `g(s + 1)` was `3(s + 1)^2 + 6s^2 + 6s` once `q` is 1, and is now `3(s + 1)^2`,
+  the value with no `if`.
+
+- **An integral computes a derivative at a point in its integrand** (CE-4451).
+  `integrate(EvaluateAt(t => D(t^3*s, t), u), s)` was not computed and is now
+  `3/2 * s^2 * u^2`.
+
 - **A derivative that a `hold` function has computed keeps its value when another
   function assigns the variable that the `bind` parameter stands for** (CE-4447).
   With

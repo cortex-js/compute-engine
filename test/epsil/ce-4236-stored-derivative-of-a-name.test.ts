@@ -158,3 +158,192 @@ print(p(t))`)
     ).toEqual(['1', '4t', '2t']);
   });
 });
+
+describe('CE-4451: a derivative below a binder that has a name of the value', () => {
+  test('the witness', () => {
+    expect(
+      printed(`function g(c) { let t = c; let L = map(j => sum(D(t^3, t)*s, (s, 1, 3)), 1..oo); t = 9; L[1] }
+print(g(s))
+function h(c) { let t = c; let L = map(j => integrate(D(t^3, t)*s, s), 1..oo); t = 9; L[1] }
+print(h(s + 1))`)
+    ).toEqual(['18s^2', '3/2 * s^2 * (s + 1)^2']);
+  });
+
+  test('the same values when no list is stored', () => {
+    expect(
+      printed(`function g(c) { let t = c; sum(D(t^3, t)*s, (s, 1, 3)) }
+print(g(s))
+function h(c) { let t = c; integrate(D(t^3, t)*s, s) }
+print(h(s + 1))`)
+    ).toEqual(['18s^2', '3/2 * s^2 * (s + 1)^2']);
+  });
+
+  test.each([
+    ['product(D(t^3, t)*s, (s, 1, 3))', 's', '162s^6'],
+    ['sum(integrate(t^3, t)*s, (s, 1, 3))', 's', '3/2 * s^4'],
+    ['sum(series(t^2, t)*s, (s, 1, 3))', 's', '6s^2'],
+    ['sum(D(D(s*t^3, t), t), (s, 1, 3))', 's', '36s'],
+    ['sum(sum(D(t^3, t)*s*r, (s, 1, 3)), (r, 1, 2))', 's + r', '54(r + s)^2'],
+    ['sum(D(t^3, t)*s_1*s, (s, 1, 3))', 's', '18s_1 * s^2'],
+    ['map(s => D(t^3, t)*s, [1, 2])', 's', '[3s^2,6s^2]'],
+    ['[D(t^3, t)*s for s in 1..3]', 's', '[3s^2,6s^2,9s^2]'],
+    ['do { let s = 2; D(t^3, t)*s }', 's', '6s^2'],
+    ['integrate(D(t^3, t)*s, (s, 0, 1))', 's + 1', '3/2 * (s + 1)^2'],
+    ['limit(D(t^3, t)*s, s, 2)', 's + 1', '6(s + 1)^2'],
+    ['D(D(t^3, t)*s, s)', 's + 1', '3(s + 1)^2'],
+  ])('%s with t = %s', (body, argument, expected) => {
+    expect(stored(body, argument)).toEqual([expected]);
+  });
+
+  test('the index of the list, and a parameter', () => {
+    expect(stored('D(t^3, t)*j', 'j', 'L[2]')).toEqual(['6j^2']);
+    expect(
+      printed(`function g(t) { let L = map(j => sum(D(t^3, t)*s, (s, 1, 3)), 1..oo); t = 9; L[1] }
+print(g(s))`)
+    ).toEqual(['18s^2']);
+  });
+
+  // The name in the argument of a call is the variable of the operator.
+  test('a parameter below a calculus operator is read in its variable', () => {
+    expect(
+      printed(`function g(t) { let L = map(j => integrate(D(t^3, t)*s, s), 1..oo); L[1] }
+print(g(s + 1))
+function h(t) { integrate(D(t^3, t)*s, s) }
+print(h(s + 1))`)
+    ).toEqual(['3/4 * (s + 1)^4 - (s + 1)^3', '3/4 * (s + 1)^4 - (s + 1)^3']);
+  });
+
+  test('an index that is also a variable of the derivative', () => {
+    expect(
+      printed(`function g(c) { z => sum(c*D(c^3*s, c, s), (s, 1, 3)) }
+print(g(s)(1))
+function h(c) { let L = map(j => sum(c*D(c^3*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }
+print(h(s))`)
+    ).toEqual(['9s^3', '9s^3']);
+  });
+
+  test.each(['', 't = 9;'])(
+    'a derivative in a local variable that also reads a parameter; %s',
+    (later) => {
+      const body = 'integrate(D(t^2*c^3, t)*s, s)';
+      expect(
+        printed(`function g(c) { let t = c + 1; let L = map(j => ${body}, 1..oo); ${later} L[1] }
+function h(c) { let t = c + 1; ${body} }
+print(simplify(g(s) - h(s)))
+print(h(s))`)
+      ).toEqual(['0', '2/5 * (s + 1) * s^5']);
+    }
+  );
+
+  // A name in the value of a local variable is not the variable of the operator,
+  // and a name in the argument of a call is.
+  test.each([
+    ['integrate(D(t^3, t)*s, s)', '3/2 * s^2 * (s + 1)^2'],
+    ['integrate(D(t^3, t)*s, (s, 0, 1))', '3/2 * (s + 1)^2'],
+    ['D(D(t^3, t)*s, s)', '3(s + 1)^2'],
+  ])('a local variable in an undecided branch: %s', (body, expected) => {
+    for (const code of [
+      `let r = if q > 0 { ${body} } else { 0 }; t = 9; r`,
+      `if q > 0 { ${body} } else { 0 }`,
+    ]) {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(
+        ce,
+        `function g(c) { let t = c; ${code} }\ng(s + 1)`
+      );
+      ce.assign('q', 1);
+      expect(value!.evaluate().toString()).toBe(expected);
+    }
+  });
+
+  test.each([
+    'let r = if q > 0 { BODY } else { 0 }; r',
+    'if q > 0 { BODY } else { 0 }',
+  ])('a local variable and a parameter in one integral: %s', (code) => {
+    const body = 'integrate(D(t^3, t)*D(c^2, c)*s, s)';
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `function g(c) { let t = c; ${code.replace('BODY', body)} }\ng(s + 1)`
+    );
+    ce.assign('q', 1);
+    expect(value!.evaluate().subs({ s: 2 }).N().toString()).toBe('252');
+  });
+
+  test('a parameter in an undecided branch that is stored', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `function g(t) { let r = if q > 0 { integrate(D(t^3, t)*s, s) } else { 0 }; t = 9; r }
+g(s + 1)`
+    );
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe('3/4 * (s + 1)^4 - (s + 1)^3');
+  });
+
+  test('the integral of a derivative at a point', () => {
+    expect(
+      printed(`print(integrate(EvaluateAt(t => D(t^3*s, t), u), s))
+print(integrate(EvaluateAt(t => D(t^3*s, t), u), (s, 0, 1)))`)
+    ).toEqual(['3/2 * s^2 * u^2', '3/2 * u^2']);
+  });
+
+  test('a derivative at a point that is not taken draws no random number', () => {
+    const next = (body: string) =>
+      printed(`print(withRandomSeed(7, [${body}, random()])[2])`);
+    expect(
+      next(
+        'integrate(if false { EvaluateAt(t => D(t^2, t), random()) } else { x }, x)'
+      )
+    ).toEqual(next('0'));
+  });
+
+  test('an unresolved derivative at a point stays in the integral', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      'integrate(EvaluateAt(t => D(f(t)*s, t), u), s)'
+    );
+    expect(value!.operator).toBe('Integrate');
+  });
+
+  test.each([
+    ['sum(D(c^3, c)*s, (s, 1, 3))', '18s^2'],
+    ['sum(integrate(D(c^3, c)*x*s, x), (s, 1, 3))', '9s^2 * x^2'],
+    ['do { let s = 2; D(c^3, c)*s }', '6s^2'],
+  ])('a call with an undecided branch: %s', (body, expected) => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `function g(c) { if q > 0 { ${body} } else { 0 } }\ng(s)`
+    );
+    expect(value!.operator).toBe('If');
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe(expected);
+  });
+
+  // The `s` of the argument is the variable of the inner operator, so the call
+  // waits for the value of `q`.
+  test.each([
+    ['sum(integrate(D(c^3, c)*s, s), (s, 1, 3))', '147/2'],
+    ['sum(c*integrate(D(c^3, c)*s, s), (s, 1, 3))', '147/2 * s'],
+    ['sum(D(D(c^3, c)*s, s), (s, 1, 3))', '9s^2 + 36s'],
+    ['do { let s = 2; integrate(D(c^3, c)*s, s) }', '12'],
+  ])('an operator in the variable, below a binder: %s', (body, expected) => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `function g(c) { if q > 0 { ${body} } else { 0 } }\ng(s)`
+    );
+    expect(value!.toString()).toBe('g(s)');
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe(expected);
+  });
+
+  test('a function that a call returns', () => {
+    expect(
+      printed(`function g(c) { s => D(c^3, c)*s }
+print(g(s)(2))`)
+    ).toEqual(['6s^2']);
+  });
+});

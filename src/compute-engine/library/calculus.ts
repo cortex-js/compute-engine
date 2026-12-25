@@ -3766,12 +3766,26 @@ function integrateAtSymbolicExponentZeros(
  * replaces by their value in an integrand. */
 const INTEGRAND_BINDERS_EVALUATED_FIRST = new Set(['Sum', 'Product', 'D']);
 
+/** Whether `expr` is a derivative at a point, `EvaluateAt(t ↦ D(f, t), p)`, with
+ * no effect: a branch of the integrand that is not taken must not run one. */
+function isDerivativeAtPoint(expr: Expression): boolean {
+  if (!isFunction(expr, 'EvaluateAt') || expr.nops !== 2) return false;
+  if (!isLibraryOperator(expr) || !isFunction(expr.op1, 'Function'))
+    return false;
+  let body = expr.op1.op1;
+  if (isFunction(body, 'Block') && body.nops === 1) body = body.op1;
+  return (
+    isFunction(body, 'D') && isLibraryOperator(body) && isTransitivelyPure(expr)
+  );
+}
+
 /** `expr` with each inner `Integrate` subexpression replaced by its value,
  * when that value has no `Integrate` left. Otherwise the inner integral is
  * kept as it is. An inner integral binds its own variable, so its value can
  * be computed before the outer integral: `∫_0^1 x·(∫_{−1}^{1} x² dx) dx` is
  * `∫_0^1 (2/3)·x dx`. A `Sum`, `Product` or `D` is replaced by its value in
- * the same way (`INTEGRAND_BINDERS_EVALUATED_FIRST`). `variables` are the
+ * the same way (`INTEGRAND_BINDERS_EVALUATED_FIRST`), and so is a derivative at
+ * a point (`isDerivativeAtPoint()`). `variables` are the
  * names of the integration variables of this integral and of the enclosing
  * integrals. The operands of other binders (a function literal) and of a
  * quote operator (`Hold`) are not searched. */
@@ -3791,6 +3805,10 @@ function evaluateInnerIntegrals(
   ) {
     const value = expr.evaluate();
     return value.has(expr.operator) ? expr : value;
+  }
+  if (isDerivativeAtPoint(expr)) {
+    const value = expr.evaluate();
+    return value.has(['EvaluateAt', 'D']) ? expr : value;
   }
   // A held `Sum`, `Product` or `D` is evaluated as a whole, as an inner
   // integral is: `∫_0^1 2·D(x^3, x) dx` is `∫_0^1 6x^2 dx`, and
@@ -3861,7 +3879,8 @@ function evaluateInnerIntegrals(
 }
 
 /** `expr` with each subexpression that `evaluateInnerIntegrals` replaces by
- * its value (an inner `Integrate`, `Sum`, `Product` or `D`) replaced by 0.
+ * its value (an inner `Integrate`, `Sum`, `Product` or `D`, or a derivative at
+ * a point) replaced by 0.
  * The walk stops where `evaluateInnerIntegrals` stops: at a quote operator
  * and at an operand where a binder binds a variable. The result is in raw
  * form, so a product with the 0 is not folded and keeps its other factors:
@@ -3873,7 +3892,8 @@ function withoutEvaluatedFirst(expr: Expression): Expression {
   if (
     expr.operator === 'Integrate' ||
     (expr.operator === 'Limit' && isLibraryOperator(expr)) ||
-    INTEGRAND_BINDERS_EVALUATED_FIRST.has(expr.operator)
+    INTEGRAND_BINDERS_EVALUATED_FIRST.has(expr.operator) ||
+    isDerivativeAtPoint(expr)
   )
     return expr.engine.Zero;
   let changed = false;
