@@ -487,6 +487,7 @@ import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
+import { searchExactly } from './exact-search.js';
 import { everyOperand, HELD_ROLE, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
 import { RING_CONSTANTS } from '../latex-syntax/utils.js';
@@ -2958,6 +2959,87 @@ function countAtLevels(
     return true;
   };
   return walk(xs, 0) ? ce.number(n) : undefined;
+}
+
+/**
+ * `Count(xs, what)` for a value `what`: how many elements are structurally the
+ * same (`isSameValue()`: the `.isSame` semantics of the `Same`/`===` operator,
+ * and two type values of one text that name two types are two values; number
+ * leaves compare by exact value, so `0.5` counts as `1/2`).
+ */
+function countOfValue(
+  ce: ComputeEngine,
+  xs: Expression,
+  what: Expression
+): Expression | undefined {
+  // Only a finite collection has a knowable count; anything else stays
+  // symbolic, mirroring the 1-arg form.
+  if (xs.isEmptyCollection) return ce.Zero;
+  if (searchedValueStatus(what) === 'undecided') return undefined;
+  if (!isFiniteWhenCounted(xs)) return undefined;
+  // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
+  // finite yet has nothing to walk (see `isEnumerableSource`).
+  if (!isEnumerableSource(xs)) return undefined;
+  // A collection with a `countOf` facet computes the count with no walk:
+  // `Permutations(Range(1, 25))` has 25! elements, which no walk can visit.
+  const countOf = xs.baseDefinition?.collection?.countOf;
+  if (countOf !== undefined) {
+    const c = unlessWalkMissedElements(() => countOf(xs, what));
+    if (c !== undefined) return ce.number(c);
+  }
+  let n = 0;
+  for (const x of xs.each()) {
+    // A failed cell could hold the value: the count depends on it.
+    const failed = failedCellError(x);
+    if (failed !== undefined) return failed;
+    if (isSameValue(x, what)) n += 1;
+  }
+  return ce.number(n);
+}
+
+/**
+ * `IndexOf(xs, value)`: the 1-based index of the first element that is the same
+ * as `value`, or 0.
+ */
+function indexOfValue(
+  ce: ComputeEngine,
+  xs: Expression,
+  value: Expression
+): Expression | undefined {
+  // An unbounded source may refute membership without a walk: `Repeat(6)`
+  // and `Cycle([1, 2])` compare the value against what they repeat. That
+  // refutation is the not-found `0` a capped walk could never claim
+  // (`searchIndex`); a finite source is walked instead, so the answer and
+  // the walk never disagree.
+  if (xs.isFiniteCollection === false && xs.contains(value) === false)
+    return ce.Zero;
+  // A collection with an `indexOf` facet computes the position with no
+  // walk: `Permutations(Range(1, 25))` has 25! elements, which no walk
+  // can visit.
+  const indexOf = xs.baseDefinition?.collection?.indexOf;
+  if (indexOf !== undefined && value !== undefined) {
+    const position = unlessWalkMissedElements(() => indexOf(xs, value));
+    if (position !== undefined) return ce.number(position);
+  }
+  const gridIndex = unboundedIntegerRangeIndex(xs, value);
+  if (gridIndex !== undefined) return ce.number(gridIndex);
+  // A failed cell (an element that is, or holds, an `Error`) could hold
+  // the value: a match before the first failed cell decides the
+  // position, otherwise the answer is the error of that cell
+  // (`IndexOf([1, <error>, 3], 3)`).
+  const seen: { failed?: Expression } = {};
+  const index = searchIndex(xs, (x) => {
+    seen.failed = failedCellError(x);
+    return seen.failed !== undefined || isSameValue(x, value);
+  });
+  if (seen.failed !== undefined) return seen.failed;
+  return index === undefined ? undefined : ce.number(index);
+}
+
+/** True when the result of `Count(xs, v)` or `IndexOf(xs, v)` says that the
+ * value was found: it is not 0. */
+function isCounted(result: Expression): boolean {
+  return !result.isSame(0);
 }
 
 /**
@@ -17224,14 +17306,29 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       );
       return ce._fn('Contains', adjusted ?? stripped);
     },
-    evaluate: ([operand, value], { engine: ce }) => {
+    evaluate: (
+      [operand, value],
+      { engine: ce, numericApproximation, expression }
+    ) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
       // The evaluated operand loses the wrappers that `canonical` strips, as
       // in `Length`.
-      const xs = peekMembershipPreserving(operand) ?? operand;
+      const source = (x: Expression) => peekMembershipPreserving(x) ?? x;
       // Three-valued: an indeterminate membership (e.g. a bounded walk that
       // hits its iteration limit) stays inert rather than collapsing to False.
-      const found = xs.contains(value);
+      const search = searchExactly(
+        value,
+        operand,
+        { numericApproximation, expression, count: 2, positions: [1, 0] },
+        (x, xs) => source(xs).contains(x),
+        (isMember) => isMember
+      );
+      const found = search.answer;
+      const xs = source(search.collection);
+      // The approximated operands could decide it wrongly in a later
+      // evaluation.
+      if (found === undefined && xs.isValid && search.isExact)
+        return ce._fn('Contains', [search.collection, search.value]);
       // An undecided search stays undecided, unless a failed cell of an
       // invalid collection is what leaves it undecided. A valid lazy view
       // whose own `contains` handler declines stays undecided too, also
@@ -17430,7 +17527,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const adjusted = validateAgainstDeclaration(ce, 'Count', stripped, true);
       return ce._fn('Count', adjusted ?? stripped);
     },
-    evaluate: ([operand, what, levels], { engine }) => {
+    evaluate: (ops, { engine, numericApproximation, expression }) => {
+      const [operand, what, levels] = ops;
       // The count of the elements and the count of a value do not depend on
       // the order of the elements, so a `Sort` that could not order them
       // (`Sort([3, x, 1])`, also as the value of a symbol) is read as its
@@ -17450,7 +17548,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const wrongKind = nonCollectionSizeOperandError(engine, xs, 'Count');
       if (wrongKind !== undefined) return wrongKind;
 
-      if (levels !== undefined) return countAtLevels(engine, xs, what, levels);
+      const call = {
+        numericApproximation,
+        expression,
+        count: ops.length,
+        positions: [1, 0] as const,
+      };
+      if (levels !== undefined)
+        return searchExactly(
+          what,
+          operand,
+          call,
+          (x, xs) =>
+            countAtLevels(engine, orderIndependentSource(xs), x, levels),
+          isCounted
+        ).answer;
 
       // A lazy emptiness query can run the predicate. Read structural
       // emptiness here and let the counting walk determine the other cases.
@@ -17554,35 +17666,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return n === undefined ? undefined : engine.number(n);
       }
 
-      // 2-arg VALUE form: how many elements are structurally the same as
-      // `what` (`isSameValue()`: the `.isSame` semantics of the `Same`/`===`
-      // operator, and two type values of one text that name two types are
-      // two values — number leaves compare by exact value, so `0.5` counts
-      // as `1/2`).
-      // Only a finite collection has a knowable count; anything else stays
-      // symbolic, mirroring the 1-arg form.
-      if (xs.isEmptyCollection) return engine.Zero;
-      if (searchedValueStatus(what) === 'undecided') return undefined;
-      if (!isFiniteWhenCounted(xs)) return undefined;
-      // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
-      // finite yet has nothing to walk (see `isEnumerableSource`).
-      if (!isEnumerableSource(xs)) return undefined;
-      // A collection with a `countOf` facet computes the count with no walk:
-      // `Permutations(Range(1, 25))` has 25! elements, which no walk can
-      // visit.
-      const countOf = xs.baseDefinition?.collection?.countOf;
-      if (countOf !== undefined) {
-        const c = unlessWalkMissedElements(() => countOf(xs, what));
-        if (c !== undefined) return engine.number(c);
-      }
-      let n = 0;
-      for (const x of xs.each()) {
-        // A failed cell could hold the value: the count depends on it.
-        const failed = failedCellError(x);
-        if (failed !== undefined) return failed;
-        if (isSameValue(x, what)) n += 1;
-      }
-      return engine.number(n);
+      return searchExactly(
+        what,
+        operand,
+        call,
+        (x, xs) => countOfValue(engine, orderIndependentSource(xs), x),
+        isCounted
+      ).answer;
     },
     // Emptiness is read from pure sources only — never `isEmptyCollection`:
     // that facet dispatches per-operator collection handlers which may
@@ -24062,36 +24152,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         sample: '20',
       },
     },
-    evaluate: ([xs, value], { engine: ce }) => {
+    evaluate: (
+      [xs, value],
+      { engine: ce, numericApproximation, expression }
+    ) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
-      // An unbounded source may refute membership without a walk: `Repeat(6)`
-      // and `Cycle([1, 2])` compare the value against what they repeat. That
-      // refutation is the not-found `0` a capped walk could never claim
-      // (`searchIndex`); a finite source is walked instead, so the answer and
-      // the walk never disagree.
-      if (xs.isFiniteCollection === false && xs.contains(value) === false)
-        return ce.Zero;
-      // A collection with an `indexOf` facet computes the position with no
-      // walk: `Permutations(Range(1, 25))` has 25! elements, which no walk
-      // can visit.
-      const indexOf = xs.baseDefinition?.collection?.indexOf;
-      if (indexOf !== undefined && value !== undefined) {
-        const position = unlessWalkMissedElements(() => indexOf(xs, value));
-        if (position !== undefined) return ce.number(position);
-      }
-      const gridIndex = unboundedIntegerRangeIndex(xs, value);
-      if (gridIndex !== undefined) return ce.number(gridIndex);
-      // A failed cell (an element that is, or holds, an `Error`) could hold
-      // the value: a match before the first failed cell decides the
-      // position, otherwise the answer is the error of that cell
-      // (`IndexOf([1, <error>, 3], 3)`).
-      const seen: { failed?: Expression } = {};
-      const index = searchIndex(xs, (x) => {
-        seen.failed = failedCellError(x);
-        return seen.failed !== undefined || isSameValue(x, value);
-      });
-      if (seen.failed !== undefined) return seen.failed;
-      return index === undefined ? undefined : ce.number(index);
+      return searchExactly(
+        value,
+        xs,
+        { numericApproximation, expression, count: 2, positions: [1, 0] },
+        (x, source) => indexOfValue(ce, source, x),
+        isCounted
+      ).answer;
     },
   },
 

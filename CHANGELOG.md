@@ -78,6 +78,16 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a value that is near an element of a collection, but not equal
+  to it, is not found in the collection** (CE-4721), as under `evaluate()`. With
+  `x = (25! - 1)/24!`, which is just below 25, `Element(x, Set(25, 3)).N()` was
+  `True` and is now `False`. The same applies to `NotElement`, `Contains`,
+  `IndexOf` and `Count(xs, x)`, and to a range, an interval, a set of numbers and
+  a set difference: `Element(x, Integers).N()` was `True` and is now `False`, and
+  `Element(x, Interval(20, Open(25))).N()` was `False` and is now `True`. Not
+  fixed: an operator that compares or merges the elements of collections, such as
+  `Subset`, `Unique` or `Union`, and `Same(x, 25)`, still read the rounded value.
+
 - **The value of `a[1] += 5` as the last statement of a compiled function is the
   new value of the element when `a` is an array** (CE-4813), as in the
   interpreter. After `let a = arrayFrom([1, 2], "any")`, a function that ends
