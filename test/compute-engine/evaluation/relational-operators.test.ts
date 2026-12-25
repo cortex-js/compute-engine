@@ -1513,6 +1513,130 @@ let y = f(-1)
     });
   });
 
+  describe('N() compares exactly when a value is rounded to a whole number (CE-4729)', () => {
+    // The numeric value of `tanh(100)` is the machine number 1.
+    const T: MathJsonExpression = ['Tanh', 'q'];
+    const engine = () => {
+      const ce = new ComputeEngine();
+      ce.declare('q', 'real');
+      ce.assign('q', 100);
+      return ce;
+    };
+
+    const shared = engine();
+
+    test('the witness', () => {
+      const ce = engine();
+      const less = ce.box(['Less', ['Tanh', 'q'], 1]);
+      expect(less.evaluate().json).toBe('True');
+      expect(less.N().json).toBe('True');
+      expect(ce.box(['Equal', ['Tanh', 'q'], 1]).N().json).toBe('False');
+      expect(ce.box(['Less', ['Tanh', 'q'], ['List', 1]]).N().json).toEqual([
+        'List',
+        'True',
+      ]);
+      expect(ce.box(['Less', ['Tanh', 100], 1]).N().json).toBe('True');
+    });
+
+    test.each([
+      [['NotEqual', T, 1], 'True'],
+      [['LessEqual', 1, T], 'False'],
+      [['Less', 1, ['Add', 1, ['Exp', ['Negate', 'q']]]], 'True'],
+      [['Less', ['Multiply', 2, T], 2], 'True'],
+      [['Less', ['List', T, 2], 1], '[True,False]'],
+      // Beside a constant
+      [['Less', T, ['Tanh', 101]], 'True'],
+      [['Less', ['Tanh', 101], T], 'False'],
+      // A chain
+      [['Less', 0, T, 1], 'True'],
+      [['Less', T, ['Tanh', 102], ['Tanh', ['Add', 'q', 1]]], 'False'],
+      // A condition
+      [['If', ['Less', T, 1], 1, 2], '1'],
+      [['Which', ['Equal', T, 1], 1, 'True', 2], '2'],
+      // The argument of a function, in the last statement and before it
+      [[['Function', ['Less', 'p', 1], 'p'], T], 'True'],
+      [[['Function', ['Less', ['Multiply', 2, 'p'], 2], 'p'], T], 'True'],
+      [
+        [
+          [
+            'Function',
+            [
+              'Block',
+              ['Declare', 't', "'boolean'"],
+              ['Assign', 't', ['Less', 'p', 1]],
+              ['If', 't', 1, 2],
+            ],
+            'p',
+          ],
+          T,
+        ],
+        '1',
+      ],
+      // The value is a whole number
+      [['Equal', ['Power', ['Sqrt', 'q'], 2], 100], 'True'],
+      [
+        [
+          'Equal',
+          ['Add', ['Power', ['Sin', 'q'], 2], ['Power', ['Cos', 'q'], 2]],
+          1,
+        ],
+        'True',
+      ],
+    ] as [MathJsonExpression, string][])('%j is %s', async (e, expected) => {
+      const expr = shared.box(e);
+      expect(expr.evaluate().toString()).toBe(expected);
+      expect(expr.N().toString()).toBe(expected);
+      expect(
+        (await expr.evaluateAsync({ numericApproximation: true })).toString()
+      ).toBe(expected);
+    });
+
+    test('an assumed bound that the rounded operand reaches', () => {
+      const ce = engine();
+      ce.declare('y', 'real');
+      ce.assume(ce.box(['Less', 'y', 1]));
+      // `y < 1` does not prove `y < tanh(100)`.
+      expect(ce.box(['Less', 'y', T]).N().toString()).toBe('y < tanh(100)');
+      expect(ce.box(['If', ['Less', 'y', T], 1, 2]).N().operator).toBe('If');
+    });
+
+    test.each([1, ['Rational', 1, 10]] as MathJsonExpression[])(
+      'two functions that call each other evaluate each level a few times: %j',
+      (value) => {
+        // Each level compares two equal numbers.
+        const calls = (n: number) => {
+          const ce = new ComputeEngine();
+          let count = 0;
+          ce.declare('one', {
+            signature: '(number) -> number',
+            evaluate: ([x]) => {
+              count += 1;
+              return x;
+            },
+          });
+          ce.declare('g', 'function');
+          ce.declare('h', 'function');
+          const body = (other: string): MathJsonExpression => [
+            'Function',
+            [
+              'If',
+              ['Less', 'n', 1],
+              ['one', value],
+              ['If', ['Equal', [other, ['Subtract', 'n', 1]], value], value, 2],
+            ],
+            'n',
+          ];
+          ce.assign('g', ce.box(body('h')));
+          ce.assign('h', ce.box(body('g')));
+          expect(ce.box(['Equal', ['g', n], value]).N().json).toBe('True');
+          return count;
+        };
+        // It was 511 calls for 8 levels.
+        expect(calls(8)).toBeLessThanOrEqual(4 * 9);
+      }
+    );
+  });
+
   test('an operand with only an asynchronous handler beside an infinite list (CE-4111)', async () => {
     const nce = new ComputeEngine();
     nce.declare('two', {

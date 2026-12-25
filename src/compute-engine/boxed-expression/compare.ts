@@ -30,6 +30,7 @@ import {
   contextAssumptions,
   exactCompareNumbers,
   exactRealValueOf,
+  exactSourceOf,
   factsAreAbout,
   factsAreAboutSubject,
   isExactRealLiteral,
@@ -42,6 +43,7 @@ import {
   relationFromChains,
   subjectOf,
 } from './constraint-subject.js';
+import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import { isHostFunctionDefinition } from './definition-guards.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
 import {
@@ -2244,6 +2246,18 @@ function relationAcrossBound(
     bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
+  // The exact value of `written` when it reads a variable: `tanh(q)` with
+  // `q := 100`. It is computed once, near a bound only.
+  let evaluated: Expression | undefined;
+  const orderOfValue = (bound: Expression) => {
+    if (isNumber(written) || isExactConstantExpression(written))
+      return undefined;
+    evaluated ??= exactSourceOf(written)?.evaluate() ?? value;
+    return isExactConstantExpression(evaluated) &&
+      !hasAsyncOnlyApplication(evaluated, true)
+      ? exactValueOrder(bound, evaluated)
+      : undefined;
+  };
   const orderOf = (bound: Expression, side: 'lower' | 'upper') => {
     const rounded = orderOfBoundBeside(bound, value, side);
     if (
@@ -2253,7 +2267,7 @@ function relationAcrossBound(
         !agreeWithinTolerance(bound, value))
     )
       return rounded;
-    const order = exactValueOrder(bound, written);
+    const order = exactValueOrder(bound, written) ?? orderOfValue(bound);
     if (order === undefined || order === rounded) return rounded;
     crossed = true;
     return order;

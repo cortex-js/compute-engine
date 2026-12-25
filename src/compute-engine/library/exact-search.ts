@@ -15,8 +15,14 @@ import {
   isTextAtom,
   MAX_SIZE_EAGER_COLLECTION,
 } from '../collection-utils.js';
-import { readsRecordedParameter } from '../boxed-expression/constraint-subject.js';
-import { hasExactSourceEntries } from '../boxed-expression/exact-argument-source.js';
+import {
+  mayBeRounded,
+  readsRecordedParameter,
+} from '../boxed-expression/constraint-subject.js';
+import {
+  exactArgumentSourceOf,
+  hasExactSourceEntries,
+} from '../boxed-expression/exact-argument-source.js';
 import { exactOperandUnderN } from '../boxed-expression/exact-operand.js';
 import {
   isNearRoundingJumpValue,
@@ -29,7 +35,7 @@ import {
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
-import { isNearTiePair } from './relational-operator.js';
+import { isNearNumber, isNearTiePair } from './relational-operator.js';
 
 /** What `searchExactly()` keeps about a list or a literal set, since a program
  * can search one large collection many times. */
@@ -81,6 +87,36 @@ function holdsOnlyExactData(x: Expression): boolean {
   if (!isFunction(x, 'Tuple') && !isLiteralCollection(x) && !isRange(x))
     return false;
   return x.ops.every(holdsOnlyExactData);
+}
+
+/**
+ * True when an exact number in `value`, the approximated value of the operand
+ * `written`, can come from a rounding (`mayBeRounded()`): the value of
+ * `[tanh(100), 2]` is `[1, 2]`. The walk of a long list can cost as much as its
+ * evaluation, so a caller tests first that a jump is near.
+ */
+function mayHoldRounded(written: Expression, value: Expression): boolean {
+  if (written === value) return false;
+  if (isNumber(value)) return mayBeRounded(written, value);
+  if (!isFunction(value)) return false;
+  if (isSymbol(written)) {
+    // A parameter holds the approximated value of the argument it records.
+    const source = exactArgumentSourceOf(
+      written.valueDefinition,
+      written.engine.context.lexicalScope
+    );
+    if (source !== undefined) return mayHoldRounded(source, value);
+    if (written.value === value) return false;
+  }
+  // The numbers of a list of machine numbers are literals.
+  if (isFunction(written) && written._numericStore !== undefined) return false;
+  if (
+    isFunction(written) &&
+    written.operator === value.operator &&
+    written.nops === value.nops
+  )
+    return written.ops.some((x, i) => mayHoldRounded(x, value.ops[i]));
+  return !written.type.matches('collection<integer>');
 }
 
 /** True when `x` is within `nearJumpTolerance()` of an element that is a
@@ -187,17 +223,24 @@ function isNearWrittenNumber(x: Expression, expr: Expression): boolean {
  *   near one of its elements when it is short.
  *
  * The collection has no effect, since its membership can be tested again.
+ *
+ * `isRounded()` tells whether an exact number of the operands can come from a
+ * rounding (`mayHoldRounded()`). It is called only near a jump.
  */
 function mayChangeWhenExact(
   value: Expression,
   collection: Expression,
-  found: boolean
+  found: boolean,
+  isRounded: () => boolean
 ): boolean {
   if (isSymbol(value) || isTextAtom(value)) return false;
   if (isLiteralCollection(collection)) {
-    if (holdsOnlyExactData(value) && elementDataOf(collection).isExact)
-      return false;
-    if (found) return true;
+    const isExact =
+      holdsOnlyExactData(value) && elementDataOf(collection).isExact;
+    if (found) return !isExact || isRounded();
+    // Two exact numbers that are near each other and differ: none was found,
+    // and neither is a whole number that comes from a rounding.
+    if (isExact) return false;
     if (isNumber(value))
       return value.isFinite === true && isNearNumberIn(value, collection);
     return (
@@ -208,18 +251,21 @@ function mayChangeWhenExact(
   }
   if (isRange(collection))
     return (
-      !(holdsOnlyExactData(value) && holdsOnlyExactData(collection)) &&
-      (found || collection.contains(value) === true)
+      (found || collection.contains(value) === true) &&
+      (!(holdsOnlyExactData(value) && holdsOnlyExactData(collection)) ||
+        isRounded())
     );
   if (!isNumber(value) || value.isFinite !== true) return found;
 
+  const isNear = (x: Expression) =>
+    isNearTiePair(value, x) || (isNearNumber(value, x) && isRounded());
   const isNearInteger =
-    !value.isExact && isNearRoundingJumpValue(value.engine, value.re, false);
+    isNearRoundingJumpValue(value.engine, value.re, false) &&
+    (!value.isExact || isRounded());
   if (isSymbol(collection)) {
     if (collection.symbol === 'RealNumbers') return false;
     if (collection.symbol === 'ComplexNumbers') return false;
-    if (SIGN_SETS.has(collection.symbol))
-      return isNearTiePair(value, value.engine.Zero);
+    if (SIGN_SETS.has(collection.symbol)) return isNear(value.engine.Zero);
     return isNearInteger;
   }
   if (isFunction(collection, 'Interval'))
@@ -229,7 +275,7 @@ function mayChangeWhenExact(
           ? marked.op1
           : marked;
       // An endpoint can be a constant (`π`), which is not approximated.
-      return isNearTiePair(value, isNumber(end) ? end : end.N());
+      return isNear(isNumber(end) ? end : end.N());
     });
   if (
     isFunction(collection, 'SetMinus') ||
@@ -240,8 +286,8 @@ function mayChangeWhenExact(
   )
     return collection.ops.some((x) =>
       x.isCollection
-        ? mayChangeWhenExact(value, x, x.contains(value) === true)
-        : isNearTiePair(value, x)
+        ? mayChangeWhenExact(value, x, x.contains(value) === true, isRounded)
+        : isNear(x)
     );
   return (
     isNearInteger ||
@@ -272,6 +318,12 @@ function mayEqualAnotherForm(
       !isSameValue(value, e) &&
       value.isEqual(e) !== false
   );
+}
+
+/** `test`, called at most once. */
+function memoized(test: () => boolean): () => boolean {
+  let result: boolean | undefined;
+  return () => (result ??= test());
 }
 
 /**
@@ -328,16 +380,32 @@ export function searchExactly<T>(
   if (!isLiteralCollection(collection) && !isTransitivelyPure(collection))
     return approximated;
   const found = answer !== undefined && isFound(answer);
-  if (!mayChangeWhenExact(value, collection, found)) return approximated;
+  const [writtenValue, writtenCollection] = positions.map(
+    (i) => expression.ops[i]
+  );
+  const isRoundedValue = memoized(() => mayHoldRounded(writtenValue, value));
+  const isRoundedCollection = memoized(() =>
+    mayHoldRounded(writtenCollection, collection)
+  );
+  const isRounded = () => isRoundedValue() || isRoundedCollection();
+  if (!mayChangeWhenExact(value, collection, found, isRounded))
+    return approximated;
 
-  const exactValue = holdsOnlyExactData(value)
-    ? value
-    : exactOperandUnderN(expression, count, positions[0]);
+  // A rounded number that cannot be read again is used as it is.
+  const holdsExactValue = holdsOnlyExactData(value);
+  const exactValue =
+    holdsExactValue && !isRoundedValue()
+      ? value
+      : (exactOperandUnderN(expression, count, positions[0]) ??
+        (holdsExactValue ? value : undefined));
   if (exactValue === undefined) return approximated;
+  const holdsExactElements =
+    isLiteralCollection(collection) && elementDataOf(collection).isExact;
   const exactCollection =
-    isLiteralCollection(collection) && elementDataOf(collection).isExact
+    holdsExactElements && !isRoundedCollection()
       ? collection
-      : exactOperandUnderN(expression, count, positions[1]);
+      : (exactOperandUnderN(expression, count, positions[1]) ??
+        (holdsExactElements ? collection : undefined));
   if (exactCollection === undefined) return approximated;
 
   const exactAnswer = search(exactValue, exactCollection);

@@ -86,7 +86,9 @@ import {
   exactCompareNumbers,
   isExactRealLiteral,
   exactRealValueOf,
-  readsApproximatedParameter,
+  exactSourceOf,
+  mayBeRounded,
+  readsRoundedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import { hasAsyncOnlyApplication } from '../boxed-expression/async-only-descendants.js';
 import {
@@ -530,7 +532,7 @@ async function evaluateChainOperandsAsync(
 /**
  * True when the pair of operands at `i` and `i + 1` of a comparison, with
  * the written operands `rawOps` and the values `pair`, reads a parameter
- * bound to the float of its argument (`readsApproximatedParameter()`). Such
+ * bound to the float of its argument (`readsRoundedParameter()`). Such
  * a pair is decided exactly at a near tie (`exactPairAtNearTie()`) also in
  * an exact evaluation: a comparison in a statement of a user function that
  * runs exactly under `.N()` reads the exact argument, as one in the last
@@ -542,8 +544,8 @@ function readsApproximatedPair(
   i: number
 ): boolean {
   return (
-    readsApproximatedParameter(rawOps[i], pair[0]) ||
-    readsApproximatedParameter(rawOps[i + 1], pair[1])
+    readsRoundedParameter(rawOps[i], pair[0]) ||
+    readsRoundedParameter(rawOps[i + 1], pair[1])
   );
 }
 
@@ -600,8 +602,21 @@ function exactPairAtNearTie(
   const constantA = isExactConstantExpression(a) ? a : exactConstantOf(rawA);
   const constantB = isExactConstantExpression(b) ? b : exactConstantOf(rawB);
   if (constantA !== undefined || constantB !== undefined) {
-    const u = constantA ?? exactOperandOf(rawA, a);
-    const v = constantB ?? exactOperandOf(rawB, b);
+    // The other operand can be a rounded number that reads as exact, the `1` of
+    // `tanh(q)` with `q := 100`: near the constant, it is read again. In a
+    // chain, the value of the constant can be the constant itself.
+    const otherOperand = (
+      raw: Expression,
+      x: Expression,
+      constant: Expression
+    ) =>
+      isExactRealLiteral(x) &&
+      isNearNumber(x, isNumber(constant) ? constant : constant.N()) &&
+      mayBeRounded(raw, x)
+        ? exactFormOf(raw, x, raw === rawB || readsSameAgain([rawA, rawB], 0))
+        : exactOperandOf(raw, x);
+    const u = constantA ?? otherOperand(rawA, a, b);
+    const v = constantB ?? otherOperand(rawB, b, a);
     if (u !== undefined && v !== undefined)
       return [exactValueInCell(rawA) ?? u, exactValueInCell(rawB) ?? v];
   }
@@ -630,34 +645,59 @@ function exactPairAtNearTie(
     const exactA = exactValueOrConstant(rawA);
     return exactA === undefined ? undefined : [exactA, b];
   }
-  if (!isNearTiePair(a, b)) return undefined;
-  // An operand that is already an exact real number is its own exact value:
-  // in a chain `a < b < c`, the middle operand is replaced by its exact
-  // value for the first pair, and it is not evaluated again for the second.
+  if (!isNearTiePair(a, b, rawA, rawB)) return undefined;
   // The first operand is not evaluated again when the second one has an
   // effect that can change what it reads (`readsSameAgain()`).
-  const exactA = isExactRealLiteral(a)
-    ? a
-    : readsSameAgain([rawA, rawB], 0)
-      ? exactValueOrConstant(rawA)
-      : undefined;
+  const exactA = exactFormOf(rawA, a, readsSameAgain([rawA, rawB], 0));
   if (exactA === undefined) return undefined;
-  const exactB = isExactRealLiteral(b) ? b : exactValueOrConstant(rawB);
+  const exactB = exactFormOf(rawB, b, true);
   if (exactB === undefined) return undefined;
   return [exactA, exactB];
 }
 
 /**
- * True when `a` and `b` are finite real numbers, not both exact, whose
- * values are within `nearJumpTolerance()` of each other, relative to
- * `max(1, |a|, |b|)`. At such a near tie, the floats cannot decide a
- * comparison of `a` and `b`, and under `.N()` the comparison evaluates its
- * operands again exactly (`exactPairAtNearTie()`). Far from a tie, the
- * floats decide it.
+ * The exact form of an operand near a tie, or `undefined`: `value` when it is
+ * an exact real number that is not a rounding (`mayBeRounded()`), else the
+ * exact value of the operand `raw` (`exactValueOrConstant()`), which is read
+ * only when `canReadAgain`. An exact number whose operand cannot be read again
+ * is used as it is.
  */
-export function isNearTiePair(a: Expression, b: Expression): boolean {
+function exactFormOf(
+  raw: Expression,
+  value: Expression,
+  canReadAgain: boolean
+): Expression | undefined {
+  const literal = isExactRealLiteral(value) ? value : undefined;
+  if (literal !== undefined && !mayBeRounded(raw, literal)) return literal;
+  return (canReadAgain ? exactValueOrConstant(raw) : undefined) ?? literal;
+}
+
+/**
+ * True when `a` and `b` are near each other (`isNearNumber()`) and are not both
+ * exact. An exact number can be the rounded value of its operand `rawA` or
+ * `rawB` (`mayBeRounded()`): it does not count as exact then. At such a near
+ * tie, the floats cannot decide a comparison of `a` and `b`, and under `.N()`
+ * the comparison evaluates its operands again exactly (`exactPairAtNearTie()`).
+ * Far from a tie, the floats decide it.
+ */
+export function isNearTiePair(
+  a: Expression,
+  b: Expression,
+  rawA?: Expression,
+  rawB?: Expression
+): boolean {
+  if (!isNearNumber(a, b)) return false;
+  const isExact = (x: Expression, raw: Expression | undefined) =>
+    isExactRealLiteral(x) && (raw === undefined || !mayBeRounded(raw, x));
+  return !(isExact(a, rawA) && isExact(b, rawB));
+}
+
+/**
+ * True when `a` and `b` are finite real numbers whose values are within
+ * `nearJumpTolerance()` of each other, relative to `max(1, |a|, |b|)`.
+ */
+export function isNearNumber(a: Expression, b: Expression): boolean {
   if (!isNumber(a) || !isNumber(b)) return false;
-  if (isExactRealLiteral(a) && isExactRealLiteral(b)) return false;
   if (a.isComplex || b.isComplex) return false;
   if (a.isFinite !== true || b.isFinite !== true) return false;
   const x = a.re;
@@ -790,13 +830,19 @@ function exactOperandOf(
  * raised precision (`exactValueOrder()` in `boxed-expression/compare.ts`),
  * not by its float at the working precision.
  *
- * For a number in a cell of a broadcast, the constant can also be the exact
- * value of the expression that it comes from: `Tanh(q)/2` with `q := 100`.
+ * The constant can also be the exact value of an expression that reads a
+ * variable: `Tanh(q)/2` with `q := 100`. For a number in a cell of a broadcast,
+ * it is the exact value of the expression that the number comes from.
  */
 function exactValueOrConstant(raw: Expression): Expression | undefined {
-  const exact = exactRealValueOf(raw) ?? exactConstantOf(raw);
-  if (exact !== undefined || !hasExactSource(raw)) return exact;
-  const value = exactValueOfNumber(raw);
+  const value = !isNumber(raw)
+    ? exactSourceOf(raw)?.evaluate()
+    : hasExactSource(raw)
+      ? exactValueOfNumber(raw)
+      : raw;
+  if (value !== undefined && isExactRealLiteral(value)) return value;
+  const constant = exactConstantOf(raw);
+  if (constant !== undefined) return constant;
   return value === undefined || hasAsyncOnlyApplication(value, true)
     ? undefined
     : exactConstantOf(value);

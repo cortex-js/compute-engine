@@ -293,14 +293,21 @@ import {
 import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import { recordOperands } from '../boxed-expression/operand-record.js';
+import {
+  exactComparisonOperands,
+  recordOperands,
+} from '../boxed-expression/operand-record.js';
 import {
   completelyListedOperand,
   hasListingEffect,
   listedRereadOperand,
 } from '../boxed-expression/listed-element.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
-import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
+import {
+  exactSourceOf,
+  mayBeRounded,
+  readsRoundedParameter,
+} from '../boxed-expression/constraint-subject.js';
 import {
   comparisonBesideWrittenList,
   evaluateChainForCondition,
@@ -2943,7 +2950,7 @@ function evaluateCondition(
     //   exponential.
     // In an exact evaluation, an operand that reads a parameter bound to
     // the float of its argument is given as written in the same way
-    // (`readsApproximatedParameter`): a statement of a recursive body runs
+    // (`readsRoundedParameter`): a statement of a recursive body runs
     // exactly under `.N()`, and the relation then re-reads the recorded
     // argument near the tie, as `Floor(x)` in the same body does. With
     // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
@@ -2956,24 +2963,38 @@ function evaluateCondition(
     if (
       ops.length === c.nops &&
       (numericApproximation ||
-        c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
+        c.ops.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
       written.every((x) => isTransitivelyPure(x))
     ) {
-      const isNearJump = (v: Expression, i: number, other: Expression) =>
-        isNumber(other)
-          ? isNearTiePair(v, other)
-          : roundingCrossesBound(other, written[i], v);
-      // The value of an exact constant can be rounded to an integer, which
-      // reads as an exact number: `tanh(100)` is `1`.
-      relationOps = ops.map((v, i) =>
-        isNumber(v) &&
-        (isExactConstantExpression(written[i]) ||
-          (isInexactRealNumber(v) &&
-            ((i > 0 && isNearJump(v, i, ops[i - 1])) ||
-              (i + 1 < ops.length && isNearJump(v, i, ops[i + 1])))))
-          ? written[i]
-          : v
-      );
+      const isNearJump = (v: Expression, i: number, j: number) =>
+        isNumber(ops[j])
+          ? isNearTiePair(v, ops[j], written[i], written[j])
+          : roundingCrossesBound(ops[j], written[i], v);
+      // The value of an operand can be rounded to an integer, which reads as
+      // an exact number: `tanh(100)` is `1` (`mayBeRounded()`).
+      //
+      // The relation must not repeat the numeric evaluation of an operand near
+      // a tie: in two functions that call each other, each level would double
+      // the work of the level below. So under `.N()` it gets the number, which
+      // records the operand (`exactComparisonOperands()`), and evaluates the
+      // operand exactly at most once. In an exact evaluation, the operand is
+      // evaluated again only when its exact value can be read.
+      let recorded: ReadonlyArray<Expression> | undefined;
+      relationOps = ops.map((v, i) => {
+        if (!isNumber(v) || isExactConstantExpression(written[i]))
+          return isNumber(v) ? written[i] : v;
+        const neighbors = [i - 1, i + 1].filter(
+          (j) => j >= 0 && j < ops.length && isNearJump(v, i, j)
+        );
+        if (neighbors.length === 0) return v;
+        if (!isInexactRealNumber(v) && !mayBeRounded(written[i], v)) return v;
+        if (neighbors.some((j) => !isNumber(ops[j]))) return written[i];
+        if (numericApproximation) {
+          recorded ??= exactComparisonOperands(ops, written);
+          return recorded[i];
+        }
+        return exactSourceOf(written[i]) === undefined ? v : written[i];
+      });
     }
     const value = ce.function(op, relationOps).evaluate(options);
     return twoValued(value);

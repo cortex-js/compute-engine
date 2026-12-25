@@ -78,6 +78,17 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a comparison with a whole number is exact when the other side
+  holds a variable and is rounded to that number** (CE-4729), as under
+  `evaluate()`. With `q = 100`, `tanh(q)` is just below 1:
+  `(tanh(q) < 1).N()` was `False` and is now `True`, and
+  `(tanh(q) == 1).N()` was `True` and is now `False`. The same applies to a
+  condition, to a comparison with each element of a list, to the argument of a
+  function, and to a search: `Element(tanh(q), Set(1, 3)).N()` and
+  `Element(tanh(100), Set(1, 3)).N()` were `True` and are now `False`. Not
+  fixed: a rounding function such as `Floor(tanh(q))`, and the equality of two
+  tuples, still read the rounded value.
+
 - **A calculus operator reads the argument of the function around it in the
   function given to `map`, `reduce`, `filter` and the other operators that take
   a function, and in a list given to them** (CE-4427, CE-4847). With

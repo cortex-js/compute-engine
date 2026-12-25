@@ -984,6 +984,47 @@ describe('a search next to an element (CE-4721)', () => {
     ]).toEqual([expected, expected, expected]);
   });
 
+  // The numeric value of `tanh(100)` is the machine number 1 (CE-4729).
+  const rounding = new ComputeEngine();
+  rounding.declare('q', 'real');
+  rounding.assign('q', 100);
+  test.each([
+    [['Element', ['Tanh', 'q'], ['Set', 1, 3]], 'False'],
+    [['Element', ['Tanh', 100], ['Set', 1, 3]], 'False'],
+    [['Element', ['Tanh', 'q'], ['Interval', 1, 2]], 'False'],
+    [['Element', 1, ['Set', ['Tanh', 'q']]], 'False'],
+    [['Element', 1, ['Interval', 0, ['Tanh', 'q']]], 'False'],
+    [['Contains', ['List', 1], ['Tanh', 'q']], 'False'],
+    [['IndexOf', ['List', 1], ['Tanh', 'q']], '0'],
+    [['Count', ['List', 1, 1], ['Tanh', 'q']], '0'],
+    [['Element', ['Multiply', 2, 'q'], ['Set', 200]], 'True'],
+    [['Element', ['Multiply', 2, 'q'], ['Range', 1, 300]], 'True'],
+    // A list that is the argument of a function, read before the last statement
+    [
+      [
+        [
+          'Function',
+          [
+            'Block',
+            ['Declare', 't', "'boolean'"],
+            ['Assign', 't', ['Contains', 'p', 1]],
+            ['If', 't', 1, 2],
+          ],
+          'p',
+        ],
+        ['List', ['Tanh', 'q'], 3],
+      ],
+      '2',
+    ],
+  ] as [MathJsonExpression, string][])(
+    'a value that is rounded to a whole number: %j is %s',
+    (expr, expected) => {
+      const e = rounding.box(expr);
+      expect(e.evaluate().toString()).toBe(expected);
+      expect(e.N().toString()).toBe(expected);
+    }
+  );
+
   test('an undecided exact search between constants keeps the approximation', () => {
     const e = engine().box(['Element', ONE, 'Integers']);
     expect(e.evaluate().operator).toBe('Element');
