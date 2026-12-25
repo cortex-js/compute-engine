@@ -85,6 +85,17 @@
 
 ### Resolved Issues
 
+- **A derivative that a `hold` function has computed keeps its value when another
+  function assigns the variable that the `bind` parameter stands for** (CE-4447).
+  With
+  `function inner(hold e, bind v, f) scope { let r = D(e, v); f(); [r, D(e, v)] }`
+  and `function g(x) scope { let k = () => { x = 5; 0 }; inner(x^2, x, k) }`,
+  `g(3)` was `[10,10]` and is now `[6,10]`. The same applies when the caller is
+  another `hold` function and `k` assigns its `bind` parameter, and to a variable
+  of the program that has a value. A function literal written in the call,
+  `inner(x^2, x, () => { x = 5; 0 })`, still gives `[10,10]` and does not assign the
+  `x` of the caller: give the function a name first.
+
 - **A derivative in an `if` that is not decided keeps the value that its variable
   had** (CE-4443). With `c` that has no value and
   `function a(x) { let r = if c > 0 { D(x^2, x) } else { 0 }; x = 5; r }`, `a(3)`

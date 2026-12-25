@@ -312,7 +312,15 @@ had until then (`keepStoredValues()`, `call-variables.ts`): with
 that no variable holds: an operand evaluated before the one that assigns, as in
 `[D(e, v), do { v = 5; 0 }]`, and an element that a loop has not visited. Code that
 evaluates operands one after the other records their values for this
-(`recordPendingValues()`, `boxed-expression/pending-values.ts`). A view with a
+(`recordPendingValues()`, `boxed-expression/pending-values.ts`). The same applies
+when the program assigns the variable of the caller that the parameter stands for
+(`variablesStandingFor()`, `call-variables.ts`): with
+`inner(e, bind v, f) = { let r = D(e, v); f(); r }` and `k = () => { x = 5; 0 }`,
+`inner(x^2, x, k)` at `x = 3` is 6. The parameter then has the value 5 in the rest
+of the body. A function that got such a value as an argument does not reach the call
+whose variable the value names, and two calls of a recursive function can share one
+definition of the variable, so each call frame records the nearest call with a
+`bind` parameter (`bindCallAround()`, `boxed-expression/ambient-chain.ts`). A view with a
 callback (`map(y => v + y, xs)`) that is an operand or the domain of a loop reads
 the value assigned later, as in a function without `bind`. A value that
 the body stores in a place that outlives the call (a variable around the function,

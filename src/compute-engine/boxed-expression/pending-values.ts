@@ -15,6 +15,7 @@
 import type {
   Expression,
   IComputeEngine as ComputeEngine,
+  Scope,
 } from '../global-types.js';
 import { isLazyCallbackView } from './lazy-view-context.js';
 import { isFunction } from './type-guards.js';
@@ -52,6 +53,23 @@ export function beginBindCall(): void {
 
 export function endBindCall(): void {
   runningBindCalls -= 1;
+}
+
+// The activations of the calls with `bind` parameters.
+const bindCalls = new WeakSet<Scope>();
+
+/** Record that `activation` is the one of a call with `bind` parameters. */
+export function markBindCall(activation: Scope): void {
+  bindCalls.add(activation);
+}
+
+/** The activation of the nearest running call with `bind` parameters. */
+export function nearestBindCall(ce: ComputeEngine): Scope | undefined {
+  if (runningBindCalls === 0) return undefined;
+  const stack = ce._evalContextStack;
+  for (let i = stack.length - 1; i >= 0; i--)
+    if (bindCalls.has(stack[i].lexicalScope)) return stack[i].lexicalScope;
+  return undefined;
 }
 
 /** True when a call with `bind` parameters is running, so that an assignment

@@ -158,7 +158,10 @@ import {
   shareLazyViewRecord,
   wasCanonicalizedIn,
 } from './boxed-expression/lazy-view-context.js';
-import { mapToValues } from './boxed-expression/pending-values.js';
+import {
+  mapToValues,
+  nearestBindCall,
+} from './boxed-expression/pending-values.js';
 import { hasListingEffect } from './boxed-expression/listed-element.js';
 import {
   isAssignedLocal,
@@ -5142,7 +5145,13 @@ function holdBodyLocals(
     frame.bindings.set(name, binding);
     values.set(def, undefined);
   }
-  registerCallFrame(frame, bodyScope, values, body);
+  registerCallFrame(
+    frame,
+    bodyScope,
+    values,
+    body,
+    nearestBindCall(body.engine)
+  );
 }
 
 /**

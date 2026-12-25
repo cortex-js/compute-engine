@@ -94,18 +94,42 @@ const activationCode = new WeakMap<Map<object, unknown>, Expression>();
  * literal whose body scope is `bodyScope`: an activation of that scope,
  * whose `values` hold the parameters and the locals of the body in this
  * call. Its parent is the activation that the function value keeps. `code` is
- * the body that the call evaluates (`activationCodeOf()`).
+ * the body that the call evaluates (`activationCodeOf()`). `bindCall` is the
+ * activation of the nearest running call with `bind` parameters
+ * (`bindCallAround()`).
  */
 export function registerCallFrame(
   frame: Scope,
   bodyScope: Scope,
   values: Map<object, unknown>,
-  code?: Expression
+  code?: Expression,
+  bindCall?: Scope
 ): void {
   frameBodies.set(frame, bodyScope);
   activatedTemplates.add(bodyScope);
   registerScopeActivation(frame, undefined, values);
   if (code !== undefined) activationCode.set(values, code);
+  if (bindCall !== undefined) bindCallsAround.set(values, bindCall);
+}
+
+// For the values of a call frame, the activation of the nearest call with
+// `bind` parameters that was running when the frame was made.
+const bindCallsAround = new WeakMap<Map<object, unknown>, Scope>();
+
+/**
+ * The activation of the call with `bind` parameters that was the nearest one
+ * when the function whose frame is on the links from `from` was called, or
+ * `undefined` when none was running. An argument of the function can name a
+ * variable of that call, which the frame does not reach. The answer is the same
+ * after the function has returned, for a closure that it made.
+ */
+export function bindCallAround(from: Scope): Scope | undefined {
+  for (let s: Scope | null | undefined = from; s; s = s.parent) {
+    const values = activationValues.get(s);
+    const call = values && bindCallsAround.get(values);
+    if (call !== undefined) return call;
+  }
+  return undefined;
 }
 
 /**

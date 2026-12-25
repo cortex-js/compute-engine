@@ -8,20 +8,28 @@ import type {
   Scope,
 } from './global-types.js';
 import {
+  activationRecordOf,
   activationValuesOf,
+  activationView,
+  bindCallAround,
   callVariablesSource,
   isCallVariablesScope,
 } from './boxed-expression/ambient-chain.js';
 import {
-  parameterActivationValue,
+  parameterActivation,
   readsActivation,
   withCallableBinding,
 } from './boxed-expression/binders.js';
 import { isTagConstructor } from './boxed-expression/definition-guards.js';
 import { holdsArgumentAsWritten } from './boxed-expression/held-argument-reads.js';
-import { lazyViewActivationOf } from './boxed-expression/lazy-view-context.js';
+import {
+  lazyViewActivationOf,
+  pointVariables,
+} from './boxed-expression/lazy-view-context.js';
 import {
   computesElementsLater,
+  markBindCall,
+  recordsPendingValues,
   updatePendingValues,
 } from './boxed-expression/pending-values.js';
 import {
@@ -43,6 +51,8 @@ export type CallVariable = {
   /** What it stands for around the call: the value of a parameter, of a local
    * or of an index, or the symbol of the caller. */
   outer: Expression;
+  /** The definition of the variable around the call that it stands for. */
+  source?: BoxedValueDefinition;
 };
 
 /** A variable of a call with the value that it holds, or that it stands for. */
@@ -51,6 +61,9 @@ type AssignedVariable = {
   definition: BoxedValueDefinition;
   value: Expression;
 };
+
+/** An `AssignedVariable` with the activation of its call. */
+type ActiveVariable = AssignedVariable & { activation: Scope };
 
 /** The variables `bindings` of the call whose activation is `activation`. Must
  * be called while that activation is on the links from the current scope. */
@@ -73,7 +86,8 @@ export function callVariables(
       const variable = symbolAround(ce, activation, name);
       if (!isSymbol(variable)) continue;
       const def = variable.valueDefinition;
-      const held = parameterActivationValue(ce, variable);
+      const parameter = parameterActivation(ce, variable);
+      const held = parameter?.value;
       const outer =
         held ??
         (def !== undefined && readsActivation({ value: def })
@@ -86,6 +100,7 @@ export function callVariables(
         assigned: assigned.get(definition),
         held,
         outer,
+        source: parameter ?? def,
       });
     }
     return result;
@@ -104,6 +119,7 @@ export function beginCallVariables(
   bindings: Scope['bindings']
 ): void {
   callBindings.set(ce.context.lexicalScope, bindings);
+  markBindCall(ce.context.lexicalScope);
 }
 
 /**
@@ -284,24 +300,33 @@ function withValuesOutsideFunctions(
   let result = value;
   if (!holdsFunctionElement(value))
     result = withVariableValues(value, variables);
-  else if (isDictionary(value)) {
-    const values = value.values.map(over);
-    if (values.some((x, i) => x !== value.values[i]))
-      result = ce.function(
-        'Dictionary',
-        value.keys.map((key, i) =>
-          ce._fn('KeyValuePair', [ce.string(key), values[i]])
-        )
-      );
-  } else if (isFunction(value) && value.operator !== 'Function') {
-    const ops = value.ops.map(over);
-    if (ops.some((x, i) => x !== value.ops[i]))
-      result = withCallableBinding(value, () =>
-        ce.function(value.operator, ops)
-      );
-  }
+  else if (!isFunction(value, 'Function'))
+    result = withOperands(ce, value, over);
   memo.set(value, result);
   return result;
+}
+
+/** `value` with the image under `f` in place of each value of a dictionary, or of
+ * each operand of a function expression. */
+function withOperands(
+  ce: ComputeEngine,
+  value: Expression,
+  f: (x: Expression) => Expression
+): Expression {
+  if (isDictionary(value)) {
+    const values = value.values.map(f);
+    if (values.every((x, i) => x === value.values[i])) return value;
+    return ce.function(
+      'Dictionary',
+      value.keys.map((key, i) =>
+        ce._fn('KeyValuePair', [ce.string(key), values[i]])
+      )
+    );
+  }
+  if (!isFunction(value)) return value;
+  const ops = value.ops.map(f);
+  if (ops.every((x, i) => x === value.ops[i])) return value;
+  return withCallableBinding(value, () => ce.function(value.operator, ops));
 }
 
 /**
@@ -317,8 +342,11 @@ function withValuesOutsideFunctions(
  *
  * A value that a local holds keeps the value that the variable had when it was
  * stored: with `let r = D(e, v); v = 5; r`, `r` is the derivative at the
- * argument of the call (`keepStoredValues()`). `stored` gives the value that an
- * assignment stores for a value.
+ * argument of the call (`keepStoredValues()`). So does a value that names a
+ * variable of another running call which stands for one of `targets`: with
+ * `let k = () => { x = 5; 0 }; inner(x^2, x, k)`, a local of `inner` keeps the
+ * derivative at the earlier `x`, also when `x` is an ordinary variable. `stored`
+ * gives the value that an assignment stores for a value.
  */
 export function assignedToCallVariable(
   ce: ComputeEngine,
@@ -327,17 +355,29 @@ export function assignedToCallVariable(
   stored: (value: Expression) => Expression
 ): Expression {
   let written: Map<BoxedValueDefinition, Scope> | undefined;
+  const ordinary: AssignedVariable[] = [];
   for (const name of targets) {
     if (name === undefined) continue;
     let s: Scope | null = ce.context.lexicalScope;
     while (s && !s.bindings.has(name)) s = s.parent;
     const activation = s ? callVariablesSource(s) : undefined;
     const binding = s?.bindings.get(name);
-    if (activation !== undefined && isValueDef(binding))
-      (written ??= new Map()).set(binding.value, activation);
+    if (!isValueDef(binding)) continue;
+    const definition = binding.value;
+    if (activation !== undefined)
+      (written ??= new Map()).set(definition, activation);
+    else if (recordsPendingValues()) {
+      const value = definition.value;
+      if (value !== undefined) ordinary.push({ name, definition, value });
+    }
   }
-  if (written === undefined) return value;
-  const variables: AssignedVariable[] = [];
+  if (written === undefined) {
+    const standing = variablesStandingFor(ce, ordinary);
+    if (standing.length > 0)
+      keepStoredValues(ce, [], standing, new Set(), stored);
+    return value;
+  }
+  const variables: ActiveVariable[] = [];
   for (let s: Scope | null = ce.context.lexicalScope; s; s = s.parent) {
     const activation = callVariablesSource(s);
     if (activation === undefined) continue;
@@ -347,18 +387,66 @@ export function assignedToCallVariable(
         name: v.name,
         definition: v.definition,
         value: v.assigned ?? v.outer,
+        activation,
       });
     }
   }
   const result = withVariableValues(value, variables);
-  const assigned = written;
+  const calls = written;
+  const assigned = variables.filter((v) => calls.has(v.definition));
   keepStoredValues(
     ce,
-    variables.filter((v) => assigned.has(v.definition)),
-    new Set(assigned.values()),
+    assigned,
+    variablesStandingFor(ce, [...assigned, ...ordinary]),
+    new Set(calls.values()),
     stored
   );
   return evaluatedWithoutNames(value, result);
+}
+
+/**
+ * The variables of the running calls that stand for one of `assigned`, directly
+ * or through the variable of another call, and that have no assigned value: with
+ * `hold outer(e, bind v) = inner(e, v)`, the variable of the call of `inner`
+ * stands for the one of `outer`. `assigned` are variables of the current scope.
+ */
+function variablesStandingFor(
+  ce: ComputeEngine,
+  assigned: ReadonlyArray<AssignedVariable>
+): ActiveVariable[] {
+  if (assigned.length === 0) return [];
+  // A recursive function has several activations of one definition.
+  const sources = assigned.map(({ definition, value }) => ({
+    definition,
+    value,
+    record: activationRecordOf(definition, ce.context.lexicalScope),
+  }));
+  const result: ActiveVariable[] = [];
+  // The outermost call first: a variable can stand for one of a call around it.
+  for (const { lexicalScope: activation } of ce.contextStack) {
+    const bindings = callBindings.get(activation);
+    // A call binds the name of the variable that its caller passes.
+    if (!bindings || !assigned.some(({ name }) => bindings.has(name))) continue;
+    const variables = ce._inScope(activation, () =>
+      callVariables(ce, activation, bindings)
+    );
+    for (const { name, definition, assigned: own, source } of variables) {
+      if (own !== undefined || source === undefined) continue;
+      const around = activationRecordOf(source, activation.parent);
+      const from = sources.find(
+        (x) => x.definition === source && x.record === around
+      );
+      const record = activationRecordOf(definition, activation);
+      if (
+        from === undefined ||
+        sources.some((x) => x.definition === definition && x.record === record)
+      )
+        continue;
+      sources.push({ definition, value: from.value, record });
+      result.push({ name, definition, value: from.value, activation });
+    }
+  }
+  return result;
 }
 
 /** `after`, which is `before` with values in place of variables, evaluated when
@@ -390,53 +478,228 @@ function evaluatedWithoutNames(
  * keeps the variable, and reads the value assigned later, and a lazy collection
  * keeps the value of now. A held argument is the expression of the caller, which
  * the body evaluates with the assigned value, so it does not change.
+ *
+ * `standing` are the variables of running calls that stand for an assigned
+ * variable (`variablesStandingFor()`). They get its value in the same way, but
+ * hold it only during this function: they have no assigned value, so the rest of
+ * the body of their call reads the value assigned now.
  */
 function keepStoredValues(
   ce: ComputeEngine,
-  variables: ReadonlyArray<AssignedVariable>,
+  assigned: ReadonlyArray<ActiveVariable>,
+  standing: ReadonlyArray<ActiveVariable>,
   calls: Set<Scope>,
   stored: (value: Expression) => Expression
 ): void {
-  for (const { definition, value } of variables) definition.value = value;
-  const names = variables.map((v) => v.name);
-  const keptValue = (held: Expression): Expression =>
-    names.some((name) => held.has(name))
-      ? // A calculus operator that is not evaluated yet still names its
-        // variable: the `D(e, v)` of `let r = if c > 0 { D(e, v) } else { 0 }`.
-        evaluatedWithoutNames(
-          held,
-          withValuesOutsideFunctions(ce, stored(held), variables)
-        )
-      : held;
-  const isNumeric = variables.every((v) => v.value.symbols.length === 0);
-  const pending: Scope[] = [];
-  // Two records can hold the same value: it is evaluated once.
-  const updated = new Map<Expression, Expression>();
+  for (const { definition, value } of assigned) definition.value = value;
+  if (standing.length === 0)
+    return replaceInStoredValues(ce, assigned, calls, stored);
+  const hold = (held: boolean): void => {
+    for (const { definition, value, activation } of standing)
+      ce._inScope(activation, () => {
+        definition.value = held ? value : undefined;
+      });
+  };
+  for (const { activation } of standing) calls.add(activation);
+  hold(true);
+  try {
+    replaceInStoredValues(ce, [...assigned, ...standing], calls, stored);
+  } finally {
+    hold(false);
+  }
+}
+
+/** Put the values of `variables`, which hold them, in the values that the calls
+ * `calls` and the functions that run in them have stored
+ * (`keepStoredValues()`). */
+function replaceInStoredValues(
+  ce: ComputeEngine,
+  variables: ReadonlyArray<ActiveVariable>,
+  calls: Set<Scope>,
+  stored: (value: Expression) => Expression
+): void {
+  const names = [...new Set(variables.map((v) => v.name))];
+  const records = variables.map((v) =>
+    activationRecordOf(v.definition, v.activation)
+  );
   const frames = ce.contextStack;
+  const pending: Scope[] = [];
   for (let i = frames.length - 1; i >= 0 && calls.size > 0; i--) {
     pending.push(frames[i].lexicalScope);
     calls.delete(frames[i].lexicalScope);
-    updatePendingValues(frames[i], names, (value) => {
-      let kept = updated.get(value);
+  }
+
+  // The first defined result of `read` for `scope`, then for the calls with
+  // `bind` parameters around it. A function that got a value as an argument does
+  // not reach the call whose variable the value names. Two calls of a recursive
+  // function can have one definition of the variable: the nearest one is named.
+  const fromCallsAround = <T>(
+    scope: Scope,
+    read: (from: Scope) => T | undefined
+  ): T | undefined => {
+    for (let s: Scope | undefined = scope; s; s = bindCallAround(s)) {
+      const result = read(s);
+      if (result !== undefined) return result;
+    }
+    return undefined;
+  };
+  // Scopes that name the same variables share a reader, so a value that several
+  // of them hold is read once.
+  const readers = new Map<Scope, ValueReader>();
+  const readersByVariables = new Map<string, ValueReader>();
+  const readerFrom = (scope: Scope): ValueReader => {
+    let reader = readers.get(scope);
+    if (reader !== undefined) return reader;
+    const isNamed = variables.map(
+      (v, i) =>
+        fromCallsAround(scope, (s) => activationRecordOf(v.definition, s)) ===
+        records[i]
+    );
+    const unset = names.filter(
+      (name) => fromCallsAround(scope, (s) => holdsCallValue(s, name)) === false
+    );
+    const key = JSON.stringify([isNamed, unset]);
+    reader = readersByVariables.get(key);
+    if (reader === undefined) {
+      const named = variables.filter((_, i) => isNamed[i]);
+      reader = { named, unset, pending: new Map() };
+      readersByVariables.set(key, reader);
+    }
+    readers.set(scope, reader);
+    return reader;
+  };
+
+  // True when `value` can name one of the variables. A function reads them when
+  // it is called.
+  const canChange = (value: Expression): boolean =>
+    !isFunction(value, 'Function') && names.some((name) => value.has(name));
+  // `held`, a value of the current scope, after the assignment.
+  const keptValue = (
+    held: Expression,
+    { named, unset }: ValueReader
+  ): Expression => {
+    if (!named.some(({ name }) => held.has(name))) return held;
+    // A calculus operator that is not evaluated yet still names its variable: the
+    // `D(e, v)` of `let r = if c > 0 { D(e, v) } else { 0 }`.
+    const kept = (x: Expression): Expression =>
+      withValuesOutsideFunctions(
+        ce,
+        ce._inScope(scopeReaching(ce.context.lexicalScope, named), () =>
+          stored(x)
+        ),
+        named
+      );
+    if (unset.length === 0) return evaluatedWithoutNames(held, kept(held));
+    const memo = new Map<Expression, Expression>();
+    const seen = new Map<Expression, boolean>();
+    const over = (x: Expression): Expression => {
+      let result = memo.get(x);
+      if (result !== undefined) return result;
+      if (!readsAtOneOf(x, unset, seen)) result = kept(x);
+      else if (x.isScoped || pointVariables(x).length > 0) result = x;
+      else result = withOperands(ce, x, over);
+      memo.set(x, result);
+      return result;
+    };
+    return evaluatedWithoutNames(held, over(held));
+  };
+
+  for (let i = frames.length - 1; i >= frames.length - pending.length; i--) {
+    const scope = frames[i].lexicalScope;
+    const update = (value: Expression): Expression => {
+      if (!canChange(value)) return value;
+      const reader = readerFrom(scope);
+      let kept = reader.pending.get(value);
       if (kept !== undefined) return kept;
-      kept = computesElementsLater(value) ? value : keptValue(value);
+      kept = computesElementsLater(value) ? value : keptValue(value, reader);
       // No read evaluates an operand again, as one of a local does: an `if`
       // that the variable did not decide is evaluated here.
-      if (kept !== value && isNumeric) kept = kept.evaluate();
-      updated.set(value, kept);
+      if (
+        kept !== value &&
+        reader.named.every((v) => v.value.symbols.length === 0)
+      )
+        kept = kept.evaluate();
+      reader.pending.set(value, kept);
       return kept;
-    });
+    };
+    ce._inScope(scope, () => updatePendingValues(frames[i], names, update));
   }
   visitStoredActivations(
     ce,
     pending,
     [],
     (def, held) => {
-      const kept = keptValue(held);
+      if (!canChange(held)) return;
+      const kept = keptValue(held, readerFrom(ce.context.lexicalScope));
       if (kept !== held) replaceStoredValue(def, kept);
     },
     variables
   );
+}
+
+/** How `replaceInStoredValues()` reads the values that a scope holds. */
+type ValueReader = {
+  /** The variables that a value can name there. */
+  named: ReadonlyArray<ActiveVariable>;
+  /** The names that denote the variable of a call that has no value: it stands
+   * for a variable that is not assigned now. A store finds the variable of a
+   * calculus operator by name, and would read it at the one of a call around. */
+  unset: ReadonlyArray<string>;
+  /** The values that no variable holds, as they are after the assignment. */
+  pending: Map<Expression, Expression>;
+};
+
+/** True when `value` has a calculus operator that is not evaluated yet and whose
+ * value is read at a variable with one of `names`. `seen` holds the results of
+ * this walk: a value can hold one node in several places. */
+function readsAtOneOf(
+  value: Expression,
+  names: ReadonlyArray<string>,
+  seen: Map<Expression, boolean>
+): boolean {
+  const known = seen.get(value);
+  if (known !== undefined) return known;
+  let result = false;
+  if (isDictionary(value))
+    result = value.values.some((x) => readsAtOneOf(x, names, seen));
+  else if (isFunction(value))
+    result =
+      pointVariables(value).some(({ name }) => names.includes(name)) ||
+      value.ops.some((x) => readsAtOneOf(x, names, seen));
+  seen.set(value, result);
+  return result;
+}
+
+/** Whether the variable `name` of the nearest call on the links from `from`
+ * holds a value, or `undefined` when no call there binds `name`. */
+function holdsCallValue(from: Scope, name: string): boolean | undefined {
+  for (let s: Scope | null | undefined = from; s; s = s.parent) {
+    if (!isCallVariablesScope(s) && !callBindings.has(s)) continue;
+    const binding = s.bindings.get(name);
+    if (isValueDef(binding))
+      return (
+        activationRecordOf(binding.value, s)?.get(binding.value) !== undefined
+      );
+  }
+  return undefined;
+}
+
+/** `scope`, or a scope inside it, from which each of `variables` is in reach. The
+ * frame of a function that the body of a call passes a value to does not chain
+ * to the call: with `hold h(e, bind v) = f(D(e, v))`, the frame of `f` holds a
+ * value that names the variable of the call of `h`. */
+function scopeReaching(
+  scope: Scope,
+  variables: ReadonlyArray<ActiveVariable>
+): Scope {
+  let result = scope;
+  for (const { name, definition, activation } of variables)
+    if (
+      activationRecordOf(definition, scope) !==
+      activationRecordOf(definition, activation)
+    )
+      result = activationView(activation, [name], result);
+  return result;
 }
 
 /** Visit the values kept alive by closures and lazy views, in the activation
@@ -447,7 +710,7 @@ export function visitStoredActivations(
   pending: Scope[],
   roots: Iterable<Expression>,
   visit: (def: BoxedValueDefinition, held: Expression) => void,
-  skip: ReadonlyArray<AssignedVariable> = []
+  skip: ReadonlyArray<ActiveVariable> = []
 ): void {
   const seen = new Set<unknown>();
   // The activations that the functions and the collections of `held` keep.
@@ -471,7 +734,15 @@ export function visitStoredActivations(
         for (const binding of scope.bindings.values()) {
           if (!isValueDef(binding)) continue;
           const def = binding.value;
-          if (skip.some((v) => v.definition === def)) continue;
+          if (
+            skip.some(
+              (v) =>
+                v.definition === def &&
+                activationRecordOf(def, v.activation) ===
+                  activationValuesOf(scope)
+            )
+          )
+            continue;
           const held = def.storedValue;
           if (held === undefined || isData(held)) continue;
           addKept(held);
