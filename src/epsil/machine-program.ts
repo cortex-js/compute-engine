@@ -9,6 +9,7 @@ import {
   type EquationServices,
 } from './machine-core-calls.js';
 import { integerLiteral } from './machine-kernels.js';
+import { parameterName, valueOperands } from './machine-errors.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
@@ -82,6 +83,7 @@ export function lowerMachineProgram(
 ) {
   const { statements, sites, key, layouts, symbolic, distinguishCharacters } =
     plan;
+  const { canBeError } = plan.errors;
   let scratch: ComputeEngine | undefined;
   const engine = () =>
     (scratch ??=
@@ -358,9 +360,17 @@ export function lowerMachineProgram(
         fail(node, 'Missing capture of `' + binding.name + '`.');
     }
     const local = new Map(env);
+    // The parameters that receive a whole argument.
+    const received: string[] = [];
     const args = params.map((p) => {
       const formal = plan.erased.get(p) ?? p;
       const value = pattern(formal, local, true);
+      const isRest = operator(formal) === 'Spread';
+      const target = parameterName(isRest ? operands(formal)[0] : formal);
+      if (target) {
+        const name = pattern(target, local, false);
+        received.push(isRest ? 'R.firstError(' + name + ')' : name);
+      }
       const derivative = analytic.parameters.get(
         operator(formal) === 'Typed' ? operands(formal)[0] : formal
       );
@@ -370,7 +380,12 @@ export function lowerMachineProgram(
       const implicit = fresh();
       local.set('_', implicit);
       args.push(implicit);
+      received.push(implicit);
     }
+    // The call of a callback with an argument that is an error has that value.
+    const tests = plan.errors.receivesError(node)
+      ? received.map((x) => guard(x, 'return ')).join('')
+      : '';
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
     const slice =
       operator(value) === 'Block' &&
@@ -385,9 +400,10 @@ export function lowerMachineProgram(
       ? 'H.enter(' +
         host.id(node, 'call') +
         ');try{' +
+        tests +
         code +
         '}finally{H.leave();}'
-      : code;
+      : tests + code;
     return 'function ' + name + '(' + args.join(',') + '){' + bodyCode + '}';
   }
 
@@ -398,6 +414,7 @@ export function lowerMachineProgram(
     // scalar operation or a condition already lowered here.
     const head = operator(node);
     if (
+      !canBeError(node) &&
       !env.has(key(node, head)) &&
       (head === 'And' ||
         head === 'Or' ||
@@ -416,6 +433,7 @@ export function lowerMachineProgram(
     const out = fresh();
     const tick = host?.loops ? 'H.tick(' + host.id(node, 'loop') + ');' : '';
     let code = build ? 'const ' + out + '=[];' : '';
+    let closing = '';
     for (const c of clauses) {
       if (operator(c) !== 'Element') return fail(c);
       const [binding, collection, ...conditions] = operands(c);
@@ -436,7 +454,14 @@ export function lowerMachineProgram(
           `for(let ${i}=0;${i}<${count};${i}++){${tick}` +
           `const ${variable}=${start}+${i}*${step};`;
       } else {
-        const source = expr(collection, local);
+        let source = expr(collection, local);
+        if (canBeError(collection)) {
+          const domain = fresh();
+          code += `{const ${domain}=${source};`;
+          code += guard(domain, build ? 'return ' : leave);
+          source = domain;
+          closing += '}';
+        }
         code +=
           'for(const ' +
           pattern(binding, local, true) +
@@ -444,13 +469,13 @@ export function lowerMachineProgram(
           source +
           ')){';
       }
+      closing += '}';
       for (const guard of conditions)
         code += 'if(!(' + condition(guard, local) + '))continue;';
     }
     if (build) {
       if (!clauses.length) return fail(node);
-      code +=
-        out + '.push(' + expr(body, local) + ');' + '}'.repeat(clauses.length);
+      code += out + '.push(' + expr(body, local) + ');' + closing;
       return '(()=>{' + code + 'return ' + out + ';})()';
     }
     if (!clauses.length) {
@@ -474,10 +499,9 @@ export function lowerMachineProgram(
         );
       }
       code += 'while(true){';
+      closing = '}';
     }
-    return (
-      code + statement(body, local, false) + '}'.repeat(clauses.length || 1)
-    );
+    return code + statement(body, local, false) + closing;
   }
 
   function match(node: Node, env: Scope, asStatement = false): string {
@@ -588,7 +612,103 @@ export function lowerMachineProgram(
     return undefined;
   }
 
+  // The operands that a test already computed, with their variables.
+  const computed = new Map<Node, string>();
+
+  /** Whether the operand `x` of `n` is an unbounded sequence, which has no
+   * value: `n` computes only the elements that it reads. */
+  const isUnbounded = (n: Node, x: Node, env: Scope): boolean =>
+    ['Take', 'TakeWhile', 'First', 'Pipe'].includes(operator(n)) &&
+    (plan.kernels.op(x) === 'Cycle' || stream(x, env) !== undefined);
+
+  /** Whether the test of the operands of `n` computes `x` before the call. */
+  function isComputedFirst(n: Node, x: Node, env: Scope): boolean {
+    if (operator(x) === 'Function') return false;
+    if (symbol(x) === '_') return true;
+    const index = plan.references.get(x);
+    if (symbol(x))
+      return index !== undefined && plan.bindings[index].kind !== 'library';
+    return !!operator(x) && !isUnbounded(n, x, env);
+  }
+
+  /** The code of a call whose value is the first operand that is an error.
+   * The call runs when no operand is one. */
+  function testedCall(
+    node: Node,
+    env: Scope,
+    given: readonly Node[],
+    tested: readonly Node[],
+    call: () => string
+  ): string {
+    const names: string[] = [];
+    const values: string[] = [];
+    const tests: string[] = [];
+    const own: Node[] = [];
+    for (const operand of given) {
+      const isSpread = operator(operand) === 'Spread';
+      const x = isSpread
+        ? operands(operand)[0]
+        : operator(operand) === 'NamedArgument'
+          ? operands(operand)[1]
+          : operand;
+      if (computed.has(x)) continue;
+      const isTested = tested.includes(operand);
+      if (!isTested && !isComputedFirst(node, x, env)) continue;
+      const name = fresh();
+      names.push(name);
+      values.push(expr(x, env));
+      own.push(x);
+      if (isTested)
+        tests.push(
+          isSpread
+            ? `R.firstError(${name})??`
+            : `${name} instanceof Error?${name}:`
+        );
+    }
+    own.forEach((x, i) => computed.set(x, names[i]));
+    const code = call();
+    for (const x of own) computed.delete(x);
+    if (sites.evaluation.get(node) === 'reverse') {
+      names.reverse();
+      values.reverse();
+    }
+    const body = tests.reduceRight((rest, test) => `${test}(${rest})`, code);
+    return `((${names.join(',')})=>${body})(${values.join(',')})`;
+  }
+
+  /** Whether the pipe `n` adds the piped value to the written arguments of a
+   * call of a function of the program. */
+  function isCompletedCall(n: Node, env: Scope): boolean {
+    const head = operator(operands(n)[1]);
+    return (
+      plan.pipes.completed.has(n) &&
+      env.has(key(operands(n)[1], head)) &&
+      !layouts.has(head)
+    );
+  }
+
   function expr(node: Node, env: Scope, selector = false): string {
+    const known = computed.get(node);
+    if (known !== undefined) return known;
+    // The test of a selector is in its function. A repeated list and a
+    // symbolic operation have a form of their own. A completed call computes
+    // its written arguments before the test of the piped value.
+    const hasOwnForm =
+      (plan.selectors.has(node) && !selector) ||
+      plan.cycles.has(node) ||
+      isCompletedCall(node, env) ||
+      materialized?.operation(node) !== undefined;
+    const tested = hasOwnForm
+      ? []
+      : plan.errors.tested(node).filter((x) => !isUnbounded(node, x, env));
+    return tested.length
+      ? testedCall(node, env, valueOperands(node), tested, () =>
+          viewed(node, env, selector)
+        )
+      : viewed(node, env, selector);
+  }
+
+  function viewed(node: Node, env: Scope, selector: boolean): string {
     let code = value(node, env, selector);
     const view = plan.previews.origins.get(node);
     if (view?.origin === 'cells')
@@ -793,7 +913,10 @@ export function lowerMachineProgram(
       if (s !== null) return quote(s);
       const n = machineValue(node);
       if (n !== null) return String(n);
-      return resolve(node, id(node), env);
+      const code = resolve(node, id(node), env);
+      return plan.calls.has(node) && plan.errors.receivesError(node)
+        ? 'R.strict(' + code + ')'
+        : code;
     }
     const slice =
       !words?.parents.has(node) &&
@@ -908,17 +1031,18 @@ export function lowerMachineProgram(
         return '(' + fn(node, env) + ')';
       case 'Block':
         return '(()=>{' + block(args, new Map(env), true) + '})()';
-      case 'If':
+      case 'If': {
         selection?.record(node, 'control');
+        const other = args.length > 2 ? read(c) : 'undefined';
+        const choose = (test: string) =>
+          '(' + test + '?' + read(b) + ':' + other + ')';
+        if (!canBeError(a)) return choose(condition(a, env));
+        const test = fresh();
         return (
-          '(' +
-          condition(a, env) +
-          '?' +
-          read(b) +
-          ':' +
-          (args.length > 2 ? read(c) : 'undefined') +
-          ')'
+          `((${test})=>${test} instanceof Error?${test}:` +
+          `${choose(`R.condition(${test})`)})(${read(a)})`
         );
+      }
       case 'And':
       case 'Or':
         if (symbolic) selection?.record(node, 'helper', { helper: 'logical' });
@@ -943,6 +1067,11 @@ export function lowerMachineProgram(
               .join(',') +
             ')'
           );
+        // An operand that decides the result wins over an error.
+        if (canBeError(node))
+          return `R.decide(${head === 'And'},${args
+            .map((x) => '()=>' + read(x))
+            .join(',')})`;
         return (
           '(' +
           args
@@ -1103,8 +1232,13 @@ export function lowerMachineProgram(
           '({__proto__:null,' +
           args
             .map((kv) => {
-              if (operator(kv) === 'Spread')
-                return '...' + read(operands(kv)[0]);
+              if (operator(kv) === 'Spread') {
+                const [x] = operands(kv);
+                // The spread of an error in an object adds no key.
+                return canBeError(x)
+                  ? '...R.noError(' + read(x) + ')'
+                  : '...' + read(x);
+              }
               if (operator(kv) !== 'KeyValuePair') return fail(kv);
               const [key, value] = operands(kv);
               return '[' + read(key) + ']:' + read(value);
@@ -1136,6 +1270,7 @@ export function lowerMachineProgram(
         const low = plan.calls.get(node)?.residue;
         if (
           !low ||
+          computed.has(a) ||
           env.has('Multiply') ||
           (low.offset !== undefined && env.has('Add'))
         )
@@ -1317,11 +1452,7 @@ export function lowerMachineProgram(
               'value or with each element. Declare the type of the value, or ' +
               'write `f(_)`, `map(f)` or `filter(f)`.'
           );
-        if (
-          plan.pipes.completed.has(node) &&
-          env.has(key(b, operator(b))) &&
-          !layouts.has(operator(b))
-        ) {
+        if (isCompletedCall(node, env)) {
           const all = plan.pipes.completed.get(node);
           if (!all)
             return fail(
@@ -1329,12 +1460,17 @@ export function lowerMachineProgram(
               'Cannot tell which argument the piped value is, or when it is ' +
                 'computed. Write `_` in its place.'
             );
-          return (
-            env.get(key(b, operator(b))) +
-            '(' +
-            all.map(argument).join(',') +
-            ')'
+          const callee = env.get(key(b, operator(b)));
+          const complete = () =>
+            callee + '(' + all.map(argument).join(',') + ')';
+          const tested = all.filter(
+            (x) =>
+              !computed.has(x) &&
+              canBeError(operator(x) === 'NamedArgument' ? operands(x)[1] : x)
           );
+          return tested.length
+            ? testedCall(node, env, all, tested, complete)
+            : complete();
         }
         const stage = operands(b).some(
           (x) =>
@@ -1384,10 +1520,17 @@ export function lowerMachineProgram(
         const terms = chain.reverse ? [...args].reverse() : args;
         const result = fresh();
         let left = fresh();
+        // A comparison of order throws for an error.
+        const test = (term: Node, name: string) =>
+          ['Equal', 'NotEqual'].includes(head) && canBeError(term)
+            ? guard(name, 'return ')
+            : '';
         let code = '(()=>{const ' + left + '=' + read(terms[0]) + ';';
+        code += test(terms[0], left);
         for (let i = 1; i < terms.length; i++) {
           const right = fresh();
           code += 'const ' + right + '=' + read(terms[i]) + ';';
+          code += test(terms[i], right);
           const pair = chain.reverse ? right + ',' + left : left + ',' + right;
           const link = compare + '(' + pair + ')';
           if (i === 1) code += 'let ' + result + '=' + link + ';';
@@ -1411,7 +1554,9 @@ export function lowerMachineProgram(
     if (
       relation &&
       sites.scalar.has(node) &&
-      sites.evaluation.get(node) !== 'reverse'
+      sites.evaluation.get(node) !== 'reverse' &&
+      // The native operators give a number or a boolean for an error.
+      !args.some((x) => !computed.has(x) && canBeError(x))
     ) {
       selection?.record(node, 'native');
       if (head === 'ApproxEqual' || head === 'NotApproxEqual')
@@ -1614,8 +1759,9 @@ export function lowerMachineProgram(
   // that has one is not the end of the program, which an entry cannot
   // report: it throws the error.
   let leave: 'return ' | 'throw ' = 'return ';
-  const guard = (value: string) =>
-    'if(' + value + ' instanceof Error)' + leave + value + ';';
+  function guard(value: string, exit = leave): string {
+    return 'if(' + value + ' instanceof Error)' + exit + value + ';';
+  }
 
   function statement(
     node: Node,
@@ -1651,7 +1797,7 @@ export function lowerMachineProgram(
             : 'let ';
         const target = pattern(a, env, false);
         const declare = (x: string) => keyword + target + (x && '=' + x) + ';';
-        if (!plan.canBeError(node)) return declare(value) + done;
+        if (!canBeError(node)) return declare(value) + done;
         if (name) return declare(value) + guard(target) + done;
         const checked = fresh();
         return (
@@ -1667,15 +1813,17 @@ export function lowerMachineProgram(
       }
       case 'Block':
         return '{' + block(args, new Map(env), tail) + '}';
-      case 'If':
-        return (
+      case 'If': {
+        const test = canBeError(a) ? fresh() : undefined;
+        const code =
           'if(' +
-          condition(a, env) +
+          (test ? 'R.condition(' + test + ')' : condition(a, env)) +
           '){' +
           statement(b, env, tail) +
           '}' +
-          (args.length > 2 ? 'else{' + statement(c, env, tail) + '}' : '')
-        );
+          (args.length > 2 ? 'else{' + statement(c, env, tail) + '}' : '');
+        return test ? `{const ${test}=${read(a)};${guard(test)}${code}}` : code;
+      }
       case 'ParallelLoop':
       case 'Loop':
         return iterate(node, env, false) + done;
@@ -1688,7 +1836,7 @@ export function lowerMachineProgram(
         return 'continue;';
       case 'Assign': {
         // An assignment stores nothing when its value is an error.
-        const mayFail = plan.canBeError(node);
+        const mayFail = canBeError(node);
         const guards = (rhs: string, target = a): string => {
           if (!mayFail || (symbol(target) === '_' && target !== a)) return '';
           const parts = operator(target) === 'Tuple' ? operands(target) : [];
@@ -1729,12 +1877,21 @@ export function lowerMachineProgram(
           const values = nodes.map((x, i) => names[i] + '=' + read(x));
           return { names, code: '{const ' + values.join(',') + ';' };
         };
+        // The names are those of the collection, the indices and the value.
+        const guardIndices = (
+          names: readonly string[],
+          indices: readonly Node[]
+        ) =>
+          indices
+            .map((x, i) => (canBeError(x) ? guard(names[i + 1]) : ''))
+            .join('');
         if (operator(a) === 'At') {
           selection?.record(a, 'helper', { helper: 'store' });
           if (mayFail) {
             const { names, code } = operandsOf([...operands(a), b]);
             return (
               code +
+              guardIndices(names, operands(a).slice(1)) +
               guard(names.at(-1)!) +
               'R.store(' +
               names.join(',') +
@@ -1757,8 +1914,9 @@ export function lowerMachineProgram(
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
         if (store && mayFail) {
-          const { names, code } = operandsOf(operands(b));
+          const { names, code: values } = operandsOf(operands(b));
           const [root, index] = names;
+          const code = values + guardIndices(names, operands(b).slice(1, -1));
           const rhs = names.at(-1)!;
           const write =
             pattern(a, env, false) +
@@ -1857,7 +2015,7 @@ export function lowerMachineProgram(
         );
       }
       default: {
-        if (tail || !plan.canBeError(node)) return prefix + read(node) + ';';
+        if (tail || !canBeError(node)) return prefix + read(node) + ';';
         const checked = fresh();
         return (
           '{const ' + checked + '=' + read(node) + ';' + guard(checked) + '}'

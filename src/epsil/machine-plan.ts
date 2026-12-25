@@ -1414,7 +1414,7 @@ export function verifyMachinePlan(
     writtenType,
     prints: logSites.keys(),
   });
-  const canBeError = machineErrors(statements, facts, bindings, layouts);
+  const errors = machineErrors(statements, facts, bindings, layouts);
   checkViewEffects({
     statements,
     facts,
@@ -1422,7 +1422,7 @@ export function verifyMachinePlan(
     layouts,
     pipes,
     received: previews.received,
-    canBeError,
+    errors,
     effects: machineEffects({
       facts,
       bindings,
@@ -1462,7 +1462,7 @@ export function verifyMachinePlan(
     symbolic,
     rationals,
     facts,
-    canBeError,
+    errors,
     rationalTests: planRationalTests(
       rationalQueries,
       sites.checked,

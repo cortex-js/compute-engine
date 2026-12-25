@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **A call whose argument is an error has that error as its value in a
+  structured Epsil program** (CE-4609), as in the interpreter. With
+  `function f(s) { print("in"); 3 }`, `f(numberFrom("bad"))` printed `in` and
+  gave `3` in a program compiled with `structured: true`, and now gives the
+  error and prints nothing. The same applies to `print`, `==`, `!=` and the
+  other library functions, to a callback (`map(f, xs)`), and to the condition of
+  an `if` or a `while`: `if numberFrom("bad") == 3 { 1 } else { 2 }` gave `2` and
+  now gives the error.
+
 - **Structured Epsil compilation preserves the order of updates in computed
   lists** (CE-4787, CE-4789, CE-4791, CE-4793). The compiler declines when a
   callback selected from a list, an object returned by a callback or an array

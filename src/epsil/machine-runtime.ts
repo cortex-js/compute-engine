@@ -242,6 +242,40 @@ function condition(value: unknown) {
   throw new TypeError('Expected a scalar condition.');
 }
 
+const isError = (x: unknown): x is Error => x instanceof Error;
+
+/** The error in the arguments that `f(...xs)` gives, if any. */
+function firstError(xs: unknown): unknown {
+  if (isError(xs)) return xs;
+  return Array.isArray(xs) ? xs.find(isError) : undefined;
+}
+
+function noError(x: unknown): unknown {
+  if (isError(x)) throw x;
+  return x;
+}
+
+/** A function of the runtime as a callback: its value is the first argument
+ * that is an error. */
+function strict(fn: (...args: unknown[]) => unknown) {
+  const call = (...args: unknown[]) => args.find(isError) ?? fn(...args);
+  // The number of parameters of a callback can select what it receives.
+  return Object.defineProperty(call, 'length', { value: fn.length });
+}
+
+/** The value of `And` (`all`) or `Or` when an operand can be an error. An
+ * operand that decides the result wins, wherever it is. Otherwise the value
+ * is the first error. */
+function decide(all: boolean, ...operands: (() => unknown)[]) {
+  let error: Error | undefined;
+  for (const operand of operands) {
+    const value = operand();
+    if (isError(value)) error ??= value;
+    else if (condition(value) !== all) return !all;
+  }
+  return error ?? all;
+}
+
 function negate(value: unknown): unknown {
   if (value instanceof Proposition) return new Proposition('Not', [value]);
   return list(value) ? value.map(negate) : !condition(value);
@@ -1111,7 +1145,11 @@ export function machineRuntime(
           return value instanceof Quantity ? value.valueOf() : value;
         })
       ),
-    IsError: (x: unknown) => x instanceof Error,
+    IsError: isError,
+    strict,
+    decide,
+    firstError,
+    noError,
     residue: (x: number, y: number, z: number, m: number) =>
       m >= 1 &&
       m <= 2 ** 32 &&
@@ -1119,12 +1157,12 @@ export function machineRuntime(
       [x, y, z].every(Number.isSafeInteger)
         ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
         : math.Mod(math.Add(math.Multiply(x, y), z), m),
-    items: (x: unknown[]) =>
-      Array.isArray(x)
-        ? x
-        : typeof x === 'string'
-          ? characters(x)
-          : Object.entries(x).map(([k, v]) => tuple(k, v)),
+    items(x: unknown[]) {
+      if (Array.isArray(x)) return x;
+      if (typeof x === 'string') return characters(x);
+      if (isError(x)) throw x;
+      return Object.entries(x).map(([k, v]) => tuple(k, v));
+    },
     ReplaceAt: (xs: unknown[], ...args: unknown[]) =>
       Array.isArray(xs)
         ? machineLists.ReplaceAt(xs, ...args)
@@ -1263,6 +1301,8 @@ export function machineRuntime(
     tag: kind,
     store,
     increment(xs: unknown[], indices: number[], rhs: () => unknown) {
+      const error = indices.find(isError);
+      if (error) throw error;
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, add(old, rhs()));
     },

@@ -19,7 +19,7 @@ import {
   type MachineEffects,
   type Touch,
 } from './machine-effects.js';
-import { errorSources } from './machine-errors.js';
+import { errorSources, type MachineErrors } from './machine-errors.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { mathHeads } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -42,8 +42,8 @@ type Plan = {
   /** What each call of its function gives to a parameter. */
   received: (index: number) => { node: Node }[] | undefined;
   effects: MachineEffects;
-  /** Whether the value of an expression can be an error. */
-  canBeError: (n: Node) => boolean;
+  /** Which expressions and arguments can be an error. */
+  errors: MachineErrors;
 };
 
 /** What a value leaves to compute: the expressions that are computed for the
@@ -117,7 +117,7 @@ export function checkViewEffects({
   pipes,
   received,
   effects,
-  canBeError,
+  errors,
 }: Plan): void {
   const { parents, references } = facts;
   const { touch, touchDuring, interferes } = effects;
@@ -421,7 +421,15 @@ export function checkViewEffects({
           // use no budget. A name or a call can still give a lazy value.
           if (
             call?.kind === 'library' &&
-            ['Range', 'List', 'Tuple', 'ListFrom', 'ArrayFrom', 'Repeat', 'Fill'].includes(call.head)
+            [
+              'Range',
+              'List',
+              'Tuple',
+              'ListFrom',
+              'ArrayFrom',
+              'Repeat',
+              'Fill',
+            ].includes(call.head)
           )
             continue;
         }
@@ -462,7 +470,8 @@ export function checkViewEffects({
       const lists = given(operands(x)[0], new Set());
       if (!lists.length) return [Infinity];
       return lists.map((list) =>
-        operator(list) === 'List' && !operands(list).some((y) => operator(y) === 'Spread')
+        operator(list) === 'List' &&
+        !operands(list).some((y) => operator(y) === 'Spread')
           ? operands(list).length
           : Infinity
       );
@@ -489,8 +498,7 @@ export function checkViewEffects({
     const largest = (values: readonly Node[]): number =>
       Math.max(0, ...values.map(sizeOf));
     if (head === 'Block') return largest(operands(n).slice(-1));
-    if (head === 'Typed' || head === 'Spread')
-      return sizeOf(operands(n)[0]);
+    if (head === 'Typed' || head === 'Spread') return sizeOf(operands(n)[0]);
     if (head === 'If') return largest(operands(n).slice(1));
     if (head === 'Match')
       return largest(
@@ -514,8 +522,7 @@ export function checkViewEffects({
     }
     function items(args: readonly Node[]): number {
       let count = 0;
-      for (const x of args)
-        count += operator(x) === 'Spread' ? sizeOf(x) : 1;
+      for (const x of args) count += operator(x) === 'Spread' ? sizeOf(x) : 1;
       return count;
     }
     if (call.head === 'List' || call.head === 'Tuple') return items(call.args);
@@ -524,7 +531,9 @@ export function checkViewEffects({
     if (['Tabulate', 'Repeat', 'Fill'].includes(call.head))
       return Math.max(0, ...numbersOf(call.args[1]));
     if (
-      ['ListFrom', 'ArrayFrom', 'Sort', 'Unique', 'Dedup', 'Scan'].includes(call.head)
+      ['ListFrom', 'ArrayFrom', 'Sort', 'Unique', 'Dedup', 'Scan'].includes(
+        call.head
+      )
     )
       return sizeOf(call.args[0]);
     if (call.head === 'Comprehension')
@@ -586,9 +595,14 @@ export function checkViewEffects({
   /** Whether a call of the function `callback` can give an error value. */
   function givesError(callback: Node): boolean {
     if (!operator(callback) && isLibrary(callback))
-      return errorSources.has(symbol(callback) ?? '');
+      return (
+        errorSources.has(symbol(callback) ?? '') ||
+        errors.receivesError(callback)
+      );
     const callees = functionsIn(callback) ?? functionValues();
-    return callees.some((f) => canBeError(operands(f)[0]));
+    return callees.some(
+      (f) => errors.canBeError(operands(f)[0]) || errors.receivesError(f)
+    );
   }
 
   function checkCall(n: Node): void {

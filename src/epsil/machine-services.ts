@@ -162,6 +162,10 @@ accepts(3, 4, 'Rgb Rgb255 Hsv Hsl Oklch Oklab');
 accepts(2, Infinity, 'At Fill');
 accepts(3, Infinity, 'ReplaceAt');
 
+/** Whether the runtime has a function with this name that is not a scalar
+ * function of `machineMath()`. */
+export const isMachineService = (name: string) => signatures.has(name);
+
 function acceptsArity(name: string, arity: number | 'dynamic') {
   if (mathHeads.has(name)) {
     if (arity !== 'dynamic' && scalarArities(name).includes(arity)) return true;

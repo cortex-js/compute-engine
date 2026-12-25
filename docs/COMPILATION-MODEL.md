@@ -275,6 +275,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): `groupBy(["1", "b"], x => [numberFrom(x)])`
   throws the error of `numberFrom("b")`, and the interpreter writes the error in
   the text of the key.
+- structured Epsil program (crafted): `append("ab", numberFrom("bad"))` puts the
+  text of the error in the string, where the interpreter gives the error.
 - structured Epsil program (crafted): `groupBy([1, 2], x => [i for i in 1..12])`
   has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
   key of a lazy list of more than ten elements:
@@ -2544,6 +2546,19 @@ A compiled program cannot report it: the program declines when the statement
 calls a function whose last expression can be an error, and otherwise throws
 the error when it occurs. The error of the last statement is the result of
 the program.
+
+A call with an argument that is an error has that error as its value, and does
+not run: with `function f(s) { print("in"); 3 }`, `f(numberFrom("bad"))` is the
+error and prints nothing. All the arguments are computed first, and the first
+error is the value. The same rule applies to a constructor, a pipe, `print`,
+`==`, `!=` and the other functions of the runtime, except `isError` and the
+functions that make a collection of their arguments (`append`, `set`). An `if`,
+a `while` and a `for` with an error as the condition or the domain have that
+error, and `and` and `or` give it unless another operand decides the result.
+`machineErrors()` finds the operands that can be an error, and only those get a
+test. When a collection can hold an error, a function used as a callback tests
+its parameters. Arithmetic, the comparisons of order, the functions of one
+number, `implies`, `nand` and `nor` have no test: they throw for an error.
 
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from
