@@ -663,27 +663,18 @@ const FUNCTIONS: Record<
   Quantity: (expr_, serialize) => {
     const expr = expr_ as FnExpr;
     const unit = unitToString(expr.op2, serialize);
-    // A unit with a root or a fractional power cannot follow a number in
-    // Epsil, and no unit can follow a magnitude that is not real (`2i m`,
-    // `(1 + sqrt(2) * i) m`), so the quantity is written as a call.
-    const type = expr.op1.type;
-    const isNotReal = type.matches('complex') && !type.matches('real');
-    if (isNotReal || !canFollowNumber(expr.op2))
-      return quantityCall(serialize(expr.op1), unit);
-    // A Measurement magnitude is parenthesised so the unit applies to the whole
-    // measurement: `(5.1 ± 0.2) cm`. A sum is parenthesised for the same
-    // reason: `(1 + pi) m`, not `1 + pi m`.
-    const mag =
-      isFunction(expr.op1, 'Measurement') ||
-      isFunction(expr.op1, 'Add') ||
-      isFunction(expr.op1, 'Subtract')
-        ? `(${serialize(expr.op1)})`
-        : serialize(expr.op1);
-    // A unit applies to the number just before it: Epsil reads `205/9 degC`
-    // as 205 divided by `9 degC`. A magnitude that ends with a numeric
-    // divisor is written as a call.
-    if (/\/ ?-?\d[\d.]*(e[+-]?\d+)?$/.test(mag)) return quantityCall(mag, unit);
-    return `${mag} ${unit}`;
+    const magnitude = serialize(expr.op1);
+    // A unit that Epsil cannot read after a number is written in a call.
+    if (!canFollowNumber(expr.op2)) return quantityCall(magnitude, unit);
+    // A Measurement is parenthesised so that the unit applies to the whole
+    // measurement: `(5.1 ± 0.2) cm`.
+    if (isFunction(expr.op1, 'Measurement')) return `(${magnitude}) ${unit}`;
+    // Epsil reads a unit only after a decimal number, and the unit applies to
+    // that number alone: `pi m` is an error, and `205/9 degC` is 205 divided
+    // by `9 degC`. Any other magnitude is written in a call.
+    if (!/^-?\d+(\.\d+)?(e[+-]?\d+)?$/.test(magnitude))
+      return quantityCall(magnitude, unit);
+    return `${magnitude} ${unit}`;
   },
 
   GCD: 'gcd',

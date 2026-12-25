@@ -23,7 +23,7 @@ describe('A PARENTHESIZED UNIT DENOMINATOR', () => {
     // A unit name wins over a binding of the same name, as in `km/h`.
     ['let mol = 2\nlet h = 2\n1 J/(mol*h)', '1 J/(h⋅mol)'],
     // Unchanged: a spaced divisor is a variable.
-    ['36 km / h', '36 / h km'],
+    ['36 km / h', 'quantity(36 / h, km)'],
   ])('%s', (source, expected) => {
     expect(run(source)).toEqual({ value: expected, codes: [] });
   });

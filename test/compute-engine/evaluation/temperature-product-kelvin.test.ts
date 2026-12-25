@@ -82,7 +82,7 @@ describe('A PRODUCT OF A READING BY A QUANTITY IS A PRODUCT IN KELVIN', () => {
   test('a symbolic magnitude', () => {
     // (x + 273.15) · 2
     expect(evaluate(['Multiply', ['Quantity', 'x', 'degC'], jPerK(2)])).toBe(
-      '2(x + 5463/20) J'
+      'quantity(2(x + 5463/20), J)'
     );
   });
 
@@ -214,7 +214,7 @@ describe('A PRODUCT BY A PLAIN NUMBER IS A PRODUCT IN KELVIN', () => {
       'quantity(-5563/10, K)'
     );
     expect(run('100 degC * 2 rad')).toBe('quantity(7463/10, K)');
-    expect(run('100 degC * 90 deg')).toBe('7463/40 * pi K');
+    expect(run('100 degC * 90 deg')).toBe('quantity(7463/40 * pi, K)');
     expect(run('100.5 degC * 50 percent')).toBe('186.825 K');
     // 186.575 K · 2 J/K
     expect(run('let t = 100 degC * 50 percent\nt * 2 J/K')).toBe(
@@ -232,7 +232,7 @@ describe('A PRODUCT BY A PLAIN NUMBER IS A PRODUCT IN KELVIN', () => {
 
   test('a user function named Power does not change the factor of deg', () => {
     expect(run('function Power(x, y) { 100 }\n100 degC * 90 deg')).toBe(
-      '7463/40 * pi K'
+      'quantity(7463/40 * pi, K)'
     );
   });
 
@@ -525,7 +525,7 @@ function half2(x) { -x / 2 }
   test('a symbolic magnitude in a variable', () => {
     const Q = 'let q = quantity(x, degC)\nlet v = -q\n';
     expect(run(Q + '[20 degC - q, 20 degC + v]')).toBe(
-      '[(20 - x) deltaK,(20 - x) deltaK]'
+      '[quantity(20 - x, deltaK),quantity(20 - x, deltaK)]'
     );
     expect(run(Q + '20 degC - 2 * q == 20 degC + 2 * v')).toBe('True');
     expect(run(Q + 'quantityUnit(20 degC + q)')).toBe('K');
@@ -658,7 +658,7 @@ function f() scope { t = ${M('0.4')}; 20 degC }
   // `.N()`
   test('a negative exact factor', () => {
     const x = ['Add', degC(20), ['Multiply', ['Negate', 'Pi'], degC(5)]];
-    expect(evaluate(x)).toBe('(5863/20 - 5563/20 * pi) deltaK');
+    expect(evaluate(x)).toBe('quantity(5863/20 - 5563/20 * pi, deltaK)');
     expect(ce.box(x).N().toString()).toMatch(/ deltaK$/);
     expect(numeric(['QuantityMagnitude', x])).toBeCloseTo(
       293.15 - 278.15 * Math.PI,

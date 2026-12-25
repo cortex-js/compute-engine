@@ -18,9 +18,11 @@ function numeric(json: any): string {
 
 describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   test('multiplication by an exact constant or radical', () => {
-    expect(evaluate(['Multiply', ['Quantity', 3, 'm'], 'Pi'])).toBe('3pi m');
+    expect(evaluate(['Multiply', ['Quantity', 3, 'm'], 'Pi'])).toBe(
+      'quantity(3pi, m)'
+    );
     expect(evaluate(['Multiply', ['Quantity', 3, 'm'], ['Sqrt', 2]])).toBe(
-      '3sqrt(2) m'
+      'quantity(3sqrt(2), m)'
     );
     expect(numeric(['Multiply', ['Quantity', 3, 'm'], 'Pi'])).toBe(
       '9.42477796076937971539 m'
@@ -33,7 +35,7 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   test('multiplication of two quantities', () => {
     expect(
       evaluate(['Multiply', ['Quantity', 3, 'N'], ['Quantity', 'Pi', 'm']])
-    ).toBe('3pi N⋅m');
+    ).toBe('quantity(3pi, N⋅m)');
     expect(
       numeric(['Multiply', ['Quantity', 3, 'N'], ['Quantity', 'Pi', 'm']])
     ).toBe('9.42477796076937971539 N⋅m');
@@ -75,7 +77,7 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   test('addition', () => {
     expect(
       evaluate(['Add', ['Quantity', 'Pi', 'm'], ['Quantity', 1, 'm']])
-    ).toBe('(1 + pi) m');
+    ).toBe('quantity(1 + pi, m)');
     expect(
       evaluate([
         'Add',
@@ -89,7 +91,9 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   });
 
   test('negation', () => {
-    expect(evaluate(['Negate', ['Quantity', 'Pi', 'm']])).toBe('-pi m');
+    expect(evaluate(['Negate', ['Quantity', 'Pi', 'm']])).toBe(
+      'quantity(-pi, m)'
+    );
     expect(numeric(['Negate', ['Quantity', 'Pi', 'm']])).toBe(
       '-3.14159265358979323846 m'
     );
@@ -104,7 +108,7 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
 
   test('the parse route', () => {
     expect(ce.parse('3\\,\\mathrm{m}\\cdot\\pi').evaluate().toString()).toBe(
-      '3pi m'
+      'quantity(3pi, m)'
     );
     expect(ce.parse('(3\\,\\mathrm{m})^{-1}').evaluate().toString()).toBe(
       'quantity(1/3, m^-1)'
@@ -115,21 +119,23 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   });
 
   test('a free symbol stays symbolic', () => {
-    expect(evaluate(['Multiply', ['Quantity', 3, 'm'], 'x'])).toBe('3x m');
+    expect(evaluate(['Multiply', ['Quantity', 3, 'm'], 'x'])).toBe(
+      'quantity(3x, m)'
+    );
   });
 });
 
 describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
   test('a conversion by an integer factor stays exact', () => {
     expect(evaluate(['UnitConvert', ['Quantity', 'Pi', 'm'], 'cm'])).toBe(
-      '100pi cm'
+      'quantity(100pi, cm)'
     );
     expect(
       evaluate(['UnitConvert', ['Quantity', ['Rational', 1, 3], 'm'], 'cm'])
     ).toBe('quantity(100/3, cm)');
     expect(
       evaluate(['UnitSimplify', ['Quantity', 'Pi', ['Multiply', 'kN', 'm']]])
-    ).toBe('1000pi J');
+    ).toBe('quantity(1000pi, J)');
   });
 
   // CE-3866
@@ -139,7 +145,9 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     expect(evaluate(['UnitConvert', minutes(185), 'h'])).toBe(
       'quantity(37/12, h)'
     );
-    expect(evaluate(['UnitConvert', minutes('Pi'), 'h'])).toBe('1/60 * pi h');
+    expect(evaluate(['UnitConvert', minutes('Pi'), 'h'])).toBe(
+      'quantity(1/60 * pi, h)'
+    );
     expect(evaluate(['UnitConvert', ['Quantity', 1, 'ft'], 'mi'])).toBe(
       'quantity(1/5280, mi)'
     );
@@ -178,25 +186,27 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
   test('a conversion whose factor holds a power of π stays exact', () => {
     const convert = (mag: any, from: any, to: any) =>
       evaluate(['UnitConvert', ['Quantity', mag, from], to]);
-    expect(convert(180, 'deg', 'rad')).toBe('pi rad');
-    expect(convert(1, 'deg', 'rad')).toBe('1/180 * pi rad');
+    expect(convert(180, 'deg', 'rad')).toBe('quantity(pi, rad)');
+    expect(convert(1, 'deg', 'rad')).toBe('quantity(1/180 * pi, rad)');
     expect(convert(['Divide', 'Pi', 4], 'rad', 'deg')).toBe('45 deg');
-    expect(convert(1, 'rad', 'deg')).toBe('180 / pi deg');
+    expect(convert(1, 'rad', 'deg')).toBe('quantity(180 / pi, deg)');
     expect(convert('Pi', 'rad', 'grad')).toBe('200 grad');
     expect(convert('Pi', 'rad', 'turn')).toBe('quantity(1/2, turn)');
     expect(convert(['Multiply', 100, 'Pi'], 'mrad', 'deg')).toBe('18 deg');
-    expect(convert('x', 'deg', 'rad')).toBe('1/180 * pi * x rad');
+    expect(convert('x', 'deg', 'rad')).toBe('quantity(1/180 * pi * x, rad)');
     expect(convert(90, ['Divide', 'deg', 's'], ['Divide', 'rad', 's'])).toBe(
-      '1/2 * pi rad/s'
+      'quantity(1/2 * pi, rad/s)'
     );
     // (π/180)²·180
     expect(convert(180, ['Power', 'deg', 2], ['Power', 'rad', 2])).toBe(
-      '1/180 * pi^2 rad^2'
+      'quantity(1/180 * pi^2, rad^2)'
     );
 
     const deg = (x: any) => ['Quantity', x, 'deg'];
     const rad = (x: any) => ['Quantity', x, 'rad'];
-    expect(evaluate(['Add', rad('Pi'), deg(90)])).toBe('3/2 * pi rad');
+    expect(evaluate(['Add', rad('Pi'), deg(90)])).toBe(
+      'quantity(3/2 * pi, rad)'
+    );
     expect(evaluate(['Subtract', deg(30), rad(['Divide', 'Pi', 6])])).toBe(
       '0 rad'
     );
@@ -267,14 +277,14 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
         ['Quantity', ['Divide', half, 'Pi'], 'rad'],
         'deg',
       ])
-    ).toBe('28.6478897565411604384 / pi deg');
+    ).toBe('quantity(28.6478897565411604384 / pi, deg)');
     expect(
       evaluate([
         'UnitConvert',
         ['Quantity', ['Multiply', half, 'x'], 'rad'],
         'deg',
       ])
-    ).toBe('28.6478897565411604384 * x deg');
+    ).toBe('quantity(28.6478897565411604384 * x, deg)');
   });
 
   test('another ratio is the float of the exact value', () => {
@@ -341,15 +351,21 @@ describe('AN INFINITE MAGNITUDE HAS NO ERROR TERM', () => {
   // magnitude by the square of a zero error: for an infinite magnitude that
   // product is `NaN`.
   test.each([
-    [['Multiply', 2, ['Quantity', 'PositiveInfinity', 'm']], '+oo m'],
-    [['Divide', ['Quantity', 'PositiveInfinity', 'm'], 2], '+oo m'],
-    [['UnitConvert', ['Quantity', 'PositiveInfinity', 'm'], 'cm'], '+oo cm'],
+    [
+      ['Multiply', 2, ['Quantity', 'PositiveInfinity', 'm']],
+      'quantity(+oo, m)',
+    ],
+    [['Divide', ['Quantity', 'PositiveInfinity', 'm'], 2], 'quantity(+oo, m)'],
+    [
+      ['UnitConvert', ['Quantity', 'PositiveInfinity', 'm'], 'cm'],
+      'quantity(+oo, cm)',
+    ],
     [
       [
         'UnitSimplify',
         ['Quantity', 'PositiveInfinity', ['Multiply', 'kN', 'm']],
       ],
-      '+oo J',
+      'quantity(+oo, J)',
     ],
   ])('%j', (json, expected) => {
     const r = ce.box(json).evaluate();
@@ -396,7 +412,7 @@ describe('A FLOAT OPERAND OF QUANTITY ARITHMETIC GIVES A FLOAT', () => {
 describe('SERIALIZATION OF A SUM MAGNITUDE', () => {
   test('the sum is written with \\qty, and the LaTeX round-trips', () => {
     const q = ce.box(['Quantity', ['Add', 1, 'Pi'], 'm']);
-    expect(q.toString()).toBe('(1 + pi) m');
+    expect(q.toString()).toBe('quantity(1 + pi, m)');
     expect(q.latex).toBe('\\qty[parse-numbers=false]{1+\\pi}{m}');
     expect(ce.parse(q.latex).json).toEqual(['Quantity', ['Add', 1, 'Pi'], 'm']);
   });

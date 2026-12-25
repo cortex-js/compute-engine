@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **`toString()` writes a quantity whose magnitude is not a decimal number as a
+  call** (CE-4637), so that Epsil reads the same value. `quantity(sqrt(2), m)` was
+  `sqrt(2) m` and `quantity(1 + pi, m)` was `(1 + pi) m`, which are errors in a
+  program; they are now `quantity(sqrt(2), m)` and `quantity(1 + pi, m)`. `2.5 m`
+  and a measurement, `(5.10 ± 0.20) cm`, do not change.
+
 - **A symbol made before a local variable of its name is declared does not read that
   variable in a bound of a sum, a product or an integral, also when the index has
   the same name** (CE-4455). With `const k = ce.symbol('k')`, the block

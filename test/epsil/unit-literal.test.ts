@@ -36,7 +36,7 @@ describe('Space-separated quantity literals', () => {
     // CE-3920: the conversion of an exact angle
     [
       '[quantity(Pi / 4, rad) |> deg, unitConvert(quantity(Pi, rad), deg), unitConvert(180 deg, rad)]',
-      '[45 deg,180 deg,pi rad]',
+      '[45 deg,180 deg,quantity(pi, rad)]',
     ],
     ['unitConvert(36 km/h, "m/s")', '10 m/s'],
     ['unitConvert(5 mi)', '8.04672 km'],
@@ -51,7 +51,7 @@ describe('Space-separated quantity literals', () => {
     ['unitConvert(5 mi, unit: ft)', '26400 ft'],
     ['unitConvert(quantity: 5 mi)', '8.04672 km'],
     ['let distance = 5 mi\nunitConvert(distance)', '8.04672 km'],
-    ['unitConvert(quantity(x, mi))', '1.609344 * x km'],
+    ['unitConvert(quantity(x, mi))', 'quantity(1.609344 * x, km)'],
     ['unitConvert(1 MWh, "kWh")', '1000 kWh'],
     ['unitConvert(2500 mAh, Ah)', '2.5 Ah'],
     ['unitConvert(2500 mAh * 4 V, Wh)', '10 Wh'],
@@ -178,14 +178,38 @@ describe('Space-separated quantity literals', () => {
     expect(formatEpsil(text)).toMatchObject({ ok: true });
   });
 
-  // Easy to read, and not a literal: the magnitude is not a number, and `in`
-  // is the membership operator.
+  // Easy to read, and not a literal: `in` is the membership operator, and
+  // Epsil has no `±`.
   test.each([
     ['quantity(2, "in")', '2 in'],
-    ['quantity(pi, m)', 'pi m'],
-    ['quantity(1 + pi, m)', '(1 + pi) m'],
+    ['quantity(measurement(5.1, 0.2), cm)', '(5.10 ± 0.20) cm'],
   ])('CE-4068: %s keeps its printed form', (source, text) => {
     expect(evaluate(source)).toBe(text);
+  });
+
+  // A unit follows only a decimal number: `pi m` is an error.
+  test.each([
+    ['quantity(sqrt(2), m)', 'quantity(sqrt(2), m)'],
+    ['quantity(3sqrt(2), m)', 'quantity(3sqrt(2), m)'],
+    ['quantity(pi, m)', 'quantity(pi, m)'],
+    ['quantity(1 + pi, m)', 'quantity(1 + pi, m)'],
+    ['quantity(-pi, degC)', 'quantity(-pi, degC)'],
+    ['quantity(x, m/s^2)', 'quantity(x, m/s^2)'],
+    ['quantity(oo, m)', 'quantity(+oo, m)'],
+    ['quantity(NaN, m)', 'quantity(NaN, m)'],
+    ['quantity(2i, m)', 'quantity(2i, m)'],
+    ['quantity(pi, inch)', 'quantity(pi, inch)'],
+    ['x - quantity(pi, m)', 'x + quantity(-pi, m)'],
+    ['[quantity(pi, m), 3 m]', '[quantity(pi, m),3 m]'],
+    ['-5 degC', '-5 degC'],
+    ['1e30 m', '1e+30 m'],
+    ['-1.5e-9 m', '-1.5e-9 m'],
+  ])('CE-4637: the printed value of %s reads as that value', (source, text) => {
+    expect(evaluate(source)).toBe(text);
+    const run = (s: string) => executeEpsil(new ComputeEngine(), s);
+    const again = run(text);
+    expect(again.diagnostics).toEqual([]);
+    expect(again.value.json).toEqual(run(source).value.json);
   });
 
   test.each([

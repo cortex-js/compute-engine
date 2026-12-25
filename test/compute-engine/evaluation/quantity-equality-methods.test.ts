@@ -739,7 +739,9 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     );
     expect(
       evalStr(['Sort', ['List', Q(n.json, 'm'), Q('Pi', 'm'), Q(below, 'm')]])
-    ).toBe('[3.14159265358979323842 m,pi m,3.14159265358979323849 m]');
+    ).toBe(
+      '[3.14159265358979323842 m,quantity(pi, m),3.14159265358979323849 m]'
+    );
   });
 
   // The conversion between `deg` and `rad` has a power of π. A big decimal in
@@ -1690,7 +1692,9 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
   // The conversion of a value is exact when one unit is a whole multiple of
   // the other (CE-3866), and when the factor holds π (CE-3920)
   test('the conversion of an angle', () => {
-    expect(evalStr(['UnitConvert', Q(180, 'deg'), 'rad'])).toBe('pi rad');
+    expect(evalStr(['UnitConvert', Q(180, 'deg'), 'rad'])).toBe(
+      'quantity(pi, rad)'
+    );
     expect(evalStr(['UnitConvert', Q('Pi', 'rad'), 'deg'])).toBe('180 deg');
     expect(evalStr(['UnitConvert', Q(90, 'deg'), 'turn'])).toBe(
       'quantity(1/4, turn)'
