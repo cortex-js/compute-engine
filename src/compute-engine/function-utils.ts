@@ -10793,6 +10793,66 @@ export function freeNamesForSubs(
 }
 
 /**
+ * Whether each free name of the replacements `entries` has the same
+ * definition (or none) in `scope` as in the current scope.
+ */
+export function sameNamesIn(
+  ce: ComputeEngine,
+  scope: Scope,
+  entries: ReadonlyArray<{ free: ReadonlySet<string> }>
+): boolean {
+  const names = new Set(entries.flatMap((x) => [...x.free]));
+  if (names.size === 0) return true;
+  const here = [...names].map((n) => ce.lookupDefinition(n));
+  return ce._inScope(scope, () =>
+    [...names].every((n, i) => ce.lookupDefinition(n) === here[i])
+  );
+}
+
+/**
+ * The expression `value`, which a rewrite puts in a pending formula
+ * (`pendingFormula()`, `operand-evaluation.ts`) written in the scope `home`. The
+ * rewritten formula reads the names of its raw operands in `home`, and the names
+ * of `value` are names of the current scope. So each free symbol of `value`
+ * that has another definition in `home` is bound in the current scope. The rest
+ * of `value` stays raw, because the operand of a `Hold` or a `Head` keeps its
+ * syntax. `replaced` is the part of the formula that `value` replaces: its
+ * unbound names are names of the formula, and stay as written in `value`. A name
+ * of `replaced` that is bound was put there by an earlier step of the rewrite.
+ *
+ * The name of a call cannot be bound alone, so a value that calls a function
+ * that `home` defines otherwise is made canonical in the current scope, unless it
+ * also has a name of the formula that `home` defines otherwise.
+ */
+export function boundInCaller(
+  home: Scope | null | undefined,
+  value: Expression,
+  replaced?: Expression
+): Expression {
+  const ce = value.engine;
+  if (value.isCanonical || !home || home === ce.context.lexicalScope)
+    return value;
+  const other = [...freeNamesForSubs(value)].filter(
+    (name) => !sameNamesIn(ce, home, [{ free: new Set([name]) }])
+  );
+  if (other.length === 0) return value;
+  const own = new Set<string>();
+  if (replaced !== undefined)
+    freeNamesForSubs(replaced, true, (sym) => {
+      if (!sym.isCanonical) own.add(sym.symbol);
+    });
+  const names = other.filter((name) => !own.has(name));
+  if (names.length === 0) return value;
+  const symbols = freeNamesForSubs(value, false);
+  if (names.length === other.length && names.some((name) => !symbols.has(name)))
+    return value.canonical;
+  return value.subs(
+    Object.fromEntries(names.map((name) => [name, ce.symbol(name)])),
+    { canonical: false }
+  );
+}
+
+/**
  * The names that the body of the function literal `expr` reads, or those of an
  * expression, without the operators of the calls. `onFree` is called with each
  * occurrence.

@@ -92,6 +92,17 @@
 
 ### Resolved Issues
 
+- **A substitution into the integral of a symbol keeps the names in its bounds**
+  (CE-4519). With `s` the sum of `["Integrate", "y", ["Limits", "x", 0, "i"]]` for
+  `i` from 1 to 3, `s.subs({ y: 2 })` evaluated to `6i`, because the bound `i` became
+  the imaginary unit. It is now 12, as with an index `k`. The same applies to an
+  index `e`, to `replace()` and `map()`, to a parameter of a function, to a local
+  variable of a block, and to the point of a `Limit` or a `Series`. With an index
+  `k`, `s.subs({ y: "w" })` was `3k * w`, and is now `6w`. When the integral is
+  written with separate operands, `["Integrate", "y", "x", 0, "k"]`, the index of the
+  sum no longer captures the `k` of a replacement: `s.subs({ y: ["Add", "k", 1] })`
+  was 20, and is now `6k + 6`.
+
 - **The product of a list under a condition, and the sum or product of a name that
   holds such a list, are `Missing` when the condition becomes false** (CE-4499).
   With `L` assigned `If(x > 0, [1, 2])`, `Sum(L)` evaluated to `If(0 < x, 3)`,

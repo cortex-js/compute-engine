@@ -53,6 +53,8 @@ import { getRuleIndex, candidateRules } from './rule-index.js';
 import { firstAccepted, type InternalMatchOptions } from './match.js';
 import { scopeForRebuild } from './binding-sites.js';
 import { withCallableBinding } from './binders.js';
+import { pendingFormula } from './operand-evaluation.js';
+import { boundInCaller } from '../function-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { subsWithCapture } from './subs-capture-mode.js';
 
@@ -1096,6 +1098,10 @@ export type InternalReplaceOptions = Partial<ReplaceOptions> & {
   contextForm?: ContextForm;
   /** The local scopes of the calls that hold the subject. */
   enclosingScopes?: ReadonlyArray<Scope>;
+  /** The scope where the pending formula that holds the subject was written
+   * (`pendingFormula()`), `undefined` outside such a formula. See
+   * `boundInCaller()`. */
+  formulaScope?: Scope | null;
 };
 
 type ContextForm = 'canonical' | 'held' | 'structural' | 'raw';
@@ -1136,6 +1142,7 @@ export function operandReplaceOptions(
       scope === undefined
         ? options.enclosingScopes
         : [...(options.enclosingScopes ?? []), scope],
+    formulaScope: pendingFormula(expr) ? scope?.parent : options.formulaScope,
   };
 }
 
@@ -1534,6 +1541,14 @@ export function applyRule(
   // To aid in debugging, invoke onMatch when the rule matches
   onMatch?.(rule, expr, result);
 
+  // With no `form` option, a pending formula is rebuilt in the canonical form in
+  // the scope where it was written, and the names of a replacement are those of
+  // the current scope.
+  const boundResult = (value: Expression) =>
+    dynamicForm && options?.formulaScope && value !== expr
+      ? boundInCaller(options.formulaScope, value, expr)
+      : value;
+
   /** Return the final *expression* with the correctly computed form. */
   const computeValue = (result: Expression) => {
     // If 'raw', leave the expression as-is
@@ -1555,13 +1570,16 @@ export function applyRule(
   if (isRuleStep(result)) {
     // A step purpose set by a rule function takes precedence over the
     // rule-level purpose tag
-    if (getFormType() === 'raw')
+    if (getFormType() === 'raw') {
+      const value = boundResult(result.value);
+      if (value !== result.value) result = { ...result, value };
       return purpose !== undefined && result.purpose === undefined
         ? { ...result, purpose }
         : result;
+    }
     return {
       ...result,
-      value: computeValue(result.value),
+      value: boundResult(computeValue(result.value)),
       purpose: result.purpose ?? purpose,
     };
   }
@@ -1572,7 +1590,7 @@ export function applyRule(
     );
   }
 
-  return stepOf(computeValue(result));
+  return stepOf(boundResult(computeValue(result)));
 }
 
 /**

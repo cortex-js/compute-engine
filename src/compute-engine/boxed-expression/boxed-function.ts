@@ -1,6 +1,6 @@
 import { isSolverHead, preserveConstruction } from './quotation.js';
 import { readingNames } from './computed-name.js';
-import { isLiteralUnitOperand } from './operand-evaluation.js';
+import { isLiteralUnitOperand, pendingFormula } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import {
   readsRecordedParameter,
@@ -670,7 +670,9 @@ import {
   capturedValueMismatchNow,
   exactArgumentSources,
   recordsWrittenArguments,
+  boundInCaller,
   freeNamesForSubs,
+  sameNamesIn,
   heldBlockUndecidedLocals,
   isApplicableDef,
   lookupApplicable,
@@ -4441,6 +4443,9 @@ export class BoxedFunction
       return this.engine._inScope(home, rebuild);
     }
 
+    if (options.canonical === true && pendingFormula(this))
+      sub = boundForPendingFormula(this, sub);
+
     // A non-canonical (held) child of a canonical parent — e.g. the index
     // symbol of `Limits`, held by `lazy` so it is never canonicalized — must
     // stay raw: canonicalizing it here happens OUTSIDE its binding scope (an
@@ -4806,6 +4811,27 @@ export class BoxedFunction
         KEPT_BINDINGS.set(raw, def);
         return;
       }
+  }
+
+  map(
+    fn: (x: Expression) => Expression,
+    options?: { canonical: CanonicalOptions; recursive?: boolean }
+  ): Expression {
+    if (
+      (options?.canonical ?? this.isCanonical) !== true ||
+      !pendingFormula(this)
+    )
+      return super.map(fn, options);
+    const home = this.localScope?.parent;
+    // The operands are raw, and the rebuilt node reads their names in the scope
+    // where the formula was written. An expression that `fn` makes reads its
+    // names in the current scope.
+    return super.map((x) => {
+      const result = fn(x);
+      return result === x || (isFunction(x) && x.isCanonical)
+        ? result
+        : boundInCaller(home, result, x);
+    }, options);
   }
 
   replace(
@@ -30892,20 +30918,32 @@ function enclosingScopeOf(expr: Expression): Scope | undefined {
 }
 
 /**
- * Whether each free name of the replacements `entries` has the same
- * definition (or none) in `scope` as in the current scope.
+ * The substitution for the operands of `expr`, a pending formula
+ * (`pendingFormula()`). These operands are raw, and the rebuilt node reads their
+ * names in the scope where the formula was written. The free names of a
+ * replacement denote the names of the current scope, so a name of a replacement
+ * that has another definition where the formula was written is bound here
+ * (`boundInCaller()`). With `k` declared again in the current scope,
+ * `Integrate(y, Limits(x, 0, z))` with `z` replaced by `k` reads the `k` of the
+ * current scope. Returns `sub` itself when no replacement has such a name.
  */
-function sameNamesIn(
-  ce: ComputeEngine,
-  scope: Scope,
-  entries: ReadonlyArray<{ free: ReadonlySet<string> }>
-): boolean {
-  const names = new Set(entries.flatMap((x) => [...x.free]));
-  if (names.size === 0) return true;
-  const here = [...names].map((n) => ce.lookupDefinition(n));
-  return ce._inScope(scope, () =>
-    [...names].every((n, i) => ce.lookupDefinition(n) === here[i])
-  );
+function boundForPendingFormula(
+  expr: Expression,
+  sub: Substitution
+): Substitution {
+  const home = expr.localScope?.parent;
+  if (!home || home === expr.engine.context.lexicalScope) return sub;
+  // A replacement that is not put in the node is not bound.
+  const free = freeNamesForSubs(expr, false);
+  let result: Substitution | undefined;
+  for (const { key, value } of replacementFreeNames(expr.engine, sub)) {
+    if (!free.has(key)) continue;
+    const bound = boundInCaller(home, value);
+    if (bound === value) continue;
+    result ??= { ...sub };
+    result[key] = bound;
+  }
+  return result ?? sub;
 }
 
 /**

@@ -15,7 +15,7 @@ import {
   preserveConstruction,
   requestComputedNames,
   readsFormulaName,
-  scopeForCanonicalCopy,
+  isUnboundPendingScope,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -5334,13 +5334,30 @@ function makeCanonicalFunctionCore(
       );
     }
   }
+  // A copy of a pending formula (`deferFormula()`), given its scope, whose
+  // operands now make its formula known. It is bound in the scope where the
+  // formula was written, in a new scope of its own (`isUnboundPendingScope()`).
+  // Bound in the current scope, the bound `i` of
+  // `Sum(Integrate(y, Limits(x, 0, i)), Limits(i, 1, 3))` with `y` replaced by
+  // `2` would be the imaginary unit.
+  const home =
+    scope !== undefined && isUnboundPendingScope(scope)
+      ? scope.parent
+      : undefined;
+  if (home) {
+    const bind = bindIn(home);
+    const call = bind(raw ?? boxRawOperands(ce, ops));
+    if (raw && nested && isFunction(call, name))
+      noteNestedFormula(call, raw, bind);
+    return call;
+  }
   if (sites !== undefined && scope !== undefined) {
     const call = canonicalizeBinder(
       ce,
       name,
       ops,
       metadata,
-      scopeForCanonicalCopy(scope),
+      scope,
       opDef,
       sites,
       raw

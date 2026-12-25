@@ -1290,6 +1290,17 @@ Euler's number. The failure is silent: the rebuilt expression reports
 OUTER binder's name is affected, so an index named `p` disguises a tree an
 index named `i` gets wrong.
 
+The scope of a pending formula (`Integrate(y, Limits(x, 0, i))`, whose
+integrand is a symbol) declares no variable: the variable is declared when the
+formula is known. A rebuild passes that scope too, and when the new operands
+make the formula known, the node is bound in the scope where it was written,
+in a new scope with the same parent (`isUnboundPendingScope()`,
+`operand-evaluation.ts`). The pending node keeps its empty scope, because each
+later call binds its own formula. The names of a replacement are names of the
+caller: `subs()`, `map()` and `replace()` bind a name of a replacement in the current
+scope first when it has another definition where the formula was written
+(`boundInCaller()`, `function-utils.ts`).
+
 A pass that runs BEFORE any scope exists — the partial `CanonicalForm[]`
 pipeline — cannot preserve a scope, so it owes the bound variables the
 complementary guarantee: it must not resolve them at all. The names come from

@@ -1,4 +1,8 @@
-import { isForcedOperand, pendingFormula } from './operand-evaluation.js';
+import {
+  isForcedOperand,
+  isUnboundPendingScope,
+  pendingFormula,
+} from './operand-evaluation.js';
 import type { Type, TypeString } from '../../common/type/types.js';
 import type {
   BoxedOperatorDefinition,
@@ -1874,8 +1878,9 @@ function heldIndefiniteIntegralVariables(
  * The variables of the indefinite integrals of the `Integrate` node `expr`,
  * in any form: `indefiniteIntegralVariables()` for a canonical node, whose
  * clauses are `Limits` clauses, and `heldIndefiniteIntegralVariables()` for
- * a structural or raw node, whose clauses can have any spelling that the
- * canonical form accepts (`Integrate(x, Tuple(x))`, `Integrate(x, Hold(x))`).
+ * a structural or raw node and for a pending formula (`pendingFormula()`),
+ * whose clauses can have any spelling that the canonical form accepts
+ * (`Integrate(x, Tuple(x))`, `Integrate(x, Hold(x))`, `Integrate(y, x, 0, k)`).
  * `undefined` when `expr` is not an `Integrate` or has no such variable.
  *
  * The free-variable walk and `subs()` read the indefinite variables with
@@ -1886,7 +1891,7 @@ export function integralPointVariables(
   expr: Expression
 ): ReadonlySet<string> | undefined {
   if (!isFunction(expr, 'Integrate')) return undefined;
-  return expr.isCanonical
+  return expr.isCanonical && !pendingFormula(expr)
     ? indefiniteIntegralVariables(expr)
     : heldIndefiniteIntegralVariables(expr);
 }
@@ -2312,6 +2317,12 @@ export function declaredBinderNamesOf(
  * still reachable by its holder. So a rename gets a fresh scope: the rebuilt
  * node is self-consistent and the original is left untouched.
  *
+ * The scope of a pending formula (`pendingFormula()`) is kept although it does
+ * not bind the variable: the variable is not declared yet, so its absence is not
+ * a rename. The canonicalization reads the scope where the formula was written
+ * from it, and declares the variable in a new scope (`isUnboundPendingScope()`,
+ * `operand-evaluation.ts`).
+ *
  * This is the one guarantee the `rewriteWithBinders` precedent gets for free —
  * its visitor contract returns a shadowed occurrence unchanged, so its rebuilt
  * operands can never rename a site.
@@ -2323,6 +2334,7 @@ export function scopeForRebuild(
   ops: ReadonlyArray<Expression>
 ): Scope | undefined {
   if (scope === undefined) return undefined;
+  if (isUnboundPendingScope(scope)) return scope;
   for (const name of declaredBinderNamesOf(engine, operator, ops))
     if (!scope.bindings.has(name)) return undefined;
   return scope;

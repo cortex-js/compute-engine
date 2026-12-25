@@ -96,20 +96,17 @@ export function deferFormula(call: Expression, bind: BindFormula): Expression {
 }
 
 /**
- * The scope for the canonical form of a node that is a copy of the one with the
- * scope `scope`: a copy of `scope` when that node is a pending formula, whose
- * scope has no variable, and `scope` otherwise.
+ * Whether `scope` is the scope of a pending formula and holds no variable: the
+ * variables of the formula are not declared yet.
  *
- * A pending formula can be in the body of a function. The canonical form of a
- * copy that has its formula declares the variable, and a variable in the scope of
- * the pending formula would bind the name in each later call: the second call of
- * `f(e) = { let L = map(j => D(e, t), 1..oo); L[1] }` would read the `t` of its
- * argument as another name than the variable of the `D`.
+ * A copy of the node that has its formula is bound in a new scope with the same
+ * parent, not in `scope`. A pending formula can be in the body of a function,
+ * and a variable in its scope would bind the name in each later call: the second
+ * call of `f(e) = { let L = map(j => D(e, t), 1..oo); L[1] }` would read the `t`
+ * of its argument as another name than the variable of the `D`.
  */
-export function scopeForCanonicalCopy(scope: Scope): Scope {
-  return pendingScopes.has(scope) && scope.bindings.size === 0
-    ? { ...scope, bindings: new Map() }
-    : scope;
+export function isUnboundPendingScope(scope: Scope): boolean {
+  return pendingScopes.has(scope) && scope.bindings.size === 0;
 }
 
 export function pendingFormula(expr: Expression): boolean {
