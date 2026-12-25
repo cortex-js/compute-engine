@@ -1102,6 +1102,53 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     }
   });
 
+  test('CE-4675: the witness as written', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 15;
+    const q: MathJsonExpression = [
+      'Quantity',
+      ['Complex', 15.17, 1.41],
+      'deltaF',
+    ];
+    const sum: MathJsonExpression = ['Add', ['Quantity', 0, 'deltaK'], q];
+    expect(engine.box(['Equal', sum, q]).evaluate().symbol).toBe('True');
+    expect(engine.box(sum).evaluate().op1.re).toBe(8.427777777777777);
+  });
+
+  test('at machine precision, the parts of a complex temperature are converted as real magnitudes', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 15;
+    const magnitude = (x: MathJsonExpression) => engine.box(x).evaluate().op1;
+    const expressions: ((
+      q: (unit: string) => MathJsonExpression
+    ) => MathJsonExpression)[] = [
+      (q) => ['Add', ['Quantity', 1.5, 'deltaK'], q('deltaF')],
+      (q) => ['Multiply', 2, q('degF')],
+      (q) => ['Negate', q('degF')],
+    ];
+    const different: string[] = [];
+    for (let k = 0; k < 40; k++) {
+      const x = (k * 257 + 17) / 100;
+      const complex = (unit: string): MathJsonExpression => [
+        'Quantity',
+        ['Complex', x, 1.41],
+        unit,
+      ];
+      const real = (unit: string): MathJsonExpression => ['Quantity', x, unit];
+      for (const f of expressions)
+        if (magnitude(f(complex)).re !== magnitude(f(real)).re)
+          different.push(`${x}: ${JSON.stringify(f(real))}`);
+      // The imaginary part has no offset
+      const im = magnitude([
+        'Add',
+        ['Quantity', 0, 'deltaK'],
+        ['Quantity', ['Complex', 1.41, x], 'deltaF'],
+      ]).im;
+      if (im !== (x * 5) / 9) different.push(`${x}: imaginary part`);
+    }
+    expect(different).toEqual([]);
+  });
+
   test('a complex magnitude and its conversion, for each kind of unit', () => {
     const magnitudes: MathJsonExpression[] = [
       ['Complex', 15.1, 1],

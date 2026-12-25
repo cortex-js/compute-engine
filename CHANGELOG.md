@@ -415,6 +415,14 @@
   an element of an `Append` or a `Join` whose first part is such a `filter` is
   still `NaN`.
 
+- **At machine precision, a sum of temperature differences with complex values
+  no longer has a wrong last digit** (CE-4675). With `ce.precision = 15` and
+  `q` = `Quantity(15.17 + 1.41i, "deltaF")`, the real part of
+  `Quantity(0, "deltaK") + q` was `8.427777777777779` and is now
+  `8.427777777777777`, the value for the real magnitude `15.17`, so the sum is
+  equal to `q`. The same applies to a product, a quotient, a negation and a
+  power of a complex temperature in `degF`.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

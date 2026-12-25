@@ -256,6 +256,33 @@ function multiplyMagnitudes(
   return libraryFn<Expression>(ce, 'Multiply', ops).evaluate();
 }
 
+/** The magnitude `mag` multiplied by the exact factor `k`, a fraction. At
+ * machine precision, the two parts of a complex float are multiplied as two
+ * real magnitudes: the product of a complex machine number and a fraction
+ * rounds the fraction first, so its real part can differ in the last digit
+ * from the product of the real magnitude. */
+function scaleMagnitude(
+  ce: ComputeEngine,
+  mag: Expression,
+  k: [bigint, bigint]
+): Expression | undefined {
+  if (k[0] === k[1]) return mag;
+  const factor = ce.number(k);
+  if (
+    !bignumPreferred(ce) &&
+    isNumber(mag) &&
+    mag.isComplex &&
+    mag.isFinite === true &&
+    hasFloatOperand([mag])
+  ) {
+    const re = multiplyMagnitudes(ce, [partOf(mag, 'Real'), factor]);
+    const im = multiplyMagnitudes(ce, [partOf(mag, 'Imaginary'), factor]);
+    const scaled = re && im && complexFromParts(mag, re, im);
+    if (scaled) return scaled;
+  }
+  return multiplyMagnitudes(ce, [mag, factor]);
+}
+
 function divideMagnitudes(
   ce: ComputeEngine,
   num: Expression,
@@ -617,13 +644,7 @@ function temperatureSum(
   if (usesExpressionArithmetic(quantities.map((q) => q.op1))) {
     const mags: Expression[] = [];
     for (let i = 0; i < quantities.length; i++) {
-      const mag = quantities[i].op1;
-      const k = factors[i];
-      if (k[0] === k[1]) {
-        mags.push(mag);
-        continue;
-      }
-      const scaled = multiplyMagnitudes(ce, [mag, ce.number(k)]);
+      const scaled = scaleMagnitude(ce, quantities[i].op1, factors[i]);
       if (scaled === undefined) return undefined;
       mags.push(scaled);
     }
@@ -677,8 +698,7 @@ export function readingInKelvin(
   if (on === 0n) return q;
   const kelvin = ce.symbol('K', { autoDeclare: false });
   if (usesExpressionArithmetic([q.op1])) {
-    const scaled =
-      kn === kd ? q.op1 : multiplyMagnitudes(ce, [q.op1, ce.number([kn, kd])]);
+    const scaled = scaleMagnitude(ce, q.op1, map.factor);
     if (scaled === undefined) return undefined;
     const mag = addMagnitudes(ce, [scaled, ce.number([on, od])]);
     if (mag === undefined) return undefined;
