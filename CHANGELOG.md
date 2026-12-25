@@ -66,6 +66,12 @@
 
 ### Resolved Issues
 
+- **`Degree` gives the total degree of a power of a polynomial, and does not count
+  terms that cancel** (CE-4803). `degree((x^2+1)^3)` was `3` and is now `6`, and
+  `degree((x+1)^2 - x^2)` was `2` and is now `1`. When the terms of highest degree
+  may cancel in a power that is too large to expand, as in
+  `degree((x+1)^100000 - x^100000)`, the call now stays unevaluated.
+
 - **A derivative, a series or an integral of a function with no variable written
   keeps the argument it is applied to** (CE-4759). `D(j => 2*j^2)(3)` was
   `D((j) => 2j^2)`, without the 3, and `D(j => a*j)(3)` was `D((j) => 3j)`, with

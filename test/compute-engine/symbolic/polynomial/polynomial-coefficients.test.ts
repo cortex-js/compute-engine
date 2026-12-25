@@ -302,6 +302,78 @@ describe('a float exponent is not a polynomial degree', () => {
     expect(degree('e x^3')).toBe('3');
   });
 
+  test('Degree multiplies the degree of a base by the exponent (CE-4803)', () => {
+    const degree = (s: string) =>
+      ce
+        .box(['Degree', ce.parse(s)])
+        .evaluate()
+        .toString();
+    expect(degree('(x^2+1)^3')).toBe('6');
+    expect(degree('(x^2y+1)^3')).toBe('9');
+    expect(degree('5(x^2y+1)^3(x+y)^2')).toBe('11');
+    // No expansion is necessary: the leading terms do not cancel.
+    expect(degree('(x^2+y+z+1)^{2000}')).toBe('4000');
+    expect(degree('(x+y+z+1)^{400}+x^{400}')).toBe('400');
+    expect(degree('(xy+yz+zx)^{250}+(xy)^{250}')).toBe('500');
+    expect(degree('(x^2+1)^{1000001}')).toBe('2000002');
+  });
+
+  test('Degree of powers and of terms that cancel, in Epsil (CE-4803)', () => {
+    expect(
+      executeEpsil(
+        new ComputeEngine(),
+        '(degree((x^2+1)^3), degree((x^2*y+1)^3), degree((x+1)^2 - x^2))'
+      ).value?.toString()
+    ).toBe('(6, 9, 1)');
+  });
+
+  test('Degree does not count the terms that cancel (CE-4803)', () => {
+    const degree = (s: string) =>
+      ce
+        .box(['Degree', ce.parse(s)])
+        .evaluate()
+        .toString();
+    expect(degree('(x+1)^2-x^2')).toBe('1');
+    expect(degree('(x+y)^2-x^2-2xy-y^2+x')).toBe('1');
+    expect(degree('(x+y)(x-y)-x^2+3x')).toBe('2');
+    expect(degree('((x+1)^2-x^2)^3y')).toBe('4');
+    expect(degree('\\frac{(x+y)^2-x^2-2xy-y^2+x}{\\pi}')).toBe('1');
+    expect(degree('(x+1)^2-x^2-2x-1')).toBe('0');
+    // The coefficient of the highest power is 0 only once it is computed.
+    expect(degree('(\\frac{1}{\\sqrt2+1}-\\sqrt2+1)x^2y+x')).toBe('1');
+    // Terms that cancel in a power that is too large to expand
+    expect(
+      ce.box(['Degree', ce.parse('(x+1)^{100000}-x^{100000}')]).evaluate()
+        .operator
+    ).toBe('Degree');
+  });
+
+  test('Degree does not cancel two products of matrices (CE-4803)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'matrix');
+    ce.declare('B', 'matrix');
+    const degree = (s: string) =>
+      ce
+        .box(['Degree', ce.parse(s)])
+        .evaluate()
+        .toString();
+    expect(degree('AB+A')).toBe('2');
+    expect(degree('AB-BA')).toBe('2');
+    ce.declare('v', 'vector');
+    expect(degree('Av-vA')).toBe('2');
+    const literal = ['List', ['List', 1, 2], ['List', 3, 4]] as const;
+    expect(
+      ce
+        .box([
+          'Degree',
+          ['Subtract', ['Multiply', literal, 'A'], ['Multiply', 'A', literal]],
+        ] as never)
+        .evaluate()
+        .toString()
+    ).not.toBe('0');
+    expect(degree('(x+1)^3-x^3+A')).toBe('2');
+  });
+
   test('Degree declines an expression that is not a polynomial', () => {
     // `isNumber` of `sin(x) + 1` (its value is a number) read it as a
     // constant, of degree 0.

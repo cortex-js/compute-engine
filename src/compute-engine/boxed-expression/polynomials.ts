@@ -1,6 +1,6 @@
 import { checkDeadline } from '../../common/interruptible.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import type { Expression } from '../global-types.js';
+import type { Expression, FunctionInterface } from '../global-types.js';
 import { asExactSmallInteger } from './numerics.js';
 import { add } from './arithmetic-add.js';
 import { expand, expandAll } from './expand.js';
@@ -13,7 +13,7 @@ import {
 } from './multivariate-poly.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
 import { isConstantThatMayBeZero } from './maybe-zero.js';
-import { typeMayHoldMatrix } from './matrix-operand.js';
+import { orderedProductOperands, typeMayHoldMatrix } from './matrix-operand.js';
 import { rewriteWithBinders } from './binders.js';
 import { isCollectionShaped } from '../collection-utils.js';
 
@@ -745,6 +745,207 @@ export function reducedPolynomialDegree(
       ? null
       : reducedPolynomialCoefficients(expr, variable);
   return coeffs === null ? undefined : coeffs.length - 1;
+}
+
+/** A degree, and the sum of the terms of that degree as written. */
+type LeadingForm = { degree: number; form: Expression };
+
+/**
+ * The total degree of the polynomial `expr` as it is written, and its form of
+ * that degree: `x^2*y^2 + x^4` for `(x*y + 1)^2 + x^4`. There is no expansion,
+ * so the form can be 0 when terms cancel: the degree is then an upper bound.
+ *
+ * Every symbol that is not a constant is a variable, and an operand that is not
+ * a sum, a product, a quotient or a power is a coefficient. Returns `null` when
+ * a power of a variable has no exact non-negative integer exponent, or when the
+ * degree is too large to be exact.
+ */
+function leadingForm(
+  expr: Expression,
+  memo: Map<Expression, LeadingForm | null>
+): LeadingForm | null {
+  if (isSymbol(expr)) return { degree: expr.isConstant ? 0 : 1, form: expr };
+  if (!isFunction(expr)) return { degree: 0, form: expr };
+  let result = memo.get(expr);
+  if (result === undefined) {
+    result = leadingFormOfFunction(expr, memo);
+    memo.set(expr, result);
+  }
+  return result;
+}
+
+function leadingFormOfFunction(
+  expr: Expression & FunctionInterface,
+  memo: Map<Expression, LeadingForm | null>
+): LeadingForm | null {
+  const ce = expr.engine;
+  const op = expr.operator;
+
+  if (op === 'Power' || op === 'Divide') {
+    const base = leadingForm(expr.op1, memo);
+    if (base === null) return null;
+    if (base.degree === 0) return { degree: 0, form: expr };
+    let degree = base.degree;
+    if (op === 'Power') {
+      // Not `asExactSmallInteger()`: nothing is expanded here, so an exponent
+      // larger than its limit is read too.
+      const exp = expr.op2;
+      if (!isNumber(exp) || !exp.isExact || !exp.isInteger || exp.re < 0)
+        return null;
+      degree *= exp.re;
+      if (!Number.isSafeInteger(degree)) return null;
+    }
+    return { degree, form: ce.function(op, [base.form, expr.op2]) };
+  }
+
+  if (op !== 'Add' && op !== 'Subtract' && op !== 'Multiply' && op !== 'Negate')
+    return { degree: 0, form: expr };
+
+  const operands: LeadingForm[] = [];
+  for (const x of expr.ops) {
+    const operand = leadingForm(x, memo);
+    if (operand === null) return null;
+    operands.push(operand);
+  }
+
+  const isSum = op === 'Add' || op === 'Subtract';
+  const degree = operands.reduce(
+    (d, x) => (isSum ? Math.max(d, x.degree) : d + x.degree),
+    0
+  );
+  if (!Number.isSafeInteger(degree)) return null;
+  if (degree === 0) return { degree, form: expr };
+  const forms = operands.map((x) =>
+    isSum && x.degree < degree ? ce.Zero : x.form
+  );
+  return { degree, form: ce.function(op, forms) };
+}
+
+/**
+ * Add the monomials of the expanded polynomial `expr`, multiplied by `scale`,
+ * to `monomials`. The key of a monomial is its variables with their exponents,
+ * sorted by name. The factors whose product does not commute, such as two
+ * matrices or a matrix and a vector, keep their written order: `A*B - B*A` is
+ * not 0.
+ * Returns `false` when a term is not a product of coefficients and of powers of
+ * variables, for example a power that is too large to expand.
+ */
+function collectMonomials(
+  expr: Expression,
+  scale: Expression,
+  monomials: Map<string, { degree: number; coefficients: Expression[] }>
+): boolean {
+  const ce = expr.engine;
+  if (isFunction(expr, 'Add'))
+    return expr.ops.every((x) => collectMonomials(x, scale, monomials));
+  if (isFunction(expr, 'Negate'))
+    return collectMonomials(expr.op1, scale.neg(), monomials);
+  if (isFunction(expr, 'Divide'))
+    return collectMonomials(
+      expr.op1,
+      ce.function('Divide', [scale, expr.op2]),
+      monomials
+    );
+
+  const exponents = new Map<string, number>();
+  const addFactor = (name: string, exponent: number) =>
+    exponents.set(name, (exponents.get(name) ?? 0) + exponent);
+  const factors = isFunction(expr, 'Multiply') ? expr.ops : [expr];
+  const isOrdered = orderedProductOperands(factors);
+  const ordered: [string, number][] = [];
+  const coefficient = [scale];
+  let degree = 0;
+  for (const [i, x] of factors.entries()) {
+    const factor = leadingForm(x, new Map());
+    if (factor === null) return false;
+    if (factor.degree === 0) {
+      if (isOrdered?.[i]) ordered.push([JSON.stringify(x.json), 0]);
+      else coefficient.push(x);
+      continue;
+    }
+    const base = isFunction(x, 'Power') ? x.op1 : x;
+    if (!isSymbol(base)) return false;
+    if (isOrdered?.[i]) {
+      const last = ordered.at(-1);
+      if (last?.[0] === base.symbol) last[1] += factor.degree;
+      else ordered.push([base.symbol, factor.degree]);
+    } else addFactor(base.symbol, factor.degree);
+    degree += factor.degree;
+  }
+
+  // `A*A` has the key of `A^2`
+  if (ordered.length === 1) addFactor(...ordered.pop()!);
+
+  const key = JSON.stringify([
+    [...exponents].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    ordered,
+  ]);
+  const monomial = monomials.get(key) ?? { degree, coefficients: [] };
+  monomial.coefficients.push(ce.function('Multiply', coefficient));
+  monomials.set(key, monomial);
+  return true;
+}
+
+/**
+ * The largest total degree of the monomials of `expr`, once expanded, whose
+ * coefficient is not 0. A polynomial that is 0 gives 0. Returns `undefined`
+ * when `expr` cannot be expanded.
+ */
+function expandedTotalDegree(expr: Expression): number | undefined {
+  const ce = expr.engine;
+  const monomials = new Map<
+    string,
+    { degree: number; coefficients: Expression[] }
+  >();
+  if (!collectMonomials(expandAll(expr), ce.One, monomials)) return undefined;
+  let result = 0;
+  for (const { degree, coefficients } of monomials.values())
+    if (degree > result && !isZeroCoefficient(ce.function('Add', coefficients)))
+      result = degree;
+  return result;
+}
+
+/**
+ * The total degree of the polynomial `expr` in all its variables, not counting
+ * the terms that cancel: the total degree of `(x^2*y + 1)^3` is 9, and the one
+ * of `(x+y)^2 - x^2 - 2*x*y - y^2 + x` is 1. A constant, 0 included, has
+ * degree 0.
+ *
+ * `expr` is expanded only when its terms of highest degree cancel.
+ *
+ * This is not `totalDegree()`, which orders the terms of a sum and reads the
+ * exponent of a power as its degree, whatever the base is.
+ *
+ * The caller checks that `expr` is a polynomial. Returns `undefined` when an
+ * exponent is not an exact non-negative integer, or when the terms of highest
+ * degree may cancel and `expr` cannot be expanded.
+ */
+export function reducedTotalDegree(expr: Expression): number | undefined {
+  const leading = leadingForm(expr, new Map());
+  if (leading === null) return undefined;
+  const { degree, form } = leading;
+  if (degree === 0 || isNonzeroCoefficient(form)) return degree;
+  // The value of a large power such as `(x+y+z)^400` overflows at the points
+  // that `isNonzeroCoefficient()` uses, but not where one variable is 1 and the
+  // others are 0. The value of `(x*y+y*z+z*x)^250 + (x*y)^250` is 0 there, but
+  // not where each variable is 1.
+  if (form.isPure) {
+    const variables = form.unknowns;
+    const isNonzeroWhere = (value: (x: string) => number) =>
+      isNonzeroAt(
+        form,
+        Object.fromEntries(variables.map((x) => [x, value(x)]))
+      );
+    if (
+      variables.some((v) => isNonzeroWhere((x) => (x === v ? 1 : 0))) ||
+      isNonzeroWhere(() => 1)
+    )
+      return degree;
+  }
+  // The form has fewer terms than `expr`, so it is expanded first.
+  const formDegree = expandedTotalDegree(form);
+  if (formDegree === undefined || formDegree === degree) return formDegree;
+  return expandedTotalDegree(expr);
 }
 
 /**

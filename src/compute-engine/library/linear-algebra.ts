@@ -38,7 +38,7 @@ import {
   tensorShape,
 } from '../boxed-expression/tensor-view.js';
 import { computeWithCallCells } from '../boxed-expression/call-cells.js';
-import { totalDegree } from '../boxed-expression/polynomial-degree.js';
+import { reducedTotalDegree } from '../boxed-expression/polynomials.js';
 import {
   absentScalarMarker,
   checkArity,
@@ -4825,7 +4825,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
 
         if (!isPolynomialExpression(op)) return undefined;
 
-        return ce.number(totalDegree(op));
+        const degree = reducedTotalDegree(op);
+        return degree === undefined ? undefined : ce.number(degree);
       },
     },
 
