@@ -874,6 +874,12 @@ a nested `D`, `Integrate` or `Limit` is not a binder of the value
 (`resolveBoundSymbols()`): `D(D(f(x)^2, x), x)` is `8`, and `D(∫ f(x) dx, x)` is
 `2x`.
 
+A constant that a program or a host declared is read in the same way as a
+variable (`isFormulaConstant()`, `boxed-expression/utils.ts`). A constant of the
+library, one whose value is computed by a function of the host, and one with
+`holdUntil: 'N'` are not searched for the variable: the search would call the host
+or find the value of a name that `evaluate()` keeps.
+
 `Integrate`, `Limit` and `Solve` read a body by inlining it
 (`inlineCallsReadingNames()` and `reduceTransformerHead()`,
 `boxed-expression/utils.ts`), and build the operator again on the result,

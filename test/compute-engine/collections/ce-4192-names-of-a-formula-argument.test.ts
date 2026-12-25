@@ -1836,6 +1836,84 @@ describe('CE-4537: a coefficient of the formula that a called function reads too
   });
 });
 
+describe('CE-4691: a called function reads a constant whose value holds the variable', () => {
+  test('the witness', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void printed.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'const k = x',
+        'h(z) = z + k',
+        'print(D(h(x), x))',
+        'print(integrate(h(x), (x, 0, 1)))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(printed).toEqual(['2', '1']);
+  });
+
+  test('the witness with a local constant', () => {
+    const g =
+      'function g(a) { const c = a; let f = z => z + c; D(f(x) + c, x) }';
+    expect(run(`${g}\ng(x)`)).toBe('2');
+    expect(run(`${g}\ng(x^2)`)).toBe('2x + 1');
+    expect(run(`${g}\ng(y)`)).toBe('1');
+  });
+
+  test.each([
+    ['D(h(3)*k, x)', 'k'],
+    ['D(h(x)^2, x, x)', '8'],
+    ['D(D(h(x)^2, x), x)', '8'],
+    ['D(h, x)', '2'],
+    ['[D(h(x)^i, x) for i in 1..3]', '[2,8x,24x^2]'],
+    ['integrate(h(x), x)', 'x^2'],
+    ['limit(h(x), x, 3)', '6'],
+    ['solve(h(x) + k == 6, x)', '[3 - 1/2 * k]'],
+  ])('a program constant: %s', (body, expected) => {
+    expect(run(`const k = x\nh(z) = z + k\n${body}`)).toBe(expected);
+  });
+
+  test('a constant that reads another constant', () => {
+    const program = 'const j = x\nconst k = j^2\nh(z) = z*k\nD(h(3), x)';
+    expect(run(program)).toBe('6x');
+  });
+
+  test('a constant without the variable stays a name', () => {
+    const program = 'const k = 3\nh(z) = z*k\nintegrate(h(x) + k, (x, 0, 1))';
+    expect(run(program)).toBe('3/2 * k');
+    expect(run('h(z) = z*pi\nD(h(x), x)')).toBe('pi');
+  });
+
+  test.each([
+    [{}, '2'],
+    // `evaluate()` keeps this constant as a symbol.
+    [{ holdUntil: 'N' as const }, '1'],
+  ])('a constant of a host, with %j', (options, expected) => {
+    const ce = new ComputeEngine();
+    const value = ce.symbol('x');
+    ce.declare('k', { isConstant: true, type: 'number', value, ...options });
+    ce.assign('h', ce.expr(['Function', ['Add', 'z', 'k'], 'z']));
+    const formula = ce.expr(['D', ['h', 'x'], 'x']);
+    expect(formula.evaluate().toString()).toBe(expected);
+  });
+
+  test('a constant with a value function is not read as a formula', () => {
+    const ce = new ComputeEngine();
+    const value = (engine: ComputeEngine) => engine.symbol('x');
+    ce.declare('k', { isConstant: true, type: 'number', value });
+    ce.assign('h', ce.expr(['Function', ['Add', 'z', 'k'], 'z']));
+    const formula = ce.expr(['D', ['h', 'x'], 'x']);
+    expect(formula.evaluate().toString()).toBe('1');
+  });
+});
+
 describe('CE-4216: a parameter or a local does not capture a name of the formula', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(

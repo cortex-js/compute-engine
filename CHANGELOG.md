@@ -66,6 +66,13 @@
 
 ### Resolved Issues
 
+- **A calculus operator and `solve` read the value of a constant in a called
+  function when the value contains the variable** (CE-4691). With `const k = x` and
+  `h(z) = z + k`, `D(h(x), x)` was `1` and is now `2`, and
+  `integrate(h(x), (x, 0, 1))` was `3/2` and is now `1`, as with `let k = x`. The
+  same applies to `limit`, to `solve` and to a constant of a function. A constant
+  whose value is computed by a function of the host is not read.
+
 - **A derivative, an integral, a limit or a series reads a list argument inside
   `sum(p)` and `product(p)`** (CE-4763). With
   `function c(p) { integrate(sum(p)*j, j) }`, `c([j, 2])` was
