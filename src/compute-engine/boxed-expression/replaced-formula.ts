@@ -1,6 +1,11 @@
 import type { Expression } from '../global-types.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { withHiddenValues } from './hidden-values.js';
-import { isConstructedQuotation, isFormulaHead } from './quotation.js';
+import {
+  isConstructedQuotation,
+  isFormulaHead,
+  isQuotedOperand,
+} from './quotation.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { formulaSymbols, withValueShield } from './utils.js';
 
@@ -15,8 +20,9 @@ import { formulaSymbols, withValueShield } from './utils.js';
  * it is evaluated, because they are symbols of the formula: with `r = 3`, the
  * derivative `2r` stays `2r`.
  *
- * A list, a tuple or a dictionary is evaluated part by part. These parts are
- * not evaluated again:
+ * A list, a tuple or a dictionary is evaluated part by part. The branches of
+ * an `If` or a `Which` with a condition that is not decided are evaluated too
+ * (`foldBranches()`). These parts are not evaluated again:
  * - A function literal, a quotation and a lazy collection, which run later.
  * - A part with an effect, which would happen twice.
  * - A part that holds a calculus operator or a solver that gave no closed
@@ -87,19 +93,154 @@ function foldPart(
   if (!after.isValid || !after.isPure) return after;
   const definitions = assignedDefinitions(after);
   if (definitions === undefined) return after;
+  const evaluate = () => foldBranches(before, after.evaluate());
   return withValueShield(
     ce,
     formulaSymbols(after),
     () => {
-      if (definitions.length === 0) return after.evaluate();
+      if (definitions.length === 0) return evaluate();
       return withHiddenValues(
         definitions,
-        () => ce._withValueShieldKey(() => after.evaluate()),
+        () => ce._withValueShieldKey(evaluate),
         'formula'
       );
     },
     'formula'
   );
+}
+
+/**
+ * The evaluated value `value` with the branches of each `If` and `Which` that
+ * it still holds evaluated. The evaluation of a conditional whose condition is
+ * not decided keeps the branches as they are: with `k = 0`, the derivative of
+ * `if r > 0 {k*sin(r)} else {k*r}` would show `0cos(r)`.
+ *
+ * These branches are kept:
+ * - A branch of `before`: the replacement did not change it.
+ * - A branch that a program wrote as a block, and a branch that can call a
+ *   function of the program or of the host, or that iterates
+ *   (`callsOrIterates()`). With no decided condition to stop it, a recursive
+ *   function does not end, and a long iteration runs for nothing.
+ * - A branch whose value is an error: the condition can exclude it.
+ */
+function foldBranches(before: Expression, value: Expression): Expression {
+  if (!value.has(['If', 'Which'])) return value;
+  const unchanged = conditionalBranches(before);
+  const memo = new Map<Expression, Expression>();
+
+  const foldBranch = (branch: Expression): Expression => {
+    if (
+      unchanged.has(branch) ||
+      isFunction(branch, 'Block') ||
+      callsOrIterates(branch)
+    )
+      return branch;
+    const result = branch.evaluate();
+    return result.isValid ? fold(result) : branch;
+  };
+
+  const fold = (e: Expression): Expression => {
+    if (
+      !isFunction(e) ||
+      e.operator === 'Function' ||
+      e.operator === 'Block' ||
+      e.isScoped ||
+      e.isLazyCollection ||
+      e._numericStore !== undefined ||
+      e._isValueData()
+    )
+      return e;
+    let result = memo.get(e);
+    if (result === undefined) {
+      const conditional = isConditional(e);
+      const ops = e.ops.map((op, i) => {
+        if (conditional) return isBranch(e, i) ? foldBranch(op) : op;
+        return isQuotedOperand(e.operator, i) ? op : fold(op);
+      });
+      result = ops.every((op, i) => op === e.ops[i])
+        ? e
+        : e.engine.function(e.operator, ops);
+      memo.set(e, result);
+    }
+    return result;
+  };
+  return fold(value);
+}
+
+function isConditional(e: Expression): boolean {
+  return isLibraryOperator(e, 'If') || isLibraryOperator(e, 'Which');
+}
+
+/** Whether the operand `i` of the conditional `e` is a branch. The operands of
+ * a `Which` are pairs of a condition and a branch. */
+function isBranch(e: Expression, i: number): boolean {
+  return e.operator === 'Which' ? i % 2 === 1 : i > 0;
+}
+
+/** The branches of the conditionals of `expr`, at any depth. */
+function conditionalBranches(expr: Expression): Set<Expression> {
+  const branches = new Set<Expression>();
+  visitParts(expr, (e) => {
+    if (isFunction(e) && isConditional(e))
+      e.ops.forEach((op, i) => {
+        if (isBranch(e, i)) branches.add(op);
+      });
+    return false;
+  });
+  return branches;
+}
+
+/** Whether the evaluation of `expr` can call a function that the program or
+ * the host defined, or can iterate (a function literal, a sum, a range). A
+ * function with no definition (`h(x)` with `h` not declared) computes
+ * nothing. */
+function callsOrIterates(expr: Expression): boolean {
+  return visitParts(expr, (e) => {
+    if (!isFunction(e) && !isSymbol(e)) return false;
+    if (
+      isFunction(e) &&
+      (e.operator === 'Function' ||
+        e.isLazyCollection ||
+        // A finite `Repeat` is not a lazy collection, whatever its length.
+        e.operator === 'Repeat' ||
+        // A block has a scope and does not iterate; a loop in it does.
+        (e.isScoped && e.operator !== 'Block'))
+    )
+      return true;
+    if (e.valueDefinition?.value?.type.matches('function')) return true;
+    const def = e.operatorDefinition;
+    if (def === undefined) return false;
+    const name = isSymbol(e) ? e.symbol : e.operator;
+    const library = e.engine.contextStack[0]?.lexicalScope.bindings.get(name);
+    // The operators of a library of the host are in the same scope.
+    if (
+      library !== undefined &&
+      'operator' in library &&
+      library.operator === def &&
+      !e.engine._customLibraryOperators.has(name)
+    )
+      return false;
+    return def.evaluate !== undefined || def.evaluateAsync !== undefined;
+  });
+}
+
+/** Call `visit` once for each part of `expr`, until it returns `true`. */
+function visitParts(
+  expr: Expression,
+  visit: (e: Expression) => boolean
+): boolean {
+  const visited = new Set<Expression>();
+  const pending = [expr];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (visited.has(e)) continue;
+    visited.add(e);
+    if (visit(e)) return true;
+    if (isDictionary(e)) pending.push(...e.values);
+    else if (isFunction(e) && e._numericStore === undefined)
+      pending.push(...e.ops);
+  }
+  return false;
 }
 
 /**

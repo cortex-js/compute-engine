@@ -897,6 +897,16 @@
   `-(e^(0w)) / w + e^w / w` and is now `-1 / w + e^w / w`. Not fixed: after
   `let w = 3`, `limit(w*t, t, 0)` is still `0w`.
 
+- **The branches of a piecewise derivative are computed with the value of a loop
+  index or of a local variable** (CE-4623).
+  `[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]` was
+  `[If(0 < r, 0cos(r), 0),If(0 < r, cos(r), 1)]` and is now
+  `[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]`. The same applies to a `Which`: with
+  `q` that has no value, `[Which(q > 0, k*r, True, 1) for k in 0..0]` was
+  `[Which(0 < q, 0r, True, 1)]` and is now `[Which(0 < q, 0, True, 1)]`. A branch
+  that is a block, that calls a function that you defined, or that iterates (a
+  `Sum`, a `Reduce`) is kept as written.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

@@ -313,6 +313,106 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     }
   );
 
+  test.each([
+    // The witness, as written.
+    [
+      '[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
+      '[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]',
+    ],
+    // The variable has a value, which is not read.
+    [
+      'let r = 3\n[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
+      '[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]',
+    ],
+    [
+      'function f() { let k = 0; D(if r > 0 {k*sin(r)} else {k*r}, r) }\nf()',
+      'If(0 < r, 0, 0)',
+    ],
+    [
+      '[D(Which(r > 0, k*sin(r), r > -1, k*r, True, k*r^2), r) for k in 0..1]',
+      '[Which(0 < r, 0, -1 < r, 0, True, 0),Which(0 < r, cos(r), -1 < r, 1, True, 2r)]',
+    ],
+    // A conditional in a branch, and in a product.
+    [
+      '[D(if r > 0 {k*r^2} else if r > -1 {k*sin(r)} else {k*r}, r) for k in 0..0]',
+      '[If(0 < r, 0, If(-1 < r, 0, 0))]',
+    ],
+    [
+      '[2*D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
+      '[2If(0 < r, 0, 0),2If(0 < r, cos(r), 1)]',
+    ],
+    // A block that the program wrote is not evaluated.
+    [
+      '[if q > 0 {k*sin(r)} else {k*r} for k in 0..0]',
+      '[If(0 < q, {0sin(r)}, {0r})]',
+    ],
+    // A branch that calls a recursive function, or gives it to an operator,
+    // is not evaluated: no condition stops the calls.
+    [
+      'function g(n) { Which(n == q, 1, True, n*g(n-1)) }\n[g(k) for k in 0..1]',
+      '[Which(0 == q, 1, True, 0g(-1)),Which(1 == q, 1, True, g(0))]',
+    ],
+    [
+      'function g(n) { Which(n == q, 1, True, max(map(g, [n - 1]))) }\n[Which(q > 0, k*g(3), True, k*r) for k in 0..0]',
+      '[Which(0 < q, 0g(3), True, 0)]',
+    ],
+    [
+      'function g(a, b) { Which(a == q, 1, True, g(b, a-1)) }\n[Which(q > 0, k*reduce([1, 2], g), True, k*r) for k in 0..0]',
+      '[Which(0 < q, 0Reduce([1,2], g), True, 0)]',
+    ],
+    [
+      'let g = (a, b) => a + b\n[Which(q > 0, k*reduce([1, 2], g), True, k*r) for k in 0..0]',
+      '[Which(0 < q, 0Reduce([1,2], g), True, 0)]',
+    ],
+    // A branch that iterates is not evaluated.
+    [
+      '[Which(q > 0, fold((a, b) => a + b*k, 0, 1..10^9), True, k*r) for k in 0..0]',
+      '[Which(0 < q, Reduce(1..1000000000, (a, b) => a + 0 * b, 0), True, 0)]',
+    ],
+    [
+      '[Which(q > 0, mean(repeat(k, 10^8)), True, k*r) for k in 0..0]',
+      '[Which(0 < q, Mean(Repeat(0, 100000000)), True, 0)]',
+    ],
+  ])(
+    'CE-4623: a branch of a formula is computed with the value of the index: %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
+  test('CE-4623: a branch that calls a function of a host library is not evaluated', () => {
+    let calls = 0;
+    const ce = new ComputeEngine({
+      libraries: [
+        'core',
+        'control-structures',
+        'logic',
+        'relop',
+        'collections',
+        'arithmetic',
+        {
+          name: 'host',
+          requires: ['arithmetic'],
+          definitions: {
+            HostF: {
+              signature: '(number) -> number',
+              evaluate: ([x]) => {
+                calls += 1;
+                return x;
+              },
+            },
+          },
+        },
+      ],
+    });
+    const branch = (k: number | string) =>
+      ce.box(['Which', ['Less', 0, 'q'], ['HostF', k], 'True', 1]);
+    expect(foldReplacedValue(branch('k'), branch(2)).toString()).toBe(
+      'Which(0 < q, HostF(2), True, 1)'
+    );
+    expect(calls).toBe(0);
+  });
+
   test('CE-4357: a part that occurs many times is computed once', () => {
     const ce = new ComputeEngine();
     const cos = ce.box(['Cos', 'r']);

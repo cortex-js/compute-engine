@@ -820,6 +820,12 @@ whose value is hidden is `0`, as for a name with no value
 `[0, cos(r)]` also when `r` has a value. The code that takes a limit keeps the
 product (`withZeroProductsKept()`), because it shows that the limit is 0 for a
 generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. A
+branch of an `If` or a `Which` with a condition that is not decided is evaluated
+again too (`foldBranches()`), so the derivative of `if r > 0 {k*sin(r)} else
+{k*r}` with `k = 0` is `If(0 < r, 0, 0)`. A branch that a program wrote as a
+block, and a branch that can call a function of the program or of the host or
+that iterates (`callsOrIterates()`), are kept as they are, because no decided
+condition stops a recursive function or a long iteration. A
 function literal, a lazy collection, a part with an effect and a part that holds
 a calculus operator or a solver with no closed form are not evaluated again.
 
