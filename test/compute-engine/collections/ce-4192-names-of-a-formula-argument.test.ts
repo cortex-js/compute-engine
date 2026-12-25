@@ -1677,6 +1677,47 @@ describe('CE-4535: a branch with braces reads the formula of the caller', () => 
   });
 });
 
+describe('CE-4663: a branch with a local variable reads the formula of the caller', () => {
+  test('the witness', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void printed.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function k(c) { limit(if x > 0 { let w = x*c; w } else { c }, x, 2) }',
+        'print(k(x))',
+        'function m(c) { limit(do { let w = x*c; w }, x, 2) }',
+        'print(m(x))',
+        'function h(c) { integrate(if x > 0 { let w = x*c; w } else { c }, (x, 1, 2)) }',
+        'print(h(x))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(printed).toEqual(['4', '4', '7/3']);
+  });
+
+  const IF = 'if x > 0 { let w = x*c; w } else { c }';
+
+  test.each([
+    [`D(${IF}, x)`, 'x', 'If(0 < x, 2x, 1)'],
+    ['D(do { let w = x*c; w }, x)', 'x', '2x'],
+    ['integrate(do { let w = x*c; w }, (x, 1, 2))', 'x', '7/3'],
+    [`integrate(${IF}, (x, 1, 2))`, '[x, 1]', '[7/3,3/2]'],
+    // The local does not capture a name of the formula.
+    [`D(${IF}, x)`, 'w*x', 'If(0 < x, 2w * x, w)'],
+    [`integrate(${IF}, (x, 1, 2))`, 'w*x', '7/3 * w'],
+    ['integrate(do { let c = 2*c; c }, (x, 0, 1))', '3', '6'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(c) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+});
+
 describe('CE-4537: a coefficient of the formula that a called function reads too', () => {
   test('the witness', () => {
     const printed: string[] = [];

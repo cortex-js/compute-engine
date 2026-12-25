@@ -8228,32 +8228,67 @@ function severalStatementsBody(f: Expression): Expression | undefined {
 }
 
 /**
- * The value of `block`, the body of the integrand `f`, as one expression bound
- * in the scope of the caller, as `liftIntegrand()` gives for a block of one
- * statement. The value of `Block(c := 2, c·x)` is `2x`.
+ * The integrand `f` as one expression bound in the scope of the caller, where
+ * each block of several statements that only assigns local variables is replaced
+ * by its value (`blockValue()`). The value of `Block(c := 2, c·x)` is `2x`, and
+ * the integrand `If(x > 0, Block(w := x², w), x)` becomes `If(x > 0, x², x)`.
+ * `lifted` is `f` lifted out of its function literal (`liftIntegrand()`).
  *
- * Return `undefined` when `block` is not a sequence of local assignments
- * followed by a value (`blockValue()`), or when the parameters of `f` are not
- * the variables of `limits`, in order: the value would no longer say which of
- * its symbols the limit binds.
+ * The tests of the integrand (its poles, its cuts) read the operands of its
+ * nodes, and the value that a `let` gives to a local is not one: it is in the
+ * attributes of the declaration. So a block has to be replaced before them.
+ *
+ * When the parameters of `f` are not the variables of `limits`, in order, as in
+ * `Integrate(x ↦ …, (0, 1))`, the result is a function literal with these
+ * parameters: they say which symbols of the value the limits bind.
+ *
+ * Return `undefined` when no block is replaced. A block in the scope of another
+ * binder (a `Sum`, a function literal) stays, and so does a block with no such
+ * value.
  */
 function blockIntegrandValue(
   f: Expression,
-  block: Expression,
+  lifted: Expression,
   limits: ReadonlyArray<Expression>
 ): Expression | undefined {
+  const integrand = severalStatementsBody(lifted) ?? lifted;
+  if (!integrand.has('Block')) return undefined;
   const variables = limits.map((l) => (isFunction(l) ? sym(l.op1) : undefined));
-  const parameters = isFunction(f, 'Function')
-    ? f.ops.slice(1).map((p) => functionLiteralParameterName(p))
-    : variables;
+  const literal = isFunction(f, 'Function') ? f : undefined;
+  const parameters = (
+    literal?.ops.slice(1).map((p) => functionLiteralParameterName(p)) ??
+    variables
+  ).filter((name) => name !== undefined);
+  const ce = f.engine;
+  const known = new Map<Expression, Expression>();
+  const visit = (e: Expression): Expression => {
+    if (!isFunction(e)) return e;
+    let result = known.get(e);
+    if (result === undefined) known.set(e, (result = replace(e)));
+    return result;
+  };
+  const replace = (e: Expression & FunctionInterface): Expression => {
+    if (e.operator === 'Block') {
+      const value =
+        e.nops === 1 ? visit(e.op1) : blockValue(ce, e, undefined, parameters);
+      if (value === undefined || (e.nops === 1 && value === e.op1)) return e;
+      return e.localScope ? rebindEscaping(value, e.localScope) : value;
+    }
+    if (e.localScope) return e;
+    const ops = e.ops.map(visit);
+    return ops.every((op, i) => op === e.ops[i])
+      ? e
+      : ce.function(e.operator, ops);
+  };
+  const value = visit(integrand);
+  if (value === integrand) return undefined;
   if (
-    parameters.length !== variables.length ||
-    parameters.some((p, i) => !p || p === 'Nothing' || p !== variables[i])
+    literal === undefined ||
+    (parameters.length === variables.length &&
+      parameters.every((p, i) => p !== 'Nothing' && p === variables[i]))
   )
-    return undefined;
-  const value = blockValue(f.engine, block, undefined, parameters as string[]);
-  if (value === undefined || !block.localScope) return value;
-  return rebindEscaping(value, block.localScope);
+    return value;
+  return ce.function('Function', [value, ...literal.ops.slice(1)]);
 }
 
 /**
@@ -12508,13 +12543,14 @@ volumes
 
               // A block of several statements that only assigns local variables
               // before its value (`Block(c := 2, c·x)`) has the integral of that
-              // value, under `evaluate()` and `N()` alike. Any other block
-              // declines below.
+              // value, under `evaluate()` and `N()` alike, also when it is a part
+              // of the integrand, as a branch of an `If`. Any other block declines
+              // below.
               const statements = severalStatementsBody(ops[0]);
-              if (statements !== undefined) {
+              {
                 const value = blockIntegrandValue(
                   ops[0],
-                  statements,
+                  liftedHere(),
                   ops.slice(1)
                 );
                 if (value !== undefined)

@@ -20,6 +20,10 @@ const BRANCH: Json[] = [
 const block = (...statements: Json[]): Json =>
   ['Block', ...statements] as unknown as Json;
 
+/** The attributes of the declaration `let c = value`. */
+const initial = (value: Json): Json =>
+  ['Dictionary', ['KeyValuePair', { str: 'value' }, value]] as Json;
+
 const integral = (ce: ComputeEngine, ...statements: Json[]): Expression =>
   ce.box(['Integrate', block(...statements), UNIT] as Json);
 
@@ -76,7 +80,11 @@ describe('Integrate of a block of local assignments', () => {
     ],
   ])('%s: evaluate() and N() agree', (_, statements, exact, approximate) => {
     const ce = new ComputeEngine();
-    expect(integral(ce, ...statements).evaluate().toString()).toBe(exact);
+    expect(
+      integral(ce, ...statements)
+        .evaluate()
+        .toString()
+    ).toBe(exact);
     expect(numeric(integral(ce, ...statements).N())).toBeCloseTo(approximate);
   });
 
@@ -183,9 +191,12 @@ describe('Integrate of a block of local assignments', () => {
       ] as Json)
     );
     expect(ce.box(['g', 2]).evaluate().toString()).toBe('1');
-    expect(ce.box(['g', ['Multiply', 'x', 'x']]).evaluate().toString()).toBe(
-      '1/4'
-    );
+    expect(
+      ce
+        .box(['g', ['Multiply', 'x', 'x']])
+        .evaluate()
+        .toString()
+    ).toBe('1/4');
   });
 
   test('the residue method reads the value', () => {
@@ -393,10 +404,114 @@ describe('a block inside the integrand', () => {
         UNIT,
       ] as Json)
       .evaluate();
-    const written = ce
-      .box(['Add', 1, ['Divide', 'a', 2]] as Json)
-      .evaluate();
+    const written = ce.box(['Add', 1, ['Divide', 'a', 2]] as Json).evaluate();
     expect(value.isSame(written)).toBe(true);
+  });
+
+  const SQUARE: Json = block(
+    ['Declare', 'c', initial(['Multiply', 'x', 'x'])],
+    'c'
+  );
+  const TWICE: Json = block(
+    ['Declare', 'c', initial(['Multiply', 2, 'x'])],
+    'c'
+  );
+  test.each<[string, Json, string]>([
+    ['a branch', ['If', ['Greater', 'x', 1], SQUARE, 'x'], '17/6'],
+    [
+      'a value of Which',
+      ['Which', ['Greater', 'x', 1], SQUARE, 'True', 'x'],
+      '17/6',
+    ],
+    [
+      'a condition',
+      ['If', ['Greater', TWICE, 2], ['Square', 'x'], 'x'],
+      '17/6',
+    ],
+    ['an operand of Max', ['Max', SQUARE, 'x'], '17/6'],
+    [
+      'a branch in a branch',
+      [
+        'If',
+        ['Greater', 'x', 1],
+        block(['If', ['Greater', 'x', 0], SQUARE, 0]),
+        'x',
+      ],
+      '17/6',
+    ],
+  ])('a piecewise integrand with a block in %s', (_, integrand, expected) => {
+    const e = new ComputeEngine().box([
+      'Integrate',
+      integrand,
+      ['Limits', 'x', 0, 2],
+    ] as Json);
+    expect(e.evaluate().toString()).toBe(expected);
+  });
+
+  // The integral of the block alone, of a sum with it, and of the value.
+  test.each<[string, Json, string]>([
+    ['a pole', ['Divide', 1, ['Square', ['Subtract', 'x', 1]]], '+oo'],
+    ['a pole of odd order', ['Divide', 1, ['Subtract', 'x', 1]], 'NaN'],
+    ['a kink', ['Abs', ['Subtract', 'x', 1]], '3'],
+    ['a jump', ['Floor', 'x'], '3'],
+  ])('%s in the value of a local', (_, value, expected) => {
+    const ce = new ComputeEngine();
+    const over = (f: Json) =>
+      ce
+        .box(['Integrate', ['Add', 1, f], ['Limits', 'x', 0, 2]] as Json)
+        .evaluate()
+        .toString();
+    expect(over(value)).toBe(expected);
+    expect(over(block(['Declare', 'c', initial(value)], 'c'))).toBe(expected);
+    expect(over(block(['Declare', 'c', { str: 'unknown' }, value], 'c'))).toBe(
+      expected
+    );
+  });
+
+  test('a function literal, with limits that name no variable', () => {
+    const over = (body: Json) =>
+      new ComputeEngine()
+        .box(['Integrate', ['Function', body, 'x'], ['Tuple', 0, 2]] as Json)
+        .evaluate()
+        .toString();
+    const pole: Json = ['Divide', 1, ['Square', ['Subtract', 'x', 1]]];
+    expect(over(SQUARE)).toBe('8/3');
+    expect(over(['If', ['Greater', 'x', 1], SQUARE, 'x'])).toBe('17/6');
+    expect(over(['Add', 1, block(['Declare', 'c', initial(pole)], 'c')])).toBe(
+      '+oo'
+    );
+  });
+
+  // Each new value reads the local three times: the value of the block as one
+  // expression has more than 3^16 nodes.
+  test('a local that gets many new values is not written out', () => {
+    const step: Json = [
+      'Assign',
+      'c',
+      ['Add', ['Multiply', 'c', 'c'], ['Divide', 'c', -3], ['Divide', 'x', 4]],
+    ];
+    const e = integral(
+      new ComputeEngine(),
+      ['Declare', 'c', initial('x')],
+      ...Array<Json>(16).fill(step),
+      'c'
+    );
+    expect(e.evaluate().operator).toBe('Integrate');
+    expect(numeric(e.N())).toBeCloseTo(0.10518838494);
+  });
+
+  test('a branch that is another block stays unevaluated', () => {
+    const e = new ComputeEngine().box([
+      'Integrate',
+      [
+        'If',
+        ['Greater', 'x', 1],
+        block(['Declare', 'c', initial(['Random'])], CX),
+        'x',
+      ],
+      ['Limits', 'x', 0, 2],
+    ] as Json);
+    expect(e.evaluate().operator).toBe('Integrate');
   });
 
   test('the antiderivative of a block it cannot reduce stays unevaluated', () => {

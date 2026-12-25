@@ -7611,6 +7611,10 @@ const BLOCK_EFFECT_OPERATORS = [
   'Continue',
 ];
 
+/** The most nodes of an expression in which `blockValue()` copies the value of a
+ * local. */
+const MAX_BLOCK_VALUE_NODES = 1000;
+
 /** The operators whose evaluation can skip an operand: the branches of a
  * conditional, the operands after the first one that decides a logical
  * connective, and an expression that is held. */
@@ -7631,16 +7635,18 @@ const SKIPPABLE_OPERAND_OPERATORS = [
  *
  * Returns `undefined` when the block is not a plain sequence of local
  * declarations and assignments followed by an expression:
- * - a statement other than `Declare(k)` (with no type and no initial value),
- *   `Declare(k, type, value)` or `Assign(k, value)` before the last one;
+ * - a statement before the last one other than `Declare(k)` (with no type and
+ *   no initial value), `Assign(k, value)`, or a declaration with a value
+ *   (`initializedDeclaration()`): `Declare(k, type, value)`, or the form
+ *   `Declare(k, {"value" -> value})` of `let k = value`;
  * - an assignment to a name the block does not declare: it changes a variable
  *   outside the block. When the caller gives `parameters`, a name that the
  *   scope of the block binds and that is not a parameter is a local too: the
  *   canonical form of a function literal declares a name with no other
  *   binding in that scope, so `Block(c := 2, c·x)` changes no outer variable;
  * - a value that does not have the written type of its declaration, or a new
- *   value for a local declared with a written type: the substitution skips
- *   the check that the evaluation of the block does;
+ *   value for a constant or for a local declared with a written type: the
+ *   substitution skips the check that the evaluation of the block does;
  * - a declaration of the differentiation variable `v` (it would shadow it);
  * - a local name that is still in an expression after the substitution: a
  *   local read before it is assigned, a name read before it is declared,
@@ -7654,7 +7660,9 @@ const SKIPPABLE_OPERAND_OPERATORS = [
  *   give an error that stops the block (`c := AssertPresent(Missing); x`);
  * - control flow or an assignment inside a value or the last statement;
  * - a binder (the index of a `Sum`, the parameter of a function literal)
- *   with the name of a local, which a substitution by name cannot handle.
+ *   with the name of a local, which a substitution by name cannot handle;
+ * - values that are copied into an expression of more than
+ *   `MAX_BLOCK_VALUE_NODES` nodes.
  */
 export function blockValue(
   ce: Expression['engine'],
@@ -7665,7 +7673,8 @@ export function blockValue(
   if (!isFunction(block, 'Block') || block.nops === 0) return undefined;
   if (block.nops === 1) return block.op1;
   const locals = new Set<string>();
-  const typedLocals = new Set<string>();
+  // The locals that get no new value: a constant, or one with a written type.
+  const fixedLocals = new Set<string>();
   // The locals whose current value can fail and no later statement read yet.
   const unread = new Set<string>();
   // No prototype: a local named `toString` must not find an inherited value.
@@ -7685,6 +7694,13 @@ export function blockValue(
     // The values hold no local name, so a local name that is left was not
     // substituted: the block cannot be reduced to one expression.
     for (const name of locals) if (result.has(name)) return undefined;
+    // A value that `e` reads more than once is copied: each `z = z*z - z` can
+    // double the size. An expression with no copied value has no limit.
+    if (result !== e) {
+      const size = writtenSize([result]);
+      if (size > MAX_BLOCK_VALUE_NODES && size > writtenSize([e, ...assigned]))
+        return undefined;
+    }
     return result;
   };
   const statements = block.ops;
@@ -7695,25 +7711,24 @@ export function blockValue(
       locals.add(name);
       continue;
     }
-    // A binding `Declare(k, type, value)` is a declaration followed by an
-    // assignment. The type `unknown` is the parse of `k \coloneq value;` at the
-    // start of a block, and of a `where` item. A declaration with a written
-    // type is reduced only when the static type of the value proves the check
-    // of the value against that type.
-    if (
-      isFunction(statement, 'Declare') &&
-      statement.nops === 3 &&
-      isString(statement.op2)
-    ) {
+    // A declaration with a value is a declaration followed by an assignment.
+    // The type `unknown` is the parse of `k \coloneq value;` at the start of a
+    // block, and of a `where` item. A declaration with a written type is
+    // reduced only when the static type of the value proves the check of the
+    // value against that type.
+    if (isFunction(statement, 'Declare')) {
+      const declaration = initializedDeclaration(statement);
+      if (declaration === undefined) return undefined;
       const name = sym(statement.op1);
       if (!name || name === v || locals.has(name)) return undefined;
-      const value = substitute(statement.op3);
+      const value = substitute(declaration.value);
       if (value === undefined || value.isPure === false) return undefined;
-      if (statement.op2.string !== 'unknown') {
-        if (!valueHasDeclaredType(ce, value, statement.op2.string))
+      if (declaration.type !== 'unknown') {
+        if (!valueHasDeclaredType(ce, value, declaration.type))
           return undefined;
-        typedLocals.add(name);
+        fixedLocals.add(name);
       }
+      if (declaration.isConstant) fixedLocals.add(name);
       locals.add(name);
       values[name] = value;
       if (isFunction(value)) unread.add(name);
@@ -7721,7 +7736,7 @@ export function blockValue(
     }
     if (isFunction(statement, 'Assign') && statement.nops === 2) {
       const name = sym(statement.op1);
-      if (!name || typedLocals.has(name)) return undefined;
+      if (!name || fixedLocals.has(name)) return undefined;
       if (
         !locals.has(name) &&
         (parameters === undefined ||
@@ -7742,6 +7757,61 @@ export function blockValue(
   }
   const result = substitute(statements[statements.length - 1]);
   return unread.size === 0 ? result : undefined;
+}
+
+/**
+ * The written type (`unknown` when there is none) and the value of the canonical
+ * `Declare` statement `statement`. The value is an operand,
+ * `Declare(k, type, value)`, or the `value` entry of the attributes dictionary,
+ * which is the last operand: `Declare(k, {"value" -> value})` is
+ * `let k = value`, and `Declare(k, type, {"value" -> value})` is
+ * `let k: type = value`.
+ *
+ * Returns `undefined` for a declaration with no value, with a type that is not
+ * a string, with a type or a value given twice, or with another attribute
+ * (`holdUntil`).
+ */
+function initializedDeclaration(
+  statement: Expression & FunctionInterface
+): { type: string; value: Expression; isConstant: boolean } | undefined {
+  const operands = statement.ops.slice(1);
+  const last = operands.at(-1);
+  const attributes = isDictionary(last) ? last : undefined;
+  if (attributes) operands.pop();
+  if (operands.length > 2) return undefined;
+  let [type, value]: (Expression | undefined)[] = operands;
+  for (const key of attributes?.keys ?? []) {
+    const attribute = attributes!.get(key);
+    if (key === 'type' && type === undefined) type = attribute;
+    else if (key === 'value' && value === undefined) value = attribute;
+    else if (key !== 'constant') return undefined;
+  }
+  if (value === undefined) return undefined;
+  if (type !== undefined && !isString(type)) return undefined;
+  const constant = attributes?.get('constant');
+  return {
+    type: type?.string ?? 'unknown',
+    value,
+    isConstant:
+      (isString(constant) ? constant.string : sym(constant)) === 'True',
+  };
+}
+
+/** The number of nodes of `exprs`, where a node that occurs several times counts
+ * each time. Unlike `boundedNodeCount()`, it takes nothing from the budget of
+ * the current differentiation. */
+function writtenSize(exprs: ReadonlyArray<Expression>): number {
+  const known = new Map<Expression, number>();
+  const sizeOf = (e: Expression): number => {
+    if (!isFunction(e)) return 1;
+    let size = known.get(e);
+    if (size === undefined) {
+      size = e.ops.reduce((n, op) => n + sizeOf(op), 1);
+      known.set(e, size);
+    }
+    return size;
+  };
+  return exprs.reduce((n, e) => n + sizeOf(e), 0);
 }
 
 /** Whether `e` reads the symbol `name` outside an operand that its evaluation

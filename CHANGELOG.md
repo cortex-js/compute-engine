@@ -72,6 +72,16 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral of a block that declares a local variable with
+  `let` or `const` has a value** (CE-4663). `D(do { let w = x*x; w }, x)` stayed
+  unevaluated and is now `2x`. The same applies to a branch or a condition of a
+  definite integral: with
+  `function h(c) { integrate(if x > 0 { let w = x*c; w } else { c }, (x, 1, 2)) }`,
+  `h(x)` stayed unevaluated and is now `7/3`. Not covered: a block that declares
+  several names at once, as `let (a, b) = (x, 2)`, that calls a function it
+  declares, that has a random value, that contains another block with a local
+  variable, or whose value is a very large expression.
+
 - **An integral that reads a constant of the program has a value when the closed
   form with the name of the constant has none** (CE-4627). With `const c = -1`,
   `Integrate(x^c, Limits(x, 1, 2))` gave `-1 / (1 + c) + 2^(1 + c) / (1 + c)`,
