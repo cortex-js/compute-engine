@@ -179,6 +179,20 @@ describe('∫ sin/cos of a quadratic by completing the square', () => {
     }
   );
 
+  // The substitution u = ∞·x² divides by ∞·x: its result was 0.
+  test.each(['Sin', 'Cos', 'Tan', 'Sinh'])(
+    'no substitution with an infinite derivative: ∫ %s(∞·x²) dx',
+    (f) => {
+      const integrand = [f, ['Multiply', 'PositiveInfinity', X2]];
+      const F = engine.box(['Integrate', integrand, 'x']).evaluate();
+      expect(F.operator).toBe('Integrate');
+      const definite = engine
+        .box(['Integrate', integrand, ['Limits', 'x', 1, 2]])
+        .evaluate();
+      expect(definite.operator).toBe('Integrate');
+    }
+  );
+
   test('a bare symbolic leading coefficient stays unevaluated', () => {
     const F = engine
       .box(['Integrate', ['Sin', ['Add', ['Multiply', 'c', X2], 'x']], 'x'])

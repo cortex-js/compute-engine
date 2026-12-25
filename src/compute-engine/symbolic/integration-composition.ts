@@ -1,4 +1,5 @@
 import type { Expression, IComputeEngine } from '../global-types.js';
+import { isNeverFinite } from '../boxed-expression/maybe-zero.js';
 import { isFunction, sym } from '../boxed-expression/type-guards.js';
 import { differentiate } from './derivative.js';
 import { checkDeadline } from '../../common/interruptible.js';
@@ -158,6 +159,9 @@ export function integrateComposition(
       if (p && !p.isInteger && !positive) continue;
       const derivative = differentiate(g, x)?.evaluate();
       if (!derivative || derivative.isSame(0)) continue;
+      // The substitution divides by the derivative. With `u = ∞·x²`, it would
+      // change `cos(∞·x²)` to `0·cos(u)`, whose integral is 0.
+      if (isNeverFinite(derivative)) continue;
       let transformedBounds: [Expression, Expression] | undefined;
       if (bounds) {
         // These maps are continuous and monotone on their declared intervals.
