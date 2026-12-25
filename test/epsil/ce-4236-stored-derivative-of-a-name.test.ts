@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import type { Expression } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil';
 
 function printed(source: string): string[] {
@@ -524,5 +525,96 @@ print(h(5)(3))
 function k(c) { let t = c; let L = map(j => do { let u = j; D(u*t^2, t) }, 1..oo); t = 9; L[3] }
 print(k(5))`)
     ).toEqual(['[10,20,30]', '30', '30']);
+  });
+});
+
+describe('CE-4455: a bound of an index with the name of the symbol that the bound holds', () => {
+  test('the witness', () => {
+    expect(
+      printed(`function g(c) { let t = c; let L = map(j => integrate(t*j, (t, 0, t)), 1..oo); t = 9; L[2] }
+print(g(t))
+function h(c) { let t = c; let L = map(j => sum(t*j, (t, 0, t)), 1..oo); t = 9; L[2] }
+print(h(t))`)
+    ).toEqual(['t^2', 'sum_(t=0)^(t)(2t)']);
+  });
+
+  test.each([
+    ['integrate(t*j, (t, -t, t^2))', 't^4 - t^2'],
+    ['integrate(t*k*j, (k, 0, t), (t, 0, t))', '1/2 * t^4'],
+    ['sum(sum(t*j, (t, 0, t)), (t, 0, t))', 'sum_(t=0)^(t)(sum_(t=0)^(t)(2t))'],
+    ['product(t*j, (t, 1, t))', 'prod_(t=1)^(t)(2t)'],
+    ['[t*j for t in 1..t]', 'Comprehension(2t, Element(t, 1..t))'],
+  ])('%s', (body, expected) => {
+    expect(stored(body, 't', 'L[2]')).toEqual([expected]);
+  });
+
+  test('a bound that holds a number', () => {
+    expect(stored('sum(t*j, (t, 0, t))', '5', 'L[2]')).toEqual(['30']);
+    expect(stored('integrate(t*j, (t, 0, t))', '5', 'L[2]')).toEqual(['25']);
+  });
+
+  // The name of the index does not change which variable a bound reads.
+  test.each(['k', 'x'])('a free bound in a sum over %s', (index) => {
+    const sum = (ce: ComputeEngine, bound: Expression) =>
+      ce.function('Sum', [
+        ce.symbol(index),
+        ce.function('Limits', [ce.symbol(index), ce.number(1), bound]),
+      ]);
+    // Assigned before the sum is made: the bound reads the variable.
+    let ce = new ComputeEngine();
+    let k = ce.symbol('k');
+    ce.assign('k', 4);
+    expect(sum(ce, k).evaluate().toString()).toBe('10');
+    // A `k` of an inner scope is another variable.
+    ce = new ComputeEngine();
+    k = ce.symbol('k');
+    ce.pushScope();
+    ce.declare('k', { type: 'integer', value: 4 });
+    expect(sum(ce, k).evaluate().toString()).toBe(
+      `sum_(${index}=1)^(k)(${index})`
+    );
+    ce.popScope();
+    // Also when the inner scope declares it after the sum is made.
+    ce = new ComputeEngine();
+    ce.pushScope();
+    k = ce.symbol('k');
+    ce.popScope();
+    ce.pushScope();
+    const made = sum(ce, k);
+    ce.declare('k', { type: 'integer', value: 4 });
+    expect(made.evaluate().toString()).toBe(`sum_(${index}=1)^(k)(${index})`);
+    ce.popScope();
+    // Also when the name is a function in the inner scope.
+    ce = new ComputeEngine();
+    k = ce.symbol('k');
+    ce.pushScope();
+    ce.declare('k', { signature: '(number) -> number' });
+    expect(
+      ce
+        .expr(['Sum', index, ['Limits', index, 1, k]])
+        .evaluate()
+        .toString()
+    ).toBe(`sum_(${index}=1)^(k)(${index})`);
+    ce.popScope();
+    // A block reads its local by name, and not for a symbol made before it.
+    ce = new ComputeEngine();
+    k = ce.symbol('k');
+    const declared = ce.function('Declare', [k, 'integer', 3]);
+    expect(
+      ce
+        .function('Block', [declared, sum(ce, k)])
+        .evaluate()
+        .toString()
+    ).toBe(`sum_(${index}=1)^(k)(${index})`);
+    expect(
+      ce
+        .expr([
+          'Block',
+          ['Declare', 'k', "'integer'", 3],
+          ['Sum', index, ['Limits', index, 1, 'k']],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('6');
   });
 });

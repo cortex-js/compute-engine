@@ -1063,7 +1063,11 @@ its own index. The same holds for the collection of a clause of `Loop`,
 `Comprehension`, `ParallelLoop` and `ParallelComprehension`, and for the
 leaves of a destructuring pattern: in `Loop(body, Element(n, Range(1, n)))`,
 the `n` of the range is the `n` of the enclosing scope
-(`OWN_INDEX_OUTSIDE_BINDERS`, `binding-sites.ts`). Then the engine canonicalizes each `statement` operand as a branch, in
+(`OWN_INDEX_OUTSIDE_BINDERS`, `binding-sites.ts`). A free name in a bound that
+reads another variable than its name reads around the operator keeps that
+variable (`withOwnBoundsUnbound()`, `box.ts`): with `let t = c`, the bound of
+`sum(t, (t, 0, t))` in a call `g(t)` holds the `t` of the caller, not the local
+`t`. Then the engine canonicalizes each `statement` operand as a branch, in
 that scope (an assignment of a bound variable there writes the bound
 variable), and reads a bare `N` or `D` at a `value` operand of a lazy operator
 as a variable (`applyOperatorDefinition()`). Then the `canonical` handler runs.

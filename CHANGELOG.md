@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **A symbol made before a local variable of its name is declared does not read that
+  variable in a bound of a sum, a product or an integral, also when the index has
+  the same name** (CE-4455). With `const k = ce.symbol('k')`, the block
+  `ce.function('Block', [ce.function('Declare', [k, 'integer', 3]), ce.function('Sum', [k, ce.function('Limits', [k, 1, k])])])`
+  was `6` and is now `sum_(k=1)^(k)(k)`, as with an index `x`. A block written in
+  MathJSON with names, `['Sum', 'k', ['Limits', 'k', 1, 'k']]`, is still `6`.
+
 - **In a `hold` function, a global variable that holds a derivative is a number
   when the `bind` parameter stands for one** (CE-4439). With
   `hold function p(e, bind v) scope { G = D(e, v); D(G, v) }` and
@@ -84,6 +91,14 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **An endless list that is stored keeps the value of a variable that a bound of an
+  integral, a sum or a product reads, also when the index has the name of the
+  variable** (CE-4455). With
+  `function g(c) { let t = c; let L = map(j => integrate(t*j, (t, 0, t)), 1..oo); t = 9; L[2] }`,
+  `g(t)` was `81`, computed with the later `9`, and is now `t^2`. With
+  `sum(t*j, (t, 0, t))`, it was `90` and is now `sum_(t=0)^(t)(2t)`. The same applies
+  to the collection of a comprehension: `[t*j for t in 1..t]`.
 
 - **A derivative in an endless list, or in a function that a call returns, reads a
   formula that it receives later in its variable** (CE-4453). With

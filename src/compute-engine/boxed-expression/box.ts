@@ -6910,7 +6910,18 @@ function withOwnBoundsUnbound(
         const def = s.valueDefinition;
         if (def !== undefined && def !== bound.get(name)?.valueDefinition)
           return outsideBinder(s);
-        return enclosingSymbol(name);
+        const outer = enclosingSymbol(name);
+        // A free name was made outside the binder, so it is never the index.
+        // It can also be another variable than the one of its name around the
+        // binder: in `function g(c) { let t = c; sum(t, (t, 0, t)) }`, the
+        // value of the bound in `g(t)` is the `t` of the caller, not the local.
+        // A name with no value yet can get one in the scope of either.
+        if (isFreeName(s)) {
+          const read = resolvedValueDefinition(s);
+          if (read === undefined || read !== resolvedValueDefinition(outer))
+            return s;
+        }
+        return outer;
       },
       undefined,
       false,
