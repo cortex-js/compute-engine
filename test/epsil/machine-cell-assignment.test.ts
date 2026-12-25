@@ -141,6 +141,16 @@ describe('the target is an array, or a list that a variable holds', () => {
     ],
     ['let r = array([1]); let m = array([r]); m[1][1] += reset(m); r[1]', 10],
     ['let a = [1, 2]; a[1] = first([5]); a[1] + a[2]', 11],
+    // The list is read before the value or the index that changes it.
+    ['let s = [1, 2]; s[1] = do { s[2] = 20; 5 }; s[1] * 100 + s[2]', 502],
+    [
+      'let s = array([1, 2]); s[do { s = array([10, 20]); 1 }] = 5; s[1] * 100 + s[2]',
+      1020,
+    ],
+    [
+      'let a = array([1, 2]); let y = 0; (a[do { a = array([10, 20]); 1 }], y) := (5, 3); a[1] * 100 + a[2]',
+      1020,
+    ],
     ['let d = {a: 1}; d["b"] = first([5]); d["a"] + d["b"]', 10],
     // The targets of a tuple are resolved before the values are computed.
     [
@@ -183,6 +193,31 @@ describe('the target is an array, or a list that a variable holds', () => {
     expect(lines).toEqual(expected.lines);
   });
 });
+
+test.each([
+  [
+    `let memo = [0, 0, 0, 0, 0, 0]
+function fib(n: integer) scope -> integer {
+  if n <= 2 { 1 } else { memo[n] = fib(n - 1) + fib(n - 2); memo[n] }
+}
+let r = fib(6)
+memo[3] * 1000 + memo[5] * 100 + memo[6]`,
+    8,
+  ],
+  [
+    `let s = [[1, 2], [3, 4]]
+function g() scope -> integer { s[2][1] = 20; 5 }
+s[1][1] = g()
+s[1][1] * 100 + s[2][1]`,
+    503,
+  ],
+])(
+  'a function changes the list that its result is stored in',
+  (source, value) => {
+    expect(interpret(source).value.json).toBe(value);
+    expect(link(source).run()).toBe(value);
+  }
+);
 
 test('a discarded position in an assignment of the program', () => {
   const source =

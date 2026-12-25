@@ -283,7 +283,17 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `"[1,2,3,4,5,...,8,9,10,11,12]"`.
 - structured Epsil program (crafted): `a[1] += v` with `a` an array and `v` an
   expression that assigns `a`: `a` holds the first array after the statement,
-  and in the interpreter it holds the new value.
+  and in the interpreter it holds the new value. The same applies to
+  `m[1][1] += v` with an array on the path and `v` an expression that assigns
+  `m`.
+- structured Epsil program (crafted): `s[i] += v` with an index that changes
+  `s`. `let s = [1, 2]; s[do { s[2] = 20; 1 }] += 5; s` gives `[6, 2]`, and the
+  interpreter, which reads `s` after the index, gives `[6, 20]`.
+- structured Epsil program (crafted): an index that replaces a row of an array.
+  With `let r = arrayFrom([1], "any")`, `let m = arrayFrom([r], "any")` and
+  `reset(m)` a function that assigns another array to `m[1]` and gives 1,
+  `m[1, reset(m)] = 9` stores 9 in the new row, and the interpreter stores it
+  in `r`: the compiled code computes all the indices before it reads the row.
 - structured Epsil program (crafted): `print` or a comparison of nested lists
   whose elements have an effect and are more than `ce.maxCollectionSize` in
   total. With `t` a function that counts its calls,

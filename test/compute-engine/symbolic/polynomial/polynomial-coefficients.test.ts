@@ -136,7 +136,15 @@ describe('a leading term whose coefficient is 0 is not counted (CE-4597)', () =>
     // A coefficient that is 0 only over a common denominator.
     ['t/(a+1) + a*t/(a+1) - t + 1', '0', '[1]'],
     ['(1/(pi+1) + pi/(pi+1) - 1)*t^2 + t', '1', '[1,0]'],
+    ['((1/(pi+1) + pi/(pi+1) - 1)*t + 1)^2', '0', '[1]'],
+    ['(1/(a+1) + a/(a+1) - 1)^2*t^2 + t', '1', '[1,0]'],
+    ['(1/(pi+1) + pi/(pi+1) - 1)^2*t^2 + t', '1', '[1,0]'],
     ['(a - a)*t/a', '0', '[0]'],
+    ['b*t/(a+1)^10 + a*b*t/(a+1)^10 - b*t/(a+1)^9 + 1', '0', '[1]'],
+    // Each term of the coefficient is 0.
+    ['a*sin(0)*t^2 + b*abs(0)*t^2 + t', '1', '[1,0]'],
+    // Some terms cancel, and the last one is 0.
+    ['(a+1)^2*t^2 - a^2*t^2 - 2a*t^2 - t^2 + b*sin(0)*t^2 + t', '1', '[1,0]'],
     // A constant call whose value is 0.
     ['sin(0)*t^2 + t', '1', '[1,0]'],
     ['(cos(0) - 1)*t^2 + t', '1', '[1,0]'],
@@ -168,6 +176,14 @@ describe('a leading term whose coefficient is 0 is not counted (CE-4597)', () =>
     expect(run('polynomialDegree((2t + 1)^100000 * (s*t + 1), t)')).toBe(
       '100001'
     );
+  });
+
+  test('a coefficient that is not known to be 0 needs no expansion', () => {
+    // An expansion of this power has more than 10^10 terms.
+    for (const c of ['f(a)', '(abs(a) - a)', '(6.67e-11*a + 6.67e-11*b)'])
+      expect(run(`polynomialDegree(${c}*(t + s + r + 1)^3000, t)`)).toBe(
+        '3000'
+      );
   });
 
   test('the degree stays unevaluated when the powers are too large to expand', () => {

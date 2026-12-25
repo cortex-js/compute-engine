@@ -18,7 +18,11 @@ import {
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
-import { isLibraryOperator, libraryFn } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFn,
+  libraryFunction,
+} from '../library-shadowing.js';
 import { bignumPreferred } from '../boxed-expression/utils.js';
 import {
   affineMagnitude,
@@ -191,7 +195,7 @@ function convertMagnitude(
       differenceUnit(targetUE)
     );
     if (nominal === undefined || error === undefined) return undefined;
-    return ce.function('Measurement', [nominal, error]);
+    return libraryFunction<Expression>(ce, 'Measurement', [nominal, error]);
   }
   // A magnitude that is not real is converted with expression arithmetic:
   // the numeric conversion reads `.re`, which drops the imaginary part.
@@ -1303,7 +1307,8 @@ function scaleToUnit(
   if (isMeasurement(mag)) {
     const nominal = convert(mag.op1);
     const error = convert(mag.op2);
-    if (nominal && error) return ce.function('Measurement', [nominal, error]);
+    if (nominal && error)
+      return libraryFunction<Expression>(ce, 'Measurement', [nominal, error]);
   }
   return convert(mag) ?? affineMagnitude(ce, mag, scale, 0);
 }

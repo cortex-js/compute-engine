@@ -560,15 +560,13 @@ function isNonzeroAt(coef: Expression, point: Record<string, number>): boolean {
  * a sum is expanded (`(a+1)^2 - a^2 - 2a - 1`), once its terms have a common
  * denominator (`1/(a+1) + a/(a+1) - 1`), or once a constant is evaluated
  * (`sin(0)`). `false` when no such step gives 0, and when the coefficient has
- * no value (`sin(0)/0`).
+ * no value (`sin(0)/0`). A factor that holds a symbol is not checked for a
+ * value: `sin(0)*abs(b/sin(0))` is taken as 0.
  */
 function isZeroCoefficient(coef: Expression): boolean {
   if (coef.isSame(0)) return true;
   if (!isFunction(coef) || isNonzeroCoefficient(coef)) return false;
-  if (coef.isPure && coef.isConstant) {
-    if (coef.evaluate().isSame(0)) return true;
-    if (!isFunction(coef, 'Add')) return false;
-  }
+  if (coef.isPure && coef.isConstant && coef.evaluate().isSame(0)) return true;
   if (coef.operator === 'Negate') return isZeroCoefficient(coef.op1);
   if (coef.operator === 'Divide')
     return isZeroCoefficient(coef.op1) && !isZeroCoefficient(coef.op2);
@@ -583,6 +581,7 @@ function isZeroCoefficient(coef: Expression): boolean {
     return exp !== null && exp > 0 && isZeroCoefficient(coef.op1);
   }
   if (!isFunction(coef, 'Add')) return false;
+  if (coef.ops.every(isZeroCoefficient)) return true;
   if (expandAll(coef).isSame(0)) return true;
 
   const ce = coef.engine;
@@ -599,6 +598,7 @@ function isZeroCoefficient(coef: Expression): boolean {
       ce.function('Multiply', [n, denominator]),
     ]);
     denominator = ce.function('Multiply', [denominator, d]);
+    if (expandedTermCount(denominator) > MAX_DENOMINATOR_TERMS) return false;
   }
   return (
     !denominator.isSame(1) &&
@@ -608,14 +608,45 @@ function isZeroCoefficient(coef: Expression): boolean {
 }
 
 /**
+ * The most terms of a common denominator that `isZeroCoefficient()` expands.
+ * The common denominator of `1/(a+1)^12`, `1/(b+1)^12`, `1/(c+1)^12` and
+ * `1/(d+1)^12` has 28,561 terms, and its expansion takes seconds.
+ */
+const MAX_DENOMINATOR_TERMS = 1000;
+
+/** An upper bound of the number of terms of the expansion of `expr`. */
+function expandedTermCount(expr: Expression): number {
+  if (!isFunction(expr)) return 1;
+  if (expr.operator === 'Add')
+    return expr.ops.reduce((n, x) => n + expandedTermCount(x), 0);
+  if (expr.operator === 'Multiply')
+    return expr.ops.reduce((n, x) => n * expandedTermCount(x), 1);
+  if (expr.operator === 'Negate') return expandedTermCount(expr.op1);
+  if (expr.operator === 'Power') {
+    const exp = asExactSmallInteger(expr.op2);
+    if (exp !== null && exp > 0) {
+      // The number of monomials of degree `exp` in the terms of the base
+      const terms = expandedTermCount(expr.op1);
+      let count = 1;
+      for (let i = 1; i < terms && count <= MAX_DENOMINATOR_TERMS; i++)
+        count = (count * (exp + i)) / i;
+      return count;
+    }
+  }
+  return 1;
+}
+
+/**
  * The numerator and the denominator of `expr` when it is written as a quotient,
  * else `expr` and 1. `numeratorDenominator` is not used, because it writes
  * `√(a/b)` as `√a/√b`, which has another value for a negative `b`.
  */
 function writtenQuotient(expr: Expression): [Expression, Expression] {
   if (isFunction(expr, 'Divide')) return [expr.op1, expr.op2];
-  if (isFunction(expr, 'Power') && expr.op2.isSame(-1))
-    return [expr.engine.One, expr.op1];
+  if (isFunction(expr, 'Power')) {
+    const exp = asExactSmallInteger(expr.op2);
+    if (exp !== null && exp < 0) return [expr.engine.One, expr.op1.pow(-exp)];
+  }
   if (isFunction(expr, 'Negate')) {
     const [n, d] = writtenQuotient(expr.op1);
     return [n.neg(), d];
@@ -683,10 +714,9 @@ const MAX_LISTED_DEGREE = 1_000_000;
  * The degree of `expr` in `variable`, not counting a term whose coefficient is
  * 0: the degree of `(x+1)^2 - x^2` is 1. A constant, 0 included, has degree 0.
  *
- * `expr` is expanded only when the coefficient of its highest power is not
- * known to be different from 0, so the degree of `(x+1)^2000` costs no
- * expansion. The degree is then the one that `reducedPolynomialCoefficients()`
- * gives, so that the two agree.
+ * `expr` is expanded only when the coefficient of its highest power is 0, so
+ * the degree of `(x+1)^2000` or of `f(a)*(x+y+1)^25` costs no expansion. The
+ * degree is then the one that `reducedPolynomialCoefficients()` gives.
  *
  * Returns `undefined` when `expr` is not a polynomial in `variable`, or when
  * the leading terms cancel and the other coefficients cannot be read
@@ -701,12 +731,20 @@ export function reducedPolynomialDegree(
   if (degree === 0) return 0;
   const leading = leadingCoefficient(expr, variable);
   if (isNonzeroCoefficient(leading)) return degree;
+  // The coefficients of `leading·x` tell if `leading` is 0, by the same test as
+  // the coefficients of `expr`. `leading` alone does not: `√a² - a` stays as it
+  // is, and `√a²·x - a·x` expands to 0.
+  const ce = expr.engine;
+  const term = expandAll(
+    ce.function('Multiply', [leading, ce.symbol(variable)])
+  );
+  if (reducedPolynomialCoefficients(term, variable)?.length === 2)
+    return degree;
   const coeffs =
     degree > MAX_LISTED_DEGREE
       ? null
       : reducedPolynomialCoefficients(expr, variable);
-  if (coeffs !== null) return coeffs.length - 1;
-  return isZeroCoefficient(leading) ? undefined : degree;
+  return coeffs === null ? undefined : coeffs.length - 1;
 }
 
 /**

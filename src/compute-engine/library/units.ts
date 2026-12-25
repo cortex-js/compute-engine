@@ -1366,7 +1366,10 @@ function convertQuantity(
     // `(0.524 ± 0.017) rad`, with no π
     const decimal = (x: Expression) => asFloat(x.N());
     return ce._fn('Quantity', [
-      ce.function('Measurement', [decimal(nominal.op1), decimal(error.op1)]),
+      libraryFunction<Expression>(ce, 'Measurement', [
+        decimal(nominal.op1),
+        decimal(error.op1),
+      ]),
       nominal.op2,
     ]);
   }

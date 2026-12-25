@@ -1278,6 +1278,37 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     ).toBe('True');
   });
 
+  test('a value lost by the doubles at machine precision', () => {
+    const machine = new ComputeEngine({ precision: 'machine' });
+    const order = (op: string) =>
+      machine
+        .box([
+          op,
+          ['Quantity', 2e-300, 'm'],
+          ['Quantity', ['Multiply', 'Pi', ['Power', 10, -330]], 'Qm'],
+        ])
+        .evaluate()
+        .toString();
+    expect([order('Less'), order('Greater')]).toEqual(['True', 'False']);
+  });
+
+  test('a conversion rebuilds a measurement with the library operator', () => {
+    const host = new ComputeEngine();
+    const measured = host
+      .box(['Quantity', ['Measurement', 1.1, 0.1], 'm'])
+      .evaluate();
+    host.pushScope();
+    host.declare('Measurement', {
+      signature: '(number, number) -> number',
+      evaluate: ([x]) => x,
+    });
+    const converted = host
+      .function('UnitConvert', [measured, host.box('cm')])
+      .evaluate();
+    host.popScope();
+    expect(converted.op1.operator).toBe('Measurement');
+  });
+
   test('a conversion keeps the digits of the working precision', () => {
     const converted = (
       magnitude: MathJsonExpression,
@@ -1324,6 +1355,21 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     );
     const large = q(['Divide', 2.5, 'Pi'], 'cm');
     expect(relation('Less', q({ num: '1e-330' }, 'm'), large)).toBe('True');
+    // No exact factor orders these two, and their doubles are 0
+    expect(relation('Equal', q({ num: '-1e-330' }, 'dB'), q(0, 'Np'))).not.toBe(
+      'True'
+    );
+    expect(relation('Equal', q(power, 'dB'), q(0, 'Np'))).not.toBe('True');
+    // Two imaginary parts whose double is 0
+    const tinyImaginary = (re: number, im: string, unit: string) =>
+      q(['Add', re, ['Multiply', { num: im }, 'ImaginaryUnit']], unit);
+    const z = tinyImaginary(1, '1e-330', 'm');
+    expect(relation('Equal', z, tinyImaginary(100, '1e-328', 'cm'))).toBe(
+      'True'
+    );
+    expect(relation('Equal', z, tinyImaginary(100, '2e-328', 'cm'))).toBe(
+      'False'
+    );
     const ratio = ce
       .box([
         'Divide',
@@ -1478,7 +1524,7 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
       1,
       ['Multiply', ['Power', 10, -800], 'ImaginaryUnit'],
     ];
-    expect(q(z, 'm').isEqual(q(1, 'm'))).toBe(undefined);
+    expect(q(z, 'm').isEqual(q(1, 'm'))).toBe(false);
     expect(evalStr(['Equal', Q(z, 'm'), Q(1, 'm')])).not.toBe('True');
     const w: MathJsonExpression = [
       'Add',

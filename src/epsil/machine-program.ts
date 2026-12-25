@@ -1899,13 +1899,19 @@ export function lowerMachineProgram(
               const cell = constant(`R.cell(${operandsCode})`);
               return (value) => `R.store(...${cell},${value});`;
             }
-            const values = [read(root), ...ix.map((x) => constant(read(x)))];
-            const cell = constant(`R.cellOf(${values.join(',')})`);
+            const base = constant(read(root));
+            const indices = ix.map((x) => constant(read(x)));
+            const cell = constant(`R.cellOf(${[base, ...indices].join(',')})`);
             return (value) =>
               `if(${cell})R.store(...${cell},${value});else ` +
               pattern(root, env, false) +
               '=' +
-              call(target, env, 'R.store', [...values, value].join(',')) +
+              call(
+                target,
+                env,
+                'R.store',
+                [read(root), ...indices, value].join(',')
+              ) +
               ';';
           };
           const write = resolve(a);
@@ -1961,9 +1967,10 @@ export function lowerMachineProgram(
           symbol(a) &&
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
-        if (store && (mayFail || !isArithmetic(operands(b).at(-1)!))) {
-          // The cell of an array is found before the value is computed: the
-          // value can call a function that changes the path to it.
+        if (store && (mayFail || !operands(b).slice(1).every(isArithmetic))) {
+          // The collection and the cell of an array are found before the value
+          // is computed: an index or the value can call a function that
+          // changes the variable or the path to the cell.
           const { names, code: values } = operandsOf(operands(b).slice(0, -1));
           const [root, index] = names;
           const [cell, rhs] = [fresh(), fresh()];
@@ -1973,7 +1980,7 @@ export function lowerMachineProgram(
             `const ${cell}=R.cellOf(${names.join(',')}),` +
             `${rhs}=${read(operands(b).at(-1)!)};`;
           const name = pattern(a, env, false);
-          const list = [name, ...names.slice(1), rhs].join(',');
+          const list = [...names, rhs].join(',');
           const changed = call(b, env, 'R.store', list);
           const write =
             `{if(${cell})R.store(...${cell},${rhs});else ${name}=${changed};` +

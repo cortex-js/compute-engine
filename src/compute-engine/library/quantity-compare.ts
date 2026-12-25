@@ -218,7 +218,11 @@ export function compareMagnitudes(
     exactUnitConversion(aUE, bUE) === null;
   // The conversion of a level has no offset: `0 dB` is `0 Np`. Only an
   // exact zero: `10⁻¹² dB` is not `0 Np`.
-  if (inexactConversion && aMag.is(0, 0) && bMag.is(0, 0)) return 0;
+  if (
+    inexactConversion &&
+    [aMag, bMag].every((mag) => mag.is(0, 0) && !isLostValue(mag, 0))
+  )
+    return 0;
 
   if (exactPair) {
     const order = orderByConversion(
@@ -314,7 +318,7 @@ export function compareMagnitudes(
     if (order !== undefined) return order;
     if (!Number.isFinite(d) || inexactConversion) return undefined;
     if (
-      undecidedByDoubles &&
+      (undecidedByDoubles || hasLostValue) &&
       !(options.tolerance > 0 && Math.abs(d) <= options.tolerance)
     )
       return undefined;
@@ -614,7 +618,12 @@ function isSubnormal(x: number): boolean {
 /** True when the double `x` of the magnitude `mag` is 0 and the magnitude is
  * not (`1e-330`, `π·10⁻³³⁰`). */
 function isLostValue(mag: Expression, x: number): boolean {
-  return x === 0 && !(isNumber(mag) ? mag : mag.N()).isSame(0);
+  if (x !== 0) return false;
+  if (isNumber(mag)) return !mag.isSame(0);
+  // At machine precision, `.N()` of `π·10⁻³³⁰` is 0 too.
+  return isExactConstantExpression(mag)
+    ? exactConstantOrder(mag, mag.engine.Zero) !== 0
+    : !mag.N().isSame(0);
 }
 
 /** True when `x` is a constant expression with a float leaf (`2.5/π`). */
