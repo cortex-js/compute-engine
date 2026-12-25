@@ -2,8 +2,11 @@
  * parts of the objects and arrays, the console and the seeded random numbers.
  * A function has one summary, in terms of its parameters. Each call gives the
  * parameters the objects of its arguments. */
+import { typeToString } from '../common/type/serialize.js';
+import type { Type } from '../common/type/types.js';
+import { resolveTypeAlias } from '../common/type/utils.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operands, operator, stringValue } from '../math-json/utils.js';
+import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { mathHeads } from './machine-math.js';
 import type { EpsilSiteBinding } from './program-sites.js';
@@ -25,7 +28,13 @@ export type Touch = {
 
 /** A call of a function of the program. In a `callback`, a library operator
  * makes the call: each parameter can receive a part of any argument. */
-type Use = { callee: Node; args: readonly Node[]; callback?: boolean };
+type Use = {
+  callee: Node;
+  args: readonly Node[];
+  callback?: boolean;
+  /** The expression that selects the function before the library calls it. */
+  delayedBy?: Node;
+};
 
 type Summary = { reads: Set<State>; writes: Set<State>; uses: Set<Use> };
 
@@ -39,6 +48,8 @@ type Plan = {
   received: (index: number) => { node: Node }[] | undefined;
   /** Whether no value of the expression holds a list or an object. */
   isScalar: (n: Node) => boolean;
+  /** The type that an annotation of the program denotes. */
+  writtenType: (text: string) => Type | undefined;
   /** Whether the program sets the seed of its random numbers. */
   seeded: boolean;
 };
@@ -92,6 +103,7 @@ export function machineEffects({
   getters,
   received,
   isScalar,
+  writtenType,
   seeded,
 }: Plan) {
   const { parents, references } = facts;
@@ -154,9 +166,16 @@ export function machineEffects({
     if (
       ['List', 'Tuple', 'Dictionary', 'KeyValuePair', 'Typed'].includes(head) ||
       layouts.has(head)
-    )
-      return operands(n).flatMap((x) => functionsIn(x, seen) ?? []);
+    ) {
+      const items = operands(n).map((x) => functionsIn(x, seen));
+      return items.includes(undefined)
+        ? undefined
+        : items.flatMap((x) => x ?? []);
+    }
     const index = ownName(n);
+    // A derivative runs only the function that it is the derivative of.
+    if (head === 'Derivative' && index === undefined)
+      return functionsIn(operands(n)[0], seen);
     const callees = index === undefined ? undefined : functionsOf(index, seen);
     if (!callees?.length) return undefined;
     // A call of a function that gives a function. A recursive call adds none.
@@ -260,10 +279,22 @@ export function machineEffects({
     return values;
   }
 
+  /** The assignment w[i] = v is lowered to w = ReplaceAt(w, i, v). */
+  function storesElement(n: Node): boolean {
+    if (operator(n) !== 'Assign') return false;
+    const [target, value] = operands(n);
+    return (
+      operator(value) === 'ReplaceAt' &&
+      !!symbol(target) &&
+      symbol(target) === symbol(operands(value)[0])
+    );
+  }
+
   /** Whether the program changes a part of a value. */
   const writesParts = [...parents.keys()].some(
     (n) =>
       operator(n) === 'Swap' ||
+      storesElement(n) ||
       (['Assign', 'AddTo'].includes(operator(n)) &&
         targetsOf(n).some((x) => ['At', 'Field'].includes(operator(x))))
   );
@@ -297,7 +328,12 @@ export function machineEffects({
     if (index !== undefined && !layouts.has(head)) {
       if (!callees) result.add('*');
       for (const f of callees ?? []) {
-        if (seen.has(f)) continue;
+        // A second call, as in [pick(a), pick(b)], or a recursive one: its
+        // result can hold any object of its own arguments.
+        if (seen.has(f)) {
+          args.forEach(add);
+          continue;
+        }
         seen.add(f);
         for (const root of resultRoots(f, seen)) {
           const position = root === '*' ? undefined : positions(f).get(root);
@@ -306,12 +342,127 @@ export function machineEffects({
           } else if (root === '*' || isInside(n, bindings[root].owner))
             // A variable of `f` holds an object that is new at each call.
             result.add(root);
+          // A parameter of a callback in `f` holds an object from outside.
+          else if (isParameter(root)) result.add('*');
         }
       }
       return result;
     }
-    args.forEach(add);
+    // A callback can select an object from outside the source list, as in
+    // map(i => cs[i], indices). The arguments already cover its parameters.
+    // The elements of map(_ => x, xs) hold no object of xs.
+    const position =
+      head === 'Pipe' ? 1 : head === 'Apply' ? 0 : CALLBACK_POSITION.get(head);
+    const callback = position === undefined ? undefined : args[position];
+    if (
+      callback !== undefined &&
+      !isScalar(callback) &&
+      (head !== 'Pipe' ||
+        !operator(callback) ||
+        operator(callback) === 'Function')
+    ) {
+      const possible = functionsIn(callback);
+      if (!possible) result.add('*');
+      for (const f of possible ?? []) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        for (const root of resultRoots(f, seen))
+          if (root === '*' || !positions(f).has(root)) result.add(root);
+      }
+    }
+    if (head !== 'Map' || !callback || !givesConstant(callback))
+      args.forEach(add);
     return result;
+  }
+
+  /** Whether `n` is a function literal whose body holds only numbers,
+   * strings, variables, and lists or dictionaries of them. Any other body can
+   * give an object of an argument: through a parameter that has no binding
+   * (`_`), a name in a pattern, or a call. */
+  function givesConstant(n: Node): boolean {
+    if (operator(n) !== 'Function') return false;
+    const isConstant = (x: Node): boolean => {
+      const head = operator(x);
+      if (!head && symbol(x)) {
+        const index = ownName(x);
+        return index !== undefined && bindings[index].form === 'variable';
+      }
+      return (
+        (!head ||
+          ['Block', 'List', 'Tuple', 'Dictionary', 'KeyValuePair'].includes(
+            head
+          )) &&
+        operands(x).every(isConstant)
+      );
+    };
+    return isConstant(operands(n)[0]);
+  }
+
+  /** A fresh numeric array shares no cells with its source. Updating a
+   * list of scalars replaces the local list. In other cases a write can
+   * reach an array stored in an element, including by an earlier write. */
+  function arrayRoots(n: Node): Set<Root> {
+    const index = ownName(n);
+    if (index === undefined || operator(n)) return rootsOf(n);
+    const definition = facts.definition(index);
+    const initial = definition && initializer(definition);
+    if (
+      initial &&
+      operator(initial) === 'ArrayFrom' &&
+      ownName(initial) === undefined
+    ) {
+      const type = stringValue(operands(initial)[1]);
+      if (
+        type &&
+        /^(integer|number|real)(<[^<>|]+>)?$/.test(type) &&
+        onlyStores(index, initial)
+      )
+        return new Set([index]);
+    }
+    if (holdsScalars(index, new Set())) return new Set();
+    return rootsOf(n);
+  }
+
+  function onlyStores(
+    index: number,
+    initial: Node,
+    scalarOnly = false
+  ): boolean {
+    return valuesOf(index).every(
+      (x) =>
+        x === initial ||
+        (storesElement(parents.get(x) ?? '') &&
+          (!scalarOnly || isScalar(operands(x).at(-1)!)))
+    );
+  }
+
+  /** A list or dictionary of scalars cannot hold a shared array. */
+  function holdsScalars(index: number, seen: Set<number>): boolean {
+    if (seen.has(index)) return false;
+    seen.add(index);
+    const isPlain = (text: string): boolean => {
+      const plain = /^(list|dictionary)<(number|integer|real|string|boolean)>$/;
+      if (plain.test(text)) return true;
+      const type = writtenType(text);
+      return !!type && plain.test(typeToString(resolveTypeAlias(type)));
+    };
+    if (isParameter(index)) {
+      const f = bindings[index].owner;
+      const position = positions(f).get(index);
+      if (position === undefined) return false;
+      const p = operands(f)[position + 1];
+      const type = operator(p) === 'Typed' && stringValue(operands(p)[1]);
+      return !!type && isPlain(type);
+    }
+    const definition = facts.definition(index);
+    if (!definition || operator(definition) !== 'Declare') return false;
+    const written = stringValue(operands(definition)[1]);
+    if (written && isPlain(written)) return true;
+    const x = initializer(definition);
+    // A local declared with a wider element type can later hold an array.
+    if (!x || operator(x) || !onlyStores(index, x, true)) return false;
+    const source = ownName(x);
+    return source !== undefined && holdsScalars(source, seen);
   }
 
   /** The objects in the result of a function. */
@@ -363,11 +514,12 @@ export function machineEffects({
     function call(
       callees: readonly Node[] | undefined,
       given: readonly Node[],
-      callback = false
+      callback = false,
+      delayedBy?: Node
     ): void {
       if (!callees) callAny();
       for (const callee of callees ?? [])
-        uses.add({ callee, args: given, callback });
+        uses.add({ callee, args: given, callback, delayedBy });
     }
     function touchPart(set: Set<State>, object: Node, field: string): void {
       for (const root of rootsOf(object)) set.add(`${root}.${field}`);
@@ -377,14 +529,28 @@ export function machineEffects({
       const isField = operator(target) === 'Field';
       const [object, name] = operands(target);
       if (operator(object) === 'Field' && !isField) writePart(object);
-      else touchPart(writes, object, (isField && stringValue(name)) || '[]');
+      touchPart(writes, object, (isField && stringValue(name)) || '[]');
     }
 
+    const parent = parents.get(n) ?? '';
+    const isStage = operator(parent) === 'Pipe' && operands(parent)[0] !== n;
+    const position = CALLBACK_POSITION.get(operator(parent));
+    const isCallback =
+      position !== undefined &&
+      operands(parent)[position] === n &&
+      ownName(parent) === undefined;
     const index = ownName(n);
+    // The delayed part of map(p[1], xs) is p[1]. Its summary must hold
+    // the call even when the function comes from an indexed expression.
+    if (isCallback && head && !isScalar(n))
+      call(
+        functionsIn(n) ?? functionValues(),
+        operands(parent).filter((x) => x !== n),
+        true,
+        n
+      );
     if (index !== undefined) {
       if (bindings[index].mutable) reads.add(index);
-      const parent = parents.get(n) ?? '';
-      const isStage = operator(parent) === 'Pipe' && operands(parent)[0] !== n;
       if (head) {
         if (layouts.has(head)) return;
         // The piped value can take the place of any parameter.
@@ -399,9 +565,18 @@ export function machineEffects({
         !['DefineFunction', 'Declare'].includes(operator(parent))
       ) {
         const others = operands(parent).filter((x) => x !== n);
-        call(functionsOf(index) ?? [], others, true);
+        call(
+          isCallback || isStage ? calleesOf(index) : (functionsOf(index) ?? []),
+          others,
+          true
+        );
       }
-      if (writesParts && operator(parent) !== 'Field')
+      // A parameter declaration does not read any element of its argument.
+      if (
+        writesParts &&
+        operator(parent) !== 'Field' &&
+        (operator(parent) !== 'Function' || operands(parent)[0] === n)
+      )
         touchPart(reads, n, '[]');
       return;
     }
@@ -410,6 +585,8 @@ export function machineEffects({
         return;
       case 'Assign':
       case 'AddTo':
+        if (storesElement(n))
+          for (const root of arrayRoots(args[0])) writes.add(`${root}.[]`);
         for (let target of targetsOf(n)) {
           if (['At', 'Field'].includes(operator(target))) writePart(target);
           while (['At', 'Field', 'Typed'].includes(operator(target)))
@@ -431,7 +608,11 @@ export function machineEffects({
         call(functionsIn(args[0]) ?? functionValues(), args.slice(1));
         return;
       case 'Field':
-        if (writesParts) touchPart(reads, args[0], stringValue(args[1]) ?? '');
+        if (writesParts) {
+          touchPart(reads, args[0], stringValue(args[1]) ?? '');
+          // An array field can also be read or changed through a parameter.
+          if (!isScalar(n)) touchPart(reads, args[0], '[]');
+        }
         call(methodsOf(getters.get(n) ?? '') ?? [], args.slice(0, 1));
         return;
     }
@@ -439,15 +620,6 @@ export function machineEffects({
       if (seeded) writes.add('random');
       return;
     }
-    const position = CALLBACK_POSITION.get(head);
-    const callback = position === undefined ? undefined : args[position];
-    if (callback === undefined || isScalar(callback)) return;
-    const name = ownName(callback);
-    const others = args.filter((x) => x !== callback);
-    if (name !== undefined && !functionsOf(name))
-      call(calleesOf(name), others, true);
-    else if (operator(callback))
-      call(functionsIn(callback) ?? functionValues(), others, true);
   }
 
   function isInside(n: Node, outer: Node): boolean {
@@ -510,7 +682,7 @@ export function machineEffects({
    * in place of its parameters. */
   function applied({ callee, args, callback }: Use): Touch {
     const touch = functionTouches.get(callee) ?? NOTHING;
-    const given = (states: ReadonlySet<State>): Set<State> => {
+    const given = (states: ReadonlySet<State>, writing = false): Set<State> => {
       const result = new Set<State>();
       for (const x of states) {
         const parts = partsOf(x);
@@ -523,17 +695,25 @@ export function machineEffects({
           callback ||
           args.some((y) => ['Spread', 'NamedArgument'].includes(operator(y)));
         // With no argument, the parameter has its default value.
-        for (const arg of isAny ? args : args.slice(position, position + 1))
-          for (const root of rootsOf(arg)) result.add(`${root}.${parts[1]}`);
+        for (const arg of isAny ? args : args.slice(position, position + 1)) {
+          const roots =
+            writing && !isAny && parts[1] === '[]'
+              ? arrayRoots(arg)
+              : rootsOf(arg);
+          for (const root of roots) result.add(`${root}.${parts[1]}`);
+        }
       }
       return result;
     };
-    return { reads: given(touch.reads), writes: given(touch.writes) };
+    return { reads: given(touch.reads), writes: given(touch.writes, true) };
   }
 
-  function expanded(n: Node, keep?: Node): Touch {
+  function expanded(n: Node, keep?: Node, beforeCall = false): Touch {
     const own = summary(n);
-    const { reads, writes } = merge([own, ...[...own.uses].map(applied)]);
+    const calls: Touch[] = [];
+    for (const use of own.uses)
+      if (!beforeCall || use.delayedBy !== n) calls.push(applied(use));
+    const { reads, writes } = merge([own, ...calls]);
     return {
       reads: outside(reads, n, keep),
       writes: outside(writes, n, keep),
@@ -625,6 +805,9 @@ export function machineEffects({
     functions,
     touch,
     touchDuring,
+    isScalar,
+    // Selecting p[1] can have effects of its own, before any call of p[1].
+    beforeCall: (n: Node) => expanded(n, undefined, true),
     interferes,
     functionValues,
     functionsIn,

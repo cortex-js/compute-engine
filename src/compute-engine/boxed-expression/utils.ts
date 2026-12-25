@@ -13,7 +13,11 @@ import {
   protocolDispatcherMarks,
 } from './definition-guards.js';
 import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
-import { isComputedNameCall } from './quotation.js';
+import {
+  formulaVariableNames,
+  isComputedNameCall,
+  isFormulaHead,
+} from './quotation.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import type {
@@ -1052,18 +1056,31 @@ function reduceTransformerHeads(
  * The application of a function literal, `Apply(z ↦ z + 5, x)`, is reduced as
  * the call of a function with that literal. A call of a local function has
  * this form when the call is held after the function that declares the local
- * has ended (in a branch of an `If` whose condition is not decided).
+ * has ended (in a branch of an `If` whose condition is not decided). Such a
+ * literal keeps the names of `variables`, the variables of the operators that
+ * hold the call.
  */
 function betaReduceLambda(
   call: Expression,
   enclosing: ReadonlySet<string> = EMPTY_NAME_SET,
   avoid: ReadonlySet<string> = EMPTY_NAME_SET,
-  integrandParameter?: BoxedValueDefinition
+  integrandParameter?: BoxedValueDefinition,
+  variables: ReadonlySet<string> = avoid
 ): Expression | undefined {
   if (!isFunction(call)) return undefined;
 
   const applied = appliedLiteral(call);
-  const literal = applied ?? userFunctionLiteral(call);
+  const written = applied ?? userFunctionLiteral(call);
+  // The body can read a variable of a function that has ended, which is another
+  // variable, or none, where the body is written.
+  const literal =
+    written &&
+    _functionWithReachableNames(
+      written,
+      applied === undefined
+        ? undefined
+        : new Set([...variables, ...enclosingVariableNames(call.engine)])
+    );
   if (!literal || !isFunction(literal, 'Function')) return undefined;
   const args = applied === undefined ? call.ops : call.ops.slice(1);
 
@@ -1660,6 +1677,16 @@ let _freeNames: FreeNamesFn;
 export function _setFreeNames(fn: FreeNamesFn): void {
   _freeNames = fn;
 }
+// The same cycle: `functionWithReachableNames()` is in `function-utils.ts`.
+type ReachableNamesFn = (
+  fn: Expression,
+  variables?: ReadonlySet<string>
+) => Expression | undefined;
+let _functionWithReachableNames: ReachableNamesFn;
+/** @internal */
+export function _setFunctionWithReachableNames(fn: ReachableNamesFn): void {
+  _functionWithReachableNames = fn;
+}
 // The same cycle: `renameCapturingBinder()` is in `function-utils.ts`.
 type RenameBinderFn = (
   node: Expression,
@@ -1742,12 +1769,15 @@ export function namesReadByCalledFunctions(
     const value = def.value;
     if (value && !isFunction(value, 'Function')) values.add(value);
   };
-  const read = (body: Expression): ReadonlySet<string> => {
-    const known = seen.get(body);
+  const read = (literal: Expression): ReadonlySet<string> => {
+    // The key is the literal of the function, because the closed one is a new
+    // object at each call: a function that calls itself would have no end.
+    const known = seen.get(literal);
     if (known) return known;
     const points = indirect === 'derivative' ? new Set<string>() : undefined;
+    seen.set(literal, points ?? EMPTY_NAME_SET);
+    const body = _functionWithReachableNames(literal) ?? literal;
     const free = _freeNames(body, readValue);
-    seen.set(body, points ?? EMPTY_NAME_SET);
     if (direct) for (const name of free) names.add(name);
     if (isFunction(body)) {
       if (binders) collectBinderNames(body.op1, names);
@@ -2081,11 +2111,14 @@ const MAX_LAMBDA_INLINE = 1000;
  * formula operator that asks for the inlining, which no binder of an
  * inlined body keeps as its name (`betaReduceLambda()`). With `only`, the
  * other calls are kept. `indexes` are the names that the operator of the
- * whole expression binds (the index of a `Sum`). */
+ * whole expression binds (the index of a `Sum`). `variables` are the variables
+ * of all the formula operators around the expression, by default `avoid`: an
+ * applied literal keeps their names. */
 type InlineBudget = {
   n: number;
   integrandParameter?: BoxedValueDefinition;
   avoid?: ReadonlySet<string>;
+  variables?: ReadonlySet<string>;
   only?: (call: Expression) => boolean;
   indexes?: ReadonlySet<string>;
 };
@@ -2179,7 +2212,8 @@ export function inlineLambdaApplications(
       expr,
       enclosing,
       budget.avoid,
-      budget.integrandParameter
+      budget.integrandParameter,
+      budget.variables
     );
     if (reduced !== undefined) {
       budget.n -= 1;
@@ -2200,20 +2234,32 @@ export function inlineLambdaApplications(
     expr = renameBinderCapturingCalls(expr);
   if (!isFunction(expr)) return expr;
   const ops = expr.ops;
+  const variables = formulaVariablesOf(expr);
+  const inner =
+    variables.length === 0
+      ? budget
+      : {
+          ...budget,
+          variables: new Set([
+            ...(budget.variables ?? budget.avoid ?? []),
+            ...variables,
+          ]),
+        };
   const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
     ? ops.map((op, i) =>
         i === 0 && isFunction(op, 'Function')
           ? inlineInFunctionBody(
               op,
-              budget,
+              inner,
               enclosing,
               isFunction(expr, 'Integrate') && isLibraryOperator(expr)
             )
-          : inlineLambdaApplications(op, budget, enclosing)
+          : inlineLambdaApplications(op, inner, enclosing)
       )
     : mapOperandsUnderBinders(expr, enclosing, (op, names) =>
-        inlineLambdaApplications(op, budget, names)
+        inlineLambdaApplications(op, inner, names)
       );
+  budget.n = inner.n;
   if (inlined.every((op, i) => op === ops[i])) return expr;
   const rebuilt = rebuildCall(expr, inlined);
   // The function that the call applies was itself a call, now replaced by a
@@ -2250,6 +2296,22 @@ export function renameBinderCapturingCalls(expr: Expression): Expression {
       [...read].map((name) => ce.symbol(name, { canonical: false }))
     ) ?? expr
   );
+}
+
+/** The variables of the symbolic operator `expr` that holds a formula (`D`,
+ * `Integrate`, `Solve`), or none for another expression. */
+function formulaVariablesOf(expr: Expression): readonly string[] {
+  if (
+    !isFunction(expr) ||
+    !isFormulaHead(expr.operator) ||
+    !isLibraryOperator(expr)
+  )
+    return [];
+  return [
+    ...formulaVariableNames(expr.operator, expr.ops),
+    ...boundVariableNames(expr),
+    ...(isFunction(expr.op1, 'Function') ? boundVariableNames(expr.op1) : []),
+  ];
 }
 
 /** The operators whose variables a called body reads by name
@@ -2933,7 +2995,8 @@ export function reduceTransformerOperand(
   const resolved = reduceStructuralIndex(
     resolveBoundSymbols(
       inlineLambdaApplications(
-        reduceParseHeads(canonicalValidOperandsOfInvalidTree(expr))
+        reduceParseHeads(canonicalValidOperandsOfInvalidTree(expr)),
+        { n: MAX_LAMBDA_INLINE, variables: protect }
       ),
       protect
     )
@@ -2950,7 +3013,7 @@ export function reduceTransformerOperand(
  * binds itself: with `h(x) = PolynomialDegree(x·y + 1, y)`, the `x` of `h(0)` is
  * `0`, also in the operand of `CoefficientList(h(0) + x, x)`.
  */
-function enclosingVariableNames(ce: ComputeEngine): ReadonlySet<string> {
+export function enclosingVariableNames(ce: ComputeEngine): ReadonlySet<string> {
   const names = hiddenVariableNames(ce);
   for (const name of names) {
     const def = ce.lookupDefinition(name);

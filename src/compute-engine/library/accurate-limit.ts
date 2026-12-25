@@ -222,7 +222,11 @@ export function accurateLimit(
   // The variable encloses the calls: a free symbol with its name in the body
   // of a called function is another symbol, and that call is not inlined.
   const names = new Set([variable]);
-  const body = inlineLambdaApplications(lifted, { n: 100 }, names);
+  const body = inlineLambdaApplications(
+    lifted,
+    { n: 100, variables: names },
+    names
+  );
   if (!isSupported(body)) return NaN;
 
   // The limit of `t ↦ f(ct)` at 0 or at an infinite point is that of `f`. At

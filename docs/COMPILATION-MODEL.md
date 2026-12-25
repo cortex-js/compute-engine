@@ -252,12 +252,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): a sum of two units of the same scale has
   the unit of the first term: `print(1 kg*m/s^2 + 1 N)` prints `2 kg⋅m/s^2`, and
   the interpreter, which orders the terms, prints `2 N`.
-- structured Epsil program (plausible?): `print(map(t, 1..k))`, with `t` a
-  function that changes a variable and `k` a variable that is assigned 20000
-  while the program runs, calls `t` 20000 times. The interpreter does not list
-  more than `ce.maxCollectionSize` elements (10000) for `print` or for a call of
-  a function, so it never calls `t`. A length that the program writes as a
-  number or as a constant declines. Write `listFrom(map(t, 1..k))`.
 - structured Epsil program (crafted): `print((1..110) + q - q)`, a sum whose
   terms cancel, prints every element, and the interpreter prints only the two
   ends.
@@ -285,6 +279,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
   key of a lazy list of more than ten elements:
   `"[1,2,3,4,5,...,8,9,10,11,12]"`.
+- structured Epsil program (crafted): a function that changes an element of an
+  array which its own recursive call returns, in a list with a `map` that reads
+  the array. With `let rows = [arrayFrom([1, 2], "number")]`,
+  `function bump(w) { w[1][1] = 9; w[1][1] }` and
+  `function f(v, n) { if n == 0 { v } else { bump(f(v, 0)) } }`,
+  `[map(k => rows[1][k], [1, 2]), f(rows, 1)]` gives `[[1, 2], 9]`, where the
+  interpreter gives `[[9, 2], 9]`.
 - `javascript` (crafted): the option `inputs` with a name that the program
   declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
   `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives
@@ -2523,6 +2524,13 @@ object, prints, or draws a seeded random number, and something else reads or
 changes the same state in the meantime. With `t` a function that counts its
 calls, `[map(t, [1, 2]), t(9)]` declines, and
 `[listFrom(map(t, [1, 2])), t(9)]` compiles.
+
+For a call or for `print`, the interpreter can skip a view longer than
+`ce.maxCollectionSize` (10,000 by default). If computing the elements has
+an effect, the compiler needs an upper bound on the length. For example,
+`print(map(t, linspace(0, 1, 10001)))` declines, as does
+`print(map(t, 1..k))` when the program changes `k`. To run the callback
+for every element, write `print(listFrom(map(t, 1..k)))`.
 
 In a structured Epsil program, a statement whose value is an error ends the
 body of its function, as in the interpreter: the compiled function returns the

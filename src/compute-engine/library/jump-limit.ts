@@ -137,7 +137,11 @@ export function limitWithJumps(
   const lifted = liftIntegrand(f);
   if (variable === '' || lifted === f) return value;
   const names = new Set([variable]);
-  const body = inlineLambdaApplications(lifted, { n: 100 }, names);
+  const body = inlineLambdaApplications(
+    lifted,
+    { n: 100, variables: names },
+    names
+  );
   if (!body.has(JUMPING)) return value;
 
   const literal = (e: Expression) => ce.function('Function', [e, parameter]);

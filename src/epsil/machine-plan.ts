@@ -1431,6 +1431,7 @@ export function verifyMachinePlan(
       getters,
       received: previews.received,
       isScalar: previews.isScalar,
+      writtenType,
       seeded,
     }),
   });

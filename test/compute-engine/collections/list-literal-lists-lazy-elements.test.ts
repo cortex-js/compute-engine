@@ -529,6 +529,150 @@ describe('a repeat lists a finite lazy value', () => {
   });
 });
 
+// A value that `Insert`, `ReplaceAt` or `Append` stores is an element of the
+// new list, as in a list literal (CE-4547).
+describe('a value stored in a copy of a list or a dictionary is listed', () => {
+  test.each([
+    ['insert([[1],[2]], 2, reverse(1..3))', '[[1],[3,2,1],[2]]'],
+    ['replaceAt([[1],[2]], 2, reverse(1..3))', '[[1],[3,2,1]]'],
+    ['replaceAt([[[1]],[[2]]], 2, 1, reverse(1..3))', '[[[1]],[[3,2,1]]]'],
+    ['let xs = [[1],[2]]\nappend(xs, reverse(1..3))', '[[1],[2],[3,2,1]]'],
+    [
+      'let xs = [[1]]\nappend(xs, reverse(1..2), 5, map(x => x + 1, 1..2))',
+      '[[1],[2,1],5,[2,3]]',
+    ],
+    ['replaceAt({a: 1}, "b", reverse(1..3))', '{"a" -> 1, "b" -> [3,2,1]}'],
+    ['replaceAt({a: 1}, "a", reverse(1..3))', '{"a" -> [3,2,1]}'],
+    // A source that is a view can hold views, which are listed too.
+    ['insert(map(k => reverse(1..k), 1..2), 1, [0])', '[[0],[1],[2,1]]'],
+    ['replaceAt(map(k => reverse(1..k), 1..2), 1, [0])', '[[0],[2,1]]'],
+    ['deleteAt(map(k => reverse(1..k), 1..3), 1)', '[[2,1],[3,2,1]]'],
+    [
+      'replaceAt([[1],[2]], [1, 2], map(k => reverse(1..k), 1..2))',
+      '[[1],[2,1]]',
+    ],
+    // A range stays a range, and an endless view stays a view.
+    ['insert([[1]], 1, 1..3)', '[1..3,[1]]'],
+    ['let xs = [[1]]\nappend(xs, 1..3)', '[[1],1..3]'],
+    [
+      'insert([[1]], 1, map(x => x + 1, 1..oo))',
+      '[Map((x) => x + 1, 1..oo),[1]]',
+    ],
+    // The stored value does not read a variable again.
+    [
+      'let k = 1\nlet xs = [[0]]\nlet r = [append(xs, map(x => x + k, 1..2))]\nk = 5\nr',
+      '[[[0],[2,3]]]',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  const quarters: MathJsonExpression = [
+    'Map',
+    ['Function', ['Divide', 'x', 4], 'x'],
+    ['List', 1, 2],
+  ];
+  const calls: MathJsonExpression[] = [
+    ['Insert', 'xs', 2, quarters],
+    ['ReplaceAt', 'xs', 2, quarters],
+    ['Append', ['Take', 'xs', 1], quarters],
+    ['Append', 'xs', quarters],
+  ];
+
+  test('under a numeric approximation, and on the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('xs', ce.box(['List', ['List', 1], ['List', 2]]));
+    const read = (x: { toString(): string }) => x.toString();
+    expect(calls.map((x) => read(ce.box(x).N()))).toEqual([
+      '[[1],[0.25,0.5],[2]]',
+      '[[1],[0.25,0.5]]',
+      '[[1],[0.25,0.5]]',
+      '[[1],[2],[0.25,0.5]]',
+    ]);
+    const values: string[] = [];
+    for (const x of calls) values.push(read(await ce.box(x).evaluateAsync()));
+    expect(values).toEqual([
+      '[[1],[1/4,1/2],[2]]',
+      '[[1],[1/4,1/2]]',
+      '[[1],[1/4,1/2]]',
+      '[[1],[2],[1/4,1/2]]',
+    ]);
+  });
+
+  test('the rows of a write at several positions', () => {
+    const ce = new ComputeEngine();
+    const write = (count: number): MathJsonExpression => [
+      'ReplaceAt',
+      ['List', ['List', 1], ['List', 2]],
+      ['List', 1, 2],
+      [
+        'Map',
+        [
+          'Function',
+          ['Map', ['Function', ['Divide', 'x', 'k'], 'x'], ['Range', 1, count]],
+          'k',
+        ],
+        ['List', 2, 4],
+      ],
+    ];
+    expect(ce.box(write(2)).evaluate().toString()).toBe('[[1/2,1],[1/4,1/2]]');
+    expect(ce.box(write(2)).N().toString()).toBe('[[0.5,1],[0.25,0.5]]');
+    // The rows share one budget of 10000 elements, as in a list literal.
+    const long = ce.box(write(6000)).evaluate();
+    expect(isFunction(long) && long.ops.map((x) => x.operator)).toEqual([
+      'List',
+      'Map',
+    ]);
+  });
+
+  test('the rows of a view that is too long to list are listed', () => {
+    // The bound of the filter is over the budget, so the outer `map`, which has
+    // an effect, stays a view. It has two rows.
+    const source = `let n = 0
+function row(k) scope { n = n + 1; reverse(1..k) }
+replaceAt([[1],[2]], [1, 2], map(row, filter(1..10001, k => k <= 2)))`;
+    expect(run(source)).toBe('[[1],[2,1]]');
+  });
+
+  test.each([
+    ['a position outside the list', '[1, 7]', '[1, 2]'],
+    ['a replacement of another length', '[1]', '[1, 2]'],
+  ])('a refused write computes no cell: %s', (_name, positions, rows) => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `let n = 0
+function t(k) scope { n = n + 1; n }
+replaceAt([[1],[2]], ${positions}, map(k => map(t, [k]), ${rows}))`,
+      { parseLatex: (latex: string) => ce.parse(latex).json }
+    );
+    expect(value.operator).toBe('Error');
+    expect(run('n', ce)).toBe('0');
+  });
+
+  test('a call that does not write its value does not compute it', () => {
+    const ce = new ComputeEngine();
+    const source = `let n = 0
+function t(k) scope { n = n + 1; n }
+insert([[0]], 7, map(t, [1, 2]))
+n`;
+    expect(run(source, ce)).toBe('0');
+  });
+
+  test('a user definition of `Append` keeps its operands', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Append', { signature: '(any, any) -> any' });
+    const value = ce
+      .box(['Append', ['List', 1], ['Reverse', ['Range', 1, 3]]])
+      .evaluate();
+    expect(value.json).toEqual([
+      'Append',
+      ['List', 1],
+      ['Reverse', ['Range', 1, 3]],
+    ]);
+  });
+});
+
 //
 // The result of an eager broadcast is a value too: each cell that a user
 // function with a `broadcastable<T>` parameter answers with a finite lazy collection is listed, within one

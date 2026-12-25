@@ -207,6 +207,7 @@ import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
+  functionWithReachableNames,
   isApplicableDef,
   holdsFunction,
   renameBinderCapturingValues,
@@ -2110,7 +2111,11 @@ function callOfFunctionParameter(
   replaced: Set<string>
 ): Expression | undefined {
   if (shadowed?.has(app.operator)) return undefined;
-  const value = functionParameterValue(ce, app);
+  const held = functionParameterValue(ce, app);
+  // The name `x` in the function of a caller that has a parameter `x` is not
+  // the variable of `D(w(x), x)`. An application keeps such a name, so the
+  // variables of the caller get their values here.
+  const value = held && functionWithReachableNames(held);
   if (value === undefined) return undefined;
   replaced.add(app.operator);
   return ce.function('Apply', [value, ...ops], {
@@ -10432,6 +10437,23 @@ volumes
           if (decided !== literal && !decided.has('CallOrMultiply')) {
             const result = ce
               ._fn('Derivative', [decided, ...orderValues])
+              .evaluate();
+            return isFunction(result, 'Derivative') ? undefined : result;
+          }
+        }
+        // The rules read the body where the locals of the function that made
+        // this one have no value: they get the literal with these values. The
+        // memo below is keyed on the literal, so a new value of a local is a
+        // new entry.
+        if (
+          !keyed &&
+          isFunction(literal, 'Function') &&
+          (orders.length === 0 || orders.some((n) => n > 0))
+        ) {
+          const closed = functionWithReachableNames(literal);
+          if (closed !== undefined && closed !== literal) {
+            const result = ce
+              ._fn('Derivative', [closed, ...orderValues])
               .evaluate();
             return isFunction(result, 'Derivative') ? undefined : result;
           }

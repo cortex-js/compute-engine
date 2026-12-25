@@ -363,8 +363,15 @@ export function checkViewEffects({
     if (CALLBACK_VIEWS.has(call.head)) {
       const [parts, sources] = split(call);
       // An expression can give the function of a `map`.
-      const callback = call.head === 'Comprehension' ? [] : parts;
-      return merge([...callback, ...sources].map(immediate));
+      const callbacks = call.head === 'Comprehension' ? [] : parts;
+      return merge([
+        ...callbacks.map((x) =>
+          operator(x) && operator(x) !== 'Function'
+            ? effects.beforeCall(x)
+            : immediate(x)
+        ),
+        ...sources.map(immediate),
+      ]);
     }
     return passesViews(call.head) ? merge(call.args.map(immediate)) : touch(n);
   }
@@ -401,19 +408,36 @@ export function checkViewEffects({
    * views of a literal share one limit. */
   function checkSizes(args: readonly Node[], isLiteral = false): void {
     let total = 0;
-    for (const x of args) {
-      if (!hasEffect(pending(x))) continue;
+    for (let i = args.length - 1; i >= 0; i--) {
+      const x = args[i];
+      const later = pending(x);
+      if (!hasEffect(later)) {
+        // A pure view can use up the budget before a later effect.
+        if (!isLiteral || !total) continue;
+        if (later === NOTHING) {
+          if (effects.isScalar(x)) continue;
+          const call = operator(x) ? callOf(x) : undefined;
+          // A range stays a range. Lists that are already materialized
+          // use no budget. A name or a call can still give a lazy value.
+          if (
+            call?.kind === 'library' &&
+            ['Range', 'List', 'Tuple', 'ListFrom', 'ArrayFrom', 'Repeat', 'Fill'].includes(call.head)
+          )
+            continue;
+        }
+      }
       total = sizeOf(x) + (isLiteral ? total : 0);
       if (total > MAX_LISTED_SIZE) fail(x);
     }
   }
 
-  /** The expressions that give the value of a name: of a variable that never
-   * changes, or the arguments of a parameter. */
-  function given(n: Node, seen: Set<Node | number>): readonly Node[] {
+  /** Follow constants and arguments. Keep an unresolved name so that one
+   * known argument cannot hide another call with an unknown length. */
+  function given(n: Node, seen: Set<number>): readonly Node[] {
     const index = operator(n) ? undefined : references.get(n);
     if (index === undefined) return [n];
-    if (bindings[index].mutable || seen.has(index)) return [];
+    if (bindings[index].mutable) return [n];
+    if (seen.has(index)) return [];
     seen.add(index);
     let values: readonly Node[] = [];
     if (bindings[index].form === 'parameter')
@@ -426,31 +450,47 @@ export function checkViewEffects({
           : undefined;
       if (value !== undefined) values = [value];
     }
-    return values.flatMap((x) => given(x, seen));
+    return values.length ? values.flatMap((x) => given(x, seen)) : [n];
   }
 
-  function numbersOf(n: Node | undefined): number[] {
-    if (n === undefined) return [];
-    return given(n, new Set())
-      .map(machineValue)
-      .filter((x) => x !== null);
+  function numbersOf(n: Node): number[] {
+    const values = given(n, new Set());
+    if (!values.length) return [Infinity];
+    return values.flatMap((x) => {
+      if (operator(x) !== 'Length' || !isLibrary(x))
+        return [machineValue(x) ?? Infinity];
+      const lists = given(operands(x)[0], new Set());
+      if (!lists.length) return [Infinity];
+      return lists.map((list) =>
+        operator(list) === 'List' && !operands(list).some((y) => operator(y) === 'Spread')
+          ? operands(list).length
+          : Infinity
+      );
+    });
   }
 
-  /** The largest number of elements of the sources of a value, as far as the
-   * program writes it with numbers and constants. The search visits each
-   * function and each parameter once. */
-  function sizeOf(value: Node, seen: Set<Node | number> = new Set()): number {
-    return Math.max(0, ...given(value, seen).map((n) => sizeOfNode(n, seen)));
+  const bounds = new Map<Node, number>();
+
+  /** An upper bound on the number of elements. Infinity means that the
+   * interpreter might skip the view. */
+  function sizeOf(value: Node): number {
+    const known = bounds.get(value);
+    if (known !== undefined) return known;
+    // A recursive call reaches the same body before its bound is known.
+    bounds.set(value, Infinity);
+    const values = given(value, new Set());
+    const size = values.length ? Math.max(...values.map(sizeOfNode)) : Infinity;
+    bounds.set(value, size);
+    return size;
   }
 
-  function sizeOfNode(n: Node, seen: Set<Node | number>): number {
+  function sizeOfNode(n: Node): number {
     const head = operator(n);
     const largest = (values: readonly Node[]): number =>
-      Math.max(0, ...values.map((x) => sizeOf(x, seen)));
-    // The sizes of these are combined, so each one needs its own search.
-    const sizes = (values: readonly Node[]): number[] =>
-      values.map((x) => sizeOf(x, new Set(seen)));
+      Math.max(0, ...values.map(sizeOf));
     if (head === 'Block') return largest(operands(n).slice(-1));
+    if (head === 'Typed' || head === 'Spread')
+      return sizeOf(operands(n)[0]);
     if (head === 'If') return largest(operands(n).slice(1));
     if (head === 'Match')
       return largest(
@@ -459,35 +499,51 @@ export function checkViewEffects({
           .flatMap((x) => operands(x).slice(-1))
       );
     const call = head ? callOf(n) : undefined;
-    if (!call) return 0;
+    if (!call) return Infinity;
     if (call.kind === 'program') {
-      let size = 0;
-      for (const f of call.callees ?? []) {
-        if (seen.has(f)) continue;
-        seen.add(f);
-        size = Math.max(size, sizeOf(operands(f)[0], seen));
-      }
-      return size;
+      if (!call.callees?.length) return Infinity;
+      return largest(call.callees.map((f) => operands(f)[0]));
     }
     if (call.head === 'Range') {
       const [first, last, step] = call.args.map(numbersOf);
       const by = Math.min(...(step ?? [1]).map(Math.abs));
-      const ends = [...first, ...(last ?? [])];
-      if (!first.length || !last?.length || !(by > 0)) return 0;
+      const ends = [...first, ...(last ?? [1])];
+      if (!(by > 0) || ![...ends, ...(step ?? [])].every(Number.isFinite))
+        return Infinity;
       return Math.floor((Math.max(...ends) - Math.min(...ends)) / by) + 1;
     }
-    if (call.head === 'Tabulate')
+    function items(args: readonly Node[]): number {
+      let count = 0;
+      for (const x of args)
+        count += operator(x) === 'Spread' ? sizeOf(x) : 1;
+      return count;
+    }
+    if (call.head === 'List' || call.head === 'Tuple') return items(call.args);
+    if (call.head === 'Linspace')
+      return Math.max(0, ...numbersOf(call.args[2]));
+    if (['Tabulate', 'Repeat', 'Fill'].includes(call.head))
       return Math.max(0, ...numbersOf(call.args[1]));
+    if (
+      ['ListFrom', 'ArrayFrom', 'Sort', 'Unique', 'Dedup', 'Scan'].includes(call.head)
+    )
+      return sizeOf(call.args[0]);
     if (call.head === 'Comprehension')
-      return sizes(
-        operands(n)
-          .slice(1)
-          .flatMap((clause) => operands(clause).slice(1, 2))
-      ).reduce((product, size) => product * (size || 1), 1);
-    if (SEQUENCE_VIEWS.has(call.head))
-      return sizes(call.args).reduce((sum, size) => sum + size, 0);
-    if (!CALLBACK_VIEWS.has(call.head) && !passesViews(call.head)) return 0;
-    return largest(call.args);
+      return operands(n)
+        .slice(1)
+        .flatMap((clause) => operands(clause).slice(1, 2))
+        .map(sizeOf)
+        .reduce((product, size) => product * (size || 1), 1);
+    if (call.head === 'Append')
+      return sizeOf(call.args[0]) + items(call.args.slice(1));
+    if (call.head === 'Join')
+      return call.args.map(sizeOf).reduce((sum, size) => sum + size, 0);
+    // One input can produce any number of elements.
+    if (call.head === 'FlatMap' || call.head === 'Cycle') return Infinity;
+    if (call.head === 'Zip') return largest(call.args);
+    if (OTHER_VIEWS.has(call.head)) return sizeOf(call.args[0]);
+    if (CALLBACK_VIEWS.has(call.head)) return largest(split(call)[1]);
+    if (passesViews(call.head)) return largest(call.args);
+    return Infinity;
   }
 
   /** The elements of the views are computed in step, while `actions` run. */

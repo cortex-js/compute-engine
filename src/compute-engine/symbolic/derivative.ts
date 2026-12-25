@@ -1,7 +1,11 @@
 import { bindNestedIntegral } from '../boxed-expression/prepare-quotation.js';
 import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { pointVariableNames } from '../boxed-expression/binding-sites.js';
-import { apply, isApplicableDef } from '../function-utils.js';
+import {
+  apply,
+  functionWithReachableNames,
+  isApplicableDef,
+} from '../function-utils.js';
 import {
   checkDeadlineEvery,
   type DerivativeBudget,
@@ -79,6 +83,7 @@ import {
   valueDefinitionOfOccurrence,
   isImpureHostDefinition,
   callsImpureHostOperator,
+  enclosingVariableNames,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
@@ -1148,6 +1153,19 @@ function userFunctionBody(
   // The handler of a function that is not pure is not run: its value at
   // wildcards is not its body (`callsImpureHostOperator()`).
   if (isImpureHostDefinition(fn.operatorDefinition)) return undefined;
+  // A local function that calls itself has no name outside the function that
+  // made it, so its body cannot be written here. At wildcards, the recursion
+  // has no end. At arguments with no variable, it has one.
+  if (
+    literal !== undefined &&
+    args.every((arg) => arg.symbols.length === 0) &&
+    functionWithReachableNames(literal) === undefined
+  ) {
+    const call = ce.function(name, args);
+    if (!call.isPure) return undefined;
+    const value = call.evaluate();
+    return value.operator === name ? undefined : value;
+  }
   const wildcards =
     args.length === 1
       ? [ce.symbol('_')]
@@ -3478,6 +3496,7 @@ function mayBeMatrixProduct(
  */
 function normComponents(
   vec: Expression,
+  variable: string,
   depth = 4
 ): ReadonlyArray<Expression> | null {
   if (isFunction(vec, 'Tuple')) return vec.ops;
@@ -3495,7 +3514,7 @@ function normComponents(
       fn = fn.evaluate();
     }
     if (isFunction(fn, 'Function'))
-      expanded = partialFromFunctionLiteral(ce, fn, args);
+      expanded = partialFromFunctionLiteral(ce, fn, args, variable);
   } else {
     const opSym = withCallableBinding(vec, () => ce.symbol(vec.operator));
     if (isUserFunction(opSym) && !isRecursiveUserFunction(opSym))
@@ -3504,7 +3523,7 @@ function normComponents(
       );
   }
   if (expanded === undefined || containsSame(expanded, vec)) return null;
-  return normComponents(expanded, depth - 1);
+  return normComponents(expanded, variable, depth - 1);
 }
 
 /** Whether `expr` is a `Tuple` or has a `Tuple` among its subexpressions. */
@@ -4584,7 +4603,7 @@ function differentiateNode(
   // function of the literal and of the arguments, and gave a result with the
   // parameter `t` free in it.
   if (expr.operator === 'Apply' && isFunction(expr.op1, 'Function')) {
-    const body = partialFromFunctionLiteral(ce, expr.op1, expr.ops.slice(1));
+    const body = partialFromFunctionLiteral(ce, expr.op1, expr.ops.slice(1), v);
     // A literal applied to itself (`Apply(L, L, x)` with
     // `L := (p, a) ↦ p(p, a)`) gives the same application back.
     if (body === undefined || containsSame(body, expr)) return undefined;
@@ -5314,7 +5333,7 @@ function differentiateNode(
     if (!dependsOnVariable(expr, v)) return ce.Zero;
 
     const vec = expr.op1;
-    const comps = normComponents(vec);
+    const comps = normComponents(vec, v);
     // The norm of an empty vector is `0` for every norm type (see `Norm` in
     // `library/linear-algebra.ts`), and `|()|` already evaluates to `0`, so
     // its derivative is `0` rather than a decline.
@@ -5730,7 +5749,8 @@ function dependsOnVariable(
     // function), which no longer holds the names of the body.
     let result = true;
     if (ce.function(name, wildcards).isPure) {
-      const literal = userFunctionLiteral(fn);
+      const written = userFunctionLiteral(fn);
+      const literal = written && functionWithReachableNames(written);
       let body: Expression | undefined;
       if (literal !== undefined && isFunction(literal, 'Function')) {
         body = literal.op1;
@@ -7333,16 +7353,29 @@ function differentiateWithDerivativeKey(
  * body is substituted by `substituteParameters()`: with the arguments `h`
  * and `k`, the body is `h(k)`.
  *
+ * A variable of the function that made `entry` has its value in the body.
+ * `variable` is the variable of the derivative when the operand applies `entry`
+ * in place, not by the name of a function: that variable, and the ones of the
+ * operators around the derivative, stay names (`functionWithReachableNames()`).
+ *
  * Returns `undefined` when `entry` is not a function literal with one named
- * parameter for each argument, or when its body is a block that
- * `blockValue()` cannot reduce to a single expression.
+ * parameter for each argument, when its body is a block that
+ * `blockValue()` cannot reduce to a single expression, or when the value of a
+ * variable cannot be put in the body.
  */
 function partialFromFunctionLiteral(
   ce: Expression['engine'],
   entry: Expression,
-  args: ReadonlyArray<Expression>
+  args: ReadonlyArray<Expression>,
+  variable?: string
 ): Expression | undefined {
-  const literal = entry.canonical;
+  const literal = functionWithReachableNames(
+    entry.canonical,
+    variable === undefined
+      ? undefined
+      : new Set([variable, ...enclosingVariableNames(ce)])
+  );
+  if (literal === undefined) return undefined;
   if (!isFunction(literal, 'Function')) return undefined;
   const params = literal.ops.slice(1);
   if (params.length !== args.length) return undefined;

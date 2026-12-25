@@ -416,7 +416,8 @@ export function withRadianConvention<R extends Expression | null>(
   const ce = integrand.engine;
   if (ce.angularUnit === 'rad') return fn(integrand);
   const visible = reduceTransformerHead(
-    resolveUnitDependentValues(integrand, index)
+    resolveUnitDependentValues(integrand, index),
+    [index]
   );
   const radian = toRadianConvention(visible);
   const result = ce._withTransientAngularUnit('rad', () => fn(radian));

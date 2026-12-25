@@ -32,6 +32,7 @@ import {
 import {
   incompleteWalkCount,
   missedElementsSince,
+  takeBackIncompleteWalks,
   withUndecidedElements,
 } from './incomplete-walks.js';
 import { inLazyViewContext } from './lazy-view-context.js';
@@ -782,6 +783,35 @@ export function listedLiteralElements(
     if (result !== undefined) result.push(listed);
   }
   return result;
+}
+
+/**
+ * The evaluated values `values` that an operator stores in a list or a
+ * dictionary that it builds (`Repeat`, `Insert`, `ReplaceAt`, `Append`), with
+ * each finite lazy collection replaced by the list (or the set) of its
+ * elements, as a list literal does (`listedLiteralElements()`). It is `values`
+ * itself when no value is replaced. Such a result is not evaluated again, so a
+ * view left in it stays a view.
+ *
+ * A value whose walk misses elements stays a view, and an element that a
+ * `Filter` cannot decide is left out, so the answer is correct in both
+ * cases. The incomplete walks of the listing are taken back, because
+ * otherwise the evaluator would discard the result of the operator. The
+ * evaluation of a list literal takes them back too.
+ */
+export function listedStoredValues(
+  ce: ComputeEngine,
+  values: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
+): ReadonlyArray<Expression> {
+  const walks = incompleteWalkCount();
+  const listed = listedLiteralElements(
+    ce,
+    values,
+    numericApproximation ?? false
+  );
+  takeBackIncompleteWalks(walks);
+  return listed ?? values;
 }
 
 /**

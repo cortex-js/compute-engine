@@ -215,6 +215,7 @@ import {
   listedHostArguments,
   listingDepth,
   listedLiteralElements,
+  listedStoredValues,
   isLiteralWithSequenceElement,
   mayBeSetComprehension,
   producesKeyed,
@@ -12480,7 +12481,13 @@ export class BoxedFunction
   ): Expression {
     const { def, tail } = call;
     const result =
-      evalResult ?? this._declinedCall(def, tail, def.evaluate !== undefined);
+      evalResult ??
+      this._declinedCall(
+        def,
+        tail,
+        def.evaluate !== undefined,
+        call.numericApproximation
+      );
 
     // 6a/ String preservation, re-checked on the RESULT. Step 2d could only
     // see the node as authored, whose type may be a union that resolves to
@@ -12552,12 +12559,27 @@ export class BoxedFunction
    * The hooks of a value kind are read from that definition: `GF8(1)`
    * made before a scope that declares another `GF8` keeps the hooks of
    * the first `GF8` when it is evaluated in that scope.
+   *
+   * The re-box of `Append` over a `List` is a `List` (the canonical form of
+   * `Append`), which is not evaluated again, so its appended values are
+   * listed here (`listedStoredValues()`), as the elements of a list literal
+   * are. The elements of the source are values already.
    */
   private _declinedCall(
     def: BoxedOperatorDefinition,
     tail: ReadonlyArray<Expression>,
-    hasHandler: boolean
+    hasHandler: boolean,
+    numericApproximation: boolean
   ): Expression {
+    if (
+      this._operator === 'Append' &&
+      isFunction(tail[0], 'List') &&
+      isLibraryOperator(this, 'Append')
+    )
+      tail = [
+        tail[0],
+        ...listedStoredValues(this.engine, tail.slice(1), numericApproximation),
+      ];
     return !hasHandler &&
       (this._localScope !== undefined || this._keepsInstance(def)) &&
       this.isCanonical &&
@@ -13726,7 +13748,8 @@ export class BoxedFunction
           this._declinedCall(
             def,
             tail,
-            def.evaluate !== undefined || def.evaluateAsync !== undefined
+            def.evaluate !== undefined || def.evaluateAsync !== undefined,
+            numericApproximation
           );
         const preserved = evaluateStringPreservingResult(result);
         if (preserved !== result) return { result: preserved, done: true };
