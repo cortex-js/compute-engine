@@ -656,6 +656,9 @@ function logType(ops: ReadonlyArray<OperandDescriptor>): Type {
   if (negativeSign(xSgn) === true) return 'complex';
   // Provably positive (hence real, and finite per the check above): real.
   if (positiveSign(xSgn) === true) return 'real';
+  // A finite real that is not negative: real, or an infinity at 0.
+  if (nonNegativeSign(xSgn) === true && factsOf(x.type).real)
+    return EXTENDED_REAL_TYPE;
   // Sign unknown: the value may be real (x > 0), −∞ (x = 0) or finite
   // complex (x < 0) — the join is `complex | +oo | -oo`. The bare
   // name `complex` denotes the FINITE complex numbers, so it cannot carry

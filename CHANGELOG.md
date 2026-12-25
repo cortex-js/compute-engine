@@ -17,6 +17,21 @@
 
 ### Resolved Issues
 
+- **`simplify()` keeps a root or an absolute value of a power of a logarithm that
+  can be a complex number** (CE-4615). With `r` declared `real`,
+  `root(ln(r)^3, 3)` simplified to `ln(r)`, which has another value for a
+  negative `r`, and now stays as written. The same applies to `sqrt(ln(r)^2)`,
+  which was `|ln(r)|`, to `|ln(r)|^2`, to `ln(ln(r)^3)`, to a power of `log(r)`
+  or `artanh(r)`, and to a power of an expression that holds one of them or a
+  square root, such as `x + ln(r)` or `x + sqrt(r)`. The powers of `ln(r)` and
+  `log(r)` simplify as before with `r` declared `real<0..>`, or not declared.
+  With `r` declared `real | signed_infinity`, `root(ln(r)^3, 3)` still
+  simplifies to `ln(r)`.
+
+- **The logarithm of a real number that is not negative has the type
+  `real | signed_infinity`** (CE-4615). With `p` declared `real<0..>`, the type of
+  `ln(p)` was `complex | signed_infinity`.
+
 - **A call whose argument is an error has that error as its value in a
   structured Epsil program** (CE-4609), as in the interpreter. With
   `function f(s) { print("in"); 3 }`, `f(numberFrom("bad"))` printed `in` and

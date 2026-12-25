@@ -274,6 +274,14 @@ genuinely non-real values: its type matches `complex` or `imaginary`, but not
 
 - An unconstrained symbol is eligible.
 - A symbol declared `complex` or `imaginary` is not eligible.
+- An infinity in the type does not count when every variable has a declared
+  type. With `r` declared `real`, `ln(r)` has the type
+  `complex | signed_infinity` and is not eligible, because it is not real for a
+  negative `r`: `root(ln(r)^3, 3)` stays as written. With `r` declared
+  `real<0..>`, it simplifies to `ln(r)`. For an `x` that is not declared,
+  `root(ln(x)^3, 3)` simplifies to `ln(x)`.
+- An expression that holds such a part is not eligible: with `r` declared
+  `real`, `root((x + ln(r))^3, 3)` stays as written.
 - A symbol known positive through assumptions may use a stronger form without
   an absolute value.
 - Declared real subtypes, such as `integer`, use the real-safe absolute-value

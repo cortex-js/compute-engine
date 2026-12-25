@@ -20,11 +20,14 @@ import type { IComputeEngine } from '../types-engine.js';
 import type { Expression, ExpressionInput } from '../types-expression.js';
 import { typeWithFacts } from '../boxed-expression/constraint-subject.js';
 import {
+  hasInferredType,
   isFunction,
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import { isNonRealNumber } from '../../common/type/utils.js';
+import { isSubtype } from '../../common/type/subtype.js';
+import type { Type } from '../../common/type/types.js';
 import { BARE_SET_STRUCTURAL_TYPE } from '../../common/type/primitive.js';
 import type { FunctionProperties, FunctionPropertyRecord } from './types.js';
 
@@ -222,11 +225,14 @@ export function onBranchCut(
  * generic-real convention on `ln(x³) → 3·ln(x)` and friends. A type that
  * matches `complex` but not `real` is a two-valued test that reliably
  * identifies declared/inferred complex operands, which is what D4 targets.
+ * When every symbol is declared, an infinity in the type does not count
+ * (`isNonRealByType()`): `ln(r)` of a real `r` is not eligible.
  *
  * That convention does not apply to a composite expression that holds a
  * non-real constant or a symbol of a complex type: `x + i` is typed `number`
- * too, and it is not real for any real `x`, so `√((x+i)²)` is not `|x+i|`. A
- * part that is real, such as `|x+i|`, does not count.
+ * too, and it is not real for any real `x`, so `√((x+i)²)` is not `|x+i|`.
+ * Nor does it apply to `x + ln(r)`, with `r` declared `real`. A part that is
+ * real, such as `|x+i|`, does not count.
  *
  * A set or a string is not a number either: `|w|` of a symbol that holds a
  * string is its length, so `|w|² → w²` would give an error.
@@ -252,17 +258,62 @@ export function isEligibleByType(x: Expression): boolean {
     (type.matches(BARE_SET_STRUCTURAL_TYPE) || type.matches('string'))
   )
     return false;
-  return !isNonRealNumber(typeWithFacts(x).type);
+  return !isNonRealByType(x, typeWithFacts(x).type);
+}
+
+const COMPLEX_OR_INFINITY: Type = Object.freeze({
+  kind: 'union',
+  types: ['complex', 'infinity'],
+}) as Type;
+
+const REAL_OR_INFINITY: Type = Object.freeze({
+  kind: 'union',
+  types: ['real', 'infinity'],
+}) as Type;
+
+/**
+ * Is `t`, the type of `x`, a complex type that is not a real one? An infinity
+ * in the type does not count: `ln(r)` of a real `r` is typed
+ * `complex | signed_infinity`, and it is not real for a negative `r`. The type
+ * `number` answers `false`.
+ *
+ * A type with an infinity can also come from a symbol that is not declared:
+ * `|x|` gives `x` the type of the parameter of `Abs`, `complex | infinity`.
+ * Such a symbol stands for a real number, so `x` and `x + 1` answer `false`.
+ */
+function isNonRealByType(x: Expression, t: Readonly<Type>): boolean {
+  if (isNonRealNumber(t)) return true;
+  return isNonRealOrInfinite(t) && !hasUndeclaredSymbol(x, new Set());
+}
+
+/** Is `t` a complex type that is not a real one, when its infinities do not
+ * count? */
+function isNonRealOrInfinite(t: Readonly<Type>): boolean {
+  return (
+    isSubtype(t as Type, COMPLEX_OR_INFINITY) &&
+    !isSubtype(t as Type, REAL_OR_INFINITY)
+  );
+}
+
+/** Does `x` hold a symbol with no declared type? A value does not count,
+ * because `simplify()` hides the values of the variables. */
+function hasUndeclaredSymbol(x: Expression, seen: Set<Expression>): boolean {
+  if (isSymbol(x)) return hasInferredType(x);
+  if (!isFunction(x) || seen.has(x)) return false;
+  seen.add(x);
+  return x.ops.some((op) => hasUndeclaredSymbol(op, seen));
 }
 
 /** What `partsOf()` finds in an expression and in its operands. */
-type Parts = { nonReal: boolean; variable: boolean };
+type Parts = { nonReal: boolean; undeclared: boolean };
 
 /**
- * Whether `x` holds a variable, and whether it holds a non-real constant (`i`,
- * `√(-2)`) or a symbol of a complex type, outside an operand that is real
- * (`Abs(x + i)`). An expression with a variable is not tested by its type: `√x`
- * can be typed `complex` for an `x` of unknown sign.
+ * Whether `x` holds a symbol with no declared type, and whether it holds a
+ * part that is not real: a constant (`i`, `√(-2)`), a symbol of a complex type
+ * or a function of declared symbols (`ln(r)`, with a real `r`). An operand that
+ * is real (`Abs(x + i)`) does not count. An expression with an undeclared
+ * symbol is not tested by its type: `√x` can be typed `complex` for an `x` of
+ * unknown sign.
  *
  * `seen` holds the result for each function expression, so that one walk reads
  * a shared operand once.
@@ -271,19 +322,22 @@ function partsOf(x: Expression, seen: Map<Expression, Parts>): Parts {
   if (!isFunction(x))
     return {
       nonReal:
-        (isSymbol(x) || isNumber(x)) && isNonRealNumber(typeWithFacts(x).type),
-      variable: isSymbol(x) && x.unknowns.length > 0,
+        (isSymbol(x) || isNumber(x)) &&
+        isNonRealByType(x, typeWithFacts(x).type),
+      undeclared: isSymbol(x) && hasInferredType(x),
     };
   const known = seen.get(x);
   if (known !== undefined) return known;
-  const parts: Parts = { nonReal: false, variable: false };
+  const parts: Parts = { nonReal: false, undeclared: false };
   for (const op of x.ops) {
-    const { nonReal, variable } = partsOf(op, seen);
+    const { nonReal, undeclared } = partsOf(op, seen);
     parts.nonReal ||= nonReal;
-    parts.variable ||= variable;
+    parts.undeclared ||= undeclared;
   }
   if (x.isExtendedReal === true) parts.nonReal = false;
-  else if (!parts.variable) parts.nonReal ||= isNonRealNumber(x.type.type);
+  else if (!parts.undeclared && isNonRealOrInfinite(x.type.type))
+    // The type with the facts costs a walk of `x`, so it is read last
+    parts.nonReal ||= isNonRealOrInfinite(typeWithFacts(x).type);
   seen.set(x, parts);
   return parts;
 }

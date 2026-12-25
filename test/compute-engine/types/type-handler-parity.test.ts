@@ -320,6 +320,24 @@ describe('Coalesce, Hold and ReleaseHold type derivation (raw-operand route)', (
     expect(ce.box(['Sign', NAN] as any).sgn).toBe('unsigned');
   });
 
+  test('Ln and Log claim the extended reals only on the non-negative axis (CE-4615)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('nn', 'real<0..>');
+    ce.declare('s', 'real');
+    ce.declare('m', 'nan | real<0..>');
+    const typeOf = (x: any) => ce.box(x).type.toString();
+    // `ln(0)` is −∞, so a finite claim would be unsound
+    const XR = 'real | signed_infinity';
+    expect(typeOf(['Ln', 'nn'])).toBe(XR);
+    expect(typeOf(['Log', 'nn', 2])).toBe(XR);
+    expect(typeOf(['Ln', ['Abs', 's']])).toBe(XR);
+    // The value is complex for a negative operand, and `NaN` for `NaN`
+    expect(typeOf(['Ln', 's'])).toBe('complex | signed_infinity');
+    expect(typeOf(['Ln', 'm'])).toBe('number');
+    // A base that can be 1 gives no logarithm
+    expect(typeOf(['Log', 'nn', 'nn'])).toBe('number');
+  });
+
   test('LogIntegral claims the extended reals only on the non-negative axis', () => {
     // li(x) = Ei(ln x) is real-valued only for x ≥ 0, and infinite there at
     // both ends of its domain (li(1) = −∞, li(+∞) = +∞) — so the EXTENDED
@@ -586,8 +604,12 @@ describe('bounded inverse trig heads read ranged types', () => {
     ce.declare('v01', 'real');
     ce.assume(ce.box(['Less', 0, 'v01', 1]));
     expect(ce.box('v01').isLess(1)).toBe(true);
-    expect(ce.box(['Artanh', 'v01']).type.toString()).toBe('complex | signed_infinity');
-    expect(ce.box(['Arcoth', 'v01']).type.toString()).toBe('complex | signed_infinity');
+    expect(ce.box(['Artanh', 'v01']).type.toString()).toBe(
+      'complex | signed_infinity'
+    );
+    expect(ce.box(['Arcoth', 'v01']).type.toString()).toBe(
+      'complex | signed_infinity'
+    );
   });
 
   it('a DECLARED open-endpoint spelling proves the strict comparison', () => {
