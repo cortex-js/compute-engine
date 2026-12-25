@@ -68,6 +68,19 @@
   a sum with a nested product, such as `((t+1)*(t+2) + 1)*t - t^3`, where it
   stayed unevaluated.
 
+- **A stored function no longer changes when its name gets a new function with
+  `function` or an assignment** (CE-4599), as with a later `let`. After
+  `function f(x: real) { x + 1 }` and `let h = f`, a later
+  `function f(x: real) { x + 100 }` changed `h(1)` to `101`; it is now still
+  `2`. After `f = (x: real) => h(x) * 10`, `f(1)` was a recursion error and is
+  now `20`. The same applies to a function in a list (`let h = [f]`) and to a
+  function made with it: with `function wrap(k) { (x: real) => k(x) * 10 }`,
+  `let h = wrap(f)` keeps the earlier `f`, and `f = wrap(f)` is no longer a
+  recursion error. After the new `f`, `h == f` is `False`, because they are two
+  functions. In JavaScript, the value `ce.symbol('f').evaluate()` keeps its
+  function after `ce.assign('f', …)`, and the symbol `ce.symbol('f')` still
+  gives the new one.
+
 - **A unit conversion keeps all the digits of the working precision** (CE-4589).
   With `let v = 100 m / (9.58 s)`, `v == (v |> km/h)` was `false` and is now
   `true`: `v |> km/h` was `37.578288100208766 km/h` and is now

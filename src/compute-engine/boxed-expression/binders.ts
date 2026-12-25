@@ -25,6 +25,7 @@ import type {
   BoxedValueDefinition,
   Expression,
   EvaluateOptions,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
   Scope,
   TaggedValueDefinition,
@@ -349,7 +350,7 @@ registerDefinitionSideTable(keptDefinitions as WeakSet<object>);
  * makes a new record from the operator definition of an occurrence.
  */
 export function keptDefinition(def: BoxedDefinition): BoxedDefinition {
-  if ('operator' in def) {
+  if ('operator' in def && !keptDefinitions.has(def.operator)) {
     beforeDefinitionWrite(def.operator);
     keptDefinitions.add(def.operator);
   }
@@ -417,9 +418,23 @@ export function markBorrowedOperator(scope: Scope, name: string): void {
   names.add(name);
 }
 
-/** Preserve a callable's binding while canonicalizing rewritten operands. */
+/** Preserve a callable's binding while canonicalizing rewritten operands. A
+ * rebuild of a call of a function value is a call of that value too. */
 export function withCallableBinding<T>(expr: Expression, build: () => T): T {
   if (!isFunction(expr)) return build();
+  const result = buildWithCallableBinding(expr, build);
+  if ((expr as { _callsFunctionValue?: boolean })._callsFunctionValue)
+    (
+      result as
+        { _keepFunctionValueOf?: (call: Expression) => void } | undefined
+    )?._keepFunctionValueOf?.(expr);
+  return result;
+}
+
+function buildWithCallableBinding<T>(
+  expr: Expression & FunctionInterface,
+  build: () => T
+): T {
   const own =
     expr.valueDefinition !== undefined
       ? { value: expr.valueDefinition }

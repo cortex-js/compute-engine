@@ -20,6 +20,7 @@ import type {
   IdentityCheck,
   IntervalBounds,
   Scope,
+  SymbolInterface,
 } from '../global-types.js';
 import { getInequalityBoundsFromAssumptions } from './inequality-bounds.js';
 import { beginStoreGuard } from './store-guard.js';
@@ -1283,6 +1284,18 @@ function sameUnorderedWritten(
   return xs.every((_, i) => findMatch(i));
 }
 
+/** Whether two symbols of the same name are the same thing. Two function values
+ * can be two functions: after `let h = f` and a new `f`, the values of `h` and
+ * `f` both have the name `f`. */
+function isSameOfName(
+  a: Expression & SymbolInterface,
+  b: Expression & SymbolInterface
+): boolean {
+  const isValue = (x: Expression) =>
+    (x as { _isFunctionValue?: boolean })._isFunctionValue === true;
+  return !(isValue(a) || isValue(b)) || a.isSame(b);
+}
+
 /**
  * Arithmetic equality of two boxed expressions.
  *
@@ -1851,7 +1864,8 @@ function eqImpl(
   // assumption (e.g. `assume(a = b)`), or be entirely free (indeterminate).
   // Fall through to the assumptions-DB consult below rather than deciding
   // from the names alone.
-  if (isSymbol(a) && isSymbol(b) && a.symbol === b.symbol) return true;
+  if (isSymbol(a) && isSymbol(b) && a.symbol === b.symbol)
+    return isSameOfName(a, b);
 
   const ce = a.engine;
 
@@ -2757,7 +2771,8 @@ function cmpWithTolerance(
   //
   if (isSymbol(a)) {
     // A symbol without a value is equal to itself
-    if (isSymbol(b) && a.symbol === b.symbol) return '=';
+    if (isSymbol(b) && a.symbol === b.symbol)
+      return isSameOfName(a, b) ? '=' : undefined;
 
     // Symbols may have special comparision handlers
     const cmpResult = a.valueDefinition?.cmp?.(b);

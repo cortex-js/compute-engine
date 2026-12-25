@@ -40,6 +40,7 @@ import {
   currentDefinition,
   markCallableHome,
   hasCallableHome,
+  keptDefinition,
   sameBindingDef,
   withBorrowedBinding,
   withCallableBinding,
@@ -1076,8 +1077,10 @@ let _enteredScopes: readonly Scope[] = [];
 /**
  * The binding of the call that each raw call was rebuilt from, recorded by
  * the raw rebuild of the substitution at a point when the current scope
- * gives the name of the call another definition, and by the structural form
- * of a call bound to an operator of a file module. A raw node is not bound,
+ * gives the name of the call another definition, by the structural form
+ * of a call bound to an operator of a file module, and by each raw or
+ * structural form of a call of a function value
+ * (`BoxedFunction._keepFunctionValueOf()`). A raw node is not bound,
  * and its canonical form reads its name in the current scope, so without
  * the record, `D(Sin(x), x)` (the library `Sin`) with `x` replaced by `1`,
  * in a scope that declares a user function `Sin`, was the derivative of the
@@ -1467,6 +1470,46 @@ export class BoxedFunction
    * the name again (`BoxedSymbol._asFunctionValue()`).
    * @internal */
   _callsFunctionValue = false;
+
+  /** Mark this call, which was just made, as a call of a function value. It
+   * gets a record of its own, as the value has: a `function` statement and an
+   * assignment write a new definition in the record of the scope.
+   * @internal */
+  _keepFunctionValue(): void {
+    const def = this._def;
+    if (def) this._def = keptDefinition(def);
+    this._callsFunctionValue = true;
+  }
+
+  /** When `call` is a call of a function value, make this node, a rebuild of
+   * it, a call of the same value. A raw or a structural node records the
+   * definition for its canonical form ({@link KEPT_BINDINGS}). A node that is
+   * bound to another function is another call, and does not change, unless
+   * `isSameCall`: the structural form of `call` is boxed by its name, which can
+   * have a new definition.
+   * @internal */
+  _keepFunctionValueOf(call: Expression, isSameCall = false): void {
+    if (
+      !(call instanceof BoxedFunction) ||
+      !call._callsFunctionValue ||
+      call === this ||
+      call._operator !== this._operator
+    )
+      return;
+    const def = keptBindingOf(call) ?? call._def;
+    if (!def || !('operator' in def)) return;
+    const own = this._def;
+    if (own) {
+      if (
+        !isSameCall &&
+        (!('operator' in own) || own.operator !== def.operator)
+      )
+        return;
+      this._def = def;
+    }
+    if (!this.isCanonical) KEPT_BINDINGS.set(this, def);
+    this._callsFunctionValue = true;
+  }
   private set _def(def: BoxedDefinition | undefined | null) {
     this.#def = def;
   }
@@ -3467,8 +3510,11 @@ export class BoxedFunction
         if (
           kept !== undefined &&
           this.engine.lookupDefinition(this._operator) !== kept
-        )
-          return this.engine._callBoundTo(this._operator, ops, kept);
+        ) {
+          const call = this.engine._callBoundTo(this._operator, ops, kept);
+          if (call instanceof BoxedFunction) call._keepFunctionValueOf(this);
+          return call;
+        }
         // The structural form of a call whose head is a free name of a file
         // module keeps the home of its head (`_memoizedStructural()`): its
         // canonical form is that call of the module again, as the boxing of
@@ -3613,6 +3659,8 @@ export class BoxedFunction
           moduleOfName(this._operator, def, undefined) !== undefined
         )
           KEPT_BINDINGS.set(structural, def);
+        if (structural instanceof BoxedFunction)
+          structural._keepFunctionValueOf(this, true);
         // The structural form of a call whose head is a free name of a file
         // module (`u(x)` in a module that does not define `u`) keeps the
         // module scope as the home of its head. It is boxed by its name in
@@ -6531,6 +6579,7 @@ export class BoxedFunction
         : undefined
     );
     result._def = this._def;
+    result._callsFunctionValue = this._callsFunctionValue;
     if (this._freeHeadScope !== undefined)
       result._freeHeadScope = this._freeHeadScope;
     if (this._freeHeadEnv !== undefined)

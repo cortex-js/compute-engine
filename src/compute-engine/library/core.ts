@@ -6672,12 +6672,10 @@ function withOperandValues(
       return (
         letFunctionLiteral(ce, op.symbol) ??
         (op.symbol === replaced
-          ? // A function with several clauses has no literal.
-            (op.operatorDefinition._lambdaLiteral ??
-            (
-              op as { _withKeptDefinition?: () => Expression }
-            )._withKeptDefinition?.())
+          ? op.operatorDefinition._lambdaLiteral
           : undefined) ??
+        // A function with several clauses has no literal: the value of its
+        // name keeps its definition.
         op.evaluate()
       );
     // A free name (boxed before its declaration) reads the binding it has
@@ -10657,8 +10655,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             const result = ce.function(s, args.slice(1));
             if (own !== undefined && isFunction(result, s))
               (
-                result as { _callsFunctionValue?: boolean }
-              )._callsFunctionValue = true;
+                result as { _keepFunctionValue?: () => void }
+              )._keepFunctionValue?.();
             return result;
           };
           return kept === undefined

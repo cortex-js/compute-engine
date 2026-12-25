@@ -3660,7 +3660,9 @@ function assignNamedValue(
   // `id` as function-typed, then re-canonicalize the literal from its JSON so
   // the self-reference binds and types against the real definition. A mention
   // that denotes another binding (`readsOtherBinding()`) is not a self-call,
-  // and boxing the literal again in this scope would make it one.
+  // and boxing the literal again in this scope would make it one. The copy
+  // keeps the function values of the literal, among them the function that the
+  // name held before (`f = wrap(f)`).
   const ctorScope = ce.context.lexicalScope;
   const ctorType = lookupRecord(ce._typeRegistry, id, ce);
   let ctorLiteral: Expression | undefined = undefined;
@@ -5372,6 +5374,11 @@ function copiedHead(
  * `jsonWithSourceOffsets()`. A leaf, and a `Hold` with what it holds, are
  * boxed from their MathJSON, as on that route.
  *
+ * MathJSON cannot write a function value (the value of the name of a function,
+ * which keeps its definition) or a call of one. The copy keeps both: with
+ * `function mk(k) { (x) => if x > 0 { g(x - 1) } else { k(x) } }`, the literal
+ * of `g = mk(f)` keeps the function that `f` holds then.
+ *
  * The canonical form of the copy is the canonical form of the MathJSON.
  * When one `canonical` read meets the same raw node again, it returns the
  * result of the first meeting, but only if the lexical scope is the same
@@ -5390,7 +5397,22 @@ function rawCopyWithSourceOffsets(
   const copy = (node: Expression): Expression => {
     let out = copies.get(node);
     if (out !== undefined) return out;
-    if (!isFunction(node) || node.operator === 'Hold')
+    if ((node as { _isFunctionValue?: boolean })._isFunctionValue) out = node;
+    else if (isDictionary(node) && Array.isArray(node.json))
+      // The entries are expressions (`BoxedDictionary.json`), which can hold a
+      // function value.
+      out = ce.box(
+        [
+          'Dictionary',
+          ...node.keys.map((key) => [
+            'KeyValuePair',
+            { str: key },
+            copy(node.get(key)!),
+          ]),
+        ] as unknown as MathJsonExpression,
+        { form: 'raw' }
+      );
+    else if (!isFunction(node) || node.operator === 'Hold')
       out = ce.box(jsonWithSourceOffsets(node), { form: 'raw' });
     else {
       // The same operands as `jsonWithSourceOffsets()`.
@@ -5416,6 +5438,9 @@ function rawCopyWithSourceOffsets(
           : fn) as unknown as MathJsonExpression,
         { form: 'raw' }
       );
+      (
+        out as { _keepFunctionValueOf?: (call: Expression) => void }
+      )._keepFunctionValueOf?.(node);
     }
     copies.set(node, out);
     return out;

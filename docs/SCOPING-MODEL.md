@@ -447,9 +447,12 @@ function or a variable (`definitionBeforeValue()`): in place of that program,
 `let f = g()` stores 2.
 
 A value that was stored before keeps the earlier function. The value of the
-name of a function is the name with its definition
-(`BoxedSymbol._asFunctionValue()`), so after `let h = f`, `h(1)` is 2 and
-`let f = (x) => h(x) + 10` is not recursive. A lazy collection that calls the
+name of a function is the name with a record of its own that holds the
+definition (`BoxedSymbol._asFunctionValue()`), so after `let h = f`, `h(1)` is 2
+and `let f = (x) => h(x) + 10` is not recursive. A call of such a value has a
+record of its own too (`BoxedFunction._keepFunctionValue()`), and so does a
+rebuild of the call (`withCallableBinding()`): with
+`function wrap(k) { (x) => k(x) * 10 }`, `let h = wrap(f)` keeps `f`. A lazy collection that calls the
 function is listed before the declaration writes its value
 (`listCollectionsOfReplacedFunction()`, `library/core.ts`): after
 `let ys = [f(x) for x in 1..3]`, `ys` stays `[2, 3, 4]`. This includes the
@@ -468,14 +471,17 @@ When the name is an import view, the record belongs to the module, and the
 calls made with it keep the function of the module.
 
 A `function` statement of a later program, and an assignment
-(`f = (x) => x + 100`), write the new function in the same record. The stored
-collections are listed before that write too, so `ys` stays `[2, 3, 4]`. A
+(`f = (x) => x + 100`), write the new function in the same record. A stored
+value has another record, so `h(1)` stays 2 and `f = (x) => h(x) + 10` is not
+recursive, nor is `f = wrap(f)` (`rawCopyWithSourceOffsets()`,
+`engine-declarations.ts`). The stored collections are listed before that write
+too, so `ys` stays `[2, 3, 4]`. A
 `function` statement writes when it is canonicalized, before any statement of
 its program runs, so the collections are listed then
 (`listCollectionsBeforeClause()`, `library/core.ts`). A host call
-(`ce.assign()`) lists nothing. The value of `let h = f` is bound to that
-record, so `h(1)` calls the new function in this case, which is a defect
-(CE-4599).
+(`ce.assign()`) lists nothing. It replaces the function of the name `f`
+(`ce.symbol('f')`) and of the calls of `f`, and not that of the value
+`ce.symbol('f').evaluate()` made before.
 
 Assigning a closure to a name that its body reads as another binding does not
 redirect that read. With `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)` and
