@@ -12528,7 +12528,9 @@ function missIsNotAProof(walksBefore: number): boolean {
  * An enumerable collection that is not known to be finite does not decide
  * the miss. Its handler walks the elements only up to the iteration limit
  * and answers `undefined` when it reaches the limit (`Filter.at` catches the
- * `iteration-limit-exceeded` error). That is a give-up, not a proof: in
+ * `iteration-limit-exceeded` error, and records an incomplete walk, which
+ * `missIsNotAProof()` reads for a finite collection too). That is a give-up,
+ * not a proof: in
  * `At(Filter(Range(1, ∞), x ↦ x > 10^6), 1)` the element exists past the
  * limit, and in `Last(Filter(Range(1, ∞), x ↦ x < 5))` the walk never ends.
  * Such a read stays unevaluated.
@@ -18593,9 +18595,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // caps the source walk at `ce.iterationLimit`, throwing
         // `iteration-limit-exceeded` — unlike a raw `expr.op1.each()` walk,
         // which has no guard and would run unbounded once the deadline is
-        // removed. Swallow that cause and report `undefined` (unknown),
-        // mirroring `count`/`isEmpty`; any other cancellation
-        // (deadline/timeout) propagates.
+        // removed. Swallow that cause and report `undefined` (unknown), with
+        // the incomplete walk recorded so that the reader stays unevaluated;
+        // any other cancellation (deadline/timeout) propagates.
         try {
           let count = 0;
           for (const item of expr.each()) {
@@ -18606,8 +18608,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined; // Not enough matching elements
@@ -19271,8 +19276,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // ends. Iterating the raw `expr.op1.each()` instead would bypass the
       // guard and run unbounded on an infinite source once the deadline is
       // removed. Swallow `iteration-limit-exceeded` and report `undefined`
-      // (unknown), mirroring `count`/`isEmpty`; any other cancellation
-      // (deadline/timeout) propagates.
+      // (unknown), as the `at` handler of `Filter` does; any other
+      // cancellation (deadline/timeout) propagates.
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
@@ -19286,8 +19291,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined;
@@ -19402,8 +19410,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined;
@@ -25693,8 +25704,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // raw `expr.op1.each()` would bypass the guard and run unbounded on a
       // source that repeats one value forever (e.g. `Cycle([1,1])`) once the
       // deadline is removed. Swallow `iteration-limit-exceeded` and report
-      // `undefined` (→ `Nothing` for `Second`/`Third`); any other cancellation
-      // (deadline/timeout) propagates.
+      // `undefined` (unknown), as the `at` handler of `Filter` does; any other
+      // cancellation (deadline/timeout) propagates.
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
@@ -25708,8 +25719,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (
             e instanceof CancellationError &&
             e.cause === 'iteration-limit-exceeded'
-          )
+          ) {
+            // The element is not known, which is not a proof that it is absent.
+            noteIncompleteWalk();
             return undefined;
+          }
           throw e;
         }
         return undefined;
@@ -33414,8 +33428,11 @@ function distinctAt(
     if (
       e instanceof CancellationError &&
       e.cause === 'iteration-limit-exceeded'
-    )
+    ) {
+      // The element is not known, which is not a proof that it is absent.
+      noteIncompleteWalk();
       return undefined;
+    }
     throw e;
   }
   return undefined;

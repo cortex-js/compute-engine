@@ -121,6 +121,9 @@ function both(source: string, types: Types, mode: Mode) {
 /** The interpreter's value of `source` at `x`. */
 function engineValue(source: string, types: Types, x: Inputs): string {
   const { ce, expr } = program(source, types);
+  // An Epsil program has no iteration limit. With the limit of the engine, a
+  // search that is longer than the limit stays unevaluated.
+  ce.iterationLimit = 0;
   const values = Object.fromEntries(
     Object.entries(x).map(([k, v]) => [
       k,

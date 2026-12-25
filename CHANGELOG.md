@@ -244,6 +244,17 @@
   read as a shorter one is: with `g(k) = Integrate(k*x^2, Limits(x, 0, k))`,
   `g(1..101)` was a matrix and is now a list of 101 numbers.
 
+- **Reading an element of a `filter`, `takeWhile`, `dropWhile` or `dedup` stays
+  unevaluated when the search for it reaches `iterationLimit`** (CE-4038). With
+  the default limit of 1024, `First(Filter(Range(1, 3000), k ↦ k > 2000))` was
+  `NaN`, as if the list had no element, and now stays unevaluated. With a higher
+  `ce.iterationLimit`, it is `2001`. The same applies to a read through another
+  operator, such as `First(Take(Filter(Range(1, +oo), x ↦ x < 0), 2))`. A
+  `Coalesce` or an `AssertPresent` of such a read also stays unevaluated and
+  keeps its default: `Coalesce(First(…), 9)` was `9`. Not fixed:
+  an element of an `Append` or a `Join` whose first part is such a `filter` is
+  still `NaN`.
+
 ## 0.237.0 _2026-12-24_
 
 ### New Features

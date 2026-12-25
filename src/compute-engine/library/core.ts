@@ -45,7 +45,10 @@ import {
 } from '../protocol-member-index.js';
 import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
-import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
+import {
+  closedValueMayBeAbsent,
+  mayHoldRestriction,
+} from '../boxed-expression/conditional-value.js';
 import {
   failedWalkErrorSince,
   incompleteWalkCount,
@@ -9368,7 +9371,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (typeCannotBeAbsent(v.type.type) && !mayHoldRestriction(v))
             return v;
           // An operand whose absence cannot be decided (it still carries free
-          // variables and its type admits an absent outcome) leaves the
+          // variables and its type admits an absent outcome, or it holds an
+          // element read that stopped at the iteration limit) leaves the
           // expression partially unevaluated from here
           // on: return `Coalesce` of this operand and the remaining tail —
           // with the tail left UNEVALUATED. `Coalesce` short-circuits, so an
@@ -9378,7 +9382,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // `Coalesce(a, Coalesce(b, c))` and the flat `Coalesce(a, b, c)`
           // observationally equal, which is what lets `a ?? b ?? c` be
           // flattened.
-          if (v.freeVariables.length > 0) {
+          if (v.freeVariables.length > 0 || closedValueMayBeAbsent(v)) {
             const tail = [v, ...ops.slice(i + 1)];
             return tail.length === 1 ? tail[0] : ce._fn('Coalesce', tail);
           }
@@ -9454,9 +9458,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // restriction.
         if (typeCannotBeAbsent(v.type.type) && !mayHoldRestriction(v)) return v;
         // Undecided (the operand still carries free variables and its type
-        // admits an absent outcome): the assertion stays, on the evaluated
+        // admits an absent outcome, or it holds an element read that stopped
+        // at the iteration limit): the assertion stays, on the evaluated
         // operand, as `Coalesce` does with an undecided operand.
-        if (v.freeVariables.length > 0) return ce._fn('AssertPresent', [v]);
+        if (v.freeVariables.length > 0 || closedValueMayBeAbsent(v))
+          return ce._fn('AssertPresent', [v]);
         return v;
       },
     },
