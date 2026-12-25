@@ -618,3 +618,64 @@ print(h(t))`)
     ).toBe('6');
   });
 });
+
+describe('CE-4457: each call of a function that stores an endless list of derivatives', () => {
+  test('the witness', () => {
+    expect(
+      printed(`function f(e, t) { let L = map(j => D(e, t), 1..oo); L[1] }
+print(f(5t^4, t))
+print(f(f(t^5, t), t))`)
+    ).toEqual(['20t^3', '20t^3']);
+    expect(
+      printed(`function f(e, t) { let L = map(j => D(e, t), 1..oo); L[1] }
+let r = f(t^5, t)
+print(f(r, t))`)
+    ).toEqual(['20t^3']);
+  });
+
+  // Each call reads the names of its own formula, whatever the first one was.
+  test.each([
+    ['D(e, t)', ['s', '20t^3', '20t^3', '3s * t^2']],
+    ['integrate(e, t)', ['1/2 * s * t^2', 't^5', 't^5', '1/4 * s * t^4']],
+    ['D(D(e, t)*t^2, t)', ['2s * t', '100t^4', '100t^4', '12s * t^3']],
+    ['sum(D(e, t)*s, (s, 1, 2))', ['3s', '60t^3', '60t^3', '9s * t^2']],
+  ])('%s', (body, expected) => {
+    expect(
+      printed(`function f(e) { let L = map(j => ${body}, 1..oo); L[1] }
+print(f(s*t))
+print(f(5t^4))
+print(f(5t^4))
+print(f(s*t^3))`)
+    ).toEqual(expected);
+  });
+
+  test('an integral with bounds', () => {
+    expect(
+      printed(`function f(e) { let L = map(j => integrate(e, (t, 0, 1)), 1..oo); L[1] }
+print(f(t^2))
+print(f(t^3))`)
+    ).toEqual(['1/3', '1/4']);
+  });
+
+  test('a function that a call returns', () => {
+    expect(
+      printed(`function g(e) { j => D(e, t) }
+let a = g(t^2)
+let b = g(t^3)
+print(a(1))
+print(b(1))
+print(a(2))
+print(g(t^3)(1))`)
+    ).toEqual(['2t', '3t^2', '2t', '3t^2']);
+  });
+
+  test('the variable at other values', () => {
+    expect(
+      printed(`function f(e, t) { let L = map(j => D(e, t), 1..oo); L[1] }
+print(f(5t^4, 2))
+print(f(5t^4, t + 1))
+print(f(5t^4, t))
+print(f(5t^4, 2))`)
+    ).toEqual(['160', '20(t + 1)^3', '20t^3', '160']);
+  });
+});

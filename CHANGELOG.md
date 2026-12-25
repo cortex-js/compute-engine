@@ -92,6 +92,15 @@
 
 ### Resolved Issues
 
+- **A function that stores an endless list of derivatives gives the right value at
+  each call** (CE-4457). With
+  `function f(e) { let L = map(j => D(e, t), 1..oo); L[1] }`, the first `f(5t^4)`
+  was `20t^3` and each later one was `0`; every call is now `20t^3`. An endless
+  list of integrals or of series had the same defect: the second call with
+  `integrate(e, t)` in place of `D(e, t)` gave `5t^5`, not `t^5`. So did a function
+  that a call returns: with `function g(e) { j => D(e, t) }`, `g(t^3)(1)` was `0`
+  after a first call of `g`, and is now `3t^2`.
+
 - **Several values in parentheses after a subscript on a function are no longer
   ignored when the type of the function does not tell what it returns**
   (CE-4475). With `h` declared with the signature `(integer) -> any` and an

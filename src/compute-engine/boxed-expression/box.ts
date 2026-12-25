@@ -15,6 +15,7 @@ import {
   preserveConstruction,
   requestComputedNames,
   readsFormulaName,
+  scopeForCanonicalCopy,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -5339,7 +5340,7 @@ function makeCanonicalFunctionCore(
       name,
       ops,
       metadata,
-      scope,
+      scopeForCanonicalCopy(scope),
       opDef,
       sites,
       raw

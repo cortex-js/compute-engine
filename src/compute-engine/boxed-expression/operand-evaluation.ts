@@ -87,10 +87,29 @@ export function variableNames(
  * written. */
 type BindFormula = (ops: readonly Expression[], written?: Scope) => Expression;
 const pending = new WeakMap<Expression, BindFormula>();
+const pendingScopes = new WeakSet<Scope>();
 
 export function deferFormula(call: Expression, bind: BindFormula): Expression {
   pending.set(call, bind);
+  if (call.localScope) pendingScopes.add(call.localScope);
   return call;
+}
+
+/**
+ * The scope for the canonical form of a node that is a copy of the one with the
+ * scope `scope`: a copy of `scope` when that node is a pending formula, whose
+ * scope has no variable, and `scope` otherwise.
+ *
+ * A pending formula can be in the body of a function. The canonical form of a
+ * copy that has its formula declares the variable, and a variable in the scope of
+ * the pending formula would bind the name in each later call: the second call of
+ * `f(e) = { let L = map(j => D(e, t), 1..oo); L[1] }` would read the `t` of its
+ * argument as another name than the variable of the `D`.
+ */
+export function scopeForCanonicalCopy(scope: Scope): Scope {
+  return pendingScopes.has(scope) && scope.bindings.size === 0
+    ? { ...scope, bindings: new Map() }
+    : scope;
 }
 
 export function pendingFormula(expr: Expression): boolean {

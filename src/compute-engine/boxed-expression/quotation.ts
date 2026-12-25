@@ -1356,6 +1356,7 @@ export {
   deferFormula,
   formulaBinder,
   pendingFormula,
+  scopeForCanonicalCopy,
 } from './operand-evaluation.js';
 
 export function isFormulaClause(head: string, spec: Expression): spec is Call {
