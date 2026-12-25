@@ -73,6 +73,26 @@
   count over a list whose elements change a variable does not compile when its
   condition can give an error: write `listFrom(…)` around the list.
 
+- **A search, a count or a comparison over a list that holds an error no longer
+  gives a number or a boolean in a structured Epsil program** (CE-4805). In a
+  program compiled with `structured: true`, `count([numberFrom("bad"), 2], 2)`
+  was `1` and `[numberFrom("bad")] == [3]` was `false`. The program now stops
+  with the error, which is the value that the interpreter gives. The same
+  applies to `contains`, `in`, `indexOf`, `indexWhere`, `any`, `all`, `unique`,
+  `tally`, `dedup`, `union`, `intersection`, `sort`, `maxBy` and
+  `interquartileRange`; `find`, `max` and `median` give the error. An element
+  that decides the answer still does: `contains([numberFrom("bad"), 2], 2)` is
+  `true`.
+  An error that the condition of `filter`, `takeWhile` or `dropWhile` gives, or
+  the key of `chunkBy`, is now an element of the result, as in the interpreter:
+  `length(filter([1, 9], x => x == numberFrom("bad")))` was `0` and is now `2`.
+
+- **A function is a value to find for `contains` and `indexOf` in a structured
+  Epsil program** (CE-4805), as in the interpreter. `contains([1, 2], x => x == 2)`
+  was `true` and is now `false`. Use `any` or `indexWhere` with a condition.
+  Both functions now also search a string: `indexOf("abc", "b")` stopped the
+  program and is now `2`.
+
 - **A power, a quotient, a root or a difference whose arguments come from a
   list can be part of a larger formula** (CE-4645). With `let xs = [3, 4]`,
   `2 * Power(...xs)` and `1 / Power(...xs)` gave a JavaScript `TypeError`, and

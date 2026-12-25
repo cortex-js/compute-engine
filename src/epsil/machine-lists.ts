@@ -18,8 +18,101 @@ export function elements(value: unknown): unknown[] {
   return value;
 }
 
+export const isError = (x: unknown): x is Error => x instanceof Error;
+
+export function noError<T>(x: T): Exclude<T, Error> {
+  if (isError(x)) throw x;
+  return x as Exclude<T, Error>;
+}
+
+/** The mark of an object of the program that can change. */
+export const mutable = Symbol('mutable');
+
+/** The first error that `x` is or holds as an element. The fields of an object
+ * are not elements. No error is in the values of `seen`. */
+export function errorIn(x: unknown, seen?: Set<object>): Error | undefined {
+  if (typeof x !== 'object' || x === null) return undefined;
+  if (isError(x)) return x;
+  if (mutable in x || seen?.has(x)) return undefined;
+  let items: unknown[];
+  if (Array.isArray(x)) items = x;
+  else {
+    const prototype = Object.getPrototypeOf(x);
+    if (prototype !== null && prototype !== Object.prototype) return undefined;
+    items = Object.values(x);
+  }
+  // Many positions can hold the same value, and an array can hold itself. A
+  // short value that holds no other one is cheaper to read again than to record.
+  let isRecorded = false;
+  for (const [i, item] of items.entries()) {
+    const isNested = typeof item === 'object' && item !== null;
+    if (!isRecorded && (isNested || i === 8)) {
+      isRecorded = true;
+      (seen ??= new Set()).add(x);
+    }
+    if (!isNested) continue;
+    const error = errorIn(item, seen);
+    if (error) return error;
+  }
+  return undefined;
+}
+
+/** The key that `key` gives for `x`. An error that it is or holds is thrown. */
+function validKey(key: Callback, x: unknown): unknown {
+  const result = key(x);
+  noError(errorIn(result));
+  return result;
+}
+
+/** Whether the predicate `fn` selects `x`. An error that it gives is thrown. */
+function selects(fn: Callback, x: unknown): boolean {
+  return noError(fn(x)) === true;
+}
+
+/** The elements of `items` that `fn` selects. An error that it gives takes the
+ * place of its element. */
+function selected(items: unknown[], fn: Callback): unknown[] {
+  const result: unknown[] = [];
+  for (const x of items) {
+    const answer = fn(x);
+    if (isError(answer)) result.push(answer);
+    else if (answer === true) result.push(x);
+  }
+  return result;
+}
+
+/** The value of `All` (`all`) or `Any`. An element that decides wins, wherever
+ * it is. Otherwise the first error is thrown. */
+function quantify(all: boolean, items: unknown[], fn: Callback): boolean {
+  let error: Error | undefined;
+  for (const x of items) {
+    const answer = fn(x);
+    if (isError(answer)) error ??= answer;
+    else if ((answer === true) !== all) return !all;
+  }
+  noError(error);
+  return all;
+}
+
+/** The number of elements before the first one that `fn` does not select, and
+ * the error that ends them, if any. */
+function leading(items: unknown[], fn: Callback): [number, Error[]] {
+  for (const [i, x] of items.entries()) {
+    const answer = fn(x);
+    if (isError(answer)) return [i, [answer]];
+    if (answer !== true) return [i, []];
+  }
+  return [items.length, []];
+}
+
 function rebuild(value: Sequence, items: unknown[]) {
   return typeof value === 'string' ? items.join('') : items;
+}
+
+/** The part `items` of `value` that a predicate selects. A part of a string
+ * that holds an error of the predicate is a list. */
+function selection(value: Sequence, items: unknown[]) {
+  return items.some(isError) ? items : rebuild(value, items);
 }
 
 function range(start: number, end?: number, step?: number) {
@@ -47,7 +140,7 @@ function indexes(items: unknown[], selector: Exclude<Selector, number>) {
     });
   }
   if (typeof selector === 'function')
-    return items.flatMap((v, i) => (selector(v) === true ? [i] : []));
+    return items.flatMap((v, i) => (selects(selector, v) ? [i] : []));
   const step = selector.step ?? 1;
   const start = selector.start ?? (step > 0 ? 1 : items.length);
   const end = selector.end ?? (step > 0 ? items.length : 1);
@@ -225,6 +318,10 @@ function collections(elements: (value: unknown) => unknown[]) {
           : NaN;
       if (typeof selector === 'number')
         return get(position(selector, items.length));
+      if (typeof selector === 'function')
+        return selected(items, selector).map((x) =>
+          isError(x) ? x : read(x, axis + 1)
+        );
       return indexes(items, selector).map(get);
     }
     return read(value, 0);
@@ -295,7 +392,14 @@ function collections(elements: (value: unknown) => unknown[]) {
   }
 
   function sortBy(xs: Sequence, key: Callback, descending: boolean) {
-    const keyed = elements(xs).map((value) => ({ value, key: key(value) }));
+    const items = elements(xs);
+    noError(errorIn(items));
+    // A key that is an error ends the calls. A key that only holds one does not.
+    const keyed = items.map((value) => ({
+      value,
+      key: noError(key(value)),
+    }));
+    noError(errorIn(keyed.map((pair) => pair.key)));
     keyed.sort((a, b) =>
       descending ? compare(b.key, a.key) : compare(a.key, b.key)
     );
@@ -313,13 +417,14 @@ function collections(elements: (value: unknown) => unknown[]) {
     if (order && isOrdering(order)) return order(xs);
     if (order?.length === 1) return sortBy(xs, order, false);
     const items = elements(xs);
+    noError(errorIn(items));
     return rebuild(
       xs,
       items.slice().sort((a, b) => {
         if (!order) return compare(a, b);
-        const result = order(a, b);
+        const result = noError(order(a, b));
         if (typeof result === 'number') return result;
-        return result === true ? -1 : order(b, a) === true ? 1 : 0;
+        return result === true ? -1 : noError(order(b, a)) === true ? 1 : 0;
       })
     );
   }
@@ -333,9 +438,9 @@ function collections(elements: (value: unknown) => unknown[]) {
     const items = elements(xs);
     if (!items.length) throw new RangeError('Expected a nonempty collection.');
     let best = 0;
-    let lowest = key(items[0]);
+    let lowest = validKey(key, items[0]);
     for (let i = 1; i < items.length; i++) {
-      const next = key(items[i]);
+      const next = validKey(key, items[i]);
       if (largest ? compare(next, lowest) > 0 : compare(next, lowest) < 0) {
         best = i;
         lowest = next;
@@ -364,7 +469,9 @@ function collections(elements: (value: unknown) => unknown[]) {
         const index =
           test ||
           (typeof item === 'object' && !(item instanceof MachineCharacter))
-            ? values.findIndex((x) => (test ?? equal)(x, item) === true)
+            ? values.findIndex(
+                (x) => noError((test ?? equal)(x, item)) === true
+              )
             : (seen.get(plain(item)) ?? -1);
         if (index >= 0) counts[index]++;
         else {
@@ -373,25 +480,38 @@ function collections(elements: (value: unknown) => unknown[]) {
           counts.push(1);
         }
       }
+      // Whether an error is the same as another element is not known.
+      if (values.length > 1) noError(errorIn(values));
       return { values, counts };
+    }
+    function differs(a: unknown, b: unknown) {
+      if (equal(a, b)) return false;
+      noError(errorIn(a) ?? errorIn(b));
+      return true;
     }
     return {
       Dedup(xs: Sequence) {
         return rebuild(
           xs,
-          elements(xs).filter((v, i, a) => !i || !equal(v, a[i - 1]))
+          elements(xs).filter((v, i, a) => !i || differs(v, a[i - 1]))
         );
       },
       ChunkBy(xs: Sequence, key: Callback) {
-        const groups: unknown[][] = [];
+        const groups: (unknown[] | Error)[] = [];
         let previous: unknown;
         for (const v of elements(xs)) {
           const current = key(v);
-          if (!groups.length || !equal(previous, current)) groups.push([]);
-          groups.at(-1)!.push(v);
+          const group = groups.at(-1);
+          // An error that the key function gives takes the place of a group.
+          if (isError(current)) groups.push(current);
+          else if (Array.isArray(group) && equal(previous, current))
+            group.push(v);
+          else groups.push([v]);
           previous = current;
         }
-        return groups.map((group) => rebuild(xs, group));
+        return groups.map((group) =>
+          isError(group) ? group : rebuild(xs, group)
+        );
       },
       Unique: (xs: Sequence, test?: Callback) =>
         rebuild(xs, tally(xs, test).values),
@@ -470,6 +590,7 @@ function collections(elements: (value: unknown) => unknown[]) {
       if (!isOrdering(order)) throw new TypeError('Expected an ordering.');
       const values = elements(xs);
       if (!values.length) return [];
+      noError(errorIn(values));
       return sortBy(
         range(1, values.length),
         (i) => order.key(values[Number(i) - 1]),
@@ -482,15 +603,18 @@ function collections(elements: (value: unknown) => unknown[]) {
         ? combine(fn, ...xs)
         : (source: Sequence) => combine(fn, source),
     All: (xs: Sequence, fn: Callback = identity) =>
-      elements(xs).every((x) => fn(x) === true),
+      quantify(true, elements(xs), fn),
     Any: (xs: Sequence, fn: Callback = identity) =>
-      elements(xs).some((x) => fn(x) === true),
+      quantify(false, elements(xs), fn),
     IndexWhere: (xs: Sequence, fn: Callback) =>
-      elements(xs).findIndex((x) => fn(x) === true) + 1,
+      elements(xs).findIndex((x) => selects(fn, x)) + 1,
     Find: (xs: Sequence, fn: Callback) => {
-      const items = elements(xs);
-      const i = items.findIndex((x) => fn(x) === true);
-      return i === -1 ? NaN : items[i];
+      for (const x of elements(xs)) {
+        const answer = fn(x);
+        if (isError(answer)) return answer;
+        if (answer === true) return x;
+      }
+      return NaN;
     },
     MaxBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false, true),
     Second: (xs: Sequence) => elements(xs)[1],
@@ -535,18 +659,15 @@ function collections(elements: (value: unknown) => unknown[]) {
     },
     TakeWhile(xs: Sequence, fn: Callback) {
       const items = elements(xs);
-      const i = items.findIndex((x) => fn(x) !== true);
-      return rebuild(xs, items.slice(0, i < 0 ? items.length : i));
+      const [count, error] = leading(items, fn);
+      return selection(xs, [...items.slice(0, count), ...error]);
     },
     MinBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false),
     ArgMin: (xs: Sequence, key: Callback = identity) =>
       extremeBy(xs, key, true),
     Filter(xs: Sequence | Callback, fn?: Callback) {
       const filter = (source: Sequence, test: Callback) =>
-        rebuild(
-          source,
-          elements(source).filter((x) => test(x) === true)
-        );
+        selection(source, selected(elements(source), test));
       if (typeof xs === 'function')
         return (source: Sequence) => filter(source, xs);
       return filter(xs, fn!);
@@ -569,8 +690,8 @@ function collections(elements: (value: unknown) => unknown[]) {
     },
     DropWhile(xs: Sequence, fn: Callback) {
       const items = elements(xs);
-      const i = items.findIndex((x) => fn(x) !== true);
-      return rebuild(xs, i < 0 ? [] : items.slice(i));
+      const [count, error] = leading(items, fn);
+      return selection(xs, [...error, ...items.slice(count + error.length)]);
     },
     RotateLeft(xs: Sequence, count = 1) {
       const items = elements(xs);

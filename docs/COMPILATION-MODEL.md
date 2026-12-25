@@ -277,6 +277,17 @@ interpreter's value. A line is removed when the case declines or is fixed.
   the text of the key.
 - structured Epsil program (crafted): `append("ab", numberFrom("bad"))` puts the
   text of the error in the string, where the interpreter gives the error.
+- structured Epsil program (crafted): a pattern that repeats a name matches two
+  lists that hold the same error. With
+  `function f(xs, ys) { match (xs, ys) { (a, a) => "same"; _ => "other" } }`,
+  `f([numberFrom("bad")], [numberFrom("bad")])` is `"same"`, and the interpreter
+  gives `"other"`.
+- structured Epsil program (crafted): a tuple or a dictionary that holds `NaN` is
+  equal to itself when it is the same value: with `let t = (NaN, 1)`, `t == t` is
+  `true`, and the interpreter gives `False`. A list of numbers is not.
+- structured Epsil program (crafted): `filter("ab", c => c == numberFrom("bad"))`
+  is a list of two errors, as in the interpreter, but its comparison with `"ab"`
+  is also a list of two errors, where the interpreter gives `False`.
 - structured Epsil program (crafted): `groupBy([1, 2], x => [i for i in 1..12])`
   has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
   key of a lazy list of more than ten elements:
@@ -2582,6 +2593,19 @@ error, and `and` and `or` give it unless another operand decides the result.
 test. When a collection can hold an error, a function used as a callback tests
 its parameters. Arithmetic, the comparisons of order, the functions of one
 number, `implies`, `nand` and `nor` have no test: they throw for an error.
+
+A function of the runtime that compares the elements of a list, or that calls a
+predicate on them, does not take an error for another element. `contains`, `in`,
+`any`, `all`, `==` and `!=` give the answer that a valid element decides, as in
+the interpreter (`contains([numberFrom("bad"), 2], 2)` is `true`), and otherwise
+throw the error. `indexOf`, `indexWhere`, `count` of a value, `unique`, `tally`,
+`dedup`, `union`, `intersection`, `sort`, `minBy` and `maxBy` throw it too.
+`machineErrors()` does not follow such an error, so an operand after it cannot
+decide: `contains([numberFrom("bad"), 2], 5) or true` throws, where the
+interpreter gives `True`. `find`, `max`, `min` and `median` have the error as
+their value. For `filter`, `takeWhile`, `dropWhile` and `chunkBy`, an error of
+the callback is an element of the result:
+`length(filter([1, 9], x => x == numberFrom("bad")))` is 2.
 
 An assignment to an element (`b.xs[1] = 9`, `m[1][1] += 9`) whose target does
 not start with a variable, or meets an array on its path, stores a cell of an

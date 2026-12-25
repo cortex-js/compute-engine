@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
 import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { machineRuntime } from '../../src/epsil/machine-runtime.js';
 
 // A call whose argument is an error has that error as its value, and does not
 // run. The compiled program must give the error where the interpreter does.
@@ -239,4 +240,163 @@ test('a call with no argument that can be an error has no test', () => {
   if (unit.kind !== 'compiled') throw Error(unit.message);
   // The one test is that of the declaration.
   expect(unit.program.code.match(/instanceof/g)).toHaveLength(1);
+});
+
+// A function that compares the elements of a list, or that calls a predicate on
+// them, gives the error, or throws it, unless a valid element decides.
+describe('a list that holds an error (CE-4805)', () => {
+  /** The value of the compiled program, where a thrown error and an error are
+   * the same. */
+  function outcome(source: string): unknown {
+    try {
+      const { value } = run(source);
+      return value instanceof Error ? value.message : value;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+
+  // The first six programs are the witnesses, as written in the issue.
+  test.each([
+    'count([numberFrom("bad"), 2], 2)',
+    'any([1, 2], x => x == numberFrom("bad"))',
+    '[numberFrom("bad")] == [3]',
+    'contains([numberFrom("bad"), 2], 5)',
+    'indexOf([numberFrom("bad"), 2], 2)',
+    'count([numberFrom("bad"), 2], x => x == 2)',
+    '[numberFrom("bad")] != [3]',
+    '[1, numberFrom("bad")] == [1, numberFrom("bad")]',
+    '[[1, numberFrom("bad")], [3]] == [[1, 2], [3]]',
+    '[(1, numberFrom("bad"))] == [(1, 2)]',
+    '[{a: numberFrom("bad")}] == [{a: 1}]',
+    'setFrom([numberFrom("bad"), 1]) == setFrom([1, 2])',
+    'contains([[1, numberFrom("bad")], [2]], 7)',
+    '5 in [numberFrom("bad"), 2]',
+    '5 not in [numberFrom("bad"), 2]',
+    'all([1, 2], x => if x == 1 { numberFrom("bad") } else { true })',
+    'any([numberFrom("bad"), 3], x => x == 4)',
+    'any([numberFrom("bad") == 1, false])',
+    'find([1, 2], x => if x == 1 { numberFrom("bad") } else { true })',
+    'indexWhere([1, 2], x => if x == 1 { numberFrom("bad") } else { true })',
+    'unique([1, numberFrom("bad"), 1])',
+    'unique([1, 1], (a, b) => a == numberFrom("bad"))',
+    'tally([1, numberFrom("bad")])',
+    'dedup([1, 1, numberFrom("bad")])',
+    'union([numberFrom("bad")], [1])',
+    'intersection([1, 2], [2, numberFrom("bad")])',
+    'sort([2, 1], (a, b) => a == numberFrom("bad"))',
+    'sort([1], x => numberFrom("bad"))',
+    'sort([numberFrom("bad")], (a, b) => a < b)',
+    'sort([[2, numberFrom("bad")], [1, 2]])',
+    'sort([(2, numberFrom("bad")), (1, 2)], t => t[1])',
+    'maxBy([1], x => numberFrom("bad"))',
+    'ordering([[2, numberFrom("bad")], [1, 2]], by(t => t[1]))',
+    'function f() { let a = arrayFrom([numberFrom("bad")], "any"); [setFrom([1])] == [a] }\nf()',
+    'maxBy([1, 2], x => if x == 2 { numberFrom("bad") } else { x })',
+    'minBy([1, 2], x => [x, numberFrom("bad")])',
+    '[setFrom([numberFrom("bad")])] == [setFrom([1])]',
+    '[setFrom([numberFrom("bad")])] == [(1, 2)]',
+    'indexOf([[[numberFrom("bad")]], 3], 3)',
+    'max([numberFrom("bad"), 9])',
+    'median([1, 2, numberFrom("bad")])',
+    'interquartileRange([1, numberFrom("bad"), 9])',
+  ])('gives or throws the error: %s', (source) => {
+    expect(interpret(source).value.operator).toBe('Error');
+    expect(outcome(source)).toBe(notNumeral);
+  });
+
+  // A tuple with an error stays unevaluated in the interpreter.
+  test.each([
+    '(1, numberFrom("bad")) == (1, 2)',
+    'type P = record{x: any}\nP([numberFrom("bad")]) == P([1])',
+  ])('throws the error for a comparison with no value: %s', (source) => {
+    expect(interpret(source).value.operator).toBe('Equal');
+    expect(outcome(source)).toBe(notNumeral);
+  });
+
+  test.each<[string, unknown]>([
+    // This program is a witness, as written in the issue.
+    ['length(filter([1, 9], x => x == numberFrom("bad")))', 2],
+    // An element that decides wins, wherever it is.
+    ['contains([numberFrom("bad"), 2], 2)', true],
+    ['2 not in [numberFrom("bad"), 2]', false],
+    ['indexOf([2, numberFrom("bad")], 2)', 1],
+    ['any([numberFrom("bad"), 3], x => x > 2)', true],
+    ['all([numberFrom("bad"), 1], x => x > 2)', false],
+    ['[numberFrom("bad"), 1] == [numberFrom("bad"), 2]', false],
+    ['[1, numberFrom("bad")] != [2, 3]', true],
+    ['[1, numberFrom("bad")] == [1, 2, 3]', false],
+    ['(1, numberFrom("bad")) == (2, 2)', false],
+    ['{a: numberFrom("bad")} == {a: 1}', false],
+    ['find([1, 2], x => if x == 2 { numberFrom("bad") } else { true })', 1],
+    ['length(unique([numberFrom("bad")]))', 1],
+    // An error that a predicate gives takes the place of its element.
+    [
+      'length(takeWhile([1, 2, 3], x => if x == 2 { numberFrom("bad") } else { true }))',
+      2,
+    ],
+    ['length(dropWhile([1, 2, 3], x => x == numberFrom("bad")))', 3],
+    ['length([1, 9][x => if x == 1 { numberFrom("bad") } else { true }])', 2],
+    ['length([1, 9] |> _ == numberFrom("bad"))', 2],
+    ['length(chunkBy([1, 2], x => numberFrom("bad")))', 2],
+    ['isError(filter([1, 9], x => x == numberFrom("bad"))[1])', true],
+    ['isError(([1, numberFrom("bad")] == 1)[2])', true],
+    ['isError(takeWhile(1..oo, x => x == numberFrom("bad"))[1])', true],
+    ['[setFrom([numberFrom("bad"), 1])] == [setFrom([1])]', false],
+    ['[setFrom([numberFrom("bad")])] == [[1]]', false],
+    ['minBy([[2, numberFrom("bad")], [1, 2]], t => t[1]) == [1, 2]', true],
+    // The elements of a string are its characters.
+    ['contains("abc", "b")', true],
+    ['contains("abc", "bc")', false],
+    ['indexOf("abc", "b")', 2],
+    // A function is a value to find, not a predicate.
+    ['contains([1, 2], x => x == 2)', false],
+    ['indexOf([1, 2], x => x == 2)', 0],
+  ])('%s is %p', (source, expected) => {
+    const { json } = interpret(source).value;
+    const value = json === 'True' ? true : json === 'False' ? false : json;
+    expect(value).toBe(expected);
+    expect(run(source).value).toBe(expected);
+  });
+
+  test('a list of numbers that holds NaN is not equal to itself', () => {
+    const source = 'function f() { let xs = [NaN]; xs == xs }\nf()';
+    expect(interpret(source).value.json).toBe('False');
+    expect(run(source).value).toBe(false);
+  });
+
+  test('a search reads a value that many elements share once', () => {
+    let reads = 0;
+    const row = Array.from({ length: 100 }, (_, i) =>
+      i
+        ? 1
+        : new Proxy([1], {
+            getPrototypeOf: (x) => (reads++, Object.getPrototypeOf(x)),
+          })
+    );
+    const { IndexOf } = machineRuntime();
+    expect(IndexOf(Array(1000).fill(row), 0)).toBe(0);
+    expect(reads).toBeLessThan(100);
+  });
+
+  // A key that is an error ends the calls, and a key that holds one does not.
+  test.each(['numberFrom("bad")', '[x, numberFrom("bad")]'])(
+    'a sort with the key %s calls the function as the interpreter does',
+    (key) => {
+      const source = `function key(x) { print("key")\n${key} }\nsort([1, 2, 3], key)`;
+      const lines: string[] = [];
+      const unit = compileEpsil(source, { structured: true });
+      if (unit.kind !== 'compiled') throw Error(unit.message);
+      const entry = unit.program.link({ log: (line) => lines.push(line) });
+      expect(() => entry.run()).toThrow(notNumeral);
+      expect(lines).toEqual(interpret(source).lines);
+    }
+  );
+
+  test('an array that holds itself has no error', () => {
+    const source =
+      'let a = arrayFrom([1, 2], "any")\na[1] = a\n[a == a, contains([a], 3)]';
+    expect(interpret(source).value.json).toEqual(['List', 'True', 'False']);
+    expect(run(source).value).toEqual([true, false]);
+  });
 });

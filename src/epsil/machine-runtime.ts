@@ -60,12 +60,16 @@ import {
   assignAt,
   broadcast,
   IMMUTABLE_VALUE,
+  errorIn,
+  isError,
   isMutableArray,
   isTuple,
   isSet,
   elements as ordinaryElements,
   characterElements,
   MachineCharacter,
+  mutable,
+  noError,
   plain,
   list,
   thread,
@@ -94,7 +98,6 @@ function sampleVariance(args: unknown[]) {
 }
 
 const tag = Symbol('constructor');
-const mutable = Symbol('mutable');
 function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
@@ -108,6 +111,8 @@ function equal(a: unknown, b: unknown): boolean {
       colorMatches(a, b, 1e-6)
     );
   if (a === b) return true;
+  if (isError(a) || isError(b))
+    return isError(a) && isError(b) && a.message === b.message;
   // Unequal primitive values cannot alias. The only mixed representation
   // with value equality is a character and its grapheme string.
   if (typeof a !== 'object' || typeof b !== 'object')
@@ -154,6 +159,66 @@ function equal(a: unknown, b: unknown): boolean {
       (k) => Object.hasOwn(b, k) && equal(Reflect.get(a, k), Reflect.get(b, k))
     )
   );
+}
+
+/** Whether two values are a set and a list, or two sets of different sizes. */
+function setsDiffer(a: unknown, b: unknown): boolean {
+  if (isSet(a)) return list(b) || (isSet(b) && a.length !== b.length);
+  return list(a) && isSet(b);
+}
+
+/** Whether two lists have equal elements, or the first error met when no pair
+ * of elements differs. */
+function compareLists(a: unknown[], b: unknown[]): boolean | Error {
+  if (a.length !== b.length) return false;
+  let error: Error | undefined;
+  for (let i = 0; i < a.length; i++) {
+    const [x, y] = [a[i], b[i]];
+    if (setsDiffer(x, y)) return false;
+    const pair =
+      list(x) && list(y)
+        ? compareLists(x, y)
+        : (errorIn(x) ?? errorIn(y) ?? equal(x, y));
+    if (pair === false) return false;
+    if (pair !== true) error ??= pair;
+  }
+  return error ?? true;
+}
+
+/** Whether two tuples or two records are different whatever the value of the
+ * errors that they hold. */
+function fieldsDiffer(a: object, b: object): boolean {
+  const keys = Object.keys(a);
+  if (kind(a) !== kind(b) || keys.length !== Object.keys(b).length) return true;
+  return keys.some((k) => {
+    const [x, y] = [Reflect.get(a, k), Reflect.get(b, k)];
+    if (isTuple(x) && isTuple(y)) return fieldsDiffer(x, y);
+    return !errorIn(x) && !errorIn(y) && !equal(x, y);
+  });
+}
+
+/** The value of `a == b`. When it depends on the value of an error that a
+ * collection holds, that error is thrown. Two dictionaries are compared as
+ * they are written. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' && typeof b !== 'object') return equal(a, b);
+  if (list(a) && list(b)) return noError(compareLists(a, b));
+  noError(a);
+  noError(b);
+  if (setsDiffer(a, b)) return false;
+  const result = equal(a, b);
+  const isTagged = kind(a) !== undefined && kind(b) !== undefined;
+  if ((isTuple(a) && isTuple(b)) || isTagged) {
+    if (!result && !fieldsDiffer(a as object, b as object))
+      noError(errorIn(a) ?? errorIn(b));
+  } else if (
+    isSet(a) !== isSet(b)
+      ? !isTuple(a) && !isTuple(b)
+      : isSet(a) ||
+        (isMutableArray(a) && isMutableArray(b) && a.length === b.length)
+  )
+    noError(errorIn(a) ?? errorIn(b));
+  return result;
 }
 
 // The numerical test of ApproxEqual: each part of the difference chops to 0.
@@ -223,7 +288,12 @@ function comparison(
         a instanceof Complex ||
         b instanceof Complex
       );
-    return whole ? test(a, b) : thread(apply, a, b);
+    return whole ? test(a, b) : thread(equality ? cell : apply, a, b);
+  }
+  // An element that is an error is the result for that element.
+  function cell(a: unknown, b: unknown): unknown {
+    if (isError(a)) return a;
+    return isError(b) ? b : apply(a, b);
   }
   return apply;
 }
@@ -244,17 +314,10 @@ function condition(value: unknown) {
   throw new TypeError('Expected a scalar condition.');
 }
 
-const isError = (x: unknown): x is Error => x instanceof Error;
-
 /** The error in the arguments that `f(...xs)` gives, if any. */
 function firstError(xs: unknown): unknown {
   if (isError(xs)) return xs;
   return Array.isArray(xs) ? xs.find(isError) : undefined;
-}
-
-function noError(x: unknown): unknown {
-  if (isError(x)) throw x;
-  return x;
 }
 
 /** A function of the runtime as a callback: its value is the first argument
@@ -600,12 +663,17 @@ function missing(x: unknown): boolean {
   );
 }
 
-function matches(predicate: unknown) {
-  return (value: unknown) =>
-    typeof predicate === 'function'
-      ? predicate(value) === true
-      : equal(predicate, value) ||
-        (Number.isNaN(predicate) && Number.isNaN(value));
+function matches(value: unknown) {
+  return (x: unknown) =>
+    equal(value, x) || (Number.isNaN(value) && Number.isNaN(x));
+}
+
+/** Whether an element of `xs` is `value`. When none is, an error that `xs`
+ * holds is thrown: it could be the value. */
+function member(xs: unknown[], value: unknown): boolean {
+  if (xs.some(matches(value))) return true;
+  noError(errorIn(xs));
+  return false;
 }
 
 /** Whether `predicate` selects `value`, or the error that it gives. An absent
@@ -786,8 +854,12 @@ function sum(xs: number[]) {
 
 function extremum(largest: boolean, xs: (number | Quantity | number[])[]) {
   const values = xs.flat();
-  if (!values.every((x) => typeof x === 'number'))
+  if (!values.every((x) => typeof x === 'number')) {
+    // A comparison with an error is false: the other value would win.
+    const error = errorIn(values);
+    if (error) return error;
     return values.reduce((x, y) => ((largest ? x >= y : x <= y) ? x : y));
+  }
   return largest ? Math.max(...values) : Math.min(...values);
 }
 
@@ -976,8 +1048,12 @@ export function machineRuntime(
       if (route === 'project') {
         if (!list(xs)) return fn(xs);
         const fields = xs.map((v) => fn(v));
-        return fields.every((x) => typeof x === 'boolean')
-          ? xs.filter((_, i) => fields[i])
+        // An error takes the place of its element.
+        return fields.every((x) => typeof x === 'boolean' || isError(x))
+          ? xs.flatMap((x, i) => {
+              const field = fields[i];
+              return isError(field) ? [field] : field ? [x] : [];
+            })
           : fields;
       }
       if (route === 'Sort') return machineLists.Sort(xs, fn);
@@ -1009,10 +1085,19 @@ export function machineRuntime(
       if (xs.length !== 1) throw new TypeError('Expected a single character.');
       return xs[0];
     },
-    Median: (xs: number[]) => (xs.some(Number.isNaN) ? NaN : median(xs)),
-    Quartiles: (xs: number[]) =>
-      tuple(...(xs.some(Number.isNaN) ? [NaN, NaN, NaN] : quartiles(xs))),
+    Median(xs: number[]) {
+      const error = errorIn(xs);
+      if (error) return error;
+      return xs.some(Number.isNaN) ? NaN : median(xs);
+    },
+    Quartiles(xs: number[]) {
+      noError(errorIn(xs));
+      return tuple(
+        ...(xs.some(Number.isNaN) ? [NaN, NaN, NaN] : quartiles(xs))
+      );
+    },
     InterquartileRange(xs: number[]) {
+      noError(errorIn(xs));
       if (xs.some(Number.isNaN)) return NaN;
       const [a, , b] = quartiles(xs);
       return b - a;
@@ -1064,10 +1149,12 @@ export function machineRuntime(
       ),
     NthPrime: unary(REAL_FUNCTIONS.nthprime),
     ModularInverse: binary(REAL_FUNCTIONS.modularinverse),
-    FromDigits: (digits: number[], base = 10) =>
-      digits.reduce((a, b) => a * base + b, 0),
+    FromDigits(digits: number[], base = 10) {
+      noError(errorIn(digits));
+      return digits.reduce((a, b) => a * base + b, 0);
+    },
     NotElement: (x: unknown, xs: unknown[] | string) =>
-      !elements(xs).some(matches(x)),
+      !member(elements(xs), x),
     ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
     Mean(...args: unknown[]) {
       if (args.length === 1 && args[0] instanceof MachineDistribution)
@@ -1154,7 +1241,7 @@ export function machineRuntime(
     },
     CountIf: (xs: string | unknown[], predicate: (x: unknown) => unknown) =>
       countIf(elements(xs), predicate),
-    Contains: (xs: unknown[], x: unknown) => xs.some(matches(x)),
+    Contains: (xs: string | unknown[], x: unknown) => member(elements(xs), x),
     ContainsSequence(xs: string | unknown[], part: string | unknown[]) {
       if (typeof xs === 'string' && typeof part === 'string')
         return xs.includes(part);
@@ -1314,7 +1401,7 @@ export function machineRuntime(
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
-        : xs.some(matches(x)),
+        : member(xs, x),
     record(
       name: string,
       fields: string[],
@@ -1436,8 +1523,8 @@ export function machineRuntime(
     Not: negate,
     same: equal,
     chainAnd: comparison((x, y) => condition(x) && condition(y)),
-    Equal: comparison(equal, true),
-    NotEqual: comparison((x, y) => !equal(x, y), true),
+    Equal: comparison(sameValue, true),
+    NotEqual: comparison((x, y) => !sameValue(x, y), true),
     ApproxEqual: comparison(close, true),
     NotApproxEqual: comparison((x, y) => !close(x, y), true),
     Less: comparison((x, y) => ordered(x) < ordered(y)),
@@ -1461,11 +1548,22 @@ export function machineRuntime(
       const items = typeof xs === 'string' ? characters(xs) : xs;
       if (!test.length) return items.length;
       const [value] = test;
-      return typeof value === 'function'
-        ? countIf(items, value as (x: unknown) => unknown)
-        : items.filter(matches(value)).length;
+      if (typeof value === 'function')
+        return countIf(items, value as (x: unknown) => unknown);
+      // Whether an error is the value to count is not known.
+      noError(errorIn(items));
+      return items.filter(matches(value)).length;
     },
-    IndexOf: (xs: unknown[], x: unknown) => xs.findIndex(matches(x)) + 1,
+    IndexOf(xs: string | unknown[], value: unknown) {
+      const isValue = matches(value);
+      const seen = new Set<object>();
+      return (
+        elements(xs).findIndex((x) => {
+          noError(errorIn(x, seen));
+          return isValue(x);
+        }) + 1
+      );
+    },
     ...machineSets(equal),
     ...machineLogic,
     Sum: (xs: unknown[]) =>
