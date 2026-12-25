@@ -844,7 +844,10 @@ the per-node evaluation cache must neither read nor store a result.
 
 `ND`, `NIntegrate` and `NLimit` retain their numerical callback lookup.
 A variable in a stored formula denotes the callback variable. With the
-same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. In [calculus.ts](../src/compute-engine/library/calculus.ts),
+same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. A constant of a program or of a host
+(`const c = x + 1`) supplies its formula as a variable does. A constant of a
+library, and one whose value a function of the host computes, does not
+(`isOpaqueConstant()`). In [calculus.ts](../src/compute-engine/library/calculus.ts),
 `numericalCallback()` resolves a lone symbol at evaluation and infers
 the parameter from its stored formula. For a unary callback,
 `withFormulaValues()` follows formulas that depend on that parameter.

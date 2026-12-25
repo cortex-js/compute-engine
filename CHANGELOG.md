@@ -92,6 +92,19 @@
 
 ### Resolved Issues
 
+- **`NIntegrate`, `ND` and `NLimit` read a formula that a constant holds, as they
+  read the formula of a variable** (CE-4831). With `const c = x + 1`,
+  `NIntegrate(x => c*x, 1, 3)` was `NaN` and is now `12.666666666666664`, as with
+  `let c = x + 1`, and `ND(c, 1)` was not computed and is now
+  `0.9999999999999998`. When `x` had a value, a constant declared with
+  `ce.declare()` gave a wrong number: with `x` equal to 1, the same integral was
+  `8`. The variable is also chosen from the formula of the constant:
+  `NIntegrate(2c, 1, 3)` was `NaN` and is now `12`. A constant whose value is
+  computed by a function of the host is not read. Not fixed: with no variable
+  written, a constant of a function that holds an argument can take a parameter or
+  an index of the function for the variable, when the argument has a name of the
+  function.
+
 - **An endless list that is stored keeps the value of a variable that a bound of an
   integral, a sum or a product reads, also when the index has the name of the
   variable** (CE-4455). With

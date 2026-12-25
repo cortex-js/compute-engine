@@ -1306,6 +1306,13 @@ export abstract class _BoxedExpression implements Expression {
     return Array.from(set).sort();
   }
 
+  get _referencesWithConstants(): ReadonlyArray<string> {
+    const set = new Set<string>();
+    getReferences(this, set, set, memoWithConstants(), 'references');
+    for (const name of definitionOnlyNames(this)) set.delete(name);
+    return Array.from(set).sort();
+  }
+
   get errors(): ReadonlyArray<Expression> {
     return this.getSubexpressions('Error');
   }
@@ -1979,9 +1986,16 @@ export function draftReferences(
  */
 export type ReferencesMemo = {
   documentNames?: DocumentReferenceNames;
+  /** In the `'references'` mode, list the constants too, with those of a
+   * library (`_referencesWithConstants`). */
+  withConstants?: boolean;
   get(key: Expression): readonly [Set<string>, Set<string>] | undefined;
   set(key: Expression, value: readonly [Set<string>, Set<string>]): unknown;
 };
+
+function memoWithConstants(): ReferencesMemo {
+  return Object.assign(new Map(), { withConstants: true });
+}
 
 /**
  * Which names the walk of `getReferences` collects. A memo holds the result
@@ -2150,6 +2164,7 @@ function collectReferences(
     if (constant?.isConstant) {
       // A constant is an unknown while the solver hides its value.
       if (mode === 'unknowns' && isHiddenCoefficient(constant)) freeVars.add(s);
+      if (mode === 'references' && memo.withConstants) freeVars.add(s);
       return;
     }
 
@@ -2177,8 +2192,14 @@ function collectReferences(
           : isFreeName(expr)
             ? readBinding(expr)
             : expr.engine.lookupDefinition(s);
-      if (looked !== undefined && 'value' in looked && looked.value.isConstant)
+      if (
+        looked !== undefined &&
+        'value' in looked &&
+        looked.value.isConstant
+      ) {
+        if (memo.withConstants) freeVars.add(s);
         return;
+      }
       if (!isLibraryDefinition(expr.engine, s, bound ?? looked))
         freeVars.add(s);
       return;
@@ -2833,13 +2854,15 @@ function addBlockLocals(
  * of `implicitCandidatesInWalk()` for each integrand, which the read of the
  * names bound around a symbol that holds a formula asks for each nested
  * integral (`implicitVariableCandidatesFrom()`). A `WeakMap`, so the memos
- * of a walk are released with the memo of the walk.
+ * of a walk are released with the memo of the walk. `withConstants` is the
+ * memo of a walk that lists the constants too.
  */
 const siblingMemos = new WeakMap<
   ReferencesMemo,
   {
     unknowns: ReferencesMemo;
     references: ReferencesMemo;
+    withConstants: ReferencesMemo;
     candidates: Map<Expression, string[]>;
     writtenCandidates: Map<Expression, string[]>;
   }
@@ -2860,17 +2883,16 @@ function implicitCandidatesInWalk(
   if (memos === undefined) {
     memos = {
       unknowns: mode === 'unknowns' ? memo : new Map(),
-      references: mode === 'references' ? memo : new Map(),
+      references:
+        mode === 'references' && !memo.withConstants ? memo : new Map(),
+      withConstants: memo.withConstants ? memo : memoWithConstants(),
       candidates: new Map(),
       writtenCandidates: new Map(),
     };
-    siblingMemos.set(memo, memos);
-    // The memo of the other mode gets the same siblings, so a walk in that
-    // mode that starts from it shares them too.
-    siblingMemos.set(
-      mode === 'unknowns' ? memos.references : memos.unknowns,
-      memos
-    );
+    // Each memo gets the same siblings, so a walk that starts from one of them
+    // shares them too.
+    for (const m of [memos.unknowns, memos.references, memos.withConstants])
+      siblingMemos.set(m, memos);
   }
   // A shared subtree can supply a written formula to Limit or Integrate and a
   // value to a numerical operator in the same expression.
@@ -2886,9 +2908,16 @@ function implicitCandidatesInWalk(
   getReferences(integrand, read, functions, memos.references, 'references');
   const defined = definitionOnlyNames(integrand);
   const references = [...read, ...functions].filter((s) => !defined.has(s));
+  let withConstants: Set<string> | undefined;
+  if (!asWritten) {
+    const found = new Set<string>();
+    getReferences(integrand, found, found, memos.withConstants, 'references');
+    for (const name of defined) found.delete(name);
+    withConstants = found;
+  }
   const result = implicitVariableCandidatesFrom(
     integrand,
-    { unknowns, references, referencedFunctions: functions },
+    { unknowns, references, referencedFunctions: functions, withConstants },
     (operand, written) =>
       implicitCandidatesInWalk(operand, memo, mode, written),
     asWritten

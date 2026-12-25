@@ -137,6 +137,7 @@ import { continuousDistributionClosedForms } from './distributions.js';
 import {
   implicitVariableCandidatesAsWritten,
   isFunctionSymbolName,
+  isOpaqueConstant,
   loneSymbolFormula,
   noteImplicitLiteral,
   isWrittenOperand,
@@ -163,6 +164,7 @@ import {
   boundVariableNamesInOperand,
   calledParameterValue,
   callableBindingInContext,
+  hasReplacedVariables,
   replacedProgramConstant,
   withBorrowedBinding,
   isBinderVariable,
@@ -2208,7 +2210,8 @@ type FormulaRead = {
 };
 
 /** The value of the symbol `s`, which is not a parameter of the running call,
- * when it can be a formula: not a constant and not a function. */
+ * when it can be a formula: not a function, and not the value of a constant that
+ * is not read (`isOpaqueConstant()`). */
 function storedFormulaOf(
   ce: ComputeEngine,
   s: Expression & { symbol: string }
@@ -2218,7 +2221,11 @@ function storedFormulaOf(
   if (!s.isCanonical && ce.lookupDefinition(s.symbol) === undefined)
     return undefined;
   const bound = s.canonical;
-  if (bound.isConstant) return undefined;
+  if (bound.isConstant) {
+    const def = bound.valueDefinition;
+    if (def === undefined || isOpaqueConstant(ce, s.symbol, def))
+      return undefined;
+  }
   const value = bound.value;
   return isFunction(value, 'Function') ? undefined : value;
 }
@@ -2875,7 +2882,11 @@ function numericalCallback(
           body,
           ce.symbol(NINTEGRATE_VARIABLE, { canonical: false }),
         ]);
-      if (value?.type.matches('number')) return constantFunction(value);
+      if (
+        value?.type.matches('number') &&
+        implicitVariableCandidates(value).length === 0
+      )
+        return constantFunction(value);
       return withBorrowedBinding(ce, f.symbol, kept, () => {
         const callback = numericalCallback(ce, f, operator);
         if (!callback || !isSymbol(callback) || value === undefined)
@@ -10569,6 +10580,70 @@ function preparedNumericalOperand(
 }
 
 /**
+ * The operand `operand` of a numerical operator with its variable chosen again,
+ * when a name in it got, lost or changed its formula (`staleImplicitOperand()`);
+ * otherwise `operand`.
+ */
+function currentImplicitOperand(
+  ce: ComputeEngine,
+  operand: Expression
+): Expression | undefined {
+  const stale = staleImplicitOperand(operand);
+  if (stale === undefined) return operand;
+  const { written, inBounds } = stale;
+  const values = parameterValues(written, operand);
+  const originalNames = new Map<string, string>();
+  return canonicalImplicitLimitFunction(
+    ce,
+    values
+      ? withoutCapturedNames(
+          ce,
+          rewriteFormula(written.canonical, (s) => values.get(s.symbol)),
+          values.values(),
+          originalNames
+        )
+      : written,
+    false,
+    inBounds,
+    originalNames
+  );
+}
+
+/**
+ * Run `choose`, which chooses the variable of the operand `operand` from the
+ * names in the current scope, with each constant that the operand reads and that
+ * a later program declared again (`replacedProgramConstant()`) bound to its
+ * name: with `const c = 3`, the variable of `NIntegrate(c·x, 0, 1)` stays `x`
+ * after `const c = a + 1`.
+ *
+ * The samples are not computed in `choose`: the implicit compiler finds a
+ * replaced constant by the definition that its name has in the current scope.
+ */
+function withOperandConstants<T>(
+  ce: ComputeEngine,
+  operand: Expression,
+  choose: () => T
+): T {
+  if (!hasReplacedVariables(ce)) return choose();
+  const constants = new Map<string, BoxedDefinition>();
+  rewriteWithBinders(operand, (s) => {
+    const constant = replacedProgramConstant(s);
+    const current = ce.lookupDefinition(s.symbol);
+    // A parameter or a local with the name of the constant is not a new
+    // declaration of it.
+    if (constant && isValueDef(current) && current.value._programVariable)
+      constants.set(s.symbol, constant);
+    return s;
+  });
+  let run = choose;
+  for (const [name, constant] of constants) {
+    const inner = run;
+    run = () => withBorrowedBinding(ce, name, constant, inner);
+  }
+  return run();
+}
+
+/**
  * The evaluation `evaluate` of `NIntegrate`, `NLimit` or `ND`, on the
  * operands with the requests of the first one resolved
  * (`preparedNumericalOperand()`). When `evaluate` gives no value (a bound
@@ -10588,25 +10663,10 @@ function numericalEvaluation(
     if (input === operand) {
       // With no value, the call stays unevaluated on `operand`: the names can
       // get other formulas later.
-      const stale = staleImplicitOperand(operand);
-      if (stale === undefined) return evaluate(ops, options);
-      const { written, inBounds } = stale;
-      const values = parameterValues(written, operand);
-      const originalNames = new Map<string, string>();
-      const current = canonicalImplicitLimitFunction(
-        engine,
-        values
-          ? withoutCapturedNames(
-              engine,
-              rewriteFormula(written.canonical, (s) => values.get(s.symbol)),
-              values.values(),
-              originalNames
-            )
-          : written,
-        false,
-        inBounds,
-        originalNames
+      const current = withOperandConstants(engine, operand, () =>
+        currentImplicitOperand(engine, operand)
       );
+      if (current === operand) return evaluate(ops, options);
       // `ND` promises a scalar when the shape of its operand is not known
       // (`numericalCallback()`). The type of `ND((F, 2F), 1)` is a point
       // before `F` gets a formula.
