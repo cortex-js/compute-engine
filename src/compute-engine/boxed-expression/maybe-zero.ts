@@ -253,6 +253,19 @@ export function mayEvaluateToNonFinite(x: Expression): boolean {
 }
 
 /**
+ * Whether the scalar `x` is or holds an expression whose value depends on no
+ * free variable and that is not known to be finite (`sec(π/2)`, `ln(0)`,
+ * `x·sec(π/2)`), so that a rewrite of the product `0·x` must keep `x`.
+ *
+ * This is `mayEvaluateToNonFinite()` without the calls of a user function of
+ * a free variable: a rewrite of `0·f(x)` gives 0, as that of `0·x` does.
+ */
+export function mayHoldNonFiniteConstant(x: Expression): boolean {
+  if (!isFunction(x) || x.type.matches('collection')) return false;
+  return holdsNonFiniteConstant(x);
+}
+
+/**
  * Whether `x` is or holds a number expression whose value depends on no free
  * variable (`dependsOnVariable()`) and that is not known to be finite, or a
  * quotient whose divisor is such an expression and may be 0 (`a/sin(0)`).

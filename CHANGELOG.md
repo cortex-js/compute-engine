@@ -92,6 +92,13 @@
 
 ### Resolved Issues
 
+- **`Expand` keeps a product of 0 and a constant that is infinite**
+  (CE-4569). `Expand(0 * sec(Pi/2))` and `Expand(0 * ln(0))` were `0`, although
+  the products have no value, and `Expand(x + 0 * sec(Pi/2))` was `x`. The
+  product now stays as it is written, and its evaluation gives `NaN`. The
+  polynomial functions keep it too: the degree of `0 * sec(Pi/2) * x^2 + x` in
+  `x` was `1` and is now `2`.
+
 - **Printing a collection operator over a function call no longer calls the
   function or loses the order** (CE-4557). With `h` declared `() -> any` and
   giving `[3, 1, 2]`, `["Join", ["h"], ["List", 4]]` printed as
