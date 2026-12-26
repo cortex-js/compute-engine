@@ -100,6 +100,12 @@ import {
   sourceOfNumber,
 } from '../boxed-expression/exact-argument-source.js';
 import { listedComparisonOperands } from '../boxed-expression/listed-element.js';
+import { isSameValueTree } from '../boxed-expression/number-values.js';
+import {
+  facetsApplyAsyncOnlyOperator,
+  holdsAwaitedView,
+  listedComparedValue,
+} from '../boxed-expression/boxed-function.js';
 import {
   mapToValues,
   recordPendingValues,
@@ -463,6 +469,13 @@ function chainStep(
  * handling under `.N()`. The synchronous work after an `await` (the pair
  * decider, the exact re-evaluation at a near tie) runs with this
  * evaluation's registry and context stack (`runWithEvaluationEffects`).
+ *
+ * An equality of two collections compares their elements. A view that applies
+ * an operator with only an `evaluateAsync` handler is replaced by the
+ * collection of its awaited elements (`listedComparedValue()`): the
+ * synchronous walk of the view would give the unevaluated calls. `listed`
+ * receives these collections, by operand index. An equality with such a view
+ * that cannot be listed is given back over the values, not decided.
  */
 async function evaluateChainOperandsAsync(
   ce: ComputeEngine,
@@ -480,7 +493,8 @@ async function evaluateChainOperandsAsync(
     rhs: Expression,
     written: readonly [Expression, Expression]
   ) => boolean,
-  record: OperandRecord | undefined
+  record: OperandRecord | undefined,
+  listed: Map<number, Expression>
 ): Promise<Expression[] | Expression> {
   const {
     numericApproximation,
@@ -491,7 +505,18 @@ async function evaluateChainOperandsAsync(
   const inContext = <T>(f: () => T): T =>
     runWithEvaluationEffects(ce, effects, f, _contextStack, _precisionWindow);
   // As in the synchronous form
-  const written = record?.operands ?? rawOps;
+  const written = () => withListed(record?.operands ?? rawOps, listed);
+  const listsViews = ce._hasAsyncOnlyOperator && COLLECTION_EQUALITIES.has(op);
+  // The value `v` of the operand `i`, listed, or `null`
+  const listedValue = async (
+    v: Expression,
+    i: number
+  ): Promise<Expression | null> => {
+    const value = await inContext(() => listedComparedValue(v, options));
+    if (value === undefined) return v;
+    if (value !== null && value !== v) listed.set(i, value);
+    return value;
+  };
   const valueOf = async (op: Expression, i: number): Promise<Expression> => {
     if (record !== undefined) inContext(() => record.before(i));
     const v = await op.evaluateAsync(options);
@@ -511,29 +536,54 @@ async function evaluateChainOperandsAsync(
     } finally {
       endRecord?.();
     }
-    const listed = inContext(() => listedValues(ce, op, values));
-    if (!Array.isArray(listed)) return listed;
-    ops.push(...listed);
+    // A pair of known elements decides, wherever the views are.
+    if (
+      listsViews &&
+      (op === 'Equal' || op === 'NotEqual') &&
+      inContext(() => differInKnownElement(values))
+    )
+      return op === 'Equal' ? ce.False : ce.True;
+    if (listsViews && inContext(() => comparesTwoCollections(values))) {
+      for (const [i, v] of values.entries()) {
+        const value = await listedValue(v, i);
+        if (value === null) return inContext(() => ce._fn(op, values));
+        values[i] = value;
+      }
+    }
+    const elements = inContext(() => listedValues(ce, op, values));
+    if (!Array.isArray(elements)) return elements;
+    ops.push(...elements);
     if (
       ops.length === 2 &&
       ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
         inContext(() => readsApproximatedPair(rawOps, ops, 0)))
     ) {
       const exact = inContext(() =>
-        exactPairAtNearTie(written[0], ops[0], written[1], ops[1])
+        exactPairAtNearTie(written()[0], ops[0], written()[1], ops[1])
       );
       if (exact !== undefined) return exact;
     }
     return ops;
   }
   const endRecord = recordPendingValues(ce, ops, { stack: _contextStack });
+  // A view that cannot be listed: no later pair is decided.
+  let isUnlisted = false;
   try {
     for (let i = 0; i < rawOps.length; i++) {
-      const v = await valueOf(rawOps[i], i);
+      let v = await valueOf(rawOps[i], i);
+      if (listsViews) {
+        const value = await listedValue(v, i);
+        if (value === null) isUnlisted = true;
+        else v = value;
+      }
+      if (isUnlisted) {
+        ops.push(v);
+        continue;
+      }
       const stop = inContext(() =>
         chainStep(
           ce,
-          written,
+          written(),
           i,
           listedComparisonOperands([v]).values[0],
           ops,
@@ -546,7 +596,70 @@ async function evaluateChainOperandsAsync(
   } finally {
     endRecord?.();
   }
+  if (isUnlisted && inContext(() => comparesTwoCollections(ops)))
+    return inContext(() => ce._fn(op, ops));
   return ops;
+}
+
+/** The relations that compare two collections element by element, as one
+ * value. */
+const COLLECTION_EQUALITIES: ReadonlySet<string> = new Set([
+  'Equal',
+  'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
+]);
+
+/** Whether an equality of `values` compares the elements of two collections or
+ * tuples: two values are one, and they are not all the same expression. Two
+ * lists of different lengths are not equal, whatever their elements are. */
+function comparesTwoCollections(values: ReadonlyArray<Expression>): boolean {
+  const collections = values.filter(
+    (x) => (x.isCollection && !isTextAtom(x)) || isTuple(x)
+  );
+  if (collections.length < 2) return false;
+  if (values.length === 2) {
+    const [a, b] = values.map(knownLength);
+    if (a !== undefined && b !== undefined && a !== b) return false;
+  }
+  return collections.some((x) => !isSameValueTree(x, collections[0]));
+}
+
+/** The number of elements of the finite list `x`, when it is found without a
+ * call of an operator that has only an `evaluateAsync` handler. */
+function knownLength(x: Expression): number | bigint | undefined {
+  if (isTuple(x) && isFunction(x)) return x.nops;
+  if (!x.isIndexedCollection || facetsApplyAsyncOnlyOperator(x))
+    return undefined;
+  return x.isFiniteCollection === true ? x.count : undefined;
+}
+
+/** Whether `values` are two tuple literals, or two list literals, that hold a
+ * view to await, with two elements at one position that hold no such view and
+ * are not equal. */
+function differInKnownElement(values: ReadonlyArray<Expression>): boolean {
+  if (values.length !== 2 || !values.some(holdsAwaitedView)) return false;
+  const [a, b] = values;
+  if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return false;
+  if (
+    !(isTuple(a) && isTuple(b)) &&
+    !(a.operator === 'List' && b.operator === 'List')
+  )
+    return false;
+  return a.ops.some(
+    (x, i) =>
+      !holdsAwaitedView(x) &&
+      !holdsAwaitedView(b.ops[i]) &&
+      x.isEqual(b.ops[i]) === false
+  );
+}
+
+/** `ops` with the collections of `listed` at their index. */
+function withListed(
+  ops: ReadonlyArray<Expression>,
+  listed: ReadonlyMap<number, Expression>
+): ReadonlyArray<Expression> {
+  return listed.size === 0 ? ops : ops.map((x, i) => listed.get(i) ?? x);
 }
 
 /**
@@ -1276,18 +1389,24 @@ function chainedRelationHandlers(
   // The verdict reads the operands as written again. When an operand can
   // assign a variable, it reads them from the record of the walk. It answers
   // `undefined` when the operands did not change; the operand that assigns did
-  // run, so the relation is then kept over the values.
+  // run, so the relation is then kept over the values. A view of `listed` is
+  // not read again as written: its elements were awaited.
   const verdict = (
     ce: ComputeEngine,
     rawOps: ReadonlyArray<Expression>,
     record: OperandRecord | undefined,
     chain: Expression[] | Expression,
-    numericApproximation: boolean | undefined
+    numericApproximation: boolean | undefined,
+    listed: ReadonlyMap<number, Expression> = new Map()
   ): Expression | undefined =>
     record === undefined
-      ? decide(ce, rawOps, chain, numericApproximation)
-      : (decide(ce, record.operands, chain, numericApproximation) ??
-        (Array.isArray(chain) ? ce._fn(op, chain) : undefined));
+      ? decide(ce, withListed(rawOps, listed), chain, numericApproximation)
+      : (decide(
+          ce,
+          withListed(record.operands, listed),
+          chain,
+          numericApproximation
+        ) ?? (Array.isArray(chain) ? ce._fn(op, chain) : undefined));
   return {
     evaluate: (rawOps, { engine: ce, numericApproximation }) => {
       const record = recordOperands(rawOps, numericApproximation);
@@ -1319,19 +1438,22 @@ function chainedRelationHandlers(
         _contextStack,
         _precisionWindow
       );
+      const options = {
+        numericApproximation,
+        signal,
+        _effects: effects,
+        _contextStack,
+        _precisionWindow,
+      };
+      const listed = new Map<number, Expression>();
       const chain = await evaluateChainOperandsAsync(
         ce,
         op,
         rawOps,
-        {
-          numericApproximation,
-          signal,
-          _effects: effects,
-          _contextStack,
-          _precisionWindow,
-        },
+        options,
         CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation),
-        record
+        record,
+        listed
       );
       // The verdict runs after the `await`s: it may evaluate (an exact
       // operand at a near tie, an assumption), and a synchronous evaluation
@@ -1341,7 +1463,7 @@ function chainedRelationHandlers(
       return runWithEvaluationEffects(
         ce,
         effects,
-        () => verdict(ce, rawOps, record, chain, numericApproximation),
+        () => verdict(ce, rawOps, record, chain, numericApproximation, listed),
         _contextStack,
         _precisionWindow
       );

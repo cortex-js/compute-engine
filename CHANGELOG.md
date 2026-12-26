@@ -125,6 +125,16 @@
 
 ### Resolved Issues
 
+- **Under `evaluateAsync()`, a membership test, an equality or a set operation on
+  a function mapped over a collection compares the values of the function**
+  (CE-4149), when the function has only an `evaluateAsync` handler. It compared
+  the unevaluated calls. With `f` such a function that gives 0,
+  `Element(0, Map(f, [1, 2]))` was `False` and is now `True`, and
+  `Intersection(Map(f, Set(1, 2)), Set(0))` was `EmptySet` and is now `Set(0)`.
+  The same applies to `Equal`, `Union`, `SetMinus`, `Subset`, `StartsWith` and
+  the operators like them. When the elements cannot be awaited (an infinite
+  collection, or an `Append` to such a map), the operator stays unevaluated.
+
 - **A comprehension, a `map` or a `filter` over a range whose bound calls a
   function with an effect calls that function once** (CE-4135). With
   `let c = 0` and `function f() scope { c = c + 1; c }`,

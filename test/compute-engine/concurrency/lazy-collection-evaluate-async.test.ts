@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { MachineNumericValue } from '../../../src/compute-engine/numeric-value/machine-numeric-value';
 
 // CE-111.4, stage 1: under `evaluateAsync()`, the cells of a `Map` are
 // computed by the walk of its iterator with the callback awaited
@@ -1503,6 +1504,268 @@ describe('A VIEW THAT GIVES A SET MERGES THE AWAITED VALUES', () => {
     const ce = setEngine();
     expect(ce.box(['Count', m] as never).evaluate().json).toBe(2);
     expect(ce.box(m as never).evaluate().json).toEqual(m);
+  });
+});
+
+// CE-4149: `slowF` gives 0 for each argument, so a comparison of the unevaluated
+// calls `slowF(1)` and `slowF(2)` gives a wrong answer for each of these.
+describe('AN OPERATOR THAT COMPARES ELEMENTS COMPARES THE AWAITED VALUES', () => {
+  function compareEngine(counter: Counter = { calls: 0 }): ComputeEngine {
+    const ce = new ComputeEngine();
+    const declare = (
+      name: string,
+      signature: string,
+      f: (x: number, e: ComputeEngine) => Expression
+    ) =>
+      ce.declare(name, {
+        signature,
+        evaluateAsync: async ([x], { engine: e }) => {
+          counter.calls += 1;
+          return f(x.re, e as ComputeEngine);
+        },
+      });
+    declare('slowF', '(integer) -> integer', (_x, e) => e.Zero);
+    // `slowMod(x)` is `x mod 2`, and `slowMod(4)` fails.
+    declare('slowMod', '(integer) -> integer', (x, e) => {
+      if (x === 4) throw new Error('refused');
+      return e.number(x % 2);
+    });
+    declare('slowThird', '(integer) -> number', (x, e) => e.number([x, 3]));
+    declare('slowEven', '(integer) -> boolean', (x, e) =>
+      x % 2 === 0 ? e.True : e.False
+    );
+    declare('slowPair', '(integer) -> list<integer>', (x, e) =>
+      e.box(['List', x, x])
+    );
+    return ce;
+  }
+
+  async function read(json: unknown, numericApproximation = false) {
+    const counter: Counter = { calls: 0 };
+    const value = await compareEngine(counter)
+      .box(json as never)
+      .evaluateAsync({ numericApproximation });
+    return [value.json, counter.calls];
+  }
+
+  const l = ['Map', 'slowF', ['List', 1, 2]];
+  const m = ['Map', 'slowF', ['Set', 1, 2]];
+  const infinite = ['Map', 'slowF', ['Range', 1, 'PositiveInfinity']];
+  const zeros = ['List', 0, 0];
+  const evens = ['Filter', 'Integers', 'slowEven'];
+  const dict = (x: unknown) => ['Dictionary', ['KeyValuePair', "'a'", x]];
+
+  test('the witness', async () => {
+    const ce = compareEngine();
+    const value = async (json: unknown) =>
+      (await ce.box(json as never).evaluateAsync()).json;
+    expect(await value(['Element', 0, l])).toEqual('True');
+    expect(await value(['Equal', m, ['Set', 0]])).toEqual('True');
+    expect(await value(['Intersection', m, ['Set', 0]])).toEqual(['Set', 0]);
+    expect(await value(['SetMinus', m, ['Set', 0]])).toEqual('EmptySet');
+    expect(await value(['Count', ['Union', l, ['Set', 5]]])).toEqual(2);
+  });
+
+  test.each([
+    // A search stops at the first match.
+    [['Element', 0, l], 'True', 1],
+    [['Element', 7, l], 'False', 2],
+    [['Element', 1, ['Map', 'slowMod', ['List', 1, 4]]], 'True', 1],
+    [['NotElement', 0, m], 'False', 1],
+    [['NotElement', 7, m], 'True', 2],
+    [['Element', ['List', 0, 0], ['Set', l]], 'True', 2],
+    [
+      [
+        'Element',
+        2,
+        ['FlatMap', ['List', 1, 2], ['Function', ['slowPair', 'x'], 'x']],
+      ],
+      'True',
+      2,
+    ],
+    [['Equal', l, ['List', 0, 0]], 'True', 2],
+    [['Equal', ['List', 0, 1], l], 'False', 2],
+    [['Equal', ['List', l, 3], ['List', ['List', 0, 0], 3]], 'True', 2],
+    [['Equal', m, ['Set', 0], ['Set', 0]], 'True', 2],
+    [['NotEqual', m, ['Set', 0]], 'False', 2],
+    [['ApproxEqual', l, ['List', 0, 0]], 'True', 2],
+    [['IdenticallyEqual', m, ['Set', 0]], 'True', 2],
+    // The same expression on both sides, and lengths that differ.
+    [['Equal', l, l], 'True', 0],
+    [['Equal', infinite, ['List', 0]], 'False', 0],
+    [['Union', m, ['Set', 5]], ['Set', 0, 5], 2],
+    [['SetMinus', ['Set', 0, 5], l], ['Set', 5], 2],
+    [['SymmetricDifference', m, ['Set', 0, 5]], ['Set', 5], 2],
+    [['Count', ['Complement', m, ['Set', 0]]], 0, 2],
+    [['Count', ['CartesianProduct', m, ['Set', 5]]], 1, 2],
+    [['Count', ['PowerSet', m]], 2, 2],
+    [['Subset', m, ['Set', 0, 5]], 'True', 2],
+    [['SubsetEqual', ['Set', 0], m], 'True', 2],
+    [['Superset', ['Set', 0, 5], m], 'True', 2],
+    [['NotSuperset', ['Set', 0], m], 'True', 2],
+    [['StartsWith', l, ['List', 0]], 'True', 2],
+    [['EndsWith', l, ['List', 0]], 'True', 2],
+    [['ContainsSequence', l, ['List', 0, 0]], 'True', 2],
+    [['RangeOf', l, ['List', 0]], ['Range', 1, 1], 2],
+    // The operand of a lazy reader.
+    [['Sum', ['Union', l, ['Set', 5]]], 5, 2],
+    // An empty operand decides: no element is compared.
+    [['Intersection', 'EmptySet', infinite], 'EmptySet', 0],
+    [['SetMinus', 'EmptySet', m], 'EmptySet', 0],
+    [['Subset', 'EmptySet', infinite], 'True', 0],
+    [['Superset', infinite, 'EmptySet'], 'True', 0],
+    [['StartsWith', ['Append', l, 3], ['List']], 'True', 0],
+    [['SubsetEqual', 'EmptySet', evens], 'True', 0],
+    [['SupersetEqual', evens, 'EmptySet'], 'True', 0],
+    [['NotSupersetEqual', evens, 'EmptySet'], 'False', 0],
+    // The lengths decide.
+    [['Equal', l, ['List', 0]], 'False', 0],
+    [['NotEqual', ['Map', 'slowMod', ['List', 1, 4]], ['List', 1]], 'True', 0],
+    // A view in a tuple or in a dictionary.
+    [['Equal', ['Tuple', m, 1], ['Tuple', ['Set', 0], 1]], 'True', 2],
+    [['NotEqual', ['Tuple', l, 1], ['Tuple', ['List', 0, 0], 1]], 'False', 2],
+    [['Same', ['Tuple', l, 1], ['Tuple', ['List', 0, 0], 1]], 'True', 2],
+    [['Equal', dict(l), dict(['List', 0, 0])], 'True', 2],
+    [['Element', dict(['List', 0, 0]), ['List', dict(l)]], 'True', 2],
+    // The operands are one expression, or one of them has no elements.
+    [['Same', ['Tuple', infinite, 1], ['Tuple', infinite, 1]], 'True', 0],
+    [['Same', dict(infinite), dict(infinite)], 'True', 0],
+    [['Same', ['Tuple', infinite, 1], 5], 'False', 0],
+    [['IdenticallyEqual', infinite, infinite], 'True', 0],
+    // The number of components, or another component, decides.
+    [['Equal', ['Tuple', l, 1], ['Tuple', l, 1, 2]], 'False', 0],
+    [['Equal', ['Tuple', infinite, 1], ['Tuple', infinite, 2]], 'False', 0],
+    [['NotEqual', ['List', infinite, 1], ['List', infinite, 2]], 'True', 0],
+    [['Equal', ['Tuple', l, 1], ['Tuple', m, 2]], 'False', 0],
+    [['Equal', ['Tuple', l, 1], ['Tuple', zeros, 2]], 'False', 0],
+    [['NotEqual', ['Tuple', l, 1], ['Tuple', zeros, 2]], 'True', 0],
+    [
+      ['Equal', ['List', l, zeros], ['List', zeros, ['List', 0, 1]]],
+      'False',
+      0,
+    ],
+    [['Same', ['Tuple', infinite, 1], ['Tuple', infinite, 2]], 'False', 0],
+    // More elements than an operand is listed with by its own evaluation.
+    [
+      ['Count', ['Union', ['Map', 'slowMod', ['Range', 5, 300]], ['Set', 5]]],
+      3,
+      296,
+    ],
+  ] as [unknown, unknown, number][])('%j', async (json, expected, calls) => {
+    expect(await read(json)).toEqual([expected, calls]);
+  });
+
+  test('a symbol whose value is such a view', async () => {
+    const ce = compareEngine();
+    ce.assign('s', ce.box(l as never));
+    const x = ce.box(['Element', 0, 's']);
+    expect((await x.evaluateAsync()).json).toBe('True');
+  });
+
+  // A double and the rational it is nearest to are the same expression, not
+  // the same value.
+  test.each(['Same', 'IdenticallyEqual', 'Equal'])(
+    '%s of two views over a double and a rational',
+    async (op) => {
+      const ce = compareEngine();
+      ce.declare('slowZero', {
+        signature: '(number) -> integer',
+        evaluateAsync: async (_ops, { engine: e }) => e.Zero,
+      });
+      const tuple = (x: unknown) => [
+        'Tuple',
+        ['Map', 'slowZero', ['List', x]],
+        1,
+      ];
+      const double = ce.number(new MachineNumericValue(14 / 15));
+      const x = ce.box([
+        op,
+        tuple(double),
+        tuple(['Rational', 14, 15]),
+      ] as never);
+      expect((await x.evaluateAsync()).json).toBe('True');
+    }
+  );
+
+  test('a failed call after the match does not fail the search', async () => {
+    const view = ['Map', 'slowMod', ['List', 1, 4]];
+    expect((await read(['Element', 1, view]))[0]).toBe('True');
+    await expect(read(['Element', 7, view])).rejects.toThrow('refused');
+  });
+
+  // Under `.N()`, a comparison near a tie reads its operands again.
+  test('a numeric evaluation', async () => {
+    const thirds = ['Map', 'slowThird', ['List', 1, 2]];
+    const third = ['Rational', 1, 3];
+    // The second call gives the exact element.
+    expect(await read(['Element', third, thirds], true)).toEqual(['True', 2]);
+    // An exact number that is not 1/3 and has the same float.
+    const near = [
+      'Divide',
+      { num: `1${'0'.repeat(59)}3` },
+      { num: `3${'0'.repeat(60)}` },
+    ];
+    const numeric = async (json: unknown) => (await read(json, true))[0];
+    expect(await numeric(['Element', near, thirds])).toBe('False');
+    expect(await numeric(['NotElement', near, thirds])).toBe('True');
+    expect(
+      await read(['Equal', thirds, ['List', third, ['Rational', 2, 3]]], true)
+    ).toEqual(['True', 2]);
+  });
+
+  // The exact elements up to the limit do not hold the value: a match of the
+  // floats is not an answer.
+  test('a numeric search of a view longer than the limit', async () => {
+    const near = [
+      'Divide',
+      { num: `1${'0'.repeat(59)}3` },
+      { num: `3${'0'.repeat(60)}` },
+    ];
+    for (const op of ['Element', 'NotElement']) {
+      const ce = compareEngine();
+      ce.maxCollectionSize = 5;
+      const x = ce.box([
+        op,
+        near,
+        ['Map', 'slowThird', ['Range', 1, 20]],
+      ] as never);
+      expect(
+        (await x.evaluateAsync({ numericApproximation: true })).json
+      ).toEqual(x.json);
+    }
+  });
+
+  // An `Append` has no asynchronous walk, and an infinite view has no end.
+  const append = ['Append', m, 3];
+  test.each([
+    [['Element', 0, append]],
+    [['Equal', append, ['Set', 0, 3]]],
+    [['Intersection', append, ['Set', 0]]],
+    [['Count', ['Union', append, ['Set', 5]]]],
+    [['Contains', ['Union', append, ['Set', 5]], 0]],
+    [['IsEmpty', ['SetMinus', append, ['Set', 0, 3]]]],
+    [['ListFrom', ['Intersection', append, ['Set', 0]]]],
+    [['Element', 0, infinite]],
+    [['SetMinus', ['Set', 0, 5], infinite]],
+    [['Element', 4, evens]],
+    [['Subset', 'EmptySet', evens]],
+  ] as [unknown][])('%j stays unevaluated', async (json) => {
+    expect(await read(json)).toEqual([json, 0]);
+  });
+
+  test('a value outside the source of a filter', async () => {
+    expect(
+      await read(['Element', 0.5, ['Filter', 'Integers', 'slowEven']])
+    ).toEqual(['False', 0]);
+  });
+
+  test('two evaluations at the same time', async () => {
+    const ce = compareEngine();
+    const values = await Promise.all([
+      ce.box(['Equal', m, ['Set', 0]] as never).evaluateAsync(),
+      ce.box(['Union', l, ['Set', 5]] as never).evaluateAsync(),
+    ]);
+    expect(values.map((x) => x.json)).toEqual(['True', ['Set', 0, 5]]);
   });
 });
 
