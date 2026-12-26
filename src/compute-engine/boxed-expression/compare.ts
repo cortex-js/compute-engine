@@ -5353,9 +5353,10 @@ const activeNearPairs: [Expression, Expression][] = [];
  * When `x` and `y` are equal, the methods answer "equal" with no evaluation,
  * so that a pure `a` is always equal to `a.N()` (an impure one is compared by
  * its evaluated form, as the operators do). The operators can then give another
- * answer when an evaluation rounds in another order than `.N()`: at 60
- * digits, with `t := 1/3`, `0.1 · 2 · √7 · t` and `0.2 · √7 · t` have one
- * `.N()` value, but evaluate to two floats.
+ * answer when an evaluation rounds in another order than `.N()`. For a product
+ * this is rare, because the decimal of a root (`rootDigits()`) and the product
+ * with a fraction keep digits past the working precision: the value must be
+ * within that rounding error of the middle of two decimals.
  */
 function orderOfEvaluatedPair(
   a: Expression,

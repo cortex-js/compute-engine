@@ -202,12 +202,13 @@ const POWERS: [string, unknown, string, string][] = [
     '3.4967781089410910240474090159359727303518662015359e+165716624231',
   ],
   // A float exponent has no rounding error, but its size multiplies the
-  // error of the base.
+  // error of the base. A half-integer power is a root: it has four digits more
+  // than the precision (`rootDigits()`).
   [
     '(1/3)^123456789012345.5',
     ['Power', R(1, 3), 123456789012345.5],
-    '1.20192536486320256703117195e-58903858077231',
-    '1.201925364863202567031171949999789058276182271837e-58903858077231',
+    '1.201925364863202567031171949999789e-58903858077231',
+    '1.20192536486320256703117194999978905827618227183699494e-58903858077231',
   ],
 ];
 

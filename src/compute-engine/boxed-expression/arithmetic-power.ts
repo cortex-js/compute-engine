@@ -58,7 +58,10 @@ import {
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import { realExponentValue } from './imaginary-part.js';
-import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import {
+  bigPower,
+  ExactNumericValue,
+} from '../numeric-value/exact-numeric-value.js';
 import { complexPow } from '../numerics/numeric-complex.js';
 import { asFloat, hasFloatOperand } from './float-result.js';
 import { holdsKindValue } from './residue-class.js';
@@ -1902,7 +1905,7 @@ export function pow(
           apply(
             x,
             (x) => Math.pow(x, exp as number),
-            (x) => x.pow(exp as number, ce.precision),
+            (x) => bigPower(x, exp as number, ce.precision),
             (x) => x.pow(exp as number)
           ) ?? pow(x, exp, { numericApproximation: false })
         );
@@ -1912,7 +1915,7 @@ export function pow(
             x,
             exp,
             (x, exp) => Math.pow(x, exp),
-            (x, exp, prec) => x.pow(exp, prec),
+            (x, exp, prec) => bigPower(x, exp, prec),
             (x, exp) => x.pow(exp)
           ) ?? pow(x, exp, { numericApproximation: false })
         );
@@ -2577,10 +2580,14 @@ export function root(
           // degree (Root(2, 0.5)) falls back to the full-precision power.
           // (NU-P1-7)
           (a, b, bigPrec) => {
+            // The index 2 gives the digits of `Sqrt` (`rootDigits()`).
             const n = b.toNumber();
-            const result = Number.isInteger(n)
-              ? a.nthRoot(n, bigPrec)
-              : a.pow(b.pow(-1, bigPrec), bigPrec);
+            const result =
+              Math.abs(n) === 2
+                ? bigPower(a, 1 / n, bigPrec)
+                : Number.isInteger(n)
+                  ? a.nthRoot(n, bigPrec)
+                  : a.pow(b.pow(-1, bigPrec), bigPrec);
             if (isNegative && !isEven) return result.neg();
             return result;
           },

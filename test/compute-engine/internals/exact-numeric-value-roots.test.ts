@@ -14,7 +14,10 @@ afterAll(() => {
 function digitsAgree(got: string, ref: string): number {
   const norm = (s: string) => {
     // strip sign, decimal point, exponent, leading zeros
-    let t = s.replace(/^-/, '').replace(/[eE][+-]?\d+$/, '').replace('.', '');
+    let t = s
+      .replace(/^-/, '')
+      .replace(/[eE][+-]?\d+$/, '')
+      .replace('.', '');
     t = t.replace(/^0+/, '');
     return t;
   };
@@ -105,7 +108,46 @@ describe('rounding an exact numeric value with a radical', () => {
   const REF110 =
     '4.0414518843273803515640414635137021895332122588908881321302162853878437061205334198560077691002466765764609966';
 
-  test('(7/3)√3 at precision 100: exactly ~100 digits, all correct', () => {
+  // √18432 = 135.764501987817124684962117524131015542688|50003…: rounded to 46
+  // digits, it would be the middle of two decimals of 42 digits.
+  test('a root rounded twice has the correct last digit', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 42;
+    try {
+      const expected = '135.764501987817124684962117524131015542689';
+      expect(ce.box(['Sqrt', 18432]).N().toString()).toBe(expected);
+      ce.assign('f', ce.box({ num: '18432.0' }));
+      expect(ce.box(['Sqrt', 'f']).N().toString()).toBe(expected);
+    } finally {
+      BigDecimal.precision = savedPrecision;
+    }
+  });
+
+  // √(1 + 3·10⁻²⁰) = 1.00000000000000000001|4999999999999999999988…: ten more
+  // digits do not tell it from the middle of two decimals.
+  test('a root very near the middle of two decimals is rounded to its side', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 21;
+    try {
+      ce.assign('x', ce.box({ num: '1.00000000000000000003' }));
+      ce.assign('n', ce.box({ num: '2.0' }));
+      for (const root of [
+        ['Sqrt', 'x'],
+        ['Power', 'x', 0.5],
+        ['Root', 'x', 'n'],
+      ])
+        expect(
+          ce
+            .box(root as any)
+            .N()
+            .toString()
+        ).toBe('1.00000000000000000001');
+    } finally {
+      BigDecimal.precision = savedPrecision;
+    }
+  });
+
+  test('(7/3)√3 at precision 100: four guard digits, all correct', () => {
     const ce = new ComputeEngine();
     ce.precision = 100;
     try {
@@ -117,12 +159,13 @@ describe('rounding an exact numeric value with a radical', () => {
       assert(value);
       const s = value.toString();
       const sigDigits = s.replace(/[^0-9]/g, '').replace(/^0+/, '').length;
-      // Was ~199 digits with only ~103 correct.
-      expect(sigDigits).toBeLessThanOrEqual(100);
-      expect(digitsAgree(s, REF110)).toBeGreaterThanOrEqual(99);
+      // The unrounded product has ~200 digits, of which ~103 are correct. Four
+      // digits past the precision are kept, so that a product with this value
+      // does not depend on the order of its factors (CE-4361).
+      expect(sigDigits).toBeLessThanOrEqual(104);
+      expect(digitsAgree(s, REF110)).toBeGreaterThanOrEqual(103);
     } finally {
       BigDecimal.precision = savedPrecision;
     }
   });
-
 });

@@ -299,6 +299,164 @@ describe('EXACT COMPARISON METHODS', () => {
     ).toEqual(['False', 'True', 'False']);
   });
 
+  test('the operators and the methods agree for 0.1 · 2 · √7 · t and 0.2 · √7 · t at 60 digits (CE-4361)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 60;
+    ce.assign('t', ce.box(['Rational', 1, 3]));
+    const a = ce.box(['Multiply', 0.1, 2, ['Sqrt', 7], 't']);
+    const b = ce.box(['Multiply', 0.2, ['Sqrt', 7], 't']);
+    expect(a.isEqual(b)).toBe(true);
+    expect(ce.box(['Equal', a.json, b.json]).evaluate().symbol).toBe('True');
+    expect([a.isLess(b), a.isGreater(b)]).toEqual([false, false]);
+    expect(
+      ['Less', 'Greater'].map(
+        (op) => ce.box([op, a.json, b.json]).evaluate().symbol
+      )
+    ).toEqual(['False', 'False']);
+    // √7/15 = 0.176383420737639372700107716909284028380683945538830012024555|563…
+    for (const x of [a.evaluate(), b.evaluate(), a.N(), b.N()])
+      expect(x.toString().replace(/[_\s]/g, '')).toBe(
+        '0.176383420737639372700107716909284028380683945538830012024556'
+      );
+  });
+
+  // Rounded at the working precision, a radical or a fraction gives the product
+  // a last digit that depends on the order of the factors.
+  test.each([30, 60])(
+    'a float product has one value for each order of its factors, and its N() has the same value, at %d digits (CE-4361)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const equal = (a: MathJsonExpression, b: MathJsonExpression) =>
+        ce.box(['Equal', a, b]).evaluate().symbol === 'True' &&
+        ce.box(a).isEqual(ce.box(b)) === true;
+      ce.box([
+        'DefineFunction',
+        'g',
+        ['Function', ['Sqrt', 'x'], 'x'],
+      ]).evaluate();
+      const failures: string[] = [];
+      for (const [f, k, r, p, q] of [
+        [1.9, 4, 10, 9, 13],
+        [2.4, 7, 5, 12, 11],
+        [0.4, 7, 13, 4, 12],
+        [0.9, 2, 5, 6, 9],
+        [2.8, 7, 2, 12, 11],
+        [5.3, 3, 7, 7, 13],
+        [7.1, 9, 11, 5, 7],
+      ]) {
+        const root: MathJsonExpression = ['Sqrt', r];
+        const ratio: MathJsonExpression = ['Rational', p, q];
+        ce.assign('t', ce.box(ratio));
+        ce.assign('u', ce.box(['Multiply', k, root]));
+        const fk = Number((f * k).toFixed(1));
+        const products: [MathJsonExpression, MathJsonExpression][] = [
+          [
+            ['Multiply', f, k, root],
+            ['Multiply', fk, root],
+          ],
+          [
+            ['Multiply', f, k, root, 't'],
+            ['Multiply', fk, root, 't'],
+          ],
+          [
+            ['Multiply', f, 'u', 't'],
+            ['Multiply', fk, root, 't'],
+          ],
+          [
+            ['Multiply', f, ['List', 'u', 1.5]],
+            ['List', ['Multiply', fk, root], ['Multiply', f, 1.5]],
+          ],
+        ];
+        for (const [a, b] of products)
+          if (!equal(a, b)) failures.push(JSON.stringify([a, b]));
+        for (const x of [
+          ['Multiply', f, 't'],
+          ['Multiply', f, root],
+          ['Multiply', f, 'u', 't'],
+          ['Multiply', f, ['Complex', 1, 2], root],
+          ['Multiply', f, ['Abs', ['Negate', 'u']]],
+          ['Multiply', f, ['g', r]],
+          ['Divide', f, root],
+          ['Multiply', f, ['List', root, ratio]],
+          ['Multiply', root, ['List', f, ratio, root]],
+          ['Multiply', root, ['Range', 0.1, 1, 0.3]],
+          ['Multiply', f, ['Tuple', root, ratio]],
+          ['Multiply', root, ['Tuple', f, root]],
+          ['Multiply', f, root, ['Tuple', root, f]],
+          ['Multiply', f, ['List', ['List', root, 1], ['List', ratio, 2]]],
+        ] as MathJsonExpression[])
+          if (!equal(x, ['N', x])) failures.push(JSON.stringify(x));
+      }
+      expect(failures).toEqual([]);
+    }
+  );
+
+  // The root of a float has the digits of the root of the exact number.
+  test.each([21, 30, 50])(
+    'an exact root and the root of a float are one value at %d digits (CE-4361)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const evaluated = (x: MathJsonExpression) => ce.box(x).evaluate();
+      ce.assign('two', ce.box({ num: '2.0' }));
+      for (const k of [2, 3, 7, 18, 50]) {
+        ce.assign('f', ce.box({ num: `${k}.0` }));
+        expect(evaluated('f').isExact).toBe(false);
+        for (const root of [
+          ['Sqrt', 'f'],
+          ['Power', 'f', 0.5],
+          ['Root', 'f', { num: '2.0' }],
+          ['Root', 'f', 'two'],
+        ] as MathJsonExpression[]) {
+          expect(evaluated(['Subtract', ['Sqrt', k], root]).re).toBe(0);
+          expect(
+            evaluated(['Length', ['Unique', ['List', ['Sqrt', k], root]]]).re
+          ).toBe(1);
+        }
+      }
+      for (const k of [2, 3, 5, 7]) {
+        ce.assign('f', ce.box({ num: `${k}.0` }));
+        for (const n of [-3, -1, 1, 3, 5]) {
+          const exact: MathJsonExpression = ['Power', k, ['Rational', n, 2]];
+          const power: MathJsonExpression = ['Power', 'f', n / 2];
+          expect(ce.box(['Subtract', exact, power]).N().re).toBe(0);
+        }
+        ce.assign('z', ce.box(['Complex', { num: '1.0' }, k]));
+        const modulus: MathJsonExpression = ['Sqrt', 1 + k * k];
+        expect(evaluated(['Subtract', modulus, ['Abs', 'z']]).re).toBe(0);
+      }
+      // The root of a symbol is computed from the exact value of the symbol.
+      ce.assign('t', ce.box(['Rational', 5, 7]));
+      for (const root of [
+        ['Sqrt', 't'],
+        ['Power', 't', ['Rational', 3, 2]],
+      ] as MathJsonExpression[]) {
+        for (const f of [0.7, 1.3, 2.9, 6.1]) {
+          const x: MathJsonExpression = ['Multiply', f, root];
+          expect(evaluated(['Equal', x, ['N', x]]).symbol).toBe('True');
+        }
+      }
+      ce.assign('h', 0.5);
+      const half: MathJsonExpression = ['Sqrt', ['Rational', 1, 2]];
+      expect(evaluated(['Subtract', ['Sqrt', 'h'], half]).re).toBe(0);
+    }
+  );
+
+  test('a tuple keeps an exact fraction beside a float factor under N(), as a list does (CE-4361)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const cells: MathJsonExpression[] = [
+      ['Rational', 1, 3],
+      ['Rational', 1, 7],
+    ];
+    const point = ce.box(['Multiply', 6.3, ['Tuple', ...cells]]);
+    const list = ce.box(['Multiply', 6.3, ['List', ...cells]]);
+    expect(point.N().ops!.map((x) => x.re)).toEqual([2.1, 0.9]);
+    expect(list.N().ops!.map((x) => x.re)).toEqual([2.1, 0.9]);
+    expect(point.isEqual(point.N())).toBe(true);
+  });
+
   // The last digit of a float product depends on the order of its factors.
   test.each<[string, MathJsonExpression]>([
     ['floats and an integer', ['Multiply', 0.1, 0.7, 3]],

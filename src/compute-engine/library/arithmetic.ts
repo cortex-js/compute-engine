@@ -547,6 +547,7 @@ import type { NumericValue } from '../numeric-value/types.js';
 import {
   ExactNumericValue,
   doubleDigits,
+  isHalfInteger,
 } from '../numeric-value/exact-numeric-value.js';
 import {
   isNumber,
@@ -15582,6 +15583,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               expression.op2.isInteger === true &&
               (!isNumber(expression.op2) || expression.op2.isExact)
             ),
+          root: ([, n]) =>
+            isNumber(n) &&
+            !n.isComplex &&
+            isHalfInteger(n.bignumRe ?? new BigDecimal(n.re)),
         }
       ),
       // Defined as RealNumbers for all power in RealNumbers when base > 0;
@@ -15980,7 +15985,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           return root(x, n, {
             numericApproximation: shouldNumericize(numericApproximation, x, n),
           });
-        }
+        },
+        undefined,
+        { root: ([, n]) => isNumber(n) && !n.isComplex && Math.abs(n.re) === 2 }
       ),
     },
 
@@ -16609,7 +16616,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // symbolic part too — returning `rest` un-rooted dropped the radical
           // (e.g. √(4y) → 2y instead of 2√y, and Sqrt(y).N() → y instead of √y).
           return cSqrt.mul(rest.sqrt());
-        }
+        },
+        undefined,
+        { root: () => true }
       ),
       // evalDomain: Square root of a prime is irrational
       // https://proofwiki.org/wiki/Square_Root_of_Prime_is_Irrational
@@ -22655,15 +22664,15 @@ function mulEvaluatedOperands(
     // The cells that are not exact are those of `evaluated[i]`: the operand
     // is not evaluated again.
     let keptExactCells = false;
-    // At machine precision, a symbol that holds an exact number passes the
-    // number, so that it is folded as an exact literal is. `evaluate()` folds
-    // the exact value, so both evaluations give the same float: with `t := 1/3`,
-    // `6.3·t` was `2.1`, and `2.0999999999999996` under `.N()`.
-    const machine = !bignumPreferred(engine!);
+    // A symbol that holds an exact number passes the number, so that it is
+    // folded as an exact literal is. `evaluate()` folds the exact value, so
+    // both evaluations give the same float: with `t := 1/3`, the machine value
+    // of `6.3·t` is `2.1`, and the product with the rounded `t` is
+    // `2.0999999999999996`.
     const factors = ops.map((op, i) => {
       if (raw[i]) {
         const form = forms[i]!;
-        const held = machine && isSymbol(form) ? form.value : undefined;
+        const held = isSymbol(form) ? form.value : undefined;
         return held !== undefined &&
           isNumber(held) &&
           held.isExact &&

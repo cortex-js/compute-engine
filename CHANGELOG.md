@@ -2,6 +2,18 @@
 
 ### Behavior Changes
 
+- **Above machine precision, the numeric value of a root has four digits more than
+  the precision, and at least 25** (CE-4361). The root of an integer already had
+  25 digits at the default precision; it now has the four digits at a higher
+  precision too, and the root of a decimal (`sqrt(2.5)`, `2.5^0.5`), a half-integer
+  power (`5^(3/2)`) and the modulus of a complex number have them at every
+  precision. The digits are visible in the MathJSON of the value:
+  `["N", ["Sqrt", 2.5]]` was `{"num": "1.581138830084189666"}` and is now
+  `{"num": "1.581138830084189665999447"}`. The last digit of a result that uses
+  a root can change. The difference of an exact root and the root of the same
+  decimal is now 0: at the default precision, `sqrt(2) - sqrt(x)` with `x`
+  holding `2.0` was `1.689e-21`.
+
 - **An integral or an equation over an element of a list is computed when a loop
   index or a local variable gives the position of the element** (CE-4355), in a
   list or a function that a program gives as its result.
@@ -144,6 +156,23 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **Above machine precision, the last digit of a product of a decimal and a root
+  or a fraction no longer depends on the order of its factors, except in rare
+  cases** (CE-4361), so
+  `Equal`, `Less` and `Greater` agree with `isEqual()`, `isLess()` and
+  `isGreater()`. At 60 digits, with `t` holding `1/3`,
+  `0.1 * 2 * sqrt(7) * t == 0.2 * sqrt(7) * t` was `False` and is now `True`. At
+  30 digits, `0.7 * 6 * sqrt(5) == 4.2 * sqrt(5)` was `False` and is now `True`.
+  The cause was the number of digits of a root: see "Behavior Changes".
+  `N()` gives the same value as `evaluate()` for a product with a variable that
+  holds a fraction, or with the square root of that variable: at the default
+  precision, `N(0.3 * t)` was `0.0999999999999999999999` and is now `0.1`. The same applies to a point with a fraction, also at machine precision:
+  `N(6.3 * (1/3, 1/7))` was `(2.0999999999999996, 0.8999999999999999)` and is now
+  `(2.1, 0.9)`. Not fixed: the last digit of `N()` can differ from the one of
+  `evaluate()` when a function computes the root or the fraction, as in
+  `0.7 * cos(pi/6)`, and for the root of an expression, as in `0.7 * sqrt(3t)`.
+  This is now as frequent at a high precision as at the default precision.
 
 - **`Exp` is the exponential function where a variable is named `ExponentialE`, and
   a power of that variable is not a power of the constant** (CE-4339). With

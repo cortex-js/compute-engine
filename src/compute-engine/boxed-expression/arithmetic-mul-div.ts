@@ -5457,7 +5457,9 @@ function mulTuples(
     if (radical !== undefined && isExactGaussianRationalLiteral(c))
       return mulN(mul(radical.exact, c), ...radical.rest);
     const cv = numericApproximation
-      ? (exactScalar && isExactRationalLiteral(c)) || isExactTupleCompanion(c)
+      ? (exactScalar && isExactRationalLiteral(c)) ||
+        isKeptExactCell(c) ||
+        isExactTupleCompanion(c)
         ? c
         : c.N()
       : c.evaluate();
