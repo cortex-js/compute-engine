@@ -157,6 +157,16 @@
 
 ### Resolved Issues
 
+- **An integral in an `if` that is decided after the call reads the parameter that
+  has the name of its variable as the variable** (CE-4673). With
+  `function g(x) { let f = z => z + x; if q > 0 { integrate(f(x), (x, 0, 1)) } else { 0 } }`,
+  the value of `g(7)` once `q` is 1 was `15/2` and is now `1`, as when `q` is 1
+  before the call. In the same place, `limit(f(y), x, 3)` with another parameter `y`
+  had the same error. In such an `if`, when the operand of `limit`, `D` or `solve`
+  calls a function that is an argument, a name of the caller in that function is no
+  longer mixed with the variable: with
+  `function u(h) { if q > 0 { limit(h(1) * x, x, 2) } else { 0 } }` and
+  `function k(x) { u(z => z + x) }`, `k(7)` was `6` and is now `16`.
 - **`Solve` and `NSolve` no longer take a name in a function given as an argument
   for the unknown** (CE-4585). With `function g(f) { solve(f(x) == 3, x) }`,
   `g(z => z + x)` was `[3/2]`, the solution of `x + x = 3`, and is now `[3 - x]`:

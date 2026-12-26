@@ -98,6 +98,7 @@ import {
   callsImpureHostOperator,
   holdsComputedName,
   formulaSymbols,
+  withAppliedBodiesReadingVariables,
   withDecidedJuxtapositions,
 } from '../boxed-expression/utils.js';
 import {
@@ -13862,8 +13863,13 @@ volumes
               // callee is a parameter. Other names in the formula stay literal.
               {
                 const lifted = liftedHere();
+                const inlined = withAppliedBodiesReadingVariables(
+                  lifted,
+                  integrationVariableNames(ops)
+                );
+                if (inlined === undefined) return undefined;
                 const replaced = new Set<string>();
-                const applied = withParameterCalls(ce, lifted, replaced, true);
+                const applied = withParameterCalls(ce, inlined, replaced, true);
                 if (applied !== lifted)
                   return withOperandBindings(ce, applied, replaced, () =>
                     ce

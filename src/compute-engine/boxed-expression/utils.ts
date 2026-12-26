@@ -91,6 +91,7 @@ import {
   functionLiteralArity,
   functionLiteralParameterName,
   isFunctionLiteralParameter,
+  localFunctionSource,
   isRestParameter,
   literalBroadcastElements,
   literalMappedParameters,
@@ -118,6 +119,7 @@ import {
   calledParameterValue,
 } from './binders.js';
 import {
+  functionValueTemplateOf,
   isActivatedDefinition,
   isCallVariablesScope,
   savedVariable,
@@ -1588,6 +1590,77 @@ export function withBodiesReadingUnknowns(
   };
 }
 
+/**
+ * The formula `expr` of a calculus operator with the variables `names`, where
+ * each application of a function value that reads a variable is replaced by the
+ * body of the function. The variable is one of `names`, or the variable of an
+ * operator inside `expr` that holds the application.
+ *
+ * A call of a local function has this form when it is held after the function
+ * that declares the local has ended (`betaReduceLambda()`). The name in the body
+ * is the variable of the operator, but the evaluation of the application would
+ * read the variable of the function that has ended: with `x = 7` there,
+ * `Apply(z ↦ z + x, 1)` is 8, and the formula of `∫₀¹ f(1) dx` is `x + 1`. Only
+ * a function of `asLocalFunction()` is replaced: another one can be an argument,
+ * which reads its own `x`.
+ *
+ * `undefined` when such a body cannot be written in the formula (it has several
+ * statements, or it calls itself).
+ */
+export function withAppliedBodiesReadingVariables(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): Expression | undefined {
+  let found = 0;
+  const budget: InlineBudget = {
+    n: MAX_LAMBDA_INLINE,
+    avoid: new Set(names),
+    only: (call, variables) => {
+      const literal = appliedLiteral(call);
+      if (literal === undefined) return false;
+      if (localFunctionSource(literal) === undefined) return false;
+      if (!readsInOwnCode(literal, variables)) return false;
+      found += 1;
+      return true;
+    },
+  };
+  // An application in the body of another one can be replaced first, and the
+  // outer one only after it.
+  for (let current = expr; budget.n > 0;) {
+    found = 0;
+    const next = inlineLambdaApplications(current, budget);
+    if (found === 0) return next;
+    if (next === current) return undefined;
+    current = next;
+  }
+  return undefined;
+}
+
+/** True when the local function `literal` reads one of `names` outside the
+ * functions of other calls that it holds: in `z => h(z)`, the names of the
+ * argument `h` are names of the caller. */
+function readsInOwnCode(
+  literal: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  const visit = (e: Expression): boolean => {
+    if (![..._freeNames(e)].some((name) => names.has(name))) return false;
+    if (!isFunction(e)) return true;
+    if (names.has(e.operator)) return true;
+    if (e !== literal && isFunction(e, 'Function')) {
+      const body = e.op1.localScope;
+      if (
+        body &&
+        functionValueTemplateOf(body) !== undefined &&
+        localFunctionSource(e) === undefined
+      )
+        return false;
+    }
+    return e.ops.some(visit);
+  };
+  return visit(literal);
+}
+
 /** Whether `test` is true for a function expression in `expr`. A node that occurs
  * more than once is tested once. */
 function someCall(
@@ -2255,7 +2328,7 @@ type InlineBudget = {
   integrandParameter?: BoxedValueDefinition;
   avoid?: ReadonlySet<string>;
   variables?: ReadonlySet<string>;
-  only?: (call: Expression) => boolean;
+  only?: (call: Expression, variables: ReadonlySet<string>) => boolean;
   indexes?: ReadonlySet<string>;
   /** The whole expression whose calls are inlined. */
   root?: Expression;
@@ -2347,7 +2420,8 @@ export function inlineLambdaApplications(
       return inlineLambdaApplications(decided, budget, enclosing);
   }
 
-  if (budget.n > 0 && budget.only?.(expr) !== false) {
+  const keptNames = budget.variables ?? budget.avoid ?? EMPTY_NAME_SET;
+  if (budget.n > 0 && budget.only?.(expr, keptNames) !== false) {
     const reduced = betaReduceLambda(
       expr,
       enclosing,
@@ -2397,10 +2471,7 @@ export function inlineLambdaApplications(
       ? budget
       : {
           ...budget,
-          variables: new Set([
-            ...(budget.variables ?? budget.avoid ?? []),
-            ...variables,
-          ]),
+          variables: new Set([...keptNames, ...variables]),
         };
   const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
     ? ops.map((op, i) =>

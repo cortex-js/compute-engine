@@ -197,7 +197,9 @@ import {
   markFunctionLiteralParameter,
   markListReceivingParameter,
   copyListReceivingParameter,
+  asLocalFunction,
   isFunctionLiteralParameter,
+  localFunctionSource,
   markFunctionLiteralCaptures,
   mentionsQuantifiedVariable,
   restParameterIndex,
@@ -5619,7 +5621,7 @@ export function snapshotRunVariables(
   const runValue = (
     name: string,
     binding: BoxedDefinition | undefined,
-    over: (held: Expression) => Expression
+    over: (held: Expression, def: BoxedValueDefinition) => Expression
   ): Expression | undefined => {
     if (binding === undefined || !('value' in binding)) return undefined;
     const def = binding.value;
@@ -5651,7 +5653,7 @@ export function snapshotRunVariables(
     if (held === undefined) return undefined;
     if (!keepsActivation(held) && readsDefinition(held, name, def))
       return undefined;
-    return over(held);
+    return over(held, def);
   };
   // `held` with the variables `only.captured`, and the ones of the calls, the
   // blocks and the iterations that have ended, replaced in its functions.
@@ -5678,6 +5680,29 @@ export function snapshotRunVariables(
       byVariables.set(key, context);
     }
     return functionOverScope(held, context);
+  };
+  // True when `held`, the value of the variable `def`, is a function whose names
+  // are not the ones of the call that declares the variable.
+  const isOfAnotherCall = (
+    held: Expression,
+    def: BoxedValueDefinition | undefined
+  ): boolean =>
+    isArgumentFunction(held, def) ||
+    (def !== undefined &&
+      capturedActivationOf(held) !== undefined &&
+      !isMadeInCallOf(held, def, only?.scope ?? ce.context.lexicalScope));
+  // The value `held` of the variable `def` in a call that was not made. A
+  // function that is an argument of the call has the names of the caller, and
+  // none of them is the variable of a calculus operator around it.
+  const heldInCall = (
+    held: Expression,
+    def?: BoxedValueDefinition
+  ): Expression => {
+    if (isOfAnotherCall(held, def)) return overScope(held, NO_NAMES);
+    const next = overScope(held);
+    return def !== undefined && capturedActivationOf(held) !== undefined
+      ? asLocalFunction(next)
+      : next;
   };
   // `overScope()` with only the variables that hold a function replaced. In
   // the operand of a calculus operator, a name of a formula that is the variable
@@ -5721,7 +5746,7 @@ export function snapshotRunVariables(
   const formulaLiterals = new Set<Expression>();
   const current = (
     s: Expression & { symbol: string },
-    over: (held: Expression) => Expression
+    over: (held: Expression, def?: BoxedValueDefinition) => Expression
   ): Expression => {
     // The value of the name of a function keeps that function: it is not a
     // read of what the name holds now.
@@ -5787,7 +5812,10 @@ export function snapshotRunVariables(
   // `undefined` when the head is not a variable of the run.
   const headValue = (
     e: Expression & FunctionInterface,
-    over = overScope
+    over: (
+      held: Expression,
+      def?: BoxedValueDefinition
+    ) => Expression = heldInCall
   ): Expression | undefined => {
     if (only === undefined) {
       const constant = heldConstantValue(e);
@@ -5915,7 +5943,7 @@ export function snapshotRunVariables(
   ): Expression => {
     if (isSymbol(e)) {
       if (shadowed?.has(e.symbol)) return e;
-      const result = current(e, inCall ? overScope : (held) => held);
+      const result = current(e, inCall ? heldInCall : (held) => held);
       if (result === e || e.isCanonical || shadowed === undefined)
         return result;
       // A binder with no scope that could not be renamed would capture a name
@@ -6013,21 +6041,35 @@ export function snapshotRunVariables(
           ...(isCalculus ? formulaVariableNames(e.operator, e.ops) : []),
         ])
       : NO_NAMES;
-    // A solver holds raw calls. closeFormula inserts their functions before
-    // the operand walk reaches them. A name left in place by the formula
-    // belongs to the solver and must not cause it to rename the unknown.
-    const callerNames =
-      isCalculus && isSolverHead(e.operator)
-        ? new Map<Expression, ReadonlySet<string>>()
-        : undefined;
-    const over = (held: Expression): Expression => {
-      const next = overScope(held);
-      if (ownVariables.size === 0 || next === held) return next;
-      if (callerNames && isFunction(held, 'Function')) {
-        const local = overScope(
+    // The names of the caller in each function that `over` puts in place, which
+    // rename the variables of the operator.
+    const callerNames = isCalculus
+      ? new Map<Expression, ReadonlySet<string>>()
+      : undefined;
+    const over = (held: Expression, def?: BoxedValueDefinition): Expression => {
+      const next = heldInCall(held, def);
+      if (ownVariables.size === 0) return next;
+      if (isOfAnotherCall(held, def)) {
+        callerNames?.set(next, freeNamesOfArgument(next));
+        return next;
+      }
+      if (next === held || localFunctionSource(next) === held) return next;
+      // A solver holds raw calls, and so does another operator whose formula has
+      // the value of a parameter. closeFormula inserts their functions before
+      // the operand walk reaches them. A name left in place by the formula
+      // belongs to the operator and must not cause it to rename its variable.
+      const isLocal = localFunctionSource(next) !== undefined;
+      if (
+        callerNames &&
+        isFunction(e) &&
+        (isLocal || isSolverHead(e.operator)) &&
+        isFunction(held, 'Function')
+      ) {
+        const kept = overScope(
           held,
           new Set([...variablesAround, ...ownVariables])
         );
+        const local = isLocal ? asLocalFunction(kept) : kept;
         // In g(a) with f(z) = z + a, calling g(x) introduces x through a
         // formula. In g(x) with f(z) = z + x, the ordinary closure replaces
         // x. Only names free in both versions can belong to the caller.
@@ -6804,6 +6846,10 @@ function functionOverScope(
   if (!isFunction(value, 'Function') || !keepsActivation(value)) return value;
 
   done.set(value, undefined);
+  // A copy of a function that calls itself reads the function it was made from.
+  const source = localFunctionSource(value);
+  const isCopy = source !== undefined && !done.has(source);
+  if (isCopy) done.set(source, undefined);
   let result: Expression = value;
   // From the inside to the outside, as the scopes end.
   for (let s = value.op1.localScope?.parent; s; s = s.parent) {
@@ -6820,6 +6866,7 @@ function functionOverScope(
           formulas
         );
   }
+  if (isCopy) done.delete(source);
   done.set(value, result);
   return result;
 }
@@ -6990,7 +7037,12 @@ function closedOverVariables(
         readsFormula = true;
       }
     }
-    functionSubs.push([def, name, own, hasReferencedName(own, name)]);
+    functionSubs.push([
+      def,
+      name,
+      isMadeInCallOf(held, def, scope) ? asLocalFunction(own) : own,
+      hasReferencedName(own, name),
+    ]);
   }
   const subs = [...functionSubs, ...formulaSubs];
   if (subs.length === 0) return value;
@@ -8524,11 +8576,17 @@ function bindingKeyedSubs(
         isReadAtParameters(app, written) &&
         isTakenAtValue(written, capturing, shadowed)
       );
-    }
+    },
+    () => freeNamesOfSubs()
   );
   const renamedFrom = new Map<Expression, Expression>();
   const renamedNodes = new Set<Expression>();
   const closed = new Set<Expression>();
+  // Computed only when the walk reaches a binder or the formula of a calculus
+  // operator.
+  let free: ReadonlyArray<ReadonlySet<string>> | undefined;
+  const freeNamesOfSubs = () => (free ??= substituted.map(freeNamesOfSub));
+  let callerNames: Map<Expression, ReadonlySet<string>> | undefined;
   const visitBinder =
     avoidCapture === undefined
       ? undefined
@@ -8536,6 +8594,10 @@ function bindingKeyedSubs(
           node: Expression,
           shadowed: ReadonlySet<string> | undefined
         ): Expression | undefined => {
+          if (isFormulaHead(node.operator) && kept?.has(node) !== true)
+            callerNames ??= new Map(
+              freeNamesOfSubs().map((names, i) => [substituted[i][2], names])
+            );
           const closing = kept?.has(node)
             ? undefined
             : closeFormula(
@@ -8543,7 +8605,8 @@ function bindingKeyedSubs(
                 shadowed,
                 (sym) => symbolValue(sym, shadowed),
                 (app) => applicationValue(app, shadowed),
-                closed
+                closed,
+                callerNames
               );
           if (closing === 'captured') throw new UnavoidableCapture();
           if (numerical?.keepsVariable(node)) return undefined;
@@ -9725,6 +9788,70 @@ function parameterSubVisitors(subs: ReadonlyArray<ParameterSub>): {
   return { visitSymbol, visitApplication, symbolValue, applicationValue };
 }
 
+/** True when `value`, the value of the variable `def`, is the argument of a call
+ * and is a function, or a list, a tuple or a dictionary that holds one. */
+function isArgumentFunction(
+  value: Expression,
+  def: BoxedValueDefinition | undefined
+): boolean {
+  return isFunctionLiteralParameter(def) && holdsFunction(value);
+}
+
+/**
+ * True when `held`, the value of the local variable `def`, is a function that was
+ * made in the call that declares the variable: a local function, and not an
+ * argument with another name (`let f = h`) or a function that another call
+ * made. `scope` is the scope of the variable, or a scope inside it.
+ */
+function isMadeInCallOf(
+  held: Expression,
+  def: BoxedValueDefinition,
+  scope: Scope
+): boolean {
+  if (isFunctionLiteralParameter(def)) return false;
+  const made = capturedActivationOf(held);
+  if (made === undefined) return false;
+  let declaring: Scope | null | undefined = scope;
+  while (declaring && !holdsVariable(declaring, def))
+    declaring = declaring.parent;
+  return declaring ? callScopeOf(declaring) === callScopeOf(made) : false;
+}
+
+/** True when `def` is the definition of a variable of `scope`. */
+function holdsVariable(scope: Scope, def: BoxedValueDefinition): boolean {
+  for (const binding of scope.bindings.values())
+    if ('value' in binding && binding.value === def) return true;
+  return false;
+}
+
+/** The first scope, from `scope`, that is the frame of a call or that holds a
+ * parameter of a function, or `undefined`. */
+function callScopeOf(scope: Scope): Scope | undefined {
+  for (let s: Scope | null | undefined = scope; s; s = s.parent) {
+    if (callFrameBodyOf(s) !== undefined) return s;
+    for (const binding of s.bindings.values())
+      if ('value' in binding && isFunctionLiteralParameter(binding.value))
+        return s;
+  }
+  return undefined;
+}
+
+/** The free names of the function `value`, the argument of a call: names of the
+ * caller. A parameter of the function that made `value` is one, although the scope
+ * of the body holds its binding (`valueBinderNames()`). In a local function, such a
+ * name is the variable of a calculus operator that calls it
+ * (`docs/SCOPING-MODEL.md`, "The arguments of a call"), and must not rename it. */
+function freeNamesOfArgument(value: Expression): ReadonlySet<string> {
+  return freeNamesOf(value, true, false, undefined, valueBinderNames);
+}
+
+/** The free names of the value of `sub`. */
+function freeNamesOfSub([binding, , value]: ParameterSub): ReadonlySet<string> {
+  return isArgumentFunction(value, binding)
+    ? freeNamesOfArgument(value)
+    : freeNamesOf(value);
+}
+
 /**
  * The `visitBinder` hook of `bindingKeyedSubs` that makes the substitution
  * capture-avoiding, or `undefined` when no value has a free name.
@@ -9764,7 +9891,9 @@ function captureAvoidingBinderVisitor(
   subs: ReadonlyArray<ParameterSub>,
   binds: (node: Expression, names: readonly string[]) => readonly string[],
   kept?: ReadonlySet<Expression>,
-  isAtValue?: IsAtValue
+  isAtValue?: IsAtValue,
+  freeNamesOfSubs: () => ReadonlyArray<ReadonlySet<string>> = () =>
+    subs.map(freeNamesOfSub)
 ):
   | ((
       node: Expression,
@@ -9824,7 +9953,7 @@ function captureAvoidingBinderVisitor(
       point === undefined
     )
       return undefined;
-    free ??= subs.map(([, , value]) => freeNamesOf(value));
+    free ??= freeNamesOfSubs();
     // A sub that replaces the name `name` by the symbol `name` changes no
     // occurrence of the node, as `pointEntries()` (`boxed-function.ts`)
     // skips it: `(x ↦ Deferred(D(x^2, x)))(x)` keeps the held node.
@@ -10303,7 +10432,8 @@ type PointValuesOf = (
  *
  * `pointValuesOf`, when given, gives the values that the rewrite takes a
  * calculus node at: with `x` that holds `k`, the index of
- * `Sum(k·D(x^2, x), k = 1..2)` is renamed.
+ * `Sum(k·D(x^2, x), k = 1..2)` is renamed. `callerNames`, when given, gives the
+ * free names of some values.
  */
 export function renameBinderCapturingValues(
   node: Expression,
@@ -10311,7 +10441,8 @@ export function renameBinderCapturingValues(
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
   callValueAt?: (app: Expression) => Expression | undefined,
   readsFunctionBody = false,
-  pointValuesOf?: PointValuesOf
+  pointValuesOf?: PointValuesOf,
+  callerNames?: ReadonlyMap<Expression, ReadonlySet<string>>
 ): Expression | undefined {
   if (!isFunction(node)) return undefined;
   const bound =
@@ -10330,7 +10461,7 @@ export function renameBinderCapturingValues(
     if (value === undefined) return;
     let free = values.get(value);
     if (free === undefined) {
-      free = freeNamesOf(value);
+      free = callerNames?.get(value) ?? freeNamesOf(value);
       values.set(value, free);
     }
     for (const name of bound)
@@ -11370,7 +11501,8 @@ export function atCapturingPoint(
     valueAt,
     callValueAt,
     isLibraryOperator(node, 'Integrate'),
-    pointValuesOf
+    pointValuesOf,
+    callerNames
   );
   if (renamed === undefined) return undefined;
   keepPendingFormulas(node, renamed, copied);

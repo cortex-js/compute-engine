@@ -551,7 +551,11 @@ describe('a call under a binder of the name of a free symbol of the body', () =>
     ce.assign('gk', ce.parse('a \\mapsto a k x'));
     return ce;
   }
-  const INTEGRAL = ['Integrate', ['gk', ['Evaluate', 'k']], ['Limits', 'x', 0, 1]];
+  const INTEGRAL = [
+    'Integrate',
+    ['gk', ['Evaluate', 'k']],
+    ['Limits', 'x', 0, 1],
+  ];
   test.each([
     // ∫₀¹ 3·2·x dx
     ['R(3)', ['R', 3], 3],
@@ -815,9 +819,12 @@ describe('a function reached by an alias, a value or an argument', () => {
     const ce = engine();
     ce.assign('G', ce.parse('\\operatorname{g}(2)'));
     expect(
-      ce.box(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]]).evaluate().json
+      ce.box(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]]).evaluate()
+        .json
     ).toEqual(['Rational', 2, 3]);
-    expect(ce.box(['Limit', ['Evaluate', 'G'], 'x', 3] as never).evaluate().json).toEqual(18);
+    expect(
+      ce.box(['Limit', ['Evaluate', 'G'], 'x', 3] as never).evaluate().json
+    ).toEqual(18);
   });
 
   // The value of `G` is the call `g(2)`, not its value `2x²`. Taken for a
@@ -841,7 +848,11 @@ describe('a function reached by an alias, a value or an argument', () => {
       ['List', 2, -2],
     ],
     [
-      ['Solve', ['Equal', ['Evaluate', 'G'], 8], ['Element', 'x', ['Range', -3, 3]]],
+      [
+        'Solve',
+        ['Equal', ['Evaluate', 'G'], 8],
+        ['Element', 'x', ['Range', -3, 3]],
+      ],
       ['List', 2, -2],
     ],
   ])('a symbol whose value calls the function: %j', (input, expected) => {
@@ -901,7 +912,11 @@ describe('a function reached by an alias, a value or an argument', () => {
     ce.assign('G', ce.parse('\\operatorname{g}(2)'));
     expect(
       ce
-        .box(['Solve', ['Equal', ['Add', ['Evaluate', 'G'], 'x'], 3], 'x'] as never)
+        .box([
+          'Solve',
+          ['Equal', ['Add', ['Evaluate', 'G'], 'x'], 3],
+          'x',
+        ] as never)
         .evaluate().json
     ).toEqual(['List', 1, ['Rational', -3, 2]]);
   });
@@ -913,7 +928,11 @@ describe('a function reached by an alias, a value or an argument', () => {
     ce.assign('x', 5);
     expect(
       ce
-        .box(['Solve', ['Equal', ['Add', ['ReleaseHold', 'G'], 'x'], 3], 'x'] as never)
+        .box([
+          'Solve',
+          ['Equal', ['Add', ['ReleaseHold', 'G'], 'x'], 3],
+          'x',
+        ] as never)
         .evaluate().json
     ).toEqual(['List', 1, ['Rational', -3, 2]]);
   });
@@ -927,7 +946,11 @@ describe('a function reached by an alias, a value or an argument', () => {
     for (const operator of ['Solve', 'NSolve'])
       expect(
         ce
-          .box([operator, ['Equal', ['Add', ['ReleaseHold', ['Hold', ['hb', 1]]], 'x'], 4], 'x'] as never)
+          .box([
+            operator,
+            ['Equal', ['Add', ['ReleaseHold', ['Hold', ['hb', 1]]], 'x'], 4],
+            'x',
+          ] as never)
           .evaluate().operator
       ).toBe(operator);
     expect(
@@ -1291,11 +1314,11 @@ describe('CE-2794: a called function reads the variable through a formula', () =
   ce.assign('G', ce.parse('g(2)'));
 
   test.each(['g(2)', 'G'])('%s', (call) => {
-    expect(ce.box(['D', call === 'G' ? ['Evaluate', 'G'] : ce.parse(call), 'x']).evaluate().json).toEqual([
-      'Multiply',
-      4,
-      'x',
-    ]);
+    expect(
+      ce
+        .box(['D', call === 'G' ? ['Evaluate', 'G'] : ce.parse(call), 'x'])
+        .evaluate().json
+    ).toEqual(['Multiply', 4, 'x']);
     const operand = call === 'G' ? '\\operatorname{Evaluate}(G)' : call;
     expect(ce.parse(`\\int_0^1 ${operand}\\,dx`).evaluate().json).toEqual([
       'Rational',
@@ -1542,5 +1565,207 @@ g(mk(2))`,
         (ce) => ce.assign('q', 1)
       )
     ).toBe('[4]');
+  });
+});
+
+describe('CE-4673: an integral in an if that is decided after the call', () => {
+  // `q` gets its value before or after the call.
+  const values = (functions: string, call: string): string[] => {
+    const before = executeEpsil(
+      new ComputeEngine(),
+      `let q = 1\n${functions}\n${call}`
+    );
+    const ce = new ComputeEngine();
+    const after = executeEpsil(ce, `${functions}\n${call}`);
+    expect(after.value!.operator).toBe('If');
+    ce.assign('q', 1);
+    return [before.value!.toString(), after.value!.evaluate().toString()];
+  };
+  const both = (value: string) => [value, value];
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `function g(x) { let f = z => z + x; if q > 0 { integrate(f(x), (x, 0, 1)) } else { 0 } }
+g(7)`
+    );
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe('1');
+    expect(value!.N().re).toBeCloseTo(1, 10);
+  });
+
+  // The `x` that `f` reads is the variable of the integral.
+  test.each([
+    ['integrate(f(x), (x, 0, 1))', '1'],
+    ['integrate(f(1), (x, 0, 1))', '3/2'],
+    ['integrate(x => f(1), (x, 0, 1))', '3/2'],
+    ['integrate(f(1), x)', '63/2'],
+    ['integrate(f(1), (x, 0, f(1)))', '40'],
+    ['integrate(f(y), (x, 0, 1), (y, 0, 1))', '1'],
+    ['integrate(integrate(f(1), (x, 0, 1)), (y, 0, 1))', '3/2'],
+    ['integrate(sum(f(k), (k, 1, 3)), (x, 0, 1))', '15/2'],
+    ['integrate(y * limit(f(1), x, 2), (y, 0, 1))', '3/2'],
+    ['integrate(D(f(1) * x, x), (x, 0, 1))', '2'],
+    ['integrate(f(1), (y, 0, 1))', '8'],
+  ])('%s', (integral, value) => {
+    expect(
+      values(
+        `function g(x) { let f = z => z + x; if q > 0 { ${integral} } else { 0 } }`,
+        'g(7)'
+      )
+    ).toEqual(both(value));
+  });
+
+  test.each([
+    ['let k = z => z * x; let f = z => k(z) + x', 'f(1)', '1'],
+    ['let f = z => w => z + w * x', 'f(1)(2)', '2'],
+    ['let f = () => x^2', 'f()', '1/3'],
+  ])('%s', (functions, formula, value) => {
+    expect(
+      values(
+        `function g(x) { ${functions}; if q > 0 { integrate(${formula}, (x, 0, 1)) } else { 0 } }`,
+        'g(7)'
+      )
+    ).toEqual(both(value));
+  });
+
+  // The body has several statements, so the integral stays as it is written.
+  test('a function that cannot be written in the formula', () => {
+    const [before, after] = values(
+      `function g(x) { let f = z => if z > 5 { x } else { f(z + 1) }; if q > 0 { integrate(f(1), (x, 0, 1)) } else { 0 } }`,
+      'g(7)'
+    );
+    expect(after).toBe(before);
+    expect(after).toMatch(/^int_/);
+  });
+
+  // The `x` of a function that is an argument is a name of the caller.
+  test.each([
+    ['integrate(h(1) * x, (x, 0, 1))', '4', '1/2 * y + 1/2'],
+    ['integrate(h(x), (x, 0, 1))', '15/2', 'y + 1/2'],
+    ['limit(h(1) * x, x, 2)', '16', '2(y + 1)'],
+    ['D(h(1) * x^2, x)', '16x', '2x * (y + 1)'],
+    ['solve(h(x) == 3, x)', '[-4]', '[3 - y]'],
+  ])('%s with a function of the caller', (expr, at7, atY) => {
+    for (const body of [
+      `if q > 0 { ${expr} } else { 0 }`,
+      `let r = if q > 0 { ${expr} } else { 0 }; r`,
+    ]) {
+      const functions = `function u(h) { ${body} }
+function k(x) { u(z => z + x) }`;
+      expect(values(functions, 'k(7)')).toEqual(both(at7));
+      expect(values(functions, 'k(y)')).toEqual(both(atY));
+    }
+  });
+
+  test.each([
+    ['integrate(f(1) * x, (x, 0, 1))', '4'],
+    ['D(f(1) * x^2, x)', '16x'],
+    ['solve(f(x) == 3, x)', '[-4]'],
+  ])('%s with another name for a function of the caller', (expr, value) => {
+    expect(
+      values(
+        `function u(h) { let f = h; if q > 0 { ${expr} } else { 0 } }
+function k(x) { u(z => z + x) }`,
+        'k(7)'
+      )
+    ).toEqual(both(value));
+  });
+
+  test('a local function that calls a function of the caller', () => {
+    expect(
+      values(
+        `function u(h) { let f = z => h(z); if q > 0 { integrate(f(1) * x, (x, 0, 1)) } else { 0 } }
+function k(x) { u(z => z + x) }`,
+        'k(7)'
+      )
+    ).toEqual(both('4'));
+  });
+
+  const later = (program: string): string => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, program);
+    expect(value!.operator).toBe('If');
+    ce.assign('q', 1);
+    return value!.evaluate().toString();
+  };
+
+  // `u` makes the argument `z => z + x` and calls the function that receives it,
+  // so the scope of `x` is around the integral. The parameter that receives it can
+  // have the name of a variable of the integral.
+  test.each([
+    ['h', 'let f = h', '(x, 0, 1)', '4'],
+    ['h', 'let f = z => h(z)', '(x, 0, 1)', '4'],
+    ['h', 'let f = h', 'x', '196'],
+    ['x', 'let f = x', '(x, 0, 1)', '4'],
+    ['x', 'let f = z => x(z)', '(x, 0, 1)', '4'],
+    ['y', 'let f = y', '(x, 0, 1), (y, 0, 1)', '4'],
+  ])(
+    'an argument %s of a local function: %s, %s',
+    (parameter, local, limits, value) => {
+      expect(
+        later(`function u(x) { let v = ${parameter} => { ${local}; if q > 0 { integrate(f(1) * x, ${limits}) } else { 0 } }; v(z => z + x) }
+u(7)`)
+      ).toBe(value);
+    }
+  );
+
+  test.each([
+    ['() => if q > 0 { integrate(f(1), (x, 0, 1)) } else { 0 }', 'v()', '3/2'],
+    ['a => if q > 0 { integrate(f(1), (x, 0, 1)) } else { 0 }', 'v(2)', '3/2'],
+    ['a => if q > 0 { integrate(f(a), (x, 0, 1)) } else { 0 }', 'v(2)', '5/2'],
+  ])('a local function around the integral: %s', (literal, call, value) => {
+    expect(
+      values(
+        `function g(x) { let f = z => z + x; let v = ${literal}; ${call} }`,
+        'g(7)'
+      )
+    ).toEqual(both(value));
+  });
+
+  // The `x` of a function that another call made is the one of that call.
+  test.each([
+    ['let make = () => { let x = 5; z => z + x }; let f = make()', '6'],
+    ['let make = a => { let x = a; z => z + x }; let f = make(5)', '6'],
+  ])('a function that a local function made: %s', (locals, value) => {
+    expect(
+      values(
+        `function g(x) { ${locals}; if q > 0 { integrate(f(1), (x, 0, 1)) } else { 0 } }`,
+        'g(7)'
+      )
+    ).toEqual(both(value));
+  });
+
+  // The same function is a local function in `f(1)` and an argument in `k(1)`.
+  test('a local function that is also an argument', () => {
+    expect(
+      later(`function g(x) { let f = z => z + x; let v = h => { let k = h; if q > 0 { integrate(f(1) * x, (x, 0, 1)) + integrate(k(1) * x, (x, 0, 1)) } else { 0 } }; v(f) }
+g(7)`)
+    ).toBe('29/6');
+  });
+
+  // The operand has the value of another parameter.
+  test.each([
+    ['integrate(f(y), (x, 0, 1))', '3/2'],
+    ['integrate(y * f(1), (x, 0, 1))', '3/2'],
+    ['limit(f(y), x, 3)', '4'],
+    ['D(f(y) * x, x)', '15'],
+    ['solve(f(y) == 5, x)', '[4]'],
+  ])('%s with another parameter', (expr, value) => {
+    expect(
+      values(
+        `function g(x, y) { let f = z => z + x; if q > 0 { ${expr} } else { 0 } }`,
+        'g(7, 1)'
+      )
+    ).toEqual(both(value));
+  });
+
+  test('a function of the caller in a tuple', () => {
+    expect(
+      later(`function u(h) { let r = if q > 0 { limit(h[1](1) * x, x, 2) } else { 0 }; r }
+function k(x) { u((z => z + x, 3)) }
+k(7)`)
+    ).toBe('16');
   });
 });
