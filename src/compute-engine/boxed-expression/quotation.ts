@@ -322,13 +322,15 @@ function callsItsLiterals(head: string, ops: readonly Expression[]): boolean {
 }
 
 /** The parts of a block that hold the function literal of a local function:
- * `let f = z => z*p`, `f = z => z*p` and `function f(z) { z*p }`. */
+ * `let f = z => z*p`, `f = z => z*p` and `function f(z) { z*p }`, and the
+ * dictionary that holds one in a field: `{f: z => z*p}`. */
 const HOLDS_LOCAL_FUNCTION: ReadonlySet<string> = new Set([
   'Block',
   'Declare',
   'Assign',
   'DefineFunction',
   'KeyValuePair',
+  'Dictionary',
   'Typed',
 ]);
 
@@ -343,7 +345,8 @@ const HOLDS_LOCAL_FUNCTION: ReadonlySet<string> = new Set([
  *   `map(j => j*t, xs)` (`CALLS_ITS_LITERALS`);
  * - the literal that is the body of another one, `j => (i => i*j*t)`;
  * - the literal of a function that a block declares or assigns, or a statement of
- *   a block.
+ *   a block;
+ * - the literal that is a value of a dictionary, `{f: z => z*t}`.
  */
 function isFormulaLiteral(node: Expression, part: Expression): part is Call {
   if (!isFunction(part, 'Function') || part.isCanonical) return false;
@@ -1720,6 +1723,64 @@ function markParameterRead(symbol: Expression): Expression {
   return copy;
 }
 
+/** Whether `value` is a function, or a list, a tuple or a dictionary that holds
+ * one. A function in an operation (the integrand of an `Integrate`) is a part of
+ * a formula and does not count. */
+export function holdsFunction(value: Expression): boolean {
+  return heldValues(value).some(
+    (x) => x.operator === 'Function' || x.type.matches('function')
+  );
+}
+
+/** The values that the lists, the tuples and the dictionaries of `value` hold, at
+ * any depth, or `value` itself when it is not one of these. */
+function heldValues(value: Expression): readonly Expression[] {
+  const result: Expression[] = [];
+  const seen = new Set<Expression>();
+  const pending = [value];
+  for (let x = pending.pop(); x; x = pending.pop()) {
+    if (seen.has(x)) continue;
+    seen.add(x);
+    // One at a time: a list can have more elements than a call can have
+    // arguments.
+    if (isDictionary(x)) for (const op of x.values) pending.push(op);
+    else if (
+      isFunction(x) &&
+      (x.operator === 'List' || x.operator === 'Tuple') &&
+      !x._isLiteralData()
+    )
+      for (const op of x.ops) pending.push(op);
+    else result.push(x);
+  }
+  return result;
+}
+
+// Lazy reference to break a circular dependency: the walks of the free names are
+// in `function-utils.ts` and `utils.ts`, which import this module.
+let _namesOfCaller: (value: Expression) => ReadonlySet<string>;
+/** @internal */
+export function _setNamesOfCaller(fn: typeof _namesOfCaller): void {
+  _namesOfCaller = fn;
+}
+
+/** Whether `value`, the value of a parameter, holds a function and has one of
+ * the variables `variables` of a calculus operator as a free name, also in the
+ * body of a function that it names or calls and in the value of a name that it
+ * reads. The parameter of `x => x^2` is not
+ * a free name. Such a value is not a formula: its names are names of the caller, not the variables, so it is not
+ * put in the formula. With `g(p) = limit(p[1](3)*j, j, 2)`, the value of
+ * `g([z => z*j])` is `6j`. */
+export function isFunctionOfCaller(
+  value: Expression,
+  variables: ReadonlySet<string>
+): boolean {
+  if (variables.size === 0 || !holdsFunction(value)) return false;
+  return heldValues(value).some((x) => {
+    const names = _namesOfCaller(x);
+    return [...variables].some((name) => names.has(name));
+  });
+}
+
 /** Mark `copy`, a copy of `node`, as a path to the read of a parameter when
  * `node` is one. */
 export function carryParameterPath(node: Expression, copy: Expression): void {
@@ -1818,10 +1879,11 @@ function rawBlockLocals(node: Call): Set<string> {
 }
 
 /** The parts of a block that hold formulas or names, each with the locals of the
- * block that are in scope in it. */
+ * block that are in scope in it, or the values of a dictionary, which has no
+ * local (`dictionaryParts()`). */
 type BlockParts = {
   parts: readonly { part: Expression; names: ReadonlySet<string> }[];
-  /** The block with its parts replaced by `parts`, in the same order. */
+  /** The node with its parts replaced by `parts`, in the same order. */
   rebuild: (parts: readonly Expression[]) => Expression;
 };
 
@@ -1912,6 +1974,51 @@ function blockParts(node: Expression): BlockParts | undefined {
       let i = 0;
       return rebuild(() => replaced[i++]);
     },
+  };
+}
+
+/** The operators of an entry of a dictionary, a key and its value. */
+const DICTIONARY_ENTRIES: ReadonlySet<string> = new Set([
+  'KeyValuePair',
+  'Tuple',
+  'Pair',
+]);
+
+/**
+ * The parts of the dictionary call `node`: the value of each entry, and the
+ * operand of a spread; `undefined` for any other node. A key is not a name of
+ * the formula, also when it is written as a symbol: in
+ * `Dictionary(KeyValuePair(p, p))`, only the second `p` can be a parameter or
+ * an index.
+ */
+function dictionaryParts(node: Expression): BlockParts | undefined {
+  if (!isFunction(node, 'Dictionary')) return undefined;
+  // Only a dictionary with a spread reads the definition of `Dictionary`, so
+  // only that one can be a call of a function of the program.
+  if (
+    node.ops.some((op) => isFunction(op, 'Spread')) &&
+    !isLibraryOperator(node)
+  )
+    return undefined;
+  const isEntry = (op: Expression): op is Call =>
+    isFunction(op) && op.nops === 2 && DICTIONARY_ENTRIES.has(op.operator);
+  const rebuild = (x: Call, ops: readonly Expression[]): Expression => {
+    const result = rebuildRaw(x, ops);
+    if (ops.some((op) => parameterPaths.has(op))) parameterPaths.add(result);
+    return result;
+  };
+  return {
+    parts: node.ops.map((op) => ({
+      part: isEntry(op) ? op.op2 : op,
+      names: NO_NAMES,
+    })),
+    rebuild: (replaced) =>
+      rebuild(
+        node,
+        node.ops.map((op, i) =>
+          isEntry(op) ? rebuild(op, [op.op1, replaced[i]]) : replaced[i]
+        )
+      ),
   };
 }
 
@@ -2026,13 +2133,14 @@ function namesInOperand(
  * are the names that `node` binds and that are in scope in `part`. A part is
  * an operand, or an operand of a clause: the bounds of an index are outside
  * its scope, so in `Sum(b, (p, 1, p))`, the last `p` is not the index. The parts
- * of a block are those of `blockParts()`.
+ * of a block are those of `blockParts()`, and those of a dictionary are its
+ * values (`dictionaryParts()`).
  */
 function mapScopedOperands(
   node: Call,
   visit: (part: Expression, names: ReadonlySet<string>) => Expression
 ): readonly Expression[] {
-  const block = blockParts(node);
+  const block = blockParts(node) ?? dictionaryParts(node);
   if (block) {
     const result = block.rebuild(
       block.parts.map(({ part, names }) => visit(part, names))
@@ -2864,6 +2972,7 @@ export function spliceNestedFormulas(
           return undefined;
         const value = valueOf(symbol);
         if (!value || isFunction(value, 'Function')) return undefined;
+        if (isFunctionOfCaller(value, all)) return undefined;
         const isList = lists && isFunction(value, 'List');
         if (!isList && !value.has([...all])) return undefined;
         // An index around the operator that `renameCapturingIndexes()` did not
@@ -3209,6 +3318,16 @@ function substituteIndices(
     const first = x.ops[start];
     if (isSymbol(first) && values.has(first.symbol)) return undefined;
   } else {
+    const dictionary = dictionaryParts(x);
+    if (dictionary) {
+      const parts: Expression[] = [];
+      for (const { part } of dictionary.parts) {
+        const value = substituteIndices(part, values);
+        if (value === undefined) return undefined;
+        parts.push(value);
+      }
+      return dictionary.rebuild(parts);
+    }
     if (quotationOperator(x) !== undefined || x.operator === 'Apply')
       return undefined;
     const binders = declaredBinders(x);
@@ -3478,7 +3597,7 @@ export function requestComputedNames(
     if (quotationOperator(node) !== undefined) return node;
     const binders = declaredBinders(node);
     if (binders) return { bound, binders };
-    const block = blockParts(node);
+    const block = blockParts(node) ?? dictionaryParts(node);
     if (block) return { bound, block };
     if (isSingleStatementBlock(node)) return { bound };
     // The statements of a block. The names that they assign are bound names.
@@ -3542,7 +3661,8 @@ export function requestComputedNames(
   type BoundIn = (i: number) => ReadonlySet<string>;
   type Frame = {
     node: Expression & FunctionInterface;
-    // The operands to visit: those of the node, or the parts of a block.
+    // The operands to visit: those of the node, or the parts of a block or of a
+    // dictionary.
     ops: readonly Expression[];
     block?: BlockParts;
     boundIn: BoundIn;
@@ -3632,7 +3752,10 @@ export function requestComputedNames(
         bound: frame.boundIn(i),
         boundIn: frame.clause(i),
         entered,
-        inLiteral: entered || frame.inLiteral || frame.block !== undefined,
+        inLiteral:
+          entered ||
+          frame.inLiteral ||
+          (frame.block !== undefined && frame.node.operator === 'Block'),
       };
       continue;
     }

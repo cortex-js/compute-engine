@@ -19,6 +19,8 @@ import {
   quotationRequests,
   solverDomain,
   spliceNestedFormulas,
+  holdsFunction,
+  isFunctionOfCaller,
   renameCapturingIndexes,
   solverVariables,
   unscopedFormulaVariables,
@@ -8749,26 +8751,6 @@ function readsVariableValue(
   return inBodyScope(ce, literal, () => visit(literal));
 }
 
-/** Whether `value` is a function, or a list, a tuple or a dictionary that holds
- * one. A function in an operation (the integrand of an `Integrate`) is a part of
- * a formula and does not count. */
-export function holdsFunction(value: Expression): boolean {
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): boolean => {
-    if (seen.has(e)) return false;
-    seen.add(e);
-    if (isDictionary(e)) return e.values.some(visit);
-    if (e.operator === 'Function' || e.type.matches('function')) return true;
-    return (
-      isFunction(e) &&
-      (e.operator === 'List' || e.operator === 'Tuple') &&
-      !e._isLiteralData() &&
-      e.ops.some(visit)
-    );
-  };
-  return visit(value);
-}
-
 /** Whether `value` is or holds an object or an array, whose content a later
  * statement can change, or a lazy collection or a function in a list, a tuple
  * or a dictionary. */
@@ -10356,6 +10338,7 @@ function closeFormula(
       const value = valueOf(param);
       if (!value || ![...variables].some((name) => value.has(name)))
         return request;
+      if (isFunctionOfCaller(value, variables)) return request;
       changed = true;
       return value;
     };

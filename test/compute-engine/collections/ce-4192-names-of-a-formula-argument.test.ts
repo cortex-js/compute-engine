@@ -905,6 +905,197 @@ function printed(source: string): string[] {
   return lines;
 }
 
+describe('CE-4743: a record in the operand of a calculus operator', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      'function g(p) { limit(({a: p}).a*j, j, 2) }\nprint(g(j))'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['4']);
+  });
+
+  test.each([
+    ['limit(j => { let u = {a: p}; u.a*j }, 2)', 'j', '4'],
+    ['[limit(j => { let u = {a: p}; u.a*j }, 2) for i in 1..1]', 'j', '[4]'],
+    ['limit(({"a": p})["a"]*j, j, 2)', 'j', '4'],
+    ['limit(({b: {a: p}}).b.a*j, j, 2)', 'j', '4'],
+    ['limit(({a: 1, ...{a: p}}).a*j, j, 2)', 'j', '4'],
+    ['integrate(({a: p}).a*j, (j, 0, 1))', 'j', '1/3'],
+    ['solve(({a: p}).a*j == 4, j)', 'j', '[2,-2]'],
+    ['limit(({a: symbol("{p}")}).a^2, x, 3)', '"x"', '9'],
+    // The value has no name of the operand.
+    ['limit(({a: p}).a*j, j, 2)', '5', '10'],
+    ['D(({a: p}).a*j, j)', 't', 't'],
+    // A field with the name of the parameter, or of an index.
+    ['limit(({p: 3}).p*p*j, j, 2)', 'j', '12'],
+    ['limit(({p: p}).p*j, j, 2)', 'j', '4'],
+    ['limit(sum(({x: p}).x*t, (x, 1, 2)), t, 3)', 't*x', '18x'],
+    ['limit(sum(({x: x}).x*p*t, (x, 1, 2)), t, 3)', 't*x', '27x'],
+    // A local with the name of a name of the argument.
+    ['limit(j => { let u = {a: p}; u.a*j }, 2)', 'u*j', '4u'],
+    // A function in a field.
+    ['limit((({f: z => z*p}).f)(3)*j, j, 2)', 'j', '12'],
+    ['limit((({f: z => z*p}).f)(3)*j, j, 2)', 'j*z', '12z'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('an index in a field of a sum that is written out', () => {
+    expect(
+      run('limit(sum(({k: k}).k*symbol("x{k}")^2, (k, 1, 3)), x2, 5)')
+    ).toBe('"x1"^2 + 3 * "x3"^2 + 50');
+  });
+
+  // The names of an argument that holds a function are names of the caller.
+  test.each([
+    ['[limit(p.f(3)*j*k, j, 2) for k in 1..2]', '{f: z => z*j}', '[6j,12j]'],
+    ['[limit((p.f)(3)*j*k, j, 2) for k in 1..2]', '{f: z => z*j}', '[6j,12j]'],
+    ['[limit(p[1](3)*j*k, j, 2) for k in 1..2]', '[z => z*j]', '[6j,12j]'],
+    ['[limit(({a: p}).a(3)*j*k, j, 2) for k in 1..2]', 'z => z*j', '[6j,12j]'],
+    ['limit(p[1](3)*j, j, 2)', '[z => z*j]', '6j'],
+    ['limit((p.f)(3)*j, j, 2)', '{f: z => z*2}', '12'],
+    [
+      '[limit((({b: p}).b.f)(3)*j*k, j, 2) for k in 1..2]',
+      '{f: z => z*j}',
+      '[6j,12j]',
+    ],
+    // The name is the variable of an operator around the one that reads it.
+    [
+      '[limit(limit(p.f(3)*j*k, j, 2), k, 5) for i in 1..1]',
+      '{f: z => z*k}',
+      '[30k]',
+    ],
+    ['limit(limit(p[1](3)*j*k, j, 2), k, 5)', '[z => z*k]', '30k'],
+    [
+      '[limit(({b: limit(p.a*k, k, 3)}).b*j, j, 2) for i in 1..1]',
+      '{a: j, f: z => z*2}',
+      '[6j]',
+    ],
+    // The parameter of the function is not a name of the caller.
+    ['integrate(p[1](x), (x, 0, 1))', '[x => x^2]', '1/3'],
+    ['limit(p[1](x)/x, x, 0)', '[x => sin(x)]', '1'],
+    ['D(p.a*x^2, x)', '{a: 3, f: x => x^2}', '6x'],
+    ['solve(p.a*x == 6, x)', '{a: 3, f: x => x^2}', '[2]'],
+    // A local of the function is not a name of the caller either.
+    ['limit(p.a*y, y, 2)', '{a: 3, f: x => { let y = x; y*2 }}', '6'],
+  ])('%s with the function %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('the value of a function of the caller has no variable of the operator', () => {
+    const call = (body: string, argument = '{f: z => z*j}') => {
+      const { value } = executeEpsil(
+        new ComputeEngine(),
+        [
+          'function k2(z) { z*j }',
+          `function g(p) { ${body} }`,
+          `g(${argument})`,
+        ].join('\n')
+      );
+      return value!;
+    };
+    const at5 = (body: string, argument?: string) =>
+      call(body, argument).subs({ j: 5 }).evaluate().toString();
+    expect(at5('limit(p.f(3)*j, j, 2)')).toBe('30');
+    expect(at5('limit((p.f)(3)*j, j, 2)')).toBe('30');
+    // The name is in the body of a function that the argument names or calls.
+    const again = (body: string, argument: string) =>
+      call(body, argument).evaluate().toString();
+    expect(again('limit((p.f)(3)*j, j, 2)', '{f: k2}')).toBe('6j');
+    expect(again('limit((p.f)(3)*j, j, 2)', '{f: z => k2(z)}')).toBe('6j');
+    expect(again('integrate((p.f)(3)*j, (j, 0, 1))', '{f: k2}')).toBe(
+      '3/2 * j'
+    );
+    // The name is the variable of a derivative, whose value reads it.
+    expect(at5('limit((p.f)(3)*j, j, 2)', '{f: z => D(z*j^2, j)}')).toBe('60');
+  });
+
+  // The name is the value of a parameter or a local of the function that made
+  // the argument.
+  test.each([
+    ['({b: p}).b.f', 'g({f: z => z*q})', '3/2 * j'],
+    ['p.f', 'g({f: z => z*q})', '3/2 * j'],
+    ['p[1]', 'g([z => z*q])', '3/2 * j'],
+    ['({b: p}).b.f', 'let c = 2q; g({f: z => z*c})', '3j'],
+  ])('(%s)(3) with %s', (callee, body, expected) => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      [
+        `function g(p) { integrate((${callee})(3)*j, (j, 0, 1)) }`,
+        `function m(q) { ${body} }`,
+        'm(j)',
+      ].join('\n')
+    );
+    expect(value!.evaluate().toString()).toBe(expected);
+  });
+
+  // In MathJSON, the key of an entry can be a symbol, and the entry a tuple.
+  test.each([
+    ['KeyValuePair', 'a', 'a', 'j', '4'],
+    ['KeyValuePair', 'p', 'p', 'j', '4'],
+    ['KeyValuePair', 'j', 'j', 'j', '4'],
+    ['Tuple', 'p', 'p', 'j', '4'],
+    ['Pair', 'p', 'p', 'j', '4'],
+  ])('an entry %s with the key %s', (head, key, name, argument, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr([
+        'Function',
+        [
+          'Limit',
+          [
+            'Multiply',
+            ['At', ['Dictionary', [head, key, 'p']], { str: name }],
+            'j',
+          ],
+          'j',
+          2,
+        ],
+        'p',
+      ])
+    );
+    expect(ce.expr(['g', argument]).evaluate().toString()).toBe(expected);
+  });
+
+  test('a key that is a symbol with the name of an index', () => {
+    const ce = new ComputeEngine();
+    const field = [
+      'At',
+      ['Dictionary', ['KeyValuePair', 'x', 'x']],
+      { str: 'x' },
+    ];
+    ce.assign(
+      'g',
+      ce.expr([
+        'Function',
+        [
+          'Limit',
+          ['Sum', ['Multiply', field, 'p', 'j'], ['Limits', 'x', 1, 2]],
+          'j',
+          2,
+        ],
+        'p',
+      ] as any)
+    );
+    expect(
+      ce
+        .expr(['g', ['Multiply', 'j', 'x']])
+        .evaluate()
+        .toString()
+    ).toBe('12x');
+  });
+});
+
 describe('CE-4427: the function given to an operator or another literal, in a calculus operator', () => {
   test('the witness', () => {
     expect(

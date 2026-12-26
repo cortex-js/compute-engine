@@ -117,6 +117,20 @@
 
 ### Resolved Issues
 
+- **A `limit`, a derivative, an integral, a series or a `solve` reads the
+  argument of the function around it in its variable, also in a field of a
+  written record** (CE-4743). With
+  `function g(p) { limit(({a: p}).a*j, j, 2) }`, `g(j)` was `2j` and is now 4,
+  as with `limit(p*j, j, 2)`. The derivative of a field of a written record
+  still stays unevaluated (CE-5097): with `D(({a: p}).a*j, j)`, `g(j)` was `j`, which is wrong, and is now
+  `j + j * D(Field({"a" -> j}, "a"), j)`. In the other direction, the names of a
+  list or a record that holds a function are names of the caller, not the
+  variable: with `function h(p) { limit(p[1](3)*j, j, 2) }`, `h([z => z*j])` was
+  12 and is now `6j`. This applies to the whole record, so with
+  `limit(p.a*j, j, 2)`, the argument `{a: j, f: z => z*2}` gave 4 and now gives a
+  value equal to `2j`. Not fixed: a member call in the operand, as in
+  `limit(({h: z => z*p}).h(3)*j, j, 2)`, still gives `6j` for the argument `j`
+  (CE-5105).
 - **`nIntegrate`, `nLimit` and `nd` read a `map`, a `filter` or a comprehension
   with the local variables of the function that made it** (CE-4741), also in a
   returned list and when a global variable has the same name. With `let w = 7`,
@@ -1291,8 +1305,8 @@
   `6t` and is now 12. A local does not capture a name of the argument: with
   `function f(p) { limit(j => { let u = 3; u*p*j }, 2) }`, `f(u*j)` is `12u`.
   Not fixed: a function that the literal declares, as in
-  `limit(j => { let h = z => z*p; h(j) }, 2)` (CE-4427), a record that holds the
-  argument (CE-4743), and `nIntegrate`, `nLimit` and `nd` of such a literal
+  `limit(j => { let h = z => z*p; h(j) }, 2)` (CE-4427), and
+  `nIntegrate`, `nLimit` and `nd` of such a literal
   (CE-4198).
 - **`nIntegrate`, `nLimit` and `nd` in a function no longer read a variable of
   the caller as their own variable when the argument is a `map`, a `filter` or a

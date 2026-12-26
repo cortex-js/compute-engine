@@ -43,7 +43,9 @@ import {
   _setFunctionWithReachableNames,
   _setMemberLiterals,
   _setRenameBinder,
+  namesReadThroughValues,
 } from './utils.js';
+import { _setNamesOfCaller } from './quotation.js';
 import { memberImplementationLiterals } from '../engine-protocols.js';
 import { _setProvisionalRepair } from './provisional-application.js';
 
@@ -73,6 +75,7 @@ _setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);
 _setProvisionalRepair(repairProvisionalDependents);
 _setFreeNames(namesReadIn);
+_setNamesOfCaller(namesReadThroughValues);
 _setFunctionWithReachableNames(functionWithReachableNames);
 _setMemberLiterals(memberImplementationLiterals);
 _setRenameBinder((node, names, values = []) =>

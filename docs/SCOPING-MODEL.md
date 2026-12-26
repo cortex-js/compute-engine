@@ -233,7 +233,10 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   the parameter: with `f(p, q) = nIntegrate(t => p, 0, 1)`, `f(q*t, 3)` is `NaN`.
 - An argument that is a function, or a list, a tuple or a dictionary that holds
   one, is not a formula. Its free names are names of the caller: with `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in
-  `f(t => t + x)` is not the variable.
+  `f(t => t + x)` is not the variable. A symbolic operator does not put such a
+  value in its formula when the value has a free name that is its variable
+  (`isFunctionOfCaller()`, `boxed-expression/quotation.ts`): with
+  `f(p) = limit(p[1](3)*x, x, 2)`, `f([t => t*x])` is `6x`.
 
 **When the substitution runs.** During the call, a parameter reads its value
 from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
@@ -268,7 +271,9 @@ literal that another literal returns, and the literal of a function that a block
 declares or assigns (`isFormulaLiteral()`, same file). The statements of a
 block are a part of the formula too (`blockParts()`, same file), and a local of
 the block gets another name in the same way: with
-`g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `12u`. The value of a
+`g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `12u`. The values of a
+written dictionary are parts of the formula, and its keys are not names of it
+(`dictionaryParts()`, same file). The value of a
 written `evaluate(...)` is put in the formula before that. The names that the value
 of a parameter or of a local gives to it are names of the caller too
 (`prepareFormulaRequest()`, same file): with
@@ -346,8 +351,11 @@ caller), CE-4769 (a written `evaluate` in an applied literal in a numerical
 operand), CE-4771 (a written `evaluate` that calls a local function),
 CE-4775 (a written `evaluate` that reads a local of a block), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
-function in one operand), CE-4743 (a record in the operand of a symbolic
-operator), CE-4753 (a list argument in a written list), CE-4911
+function in one operand), CE-5099 (a `{dict: …}` of MathJSON in the operand),
+CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a function
+literal in a written list or tuple), CE-5105 (a member call), CE-5107 (a function of
+the caller in a returned list, or called by its name), CE-4753 (a list argument in
+a written list), CE-4911
 (a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
 its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
 an integral at a list, in a written list or a called function inside another

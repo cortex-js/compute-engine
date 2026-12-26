@@ -36,6 +36,7 @@ import {
   insertedSyntax,
   parameterFormula,
   isComputedNameCall,
+  isFunctionOfCaller,
   formulaNameRequest,
   formulaOrder,
   formulaReadNames,
@@ -464,6 +465,7 @@ function* formulaParts(
       const arg = requestOperand(call, symbol);
       const value = arg.value;
       if (!value || isFunction(value, 'Function')) continue;
+      if (isFunctionOfCaller(value, variables)) continue;
       // Insert even scalar coefficients before a surrounding Hold can
       // capture the result. A list independent of the variable stays
       // paired with the point by the canonical evaluation path
@@ -532,7 +534,15 @@ function* formulaParts(
             request,
             symbol.engine.symbol(symbol.symbol, { canonical: false })
           );
-        else parameters.set(request, yield* storedFormula(call, symbol));
+        else {
+          const value = yield* storedFormula(call, symbol);
+          parameters.set(
+            request,
+            isFunctionOfCaller(value, names)
+              ? requestOperand(call, symbol)
+              : value
+          );
+        }
       }
       args[0] = quotationRequests(
         args[0],

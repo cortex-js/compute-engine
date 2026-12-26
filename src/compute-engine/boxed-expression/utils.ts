@@ -1886,6 +1886,29 @@ export function namesReadByCalledFunctions(
   return names;
 }
 
+/** The names that `expr` reads (`namesReadIn()`, `function-utils.ts`), with those
+ * of the functions that it calls and those of the values of these names, at any
+ * depth: with `q` a parameter of value `j`, `z => z*q` reads `q` and `j`. */
+export function namesReadThroughValues(expr: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending = [expr];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (seen.has(node)) continue;
+    seen.add(node);
+    // A function made in a call that is no longer reached from here holds its
+    // variables by name: their values are put in it.
+    const reachable = _functionWithReachableNames(node) ?? node;
+    const free = _freeNames(reachable, (symbol) => {
+      const def = valueDefinitionOfOccurrence(symbol);
+      if (def && !def.isConstant && def.value) pending.push(def.value);
+    });
+    for (const name of free) names.add(name);
+    for (const name of namesReadByCalledFunctions(reachable)) names.add(name);
+  }
+  return names;
+}
+
 /**
  * `expr` with the calls of user functions inlined, when the body of a called
  * function reads a free symbol with one of the `names`, the variables of a
