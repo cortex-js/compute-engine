@@ -331,7 +331,16 @@ that the literal binds or assigns, and except below a pattern of a `match`. Such
 formula (`openWaitingRequests()`, same file), except when the operand has a known
 effect or reads a name that the formula assigns, and where the `evaluate` asks for a
 name or a unit or is an argument of a `hold` function: with
-`g(p) = limit((j => j*t*evaluate(p + j))(3), t, 2)`, `g(t)` is 30, as with `p + j`. A
+`g(p) = limit((j => j*t*evaluate(p + j))(3), t, 2)`, `g(t)` is 30, as with `p + j`.
+The other names of the operand keep an `evaluate` (`withRequestedNames()`, same
+file): with `a = t`, `D((j => t*evaluate(a + j))(3), t)` is `2t + 3`. A name below a
+binder, a calculus operator, a block or a branch does not (CE-5283). An `evaluate`
+in the formula of an operator inside another one is a request of the outer operator
+too, which reads its value in the variables of both: with
+`h(p) = limit(limit(u*t*evaluate(p), u, 3), t, 2)`, `h(t)` is 12. When it reads a
+name that is bound between the two operators (`namesBoundBelow()`, same file), or
+the variable of the outer one, its operand takes its place in the same way: with
+`k = 9`, `limit(sum(limit(u*t*evaluate(k), u, 3), (k, 1, 2)), t, 2)` is 18. A
 parameter that the formula assigns is not read as a formula. A parameter or a
 local of the body can have a name of the formula too: with
 `g(p) = { let r = k => D(D(k*u*t*p, u), t); r(3) }`, `g(k*t)` is `6k*t`. The
@@ -403,8 +412,7 @@ calls), CE-5227 (the same name in a function that a written `evaluate` calls), C
 (the same name in a `findRoot` that runs after the call), CE-5231 (a `solve` that
 runs after the call, with a function that reads its unknown), CE-5145 (a double integral
 in a list, with the outer variable in an argument that is an inner bound), CE-4925 (`factor` and
-`partialFraction` of two names with one spelling), CE-4765 (a written
-`evaluate` in a calculus operator inside another one), CE-4769 (a written
+`partialFraction` of two names with one spelling), CE-4769 (a written
 `evaluate` in an applied literal in a numerical operand),
 CE-4775 (a written `evaluate` that reads a local of a block), CE-5119 (a written
 `evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-5121 (a written

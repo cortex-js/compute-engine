@@ -36,6 +36,7 @@ import {
   requestIndexes,
   formulaBinder,
   formulaBody,
+  formulaBoundNames,
   insertedCopy,
   insertedSyntax,
   parameterFormula,
@@ -216,7 +217,8 @@ function noteInserted(
  * the program writes in a formula gives the symbol too.
  *
  * `inserted` receives each value that is put below the root of the formula and
- * that has a name of the caller, for `renameCapturingIndexes()`.
+ * that has a name of the caller, for `renameCapturingIndexes()`. `ops` holds the
+ * operands as written of `call`, when `body` is its formula.
  */
 function* syntaxRequests(
   body: Expression,
@@ -224,9 +226,12 @@ function* syntaxRequests(
   call?: Expression,
   parameters?: Map<Expression, Expression>,
   inserted?: InsertedValues,
-  indexes?: ReadonlySet<string>
+  ops?: readonly Expression[]
 ): Requests<Expression> {
-  const walk = quotationRequests(body, mode, undefined, call !== undefined);
+  const indexes = call && ops && requestIndexes(call.operator, ops);
+  const variables =
+    call && (ops ? formulaBoundNames(call.operator, ops) : new Set<string>());
+  const walk = quotationRequests(body, mode, undefined, variables);
   let step = walk.next();
   while (!step.done) {
     if (parameters && isParameterRequest(step.value)) {
@@ -516,7 +521,7 @@ function* formulaParts(
       call,
       parameters,
       inserted,
-      requestIndexes(call.operator, ops)
+      ops
     );
   const finish = function* (): Requests<Expression> {
     const names = formulaReadNames(call.operator, args);
@@ -557,7 +562,7 @@ function* formulaParts(
         args[0],
         'construct',
         (request) => parameters.get(request) ?? request,
-        true
+        formulaBoundNames(call.operator, args)
       ).next().value as Expression;
     }
     args[0] = spliceNestedFormulas(

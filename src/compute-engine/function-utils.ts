@@ -8,6 +8,7 @@ import {
   parameterFormula,
   isParameterRead,
   requestedParameters,
+  formulaBoundNames,
   formulaReadNames,
   formulaVariableNames,
   captureFormulaRequest,
@@ -11244,8 +11245,12 @@ function closeFormula(
       changed = true;
       return value;
     };
-    const body = quotationRequests(opened, 'construct', insert, true).next()
-      .value as Expression;
+    const body = quotationRequests(
+      opened,
+      'construct',
+      insert,
+      variables
+    ).next().value as Expression;
     const rest = template.raw.slice(1);
     const spliced = spliceNestedFormulas(head, [body, ...rest], nestedValue);
     if (changed || spliced !== body) {
@@ -11336,8 +11341,12 @@ function closeFormula(
     // The name supplies the formula, as a request does.
     formula = keepRequest(formula);
   } else if (bind) {
-    formula = quotationRequests(formula, 'construct', keepRequest, true).next()
-      .value as Expression;
+    formula = quotationRequests(
+      formula,
+      'construct',
+      keepRequest,
+      formulaBoundNames(head, node.ops)
+    ).next().value as Expression;
     formula = rewriteWithBinders(
       formula,
       (sym) => sym,

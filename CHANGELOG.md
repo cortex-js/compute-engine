@@ -421,6 +421,17 @@
   index. Not fixed: a function with an effect, such as a `print`, that is called
   with the index (CE-5121), and a list or a record that holds both a function and
   a formula in the index (CE-5125).
+- **A written `evaluate(...)` in a calculus operator that is inside another one
+  gives its value to both operators** (CE-4765). With
+  `function g(p) { D(sum(limit(u*t*evaluate(p), u, 2), (x, 1, 2)), t) }`,
+  `g(t*x)` was `6t + 6t` and is now `8t * x`. With
+  `function h(p) { limit(limit(u*t*evaluate(p), u, 3), t, 2) }`, `h(t)` had no
+  value and is now 12. The same applies to a variable of the program: with
+  `let a = t`, `D(limit(u*t*evaluate(a), u, 3), t)` was `3t + 3t` and is now `6t`.
+  In a function literal, `D((j => t*evaluate(a + j))(4), t)` was `a + 4` and is
+  now `2t + 4`. Not fixed: an outer operator that is `nIntegrate`, `nLimit` or
+  `ND`, and in a function literal, an `a` that is below a `sum`, a calculus
+  operator or an `if` in the `evaluate`.
 - **A written `evaluate(...)` that reads the parameter of a function literal and
   an argument of the function around it gives the right limit, derivative or
   integral** (CE-4767). With
