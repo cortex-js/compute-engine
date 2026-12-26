@@ -730,10 +730,13 @@ describe('CE-4603: A COMPARISON OF A COLLECTION WITH AN EFFECT', () => {
     // The other operand, and an operand on each side.
     ['[1, 2, 3] == map(t, 1..3)', '(True, 3)'],
     ['map(t, 1..2) == map(k => t(k) - 2, 1..2)', '(True, 4)'],
-    // The other operand is evaluated before the elements.
+    // Another list is evaluated before the elements that have the effect.
     ['map(t, 1..2) == [n + 1, n + 2]', '(True, 2)'],
     ['map(t, 1..3) < [n + 2, n + 2, n + 2]', '([True,False,False], 3)'],
-    ['map(t, 1..3) < n + 2', '([True,False,False], 3)'],
+    // A number is evaluated at its turn, after the list that is written before it
+    // (CE-4719).
+    ['map(t, 1..3) < n + 2', '([True,True,True], 3)'],
+    ['map(t, 1..3) == n', '([False,False,True], 3)'],
     // Every element is computed, also when a length or a cell decides.
     ['map(t, 1..3) == [1, 2]', '(False, 3)'],
     ['map(t, 1..3) == [5, 2, 3]', '(False, 3)'],
