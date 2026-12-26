@@ -1169,3 +1169,303 @@ test('GCD of many operands is linear in their number', () => {
   // examined all the later ones.
   expect(time(1600)).toBeLessThan(60 * time(200));
 });
+
+// A function whose body has one statement puts the argument in the body. With
+// two statements, the parameter holds the float of the argument, and an
+// operation reads the argument that the call recorded.
+describe('a list or a dictionary computed from a parameter (CE-4468)', () => {
+  const block = (body: MathJsonExpression): MathJsonExpression => [
+    'Block',
+    ['Declare', 'q'],
+    ['Assign', 'q', 1],
+    body,
+  ];
+  const literal = (
+    body: MathJsonExpression,
+    ...params: string[]
+  ): MathJsonExpression => ['Function', body, ...params];
+  const MERSENNE: MathJsonExpression = ['Subtract', ['Power', 2, 61], 1];
+  const MATRIX: MathJsonExpression = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const modulus = (p: MathJsonExpression): MathJsonExpression => [
+    'Dictionary',
+    ['Tuple', "'modulus'", p],
+  ];
+  const kTimes = (p: MathJsonExpression): MathJsonExpression =>
+    literal(['Floor', ['Multiply', 'k', p]], 'k');
+  const TWICE: MathJsonExpression = ['Element', 'k', ['Range', 1, 2]];
+
+  test.each([
+    // The witnesses
+    [
+      'Floor, beside Missing',
+      (p) => ['Floor', p],
+      ['List', BELOW_25, 'Missing'],
+      '[24,"Missing"]',
+    ],
+    [
+      'Join',
+      (p) => ['Floor', ['Join', p, ['List', 1]]],
+      ['List', BELOW_25],
+      '[24,1]',
+    ],
+    [
+      'Filter',
+      (p) => ['Floor', ['Filter', p, literal(['Greater', 'x', 2], 'x')]],
+      ['List', BELOW_25],
+      '[24]',
+    ],
+    [
+      'Comprehension',
+      (p) => ['Comprehension', ['Floor', p], TWICE],
+      ['List', BELOW_25],
+      '[[24],[24]]',
+    ],
+    ['Map', (p) => ['Map', kTimes(p), ['List', 1, 2]], BELOW_25, '[24,49]'],
+    ['MatrixRank', (p) => ['MatrixRank', MATRIX, modulus(p)], MERSENNE, '2'],
+    // The dictionary is the argument
+    [
+      'MatrixRank with its options in a parameter',
+      (p) => ['MatrixRank', MATRIX, p],
+      modulus(MERSENNE),
+      '2',
+    ],
+    // The filter keeps the exact element and not its float
+    [
+      'Filter that reads the exact element',
+      (p) => ['Floor', ['Filter', p, literal(['Less', 'x', 25], 'x')]],
+      ['List', BELOW_25, 3],
+      '[24,3]',
+    ],
+    [
+      'Map in a Map',
+      (p) => [
+        'Map',
+        literal(
+          [
+            'Map',
+            literal(['Floor', ['Multiply', 'j', 'k', p]], 'j'),
+            ['List', 1, 2],
+          ],
+          'k'
+        ),
+        ['List', 1, 2],
+      ],
+      BELOW_25,
+      '[[24,49],[49,99]]',
+    ],
+    [
+      'Floor of a Comprehension',
+      (p) => ['Floor', ['Comprehension', ['Multiply', 'k', p], TWICE]],
+      BELOW_25,
+      '[24,49]',
+    ],
+    ['Take', (p) => ['Floor', ['Take', p, 1]], ['List', BELOW_25, 1], '[24]'],
+    [
+      'Map of a power with small exponents',
+      (p) => [
+        'Map',
+        literal(['Floor', ['Power', p, 'k']], 'k'),
+        ['List', 1, 2],
+      ],
+      BELOW_25,
+      '[24,624]',
+    ],
+    [
+      'Map of a power of a number',
+      (p) => [
+        'Map',
+        literal(['Floor', ['Multiply', p, ['Power', 10, 'k']]], 'k'),
+        ['List', 0, 1, 2],
+      ],
+      BELOW_25,
+      '[24,249,2499]',
+    ],
+    [
+      'Comprehension of a power with small exponents',
+      (p) => ['Comprehension', ['Floor', ['Power', p, 'k']], TWICE],
+      BELOW_25,
+      '[24,624]',
+    ],
+  ] as [string, Operation, MathJsonExpression, string][])(
+    '%s',
+    async (_name, op, argument, expected) => {
+      const apply = (body: MathJsonExpression): MathJsonExpression => [
+        'Apply',
+        literal(body, 'p'),
+        argument,
+      ];
+      const n = (e: MathJsonExpression) =>
+        new ComputeEngine().box(e).N().toString();
+      const nAsync = async (e: MathJsonExpression) =>
+        (
+          await new ComputeEngine()
+            .box(e)
+            .evaluateAsync({ numericApproximation: true })
+        ).toString();
+      expect({
+        direct: n(op(argument)),
+        one: n(apply(op('p'))),
+        two: n(apply(block(op('p')))),
+        oneAsync: await nAsync(apply(op('p'))),
+        twoAsync: await nAsync(apply(block(op('p')))),
+      }).toEqual({
+        direct: expected,
+        one: expected,
+        two: expected,
+        oneAsync: expected,
+        twoAsync: expected,
+      });
+    }
+  );
+
+  test('a parameter in a dictionary is not read by its name in the callee', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'h',
+      ce.box(literal(block(['MatrixRank', MATRIX, 'p']), 'p', 'm'))
+    );
+    ce.assign('k', ce.box(literal(block(['h', modulus('m'), 7]), 'm')));
+    expect(ce.box(['k', MERSENNE]).N().toString()).toBe('2');
+  });
+
+  // The exact value of `z ↦ 4z(1 − z)` has two times as many digits at each
+  // step: 40 steps from an exact 1/3 do not end.
+  test('an iteration keeps the float of its argument', () => {
+    const ce = new ComputeEngine();
+    const step = literal(['Multiply', 4, 'z', ['Subtract', 1, 'z']], 'z');
+    ce.assign(
+      'f',
+      ce.box(
+        literal(
+          block(['Map', 'Floor', ['Take', ['Iterate', step, 'p'], 40]]),
+          'p'
+        )
+      )
+    );
+    const value = ce.box(['f', R(1, 3)]).N();
+    expect([...value.each()].map((x) => x.toString())).toEqual(
+      Array(40).fill('0')
+    );
+  });
+
+  // An exact read of these values takes from ten seconds to minutes.
+  test.each([
+    [
+      'a power whose exponent is the element',
+      ['Map', literal(['Floor', ['Power', 'p', 'k']], 'k'), ['Range', 1, 2000]],
+    ],
+    [
+      'a comprehension of functions with a power of their argument',
+      [
+        'Comprehension',
+        literal(['Floor', ['Power', 'p', 'k']], 'k'),
+        ['Element', 'j', ['List', 1, 2]],
+      ],
+    ],
+    [
+      'a mean of the elements of a Map',
+      [
+        'Map',
+        literal(
+          [
+            'Floor',
+            [
+              'Add',
+              'p',
+              [
+                'Mean',
+                [
+                  'Apply',
+                  literal(
+                    [
+                      'Map',
+                      literal(['Divide', 1, ['Add', 'j', 'z']], 'j'),
+                      ['Range', 1, 3000],
+                    ],
+                    'z'
+                  ),
+                  'p',
+                ],
+              ],
+            ],
+          ],
+          'k'
+        ),
+        ['List', 1],
+      ],
+    ],
+  ] as [string, MathJsonExpression][])(
+    'the float of the argument is kept in %s',
+    (_name, body) => {
+      const ce = new ComputeEngine();
+      ce.assign('f', ce.box(literal(block(body), 'p')));
+      const value = JSON.stringify(ce.box(['f', BELOW_25]).N().json);
+      expect(value).toContain('{"num":"25.0"}');
+    }
+  );
+
+  test('a name that a function binds can be the name of another parameter', () => {
+    const ce = new ComputeEngine();
+    const keep = literal(['Greater', 'x', 2], 'x');
+    ce.assign(
+      'f',
+      ce.box(literal(block(['Floor', ['Filter', 'p', keep]]), 'p', 'x'))
+    );
+    expect(
+      ce
+        .box(['f', ['List', BELOW_25], R(1, 3)])
+        .N()
+        .toString()
+    ).toBe('[24]');
+  });
+
+  test('a dictionary that a recursion computes does not grow without a limit', () => {
+    const ce = new ComputeEngine();
+    const at: MathJsonExpression = ['At', 'd', "'x'"];
+    ce.assign(
+      'r',
+      ce.box(
+        literal(
+          [
+            'If',
+            ['LessEqual', 'n', 0],
+            ['Floor', at],
+            [
+              'r',
+              ['Subtract', 'n', 1],
+              ['Dictionary', ['Tuple', "'x'", ['Multiply', at, at]]],
+            ],
+          ],
+          'n',
+          'd'
+        )
+      )
+    );
+    const start: MathJsonExpression = ['Dictionary', ['Tuple', "'x'", R(1, 3)]];
+    expect(ce.box(['r', 40, start]).N().toString()).toBe('0');
+  });
+
+  // `Missing − 1` is `Missing`: the recursion does not reach its base case.
+  test('a recursion over Missing stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'fac',
+      ce.box(
+        literal(
+          [
+            'If',
+            ['LessEqual', 'n', 0],
+            1,
+            ['Multiply', 'n', ['fac', ['Subtract', 'n', 1]]],
+          ],
+          'n'
+        )
+      )
+    );
+    expect(ce.box(['fac', 'Missing']).evaluate().json).toEqual([
+      'fac',
+      'Missing',
+    ]);
+    expect(ce.box(['fac', 'Missing']).N().json).toEqual(['fac', 'Missing']);
+  });
+});

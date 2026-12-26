@@ -302,10 +302,12 @@ import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import {
   boundValueIsExactSource,
   isExactRealLiteral,
+  visitWithoutIteration,
 } from './boxed-expression/constraint-subject.js';
-import { JUMP_FUNCTIONS } from './jump-functions.js';
+import { appliesJumpFunction, JUMP_FUNCTIONS } from './jump-functions.js';
 import {
   exactArgumentSourceOf,
+  exactArgumentValueOf,
   hasExactSourceEntries,
   setExactArgumentSource,
 } from './boxed-expression/exact-argument-source.js';
@@ -3696,12 +3698,19 @@ export function recordsWrittenArguments(
   );
 }
 
+/** The symbols that are their own value and are not declared as constants. A
+ * recorded argument can hold them (`[1/3, Missing]`). A recursion over
+ * `Missing` is still symbolic for `containsFreeSymbol()`: `Missing − 1` is
+ * `Missing`, so it never reaches its base case. */
+const UNIT_VALUES: ReadonlySet<string> = new Set(['Nothing', 'Missing']);
+
 /**
  * True when `expr` reads a symbol that is not a constant: a variable, a
  * parameter, or a name with no definition here (the index of a `Sum`).
  */
 function readsVariable(ce: ComputeEngine, expr: Expression): boolean {
   return expr.symbols.some((s) => {
+    if (UNIT_VALUES.has(s)) return false;
     const def = ce.lookupDefinition(s);
     return def === undefined || !('value' in def) || !def.value.isConstant;
   });
@@ -3727,7 +3736,7 @@ function exactArgumentSource(
     if (
       value !== undefined &&
       isFunction(value) &&
-      !containsFreeSymbol(value) &&
+      !containsFreeSymbol(value, UNIT_VALUES) &&
       isTransitivelyPure(value)
     )
       return value;
@@ -3736,7 +3745,8 @@ function exactArgumentSource(
     // pure, and it means the same from inside the function.
     return def.value.isConstant ? op : undefined;
   }
-  if (!isFunction(op) || !pure || containsFreeSymbol(op)) return undefined;
+  if (!isFunction(op) && !isDictionary(op)) return undefined;
+  if (!pure || containsFreeSymbol(op, UNIT_VALUES)) return undefined;
   // A source is read again from inside the callee, where the name of a
   // parameter or a local of the caller can be a parameter of the callee:
   // with `k := x ↦ h(x + 1)`, the source `x + 1` read in `h` added 1 to
@@ -3797,13 +3807,18 @@ export function exactSourceOfComputed(
   expr: Expression,
   requireEntry = true
 ): Expression | undefined {
-  if (isFunction(expr) ? !isCheapWrittenArgument(expr) : !isSymbol(expr))
+  if (
+    isFunction(expr) || isDictionary(expr)
+      ? !isCheapWrittenArgument(expr)
+      : !isSymbol(expr)
+  )
     return undefined;
   const scope = ce.context.lexicalScope;
   // With no prototype, a parameter named `constructor` is not already a key.
   const substitution: Record<string, Expression> = Object.create(null);
   let readsEntry = false;
   for (const name of expr.symbols) {
+    if (UNIT_VALUES.has(name)) continue;
     const def = ce.lookupDefinition(name);
     if (def === undefined || !('value' in def)) return undefined;
     const entry = exactArgumentSourceOf(def.value, scope);
@@ -3825,7 +3840,7 @@ export function exactSourceOfComputed(
       value !== undefined &&
       (isExactRealLiteral(value) ||
         (isFunction(value) &&
-          !containsFreeSymbol(value) &&
+          !containsFreeSymbol(value, UNIT_VALUES) &&
           !readsVariable(ce, value) &&
           isTransitivelyPure(value)))
     )
@@ -3838,6 +3853,69 @@ export function exactSourceOfComputed(
   // folds numbers of a bounded size only.
   const source = expr.subs(substitution);
   return exactSizeWithin(source) ? source : undefined;
+}
+
+/**
+ * The exact value to put in place of the parameter `def` of the call frame
+ * `frame` in the value of the call; `undefined` when the value that the
+ * parameter holds is used.
+ *
+ * A lazy collection or a function that a call gives is evaluated after the
+ * call has ended, when the argument that the call recorded cannot be read
+ * (`exact-argument-source.ts`). With the float of the argument in it, a jump
+ * reads that float: with `f := p ↦ Map(k ↦ Floor(k·p), [1, 2])`,
+ * `f((25! − 1)/24!).N()` was `[25, 50]`, where the value is `[24, 49]`. The
+ * caller tests that the value of the call applies a jump function and cannot
+ * iterate (`readsExactParameters()`).
+ */
+function exactParameterValue(
+  ce: ComputeEngine,
+  def: BoxedValueDefinition,
+  frame: Scope
+): Expression | undefined {
+  const source = exactArgumentSourceOf(def, frame);
+  if (
+    source === undefined ||
+    boundValueIsExactSource(def.storedValue, source) ||
+    !isCheapWrittenArgument(source)
+  )
+    return undefined;
+  const value = exactArgumentValueOf(def, frame);
+  // The variables of the value can change before it is read.
+  return value === undefined ||
+    !value.isValid ||
+    readsVariable(ce, value) ||
+    !exactSizeWithin(value, true)
+    ? undefined
+    : value;
+}
+
+/**
+ * True when the value `result` of a call, which names the parameters
+ * `params`, can have the exact value of its parameters in their place
+ * (`exactParameterValue()`): it applies a jump function, and it does not
+ * iterate on a value.
+ */
+function readsExactParameters(
+  ce: ComputeEngine,
+  result: Expression,
+  params: ReadonlyArray<string>
+): boolean {
+  if (!appliesJumpFunction(ce, result)) return false;
+  const bound = visitWithoutIteration(
+    result,
+    (name) => {
+      if (params.includes(name)) return true;
+      const def = ce.lookupDefinition(name);
+      if (def === undefined) return true;
+      if (!('value' in def)) return false;
+      const value = def.value.value;
+      // A list can hold a function.
+      return value === undefined || isNumber(value);
+    },
+    true
+  );
+  return bound !== undefined;
 }
 
 /**
@@ -3881,6 +3959,7 @@ function isSameWritten(source: Expression, arg: Expression): boolean {
  * route.
  */
 function isCheapWrittenArgument(source: Expression): boolean {
+  if (isDictionary(source)) return source.values.every(isCheapWrittenArgument);
   if (!isFunction(source)) return true;
   if (source.isScoped) return false;
   const def = source.operatorDefinition;
@@ -17515,14 +17594,25 @@ function makeLambda(
         // (`a ↦ Block(Assign(a, [7, 8]), Map(u ↦ 2u, a))`), and the lazy
         // `Map` it returns reads `[7, 8]`, as `Reverse(a)` in the same place
         // does. The argument is the value only when the frame holds none.
+        //
+        // A result that is evaluated after the call takes the exact value of
+        // a parameter that holds the float of its argument
+        // (`exactParameterValue()`).
         const subs: ParameterSub[] = [];
+        const readsExact =
+          hasExactSourceEntries(freshScope) &&
+          readsExactParameters(ce, result, paramNames);
         for (const leaf of leaves) {
           if (!hasReferencedName(result, leaf.name)) continue;
           const frame = freshScope.bindings.get(leaf.name);
+          const def =
+            frame !== undefined && 'value' in frame ? frame.value : undefined;
           const value =
-            (frame !== undefined && 'value' in frame
-              ? frame.value.storedValue
-              : undefined) ?? leaf.value;
+            (readsExact && def !== undefined
+              ? exactParameterValue(ce, def, freshScope)
+              : undefined) ??
+            def?.storedValue ??
+            leaf.value;
           subs.push([
             staticParameterBinding(leaf.site, leaf.name, bodyScope),
             leaf.name,

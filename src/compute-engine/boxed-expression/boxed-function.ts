@@ -11185,7 +11185,10 @@ export class BoxedFunction
         );
       if (stringableValues !== undefined)
         return this._withParseScope(() =>
-          this.engine.function(this._operator, stringableValues)
+          this.engine.function(
+            this._operator,
+            exactJumpValues(this, stringableValues, options)
+          )
         ).evaluate(options);
 
       // 2/ Broadcast if applicable
@@ -11781,6 +11784,11 @@ export class BoxedFunction
                 lazyMapNumericApproximation(this.engine, op)) ||
               op
           );
+    // A `Filter` can keep another number of exact elements than of floats.
+    if (cellOps !== bops) {
+      const mismatch = broadcastLengthMismatch(this.engine, cellOps);
+      if (mismatch) return { result: mismatch, evaluate: false };
+    }
 
     // Hybrid laziness: past the eager threshold — or for a provably-finite
     // collection of unknown size (`Filter(…) + [1, 2]`, where the count of the
@@ -12946,7 +12954,12 @@ export class BoxedFunction
             )
           )
             return this._withParseScope(() =>
-              this.engine.function(this._operator, values)
+              this.engine.function(
+                this._operator,
+                this.engine.withEvaluationContext(options, () =>
+                  exactJumpValues(this, values, options)
+                )
+              )
             ).evaluateAsync(options);
         }
       }
@@ -14435,6 +14448,15 @@ function exactJumpBroadcastOperands(
   };
   const isCellCollection = (x: Expression): boolean =>
     isFunction(x, 'List') || isFunction(x, 'Tuple');
+  // A lazy collection (`Filter(p, x ↦ x > 2)`) takes its exact value with no
+  // test of its elements, which would compute each of them one more time. The
+  // type is that of the operand as written: the elements of the value are
+  // rounded, and `25.0` is an integer.
+  const isLazySource = (x: Expression, i: number): boolean =>
+    x !== ops[i] &&
+    x.isLazyCollection &&
+    isBroadcastableCollection(x) &&
+    !ops[i].type.matches('collection<integer>');
   // The elements of a nested collection are examined too: the cells of
   // `Floor([[0.999…]])` are built by a second broadcast, over the inner
   // list, and that broadcast sees only the float when the outer one did
@@ -14443,10 +14465,17 @@ function exactJumpBroadcastOperands(
     isCellCollection(x) &&
     isFunction(x) &&
     x.ops.some((y) => isNearJump(y) || hasNearJumpElement(y));
-  if (!tail.some(hasNearJumpElement)) return undefined;
+  if (!tail.some((x, i) => hasNearJumpElement(x) || isLazySource(x, i)))
+    return undefined;
 
   let changed = false;
   const result = tail.map((x, i) => {
+    if (isLazySource(x, i)) {
+      const exact = exactOperandUnderN(expr, tail.length, i);
+      if (exact === undefined || !isBroadcastableCollection(exact)) return x;
+      changed = true;
+      return exact;
+    }
     if (!isCellCollection(x) || !isFunction(x)) return x;
     const original = exactOperandSource(expr, tail.length, i);
     if (original === undefined || original === x) return x;
@@ -14506,6 +14535,27 @@ function exactJumpParameterOperands(
     exactJumpLazyBroadcastOperands(expr, values, true) ??
     exactJumpBroadcastOperands(expr, values, true) ??
     bops
+  );
+}
+
+/**
+ * The operands `values` of the jump operator `expr`, some of which were
+ * evaluated before the broadcast because they can be a string, with the exact
+ * elements of each collection under `.N()` (`exactJumpBroadcastOperands()`).
+ * The call is evaluated again over these operands, which are then its operands
+ * as written: with `p` of an unknown type, `Floor(Join(p, [1]))` is
+ * `Floor([25, 1])`, and nothing there tells that 25 is a rounded value.
+ */
+function exactJumpValues(
+  expr: Expression,
+  values: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions> | undefined
+): ReadonlyArray<Expression> {
+  if (options?.numericApproximation !== true) return values;
+  return (
+    exactJumpLazyBroadcastOperands(expr, values, true) ??
+    exactJumpBroadcastOperands(expr, values, true) ??
+    values
   );
 }
 

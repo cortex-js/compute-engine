@@ -1,5 +1,5 @@
 import type { Expression } from '../global-types.js';
-import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 
 /**
  * The bounds of an expression that `exactSourceOfComputed()` records: its
@@ -57,6 +57,8 @@ export function exactSizeWithin(expr: Expression, perElement = false): boolean {
       open.delete(node.symbol);
       return size;
     }
+    if (isDictionary(node))
+      return node.values.reduce((sum, value) => sum + digits(value), 0);
     if (!isFunction(node)) return 1;
     if (perElement && isFunction(node, 'List')) {
       const before = nodes;

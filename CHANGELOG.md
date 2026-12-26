@@ -157,6 +157,20 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a function reads the exact elements of a list or a dictionary
+  that it computes from its parameter** (CE-4468). With `b = (25! - 1)/24!`, which
+  is just below 25, the function `p => { let q = 1; floor(join(p, [1])) }` applied
+  to `[b]` gave `[25,1]` under `N()` and now gives `[24,1]`. The same applies to
+  `filter`, to a list comprehension or a `map` that a function returns, such as
+  `p => map(k => floor(k * p), [1, 2])`, and to a list with an absent element,
+  such as `[b, Missing]`. An option in a dictionary is read exactly too:
+  `MatrixRank` with the option `{modulus: p}` gave an error for the prime
+  `p = 2^61 - 1`. Not fixed: a list that is copied to a local
+  variable first (CE-5209), `map(floor, p)` (CE-5211) and a comparison of
+  the list with a number (CE-5213), in a function of more than one statement.
+  Also not fixed: a power of the parameter in a `map`, when the exponent is
+  above 16 or comes from a computed list (CE-5219).
+
 - **A lazy list with random elements that hold an integral keeps its draws when
   it is read again** (CE-4437). Let `L` have the value
   `["Map", ["Function", ["Add", ["Random"], ["Integrate", ["Power", "x", 2], ["Limits", "x", 0, 1]]], "k"], ["Range", 1, 2]]`.

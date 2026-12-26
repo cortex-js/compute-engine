@@ -1016,6 +1016,12 @@ an exact evaluation can cost much more, and what to do when there is no exact
 value. A handler that receives the written operands without the call uses
 `readsSameAgain()` with `exactRealValueOf()`.
 
+The argument that a call recorded can be read only during the call. A lazy
+collection or a function that the call returns, and that applies a jump function,
+is evaluated later: the exact value of the parameter is put in it when the call
+ends, unless it can iterate on that value (`exactParameterValue()` and
+`readsExactParameters()` in `function-utils.ts`).
+
 When a later operand can write a variable (`Mod(x, (x := 7; 1))`), the operands
 are recorded as they are evaluated (`recordOperands()`,
 `boxed-expression/operand-record.ts`): just before the evaluation of an operand,

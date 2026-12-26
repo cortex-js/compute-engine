@@ -1,7 +1,13 @@
 import type { Expression, Scope } from '../global-types.js';
 import { activationValuesOf, isActivatedDefinition } from './ambient-chain.js';
 import { isTransitivelyPure } from './transitive-purity.js';
-import { isExpression, isFunction, isNumber, isSymbol } from './type-guards.js';
+import {
+  isDictionary,
+  isExpression,
+  isFunction,
+  isNumber,
+  isSymbol,
+} from './type-guards.js';
 
 /**
  * The written argument behind the activation of a user function's
@@ -74,7 +80,8 @@ function variableReads(
   source: Expression,
   withLocals = false
 ): ReadonlyArray<VariableRead> | undefined {
-  if (!isFunction(source) && !isSymbol(source)) return undefined;
+  if (!isFunction(source) && !isSymbol(source) && !isDictionary(source))
+    return undefined;
   const visited = new Set<unknown>();
   isTransitivelyPure(source, visited);
   const reads = new Map<VariableRead[0], unknown>();
