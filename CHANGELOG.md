@@ -125,6 +125,15 @@
 
 ### Resolved Issues
 
+- **A comprehension, a `map` or a `filter` over a range whose bound calls a
+  function with an effect calls that function once** (CE-4135). With
+  `let c = 0` and `function f() scope { c = c + 1; c }`,
+  `let q = [i for i in 1..f() + 1]` was the integers from 1 to 21 and is now
+  `[1,2]`; `map(x => x, 1..f() + 1)` is `[1,2]` too. The same holds for a random
+  bound and for `take(xs, f())` as the source. Not fixed: the range of a second
+  clause (CE-5149), `reverse` and `join` of such a range and `tabulate`
+  (CE-5151), and arithmetic or a comparison on it (CE-4871).
+
 - **A limit or an integral in a list, and a calculus operator inside another one,
   no longer take a name in a function argument for their variable** (CE-4777).
   With `function g(p) { (f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z) }`,

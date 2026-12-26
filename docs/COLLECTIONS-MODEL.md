@@ -171,7 +171,8 @@ to `[3, 1, 2]`, and `ArgMax(At(t, 1))` evaluates to `1`. The rule applies to:
   `Reduce`, `Scan`, `Any`, `All`, `TakeWhile`, `DropWhile`, `FlatMap`,
   `MaxBy`, `MinBy`, `ArgMax`, `ArgMin`, `Dedup` and `Differences`;
 - the collection of the first `Element` clause of a `Comprehension`, when it
-  does not mention the index of a clause;
+  does not mention the index of a clause (the parameter of a callback in it can
+  have that name);
 - a collection-typed operand at a numeric parameter of a lazy broadcastable
   operator (`Numerator`, `Denominator`, `NumeratorDenominator`), which then
   broadcasts over the value as it does over a literal list;
@@ -182,6 +183,15 @@ to `[3, 1, 2]`, and `ArgMax(At(t, 1))` evaluates to `1`. The rule applies to:
   collection type: a call typed `any`, `unknown` or a union with a collection
   member (`integer | list<integer>`) is evaluated first too, also in a nested
   view (`Reverse(Rest(q(1)))`).
+
+A source that is a view is evaluated once too when the view evaluates an
+operand that is not pure, at any depth: `Range(1, f())`, `Take(xs, f())`. Each
+facet of such a view (its finiteness, its count, its walk) evaluates `f()`
+again. This holds for the source slots and for the collection of the first
+`Element` clause. A view whose only effect is in its callback
+(`Map(f, Range(1, 3))`) is not such a source: its evaluation applies no
+callback. Nor is a `Tabulate` with such a dimension: it is lazy, and its
+evaluation does not evaluate its dimensions (CE-5151).
 
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot

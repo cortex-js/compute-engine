@@ -36,6 +36,7 @@ import {
   unitCounterOfOperands,
 } from '../binding-unit.js';
 import {
+  boundVariableNames,
   callableBindingInContext,
   currentDefinition,
   markCallableHome,
@@ -26428,7 +26429,7 @@ export function isViewOverHeldEagerSource(
   // The scans cover every depth, so the nested calls do not repeat them.
   if (
     depth === 0 &&
-    (hasImpureHeldEagerSource(x, 0) || pairsSourceOfUnknownPositions(x, 0))
+    (hasImpureHeldEagerSource(x) || pairsSourceOfUnknownPositions(x, 0))
   )
     return true;
   const narrow = untypedOnly || x.isFiniteCollection !== undefined;
@@ -26579,23 +26580,66 @@ function isSourceSlotOfView(
 }
 
 /**
- * Whether the lazy view `x` has a source, at any depth of nested views, that
- * is not a collection value yet (`isHeldEagerSource()`) and is not pure.
+ * Whether the evaluation of the lazy view `x` evaluates an operand that is
+ * not pure, at any depth of nested views: a source that is not a collection
+ * value yet (`isHeldEagerSource()`), or another operand that the view
+ * evaluates (`evaluatesImpureOperand()`: the bound `f()` of `Range(1, f())`).
+ * Each facet of such a view (its finiteness, its count, its walk) evaluates
+ * the operand again, so a reader evaluates the view once and reads its value.
  * Reads no facet of a view, so it evaluates nothing.
+ *
+ * The evaluation of a `Comprehension` evaluates only the collection of its
+ * first clause (`firstClauseSource()`). The operands of another lazy operator
+ * that are not sources (the dimensions of a `Tabulate`) are not read here, nor
+ * is the value of a symbol at a source slot: only a host can assign it a view
+ * that has an effect and is not listed.
  */
 function hasImpureHeldEagerSource(
   x: Expression & FunctionInterface,
-  depth: number
+  depth = 0
 ): boolean {
+  // Past the depth limit, the purity of the whole view decides. A view whose
+  // only effect is in its callback is then selected too: its evaluation
+  // applies no callback, and gives the same view.
+  const isImpureView = (op: Expression): boolean =>
+    isFunction(op) &&
+    op.isLazyCollection === true &&
+    (depth < 8
+      ? hasImpureHeldEagerSource(op, depth + 1)
+      : !isTransitivelyPure(op));
+  if (x.operator === 'Comprehension') {
+    const source = firstClauseSource(x);
+    if (source === undefined) return false;
+    return isHeldEagerSource(source)
+      ? !isTransitivelyPure(source)
+      : isImpureView(source);
+  }
   return x.ops.some((op, index) => {
     if (isHeldSourceOfView(x, op, index)) return !isTransitivelyPure(op);
-    return (
-      depth < 8 &&
-      isFunction(op) &&
-      op.isLazyCollection === true &&
-      hasImpureHeldEagerSource(op, depth + 1)
-    );
+    if (isFunction(op) && op.isLazyCollection === true) return isImpureView(op);
+    return evaluatesImpureOperand(x, op, index);
   });
+}
+
+/**
+ * Whether the evaluation of the lazy view `view` evaluates `op`, its operand
+ * `index`, and `op` is an application that is not pure, or a symbol whose
+ * value is one: a bound of a `Range`, the count of a `Take`, a list literal
+ * with such an element. A function literal is not one: its evaluation does not
+ * apply it.
+ */
+function evaluatesImpureOperand(
+  view: Expression & FunctionInterface,
+  op: Expression,
+  index: number
+): boolean {
+  const def = view.operatorDefinition;
+  if (def === undefined || def.lazy === true) return false;
+  const value = isSymbol(op) ? op.value : op;
+  if (!isFunction(value) || isFunction(value, 'Function')) return false;
+  return (
+    isValueRole(def.operandRoles(view.ops), index) && !isTransitivelyPure(op)
+  );
 }
 
 /**
@@ -26712,6 +26756,8 @@ type HeldEagerSource = {
  *   when it does not mention the index of a clause. The collection of a
  *   later clause can mention the index of an earlier clause, which has no
  *   value here;
+ * - at both places, a view that evaluates an operand that is not pure
+ *   (`hasImpureHeldEagerSource()`);
  * - for a lazy broadcastable operator with numeric parameters (`Numerator`,
  *   `Denominator`), each operand at a numeric parameter whose type is a
  *   collection type. The value is then broadcast as a literal list is. An
@@ -26757,7 +26803,12 @@ function heldEagerSources(
   if (def.scoped !== false) {
     if (expr.operator !== 'Comprehension') return [];
     const source = firstClauseSource(expr);
-    if (source === undefined || !isHeldEagerSource(source)) return [];
+    if (source === undefined) return [];
+    // A view with an operand that has an effect, `1..f()`, is evaluated once
+    // too: each question about it (its finiteness, its count) would otherwise
+    // call `f` again.
+    if (!isHeldEagerSource(source) && !hasImpureHeldEagerSource(expr))
+      return [];
     return [{ index: 1, source, expected: 'collection' }];
   }
   const sources: HeldEagerSource[] = [];
@@ -26847,8 +26898,44 @@ function firstClauseSource(
   const indexes = expr.ops
     .slice(1)
     .flatMap((c) => (isFunction(c, 'Element') ? c.op1.symbols : []));
-  if (indexes.length > 0 && clause.op2.has(indexes)) return undefined;
+  // The parameter of a callback can have the name of an index:
+  // `[x for x in filter(xs, x => x > 1)]`.
+  if (
+    indexes.length > 0 &&
+    clause.op2.has(indexes) &&
+    readsFreeName(clause.op2, indexes)
+  )
+    return undefined;
   return clause.op2;
+}
+
+/**
+ * Whether a symbol of `expr` has one of `names` and is not bound by a
+ * function literal in `expr`, as `freeSymbolNames()` reports it. A node that
+ * several operands share is read once (`seen`, the nodes read for the same
+ * names), and the walk stops at the first such symbol.
+ */
+function readsFreeName(
+  expr: Expression,
+  names: ReadonlyArray<string>,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isSymbol(expr)) return names.includes(expr.symbol);
+  if (seen.has(expr)) return false;
+  seen.add(expr);
+  if (isDictionary(expr))
+    return expr.values.some((x) => readsFreeName(x, names, seen));
+  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  if (expr.operator !== 'Function')
+    return expr.ops.some((x) => readsFreeName(x, names, seen));
+  const bound = boundVariableNames(expr);
+  const free = names.filter((name) => !bound.includes(name));
+  if (free.length === 0) return false;
+  return readsFreeName(
+    expr.op1,
+    free,
+    free.length === names.length ? seen : new Set()
+  );
 }
 
 /** The outcome of `settleHeldEagerSources()`: the operands to evaluate the

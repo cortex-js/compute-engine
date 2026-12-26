@@ -2,6 +2,8 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
 import { listingCountUpperBound } from '../../src/compute-engine/boxed-expression/listed-element';
 import type { MathJsonExpression } from '../../src/math-json/types';
+import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
+import type { Expression } from '../../src/compute-engine/global-types';
 
 //
 // CE-3190: a finite lazy collection that has an effect (its function
@@ -442,6 +444,152 @@ describe('CE-3190: AN INLINE FUNCTION LITERAL', () => {
 (r, c)`
     );
     expect(result.value.toString()).toBe('((6, 6), 3)');
+  });
+});
+
+// Each question about a view (its finiteness, its count, its elements)
+// evaluates the operands of the view, so a source such as `1..f() + 1` is
+// evaluated once, before the first question.
+describe('CE-4135: A SOURCE WITH AN OPERAND THAT HAS AN EFFECT', () => {
+  const COUNTER = `let c = 0
+function f() scope { c = c + 1; c }
+`;
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    const lines: string[] = [];
+    ce.effects = {
+      console: { log: (line) => void lines.push(line), readLine: () => '' },
+    } as typeof ce.effects;
+    const result = executeEpsil(
+      ce,
+      `let c = 0
+function f() scope { c = c + 1; c }
+let q = [i for i in 1..f() + 1]
+print(q)
+print(c)`
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(lines).toEqual(['[1,2]', '1']);
+  });
+
+  test.each([
+    ['listFrom([i for i in 1..f() + 1])', '[1,2]', 1],
+    ['sum([i for i in 1..f() + 1])', '3', 1],
+    ['[i for i in 1..f() + 1 if i > 1]', '[2]', 1],
+    ['[(i, j) for i in 1..f() + 1, j in 1..i]', '[(1, 1),(2, 1),(2, 2)]', 1],
+    ['[i for i in take(5..9, f())]', '[5]', 1],
+    ['[i for i in map(x => x, 1..f() + 1)]', '[1,2]', 1],
+    ['take([i for i in f()..oo], 2)', '[1,2]', 1],
+    ['[x for x in filter(1..f() + 3, x => x > 1)]', '[2,3,4]', 1],
+    ['[x for x in map(x => x^2, 1..f() + 1)]', '[1,4]', 1],
+    ['[f for f in 1..f() + 1]', '[1,2]', 1],
+    [
+      `[x for x in ${'map(y => y, '.repeat(10)}1..f() + 1${')'.repeat(10)}]`,
+      '[1,2]',
+      1,
+    ],
+    ['map(i => i, 1..f() + 1)', '[1,2]', 1],
+    ['map((x, y) => x + y, 1..f() + 1, 1..f() + 1)', '[2,4]', 2],
+    ['filter(1..f() + 1, i => i > 1)', '[2]', 1],
+    ['reduce(1..f() + 1, (a, b) => a + b, 0)', '3', 1],
+  ])('%s', async (source, value, calls) => {
+    const program = `${COUNTER}(${source}, c)`;
+    const expected = `(${value}, ${calls})`;
+    expect(run(program)).toBe(expected);
+    const result = await executeEpsilAsync(new ComputeEngine(), program);
+    expect(result.value.toString()).toBe(expected);
+  });
+
+  test('two reads of a variable read one list', () => {
+    expect(
+      run(`${COUNTER}let q = [i for i in f()..oo]
+(first(q), q[2], c)`)
+    ).toBe('(1, 2, 1)');
+  });
+
+  test('a list of comprehensions evaluates the operand for each one', () => {
+    expect(
+      run(`${COUNTER}let q = [[j for j in 1..f()] for i in 1..2]
+(q, c)`)
+    ).toBe('([[1],[1,2]], 2)');
+  });
+
+  // Each level holds the level below it twice: a walk of each path reads the
+  // operands of the lowest levels 2^12 times.
+  test('a callback that names the index and shares its parts', () => {
+    const ce = new ComputeEngine();
+    let shared = ce.expr(['Add', 'x', 'y']);
+    for (let i = 0; i < 12; i++) shared = ce.function('Max', [shared, shared]);
+    const callback = ce.expr(['Function', ['If', 'True', 'x', shared], 'x']);
+    const view = ce.expr([
+      'Comprehension',
+      'x',
+      ['Element', 'x', ['Map', callback, ['Range', 1, 2]]],
+    ]);
+    const nodes = new Set<Expression>();
+    let reads = 0;
+    const watch = (x: Expression): void => {
+      if (!isFunction(x) || nodes.has(x)) return;
+      nodes.add(x);
+      const ops = x.ops;
+      ops.forEach(watch);
+      Object.defineProperty(x, 'ops', {
+        configurable: true,
+        get: () => {
+          reads += 1;
+          return ops;
+        },
+      });
+    };
+    watch(view);
+    expect(nodes.size).toBeLessThan(40);
+    view.evaluate();
+    expect(reads).toBeLessThan(nodes.size * 30);
+  });
+
+  test('a random bound: the count and the elements agree', () => {
+    const ce = new ComputeEngine();
+    const view = ce.expr([
+      'Comprehension',
+      'i',
+      ['Element', 'i', ['Range', 1, ['Random', ['Range', 2, 900]]]],
+    ]);
+    const value = view.evaluate();
+    const elements = [...value.each()];
+    expect(elements.length).toBeGreaterThanOrEqual(2);
+    expect(value.count).toBe(elements.length);
+    expect(value.at(-1)?.re).toBe(elements.length);
+  });
+
+  test('a print of an unevaluated view does not evaluate the operand', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() state -> integer',
+      evaluate: () => ce.number(++calls),
+    });
+    const view = ce.expr([
+      'Comprehension',
+      'i',
+      ['Element', 'i', ['Range', 1, ['Add', ['tick'], 1]]],
+    ]);
+    expect(view.toString()).toBe(
+      'Comprehension(i, Element(i, Range(1, 1 + tick())))'
+    );
+    expect(calls).toBe(0);
+    const value = view.evaluate();
+    expect(value.count).toBe(2);
+    expect([...value.each()].map((x) => x.re)).toEqual([1, 2]);
+    expect(calls).toBe(1);
+  });
+
+  // The function of a view is applied for each element, not once.
+  test('a source whose only effect is in its function stays lazy', () => {
+    expect(
+      run(`${BUMP}let q = take([x for x in map(bump, 1..oo)], 3)
+(listFrom(q), c)`)
+    ).toBe('([1,2,3], 3)');
   });
 });
 
