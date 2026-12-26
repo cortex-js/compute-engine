@@ -207,3 +207,37 @@ describe('Solve of one power x^n = k with a symbolic exponent (CE-2678)', () => 
     expect(roots('x^{1/\\pi} + 1 = 0')).toBeNull();
   });
 });
+
+// A fraction of integers as the exponent is a number: its root is kept, or
+// dropped, by the substitution check of the roots (CE-2678 regression, since
+// 0.216.0).
+describe('Solve of one power x^n = k with a rational exponent written as a fraction', () => {
+  test('x^{-1/3} = 2 gives 1/8', () => {
+    expect(roots('x^{-1/3} = 2')).toEqual(['1/8']);
+  });
+
+  test('1/x^{1/5} = 2 gives 1/32', () => {
+    expect(roots('\\frac{1}{x^{1/5}} = 2')).toEqual(['1/32']);
+  });
+
+  test('x^{1/3} = -2 gives -8', () => {
+    expect(roots('x^{1/3} = -2')).toEqual(['-8']);
+  });
+
+  test('x^{-1/2} = -1 has no real root', () => {
+    expect(roots('x^{-1/2} = -1')).toEqual([]);
+  });
+
+  test('x^{2/3} = -1 has no real root', () => {
+    expect(roots('x^{2/3} = -1')).toEqual([]);
+  });
+
+  test('x^{i} = 2 gives 2^{-i}', () => {
+    expect(roots('x^{i} = 2')).toEqual(['2^(-i)']);
+  });
+
+  test('x^{1/π} = 2 gives 2^π, and x^{1/π} = -2 stays unevaluated', () => {
+    expect(roots('x^{1/\\pi} = 2')).toEqual(['2^(pi)']);
+    expect(roots('x^{1/\\pi} = -2')).toBeNull();
+  });
+});

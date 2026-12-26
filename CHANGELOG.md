@@ -85,6 +85,13 @@
 
 ### Resolved Issues
 
+- **`Solve` finds the root of a power whose exponent is a fraction written as an
+  expression again.** With `x^{-1/3} = 2` and `\frac{1}{x^{1/5}} = 2`, `Solve`
+  gave no result since version 0.216.0 and now gives `1/8` and `1/32`. The same
+  holds for an exponent that is a complex number written as an expression:
+  `x^{i} = 2` now gives `2^{-i}`. An exponent that is not a number, such as `a`
+  or `π` in `x^{1/a} = 2`, is unchanged.
+
 - **A map over a list of rows applies its function to a row that holds an error**
   (CE-4821). With `let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]`,
   `l |> map(x => x["b"])`, `l |> map(x => x.b)` and `l["b"]` gave `[NaN,5]` and
