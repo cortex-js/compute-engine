@@ -134,6 +134,19 @@
 
 ### Resolved Issues
 
+- **Under `.N()`, a comparison is no longer decided by a difference that comes
+  only from rounding** (CE-4174). After `assume(x > 0)`,
+  `0 < 2x/3 - x/3 - x/3` was `True` and is now `False`, as with `evaluate()`.
+  With `A` equal to `1 - 10^(-30)` and after `assume(x < 1)`,
+  `CountIf([A], c => x < c)` was 1 and now stays unevaluated, because the
+  assumption does not decide `x < A`. The same applies to `Count` with a
+  predicate, `Position`, `Find`, `IndexWhere`, `Partition`, `ChunkBy` and
+  `GroupBy`, and to a recursive function that reads its argument through a rest
+  parameter or a destructured parameter. Not fixed: `Ordering` (CE-5167), the
+  operators that merge or match elements, such as `Unique` (CE-4897), an
+  undecided result of `.N()` that is evaluated again (CE-5165), and a rest
+  parameter that also collects a variable with no value (CE-5169).
+
 - **Under `evaluateAsync()`, `ListFrom` of a `FlatMap`, an `Append` or a `Dedup`
   of a function mapped over a collection gives the values of the function**
   (CE-4151), when the function has only an `evaluateAsync` handler. It compared

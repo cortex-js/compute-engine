@@ -1110,3 +1110,321 @@ describe('A FLOAT BOUND EQUAL TO AN EXACT CONSTANT ONLY ONCE ROUNDED (CE-4737)',
     expect(ce.symbol('t').isLess(w)).toBe(true);
   });
 });
+
+describe('N() and a difference smaller than the digits that are kept (CE-4174)', () => {
+  // 1 − 10⁻³⁰: its float is 1.
+  const A: MathJsonExpression = [
+    'Rational',
+    { num: '999999999999999999999999999999' },
+    { num: '1000000000000000000000000000000' },
+  ];
+  const A_LATEX =
+    '\\frac{999999999999999999999999999999}{1000000000000000000000000000000}';
+  // Just below 1: its float is the machine number 1.
+  const T: MathJsonExpression = ['Tanh', 100];
+  const X_PLUS_Z: MathJsonExpression = ['Add', 'x', 'z'];
+  const RESIDUAL = '\\frac{2x}{3}-\\frac{x}{3}-\\frac{x}{3}';
+
+  const engine = (assumption: string): ComputeEngine => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.declare('z', 'real');
+    ce.assume(ce.parse(assumption));
+    return ce;
+  };
+  const below = (lhs: MathJsonExpression): MathJsonExpression => [
+    'Function',
+    ['Less', lhs, 'c'],
+    'c',
+  ];
+  const operatorOf = (x: Expression) => x.operator;
+
+  test('the sign of a cancelled term does not come from its rounding', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.assume(ce.parse('x > 0'));
+    const e = ce.parse('0 < \\frac{2x}{3}-\\frac{x}{3}-\\frac{x}{3}');
+    expect(e.evaluate().toString()).toBe('False');
+    expect(e.N().toString()).toBe('False');
+  });
+
+  test.each([
+    [`${RESIDUAL} > 0`, 'False'],
+    [`${RESIDUAL} < 0`, 'False'],
+    [`0 \\le ${RESIDUAL}`, 'True'],
+    [`-1 < 0 < ${RESIDUAL}`, 'False'],
+    [`0 < |${RESIDUAL}|`, 'False'],
+    [`0 < \\sqrt[3]{${RESIDUAL}}`, 'False'],
+    [`[0, 1] < ${RESIDUAL}`, '[False,False]'],
+    [`0 < [${RESIDUAL}, 1]`, '[False,True]'],
+    // The terms do not cancel.
+    ['0 < x(\\sqrt2-1)', 'True'],
+    ['0 < \\frac{x}{10^{12}}', 'True'],
+    ['0 < x(\\sin 1-\\cos 1)', 'True'],
+    ['0 < x\\sum_{k=1}^{20}\\frac1k', 'True'],
+    // A small coefficient that is not a rounding error.
+    ['0 < x(1-\\cos(10^{-6}))', 'True'],
+    ['0 < x(1-\\tanh(15))', 'True'],
+    ['0 < x(\\ln 2-\\frac{69314718055}{10^{11}})', 'True'],
+    ['0 < \\frac{x}{10^{20}}(\\ln 2-\\frac12)', 'True'],
+    ['0 < \\frac{x(1-\\cos 1)}{10^{20}}', 'True'],
+    ['0 < \\frac{x}{10^{20}}\\sum_{k=1}^{20}\\frac1k', 'True'],
+    // A small term that cancels with nothing.
+    ['0 < x(\\ln2-\\frac12)+10^{-20}', 'True'],
+    // A cancellation in the body of a sum.
+    [`0 < \\sum_{k=1}^{3}(${RESIDUAL})`, 'False'],
+    // A cancelled term beside a small factor.
+    [`0 < \\frac{1}{10^{20}}(${RESIDUAL})`, 'False'],
+  ])('with x > 0, N(%s) is %s', (latex, expected) => {
+    expect(engine('x>0').parse(latex).N().toString()).toBe(expected);
+  });
+
+  test('a large exact power is not evaluated for a sign or an element', () => {
+    const ce = engine('x>0');
+    const evaluated = jest.spyOn(
+      Object.getPrototypeOf(ce.box(['Power', 'x', 2])),
+      'evaluate'
+    );
+    // Daily interest for 30 years: the exact power has 50 000 digits.
+    const growth: MathJsonExpression = [
+      'Power',
+      ['Rational', 36501, 36500],
+      10950,
+    ];
+    const sign = ce.box([
+      'Less',
+      0,
+      ['Multiply', 'x', ['Subtract', growth, 1]],
+    ]);
+    const count = ce.box([
+      'CountIf',
+      ['Multiply', ['Range', 1, 3], growth],
+      ['Function', ['Less', 'c', 2], ['Typed', 'c', "'number'"]],
+    ]);
+    // The power is the value of a variable, or has a small factor.
+    ce.assign('g', ce.box(growth));
+    const variable = ce.box([
+      'CountIf',
+      ['Multiply', ['Range', 1, 3], 'g'],
+      ['Function', ['Less', 'c', 2], ['Typed', 'c', "'number'"]],
+    ]);
+    const small = ce.box([
+      'Less',
+      0,
+      ['Multiply', 'x', ['Subtract', growth, 1], ['Power', 10, -20]],
+    ]);
+    evaluated.mockClear();
+    expect(variable.N().toString()).toBe('1');
+    expect(small.N().toString()).toBe('True');
+    expect(sign.N().toString()).toBe('True');
+    expect(count.N().toString()).toBe('1');
+    const digits = evaluated.mock.results.map(
+      ({ value }) => String(value?.toString?.() ?? '').length
+    );
+    evaluated.mockRestore();
+    expect(Math.max(0, ...digits)).toBeLessThan(1000);
+  });
+
+  test('an awaited coefficient is not replaced by its call', async () => {
+    const ce = engine('x>0');
+    ce.declare('slow', {
+      signature: '(number) -> real',
+      evaluateAsync: async () => ce.number(1e-12),
+    });
+    const e = ce.box(['Less', 0, ['Multiply', 'x', ['slow', 3]]]);
+    const value = await e.evaluateAsync({ numericApproximation: true });
+    expect(value.toString()).toBe('True');
+  });
+
+  test('the elements of a computed list are read exactly', () => {
+    const ce = new ComputeEngine();
+    const third = (op: string): MathJsonExpression => [
+      op,
+      ['Divide', ['Range', 1, 3], 3],
+      [
+        'Function',
+        ['LessEqual', ['Rational', 2, 3], 'c'],
+        ['Typed', 'c', "'number'"],
+      ],
+    ];
+    expect(ce.box(third('CountIf')).N().toString()).toBe('2');
+    expect(ce.box(third('Position')).N().toString()).toBe('[2,3]');
+    // The length of a written list is not the cost of one element.
+    const integers = Array.from({ length: 40 }, (_, i) => i + 1);
+    const long = ce.box([
+      'CountIf',
+      ['Divide', ['List', ...integers], 3],
+      [
+        'Function',
+        ['LessEqual', ['Rational', 2, 3], 'c'],
+        ['Typed', 'c', "'number'"],
+      ],
+    ]);
+    expect(long.N().toString()).toBe('39');
+  });
+
+  test('the terms cancel in the value of a variable', () => {
+    const ce = engine('x>0');
+    ce.assign('s', ce.parse('x\\sum_{k=1}^{6}\\frac16-x'));
+    expect(ce.box(['Less', 0, 's']).N().toString()).toBe('False');
+  });
+
+  test('with x < 0, and in a condition and a function', () => {
+    const ce = engine('x<0');
+    expect(ce.parse(`${RESIDUAL} < 0`).N().toString()).toBe('False');
+    expect(ce.parse(`0 \\le ${RESIDUAL}`).N().toString()).toBe('True');
+    const condition = ce.parse(`${RESIDUAL} < 0`);
+    expect(ce.function('If', [condition, 1, 2]).N().toString()).toBe('2');
+    ce.assign('f', ce.parse(`x \\mapsto ${RESIDUAL} < 0`));
+    expect(ce.box(['f', 'x']).N().toString()).toBe('False');
+  });
+
+  test('the bounds of a symbol are compared with the exact number', () => {
+    expect(engine('x<1').parse(`x < ${A_LATEX}`).N().operator).toBe('Less');
+    expect(
+      engine('x\\le 1').parse('x \\ne \\sum_{k=1}^{6}\\frac16').N().operator
+    ).toBe('NotEqual');
+    const cells = engine('x<\\frac12')
+      .parse('[x,z] < \\frac{10^{30}-2}{2\\cdot10^{30}}')
+      .N();
+    expect([...cells.each()].map(operatorOf)).toEqual(['Less', 'Less']);
+  });
+
+  test('a list, a tuple and a chain with x <= 2/3', () => {
+    const N = (e: MathJsonExpression) => {
+      const ce = engine('x\\le\\frac23');
+      ce.assign('k', ce.box(['Rational', 2, 3]));
+      ce.declare('j', 'integer');
+      return ce.box(e).N();
+    };
+    const third = N(['Less', 'x', ['Divide', ['Range', 1, 2], 3]]);
+    expect([...third.each()].map(operatorOf)).toEqual(['Less', 'Less']);
+    for (const head of ['List', 'Tuple'])
+      expect(
+        N(['Equal', [head, 'x', 1], [head, ['Rational', 2, 3], 1]]).operator
+      ).toBe('Equal');
+    const chain = N([
+      'Less',
+      ['List', 'x', 5],
+      'k',
+      ['Block', ['Assign', 'j', 1], 2],
+    ]);
+    expect([...chain.each()].map((c) => c.toString())).toEqual([
+      expect.stringContaining('x <'),
+      'False',
+    ]);
+  });
+
+  test.each([
+    'CountIf',
+    'Position',
+    'Find',
+    'IndexWhere',
+    'Count',
+    'Partition',
+  ])('%s reads the written element near a tie', async (op) => {
+    // Undecided: the assumption does not prove it.
+    for (const [assumption, element, lhs] of [
+      ['x<1', A, 'x'],
+      ['x+z<1', T, X_PLUS_Z],
+      ['x+z<1', A, X_PLUS_Z],
+      ['x<1', T, 'x'],
+    ] as [string, MathJsonExpression, MathJsonExpression][]) {
+      const call: MathJsonExpression = [op, ['List', element], below(lhs)];
+      const ce = engine(assumption);
+      expect(ce.box(call).evaluate().operator).toBe(op);
+      expect(ce.box(call).N().operator).toBe(op);
+      const awaited = await ce
+        .box(call)
+        .evaluateAsync({ numericApproximation: true });
+      expect(awaited.operator).toBe(op);
+    }
+  });
+
+  test('a predicate is decided on the written element', () => {
+    const ce = new ComputeEngine();
+    ce.assign('L', ce.box(['List', A, T, 0, 1]));
+    const isBelow1: MathJsonExpression = ['Function', ['Less', 'c', 1], 'c'];
+    const N = (e: MathJsonExpression) => ce.box(e).N().toString();
+    for (const xs of ['L', ['List', A, T, 0, 1]] as MathJsonExpression[]) {
+      expect(N(['CountIf', xs, isBelow1])).toBe('3');
+      expect(N(['Count', xs, isBelow1])).toBe('3');
+      expect(N(['Position', xs, isBelow1])).toBe('[1,2,3]');
+      expect(N(['IndexWhere', xs, isBelow1])).toBe('1');
+      expect(N(['Partition', xs, isBelow1])).toBe('[[1,1,0],[1]]');
+      expect(N(['ChunkBy', xs, isBelow1])).toBe('[[1,1,0],[1]]');
+      expect(N(['GroupBy', xs, isBelow1])).toBe(
+        '{"True" -> [1,1,0], "False" -> [1]}'
+      );
+    }
+  });
+
+  test('a function that calls itself reads its written argument', () => {
+    // h(p) := if at < 0 then h(next) else lhs < at
+    const recursive = (
+      param: MathJsonExpression,
+      at: MathJsonExpression,
+      next: MathJsonExpression,
+      lhs: MathJsonExpression
+    ): MathJsonExpression => [
+      'Function',
+      [
+        'Block',
+        ['If', ['Less', at, 0], ['Return', ['h', next]]],
+        ['Less', lhs, at],
+      ],
+      param,
+    ];
+    const N = (
+      assumption: string,
+      h: MathJsonExpression,
+      argument: MathJsonExpression
+    ) => {
+      const ce = engine(assumption);
+      ce.assign('h', ce.box(h));
+      return ce.box(['h', argument]).N();
+    };
+    const plus1 = (x: MathJsonExpression): MathJsonExpression => ['Add', x, 1];
+    expect(N('x<1', recursive('c', 'c', plus1('c'), 'x'), A).operator).toBe(
+      'Less'
+    );
+    // A rest parameter
+    const first: MathJsonExpression = ['At', 'cs', 1];
+    expect(
+      N('x+z<1', recursive(['Spread', 'cs'], first, plus1(first), X_PLUS_Z), T)
+        .operator
+    ).toBe('Less');
+    // A second argument with no exact source, or with a costly one
+    const both = (other: MathJsonExpression) => {
+      const ce = engine('x+z<1');
+      const h = recursive(['Spread', 'cs'], first, plus1(first), X_PLUS_Z);
+      ce.assign('h', ce.box(h));
+      return ce.box(['h', T, other]).N().operator;
+    };
+    expect(both("'unused'")).toBe('Less');
+    // An exact number with more than 1000 digits
+    const near1 = engine('x+z<1');
+    near1.assign(
+      'h',
+      near1.box(recursive(['Spread', 'cs'], first, plus1(first), X_PLUS_Z))
+    );
+    const long = near1.number([10n ** 600n - 1n, 10n ** 600n]);
+    expect(near1.box(['h', long, 2]).N().operator).toBe('Less');
+    expect(both(['Sum', ['Divide', 1, 'k'], ['Limits', 'k', 1, 50]])).toBe(
+      'Less'
+    );
+    // A destructured parameter
+    expect(
+      N(
+        'x+z<1',
+        recursive(
+          ['Tuple', 'c', 'd'],
+          'c',
+          ['Tuple', plus1('c'), 'd'],
+          X_PLUS_Z
+        ),
+        ['Tuple', T, 1]
+      ).operator
+    ).toBe('Less');
+  });
+});

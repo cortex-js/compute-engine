@@ -107,6 +107,8 @@ import {
   someOwnIndexClause,
 } from './boxed-expression/binding-sites.js';
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
+import { exactSizeWithin } from './boxed-expression/exact-size.js';
+import { readsNoVariable } from './boxed-expression/kind-compare.js';
 import { serialize as serializeLatex } from './latex-syntax/latex-syntax.js';
 import type {
   DictionaryInterface,
@@ -3762,21 +3764,6 @@ function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
 }
 
 /**
- * The bounds of an expression that `exactSourceOfComputed()` records: its
- * number of nodes, and an estimate of the number of digits of its exact
- * value (`exactSizeWithin`). Each level of a recursion or each assignment
- * that computes from a recorded entry nests the entry once more, and an
- * exact rational that goes through a step that reads the parameter twice
- * (`4z(1 − z)`, which the substitution folds to one rational) doubles its
- * digits at each level: eighteen levels took 44 s. The bounds keep both
- * the recording and the exact re-read near a jump to a few operations on
- * numbers of at most about 1000 digits (`100!` has 158). A longer chain
- * records nothing, and the jump reads the float, as it did with no entry.
- */
-const MAX_COMPUTED_SOURCE_NODES = 32;
-const MAX_COMPUTED_SOURCE_DIGITS = 1000;
-
-/**
  * The exact expression behind the value of `expr` in the current scope,
  * when `expr` computes from a parameter or a local whose activation
  * records an exact source (`exact-argument-source.ts`), or `undefined`.
@@ -3849,58 +3836,6 @@ export function exactSourceOfComputed(
   // folds numbers of a bounded size only.
   const source = expr.subs(substitution);
   return exactSizeWithin(source) ? source : undefined;
-}
-
-/**
- * True when `expr` has at most `MAX_COMPUTED_SOURCE_NODES` nodes and the
- * estimated number of digits of its exact value is at most
- * `MAX_COMPUTED_SOURCE_DIGITS`. The estimate of a number literal is the
- * length of its text; of a power `b^n` with a literal `n`, the estimate of
- * `b` times `max(1, |n|)`; of `n!` or `Γ(n)` with a literal `n`,
- * `n·log₁₀ n + 1`; of `Binomial(n, k)` with a literal `n`, `0.31·n + 1`;
- * of a scoped node (a `Sum`), unbounded; of any other node, the sum of
- * the estimates of its operands (an upper
- * bound for a sum and a product). A power whose exponent is not a literal,
- * and one of these functions of an operand that is not a literal, can grow
- * faster than its operands: the source is not recorded.
- */
-function exactSizeWithin(expr: Expression): boolean {
-  let nodes = 0;
-  const literal = (x: Expression | undefined): number | undefined =>
-    x !== undefined && isNumber(x) && Number.isFinite(x.re)
-      ? Math.abs(x.re)
-      : undefined;
-  const digits = (node: Expression): number => {
-    nodes += 1;
-    if (nodes > MAX_COMPUTED_SOURCE_NODES) return Infinity;
-    if (isNumber(node)) return node.toString().length;
-    if (!isFunction(node)) return 1;
-    // A `Sum` or a `Product` (from a recorded argument) can have many more
-    // digits than its operands: `Product(k, k, 1, 500)` is `500!`.
-    if (node.isScoped) return Infinity;
-    const op = node.operator;
-    if (op === 'Power') {
-      const n = literal(node.op2);
-      if (node.nops !== 2 || n === undefined) return Infinity;
-      nodes += 1;
-      return digits(node.op1) * Math.max(1, n);
-    }
-    if (op === 'Factorial' || op === 'Factorial2' || op === 'Gamma') {
-      const n = literal(node.op1);
-      return n === undefined ? Infinity : n * Math.log10(Math.max(n, 1)) + 1;
-    }
-    if (op === 'Binomial') {
-      const n = literal(node.op1);
-      return n === undefined ? Infinity : 0.31 * n + 1;
-    }
-    let total = 0;
-    for (const op of node.ops) {
-      total += digits(op);
-      if (total > MAX_COMPUTED_SOURCE_DIGITS) return Infinity;
-    }
-    return total;
-  };
-  return digits(expr) <= MAX_COMPUTED_SOURCE_DIGITS;
 }
 
 /**
@@ -5346,6 +5281,63 @@ function parameterBindings(
       leaves.push({ name, site: sites.get(name) ?? param, value });
   }
   return { leaves };
+}
+
+/**
+ * The written arguments `sources` of a call of a literal with a rest parameter
+ * at `restIndex`, one for each parameter: the source of the rest parameter is
+ * the `List` of the sources of the arguments `args` that it collects.
+ *
+ * A re-read of one element evaluates the whole list. So an argument with no
+ * source, or whose exact value can cost much more than its approximation (a
+ * `Sum`), stands as its value when it reads no variable. With any other one,
+ * the rest parameter has no source.
+ */
+function collectedRestSource(
+  ce: ComputeEngine,
+  sources: ReadonlyArray<Expression | undefined> | undefined,
+  args: ReadonlyArray<Expression>,
+  restIndex: number
+): ReadonlyArray<Expression | undefined> | undefined {
+  if (sources === undefined) return undefined;
+  const collected = args.slice(restIndex).map((arg, i) => {
+    const source = sources[restIndex + i];
+    if (
+      source !== undefined &&
+      (isNumber(source) ||
+        (isCheapWrittenArgument(source) && exactSizeWithin(source)))
+    )
+      return source;
+    return isString(arg) || readsNoVariable(arg) ? arg : undefined;
+  });
+  const isWritten = collected.some(
+    (source, i) =>
+      source !== undefined && !isSameWritten(source, args[restIndex + i])
+  );
+  return [
+    ...sources.slice(0, restIndex),
+    isWritten && collected.every((source) => source !== undefined)
+      ? ce.function('List', collected as Expression[])
+      : undefined,
+  ];
+}
+
+/** The written component behind each name that a destructuring parameter
+ * binds, when the written argument of the parameter is a tuple. */
+function destructuredSources(
+  params: ReadonlyArray<Expression>,
+  sources: ReadonlyArray<Expression | undefined>
+): Map<string, Expression> {
+  const components: [name: string, source: Expression][] = [];
+  for (const [i, param] of params.entries()) {
+    const source = sources[i];
+    if (source === undefined || !isDestructuringParameter(param)) continue;
+    if (!isLibraryOperator(source, 'Tuple')) continue;
+    const pairs: [name: string, source: Expression][] = [];
+    if (collectTuplePattern(param, source, pairs) === null)
+      components.push(...pairs);
+  }
+  return new Map(components);
 }
 
 /** Each name a destructuring pattern binds, mapped to the leaf symbol NODE
@@ -16393,6 +16385,16 @@ function makeLambda(
         ...evaluatedArgs.slice(0, restIndex),
         ce.function('List', evaluatedArgs.slice(restIndex)),
       ];
+    // The written arguments behind `evaluatedArgs`, one for each parameter
+    const writtenSources =
+      restIndex >= 0
+        ? collectedRestSource(
+            ce,
+            options?.exactSources,
+            uncollapsedArgs,
+            restIndex
+          )
+        : options?.exactSources;
 
     //
     // 4b/ In strict mode, validate the evaluated arguments against the
@@ -16535,7 +16537,6 @@ function makeLambda(
     // still reads its repeated calls from the memo. A source that reads a
     // variable (`a/2` for a global `a`) has another value after an
     // assignment to `a`, and the same text: no memo then.
-    const writtenSources = options?.exactSources;
     const baseMemoArgs = applicationMemoArgs(
       evaluatedArgs,
       iterationStatements,
@@ -16739,19 +16740,20 @@ function makeLambda(
     holdBodyLocals(freshScope, bodyScope, bodyFn, parameterValues);
     // The written argument behind a plain parameter's activation, for the
     // exact re-read of a jump in the body (`ApplyOptions.exactSources`,
-    // `exact-argument-source.ts`). A destructured leaf has no argument of
-    // its own, and the rest parameter collects several.
-    const sources = options?.exactSources;
-    if (sources !== undefined)
+    // `exact-argument-source.ts`), or behind a name of a destructured one.
+    if (writtenSources !== undefined) {
+      const components = destructuredSources(params, writtenSources);
       for (const leaf of leaves) {
-        const i = leaf.index;
-        if (i === undefined || i === restIndex) continue;
-        const source = sources[i];
+        const source =
+          leaf.index === undefined
+            ? components.get(leaf.name)
+            : writtenSources[leaf.index];
         if (source === undefined) continue;
         const activation = freshScope.bindings.get(leaf.name);
         if (activation !== undefined && isValueDefinitionHalf(activation))
           setExactArgumentSource(freshScope, activation.value, source);
       }
+    }
 
     // The body scope is being applied: the static view reads that
     // (`appliedBodyScopes`).

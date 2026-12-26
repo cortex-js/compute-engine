@@ -20,7 +20,10 @@ import {
   hasExactSource,
   numberWithExactSource,
 } from './exact-argument-source.js';
-import { readsSameAgainTest } from './exact-operand.js';
+import {
+  exactOperandOfRoundedSign,
+  readsSameAgainTest,
+} from './exact-operand.js';
 import { readsNoVariable } from './kind-compare.js';
 import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
@@ -173,6 +176,8 @@ export function recordOperands(
  *   `[1] < 1 + 10⁻³⁰` is `[True]`. Far from a tie, it reads a constant
  *   expression once, to check the float (`floatIsNearConstant()` in
  *   `library/relational-operator.ts`).
+ * - An operand with unknowns whose sign can come from a rounding is replaced by
+ *   its exact value (`exactOperandOfRoundedSign()`).
  */
 export function exactComparisonOperands(
   values: ReadonlyArray<Expression>,
@@ -181,7 +186,9 @@ export function exactComparisonOperands(
   const readsSame = readsSameAgainTest(written);
   return values.map((x, i) => {
     const original = written[i];
-    if (!isNumber(x) || original === undefined) return x;
+    if (original === undefined) return x;
+    if (!isNumber(x))
+      return (readsSame(i) && exactOperandOfRoundedSign(original, x)) || x;
     if (isNumber(original))
       return isExactRealLiteral(original) || hasExactSource(original)
         ? original

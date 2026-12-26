@@ -112,8 +112,10 @@ import {
 } from '../boxed-expression/pending-values.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
+  exactOperandOfRoundedSign,
   exactOperandUnderN,
   exactScalarOperands,
+  isExactWithUnknowns,
   readsSameAgain,
 } from '../boxed-expression/exact-operand.js';
 import {
@@ -778,6 +780,16 @@ function exactPairAtNearTie(
     const exactA = exactValueOrConstant(rawA);
     return exactA === undefined ? undefined : [exactA, b];
   }
+  // The sign of an operand with unknowns, beside a zero.
+  if (isNumber(b) && b.isSame(0)) {
+    const exact = readsSameAgain([rawA, rawB], 0)
+      ? exactOperandOfRoundedSign(rawA, a)
+      : undefined;
+    if (exact !== undefined) return [exact, b];
+  } else if (isNumber(a) && a.isSame(0)) {
+    const exact = exactOperandOfRoundedSign(rawB, b);
+    if (exact !== undefined) return [a, exact];
+  }
   if (!isNearTiePair(a, b, rawA, rawB)) return undefined;
   // The first operand is not evaluated again when the second one has an
   // effect that can change what it reads (`readsSameAgain()`).
@@ -976,9 +988,12 @@ function exactValueOrConstant(raw: Expression): Expression | undefined {
   if (value !== undefined && isExactRealLiteral(value)) return value;
   const constant = exactConstantOf(raw);
   if (constant !== undefined) return constant;
-  return value === undefined || hasAsyncOnlyApplication(value, true)
-    ? undefined
-    : exactConstantOf(value);
+  if (value === undefined || hasAsyncOnlyApplication(value, true))
+    return undefined;
+  // The terms of an operand with unknowns can cancel only once rounded: the
+  // value of `x − x·tanh(100)` is 0 under `.N()`.
+  if (isExactWithUnknowns(value)) return value;
+  return exactConstantOf(value);
 }
 
 /**
@@ -3451,7 +3466,7 @@ function isDecided(x: Expression): boolean {
  *  symbol of `x` has an exact value (`π`, `L := [1, 2, 3]`,
  *  `isExactSymbol()`): its value is exact, and evaluating it again gives the
  *  same value. A call that draws a random number is not pure. */
-function hasOnlyExactNumbers(x: Expression): boolean {
+export function hasOnlyExactNumbers(x: Expression): boolean {
   if (x.isPure !== true) return false;
   if (isNumber(x)) return x.isExact;
   if (isSymbol(x)) return isExactSymbol(x);

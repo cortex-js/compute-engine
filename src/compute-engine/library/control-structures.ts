@@ -292,6 +292,7 @@ import {
 } from '../boxed-expression/match-dispatch.js';
 import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
+import { exactOperandOfRoundedSign } from '../boxed-expression/exact-operand.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   exactComparisonOperands,
@@ -2992,8 +2993,15 @@ function evaluateCondition(
       // evaluated again only when its exact value can be read.
       let recorded: ReadonlyArray<Expression> | undefined;
       relationOps = ops.map((v, i) => {
-        if (!isNumber(v) || isExactConstantExpression(written[i]))
-          return isNumber(v) ? written[i] : v;
+        if (!isNumber(v)) {
+          // The relation compares the exact value in place of a sign that can
+          // come from a rounding.
+          const besideZero = [ops[i - 1], ops[i + 1]].some((x) => x?.isSame(0));
+          return besideZero
+            ? (exactOperandOfRoundedSign(written[i], v) ?? v)
+            : v;
+        }
+        if (isExactConstantExpression(written[i])) return written[i];
         const neighbors = [i - 1, i + 1].filter(
           (j) => j >= 0 && j < ops.length && isNearJump(v, i, j)
         );
