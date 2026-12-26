@@ -11032,7 +11032,11 @@ function numericalEvaluation(
       const current = withOperandConstants(engine, operand, () =>
         currentImplicitOperand(engine, operand)
       );
-      if (current === operand) return evaluate(ops, options);
+      if (current === operand)
+        return (
+          evaluate(ops, options) ??
+          withFunctionNameBound(engine, operator, operand, rest)
+        );
       // `ND` promises a scalar when the shape of its operand is not known
       // (`numericalCallback()`). The type of `ND((F, 2F), 1)` is a point
       // before `F` gets a formula.
@@ -11052,6 +11056,34 @@ function numericalEvaluation(
       engine._fn(operator, [input, ...rest])
     );
   };
+}
+
+/**
+ * The numerical operator `operator`, which has no value yet, with its operand
+ * bound when it is the name of a function. `undefined` for any other operand.
+ *
+ * The operand has no definition: its name is looked up at the evaluation. A local
+ * has no value once its call has ended, so the end of the call must recognize its
+ * name and put the function in place (`snapshotRunVariables()`,
+ * `function-utils.ts`). A name of the caller must not be read as a local of a
+ * function that receives the call as an argument.
+ */
+function withFunctionNameBound(
+  ce: ComputeEngine,
+  operator: string,
+  operand: Expression,
+  rest: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!isSymbol(operand) || operand.isCanonical) return undefined;
+  const def = ce.lookupDefinition(operand.symbol);
+  if (def === undefined) return undefined;
+  if (isValueDef(def) && !def.value.value?.type.matches('function'))
+    return undefined;
+  const bound = operand.canonical;
+  return isSymbol(bound) &&
+    (bound.valueDefinition ?? bound.operatorDefinition) !== undefined
+    ? ce._fn(operator, [bound, ...rest])
+    : undefined;
 }
 
 /** Whether `node` is a call of the library's `NIntegrate`, `NLimit` or `ND`. */

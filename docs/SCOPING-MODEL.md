@@ -255,7 +255,7 @@ must give the same result. The substitution renames a binder that would capture
 a name of a value, except where the name is the variable of an operator of the
 first group: `closeFormula()` does this for the symbolic operators, and
 `openNumericalOperands()` (`library/calculus.ts`) for `NIntegrate`, `NLimit` and
-`ND`. A copy of a calculus node, made to rename an index around it, to bind an
+`ND`, also when a local takes its value (`snapshotRunVariables()`). A copy of a calculus node, made to rename an index around it, to bind an
 index that has the name of a variable of the program, or to put a value of an
 index or of a parameter in it (`keepWrittenFormulas()`), must keep
 the formula as written (`carryParameterFormula()`,
@@ -1844,7 +1844,15 @@ node reads it under the activation of the node itself (its own record, or the
 activation of the call when it is held), and reads its body in its own scope,
 where the name has a value. In
 `[Mean(Map(r ↦ r, Filter(t, f ↦ f = c))) for c in …]` that a call returns,
-the `Filter` reads `c`. A stack of `Map` views is fused into one loop
+the `Filter` reads `c`. The parameters, the locals and the indexes that a held
+collection reads are replaced with their values when their scope ends or when an
+assignment stores the value (`isHeldView()`, `function-utils.ts`), as in every
+other part that was not evaluated: with
+`function g(a) { let c = a; if q > 0 { [c*n for n in 1..3] } else { [0] } }`, `g(5)`
+holds the comprehension of `5n`. The operand of `NIntegrate` and the stages of a
+`Pipe` hold names with no definition. Each one is the variable that its name
+resolves to from the innermost node around it that has a scope. A stack of `Map`
+views is fused into one loop
 (`lowerMapSpine`, `library/map-lowering.ts`) only down to a level that keeps
 another activation than the drained map: that level is read through its own
 handlers, in its activation. The frame of each call of a fused callback has

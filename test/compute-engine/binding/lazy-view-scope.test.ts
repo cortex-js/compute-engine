@@ -56,9 +56,7 @@ function listed(ce: ComputeEngine, expr: Json): Json {
 describe('LAZY VIEW CREATION CONTEXT', () => {
   test('the ROADMAP case: a view returned by a call reads the `d` of the call', () => {
     const g: Json = ['Function', ['Map', F, 'xs'], 'd', 'xs'];
-    const ce = engine([
-      ['g', g],
-    ]);
+    const ce = engine([['g', g]]);
     const view = ce.box(['g', 10, ['List', 1, 2]]).evaluate();
     expect(view.operator).toBe('Map');
     expect(ce.function('ListFrom', [view]).evaluate().json).toEqual([
@@ -105,9 +103,7 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
   });
 
   test('a read by index and a read by iteration', () => {
-    const ce = engine([
-      ['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']],
-    ]);
+    const ce = engine([['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']]]);
     const view = ce.box(['g', 10, ['List', 1, 2, 3]]).evaluate();
     expect(view.at(1)?.json).toBe(10);
     expect(view.at(3)?.json).toBe(30);
@@ -117,9 +113,7 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
   });
 
   test('two views made by two calls with different values live at once', () => {
-    const ce = engine([
-      ['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']],
-    ]);
+    const ce = engine([['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']]]);
     const a = ce.box(['g', 10, ['List', 1, 2]]).evaluate();
     const b = ce.box(['g', 20, ['List', 1, 2]]).evaluate();
     const read = (v: any) => ce.function('ListFrom', [v]).evaluate().json;
@@ -131,9 +125,7 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
   test('a view whose source is a literal list in the body', () => {
     // The canonical `Map(f, [1, 2])` of the body is shared by all the calls;
     // each call records its own view.
-    const ce = engine([
-      ['g', ['Function', ['Map', F, ['List', 1, 2]], 'd']],
-    ]);
+    const ce = engine([['g', ['Function', ['Map', F, ['List', 1, 2]], 'd']]]);
     const a = ce.box(['g', 3]).evaluate();
     const b = ce.box(['g', 4]).evaluate();
     const read = (v: any) => ce.function('ListFrom', [v]).evaluate().json;
@@ -154,11 +146,12 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
     const ce = engine([
       ['outer', ['Function', ['Function', ['Map', F, 'xs'], 'xs'], 'd']],
     ]);
-    expect(listed(ce, [['outer', 7], ['List', 1, 2]])).toEqual([
-      'List',
-      7,
-      14,
-    ]);
+    expect(
+      listed(ce, [
+        ['outer', 7],
+        ['List', 1, 2],
+      ])
+    ).toEqual(['List', 7, 14]);
   });
 
   test('a view made in a block of the body reads the block local', () => {
@@ -206,11 +199,7 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
       ['pass', ['Function', 'v', 'd', 'v']],
     ]);
     const top = ['Map', F, ['List', 1, 2]];
-    expect(listed(ce, top)).toEqual([
-      'List',
-      'd',
-      ['Multiply', 2, 'd'],
-    ]);
+    expect(listed(ce, top)).toEqual(['List', 'd', ['Multiply', 2, 'd']]);
     expect(ce.box(['readIn', 10, top]).evaluate().json).toEqual([
       'List',
       'd',
@@ -251,11 +240,7 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
         ['Greater', 'n', 0],
         [
           'Block',
-          [
-            'Block',
-            ['Declare', 'd', "'number'", ['Multiply', 'd0', 2]],
-            inner,
-          ],
+          ['Block', ['Declare', 'd', "'number'", ['Multiply', 'd0', 2]], inner],
         ],
         0,
       ],
@@ -309,9 +294,11 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
       ],
     ]);
     const dict: any = ce.box(['g', 10, ['List', 1, 2]]).evaluate();
-    expect(
-      ce.function('ListFrom', [dict.get('v')]).evaluate().json
-    ).toEqual(['List', 110, 120]);
+    expect(ce.function('ListFrom', [dict.get('v')]).evaluate().json).toEqual([
+      'List',
+      110,
+      120,
+    ]);
   });
 
   test('a view held by another lazy operator', () => {
@@ -337,23 +324,16 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
       [
         'Zip',
         ['Zip', ['Map', F, 'xs'], 'xs'],
-        [
-          'List',
-          ['Tuple', 50, 5],
-          ['Tuple', 150, 15],
-          ['Tuple', 200, 20],
-        ],
-        [
-          'List',
-          ['Tuple', 100, 5],
-          ['Tuple', 300, 15],
-          ['Tuple', 400, 20],
-        ],
+        ['List', ['Tuple', 50, 5], ['Tuple', 150, 15], ['Tuple', 200, 20]],
+        ['List', ['Tuple', 100, 5], ['Tuple', 300, 15], ['Tuple', 400, 20]],
       ],
     ];
     for (const [name, body, at10, at20] of cases) {
       ce.assign(`out${name}`, ce.box(['Function', body, 'd', 'xs']));
-      ce.assign(`in${name}`, ce.box(['Function', ['ListFrom', body], 'd', 'xs']));
+      ce.assign(
+        `in${name}`,
+        ce.box(['Function', ['ListFrom', body], 'd', 'xs'])
+      );
       expect(ce.box([`in${name}`, 10, xs]).evaluate().json).toEqual(at10);
       const a = ce.box([`out${name}`, 10, xs]).evaluate();
       const b = ce.box([`out${name}`, 20, xs]).evaluate();
@@ -431,9 +411,7 @@ describe('LAZY VIEW CREATION CONTEXT', () => {
   });
 
   test('evaluateAsync() records the context too', async () => {
-    const ce = engine([
-      ['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']],
-    ]);
+    const ce = engine([['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']]]);
     const view = await ce.box(['g', 10, ['List', 1, 2]]).evaluateAsync();
     expect(ce.function('ListFrom', [view]).evaluate().json).toEqual([
       'List',
@@ -600,9 +578,7 @@ describe('LAZY VIEW CREATION CONTEXT: FRAMES, NESTED SCOPES AND HELD VIEWS', () 
       ['Subtract', 'n', 1],
       ['Map', F, ['List', 1, 2]],
     ];
-    const inBlock = engine([
-      ['r', recurse(['Block', call])],
-    ]);
+    const inBlock = engine([['r', recurse(['Block', call])]]);
     expect(inBlock.box(['r', 10, 1, ['List']]).evaluate().json).toEqual([
       'List',
       10,
@@ -665,7 +641,10 @@ describe('LAZY VIEW CREATION CONTEXT: FRAMES, NESTED SCOPES AND HELD VIEWS', () 
       'gIn',
       ce.box(['Function', ['Spy', ['ListFrom', ['Map', F, 'xs']]], 'd', 'xs'])
     );
-    ce.assign('gOut', ce.box(['Function', ['Spy', ['Map', F, 'xs']], 'd', 'xs']));
+    ce.assign(
+      'gOut',
+      ce.box(['Function', ['Spy', ['Map', F, 'xs']], 'd', 'xs'])
+    );
     expect(ce.box(['gIn', 10, ['List', 1, 2]]).evaluate().json).toEqual([
       'List',
       10,
@@ -697,14 +676,15 @@ describe('LAZY VIEW CREATION CONTEXT: ENUMERATIONS, CLOSURES AND THE NUMERIC PAS
       evaluate: (ops: any, { engine }: any) =>
         engine.box(['Function', ['ListFrom', ops[0]], 'y']),
     });
-    ce.assign('g', ce.box(['Function', ['Spy', ['Wrap', ['Map', F, 'xs']]], 'd', 'xs']));
+    ce.assign(
+      'g',
+      ce.box(['Function', ['Spy', ['Wrap', ['Map', F, 'xs']]], 'd', 'xs'])
+    );
     const closure = ce.box(['g', 10, ['List', 1, 2]]).evaluate();
     expect(spied?.value?.disposed).toBe(false);
-    expect(ce.function('Apply', [closure, ce.number(0)]).evaluate().json).toEqual([
-      'List',
-      10,
-      20,
-    ]);
+    expect(
+      ce.function('Apply', [closure, ce.number(0)]).evaluate().json
+    ).toEqual(['List', 10, 20]);
   });
 
   test('a view passed to an inner call that returns a closure over it', () => {
@@ -719,7 +699,11 @@ describe('LAZY VIEW CREATION CONTEXT: ENUMERATIONS, CLOSURES AND THE NUMERIC PAS
     ]);
     ce._debugBindings = true;
     const closure = ce.box(['gA', 10, ['List', 1, 2]]).evaluate();
-    expect(ce.function('Apply', [closure]).evaluate().json).toEqual(['List', 10, 20]);
+    expect(ce.function('Apply', [closure]).evaluate().json).toEqual([
+      'List',
+      10,
+      20,
+    ]);
     expect(ce.box(['gC', 10, ['List', 1, 2]]).evaluate().json).toEqual([
       'List',
       10,
@@ -745,7 +729,9 @@ describe('LAZY VIEW CREATION CONTEXT: ENUMERATIONS, CLOSURES AND THE NUMERIC PAS
     ]);
     ce._debugBindings = true;
     for (const numericApproximation of [false, true]) {
-      const view = ce.box(['H', 10, ['List', 1, 2]]).evaluate({ numericApproximation });
+      const view = ce
+        .box(['H', 10, ['List', 1, 2]])
+        .evaluate({ numericApproximation });
       expect(ce.function('ListFrom', [view]).evaluate().json).toEqual([
         'List',
         5,
@@ -791,9 +777,7 @@ describe('LAZY VIEW CREATION CONTEXT: THE ASYNCHRONOUS NUMERIC PASS', () => {
       const elements = async (
         evaluate: (ce: ComputeEngine) => any
       ): Promise<Json> => {
-        const ce = engine([
-              ['g', ['Function', body, 'd', 'xs']],
-        ]);
+        const ce = engine([['g', ['Function', body, 'd', 'xs']]]);
         const value = await evaluate(ce);
         return ce.function('ListFrom', [value]).evaluate().json;
       };
@@ -823,9 +807,7 @@ describe('LAZY VIEW CREATION CONTEXT: THE ASYNCHRONOUS NUMERIC PASS', () => {
     // that `g` returned is evaluated in the context of the call of `g`, also
     // when the evaluation is asynchronous.
     for (const route of ['evaluate', 'evaluateAsync'] as const) {
-      const ce = engine([
-          ['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']],
-      ]);
+      const ce = engine([['g', ['Function', ['Map', F, 'xs'], 'd', 'xs']]]);
       const view = await ce.box(['g', 10, ['List', 1, 2]]).evaluateAsync();
       const value =
         route === 'evaluate'
@@ -1089,8 +1071,8 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
 
   // The `If` stays unevaluated while `c`, declared by the host with no
   // value, is free. Its branch is not evaluated, so no view is made in the
-  // loop: the branch is evaluated when `h` is read, after the loop, where
-  // the loop variable `i` has no value.
+  // loop: the assignment puts the value of the loop variable `i` in the branch,
+  // as in a branch `i + 1` (CE-4263).
   for (const debug of [false, true])
     test(`a view in a branch of an If with a free condition${
       debug ? ', with the debug check' : ''
@@ -1103,11 +1085,7 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
         'let h = []; for i in [1, 2] { h = If(c, Map(x => x + i, Range(1, Infinity)), Range(1, Infinity)) }; c = True; ListFrom(Take(h, 2))'
       );
       expect(r.diagnostics).toEqual([]);
-      expect(r.value!.json).toEqual([
-        'List',
-        ['Add', 'i', 1],
-        ['Add', 'i', 2],
-      ]);
+      expect(r.value!.json).toEqual(['List', 3, 4]);
     });
 
   test('a fixed numeric shadow refuses a call before a lazy view is created', () => {
@@ -1127,7 +1105,9 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
           executeEpsil(ce, source).diagnostics
         );
         expect(diagnostics.length).toBeGreaterThan(0);
-        expect(diagnostics.every(d => d.message[3] === 'expected-function')).toBe(true);
+        expect(
+          diagnostics.every((d) => d.message[3] === 'expected-function')
+        ).toBe(true);
       }
     }
   });
@@ -1192,8 +1172,7 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
         ],
         ['Limits', 'k', 1, 3],
       ]);
-      const read = () =>
-        ce.box(['ListFrom', ['Take', 'h', 2]]).evaluate().json;
+      const read = () => ce.box(['ListFrom', ['Take', 'h', 2]]).evaluate().json;
       for (const route of routes) {
         ce.assign('h', ce.box(['List']));
         if (route === 'evaluate') sum.evaluate();

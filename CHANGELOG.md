@@ -134,6 +134,22 @@
 
 ### Resolved Issues
 
+- **A list comprehension, a pipe or a numerical integral in an undecided `if` keeps
+  the values of the local variables of the function** (CE-4263). With
+  `function g(a) { let c = a; if q > 0 { [c * n for n in 1..3] } else { [0] } }` and
+  no value for `q`, the result of `g(5)` gave a list of
+  `read-before-initialization` errors once `q` was 1, and now gives `[5,10,15]`.
+  With `nIntegrate(x => x + c, 0, 1)` in the branch, `g(x)` gave `NaN` and now
+  gives `1`. The same applies to a local function given by its name, as in
+  `nIntegrate(f, 0, 1)`, `integrate(f, (0, 1))` and `limit(f, 2)`, and to the
+  MathJSON of a `map` or a `filter`, which named the local variable. A branch that
+  is stored in a variable now has the values at the assignment: in a loop
+  `for i in 1..2`, a stored `[i * n for n in 1..2]` named `i`. A `map` or a
+  `filter` that reads a `let` of the branch, and a branch that calls a function
+  with a local of the same name, no longer give that error either. Not fixed: the
+  derivative `D(f, x)` of a local function given by its name is still `0`
+  (CE-5185); write `D(f(x), x)`.
+
 - **A function with a `bind` parameter, called in a list or in a returned function,
   gives the same value as during the call when an argument of the function around it
   has the name of the variable** (CE-4244). With `hold dd(e, bind v) = D(e, v)` and

@@ -96,6 +96,15 @@ export function isLazyCallbackView(expr: Expression): boolean {
   );
 }
 
+/** The views that `adoptLazyView()` gave a record. */
+const ADOPTED = new WeakSet<Expression>();
+
+/** Whether `expr` got its record at the end of the call that holds it, and not
+ * from an evaluation (`adoptLazyView()`). */
+export function isAdoptedLazyView(expr: Expression): boolean {
+  return ADOPTED.has(expr);
+}
+
 /** Whether `expr` has a record, also the record `null`. */
 export function hasLazyViewRecord(expr: Expression): boolean {
   return RECORDS.has(expr);
@@ -105,6 +114,7 @@ export function hasLazyViewRecord(expr: Expression): boolean {
 export function shareLazyViewRecord(from: Expression, to: Expression): void {
   const own = RECORDS.get(from);
   if (own === undefined || RECORDS.has(to)) return;
+  if (ADOPTED.has(from)) ADOPTED.add(to);
   setRecord(to, own);
 }
 
@@ -328,6 +338,7 @@ export function adoptLazyView(
   stack: ReadonlyArray<EvalContext>
 ): void {
   if (RECORDS.has(view)) return;
+  ADOPTED.add(view);
   for (let i = stack.length - 1; i >= 0; i--)
     if (stack[i].name === 'call') {
       setRecord(view, stack[i].lexicalScope);

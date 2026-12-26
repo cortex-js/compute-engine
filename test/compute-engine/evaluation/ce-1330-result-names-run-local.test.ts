@@ -1144,3 +1144,257 @@ let g = mk(3)
     expect(values(source)).toEqual([symbolic, decided]);
   });
 });
+
+describe('CE-4263: a part of an undecided branch that reads its variables later', () => {
+  /** The value of `source` once `q` is `q`, in the engine that ran it and in
+   * another engine that reads its MathJSON, which has no locals. */
+  const values = (source: string, q: number): [string, string] => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(ce, source);
+    expect(diagnostics ?? []).toEqual([]);
+    const json = JSON.parse(JSON.stringify(value!.json));
+    ce.assign('q', q);
+    const other = new ComputeEngine();
+    other.assign('q', q);
+    return [
+      value!.evaluate().toString(),
+      other.box(json).evaluate().toString(),
+    ];
+  };
+
+  // The programs of the issue, as written.
+  test.each([
+    [
+      'a comprehension',
+      'function g(a) { let c = a; if q > 0 { [c * n for n in 1..3] } else { [0] } }\ng(5)',
+      1,
+      '[5,10,15]',
+    ],
+    [
+      'a numerical integral of a local function',
+      'function g(a) { let c = a; let f = z => z + c; if q > 0 { nIntegrate(f, 0, 1) } else { 0 } }\ng(5)',
+      1,
+      '5.5',
+    ],
+    [
+      'a numerical integral of a formula in its variable',
+      'function g(a) { let c = a; if q > 0 { nIntegrate(x => x + c, 0, 1) } else { 0 } }\ng(x)',
+      1,
+      '1',
+    ],
+    [
+      'an integral of a local function',
+      'function g(k) { let f = z => z * k; if q > 0 { integrate(f, (0, 1)) } else { 0 } }\ng(5)',
+      1,
+      '5/2',
+    ],
+    [
+      'a limit of a local function',
+      'function g(k) { let f = z => z * k; if q > 0 { limit(f, 2) } else { 0 } }\ng(5)',
+      1,
+      '10',
+    ],
+    [
+      'a map',
+      'function g(a) { let c = a; if q > 0 { map(z => z + c, [1, 2]) } else { [0] } }\ng(5)',
+      1,
+      '[6,7]',
+    ],
+    [
+      'a filter',
+      'function g(a) { let c = a; if q > 0 { filter([1, 7], z => z > c) } else { [0] } }\ng(5)',
+      1,
+      '[7]',
+    ],
+    [
+      'a comprehension in a local function that reads a parameter',
+      'function mk(a) { let r = n => if n < 1 { [a * j for j in 1..3] } else { [n] }; z => r(z) }\nlet f = mk(2)\nf(q)',
+      0.5,
+      '[2,4,6]',
+    ],
+    [
+      'a pipe in a local function that reads a parameter',
+      'function mk(a) { let r = n => if n < 1 { [1, 2] |> map(j => a * j) } else { [n] }; z => r(z) }\nlet f = mk(2)\nf(q)',
+      0.5,
+      '[2,4]',
+    ],
+  ])('%s', (_, source, q, expected) => {
+    expect(values(source, q)).toEqual([expected, expected]);
+  });
+
+  const inBranch = (body: string, argument: string) =>
+    `function g(a) { let c = a; let f = z => z * c; if q > 0 { ${body} } else { [0] } }\ng(${argument})`;
+
+  test.each([
+    ['[c * n for n in 1..3]', 'n', '[n,2n,3n]'],
+    ['[c * n for n in 1..c]', '3', '[3,6,9]'],
+    ['[n for n in 1..9 if n > c]', '5', '[6,7,8,9]'],
+    ['[[c * n * m for n in 1..2] for m in 1..2]', '5', '[[5,10],[10,20]]'],
+    ['[map(z => z * c + n, [1, 2]) for n in 1..2]', '5', '[[6,11],[7,12]]'],
+    ['[f(n) for n in 1..2]', '5', '[5,10]'],
+    ['[map(f, [n]) for n in 1..2]', '5', '[[5],[10]]'],
+    ['[nIntegrate(x => x + c * n, 0, 1) for n in 1..2]', 'x', '[1,1.5]'],
+    ['take([c * n for n in 1..oo], 2)', '5', '[5,10]'],
+    ['length([c * n for n in 1..c])', '5', '5'],
+    ['reverse(1..c)', '3', '[3,2,1]'],
+    ['[1, 2] |> map(j => c * j)', 'j', '[j,2j]'],
+    ['[1, 2] |> map(t => f(t))', '5', '[5,10]'],
+    [
+      '[1, 2] |> map(j => [j * c * k for k in 1..2])',
+      'j + k',
+      '[[j + k,2(j + k)],[2(j + k),4(j + k)]]',
+    ],
+    ['[1, 2, 7] |> takeWhile(j => j < c)', '5', '[1,2]'],
+    ['[1, 2, 7] |> dropWhile(j => j < c)', '5', '[7]'],
+    ['[1, 2] |> flatMap(j => [j, c])', '5', '[1,5,2,5]'],
+    ['[1, 7] |> maxBy(j => (j - c)^2)', '5', '1'],
+    ['y |> (t => expand(t * (t + c)))', '5', 'y^2 + 5y'],
+    ['let d = 3; map(z => z * d, [1, 2])', '5', '[3,6]'],
+    ['let d = c + 1; map(z => z * c * d, [1, 2])', '5', '[30,60]'],
+    ['let d = c; filter([1, 7], z => z > d)', '5', '[7]'],
+    ['1 |> (t => table(c + t, (c, 2)))', '5', '[2,3]'],
+    ['1 |> (t => table(c + t, (k, 2)))', '5', '[6,6]'],
+    ['6 |> (t => factor(x^2 - c * x + t, x))', '5', '(x - 3) * (x - 2)'],
+    ['1 |> (t => factor(c^2 - t, x))', 'x', '(x - 1) * (x + 1)'],
+    ['1 |> (t => distribute(c * (t + x)))', '5', '5x + 5'],
+    ['1 |> (t => table(k => k + t, c + 1))', '2', '[2,3,4]'],
+    ['1 |> (t => [c + t for c in 1..2])', '5', '[2,3]'],
+    ['nIntegrate(c, 0, 1)', 'x^2', '0.3333333333333333'],
+    ['nIntegrate(c, 0, 1)', 'x', '0.5'],
+    ['nIntegrate(2 * c, 0, 1)', 'x^2', '0.6666666666666666'],
+    ['nLimit(x => x + c, 2)', 'x', '4'],
+    ['nLimit(f, 2)', '5', '10'],
+  ])('%s with the argument %s', (body, argument, expected) => {
+    const source = inBranch(body, argument);
+    // The same value as with the condition decided before the call.
+    const decided = new ComputeEngine();
+    decided.assign('q', 1);
+    expect(executeEpsil(decided, source).value!.evaluate().toString()).toBe(
+      expected
+    );
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, source);
+    const json = JSON.parse(JSON.stringify(value!.json));
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe(expected);
+    const other = new ComputeEngine();
+    other.assign('q', 1);
+    expect(other.box(json).evaluate().toString()).toBe(expected);
+  });
+
+  test.each([
+    [
+      'the locals of an inner block and of the call',
+      'function g(a) { let c = a; do { let d = c + 1; if q > 0 { map(z => z * c * d, [1, 2]) } else { [0] } } }\ng(5)',
+      '[30,60]',
+    ],
+    [
+      'the locals of two functions',
+      'function mk(a) { let c = a; z => { let d = c + 1; if z > 0 { [t * c * d for t in 1..2] } else { [0] } } }\nmk(5)(q)',
+      '[30,60]',
+    ],
+    [
+      'a local with the name of a local of a function that the branch calls',
+      'function g(b) { let c = b; let k = a => { let c = 1; a + c }; if q > 0 { [k(c * n) for n in 1..2] } else { [0] } }\ng(5)',
+      '[6,11]',
+    ],
+    [
+      'a local function with the name of a local of a function that the branch calls',
+      'function g(b) { let f = z => z * b; let k = a => { let f = z => 1; 2 * a + f(1) }; if q > 0 { k(3 * limit(f, 2)) } else { 0 } }\ng(5)',
+      '61',
+    ],
+    [
+      'a map that names a variable of its block and a local of the call',
+      'function g(a) { let c = a; let k = u => { let c = 1; u + c }; if q > 0 { let d = 3; map(z => if z > 0 { c * z } else { d }, [1, k(1)]) } else { [0] } }\ng(5)',
+      '[5,10]',
+    ],
+    [
+      'a bound with no value in place of a condition',
+      'function g(a) { let c = a; let f = z => z + c; nIntegrate(f, 0, q) }\ng(5)',
+      '5.5',
+    ],
+  ])('%s', (_, source, expected) => {
+    expect(values(source, 1)).toEqual([expected, expected]);
+  });
+
+  // An assignment stores the value that the variable holds then.
+  test.each([
+    [
+      'a comprehension',
+      'function g(a) { let c = a; let r = if q > 0 { [c * n for n in 1..3] } else { [0] }; c = 100; r }\ng(5)',
+      '[5,10,15]',
+    ],
+    [
+      'a map',
+      'function g(a) { let c = a; let r = if q > 0 { map(z => z + c, [1, 2]) } else { [0] }; c = 100; r }\ng(5)',
+      '[6,7]',
+    ],
+    [
+      'a pipe',
+      'function g(a) { let r = if q > 0 { [1, 2] |> map(z => z + a) } else { [0] }; a = 100; r }\ng(5)',
+      '[6,7]',
+    ],
+    [
+      'a reduction',
+      'function g(a) { let c = a; let r = if q > 0 { reduce([1, 2], (u, v) => u + v * c) } else { 0 }; c = 100; r }\ng(5)',
+      '11',
+    ],
+    [
+      'a limit of a local function',
+      'function g(a) { let c = a; let f = z => z + c; let r = if q > 0 { limit(f, 1) } else { 0 }; f = z => 0; r }\ng(5)',
+      '6',
+    ],
+    [
+      'the variable of a loop',
+      'let r = []\nfor c in 1..2 { r = [...r, if q > 0 { [c * n for n in 1..2] } else { [0] }] }\nr',
+      '[[1,2],[2,4]]',
+    ],
+    [
+      'the variable of a loop, in a numerical integral',
+      'function g(a) { let r = []; for k in 1..2 { r = [...r, if q > 0 { nIntegrate(x => k * x + a, 0, 1) } else { 0 }] }; r }\ng(x)',
+      '[1,1.5]',
+    ],
+    [
+      'a variable of the program',
+      'let c = 5\nlet r = if q > 0 { [c * n for n in 1..3] } else { [0] }\nc = 100\nr',
+      '[5,10,15]',
+    ],
+  ])('a stored branch with %s', (_, source, expected) => {
+    expect(values(source, 1)).toEqual([expected, expected]);
+  });
+
+  test.each([
+    [
+      'a variable that holds a function',
+      'let f = z => 100 * z\nfunction g(e) { let f = z => z; let u = f(1); if q > 0 { e } else { u } }\ng(nIntegrate(f, 0, q))',
+      '50',
+    ],
+    [
+      'a function definition',
+      'function f(z) { 100 * z }\nfunction g(e) { let f = z => z; let u = f(1); e + 0 * u }\ng(nIntegrate(f, 0, q))',
+      '50',
+    ],
+    [
+      'a name in a pipe',
+      'let c = 7\nfunction g(e) { let c = 1; if q > 0 { e } else { [c] } }\ng(if q > 0 { [1, 2] |> map(j => c * j) } else { [0] })',
+      '[7,14]',
+    ],
+  ])(
+    '%s of the caller is not a local of the same name',
+    (_, source, expected) => {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(ce, source);
+      ce.assign('q', 1);
+      expect(value!.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  test('a quotation keeps the name', () => {
+    expect(
+      values(
+        'function g(a) { let c = a; if q > 0 { [1, 2] |> map(j => Hold(c + j)) } else { [c] } }\ng(5)',
+        1
+      )
+    ).toEqual(['[Hold(c + j),Hold(c + j)]', '[Hold(c + j),Hold(c + j)]']);
+  });
+});
