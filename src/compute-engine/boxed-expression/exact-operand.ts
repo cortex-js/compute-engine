@@ -34,13 +34,21 @@ import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import { exactSizeWithin } from './exact-size.js';
 import { readsNoVariable } from './kind-compare.js';
 import { nearJumpTolerance } from './numerics.js';
+import { isRecordedCall } from './recorded-calls.js';
 import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 
+/** True when an effect of a later operand does not change the value of `op`: it
+ * reads no variable (`readsNoVariable()`), or nothing that it reads was
+ * changed (`isRecordedCall()`). */
+export function isUnaffectedByLaterOperand(op: Expression): boolean {
+  return isRecordedCall(op) || readsNoVariable(op);
+}
+
 /**
  * A test that is true at `i` when no operand after `written[i]` can change
- * what `written[i]` reads: the operand reads no variable
- * (`readsNoVariable()`), or no later operand writes one
+ * what `written[i]` reads: the operand is not affected by an effect
+ * (`isUnaffectedByLaterOperand()`), or no later operand writes a variable
  * (`writesNoVariable()`: `Random()` does not). The operands are
  * evaluated in order, also by `evaluateAsync()`, so an effect of an earlier
  * operand happened before the first evaluation of `written[i]`, and a second
@@ -61,7 +69,7 @@ export function readsSameAgainTest(
       if (writesNoVariable(written[clean])) clean -= 1;
       else found = true;
     }
-    return clean <= i || readsNoVariable(written[i]);
+    return clean <= i || isUnaffectedByLaterOperand(written[i]);
   };
 }
 

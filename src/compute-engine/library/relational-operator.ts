@@ -123,6 +123,7 @@ import {
   type OperandRecord,
   recordOperands,
 } from '../boxed-expression/operand-record.js';
+import { isRecordedCall } from '../boxed-expression/recorded-calls.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
   isKindValue,
@@ -862,7 +863,9 @@ export function isNearNumber(a: Expression, b: Expression): boolean {
  *
  * The value of a read of an element can be absent (`mayHoldRestriction()`),
  * and a comparison with it is not decided: `First([7/3, 1]) < 80`. The exact
- * value that it gives takes its place.
+ * value that it gives takes its place. So does the exact value of a call that is
+ * read again (`isRecordedCall()`): a later operand of a chain can assign the
+ * function.
  *
  * A number in a cell of a broadcast stands for the constant expression that
  * it was computed from (`constantOfNumber()`).
@@ -871,7 +874,8 @@ function exactConstantOf(raw: Expression): Expression | undefined {
   const written = constantOfNumber(raw) ?? raw;
   const canonical = written.isCanonical ? written : written.canonical;
   if (!isExactConstantExpression(canonical)) return undefined;
-  if (!mayHoldRestriction(canonical)) return canonical;
+  if (!mayHoldRestriction(canonical) && !isRecordedCall(canonical))
+    return canonical;
   const value = canonical.evaluate();
   if (isExactRealLiteral(value)) return value;
   return isExactConstantExpression(value) && !mayHoldRestriction(value)

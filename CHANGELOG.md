@@ -165,6 +165,17 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a call of a function has its exact value when a later operand
+  assigns a variable** (CE-4717), as under `evaluate()`. With `f(p) = p` and
+  `x = (25! - 1)/24!`, which is just below 25,
+  `f(x) < Block(Assign(x, 99), 25)` was `False` and is now `True`, and
+  `Mod(f(x), Block(Assign(x, 99), 1))` was `0` and is now `1`, the rounded value
+  of `1 - 1/24!`. When the later operand assigns the function itself, the call
+  keeps the value that it had: with `g(p) = p + 50`, `f(3)^Block(Assign(f, g), 2)`
+  was `2809` and is now `9`. Not fixed: near a jump, a call whose function reads
+  the assigned variable in its body, or is itself assigned, is still compared by
+  its rounded value (CE-5261).
+
 - **A rule given to a function keeps the names of the caller** (CE-4699), when the
   function that applies the rule has a parameter with the same name. With
   `let k = 2` and `function g(k, r) { ReplaceAll(Sin(5), r) }`,

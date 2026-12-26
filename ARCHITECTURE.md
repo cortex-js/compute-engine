@@ -1030,10 +1030,18 @@ handler gets the recorded operands as `expression`, so the test of the third
 condition passes. A lazy operator that evaluates its operands itself (`Less`,
 `If`) keeps its own record. No exact evaluation is made to record an operand.
 When the operand that writes gives a list, `exactScalarOperands()` gives the
-cells the exact value of a scalar operand. An operand that calls a user function or
-a scoped operator (`Sum`) is not recorded, because its exact evaluation can have
-no practical bound, and its approximation is used. An operand with an operator
-that reads syntax (`IsSame`) is not recorded either.
+cells the exact value of a scalar operand.
+
+An operand that calls a user function or a scoped operator (`Sum`) can read more
+than its arguments, and a later operand can assign the function itself. So what
+the operand reads is recorded after its evaluation (`snapshotMemoDeps()`), and
+each later operand that writes a variable is followed by a test that nothing
+changed. The handler can then evaluate the operand again. When something changed
+(the body reads the assigned variable, or the function was assigned), or when
+what the operand reads is not known, the value that it gave takes its place, so
+the handler uses the approximation and never the new value. An operand with an
+operator that reads syntax (`IsSame`) keeps its variables, and the same test
+applies.
 
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21

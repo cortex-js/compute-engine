@@ -749,6 +749,242 @@ describe('a later operand that assigns a variable of an earlier one', () => {
   });
 });
 
+describe('a call of a function before an operand that assigns (CE-4717)', () => {
+  /** `f := p ↦ p + 50`, with the value `result`. */
+  const redefineF = (result: MathJsonExpression): MathJsonExpression => [
+    'Block',
+    ['Assign', 'f', ['Function', ['Add', 'p', 50], 'p']],
+    result,
+  ];
+
+  const engine = (): ComputeEngine => {
+    const ce = new ComputeEngine();
+    const define = (
+      name: string,
+      body: MathJsonExpression,
+      ...params: string[]
+    ) => ce.assign(name, ce.box(['Function', body, ...params]));
+    ce.assign('x', ce.box(BELOW_25));
+    ce.assign('y', 1);
+    define('f', 'p', 'p');
+    ce.declare('g', '(number) -> number');
+    define('g', 'p', 'p');
+    define('nested', ['Add', ['f', 'p'], ['g', 0]], 'p');
+    define('scaled', ['Multiply', 'p', 'y'], 'p');
+    define('local', [
+      'Block',
+      ['Declare', 'q'],
+      ['Assign', 'q', 'p'],
+      'q',
+    ], 'p');
+    define('sum', [
+      'Sum',
+      ['Multiply', 'p', R(1, 3)],
+      ['Limits', 'k', 1, 3],
+    ], 'p');
+    define(
+      'rec',
+      ['If', ['Less', 'n', 1], 'p', ['rec', 'p', ['Subtract', 'n', 1]]],
+      'p',
+      'n'
+    );
+    define('floor2', ['Floor', 'p'], 'p', 'q');
+    define('readsX', ['Add', 'p', ['Multiply', 0, 'x']], 'p');
+    return ce;
+  };
+
+  const values = async (expr: MathJsonExpression) => {
+    const results = [
+      engine().box(expr).evaluate(),
+      await engine().box(expr).evaluateAsync(),
+      engine().box(expr).N(),
+      await engine().box(expr).evaluateAsync({ numericApproximation: true }),
+    ];
+    const [exact, exactAsync, numeric, numericAsync] = results.map(String);
+    expect(exactAsync).toBe(exact);
+    expect(numericAsync).toBe(numeric);
+    return { exact, numeric };
+  };
+
+  test('the witnesses', async () => {
+    expect(await values(['Less', ['f', 'x'], assign(99, 25)])).toEqual({
+      exact: 'True',
+      numeric: 'True',
+    });
+    expect(await values(['Mod', ['f', 'x'], assign(99, 1)])).toEqual({
+      exact: '620448401733239439359999/620448401733239439360000',
+      // `1 − 1/24!` at 21 digits
+      numeric: '1',
+    });
+    expect(await values(['Less', ['f', 'x'], 25])).toEqual({
+      exact: 'True',
+      numeric: 'True',
+    });
+  });
+
+  const LESS: MathJsonExpression = ['Less', ['f', 'x'], assign(99, 25)];
+  test.each([
+    ['a declared function', ['Less', ['g', 'x'], assign(99, 25)], 'True'],
+    ['a call in a body', ['Less', ['nested', 'x'], assign(99, 25)], 'True'],
+    ['a call in a call', ['Less', ['f', ['g', 'x']], assign(99, 25)], 'True'],
+    [
+      'a call in an expression',
+      ['Less', ['Add', ['f', 'x'], 1], assign(99, 26)],
+      'True',
+    ],
+    ['a local variable', ['Less', ['local', 'x'], assign(99, 25)], 'True'],
+    ['a sum in the body', ['Less', ['sum', 'x'], assign(99, 25)], 'True'],
+    [
+      'the same function called by the operand that assigns',
+      ['Less', ['sum', 'x'], assign(['sum', 3], 25)],
+      'True',
+    ],
+    ['a recursion', ['Less', ['rec', 'x', 3], assign(99, 25)], 'True'],
+    [
+      'a body that reads another variable',
+      ['Less', ['scaled', 'x'], assign(99, 25)],
+      'True',
+    ],
+    ['Equal', ['Equal', ['f', 'x'], assign(99, 25)], 'False'],
+    ['a chain', ['Less', 1, ['f', 'x'], assign(99, 25), 30], 'True'],
+    ['If', ['If', LESS, 1, 2], '1'],
+    ['Floor with a step', ['Floor', ['f', 'x'], assign(99, 1)], '24'],
+    ['an argument', ['floor2', ['f', 'x'], assign(99, 25)], '24'],
+    [
+      'a list',
+      ['Less', ['f', 'x'], assign(99, ['List', 25, 3])],
+      '[True,False]',
+    ],
+    [
+      'LCM',
+      ['LCM', ['f', ['Power', 2, 100]], assign(9, 3)],
+      '3802951800684688204490109616128',
+    ],
+    [
+      'a sum with no function',
+      [
+        'Less',
+        ['Sum', ['Divide', BELOW_25, 3], ['Limits', 'k', 1, 3]],
+        assign(99, 25),
+      ],
+      'True',
+    ],
+  ] as [string, MathJsonExpression, string][])(
+    'N() gives the value of evaluate(): %s',
+    async (_name, expr, expected) => {
+      expect(await values(expr)).toEqual({
+        exact: expected,
+        numeric: expected,
+      });
+    }
+  );
+
+  // The call must not be evaluated again with the new definition.
+  test.each([
+    ['Less', ['Less', ['f', 3], redefineF(25)], 'True'],
+    ['a chain', ['Less', 1, ['f', 3], assign(99, 25), redefineF(30)], 'True'],
+    ['If', ['If', ['Less', ['f', 3], redefineF(25)], 1, 2], '1'],
+    ['Power', ['Power', ['f', 3], redefineF(2)], '9'],
+    ['in a body', ['Less', ['nested', 3], redefineF(25)], 'True'],
+  ] as [string, MathJsonExpression, string][])(
+    'a later operand that assigns the function: %s',
+    async (_name, expr, expected) => {
+      expect(await values(expr)).toEqual({
+        exact: expected,
+        numeric: expected,
+      });
+    }
+  );
+
+  // What a function reads is not always known: the names in an operand that is
+  // held as written are not recorded.
+  test.each([
+    [
+      'a held operand',
+      [
+        'Add',
+        'p',
+        ['Multiply', 'y', ['PolynomialDegree', ['Power', 't', 2], 't']],
+      ],
+      '3',
+    ],
+    [
+      'a dictionary',
+      [
+        'Add',
+        'p',
+        ['At', ['Dictionary', ['Tuple', "'a'", ['Multiply', 2, 'y']]], "'a'"],
+      ],
+      '3',
+    ],
+    ['a variable with no value', ['Add', 'p', 'w'], 'w + 1'],
+  ] as [string, MathJsonExpression, string][])(
+    'the value from before the assignment is used: %s',
+    async (_name, body, value) => {
+      const run = async (expr: MathJsonExpression) => {
+        const results: string[] = [];
+        for (const numericApproximation of [false, true])
+          for (const isAsync of [false, true]) {
+            const ce = new ComputeEngine();
+            ce.assign('x', 1);
+            ce.assign('y', 1);
+            ce.assign('h', ce.box(['Function', body, 'p']));
+            const e = ce.box(expr);
+            const result = isAsync
+              ? await e.evaluateAsync({ numericApproximation })
+              : e.evaluate({ numericApproximation });
+            results.push(result.toString());
+          }
+        return results;
+      };
+      const writers: MathJsonExpression[] = [
+        ['Assign', 'y', 100],
+        ['Assign', 'h', ['Function', ['Add', 'p', 50], 'p']],
+      ];
+      for (const writer of writers)
+        for (const argument of ['x', 1]) {
+          const call: MathJsonExpression = ['h', argument];
+          const power = await run(['Power', call, ['Block', writer, 2]]);
+          const less = await run(['Less', call, ['Block', writer, 25]]);
+          const isNumeric = value === '3';
+          expect(power).toEqual(Array(4).fill(isNumeric ? '9' : power[0]));
+          expect(less).toEqual(Array(4).fill(isNumeric ? 'True' : less[0]));
+          if (!isNumeric) expect(less[0]).toContain('w');
+        }
+    }
+  );
+
+  test('a body that reads the assigned variable is not evaluated with its new value', async () => {
+    const far = await values(['Less', ['readsX', 3], assign('Nothing', 25)]);
+    expect(far.numeric).toBe('True');
+  });
+
+  test.each([
+    ['Less', ['Less', ['h', 'x'], assign(99, 25)], 'True'],
+    ['If', ['If', ['Less', ['h', 'x'], assign(99, 25)], 1, 2], '1'],
+    ['Mod', ['Mod', ['h', 'x'], assign(99, 1)], '0.333333333333333333333'],
+  ] as [string, MathJsonExpression, string][])(
+    'the call is evaluated once far from a jump: %s',
+    (_name, expr, expected) => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('count', {
+        signature: '(number) -> number',
+        evaluate: ([p]) => {
+          calls += 1;
+          return p;
+        },
+      });
+      ce.assign('h', ce.box(['Function', ['count', 'p'], 'p']));
+      ce.assign('x', ce.box(R(1, 3)));
+      const e = ce.box(expr);
+      calls = 0;
+      expect(e.N().toString()).toBe(expected);
+      expect(calls).toBe(1);
+    }
+  );
+});
+
 describe('a loop in a function body', () => {
   // More than 100 elements: the broadcast of `Floor` is lazy.
   test.each([20, 120])(

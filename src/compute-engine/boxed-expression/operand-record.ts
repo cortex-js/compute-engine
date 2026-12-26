@@ -10,11 +10,20 @@
  * place of the operand as written. No exact evaluation is made here, because
  * it can cost much more than the numeric one, and only the handler knows
  * whether it is necessary.
+ *
+ * The body of a function of the program can read a variable too, and a later
+ * operand can assign the function itself. So what such a call reads is
+ * recorded when the call is evaluated, and the handler evaluates the call again
+ * only when no later operand changed it.
  */
 
 import type { Expression } from '../global-types.js';
 import { exactSourceOfComputed } from '../function-utils.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
+import {
+  memoDepsStillValid,
+  snapshotMemoDeps,
+} from './collection-element-memo.js';
 import { exactSourceOf, isExactRealLiteral } from './constraint-subject.js';
 import {
   hasExactSource,
@@ -22,9 +31,11 @@ import {
 } from './exact-argument-source.js';
 import {
   exactOperandOfRoundedSign,
+  isUnaffectedByLaterOperand,
   readsSameAgainTest,
 } from './exact-operand.js';
 import { readsNoVariable } from './kind-compare.js';
+import { markRecordedCall } from './recorded-calls.js';
 import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 
@@ -86,9 +97,10 @@ function readsValuesOnly(expr: Expression): boolean {
 /**
  * `op` with the value that each of its variables has now in place of the
  * variable, or `op` itself when that is not possible: `op` has an effect,
- * calls a user function or a scoped operator (`Sum`), can read an operand as
- * syntax (`readsValuesOnly()`), or has a variable with no exact value, or the
- * result is too large (`exactSourceOfComputed()`).
+ * applies a scoped operator (`Sum`), can read an operand as syntax
+ * (`readsValuesOnly()`), or has a variable with no exact value, or the result is
+ * too large (`exactSourceOfComputed()`). The body of a function that `op` calls
+ * keeps its variables (`unchangedCallTest()`).
  */
 function withCurrentValues(op: Expression): Expression {
   if (isSymbol(op)) {
@@ -98,7 +110,45 @@ function withCurrentValues(op: Expression): Expression {
     return source === op ? (op.value ?? op) : source;
   }
   if (!isFunction(op) || readsNoVariable(op) || !readsValuesOnly(op)) return op;
-  return exactSourceOfComputed(op.engine, op, false) ?? op;
+  return (
+    exactSourceOfComputed(op.engine, op, {
+      requireEntry: false,
+      userCalls: true,
+    }) ?? op
+  );
+}
+
+/** A copy of the call `op` with the same binding and the same scope. */
+function copyOf(op: Expression): Expression {
+  if (isFunction(op) && op.localScope !== undefined)
+    return op.engine._fn(op.operator, op.ops, { scope: op.localScope });
+  return (
+    op as Expression & {
+      _withSameBinding(
+        ops: ReadonlyArray<Expression>,
+        copy: boolean
+      ): Expression;
+    }
+  )._withSameBinding(isFunction(op) ? op.ops : [], true);
+}
+
+/**
+ * A test that is true while everything that an evaluation of `op` reads (the
+ * variables, the functions that it calls and the variables in their bodies) is
+ * as it is now; `undefined` when `op` has an effect, or when what it reads is
+ * not known.
+ */
+function unchangedCallTest(op: Expression): (() => boolean) | undefined {
+  if (!isTransitivelyPure(op)) return undefined;
+  const ce = op.engine;
+  const deps = snapshotMemoDeps(op, { dictionaryValues: true });
+  if (deps === undefined) return undefined;
+  const world = ce._worldVersion;
+  const objects = ce._objectStoreEpoch;
+  return () =>
+    ce._worldVersion === world &&
+    ce._objectStoreEpoch === objects &&
+    memoDepsStillValid(op, deps);
 }
 
 /** The operands that a handler can read again (`recordOperands()`). */
@@ -108,11 +158,19 @@ export class OperandRecord {
    * (`readsSameAgain()`), because the operand that writes stays in the list. */
   readonly operands: Expression[];
 
-  /** The operands before this index read no variable. */
-  private readNothing = 0;
+  /** No later operand changes the value of an operand before this index. */
+  private unaffected = 0;
+
+  /** For the index of an operand that calls a function, its value, and the test
+   * that what the call reads did not change (always false when that is not
+   * known). */
+  private readonly calls = new Map<
+    number,
+    { value: Expression; isUnchanged: () => boolean }
+  >();
 
   constructor(
-    written: ReadonlyArray<Expression>,
+    private readonly written: ReadonlyArray<Expression>,
     /** The index of the last operand that can write a variable. */
     private readonly lastWriter: number
   ) {
@@ -129,18 +187,53 @@ export class OperandRecord {
    * Call this after the evaluation of the operand `i`, with its value.
    *
    * An operand that writes a variable cannot be evaluated again. A number that
-   * it gave takes its place, but only when no operand before it reads a
-   * variable: such an operand must still find the write after it.
+   * it gave takes its place, but only when no operand before it can have
+   * another value after the write: such an operand must still find the write
+   * after it.
    */
   after(i: number, value: Expression): void {
-    if (!isNumber(value) || !canWrite(this.operands[i])) return;
-    // The operands before `i` do not change any more, so each one that passes
-    // is tested once.
-    while (this.readNothing < i) {
-      if (!readsNoVariable(this.operands[this.readNothing])) return;
-      this.readNothing += 1;
+    if (!canWrite(this.operands[i])) {
+      if (i < this.lastWriter) this.recordCall(i, value);
+      return;
+    }
+    this.removeChangedCalls();
+    if (!isNumber(value)) return;
+    // Each operand that passes is tested once, until a later one changes it.
+    while (this.unaffected < i) {
+      if (!isUnaffectedByLaterOperand(this.operands[this.unaffected])) return;
+      this.unaffected += 1;
     }
     this.operands[i] = value;
+  }
+
+  /** Record what the operand `i` reads. This is done after its evaluation,
+   * which can itself write a variable of the body of a function. */
+  private recordCall(i: number, value: Expression): void {
+    const op = this.operands[i];
+    if (!isFunction(op) || readsNoVariable(op)) return;
+    const isUnchanged = unchangedCallTest(op);
+    if (isUnchanged === undefined) {
+      this.calls.set(i, { value, isUnchanged: () => false });
+      return;
+    }
+    this.operands[i] = copyOf(op);
+    markRecordedCall(this.operands[i], op !== this.written[i]);
+    this.calls.set(i, { value, isUnchanged });
+  }
+
+  /**
+   * Remove each call that reads something that changed, or that is not known to
+   * be unchanged. The value that it gave takes its place: a call with no
+   * variable, such as `f(3)`, is a constant expression for a handler, which
+   * would evaluate it again with the new definition of `f`.
+   */
+  private removeChangedCalls(): void {
+    for (const [i, { value, isUnchanged }] of this.calls) {
+      if (isUnchanged()) continue;
+      this.calls.delete(i);
+      this.operands[i] = value;
+      this.unaffected = Math.min(this.unaffected, i);
+    }
   }
 }
 
@@ -216,7 +309,9 @@ export function exactComparisonOperands(
         constant: source,
       });
     // The value of each variable in its place, when that is possible
-    const fixed = exactSourceOfComputed(original.engine, original, false);
+    const fixed = exactSourceOfComputed(original.engine, original, {
+      requireEntry: false,
+    });
     // An operand that an operator reads as syntax can have another value then:
     // `IsSame(y, 5)` compares the name `y`. Its exact value is computed now,
     // because a cell of a lazy list can be read after a variable changed.

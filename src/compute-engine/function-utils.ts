@@ -3760,7 +3760,7 @@ function exactArgumentSource(
   // values of its variables in their place. An operand that reads only
   // global variables is recorded as it is.
   return readsActivationVariable(ce, op)
-    ? exactSourceOfComputed(ce, op, false)
+    ? exactSourceOfComputed(ce, op, { requireEntry: false })
     : op;
 }
 
@@ -3807,15 +3807,23 @@ function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
  * or there is no exact value to read, and an assignment pays nothing more.
  * `undefined` too when the result is outside the bounds of
  * `MAX_COMPUTED_SOURCE_NODES` and `MAX_COMPUTED_SOURCE_DIGITS`.
+ *
+ * With `userCalls`, `expr` can also call functions of the program. Only the
+ * variables in the arguments of such a call are replaced: the body can read a
+ * variable, and the function can be assigned, so the caller must test that
+ * neither changed before it reads the result.
  */
 export function exactSourceOfComputed(
   ce: ComputeEngine,
   expr: Expression,
-  requireEntry = true
+  {
+    requireEntry = true,
+    userCalls = false,
+  }: { requireEntry?: boolean; userCalls?: boolean } = {}
 ): Expression | undefined {
   if (
     isFunction(expr) || isDictionary(expr)
-      ? !isCheapWrittenArgument(expr)
+      ? !isCheapWrittenArgument(expr, userCalls)
       : !isSymbol(expr)
   )
     return undefined;
@@ -3963,14 +3971,25 @@ function isSameWritten(source: Expression, arg: Expression): boolean {
  * (`exact-argument-source.ts`). The same test tells whether the body of a
  * literal is short enough to evaluate synchronously on the asynchronous
  * route.
+ *
+ * With `userCalls`, a call of a function of the program is accepted too, for a
+ * caller that does not approximate `source` a second time.
  */
-function isCheapWrittenArgument(source: Expression): boolean {
-  if (isDictionary(source)) return source.values.every(isCheapWrittenArgument);
+function isCheapWrittenArgument(
+  source: Expression,
+  userCalls = false
+): boolean {
+  const isCheap = (x: Expression) => isCheapWrittenArgument(x, userCalls);
+  if (isDictionary(source)) return source.values.every(isCheap);
   if (!isFunction(source)) return true;
   if (source.isScoped) return false;
   const def = source.operatorDefinition;
-  if (def === undefined || def.isUserFunctionDefinition) return false;
-  return source.ops.every(isCheapWrittenArgument);
+  const isUserCall =
+    def === undefined
+      ? source.valueDefinition !== undefined
+      : def.isUserFunctionDefinition;
+  if (isUserCall ? !userCalls : def === undefined) return false;
+  return source.ops.every(isCheap);
 }
 
 /**
