@@ -1792,7 +1792,10 @@ variable with the value it holds then (`withOperandValues`,
 held before the statement. Each variable that a callback reads is replaced in
 the same way (`viewOverSavedValues()`, `function-utils.ts`), read in the
 activation of the collection that reads it. A collection that then reads no
-name of its activation does not keep it. Not replaced: the variables of a
+name of its activation does not keep it. The operand of `NIntegrate`, `NLimit`
+and `ND` gets the same replacement before it is sampled
+(`withKeptActivationValues()`), because the compiler and the check for a pole
+read a name by its spelling. Not replaced: the variables of a
 collection with an effect, other than a random draw, and what a function
 defined by a `function` statement reads. A function value that is inserted has
 its own variables replaced, read in the scope of its body. An object and an

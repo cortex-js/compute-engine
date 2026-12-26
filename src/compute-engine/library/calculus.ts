@@ -221,6 +221,7 @@ import {
   isApplicableDef,
   holdsFunction,
   renameBinderCapturingValues,
+  withKeptActivationValues,
   withWrittenScope,
   valueBinderNames,
 } from '../function-utils.js';
@@ -2920,7 +2921,11 @@ function numericalCallback(
   const varName = sym(f.op2);
   if (varName === undefined) return f;
   const lifted = liftIntegrand(f);
-  const body = withCallerFormulas(ce, lifted, varName);
+  const formula = withCallerFormulas(ce, lifted, varName);
+  // The compiler and the check for a pole read a name by its spelling.
+  const body = isTransitivelyPure(formula)
+    ? withKeptActivationValues(ce, formula)
+    : formula;
   return body === lifted ? f : ce.function('Function', [body, f.op2]);
 }
 

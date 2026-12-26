@@ -5185,6 +5185,14 @@ and `g("abc")`, decline (`outside-profile`) and run on the interpreter;
 
 ### Function values
 
+A lazy collection or a function value keeps the activation of the call that
+made it. The compiler reads a name by its spelling, so an expression that holds
+such a value declines when a local or a parameter that the value reads is
+another variable, or has another value, in the scope of the compilation
+(`misreadKeptName()`, `compile-scope.ts`): with `w = 7`, the `w` of a
+`Map(x ↦ x·w, [1, 2])` made where a local `w` is 5. A function value that is
+the whole expression reads its locals as described below.
+
 Compiled code calls a function only when it can see the callee (user decision
 of 2026-11-02, options page 5, option B, in
 `docs/plans/2026-11-02-language-axes-options.md`). A call of a defined

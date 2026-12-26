@@ -8286,6 +8286,77 @@ export function viewOverSavedValues(
     : saved;
 }
 
+/**
+ * `expr`, which is evaluated now, with the variables of each lazy collection
+ * and of each function value in it that keeps an activation replaced with
+ * their values in that activation. With `w = 7` and a collection made where
+ * the local `w` is 5, `Sum(Map(x ↦ x·w, [1, 2]))` is
+ * `Sum(Map(x ↦ x·5, [1, 2]))`: a consumer that reads the names of `expr` by
+ * their spelling (the compiler) then reads the `w` of the collection.
+ *
+ * A value put in place can hold another collection, made in another call: it
+ * gets the same replacement, up to a limit (`MAX_KEPT_VALUE_DEPTH`). `active` has
+ * the nodes in progress, so that a function that calls itself stops, and `done`
+ * the replacement of each node that is complete: the walk of `expr` meets the
+ * collections below a collection before it, and again in its replacement.
+ *
+ * The result has the value of `expr` only until a variable changes, so `expr`
+ * must have no effect.
+ */
+export function withKeptActivationValues(
+  ce: ComputeEngine,
+  expr: Expression,
+  active: ReadonlySet<Expression> = new Set(),
+  done: Map<Expression, Expression> = new Map()
+): Expression {
+  const uninitialized: ReadonlySet<BoxedValueDefinition> = new Set();
+  return rewriteWithBinders(
+    expr,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app) => {
+      const known = done.get(app);
+      if (known !== undefined) return known;
+      if (active.has(app) || active.size >= MAX_KEPT_VALUE_DEPTH)
+        return undefined;
+      let saved: Expression;
+      if (lazyViewActivationOf(app) !== undefined)
+        saved = viewOverSavedValues(ce, app, uninitialized).view;
+      else if (keepsActivation(app)) {
+        const run = { active: new Set<Expression>(), uninitialized, found: 0 };
+        saved = literalOverSavedValues(ce, app, run).expr;
+      } else return undefined;
+      let result = saved;
+      if (readsActivatedName(saved)) {
+        result = withKeptActivationValues(
+          ce,
+          saved,
+          new Set([...active, app, saved]),
+          done
+        );
+        if (result !== saved && readsActivatedName(result))
+          shareLazyViewRecord(saved, result);
+      }
+      done.set(app, result);
+      done.set(result, result);
+      return result;
+    },
+    undefined,
+    undefined,
+    {
+      keep: (node) =>
+        isFunction(node) &&
+        (node._numericStore !== undefined || node._isLiteralData()),
+    }
+  );
+}
+
+/** The limit of `active` in `withKeptActivationValues()`: each level adds at
+ * most two nodes. */
+const MAX_KEPT_VALUE_DEPTH = 32;
+
 /** The state of one call of `viewOverSavedValues()`. */
 type SavedViewRun = {
   /** The function literals in progress, so that a function that calls itself

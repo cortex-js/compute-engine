@@ -117,6 +117,15 @@
 
 ### Resolved Issues
 
+- **`nIntegrate`, `nLimit` and `nd` read a `map`, a `filter` or a comprehension
+  with the local variables of the function that made it** (CE-4741), also in a
+  returned list and when a global variable has the same name. With `let w = 7`,
+  `function mk() { let w = 5; [1, 2] |> map(x => x*w) }` and
+  `function g(p) { [nIntegrate(u => u*sum(p), 0, 1) for k in 1..1] }`, `g(mk())`
+  was `[10.5]` and is now `[7.5]`. In the same way, `compile()` of an expression
+  that holds such a collection, or a function made in a call, put the value of
+  the global variable in the code. It now declines, and the fallback gives the
+  value of `evaluate()`.
 - **An exact number just beyond the closed end of a declared range is refused**
   (CE-4735). It was compared with the end at the working precision. With `v`
   declared `real<..0.3>`, the assignment of the fraction `3/10 + 10^(-30)` was
