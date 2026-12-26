@@ -117,6 +117,14 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral of a function literal keeps the parameter of the
+  literal apart from a variable of the same name in a function that it calls**
+  (CE-4747). With `function h(x) { x^2*t }`, `D(t => h(j)*t, j)` was `2j * t^2`
+  and is now `2j * t * t_1`, where `t` is the variable of `h` and `t_1` the
+  parameter. `integrate(t => h(j)*t, (j, 0, 1))` was `1/3 * t^2` and is now
+  `1/3 * t * t_1`. The same applies to a function that is an argument, to such an
+  operator inside another one, and to the value of a variable: with `G = 3t`,
+  `D(t => G*t*j, j)` was `G * t` and is now `G * t_1`.
 - **A `limit`, a derivative, an integral or a `solve` that is assigned to a
   variable keeps the names that its formula assigns** (CE-4745). With
   `let c = 0` and `let r = limit(j => { c = 5*j; c*j }, 2)`, which stays

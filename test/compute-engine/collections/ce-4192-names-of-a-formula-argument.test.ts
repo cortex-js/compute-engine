@@ -2652,3 +2652,138 @@ describe('CE-4429: a formula in a function literal whose parameter gets another 
     );
   });
 });
+
+describe('CE-4747: the parameter of the literal has the name of a variable of a called function', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function h(x) { x^2*t }',
+        'print(D(t => h(j)*t, j))',
+        'print(integrate(t => h(j)*t, (j, 0, 1)))',
+        'print(D((t => h(j)*t)(3), j))',
+        'function g(f) { D(t => f(j)*t, j) }',
+        'print(g(x => x^2*t))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual([
+      '2j * t * t_1',
+      '1/3 * t * t_1',
+      '6j * t',
+      '2j * t * t_1',
+    ]);
+  });
+
+  const H = 'function h(x) { x^2*t }\n';
+  const G = 'let G = t*3\n';
+  test.each([
+    [H, 'integrate(t => h(j)*t, j)', '1/3 * t * "t_1" * j^3'],
+    [H, 'D((t, u) => h(j)*t*u, j)', '2j * t * "t_1" * u'],
+    [H, 'D(((t, b)) => h(j)*t*b, j)', '2b * j * t * "t_1"'],
+    [H, 'D(t => h(t)*j, j)', 't * "t_1"^2'],
+    [H, 'integrate(t => h(j)*t, (j, 0, t))', '1/3 * "t_1" * t^4'],
+    [`${H}let k = h\n`, 'D(t => k(j)*t, j)', '2j * t * "t_1"'],
+    [`${H}function k(x) { 3*h(x) }\n`, 'D(t => k(j)*t, j)', '6j * t * "t_1"'],
+    [`${H}let t = 5\n`, 'D(t => h(j)*t, j)', '10j * "t_1"'],
+    // Inside another operator.
+    [H, 'D(D(t => h(j)*t, j), j)', '2t * "t_1"'],
+    [H, 'limit(D(t => h(j)*t, j), j, 3)', '6t * "t_1"'],
+    [H, 'limit(integrate(t => h(j)*t*k, (j, 0, 1)), k, 3)', 't * "t_1"'],
+    [H, 'expand(D(t => h(j)*(t + 1), j))', '2j * t * "t_1" + 2j * t'],
+    // The value of a variable or of a constant.
+    [G, 'D(t => G*t*j, j)', 'G * "t_1"'],
+    [G, 'let r = D(t => G*t*j, j); r', '3t * "t_1"'],
+    [
+      'const c = [t*3, 1]\n',
+      'integrate(t => c*t*j, (j, 0, 1))',
+      '[3/2 * t * "t_1",1/2 * "t_1"]',
+    ],
+    // The new name is not in use.
+    [`${H}let t_1 = 7\n`, 'D(t => h(j)*t, j)', '2j * t * "t_2"'],
+    [`${H}let t_1 = 7\n`, 'limit(D(t => h(j)*t, j), j, 3)', '6t * "t_2"'],
+    [H, 'integrate(t => h(j)*t, (j, 0, t_1))', '1/3 * t * "t_2" * "t_1"^3'],
+    [
+      `${H}let m = t_1\n`,
+      'integrate(t => h(j)*t, (j, 0, m))',
+      '1/3 * t * "t_2" * "t_1"^3',
+    ],
+    [
+      `${H}function g(p) { integrate(t => h(j)*t, (j, 0, p)) }\n`,
+      'g(t_1)',
+      '1/3 * t * "t_2" * "t_1"^3',
+    ],
+    // A binder around the operator has the new name.
+    [
+      H,
+      'limit(sum(D(t => h(j)*t, j)*z, t_1 in 1..3), z, 2)',
+      '12j * t * "t_2"',
+    ],
+    [
+      H,
+      'integrate(sum(D(t => h(j)*t, j)*z, t_1 in 1..3), (z, 0, 1))',
+      '3j * t * "t_2"',
+    ],
+    [H, 'D(sum(D(t => h(j)*t, j), t_1 in 1..3), j)', '6t * "t_2"'],
+    [H, 'D(t_1 => D(t => h(j)*t, j)*t_1*j, j)', '4j * t * "t_1" * "t_2"'],
+    [H, 'expand(sum(D(t => h(j)*t, j), t_1 in 1..3))', 'sum(2j * t * "t_2")'],
+    [
+      `${H}function q() { D(t => h(j)*t, j) }\n`,
+      'D(sum(q(), t_1 in 1..3), j)',
+      '6t * "t_2"',
+    ],
+    [
+      `${H}function q() { D(t => h(j)*t, j) }\n`,
+      'D(t_1 => q()*t_1*j, j)',
+      '2j * t * "t_1" * "t_2" + 2j * t * "t_1" * "t_2"',
+    ],
+    // A function called around the operator reads the new name.
+    [
+      `${H}function k(x) { x*t_1 }\n`,
+      'D(D(t => h(j)*t, j)*k(j), j)',
+      '4j * t * "t_1" * "t_2"',
+    ],
+    [
+      `${H}function k(x) { x*t_1 }\n`,
+      'expand(D(t => h(j)*t, j)*k(j))',
+      '2t * "t_1" * "t_2" * j^2',
+    ],
+    // The parameter is a variable of the operator, and the called body is read in it.
+    [H, 'limit(t => h(t), 2)', '8'],
+    [H, 'integrate((t, j) => h(j)*t, (0, 1), (0, 2))', '8/9'],
+    // A limit that names no variable takes the first parameter only.
+    [H, 'integrate((j, t) => h(j)*t, (0, 1))', '1/3 * t * "t_1"'],
+    [
+      H,
+      'integrate((j, k, t) => h(j)*k*t, (0, 1), (k, 0, 1))',
+      '1/6 * t * "t_1"',
+    ],
+  ])('%s%s', (definitions, body, expected) => {
+    expect(run(`${definitions}${body}`)).toBe(expected);
+  });
+
+  test.each([
+    ['D(D(t => f(j)*t, j), j)', '2t * "t_1"'],
+    ['limit(D(t => f(j)*t, j), j, 3)', '6t * "t_1"'],
+    ['integrate(t => f(j)*t, (j, 0, 1))', '1/3 * t * "t_1"'],
+  ])('the function is an argument of the call: %s', (body, expected) => {
+    for (const f of ['x => x^2*t', 'h', 'x => h(x)'])
+      expect(run(`${H}function g(f) { ${body} }\ng(${f})`)).toBe(expected);
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      `${H}D(t => h(j)*t, j)`
+    );
+    expect(value!.toString()).toBe('2j * t * "t_1"');
+  });
+});

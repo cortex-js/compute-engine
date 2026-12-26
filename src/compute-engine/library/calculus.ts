@@ -8,6 +8,7 @@ import {
   deferFormula,
   formulaBinder,
   formulaNameRequest,
+  formulaParameters,
   formulaSpecs,
   formulaVariableNames as formulaOperatorVariables,
   hasQuotationRequests,
@@ -77,6 +78,10 @@ import {
   inlineLambdaApplications,
   holdsLiteralReadingTwice,
   namesReadByCalledFunctions,
+  namesReadThroughValues as namesReadByFunction,
+  rebuildCall,
+  formulaLiteralApart,
+  namesInUse,
   userFunctionLiteral,
   valueDefinitionOfOccurrence,
   withValueShield,
@@ -627,8 +632,27 @@ function endedCallVariableValue(
 function apartFromCallees(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
 ): NonNullable<EvaluateHandlerOptions['inherited']> {
-  return (ops, options) => {
+  const separate: typeof evaluate = (ops, options) => {
+    const outer = runningOperators;
+    runningOperators = { ce: options.engine, ops, outer };
+    try {
+      return separateHere(ops, options);
+    } finally {
+      runningOperators = outer;
+    }
+  };
+  const separateHere: typeof evaluate = (ops, options) => {
     const { engine: ce, expression, numericApproximation } = options;
+    const apart =
+      expression && withParametersApart(ce, expression.operator, ops);
+    if (apart === null) return undefined;
+    if (expression && apart) {
+      const node = ce._fn(expression.operator, apart, {
+        scope: expression.localScope,
+      });
+      const value = separate(apart, { ...options, expression: node });
+      return value === node ? undefined : value;
+    }
     const renamed =
       expression &&
       renamedApartFromCallees(ce, expression, ops, numericApproximation);
@@ -651,6 +675,135 @@ function apartFromCallees(
       expression
     );
   };
+  return separate;
+}
+
+/**
+ * The operands of the calculus operators that are being evaluated, innermost
+ * first. An operator in the body of a function that the formula of another one
+ * calls is evaluated without the binders around the call: with
+ * `q() = D(t => h(j)*t, j)`, the new name of `t` in `D(sum(q(), (t_1, 1, 3)), j)`
+ * must not be the index `t_1`.
+ */
+type RunningOperators = {
+  ce: ComputeEngine;
+  ops: readonly Expression[];
+  outer: RunningOperators | undefined;
+};
+let runningOperators: RunningOperators | undefined;
+
+/**
+ * The operands `ops` of the calculus operator `operator`, with another name for
+ * each parameter of the function literal written as its formula, or as the formula
+ * of an operator nested in it, that has the name of a symbol of a function called
+ * in the literal (`formulaLiteralApart()`). The function can be the value of a
+ * parameter of the running call.
+ *
+ * The literals of the nested operators are renamed here, before one of them is
+ * evaluated, because the binders around it are known here: the value of the inner
+ * operator of `D(sum(D(t => h(j)*t, j), (t_1, 1, 3)), j)` holds the parameter, and
+ * its new name must not be the index `t_1`.
+ *
+ * `undefined` when no parameter needs another name, and `null` when one cannot
+ * get it: the operator then stays unevaluated.
+ */
+function withParametersApart(
+  ce: ComputeEngine,
+  operator: string,
+  ops: readonly Expression[]
+): readonly Expression[] | null | undefined {
+  if (!ops[0]) return undefined;
+  const rootHasParameters = formulaParameters(operator, ops).size > 0;
+  if (!rootHasParameters && !holdsLiteralParameters(ops[0])) return undefined;
+  const valuesIn = (expr: Expression) =>
+    namesOfValuesIn(
+      expr,
+      () => undefined,
+      (app) => functionParameterValue(ce, app)
+    );
+  let names: Set<string> | undefined;
+  const around = (): ReadonlySet<string> => {
+    if (names === undefined) {
+      const operands = [...ops];
+      // A host function that one engine calls can evaluate in another one.
+      for (let r = runningOperators; r; r = r.outer)
+        if (r.ce === ce) operands.push(...r.ops);
+      names = namesInUse(operands);
+      for (const op of operands)
+        for (const name of valuesIn(op)) names.add(name);
+    }
+    return names;
+  };
+  const apart = (head: string, operands: readonly Expression[]) =>
+    formulaLiteralApart(head, operands, valuesIn, around);
+  let refused = false;
+  let formula = rewriteWithBinders(
+    ops[0],
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node) => {
+      if (!isFormulaOperator(node) || !isFunction(node)) return undefined;
+      const literal = apart(node.operator, node.ops);
+      if (literal === null) refused = true;
+      return literal
+        ? rebuildCall(node, [literal, ...node.ops.slice(1)])
+        : undefined;
+    }
+  );
+  if (refused) return null;
+  const literal = apart(operator, [formula, ...ops.slice(1)]);
+  if (literal === null) return null;
+  formula = literal ?? formula;
+  return formula === ops[0] ? undefined : [formula, ...ops.slice(1)];
+}
+
+/** Whether `expr` holds a calculus operator whose formula is a function literal
+ * with a parameter that is not a variable of the operator. */
+function holdsLiteralParameters(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (!isFunction(e) || seen.has(e) || e._numericStore !== undefined)
+      return false;
+    seen.add(e);
+    return (
+      (isFormulaOperator(e) && formulaParameters(e.operator, e.ops).size > 0) ||
+      e.ops.some(visit)
+    );
+  };
+  return visit(expr);
+}
+
+/** The names that the values read which a rewrite puts in `expr`: `valueAt` gives
+ * the value of a symbol, and `callValueAt` the function that takes the place of
+ * the operator of a call. */
+function namesOfValuesIn(
+  expr: Expression,
+  valueAt: FormulaValueAt,
+  callValueAt?: (app: Expression) => Expression | undefined
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const add = (value: Expression | undefined): void => {
+    if (value !== undefined)
+      for (const name of namesReadByFunction(value)) names.add(name);
+  };
+  rewriteWithBinders(
+    expr,
+    (s, shadowed) => {
+      if (!shadowed?.has(s.symbol)) add(valueAt(s));
+      return s;
+    },
+    undefined,
+    false,
+    undefined,
+    (app, _ops, shadowed) => {
+      if (!shadowed?.has(app.operator)) add(callValueAt?.(app));
+      return undefined;
+    }
+  );
+  return names;
 }
 
 /**
@@ -2702,12 +2855,22 @@ function rewriteFormula(
         rewritten.add(operator);
         return operator;
       }
+      if (isFormulaOperator(node) && isFunction(node)) {
+        // A parameter that is not a variable of the operator captures a name of
+        // a value, as an index does.
+        const literal = formulaLiteralApart(
+          node.operator,
+          node.ops,
+          (f) => namesOfValuesIn(f, valueAt, callValueAt),
+          () => shadowed ?? NO_NAMES
+        );
+        if (!literal) return undefined;
+        const apart = rebuildCall(node, [literal, ...node.ops.slice(1)]);
+        addFormulaLiterals(apart, literals, seen);
+        return apart;
+      }
       const isLiteral = isFunction(node, 'Function');
-      if (
-        isFormulaOperator(node) ||
-        (isLiteral && (node === root || literals.has(node)))
-      )
-        return undefined;
+      if (isLiteral && (node === root || literals.has(node))) return undefined;
       const renamed = renameBinderCapturingValues(
         node,
         shadowed,

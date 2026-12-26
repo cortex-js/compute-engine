@@ -1,4 +1,5 @@
 import type {
+  IComputeEngine as ComputeEngine,
   DictionaryInterface,
   Expression,
   FunctionInterface,
@@ -1507,11 +1508,24 @@ function formulaLiteral(
 /** The parameters of the function literal written as the formula of the operator
  * `head` that are not variables of the operator (`formulaLiteral()`). They hide
  * the same names around the literal. */
-function formulaParameters(
+export function formulaParameters(
   head: string,
   ops: readonly Expression[]
 ): ReadonlySet<string> {
   return formulaLiteral(head, ops)?.parameters ?? NO_NAMES;
+}
+
+/** Whether `name` is a function, a parameter or a variable with a value in the
+ * current scope. The value of `D(t => p*t, j)` holds the parameter `t` with no
+ * literal around it, so a new name for that parameter must not be one of these. */
+export function hasMeaning(ce: ComputeEngine, name: string): boolean {
+  const def = ce.lookupDefinition(name);
+  if (def === undefined) return false;
+  return (
+    !isValueDef(def) ||
+    isFunctionLiteralParameter(def.value) ||
+    def.value.value !== undefined
+  );
 }
 
 function withNames(
@@ -2495,21 +2509,10 @@ export function renameCapturingIndexes(
     if (symbol) used.add(symbol.symbol);
     pending.push(...node.ops, ...(writtenFormula(node) ?? []));
   }
-  // The value of `D(t => p*t, j)` holds the parameter `t` with no literal around
-  // it. A new name for it must not be a parameter or a variable that has a value
-  // where the operator is evaluated.
-  const hasMeaning = (name: string): boolean => {
-    const def = written.engine.lookupDefinition(name);
-    if (def === undefined) return false;
-    return (
-      !isValueDef(def) ||
-      isFunctionLiteralParameter(def.value) ||
-      def.value.value !== undefined
-    );
-  };
+  const ce = written.engine;
   const freshName = (name: string): string => {
     let i = 1;
-    while (used.has(`${name}_${i}`) || hasMeaning(`${name}_${i}`)) i += 1;
+    while (used.has(`${name}_${i}`) || hasMeaning(ce, `${name}_${i}`)) i += 1;
     used.add(`${name}_${i}`);
     return `${name}_${i}`;
   };

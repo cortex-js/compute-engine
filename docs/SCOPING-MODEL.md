@@ -225,7 +225,11 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   and the literal has one parameter (`formulaLiteral()`,
   `boxed-expression/quotation.ts`). A parameter that is not a variable of the
   operator does not read the formula: with `g(p) = D(t => p*t, j)`, `g(j)` is `t`,
-  and in `g(t*j)` the parameter gets another name, so the value is `t*t_1`.
+  and in `g(t*j)` the parameter gets another name, so the value is `t*t_1`. It gets
+  another name too when it has the name of a symbol that a called function, or the
+  value of a name in the literal, reads (`formulaLiteralApart()`,
+  `boxed-expression/utils.ts`): with `h(x) = x^2*t`, `D(t => h(j)*t, j)` is
+  `2j*t*t_1`. The operator stays unevaluated when the parameter cannot be renamed.
 - The variable of the operator can have the name of another parameter. The
   formula is still read in it, and a value that is a function of the variable is
   taken at the argument: with `f(p, x) = D(p*x, x)`, `f(x, 7)` is 14, and with
