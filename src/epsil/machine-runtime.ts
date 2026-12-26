@@ -6,10 +6,8 @@ import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abst
 import { MAX_SIZE_EAGER_COLLECTION } from '../compute-engine/collection-utils.js';
 import { MAX_REBUILD_VIEW_DEPTH } from '../compute-engine/library/collections.js';
 import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
-import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineRendering } from './machine-rendering.js';
 import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
-import { machineLogic } from './machine-logic.js';
 import { machineSets } from './machine-sets.js';
 import { rowOperations } from './machine-tensors.js';
 import {
@@ -340,11 +338,6 @@ function decide(all: boolean, ...operands: (() => unknown)[]) {
     else if (condition(value) !== all) return !all;
   }
   return error ?? all;
-}
-
-function negate(value: unknown): unknown {
-  if (value instanceof Proposition) return new Proposition('Not', [value]);
-  return list(value) ? value.map(negate) : !condition(value);
 }
 
 function construct(shape: string, name: string, fields: string[]) {
@@ -1563,7 +1556,6 @@ export function machineRuntime(
     IsTrue: (x: unknown) => x === true,
     IsMissing: missing,
     condition,
-    Not: negate,
     same: equal,
     chainAnd: comparison((x, y) => condition(x) && condition(y)),
     Equal: comparison(sameValue, true),
@@ -1608,7 +1600,7 @@ export function machineRuntime(
       );
     },
     ...machineSets(equal),
-    ...machineLogic,
+
     Sum: (xs: unknown[]) =>
       xs.every((x) => typeof x === 'number')
         ? sum(xs)

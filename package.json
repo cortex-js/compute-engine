@@ -218,6 +218,7 @@
   "overrides": {
     "deepmerge": "$deepmerge",
     "glob": "$glob",
+    "htmlparser2": "^12.0.0",
     "minimatch": "$minimatch",
     "typedoc": {
       "minimatch": "^10.2.5"

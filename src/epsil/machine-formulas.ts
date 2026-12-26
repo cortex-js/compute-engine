@@ -1,4 +1,4 @@
-import { rewritePlan } from './machine-rewrite.js';
+import type { rewritePlan } from './machine-rewrite.js';
 import { symbolicRules } from './machine-symbolic-rules.js';
 import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
@@ -56,7 +56,8 @@ export function planFormulas(
   statements: Node[],
   facts: KernelFacts,
   layouts: PointLayouts,
-  engine: Expression['engine']
+  engine: Expression['engine'],
+  rewrite: ReturnType<typeof rewritePlan>
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
@@ -72,7 +73,7 @@ export function planFormulas(
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
-    rewrite: rewritePlan(statements, facts),
+    rewrite,
     materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
     slices,

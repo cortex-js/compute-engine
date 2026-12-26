@@ -953,18 +953,8 @@ function variableColumns(
  * The function throws a `CancellationError` when the time limit or the step
  * budget of the engine is spent.
  */
-export class Proposition {
-  constructor(
-    readonly operator: string,
-    readonly ops: readonly (Proposition | boolean)[] = [],
-    readonly name?: string
-  ) {}
-}
-
-type Formula = Expression | Proposition | boolean;
-
 function formulaTable(
-  expr: Formula,
+  expr: Expression,
   columns: ReadonlyMap<string, Uint32Array>,
   words: number
 ): Uint32Array | undefined {
@@ -973,20 +963,14 @@ function formulaTable(
 
   // The tables of the constants and of the variables are shared: a table
   // that `visit()` returns is never changed in place.
-  function visit(e: Formula): Uint32Array | undefined {
-    if (typeof e === 'boolean') return e ? allTrue : allFalse;
-    if (e instanceof Proposition) {
-      if (e.name !== undefined) return columns.get(e.name);
-      if (!CONNECTIVES.some((c) => c === e.operator)) return undefined;
-    } else {
-      const name = sym(e);
-      if (name === 'True') return allTrue;
-      if (name === 'False') return allFalse;
-      if (isSymbol(e)) return columns.get(e.symbol);
-      if (!isFunction(e) || !CONNECTIVES.some((c) => isLibraryOperator(e, c)))
-        return undefined;
-      checkDeadlineEvery(e.engine._deadlineFrame, 0xff);
-    }
+  function visit(e: Expression): Uint32Array | undefined {
+    const name = sym(e);
+    if (name === 'True') return allTrue;
+    if (name === 'False') return allFalse;
+    if (isSymbol(e)) return columns.get(e.symbol);
+    if (!isFunction(e) || !CONNECTIVES.some((c) => isLibraryOperator(e, c)))
+      return undefined;
+    checkDeadlineEvery(e.engine._deadlineFrame, 0xff);
     const operator = e.operator;
 
     const tables: Uint32Array[] = [];
@@ -1055,7 +1039,7 @@ function formulaTable(
  * budget of the engine is spent.
  */
 export function truthTableBits(
-  expr: Formula,
+  expr: Expression,
   variables: ReadonlyArray<string>
 ): Uint32Array | undefined {
   const words = Math.max(1, (2 ** variables.length) >>> 5);
@@ -1092,7 +1076,7 @@ const BLOCK_VARIABLES = 15;
  * budget of the engine is spent.
  */
 export function hasTruthTableRow(
-  expr: Formula,
+  expr: Expression,
   variables: ReadonlyArray<string>,
   value: boolean
 ): boolean | undefined {
