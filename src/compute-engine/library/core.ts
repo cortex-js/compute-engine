@@ -26,6 +26,7 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
+  solverVariables,
 } from '../boxed-expression/quotation.js';
 import {
   formulaEvaluation,
@@ -175,6 +176,7 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
+  solverApartFromCallees,
   withWrittenScope,
   viewOverSavedValues,
   atPoint,
@@ -338,6 +340,7 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
+  isRestrictedUnknown,
   solveForConstants,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
@@ -467,6 +470,7 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withDecidedJuxtapositions,
+  withBodiesReadingUnknowns,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -21638,17 +21642,47 @@ function solvePrepared(
   numeric = false,
   scope?: Scope
 ): Expression {
-  const [written, ...rawSpecs] = ops;
-  if (!written) return evaluateSolve(ce, ops);
+  if (!ops[0]) return evaluateSolve(ce, ops);
+  const head = numeric ? 'NSolve' : 'Solve';
   // Before the canonical form of the equation, which reads the constant.
-  const solved = solveForConstants(
-    ce,
-    numeric ? 'NSolve' : 'Solve',
-    ops,
-    scope,
-    (renamed) => solvePrepared(ce, renamed, numeric)
+  const solved = solveForConstants(ce, head, ops, scope, (renamed) =>
+    solvePrepared(ce, renamed, numeric, scope)
   );
   if (solved !== undefined) return solved;
+  // Before the reduction of the equation, which writes the body of a called
+  // function in place of its call.
+  const node = ce._fn(head, [...ops], { scope });
+  const unknowns = new Set(solverVariables(node).flatMap((x) => sym(x) ?? []));
+  const { eq, isComplete } = withBodiesReadingUnknowns(ops[0], unknowns);
+  const apart = solverApartFromCallees(
+    eq === ops[0] ? node : ce._fn(head, [eq, ...ops.slice(1)], { scope })
+  );
+  if (apart === null || (apart && !isComplete)) return node;
+  if (apart && isFunction(apart)) {
+    // The solver reads the declared type of an unknown, and the assumptions about
+    // it, by its name. The new name can also be a declared one.
+    const renamed = new Set(
+      solverVariables(apart).flatMap((x) => sym(x) ?? [])
+    );
+    for (const name of new Set([...unknowns, ...renamed]))
+      if (
+        !(unknowns.has(name) && renamed.has(name)) &&
+        isRestrictedUnknown(ce, name)
+      )
+        return node;
+    ops = apart.ops;
+  }
+  return solveWithUnknownsApart(ce, ops, numeric);
+}
+
+/** `solvePrepared()` for an equation whose called functions have no free name
+ * with the spelling of an unknown, except the functions called by their name. */
+function solveWithUnknownsApart(
+  ce: ComputeEngine,
+  ops: readonly Expression[],
+  numeric: boolean
+): Expression {
+  const [written, ...rawSpecs] = ops;
   // A domain whose unknown read as a constant is held as written
   // (`canonicalSolve()`). Here the name is a variable: the parameter `i` of a
   // function whose body is `Solve(i^2 = 4, i ∈ 1..5)`.

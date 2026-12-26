@@ -511,7 +511,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
  * `number` (`x: integer`), the same types that `filterRootsByType()` in
  * `solve.ts` checks.
  */
-function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
+export function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
   const type = unknownType(ce, x).type;
   if (typeof type !== 'string' || (type !== 'number' && type !== 'unknown'))
     return true;

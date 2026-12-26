@@ -22,6 +22,7 @@ import {
   atIndexes,
   holdsFunction,
   isFunctionOfCaller,
+  namesOfCaller,
   renameCapturingIndexes,
   solverVariables,
   unscopedFormulaVariables,
@@ -83,6 +84,8 @@ import {
   boundVariableNames,
   boundVariableNamesInOperand,
   shadowedKey,
+  calledParameterValue,
+  parameterActivationValue,
   withCallableBinding,
   type CopiedNode,
 } from './boxed-expression/binders.js';
@@ -11152,6 +11155,9 @@ function closeFormula(
   const fresh = new Map<string, string>();
   if (values.size > 0) {
     const used = namesIn([node, ...values]);
+    // A function that a value calls is written in the formula later.
+    for (const names of callerNames?.values() ?? [])
+      for (const name of names) used.add(name);
     for (const value of values)
       for (const name of callerNames?.get(value) ?? freeNamesOf(value)) {
         if (!variables.includes(name) || fresh.has(name)) continue;
@@ -11396,6 +11402,58 @@ export function renamedApartFromCalls(
   if (renamed === undefined) return closing;
   keepPendingFormulas(closed, renamed);
   return atWrittenPoint(closed, renamed);
+}
+
+/**
+ * The solver call `node` with another name for each unknown that is a free name
+ * of a function that a parameter of the running call holds. That name is one of
+ * the caller: with `g(f) = solve(f(x) == 3, x)`, the equation of `g(z => z + x)`
+ * is `x_1 + x = 3`, in the unknown `x_1`. The function then takes the place of the
+ * parameter, as in a call that is solved after the end of the running one.
+ *
+ * The scope of `node` says where it was written. The formula arguments of the
+ * running call must already be in its operands: their names are the unknowns.
+ *
+ * `undefined` when no unknown needs another name, and `null` when one cannot get
+ * it: the call then stays unevaluated.
+ */
+export function solverApartFromCallees(
+  node: Expression
+): Expression | null | undefined {
+  const unknowns = new Set(solverVariables(node).flatMap((x) => sym(x) ?? []));
+  const ce = node.engine;
+  const callerNames = new Map<Expression, ReadonlySet<string>>();
+  let isClosed = true;
+  const ofCaller = (value: Expression | undefined) => {
+    if (!value || !isFunctionOfCaller(value, unknowns)) return undefined;
+    // The new name of an unknown must not be a name that a function called in the
+    // equation reads.
+    if (callerNames.size === 0 && isFunction(node))
+      callerNames.set(node, namesOfCaller(node.op1));
+    // The function can read a parameter of another call of the same function: with
+    // `g(f, n) = g(z => f(z) + 1, n - 1)`, that `f` is not the one of this call.
+    const closed = functionWithReachableNames(value);
+    if (closed === undefined) {
+      isClosed = false;
+      return undefined;
+    }
+    // The names in the value of a name, and in the body of a function, that the
+    // function reads are names of the caller too.
+    callerNames.set(closed, namesOfCaller(value));
+    return closed;
+  };
+  const closed = closeFormula(
+    node,
+    undefined,
+    (parameter) => ofCaller(parameterActivationValue(ce, parameter)),
+    (app) => ofCaller(calledParameterValue(ce, app)),
+    new Set(),
+    callerNames
+  );
+  if (!isClosed || closed === 'captured') return null;
+  if (closed === undefined) return undefined;
+  const isRenamed = solverVariables(closed).some((x) => !unknowns.has(sym(x)!));
+  return isRenamed ? closed : undefined;
 }
 
 /** `renamed`, a copy of the calculus node `node`, or of the call `node` of a

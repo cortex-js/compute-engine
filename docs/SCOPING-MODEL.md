@@ -279,7 +279,11 @@ variable: with `g(p) = (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(5)`,
 `g(t)` is `[40, 80]` and `g(t*u)` is `[300, 600]`. During the call, the variable of
 an operator gets another name when a function that a parameter holds reads its name,
 also in an operator inside another one (`renamedApartFromCallees()`, `library/calculus.ts`): with
-`g(f) = limit(D(u*f(3), u), t, 2)`, `g(z => u*z)` is `3u`. A name of a
+`g(f) = limit(D(u*f(3), u), t, 2)`, `g(z => u*z)` is `3u`. An unknown of a solver gets
+another name in the same way (`solverApartFromCallees()`, `function-utils.ts`): with
+`g(f) = solve(f(x) == 3, x)`, `g(z => z + x)` is `[3 - x]`. The body of a function that
+the equation calls by its name is written in it first, because its `x` is the unknown
+(`withBodiesReadingUnknowns()`, `boxed-expression/utils.ts`). A name of a
 caller that is already in the formula keeps its meaning when a parameter or a local
 with its spelling gets its value. An operator inside
 another one reads the formula in the variables of both: the outer operator puts
@@ -394,7 +398,10 @@ operand that `expand` or `Latex` keeps as written.
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-5131 (a derivative in a list with a function that reads a name of the caller
 with the spelling of its variable), CE-5133 (the same name in a function that
-`map` or a pipe applies), CE-5145 (a double integral
+`map` or a pipe applies), CE-5225 (the same name in a function that a local function
+calls), CE-5227 (the same name in a function that a written `evaluate` calls), CE-5229
+(the same name in a `findRoot` that runs after the call), CE-5231 (a `solve` that
+runs after the call, with a function that reads its unknown), CE-5145 (a double integral
 in a list, with the outer variable in an argument that is an inner bound), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4769 (a written

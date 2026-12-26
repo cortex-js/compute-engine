@@ -115,6 +115,7 @@ import {
   readsActivation,
   rewriteWithBinders,
   withCallableBinding,
+  calledParameterValue,
 } from './binders.js';
 import {
   isActivatedDefinition,
@@ -1539,6 +1540,67 @@ function callsAnyOf(expr: Expression, names: ReadonlySet<string>): boolean {
     if (names.has(e.operator)) return true;
     // A store-backed list holds numbers only, and reading its `ops` would box
     // every element.
+    if (e._numericStore === undefined) pending.push(...e.ops);
+  }
+  return false;
+}
+
+/**
+ * The equation `eq` of a solver with the body of each function that is called by
+ * its name, and that reads one of the `unknowns`, in place of its call. The name
+ * in such a body is the unknown, so an unknown can get another name only after
+ * this. A call of a function that a parameter of the running call holds stays: its
+ * names are those of the caller.
+ *
+ * `isComplete` is false when such a body is still read by a call, or through the
+ * value of a variable: an unknown then cannot get another name.
+ */
+export function withBodiesReadingUnknowns(
+  eq: Expression,
+  unknowns: ReadonlySet<string>
+): { eq: Expression; isComplete: boolean } {
+  const readsUnknown = (call: Expression): boolean => {
+    if (calledParameterValue(eq.engine, call) !== undefined) return false;
+    const literal = userFunctionLiteral(call);
+    if (literal === undefined) return false;
+    const read = namesReadThroughValues(literal);
+    return [...unknowns].some((name) => read.has(name));
+  };
+  const written = eq.canonical;
+  if (!someCall(written, readsUnknown)) return { eq, isComplete: true };
+  const inlined = inlineLambdaApplications(written, {
+    n: MAX_LAMBDA_INLINE,
+    avoid: unknowns,
+    only: readsUnknown,
+  });
+  // A variable that holds a formula in the unknown is a coefficient where the
+  // equation writes its name, and that formula in a body.
+  const holdsUnknown = [...freeSymbolNames(inlined)].some((name) => {
+    const def = eq.engine.lookupDefinition(name);
+    const value = isValueDef(def) ? def.value.value : undefined;
+    if (value === undefined) return false;
+    const read = namesReadThroughValues(value);
+    return [...unknowns].some((x) => read.has(x));
+  });
+  return {
+    eq: inlined,
+    isComplete: !holdsUnknown && !someCall(inlined, readsUnknown),
+  };
+}
+
+/** Whether `test` is true for a function expression in `expr`. A node that occurs
+ * more than once is tested once. */
+function someCall(
+  expr: Expression,
+  test: (call: Expression) => boolean
+): boolean {
+  const seen = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  for (let e = pending.pop(); e; e = pending.pop()) {
+    if (!isFunction(e) || seen.has(e)) continue;
+    seen.add(e);
+    if (test(e)) return true;
+    // A store-backed list holds numbers only.
     if (e._numericStore === undefined) pending.push(...e.ops);
   }
   return false;

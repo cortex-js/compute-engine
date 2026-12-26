@@ -157,6 +157,16 @@
 
 ### Resolved Issues
 
+- **`Solve` and `NSolve` no longer take a name in a function given as an argument
+  for the unknown** (CE-4585). With `function g(f) { solve(f(x) == 3, x) }`,
+  `g(z => z + x)` was `[3/2]`, the solution of `x + x = 3`, and is now `[3 - x]`:
+  the `x` of `z => z + x` is a name of the caller. When `x` has
+  a declared type or an assumption, such a call now stays unevaluated. Not fixed: a
+  local variable that holds `f`, as in `let h = f; solve(h(x) == 3, x)` (CE-5225),
+  and, in an `if` whose condition is decided after the call, a named function given
+  as `f` (CE-5107) and an equation that also calls another function that reads `x`
+  (CE-5231).
+
 - **Under `N()`, a function reads the exact elements of a list or a dictionary
   that it computes from its parameter** (CE-4468). With `b = (25! - 1)/24!`, which
   is just below 25, the function `p => { let q = 1; floor(join(p, [1])) }` applied

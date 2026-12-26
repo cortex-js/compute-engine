@@ -2094,6 +2094,12 @@ export function _setNamesOfCaller(fn: typeof _namesOfCaller): void {
   _namesOfCaller = fn;
 }
 
+/** The names that `value`, the value of a parameter, reads: its free names, with
+ * those of the functions that it calls and those of the values of these names. */
+export function namesOfCaller(value: Expression): ReadonlySet<string> {
+  return _namesOfCaller(value);
+}
+
 /** Whether `value`, the value of a parameter, holds a function and has one of
  * the variables `variables` of a calculus operator as a free name, also in the
  * body of a function that it names or calls and in the value of a name that it
