@@ -110,6 +110,16 @@ export function _setExpand(fn: ExpandFn) {
   _expand = fn;
 }
 
+// Lazy reference to break circular dependency: complex-parts → compare.
+// `library/complex-parts.ts` registers its function: this directory does not
+// import from `library/`.
+type ComplexPartsFn = (z: Expression) => [Expression, Expression] | undefined;
+let _complexParts: ComplexPartsFn;
+/** @internal */
+export function _setComplexParts(fn: ComplexPartsFn) {
+  _complexParts = fn;
+}
+
 /**
  * Do two same-named symbols denote the same binding?
  *
@@ -1575,14 +1585,7 @@ function eqImpl(
   const { exact, value: aValue } = operandForComparison(a);
   // The number that a symbol holds is read before `inputB` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
-  // An impure operand is kept as written when its value is complex: two exact
-  // complex operands are compared within the engine tolerance
-  // (`equalValues()`), and the value of an impure call is compared with no
-  // tolerance.
-  const aExact =
-    isImpureA && isComplexNumber(exact)
-      ? aWritten
-      : (heldNumber(exact) ?? exact);
+  const aExact = heldNumber(exact) ?? exact;
   a = aValue;
   let b: Expression;
   let bWritten: Expression;
@@ -1597,7 +1600,6 @@ function eqImpl(
     ({ exact: bExact, value: b } = operandForComparison(
       isImpureB ? bCanonical.evaluate() : bWritten
     ));
-    if (isImpureB && isComplexNumber(bExact)) bExact = bWritten;
   }
 
   const numbers = withNumbersOfImpureOperands(aExact, bExact, a, b, state);
@@ -1811,7 +1813,7 @@ function eqImpl(
       if (a.isFinite && b.isFinite)
         return (
           equalValues(a, b, aExact, bExact, withinTolerance) &&
-          !exactValuesDiffer(aExact, bExact)
+          !exactValuesDiffer(aExact, bExact, withinTolerance)
         );
       if (a.isNaN || b.isNaN) return false;
       if (a.isInfinity && b.isInfinity && a.sgn === b.sgn) return true;
@@ -1918,7 +1920,7 @@ function eqImpl(
       if (order !== undefined) return order === 0;
       return (
         equalValues(a, b, aExact, bExact, withinTolerance) &&
-        !exactValuesDiffer(aExact, bExact)
+        !exactValuesDiffer(aExact, bExact, withinTolerance)
       );
     }
     if (a.isNaN || b.isNaN) return false;
@@ -2085,15 +2087,24 @@ function sameAfterCombiningPowers(a: Expression, b: Expression): boolean {
 }
 
 /**
- * True when `a` and `b` are two exact numbers, or pure expressions that
- * evaluate to exact numbers, with different values. Two exact numbers are
+ * True when `a` and `b` are two exact numbers, real or complex, or pure
+ * expressions that evaluate to exact numbers or are exact constants, with
+ * different values (`i` and `i·√(1 + 10⁻³⁰)`). Two exact numbers are
  * compared exactly, with no tolerance: `1/3` is not equal to
  * `3333333333333/10¹³`, as the operator `Equal` says. The tolerance applies
  * only when a float is involved (`1/10` is equal to `0.1`). Called only for
  * two values that are equal within the tolerance: see `exactValueOrder()`.
+ *
+ * With `withinTolerance` (`eqWithinTolerance()`), two complex values that are
+ * equal within the tolerance do not differ: `Solve` compares a residual with 0.
  */
-function exactValuesDiffer(a: Expression, b: Expression): boolean {
+function exactValuesDiffer(
+  a: Expression,
+  b: Expression,
+  withinTolerance: boolean
+): boolean {
   const order = exactValueOrder(a, b);
+  if (order === 'unordered') return !withinTolerance;
   return order !== undefined && order !== 0;
 }
 
@@ -2289,7 +2300,8 @@ function relationAcrossBound(
     )
       return rounded;
     const order = exactValueOrder(bound, written);
-    if (order === undefined || order === rounded) return rounded;
+    if (order === undefined || order === 'unordered' || order === rounded)
+      return rounded;
     crossed = true;
     return order;
   };
@@ -2494,13 +2506,18 @@ export function cmp(
 
 /**
  * The relation of two operands whose numeric values are a tie: the order of
- * their exact values (`exactValueOrder()`), or `'='` when it is not known. An
+ * their exact values (`exactValueOrder()`), or `'='` when it is not known.
+ * `undefined` for two different values of which one is complex. An
  * expression is equal to itself, with no evaluation: the exact evaluation of
  * a sum can be slow.
  */
-function orderOfTie(a: Expression, b: number | Expression): '<' | '=' | '>' {
+function orderOfTie(
+  a: Expression,
+  b: number | Expression
+): '<' | '=' | '>' | undefined {
   if (typeof b !== 'number' && a.isSame(b)) return '=';
   const order = exactValueOrder(a, b) ?? 0;
+  if (order === 'unordered') return undefined;
   return order < 0 ? '<' : order > 0 ? '>' : '=';
 }
 
@@ -2515,9 +2532,10 @@ function orderOfTie(a: Expression, b: number | Expression): '<' | '=' | '>' {
  * (`exactConstantOrder()`): the two values are equal (`0`) when, at the
  * precision limit, the enclosures still overlap and each is narrower than
  * `10^−(working + NARROW_MARGIN_DIGITS)` of their magnitude, and the order
- * is `undefined` when the enclosures are still wide there. Otherwise,
- * `undefined`. A JavaScript number `b` is an exact value only when it is a
- * safe integer: `0.1` and `2 ** 60` are floats.
+ * is `undefined` when the enclosures are still wide there. Complex values are
+ * compared by their parts (`exactComplexOrder()`), and `'unordered'` means that
+ * they are different. Otherwise, `undefined`. A JavaScript number `b` is an
+ * exact value only when it is a safe integer: `0.1` and `2 ** 60` are floats.
  *
  * `eq()` and `cmp()` call this function only when the two values are equal
  * within the engine tolerance, because an exact evaluation can cost much
@@ -2533,7 +2551,7 @@ function orderOfTie(a: Expression, b: number | Expression): '<' | '=' | '>' {
 function exactValueOrder(
   a: Expression,
   b: number | Expression
-): -1 | 0 | 1 | undefined {
+): -1 | 0 | 1 | 'unordered' | undefined {
   const ce = a.engine;
   if (typeof b === 'number' && !Number.isSafeInteger(b)) return undefined;
   const bx = typeof b === 'number' ? ce.number(b) : b;
@@ -2541,7 +2559,7 @@ function exactValueOrder(
     return exactCompareNumbers(a, bx);
   // A float has no exact value: the other operand is not evaluated.
   for (const x of [a, bx])
-    if (isNumber(x) && !isExactRealLiteral(x)) return undefined;
+    if (isNumber(x) && !isExactFiniteNumber(x)) return undefined;
   if (orderingExactValues.has(ce)) return undefined;
   orderingExactValues.add(ce);
   try {
@@ -2554,24 +2572,88 @@ function exactValueOrder(
     // values whose enclosures still overlap at the precision limit, and are
     // narrow there, are equal: they agree to about
     // `working + NARROW_MARGIN_DIGITS` digits (`ln 6` and `ln 2 + ln 3`).
-    return exactConstantOrder(u, v);
+    return exactConstantOrder(u, v) ?? exactComplexOrder(u, v);
   } finally {
     orderingExactValues.delete(ce);
   }
 }
 
+/** True when `x` is a finite exact number literal, real or complex. */
+function isExactFiniteNumber(x: Expression): boolean {
+  return isNumber(x) && x.isExact && x.isFinite === true;
+}
+
 /**
- * The operand `x` of `exactValueOrder()` as an exact real number or an exact
+ * The order of the exact constants `a` and `b`, of which at least one does not
+ * have a real type, by their real parts and by their imaginary parts, each pair
+ * ordered by `exactConstantOrder()`:
+ *
+ * - `0` when both pairs are equal (`i·ln 6` and `i·ln 2 + i·ln 3`);
+ * - the order of the real parts when the two imaginary parts are 0
+ *   (`(1 + iπ)(1 − iπ)` and `1 + π² + 10⁻²⁰`);
+ * - `'unordered'` for any other two different values.
+ *
+ * `undefined` for two operands with a real type, which the caller ordered with
+ * `exactConstantOrder()`, and when the parts are not known: an operand has an operator that
+ * `complexParts()` does not split (`√(−2)`, `Γ(i)`), or a part has no
+ * enclosure. The caller then keeps its own answer. The values at a raised
+ * precision do not decide instead, because some functions of a complex
+ * argument have only the digits of a double at any precision, and two forms of
+ * one value would then be different.
+ */
+function exactComplexOrder(
+  a: Expression,
+  b: Expression
+): -1 | 0 | 1 | 'unordered' | undefined {
+  if (a.type.matches('real') && b.type.matches('real')) return undefined;
+  const p = exactPartsOf(a);
+  if (p === undefined) return undefined;
+  const q = exactPartsOf(b);
+  if (q === undefined) return undefined;
+  const im = exactConstantOrder(p[1], q[1]);
+  if (im !== undefined && im !== 0) return 'unordered';
+  const re = exactConstantOrder(p[0], q[0]);
+  if (re === undefined || (re === 0 && im === undefined)) return undefined;
+  if (re === 0) return 0;
+  return im === 0 && exactConstantOrder(p[1], a.engine.Zero) === 0
+    ? re
+    : 'unordered';
+}
+
+/**
+ * True when the exact constant `x` has an imaginary part that is proved not to
+ * be 0: `1 + iπ/10¹⁵`. A computed value does not show it, because the rounding
+ * of a real value can leave an imaginary part of that size.
+ */
+export function isProvedNonReal(x: Expression): boolean {
+  const parts = exactPartsOf(x);
+  if (parts === undefined) return false;
+  const order = exactConstantOrder(parts[1], x.engine.Zero);
+  return order !== undefined && order !== 0;
+}
+
+/** The real and the imaginary part of the exact constant `x`, from its
+ *  evaluated form. `undefined` when they are not known, or are not exact. */
+function exactPartsOf(x: Expression): [Expression, Expression] | undefined {
+  const value = isNumber(x) ? x : x.evaluate();
+  if (!isExactOperand(value)) return undefined;
+  const parts = _complexParts(value);
+  return parts?.every(isExactOperand) ? parts : undefined;
+}
+
+/**
+ * The operand `x` of `exactValueOrder()` as an exact number or an exact
  * constant expression, or `undefined` when it has no such form.
  *
- * An exact constant expression that does not evaluate to an exact real number
+ * An exact constant expression that does not evaluate to an exact number
  * is given as written. Any other expression is given by its evaluated form: a
  * variable that holds `√(1 + 10⁻³⁰)` has the value of that expression.
  */
 function exactNumberOrConstant(x: Expression): Expression | undefined {
-  if (isNumber(x)) return exactRealValueOf(x);
+  if (isNumber(x))
+    return exactRealValueOf(x) ?? (isExactFiniteNumber(x) ? x : undefined);
   const value = exactSourceOf(x)?.evaluate();
-  if (value !== undefined && isExactRealLiteral(value)) return value;
+  if (value !== undefined && isExactFiniteNumber(value)) return value;
   if (isExactConstantExpression(x)) return x;
   return value !== undefined &&
     isExactConstantExpression(value) &&
@@ -4976,11 +5058,6 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
   return exactRealValueOf(x);
 }
 
-/** True when `x` is a number literal that is not real. */
-function isComplexNumber(x: Expression): boolean {
-  return isNumber(x) && x.isComplex === true;
-}
-
 /** True when a second evaluation of the operand `x` can have another effect or
  *  give another value. */
 function isImpureOperand(x: Expression): boolean {
@@ -5187,7 +5264,7 @@ function orderOfEvaluatedPair(
   if (isExactOperand(u) && isExactOperand(v))
     return isNumber(u) && isNumber(v)
       ? (exactCompareNumbers(u, v) ?? 'unordered')
-      : exactConstantOrder(u, v);
+      : (exactConstantOrder(u, v) ?? exactComplexOrder(u, v));
   const p = numberBeforeN(u, u.N());
   const q = numberBeforeN(v, v.N());
   const equal = equalAtWorkingPrecision(p, q);
@@ -5221,14 +5298,14 @@ function exactOrderOfNearPair(
   if (u.isSame(v)) return 0;
   if (isNumber(u) && isNumber(v))
     return exactCompareNumbers(u, v) ?? 'unordered';
-  return exactConstantOrder(u, v);
+  return exactConstantOrder(u, v) ?? exactComplexOrder(u, v);
 }
 
 /** The exact value of `x` as a finite exact number or an exact constant
  *  expression, or `undefined`: see `orderOfNearPair()`. */
 function exactFormOfOperand(x: Expression): Expression | undefined {
   const exactNumberOrNone = (v: Expression) =>
-    isNumber(v) && v.isExact && v.isFinite === true ? v : undefined;
+    isExactFiniteNumber(v) ? v : undefined;
   if (isNumber(x)) return exactNumberOrNone(x);
   if (!isTransitivelyPure(x)) return undefined;
   // A parameter bound to the float of its argument: an evaluation of `x`
@@ -5842,7 +5919,9 @@ function orderOfMachineDoubleAndExact(
         : exactValueOfExpression(other);
   if (x === undefined || !isExactOperand(x)) return undefined;
   const q = exactNumber(ce, double.re);
-  return da !== undefined ? exactValueOrder(q, x) : exactValueOrder(x, q);
+  const order =
+    da !== undefined ? exactValueOrder(q, x) : exactValueOrder(x, q);
+  return order === 'unordered' ? undefined : order;
 }
 
 /**

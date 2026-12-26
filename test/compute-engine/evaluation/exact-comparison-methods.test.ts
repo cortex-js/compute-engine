@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
+import { eqWithinTolerance } from '../../../src/compute-engine/boxed-expression/compare';
 
 // Two EXACT numbers (integers, rationals, rationals times the square root of
 // an integer, and pure expressions that evaluate to them) are compared
@@ -1389,6 +1390,147 @@ describe('EXACT COMPARISON METHODS', () => {
     }
     expect(z.isEqual(ce.parse('1+i').evaluate())).toBe(true);
     expect(z.isEqual(z.N())).toBe(true);
+  });
+
+  test.each([
+    [40, 30n],
+    [40, 14n],
+    [21, 30n],
+    [21, 14n],
+    ['machine', 30n],
+    ['machine', 14n],
+  ] as const)(
+    'i is not equal to i · Sqrt(1 + 10^-n), at precision %s with n = %s (CE-4689)',
+    (precision, n) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const q = 10n ** n;
+      const y = ce.box([
+        'Multiply',
+        'ImaginaryUnit',
+        ['Sqrt', ce.number([q + 1n, q])],
+      ]);
+      if (precision === 40 && n === 30n)
+        expect(y.N().toString()).toBe('1.0000000000000000000000000000005i');
+      expect(ce.I.isEqual(y)).toBe(false);
+      expect(y.isEqual(ce.I)).toBe(false);
+      expect(ce.box(['Equal', ce.I, y]).evaluate().symbol).toBe('False');
+      expect(ce.box(['NotEqual', ce.I, y]).evaluate().symbol).toBe('True');
+      expect(ce.I.isLessEqual(y)).toBeUndefined();
+      expect(y.isEqual(y.N())).toBe(true);
+
+      // A variable, a call and a tuple that hold the value
+      ce.assign('s', y);
+      expect(ce.I.isEqual(ce.box('s'))).toBe(false);
+      expect(ce.box('s').isEqual(y)).toBe(true);
+      ce.assign('f', ce.parse('x \\mapsto i x'));
+      const call = ce.box(['f', ['Sqrt', ce.number([q + 1n, q])]]);
+      expect(ce.I.isEqual(call)).toBe(false);
+      expect(call.isEqual(y)).toBe(true);
+      const point = (z: Expression) => ce.box(['Tuple', z, 1]);
+      expect(point(ce.I).isEqual(point(y))).toBe(false);
+
+      // The value of an impure call
+      ce.declare('h', {
+        signature: '() -> number',
+        pure: false,
+        evaluate: () => ce.I,
+      });
+      expect(ce.box(['h']).isEqual(y)).toBe(false);
+      expect(y.isEqual(ce.box(['h']))).toBe(false);
+    }
+  );
+
+  test.each(['machine', 21, 40] as const)(
+    'two complex constants are compared by their exact parts, at precision %s (CE-4689)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const verdicts = (a: string, b: string) => {
+        const [x, y] = [ce.parse(a), ce.parse(b)];
+        return [
+          x.isEqual(y),
+          y.isEqual(x),
+          ce.function('Equal', [x, y]).evaluate().symbol === 'True',
+        ];
+      };
+      // Two forms of one value, whose floats can differ in the last digit.
+      // `Γ(i)` and `sin(i)` have the digits of a double at any precision.
+      for (const [a, b] of [
+        ['i\\ln 6', 'i\\ln 2+i\\ln 3'],
+        ['e^{i}', '\\cos 1+i\\sin 1'],
+        ['e^{i\\pi/3}', '\\frac12+\\frac{\\sqrt3}{2}i'],
+        ['\\sqrt{i}', '\\frac{1+i}{\\sqrt2}'],
+        ['(\\sqrt2+i\\sqrt3)^2', '-1+2\\sqrt6i'],
+        ['\\frac{1}{\\sqrt2+i}', '\\frac{\\sqrt2-i}{3}'],
+        ['\\sin(i)', 'i\\sinh 1'],
+        ['\\Gamma(i)', '\\Gamma(1+i)/i'],
+        ['\\ln(1+i)', '\\frac12\\ln 2+i\\pi/4'],
+      ])
+        expect([a, b, ...verdicts(a, b)]).toEqual([a, b, true, true, true]);
+      for (const [a, b] of [
+        ['i\\pi', 'i\\pi+10^{-15}i'],
+        ['i\\pi', 'i\\pi+10^{-30}'],
+        ['\\pi', '\\pi+10^{-20}i'],
+        ['1+i\\sqrt2', '1+10^{-30}+i\\sqrt2'],
+        ['\\frac{1}{\\sqrt2+i}', '\\frac{\\sqrt2-i}{3}+10^{-30}'],
+        ['e^{i}', 'e^{i}+10^{-15}'],
+      ])
+        expect([a, b, ...verdicts(a, b)]).toEqual([a, b, false, false, false]);
+    }
+  );
+
+  test('a real value written with complex terms is ordered by its exact value (CE-4689)', () => {
+    const ce = new ComputeEngine();
+    const x = ce.parse('(1+i\\pi)(1-i\\pi)');
+    const verdicts = (y: Expression) => [
+      x.isLess(y),
+      x.isEqual(y),
+      x.isGreater(y),
+    ];
+    expect(verdicts(ce.parse('1+\\pi^2'))).toEqual([false, true, false]);
+    expect(verdicts(ce.parse('1+\\pi^2+10^{-20}'))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(verdicts(ce.parse('1+\\pi^2-10^{-20}'))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  test('eqWithinTolerance() keeps the tolerance for two complex constants (CE-4689)', () => {
+    const ce = new ComputeEngine();
+    const y = ce.parse('i\\sqrt{1+10^{-14}}');
+    expect(ce.I.isEqual(y)).toBe(false);
+    expect(eqWithinTolerance(ce.I, y, true)).toBe(true);
+    expect(eqWithinTolerance(y, ce.I, false)).toBe(true);
+  });
+
+  test('a constant with a small imaginary part that is not 0 has no order (CE-4689)', () => {
+    const ce = new ComputeEngine();
+    // The imaginary part of the second constant is 0 once rounded
+    const constants = [
+      ce.parse('1+\\frac{i\\pi}{10^{15}}'),
+      ce.parse('1+i\\sqrt{1+10^{-30}}-i'),
+    ];
+    for (const z of constants)
+      for (const op of ['Less', 'LessEqual', 'Greater', 'GreaterEqual'])
+        for (const pair of [
+          [z, ce.One],
+          [ce.One, z],
+        ])
+          expect(ce.function(op, pair).evaluate().symbol).toBe('False');
+    // A real value computed with complex terms has an order
+    const x = ce.parse('(1+i\\pi)(1-i\\pi)');
+    expect(ce.function('Less', [x, ce.number(11)]).evaluate().symbol).toBe(
+      'True'
+    );
+    expect(ce.function('Less', [x, ce.number(10)]).evaluate().symbol).toBe(
+      'False'
+    );
   });
 
   test('a float keeps the tolerance', () => {

@@ -106,6 +106,18 @@
 
 ### Resolved Issues
 
+- **Two exact complex values that are close are no longer equal** (CE-4689).
+  With `y` the expression `i * Sqrt(1 + 10^-30)`, `ce.I.isEqual(y)` was `true`
+  and `Equal(i, y)` was `True`. They are now `false` and `False`, as for the
+  real values `1` and `Sqrt(1 + 10^-30)`. Two forms of one value, such as `i *
+  ln(6)` and `i * ln(2) + i * ln(3)`, are still equal. A real value written with
+  complex terms is ordered in the same way: `(1 + i*pi)(1 - i*pi)` is now less
+  than `1 + pi^2 + 10^-20`. The operators `<=` and `>=` between 1 and the
+  complex value `1 + i*pi/10^15` were `True` and are now `False`. Not fixed: a
+  value with a function whose real and imaginary parts are not computed exactly,
+  such as `Sqrt(-2)`, `ln(-1)`, `sin(i)` or `Gamma(i)`, is still equal to a
+  value within the tolerance.
+
 - **`isEqual()`, `isLess()` and `isGreater()` compare a variable that holds an
   exact expression by its exact value** (CE-4687). With `s` equal to
   `Sqrt(1 + 10^-30)`, `ce.One.isEqual(s)` was `true` and `ce.One.isLess(s)` was

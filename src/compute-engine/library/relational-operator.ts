@@ -45,6 +45,7 @@ import {
   eqIdentical,
   isExactConstantExpression,
   isExactSymbol,
+  isProvedNonReal,
   refineExactConstants,
   roundingCrossesBound,
   sameValue,
@@ -1123,7 +1124,10 @@ function inertRelation(
  * An imaginary part of the approximation of size up to `10⁻¹⁴` times the
  * modulus is not read as nonzero: it can be the rounding error of a real
  * value that was computed through complex intermediate values. This is the
- * noise rule of `boxComplexResult()` in `library/arithmetic.ts`.
+ * noise rule of `boxComplexResult()` in `library/arithmetic.ts`. An exact
+ * constant whose imaginary part is proved nonzero is not real, whatever its
+ * size (`isProvedNonReal()`), also when the approximation rounds it to 0
+ * (`1 + i·√(1 + 10⁻³⁰) − i`).
  */
 function nonRealKind(
   x: Expression,
@@ -1142,8 +1146,9 @@ function nonRealKind(
       : undefined;
   }
   const kind = literalNonRealKind(v);
-  if (kind !== 'complex') return kind;
-  return isRoundingNoiseImaginaryPart(v) ? undefined : 'complex';
+  if (kind === 'pole') return kind;
+  if (kind === 'complex' && !isRoundingNoiseImaginaryPart(v)) return kind;
+  return v.isFinite === true && isProvedNonReal(x) ? 'complex' : undefined;
 }
 
 /** `nonRealKind()` of a number literal: no tolerance, no approximation. */
