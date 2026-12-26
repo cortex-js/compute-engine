@@ -3929,7 +3929,9 @@ function leadingOrder(
     // −1, and `x·0` to 0. A difference of logarithms is combined before
     // this rewrite (`combineCancellingPairs()`).
     if (dom.length > 1) {
-      const s = ce.function('Add', dom).simplify();
+      // `simplify()` writes `√(x²)` as `|x|`, which would leave `x + |x|` for
+      // the growth comparison to rank; for `x → +∞`, `|x|` is `x`.
+      const s = forPositiveVariable(ce.function('Add', dom).simplify(), x, ce);
       // Each dominant term is compared, not only the first: when
       // `dominantTerms()` cannot order the terms, it returns all of them,
       // and they need not have the same order.

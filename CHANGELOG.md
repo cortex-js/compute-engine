@@ -79,6 +79,14 @@
 
 ### Performance
 
+- **A limit at infinity of a difference of square roots is found faster.**
+  `simplify()` writes `√(x²)` as `|x|` in a sum, and the sum of the dominant
+  terms `x + |x|` could not be ranked, so the search recursed through nested
+  logarithms. `Limit(√(x² + x) − x, x → ∞)` took 0.76 s and takes 0.13 s;
+  `Limit(x − √(x² − 5), x → ∞)` took 0.53 s and takes 0.03 s; and
+  `Limit(√(4x² + x) − 2x, x → ∞)` took 0.44 s and takes 0.04 s. The values
+  do not change.
+
 - **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
   `scan` take a time that is linear in its length.** It was quadratic:
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
