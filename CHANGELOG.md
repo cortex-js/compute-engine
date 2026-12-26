@@ -117,6 +117,15 @@
 
 ### Resolved Issues
 
+- **A written `evaluate(...)` that reads the parameter of a function literal and
+  an argument of the function around it gives the right limit, derivative or
+  integral** (CE-4767). With
+  `function g(p) { limit((j => j*t*evaluate(p + j))(3), t, 2) }`, `g(t)` was
+  `6(t + 3)` and is now 30, as with `p + j`. A derivative no longer has the
+  derivative of an `evaluate` in its value: `D((j => t*evaluate(j^2))(3*t), t)`
+  was `9t^2 + t * D(Evaluate((3t)^2), t)` and is now `27t^2`. An `evaluate` of an
+  expression with an effect, such as `evaluate(p + j + random())`, does not
+  change. Not fixed: an `evaluate` in an argument of a `hold` function (CE-5119).
 - **A derivative or an integral has the elements of a list argument in each
   element of a list and in each branch of a condition** (CE-4753). With
   `function a(p) { D([p, j], j) }`, `a([1, 2])` was `[0,1]` and is now

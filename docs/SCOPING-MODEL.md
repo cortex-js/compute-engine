@@ -298,8 +298,13 @@ The caller's `x` has a temporary name during evaluation so the two terms
 cannot combine. Only occurrences that survive evaluation keep the caller's
 binding when the index is renamed. An `evaluate` in
 an applied literal runs before the literal is applied, except when it reads a name
-that the literal binds or assigns, and except below a pattern of a `match`. A parameter that
-the formula assigns is not read as a formula. A parameter or a
+that the literal binds or assigns, and except below a pattern of a `match`. Such an
+`evaluate` waits for the call of the literal. Its operand takes its place in the
+formula (`openWaitingRequests()`, same file), except when the operand has a known
+effect or reads a name that the formula assigns, and where the `evaluate` asks for a
+name or a unit or is an argument of a `hold` function: with
+`g(p) = limit((j => j*t*evaluate(p + j))(3), t, 2)`, `g(t)` is 30, as with `p + j`. A
+parameter that the formula assigns is not read as a formula. A parameter or a
 local of the body can have a name of the formula too: with
 `g(p) = { let r = k => D(D(k*u*t*p, u), t); r(3) }`, `g(k*t)` is `6k*t`. The
 symbolic rules tell variables apart by their names, so
@@ -355,11 +360,10 @@ that reads a name of the caller with the spelling of its variable), CE-4779
 derivative), CE-4781 (a function literal around a list that gives a formula to a
 bound or a point), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4765 (a written
-`evaluate` in a calculus operator inside another one), CE-4767 (a written
-`evaluate` that reads the parameter of an applied literal and a formula of the
-caller), CE-4769 (a written `evaluate` in an applied literal in a numerical
-operand), CE-4771 (a written `evaluate` that calls a local function),
-CE-4775 (a written `evaluate` that reads a local of a block), CE-4198 (a numerical operand whose
+`evaluate` in a calculus operator inside another one), CE-4769 (a written
+`evaluate` in an applied literal in a numerical operand), CE-4771 (a written `evaluate` that calls a local function),
+CE-4775 (a written `evaluate` that reads a local of a block), CE-5119 (a written
+`evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-5099 (a `{dict: …}` of MathJSON in the operand),
 CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a function

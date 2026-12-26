@@ -744,6 +744,149 @@ describe('CE-4417: a written evaluate below an index in a calculus operator', ()
   });
 });
 
+describe('CE-4767: an evaluate that reads a literal parameter and a formula', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { limit((j => j*t*evaluate(p + j))(3), t, 2) }',
+        'print(g(t))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['30']);
+  });
+
+  test.each([
+    ['limit((j => j*t*evaluate(p + j))(3), t, 2)', 't', '30'],
+    ['limit((j => j*t*evaluate(p + j))(3), t, 2)', 't*j', '6(2j + 3)'],
+    ['limit((j => j*t*evaluate(p + j))(3), t, 2)', '[t, 1]', '[30,24]'],
+    ['limit((j => j*t*evaluate(p.a + j))(3), t, 2)', '{a: t}', '30'],
+    ['limit((j => j*t*std::evaluate(p + j))(3), t, 2)', 't', '30'],
+    ['limit(3 |> (j => j*t*evaluate(p + j)), t, 2)', 't', '30'],
+    ['limit(t => (j => j*t*evaluate(p + j))(3), 2)', 't', '30'],
+    ['limit((j => t*evaluate(evaluate(p*j) + j))(3), t, 2)', 't', '18'],
+    ['D((j => j*t*evaluate(p + j))(3), t)', 't', '6t + 9'],
+    ['D((j => j*t*evaluate(p*j))(3), t)', 't*j', '18j * t'],
+    ['D(D((j => j*u*t*evaluate(p + j))(3), u), t)', 't', '6t + 9'],
+    ['integrate((j => j*evaluate(p + j))(3), (t, 0, 1))', 't', '21/2'],
+    ['solve((j => evaluate(p + j))(3) == 4, t)', 't', '[1]'],
+    // It reads a local or an index of the literal, or the parameter of a literal
+    // below it.
+    ['limit((j => { let u = j; t*evaluate(u*p) })(3), t, 2)', 't', '12'],
+    [
+      'limit((j => sum(j*t*evaluate(p*j*x), (x, 1, 2)))(3), t, 2)',
+      't*x',
+      '108x',
+    ],
+    [
+      'limit((k => sum(map(j => t*evaluate(j*p), [1, 2])))(3), t, 2)',
+      't',
+      '12',
+    ],
+    // The parameter of the literal hides the one of the function.
+    ['limit((p => t*evaluate(p))(3), t, 2)', 't', '6'],
+    // A function of the literal, and a block with a local.
+    [
+      'limit((j => { let f = x => x^2; t*evaluate(f(p + j)) })(3), t, 2)',
+      't',
+      '50',
+    ],
+    ['limit((j => t*evaluate(do { let y = p*j; y*t }))(3), t, 2)', 't', '24'],
+    // The formula is the argument of the literal.
+    ['D((j => t*evaluate(j^2))(p), t)', 't', '3t^2'],
+    // A loop.
+    [
+      'limit((j => { let r = 0; for k in 1..evaluate(j) { r = r + evaluate(p*k) }; r*t })(3), t, 2)',
+      't',
+      '24',
+    ],
+    [
+      'limit((j => { let r = 0; let k = 0; while k < evaluate(j) { k = k + 1; r = r + evaluate(p*j) }; r*t })(3), t, 2)',
+      't',
+      '36',
+    ],
+    // The bound of an index.
+    [
+      'limit((j => t*sum(evaluate(p*j*k), (k, 1, evaluate(j))))(3), t, 2)',
+      't*k',
+      '72k',
+    ],
+    // It reads the variable, and no parameter of the function.
+    ['D((j => j*t*evaluate(t + j))(3), t)', '1', '6t + 9'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  test('a function argument', () => {
+    expect(
+      run(
+        'function g(p, f) { limit((j => t*evaluate(f(p + j)))(3), t, 2) }\ng(t, x => x^2)'
+      )
+    ).toBe('50');
+  });
+
+  test.each([
+    // An effect: a random number, a write in the operand or in a called function.
+    'function g(p) { D((j => t*evaluate(p + j + random()))(3), t) }\ng(t)',
+    'let n = 0\nfunction g(p) scope { D((j => t*evaluate(p + j + do { n = n + 1; 0 }))(3), t) }\ng(t)',
+    'let n = 0\nfunction c() scope { n = n + 1; n }\nfunction g(p) scope { D((j => t*evaluate(p + j + c()))(3), t) }\ng(t)',
+    // An effect next to a function argument, and a write next to a local.
+    'function g(p, f) { D((j => t*evaluate(f(p + j) + random()))(3), t) }\ng(t, x => x^2)',
+    'function g(p, f) { D((j => t*evaluate(f(p + j) + std::random()))(3), t) }\ng(t, x => x^2)',
+    'let n = 0\nfunction c(x) scope { n = n + 1; x }\nfunction g(p) scope { D((j => t*evaluate(p + j + c(do { let y = j; y })))(3), t) }\ng(t)',
+    // A name that the formula assigns.
+    'let n = 0\nfunction g(p) scope { D((j => { n = n + 1; t*evaluate(p + j + n) })(3), t) }\ng(t)',
+    // An argument of a function that holds it.
+    'hold h(e) = D(e, t)\nfunction g(p) { limit((j => t*h(evaluate(p^2*j)))(3), t, 2) }\ng(t)',
+  ])('it waits for the call of the literal: %s', (source) => {
+    expect(run(source)).toContain('Evaluate(');
+  });
+
+  test.each(['polynomialDegree(x^3, V)', 'factor(x^2 - 1, V)'])(
+    'it asks for a variable: %s',
+    (call) => {
+      const term = call.replace('V', 'evaluate(p[j])');
+      expect(
+        run(`function g(p) { limit((j => t*${term})(1), t, 2) }\ng([3])`)
+      ).toContain('incompatible-type');
+    }
+  );
+
+  test.each(['b: p + j', '...[p, j]'])(
+    'an argument of evaluate stays its argument: %s',
+    (argument) => {
+      const { diagnostics } = executeEpsil(
+        new ComputeEngine(),
+        `function f(a) { a }\nfunction g(p) { limit((j => t*f(evaluate(${argument})))(3), t, 2) }\ng(1)`
+      );
+      expect(diagnostics.length).toBeGreaterThan(0);
+    }
+  );
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function g(p) { limit((j => j*t*evaluate(p + j))(3), t, 2) }\ng(t)'
+    );
+    expect(value!.toString()).toBe('30');
+  });
+});
+
 describe('CE-4407: a block of several statements in a calculus operator', () => {
   test('the witness', () => {
     const lines: string[] = [];

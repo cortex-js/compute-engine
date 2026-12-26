@@ -584,6 +584,162 @@ function requestReads(request: Call, names: ReadonlySet<string>): boolean {
   return request.has([...names].filter((name) => !supplied?.has(name)));
 }
 
+/** The name of the library operator that the raw node `node` calls with its
+ * qualified name: `Random` for `std::random()`, which is `Apply(Module(Random))`. */
+function qualifiedName(node: Expression): string | undefined {
+  return isFunction(node, 'Apply') &&
+    isFunction(node.op1, 'Module') &&
+    isSymbol(node.op1.op1)
+    ? node.op1.op1.symbol
+    : undefined;
+}
+
+/** Whether operand `i` of the raw call `call` is a value: an `evaluate(...)` there
+ * can be replaced by its operand. In another position, `evaluate` asks for a computed
+ * name or a unit (`polynomialDegree(x^3, evaluate(v))`), or gives a value to an
+ * operator or a function that holds its operand. The formula of the caller is not read
+ * there either (`requestComputedNames()`). The clauses of an index are not values:
+ * their bounds are. */
+function isValuePosition(call: Call, i: number): boolean {
+  if (appliedLiteral(call)) return true;
+  const qualified = qualifiedName(call);
+  const head = qualified ?? call.operator;
+  const index = qualified === undefined ? i : i - 1;
+  if (isFormulaHead(head)) return true;
+  if (HOLDS_LOCAL_FUNCTION.has(head)) return true;
+  const def = call.engine.lookupDefinition(head);
+  if (!isOperatorDef(def) || !def.operator.lazy) return true;
+  // The second operand of `Factor` is a variable.
+  if (head === 'Factor')
+    return index === 0 && !isFunction(call.ops[i], 'NamedArgument');
+  if (declaredBinders(call)) return index === 0;
+  return (
+    head === 'Pipe' ||
+    // A loop with an iterator is a binder.
+    head === 'Loop' ||
+    BINDS_NO_NAME.has(head) ||
+    isCollectionReduction(head, call.nops) ||
+    callsItsLiterals(head, call.ops)
+  );
+}
+
+/** Whether the evaluation of the raw operand `operand` has a known effect. The
+ * effects of a function that a parameter holds are not known. The locals of a block
+ * in the operand are not an effect: a write counts when it is one of a name around
+ * the operand, or is made by a function that the operand calls. */
+function hasKnownEffect(operand: Expression): boolean {
+  const { effects } = operand;
+  if (effects === undefined) return false;
+  if (effects !== 'any' && effects.some((label) => label !== 'scope'))
+    return true;
+  // An unknown effect hides the known ones, and a write of a local hides the write
+  // of a function, so the definition of each call is read.
+  const ce = operand.engine;
+  return (
+    assignedNames(operand).size > 0 ||
+    holdsNode(operand, (x) => {
+      if (x.operator === 'Declare' || isWrite(x)) return false;
+      const def = ce.lookupDefinition(qualifiedName(x) ?? x.operator);
+      const own = isOperatorDef(def) ? def.operator.effects : undefined;
+      return Array.isArray(own) && own.length > 0;
+    })
+  );
+}
+
+/**
+ * The operands `ops` of the calculus operator `head`, as written, where an
+ * `evaluate(...)` that waits for the call of a function literal is replaced by its
+ * operand: `(j => j*t*evaluate(p + j))(3)` becomes `(j => j*t*(p + j))(3)`.
+ *
+ * Such an `evaluate` reads a name that the literal binds, so it is not a request of
+ * the operator (`requestsBelow()`), and the operator does not read its operand: a
+ * formula of the caller in `p` would not be read in the variable of the operator,
+ * and the derivative of the call would stay a derivative of an `Evaluate`. The value
+ * of the literal is the same without it. It is kept when its operand has a known
+ * effect or reads a name that the formula assigns, and where it is not a value
+ * (`isValuePosition()`).
+ */
+export function openWaitingRequests(
+  head: FormulaHead,
+  ops: Expression[]
+): Expression[] {
+  if (!ops[0]) return ops;
+  const formula = formulaBody(head, ops);
+  if (!holdsNode(formula, (x) => quotationOperator(x) === 'Evaluate'))
+    return ops;
+  const assigned = assignedNames(formula);
+  const canOpen = (operand: Expression): boolean =>
+    // A named or a spread argument would become one of the call around.
+    !['Error', 'NamedArgument', 'Spread'].includes(operand.operator) &&
+    !hasKnownEffect(operand) &&
+    ![...symbolsOf(operand)].some((x) => assigned.has(x.symbol));
+  type Memo = Map<Expression, Expression>;
+  // The nodes for which the same names are bound share a memo.
+  const ofNames = byNames<Memo>(new Map(), () => new Map());
+  const ofAll: Memo = new Map();
+  let depth = 0;
+  const visit = (
+    node: Expression,
+    notRequested: Frame['notRequested'],
+    memo: Memo
+  ): Expression => {
+    if (!isFunction(node) || node._numericStore !== undefined) return node;
+    if (constructed.has(node) || depth >= MAX_NESTED_FORMULA_DEPTH) return node;
+    let result = memo.get(node);
+    if (!result) {
+      depth += 1;
+      result = open(node, notRequested, memo);
+      depth -= 1;
+      memo.set(node, result);
+    }
+    return result;
+  };
+  const open = (
+    node: Call,
+    notRequested: Frame['notRequested'],
+    memo: Memo
+  ): Expression => {
+    const quotation = quotationOperator(node);
+    if (quotation !== undefined) {
+      if (quotation !== 'Evaluate' || parameterPaths.has(node)) return node;
+      if (notRequested !== 'all' && !requestReads(node, notRequested))
+        return node;
+      const operand = quotationArgument(node);
+      return canOpen(operand) ? visit(operand, notRequested, memo) : node;
+    }
+    const position = childPositions(node, true);
+    if (!position) return node;
+    const isBinder =
+      node.operator !== 'Function' &&
+      !isFormulaHead(node.operator) &&
+      declaredBinders(node) !== undefined;
+    return rebuildRaw(
+      node,
+      node.ops.map((op, i) => {
+        const active = position(i);
+        if (!active) return op;
+        const below = requestsBelow(node, i, notRequested, true);
+        let inner = memo;
+        if (below !== notRequested)
+          inner = below === 'all' ? ofAll : ofNames(below);
+        if (active === true && isValuePosition(node, i))
+          return visit(op, below, inner);
+        // The clause of an index or of a variable: its bounds are values.
+        if ((active !== 'bounds' && !isBinder) || !isFunction(op)) return op;
+        if (quotationOperator(op) !== undefined) return op;
+        return rebuildRaw(
+          op,
+          op.ops.map((x, j) => (j === 0 ? x : visit(x, below, inner)))
+        );
+      })
+    );
+  };
+  const opened = rewriteFormula(head, ops, (x) =>
+    visit(x, NO_NAMES, ofNames(NO_NAMES))
+  );
+  return opened === ops[0] ? ops : [opened, ...ops.slice(1)];
+}
+
 /** The syntax that the value `value` of `request` puts in the formula: the
  * content of a quotation that `ReleaseHold` releases, or the value. */
 export function insertedSyntax(request: Call, value: Expression): Expression {
@@ -2108,12 +2264,20 @@ function assignedNames(formula: Expression): ReadonlySet<string> {
 
 /** Whether `formula` writes a name (`isWrite()`), at any depth. */
 function holdsWrite(formula: Expression): boolean {
+  return holdsNode(formula, isWrite);
+}
+
+/** Whether `test` holds for a call in `formula`, at any depth. */
+function holdsNode(
+  formula: Expression,
+  test: (node: Expression) => boolean
+): boolean {
   const seen = new Set<Expression>();
   const pending = [formula];
   for (let node = pending.pop(); node; node = pending.pop()) {
     if (!isFunction(node) || seen.has(node)) continue;
     if (node._numericStore !== undefined) continue;
-    if (isWrite(node)) return true;
+    if (test(node)) return true;
     seen.add(node);
     for (const op of node.ops) if (isFunction(op)) pending.push(op);
   }
@@ -2859,7 +3023,11 @@ export function markNestedFormulas(
       const inSlotFormula = bindsSlot(head, ops);
       const visible = (x: Expression & { symbol: string }) =>
         !hidden.has(x.symbol) && isParameter(x, inSlotFormula);
-      ops = requestComputedNames(head, [...ops], visible);
+      ops = requestComputedNames(
+        head,
+        openWaitingRequests(head, [...ops]),
+        visible
+      );
       const root = ops[0];
       if (
         root !== undefined &&

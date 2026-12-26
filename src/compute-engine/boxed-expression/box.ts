@@ -13,6 +13,7 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
+  openWaitingRequests,
   requestComputedNames,
   readsFormulaName,
   isUnboundPendingScope,
@@ -5236,7 +5237,7 @@ function makeCanonicalFunctionCore(
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
   const head = opDef.lazy && isFormulaHead(name) ? name : undefined;
-  const formula = head && noteHeldConstants(ce, boxRawOperands(ce, ops));
+  let formula = head && noteHeldConstants(ce, boxRawOperands(ce, ops));
   const slotIsVariable = formula !== undefined && bindsSlot(name, formula);
   // `inSlotFormula`: a formula below this one binds the slots (`bindsSlot()`).
   const isParameter = (
@@ -5265,6 +5266,10 @@ function makeCanonicalFunctionCore(
       );
     return isFunctionLiteralParameter(op.valueDefinition ?? local);
   };
+  if (head && formula) {
+    const opened = openWaitingRequests(head, formula);
+    if (opened !== formula) ops = formula = opened;
+  }
   const raw =
     head && formula && requestComputedNames(head, formula, isParameter);
   const nested = raw && markNestedFormulas(name, raw, isParameter);
