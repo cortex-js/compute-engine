@@ -165,6 +165,18 @@
 
 ### Resolved Issues
 
+- **An operation on each element of a list uses the list as it was before a later
+  operand assigns it** (CE-4719), as the same operation on a number does. With
+  `x = [5, 3]`, `Mod(x, Block(Assign(x, [8, 8]), 2))` was `[0, 0]` and is now
+  `[1, 1]`, and `Power(x, Block(Assign(x, [8, 8]), 2))` was `[64, 64]` and is now
+  `[25, 9]`. The same applies to a variable in an element (`Mod([a, 3], …)`), and to
+  a list whose elements assign a variable that a later number reads. With
+  `evaluateAsync()`, a number after the assignment has the new value: with `a = 5`,
+  `Less(Block(Assign(a, 8), 2), a, [6, 9])` was `[True, True]` and is now
+  `[False, True]`, as with `evaluate()`. Not fixed: a `Map` that reads the assigned
+  variable, in a sum, a product, `Max`, `At` or `Join`, or when it is infinite
+  (CE-5267), and a list element that is a variable with no value (CE-5271).
+
 - **Under `N()`, a call of a function has its exact value when a later operand
   assigns a variable** (CE-4717), as under `evaluate()`. With `f(p) = p` and
   `x = (25! - 1)/24!`, which is just below 25,

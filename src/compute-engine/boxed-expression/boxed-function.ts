@@ -14,6 +14,8 @@ import {
   readsSameAgainTest,
 } from './exact-operand.js';
 import {
+  canWrite,
+  EarlyListValues,
   exactComparisonOperands,
   type OperandRecord,
   recordOperands,
@@ -11200,26 +11202,14 @@ export class BoxedFunction
         // An operand that is not a `value` (a `held` operand) is not
         // evaluated (`operandRoles()`).
         const roles = def.operandRoles(this._ops!);
-        const bops = this._evaluatesExponentExactly(options)
-          ? [
-              ...evaluateBroadcastLiftsOnce(
-                [this._ops![0]],
-                options,
-                this.operator,
-                roles
-              ),
-              normalizeLiftedAbsence(
-                this._ops![1],
-                exactIntegerOperand(this._ops![1], options),
-                this.operator
-              ),
-            ]
-          : evaluateBroadcastLiftsOnce(
-              this._ops!,
-              options,
-              this.operator,
-              roles
-            );
+        const bops = evaluateBroadcastLiftsOnce(
+          this._ops!,
+          options,
+          this.operator,
+          roles,
+          isBroadcastParticipant,
+          this._evaluatesExponentExactly(options)
+        );
         const step = this._broadcastStep(def, bops, roles, options);
         if (!('rows' in step)) return finishAnswer(step, options);
         return (
@@ -12976,26 +12966,14 @@ export class BoxedFunction
         // The operands lifted into every cell are evaluated once, and an operand
         // that is not a `value` is not evaluated, as on the sync route.
         const roles = def.operandRoles(this._ops!);
-        const bops = this._evaluatesExponentExactly(options)
-          ? [
-              ...(await evaluateBroadcastLiftsOnceAsync(
-                [this._ops![0]],
-                options,
-                this.operator,
-                roles
-              )),
-              normalizeLiftedAbsence(
-                this._ops![1],
-                await exactIntegerOperandAsync(this._ops![1], options),
-                this.operator
-              ),
-            ]
-          : await evaluateBroadcastLiftsOnceAsync(
-              this._ops!,
-              options,
-              this.operator,
-              roles
-            );
+        const bops = await evaluateBroadcastLiftsOnceAsync(
+          this._ops!,
+          options,
+          this.operator,
+          roles,
+          isBroadcastParticipant,
+          this._evaluatesExponentExactly(options)
+        );
         // The base of a matrix power that `squareMatrixPower()` reads
         // through its value (a symbol, a call) is evaluated here, with
         // `evaluateAsync()`, so that an entry with only an asynchronous
@@ -15241,7 +15219,10 @@ export function isSquareMatrixPower(
  * is written explicitly instead: `Map(l ↦ l < Random(), L)`.
  *
  * Cell-supplying operands are left untouched — their elements ARE the values
- * being traversed, so `[Random(), Random()]` still draws per cell. Evaluation
+ * being traversed, so `[Random(), Random()]` still draws per cell. The
+ * exception is an operand whose elements would be read out of turn, because an
+ * operand that is evaluated here writes a variable: with `x` holding `[5, 3]`,
+ * `Mod(x, (x := [8, 8]; 2))` is `[1, 1]` (`EarlyListValues`). Evaluation
  * can REVEAL a collection (a raw call returning a list), so participation is
  * re-derived from the returned operands by the caller, not from the originals.
  *
@@ -15256,33 +15237,44 @@ export function isSquareMatrixPower(
  *
  * `suppliesCells` tells which operands supply cells. Step 4b also takes the
  * cells of an infinite collection, so it gives `isBroadcastableCollection`.
+ *
+ * With `exactExponent`, the second operand is the exponent of a `Power` that is
+ * evaluated exactly (`evaluatesExponentExactly()`).
  */
 function evaluateBroadcastLiftsOnce(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> | undefined,
   operator: string,
   roles: ReadonlyArray<string> | undefined,
-  suppliesCells: (op: Expression) => boolean = isBroadcastParticipant
+  suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
+  exactExponent = false
 ): ReadonlyArray<Expression> {
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
+  const early = earlyListValues(ops, roles, suppliesCells);
   // A lift is an operand: evaluated without `materialization`
   // (`operandOptions`), or a lift that reveals a lazy collection (a user
   // function returning `Range(1, n)`) would broadcast over its display
   // preview, placeholder included.
-  const lifted = ops.map((op, i) =>
-    suppliesCells(op)
-      ? withEvaluatedRestriction(
-          op,
-          restrictionParts(op)?.condition.evaluate(operandOptions(options))
-        )
-      : !isValueRole(roles, i)
-        ? op
-        : normalizeLiftedAbsence(
-            op,
-            op.evaluate(operandOptions(options)) ?? op,
-            operator
-          )
-  );
+  let lifted: ReadonlyArray<Expression> = ops.map((op, i) => {
+    if (!suppliesCells(op)) {
+      if (!isValueRole(roles, i)) return op;
+      const value =
+        exactExponent && i === 1
+          ? exactIntegerOperand(op, options)
+          : (op.evaluate(operandOptions(options)) ?? op);
+      return normalizeLiftedAbsence(op, value, operator);
+    }
+    const x = withEvaluatedRestriction(
+      op,
+      restrictionParts(op)?.condition.evaluate(operandOptions(options))
+    );
+    const list = early?.listToEvaluate(x, i);
+    if (list !== undefined)
+      early!.record(i, list, list.evaluate(exactOperandOptions(options)));
+    return x;
+  });
+  if (early !== undefined)
+    lifted = withEarlyListValues(lifted, early, operator);
   // For a jump operator under `.N()`, a scalar lift that is an exact number
   // is put back exact as well (`withExactScalarOperands`): the cells are
   // built from these operands as they are, and a step or a modulus that
@@ -15300,6 +15292,41 @@ function evaluateBroadcastLiftsOnce(
   return isExactProductLift(options, operator)
     ? withExactLiteralOperands(lifted, ops)
     : lifted;
+}
+
+/** The lists of `ops` that `evaluateBroadcastLiftsOnce()` evaluates at their
+ * turn, or `undefined` when there is none. The operands that it always
+ * evaluates are those that supply no cells and the conditions of the
+ * restrictions. */
+function earlyListValues(
+  ops: ReadonlyArray<Expression>,
+  roles: ReadonlyArray<string> | undefined,
+  suppliesCells: (op: Expression) => boolean
+): EarlyListValues | undefined {
+  return EarlyListValues.of(
+    ops,
+    (op, i) =>
+      isRestriction(op) || (!suppliesCells(op) && isValueRole(roles, i)),
+    (op, i) => suppliesCells(op) && isValueRole(roles, i)
+  );
+}
+
+/** The operands `lifted`, with each list that does not have the same value any
+ * more replaced by the value that it had at its turn
+ * (`EarlyListValues.changedValue()`). */
+function withEarlyListValues(
+  lifted: ReadonlyArray<Expression>,
+  early: EarlyListValues,
+  operator: string
+): ReadonlyArray<Expression> {
+  return lifted.map((x, i) => {
+    const value = early.changedValue(i);
+    if (value === undefined) return x;
+    const condition = restrictionParts(x)?.condition;
+    return condition === undefined
+      ? normalizeLiftedAbsence(x, value, operator)
+      : x.engine._fn('If', [condition, value]);
+  });
 }
 
 /**
@@ -16029,35 +16056,62 @@ async function evaluateBroadcastLiftsOnceAsync(
   options: Partial<EvaluateOptions> | undefined,
   operator: string,
   roles: ReadonlyArray<string> | undefined,
-  suppliesCells: (op: Expression) => boolean = isBroadcastParticipant
+  suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
+  exactExponent = false
 ): Promise<ReadonlyArray<Expression>> {
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
-  // Awaited together, not in sequence: the lifts are independent, and the sync
-  // mirror evaluates them without ordering either.
-  const lifted = await Promise.all(
-    ops.map(async (op, i) =>
-      suppliesCells(op)
-        ? withEvaluatedRestriction(
+  const ce = ops[0].engine;
+  const early = earlyListValues(ops, roles, suppliesCells);
+  const evaluated = async (op: Expression, i: number): Promise<Expression> => {
+    if (!suppliesCells(op)) {
+      if (!isValueRole(roles, i)) return op;
+      const value =
+        exactExponent && i === 1
+          ? await exactIntegerOperandAsync(op, options)
+          : ((await op.evaluateAsync(operandOptions(options))) ?? op);
+      return normalizeLiftedAbsence(op, value, operator);
+    }
+    const condition = restrictionParts(op)?.condition;
+    const x =
+      condition === undefined
+        ? op
+        : withEvaluatedRestriction(
             op,
-            await restrictionParts(op)?.condition.evaluateAsync(
-              operandOptions(options)
-            )
-          )
-        : !isValueRole(roles, i)
-          ? op
-          : normalizeLiftedAbsence(
-              op,
-              (await op.evaluateAsync(operandOptions(options))) ?? op,
-              operator
-            )
-    )
-  );
+            await condition.evaluateAsync(operandOptions(options))
+          );
+    if (early === undefined) return x;
+    // After an `await`, the context stack of this evaluation is put in place
+    // again: a parameter of a function is in its frame.
+    const list = ce.withEvaluationContext(options, () =>
+      early.listToEvaluate(x, i)
+    );
+    if (list === undefined) return x;
+    const value = await ce.withEvaluationContext(options, () =>
+      list.evaluateAsync(exactOperandOptions(options))
+    );
+    ce.withEvaluationContext(options, () => early.record(i, list, value));
+    return x;
+  };
+  let lifted: ReadonlyArray<Expression>;
+  if (!ops.some(canWrite)) {
+    // Awaited together: no operand changes the value of another one.
+    lifted = await Promise.all(ops.map(evaluated));
+  } else {
+    const values: Expression[] = [];
+    for (const [i, op] of ops.entries())
+      values.push(
+        await ce.withEvaluationContext(options, () => evaluated(op, i))
+      );
+    lifted = values;
+  }
   // The exact scalar lifts of a jump operator and of a comparison, and the
   // exact literal lifts of a product, as in the sync mirror. They read the
   // variables of the operands as written, so the context stack of this
   // evaluation, which the `await` above removed, is put in place again: a
   // parameter of a function (`p` in `Floor([1, 2], p)`) is in its frame.
-  return ops[0].engine.withEvaluationContext(options, () => {
+  return ce.withEvaluationContext(options, () => {
+    if (early !== undefined)
+      lifted = withEarlyListValues(lifted, early, operator);
     if (isExactJumpLift(options, operator))
       return withExactScalarOperands(
         lifted,
@@ -27362,10 +27416,7 @@ function heldSourceValue(
   const request = heldSourceOptions(source, options);
   const value = source.evaluate(request);
   if (needsRequestedFloats(expr, source, value, request, options))
-    return withRequestedFloats(
-      value,
-      source.evaluate(operandOptions(options))
-    );
+    return withRequestedFloats(value, source.evaluate(operandOptions(options)));
   return needsNumericSourceValue(value, request, options)
     ? value.evaluate(operandOptions(options))
     : value;

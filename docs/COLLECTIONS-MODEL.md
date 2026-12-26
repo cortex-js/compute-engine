@@ -30,7 +30,11 @@ the arm of the `…From` family that makes an array from a finite collection;
 
 Implicitly lifted operators use strict length agreement. Explicit pairing
 constructors (`Zip`, variadic `Map`, and `PointList`) use shortest-input
-semantics. Scalars lift and are evaluated once. The detailed mismatch policy,
+semantics. Scalars lift and are evaluated once, before the elements of the
+lists. When that evaluation writes a variable, a list operand written before the
+scalar is evaluated first, so it has the value that it had at its turn: with `x`
+holding `[5, 3]`, `Mod(x, (x := [8, 8]; 2))` is `[1, 1]` (`EarlyListValues` in
+`boxed-expression/operand-record.ts`). The detailed mismatch policy,
 including unknown and infinite lengths, is normative in
 `BROADCAST-MODEL.md`.
 

@@ -38,6 +38,7 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import type { MathJsonExpression } from '../../../src/math-json/types';
 
 /** The witnesses. Each `tN()` appends its digit to `log` and returns N; each
  * `bN()` appends its digit and returns `true`; each `fN()` appends its digit
@@ -82,9 +83,7 @@ function order(body: string): string {
 
 describe('CALL ARGUMENTS evaluate left to right', () => {
   test('a user-defined function', () => {
-    expect(order('function g(a, b, c) { a }\ng(t1(), t2(), t3())')).toBe(
-      '123'
-    );
+    expect(order('function g(a, b, c) { a }\ng(t1(), t2(), t3())')).toBe('123');
   });
 
   test('a builtin', () => {
@@ -194,9 +193,7 @@ function birthday(self: P) -> P { self.age = self.age + 1
 
 describe('STATEMENTS run in order', () => {
   test('a function body', () => {
-    expect(order('function h() scope { t1()\n t2()\n t3() }\nh()')).toBe(
-      '123'
-    );
+    expect(order('function h() scope { t1()\n t2()\n t3() }\nh()')).toBe('123');
   });
 
   test('top-level statements', () => {
@@ -346,9 +343,9 @@ receiver().n = t2()`)
   });
 
   test('a field read on a fresh construction, then the next operand', () => {
-    expect(order('type O = object{a: integer}\nlet r = (O(a: t1()).a, t2())')).toBe(
-      '12'
-    );
+    expect(
+      order('type O = object{a: integer}\nlet r = (O(a: t1()).a, t2())')
+    ).toBe('12');
   });
 });
 
@@ -384,7 +381,10 @@ for y in Filter([1, 2, 3], (x) => mark(x) > 1) { s = s * 10 + y }
     // The fold itself proves the order: acc*10 + x reads 0→1→12→123 only if
     // the elements arrive as 1, 2, 3 — and the log agrees.
     expect(
-      run('let s = Reduce([1, 2, 3], (a, x) => a * 10 + mark(x), 0)\n(s, log)', '')
+      run(
+        'let s = Reduce([1, 2, 3], (a, x) => a * 10 + mark(x), 0)\n(s, log)',
+        ''
+      )
     ).toBe('(123, 123)');
   });
 
@@ -420,5 +420,204 @@ for y in Take(Map((x) => mark(x) * 10, 1..100), 3) { s = s + y }
 
   test('a big-operator body runs once per index, in index order', () => {
     expect(order('Sum(mark(k), k in 1..3)')).toBe('123');
+  });
+});
+
+describe('AN OPERATION ON A LIST reads the list at its turn (CE-4719)', () => {
+  type Json = MathJsonExpression;
+  const list = (...xs: Json[]): Json => ['List', ...xs];
+  /** `name := value`, with the value `result`. */
+  const assign = (name: string, value: Json, result: Json): Json => [
+    'Block',
+    ['Assign', name, value],
+    result,
+  ];
+  const plus = (name: string): Json => ['Function', ['Add', 'k', name], 'k'];
+
+  /** The value of `expr` by `evaluate()`, `N()` and their asynchronous
+   * routes, with `x = [5, 3]`, `a = 5` and `n = 0` before each one. */
+  const values = async (expr: Json): Promise<string[]> => {
+    const result: string[] = [];
+    for (const numericApproximation of [false, true])
+      for (const isAsync of [false, true]) {
+        const ce = new ComputeEngine();
+        ce.assign('x', ce.box(list(5, 3)));
+        ce.assign('a', 5);
+        ce.assign('n', 0);
+        const options = { numericApproximation };
+        const e = ce.box(expr);
+        const value = isAsync
+          ? await e.evaluateAsync(options)
+          : e.evaluate(options);
+        result.push(value.toString());
+      }
+    return result;
+  };
+  const expectValue = async (expr: Json, exact: string, float = exact) =>
+    expect(await values(expr)).toEqual([exact, exact, float, float]);
+
+  const TWO = assign('x', list(8, 8), 2);
+
+  test.each([
+    ['Mod', '[1,1]', '[1,1]'],
+    ['Power', '[25,9]', '[25,9]'],
+    ['Less', '[False,False]', '[False,False]'],
+    ['Subtract', '[3,1]', '[3,1]'],
+    ['Divide', '[5/2,3/2]', '[2.5,1.5]'],
+  ])('%s of a list, then an assignment of the list', (op, exact, float) =>
+    expectValue([op, 'x', TWO], exact, float)
+  );
+
+  test('the same operation on a number', () =>
+    expectValue(['Mod', 'a', assign('a', 8, 2)], '1'));
+
+  test('a comparison that the assignment would change', () =>
+    expectValue(['Less', 'x', assign('x', list(8, 8), 4), 9], '[False,True]'));
+
+  test('an element of a list literal', () =>
+    expectValue(['Mod', list('a', 3), assign('a', 8, 2)], '[1,1]'));
+
+  test('a list after the assignment has the new value', () =>
+    expectValue(['Mod', assign('x', list(6, 7), 9), 'x'], '[3,2]'));
+
+  test('each of two assignments', () =>
+    expectValue(
+      ['Mod', ['Mod', 'x', assign('x', list(8, 8), 4)], TWO],
+      '[1,1]'
+    ));
+
+  test('the list of a restriction with a mask', () =>
+    expectValue(['Mod', ['If', list('True', 'False'), 'x'], TWO], '[1,NaN]'));
+
+  test('a matrix whose power is decided by the value of the exponent', () =>
+    expectValue(
+      ['Power', list(list('a', 2), list(3, 4)), assign('a', 1, 2)],
+      '[[31,18],[27,22]]'
+    ));
+
+  test('a parameter and a local variable', async () => {
+    const eight = assign('p', list(8, 8), 2);
+    await expectValue(
+      ['Apply', ['Function', ['Mod', 'p', eight], 'p'], list(5, 3)],
+      '[1,1]'
+    );
+    await expectValue(
+      [
+        'Block',
+        ['Declare', 'p', "'list<number>'"],
+        ['Assign', 'p', list(5, 3)],
+        ['Mod', 'p', eight],
+      ],
+      '[1,1]'
+    );
+  });
+
+  test('a lazy list, also one that is too long to be listed', async () => {
+    const map = (n: number): Json => ['Map', plus('a'), ['Range', 1, n]];
+    const four = assign('a', 8, 4);
+    await expectValue(['Mod', map(2), four], '[2,3]');
+    await expectValue(['At', ['Mod', map(50_000_000), four], 1], '2');
+  });
+
+  test('an element that assigns a variable that a later number reads', () =>
+    expectValue(
+      ['Mod', list(assign('a', 4, 7), assign('a', 4, 9)), 'a'],
+      '[3,1]'
+    ));
+
+  test('the effects of the elements run once, before the later operand', () => {
+    const next = assign('n', ['Add', 'n', 1], 'n');
+    return expectValue(['Mod', list(next, next), assign('n', 0, 5)], '[1,2]');
+  });
+
+  test('a number after the assignment, beside a list that comes last', () =>
+    expectValue(['Less', assign('a', 8, 2), 'a', list(6, 9)], '[False,True]'));
+
+  /** The number of calls of the host function `tick()` for each route. */
+  const calls = async (expr: Json): Promise<number[]> => {
+    const result: number[] = [];
+    for (const numericApproximation of [false, true])
+      for (const isAsync of [false, true]) {
+        const ce = new ComputeEngine();
+        let count = 0;
+        ce.declare('tick', {
+          signature: '() -> number',
+          pure: false,
+          evaluate: () => {
+            count += 1;
+            return ce.number(7);
+          },
+        });
+        ce.assign('n', 0);
+        const e = ce.box(expr);
+        count = 0;
+        if (isAsync) await e.evaluateAsync({ numericApproximation });
+        else e.evaluate({ numericApproximation });
+        result.push(count);
+      }
+    return result;
+  };
+
+  test('a list that no position of a mask selects is not evaluated', async () => {
+    const masked = (...mask: Json[]): Json => [
+      'Mod',
+      ['If', list(...mask), list(['tick'], 3)],
+      assign('n', 1, 2),
+    ];
+    expect(await calls(masked('False', 'False'))).toEqual([0, 0, 0, 0]);
+    expect(await calls(masked('True', 'False'))).toEqual([1, 1, 1, 1]);
+  });
+
+  test('a list that no position of a lazy mask selects is not evaluated', async () => {
+    const e: Json = [
+      'Mod',
+      [
+        'If',
+        ['Less', ['Range', 1, 200], 0],
+        ['Map', ['Function', ['Add', 'k', ['tick']], 'k'], ['Range', 1, 200]],
+      ],
+      assign('n', 1, 2),
+    ];
+    expect(await calls(e)).toEqual([0, 0, 0, 0]);
+  });
+
+  test('the length of a list that no position of a mask selects', () =>
+    expectValue(
+      ['Mod', ['If', list('False', 'False'), 'x'], assign('x', list(8), 2)],
+      '[NaN,NaN]'
+    ));
+
+  test('a list with an effect below a mask that is a lazy list', () => {
+    const n = 200;
+    const element = ['Add', 'k', 'a', assign('n', 1, 0)] as Json;
+    const masked: Json = [
+      'If',
+      ['Less', ['Range', 1, n], 1000],
+      ['Map', ['Function', element, 'k'], ['Range', 1, n]],
+    ];
+    return expectValue(['At', ['Mod', masked, assign('a', 8, 7)], 1], '6');
+  });
+
+  test('the elements of a list literal are evaluated once', async () => {
+    const e: Json = ['Mod', list(['tick'], 3), assign('n', 1, 2)];
+    expect(await calls(e)).toEqual([1, 1, 1, 1]);
+  });
+
+  test('the elements stay exact under N()', async () => {
+    // Just below 25, and 25 at 21 digits
+    const below: Json = [
+      'Divide',
+      ['Subtract', ['Factorial', 25], 1],
+      ['Factorial', 24],
+    ];
+    await expectValue(
+      [
+        'Block',
+        ['Declare', 'b', "'number'"],
+        ['Assign', 'b', below],
+        ['Floor', list('b'), assign('b', 8, 1)],
+      ],
+      '[24]'
+    );
   });
 });

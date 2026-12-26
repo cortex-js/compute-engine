@@ -17,6 +17,7 @@
  * only when no later operand changed it.
  */
 
+import { isWalkableFiniteCollection } from '../collection-utils.js';
 import type { Expression } from '../global-types.js';
 import { exactSourceOfComputed } from '../function-utils.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
@@ -24,7 +25,12 @@ import {
   memoDepsStillValid,
   snapshotMemoDeps,
 } from './collection-element-memo.js';
-import { exactSourceOf, isExactRealLiteral } from './constraint-subject.js';
+import { restrictionParts } from './conditional-value.js';
+import {
+  exactSourceOf,
+  isExactRealLiteral,
+  readsRecordedParameter,
+} from './constraint-subject.js';
 import {
   hasExactSource,
   numberWithExactSource,
@@ -36,12 +42,13 @@ import {
 } from './exact-operand.js';
 import { readsNoVariable } from './kind-compare.js';
 import { markRecordedCall } from './recorded-calls.js';
+import { storedValue } from './stored-value-hook.js';
 import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 
 /** True when an evaluation of `op` can write a variable. `isPure` comes first,
  * because it does not walk the operand. */
-function canWrite(op: Expression): boolean {
+export function canWrite(op: Expression): boolean {
   return isFunction(op) && op.isPure !== true && !writesNoVariable(op);
 }
 
@@ -251,6 +258,110 @@ export function recordOperands(
   for (let i = written.length - 1; i > 0; i--)
     if (canWrite(written[i])) return new OperandRecord(written, i);
   return undefined;
+}
+
+/** True when `condition`, an evaluated condition or mask, is known to select
+ * nothing: it is false or absent at each position. A lazy mask is read up to the
+ * first other position; one that has an effect or no known end is not read. */
+function selectsNothing(condition: Expression): boolean {
+  if (isFunction(condition, 'List')) return condition.ops.every(selectsNothing);
+  if (isSymbol(condition, 'False') || isSymbol(condition, 'Missing'))
+    return true;
+  if (
+    !condition.isLazyCollection ||
+    !isWalkableFiniteCollection(condition) ||
+    !isTransitivelyPure(condition)
+  )
+    return false;
+  for (const x of condition.each())
+    if (!selectsNothing(x.evaluate())) return false;
+  return true;
+}
+
+/**
+ * The values of the list operands of an element-wise operation, when the
+ * elements would be read out of turn.
+ *
+ * The operands that are not lists are evaluated once, before the elements of the
+ * lists are read. When one of them writes a variable, or reads one that an
+ * element of an earlier list writes, each list up to the last such write is
+ * evaluated at its turn, as a scalar operand is.
+ *
+ * A list that nothing changed stays as written, so that a lazy list stays lazy.
+ * A list literal gets the value of its elements in any case, so that they are
+ * evaluated once, except when an element reads the rounded argument of a call:
+ * its cell can then read the exact argument.
+ */
+export class EarlyListValues {
+  private readonly values = new Map<
+    number,
+    { value: Expression; isUnchanged: (() => boolean) | undefined }
+  >();
+
+  private constructor(
+    private readonly suppliesList: (op: Expression, i: number) => boolean,
+    /** The index of the last operand whose write comes too early. */
+    private readonly lastWriter: number
+  ) {}
+
+  /**
+   * `isEvaluatedFirst` is true for an operand that is evaluated before the
+   * elements of the lists are read, and `suppliesList` for a list whose
+   * elements are read later. The answer is `undefined` when each list can be
+   * read later.
+   */
+  static of(
+    ops: ReadonlyArray<Expression>,
+    isEvaluatedFirst: (op: Expression, i: number) => boolean,
+    suppliesList: (op: Expression, i: number) => boolean
+  ): EarlyListValues | undefined {
+    let i = ops.length - 1;
+    while (i >= 0 && (readsNoVariable(ops[i]) || !isEvaluatedFirst(ops[i], i)))
+      i -= 1;
+    while (i >= 0 && !canWrite(ops[i])) i -= 1;
+    return i >= 0 && ops.slice(0, i + 1).some(suppliesList)
+      ? new EarlyListValues(suppliesList, i)
+      : undefined;
+  }
+
+  /** The list to evaluate at the turn of the operand `i`: `op`, or the list
+   * that the restriction `op` selects from, whose condition is evaluated.
+   * `undefined` when the elements of `op` can be read later, and when the
+   * list has an effect and the condition selects nothing. A list with no effect
+   * is evaluated in any case, because its length is the length of the result. */
+  listToEvaluate(op: Expression, i: number): Expression | undefined {
+    if (i > this.lastWriter || !this.suppliesList(op, i)) return undefined;
+    const restriction = restrictionParts(op);
+    const list = restriction?.value ?? op;
+    if (
+      restriction !== undefined &&
+      list.isPure !== true &&
+      selectsNothing(restriction.condition)
+    )
+      return undefined;
+    return readsNoVariable(list) ? undefined : list;
+  }
+
+  /** Record `value`, the exact value of `list`, just after its evaluation. A
+   * lazy value is kept as an assignment keeps it, so that it does not read a
+   * variable again. */
+  record(i: number, list: Expression, value: Expression): void {
+    this.values.set(i, {
+      value: storedValue(list.engine, value, list),
+      isUnchanged:
+        isFunction(list, 'List') && !readsRecordedParameter(list)
+          ? undefined
+          : unchangedCallTest(list),
+    });
+  }
+
+  /** The value of the list `i` at its turn, or `undefined` when the list as
+   * written still has that value. Call this after the evaluation
+   * of all the operands. */
+  changedValue(i: number): Expression | undefined {
+    const entry = this.values.get(i);
+    return entry?.isUnchanged?.() === true ? undefined : entry?.value;
+  }
 }
 
 /**
