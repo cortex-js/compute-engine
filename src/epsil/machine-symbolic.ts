@@ -257,21 +257,44 @@ export function symbolicProvider(
   // Only a result crosses this boundary. A local can carry an open
   // formula through any number of calls and collections before then.
   function exit(x: unknown) {
-    if (!x || typeof x !== 'object') return x;
-    if (values.owns(x)) {
-      const v = values.unwrap(x);
-      if (isNumber(v) && v.im === 0) return v.re;
-      throw new TypeError('Open symbolic result.');
+    if (x === null || (typeof x !== 'object' && typeof x !== 'function'))
+      return x;
+    const seen = new Map<object, unknown>();
+    function visit(v: unknown): unknown {
+      if (syntax && typeof v === 'function')
+        throw new TypeError('Open symbolic result.');
+      // Native errors keep internal state that property copies lose.
+      if (!v || typeof v !== 'object' || v instanceof Error) return v;
+      if (seen.has(v)) return seen.get(v);
+      if (values.owns(v)) {
+        const value = values.unwrap(v);
+        const result = isNumber(value) ? value : value.N();
+        if (!isNumber(result)) throw new TypeError('Open symbolic result.');
+        const out = number(result);
+        seen.set(v, out);
+        return out;
+      }
+      // Preserve aliases and cycles. A named tuple stores each value at
+      // both an index and an immutable, non-enumerable field.
+      const out = Array.isArray(v)
+        ? new Array(v.length)
+        : Object.create(Object.getPrototypeOf(v));
+      seen.set(v, out);
+      if (list(v) && Object.isExtensible(v)) {
+        v.forEach((item, i) => {
+          out[i] = visit(item);
+        });
+      } else {
+        for (const key of Reflect.ownKeys(v)) {
+          const field = Object.getOwnPropertyDescriptor(v, key)!;
+          if ('value' in field) field.value = visit(field.value);
+          Object.defineProperty(out, key, field);
+        }
+        if (!Object.isExtensible(v)) Object.preventExtensions(out);
+      }
+      return out;
     }
-    const seen = new Set<object>();
-    function check(v: unknown) {
-      if (!v || typeof v !== 'object' || seen.has(v)) return;
-      if (values.owns(v)) throw new TypeError('Open symbolic result.');
-      seen.add(v);
-      Object.values(v).forEach(check);
-    }
-    check(x);
-    return x;
+    return visit(x);
   }
   const expressions = expressionService(ce, box, handle);
   function name(k: string) {

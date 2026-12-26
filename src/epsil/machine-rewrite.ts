@@ -38,7 +38,7 @@ export function rewritePlan(
   let required = false;
   let fixedPoint = false;
   let replacement = false;
-  let openQuote = false;
+  const open = new Set<Node>();
   for (const [n, owner] of sites) {
     const args = operands(n);
     const h = op(n);
@@ -49,7 +49,7 @@ export function rewritePlan(
         const k = symbol(x);
         if (k) quoted.add(k);
         if (h === 'Hold' && facts.bindings[id(x)]?.kind === 'unresolved')
-          openQuote = true;
+          open.add(n);
         operands(x).forEach(collect);
       }
       collect(args[0]);
@@ -130,25 +130,14 @@ export function rewritePlan(
     return inputs.get(i)!;
   }
   const comparison = (x: Node) => scalar.has(x) && operands(x).every(native);
-  // The public run result cannot contain private symbolic handles.
-  if (
-    (openQuote && op(last) === 'ReleaseHold') ||
-    (!comparison(last) &&
-      machineValue(last) === null &&
-      stringValue(last) === null &&
-      ![
-        'String',
-        'IsTrue',
-        'IsTautology',
-        'IsSatisfiable',
-        'IsSame',
-        'Equal',
-        'Same',
-        'MatchesType',
-        'Length',
-        'ReleaseHold',
-      ].includes(operator(last)))
-  )
+  // Decline a directly returned quotation or an open release. Other
+  // results cross the same checked boundary as propositions. An unrelated
+  // open quotation says nothing about the value being released.
+  const release = op(last) === 'ReleaseHold';
+  const target = release ? operands(last)[0] : last;
+  const def = symbol(target) && facts.definition(id(target));
+  const result = (def && initializer(def)) || target;
+  if (release ? open.has(result) : op(result) === 'Hold')
     throw new UnsupportedProgram(
       last,
       'Expected an observation of the symbolic value.'

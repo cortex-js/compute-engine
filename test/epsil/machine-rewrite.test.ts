@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ComputeEngine, executeEpsil } from '../../src/epsil.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
+import { symbolicProvider } from '../../src/epsil/machine-symbolic.js';
 
 function compile(source: string, experimentalWords = false) {
   const unit = compileEpsil(source, { structured: true, experimentalWords });
@@ -165,4 +166,83 @@ test('reading a held parameter does not inject another Core call', () => {
     'Add',
     'Same',
   ]);
+});
+
+test.each([
+  ['let h=Hold(sin(1))\n[ReleaseHold(h)]', [Math.sin(1)]],
+  ['let q=Hold(x)\nlet h=Hold(1+2)\nReleaseHold(h)', 3],
+  ['let q=Hold(x)\nlet v=2+3\nv', 5],
+  ['let q=Hold(x)\nfunction f(x: real) {x*x+1}\nf(2)', 5],
+  ['let q=Hold(1/3)\nReleaseHold(q)+1', 4 / 3],
+  ['let q=Hold(2+3)\nlet v=ReleaseHold(q)\n[v,v+2]', [5, 7]],
+  ['let q=Hold(1/3)\nlet x=ReleaseHold(q)\nmap(t=>t+x,[1,2])', [4 / 3, 7 / 3]],
+] as const)('returns closed values alongside quotations for %s', (source, expected) => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics).toHaveLength(0);
+  const target = ce.box(
+    typeof expected === 'number' ? expected : ['List', ...expected]
+  );
+  expect(result.value.N().isEqual(target)).toBe(true);
+  const entry = compile(source).link();
+  expect(entry.run()).toEqual(expected);
+  expect(entry.run()).toEqual(expected);
+});
+
+test('preserves shared lists and converts exact values only at exit', () => {
+  const entry = compile(
+    'let h=Hold(1/3)\nlet x=ReleaseHold(h)\nlet a=[head(x)===Rational,x]\n[a,a]'
+  ).link();
+  const result = entry.run() as unknown[];
+  expect(result).toEqual([[true, 1 / 3], [true, 1 / 3]]);
+  expect(result[0]).toBe(result[1]);
+  expect(entry.run()).not.toBe(result);
+});
+
+test.each([
+  '[[ReleaseHold(h)]]',
+  '{a:ReleaseHold(h)}',
+  '[t=>h]',
+])('blocks private results in %s', (tail) => {
+  const entry = compile('let h=Hold(x)\n' + tail).link();
+  expect(() => entry.run()).toThrow('Open symbolic result.');
+});
+
+test('exports exact numbers in named tuples, sets and dictionaries', () => {
+  const entry = compile(
+    'type cell = tuple<value: any, index: integer>\n' +
+      'let h=Hold(1/3)\nlet x=ReleaseHold(h)\n' +
+      '{a:x,b:cell(x,2),c:set(x,2)}'
+  ).link();
+  expect(entry.run()).toMatchObject({
+    a: 1 / 3,
+    b: { 0: 1 / 3, value: 1 / 3, _tuple: true },
+    c: { 0: 1 / 3, _set: true },
+  });
+});
+
+test('exports closed complex results through the machine number conversion', () => {
+  const entry = compile('let h=Hold(sqrt(-1))\n[ReleaseHold(h)]').link();
+  expect(entry.run()).toMatchObject([{ re: 0, im: 1 }]);
+});
+
+test('keeps native error values in a returned collection', () => {
+  const entry = compile('let h=Hold(x)\n[RuntimeError("bad")]').link();
+  const [error] = entry.run() as Error[];
+  expect(error.message).toBe('bad');
+  expect(Object.prototype.toString.call(error)).toBe('[object Error]');
+  expect(typeof error.stack).toBe('string');
+});
+
+test('exports a frozen cyclic list without changing the original', () => {
+  const provider = symbolicProvider(undefined, undefined, true);
+  const third = provider.run('Divide', 1, 3);
+  const list = [third];
+  list.push(list);
+  const result = provider.exit(Object.freeze(list)) as unknown[];
+  expect(Object.isFrozen(result)).toBe(true);
+  expect(result[0]).toBe(1 / 3);
+  expect(result[1]).toBe(result);
+  expect(list[0]).toBe(third);
 });

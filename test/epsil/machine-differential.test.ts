@@ -62,6 +62,7 @@ describe('Structured execution against the interpreter', () => {
   // Compare only final quotients with exact intermediates. Rounding before
   // a branch is observable and has separate binary64 expectations.
   test.each([
+    'print("before")\nlet n=0\nfunction tick() scope {n+=1\nn}\nhold ignore(x)=42\nignore(tick())\nn',
     ...['<', '<=', '>', '>='].map((op) => '1 ' + op + ' 2 ' + op + ' 1'),
     '1 != 2 != 2',
     'function classify(x){if x is string {1} else {2}}\n[classify("a"),classify("ab"[1])]',
@@ -358,7 +359,6 @@ describe('Unsupported semantics decline before entry', () => {
     'let n=0\nfunction tick(x) scope {n+=x\nx}\ntick(3)+tick(1)+tick(2)',
     'let n=0\nfunction tick(x) scope {n+=x\nx}\n(tick(3)+0)+tick(1)',
     'function bad() {RuntimeError("bad")}\nbad()\n1',
-    'let n=0\nfunction tick() scope {n+=1\nn}\nhold ignore(x)=42\nignore(tick())\nn',
     '[[1,2],[3,4]]*[1,2]',
     '[[1,2],[3,4]]^2',
     'if [true,false] {1} else {2}',
