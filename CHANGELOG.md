@@ -117,6 +117,13 @@
 
 ### Resolved Issues
 
+- **A limit or an integral in a list, and a calculus operator inside another one,
+  no longer take a name in a function argument for their variable** (CE-4777).
+  With `function g(p) { (f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z) }`,
+  `g(t)` was `[2t^2,4t^2]` and is now `[4t,8t]`. With
+  `function g(f) { limit(D(u*f(3), u), t, 2) }`, `g(z => u*z)` was `6u` and is now
+  `3u`.
+
 - **A written `evaluate(...)` that calls a function below the index of a `sum`
   keeps the names of that function in a derivative, an integral or a limit**
   (CE-4771). With

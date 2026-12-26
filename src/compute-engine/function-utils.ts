@@ -27,6 +27,8 @@ import {
   variableItems,
   pendingFormula,
   carryParameterPath,
+  bindAndRestore,
+  restoreOfNestedFormulas,
   carryParameterFormula,
   renamedParameterRead,
   preserveConstruction,
@@ -8157,6 +8159,9 @@ function bindingKeyedSubs(
               renamed,
               (before, after) => {
                 renamedFrom.set(after, before);
+                // The formula of the caller is read in the variable as written.
+                if (!closing && pointVariableNames(before) === undefined)
+                  carryParameterFormula(before, after);
                 numerical?.copied(before, after);
               },
               renamedNodes
@@ -10035,31 +10040,37 @@ function mapWrittenOperands(
   });
 }
 
-/** Whether a variable or an index of the operands `raw` of the calculus operator
- * `head`, as written, would capture a name of a value that `renameInFormula()`
- * puts in them in place of the names of `values`. The variable of an operator
+/** The names of the values `values` that a variable or an index of the operands
+ * `raw` of the calculus operator `head`, as written, would capture when
+ * `renameInFormula()` puts the values in them, for each key of `values` whose
+ * value has such a name. The variable of an operator
  * inside the formula does not capture a name of the value of a parameter, which is
  * read in that variable: with `m` replaced by `u`, `D(u*m, u)` is `D(u*u, u)`. The
  * names of a function are always names of the caller. */
-function capturesInFormula(
+function capturedInFormula(
   head: string,
   raw: readonly Expression[],
   values: ReadonlyMap<string, Expression>
-): boolean {
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const captured = new Map<string, Set<string>>();
   const free = new Map(
     [...values].map(([name, value]) => [name, freeNamesOf(value)])
   );
   const isInVariable = (sym: Expression & { symbol: string }): boolean =>
     isParameterRead(sym) &&
     values.get(sym.symbol)?.type.matches('function') !== true;
-  const captures = (
+  const search = (
     binds: typeof formulaBinds,
     accept: (sym: Expression & { symbol: string }) => boolean
-  ): boolean => {
-    let captured = false;
+  ): void => {
     const note = (name: string, here: ReadonlySet<string> | undefined) => {
       if (here === undefined || here.has(name)) return;
-      if ([...(free.get(name) ?? [])].some((x) => here.has(x))) captured = true;
+      for (const x of free.get(name) ?? []) {
+        if (!here.has(x)) continue;
+        const names = captured.get(name);
+        if (names) names.add(x);
+        else captured.set(name, new Set([x]));
+      }
     };
     const memo = new Map<Expression, Map<string, Expression>>();
     mapWrittenOperands(head, raw, (part, shadowed) =>
@@ -10080,17 +10091,88 @@ function capturesInFormula(
         binds
       )
     );
-    return captured;
   };
-  return (
-    captures(formulaBinds, (sym) => !isInVariable(sym)) ||
-    captures(
-      (inner, names) =>
-        isFormulaHead(inner.operator) && isLibraryOperator(inner)
-          ? []
-          : formulaBinds(inner, names),
-      isInVariable
-    )
+  search(formulaBinds, (sym) => !isInVariable(sym));
+  search(
+    (inner, names) =>
+      isFormulaHead(inner.operator) && isLibraryOperator(inner)
+        ? []
+        : formulaBinds(inner, names),
+    isInVariable
+  );
+  return captured;
+}
+
+/**
+ * The function literal `fn` with a temporary name in place of each free
+ * occurrence of a name of `names`, or `undefined` when the literal calls a
+ * function by one of these names. The names in a quotation are replaced too, so that
+ * a new name for the variable of the formula does not change them.
+ * `originals` gets the symbol that each temporary name replaces. `avoid` holds
+ * names and expressions that the temporary names must not occur in.
+ */
+function withTemporaryNames(
+  fn: Expression,
+  names: ReadonlySet<string>,
+  originals: Map<string, Expression & { symbol: string }>,
+  avoid: readonly (Expression | ReadonlySet<string>)[]
+): Expression | undefined {
+  if (!isFunction(fn, 'Function')) return undefined;
+  const ce = fn.engine;
+  let isCalled = false;
+  const temporaryName = (
+    sym: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression => {
+    if (!names.has(sym.symbol) || shadowed?.has(sym.symbol)) return sym;
+    const known = [...originals].find(
+      ([, original]) =>
+        original.symbol === sym.symbol &&
+        original.valueDefinition === sym.valueDefinition
+    );
+    if (known) return ce.symbol(known[0], { autoDeclare: false });
+    const name = ce.temporaryName(
+      sym.symbol,
+      new Set(originals.keys()),
+      ...avoid
+    );
+    originals.set(name, sym);
+    return ce.symbol(name, { autoDeclare: false });
+  };
+  const result = rewriteWithBinders(
+    fn,
+    temporaryName,
+    undefined,
+    false,
+    undefined,
+    (app, _ops, shadowed) => {
+      if (names.has(app.operator) && !shadowed?.has(app.operator))
+        isCalled = true;
+      return undefined;
+    }
+  );
+  return isCalled ? undefined : result;
+}
+
+/** `bound` with the symbols `originals` in place of the temporary names that
+ * `withTemporaryNames()` gave. A variable that would capture one of them gets
+ * another name. */
+function withOriginalNames(
+  bound: Expression,
+  originals: ReadonlyMap<string, Expression & { symbol: string }>
+): Expression {
+  const originalOf = (sym: Expression & { symbol: string }) =>
+    originals.get(sym.symbol);
+  const closed = new Set<Expression>();
+  return rewriteWithBinders(
+    bound,
+    (sym) => originalOf(sym) ?? sym,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node, shadowed) =>
+      atCapturingPoint(node, shadowed, originalOf, () => undefined, closed)
   );
 }
 
@@ -10128,9 +10210,12 @@ export function rebindWrittenFormulas(
  *
  * The copy gets no formula when every parameter of the formula has its value,
  * when a variable of the formula, or an index around the node, would capture a name
- * of a value (`capturesInFormula()`; an index of the formula gets another name),
+ * of a value (`capturedInFormula()`; an index of the formula gets another name),
  * and when the value of a name of the formula is not
- * known. A name of a value that is already in the formula can have the spelling
+ * known. A function literal is put in the formula with a temporary name in place of
+ * a name that a variable captures, and the node that is bound later gets the name
+ * of the caller back: in `(f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z)`,
+ * the `t` of the literal is not the variable. A name of a value that is already in the formula can have the spelling
  * of a name of `names`: it is a name of the caller, and stays. The value of an
  * indefinite integral is a function of its variable: the copy gets no formula,
  * because the index of a stored list would then capture a name of an argument
@@ -10201,9 +10286,25 @@ export function keepWrittenFormulas(
       ),
       ...formula.raw.slice(1),
     ];
-    if (capturesInFormula(head, opened, values)) return;
+    const originals = new Map<string, Expression & { symbol: string }>();
+    for (const [name, captured] of capturedInFormula(head, opened, values)) {
+      const value = withTemporaryNames(values.get(name)!, captured, originals, [
+        ...opened,
+        ...values.values(),
+      ]);
+      if (value === undefined) return;
+      values.set(name, value);
+    }
     const raw = renameInFormula(head, opened, values, isCallerName);
-    carryParameterFormula(node, copy, raw, writtenScope(copy));
+    carryParameterFormula(
+      node,
+      copy,
+      raw,
+      writtenScope(copy),
+      originals.size > 0
+        ? (bound) => withOriginalNames(bound, originals)
+        : undefined
+    );
   };
 }
 
@@ -10409,9 +10510,10 @@ function closeFormula(
     if (changed || spliced !== body) {
       const operands = [spliced, ...rest];
       const written = writtenScope(node);
-      const result = template.bind(operands, written);
+      const restore = restoreOfNestedFormulas(opened);
+      const result = bindAndRestore(template.bind, restore)(operands, written);
       if (requestedParameters(operands).size > 0)
-        carryParameterFormula(node, result, operands, written);
+        carryParameterFormula(node, result, operands, written, restore);
       return result;
     }
   }
@@ -10425,7 +10527,7 @@ function closeFormula(
     if (spliced !== node.op1) {
       const copy = deferFormula(
         ce._fn(head, [spliced, ...rest], { scope: node.localScope }),
-        bind
+        bindAndRestore(bind, restoreOfNestedFormulas(opened))
       );
       return (
         closeFormula(
@@ -10814,6 +10916,33 @@ export function atCapturingPoint(
   if (renamed === undefined) return undefined;
   keepPendingFormulas(node, renamed, copied);
   return atWrittenPoint(node, renamed);
+}
+
+/**
+ * The calculus node `node` with another name for its variable, which `rename`
+ * gives when a function that the formula calls has a free name with the spelling of
+ * the variable. `undefined` when `rename` gives none.
+ *
+ * A formula of the caller is read in the variable as written, so the values that
+ * `valueAt` gives are put in the formula before the rename: with
+ * `g(f, p) = limit(D(u*p + f(0), u), t, 2)`, the `u` of the argument `p` of
+ * `g(z => u*z, u)` is the variable, and the one of the function is not.
+ */
+export function renamedApartFromCalls(
+  node: Expression,
+  shadowed: ReadonlySet<string> | undefined,
+  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
+  callValueAt: (app: Expression) => Expression | undefined,
+  rename: (node: Expression) => Expression | undefined
+): Expression | undefined {
+  if (rename(node) === undefined) return undefined;
+  const closing = closeFormula(node, shadowed, valueAt, callValueAt, new Set());
+  if (closing === 'captured') return undefined;
+  const closed = closing ?? node;
+  const renamed = rename(closed);
+  if (renamed === undefined) return closing;
+  keepPendingFormulas(closed, renamed);
+  return atWrittenPoint(closed, renamed);
 }
 
 /** `renamed`, a copy of the calculus node `node` with another name for its

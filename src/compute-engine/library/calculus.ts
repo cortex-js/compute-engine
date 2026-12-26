@@ -225,6 +225,7 @@ import {
   applicable,
   applicableN1,
   atPoint,
+  renamedApartFromCalls,
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
@@ -1101,10 +1102,24 @@ function renamedApartFromCallees(
       node.operator === 'Integrate'
     );
   // The function literal of a limit binds its variable.
-  if (expression.operator === 'Limit') {
-    const formula = ops[0] && apart(ops[0]);
-    return formula && ce._fn('Limit', [formula, ...ops.slice(1)]);
-  }
+  const limitApart = (limit: readonly Expression[]) => {
+    const formula = limit[0] && apart(limit[0]);
+    return formula && ce._fn('Limit', [formula, ...limit.slice(1)]);
+  };
+  // An operator nested in the formula applies the same function, and is evaluated
+  // where the call is already replaced by its value: the variable of the `D` of
+  // `limit(D(u*f(t), u), t, 2)` gets another name here.
+  const nested = nestedApartFromCallees(ce, ops[0], (inner) =>
+    inner.operator === 'Limit' && isFunction(inner)
+      ? limitApart(inner.ops)
+      : apart(inner)
+  );
+  const separated = nested !== undefined;
+  if (nested) ops = [nested, ...ops.slice(1)];
+  if (expression.operator === 'Limit')
+    return (
+      limitApart(ops) ?? (separated ? ce._fn('Limit', [...ops]) : undefined)
+    );
   const node = ce._fn(expression.operator, [...ops], {
     scope: expression.localScope,
   });
@@ -1115,10 +1130,42 @@ function renamedApartFromCallees(
     numericApproximation
   );
   if (renamed === null) return null;
-  const outer = renamed ?? separate;
+  const outer = renamed ?? separate ?? (separated ? node : undefined);
   if (!numericApproximation || !isDefiniteIntegral(node)) return outer;
-  const nested = nestedApartFromLists(ce, outer ?? node, numericApproximation);
-  return nested === undefined ? outer : nested;
+  const inLists = nestedApartFromLists(ce, outer ?? node, numericApproximation);
+  return inLists === undefined ? outer : inLists;
+}
+
+/**
+ * The formula `formula` of a calculus operator with `apart` applied to each
+ * calculus operator in it (`renamedApartFromCalls()`), or `undefined` when
+ * `apart` renames nothing.
+ */
+function nestedApartFromCallees(
+  ce: ComputeEngine,
+  formula: Expression | undefined,
+  apart: (node: Expression) => Expression | undefined
+): Expression | undefined {
+  if (!formula?.has([...FORMULA_OPERATORS])) return undefined;
+  const result = rewriteWithBinders(
+    formula,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node, shadowed) =>
+      isFormulaOperator(node)
+        ? renamedApartFromCalls(
+            node,
+            shadowed,
+            (s) => parameterActivationValue(ce, s),
+            (app) => functionParameterValue(ce, app),
+            apart
+          )
+        : undefined
+  );
+  return result === formula ? undefined : result;
 }
 
 /**

@@ -41,6 +41,8 @@ import {
   parameterFormula,
   isComputedNameCall,
   isFunctionOfCaller,
+  bindAndRestore,
+  restoreOfNestedFormulas,
   formulaNameRequest,
   formulaOrder,
   formulaReadNames,
@@ -564,8 +566,12 @@ function* formulaParts(
       valueOfParameter,
       lists.insert || infersVariable(call.operator, args)
     );
-    if (args[0] !== ops[0])
+    const isChanged = args[0] !== ops[0];
+    if (isChanged)
       args[0] = withValuesOfSharedNames(call.operator, args, valueOfName);
+    const bindArgs = isChanged
+      ? bindAndRestore(bind, restoreOfNestedFormulas(ops[0]))
+      : bind;
     // The variable was explicit before insertion. A stored list or
     // tuple need not mention it, so the positional Limit overload could
     // otherwise reinterpret the variable as the point.
@@ -579,9 +585,9 @@ function* formulaParts(
       const fn = call.engine.function('Function', [args[0], args[1]], {
         form: 'raw',
       });
-      return bind([fn, ...args.slice(2)]);
+      return bindArgs([fn, ...args.slice(2)]);
     }
-    return bind(args);
+    return bindArgs(args);
   };
   if (solver || call.operator === 'JacobianMatrix') {
     let expanded = false;

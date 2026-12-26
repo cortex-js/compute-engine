@@ -260,7 +260,16 @@ index that has the name of a variable of the program, or to put a value of an
 index or of a parameter in it (`keepWrittenFormulas()`), must keep
 the formula as written (`carryParameterFormula()`,
 `boxed-expression/quotation.ts`): `closeFormula()` reads it. So must the node that
-`closeFormula()` makes when the formula still waits for a parameter. A name of a
+`closeFormula()` makes when the formula still waits for a parameter. The formula
+as written tells names apart by their spelling only, so a function literal that
+reads a name of the caller with the spelling of a variable of the formula is put
+in it with a temporary name (`withTemporaryNames()`, `function-utils.ts`), and
+the caller's name comes back when the formula is bound: with
+`g(p) = (f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z)`, `g(t)` is
+`[4t, 8t]`. During the call, the variable of an operator gets another name when a
+function that a parameter holds reads its name, also in an operator inside another
+one (`renamedApartFromCallees()`, `library/calculus.ts`): with
+`g(f) = limit(D(u*f(3), u), t, 2)`, `g(z => u*z)` is `3u`. A name of a
 caller that is already in the formula keeps its meaning when a parameter or a local
 with its spelling gets its value. An operator inside
 another one reads the formula in the variables of both: the outer operator puts
@@ -359,11 +368,11 @@ scope of the body leaves such a name out, because library code makes symbols by
 name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4777 (an operator in a list of a function literal whose argument is a function
-that reads a name of the caller with the spelling of its variable), CE-4779
-(a function literal around a list whose parameter is the variable of an inner
-derivative), CE-4781 (a function literal around a list that gives a formula to a
-bound or a point), CE-4925 (`factor` and
+CE-5131 (a derivative in a list with a function that reads a name of the caller
+with the spelling of its variable), CE-5133 (the same name in a function that
+`map` or a pipe applies), CE-4779 (a function literal around a list whose
+parameter is the variable of an inner derivative), CE-4781 (a function literal
+around a list that gives a formula to a bound or a point), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4769 (a written
 `evaluate` in an applied literal in a numerical operand),

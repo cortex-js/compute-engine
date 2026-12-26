@@ -1908,8 +1908,53 @@ const parameterFormulas = new WeakMap<
     symbols: readonly Expression[];
     /** True when a copy got the formula from the node it copies. */
     carried?: boolean;
+    /** Gives the names of the caller back to a node bound with `raw`, when `raw`
+     * has temporary names. `bind` calls it. */
+    restore?: RestoreNames;
   }
 >();
+
+type BindOperands = (
+  args: readonly Expression[],
+  written?: Scope
+) => Expression;
+type RestoreNames = (bound: Expression) => Expression;
+
+/** `bind`, which binds the operands of a calculus operator, followed by
+ * `restore`. */
+export function bindAndRestore(
+  bind: BindOperands,
+  restore: RestoreNames | undefined
+): BindOperands {
+  return restore ? (args, written) => restore(bind(args, written)) : bind;
+}
+
+/**
+ * The function that gives the names of the caller back in place of the temporary
+ * names in the operands as written of the operators below `formula`, or
+ * `undefined` when they have none. `spliceNestedFormulas()` puts these operands
+ * in the formula of the outer operator, which is then bound without the operators
+ * that hold the names.
+ */
+export function restoreOfNestedFormulas(
+  formula: Expression
+): RestoreNames | undefined {
+  const restores = new Set<RestoreNames>();
+  const seen = new Set<Expression>();
+  const pending = [formula];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!isFunction(node) || seen.has(node)) continue;
+    if (node._numericStore !== undefined) continue;
+    seen.add(node);
+    const nested = parameterFormulas.get(node);
+    if (nested?.restore) restores.add(nested.restore);
+    // One at a time: a list can have more elements than a call can have arguments.
+    for (const op of node.ops) pending.push(op);
+    for (const op of nested?.raw ?? []) pending.push(op);
+  }
+  if (restores.size === 0) return undefined;
+  return (bound) => [...restores].reduce((x, restore) => restore(x), bound);
+}
 
 export function parameterFormula(call: Expression) {
   return parameterFormulas.get(call);
@@ -1923,7 +1968,8 @@ export function parameterFormula(call: Expression) {
  *
  * `written`, when given, is the scope where `copy` is: its formula is bound there,
  * and not where `call` was written. The parameters that have their value in `raw`
- * are then no longer read.
+ * are then no longer read. `restore`, when given, gives the names of the caller
+ * back to the node that is bound there, when `raw` has temporary names.
  *
  * A copy made with canonical operands can already have a formula: its canonical
  * form records those operands (`canonicalParameterFormula()`). In them, a function
@@ -1934,15 +1980,25 @@ export function carryParameterFormula(
   call: Expression,
   copy: Expression,
   raw?: readonly Expression[],
-  written?: Scope
+  written?: Scope,
+  restore?: RestoreNames
 ): void {
-  const formula = parameterFormulas.get(call);
-  if (!formula || copy === call || parameterFormulas.get(copy)?.carried) return;
+  const known = parameterFormulas.get(call);
+  if (!known || copy === call || parameterFormulas.get(copy)?.carried) return;
+  const inner = known.restore;
+  const formula = restore
+    ? {
+        ...known,
+        bind: bindAndRestore(known.bind, restore),
+        restore: (bound: Expression) => restore(inner ? inner(bound) : bound),
+      }
+    : known;
   if (raw && written) {
     const requested = requestedParameters(raw);
     parameterFormulas.set(copy, {
       raw,
       bind: (args, scope = written) => formula.bind(args, scope),
+      restore: formula.restore,
       symbols: formula.symbols.filter(
         (x) => isSymbol(x) && requested.has(x.symbol)
       ),
