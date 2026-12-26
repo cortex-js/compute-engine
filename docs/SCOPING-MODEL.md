@@ -374,8 +374,8 @@ name.
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-5131 (a derivative in a list with a function that reads a name of the caller
 with the spelling of its variable), CE-5133 (the same name in a function that
-`map` or a pipe applies), CE-4781 (a function literal
-around a list that gives a formula to a bound or a point), CE-4925 (`factor` and
+`map` or a pipe applies), CE-5145 (a double integral
+in a list, with the outer variable in an argument that is an inner bound), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4769 (a written
 `evaluate` in an applied literal in a numerical operand),
