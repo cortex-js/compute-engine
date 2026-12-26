@@ -744,6 +744,131 @@ describe('CE-4417: a written evaluate below an index in a calculus operator', ()
   });
 });
 
+describe('CE-4771: a written evaluate that calls a function', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { let f = y => p*y; D(sum(t*evaluate(f(2)), (x, 1, 2)), t) }',
+        'print(g(x))',
+        'function h(f) { D(sum(t*evaluate(f(2)), (x, 1, 2)), t) }',
+        'print(h(y => x*y))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['4x', '4x']);
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns.
+  const sum = (term: string) => `D(sum(t*evaluate(${term}), (x, 1, 2)), t)`;
+  test.each([
+    ['let f = y => p*y; ', sum('f(2)'), 'x', '4x'],
+    ['let f = y => p*y; ', sum('f(2)'), 't*x', '8t * x'],
+    ['let f = y => x*y; ', sum('f(2)'), '1', '4x'],
+    ['function f(y) { p*y }; ', sum('f(2)'), 'x', '4x'],
+    ['', sum('p(2)'), 'y => x*y', '4x'],
+    ['', sum('(p[1])(2)'), '[y => x*y]', '4x'],
+    ['', sum('sum(map(p, [1, 2]))'), 'y => x*y', '6x'],
+    // The names of a function that it calls, and of a local that it reads.
+    ['let f = y => p*y; let k = y => f(y) + 1; ', sum('k(2)'), 'x', '4x + 2'],
+    ['let q = p + 1; let f = y => q*y; ', sum('f(2)'), 'x', '4x + 4'],
+    // The operand has the index too.
+    ['let f = y => p*y; ', sum('f(x)'), 'x', '3x'],
+    ['let f = y => p*y; ', sum('f(2) + x'), 'x', '4x + 3'],
+    ['let f = y => p*y; ', sum('f(x) + p'), 'x', '5x'],
+    ['let f = y => p*y; ', sum('f(2) + p + x'), 'x', '6x + 3'],
+    ['let f = y => p*y; ', sum('f(2) + symbol("x")'), 'x', '4x + 3'],
+    ['let f = y => p*y; ', sum('f(2) + std::symbol("x")'), 'x', '4x + 3'],
+    ['let f = y => p*y; ', sum('f(2) + ReleaseHold(Hold(x))'), 'x', '4x + 3'],
+    ['let f = y => p*y; ', sum('sum(f(x)*x, (x, 1, 3))'), 'x', '28x'],
+    [
+      'let f = y => p*y; ',
+      sum('f(2) + x + sum(std::symbol("z", k), (k, 1, 2))'),
+      'x',
+      '4x + 2 * "z1" + 2 * "z2" + 3',
+    ],
+    // The variable of an operator whose value is an expression in it.
+    ['let f = y => p*y; ', sum('D(x^2, x) + f(0)'), 'x', '6'],
+    ['let f = y => p*y; ', sum('D(x^2, x) + f(2)'), 'x', '4x + 6'],
+    ['let f = y => p*y; ', sum('integrate(x, x) + f(2)'), 'x', '4x + 5/2'],
+    ['let f = y => p*y; ', sum('D(x^2, x) + f(2) + x'), 'x', '4x + 9'],
+    ['', sum('p(x)'), 'y => x*y', '3x'],
+    ['', sum('p(2) + x'), 'y => x*y', '4x + 3'],
+    ['', sum('p(x)'), 'y => 7*y', '21'],
+    // The parameter of an applied literal.
+    [
+      'let f = y => p*y; ',
+      'limit((j => j*t*evaluate(f(2)))(3), t, 2)',
+      'j',
+      '12j',
+    ],
+  ])('%s%s with %s', (locals, body, argument, expected) => {
+    expect(run(`function g(p) { ${locals}${body} }\ng(${argument})`)).toBe(
+      expected
+    );
+    expect(
+      run(`function g(p) { ${locals}[${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(
+      run(`function g(p) { ${locals}z => ${body} }\ng(${argument})(1)`)
+    ).toBe(expected);
+  });
+
+  test.each([
+    // A function of the program.
+    [`function f(y) { x*y }\n${sum('f(2)')}`, '4x'],
+    [`function f(y) { x*y }\n${sum('f(x)')}`, '3x'],
+    [`let L = [y => x*y]\n${sum('(L[1])(2)')}`, '4x'],
+    [
+      `function k(y) { x*y }\nfunction g(p) { ${sum('(p[1])(2)')} }\ng([k])`,
+      '4x',
+    ],
+    // The name in the value of a variable of the program, and a computed name, are
+    // names of the formula.
+    [
+      `let a = x\nfunction g(p) { let f = y => p*y; ${sum('f(2) + a')} }\ng(x)`,
+      '4x + 3',
+    ],
+    [
+      `let nm = "x"\nfunction g(p) { let f = y => p*y; ${sum('f(2) + symbol(nm)')} }\ng(x)`,
+      '4x + 3',
+    ],
+    [
+      `let nm = "x"\nfunction g(p) { let f = y => p*y; ${sum('f(2) + std::symbol(nm)')} }\ng(x)`,
+      '4x + 3',
+    ],
+    // A list or a record of the program with a formula and a function.
+    [`let L = [x, y => x*y]\n${sum('L[1]')}`, '3'],
+    [`let r = {a: x, f: y => x*y}\n${sum('r.a')}`, '3'],
+    // The name of the index has a value.
+    [`let x = 5\nfunction f(y) { x*y }\n${sum('f(2) + x')}`, '30'],
+    // A function with an effect runs once.
+    [
+      `let n = 0\nfunction g(p) scope { let f = y => do { n = n + 1; p*y }; ${sum('f(2) + x')} }\n[g(x), n]`,
+      '[4x + 3,1]',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      `function g(p) { let f = y => p*y; ${sum('f(x)')} }\ng(x)`
+    );
+    expect(value!.toString()).toBe('3x');
+  });
+});
+
 describe('CE-4767: an evaluate that reads a literal parameter and a formula', () => {
   test('the witness', () => {
     const lines: string[] = [];

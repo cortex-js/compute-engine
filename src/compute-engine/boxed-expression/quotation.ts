@@ -1249,20 +1249,31 @@ function namesPutIn(
       const quotation = quotationOperator(y);
       if (quotation === 'Hold' || quotation === 'ReleaseHold') continue;
     }
-    if (
-      isFunction(x) &&
-      isFunction(y) &&
-      x.operator === y.operator &&
-      x.nops === y.nops
-    ) {
+    const operands = isFunction(y) ? writtenOperands(x, y) : undefined;
+    if (isFunction(y) && operands?.length === y.nops) {
       seen.add(y);
-      for (let i = 0; i < x.nops; i++) pending.push([x.ops[i], y.ops[i]]);
+      y.ops.forEach((op, i) => pending.push([operands[i], op]));
       continue;
     }
     const written = isSymbol(x) ? NO_NAMES : namesOf(x);
     for (const name of namesOf(y)) if (!written.has(name)) names.add(name);
   }
   return names;
+}
+
+/** The operands of the call `written` for each operand of `node`, a copy of it
+ * where values were put. The function that a parameter or a local holds takes the
+ * place of its name: `f(2)` becomes `Apply(y => x*y, 2)`. */
+function writtenOperands(
+  written: Expression | undefined,
+  node: Call
+): readonly Expression[] | undefined {
+  if (!isFunction(written)) return undefined;
+  if (written.operator === node.operator) return written.ops;
+  if (node.operator !== 'Apply' || !isFunction(node.op1, 'Function'))
+    return undefined;
+  const head = node.engine.symbol(written.operator, { canonical: false });
+  return [head, ...written.ops];
 }
 
 /** The names of the symbols of `x` and of the functions that it calls. */
@@ -1317,6 +1328,21 @@ function namesReadBy(operand: Expression): ReadonlySet<string> {
   return read;
 }
 
+/** A copy of `value` for one place of a formula, recorded in `inserted` with
+ * `names`, the names of it that are names of the caller. Another place can hold the
+ * same expression as a part of the formula. */
+export function insertedCopy(
+  value: Expression,
+  names: ReadonlySet<string>,
+  inserted: Map<Expression, ReadonlySet<string>>
+): Expression {
+  const copy = isFunction(value)
+    ? value.engine.function(value.operator, value.ops, { form: 'raw' })
+    : (value as unknown as { _unshared(): Expression })._unshared();
+  inserted.set(copy, names);
+  return copy;
+}
+
 type PreparedRequest = {
   operand: Expression;
   names: ReadonlySet<string>;
@@ -1327,11 +1353,18 @@ type PreparedRequest = {
  * In evaluate(p + a), with both p and a equal to x, evaluation would otherwise
  * give 2x before we could tell which occurrence the index binds. A delayed
  * request already has the value in place of p, so compare its operand with
- * the written one before canonicalization combines or reorders the terms. */
+ * the written one before canonicalization combines or reorders the terms.
+ *
+ * A function that the operand calls reads its names where it was written, so they
+ * are names of the caller too: `calledNames` gives them. They are in the body of
+ * the function, where they cannot get a temporary name. With such a name, the names
+ * that the operand itself writes get the temporary name instead: in
+ * evaluate(f(x) + p) with f = y => p*y, the written x. */
 export function* prepareFormulaRequest(
   request: Call,
   indexes: ReadonlySet<string>,
   localValue: (name: string) => Expression | undefined,
+  calledNames: (operand: Expression) => ReadonlySet<string>,
   inserted: Map<Expression, ReadonlySet<string>>,
   resolve: (expr: Expression) => Expression
 ): Generator<{ formula: Expression }, PreparedRequest, Expression> {
@@ -1342,13 +1375,36 @@ export function* prepareFormulaRequest(
   const original = originalOperands.get(request);
   const values = new Map<string, Expression>();
   const names = new Set(supplied);
+  const called = new Set<string>();
   for (const name of namesReadBy(operand)) {
     const value = localValue(name);
-    if (!value || isFunction(value, 'Function')) continue;
-    values.set(name, value);
-    for (const x of namesOf(value)) names.add(x);
+    if (value) {
+      values.set(name, value);
+      if (indexes.size === 0 || !holdsFunction(value)) {
+        for (const x of namesOf(value)) names.add(x);
+        continue;
+      }
+    }
+    if (indexes.size === 0) continue;
+    const read =
+      value ?? resolve(request.engine.symbol(name, { canonical: false })).value;
+    if (!read || !holdsFunction(read)) continue;
+    // A formula next to a function in a list of the program: its names are not
+    // names of the caller.
+    if (
+      !value &&
+      heldValues(read).some((x) => !holdsFunction(x) && x.has([...indexes]))
+    )
+      continue;
+    for (const x of _namesOfCaller(read)) called.add(x);
   }
+  if (indexes.size > 0 && isFunction(operand))
+    for (const name of calledNames(operand)) called.add(name);
+  for (const name of called) names.add(name);
   if (isSymbol(operand)) return { operand, names };
+
+  // Whether the written names get the temporary name, and not the caller's.
+  const aliasWritten = [...called].some((name) => indexes.has(name));
 
   const conflicts = [...names].filter((name) => indexes.has(name));
   if (!conflicts.length) return { operand, names };
@@ -1383,7 +1439,28 @@ export function* prepareFormulaRequest(
     hidden: ReadonlySet<string>
   ): Expression => {
     if (isSymbol(written) && !isSymbol(node, written.symbol))
-      return hidden.has(written.symbol) ? node : substitute(node);
+      return aliasWritten || hidden.has(written.symbol)
+        ? node
+        : substitute(node);
+    if (
+      aliasWritten &&
+      (isSymbol(node) ||
+        isFunction(node, 'Symbol') ||
+        qualifiedName(node) === 'Symbol')
+    ) {
+      // A name that is computed from an inner index has no value here.
+      if (isFunction(node) && node.has([...hidden])) return node;
+      const read = resolve(node);
+      if (!isSymbol(read)) return node;
+      if (hidden.has(read.symbol) || values.has(read.symbol)) return node;
+      // The names in the value of a variable of the program are names of the
+      // formula, as the written ones.
+      const { value } = read;
+      if (value === undefined) return substitute(read);
+      return value.has(conflicts) && !holdsFunction(value)
+        ? substitute(value)
+        : node;
+    }
     if (isSymbol(node)) {
       if (hidden.has(node.symbol)) return node;
       const value = values.get(node.symbol);
@@ -1391,18 +1468,33 @@ export function* prepareFormulaRequest(
     }
     if (!isFunction(node) || node._numericStore !== undefined) return node;
     const head = quotationOperator(node);
-    if (head === 'Hold' || head === 'ReleaseHold') return node;
-    const before =
-      isFunction(written) && written.operator === node.operator
-        ? written.ops
-        : undefined;
+    if (head === 'Hold' || head === 'ReleaseHold')
+      return aliasWritten ? substitute(node) : node;
+    const before = writtenOperands(written, node);
     let i = 0;
-    return rebuildRaw(
+    const result = rebuildRaw(
       node,
       mapScopedOperands(node, (part, bound) =>
         protect(part, before?.[i++], withNames(hidden, bound))
       )
     );
+    if (!aliasWritten) return result;
+    // The value of a `D`, a `Series` or an indefinite `Integrate` is a function of
+    // its variable, a written name, so it is taken at the temporary name.
+    const points = [...(pointVariableNames(node) ?? [])].filter((name) => {
+      if (hidden.has(name) || values.has(name)) return false;
+      substitute(resolve(ce.symbol(name, { canonical: false })));
+      return aliases[name] !== undefined;
+    });
+    return points.length > 0
+      ? atIndexes(
+          result,
+          points,
+          points.map(
+            (name) => (aliases[name] as Expression & { symbol: string }).symbol
+          )
+        )
+      : result;
   };
   let protectedOperand = protect(operand, original, NO_NAMES);
   if (!originals.size) return { operand, names };
@@ -1434,14 +1526,18 @@ export function* prepareFormulaRequest(
   const restore = (node: Expression): Expression => {
     if (isSymbol(node)) {
       const original = originals.get(node.symbol);
-      if (!original) return node;
-      const symbol = (
-        original as unknown as { _unshared(): Expression }
-      )._unshared();
-      inserted.set(symbol, new Set([original.symbol]));
-      return symbol;
+      if (original && aliasWritten) return original;
+      const callers = original ?? node;
+      return original || (aliasWritten && conflicts.includes(node.symbol))
+        ? insertedCopy(callers, new Set([callers.symbol]), inserted)
+        : node;
     }
     if (!isFunction(node) || node._numericStore !== undefined) return node;
+    if (aliasWritten && !node.has([...originals.keys()])) {
+      // A part with no written name: an index in it is not one of the formula.
+      const own = conflicts.filter((name) => node.has(name));
+      return own.length > 0 ? insertedCopy(node, new Set(own), inserted) : node;
+    }
     const known = restored.get(node);
     if (known) return known;
     const result = rebuildRaw(node, node.ops.map(restore));

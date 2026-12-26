@@ -18,6 +18,7 @@ import {
   awaitedOperandOptions,
   holdsComputedName,
   isBoundOutsideActivations,
+  namesReadByCalledFunctions,
   valueDefinitionOfOccurrence,
   withDecidedJuxtapositions,
 } from './utils.js';
@@ -35,6 +36,7 @@ import {
   requestIndexes,
   formulaBinder,
   formulaBody,
+  insertedCopy,
   insertedSyntax,
   parameterFormula,
   isComputedNameCall,
@@ -184,9 +186,7 @@ function noteInserted(
   const syntax = insertedSyntax(request, value);
   if (isSymbol(syntax)) {
     if (!callerNames.has(syntax.symbol)) return value;
-    const copy = (syntax as unknown as { _unshared(): Expression })._unshared();
-    inserted.set(copy, callerNames);
-    return copy;
+    return insertedCopy(syntax, callerNames, inserted);
   }
   // A function is not a formula, and a quotation is syntax that the program can
   // release later.
@@ -200,10 +200,7 @@ function noteInserted(
   if (!names.length) return value;
   // A program variable can supply the very same expression to another
   // request. Only this occurrence belongs to the caller.
-  const copy = syntax.engine.function(syntax.operator, syntax.ops, {
-    form: 'raw',
-  });
-  inserted.set(copy, new Set(names));
+  const copy = insertedCopy(syntax, new Set(names), inserted);
   return syntax === value ? copy : value.engine._fn('Hold', [copy]);
 }
 
@@ -244,8 +241,16 @@ function* syntaxRequests(
             request,
             indexes,
             (name) => localRequestValue(call, name),
+            (operand) =>
+              namesReadByCalledFunctions(requestOperand(call, operand)),
             inserted,
-            (expr) => requestOperand(call, expr)
+            (expr) => {
+              const resolved = requestOperand(call, expr);
+              const parts = isComputedNameCall(expr)
+                ? nameCallParts(resolved)
+                : undefined;
+              return parts?.length ? symbolOfNameCall(parts) : resolved;
+            }
           )
         : undefined;
     const raw = prepared?.operand ?? quotationArgument(request);

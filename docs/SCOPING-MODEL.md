@@ -295,7 +295,12 @@ writes (`evaluate(x)`), a name in the value of a variable of the program (with
 computes, and a name of a quotation that `ReleaseHold` releases. With `a = x`,
 `evaluate(p + a)` in that sum gives the same result as `evaluate(p + x)`.
 The caller's `x` has a temporary name during evaluation so the two terms
-cannot combine. Only occurrences that survive evaluation keep the caller's
+cannot combine. A function that the operand calls reads its names where it was
+written, so its free names, and those of the values that it reads, are names of the
+caller too: with `g(p) = { let f = y => p*y; D(sum(t*evaluate(f(2)), (x, 1, 2)), t) }`,
+`g(x)` is `4x`. Those names are in the body of the function, so the names that the
+operand itself writes get the temporary name in that case: with `evaluate(f(x))`,
+`g(x)` is `3x`. Only occurrences that survive evaluation keep the caller's
 binding when the index is renamed. An `evaluate` in
 an applied literal runs before the literal is applied, except when it reads a name
 that the literal binds or assigns, and except below a pattern of a `match`. Such an
@@ -361,9 +366,13 @@ derivative), CE-4781 (a function literal around a list that gives a formula to a
 bound or a point), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4769 (a written
-`evaluate` in an applied literal in a numerical operand), CE-4771 (a written `evaluate` that calls a local function),
+`evaluate` in an applied literal in a numerical operand),
 CE-4775 (a written `evaluate` that reads a local of a block), CE-5119 (a written
-`evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-4198 (a numerical operand whose
+`evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-5121 (a written
+`evaluate` with an effect that reads an index), CE-5123 (a written `evaluate` below an
+index `i`), CE-5125 (a list of a formula and a function in a written `evaluate`), CE-5127
+(a derivative in a written `evaluate`), CE-5129 (a name
+computed from an index in a written `evaluate`), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-5099 (a `{dict: …}` of MathJSON in the operand),
 CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a function

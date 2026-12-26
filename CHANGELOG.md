@@ -117,6 +117,14 @@
 
 ### Resolved Issues
 
+- **A written `evaluate(...)` that calls a function below the index of a `sum`
+  keeps the names of that function in a derivative, an integral or a limit**
+  (CE-4771). With
+  `function g(p) { let f = y => p*y; D(sum(t*evaluate(f(2)), (x, 1, 2)), t) }`,
+  `g(x)` was 6 and is now `4x`, as with `f(2)`: the `x` of the caller is not the
+  index. Not fixed: a function with an effect, such as a `print`, that is called
+  with the index (CE-5121), and a list or a record that holds both a function and
+  a formula in the index (CE-5125).
 - **A written `evaluate(...)` that reads the parameter of a function literal and
   an argument of the function around it gives the right limit, derivative or
   integral** (CE-4767). With
