@@ -147,6 +147,9 @@ type NumberEntry = Omit<Entry, 'bound'> & {
   constant: Expression | undefined;
 };
 
+// An import of the class that has this method would be circular.
+type Unshareable = { _unshared(): Expression };
+
 /** A copy of the number literal `value` that records `source`, the expression
  * that it is the numeric value of. `constant` is this expression as written,
  * when it reads no variable. */
@@ -155,8 +158,7 @@ export function numberWithExactSource(
   source: Expression,
   { isFixed, constant }: Pick<NumberEntry, 'isFixed' | 'constant'>
 ): Expression {
-  // An import of the class that has this method would be circular.
-  const copy = (value as Expression & { _unshared(): Expression })._unshared();
+  const copy = (value as Expression & Unshareable)._unshared();
   NUMBER_SOURCES.set(copy, {
     source,
     reads: isFixed ? undefined : variableReads(source, true),
@@ -226,7 +228,11 @@ function exactValueOfEntry(entry: Pick<Entry, 'source' | 'exact'>): Expression {
 }
 
 /** Record `source` as the written argument behind the parameter `def` in
- * the call frame `frame`, whose activation holds the value bound to `def`. */
+ * the call frame `frame`, whose activation holds the value bound to `def`.
+ *
+ * The activation then holds a copy of a number. An engine shares the literals
+ * of some numbers, such as 0, and `entryOf()` sees an assignment by identity:
+ * with `u` bound to the 0 of `e^{-800}`, `u := 0` stored the same literal. */
 export function setExactArgumentSource(
   frame: Scope,
   def: object,
@@ -234,6 +240,9 @@ export function setExactArgumentSource(
 ): void {
   const values = activationValuesOf(frame);
   if (values === undefined || !values.has(def)) return;
+  const value = values.get(def) as (Expression & Unshareable) | undefined;
+  if (value !== undefined && isNumber(value))
+    values.set(def, value._unshared());
   let sources = EXACT_ARGUMENT_SOURCES.get(frame);
   if (sources === undefined)
     EXACT_ARGUMENT_SOURCES.set(frame, (sources = new Map()));

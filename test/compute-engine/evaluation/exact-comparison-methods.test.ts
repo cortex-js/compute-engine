@@ -888,6 +888,73 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(calls).toBe(4);
   });
 
+  test('N() of a quotient reads the argument behind a parameter (CE-4731)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const exp = (x: MathJsonExpression): MathJsonExpression => ['Exp', x];
+    const n = (body: MathJsonExpression, ...args: MathJsonExpression[]) =>
+      ce
+        .box([
+          'Apply',
+          ['Function', body, 'u', 'v'].slice(0, 2 + args.length),
+          ...args,
+        ] as MathJsonExpression)
+        .N().re;
+    // The parameter holds the float of the argument: 0, or an infinity.
+    const quotient: MathJsonExpression = ['Divide', 'u', exp(-790)];
+    expect(n(quotient, exp(-800)) / Math.exp(-10)).toBeCloseTo(1, 12);
+    expect(
+      n(['Divide', 'u', exp(['Negate', 'v'])], exp(800), -790) / Math.exp(10)
+    ).toBeCloseTo(1, 12);
+    expect(
+      n(['Divide', exp(-800), 'u'], exp(-790)) / Math.exp(-10)
+    ).toBeCloseTo(1, 12);
+    expect(n(quotient, 0)).toBe(0);
+    // The parameter is a part of the divisor.
+    expect(
+      n(['Divide', 'u', ['Add', 'v', exp(-790)]], exp(-790), exp(-790))
+    ).toBeCloseTo(0.5, 12);
+    expect(
+      n(
+        ['Divide', ['Multiply', 2, 'u'], ['Multiply', 3, 'v']],
+        exp(800),
+        exp(790)
+      ) / Math.exp(10)
+    ).toBeCloseTo(2 / 3, 12);
+    // The float of a local, or of a parameter that the body assigns, is not
+    // known to be the true value, and the old argument is not read.
+    const block = (...xs: MathJsonExpression[]): MathJsonExpression =>
+      ['Block', ...xs] as MathJsonExpression;
+    const local: MathJsonExpression = ['Declare', 'q', "'real'"];
+    const q: MathJsonExpression = ['Divide', 'q', exp(-790)];
+    expect(n(block(local, ['Assign', 'q', 'u'], q), exp(-800))).toBeNaN();
+    expect(n(block(['Assign', 'u', 0], quotient), exp(-800))).toBeNaN();
+    const sum: MathJsonExpression = ['Add', 'q', exp(-790)];
+    expect(
+      n(
+        block(local, ['Assign', 'q', 'u'], ['Divide', exp(-800), sum]),
+        exp(-795)
+      )
+    ).toBeNaN();
+    // An operand in the double range can call a function of the program.
+    ce.assign('h', ce.box(['Function', ['Add', 'x', 1], 'x']));
+    expect(
+      n(['Divide', ['h', 'u'], exp(800)], exp(700)) / Math.exp(-100)
+    ).toBeCloseTo(1, 12);
+    // An argument with a side effect is not evaluated again.
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.One;
+      },
+    });
+    n(quotient, ['Multiply', ['tick'], exp(-800)]);
+    expect(calls).toBe(1);
+  });
+
   test('a product of exact factors stays exact at machine precision (CE-4115)', () => {
     const ce = new ComputeEngine();
     ce.precision = 'machine';

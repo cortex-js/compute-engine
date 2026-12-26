@@ -579,11 +579,13 @@ import {
   isExactConstantExpression,
   refineExactConstants,
 } from '../boxed-expression/compare.js';
+import { isActivatedDefinition } from '../boxed-expression/ambient-chain.js';
 import {
   isExactRealLiteral,
   exactRealValueOf,
   exactSourceOf,
   readsApproximatedParameter,
+  rereadValueOf,
 } from '../boxed-expression/constraint-subject.js';
 import {
   canonical,
@@ -21719,13 +21721,31 @@ function isOutsideDoubleRange(x: Expression): boolean {
  */
 function divideOutsideDoubleRange(
   ce: ComputeEngine,
-  originals: ReadonlyArray<Expression> | undefined,
+  written: ReadonlyArray<Expression> | undefined,
   operands: [Expression, Expression]
 ): Expression | undefined {
-  if (originals?.length !== 2 || bignumPreferred(ce)) return undefined;
+  if (written?.length !== 2 || bignumPreferred(ce)) return undefined;
   if (!isNumber(operands[0]) || !isNumber(operands[1])) return undefined;
+  // A parameter holds the float of its argument, which can have underflowed or
+  // overflowed: in `(u ↦ u / e^{-790})(e^{-800})`, `u` holds 0. The recorded
+  // argument is read in its place, everywhere in the operand. When that is not
+  // possible, or when a parameter or a local with such a float has no recorded
+  // argument, the value of the operand is not known. An operand in the double
+  // range has its value already.
+  const originals: Expression[] = [];
+  for (const [i, x] of written.entries()) {
+    if (!isOutsideDoubleRange(operands[i]) || !isTransitivelyPure(x)) {
+      originals.push(x);
+      continue;
+    }
+    const source = exactSourceOf(x);
+    if (source === undefined || readsLocalOutsideDoubleRange(source))
+      return undefined;
+    // The exact value of a recorded argument is computed once for each call.
+    originals.push(source === x ? x : (rereadValueOf(x) ?? source));
+  }
   const values = operands.map((x, i) =>
-    canReadAgain(originals, i)
+    canReadAgain(written, i)
       ? valueOutsideDoubleRange(ce, originals[i], x)
       : undefined
   );
@@ -21751,12 +21771,25 @@ function divideOutsideDoubleRange(
   return ce.number(q.isComplex ? ce.complex(re, part(q.bignumIm, q.im)) : re);
 }
 
+/** Whether `expr` reads a parameter or a local that holds 0, an infinity or a
+ * subnormal number: it can be the float of a value outside the double range. */
+function readsLocalOutsideDoubleRange(expr: Expression): boolean {
+  return expr.symbols.some((name) => {
+    const def = expr.engine.lookupDefinition(name);
+    if (def === undefined || !('value' in def)) return false;
+    if (!isActivatedDefinition(def.value)) return false;
+    const value = def.value.value;
+    return value !== undefined && isOutsideDoubleRange(value);
+  });
+}
+
 /** Whether the operand `i` of a quotient, whose numeric value is 0 or not
  * finite, is known to have that value: it is not a float that underflowed or
- * overflowed in a computation. A symbol that holds a number is known. A number
- * literal is known only for a numerator above a pure divisor that is not a
- * literal: with an operand that has a side effect, the expression given to a
- * handler holds computed values, such as the `+oo` of `tick()·e^{790}`. */
+ * overflowed in a computation. A symbol that holds a number is known: the caller
+ * excludes a parameter and a local (`readsLocalOutsideDoubleRange()`). A number
+ * literal is known only for a numerator above a pure divisor that is not a literal: with an
+ * operand that has a side effect, the expression given to a handler holds
+ * computed values, such as the `+oo` of `tick()·e^{790}`. */
 function isTrueZeroOrInfinity(
   originals: ReadonlyArray<Expression>,
   i: number

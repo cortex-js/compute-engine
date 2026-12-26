@@ -928,7 +928,11 @@
   `(x * Factorial(180)) / 1e100` was `+oo * x` and is now
   `2.008960624991343e+229 * x`. Not fixed: a number divided by a list, such as
   `(pi * Factorial(180)) / [1e100, 1]`, is still `[+oo, +oo]`
-  (CE-4913).
+  (CE-4913). In a function, a parameter reads its argument: with
+  `f(u) = u / exp(-790)`, `N()` of `f(exp(-800))` is `0.0000453999`. A local
+  variable whose float is 0 or infinite gives `NaN`, and so does a parameter that
+  the function assigns. Not fixed: an argument with a side effect whose float is 0
+  is read as 0.
 
 - **A derivative, a limit or an integral in a function given to `map` reads the
   argument of the function around it when the argument has the name of the
