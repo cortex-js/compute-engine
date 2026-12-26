@@ -952,3 +952,161 @@ describe('A BOUND AND A FLOAT THAT ARE EQUAL ONLY ONCE ROUNDED (CE-4377)', () =>
     }
   );
 });
+
+describe('A FLOAT BOUND EQUAL TO AN EXACT CONSTANT ONLY ONCE ROUNDED (CE-4737)', () => {
+  test('the witness: at 17 digits, s ≥ F does not prove s ≥ 2π', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 17;
+    const w = ce.function('Multiply', [2, 'Pi']);
+    const F = ce.box({ num: '6.2831853071795864770' }); // just above 2π
+    const P = ce.number([62831853071795864769252n, 10n ** 22n]); // just below 2π
+    const s = ce.symbol('s');
+    ce.assume(ce.function('GreaterEqual', [s, F]));
+    expect(P.isGreaterEqual(F)).toBe(true);
+    expect(P.isGreaterEqual(w)).toBe(false);
+    expect(s.isGreaterEqual(w)).toBeUndefined();
+    const query = ce.function('GreaterEqual', [s, w]);
+    for (const value of [query.evaluate(), query.N()]) {
+      expect(value.isSame(ce.True)).toBe(false);
+      expect(value.isSame(ce.False)).toBe(false);
+    }
+  });
+
+  // At machine precision, a constant symbol has a type whose ends are floats.
+  test.each([
+    ['Pi', '3.141592653589793'],
+    ['GoldenRatio', '1.618033988749895'],
+    ['ExponentialE', '2.718281828459045'],
+  ])('at 15 digits, the float of %s as a bound', (name, digits) => {
+    const ce = new ComputeEngine();
+    ce.precision = 15;
+    const k = ce.symbol(name);
+    const F = ce.box({ num: digits });
+    const symbolWith = (op: string, s: string) => {
+      ce.assume(ce.function(op, [ce.symbol(s), F]));
+      return ce.symbol(s);
+    };
+    const upper = symbolWith('LessEqual', 'a');
+    expect(upper.isLessEqual(k)).toBeUndefined();
+    expect(upper.isGreater(k)).toBeUndefined();
+    expect(k.isGreaterEqual(upper)).toBeUndefined();
+    const lower = symbolWith('GreaterEqual', 'b');
+    expect(lower.isGreaterEqual(k)).toBeUndefined();
+    expect(k.isLessEqual(lower)).toBeUndefined();
+    // A strict bound still proves the relation.
+    expect(symbolWith('Less', 'c').isLess(k)).toBe(true);
+    expect(symbolWith('Greater', 'd').isGreater(k)).toBe(true);
+  });
+
+  test('a part of a symbol, and a variable that holds the constant', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 17;
+    const F = ce.box({ num: '6.2831853071795864770' });
+    ce.assign('k', ce.function('Multiply', [2, 'Pi']));
+    const abs = ce.function('Abs', [ce.symbol('z')]);
+    ce.assume(ce.function('LessEqual', [abs, F]));
+    ce.assume(ce.function('LessEqual', [ce.symbol('y'), F]));
+    for (const x of [abs, ce.symbol('y')]) {
+      const query = ce.function('LessEqual', [x, ce.symbol('k')]);
+      expect(query.evaluate().isSame(ce.True)).toBe(false);
+      expect(query.N().isSame(ce.True)).toBe(false);
+    }
+  });
+
+  // At 15 digits, 2 ln 3 is computed as the double below its nearest double.
+  test.each([undefined, 0])(
+    'a constant that is computed with a wrong last digit (tolerance: %p)',
+    (tolerance) => {
+      const ce = new ComputeEngine();
+      ce.precision = 15;
+      if (tolerance !== undefined) ce.tolerance = tolerance;
+      const w = ce.function('Multiply', [2, ['Ln', 3]]);
+      const below = w.N();
+      const nearest = ce.number(2.1972245773362196);
+      expect(nearest.isGreater(below)).toBe(true);
+      const P = ce.number([219722457733621938n, 10n ** 17n]);
+      expect(P.isGreater(below)).toBe(true);
+      expect(P.isGreaterEqual(nearest)).toBe(true);
+      expect(P.isLess(w)).toBe(true);
+
+      ce.assume(ce.function('GreaterEqual', [ce.symbol('s'), nearest]));
+      expect(ce.symbol('s').isGreaterEqual(w)).toBeUndefined();
+      ce.assume(ce.function('Greater', [ce.symbol('t'), below]));
+      expect(ce.symbol('t').isGreater(w)).toBeUndefined();
+      ce.assume(ce.function('Greater', [ce.symbol('u'), nearest]));
+      expect(ce.symbol('u').isGreater(w)).toBe(true);
+    }
+  );
+
+  // The value of the constant is just below 5·10⁹, but it is computed as 10¹⁰.
+  test.each([['6000000000.5'], ['6000000001']])(
+    'a variable that holds a constant whose terms cancel, beside s ≤ %s',
+    (bound) => {
+      const ce = new ComputeEngine();
+      const w = ce.parse('\\sqrt{10^{60}+10^{40}}-10^{30}');
+      ce.assign('k', w);
+      const s = ce.symbol('s');
+      ce.assume(ce.function('LessEqual', [s, { num: bound }]));
+      expect(ce.number(6000000000).isLess(w)).toBe(false);
+      for (const x of [w, ce.symbol('k')]) {
+        expect(s.isLess(x)).toBeUndefined();
+        expect(s.isLessEqual(x)).toBeUndefined();
+      }
+    }
+  );
+
+  test('two weak bounds at the float do not prove an equality', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 17;
+    const F = ce.box({ num: '6.2831853071795864770' });
+    const s = ce.symbol('s');
+    ce.assume(ce.function('GreaterEqual', [s, F]));
+    ce.assume(ce.function('LessEqual', [s, F]));
+    expect(s.isEqual(ce.function('Multiply', [2, 'Pi']))).toBeUndefined();
+  });
+
+  test('N() of a comparison with a fraction is undecided as evaluate() is', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 17;
+    const s = ce.symbol('s');
+    ce.assume(ce.function('GreaterEqual', [s, { num: '0.33333333333333333' }]));
+    const query = ce.function('GreaterEqual', [s, ['Rational', 1, 3]]);
+    expect(query.evaluate().isSame(ce.True)).toBe(false);
+    expect(query.N().isSame(ce.True)).toBe(false);
+  });
+
+  test.each([15, 17])(
+    'at %d digits, a constant whose value is a float is still proved',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const third = { num: '0.33333333333333333' };
+      ce.declare('c', {
+        type: 'real',
+        isConstant: true,
+        value: ce.box(third),
+      });
+      const s = ce.symbol('s');
+      ce.assume(ce.function('GreaterEqual', [s, third]));
+      const n = ce.function('N', [['Rational', 1, 3]]);
+      for (const k of [n, ce.symbol('c')]) {
+        expect(s.isGreaterEqual(k)).toBe(true);
+        const query = ce.function('GreaterEqual', [s, k]);
+        expect(query.N().isSame(ce.True)).toBe(true);
+      }
+    }
+  );
+
+  test('a float bound that differs from 2π at the working precision', () => {
+    const ce = new ComputeEngine();
+    const w = ce.function('Multiply', [2, 'Pi']);
+    const s = ce.symbol('s');
+    // At the default 21 digits
+    ce.assume(
+      ce.function('GreaterEqual', [s, { num: '6.2831853071795864770' }])
+    );
+    expect(s.isGreater(w)).toBe(true);
+    ce.assume(ce.function('LessEqual', [ce.symbol('t'), { num: '6.28' }]));
+    expect(ce.symbol('t').isLess(w)).toBe(true);
+  });
+});

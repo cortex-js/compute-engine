@@ -2264,10 +2264,15 @@ function relationWithinBounds(
  * otherwise: with `x ≤ 2/3` and the float `0.666…667` of `2/3`, which is above
  * the bound, they prove `x < 0.666…667`, but not `x < 2/3`.
  *
+ * The same holds when the exact value of `written` (`2π`, `1/3`) is equal to a
+ * bound that is a float only once rounded: `x ≥ F` admits an exact number just
+ * below `2π` that rounds to `F`, so it does not prove `x ≥ 2π`. A strict bound
+ * proves the strict relation (`boundsBeside()`).
+ *
  * `x` is a symbol, or a part of one (`Abs(x)`, `Real(z)`). `undefined` for any
- * other expression, which has no bounds. A bound that is a float is compared
- * at the precision of the float, so the rounding of `written` is accepted
- * there: with `x < 0.1`, `x = 1/10` is `False`.
+ * other expression, which has no bounds. A strict bound that is a float is
+ * compared at the precision of the float, so the rounding of `written` is
+ * accepted there: with `x < 0.1`, `x = 1/10` is `False`.
  *
  * `value.isExact` does not show that nothing was rounded: the value of
  * `tanh(100)` is the machine number `1`.
@@ -2290,12 +2295,13 @@ function relationAcrossBound(
     bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
+  let compared: Expression = value;
   const orderOf = (bound: Expression, side: 'lower' | 'upper') => {
-    const rounded = orderOfBoundBeside(bound, value, side);
+    const rounded = orderOfBoundBeside(bound, compared, side);
     if (
       !isExactRealLiteral(bound) ||
       (!isExactRealLiteral(written) &&
-        !isExactConstantExpression(written) &&
+        !isOrHoldsExactConstant(written) &&
         !agreeWithinTolerance(bound, value))
     )
       return rounded;
@@ -2305,17 +2311,114 @@ function relationAcrossBound(
     crossed = true;
     return order;
   };
-  let relation = relationWithinBounds(bounds, orderOf);
-  if (!crossed) return undefined;
-  // Beside the exact value of `written`, a float bound that is equal to it only
-  // once rounded proves less than beside `value`: with `y ≥ 0.1` and
-  // `y ≤ 1/10`, `y` can be an exact number just below `1/10`.
-  const exact = exactRealValueOf(written);
-  if (exact !== undefined) {
-    const beside = boundsBeside(bounds, exact);
-    if (beside !== bounds) relation = relationWithinBounds(beside, orderOf);
+  const relationToValue = relationWithinBounds(bounds, orderOf);
+  let relation = relationToValue;
+  const beside = boundsBesideWritten(bounds, written, value, crossed);
+  if (beside !== undefined) {
+    compared = beside.value;
+    relation = relationWithinBounds(beside.bounds, orderOf);
   }
+  if (!crossed && relation === relationToValue) return undefined;
   return { relation: admitsNoValue(bounds) ? undefined : relation };
+}
+
+/**
+ * What `bounds` prove beside the exact value of `written`, and the number that
+ * they are then compared with. A float bound that is equal to the exact value
+ * only once rounded proves less than beside `value`, the number computed for
+ * `written`: with `y ≥ 0.1` and `y ≤ 1/10`, `y` can be an exact number just
+ * below `1/10`. `undefined` when `written` has no exact value, or when no
+ * rounding can matter.
+ *
+ * For an exact constant expression, the number is computed at a raised
+ * precision, because the last digits of `value` can be wrong: at 15 digits,
+ * `2 ln 3` is computed as the double below the nearest one.
+ *
+ * An expression that is not an exact constant (`isOrHoldsExactConstant()`) is
+ * evaluated exactly only when `crossed` is true, or when
+ * `value` is near a float bound. This does not depend on the engine tolerance,
+ * which can be 0.
+ */
+function boundsBesideWritten(
+  bounds: IntervalBounds,
+  written: Expression,
+  value: Expression,
+  crossed: boolean
+): { bounds: IntervalBounds; value: Expression } | undefined {
+  const floats = [bounds.lower, bounds.upper].filter(
+    (bound) => bound !== undefined && !isExactRealLiteral(bound)
+  );
+  if (floats.length === 0) return undefined;
+  const isNear = (bound: Expression | undefined) =>
+    bound !== undefined &&
+    Math.abs(bound.re - value.re) <= 1e-10 * Math.max(1, Math.abs(value.re));
+  if (!crossed && !isOrHoldsExactConstant(written) && !floats.some(isNear))
+    return undefined;
+  const source = exactSourceOfBoundedValue(written);
+  if (source === undefined) return undefined;
+  const exact = exactRealValueOf(source);
+  if (exact !== undefined)
+    return { bounds: boundsBeside(bounds, exact), value: exact };
+  if (!isExactConstantExpression(source)) return undefined;
+  const refined = exactConstantValue(source);
+  const k = refined === undefined ? value : written.engine.number(refined);
+  return { bounds: withoutWeakTies(bounds, k), value: k };
+}
+
+/**
+ * True when `x` is an exact constant expression, or a variable that holds one.
+ * Its computed value can be wrong by much more than a rounding when its terms
+ * cancel: at 21 digits, `√(10⁶⁰ + 10⁴⁰) − 10³⁰` is computed as `10¹⁰`, but its
+ * value is just below `5·10⁹`.
+ */
+function isOrHoldsExactConstant(x: Expression): boolean {
+  if (isExactConstantExpression(x)) return true;
+  const held = isSymbol(x) ? x.value : undefined;
+  return held !== undefined && isExactConstantExpression(held);
+}
+
+/**
+ * The exact number or the exact constant expression (`2π`) that `written` is,
+ * or that it evaluates to. `undefined` otherwise, and for a constant whose value
+ * is a float (`N(1/3)`, or `g` declared with the value `9.81`).
+ *
+ * An evaluation made for a comparison of exact values does not start another
+ * one: see `exactValueOrder()`.
+ */
+function exactSourceOfBoundedValue(
+  written: Expression
+): Expression | undefined {
+  if (isExactRealLiteral(written)) return written;
+  if (isExactConstantExpression(written))
+    return isExactOperand(written) ? written : undefined;
+  const ce = written.engine;
+  if (orderingExactValues.has(ce)) return undefined;
+  orderingExactValues.add(ce);
+  try {
+    return exactNumberOrConstant(written);
+  } finally {
+    orderingExactValues.delete(ce);
+  }
+}
+
+/**
+ * `bounds` without each bound that is not strict and is a float equal to `value`
+ * at the working precision.
+ */
+function withoutWeakTies(
+  bounds: IntervalBounds,
+  value: Expression
+): IntervalBounds {
+  const isTie = (bound: Expression | undefined): boolean =>
+    bound !== undefined &&
+    !isExactRealLiteral(bound) &&
+    equalAtWorkingPrecision(bound, value) === true;
+  const result = { ...bounds };
+  if (result.lowerStrict !== true && isTie(result.lower))
+    result.lower = undefined;
+  if (result.upperStrict !== true && isTie(result.upper))
+    result.upper = undefined;
+  return result;
 }
 
 /** True when the number `value` computed for the constant `written` is not to
@@ -2976,6 +3079,15 @@ function cmpWithTolerance(
       const ba = symbolBounds(a);
       const bb = symbolBounds(b);
       if (!admitsNoValue(ba) && !admitsNoValue(bb)) rel = compareBounds(ba, bb);
+      // The bounds of `π` are the floats of its type, which are not its value:
+      // `a ≤ 3.141592653589793` admits an exact number just above `π` that
+      // rounds to that float. `cmp()` then compares `a` with the constant
+      // itself (`relationAcrossBound()`).
+      if (
+        (rel === '<=' || rel === '>=') &&
+        [a, b].some((x) => isExactConstantExpression(x) && isExactOperand(x))
+      )
+        rel = undefined;
     } else if (isNumber(b) && !b.isComplex) {
       // Only compare against a provably real number (a complex value is
       // unordered and its bounds relationship is indeterminate).

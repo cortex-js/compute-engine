@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- **An assumption with a decimal no longer proves a comparison with a constant
+  that is equal to the decimal only once rounded** (CE-4737). At 17 digits,
+  after `assume(s >= 6.2831853071795864770)`, which is just above `2pi`,
+  `s >= 2pi` was `True` and now stays undecided, because an exact number just
+  below `2pi` satisfies the assumption. The same applies to `s <= pi` after
+  `assume(s <= 3.141592653589793)` at machine precision, to a symbol declared
+  with such a range, and to `N(s >= 1/3)`, which was `True` where `s >= 1/3` was
+  undecided. A strict assumption still proves the strict comparison:
+  `s > 6.2831853071795864770` proves `s > 2pi`. After `assume(s >= 2pi)`, the
+  value of `s >= 2pi` is still `True`.
+
 - **The integer power of a list of parameters is the matrix power when the
   arguments are rows** (CE-4681). `(x => [x, x]^2)([1, 2])` was `[[1,4],[1,4]]`
   and is now `[[3,6],[3,6]]`, the value of `[[1, 2], [1, 2]]^2`. When the rows
