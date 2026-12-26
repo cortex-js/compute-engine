@@ -13,6 +13,7 @@ import {
   roundToInteger,
 } from '../numerics/numeric.js';
 import { checkDeadline } from '../../common/interruptible.js';
+import { isSubtype } from '../../common/type/subtype.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 
 /**
@@ -870,6 +871,56 @@ function machineFunctionBroadcast(
   return ce._list(out, floats.floats);
 }
 
+/**
+ * Can {@link machineBroadcast} compute `operator` at once, for some list of
+ * numbers? When the answer is `false`, the result for a list of more than a
+ * hundred elements is always a lazy `Map`. When it is `true`, the elements
+ * decide, and so do the operands that are not known before the evaluation.
+ *
+ * `ops` holds the canonical operands. A `Power` and a `Log` have a kernel for
+ * some operands only: `2^L` and `Log(L, 3)` have none. With no `ops`, the
+ * answer is `true` for these two operators. A variable that holds one number
+ * is taken for a base other than `e`. With `isListBase`, the base of a `Power`
+ * can be a list although its type says one number.
+ */
+export function mayBroadcastAtOnce(
+  operator: string,
+  ops?: ReadonlyArray<Expression>,
+  isListBase = false
+): boolean {
+  if (Object.hasOwn(KERNELS, operator)) return true;
+  if (operator !== 'Power' && operator !== 'Log')
+    return Object.hasOwn(FUNCTION_KERNELS, operator);
+  if (ops === undefined || ops.length === 0) return true;
+  const ce = ops[0].engine;
+  if (operator === 'Log') {
+    if (ops.length === 1) return true;
+    const base = ops[1];
+    if (isNumber(base)) return [2, 10].includes(machineNumberOf(base) ?? 0);
+    return [2, 10].some((x) => canHold(base, ce.number(x)));
+  }
+  if (ops.length !== 2) return false;
+  if (powerKernel(ce, ops, false) !== undefined) return true;
+  const [base, exponent] = ops;
+  // When the base is one number, only the exponent can be the list.
+  if (!isListBase && isSubtype(base.type.type, 'number')) return false;
+  return (
+    !isFixed(exponent) && !isSubtype(exponent.type.type, 'indexed_collection')
+  );
+}
+
+/** Is `x` a number, or a constant of the library, which evaluation keeps? */
+function isFixed(x: Expression): boolean {
+  return isNumber(x) || (isSymbol(x) && isLibraryOperator(x.engine, x.symbol));
+}
+
+/** Can the value of `x`, which is known only when it is evaluated, be the
+ * number `value`? */
+function canHold(x: Expression, value: Expression): boolean {
+  if (isFixed(x)) return false;
+  return x.type.isUnknown || isSubtype(value.type.type, x.type.type);
+}
+
 /** Does the engine compute a float as a double? The test is the one
  * `bignumPreferred()` makes (`boxed-expression/utils.ts`); that module cannot
  * be imported here, because it imports, through the operator definitions,
@@ -928,7 +979,8 @@ const KERNELS: Record<string, MachineKernel> = {
 
 /** Is the definition of `operator` that evaluation uses the one the standard
  * library declared? A host can declare its own `Add` in a scope; its element
- * function is then unknown to this module. */
+ * function is then unknown to this module. `operator` can also be the name of
+ * a constant. */
 function isLibraryOperator(
   ce: Expression['engine'],
   operator: string

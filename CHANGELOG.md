@@ -576,6 +576,21 @@
   collection that does not have the variable is `0`, or `[0,0]` for a list of
   rows: with `let xs = [1, 2]`, `D(sum(xs), j)` stayed unevaluated.
 
+- **A structured compiled program prints `xs % 7`, `sign(xs)` and similar
+  operations on a long list as the interpreter does** (CE-4653). With
+  `let xs = listFrom(1..110)`, `print(xs % 7)` wrote every element in a program
+  compiled with `structured: true`, and now writes `[1,2,3,4,5,...,1,2,3,4,5]`.
+  The same applies to `truncate`, `arsinh`, `erf`, `erfc`, `gamma`, `gammaLn`,
+  `binomial` and `arctan2`, to `2^xs`, `xs^xs`, `xs^(1/3)` and `log(xs, 3)`, and
+  to arithmetic on such a result, as in `xs % 7 + 1`. To print every element,
+  write `print(listFrom(xs % 7))`.
+
+- **A structured compiled program computes the exact remainder of a large product
+  with a list, when the divisor is a power of 2** (CE-4653). With `let a = [5, 7]`,
+  a second step of `a = (a * 1103515245 + 12345) % 2147483648` gave a wrong last
+  part of each number, and now gives the integers that the interpreter gives, as
+  for one number.
+
 - **In a structured compiled program, arithmetic on a long list of decimal
   numbers and its mean prints every number, as the interpreter does**
   (CE-4655). With `function c(v) { v / mean(v) }`,

@@ -260,7 +260,15 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `print(listFrom(xs - mean(xs)))` prints every element in both.
 - structured Epsil program (crafted): with `let xs = listFrom(1..110)`,
   `print(xs * (0.5 + 1i) / 2)`, a list of complex numbers divided by an integer,
-  prints every element, and the interpreter prints only the two ends.
+  prints every element, and the interpreter prints only the two ends. The same
+  applies to `abs(zs)`, with `zs` a list of more than 100 complex numbers.
+- structured Epsil program (crafted): with a list `xs` of more than 100 decimal
+  numbers, `print(log(xs, b))` with `let b = 3`, and `print(xs^b)` with
+  `let b = 1/3`, print every element, and the interpreter prints only the two
+  ends: the program does not know the value of `b`. The same applies to
+  `function f(v, k) { v^k }` that receives two lists. The opposite difference
+  exists for `print(b^xs)` with `let b = e`. `print(log(xs, 3))` and
+  `print(e^xs)` agree.
 - structured Epsil program (crafted): with `function show(xs) { print(xs) }`,
   `show` prints every element of a list, and the interpreter prints only the two
   ends, for the result of a function `app(f, x) { f(x) }` that the program calls
@@ -275,7 +283,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
   only the two ends. The rows do not use the parameter `n`.
 - structured Epsil program (crafted): with `function f(z) { let a = z * 1; print(a) }`,
   `f(1..110)` prints every element, and the interpreter, where `z * 1` is `z`,
-  prints only the two ends.
+  prints only the two ends. The opposite difference exists for
+  `let q = xs * 1 % 7`, and for `let q = xs / 2 % 7`, where the elements of
+  `xs / 2` are exact fractions, with `xs` a list of more than 100 integers:
+  `print(q)` prints only the two ends, and the interpreter prints every element.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints

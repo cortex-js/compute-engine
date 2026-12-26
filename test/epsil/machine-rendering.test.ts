@@ -941,6 +941,165 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4653: the interpreter computes no list at once for these operators, so
+// the result for more than 100 elements is always a view.
+test('the remainder and the sign of a long list print their two ends', () => {
+  const source = `let xs = listFrom(1..110)
+print(xs % 7)
+42`;
+  const ends = '[1,2,3,4,5,...,1,2,3,4,5]';
+  expect(printed(source)).toEqual({
+    interpreted: [ends],
+    compiled: [ends],
+    value: 42,
+  });
+  const signs = '[1,1,1,1,1,...,1,1,1,1,1]';
+  expect(printed(source.replace('xs % 7', 'sign(xs)'))).toEqual({
+    interpreted: [signs],
+    compiled: [signs],
+    value: 42,
+  });
+});
+
+test.each([
+  ['an operator on the result', 'print(xs % 7 + 1, abs(ds % 7), -sign(ds))'],
+  ['a source of decimal numbers', 'print(xs * 0.5 % 7, sign(xs * 0.5))'],
+  [
+    'other operators',
+    'print(truncate(ds), arsinh(ds), erf(ds), erfc(ds), gammaLn(ds))\n' +
+      'print(gamma(gs + 1), binomial(xs, 2), arctan2(ds, 1), arctan2(1, ds))',
+  ],
+  ['two lists', 'print(xs % ds, ds^ds, arctan2(ds, xs))'],
+  ['a pipe', 'print(ds |> sign, abs(ds) |> sign |> abs)'],
+  [
+    'a function',
+    'function f(v) { v % 7 }\nfunction g(v) { print(sign(v) * v) }\n' +
+      'print(f(ds), f(3), map(f, [ds, ds]))\ng(ds)',
+  ],
+  [
+    'a function that a parameter holds',
+    'function app(f, x) { f(x) }\n' +
+      'print(app(sign, ds), app(truncate, ds))\nlet a = app(sign, ds)\nprint(a)',
+  ],
+  [
+    'two functions that a parameter holds, with short lists',
+    'function app(f, x) { f(x) }\nprint(app(sign, [1, 2]), app(abs, [1, 2]))',
+  ],
+  ['a branch', 'print(if xs[1] > 0 { ds % 7 } else { ds })'],
+  ['a short list', 'print(listFrom(1..100) % 7, sign(1..100))'],
+  ['a list function', 'print(append(ds % 7, 1), sort(ds % 7), [sign(ds)])'],
+  [
+    'operators that are computed at once',
+    'print(abs(ds), floor(ds), round(ds), -ds, ds^2, ds^0.5, sqrt(ds))\n' +
+      'print(ds / 3, 1 / ds, ds * ds, ds - gs, sin(ds), exp(gs), ln(ds))\n' +
+      'function f(v, k) { v^k }\nprint(f(gs, 2), 1 * sin(ds))',
+  ],
+])('arithmetic with no computation at once: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(
+    long + 'let ds = xs * 0.5\nlet gs = xs / 1000.5\n' + source + '\n42'
+  );
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+// Some digits of these differ. Both show the two ends, or every number.
+test.each([
+  ['2^gs', true],
+  ['pi^gs', true],
+  ['ds^(1/3)', true],
+  ['ds^pi', true],
+  ['power(ds)', true],
+  ['log(ds, 3)', true],
+  ['log(ds, e)', true],
+  ['log(3, ds)', true],
+  ['b^gs', true],
+  ['ds |> log(_, 3)', true],
+  ['ds |> log(_, 2)', false],
+  ['log(ds, 2)', false],
+  ['log(ds, 10)', false],
+  ['e^gs', false],
+])('a power or a logarithm shows its two ends: %s', (expression, isView) => {
+  const { interpreted, compiled } = printed(
+    long +
+      'let ds = xs * 0.5\nlet gs = xs / 1000.5\nlet b = 2.5\n' +
+      'function power(v) { v^pi }\n' +
+      `print(${expression})\n42`
+  );
+  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(compiled[0].includes('...')).toBe(isView);
+});
+
+// An assignment lists a view that keeps the name of a variable. An operand
+// that must be computed makes the interpreter compute each operand first.
+test.each([
+  ['xs % 7', false],
+  ['xs % ds', false],
+  ['sign(xs) % (xs * 2)', false],
+  ['reverse(xs) % 7', false],
+  ['xs * 0.5 % 7', true],
+  ['xs % (xs * 2)', true],
+  ['xs % sort(xs)', true],
+  ['xs % sign(1..110)', true],
+  ['xs % twice(xs)', true],
+  ['(xs % (xs * 2)) + 1', true],
+  ['map(x => x + 1, xs % (xs * 2))', true],
+])('a variable that holds %s', (expression, isView) => {
+  const { interpreted, compiled } = printed(
+    long +
+      'let ds = xs * 0.5\nfunction twice(v) { v * 2 }\n' +
+      `let a = ${expression}\nprint(a)\n42`
+  );
+  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(compiled).toEqual(interpreted);
+});
+
+// `a * 2` is computed when `a` holds a list, and keeps the name `a` when `a`
+// holds a view. The assignment then lists the result, so the text alternates.
+test.each([
+  'a * 2 % 7',
+  '(a * 2 + 3) % 7',
+  'k * a % 7',
+  'a * 2 % 7 + 1',
+  'sign(a * 2 % 7 - 3) + 5',
+  'a * 2 % length(a)',
+  '(a * 2 + length(a)) % 97',
+  '(a * 2 + i * 2) % (i + 96)',
+])('a long list that a loop replaces with %s', (expression) => {
+  const loop = (first: string) =>
+    `let k = 2\nlet a = ${first}\n` +
+    `for i in 1..4 { a = ${expression}\nprint(a) }\n42`;
+  const inFunction = (first: string) =>
+    loop('v').replace('let a', 'function f(v) {\nlet a').slice(0, -3) +
+    `\na }\nlet r = f(${first})\n42`;
+  for (const first of ['xs', '[1, 2, 3]']) {
+    const result = printed(long + inFunction(first));
+    expect(result.interpreted).toHaveLength(4);
+    expect(result.compiled).toEqual(result.interpreted);
+  }
+  const { interpreted, compiled } = printed(long + loop('xs'));
+  expect(interpreted.map((x) => x.includes('...'))).toEqual([
+    true,
+    false,
+    true,
+    false,
+  ]);
+  expect(compiled).toEqual(interpreted);
+  const short = printed(loop('[1, 2, 3]'));
+  expect(short.compiled).toEqual(short.interpreted);
+});
+
+test('the remainder of a large product is exact in a loop and in a list', () => {
+  const { interpreted, compiled } = printed(`let a = [5, 7]
+let n = 1103527590
+for i in 1..5 {
+  a = (a * 1103515245 + 12345) % 2147483648
+  n = (n * 1103515245 + 12345) % 2147483648
+}
+print(a, n)
+42`);
+  expect(compiled).toEqual(interpreted);
+});
+
 // The runtime does not know that `reverse(ds)` is a view.
 test.each(['f(ds)\nf(reverse(ds))', 'f(reverse(ds))\nf(ds)'])(
   'a call with a list does not change what a call with a view prints: %#',
