@@ -121,6 +121,29 @@ function isSideConditionPredicate(item: Expression): boolean {
 }
 
 /**
+ * Whether the operand `eq` of `Solve` is a function or a string, or a list,
+ * a set, a tuple or a conjunction that holds one. Such an operand is not an
+ * equation, and it has no value that can be 0: a solver that tests the elements
+ * of a domain in it would find that none is a solution. An operand whose type
+ * is `unknown` can still be a number. So can one of the `unknowns`: its type can
+ * come from an assigned value, which the solver does not read.
+ */
+function holdsNonEquation(
+  eq: Expression,
+  unknowns: ReadonlySet<string>
+): boolean {
+  if (
+    isFunction(eq, 'List') ||
+    isFunction(eq, 'Set') ||
+    isFunction(eq, 'Tuple') ||
+    isFunction(eq, 'And')
+  )
+    return eq.ops.some((item) => holdsNonEquation(item, unknowns));
+  if (isSymbol(eq) && unknowns.has(eq.symbol)) return false;
+  return eq.type.matches('function') || eq.type.matches('string');
+}
+
+/**
  * Whether `item` of a `Solve` equation list is a plain expression that is
  * read as `item = 0`: an expression of type `number` that is not an `Equal`.
  * The single-equation case uses the same test on its equation. A relation or
@@ -910,6 +933,10 @@ function solveReducedOperands(
       ),
       ...ops.slice(1),
     ]);
+
+  // A function is not solved, with a domain or with none: `Solve(x ↦ 2x = 4,
+  // x ∈ 1..5)` stays unevaluated, as `Solve(x ↦ 2x = 4, x)` does.
+  if (holdsNonEquation(ceq, solveUnknownNames(ceq, specs))) return undefined;
 
   // Shared (multi-unknown) side-condition predicates lifted out of a constraint
   // set (e.g. `a < b` in `Solve(\{a+b=5, a<b\}, \{a,b\})`). Single-unknown side

@@ -1463,8 +1463,7 @@ export function formulaVariableNames(
  * is the variable, or `D(j => p*j, j)`. `undefined` when the operator names no
  * variable and the literal has several parameters or a pattern as its parameter.
  * A solver does not solve a function literal, but its unknowns read the formula
- * in it. `undefined` for a solver whose unknown has a domain: it tests the
- * elements of the domain and finds that none is a solution of a literal (CE-4751).
+ * in it.
  *
  * `body` is the formula: the statement of a block that has only one.
  * `parameters` are the parameters that are not variables of the operator, as
@@ -1483,11 +1482,6 @@ function formulaLiteral(
   | undefined {
   const literal = ops[0];
   if (!literal || !isFunction(literal, 'Function') || literal.nops < 2)
-    return undefined;
-  if (
-    isSolverHead(head) &&
-    ops.slice(1).some((op) => variableItems(head, op).some(solverDomain))
-  )
     return undefined;
   const parameters = literal.ops.slice(1);
   let variables = formulaVariableNames(head, ops);

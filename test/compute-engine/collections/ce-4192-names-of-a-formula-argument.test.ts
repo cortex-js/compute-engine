@@ -1411,19 +1411,27 @@ describe('CE-4409: a function literal whose parameter is not the variable of the
       'Solve(("t_1") => j * t * "t_1" == 4, j)',
     ],
     ['nSolve(j => p*j == 4, j)', 'j', 'NSolve((j) => j * j == 4, j)'],
+    // CE-4751: also when the unknown has a domain.
+    [
+      'solve(j => p*j == 4, j in 1..5)',
+      'j',
+      'Solve((j) => j * j == 4, Element(j, 1..5))',
+    ],
+    [
+      'solve(t => p*t == 4, j in 1..5)',
+      'j',
+      'Solve((t) => j * t == 4, Element(j, 1..5))',
+    ],
+    [
+      'solve(j => p*j == 4, j in 1..5)',
+      '2',
+      'Solve((j) => 2j == 4, Element(j, 1..5))',
+    ],
   ])('%s with %s', (body, argument, expected) => {
     expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
     expect(
       run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
     ).toBe(`[${expected}]`);
-  });
-
-  // With a domain, a solver tests its elements in the literal, and none is a
-  // solution (CE-4751): the call must not get that empty list.
-  test('the unknown of a solver has a domain', () => {
-    expect(run('function s(p) { solve(x => p*x == 4, x in 1..5) }\ns(2)')).toBe(
-      'Solve((x) => 2x == 4, Element(x, 1..5))'
-    );
   });
 
   test('a written name follows the new name of the parameter', () => {

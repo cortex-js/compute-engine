@@ -117,6 +117,12 @@
 
 ### Resolved Issues
 
+- **`solve` and `nSolve` of a function no longer answer that there is no solution
+  when the unknown has a range** (CE-4751). `solve(x => 2*x == 4, x in 1..5)` was
+  `[]` and now stays unevaluated, as `solve(x => 2*x == 4, x)` does. The same
+  applies to the name of a function, to a list of equations that holds a function,
+  and to a string. To get the solutions, write the equation with no function
+  literal: `solve(2*x == 4, x in 1..5)` is `[2]`.
 - **A derivative or an integral of a function literal no longer gives the value of
   a parameter, a local, an index or a variable that has the name of the parameter
   of the literal** (CE-4749). With `function g(t) { D(t => t*j, j) }`, `g(5)` was
