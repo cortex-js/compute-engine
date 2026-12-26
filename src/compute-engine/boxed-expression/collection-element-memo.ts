@@ -38,6 +38,7 @@ import {
   objectDepsValid,
   objectReadCount,
   stampObjectDepsAtEnd,
+  stampObjectDepsOutsideOperation,
   type ObjectDeps,
 } from './object-deps.js';
 import { containsObject } from './object-walk.js';
@@ -2077,6 +2078,7 @@ function* recordingStream(
 ): Generator<Expression> {
   const ce = expr.engine;
   const unitWrites = boundary.unitWrites;
+  const impure = !expr.isPure;
   const startDeps = boundary.deps;
   const buffer: Expression[] = [];
   let overflow = false;
@@ -2130,6 +2132,7 @@ function* recordingStream(
       // valid there. The state is recorded at the end of each pull: what the
       // consumer writes between two pulls is not a write of the elements.
       stampObjectDepsAtEnd(read, unitWrites.owns);
+      if (impure) stampObjectDepsOutsideOperation(read);
       objectDeps = accumulateObjectDeps(objectDeps, read);
     }
   };
@@ -2300,6 +2303,7 @@ export function elementMemoFillTo(
     const ce = expr.engine;
     // The types that the fill itself wrote: see `recordingStream`.
     stampObjectDepsAtEnd(objectDeps);
+    if (!expr.isPure) stampObjectDepsOutsideOperation(objectDeps);
     elementMemoCaches.set(expr, {
       worldVersion: ce._worldVersion,
       factsHidden: ce._factsHidden(),
@@ -2552,6 +2556,7 @@ function* recordingAsyncWalk(
   let ended = false;
   let objectDeps: ObjectDeps | undefined;
   const unitWrites = new WalkUnitWrites(ce._boxingState);
+  const impure = !expr.isPure;
   let across = made;
   let scope: unknown;
   let scoped = false;
@@ -2583,7 +2588,9 @@ function* recordingAsyncWalk(
     try {
       return unitWrites.step(fn);
     } finally {
-      objectDeps = accumulateObjectDeps(objectDeps, endObjectDeps());
+      const read = endObjectDeps();
+      if (impure) stampObjectDepsOutsideOperation(read);
+      objectDeps = accumulateObjectDeps(objectDeps, read);
       if (!guard.movedOnly(...ELEMENT_MEMO_ACCEPTED)) refused = true;
       if (guard.moved('sequenceStop')) transient = true;
       across = sampleAcrossSuspension(ce, deps);

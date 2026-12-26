@@ -730,6 +730,16 @@ class UnitReadToken {
       unitEntryOf(this.#context, this.#env, this.#key, this.#name)
     );
   }
+
+  /** The version of the read in the environment of the occurrence only: it
+   * does not depend on the trial or the operation in progress, nor on the
+   * other expressions that the operation reads
+   * (`stampObjectDepsOutsideOperation()`, `object-deps.ts`). */
+  get _versionOutsideOperation(): number {
+    if (this.#variable)
+      return this.#env?.readsAsVariable(this.#key, this.#name) ? 1 : 0;
+    return definitionId(this.#env?.lookup(this.#key, this.#name));
+  }
 }
 
 /** For a key and a name, its two tokens: the read of the entry and the

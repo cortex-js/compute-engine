@@ -4,12 +4,14 @@ import {
   UnitEnvironment,
   WalkUnitWrites,
 } from '../../../src/compute-engine/binding-unit';
+import { peekElementMemo } from '../../../src/compute-engine/boxed-expression/collection-element-memo';
 import {
   accumulateObjectDeps,
   beginObjectDeps,
   endObjectDeps,
   objectDepsValid,
   stampObjectDepsAtEnd,
+  stampObjectDepsOutsideOperation,
 } from '../../../src/compute-engine/boxed-expression/object-deps';
 import type { Expression } from '../../../src/compute-engine/global-types';
 import type { MathJsonExpression } from '../../../src/math-json/types';
@@ -171,6 +173,163 @@ describe('CE-4224: the reads of a list with random elements that hold a formula'
   });
 });
 
+describe('CE-4437: a type that an earlier read wrote does not end a set of draws', () => {
+  test('the witness of the issue', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'L',
+      ce.box([
+        'Map',
+        [
+          'Function',
+          [
+            'Add',
+            ['Random'],
+            ['Integrate', ['Power', 'x', 2], ['Limits', 'x', 0, 1]],
+          ],
+          'k',
+        ],
+        ['Range', 1, 2],
+      ])
+    );
+    const e = ce.box(['List', ['At', 'L', 2], ['Sum', 'L']]);
+    expect(e.N().toString() === e.N().toString()).toBe(true);
+  });
+
+  const values: [
+    name: string,
+    value: (e: Expression) => Promise<Expression>,
+  ][] = [
+    ['evaluate()', async (e) => e.evaluate()],
+    ['N()', async (e) => e.N()],
+    ['evaluateAsync()', (e) => e.evaluateAsync()],
+  ];
+  const views: [name: string, view: (n: number) => MathJsonExpression][] = [
+    ['Map', (n) => ['Map', 'f', ['Range', 1, n]]],
+    ['Tabulate', (n) => ['Tabulate', 'f', n]],
+    [
+      'Comprehension',
+      (n) => ['Comprehension', ['f', 'k'], ['Element', 'k', ['Range', 1, n]]],
+    ],
+    [
+      'Filter',
+      (n) => [
+        'Filter',
+        ['Map', 'f', ['Range', 1, n]],
+        ['Function', ['Greater', 'z', -5], 'z'],
+      ],
+    ],
+  ];
+
+  describe.each(views)('two lists of one function: %s', (_name, view) => {
+    test.each(values)('%s', async (_route, value) => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'f',
+        ce.box([
+          'Function',
+          ['Add', ['Random'], integral(['Power', 'x', 2])],
+          'k',
+        ])
+      );
+      ce.assign('L', ce.box(view(2)));
+      ce.assign('M', ce.box(view(3)));
+      const read = async (names: string[]) => {
+        const list = await value(
+          ce.box(['List', ...names.map((x): MathJsonExpression => ['Sum', x])])
+        );
+        return [...list.each()].map((x) => x.toString());
+      };
+      const [l, m] = await read(['L', 'M']);
+      expect(l).toMatch(/\d/);
+      expect(await read(['L', 'M'])).toEqual([l, m]);
+      expect(await read(['M'])).toEqual([m]);
+      // The walk of `M` is now the first read of the evaluation.
+      expect(await read(['M', 'L'])).toEqual([m, l]);
+    });
+  });
+
+  test.each([
+    ['an impure list keeps its elements', ['Random'], true],
+    ['a pure list does not keep its elements', 'k', false],
+  ] as [string, MathJsonExpression, boolean][])(
+    '%s without the type that an earlier read wrote',
+    (_name, term, kept) => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'f',
+        ce.box(['Function', ['Add', term, integral(['Power', 'x', 2])], 'k'])
+      );
+      const l = ce.box(['Map', 'f', range]);
+      const m = ce.box(['Map', 'f', ['Range', 1, 3]]);
+      ce.function('List', [
+        ce.function('Sum', [l]),
+        ce.function('Sum', [m]),
+      ]).evaluate();
+      expect(peekElementMemo(l)?.complete).toBe(true);
+      expect(peekElementMemo(m)?.complete).toBe(kept ? true : undefined);
+    }
+  );
+
+  test('a type that another part of the reader requires', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'f',
+      ce.box(['Function', ['Add', ['Random'], ['D', ['Abs', 'x'], 'x']], 'k'])
+    );
+    ce.assign('L', ce.box(['Map', 'f', range]));
+    ce.assign('M', ce.box(['Map', 'f', ['Range', 1, 3]]));
+    const read = (ops: MathJsonExpression[]) =>
+      [
+        ...ce
+          .box(['List', ...ops])
+          .evaluate()
+          .each(),
+      ].map((x) => x.toString());
+    const [l, m] = read([
+      ['Sum', 'L'],
+      ['Sum', 'M'],
+    ]);
+    expect(m).toMatch(/\d\.\d/);
+    expect(
+      read([
+        ['Sum', 'M'],
+        ['Add', 'x', 1],
+      ])[0]
+    ).toBe(m);
+    expect(
+      read([
+        ['Factorial', 'x'],
+        ['Sum', 'M'],
+        ['Sum', 'L'],
+      ]).slice(1)
+    ).toEqual([m, l]);
+  });
+
+  test('a write to a variable that the elements read gives new draws', () => {
+    const ce = new ComputeEngine();
+    ce.assign('c', 0);
+    ce.assign(
+      'f',
+      ce.box([
+        'Function',
+        ['Add', 'c', ['Random'], integral(['Power', 'x', 2])],
+        'k',
+      ])
+    );
+    ce.assign('L', ce.box(['Map', 'f', range]));
+    ce.assign('M', ce.box(['Map', 'f', range]));
+    const e = ce.box(['List', ['Sum', 'L'], ['Sum', 'M']]);
+    const before = [...e.N().each()].map((x) => x.re);
+    ce.assign('c', 10);
+    const after = [...e.N().each()].map((x) => x.re);
+    for (const i of [0, 1]) {
+      expect(before[i]).toBeLessThan(3);
+      expect(after[i]).toBeGreaterThan(20);
+    }
+  });
+});
+
 describe('CE-4224: the writes of a walk in the environment of its operation', () => {
   /** An environment of an operation with the reads of the name `x` in it. */
   function setup() {
@@ -227,6 +386,65 @@ describe('CE-4224: the writes of a walk in the environment of its operation', ()
     const s = setup();
     s.operation.set(s.key, 'x', s.real);
     expect(s.validInNextOperation(() => s.read())).toBe(false);
+  });
+
+  test('the record of an impure collection is valid without an earlier write', () => {
+    const s = setup();
+    s.operation.set(s.key, 'x', s.real);
+    beginObjectDeps();
+    s.read();
+    const deps = endObjectDeps();
+    stampObjectDepsOutsideOperation(deps);
+    const next = UnitEnvironment.forOperation(undefined);
+    s.context.currentOperation = () => next;
+    expect(objectDepsValid(deps)).toBe(true);
+    // Another type that an operation writes changes nothing.
+    next.set(s.key, 'x', s.integer);
+    expect(objectDepsValid(deps)).toBe(true);
+  });
+
+  test('a type that the unit requires is a dependency of an impure collection', () => {
+    const s = setup();
+    const unit = new UnitEnvironment();
+    const read = () => readUnitEntry(s.context, unit, s.key, 'x');
+    const step = () => {
+      beginObjectDeps();
+      read();
+      const deps = endObjectDeps();
+      stampObjectDepsOutsideOperation(deps);
+      return deps;
+    };
+    s.operation.set(s.key, 'x', s.real);
+    const first = step();
+    const next = UnitEnvironment.forOperation(undefined);
+    s.context.currentOperation = () => next;
+    expect(objectDepsValid(first)).toBe(true);
+    unit.set(s.key, 'x', s.integer);
+    expect(objectDepsValid(first)).toBe(false);
+    // Two pieces that found two types of the unit: with no type written by the
+    // operation, the union is not valid.
+    const deps = accumulateObjectDeps(first, step());
+    expect(objectDepsValid(deps)).toBe(false);
+  });
+
+  test('a type that the reader writes between two steps of an impure walk', () => {
+    const s = setup();
+    const walk = new WalkUnitWrites(s.context);
+    const step = () => {
+      beginObjectDeps(walk.owns);
+      walk.step(s.read);
+      const deps = endObjectDeps();
+      stampObjectDepsAtEnd(deps, walk.owns);
+      stampObjectDepsOutsideOperation(deps);
+      return deps;
+    };
+    s.operation.set(s.key, 'x', s.real);
+    const first = step();
+    s.operation.set(s.key, 'x', s.integer);
+    const deps = accumulateObjectDeps(first, step());
+    const next = UnitEnvironment.forOperation(undefined);
+    s.context.currentOperation = () => next;
+    expect(objectDepsValid(deps)).toBe(true);
   });
 
   test('an entry that a rollback put back is not a write of the walk', () => {

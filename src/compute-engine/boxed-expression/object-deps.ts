@@ -124,6 +124,9 @@ export type VersionedObject = {
    * context, not a counter: the read of an entry of a unit environment
    * (`UnitReadToken`, `binding-unit.ts`). See {@link stampObjectDepsAtEnd}. */
   readonly _readAgainAtEnd?: boolean;
+  /** For such a read, its version in the environment of the occurrence, without
+   * the operation in progress. See {@link stampObjectDepsOutsideOperation}. */
+  readonly _versionOutsideOperation?: number;
   /** The reference that a dependency on the object keeps, when the object
    * gives one: a dependency on it then allocates none. A token of
    * `binding-unit.ts` is its own reference ({@link DepRef}), held strongly. */
@@ -168,6 +171,10 @@ export type ObjectDep = [
   /** True for a read that found what the computation itself wrote before it
    * (see {@link OwnWrites}): not a condition of the validity of the entry. */
   own?: boolean,
+  /** The version of the read outside the operation, in a record that asks for
+   * it ({@link stampObjectDepsOutsideOperation}). `NaN` when the pieces of the
+   * computation found several. */
+  outside?: number,
 ];
 
 /**
@@ -333,6 +340,37 @@ export function stampObjectDepsAtEnd(
 }
 
 /**
+ * For the record of the elements of an impure collection: give each read of an
+ * entry of a unit environment its version in the environment of the occurrence,
+ * without the operation in progress. The record is then also valid while that
+ * version stays the same ({@link objectDepsValid}).
+ *
+ * An operation can write a type before the elements are computed. When `L` and
+ * `M` map one function that integrates over `x`, the walk of `L` in
+ * `[Sum(L), Sum(M)]` requires that `x` is a number, and the elements of `M` are
+ * computed with that type. The next operation reads `L` from its memo and
+ * writes no type. The elements of `M` must stay valid there, because one
+ * collection has one set of random draws (`docs/RANDOMNESS-MODEL.md`, "One
+ * instance, one draw set"). A list and its numeric form
+ * (`lazyMapNumericApproximation()`) share a function in this way. For the same
+ * reason, a type that another part of the reader requires of the name (`x + 1`
+ * in `[Sum(M), x + 1]`) is not a condition.
+ *
+ * An element can then have the form that it has with the type written by
+ * another operation. A pure collection does not use this: its elements are
+ * computed again, with the types of the operation that reads them.
+ */
+export function stampObjectDepsOutsideOperation(
+  deps: ObjectDeps | undefined
+): void {
+  if (deps === undefined) return;
+  for (const dep of deps) {
+    if (dep[3] === true) continue;
+    dep[4] = dep[0].deref()?._versionOutsideOperation;
+  }
+}
+
+/**
  * Report a field read of `obj`, whose version was `version` at the moment of
  * the read, to every collector currently open from the index `fromCollector`
  * on: a collector opened before `obj` was made does not record it (the
@@ -406,7 +444,7 @@ export function countObjectRead(): void {
 export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
   if (deps === undefined || _collectors.length === 0) return;
   for (const dep of deps) {
-    const [ref, version, end, own] = dep;
+    const [ref, version, end, own, outside] = dep;
     // The reads before the write of the computation stand for this one.
     if (own === true) continue;
     const obj = ref.deref();
@@ -419,9 +457,11 @@ export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
     }
     // An entry with two versions (`stampObjectDepsAtEnd()`) was served
     // because the read finds one of them now: that version is what the
-    // enclosing computation read. An entry with one version was served
-    // because the read finds that version (the caller validated it).
-    const read = end !== undefined ? obj._version : version;
+    // enclosing computation read. The same applies to an entry with a version
+    // outside the operation. An entry with one version was served because the
+    // read finds that version (the caller validated it).
+    const read =
+      end !== undefined || outside !== undefined ? obj._version : version;
     for (let i = 0; i < _collectors.length; i++) collect(i, obj, read);
   }
 }
@@ -445,6 +485,11 @@ export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
  * A read that found a write of the computation itself (`own`) stays one in the
  * union, unless a piece reads the object as something else left it: that read
  * is then the one that the union depends on.
+ *
+ * The version outside the operation (`stampObjectDepsOutsideOperation()`) is
+ * kept only when the pieces found the same one. The union is then valid through
+ * it, also when the reader wrote a type between two pieces: the elements of an
+ * impure collection are its set of draws, whatever types they were computed with.
  */
 export function accumulateObjectDeps(
   into: ObjectDeps | undefined,
@@ -452,7 +497,7 @@ export function accumulateObjectDeps(
 ): ObjectDeps | undefined {
   if (more === undefined) return into;
   if (into === undefined) return more;
-  for (const [ref, version, end, own] of more) {
+  for (const [ref, version, end, own, outside] of more) {
     const obj = ref.deref();
     if (obj === undefined) {
       into.push([ref, version]);
@@ -460,10 +505,12 @@ export function accumulateObjectDeps(
     }
     const size = into.length;
     const dep = addDep(into, obj, version);
-    if (into.length > size) dep[3] = own;
-    else if (own === true) {
+    if (into.length > size) {
+      dep[3] = own;
+      dep[4] = outside;
+    } else if (own === true) {
       // Adds no condition: only the state that the piece wrote and left. A
-      // union that is valid for no state (`NaN`, below) stays so.
+      // union that is valid for no state of the operation (`NaN`, below) stays so.
       if (end !== undefined && !Number.isNaN(dep[1])) dep[2] = end;
       continue;
     } else if (dep[3] === true) {
@@ -472,8 +519,9 @@ export function accumulateObjectDeps(
       dep[1] = version;
       dep[2] = end;
       dep[3] = undefined;
+      dep[4] = outside;
       continue;
-    }
+    } else if (dep[4] !== outside) dep[4] = NaN;
     if (end === undefined) continue;
     if (into.length > size) dep[2] = end;
     else if (dep[2] !== undefined) {
@@ -489,7 +537,8 @@ export function accumulateObjectDeps(
  *
  * Every recorded reference must still deref AND still carry the version that
  * was stamped (or its version at the end of the computation, in a record
- * that keeps it: see {@link stampObjectDepsAtEnd}). A reference that has
+ * that keeps it: see {@link stampObjectDepsAtEnd}; or its version outside the
+ * operation: see {@link stampObjectDepsOutsideOperation}). A reference that has
  * been collected fails conservatively: the object is gone, so its version cannot be compared, and the safe answer is
  * "recompute". An entry with no dependencies (`undefined`) is unconstrained by
  * this channel and answers `true` — its own generation guard still applies.
@@ -501,8 +550,13 @@ export function objectDepsValid(deps: ObjectDeps | undefined): boolean {
     const obj = dep[0].deref();
     if (obj === undefined) return false;
     const now = obj._version;
-    // The third item is read only when the first version does not match.
-    if (now !== dep[1] && now !== dep[2]) return false;
+    // The other items are read only when the first version does not match.
+    if (
+      now !== dep[1] &&
+      now !== dep[2] &&
+      (dep[4] === undefined || obj._versionOutsideOperation !== dep[4])
+    )
+      return false;
   }
   return true;
 }

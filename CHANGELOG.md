@@ -157,6 +157,15 @@
 
 ### Resolved Issues
 
+- **A lazy list with random elements that hold an integral keeps its draws when
+  it is read again** (CE-4437). Let `L` have the value
+  `["Map", ["Function", ["Add", ["Random"], ["Integrate", ["Power", "x", 2], ["Limits", "x", 0, 1]]], "k"], ["Range", 1, 2]]`.
+  The second `N()` of `["List", ["At", "L", 2], ["Sum", "L"]]` gave another sum,
+  and now gives the same one. The same applies to `evaluate()` of
+  `["List", ["Sum", "L"], ["Sum", "M"]]` when `L` and `M` map one named function.
+  Not fixed: in one `N()`, `["At", "L", 2]` and `["Sum", "L"]` can use different
+  draws of `L` (CE-5205).
+
 - **A derivative or a residue does not call the function of a library that
   replaces a standard one** (CE-4375). When a library given to the constructor
   before the standard ones defines `Sec` as a function that is always 7,
