@@ -38,12 +38,15 @@ describe.each(['sync', 'async'])('Quotation in replacement (%s)', (mode) => {
 
   const read = (n: number): MathJsonExpression => ['Evaluate', ['Tick', n]];
 
-  test.each(['List', 'Set', 'Sequence'])('arrows in a %s keep their patterns', async (head) => {
-    const ce = new ComputeEngine();
-    ce.assign('x', 3);
-    const call = ce.box(['ReplaceAll', 'x', [head, ['To', 'x', 2]]]);
-    expect((await evaluate(call)).json).toBe(2);
-  });
+  test.each(['List', 'Set', 'Sequence'])(
+    'arrows in a %s keep their patterns',
+    async (head) => {
+      const ce = new ComputeEngine();
+      ce.assign('x', 3);
+      const call = ce.box(['ReplaceAll', 'x', [head, ['To', 'x', 2]]]);
+      expect((await evaluate(call)).json).toBe(2);
+    }
+  );
 
   test('a target is prepared before folding and before the patterns', async () => {
     const { ce, calls } = recorder();
@@ -214,6 +217,121 @@ g(7, Rule(x, k))`,
     ],
   ])('names in a rule (CE-4279): %s', async (_name, source, expected) => {
     expect(await epsil(source)).toEqual(expected);
+  });
+
+  describe('an undecided if that a function stores (CE-4697)', () => {
+    // The value with no `u`, then with `u = 1`.
+    async function values(source: string) {
+      const ce = new ComputeEngine();
+      const { value } =
+        mode === 'async'
+          ? await executeEpsilAsync(ce, source)
+          : executeEpsil(ce, source);
+      ce.assign('u', 1);
+      return [value!.json, (await evaluate(value!)).json];
+    }
+    const branch = (then: MathJsonExpression) => [
+      'If',
+      ['Less', 0, 'u'],
+      ['Block', then],
+      ['Block', 0],
+    ];
+
+    test('expand in the branch reads the parameter', async () => {
+      const source = `let k = 2
+function g(k) { let r = if u > 0 { Expand(k * (x + 1)) } else { 0 }
+  r }
+g(7)`;
+      expect(await values(source)).toEqual([
+        branch(['Expand', ['Multiply', 7, ['Add', 'x', 1]]]),
+        ['Add', ['Multiply', 7, 'x'], 7],
+      ]);
+    });
+
+    test('a rule in the branch reads the parameter', async () => {
+      const source = `let k = 2
+function g(k) { let r = if u > 0 { ReplaceAll(x + y, Rule(x, k)) } else { 0 }
+  r }
+g(7)`;
+      expect(await values(source)).toEqual([
+        branch(['ReplaceAll', ['Add', 'x', 'y'], ['Rule', 'x', 7]]),
+        ['Add', 'y', 7],
+      ]);
+    });
+
+    const IF = 'If(u > 0, Simplify(k * x), 0)';
+    test.each([
+      ['a branch with no block', `function g(k) { let r = ${IF}; r }\ng(7)`],
+      [
+        'a Which',
+        'function g(k) { let r = Which(u > 0, Simplify(k * x), True, 0); r }\ng(7)',
+      ],
+      [
+        'an assignment before the parameter changes',
+        `function g(k) { let r = 0; r = ${IF}; k = 9; r }\ng(7)`,
+      ],
+      ['a tuple pattern', `function g(k) { let (a, b) = (${IF}, 1); a }\ng(7)`],
+      [
+        'an element of a list',
+        `function g(k) { let r = [1, 2]; r[1] = ${IF}; r[1] }\ng(7)`,
+      ],
+      [
+        'a cell of an array',
+        `function g(k) { let r = ArrayFrom([0]); r[1] = ${IF}; r[1] }\ng(7)`,
+      ],
+      [
+        'a new array',
+        `function g(k) { let r = ArrayFrom([${IF}]); r[1] }\ng(7)`,
+      ],
+      [
+        'a new object',
+        `type P = object {v: any}\nfunction g(k) { let p = P(v: ${IF}); p.v }\ng(7)`,
+      ],
+      [
+        'a block that has a local',
+        'function g(k) { let r = if True { let j = 1; If(u > 0, Simplify(k * x) * j, 0) } else { 0 }; r }\ng(7)',
+      ],
+      [
+        'the parameter of a callback',
+        `([7] |> map(k => { let r = ${IF}; r }))[1]`,
+      ],
+    ])('%s reads the parameter', async (_name, source) => {
+      expect((await values(`let k = 2\n${source}`))[1]).toEqual([
+        'Multiply',
+        7,
+        'x',
+      ]);
+    });
+
+    test.each([
+      [
+        'an argument',
+        `function g(k, e) { let r = e; r }\ng(7, if u > 0 { Simplify(k * x) } else { 0 })`,
+      ],
+      [
+        'an argument with no block',
+        `function g(k, e) { let r = e; r }\ng(7, ${IF})`,
+      ],
+      ['a variable', `let e = ${IF}\nfunction g(k) { let r = e; r }\ng(7)`],
+      [
+        'an argument in a branch that is stored',
+        `function g(k, e) { let r = If(u > 0, Simplify(1 * e), 0); r }\ng(7, ${IF})`,
+      ],
+      [
+        'an argument in a branch that is stored twice',
+        `function g(e) { let k = 7; let r = If(u > 0, Simplify(1 * e), 0); let s = r; s }\ng(${IF})`,
+      ],
+      [
+        'an argument in a sum made by a loop',
+        `function g(e) { let r = 0; for k in 7..7 { r = r + If(u > 0, Simplify(1 * e), 0) }; r }\ng(${IF})`,
+      ],
+    ])('%s of the caller keeps the variable', async (_name, source) => {
+      expect((await values(`let k = 2\n${source}`))[1]).toEqual([
+        'Multiply',
+        2,
+        'x',
+      ]);
+    });
   });
 
   test('a host can provide a rule constructor', async () => {

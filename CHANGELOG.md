@@ -157,6 +157,15 @@
 
 ### Resolved Issues
 
+- **An undecided `if` that a function stores reads the parameter of the function
+  when a variable outside the function has the same name** (CE-4697). With
+  `let k = 2`, no value for `u`, and
+  `function g(k) { let r = if u > 0 { replaceAll(x + y, Rule(x, k)) } else { 0 }; r }`,
+  the value of `g(7)` once `u` is 1 was `y + 2` and is now `y + 7`. The same applies
+  to `If(u > 0, expand(k * (x + 1)), 0)` and to `Which`, written with no braces, and
+  to a value stored in a field of an object or in a cell of an array.
+  Not fixed: such an `If` given as an argument of a function (CE-5249), and a local
+  variable of the function in an `If` that the function returns (CE-5251).
 - **An integral in an `if` that is decided after the call reads the parameter that
   has the name of its variable as the variable** (CE-4673). With
   `function g(x) { let f = z => z + x; if q > 0 { integrate(f(x), (x, 0, 1)) } else { 0 } }`,

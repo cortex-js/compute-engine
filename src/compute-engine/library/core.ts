@@ -6250,6 +6250,10 @@ function randomListType(
  * element of a list variable. With `isComputedFromVariable`, `value` counts as
  * a collection that reads a variable, also when it no longer names one
  * (`isSumOfVariable()`).
+ *
+ * `code` is the right-hand side as written. The names of a part of it that was not
+ * evaluated (a branch of an undecided `If`) are the ones of the code that runs
+ * (`snapshotRunVariables()`).
  */
 function assignedValue(
   ce: ComputeEngine,
@@ -6259,10 +6263,12 @@ function assignedValue(
     isDeclaration = false,
     listElements,
     isComputedFromVariable = false,
+    code,
   }: {
     isDeclaration?: boolean;
     listElements?: ReadonlyMap<Expression, string>;
     isComputedFromVariable?: boolean;
+    code?: Expression;
   } = {}
 ): Expression {
   // Only a value that holds a lazy collection uses the targets.
@@ -6279,7 +6285,9 @@ function assignedValue(
       listedAssignedValue(ce, held, {
         uninitialized: new Set(),
         undeclared: new Set(),
-      })
+      }),
+      undefined,
+      code
     );
   value = assignedToCallVariable(ce, value, names, stored);
   if (!isDeclaration)
@@ -6294,7 +6302,12 @@ function assignedValue(
     }
   }
   if (isComputedFromVariable) targets.computed = value;
-  return snapshotRunVariables(ce, listedAssignedValue(ce, value, targets));
+  return snapshotRunVariables(
+    ce,
+    listedAssignedValue(ce, value, targets),
+    undefined,
+    code
+  );
 }
 
 /** Whether `value`, the right-hand side of a store that is not evaluated yet,
@@ -6633,17 +6646,21 @@ function isValuelessTarget(def: BoxedValueDefinition): boolean {
 function storedPart(
   ce: ComputeEngine,
   value: Expression,
+  code: Expression,
   isComputedFromVariable = false
 ): Expression {
   const stored = assignedValue(ce, value, undefined, {
     isComputedFromVariable,
+    code,
   });
   return listedStoredValues(ce, [stored], false)[0];
 }
 
 // The constructor of an object type and `ArrayFrom` store each field and
 // each cell as a store to a field or a cell does (CE-3485).
-setStoredValueHook((ce, value) => assignedValue(ce as ComputeEngine, value));
+setStoredValueHook((ce, value, code) =>
+  assignedValue(ce as ComputeEngine, value, undefined, { code })
+);
 
 /** Whether a read of the variable `def` is the error
  * `read-before-initialization` now. */
@@ -6660,7 +6677,7 @@ function constructedRule(
   ops: readonly Expression[]
 ): Expression {
   const rule = markConstructedRule(ce._fn('Rule', [pattern, ...ops.slice(1)]));
-  return snapshotRunVariables(ce, rule, undefined, true);
+  return snapshotRunVariables(ce, rule, undefined, rule);
 }
 
 /** `assignedValue` without the copy of the variables of the run: the lazy
@@ -19924,7 +19941,7 @@ function* assignSteps(
       // (`assignedValue`): a lazy collection of the value reads the locals
       // of the loops and blocks that `joinedName` outlives with their
       // values now.
-      const val = assignedValue(ce, yield op2);
+      const val = assignedValue(ce, yield op2, undefined, { code: op2 });
       // Errors surface as VALUES on this route, exactly as on the
       // regular symbol-assignment path below.
       try {
@@ -20149,7 +20166,7 @@ function* assignSteps(
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    let val = assignedValue(ce, yield op2, op1, { listElements });
+    let val = assignedValue(ce, yield op2, op1, { listElements, code: op2 });
     for (const name of tuplePatternNames(op1))
       if (name !== undefined)
         val = listCollectionsBeforeAssignment(ce, name, val);
@@ -20199,7 +20216,7 @@ function* assignSteps(
   ) {
     const resolved = yield* propertyPlace(ce, op1, numericApproximation);
     if (!('place' in resolved)) return resolved.refused;
-    return resolved.place.write(storedPart(ce, yield op2));
+    return resolved.place.write(storedPart(ce, yield op2, op2));
   }
 
   // A store of a cell, `Assign(At(x, p…), v)` (`cellAssignSteps()`).
@@ -20278,6 +20295,7 @@ function* assignSteps(
       : undefined) ??
     assignedValue(ce, selectionResult ?? (yield op2), symbol, {
       isComputedFromVariable,
+      code: op2,
     });
   // A property write in VALUE position — `x = ProtocolProperty(P, "n",
   // p, v)`, which a hand-built expression can spell — that was REFUSED
@@ -20579,7 +20597,7 @@ function* cellAssignSteps(
       ce,
       cell.array,
       cell.index,
-      storedPart(ce, yield value, isComputedFromVariable)
+      storedPart(ce, yield value, value, isComputedFromVariable)
     );
   }
   return yield* assignSteps(
@@ -21080,7 +21098,10 @@ function* declareValueSteps(
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
       (hasValue
-        ? assignedValue(ce, yield valueSource!, ops[0], { isDeclaration: true })
+        ? assignedValue(ce, yield valueSource!, ops[0], {
+            isDeclaration: true,
+            code: valueSource,
+          })
         : undefined);
     if (
       value !== undefined &&

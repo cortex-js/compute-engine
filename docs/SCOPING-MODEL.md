@@ -1777,6 +1777,17 @@ over locals, with named wildcards reserved for the match. A name in them
 reads its innermost binding when the rule is made: with `let k = 2`,
 `Rule(x, k)` in a function of a parameter `k` holds the argument.
 
+The operands of a lazy operator (`Expand`, `Simplify`, `Rule`) are raw, so a
+name in them has no definition. When an assignment stores an undecided `If`, a
+raw name in a branch that is a part of the right-hand side as written reads the
+innermost binding of its name, which can be a parameter of the running call. A
+raw name in any other part of the value can come from the caller: it skips the
+parameters (`snapshotRunVariables()`, `function-utils.ts`). A constructor of
+an object or of an array stores its fields and cells in the same way.
+One exception: when the value of the parameter has a raw name of the caller, the
+name of the parameter is read as before, because a later assignment or the end of
+the call would read that raw name in the wrong scope (CE-5249).
+
 ### Held arguments
 
 The caller canonicalizes a held argument in its own scope. Each read of a

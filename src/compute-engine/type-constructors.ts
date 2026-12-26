@@ -491,7 +491,7 @@ export function mintTypeConstructor(
       // lazy collection is listed, as an element of a list literal is.
       const values = listedStoredValues(
         engine,
-        ops.map((x) => storedValue(engine, x)),
+        ops.map((x) => storedValue(engine, x, expression)),
         false
       );
       const slots = new Map<string, Expression>();

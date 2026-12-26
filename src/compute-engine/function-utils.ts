@@ -5560,11 +5560,12 @@ export function resolveEscapingLambda(
  * (`functionOverScope()`). With `only.closing`, `value` is a function value and
  * its body is walked, as a part of the replacement `only.closing` in progress.
  *
- * With `asWritten`, `value` holds operands as the code that runs now writes
- * them (the replacement of a `Rule`). A symbol with no definition then reads
- * the innermost binding of its name, also when it is a parameter of the call.
- * A value that is stored can come from the caller, where the same name is not
- * that parameter (`bindingInContext()`).
+ * `code` is the code that runs now and whose value is `value`: the right-hand
+ * side of an assignment, or a `Rule` with its operands as written. A symbol with
+ * no definition in a part of `value` that is a part of `code` (a branch of an
+ * undecided `If`) reads the innermost binding of its name, also when it is a
+ * parameter of the call. Any other part can come from the caller, where the same
+ * name is not that parameter (`bindingInContext()`).
  */
 export function snapshotRunVariables(
   ce: ComputeEngine,
@@ -5575,7 +5576,7 @@ export function snapshotRunVariables(
     captured: ReadonlyArray<string>;
     closing?: ScopeClosing;
   },
-  asWritten = false
+  code?: Expression
 ): Expression {
   // A list with a numeric store holds numbers only, and a read of its
   // operands would box each one.
@@ -5742,6 +5743,39 @@ export function snapshotRunVariables(
       ? binding.value
       : undefined;
   };
+  // True while the walk is in a part of `code`, which keeps its operands as
+  // written.
+  let inCode = false;
+  let codeNodes: ReadonlySet<Expression> | undefined;
+  // `inCode` for the operands of `e`. Only a node with a raw operand can hold a
+  // name with no definition, so the nodes of `code` are listed when the walk
+  // meets the first one.
+  const isInCode = (e: Expression & FunctionInterface): boolean => {
+    if (code === undefined) return false;
+    if (inCode || e === code) return true;
+    // A read of the operands of a numeric store would box each number.
+    if (e._numericStore !== undefined) return false;
+    if (e.ops.every((op) => op.isCanonical)) return false;
+    codeNodes ??= functionNodesOf(code);
+    return codeNodes.has(e);
+  };
+  // The binding that a name of `code` with no definition reads. A value that has a
+  // raw name of the caller cannot take the place of a parameter: a later
+  // assignment, and the end of the call (`bindingKeyedSubs()`), read a raw name
+  // by name, and would put a variable of this call in the argument. A `Rule` needs
+  // its values now, in every case.
+  const innermostBinding = (name: string): BoxedDefinition | undefined => {
+    const binding = ce.lookupDefinition(name);
+    if (
+      value !== code &&
+      binding !== undefined &&
+      'value' in binding &&
+      binding.value.storedValue !== undefined &&
+      hasRawName(binding.value.storedValue)
+    )
+      return bindingInContext(ce, name, undefined);
+    return binding;
+  };
   // The function literals that are the formula of a calculus operator.
   const formulaLiterals = new Set<Expression>();
   const current = (
@@ -5766,8 +5800,8 @@ export function snapshotRunVariables(
     const definition = own ?? s.operatorDefinition;
     const binding = isFreeName(s)
       ? freeBinding(s)
-      : asWritten && definition === undefined
-        ? ce.lookupDefinition(s.symbol)
+      : inCode && definition === undefined
+        ? innermostBinding(s.symbol)
         : bindingInContext(ce, s.symbol, definition);
     // An occurrence bound to a constant reads the value of its own
     // definition, whatever binding of the same name the scope chain holds
@@ -5953,6 +5987,17 @@ export function snapshotRunVariables(
       return result;
     }
     if (!isFunction(e) && !isDictionary(e)) return e;
+    const inCodeAround = inCode;
+    if (isFunction(e)) inCode = isInCode(e);
+    const result = walkNode(e, shadowed, isFormula);
+    inCode = inCodeAround;
+    return result;
+  };
+  const walkNode = (
+    e: Expression & (FunctionInterface | DictionaryInterface),
+    shadowed: ReadonlySet<string> | undefined,
+    isFormula: boolean
+  ): Expression => {
     // With `only`, the names that a `HoldValues` shielded stay symbols in
     // its value, wherever the value is in the result (`noteShieldedResult`).
     const shield = only === undefined ? undefined : SHIELDED_RESULTS.get(e);
@@ -6026,7 +6071,7 @@ export function snapshotRunVariables(
     const scopeAround = unboundScope;
     const variablesAround = formulaVariables;
     const writtenAround = writtenAbove;
-    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${scopeKey()}\u001e${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(shadowed)}`;
+    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${inCode ? '1' : '0'}${scopeKey()}\u001e${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(shadowed)}`;
     const hit = memo.get(e)?.get(key);
     if (hit !== undefined) return hit;
     const isCalculus =
@@ -6509,6 +6554,43 @@ function argumentsOf(scope: Scope): ReadonlySet<Expression> {
     if (held !== undefined && isFunction(held)) values.add(held);
   }
   return values;
+}
+
+/** The result of `functionNodesOf()` for each expression: a constructor stores
+ * each of its parts with the same code. */
+const FUNCTION_NODES = new WeakMap<Expression, ReadonlySet<Expression>>();
+
+/** The function expressions and the dictionaries of `code`, itself included. */
+function functionNodesOf(code: Expression): ReadonlySet<Expression> {
+  const known = FUNCTION_NODES.get(code);
+  if (known !== undefined) return known;
+  const nodes = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (nodes.has(e)) return;
+    if (isDictionary(e)) {
+      nodes.add(e);
+      for (const value of e.values) visit(value);
+    } else if (isFunction(e) && e._numericStore === undefined) {
+      nodes.add(e);
+      for (const op of e.ops) visit(op);
+    }
+  };
+  visit(code);
+  FUNCTION_NODES.set(code, nodes);
+  return nodes;
+}
+
+/** True when `value` has a raw symbol. */
+function hasRawName(value: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (isSymbol(e)) return !e.isCanonical;
+    if (seen.has(e)) return false;
+    seen.add(e);
+    if (isDictionary(e)) return e.values.some(visit);
+    return isFunction(e) && e._numericStore === undefined && e.ops.some(visit);
+  };
+  return visit(value);
 }
 
 /** True for a lazy collection that was not evaluated: it keeps no activation, or

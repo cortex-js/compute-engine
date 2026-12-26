@@ -1882,12 +1882,15 @@ function withOperands(
  * the storage with `v` and builds no list. The interpreter
  * (`repeatSource()`) and compiled code (`arrayMaker()` of `print-js.ts`)
  * give it with `v` and `n` evaluated.
+ *
+ * `code` is the call as written (`storedValue()`).
  */
 export function evaluateArrayFrom(
   ce: ComputeEngine,
   xs: Expression,
   typeOperand: Expression | undefined,
-  staticType: Type
+  staticType: Type,
+  code?: Expression
 ): Expression | undefined {
   let cellType: Type | undefined;
   if (typeOperand !== undefined) {
@@ -1912,7 +1915,7 @@ export function evaluateArrayFrom(
   if (fill !== undefined && fill.count !== null && fill.count >= 1) {
     const [stored] = listedStoredValues(
       ce,
-      [storedValue(ce, fill.fill)],
+      [storedValue(ce, fill.fill, code)],
       false
     );
     source = { fill: stored, count: fill.count };
@@ -1942,7 +1945,7 @@ export function evaluateArrayFrom(
     if (typeof known === 'number') checkAllocation(frame, known);
     const elements: Expression[] = [];
     for (const x of xs.each())
-      if ((elements.push(storedValue(ce, x)) & 0x3ff) === 0)
+      if ((elements.push(storedValue(ce, x, code)) & 0x3ff) === 0)
         checkAllocation(frame, elements.length);
     // A cell holds the elements of a finite lazy collection, as an element of
     // a list literal does.
@@ -27115,7 +27118,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           numericApproximation,
         });
       const staticType = (call?.op1 ?? xs).type.type;
-      const result = evaluateArrayFrom(ce, source, type, staticType);
+      const result = evaluateArrayFrom(ce, source, type, staticType, call);
       // A call that stays unevaluated (a count with no value) keeps the
       // evaluated source, as the call of any operator does.
       if (result !== undefined || source === xs || call === undefined)
