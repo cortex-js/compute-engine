@@ -580,6 +580,7 @@ import {
   refineExactConstants,
 } from '../boxed-expression/compare.js';
 import { isActivatedDefinition } from '../boxed-expression/ambient-chain.js';
+import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
 import {
   isExactRealLiteral,
   exactRealValueOf,
@@ -21772,14 +21773,21 @@ function divideOutsideDoubleRange(
 }
 
 /** Whether `expr` reads a parameter or a local that holds 0, an infinity or a
- * subnormal number: it can be the float of a value outside the double range. */
+ * subnormal number: it can be the float of a value outside the double range.
+ * `expr` is the value of `exactSourceOf()`: a parameter in it that has a
+ * recorded argument holds exactly that argument, such as a written 0. */
 function readsLocalOutsideDoubleRange(expr: Expression): boolean {
+  const ce = expr.engine;
   return expr.symbols.some((name) => {
-    const def = expr.engine.lookupDefinition(name);
+    const def = ce.lookupDefinition(name);
     if (def === undefined || !('value' in def)) return false;
     if (!isActivatedDefinition(def.value)) return false;
     const value = def.value.value;
-    return value !== undefined && isOutsideDoubleRange(value);
+    return (
+      value !== undefined &&
+      isOutsideDoubleRange(value) &&
+      exactArgumentSourceOf(def.value, ce.context.lexicalScope) === undefined
+    );
   });
 }
 
