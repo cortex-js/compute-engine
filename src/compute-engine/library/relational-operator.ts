@@ -91,7 +91,10 @@ import {
   mayBeRounded,
   readsRoundedParameter,
 } from '../boxed-expression/constraint-subject.js';
-import { hasAsyncOnlyApplication } from '../boxed-expression/async-only-descendants.js';
+import {
+  awaitAsyncOnlyExactly,
+  hasAsyncOnlyApplication,
+} from '../boxed-expression/async-only-descendants.js';
 import {
   constantOfNumber,
   exactValueOfNumber,
@@ -479,6 +482,10 @@ function chainStep(
  * synchronous walk of the view would give the unevaluated calls. `listed`
  * receives these collections, by operand index. An equality with such a view
  * that cannot be listed is given back over the values, not decided.
+ *
+ * Under `.N()`, `listed` also receives each operand whose applications of such
+ * an operator were awaited exactly (`awaitAsyncOnlyExactly()`): the operand is
+ * evaluated in that form, and read again in it at a near tie.
  */
 async function evaluateChainOperandsAsync(
   ce: ComputeEngine,
@@ -522,6 +529,15 @@ async function evaluateChainOperandsAsync(
   };
   const valueOf = async (op: Expression, i: number): Promise<Expression> => {
     if (record !== undefined) inContext(() => record.before(i));
+    if (numericApproximation) {
+      const source = record?.operands[i] ?? op;
+      const awaited = await awaitAsyncOnlyExactly(source, options);
+      if (awaited !== source) {
+        if (record !== undefined) record.operands[i] = awaited;
+        else listed.set(i, awaited);
+        op = awaited;
+      }
+    }
     const v = await op.evaluateAsync(options);
     if (record !== undefined) inContext(() => record.after(i, v));
     return v;
@@ -1409,7 +1425,9 @@ function chainedRelationHandlers(
   // assign a variable, it reads them from the record of the walk. It answers
   // `undefined` when the operands did not change; the operand that assigns did
   // run, so the relation is then kept over the values. A view of `listed` is
-  // not read again as written: its elements were awaited.
+  // not read again as written: its elements were awaited. An undecided relation
+  // over an operand of `listed` is kept over the values too, so that a handler
+  // that ran is not called again.
   const verdict = (
     ce: ComputeEngine,
     rawOps: ReadonlyArray<Expression>,
@@ -1418,14 +1436,15 @@ function chainedRelationHandlers(
     numericApproximation: boolean | undefined,
     listed: ReadonlyMap<number, Expression> = new Map()
   ): Expression | undefined =>
-    record === undefined
-      ? decide(ce, withListed(rawOps, listed), chain, numericApproximation)
-      : (decide(
-          ce,
-          withListed(record.operands, listed),
-          chain,
-          numericApproximation
-        ) ?? (Array.isArray(chain) ? ce._fn(op, chain) : undefined));
+    decide(
+      ce,
+      withListed(record?.operands ?? rawOps, listed),
+      chain,
+      numericApproximation
+    ) ??
+    ((record !== undefined || listed.size > 0) && Array.isArray(chain)
+      ? ce._fn(op, chain)
+      : undefined);
   return {
     evaluate: (rawOps, { engine: ce, numericApproximation }) => {
       const record = recordOperands(rawOps, numericApproximation);

@@ -13,6 +13,7 @@ import {
   exactScalarOperands,
   readsSameAgainTest,
 } from './exact-operand.js';
+import { hasExactSource } from './exact-argument-source.js';
 import {
   canWrite,
   EarlyListValues,
@@ -98,6 +99,8 @@ import {
 import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
+  awaitAsyncOnlyExactly,
+  awaitAsyncOnlyInComparison,
   hasAsyncOnlyApplication,
   isAsyncHostCollection,
   readsAsyncHostCollection,
@@ -11896,8 +11899,9 @@ export class BoxedFunction
       // lift goes in the cells as written. An impure one keeps its value,
       // because a cell would evaluate it again. A synchronous read of a cell
       // cannot evaluate an operator with only an `evaluateAsync` handler: a
-      // lift that holds one goes in the cells as its exact value, or keeps its
-      // value when the exact one still holds such an operator.
+      // lift that holds one goes in the cells as the number that records its
+      // exact form (`awaitAsyncOnlyExactly()`), or as its exact value, or keeps
+      // its value when the exact one still holds such an operator.
       if (
         isExactComparisonLift(options, this.operator) &&
         original.every((x) => isTransitivelyPure(x))
@@ -11905,6 +11909,7 @@ export class BoxedFunction
         tail = tail.map((x, i) => {
           if (isBroadcastableCollection(x)) return x;
           if (!hasAsyncOnlyApplication(original[i], true)) return original[i];
+          if (isNumber(x) && hasExactSource(x)) return x;
           const exact = original[i].evaluate();
           return hasAsyncOnlyApplication(exact, true) ? x : exact;
         });
@@ -13383,7 +13388,9 @@ export class BoxedFunction
           !def.scoped &&
           def.holdClass !== 'quote' &&
           liftsConditionalOperands(this.operator, def)
-            ? await awaitAsyncOnlyDescendants(tail, options)
+            ? isExactComparisonLift(options, this.operator)
+              ? await awaitAsyncOnlyInComparison(tail, operandOptions(options))
+              : await awaitAsyncOnlyDescendants(tail, options)
             : tail;
         const threaded = await runMaterializationAsync(
           this.engine,
@@ -16062,9 +16069,16 @@ async function evaluateBroadcastLiftsOnceAsync(
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   const ce = ops[0].engine;
   const early = earlyListValues(ops, roles, suppliesCells);
+  // The operands that the exact form of a comparison is read from
+  const written = [...ops];
+  const readsExactForm = isExactComparisonLift(options, operator);
   const evaluated = async (op: Expression, i: number): Promise<Expression> => {
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
+      if (readsExactForm) {
+        op = await awaitAsyncOnlyExactly(op, operandOptions(options));
+        written[i] = op;
+      }
       const value =
         exactExponent && i === 1
           ? await exactIntegerOperandAsync(op, options)
@@ -16118,8 +16132,7 @@ async function evaluateBroadcastLiftsOnceAsync(
         ops,
         (op) => !suppliesCells(op) || isRestriction(op)
       );
-    if (isExactComparisonLift(options, operator))
-      return exactComparisonOperands(lifted, ops);
+    if (readsExactForm) return exactComparisonOperands(lifted, written);
     return isExactProductLift(options, operator)
       ? withExactLiteralOperands(lifted, ops)
       : lifted;

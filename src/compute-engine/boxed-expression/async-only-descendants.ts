@@ -2,6 +2,8 @@ import { activeQuotationOperands } from './quotation-operands.js';
 import type { Expression, EvaluateOptions } from '../global-types.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
+import { exactSizeWithin } from './exact-size.js';
+import { isTransitivelyPure } from './transitive-purity.js';
 
 /**
  * Await the ASYNCHRONOUS-ONLY descendants of a lazy operator's held operands
@@ -45,43 +47,131 @@ export async function awaitAsyncOnlyDescendants(
   return result ?? ops;
 }
 
+/**
+ * The operand `op` of a comparison under `.N()`, with the exact value of each
+ * asynchronous-only application in place of the application.
+ *
+ * Where the floats of two operands cannot decide a comparison, it evaluates the
+ * operands again exactly and synchronously, which an asynchronous-only operator
+ * does not allow. The comparison uses the answer for its float and for its
+ * exact form, so a handler that gives a value runs once. A handler that gives
+ * none for the exact request is called again by the numeric evaluation.
+ *
+ * `op` itself is the answer when it has an effect: such an operand is not
+ * evaluated again. An application whose exact evaluation can take much longer
+ * than its approximation (`exactSizeWithin()`) stays in place. So does a chain
+ * such as `2 < 1 < f()`, unless `entersChains`: its evaluation stops before
+ * `f()`.
+ */
+export async function awaitAsyncOnlyExactly(
+  op: Expression,
+  options: Partial<EvaluateOptions> | undefined,
+  entersChains = false
+): Promise<Expression> {
+  const ce = op.engine;
+  if (!ce._hasAsyncOnlyOperator) return op;
+  return ce.withEvaluationContext(options, () =>
+    hasAsyncOnlyApplication(op) && isTransitivelyPure(op)
+      ? awaitAsyncOnlyIn(
+          op,
+          { ...options, numericApproximation: false },
+          {
+            accepts: (x) =>
+              ce.withEvaluationContext(options, () => exactSizeWithin(x)),
+            entersChains,
+          }
+        )
+      : op
+  );
+}
+
+/** `awaitAsyncOnlyDescendants()` for the operands of a comparison under
+ * `.N()`: the applications are awaited exactly where that is possible
+ * (`awaitAsyncOnlyExactly()`). Each operand is complete before the next one
+ * starts, because it can assign a variable that the next one reads. A chain
+ * does not stop early here, as in `awaitAsyncOnlyDescendants()`. */
+export async function awaitAsyncOnlyInComparison(
+  ops: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions> | undefined
+): Promise<Expression[]> {
+  const result: Expression[] = [];
+  for (const op of ops)
+    result.push(
+      await awaitAsyncOnlyIn(
+        await awaitAsyncOnlyExactly(op, options, true),
+        options
+      )
+    );
+  return result;
+}
+
+/** What a walk that awaits exact values evaluates. */
+interface ExactAwaiting {
+  /** False for an application that is left in place, not evaluated. */
+  accepts: (x: Expression) => boolean;
+  /** False when a chain of comparisons is left in place. */
+  entersChains: boolean;
+}
+
+/** The comparisons whose chains stop at the first pair that is false. */
+const CHAINED_RELATIONS: ReadonlySet<string> = new Set([
+  'ApproxEqual',
+  'NotApproxEqual',
+  'Equal',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+]);
+
 /** The operands with their asynchronous-only descendants awaited, or
  * `undefined` when none changed (no copy is made then). */
 async function awaitAsyncOnlyInEach(
   ops: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> | undefined
+  options: Partial<EvaluateOptions> | undefined,
+  exactly?: ExactAwaiting
 ): Promise<Expression[] | undefined> {
   let result: Expression[] | undefined;
   for (let i = 0; i < ops.length; i++) {
-    const awaited = await awaitAsyncOnlyIn(ops[i], options);
+    const awaited = await awaitAsyncOnlyIn(ops[i], options, exactly);
     if (awaited !== ops[i] && result === undefined) result = ops.slice(0, i);
     if (result !== undefined) result.push(awaited);
   }
   return result;
 }
 
+/** `x` with its asynchronous-only descendants awaited. */
 async function awaitAsyncOnlyIn(
   x: Expression,
-  options: Partial<EvaluateOptions> | undefined
+  options: Partial<EvaluateOptions> | undefined,
+  exactly?: ExactAwaiting
 ): Promise<Expression> {
   if (!isFunction(x)) return x;
+  const evaluated = () =>
+    exactly === undefined || exactly.accepts(x) ? x.evaluateAsync(options) : x;
   const reads = activeQuotationOperands(x);
   if (reads !== undefined) {
-    if (reads.unknownRules) return x.evaluateAsync(options);
+    if (reads.unknownRules) return evaluated();
     for (const arg of reads)
       if (containsAsyncOnly(arg, true, reads.predicates?.includes(arg)))
-        return x.evaluateAsync(options);
+        return evaluated();
     return x;
   }
+  if (
+    exactly?.entersChains === false &&
+    x.nops > 2 &&
+    CHAINED_RELATIONS.has(x.operator)
+  )
+    return x;
   const def = x.operatorDefinition;
   if (def !== undefined) {
     if (def.evaluateAsync !== undefined && def.evaluate === undefined)
-      return x.evaluateAsync(options);
+      return evaluated();
     if (def.selectsOperands)
-      return def.evaluateAsync !== undefined ? x.evaluateAsync(options) : x;
+      return def.evaluateAsync !== undefined ? evaluated() : x;
     if (def.scoped || def.holdClass === 'quote') return x;
   }
-  const ops = await awaitAsyncOnlyInEach(x.ops, options);
+  const ops = await awaitAsyncOnlyInEach(x.ops, options, exactly);
   if (ops === undefined) return x;
   // A value-safe rebuild: the values stand where the applications stood, as
   // they would after the handler evaluated the operand itself.

@@ -165,6 +165,16 @@
 
 ### Resolved Issues
 
+- **The numeric value of a comparison with a function that has only an
+  `evaluateAsync` handler is correct when the two sides are nearly equal** (CE-4727).
+  With `two` such a function that gives 2, the value of `[2] < two() + 10^(-30)`
+  with `evaluateAsync({ numericApproximation: true })` was `[False]` and is now
+  `[True]`, and `2 < two() + 10^(-30)`, which stayed as written, is now `True`.
+  In such a comparison, the handler receives exact arguments, except when their
+  exact value can take long to compute. A handler that gives no value then is
+  called again for the numeric value. Not fixed: a comparison with a function
+  whose body calls `two`, or with a `Sum` whose term calls it (CE-5279).
+
 - **Under `N()`, a statement of a recursive function reads the exact value of a
   parameter when a later operand assigns the parameter** (CE-4723), as under
   `evaluate()`. With `x = (25! - 1)/24!`, which is just below 25, and
