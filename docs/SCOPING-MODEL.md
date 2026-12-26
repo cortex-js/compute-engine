@@ -918,6 +918,17 @@ branch that is not decided is kept, and so is an operator over the call of a
 function literal that was not made (`holdsLiteralCall()`), because its variable
 cannot be told from a name of the function.
 
+The replacement alone gives no value where the closed form for a general index
+divides by zero: `sin(k*r)/k` is not the integral of `cos(k*r)` for `k = 0`. When
+the closed form of an `Integrate` has no finite value for the values of the
+indices, the locals and the program constants that it reads
+(`lacksValueAtConstants()`, `library/calculus.ts`), the integral is computed again
+with these values in the integrand, so `[integrate(cos(k*r), r) for k in 0..1]` is
+`[r, sin(r)]`. In every other case a coefficient is a symbol during the
+integration. A variable of the program stays a symbol in the result, and so does a
+name that is the variable of an operator around the integral: with a local
+`k = 0`, `D(integrate(exp(k*r), r), k)` is not the derivative of `r`.
+
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds
 them. `closeFormula()` (`function-utils.ts`) applies the same rule to these

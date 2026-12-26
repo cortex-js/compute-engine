@@ -2064,10 +2064,16 @@ function factorsOfVariables(
 }
 
 /**
- * `e` with each constant of the program replaced by its value. A constant
- * stays a symbol when its value has an effect, holds a free symbol or is a
- * function, when a value function of the host computes it or a constant that
- * it reads (the value of a formula does not call one), and when it is a
+ * `e` with each constant of the program replaced by its value, and also each
+ * loop index and each local of a function or of a block, whose name does not
+ * leave its scope. A parameter is replaced only by a number: a list that it
+ * holds is put in the result (`withParameterLists()`). A variable of the program
+ * stays a symbol, and so does an index or a local whose value is hidden, or has
+ * a part that is not finite.
+ *
+ * A constant stays a symbol when its value has an effect, holds a free symbol
+ * or is a function, when a value function of the host computes it or a constant
+ * that it reads (the value of a formula does not call one), and when it is a
  * constant of the library (`Pi`). The names `variables` are not constants:
  * they are the integration variables.
  */
@@ -2106,13 +2112,20 @@ function withConstantValues(
   ): Expression => {
     if (shadowed?.has(s.symbol)) return s;
     const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
-    if (def?.isConstant !== true || def._hasValueProvider) return s;
+    if (def === undefined || def._hasValueProvider) return s;
+    const isConstant = def.isConstant;
+    if (!isConstant && !readsActivationHalf(def)) return s;
     if (isLibraryConstant(s.symbol, def)) return s;
     if (!values.has(def)) {
       // The value can read another constant that is hidden, in the scope of
       // its declaration.
       const value = inFormulaCaller(() => {
+        // A hidden variable is the one of an operator around the integral:
+        // `D(∫ cos(k·r) dr, k)` differentiates in `k`.
+        if (!isConstant && valueIsHidden(def)) return undefined;
         const stored = def.storedValue;
+        if (stored && isFunctionLiteralParameter(def))
+          return isNumber(stored) ? stored : undefined;
         return stored &&
           !readsValueFunction(stored, new Set()) &&
           isTransitivelyPure(stored)
@@ -2123,12 +2136,38 @@ function withConstantValues(
         value !== undefined &&
         value.isValid &&
         !isFunction(value, 'Function') &&
-        value.freeVariables.length === 0;
+        value.freeVariables.length === 0 &&
+        (isConstant || !hasPartWithoutValue(value));
       values.set(def, usable ? value : undefined);
     }
     return values.get(def) ?? s;
   };
   return rewriteWithBinders(e, visit, variables);
+}
+
+/**
+ * The integrand `e` with the value of each product with the factor 0 whose
+ * value is 0. The integrator reads `0r` as a linear argument and divides by its
+ * coefficient, so the integral of `r·sin(0r)` would be `NaN`. The number put in
+ * place of an index or of a constant makes such a product.
+ */
+function withoutZeroProducts(e: Expression): Expression {
+  const hasZeroFactor = (x: Expression): boolean =>
+    isFunction(x, 'Multiply') && x.ops.some((op) => op.isSame(0));
+  if (!e.getSubexpressions('Multiply').some(hasZeroFactor)) return e;
+  return rewriteWithBinders(
+    e,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app) => {
+      if (!hasZeroFactor(app) || !isTransitivelyPure(app)) return undefined;
+      // The value and not `ce.Zero`: the zero of `0.0·r` is not exact.
+      const value = app.evaluate();
+      return value.isSame(0) ? value : undefined;
+    }
+  );
 }
 
 /** True when a part of the evaluated expression `e` has no finite value:
@@ -2151,10 +2190,10 @@ function hasPartWithoutValue(e: Expression): boolean {
 
 /**
  * True when `value`, the integral of a formula that keeps the names of the
- * constants of the program, has no finite value for the values of these
- * constants. The antiderivative of `x^c` is `x^(c + 1)/(c + 1)`, which is not
- * the one of `x^(-1)`, so with `const c = -1` the closed form is not the
- * integral.
+ * constants of the program, of the loop indices and of the locals, has no finite
+ * value for their values (`withConstantValues()`). The antiderivative of `x^c`
+ * is `x^(c + 1)/(c + 1)`, which is not the one of `x^(-1)`, so with
+ * `const c = -1` the closed form is not the integral.
  *
  * The value is computed in exact arithmetic first: with `const c = 1/3`,
  * `1 - 3c` is zero, and its approximation can be a small number. `variables`
@@ -2235,9 +2274,10 @@ function withValueAtConstants(
  * whole list of `p` in each element.
  *
  * When the closed form has no value for the values of the constants of the
- * program (`lacksValueAtConstants()`), the integral is computed again with
- * these values in the integrand: with `const c = -1`, `∫₁² x^c dx` is
- * `ln(2)`. */
+ * program, of the loop indices and of the locals (`lacksValueAtConstants()`),
+ * the integral is computed again with these values in the integrand: with
+ * `const c = -1`, `∫₁² x^c dx` is `ln(2)`, and the integral of `cos(k·r)` is
+ * `r` for the index `k = 0`, not `sin(0r)/0`. */
 function withSymbolicIntegrand(
   ops: readonly Expression[],
   numeric: boolean | undefined,
@@ -2250,6 +2290,8 @@ function withSymbolicIntegrand(
   const limits = ops.slice(1);
   const perElement = integrateLongLists(ce, ops, numeric ?? false);
   if (perElement !== undefined) return perElement ?? undefined;
+  const integral = ([formula, ...rest]: readonly Expression[]) =>
+    integrate([withoutZeroProducts(formula), ...rest]);
   const run = (
     prepared: readonly Expression[],
     hidden?: Iterable<string>,
@@ -2264,7 +2306,7 @@ function withSymbolicIntegrand(
         ce,
         hidden!,
         () => {
-          const result = integrate(args);
+          const result = integral(args);
           return result && expression?.localScope
             ? rebindVariablesOfResult(ce, result, [
                 ...(indefiniteIntegralVariables(expression) ?? []),
@@ -2273,7 +2315,7 @@ function withSymbolicIntegrand(
         },
         'formula'
       );
-    let value = hidden ? compute(prepared) : integrate(prepared);
+    let value = hidden ? compute(prepared) : integral(prepared);
     if (hidden && value) {
       const variables = new Set(
         prepared

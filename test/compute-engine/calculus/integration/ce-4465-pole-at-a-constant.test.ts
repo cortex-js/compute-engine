@@ -904,3 +904,101 @@ describe('CE-4829: A FORMULA THAT HOLDS THE NAME OF THE VARIABLE', () => {
     ).toBe('+oo');
   });
 });
+
+/** The same rule for a loop index and for a local: their names do not leave
+ * their scope, so the closed form is read at their values. */
+describe('CE-4619: A CLOSED FORM WITH NO VALUE AT A LOOP INDEX OR A LOCAL', () => {
+  test.each([
+    // The witnesses of CE-4619, as written.
+    ['[integrate(cos(k*r), r) for k in 0..1]', '[r,sin(r)]'],
+    ['[integrate(exp(k*r), r) for k in 0..1]', '[r,e^r]'],
+    ['function f() { let k = 0; integrate(cos(k*r), r) }\nf()', 'r'],
+    ['function a(k) { integrate(cos(k*r), r) }\na(0)', 'r'],
+    [
+      '[integrate(sin(r)^k, r) for k in 1..2]',
+      '[-cos(r),1/2 * r - 1/4 * sin(2r)]',
+    ],
+    [
+      '[integrate(tan(r)^k, r) for k in 1..3]',
+      '[ln(|sec(r)|),-r + tan(r),1/2 * tan(r)^2 - ln(|sec(r)|)]',
+    ],
+    // The integral is a part of the element, or has bounds.
+    ['[2*integrate(cos(k*r), r) + 1 for k in 0..1]', '[2r + 1,2sin(r) + 1]'],
+    ['[integrate(cos(k*r), (r, 0, 1)) for k in 0..1]', '[1,sin(1)]'],
+    ['[integrate(r^k, r) for k in -1..1]', '[ln(|r|),r,1/2 * r^2]'],
+    ['[integrate(r^k, (r, 1, 2)) for k in -1..1]', '[ln(2),1,3/2]'],
+    ['[integrate(1/(r^2 + k), r) for k in 0..1]', '[-1 / r,arctan(r)]'],
+    [
+      '[integrate([cos(k*r), r^k], r) for k in 0..1]',
+      '[[r,r],[sin(r),1/2 * r^2]]',
+    ],
+    // Each element has its own value, in every order.
+    ['[integrate(cos(k*r), r) for k in [0, 1, 0]]', '[r,sin(r),r]'],
+    // The integration variable or the index is also a variable of the program.
+    ['let r = 3\n[integrate(cos(k*r), r) for k in 0..1]', '[r,sin(r)]'],
+    ['let k = 5\n[integrate(cos(k*r), r) for k in 0..1]', '[r,sin(r)]'],
+    // A local that holds a list, that is computed, or that changes later.
+    [
+      'function f() { let v = [0, 1]; integrate(cos(v*r), r) }\nf()',
+      '[r,sin(r)]',
+    ],
+    ['function f(n) { let k = n - 1; integrate(cos(k*r), r) }\nf(1)', 'r'],
+    [
+      'function f() { let k = 0; let s = integrate(cos(k*r), r); k = 2; s }\nf()',
+      'r',
+    ],
+    ['function f() { let k = 0; z => integrate(cos(k*r), r) }\nf()(1)', 'r'],
+    // The value of the index makes a product by zero in the integrand.
+    ['[integrate(r*sin(k*r), r) for k in 0..1]', '[0,-r * cos(r) + sin(r)]'],
+    ['[integrate((k*r + 1)^2, r) for k in 0..1]', '[r,1/3 * (r + 1)^3]'],
+  ])('%s', (source, expected) => {
+    expect(run(source).toString()).toBe(expected);
+  });
+
+  test.each([
+    ['integrate(r*sin(0*r), r)', '0'],
+    ['integrate((0*r + 1)^2, r)', 'r'],
+    ['const c = 0\nintegrate(r*sin(c*r), r)', '0'],
+  ])('a product by zero in the integrand: %s', (source, expected) => {
+    expect(run(source).toString()).toBe(expected);
+  });
+
+  test('a product by an inexact zero stays inexact', () => {
+    const integral = (zero: number | object) => {
+      const ce = new ComputeEngine();
+      const product = ['Multiply', zero, 'r'];
+      return ce
+        .box(['Integrate', ['Add', product, 'a'], ['Limits', 'r', 0, 1]] as any)
+        .subs({ a: 1 })
+        .evaluate();
+    };
+    expect(integral(0).isExact).toBe(true);
+    expect(integral({ num: '0.0' }).isExact).toBe(false);
+  });
+
+  test('a variable of the program keeps its name', () => {
+    expect(run('let k = 0\nintegrate(cos(k*r), r)').toString()).toBe(
+      'sin(k * r) / k'
+    );
+  });
+
+  test('the variable of an operator around the integral is not replaced', () => {
+    // With 0 in place of `k`, the derivative of `r` would be 0. The value is
+    // `r^2 / 2`, which the closed form does not give.
+    const e = run(
+      'function f() { let k = 0; D(integrate(exp(k*r), r), k) }\nf()'
+    );
+    expect(e.toString()).not.toBe('0');
+    expect(
+      run(
+        'function f() { let k = 0; limit(integrate(exp(k*r), (r, 0, 1)), k, 1) }\nf()'
+      ).N().re
+    ).toBeCloseTo(Math.E - 1, 12);
+  });
+
+  test('an index with no finite value is not put in the integrand', () => {
+    expect(run('[integrate(k*r, r) for k in [NaN, 1]]').toString()).toBe(
+      '[NaN,1/2 * r^2]'
+    );
+  });
+});

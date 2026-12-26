@@ -887,6 +887,18 @@
   declares, that has a random value, that contains another block with a local
   variable, or whose value is a very large expression.
 
+- **An integral that reads a loop index or a local variable has a value where its
+  general formula divides by zero** (CE-4619). `[integrate(cos(k*r), r) for k in
+  0..1]` was `[NaN,sin(r)]` and is now `[r,sin(r)]`, and
+  `[integrate(r^k, (r, 1, 2)) for k in -1..1]` was `[NaN,1,3/2]` and is now
+  `[ln(2),1,3/2]`. With `function f() { let k = 0; integrate(cos(k*r), r) }`,
+  `f()` was `NaN` and is now `r`. A variable of the program, outside a loop and
+  a function, still keeps its name in the result.
+
+- **The integral of a formula with a product by zero is computed**.
+  `integrate(r*sin(0*r), r)` was `NaN` and is now `0`, and
+  `integrate((0*r + 1)^2, r)` was not evaluated and is now `r`.
+
 - **An integral that reads a constant of the program has a value when the closed
   form with the name of the constant has none** (CE-4627). With `const c = -1`,
   `Integrate(x^c, Limits(x, 1, 2))` gave `-1 / (1 + c) + 2^(1 + c) / (1 + c)`,
