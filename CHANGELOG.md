@@ -106,6 +106,15 @@
 
 ### Resolved Issues
 
+- **A product of two calls of a host function keeps its order when the function
+  can give a matrix for a number** (CE-4709). With `f` declared
+  `(broadcastable<real>) -> any`, `f(1)` the matrix `[[1, 2], [3, 4]]` and `f(2)`
+  the matrix `[[0, 1], [1, 1]]`, `f(2) * f(1)` was `[[2,3],[4,7]]`, the value of
+  `f(1) * f(2)`, and is now `[[3,4],[4,6]]`. `simplify()` of
+  `(2x + 2f(1)) / (x + f(1))` was `2`, and now keeps the quotient, whose value is
+  `[[2,2],[2,2]]`. Calls of a function with a scalar result, such as
+  `(broadcastable<real>) -> real`, are still sorted.
+
 - **A set written with a condition is right when its variable has the name of a
   constant (`i`, `e`)** (CE-4705). `\{i^2 \mid i \in \{1,2,3\}\}` was a set
   that contains `-1` and is now `{1, 4, 9}`. The length of

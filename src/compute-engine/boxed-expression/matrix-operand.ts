@@ -1,8 +1,13 @@
 import type { Expression } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
+import { readTypeVariablesAsBounds } from '../../common/type/instantiate.js';
 import { isSubtype } from '../../common/type/subtype.js';
-import { functionResult, resolveTypeAlias } from '../../common/type/utils.js';
+import {
+  functionResult,
+  resolveTypeAlias,
+  signatureArms,
+} from '../../common/type/utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isFunctionLiteralParameter } from './function-literal.js';
@@ -178,13 +183,34 @@ function typeMayHoldMatrixIn(
     const depths = walked.get(x) ?? 0;
     if ((depths & bit) !== 0) return false;
     walked.set(x, depths | bit);
-    return x.ops.some((op) => typeMayHoldMatrixIn(op, depth + 1, walked));
+    if (x.ops.some((op) => typeMayHoldMatrixIn(op, depth + 1, walked)))
+      return true;
+    // The value of a library operator for scalars is a scalar. A function that
+    // the host declares with `broadcastable` parameters can give a matrix for
+    // one scalar, so the type of its call is read too. A declared result that
+    // is a scalar is not: with `f: (broadcastable<real>) -> real` and `g` not
+    // declared, `f(g(x))` is typed `broadcastable<real>`, but it is a matrix
+    // only if `g(x)` is.
+    if (isLibraryOperator(x) || hasScalarDeclaredResult(x)) return false;
   }
   const t = x.type.type;
   if (t === 'unknown') return isFixedUnknownSymbol(x);
   if (resolveTypeAlias(t) === 'expression') return isFunctionParameterSymbol(x);
   if (!mayBeTensorProductOperand(x)) return false;
   return mayHoldNumericArray(t, 2, 0);
+}
+
+/** Do all the signatures of the function that `x` calls declare a result
+ * that is not a collection? */
+function hasScalarDeclaredResult(x: Expression): boolean {
+  const signature = x.operatorDefinition?.signature.type;
+  if (signature === undefined) return false;
+  // `BoxedType` does not accept a result that is a type variable (`T`).
+  const arms = signatureArms(readTypeVariablesAsBounds(signature));
+  return (
+    arms !== undefined &&
+    arms.every((arm) => new BoxedType(arm.result).facts.collection === false)
+  );
 }
 
 /** Is `x` a parameter of a function literal: one being boxed (it has a
@@ -543,8 +569,13 @@ function mayHoldNumericArray(t: Type, rank: number, depth: number): boolean {
     case 'indexed_collection':
       return rank > 0 && next(r.elements, rank - 1);
     case 'broadcastable':
-      // `broadcastable<T>` is `T` or a tensor of `T` cells of any rank.
-      return next(r.elements, 0) || next(r.elements, rank);
+      // `broadcastable<T>` is `T` or a tensor of `T` cells of any rank. When
+      // `T` is a list of numbers, a list of `T` is a matrix.
+      return (
+        next(r.elements, 0) ||
+        next(r.elements, rank) ||
+        (rank > 1 && next(r.elements, rank - 1))
+      );
     default:
       // A tuple, a set, a record, a dictionary, a function.
       return false;

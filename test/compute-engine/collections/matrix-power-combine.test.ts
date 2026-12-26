@@ -386,6 +386,22 @@ describe('QUOTIENT BY AN OPERAND THAT CAN BE A MATRIX (CE-4317)', () => {
     expect(str(ce.box(input as any).simplify())).toBe(kept);
   });
 
+  test('a factor with a call of a host function is not cancelled (CE-4709)', () => {
+    const ce = matrixFunctions('(broadcastable<real>) -> any');
+    ce.declare('x', 'number');
+    const f1 = ['f', 1];
+    const q = [
+      'Divide',
+      ['Add', ['Multiply', 2, 'x'], ['Multiply', 2, f1]],
+      ['Add', 'x', f1],
+    ];
+    const simplified = ce.box(q as any).simplify();
+    expect(str(simplified)).toBe('(2(x + f(1))) / (x + f(1))');
+    ce.assign('x', 5);
+    expect(str(simplified.evaluate())).toBe('[[2,2],[2,2]]');
+    expect(str(ce.box(q as any).evaluate())).toBe('[[2,2],[2,2]]');
+  });
+
   test('a scalar factor of a denominator that can be a matrix is cancelled', () => {
     const ce = new ComputeEngine();
     ce.declare('Y', 'any');
@@ -412,6 +428,75 @@ describe('QUOTIENT BY AN OPERAND THAT CAN BE A MATRIX (CE-4317)', () => {
     expect(cancel(['Divide', x1, ['Multiply', 'Y', 'Z', x2]])).toBe(
       '1 / (x * Y * Z - Y * Z)'
     );
+  });
+});
+
+/** An engine with a host function `f` whose value for one number is a matrix. */
+function matrixFunctions(signature: string): ComputeEngine {
+  const ce = new ComputeEngine();
+  const M = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const N = ['List', ['List', 0, 1], ['List', 1, 1]];
+  ce.declare('f', {
+    signature,
+    evaluate: ([n], { engine }) => engine.box((n.isSame(1) ? M : N) as any),
+  });
+  return ce;
+}
+
+describe('PRODUCT OF CALLS OF A HOST FUNCTION WITH A BROADCASTABLE PARAMETER (CE-4709)', () => {
+  test.each([
+    'any',
+    'value',
+    'list',
+    'matrix',
+    'list<list<number>>',
+    'number | matrix',
+    'broadcastable<real>',
+    'broadcastable<list<integer>>',
+  ])('a declared result %s keeps the written order', (result) => {
+    const ce = matrixFunctions(`(broadcastable<real>) -> ${result}`);
+    const product = (a: number, b: number) =>
+      str(ce.box(['Multiply', ['f', a], ['f', b]]).evaluate());
+    expect(product(2, 1)).toBe('[[3,4],[4,6]]');
+    expect(product(1, 2)).toBe('[[2,3],[4,7]]');
+  });
+
+  test('a result with a type variable keeps the written order', () => {
+    const ce = matrixFunctions(
+      '(broadcastable<T>) -> list<list<T>> where T: number'
+    );
+    expect(str(ce.box(['Multiply', ['f', 2], ['f', 1]]).evaluate())).toBe(
+      '[[3,4],[4,6]]'
+    );
+  });
+
+  test('a list result mapped over a list keeps the written order', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', {
+      signature: '(broadcastable<real>) -> list<number>',
+      evaluate: ([n], { engine }) =>
+        engine.box(['List', n, ['Add', n, 1]]).evaluate(),
+    });
+    const [a, b] = [
+      ['f', ['List', 3, 5]],
+      ['f', ['List', 1, 2]],
+    ];
+    // [[3,4],[5,6]] · [[1,2],[2,3]]
+    expect(str(ce.box(['Multiply', a, b] as any).evaluate())).toBe(
+      '[[11,18],[17,28]]'
+    );
+  });
+
+  test.each([
+    '(broadcastable<real>) -> real',
+    '(broadcastable<T>) -> T where T: number',
+  ])('calls with a scalar result are sorted: %s', (signature) => {
+    const ce = new ComputeEngine();
+    ce.declare('f', { signature, evaluate: () => undefined });
+    const product = (a: unknown, b: unknown) =>
+      str(ce.box(['Multiply', ['f', a], ['f', b]] as any));
+    expect(product(2, 1)).toBe('f(1) * f(2)');
+    expect(product(['g', 2], ['g', 1])).toBe('f(g(1)) * f(g(2))');
   });
 });
 
