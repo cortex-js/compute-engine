@@ -92,7 +92,7 @@ import {
   orderAnswer,
 } from './kind-compare.js';
 import { engineHasKindValues } from './value-kinds.js';
-import { isTransitivelyPure } from './transitive-purity.js';
+import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isMergeable } from './effects-of.js';
 import { isSameValue, sameBoundTypeTexts } from './same-value.js';
 import { collectionKindUnknown, producesSet } from './listed-element.js';
@@ -1548,23 +1548,57 @@ function eqImpl(
   if (!withinTolerance) a = exactValueOfExpression(a) ?? a;
   // `aWritten` and `bWritten` are the operands for the assumptions database
   // below. `aExact` and `bExact` are the operands before `.N()`, with an
-  // integral replaced by its exact value (`operandForComparison()`).
+  // integral replaced by its exact value (`operandForComparison()`) and an
+  // impure operand replaced by its value.
   const aWritten = a;
+  const bCanonical =
+    typeof inputB === 'number'
+      ? undefined
+      : inputB.isCanonical
+        ? inputB
+        : inputB.canonical;
+  // The `.N()` value of an impure operand does not show whether it is exact: 1
+  // is the value of `Floor(h(1))` and the rounded value of `h(1) · tanh(60)`.
+  // The operand cannot be evaluated again to know it, so it is evaluated
+  // exactly at the start, as the operators `Less` and `Equal` do. The cost is
+  // the exact evaluation of a long sum in the operand. An `a` that the
+  // evaluation of `b` can change is evaluated before it too.
+  const isEvaluatedFirst = (x: Expression) =>
+    !withinTolerance && isImpureOperand(x) && x.unknowns.length === 0;
+  const isImpureA = isEvaluatedFirst(a);
+  const isImpureB = bCanonical !== undefined && isEvaluatedFirst(bCanonical);
+  if (
+    isImpureA ||
+    (isImpureB && a.unknowns.length === 0 && canChangeValue(bCanonical!, a))
+  )
+    a = a.evaluate();
   const state = a.engine._semanticVersion;
   const { exact, value: aValue } = operandForComparison(a);
   // The number that a symbol holds is read before `inputB` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
-  const aExact = heldNumber(exact) ?? exact;
+  // An impure operand is kept as written when its value is complex: two exact
+  // complex operands are compared within the engine tolerance
+  // (`equalValues()`), and the value of an impure call is compared with no
+  // tolerance.
+  const aExact =
+    isImpureA && isComplexNumber(exact)
+      ? aWritten
+      : (heldNumber(exact) ?? exact);
   a = aValue;
   let b: Expression;
   let bWritten: Expression;
   let bExact: Expression;
-  if (typeof inputB === 'number') b = bExact = bWritten = a.engine.expr(inputB);
+  if (bCanonical === undefined) b = bExact = bWritten = a.engine.expr(inputB);
   else {
-    bExact = inputB.isCanonical ? inputB : inputB.canonical;
-    if (!withinTolerance) bExact = exactValueOfExpression(bExact) ?? bExact;
-    bWritten = bExact;
-    ({ exact: bExact, value: b } = operandForComparison(bExact));
+    // The value of `b` is read after the evaluation of `a`, which can assign a
+    // variable of `b`
+    bWritten = withinTolerance
+      ? bCanonical
+      : (exactValueOfExpression(bCanonical) ?? bCanonical);
+    ({ exact: bExact, value: b } = operandForComparison(
+      isImpureB ? bCanonical.evaluate() : bWritten
+    ));
+    if (isImpureB && isComplexNumber(bExact)) bExact = bWritten;
   }
 
   const numbers = withNumbersOfImpureOperands(aExact, bExact, a, b, state);
@@ -2330,10 +2364,16 @@ export function cmp(
   if (typeof b === 'number' && Number.isInteger(b) && !Number.isSafeInteger(b))
     b = a.engine.number(b);
   // With no tolerance, an expression over symbols with exact values is
-  // compared by its exact value (`exactValueOfExpression()`).
+  // compared by its exact value (`exactValueOfExpression()`). A `b` that the
+  // evaluation of an impure `a` can change is read after it (`orderByValue()`).
   if (tolerance === undefined) {
     a = exactValueOfExpression(a) ?? a;
-    if (typeof b !== 'number') b = exactValueOfExpression(b) ?? b;
+    if (
+      typeof b !== 'number' &&
+      isFunction(b) &&
+      !(isImpureOperand(a) && canChangeValue(a, b))
+    )
+      b = exactValueOfExpression(b) ?? b;
   }
   // A pair with a value of a value kind whose kind type declares `compare`
   // is ordered by the hooks (`kindCompare()`); a pair that the hooks do not
@@ -2399,6 +2439,14 @@ export function cmp(
     (isExactOperand(a) && isExactOperand(b) ? a.engine.tolerance : 0);
   const c = cmpWithTolerance(a, b, within, strict);
   if (c === undefined && !strict) {
+    // `orderByValue()` compared the values of an impure operand of a call: it
+    // is not evaluated again.
+    if (
+      tolerance === undefined &&
+      (isFunction(a) || (typeof b !== 'number' && isFunction(b))) &&
+      (isImpureOperand(a) || (typeof b !== 'number' && isImpureOperand(b)))
+    )
+      return undefined;
     // The `.N()` value of an integral is a measurement, which the rules
     // above do not order: its exact value or its estimate is compared.
     const x = withoutQuadrature(a);
@@ -3815,7 +3863,7 @@ function orderByValue(
   b: Expression,
   tolerance: number,
   strict: boolean
-): '<' | '=' | '>' | undefined {
+): '<' | '=' | '>' | '>=' | '<=' | undefined {
   // Fast order: when the machine value of each operand is correctly rounded
   // and the two are far apart, the machine order is the exact order. This
   // holds for a real number literal, `π`, `e`, and a symbol whose value is a
@@ -3916,14 +3964,49 @@ function orderByValue(
   // The number that the symbol `a` holds is read before `b` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
   a = heldNumber(a) ?? a;
-  const state = a.engine._semanticVersion;
-  const aN = a.N();
-  const bN = b.N();
-  if (!isNumber(aN) || !isNumber(bN)) return undefined;
-  if (aN.isNaN === true || bN.isNaN === true) return undefined;
   // Only `cmp()` with no tolerance argument gives a `tolerance` of 0 without
   // `strict`.
-  if (!strict && tolerance === 0) {
+  const comparesExactly = !strict && tolerance === 0;
+  // An impure operand is evaluated exactly at the start, and so is an `a` that
+  // the evaluation of `b` can change: see `eqImpl()`.
+  const isImpureA = comparesExactly && isImpureOperand(a);
+  const isImpureB = comparesExactly && isImpureOperand(b);
+  if (isImpureA || (isImpureB && canChangeValue(b, a))) a = a.evaluate();
+  const state = a.engine._semanticVersion;
+  let aN = a.N();
+  if (isImpureA || isImpureB) {
+    if (isImpureB) b = b.evaluate();
+    // The two values are compared as two operands given to `cmp()`. An operand
+    // that is still impure (a host function that has a value only under
+    // `.N()`) is not evaluated again, and nor is an `a` that can have another
+    // value after the evaluation of `b`.
+    if (
+      !isImpureOperand(a) &&
+      !isImpureOperand(b) &&
+      (a.engine._semanticVersion === state || hasFixedValue(a))
+    )
+      return cmp(a, b);
+  }
+  let bN = b.N();
+  if (isImpureA || isImpureB) {
+    // The values already computed are compared, and no operand is evaluated
+    // again, except a pure one whose `.N()` value is a measurement, which has no
+    // order (the estimate of an integral).
+    const numberOf = (x: Expression, value: Expression) => {
+      const y = isNumber(value) ? x : withoutQuadrature(x);
+      return y === x ? value : y.N();
+    };
+    aN = numberOf(a, aN);
+    bN = numberOf(b, bN);
+    if (!isNumber(aN) || !isNumber(bN))
+      return isImpureOperand(aN) || isImpureOperand(bN)
+        ? undefined
+        : cmp(aN, bN);
+    diff0 = aN.sub(bN);
+  }
+  if (!isNumber(aN) || !isNumber(bN)) return undefined;
+  if (aN.isNaN === true || bN.isNaN === true) return undefined;
+  if (comparesExactly) {
     const numbers = withNumbersOfImpureOperands(a, b, aN, bN, state);
     if (numbers !== undefined) {
       const order = cmp(numbers[0], numbers[1]);
@@ -4879,6 +4962,53 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
   return exactRealValueOf(x);
 }
 
+/** True when `x` is a number literal that is not real. */
+function isComplexNumber(x: Expression): boolean {
+  return isNumber(x) && x.isComplex === true;
+}
+
+/** True when a second evaluation of the operand `x` can have another effect or
+ *  give another value. */
+function isImpureOperand(x: Expression): boolean {
+  return (isFunction(x) || isSymbol(x)) && !isTransitivelyPure(x);
+}
+
+/**
+ * True when the evaluation of `b` can change the value of `a`: `b` can write a
+ * variable (`Random()` cannot), and `a` can read one.
+ */
+function canChangeValue(b: Expression, a: Expression): boolean {
+  return !writesNoVariable(b) && !hasFixedValue(a);
+}
+
+/**
+ * True when no assignment can change the value of `x`: its symbols are
+ * constants and bound names (the index of a sum), and it calls only library
+ * operators, because the body of another function can read a variable. `seen`
+ * holds the calls that the walk accepted with no enclosing binder.
+ */
+function hasFixedValue(
+  x: Expression,
+  bound?: BinderMap,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isNumber(x) || isString(x)) return true;
+  if (isSymbol(x)) {
+    if (isBoundHere(bound?.get(x.symbol), x.valueDefinition)) return true;
+    if (!x.isConstant) return false;
+    // A constant can hold an expression that reads a variable
+    const value = x.value;
+    return value === undefined || hasFixedValue(value, undefined, seen);
+  }
+  if (!isFunction(x)) return false;
+  if (seen.has(x)) return true;
+  if (!isLibraryOperator(x)) return false;
+  const inner = extendBinders(bound, boundVariableBindings(x));
+  if (!x.ops.every((op) => hasFixedValue(op, inner, seen))) return false;
+  if (bound === undefined) seen.add(x);
+  return true;
+}
+
 /**
  * The operands `a` and `b`, with each one that is not pure replaced by its
  * numeric value, `x` or `y` (from `.N()`). `undefined` when a value is not a
@@ -4891,6 +5021,10 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
  * exact number 1 is compared with `√(1 + 10⁻³⁰)` as the number 1 is. The value
  * of another impure expression can be a rounding, also when it is an integer
  * (`h(1) · tanh(60)` is 1), so it does not show that the value is exact.
+ *
+ * The callers evaluate an impure operand first, so an operand is still impure
+ * here only when its evaluation gives a call again: a host function that has a
+ * value only under `.N()`.
  *
  * `state` is the `_semanticVersion` of the engine before the evaluation of `a`
  * and `b`. When an evaluation changed it, a variable can have another value
@@ -5014,7 +5148,8 @@ const activeNearPairs: [Expression, Expression][] = [];
  * evaluated forms with different values are ordered.
  *
  * When `x` and `y` are equal, the methods answer "equal" with no evaluation,
- * so that `a` is always equal to `a.N()`. The operators can then give another
+ * so that a pure `a` is always equal to `a.N()` (an impure one is compared by
+ * its evaluated form, as the operators do). The operators can then give another
  * answer when an evaluation rounds in another order than `.N()`: at 60
  * digits, with `t := 1/3`, `0.1 · 2 · √7 · t` and `0.2 · √7 · t` have one
  * `.N()` value, but evaluate to two floats.

@@ -976,7 +976,91 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(y.isEqual(h)).toBe(false);
   });
 
-  test('the comparison of an impure call does not evaluate its operand exactly (CE-4347)', () => {
+  test('Floor(h(1)) with an impure h that returns 1 is less than Sqrt(1 + 10^-30), not equal to it (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: () => ce.number(1),
+    });
+    const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+    const x = ce.box(['Floor', ['h', 1]]);
+    expect([x.isLess(y), x.isEqual(y), x.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 21, 40] as const)(
+    'an expression that holds an impure call is compared by its exact value, with one call, at precision %s (CE-4685)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      let calls = 0;
+      ce.declare('h', {
+        signature: '(number) -> number',
+        pure: false,
+        evaluate: () => {
+          calls += 1;
+          return ce.One;
+        },
+      });
+      ce.assign('n', 4);
+      ce.assign('f', ce.box(['Function', ['h', 'x'], 'x']));
+      ce.declare('held', { value: ce.box(['Floor', ['h', 1]]) });
+      const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+      for (const x of [
+        ce.box(['Floor', ['h', 1]]),
+        ce.box(['f', 1]),
+        ce.box(['h', ['Add', 'n', 1]]),
+        ce.box('held'),
+      ]) {
+        calls = 0;
+        expect([x.isLess(y), x.isEqual(y), x.isGreater(y)]).toEqual([
+          true,
+          false,
+          false,
+        ]);
+        expect([y.isLess(x), y.isEqual(x), y.isGreater(x)]).toEqual([
+          false,
+          false,
+          true,
+        ]);
+        expect(calls).toBe(6);
+      }
+    }
+  );
+
+  test('an expression with a variable is compared exactly with an impure call that assigns another variable (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('k', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        ce.assign('count', calls);
+        return ce.One;
+      },
+    });
+    ce.assign('v', ce.number([10n ** 30n + 1n, 10n ** 30n]));
+    const y = ce.box(['Add', 'v', ['Floor', 0.5]]);
+    const k = ce.box(['k']);
+    expect([k.isLess(y), k.isEqual(y), k.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([y.isLess(k), y.isEqual(k), y.isGreater(k)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(calls).toBe(6);
+  });
+
+  test('a pure expression is not evaluated exactly beside an impure operand that cannot change it (CE-4685)', () => {
     const ce = new ComputeEngine();
     let exactCalls = 0;
     ce.declare('slow', {
@@ -986,20 +1070,168 @@ describe('EXACT COMPARISON METHODS', () => {
         return ce.number(5);
       },
     });
-    ce.declare('h', {
-      signature: '(number) -> number',
-      pure: false,
-      evaluate: () => ce.One,
-    });
-    const h = ce.box(['h', ['slow']]);
-    const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+    const slow = ce.box(['slow']);
+    const random = ce.box(['Random']);
     exactCalls = 0;
-    for (const x of [ce.number(3), y]) {
-      h.isLess(x);
-      h.isEqual(x);
-      x.isGreater(h);
-    }
+    expect(slow.isLess(random)).toBe(false);
+    expect(slow.isEqual(random)).toBe(false);
+    expect(random.isLess(slow)).toBe(true);
     expect(exactCalls).toBe(0);
+  });
+
+  test('two impure operands whose values have a weak order keep it (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    const host = (name: string, lo: number, hi: number) => {
+      ce.declare(name, {
+        signature: '() -> any',
+        pure: false,
+        evaluate: () => {
+          calls += 1;
+          return ce.box(['Enclosure', lo, hi]).evaluate();
+        },
+      });
+      return ce.box([name]);
+    };
+    const a = host('low', 0, 1);
+    const b = host('high', 1, 2);
+    expect(a.isLessEqual(b)).toBe(true);
+    expect(a.isGreater(b)).toBe(false);
+    expect(a.isLess(b)).toBeUndefined();
+    expect(b.isGreaterEqual(a)).toBe(true);
+    expect(b.isLess(a)).toBe(false);
+    expect(calls).toBe(10);
+  });
+
+  test('an impure call whose value has no order is called once (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('z', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.I;
+      },
+    });
+    const z = ce.box(['z']);
+    const sine = ce.box(['Sin', 1]);
+    expect(z.isLess(sine)).toBeUndefined();
+    expect(sine.isGreater(z)).toBeUndefined();
+    expect(calls).toBe(2);
+  });
+
+  test('an impure function that has no order or only a weak one under N() is called two times (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    const host = (name: string, value: Expression | undefined) => {
+      ce.declare(name, {
+        signature: '() -> any',
+        pure: false,
+        evaluate: (_ops, { numericApproximation }) => {
+          calls += 1;
+          return numericApproximation ? value : undefined;
+        },
+      });
+      return ce.box([name]);
+    };
+    const low = host('low', ce.box(['Enclosure', 0, 1]).evaluate());
+    const high = host('high', ce.box(['Enclosure', 1, 2]).evaluate());
+    expect(low.isLessEqual(high)).toBe(true);
+    expect(high.isLess(low)).toBe(false);
+    expect(calls).toBe(8);
+    const sine = ce.box(['Sin', 1]);
+    for (const x of [host('i', ce.I), host('none', undefined)]) {
+      calls = 0;
+      expect(x.isLess(sine)).toBeUndefined();
+      expect(sine.isLess(x)).toBeUndefined();
+      expect(x.isLess(1)).toBeUndefined();
+      expect(calls).toBeLessThanOrEqual(6);
+    }
+  });
+
+  test('a constant that holds an expression is read before an impure call assigns its variable (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    ce.assign('v', 1);
+    ce.declare('C', { value: ce.box(['Add', 'v', 1]), isConstant: true });
+    ce.declare('k', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        ce.assign('v', 5);
+        return ce.number(3);
+      },
+    });
+    const k = ce.box(['k']);
+    for (const x of [ce.box('C'), ce.box(['Add', 'C', ['Rational', 1, 2]])]) {
+      const verdicts = [
+        () => x.isLess(k),
+        () => x.isEqual(k),
+        () => x.isGreater(k),
+      ].map((compare) => {
+        ce.assign('v', 1);
+        return compare();
+      });
+      expect(verdicts).toEqual([true, false, false]);
+    }
+  });
+
+  test('the right operand is read after the impure left operand assigns its variable (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('k', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        ce.assign('v', 5);
+        return ce.number(6);
+      },
+    });
+    const k = ce.box(['k']);
+    ce.assign('v', 1);
+    const y = ce.box(['Add', 'v', 1]);
+    const verdicts = [
+      () => k.isLess(y),
+      () => k.isEqual(y),
+      () => k.isGreater(y),
+    ].map((compare) => {
+      ce.assign('v', 1);
+      return compare();
+    });
+    expect(verdicts).toEqual([false, true, false]);
+  });
+
+  test('an impure function that has a value only under N() is compared by that value (CE-4685)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('g', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: (_ops, { numericApproximation }) => {
+        calls += 1;
+        return numericApproximation ? ce.One : undefined;
+      },
+    });
+    const g = ce.box(['g']);
+    const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+    expect([g.isLess(y), g.isEqual(y), g.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([y.isLess(g), y.isEqual(g), y.isGreater(g)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(calls).toBe(12);
+    expect(g.isLess(3)).toBe(true);
+    const integral = ce.parse('\\int_0^\\infty e^{-3t}\\,dt');
+    expect(g.isGreater(integral)).toBe(true);
+    expect(integral.isLess(g)).toBe(true);
+    const tanh = ce.box(['Tanh', 60]);
+    const product = ce.box(['Multiply', ['g'], tanh]);
+    expect(product.isEqual(tanh)).toBe(true);
+    expect(product.isLess(tanh)).toBe(false);
   });
 
   test('an impure call that assigns another symbol is compared exactly in both orders (CE-4347)', () => {

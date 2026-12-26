@@ -106,6 +106,19 @@
 
 ### Resolved Issues
 
+- **`isEqual()`, `isLess()` and `isGreater()` compare an expression that holds an
+  impure call by its exact value** (CE-4685). With `h` declared `pure: false` and
+  returning 1, and `y` the expression `Sqrt(1 + 10^-30)`,
+  `Floor(h(1)).isEqual(y)` was `true` and `Floor(h(1)).isLess(y)` was `false`.
+  They are now `false` and `true`, as the operators `Equal` and `Less` say. The
+  same is true of `h(n + 1)`, and of `f(1)` when `f` calls `h`. A variable of the
+  right operand that the call assigns is now read after the call. The function is
+  still called once, or twice when it returns a value only under `N()`. The cost
+  is that the argument of the call is evaluated exactly, as the operators do:
+  when it is the sum of `1/k` for `k` from 1 to 10000, the comparison takes half
+  a minute in place of less than a second. When speed matters, give the function
+  the numeric value of the sum, with `N`.
+
 - **`simplify()` of a function that multiplies a list of its parameters keeps the
   matrix product** (CE-4681). The parameters can be the rows of a matrix. With
   `f` equal to `(x, y) => [x, y] * [5, 6]`, `simplify()` of `f([7, 1], [2, 3])`
