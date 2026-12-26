@@ -98,6 +98,15 @@
 
 ### Resolved Issues
 
+- **The `epsil` command prints an imaginary number that reads back as the same
+  value when the program gives `i` another meaning** (CE-4639). After
+  `let i = 2`, `sqrt(-4)` was printed `2i`, which is `4` in the next input of the
+  REPL; it is now `complex(0, 2)`. In the same way, `i => i * sqrt(-4)` was
+  printed `(i) => 2i * i` and is now `(i) => complex(0, 2) * i`. The constants
+  `e` and `pi` have the same change: after `let e = 3`, `exp(x)` was `e^x` and is
+  now `exponentialE^x`. A program that does not use these names prints `2i` and
+  `e^x` as before, and `toString()` does not change.
+
 - **An equation that reads a random number is no longer said to have no
   solution** (CE-4605). With a constant `c` declared with the value
   `2 + Random()`, each read of `c` is another number.

@@ -10,6 +10,9 @@ import type { BigDecimal } from '../../big-decimal/index.js';
 import { isOffsetReadingJson, machineValue } from '../../math-json/utils.js';
 import { startsNameAfterNumber } from '../../math-json/symbols.js';
 import { isRational } from '../numerics/rationals.js';
+import { displayDigits } from '../numeric-value/big-numeric-value.js';
+import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import type { NumericValue } from '../numeric-value/types.js';
 import { CHAINABLE_COMPARISONS } from '../latex-syntax/comparison-chain.js';
 import {
   roundToSignificant,
@@ -269,6 +272,10 @@ export type AsciiMathOptions = {
    * text that is shown with the content of its strings, where the quotes
    * would make the name read as a string. */
   bareSymbols?: boolean;
+  /** Write a complex number as a call of this name, `complex(0, 2)`, not with
+   * the imaginary unit, `2i`. For a text that is read where the name `i` is
+   * not the imaginary unit. */
+  complexFunction?: string;
   symbols: Record<string, string>;
   operators: Record<string, [string | ((expr: Expression) => string), number]>;
   functions: Record<
@@ -283,6 +290,27 @@ export type AsciiMathOptions = {
   /** Controls how many digits numbers are displayed with. See `DisplayDigits`. */
   digits?: DisplayDigits;
 };
+
+/** The text of the real and of the imaginary part of a complex number, with
+ * the digits that the text of the whole number shows. */
+function complexPartsText(
+  ce: Expression['engine'],
+  value: NumericValue
+): [re: string, im: string] {
+  if (value instanceof ExactNumericValue)
+    return [
+      ce
+        ._numericValue({ rational: value.rational, radical: value.radical })
+        .toString(),
+      ce
+        ._numericValue({ rational: value.imRational, radical: value.imRadical })
+        .toString(),
+    ];
+  const digits = Math.max(ce.precision, displayDigits(value) ?? 0);
+  const part = (x: number | BigDecimal) =>
+    ce._inexactNumericValue(x).toString(digits);
+  return [part(value.bignumRe ?? value.re), part(value.bignumIm ?? value.im)];
+}
 
 /**
  * Apply the `digits` display control to a real number value for AsciiMath
@@ -1387,6 +1415,8 @@ export function toAsciiMath(
         );
     }
     if (typeof num === 'number') return num.toString();
+    if (num.isComplex && options.complexFunction !== undefined)
+      return `${options.complexFunction}(${complexPartsText(expr.engine, num).join(', ')})`;
     let text = num.toString(expr.engine.precision);
     // The `i` of `2i`, `3i/2` and `sqrt(2)/2 * i`
     if (num.isComplex && expr.engine.latexOptions.imaginaryUnit === 'j')
