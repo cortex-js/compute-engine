@@ -272,6 +272,24 @@ describe('A power of a function that is not real for a negative variable (CE-461
     expect(ce.box(cubeRoot(['Ln', 'x'])).simplify().json).toEqual(['Ln', 'x']);
   });
 
+  describe('a special function of a real variable that has complex values (CE-4895)', () => {
+    test.each<[MathJsonExpression, number, number, number]>([
+      [['Hypergeometric2F1', 0.5, 1.3, 0.7, 'r'], 1.5, 0.899437, 1.081031],
+      [['ExpIntegralEi', ['Ln', 'r']], -3, 3.51346, -1.971677],
+    ])('the cube root of the cube of %j stays', (x, r, re, im) => {
+      const ce = new ComputeEngine();
+      ce.declare('r', 'real');
+      const root = ce.box(['Root', ['Power', ce.box(x), 3], 3]);
+      const simplified = root.simplify();
+      expect(simplified.json).toEqual(cubeRoot(x));
+      ce.assign('r', r);
+      for (const value of [root.N(), simplified.N()]) {
+        expect(value.re).toBeCloseTo(re, 5);
+        expect(value.im).toBeCloseTo(im, 5);
+      }
+    });
+  });
+
   describe('a declared type that admits an infinity or NaN (CE-4815)', () => {
     const engineWith = (name: string, type: string) => {
       const ce = new ComputeEngine();
@@ -313,6 +331,8 @@ describe('A power of a function that is not real for a negative variable (CE-461
       ['Gamma', 0.5, 't'],
       ['EllipticK', 't'],
       ['PolyLog', 2, 't'],
+      ['Hypergeometric2F1', 0.5, 1.3, 0.7, 't'],
+      ['ExpIntegralEi', ['Ln', 't']],
       ['Power', 't', 0.5],
     ];
     test.each(
@@ -354,6 +374,10 @@ describe('A power of a function that is not real for a negative variable (CE-461
       [['GammaRegularized', 2, 't'], 'real'],
       [['HurwitzZeta', 2, 't'], 'real'],
       [['PolyLog', -1, 't'], 'real | nan'],
+      [['Hypergeometric2F1', -2, 1.3, 0.7, 't'], 'real'],
+      [['Hypergeometric2F1', 0.5, 1.3, 0.7, 't'], 'real<..1>'],
+      [['ExpIntegralEi', 't'], 'real'],
+      [['ExpIntegralEi', ['Ln', 't']], 'real<0..>'],
       // Real for every real number
       [['Gamma', 't'], 'real | nan'],
       [['Arctan', 't'], 'real | nan'],

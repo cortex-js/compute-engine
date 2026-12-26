@@ -1270,6 +1270,18 @@
   `LogGamma`, `LambertW`, `BesselK` or `PolyLog`. With `t` declared
   `real<0..> | nan`, or not declared, the powers of `ln(t)` simplify as before.
 
+- **The type of `Hypergeometric2F1` and `ExpIntegralEi` admits a complex value
+  where the function has one** (CE-4895), so `simplify()` no longer changes the value
+  of a root of a power of them. With `r` declared `real`,
+  `Hypergeometric2F1(0.5, 1.3, 0.7, r)` had the type `real`, but its value is complex
+  for `r > 1`; the type is now `complex | infinity`. It is still `real` for a last
+  argument declared less than 1, and for a polynomial, such as
+  `Hypergeometric2F1(-2, 1.3, 0.7, r)`. The type of `ExpIntegralEi(ln(r))` was
+  `real | signed_infinity` and is now `complex | infinity`. The cube root of
+  the cube of each of the two simplified to the function itself, and now stays as
+  written: with `r = -3`, the value of `root(ExpIntegralEi(ln(r))^3, 3)` once
+  simplified was `-0.049 + 4.029i` and is now `3.513 - 1.972i`.
+
 - **The logarithm of a real number that is not negative has the type
   `real | signed_infinity`** (CE-4615). With `p` declared `real<0..>`, the type of
   `ln(p)` was `complex | signed_infinity`.
