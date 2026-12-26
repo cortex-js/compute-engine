@@ -219,6 +219,147 @@ g(7, Rule(x, k))`,
     expect(await epsil(source)).toEqual(expected);
   });
 
+  // `g` applies the rule. Its parameter `k` is not the `k` of the caller.
+  test.each([
+    [
+      'the predicate',
+      `let k = 2
+function g(k, r) { ReplaceAll(Sin(5), r) }
+g(7, Rule(Sin(_x), 0, t => t > k))`,
+      0,
+    ],
+    [
+      'a function literal that the replacement calls',
+      `let k = 2
+function g(k, r) { ReplaceAll(x, r) }
+g(7, Rule(x, (t => t + k)(1)))`,
+      3,
+    ],
+    [
+      'the predicate, with a function as the caller',
+      `function g(k, r) { ReplaceAll(Sin(5), r) }
+function h(k) { g(7, Rule(Sin(_x), 0, t => t > k)) }
+h(2)`,
+      0,
+    ],
+    [
+      'a callback in the replacement',
+      `let k = 2
+function g(k, r) { ReplaceAll(x, r) }
+g(7, Rule(x, map(t => t + k, [1, 2])))`,
+      ['List', 3, 4],
+    ],
+    [
+      'a replacement that is a function literal',
+      `let k = 2
+function g(k, r) { ReplaceAll(x, r) }
+g(7, Rule(x, t => t + k))(1)`,
+      3,
+    ],
+    [
+      'a callback that names a wildcard, which matches a name of the function',
+      `let k = 2
+function g(k, r) { ReplaceAll(Sin(k), r) }
+g(7, Rule(Sin(_x), map(t => t + _x + k, [1])))`,
+      ['List', 10],
+    ],
+    [
+      'a callback that names the index of a comprehension',
+      `let k = 2
+function g(k, r) { ReplaceAll(x, r) }
+g(7, Rule(x, [map(t => t + i + k, [1]) for i in 1..2]))`,
+      ['List', ['List', 4], ['List', 5]],
+    ],
+    [
+      'a predicate that calls a function of the caller',
+      `function k(t) { t > 2 }
+function g(k, r) { ReplaceAll(Sin(5), r) }
+g(7, Rule(Sin(_x), 0, t => k(t)))`,
+      0,
+    ],
+    [
+      'a predicate that is the name of a function of the caller',
+      `function k(t) { t > 2 }
+function g(k, r) { ReplaceAll(Sin(5), r) }
+g(7, Rule(Sin(_x), 0, k))`,
+      0,
+    ],
+    [
+      'a name with no value',
+      `function g(k, r) { ReplaceAll(x, r) }
+g(7, Rule(x, k + 1))`,
+      ['Add', 'k', 1],
+    ],
+    [
+      'a predicate that assigns a variable of the caller',
+      `let k = 0
+function g(k, r) { ReplaceAll(Sin(5), r) }
+let v = g(7, Rule(Sin(_x), 0, t => { k = k + 3; True }))
+(v, k)`,
+      ['Tuple', 0, 3],
+    ],
+    [
+      'a called function literal that assigns a variable of the caller',
+      `let k = 2
+function g(k, r) { ReplaceAll(x, r) }
+let v = g(7, Rule(x, (t => { k = k + t; k })(1)))
+(v, k)`,
+      ['Tuple', 3, 3],
+    ],
+    [
+      'a variable whose value has the name of the parameter of the literal',
+      `function g(n, r) { ReplaceAll(x, r) }
+function h(n) { g(7, Rule(x, (t => t + n)(1))) }
+h(t)`,
+      ['Add', 't', 1],
+    ],
+    [
+      'a predicate made in each turn of a loop',
+      `let rs = [Rule(Sin(_x), 0, t => t > j) for j in 4..5]
+[ReplaceAll(Sin(5), r) for r in rs]`,
+      ['List', 0, ['Sin', 5]],
+    ],
+  ])(
+    'a rule given to a function keeps the names of the caller (CE-4699): %s',
+    async (_name, source, expected) => {
+      expect(await epsil(source)).toEqual(expected);
+    }
+  );
+
+  test('a predicate still reads a variable that changes after the rule is made', async () => {
+    const source = `let k = 2
+let r = Rule(Sin(_x), 0, t => t > k)
+let before = ReplaceAll(Sin(5), r)
+k = 9
+(before, ReplaceAll(Sin(5), r))`;
+    expect(await epsil(source)).toEqual(['Tuple', 0, ['Sin', 5]]);
+  });
+
+  test('a function literal of a stored rule assigns a variable at each use', async () => {
+    const source = `let c = 0
+let r = Rule(x, (t => { c = c + t; c })(1))
+(ReplaceAll(x, r), ReplaceAll(x, r), c)`;
+    expect(await epsil(source)).toEqual(['Tuple', 1, 2, 2]);
+  });
+
+  test('a rule stored again takes the value of a name that had none', async () => {
+    const source = `function f() { let q
+let r = Rule(x, q + 1)
+let out = []
+for i in 1..3 { q = i; out = [...out, r] }
+[ReplaceAll(x, t) for t in out] }
+f()`;
+    expect(await epsil(source)).toEqual(['List', 2, 3, 4]);
+  });
+
+  test('a callback that names a wildcard keeps the values of the rule', async () => {
+    const source = `let k = 2
+let r = Rule(Sin(_x), map(t => t + k + _x, [1]))
+k = 9
+ReplaceAll(Sin(3), r)`;
+    expect(await epsil(source)).toEqual(['List', 6]);
+  });
+
   describe('an undecided if that a function stores (CE-4697)', () => {
     // The value with no `u`, then with `u = 1`.
     async function values(source: string) {

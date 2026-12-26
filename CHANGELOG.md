@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **A function literal in the replacement of a rule that names a wildcard keeps the
+  values that its other variables have when the rule is made** (CE-4699), as the rest
+  of the replacement does. After `let k = 2`,
+  `let r = Rule(Sin(_x), map(t => t + k + _x, [1]))` and `k = 9`,
+  `ReplaceAll(Sin(3), r)` was `[13]` and is now `[6]`. A predicate, or a callback of
+  `map` that names no wildcard and no index of a loop around it, still reads the
+  variable when the rule is applied.
+
 - **Above machine precision, the numeric value of a root has four digits more than
   the precision, and at least 25** (CE-4361). The root of an integer already had
   25 digits at the default precision; it now has the four digits at a higher
@@ -156,6 +164,17 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **A rule given to a function keeps the names of the caller** (CE-4699), when the
+  function that applies the rule has a parameter with the same name. With
+  `let k = 2` and `function g(k, r) { ReplaceAll(Sin(5), r) }`,
+  `g(7, Rule(Sin(_x), 0, t => t > k))` was `Sin(5)`, because the predicate read `k`
+  as 7, and is now 0. The same applies to a function literal in the replacement
+  (`Rule(x, map(t => t + k, [1, 2]))`), to a name with no value (`Rule(x, k + 1)`),
+  and to a predicate given by the name of a function. Not fixed: a derivative, an
+  integral, a limit or an equation in the replacement, a call there of a function
+  that has the name of the parameter (CE-5255), and a function literal that names a
+  wildcard and assigns a variable (CE-5259).
 
 - **An undecided `if` that a function stores reads the parameter of the function
   when a variable outside the function has the same name** (CE-4697). With

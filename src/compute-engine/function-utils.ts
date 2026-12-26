@@ -2,6 +2,7 @@ import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
 import { valueIsHidden } from './boxed-expression/hidden-values.js';
 import {
   isConstructedQuotation,
+  isConstructedRule,
   deferFormula,
   formulaBinder,
   parameterFormula,
@@ -5747,6 +5748,10 @@ export function snapshotRunVariables(
   // written.
   let inCode = false;
   let codeNodes: ReadonlySet<Expression> | undefined;
+  // True while the walk is in a `Rule` that was made (`isConstructedRule()`).
+  let inMadeRule = false;
+  // True when `value` is a `Rule` that is being made (`constructedRule()`).
+  const isRule = value === code && isLibraryOperator(value, 'Rule');
   // `inCode` for the operands of `e`. Only a node with a raw operand can hold a
   // name with no definition, so the nodes of `code` are listed when the walk
   // meets the first one.
@@ -5978,19 +5983,50 @@ export function snapshotRunVariables(
     if (isSymbol(e)) {
       if (shadowed?.has(e.symbol)) return e;
       const result = current(e, inCall ? heldInCall : (held) => held);
+      // A name of a rule with no value now (a function, a symbol) is bound here,
+      // not where the rule is applied.
+      if (isRule && result === e && !e.isCanonical) return e.canonical;
       if (result === e || e.isCanonical || shadowed === undefined)
         return result;
       // A binder with no scope that could not be renamed would capture a name
       // of the value: the name stays.
       for (const name of freeNamesOf(result))
-        if (shadowed.has(name) && !formulaVariables.has(name)) return e;
+        if (shadowed.has(name) && !formulaVariables.has(name))
+          return isRule ? e.canonical : e;
       return result;
     }
     if (!isFunction(e) && !isDictionary(e)) return e;
     const inCodeAround = inCode;
+    const inMadeRuleAround = inMadeRule;
     if (isFunction(e)) inCode = isInCode(e);
+    if (only === undefined && isConstructedRule(e)) inMadeRule = true;
     const result = walkNode(e, shadowed, isFormula);
     inCode = inCodeAround;
+    inMadeRule = inMadeRuleAround;
+    return result;
+  };
+  // The function literal `e` of a `Rule` that is being made. The operands of
+  // the rule are raw, and a raw literal is boxed where the rule is applied: its
+  // names would be read there. The value of the literal keeps the scope of the
+  // rule. A literal that names a wildcard of the pattern, or the variable of a
+  // binder around it, has no value yet: it stays raw, with the values of its
+  // other names in place, and so does a literal that a call of the replacement
+  // uses, unless it writes a variable. A name that a raw literal writes stays a
+  // name.
+  const ruleLiteral = (
+    e: Expression & FunctionInterface,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression => {
+    if (![...freeNamesOf(e)].some((name) => shadowed?.has(name)))
+      return captureAtCreation(ce, e.canonical) ?? e.canonical;
+    const inCallAround = inCall;
+    inCall = true;
+    const result = walkParts(
+      e,
+      new Set([...(shadowed ?? []), ...writesOfFormula(e)]),
+      false
+    );
+    inCall = inCallAround;
     return result;
   };
   const walkNode = (
@@ -6004,6 +6040,14 @@ export function snapshotRunVariables(
     if (shield !== undefined)
       shadowed = new Set([...(shadowed ?? []), ...shield]);
     if (isFunction(e)) {
+      // Each use of a stored rule writes the variable of the function.
+      if (
+        inMadeRule &&
+        !isRule &&
+        e.operator === 'Function' &&
+        writesOfFormula(e).size > 0
+      )
+        return e;
       // With `only`, a literal that was not evaluated (a branch of an
       // undecided `If`) is no function value: its locals are replaced too
       // (`resultOverRunLocals()`). At an assignment, such a literal can be the
@@ -6014,7 +6058,8 @@ export function snapshotRunVariables(
         !isFormula &&
         ((only === undefined && !inCall) || keepsActivation(e))
       ) {
-        if (!inCall) return e;
+        if (!inCall)
+          return isRule && !keepsActivation(e) ? ruleLiteral(e, shadowed) : e;
         const own = overScope(e);
         // A binder around the function would capture a name of a value: the
         // function keeps its variables, and reads them in its activation.
@@ -6031,6 +6076,14 @@ export function snapshotRunVariables(
         }
         return own;
       }
+      if (
+        isRule &&
+        inCall &&
+        e.operator === 'Function' &&
+        !isFormula &&
+        writesOfFormula(e).size > 0
+      )
+        return ruleLiteral(e, shadowed);
       // An error is not evaluated again: the expression it holds says
       // where it failed, with the names the program wrote (`i <= m`).
       if (only !== undefined && e.operator === 'Error') return e;

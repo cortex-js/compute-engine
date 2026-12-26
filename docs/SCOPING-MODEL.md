@@ -1775,7 +1775,15 @@ closing over a parameter, an iterator or a block local. A stored `Rule`
 keeps its prepared pattern. Its replacement and predicate can still close
 over locals, with named wildcards reserved for the match. A name in them
 reads its innermost binding when the rule is made: with `let k = 2`,
-`Rule(x, k)` in a function of a parameter `k` holds the argument.
+`Rule(x, k)` in a function of a parameter `k` holds the argument. A function
+literal in them (the predicate, a callback) is boxed when the rule is made and
+keeps the activation of that place, as a function value does: with `let k = 2`,
+the `k` of `g(7, Rule(Sin(_x), 0, t => t > k))` is 2, also when `g` has a
+parameter `k`. A literal that names a wildcard of the pattern, or the index of an
+operator around it, has no value before the match. It stays raw, with the values
+that its other names have when the rule is made (`snapshotRunVariables()`,
+`function-utils.ts`). So does a literal that a call in the replacement uses
+(`(t => t + k)(1)`), unless it writes a variable.
 
 The operands of a lazy operator (`Expand`, `Simplify`, `Rule`) are raw, so a
 name in them has no definition. When an assignment stores an undecided `If`, a
