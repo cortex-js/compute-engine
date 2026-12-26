@@ -3551,11 +3551,19 @@ function limitPowerAtPosInf(
   }
 
   // General fᵍ → exp(g · ln f), provided the base is proved positive for
-  // large `x` (see `eventuallyPositive()`).
+  // large `x` (see `eventuallyPositive()`), or is real with a positive finite
+  // limit, which makes it positive for large `x`. The form of `arctan x` or
+  // `2 + tanh x` proves no sign, but its limit does.
+  const hasPositiveLimit = (): boolean => {
+    if (!isRealWherever(base, x)) return false;
+    const b = limitAtPosInf(base, x, ce, depth + 1);
+    return b !== undefined && isDefiniteValue(b) && constantSign(b) > 0;
+  };
   if (
     base.isNonNegative === true ||
     base.isPositive === true ||
-    eventuallyPositive(base, x, ce)
+    eventuallyPositive(base, x, ce) ||
+    hasPositiveLimit()
   ) {
     const g = expo.mul(ce.function('Ln', [base]));
     const inner = limitAtPosInf(g, x, ce, depth + 1);

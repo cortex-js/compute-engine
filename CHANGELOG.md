@@ -859,6 +859,10 @@
   gives `6`. The result is also computed when a name in the argument is the index of
   a sum around the derivative.
 
+- **The limit at infinity of `arctan(x)^x` is `+oo` again.** A power whose base
+  is real with a positive limit, such as `arctan(x)` or `2 + tanh(x)`, now has a
+  limit when the exponent contains the variable.
+
 - **The limit at infinity of `x*(pi/2 - arctan(x))` is `1` again.** `arctan` has
   no series about an infinite argument, so the difference with its end value was
   left unevaluated. It is now read as `arctan(1/x)`, as are

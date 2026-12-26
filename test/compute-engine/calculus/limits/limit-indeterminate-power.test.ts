@@ -147,3 +147,32 @@ describe('CE-3876: logarithms at a finite point', () => {
     expect(limitOf('(1+\\sqrt{x})^{1/\\sqrt{x}}', 0, 1)).toBe('e');
   });
 });
+
+describe('the limit at infinity of a power whose base has a positive limit', () => {
+  const limitAt = (latex: string, point: string): string =>
+    ce
+      .expr([
+        'Limit',
+        ['Function', ce.parse(latex).json, 'x'],
+        point === '+oo' ? 'PositiveInfinity' : 'NegativeInfinity',
+      ])
+      .evaluate()
+      .toString();
+
+  test.each([
+    ['\\arctan(x)^x', '+oo', '+oo'],
+    ['(2+\\arctan x)^x', '+oo', '+oo'],
+    ['(\\frac{\\pi}{2}-\\arctan(-x))^x', '+oo', '+oo'],
+    ['(-\\arctan x)^x', '-oo', '0'],
+    ['(\\arctan(x)/2)^x', '+oo', '0'],
+    ['\\arctan(x)^{-x}', '+oo', '0'],
+    ['(2+\\tanh x)^x', '+oo', '+oo'],
+  ])('%s at %s is %s', (latex, point, expected) => {
+    expect(limitAt(latex, point)).toBe(expected);
+  });
+
+  // The base is negative: the power is not real.
+  test('arctan(x)^x at -oo has no real limit', () => {
+    expect(limitAt('\\arctan(x)^x', '-oo')).toMatch(/^lim/);
+  });
+});
