@@ -106,6 +106,15 @@
 
 ### Resolved Issues
 
+- **An exact number just beyond the closed end of a declared range is refused**
+  (CE-4735). It was compared with the end at the working precision. With `v`
+  declared `real<..0.3>`, the assignment of the fraction `3/10 + 10^(-30)` was
+  accepted, and `v <= 3/10` then changed from `True` to `False`. The assignment
+  is now an error, as it is after `assume(v <= 0.3)`. The same applies to an
+  argument of a function whose parameter has such a type. At machine precision,
+  `2^60 + 1` is no longer a value of `real<..1152921504606847000>`. The end itself
+  is still accepted: `3/10` is a value of `real<..0.3>` at every precision.
+
 - **A list joined from a derivative that stays unevaluated keeps the elements of
   the derivative** (CE-4711). `[...D(take([x, y], 2), x), 1]` was `[1]`, and now
   stays unevaluated, as `D(take([x, y], 2), x)` does. With `g` declared
