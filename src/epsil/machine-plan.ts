@@ -1448,7 +1448,7 @@ export function verifyMachinePlan(
       kernels,
       layouts,
       program.engine,
-      rewritePlan(syntax, statements.at(-1)!, kernels)
+      rewritePlan(syntax, statements.at(-1)!, kernels, sites.scalar)
     ),
     layouts,
     erased,

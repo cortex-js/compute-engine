@@ -28,6 +28,7 @@ export function numericalSlice(
   host?: HostPlan,
   selection?: ReturnType<typeof machineSelection>
 ): string | undefined {
+  const rewrite = plan.formulas.rewrite;
   const head = operator(root);
   if (head !== 'Block' && !unary.has(head) && !binary.has(head)) return;
   // An observed write must stay at the assignment. A pure slice with
@@ -63,7 +64,8 @@ export function numericalSlice(
       const i = binding(n);
       if (locals.has(i)) return local(n);
       const b = plan.bindings[i];
-      if (!plan.kernels.scalarInput(i)) refuse();
+      if (!plan.kernels.scalarInput(i) || (rewrite && !rewrite.native(n)))
+        refuse();
       inputs.set(name(i), env.get(plan.key(n, b.name)) ?? refuse());
       return name(i);
     }
@@ -77,6 +79,9 @@ export function numericalSlice(
     )
       refuse();
     pending?.push(n);
+    // Keep exact quotients and transcendental results available for
+    // structural observation. N on such a value must also go through Core.
+    if (rewrite && ['Divide', 'Sin', 'Cos', 'N'].includes(op)) refuse();
     if (op === 'N') return value(args[0]);
     operations++;
     return [op, ...args.map(value)];

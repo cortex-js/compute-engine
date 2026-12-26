@@ -26,7 +26,8 @@ function attribute(n: Node, key: string) {
 export function rewritePlan(
   sites: ReadonlyMap<Node, Node>,
   last: Node,
-  facts: KernelFacts
+  facts: KernelFacts,
+  scalar: ReadonlySet<Node>
 ) {
   const quoted = new Set<string>();
   const held = new Map<number, Node[]>();
@@ -112,10 +113,28 @@ export function rewritePlan(
       required = true;
   }
   if (!required && !(fixedPoint && replacement)) return;
+  // A real annotation alone also admits an exact Core value. Use the
+  // same boundary for a comparison and a numerical slice. Only direct
+  // callers can establish the representation of a parameter.
+  const machineOperand = (x: Node) => machineValue(x) !== null || op(x) === 'Length';
+  const inputs = new Map<number, boolean>();
+  function native(x: Node) {
+    if (machineOperand(x)) return true;
+    const i = id(x);
+    if (!symbol(x) || syntax.has(i) || !facts.scalarInput(i)) return false;
+    if (!inputs.has(i))
+      inputs.set(
+        i,
+        facts.parameterSources(i)?.args.every(machineOperand) ?? false
+      );
+    return inputs.get(i)!;
+  }
+  const comparison = (x: Node) => scalar.has(x) && operands(x).every(native);
   // The public run result cannot contain private symbolic handles.
   if (
     (openQuote && op(last) === 'ReleaseHold') ||
-    (machineValue(last) === null &&
+    (!comparison(last) &&
+      machineValue(last) === null &&
       stringValue(last) === null &&
       ![
         'String',
@@ -134,7 +153,7 @@ export function rewritePlan(
       last,
       'Expected an observation of the symbolic value.'
     );
-  return { held, syntax, inert, scoped, quoted };
+  return { held, syntax, inert, scoped, quoted, native, comparison };
 }
 
 const math = new Set(
@@ -169,6 +188,19 @@ export function rewriteEmitter(
   function inert(n: Node) {
     return plan.inert.has(id(n)) || bindings[id(n)]?.kind === 'unresolved';
   }
+  // These are reads of lexical thunks, not injected Core calls.
+  function readHeld(n: Node, env: ReadonlyMap<string | number, string>) {
+    if (!plan.syntax.size) return;
+    if (symbol(n) && plan.syntax.has(id(n))) return env.get(id(n)) + '.read()';
+    const args = operands(n);
+    const [a] = args;
+    if (op(n) === 'Head' && plan.syntax.has(id(a)))
+      return env.get(id(a)) + '.head()';
+    if (op(n) === 'List' && args.length === 1 && op(a) === 'Tail') {
+      const [target] = operands(a);
+      if (plan.syntax.has(id(target))) return env.get(id(target)) + '.tail()';
+    }
+  }
   function emit(
     n: Node,
     read: (x: Node) => string,
@@ -180,6 +212,7 @@ export function rewriteEmitter(
       [a, b] = args;
     const name = symbol(n);
     if (pattern) return data(n, 'pattern');
+    if (plan.comparison(n)) return;
     function resolve(head: string, target: string, ...args: string[]) {
       const entries: string[] = [];
       for (const [k, v] of env ?? []) {
@@ -380,5 +413,5 @@ export function rewriteEmitter(
     }
     return '{read:()=>' + code + inspection + '}';
   }
-  return { emit, argument };
+  return { readHeld, emit, argument };
 }

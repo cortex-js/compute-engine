@@ -10,6 +10,10 @@ function compile(source: string, experimentalWords = false) {
 }
 
 test.each([
+  'function f(x: real) { x+x+1 }\nlet h=Hold(1/3)\nisTrue(f(2)==5 and f(ReleaseHold(h))==5/3)',
+  'function f(x: real) { x<1 }\nlet h=Hold(1/3)\nisTrue(f(ReleaseHold(h)))',
+  'function f(x: real) { (x+1)/3 }\nlet h=Hold(y)\nlet v=f(1)\nhead(v)===Rational',
+  'let h=Hold(y)\n1<2',
   'isTrue(p or not p)',
   'isTrue(map(isTautology,[true,false])==[true,false])',
   'let quoted=Hold(p or not p)\nisTautology(ReleaseHold(quoted))',
@@ -115,3 +119,50 @@ test.each(['symbol("p")', 'let f=toCNF(p or q)\n[[f]]'])(
     expect(() => entry.run()).toThrow('Open symbolic result.');
   }
 );
+
+const total = `function total(x: real) {
+  let t=0
+  for i in 1..1000 { t += x*i+1 }
+  t
+}
+`;
+
+test('a separate quotation keeps the numerical loop in one slice', () => {
+  const unit = compileEpsil(
+    total +
+      'let q=Hold(2+3)\nlet v=total(2)\nisTrue(v==1002000 and ReleaseHold(q)==5)',
+    { structured: true, inspectSelection: true }
+  );
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  const { program } = unit;
+  expect(program.selection?.entries).toContainEqual(
+    expect.objectContaining({ name: 'Loop', route: 'slice' })
+  );
+  expect(program.code).toContain('R.sym.raw');
+  expect(program.code).not.toContain('R.sym.run("Multiply"');
+  const linked = program.link();
+  expect(linked.run()).toBe(true);
+  expect(linked.run()).toBe(true);
+});
+
+test('direct machine parameters keep comparisons native', () => {
+  const program = compile(
+    'function inside(x: real) { x>0 and x<3 }\nlet h=Hold(y)\nisTrue(inside(2))'
+  );
+  expect(program.code).toContain('&&');
+  expect(program.code).not.toContain('R.logical(');
+  expect(program.link().run()).toBe(true);
+});
+
+test('reading a held parameter does not inject another Core call', () => {
+  const unit = compileEpsil('hold f(e)=head(e)\nf(1+2)===Integer', {
+    structured: true,
+    inspectSelection: true,
+  });
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  expect(unit.program.link().run()).toBe(true);
+  expect(unit.program.selection?.entries.map((x) => x.name)).toEqual([
+    'Add',
+    'Same',
+  ]);
+});
