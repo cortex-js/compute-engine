@@ -4442,15 +4442,15 @@ export function rebindEscaping(
   outerSymbol: (name: string) => Expression = (name) => expr.engine.symbol(name)
 ): Expression {
   if (scope.bindings.size === 0) return expr;
-  return rewriteWithBinders(expr, (sym, shadowed) => {
+  return rewriteWithBinders(expr, (sym) => {
     const name = sym.symbol;
-    // An occurrence bound by a binder INSIDE `expr` is self-contained: leave
-    // a returned closure's own parameters alone.
-    if (shadowed?.has(name)) return sym;
     const def = sym.valueDefinition;
     if (def === undefined) return sym;
     const binding = scope.bindings.get(name);
-    // Only a symbol pointing at THIS scope's binding is re-bound.
+    // Only a symbol pointing at THIS scope's binding is re-bound. The parameter
+    // of a closure inside `expr` has a definition of its own. The scope of its
+    // body can also hold the binding of `scope`, which hides nothing: the `t` of
+    // `(u => D(u^2*t, u))(5)` in an integral over `t` is the `t` of the integral.
     if (binding === undefined || !isValueDef(binding) || binding.value !== def)
       return sym;
     return outerSymbol(name);

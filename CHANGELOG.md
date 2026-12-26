@@ -124,6 +124,17 @@
   `function g(f) { limit(D(u*f(3), u), t, 2) }`, `g(z => u*z)` was `6u` and is now
   `3u`.
 
+- **A derivative inside another calculus operator in a list has the right value when
+  its variable is the parameter of a function literal around the list** (CE-4779).
+  With `function g(p) { (u => [D(D(u^2*k*t*p, u), t) for k in 1..2])(5) }`, `g(t)`
+  was `[10t,20t]` and is now `[20t,40t]`. With `limit(D(u^2*k*t*p, u), t, 2)` in the
+  list, `g(t)` was a list of errors and is now `[40,80]`. The same holds for a series
+  and for an integral with no bounds in the place of the inner derivative.
+
+- **An integral with no bounds of a derivative at a point follows a later value of
+  its variable** (CE-4779). After `t = 3`, the value of
+  `integrate((u => D(u^2*t^2, u))(5), t)` stayed `10/3 * t^3` and is now 90.
+
 - **A written `evaluate(...)` that calls a function below the index of a `sum`
   keeps the names of that function in a derivative, an integral or a limit**
   (CE-4771). With

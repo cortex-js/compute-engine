@@ -19,6 +19,7 @@ import {
   quotationRequests,
   solverDomain,
   spliceNestedFormulas,
+  atIndexes,
   holdsFunction,
   isFunctionOfCaller,
   renameCapturingIndexes,
@@ -10018,6 +10019,42 @@ function renameInFormula(
   return mapWrittenOperands(head, raw, rename);
 }
 
+/**
+ * The operands `raw` of the calculus operator `head`, as written, with each `D`,
+ * `Series` and indefinite `Integrate` inside the formula taken at its variable when
+ * that variable is one of `names`, which get values: `D(u^2*t*p, u)` becomes
+ * `EvaluateAt(u => D(u^2*t*p, u), u)`. The value then replaces the last `u` only,
+ * and a formula of the caller that is put in `p` is still read in the variable.
+ */
+function atReplacedVariables(
+  head: string,
+  raw: readonly Expression[],
+  names: ReadonlyMap<string, Expression>
+): readonly Expression[] {
+  const memo = new Map<Expression, Map<string, Expression>>();
+  return mapWrittenOperands(head, raw, (part, shadowed) =>
+    rewriteWithBinders(
+      part,
+      (sym) => sym,
+      shadowed,
+      false,
+      memo,
+      undefined,
+      // The literal hides its parameters, so the walk does not take the same
+      // operator at a point again.
+      (inner, here) => {
+        if (!isLibraryOperator(inner)) return undefined;
+        const points = [...(pointVariableNames(inner) ?? [])].filter(
+          (name) => names.has(name) && !here?.has(name)
+        );
+        return points.length > 0 ? atIndexes(inner, points, points) : undefined;
+      },
+      formulaBinds,
+      { copied: carryParameterPath }
+    )
+  );
+}
+
 /** The operands `raw` of the calculus operator `head`, as written, with each part
  * outside the names of its variables replaced by `rewrite`. `shadowed` holds the
  * variables for the formula, and is `undefined` for a bound, a point or an order,
@@ -10164,15 +10201,30 @@ function withOriginalNames(
   const originalOf = (sym: Expression & { symbol: string }) =>
     originals.get(sym.symbol);
   const closed = new Set<Expression>();
-  return rewriteWithBinders(
+  const apart = (node: Expression, shadowed: ReadonlySet<string> | undefined) =>
+    atCapturingPoint(node, shadowed, originalOf, () => undefined, closed);
+  // The variable of a `D`, a `Series` or an indefinite `Integrate` gets its name
+  // before the literals around it. A new name for the parameter of `u => D(e, u)`
+  // puts the `D` at that name in another literal with the parameter `u`, which
+  // would capture the name again, with no end.
+  const renamed = rewriteWithBinders(
     bound,
-    (sym) => originalOf(sym) ?? sym,
+    (sym) => sym,
     undefined,
     false,
     undefined,
     undefined,
     (node, shadowed) =>
-      atCapturingPoint(node, shadowed, originalOf, () => undefined, closed)
+      pointVariableNames(node) === undefined ? undefined : apart(node, shadowed)
+  );
+  return rewriteWithBinders(
+    renamed,
+    (sym) => originalOf(sym) ?? sym,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    apart
   );
 }
 
@@ -10216,10 +10268,13 @@ export function rebindWrittenFormulas(
  * a name that a variable captures, and the node that is bound later gets the name
  * of the caller back: in `(f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z)`,
  * the `t` of the literal is not the variable. A name of a value that is already in the formula can have the spelling
- * of a name of `names`: it is a name of the caller, and stays. The value of an
- * indefinite integral is a function of its variable: the copy gets no formula,
- * because the index of a stored list would then capture a name of an argument
- * (CE-4425).
+ * of a name of `names`: it is a name of the caller, and stays.
+ *
+ * The value of a `D`, a `Series` or an indefinite `Integrate` is a function of its
+ * variable. Such an operator inside the formula is taken at the value of its
+ * variable (`atReplacedVariables()`). When `node` is one, the copy gets no formula
+ * when its variable gets a value here, or is bound around it: the index of a stored
+ * list would then capture a name of an argument.
  */
 export function keepWrittenFormulas(
   names: readonly string[],
@@ -10227,7 +10282,9 @@ export function keepWrittenFormulas(
 ): CopiedNode {
   return (node, copy, shadowed) => {
     const formula = parameterFormula(node);
-    if (!formula || pointVariableNames(node) !== undefined) return;
+    if (!formula) return;
+    for (const name of pointVariableNames(node) ?? [])
+      if (names.includes(name) || shadowed?.has(name)) return;
     const head = node.operator;
     const isCallerName = (occurrence: Expression): boolean =>
       isSymbol(occurrence)
@@ -10273,10 +10330,11 @@ export function keepWrittenFormulas(
       for (const value of values.values())
         for (const name of freeNamesOf(value)) if (shadowed.has(name)) return;
     const variables = formulaReadNames(head, formula.raw);
+    const written = atReplacedVariables(head, formula.raw, values);
     const opened = [
       renameCapturingIndexes(
         head,
-        formula.raw,
+        written,
         (sym) =>
           isSymbol(sym) && !variables.has(sym.symbol)
             ? values.get(sym.symbol)
@@ -10284,7 +10342,7 @@ export function keepWrittenFormulas(
         undefined,
         shadowed
       ),
-      ...formula.raw.slice(1),
+      ...written.slice(1),
     ];
     const originals = new Map<string, Expression & { symbol: string }>();
     for (const [name, captured] of capturedInFormula(head, opened, values)) {

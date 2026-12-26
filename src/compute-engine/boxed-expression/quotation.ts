@@ -2765,7 +2765,8 @@ export function renameCapturingIndexes(
     // No value is put in a quotation, or in a function literal that is not a
     // part of the formula.
     if (!isFunction(node)) return noReads;
-    if (node.operator === 'Function' && !applied) return noReads;
+    if (node.operator === 'Function' && !applied)
+      return isFormulaAtPoint(node) ? readsOf(node.op1) : noReads;
     if (node._numericStore !== undefined) return noReads;
     if (quotationOperator(node) !== undefined) return noReads;
     const done = known.get(node);
@@ -3096,8 +3097,8 @@ export function withValuesOfSharedNames(
 }
 
 /** The raw calculus node `node`, a function of its variables `names`, taken at
- * the indexes `indexes`. */
-function atIndexes(
+ * the symbols `indexes`. */
+export function atIndexes(
   node: Expression,
   names: readonly string[],
   indexes: readonly string[]

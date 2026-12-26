@@ -266,9 +266,13 @@ reads a name of the caller with the spelling of a variable of the formula is put
 in it with a temporary name (`withTemporaryNames()`, `function-utils.ts`), and
 the caller's name comes back when the formula is bound: with
 `g(p) = (f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => t*z)`, `g(t)` is
-`[4t, 8t]`. During the call, the variable of an operator gets another name when a
-function that a parameter holds reads its name, also in an operator inside another
-one (`renamedApartFromCallees()`, `library/calculus.ts`): with
+`[4t, 8t]`. A derivative, a series or an indefinite integral in the formula as
+written, whose variable is the parameter that gets a value, is taken at that value
+(`atReplacedVariables()`, same file), so it still reads the caller's formula in its
+variable: with `g(p) = (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(5)`,
+`g(t)` is `[40, 80]` and `g(t*u)` is `[300, 600]`. During the call, the variable of
+an operator gets another name when a function that a parameter holds reads its name,
+also in an operator inside another one (`renamedApartFromCallees()`, `library/calculus.ts`): with
 `g(f) = limit(D(u*f(3), u), t, 2)`, `g(z => u*z)` is `3u`. A name of a
 caller that is already in the formula keeps its meaning when a parameter or a local
 with its spelling gets its value. An operator inside
@@ -370,8 +374,7 @@ name.
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-5131 (a derivative in a list with a function that reads a name of the caller
 with the spelling of its variable), CE-5133 (the same name in a function that
-`map` or a pipe applies), CE-4779 (a function literal around a list whose
-parameter is the variable of an inner derivative), CE-4781 (a function literal
+`map` or a pipe applies), CE-4781 (a function literal
 around a list that gives a formula to a bound or a point), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4769 (a written
@@ -394,7 +397,10 @@ its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
 an integral at a list, in a written list or a called function inside another
 operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-5111
 (an argument that has the name of a parameter of the literal, and that takes the
-place of the variable).
+place of the variable), CE-5137 (a derivative in an applied literal in a list, of a
+function that reads the caller's names), CE-5139 (the same function in an applied
+literal in a derivative), CE-5143 (an argument of a literal around a list that has the
+name of an outer variable).
 
 ## Macros
 

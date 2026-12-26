@@ -3429,3 +3429,138 @@ describe('CE-4749: the parameter of the literal has the name of a parameter arou
     expect(value!.toString()).toBe('t');
   });
 });
+
+describe('CE-4779: the variable of a derivative in a list is the parameter of a literal around the list', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { (u => [D(D(u^2*k*t*p, u), t) for k in 1..2])(5) }',
+        'print(g(t))',
+        'function h(p) { (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(5) }',
+        'print(h(t))',
+        'function r(p, q) { (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(q) }',
+        'print(r(t*x, x))',
+        'print(r(t*u, x))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual([
+      '[20t,40t]',
+      '[40,80]',
+      '[8x^2,16x^2]',
+      '[12x^2,24x^2]',
+    ]);
+  });
+
+  const L = (body: string) => `(u => [${body} for k in 1..2])(5)`;
+  test.each([
+    // The argument has the name of the variable, of the index, or neither.
+    [L('limit(D(u^2*k*t*p, u), t, 2)'), 't*u', '[300,600]'],
+    [L('limit(D(u^2*k*t*p, u), t, 2)'), 't*k', '[40k,80k]'],
+    [L('limit(D(u^2*k*t*p, u), t, 2)'), 'z', '[20z,40z]'],
+    [L('limit(D(u^2*k*t*p, u), t, 2)'), '[t, t*u]', '[[40,300],[80,600]]'],
+    [L('D(D(u^2*k*t*p, u), t)'), 't*u', '[150t,300t]'],
+    [L('D(D(u^2*k*t*p, u), k)'), 'k', '[10k * t,10k * t]'],
+    // Other operators, orders and spellings.
+    [L('limit(integrate(u^2*k*t*p, u), t, 2)'), 't*u', '[625,1250]'],
+    [L('integrate(D(u^2*k*t*p, u), (t, 0, 1))'), 't', '[10/3,20/3]'],
+    [L('integrate(D(u^2*k*t*p, u), t)'), 't', '[10/3 * t^3,20/3 * t^3]'],
+    [L('integrate(D(u^2*k*t*p, u), t)'), 't*u', '[25t^3,50t^3]'],
+    [
+      L('limit(series(sin(u)*k*t*p, u, 0, 3), t, 2)'),
+      't',
+      '[-190/3 + BigO(3125),-380/3 + BigO(3125)]',
+    ],
+    [L('limit(D(u^2*k*t*p, [u, 2]), t, 2)'), 't*u', '[120,240]'],
+    [L('limit(D(u => u^2*k*t*p, u), t, 2)'), 't*u', '[300,600]'],
+    [L('limit(D(D(u^3*k*t*p, u), u), t, 2)'), 't*u', '[1200,2400]'],
+    [L('D(D(D(u^2*k*t^2*w*p, u), t), w)'), 'w', '[40t * w,80t * w]'],
+    [
+      '((u, v) => [limit(D(u^4*k*v^2*t*p, u, v), t, 2) for k in 1..2])(3, 5)',
+      't*v',
+      '[32400,64800]',
+    ],
+    ['let u = 5; [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2]', 't', '[40,80]'],
+    ['(u => k => limit(D(u^2*k*t*p, u), t, 2))(5)', 't*u', '600', '(2)'],
+    [
+      '(u => map(k => limit(D(u^2*k*t*p, u), t, 2), [1, 2]))(5)',
+      't',
+      '[40,80]',
+    ],
+    // An index, a local literal or another parameter around the derivative.
+    [
+      L('limit(sum(D(n*u^2*k*t*p, u), (n, 1, 2)), t, 2)'),
+      't*n*u',
+      '[900n,1800n]',
+    ],
+    [L('limit((j => D(j*u^2*k*t*p, u))(3), t, 2)'), 't*j', '[120j,240j]'],
+    [L('D((j => D(j*u^2*k*t*p, u))(3), t)'), 't*j', '[60j * t,120j * t]'],
+    [L('limit(sum(D(u^2*k*t*p, u), (u, 1, 2)), t, 2)'), 't*u', '[60,120]'],
+    [
+      '(u => (m => [limit(D(m*u^2*k*t*p, u), t, 2) for k in 1..2])(u))(5)',
+      't*m*u',
+      '[1500m,3000m]',
+    ],
+    // The literal gets a function that reads names of the caller.
+    [
+      '((f, u) => [limit(D(f(u)*k*t*p, u), t, 2) for k in 1..2])(z => z^2*u, 5)',
+      't*u',
+      '[300u,600u]',
+    ],
+    [
+      '((f, u) => [limit(D(f(u)*k*t*p, u), t, 2) for k in 1..2])(z => z^2*t*u, 5)',
+      't',
+      '[40t * u,80t * u]',
+    ],
+    // The variable of the derivative is not the parameter.
+    [L('D(D(v^2*u*k*t*p, v), t)'), 't*v', '[30t * v^2,60t * v^2]'],
+  ])('%s with %s', (body, argument, expected, call = '') => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})${call}`)).toBe(
+      expected
+    );
+  });
+
+  test.each([
+    // The value of the parameter has a name that a binder in the formula has.
+    ['sum(D(n*u^2*k*t*p, u), (n, 1, 2))', 't', '7*n', '[168n,336n]'],
+    ['(j => D(j*u^2*k*t*p, u))(3)', 't', '7*j', '[168j,336j]'],
+    ['(j => D(j*u^2*k*t*p, u))(3)', 't*u', 'j', '[36j^2,72j^2]'],
+    ['D(u^2*k*t*p, u)', 't', '7*k', '[56k,112k]'],
+    ['D(u^2*k*t*p, u)', 't*u', 'u', '[12u^2,24u^2]'],
+    ['D(u^2*k*t*p, u)', 't', '[1, x]', '[[8,8x],[16,16x]]'],
+  ])('a limit of %s with %s at %s', (body, argument, point, expected) => {
+    const source = `function g(p, q) { (u => [limit(${body}, t, 2) for k in 1..2])(q) }`;
+    expect(run(`${source}\ng(${argument}, ${point})`)).toBe(expected);
+  });
+
+  test('a function of the program with the name of the operator binds nothing', () => {
+    const source = `function D(a, b) { 100*a + b }
+      function g(p) { ${L('limit(D(u*k*t*p, u), t, 2)')} }`;
+    expect(run(`${source}\ng(z)`)).toBe('[1000z + 5,2000z + 5]');
+  });
+
+  test('the antiderivative of a derivative at a point reads the variable of the program', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, 'integrate((u => D(u^2*t^2, u))(5), t)');
+    expect(value!.toString()).toBe('10/3 * t^3');
+    ce.assign('t', 3);
+    expect(value!.evaluate().toString()).toBe('90');
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      `function g(p) { ${L('D(D(u^2*k*t*p, u), t)')} }\ng(t)`
+    );
+    expect(value!.toString()).toBe('[20t,40t]');
+  });
+});

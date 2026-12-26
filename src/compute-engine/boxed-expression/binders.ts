@@ -1741,7 +1741,9 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  * symbol rather than against the scope would rewrite a correctly-bound
  * occurrence into the constant. Four rules, and they are the whole contract:
  *
- * - An occurrence shadowed by a binder INSIDE `expr` belongs to that binder.
+ * - An occurrence shadowed by a binder INSIDE `expr` belongs to that binder. A
+ *   scope below that holds the binding of `scope` itself for the name (the body of
+ *   a function literal that reads it) is not such a binder.
  * - An occurrence carrying NO binding is left alone — the equality contract's
  *   raw-operand rule: it already denotes the enclosing binder, and it is also
  *   how a BINDING SITE reaches here (a lazy operator holds its operands raw,
@@ -1782,6 +1784,17 @@ export function rebindToBindings(
   }
 ): Expression {
   if (replacements.size === 0) return expr;
+  const isOwnBinding = (node: Expression, name: string): boolean => {
+    const entry = node.localScope?.bindings.get(name);
+    const own = scope.bindings.get(name);
+    return (
+      entry !== undefined &&
+      own !== undefined &&
+      'value' in entry &&
+      'value' in own &&
+      entry.value === own.value
+    );
+  };
   return rewriteWithBinders(
     expr,
     (sym, shadowed) => {
@@ -1822,7 +1835,10 @@ export function rebindToBindings(
         }
       : undefined,
     undefined,
-    undefined,
+    (node, names) =>
+      names.some((name) => isOwnBinding(node, name))
+        ? names.filter((name) => !isOwnBinding(node, name))
+        : names,
     { copied: options?.copied }
   );
 }
