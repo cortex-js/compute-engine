@@ -165,6 +165,17 @@
 
 ### Resolved Issues
 
+- **A written `evaluate(...)` in the formula of a calculus operator reads a local
+  variable of the formula** (CE-4775). `limit(t => { let u = 3; t*evaluate(u) }, 2)`
+  was `2u` and is now `6`. The same applies to the parameter of a function in the
+  formula: with `let j = 9`, `limit(sum(map(j => t*evaluate(j), [1, 2])), t, 2)`
+  was `36` and is now `6`. The operator also reads its formula in the argument of a
+  function that the formula declares, and in a function in a field of a record:
+  with `function g(p) { limit(t => { let f = z => z*3; f(evaluate(p)) }, 2) }`,
+  `g(t)` was `3t` and is now `6`, and with
+  `function h(p) { limit({f: z => z*p}.f(3), t, 2) }`, `h(t)` was `3t` and is
+  now `6`.
+
 - **The numeric value of a comparison with a function that has only an
   `evaluateAsync` handler is correct when the two sides are nearly equal** (CE-4727).
   With `two` such a function that gives 2, the value of `[2] < two() + 10^(-30)`

@@ -325,16 +325,20 @@ caller too: with `g(p) = { let f = y => p*y; D(sum(t*evaluate(f(2)), (x, 1, 2)),
 operand itself writes get the temporary name in that case: with `evaluate(f(x))`,
 `g(x)` is `3x`. Only occurrences that survive evaluation keep the caller's
 binding when the index is renamed. An `evaluate` in
-an applied literal runs before the literal is applied, except when it reads a name
-that the literal binds or assigns, and except below a pattern of a `match`. Such an
-`evaluate` waits for the call of the literal. Its operand takes its place in the
-formula (`openWaitingRequests()`, same file), except when the operand has a known
+the formula runs before the formula, except when it reads a local of a block, or a
+name that a function literal of the formula binds or assigns, and except below a
+pattern of a `match` in an applied literal (`requestsBelow()`, same file). Such an
+`evaluate` waits for the block or the call of the literal: with
+`g(p) = limit(t => { let u = 3; t*evaluate(p + u) }, 2)`, `g(t)` is 10. Its
+operand takes its place in the formula (`openWaitingRequests()`, same file), except when the operand has a known
 effect or reads a name that the formula assigns, and where the `evaluate` asks for a
 name or a unit or is an argument of a `hold` function: with
 `g(p) = limit((j => j*t*evaluate(p + j))(3), t, 2)`, `g(t)` is 30, as with `p + j`.
 The other names of the operand keep an `evaluate` (`withRequestedNames()`, same
-file): with `a = t`, `D((j => t*evaluate(a + j))(3), t)` is `2t + 3`. A name below a
-binder, a calculus operator, a block or a branch does not (CE-5283). An `evaluate`
+file): with `a = t`, `D((j => t*evaluate(a + j))(3), t)` is `2t + 3`. So does a
+name in an argument of a function, and a parameter in the body of a sum or of a function given to `map`. A
+variable of the program there, and a name below a calculus operator, a block or a
+branch, do not (CE-5283). An `evaluate`
 in the formula of an operator inside another one is a request of the outer operator
 too, which reads its value in the variables of both: with
 `h(p) = limit(limit(u*t*evaluate(p), u, 3), t, 2)`, `h(t)` is 12. When it reads a
@@ -414,8 +418,7 @@ runs after the call, with a function that reads its unknown), CE-5145 (a double 
 in a list, with the outer variable in an argument that is an inner bound), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4769 (a written
 `evaluate` in an applied literal in a numerical operand),
-CE-4775 (a written `evaluate` that reads a local of a block), CE-5119 (a written
-`evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-5121 (a written
+CE-5119 (a written `evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-5121 (a written
 `evaluate` with an effect that reads an index), CE-5123 (a written `evaluate` below an
 index `i`), CE-5125 (a list of a formula and a function in a written `evaluate`), CE-5127
 (a derivative in a written `evaluate`), CE-5129 (a name

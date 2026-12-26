@@ -1184,6 +1184,220 @@ describe('CE-4765: a written evaluate in a calculus operator inside another one'
   });
 });
 
+describe('CE-4775: a written evaluate that reads a local or a parameter of the formula', () => {
+  test('the witness', () => {
+    expect(
+      printed(
+        [
+          'print(limit(t => { let u = 3; t*evaluate(u) }, 2))',
+          'function g(p) { limit(t => { let u = 3; t*evaluate(p + u) }, 2) }',
+          'print(g(w))',
+          'print(g(u))',
+        ].join('\n')
+      )
+    ).toEqual(['6', '2(w + 3)', '2(u + 3)']);
+  });
+
+  test('a variable of the program with the name of a parameter or a local', () => {
+    expect(
+      printed(
+        [
+          'let j = 9',
+          'print(limit(sum(map(j => t*evaluate(j), [1, 2])), t, 2))',
+          'print(limit(t => { let f = j => t*evaluate(j); f(2) }, 2))',
+          'print(limit(t => { let j = 3; t*evaluate(j) }, 2))',
+          'print(limit({f: j => t*evaluate(j)}.f(3), t, 2))',
+        ].join('\n')
+      )
+    ).toEqual(['6', '4', '6', '6']);
+  });
+
+  test.each([
+    // The local and the formula of the caller.
+    ['limit(t => { let u = 3; t*evaluate(p + u) }, 2)', 't', '10'],
+    ['limit(t => { let u = 3; t*evaluate(p + u) }, 2)', '[t, 1]', '[10,8]'],
+    ['limit(t => { let u = t; evaluate(u*p) }, 2)', 't', '4'],
+    ['limit(t => { let u = 3; let v = evaluate(u + 1); t*v*p }, 2)', 't', '16'],
+    ['limit(t => { let (u, v) = (3, 4); t*evaluate(u*v*p) }, 2)', 't', '48'],
+    ['limit(t => { let r = {a: 3}; t*evaluate(r.a*p) }, 2)', 't', '12'],
+    ['limit(t => { let n = 0; n = n + 1; t*evaluate(n*p) }, 2)', 't', '4'],
+    [
+      'limit(t => { let u = 3; if t > 1 { let v = u; t*evaluate(v*p) } else { 0 } }, 2)',
+      't',
+      '12',
+    ],
+    ['D(do { let u = 3; t*evaluate(p + u) }, t)', 't', '2t + 3'],
+    [
+      'limit(t => limit(v => { let u = 3; v*t*evaluate(u*p) }, 5), 2)',
+      't',
+      '60',
+    ],
+    // Another name bound around it does not make it wait.
+    [
+      'limit(t => { let u = 3; t*u*sum(evaluate(p*m), (m, 1, 2)) }, 2)',
+      't',
+      '36',
+    ],
+    [
+      'limit(t => { let u = 3; match u { k => t*k*evaluate(p) } }, 2)',
+      't',
+      '12',
+    ],
+    [
+      'limit(t => { let k = 7; match 3 { k => t*k*evaluate(p) } }, 2)',
+      't',
+      '12',
+    ],
+    [
+      'limit(t => { let k = 1; t*k*evaluate(sum(k*p, (k, 1, 2))) }, 2)',
+      't',
+      '12',
+    ],
+    ['limit(sum(map(j => j*t*evaluate(j*p), [1, 2])), t, 2)', 't', '20'],
+    // The operand binds a name of the local, so it does not read the local.
+    ['D(do { let k = 5; t*k*evaluate(sum(k*p, (k, 1, 2))) }, t)', 't', '30t'],
+    [
+      'integrate(do { let k = 5; t*k*evaluate(sum(k*p, (k, 1, 2))) }, (t, 0, 1))',
+      't',
+      '5',
+    ],
+    [
+      'D(do { let j = 1; t*j*evaluate(sum(map(j => j*p, [1, 2]))) }, t)',
+      't',
+      '6t',
+    ],
+    // The local and the formula in a case of a `match`.
+    [
+      'limit(t => { let u = 3; match 4 { 4 => t*evaluate(p + u) } }, 2)',
+      't',
+      '10',
+    ],
+    [
+      'limit(t => { let u = 3; match u { k => t*evaluate(p*u*k) } }, 2)',
+      't*u',
+      '36u',
+    ],
+    ['limit(t => (j => match 4 { 4 => t*evaluate(p + j) })(3), 2)', 't', '10'],
+    [
+      'limit(t => { let f = z => z*2; match 4 { 4 => t*evaluate(f(p)) } }, 2)',
+      't',
+      '8',
+    ],
+    [
+      'limit(t => { let u = 3; match 4 { 4 => t*evaluate(sum(k*p*u, (k, 1, 2))) } }, 2)',
+      't*k',
+      '36k',
+    ],
+    [
+      'limit(t => { let u = 3; match 4 { 4 => t*evaluate(sum(map(k => k*p*u, [1, 2]))) } }, 2)',
+      't',
+      '36',
+    ],
+    // The value of a derivative or of an indefinite integral is a function of its
+    // variable, so the operand reads it.
+    ['limit(t => { let x = 3; t*evaluate(D(x^2, x)) }, 2)', '1', '12'],
+    ['limit(t => { let x = 3; t*evaluate(integrate(2x, x)) }, 2)', '1', '18'],
+    ['limit((x => t*evaluate(D(x^2*p, x)))(3), t, 2)', 'x*t', '108'],
+    // A literal with no parameter.
+    ['limit(t*(() => { let u = 3; evaluate(u*p) })(), t, 2)', 't', '12'],
+    // An index or a parameter that hides the local.
+    [
+      'limit(t => { let k = 7; t*sum(evaluate(k*p), (k, 1, 2)) + k }, 2)',
+      't',
+      '19',
+    ],
+    [
+      'limit(t => { let k = 7; t*sum(evaluate(k*p), (k, 1, evaluate(k - 5))) }, 2)',
+      't',
+      '12',
+    ],
+    [
+      'limit(t => { let u = 3; sum(map(u => t*evaluate(u*p), [1, 2])) }, 2)',
+      't',
+      '12',
+    ],
+    // The argument of a function that the block declares.
+    ['limit(t => { let f = z => z*3; evaluate(f(t)) }, 2)', '1', '6'],
+    ['limit(t => { let f = z => z*3; f(evaluate(p)) }, 2)', 't', '6'],
+    ['limit(t => { let f = z => z*3; t*f(evaluate(p)) }, 2)', 't*z', '12z'],
+    [
+      'limit(t => { let f = z => z*3; t*evaluate(f(evaluate(p))) }, 2)',
+      't',
+      '12',
+    ],
+    [
+      'limit(t => { let u = 3; let g = z => u*z; t*evaluate(g(p)) }, 2)',
+      't',
+      '12',
+    ],
+    // The function that a field of a written record holds.
+    ['limit({f: z => z*p}.f(3), t, 2)', 't', '6'],
+    ['limit({f: z => z*evaluate(z*p)}.f(3), t, 2)', 't*z', '18z'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z_2 => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  test.each(['sum(k*a*j, (k, 1, 2))', 'sum(map(k => k*a*j, [1, 2]))'])(
+    'an index does not capture a name of a program variable: %s',
+    (operand) => {
+      expect(run(`let a = k\nD((j => t*evaluate(${operand}))(3), t)`)).toBe(
+        '9a'
+      );
+      expect(
+        run(`let a = k\nlimit(t => { let j = 3; t*evaluate(${operand}) }, 2)`)
+      ).toBe('18a');
+    }
+  );
+
+  test('a held argument of a function of the program stays as written', () => {
+    expect(
+      run(
+        'let a = 5\nfunction h(y, hold x) { head(x) }\nlimit(t => (j => evaluate(h(j, a)))(3), 2)'
+      )
+    ).toBe('"Symbol"');
+  });
+
+  test('the numeric value of an integral', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'function g(p) { N(integrate(do { let u = 3; t*evaluate(u*p) }, (t, 0, 2))) }\ng(t)'
+    );
+    expect(value!.toString()).toMatch(/^8\.0+ ± /);
+  });
+
+  test('the same node inside and outside the block', () => {
+    const ce = new ComputeEngine();
+    const raw = { form: 'raw' } as const;
+    ce.assign('u', 5);
+    const request = ce.function('Evaluate', [ce.expr({ sym: 'u' }, raw)], raw);
+    const block = ce.function(
+      'Block',
+      [ce.expr(['Declare', { sym: 'u' }, { str: 'integer' }, 3], raw), request],
+      raw
+    );
+    const limit = ce.function('Limit', [
+      ce.function('List', [block, request], raw),
+      ce.expr({ sym: 't' }, raw),
+      ce.number(2),
+    ]);
+    expect(limit.evaluate().toString()).toBe('[3,5]');
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function g(p) { limit(t => { let u = 3; t*evaluate(p + u) }, 2) }\ng(t)'
+    );
+    expect(value!.toString()).toBe('10');
+  });
+});
+
 describe('CE-4407: a block of several statements in a calculus operator', () => {
   test('the witness', () => {
     const lines: string[] = [];
