@@ -106,6 +106,15 @@
 
 ### Resolved Issues
 
+- **A set written with a condition is right when its variable has the name of a
+  constant (`i`, `e`)** (CE-4705). `\{i^2 \mid i \in \{1,2,3\}\}` was a set
+  that contains `-1` and is now `{1, 4, 9}`. The length of
+  `["Set", ["Power", "i", 2], ["Element", "i", ["Range", 1, 5]]]` was 2 and is
+  now 5. The set of the domain still reads the constant: in
+  `\{i^2 \mid i \in \{1, i\}\}`, the last `i` is the imaginary unit. Not
+  fixed: a condition that gives no set for the variable, as in
+  `\{i^2 \mid 1 \le i \le 3\}`, still reads the constant in `i^2`.
+
 - **Two exact complex values that are close are no longer equal** (CE-4689).
   With `y` the expression `i * Sqrt(1 + 10^-30)`, `ce.I.isEqual(y)` was `true`
   and `Equal(i, y)` was `True`. They are now `false` and `False`, as for the

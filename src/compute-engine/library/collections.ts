@@ -37,8 +37,12 @@ import {
 } from '../boxed-expression/async-only-descendants.js';
 import {
   callableBindingInContext,
+  markBinderVariable,
+  rebindToBindings,
   replacedProgramConstant,
 } from '../boxed-expression/binders.js';
+import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
+import { isReplacedByValue } from '../boxed-expression/constant-unknown.js';
 import {
   isLibraryOperator,
   libraryFn,
@@ -29645,6 +29649,9 @@ function canonicalSet(
     return engine._fn('SetFrom', [engine.function('Join', segments)]);
   }
 
+  const builder = constantNamedSetBuilder(engine, ops, ctx.scope);
+  if (builder !== undefined) return builder;
+
   // Since the `Set` operator is `lazy`, the canonical handler receives raw
   // operands: canonicalize them first. `flatten` does that AND runs the
   // framework's default flatten step, which this custom `canonical` handler
@@ -29673,6 +29680,143 @@ function canonicalSet(
     'Set',
     isUnorderedSet('Set', set) ? sortSetElements(set) : set
   );
+}
+
+/** The operands `ops`, not canonical, with each `Sequence` replaced by its
+ * elements. */
+function spliceWrittenSequences(ops: ReadonlyArray<Expression>): Expression[] {
+  return ops.flatMap((op) =>
+    isFunction(op, 'Sequence') ? spliceWrittenSequences(op.ops) : [op]
+  );
+}
+
+/** `x`, not canonical, without the parentheses around a symbol, a membership
+ * or a `Condition`, and around the variable of a membership. Any other
+ * expression is returned as it is. */
+function withoutWrittenParentheses(x: Expression): Expression {
+  let inner = x;
+  while (isFunction(inner, 'Delimiter') && inner.nops > 0) {
+    // The canonical form keeps other delimiters, such as those of `[x]`.
+    const delimiters = inner.ops[1];
+    if (isString(delimiters) && !/^(\(.*\))?$/.test(delimiters.string)) break;
+    inner = inner.op1;
+  }
+  if (isSymbol(inner) || isFunction(inner, 'Condition')) return inner;
+  if (!isFunction(inner, 'Element')) return x;
+  const [variable, ...rest] = inner.ops;
+  if (!isFunction(variable, 'Delimiter')) return inner;
+  return inner.engine.function(
+    'Element',
+    [withoutWrittenParentheses(variable), ...rest],
+    { form: 'raw' }
+  );
+}
+
+/**
+ * The canonical form of the set-builder with the operands `ops` when one of its
+ * variables has a name that boxing replaces by the value of a constant
+ * (`isReplacedByValue()`): the `i` of `{i^2 | i ∈ {1, 2, 3}}`. `undefined` for
+ * any other set.
+ *
+ * A set-builder has no scope: its variable is a name of the enclosing scope,
+ * which the enumeration replaces by each value of the domain. The enclosing
+ * scope reads `i` as the imaginary unit, so this set-builder gets a scope that
+ * declares the variable. Its body and its condition are canonicalized there.
+ * The domain of a membership is canonicalized in the enclosing scope, where it
+ * is evaluated: the last `i` of `{i^2 | i ∈ {1, i}}` is the imaginary unit.
+ *
+ * `scope` is the scope of the node when a canonical set-builder is rebuilt. It
+ * is used again when it declares the variables, and a new one is made after the
+ * variable was renamed.
+ */
+function constantNamedSetBuilder(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  scope: Scope | undefined
+): Expression | undefined {
+  // A long set literal is not copied.
+  if (ops.length > 2 && !ops.some((op) => isFunction(op, 'Sequence')))
+    return undefined;
+
+  // The operands are read as their canonical forms will be: the elements of a
+  // `Sequence` are operands of the set, and the parentheses around an operand
+  // or around the variable of a membership are removed.
+  const [body, spec, ...others] = spliceWrittenSequences(ops).map(
+    withoutWrittenParentheses
+  );
+  if (
+    others.length > 0 ||
+    (!isFunction(spec, 'Element') && !isFunction(spec, 'Condition'))
+  )
+    return undefined;
+
+  const builder = setBuilderVariables(
+    ce.function('Set', [body, spec], { form: 'raw' })
+  );
+  const names = builder?.names.filter(
+    (name) => scope?.bindings.has(name) || isReplacedByValue(ce, name)
+  );
+  if (builder === undefined || names === undefined || names.length === 0)
+    return undefined;
+
+  // The free names of the body are declared around this scope.
+  const own: Scope =
+    scope !== undefined && names.every((name) => scope.bindings.has(name))
+      ? scope
+      : {
+          parent: ce.context.lexicalScope,
+          bindings: new Map(),
+          noAutoDeclare: true,
+        };
+  const variables = new Map<string, Expression>();
+  for (const name of names) {
+    if (!own.bindings.has(name))
+      ce._inScope(own, () =>
+        ce.declare(name, { type: 'unknown', inferred: true })
+      );
+    markBinderVariable(own, name);
+    const variable = ce._bindingSymbol(name, own);
+    if (variable !== undefined) variables.set(name, variable);
+  }
+
+  const domainsBelow = (domains: number[][], i: number): number[][] =>
+    domains.filter((path) => path[0] === i).map((path) => path.slice(1));
+
+  // `domains` holds the paths, relative to `x`, of the operands that read the
+  // enclosing scope.
+  const bind = (x: Expression, domains: number[][]): Expression => {
+    if (domains.some((path) => path.length === 0)) return x.canonical;
+    if (isFunction(x) && domains.length > 0) {
+      const parts = x.ops.map((op, i) => bind(op, domainsBelow(domains, i)));
+      return ce._inScope(own, () => ce.function(x.operator, parts));
+    }
+    // A part that was canonical before the variable was declared has another
+    // binding for the name.
+    return rebindToBindings(
+      ce._inScope(own, () => x.canonical),
+      own,
+      variables
+    );
+  };
+  // A `Condition` holds its operand as written, but here each part of its
+  // conjunction is made canonical, so that it reads the variable of this scope.
+  // The conjunction itself is kept, because the enumeration looks for the
+  // membership among its parts.
+  const bindHeld = (x: Expression, domains: number[][]): Expression =>
+    isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')
+      ? ce._fn(
+          x.operator,
+          x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)))
+        )
+      : bind(x, domains);
+
+  const parts = [
+    bind(body, domainsBelow(builder.domains, 0)),
+    isFunction(spec, 'Condition')
+      ? bindHeld(spec, domainsBelow(builder.domains, 1))
+      : bind(spec, domainsBelow(builder.domains, 1)),
+  ];
+  return ce._fn('Set', parts, { scope: own });
 }
 
 /**
@@ -29835,7 +29979,7 @@ function enumerateSetComprehension(
   const extract = (dom: Expression) =>
     extractFiniteDomainWithReason(
       ce._fn('Element', [
-        ce.symbol(variable),
+        ce.symbol(variable, { canonical: false }),
         dom,
         ...(condition ? [condition] : []),
       ]),
@@ -30110,7 +30254,7 @@ async function enumerateSetComprehensionAsync(
   const ce = body.engine;
   const extract = (dom: Expression) =>
     extractFiniteDomainWithReason(
-      ce._fn('Element', [ce.symbol(variable), dom]),
+      ce._fn('Element', [ce.symbol(variable, { canonical: false }), dom]),
       ce,
       'integers',
       // The retry below evaluates the domain asynchronously.

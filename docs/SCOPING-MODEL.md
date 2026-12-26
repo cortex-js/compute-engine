@@ -1060,6 +1060,13 @@ placeholder operands. `D`, `Integrate`, `Limit`, `Sum`, `Product`, `Solve`,
 lambda parameters, comprehensions, and `HoldValues` all shield their variable
 by the rule below.
 
+A set-builder (`Set(i^2, Element(i, S))`, `Set(i^2, Condition(…))`) is not a
+binder of this kind: `setBuilderVariables()` (`binding-sites.ts`) finds its
+variables, which are names of the enclosing scope. When that scope reads the
+name as a constant that boxing replaces by its value (`i`, `e`), the node gets a
+scope that declares the variable (`constantNamedSetBuilder()`,
+`library/collections.ts`). The domain is read outside that scope.
+
 The roles are consumed in a fixed order when an application of a binder is
 canonicalized (`canonicalizeBinder()`, `box.ts`). The roles are read on the
 operands as written. The engine creates the scope of the operator and

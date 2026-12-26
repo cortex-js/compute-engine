@@ -103,7 +103,11 @@ describe('Comprehension collection handlers', () => {
 
   test('equal substituted bodies collapse (a set is a set)', () => {
     // {k mod 2 : k ∈ 1..4} = {0, 1}, in the canonical order
-    const s = ce.expr(['Set', ['Mod', 'k', 2], ['Element', 'k', ['Range', 1, 4]]]);
+    const s = ce.expr([
+      'Set',
+      ['Mod', 'k', 2],
+      ['Element', 'k', ['Range', 1, 4]],
+    ]);
     expect(s.count).toBe(2);
     expect(s.evaluate().json).toEqual(['Set', 0, 1]);
   });
@@ -136,15 +140,18 @@ describe('Comprehension collection handlers', () => {
 
   test('Sum over a comprehension uses the comprehension elements', () => {
     expect(
-      ce.expr(['Sum', ['Set', 'k', ['Element', 'k', ['Range', 1, 5]]]])
-        .evaluate()
-        .json
+      ce
+        .expr(['Sum', ['Set', 'k', ['Element', 'k', ['Range', 1, 5]]]])
+        .evaluate().json
     ).toEqual(15);
     // Deduplication applies before summing: {k mod 2 : k ∈ 1..4} = {1, 0}
     expect(
-      ce.expr(['Sum', ['Set', ['Mod', 'k', 2], ['Element', 'k', ['Range', 1, 4]]]])
-        .evaluate()
-        .json
+      ce
+        .expr([
+          'Sum',
+          ['Set', ['Mod', 'k', 2], ['Element', 'k', ['Range', 1, 4]]],
+        ])
+        .evaluate().json
     ).toEqual(1);
   });
 });
@@ -170,7 +177,11 @@ describe('Symbolic domains stay symbolic', () => {
   test('infinite domains are not enumerable', () => {
     const s = ce.expr(['Set', 'k', ['Element', 'k', 'Integers']]);
     expect(s.count).toBeUndefined();
-    expect(s.evaluate().json).toEqual(['Set', 'k', ['Element', 'k', 'Integers']]);
+    expect(s.evaluate().json).toEqual([
+      'Set',
+      'k',
+      ['Element', 'k', 'Integers'],
+    ]);
   });
 });
 
@@ -268,12 +279,7 @@ describe('LaTeX-parsed set-builder forms', () => {
     const s = ce2.expr([
       'Set',
       'k',
-      [
-        'Element',
-        'k',
-        ['Range', 1, 3],
-        ['At', ['List', 'True', 'False'], 'k'],
-      ],
+      ['Element', 'k', ['Range', 1, 3], ['At', ['List', 'True', 'False'], 'k']],
     ]);
     expect(s.evaluate().json).toEqual(['Set', 1]);
     expect((await s.evaluateAsync()).json).toEqual(['Set', 1]);
@@ -343,9 +349,9 @@ describe('LaTeX set-builder with a comma-separated condition list', () => {
     expect(ce.parse('\\{ k : k \\in \\{1, 2, 3\\}, \\}').json).toEqual(
       ce.parse('\\{ k : k \\in \\{1, 2, 3\\} \\}').json
     );
-    expect(
-      ce.parse('\\{ k : k \\in \\{1, 2, 3\\}, k > 1, \\}').json
-    ).toEqual(ce.parse('\\{ k : k \\in \\{1, 2, 3\\}, k > 1 \\}').json);
+    expect(ce.parse('\\{ k : k \\in \\{1, 2, 3\\}, k > 1, \\}').json).toEqual(
+      ce.parse('\\{ k : k \\in \\{1, 2, 3\\}, k > 1 \\}').json
+    );
   });
 
   test('the serialized form parses back to the same expression', () => {
@@ -440,5 +446,124 @@ describe('duplicate removal counts comparisons by hash bucket', () => {
     });
     expect(result!.nops).toBe(600);
     expect(calls).toBeLessThan(20000);
+  });
+});
+
+// Boxing replaces `i` and `e` by the value of a constant. The variable of a
+// set-builder with one of these names is still a variable.
+describe('CE-4705: a variable with the name of a constant', () => {
+  const squares = (v: string) => [
+    'Set',
+    ['Power', v, 2],
+    ['Element', v, ['Range', 1, 5]],
+  ];
+
+  test('the squares of `i`, written in LaTeX', () => {
+    const ce = freshEngine();
+    const s = ce.parse('\\{i^2 \\mid i \\in \\{1,2,3\\}\\}');
+    expect(s.evaluate().json).toEqual(['Set', 1, 4, 9]);
+  });
+
+  test('the length of the set of the squares of `i`, in MathJSON', () => {
+    const ce = freshEngine();
+    const s = ce.box([
+      'Length',
+      ['Set', ['Power', 'i', 2], ['Element', 'i', ['Range', 1, 5]]],
+    ]);
+    expect(s.evaluate().json).toBe(5);
+  });
+
+  test.each(['x', 'i', 'e', 'Pi', 'ImaginaryUnit', 'Half'])(
+    'the variable `%s`',
+    async (v) => {
+      const ce = freshEngine();
+      const s = ce.expr(squares(v));
+      expect(s.json).toEqual(squares(v));
+      expect(s.freeVariables).toEqual([]);
+      expect(s.isSame(ce.expr(squares(v)))).toBe(true);
+      expect(s.evaluate().json).toEqual(['Set', 1, 4, 9, 16, 25]);
+      expect((await s.evaluateAsync()).json).toEqual(['Set', 1, 4, 9, 16, 25]);
+      expect(s.count).toBe(5);
+      expect(s.contains(ce.number(4))).toBe(true);
+      expect(s.contains(ce.number(5))).toBe(false);
+    }
+  );
+
+  test.each(['x', 'i', 'e'])('the condition reads the variable `%s`', (v) => {
+    const ce = freshEngine();
+    const value = (latex: string) =>
+      ce.parse(latex.replaceAll('V', v)).evaluate().json;
+    expect(value('\\{V \\in \\{1,2,3\\} \\mid V > 1\\}')).toEqual([
+      'Set',
+      2,
+      3,
+    ]);
+    expect(value('\\{V^2 \\mid V \\in \\{1,2,3,4\\}, V > 2\\}')).toEqual([
+      'Set',
+      9,
+      16,
+    ]);
+    expect(value('3 \\in \\{V \\in \\N \\mid V > 1\\}')).toBe('True');
+  });
+
+  test('the domain and the expressions around the set read the constant', () => {
+    const ce = freshEngine();
+    const s = ce.parse('\\{i^2 \\mid i \\in \\{1, i\\}\\}');
+    expect(s.evaluate().json).toEqual(['Set', -1, 1]);
+    expect(ce.parse('i^2').evaluate().json).toBe(-1);
+    // Without a condition, `i` is an element: the imaginary unit.
+    expect(ce.expr(['Set', 'i', 2]).has('i')).toBe(false);
+  });
+
+  test.each(['x', 'i', 'e'])(
+    'parentheses and a `Sequence` are read as for `x`: `%s`',
+    (v) => {
+      const ce = freshEngine();
+      const value = (...ops: any[]) => ce.expr(['Set', ...ops]).evaluate().json;
+      const square = ['Power', v, 2];
+      const range = ['Range', 1, 3];
+      const squares = ['Set', 1, 4, 9];
+      const membership = ['Element', v, range];
+      expect(value(square, ['Delimiter', membership])).toEqual(squares);
+      expect(value(square, ['Delimiter', membership, "'(,)'"])).toEqual(
+        squares
+      );
+      expect(value(square, ['Element', ['Delimiter', v], range])).toEqual(
+        squares
+      );
+      expect(value(['Delimiter', square], membership)).toEqual(squares);
+      expect(value(['Sequence', square, membership])).toEqual(squares);
+      // Three elements, not a set-builder.
+      expect(ce.expr(['Set', ['Sequence', v, 2], membership] as any).nops).toBe(
+        3
+      );
+    }
+  );
+
+  test('a set that a function returns keeps its variable', () => {
+    const ce = freshEngine();
+    ce.assign(
+      'f',
+      ce.expr([
+        'Function',
+        ['Set', ['Multiply', 't', 'i'], ['Element', 'i', ['Range', 1, 'q']]],
+        't',
+      ])
+    );
+    const s = ce.expr(['f', 7]).evaluate();
+    expect(s.freeVariables).toEqual(['q']);
+    expect(s.subs({ q: 2 }).evaluate().json).toEqual(['Set', 7, 14]);
+    ce.assign('q', 3);
+    expect(s.evaluate().json).toEqual(['Set', 7, 14, 21]);
+  });
+
+  test('an enclosing sum with the same index', () => {
+    const ce = freshEngine();
+    const body = [
+      'Length',
+      ['Set', ['Add', 'i', 1], ['Element', 'i', ['Range', 1, 'i']]],
+    ];
+    const s = ce.expr(['Sum', body, ['Limits', 'i', 1, 4]] as any);
+    expect(s.evaluate().json).toBe(10);
   });
 });
