@@ -106,6 +106,14 @@
 
 ### Resolved Issues
 
+- **`isEqual()`, `isLess()` and `isGreater()` compare a variable that holds an
+  exact expression by its exact value** (CE-4687). With `s` equal to
+  `Sqrt(1 + 10^-30)`, `ce.One.isEqual(s)` was `true` and `ce.One.isLess(s)` was
+  `false`. They are now `false` and `true`, as the operators `Equal` and `Less`
+  say, and as with the expression in place of the variable. Two variables that
+  hold `ln(6)` and `ln(2) + ln(3)` were equal, and the first was also less than
+  the second; they are now only equal.
+
 - **`isEqual()`, `isLess()` and `isGreater()` compare an expression that holds an
   impure call by its exact value** (CE-4685). With `h` declared `pure: false` and
   returning 1, and `y` the expression `Sqrt(1 + 10^-30)`,

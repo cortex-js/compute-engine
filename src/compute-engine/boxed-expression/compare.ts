@@ -43,7 +43,6 @@ import {
   relationFromChains,
   subjectOf,
 } from './constraint-subject.js';
-import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import { isHostFunctionDefinition } from './definition-guards.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
 import {
@@ -2280,18 +2279,6 @@ function relationAcrossBound(
     bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
   }
   let crossed = false;
-  // The exact value of `written` when it reads a variable: `tanh(q)` with
-  // `q := 100`. It is computed once, near a bound only.
-  let evaluated: Expression | undefined;
-  const orderOfValue = (bound: Expression) => {
-    if (isNumber(written) || isExactConstantExpression(written))
-      return undefined;
-    evaluated ??= exactSourceOf(written)?.evaluate() ?? value;
-    return isExactConstantExpression(evaluated) &&
-      !hasAsyncOnlyApplication(evaluated, true)
-      ? exactValueOrder(bound, evaluated)
-      : undefined;
-  };
   const orderOf = (bound: Expression, side: 'lower' | 'upper') => {
     const rounded = orderOfBoundBeside(bound, value, side);
     if (
@@ -2301,7 +2288,7 @@ function relationAcrossBound(
         !agreeWithinTolerance(bound, value))
     )
       return rounded;
-    const order = exactValueOrder(bound, written) ?? orderOfValue(bound);
+    const order = exactValueOrder(bound, written);
     if (order === undefined || order === rounded) return rounded;
     crossed = true;
     return order;
@@ -2479,6 +2466,17 @@ export function cmp(
       const order = orderOfNearPair(a, box(b), x, box(y));
       if (order === 'unordered') return undefined;
       if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
+      // Two exact operands with close values (`ln 6` and `ln 2 + ln 3`, each
+      // held by a symbol) are a tie, as in `eq()`.
+      const [v, w] = [box(x), box(y)];
+      if (
+        isNumber(v) &&
+        isNumber(w) &&
+        isExactOperand(a) &&
+        isExactOperand(b) &&
+        agreeWithinTolerance(v, w)
+      )
+        return orderOfTie(a, b);
     }
     if (rel !== '=') return rel;
     // `x` can be the `.N()` value of a symbol with an exact value (`s` that
@@ -2511,7 +2509,8 @@ function orderOfTie(a: Expression, b: number | Expression): '<' | '=' | '>' {
  * are exact real numbers (integers, rationals, or rationals times the square
  * root of an integer) or pure expressions that evaluate to one
  * (`exactRealValueOf()`). When one or both are exact constant expressions
- * that are not numbers (`π`, `ln 2`; `isExactConstantExpression()`), the
+ * that are not numbers (`π`, `ln 2`; `isExactConstantExpression()`), or
+ * evaluate to one (a variable that holds `ln 2`), the
  * order comes from enclosures at a raised precision
  * (`exactConstantOrder()`): the two values are equal (`0`) when, at the
  * precision limit, the enclosures still overlap and each is narrower than
@@ -2546,24 +2545,39 @@ function exactValueOrder(
   if (orderingExactValues.has(ce)) return undefined;
   orderingExactValues.add(ce);
   try {
-    const u = a.isCanonical ? a : a.canonical;
-    const v = bx.isCanonical ? bx : bx.canonical;
-    const x = exactRealValueOf(u);
-    const y = exactRealValueOf(v);
-    if (x !== undefined && y !== undefined) return exactCompareNumbers(x, y);
-    // An exact constant expression that is not an exact number (`π`,
-    // `ln 2`) is ordered by enclosures at a raised precision
-    // (`exactConstantOrder()`). Two values whose enclosures still overlap
-    // at the precision limit, and are narrow there, are equal: they agree
-    // to about `working + NARROW_MARGIN_DIGITS` digits (`ln 6` and
-    // `ln 2 + ln 3`).
-    const p = x ?? (isExactConstantExpression(u) ? u : undefined);
-    const q = y ?? (isExactConstantExpression(v) ? v : undefined);
-    if (p === undefined || q === undefined) return undefined;
-    return exactConstantOrder(p, q);
+    const u = exactNumberOrConstant(a.isCanonical ? a : a.canonical);
+    if (u === undefined) return undefined;
+    const v = exactNumberOrConstant(bx.isCanonical ? bx : bx.canonical);
+    if (v === undefined) return undefined;
+    // Two exact numbers are compared exactly. An exact constant expression
+    // (`π`, `ln 2`) is ordered by enclosures at a raised precision. Two
+    // values whose enclosures still overlap at the precision limit, and are
+    // narrow there, are equal: they agree to about
+    // `working + NARROW_MARGIN_DIGITS` digits (`ln 6` and `ln 2 + ln 3`).
+    return exactConstantOrder(u, v);
   } finally {
     orderingExactValues.delete(ce);
   }
+}
+
+/**
+ * The operand `x` of `exactValueOrder()` as an exact real number or an exact
+ * constant expression, or `undefined` when it has no such form.
+ *
+ * An exact constant expression that does not evaluate to an exact real number
+ * is given as written. Any other expression is given by its evaluated form: a
+ * variable that holds `√(1 + 10⁻³⁰)` has the value of that expression.
+ */
+function exactNumberOrConstant(x: Expression): Expression | undefined {
+  if (isNumber(x)) return exactRealValueOf(x);
+  const value = exactSourceOf(x)?.evaluate();
+  if (value !== undefined && isExactRealLiteral(value)) return value;
+  if (isExactConstantExpression(x)) return x;
+  return value !== undefined &&
+    isExactConstantExpression(value) &&
+    hasOnlyExactValues(value)
+    ? value
+    : undefined;
 }
 
 /** The engines for which `exactValueOrder` is running. See

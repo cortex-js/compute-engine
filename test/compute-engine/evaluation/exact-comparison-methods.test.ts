@@ -1312,6 +1312,71 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(verdicts).toEqual([false, true, false]);
   });
 
+  test('1 is less than a variable that holds Sqrt(1 + 10^-30), not equal to it (CE-4687)', () => {
+    const ce = new ComputeEngine();
+    ce.assign('s', ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]));
+    const s = ce.box('s');
+    expect([ce.One.isLess(s), ce.One.isEqual(s), ce.One.isGreater(s)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 21, 60] as const)(
+    'a variable that holds an exact expression is compared by its exact value, at precision %s (CE-4687)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const verdicts = (a: Expression, b: number | Expression) => [
+        a.isLess(b),
+        a.isEqual(b),
+        a.isGreater(b),
+      ];
+      const LESS = [true, false, false];
+      const EQUAL = [false, true, false];
+      const GREATER = [false, false, true];
+
+      const v = ce.number([10n ** 30n + 1n, 10n ** 30n]);
+      ce.assign('v', v);
+      ce.assign('s', ce.box(['Sqrt', v]));
+      ce.assign('t', ce.box('s'));
+      ce.assign('w', ce.box(['Sqrt', 'v']));
+      for (const name of ['s', 't', 'w']) {
+        const x = ce.box(name);
+        expect(verdicts(ce.One, x)).toEqual(LESS);
+        expect(verdicts(x, ce.One)).toEqual(GREATER);
+        expect(verdicts(x, 1)).toEqual(GREATER);
+        expect(verdicts(x, ce.box('s'))).toEqual(EQUAL);
+        expect(verdicts(x, x.N())).toEqual(EQUAL);
+      }
+
+      ce.assign('h', ce.box(['Tanh', 100]));
+      expect(verdicts(ce.box('h'), 1)).toEqual(LESS);
+
+      // Two expressions with one value, whose floats can differ
+      ce.assign('p', ce.box(['Ln', 6]));
+      ce.assign('q', ce.box(['Add', ['Ln', 2], ['Ln', 3]]));
+      expect(verdicts(ce.box('p'), ce.box('q'))).toEqual(EQUAL);
+      expect(verdicts(ce.box('q'), ce.box('p'))).toEqual(EQUAL);
+
+      // `LambertW` has no error bound: two exact values within the tolerance
+      // are equal, as for the operators, and neither is less than the other
+      const W: MathJsonExpression = ['Divide', ['LambertW', 1], 3];
+      ce.assign('k', ce.box(W));
+      ce.assign('m', ce.box(['Add', W, ['Power', 10, -15]]));
+      expect(verdicts(ce.box('k'), ce.box('m'))).toEqual(EQUAL);
+      expect(ce.box(['Equal', 'k', 'm']).evaluate().symbol).toBe('True');
+
+      // An expression with a float has no exact value
+      const one = { num: '1.0' };
+      ce.assign('g', ce.box(['Function', ['Multiply', one, 'x'], 'x']));
+      ce.assign('f', ce.box(['g', ['Sqrt', 2]]));
+      expect(ce.box('f').evaluate().isExact).toBe(false);
+      expect(verdicts(ce.box(['Sqrt', 2]), ce.box('f'))).toEqual(EQUAL);
+    }
+  );
+
   test('two exact complex numbers are compared with no tolerance (CE-4103)', () => {
     const ce = new ComputeEngine();
     const z = ce.parse('1+i').evaluate();
