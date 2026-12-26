@@ -2734,3 +2734,100 @@ describe('A calculus operator over a call with a computed spread (CE-4313)', () 
     expect((await integral.evaluateAsync()).toString()).toBe('x^2');
   });
 });
+
+describe('A calculus operator on a rewritten formula, at a point (CE-4651)', () => {
+  const S = ['Spread', 'xs'];
+  const at = (body: unknown, point: unknown = 2) => [
+    'EvaluateAt',
+    ['Function', body, 't'],
+    point,
+  ];
+  // Each evaluation has an engine of its own, so that none reads a derivative
+  // that another one recorded.
+  const values = async (expr: unknown, make = withList) => [
+    make()
+      .box(expr as never)
+      .evaluate().json,
+    (
+      await make()
+        .box(expr as never)
+        .evaluateAsync()
+    ).json,
+  ];
+  const withList = () => {
+    const ce = new ComputeEngine();
+    ce.assign('xs', ce.box(['List', 3, 4]));
+    return ce;
+  };
+
+  it.each([
+    // The witnesses of the issue.
+    [at(['D', ['Multiply', 't', 't', ['Max', S]], 't']), 16],
+    [
+      [
+        'ReplaceAll',
+        ['D', ['Multiply', 't', 't', ['Max', S]], 't'],
+        ['Rule', 't', 2],
+      ],
+      16,
+    ],
+    [
+      at(['D', ['Sin', ['Multiply', 't', ['Max', S]]], 't']),
+      ['Multiply', 4, ['Cos', 8]],
+    ],
+    // The other operators whose value is an expression in the variable.
+    [
+      at(['Series', ['Multiply', 't', 't', 't', ['Max', S]], 't', 1, 2]),
+      ['Add', 28, ['BigO', 1]],
+    ],
+    [at(['Integrate', ['Multiply', 't', ['Max', S]], 't']), 8],
+    [at(['D', ['D', ['Multiply', 't', 't', 't', ['Max', S]], 't'], 't']), 48],
+    // A point that names the variable.
+    [
+      at(['D', ['Multiply', 't', 't', ['Max', S]], 't'], ['Add', 't', 1]),
+      ['Multiply', 8, ['Add', 't', 1]],
+    ],
+  ])('%j is %j', async (expr, expected) => {
+    expect(await values(expr)).toEqual([expected, expected]);
+  });
+
+  it.each([
+    ['let xs = [3, 4]\nf(t) = D(t^2 * max(...xs), t)\nf(2)', '16'],
+    [
+      'let xs = [3, 4]\nlet t = 7\nf(t) = D(t^2 * max(...xs), t)\nf(t + 1)',
+      '64',
+    ],
+    ['f(p, t) = D(t^2 * max(...p), t)\nf([3, 4], [1, 2])', '[8,16]'],
+    ['let xs = [3, 4]\n[D(t^2 * max(...xs), t) for t in 1..3]', '[8,16,24]'],
+    ['f(t) = D(t * Multiply(...take([t, y], 2)), t)\nf(3)', '6y'],
+    // With no point, the value is an expression in the variable.
+    ['let xs = [3, 4]\nlet t = 2\nD(t^2 * max(...xs), t)', '8t'],
+  ])('%s is %s', (source, expected) => {
+    expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
+      expected
+    );
+  });
+
+  // The formula is also rewritten when the evaluation tells whether `h_2(t)` is
+  // a call or a product.
+  it('an undecided juxtaposition', async () => {
+    const make = () => {
+      const ce = new ComputeEngine();
+      ce.declare('h', {
+        signature: '(integer) -> any',
+        evaluate: ([n]) => n.add(3),
+      });
+      return ce;
+    };
+    const product = make().parse('t^2 h_2(t)').json;
+    expect(product).toEqual([
+      'Multiply',
+      ['CallOrMultiply', ['h', 2], 't'],
+      ['Power', 't', 2],
+    ]);
+    expect(await values(at(['D', product, 't']), make)).toEqual([60, 60]);
+    expect(await values(at(['Integrate', product, 't']), make)).toEqual([
+      20, 20,
+    ]);
+  });
+});

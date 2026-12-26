@@ -1,11 +1,12 @@
 import {
   boundVariableNames,
+  isBorrowedBindingScope,
   parameterActivationValue,
   readsActivation,
 } from './binders.js';
 import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
-import { nameReadingStack } from './evaluation-epoch.js';
+import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
 import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
@@ -818,6 +819,38 @@ function valueWithLists(
     : inserted;
 }
 
+/**
+ * Run `run` in the scope around the frame of the formula operator
+ * `options.expression`, whose handler is running.
+ *
+ * The handler evaluates the operator again on a rewritten formula, and that
+ * evaluation pushes a frame of the same scope. Below the frame of the handler,
+ * the value of a `D` would be bound again to the variable of that frame, not to
+ * the name around the operator: the `t` of `8t`, the value of
+ * `D(t^2 * Max(...xs), t)`, would not be the parameter of
+ * `t => D(t^2 * Max(...xs), t)`, and would not get its value.
+ */
+function aroundFrame<T>(options: EvaluateHandlerOptions, run: () => T): T {
+  // An operator with no scope of its own has no frame.
+  if (options.expression?.localScope === undefined) return run();
+  const ce = options.engine;
+  let frame = ce.context.lexicalScope;
+  // The handler of a shadowed library operator runs in a scope that lends its
+  // definition, on top of the frame.
+  while (isBorrowedBindingScope(frame) && frame.parent) frame = frame.parent;
+  return ce._inScope(frame.parent ?? undefined, run);
+}
+
+/** The options of an asynchronous evaluation in the scope of `aroundFrame()`.
+ * Must be called in the context of the handler. */
+function optionsAroundFrame(options: EvaluateHandlerOptions) {
+  return awaitedOperandOptions(options, {
+    _contextStack: aroundFrame(options, () =>
+      copyContextStack(options.engine._evalContextStack)
+    ),
+  });
+}
+
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
@@ -852,7 +885,8 @@ export function formulaEvaluation(
           return args.evaluate(options);
         }
         const decided = decidedFormula(args, options.expression);
-        if (decided !== undefined) return decided.evaluate(options);
+        if (decided !== undefined)
+          return aroundFrame(options, () => decided.evaluate(options));
         const spread = spreadFormula(
           args,
           options.expression,
@@ -860,7 +894,7 @@ export function formulaEvaluation(
         );
         if (spread)
           return 'evaluate' in spread
-            ? spread.evaluate.evaluate(options)
+            ? aroundFrame(options, () => spread.evaluate.evaluate(options))
             : unevaluatedOn(args, ops, options.expression);
         const opaque = opaqueFormula(args, ops, options.expression);
         return opaque !== null ? opaque : evaluate(args, options);
@@ -889,7 +923,7 @@ export function formulaEvaluation(
             input._contextStack = context(() =>
               options.engine._inScope(
                 args.localScope?.parent ?? undefined,
-                () => [...options.engine._evalContextStack]
+                () => copyContextStack(options.engine._evalContextStack)
               )
             );
           return args.evaluateAsync(input);
@@ -897,7 +931,7 @@ export function formulaEvaluation(
         const decided = context(() => decidedFormula(args, options.expression));
         if (decided !== undefined)
           return context(() =>
-            decided.evaluateAsync(awaitedOperandOptions(options))
+            decided.evaluateAsync(optionsAroundFrame(options))
           );
         const spread = context(() =>
           spreadFormula(args, options.expression, options.numericApproximation)
@@ -905,7 +939,7 @@ export function formulaEvaluation(
         if (spread)
           return context(() =>
             'evaluate' in spread
-              ? spread.evaluate.evaluateAsync(awaitedOperandOptions(options))
+              ? spread.evaluate.evaluateAsync(optionsAroundFrame(options))
               : unevaluatedOn(args, ops, options.expression)
           );
         return context(() => {

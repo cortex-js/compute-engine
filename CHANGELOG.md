@@ -98,6 +98,14 @@
 
 ### Resolved Issues
 
+- **A derivative, a series or an antiderivative of a formula with a list spread in
+  a call gets the value of its variable** (CE-4651). With `xs = [3, 4]` and
+  `f(t) = D(t^2 * max(...xs), t)`, `f(2)` was `8t` and is now `16`, and
+  `[D(t^2 * max(...xs), t) for t in 1..3]` was `[8t, 8t, 8t]` and is now
+  `[8, 16, 24]`. The same is true of a formula in which the evaluation tells
+  whether `h_2(t)` is a call or a product: with `h_2` equal to 5, the derivative of
+  `t^2 h_2(t)` at 2 was `15t^2` and is now `60`.
+
 - **A sum or a product computes a list that is spread inside a `Sequence`**
   (CE-4643). With `xs` that holds `[3, 4]`,
   `["Multiply", 2, ["Sequence", ["Spread", "xs"]]]` was
