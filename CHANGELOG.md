@@ -134,6 +134,17 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a function mapped over a computed list reads the exact elements
+  of the list** (CE-4177), so a function that jumps gives the value it has without
+  `N()`. `N(map(w => floor(w * w), dedup([sqrt(2), sqrt(3), sqrt(5)])))` was
+  `[2,2,5]` and is now `[2,3,5]`. The same applies to a list literal in place of
+  `dedup(…)`, to `sort`, and to the other operators that read a list, such as
+  `filter`, `reduce` and a comprehension. Not fixed: a list computed by a loop, a
+  sum, a recursive function, a sequence, the power of a matrix, or `iterate`,
+  `scan`, `reduce`, `Fold` or `FixedPoint` is still computed with floats
+  (CE-5173), because its exact elements can be very large. So is a list computed
+  by an operator of your own that is declared with `pure: false`.
+
 - **Under `.N()`, a comparison is no longer decided by a difference that comes
   only from rounding** (CE-4174). After `assume(x > 0)`,
   `0 < 2x/3 - x/3 - x/3` was `True` and is now `False`, as with `evaluate()`.

@@ -1269,10 +1269,10 @@ first three in `_invalidValue()`,
     cell next to an element that is not the same expression gives the
     error: `Dedup([1, err, 1])` is the error (it is `[1]` if the cell is
     `1`), while `Dedup([err])` and `Dedup([err, err])` are `[err]`. `Dedup`
-    evaluates a source that is not a lazy view once, with the numeric
-    request of the evaluation (`Dedup([1/2, 0.5]).N()` is `[0.5]`), and
-    works on that value, on the synchronous and the asynchronous route
-    alike. The same rules apply to a
+    evaluates a source that is not a lazy view once, and compares the
+    numeric values of the elements under a numeric request
+    (`Dedup([1/2, 0.5]).N()` is `[0.5]`). It works on that value, on the
+    synchronous and the asynchronous route alike. The same rules apply to a
     valid lazy source that computes a failed element: with `h(2)` an error,
     `Element(5, Map(h, [1, 2]))`, `Contains(Map(h, [1, 2]), 5)`,
     `IndexOf(Map(h, [1, 2, 3]), 3)` and `Dedup(Map(h, [1, 2, 3]))` are that

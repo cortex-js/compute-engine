@@ -16336,19 +16336,23 @@ function makeLambda(
       ]);
     }
 
-    // The element function of a lazy `Map` under `.N()` puts the arguments
-    // as written in its body (`applyMarkerBody`).
-    const markerValue = applyMarkerBody(args, options, iterationStatements);
-    if (markerValue !== undefined) return markerValue;
-
     // Under `.N()`, an application whose written arguments are not their
-    // approximations takes the same route (`applyWrittenArguments`).
+    // approximations puts the written arguments in its body
+    // (`applyWrittenArguments`). This is tried before `applyMarkerBody`, which
+    // reads `args`: for a literal with the numeric marker that is applied
+    // under a numeric request (`N(Map(f, xs))` applies the element function of
+    // `Map(f, xs).N()` in an `N`), `args` holds the approximations.
     const writtenValue = applyWrittenArguments(
       args,
       options,
       iterationStatements
     );
     if (writtenValue !== undefined) return writtenValue;
+
+    // The element function of a lazy `Map` under `.N()` puts the arguments
+    // as written in its body (`applyMarkerBody`).
+    const markerValue = applyMarkerBody(args, options, iterationStatements);
+    if (markerValue !== undefined) return markerValue;
 
     //
     // 4/ Evaluate arguments in the calling scope before switching context

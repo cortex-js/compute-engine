@@ -193,6 +193,20 @@ again. This holds for the source slots and for the collection of the first
 callback. Nor is a `Tabulate` with such a dimension: it is lazy, and its
 evaluation does not evaluate its dimensions (CE-5151).
 
+Under a numeric request, the source is evaluated exactly, and the request
+applies to what the operator computes from the elements, as for a list literal:
+with `l` the list of `√2`, `√3` and `√5`, `Map(w ↦ Floor(w * w), Sort(l)).N()`
+is `[2, 3, 5]`, and the floats of the roots would give `[2, 2, 5]`. There are three
+exceptions. A call of a host operator that is not pure is evaluated with the
+request only, so that its effect runs once (`readsImpureHostSource()`). A source
+whose exact value is not a collection (a call that has a value only under a
+numeric request) is evaluated again with the request. A source that can compute
+a value from its own previous value (a loop, a sum, a recursive function, a term
+of a sequence, the power of a matrix, `Iterate`, `Scan`, `Reduce`, `Fold`,
+`FixedPoint`) is evaluated with the request only, because an exact rational can
+double in size at each step (`canFeedBack()`); a function that jumps then reads
+floats (CE-5173).
+
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot
 be a collection (the number `5`), the value of the node is the

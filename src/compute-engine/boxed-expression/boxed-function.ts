@@ -55,6 +55,7 @@ import {
   moduleQualifier,
   inSerializationScope,
   isLibraryCall,
+  isLibraryConstant,
   isLibraryNothing,
   isLibraryOperator,
   callsLibraryReplacement,
@@ -11317,7 +11318,7 @@ export class BoxedFunction
           this.operator,
           def,
           this._ops!,
-          (x) => x.evaluate(operandOptions(options))
+          (x) => heldSourceValue(x, options)
         );
         if (resolved !== undefined) {
           if ('error' in resolved) return resolved.error;
@@ -13102,7 +13103,7 @@ export class BoxedFunction
           this.operator,
           def,
           this._ops!,
-          (x) => x.evaluateAsync(operandOptions(options))
+          (x) => heldSourceValueAsync(x, options)
         );
         if (resolved !== undefined) {
           if ('error' in resolved) return resolved.error;
@@ -27114,6 +27115,240 @@ function settleHeldEagerSources(
   return ops === undefined ? undefined : { ops };
 }
 
+/** The operators, besides the scoped ones, that compute a value from their
+ * own previous value. */
+const FEEDBACK_OPERATORS = new Set([
+  'FixedPoint',
+  'Fold',
+  'Iterate',
+  'MatrixPower',
+  'Reduce',
+  'Scan',
+]);
+
+/** The scoped operators that evaluate their body once, or once for each
+ * element. The others (`Loop`, `Sum`, `Product`) accumulate a value. */
+const ELEMENTWISE_SCOPED_OPERATORS = new Set([
+  'Block',
+  'Comprehension',
+  'ParallelComprehension',
+]);
+
+/** The operators whose value holds each operand as a part. */
+const LITERAL_OPERATORS = new Set(['Function', 'List', 'Set', 'Tuple']);
+
+/** Whether `def` is an operator with a handler of the host. */
+function isHostOperator(def: BoxedOperatorDefinition): boolean {
+  return !def._standardLibrary && !def.isUserFunctionDefinition;
+}
+
+/**
+ * Whether `source` is a call of an operator of the host that is not pure, or
+ * an operator over one (`Sort(roots(1))`), also in the body of a user function
+ * that `source` calls. Such a call can have no value but under a numeric
+ * request, and the retry of `heldSourceValue()` would then run its effect a
+ * second time. An element of a list literal is not read: the
+ * literal has a value whatever the value of the element, and the other
+ * elements stay exact. `visited` holds the function literals already read.
+ */
+function readsImpureHostSource(
+  source: Expression,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (!isFunction(source) || LITERAL_OPERATORS.has(source.operator))
+    return false;
+  const def = source.operatorDefinition;
+  if (def !== undefined && isHostOperator(def) && !def.pure) return true;
+  const literal =
+    def === undefined
+      ? calledFunctionLiteral(source)
+      : def.isUserFunctionDefinition
+        ? def._lambdaLiteral
+        : source.operator === 'Apply'
+          ? source.op1
+          : undefined;
+  if (isFunction(literal, 'Function') && !visited.has(literal)) {
+    visited.add(literal);
+    if (readsImpureHostSource(literal.op1, visited)) return true;
+  }
+  return source.ops.some((x) => readsImpureHostSource(x, visited));
+}
+
+/** The value of the symbol that the call `call`, of an operator with no
+ * definition, applies. Calls no value provider. */
+function calledFunctionLiteral(
+  call: Expression & FunctionInterface
+): Expression | undefined {
+  const ce = call.engine;
+  if (ce.lookupDefinition(call.operator) === undefined) return undefined;
+  const callee = ce.symbol(call.operator);
+  return isSymbol(callee) ? callee._valueWithoutProvider : undefined;
+}
+
+/**
+ * Whether the evaluation of `expr` can compute a value from its own previous
+ * value: a loop, a sum, a recursive function, a term of a sequence, the power
+ * of a matrix, or an operator of `FEEDBACK_OPERATORS`, also in the body of a
+ * user function that `expr` names or in the value of a symbol. An exact
+ * rational can double in size at each such step (`z := 4z(1 − z)`), where a
+ * float keeps its size.
+ *
+ * True when it is not known: an operator with no definition, a user function
+ * whose body is not one function literal, and an operator of the host that
+ * takes a function (it can be a renamed copy of `FixedPoint`). Another operator
+ * of the host is read as one step.
+ *
+ * Calls no value provider of the host: `expr` can name a constant that its
+ * evaluation does not read. A constant with a provider that was not called is
+ * not known.
+ *
+ * `active` holds the symbol values and the function literals being read, to
+ * find a recursion, and `done` the expressions already read.
+ */
+function canFeedBack(
+  expr: Expression,
+  active: Set<Expression> = new Set(),
+  done: Set<Expression> = new Set()
+): boolean {
+  const readHeld = (held: Expression): boolean => {
+    if (active.has(held)) return true;
+    active.add(held);
+    const result = canFeedBack(held, active, done);
+    active.delete(held);
+    return result;
+  };
+  // `name` is called, or it is a function that an operator can call
+  // (`Composition(Abs, FixedPoint)`).
+  const readDefinition = (
+    name: string,
+    def: BoxedOperatorDefinition
+  ): boolean =>
+    FEEDBACK_OPERATORS.has(name) ||
+    (def.scoped && !ELEMENTWISE_SCOPED_OPERATORS.has(name)) ||
+    (def.isUserFunctionDefinition &&
+      (def._lambdaLiteral === undefined || readHeld(def._lambdaLiteral)));
+
+  if (isSymbol(expr)) {
+    if (expr.operatorDefinition !== undefined)
+      return readDefinition(expr.symbol, expr.operatorDefinition);
+    if (expr.valueDefinition?.subscriptEvaluate !== undefined) return true;
+    // The value that a provider gave already, or a value with no provider
+    const value =
+      expr._valueWithoutProvider ??
+      (expr.valueDefinition as { _presentValue?: Expression } | undefined)
+        ?._presentValue;
+    if (value === undefined)
+      return (
+        expr.valueDefinition?.isConstant === true &&
+        !isLibraryConstant(expr, expr.symbol)
+      );
+    return (isFunction(value) || isDictionary(value)) && readHeld(value);
+  }
+  if (isDictionary(expr))
+    return expr.values.some((x) => canFeedBack(x, active, done));
+  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  if (done.has(expr)) return false;
+  if (expr.operator !== 'Function') {
+    const def = expr.operatorDefinition;
+    if (def === undefined) {
+      const literal = calledFunctionLiteral(expr);
+      if (literal === undefined || readHeld(literal)) return true;
+    } else if (
+      readDefinition(expr.operator, def) ||
+      (expr.operator === 'Power' && expr.op1.type.matches('matrix')) ||
+      (isHostOperator(def) && expr.ops.some((x) => x.type.matches('function')))
+    )
+      return true;
+  }
+  if (expr.ops.some((x) => canFeedBack(x, active, done))) return true;
+  done.add(expr);
+  return false;
+}
+
+/**
+ * The options that evaluate `source`, a collection operand that a lazy
+ * operator holds.
+ *
+ * Under a numeric request, the source is evaluated exactly, and the request
+ * applies to what the operator computes from its elements, as for a list
+ * literal written as the source: a function that jumps must read the exact
+ * element (`Floor(w * w)` at `w = Sqrt(3)` is 3, and it is 2 at the float).
+ * A source that can feed a value back (`canFeedBack()`) keeps the request:
+ * the size of its exact value has no useful bound. So does a source that
+ * must not be evaluated twice (`readsImpureHostSource()`).
+ */
+function heldSourceOptions(
+  source: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): Partial<EvaluateOptions> | undefined {
+  return options?.numericApproximation === true &&
+    !readsImpureHostSource(source) &&
+    !canFeedBack(source)
+    ? exactOperandOptions(options)
+    : operandOptions(options);
+}
+
+/**
+ * The value of `source`, a collection operand that a lazy operator holds,
+ * evaluated with `heldSourceOptions()`.
+ *
+ * An exact value that settles nothing (`needsNumericSourceValue()`) is
+ * evaluated again with the request. The second evaluation is that of the
+ * value, not of the source, so a call that already gave a value does not run
+ * its effects again.
+ */
+function heldSourceValue(
+  source: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): Expression {
+  const request = heldSourceOptions(source, options);
+  const value = source.evaluate(request);
+  return needsNumericSourceValue(value, request, options)
+    ? value.evaluate(operandOptions(options))
+    : value;
+}
+
+/** `heldSourceValue()` on the asynchronous evaluation route. The source and
+ * the facets of its value are read after an `await`, so in the context of the
+ * evaluation. */
+async function heldSourceValueAsync(
+  source: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): Promise<Expression> {
+  const ce = source.engine;
+  const request = ce.withEvaluationContext(options, () =>
+    heldSourceOptions(source, options)
+  );
+  const value = await source.evaluateAsync(request);
+  return ce.withEvaluationContext(options, () =>
+    needsNumericSourceValue(value, request, options)
+  )
+    ? await value.evaluateAsync(operandOptions(options))
+    : value;
+}
+
+/**
+ * Whether `value`, the value of a held source evaluated with `request`, is
+ * evaluated again with the numeric request of `options`: `request` was exact,
+ * and the value is valid and is not a collection, such as a call that has a
+ * value only under a numeric request. A restriction (`If(c, xs)`) is kept: its
+ * collection must stay exact until `c` is decided.
+ */
+function needsNumericSourceValue(
+  value: Expression,
+  request: Partial<EvaluateOptions> | undefined,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  return (
+    options?.numericApproximation === true &&
+    request?.numericApproximation !== true &&
+    value.isValid &&
+    !value.isCollection &&
+    !isRestriction(value) &&
+    !isAbsentScalarSymbol(value)
+  );
+}
+
 /**
  * Evaluate once each held source of a lazy operator that is not a
  * collection value yet, see `heldEagerSources()` and
@@ -27129,7 +27364,7 @@ function resolveHeldEagerSources(
   return settleHeldEagerSources(
     expr,
     sources,
-    sources.map(({ source }) => source.evaluate(operandOptions(options))),
+    sources.map(({ source }) => heldSourceValue(source, options)),
     options
   );
 }
@@ -27157,7 +27392,7 @@ async function resolveHeldEagerSourcesAsync(
   if (sources.length === 0) return undefined;
   const values: Expression[] = [];
   for (const { source } of sources)
-    values.push(await source.evaluateAsync(operandOptions(options)));
+    values.push(await heldSourceValueAsync(source, options));
   return ce.withEvaluationContext(options, () =>
     settleHeldEagerSources(expr, sources, values, options)
   );
