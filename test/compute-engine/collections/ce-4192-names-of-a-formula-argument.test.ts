@@ -1663,6 +1663,116 @@ describe('CE-4763: the sum of a list argument in a calculus operator', () => {
   });
 });
 
+describe('CE-4753: a list argument in a part of the formula', () => {
+  /** The lines that `source` prints, each ended by a newline. */
+  const printed = (source: string): string => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    expect(executeEpsil(ce, source).diagnostics).toEqual([]);
+    return lines.map((line) => line + '\n').join('');
+  };
+
+  test('the witness', () => {
+    expect(
+      printed(
+        [
+          'function a(p) { D([p, j], j) }',
+          'print(a([1, 2]))',
+          'print(D([[1, 2], j], j))',
+          'function b(p) { D(if j > 0 { p*j } else { p }, j) }',
+          'print(b([1, 2]))',
+          'print(D(if j > 0 { [1, 2]*j } else { [1, 2] }, j))',
+        ].join('\n')
+      )
+    ).toMatchInlineSnapshot(`
+      "[[0,0],1]
+      [[0,0],1]
+      If(0 < j, [1,2], [0,0])
+      If(0 < j, [1,2], [0,0])
+      "
+    `);
+  });
+
+  test('the witness with a function that has no definition', () => {
+    const derivative = 'Apply(Derivative(h, 1), j)';
+    expect(run('function f(p) { D(h(j) + p, j) }\nf([1, 2])')).toBe(
+      `[${derivative},${derivative}]`
+    );
+  });
+
+  // The value is the one of the list written in place of the parameter.
+  test.each([
+    ['D(j => [p, j], j)', '[[0,0],1]'],
+    ['D([[p, j], [1, j]], j)', '[[[0,0],1],[0,1]]'],
+    ['D(2*[p, j], j)', '[[0,0],2]'],
+    ['D(D([p*j, j], j), j)', '[[0,0],0]'],
+    ['D([p, j^2], j)(3)', '[[0,0],6]'],
+    [
+      'D(if j > 0 { p } else if j > -1 { [p, j] } else { j }, j)',
+      'If(0 < j, [0,0], If(-1 < j, [[0,0],1], 1))',
+    ],
+    ['integrate([p*j, j, p], (j, 0, 0))', '[[0,0],0,[0,0]]'],
+  ])('%s', async (body, expected) => {
+    expect(run(body.replace(/\bp\b/g, '[1, 2]'))).toBe(expected);
+    const source = `function g(p) { ${body} }\ng([1, 2])`;
+    expect(run(source)).toBe(expected);
+    const { value } = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(value!.toString()).toBe(expected);
+  });
+
+  // An element with a value only for the parameter keeps it, and the others have
+  // the elements of the list.
+  test.each([
+    ['D([p, abs(p - j)], j)', '[[0,0],-Sign(-j + [1,2])]'],
+    ['D((p, abs(p - j)), j)', '([0,0], -Sign(-j + [1,2]))'],
+  ])('%s needs the parameter in one element', (body, expected) => {
+    expect(run(`function g(p) { ${body} }\ng([1, 2])`)).toBe(expected);
+  });
+
+  test('an element that pairs two lists stays paired', () => {
+    expect(
+      run('function g(p, x) { D([p, p*x^2, x], x) }\ng([1, 2], [3, 4])')
+    ).toBe('[[0,0],[6,16],1]');
+  });
+
+  test.each([
+    ['limit(norm(D(p + t, t), 1)*j, j, 2)', '4'],
+    ['limit([norm(D(p + t, t), 1)*j, p[1]], j, 2)', '[4,1]'],
+  ])('%s is computed from the list', (body, expected) => {
+    expect(run(`function g(p) { ${body} }\ng([1, 2])`)).toBe(expected);
+  });
+
+  test('two list arguments', () => {
+    expect(
+      run('function g(p, q) { D(2*[p, q, j], j) }\ng([1, 2], [3, 4])')
+    ).toBe('[[0,0],[0,0],2]');
+  });
+
+  // The effect is in a function that the caller gives.
+  const effect = 't => do { print("effect"); t^2 }';
+  test.each([
+    ['limit([p*j, f(j)], j, 2)', effect],
+    ['let g = t => f(t); limit([p*j, g(j)], j, 2)', effect],
+    ['function g(t) { f(t) }; limit([p*j, j], j, g(2))', effect],
+    ['let g = t => f(t); integrate([p*j, j], (j, 0, g(2)))', effect],
+    ['limit([p*j, j], j, f[1](2))', `[${effect}]`],
+    ['limit([p*j, j], j, f.r(2))', `{r: ${effect}}`],
+    // The call of `h`, which has no definition, does not hide the effect.
+    ['limit([p*j, j], j, do { print("effect"); f(h(2)); 2 })', 't => t'],
+    ['limit([p*j, j], j, do { f(h(2)); 2 })', effect],
+  ])('an effect runs once: %s with %s', (body, argument) => {
+    expect(
+      printed(`function g(p, f) { ${body} }\ng([1, 2], ${argument})`)
+    ).toBe('effect\n');
+  });
+});
+
 describe('CE-4210: an index with the name of a program variable', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(

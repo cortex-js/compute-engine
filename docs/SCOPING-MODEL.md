@@ -364,8 +364,9 @@ variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-5099 (a `{dict: …}` of MathJSON in the operand),
 CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a function
 literal in a written list or tuple), CE-5105 (a member call), CE-5107 (a function of
-the caller in a returned list, or called by its name), CE-4753 (a list argument in
-a written list), CE-4911
+the caller in a returned list, or called by its name), CE-5115 (a list argument
+in a series of a list, a condition times a number, an integral of a condition, or a
+block with a local), CE-4911
 (a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
 its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
 an integral at a list, in a written list or a called function inside another

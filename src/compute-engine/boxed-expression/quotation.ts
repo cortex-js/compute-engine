@@ -1535,6 +1535,15 @@ function withNames(
   return more.size === 0 ? names : new Set([...names, ...more]);
 }
 
+/** The formula in the operands `ops` of the operator `head`: the operand, or the
+ * body of a function literal. */
+export function formulaBody(
+  head: string,
+  ops: readonly Expression[]
+): Expression {
+  return formulaLiteral(head, ops)?.body ?? ops[0];
+}
+
 /** The variables in which the operator `head` reads its formula: those that it
  * names (`formulaVariableNames()`), or the parameter of a function literal
  * written as the formula. */

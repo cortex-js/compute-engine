@@ -117,6 +117,16 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral has the elements of a list argument in each
+  element of a list and in each branch of a condition** (CE-4753). With
+  `function a(p) { D([p, j], j) }`, `a([1, 2])` was `[0,1]` and is now
+  `[[0,0],1]`. With `function b(p) { D(if j > 0 { p*j } else { p }, j) }`,
+  `b([1, 2])` was `If(0 < j, [1,2], 0)` and is now `If(0 < j, [1,2], [0,0])`. The
+  same applies to a formula that calls a function with no definition: with
+  `function f(p) { D(h(j) + p, j) }`, `f([1, 2])` was one derivative and is now a
+  list of two. Not fixed: a series of a list, a derivative of a condition times a
+  number, an integral of a condition, a block with a local, and a call of a
+  function that calls one with no definition (CE-5115).
 - **`solve` and `nSolve` of a function no longer answer that there is no solution
   when the unknown has a range** (CE-4751). `solve(x => 2*x == 4, x in 1..5)` was
   `[]` and now stays unevaluated, as `solve(x => 2*x == 4, x)` does. The same
