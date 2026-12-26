@@ -807,7 +807,10 @@ the variable of the formula when a value holds its name. This applies to values
 still local at scope exit. An ordinary argument already inserted into the
 formula participates in
 binding. An assignment stores the values in the same way. After `k = 3; r =
-integrate(max(k, sin(x*w)), (x, 0, 1)); k = 5`, `r` holds 3. An assignment in a
+integrate(max(k, sin(x*w)), (x, 0, 1)); k = 5`, `r` holds 3. A name that the
+formula itself assigns keeps its name in the whole formula: after `c = 0; r =
+limit(j => { c = 5*j; c*j }, 2)`, the formula of `r` is `{ c = 5*j; c*j }`
+(`namesWrittenBy()`, `function-utils.ts`). An assignment in a
 loop stores the value of the loop variable. The value of a `D`, a `Series` or an
 indefinite `Integrate` that is not evaluated yet is read at its variable, so the
 node is taken at the value that this variable holds: after `x = 3; r = if c > 0 {

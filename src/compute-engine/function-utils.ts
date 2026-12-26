@@ -204,7 +204,10 @@ import {
 } from './boxed-expression/function-literal.js';
 import {
   collectTuplePattern,
+  declarationReadsOuterNames,
+  statementDeclaredNames,
   tuplePatternNames,
+  typedStatement,
 } from './boxed-expression/tuple-pattern.js';
 import {
   callFrameBodyOf,
@@ -5446,6 +5449,10 @@ export function resolveEscapingLambda(
  * - A read after a write in explicitly held code. In
  *   `Deferred(Block(Assign(n, 7), n))`, running the body must read the new
  *   value of `n`. An undecided conditional cannot defer such a write.
+ * - A name that the formula of a calculus operator or a solver writes, in the
+ *   whole formula: with `c = 0`, `r := Limit(j ↦ {c := 5j; c·j}, 2)` stores the
+ *   formula as it is written. The operator can evaluate its formula more than
+ *   once.
  * - A symbol bound to a constant definition that is not the binding of its
  *   name in the current scope: the library `Pi` in a result that the engine
  *   built (`Sum(1/n², n, 1, ∞)` is `π²/6`) inside a block whose local is
@@ -5500,6 +5507,7 @@ export function snapshotRunVariables(
   // (`out = [...out, v]`) stores the whole list at each turn (CE-3494).
   if (isFunction(value) && value._isValueData()) return value;
   const writesOf = namesWrittenBy();
+  const writesOfFormula = namesWrittenBy({ inFunctions: true });
   // Check nested computations too. A write local to one deferred body
   // can affect later operands in that body alone.
   const anyWrite = holdsStore(value);
@@ -5990,6 +5998,7 @@ export function snapshotRunVariables(
     // `prefix[i]`: the writes of the operands before `i`, made in one pass.
     let prefix: ReadonlySet<string>[] | undefined;
     const writtenBefore = (i: number): ReadonlySet<string> => {
+      if (i === 0 && isCalculus) return writesOfFormula(ops[0]);
       if (!anyWrite || order === 'apart') return NO_NAMES;
       if (order === 'repeating') return writesOf(e);
       if (prefix === undefined) {
@@ -6061,12 +6070,15 @@ export function snapshotRunVariables(
     const next = ops.map((op, i) => {
       inCall = isCall;
       formulaVariables = variablesBelow;
-      if (anyWrite)
-        writtenAbove = new Set(
-          [...writtenAround, ...writtenBefore(i)].filter(
-            (name) => !binds.includes(name)
-          )
-        );
+      const writtenHere = writtenBefore(i);
+      writtenAbove =
+        writtenAround.size === 0 && writtenHere.size === 0
+          ? NO_NAMES
+          : new Set(
+              [...writtenAround, ...writtenHere].filter(
+                (name) => !binds.includes(name)
+              )
+            );
       if (isLiteralUnitOperand(e, i, op)) return op;
       // Pending formulas store raw syntax. Resolve an active operand in
       // the caller before its locals disappear, without running it.
@@ -7565,20 +7577,25 @@ function holdsStore(expr: Expression): boolean {
 /**
  * A function that gives the names that evaluating an expression writes in
  * its own syntax: the variable of the target of an `Assign` or an `AddTo`
- * (`L` for `At(L, k)`, each leaf of a destructuring `Tuple`). A name that a
- * binder of the expression binds around its write (a local that a `Block`
- * declares, an index) is not a write of the enclosing variable.
+ * (`L` for `At(L, k)`, `p` for `Field(p, "a")`, each leaf of a destructuring
+ * `Tuple`). A name that a binder of the expression binds around its write (a
+ * local that a `Block` declares, an index) is not a write of the enclosing
+ * variable.
  *
  * Not a write, because it does not run when the expression is evaluated: the
  * body of a function literal, and the operand of a `Hold` (except in a
- * `ReleaseHold(Hold(…))`).
+ * `ReleaseHold(Hold(…))`). With `inFunctions`, the body of a function literal
+ * counts, less the parameters of the literal: the formula of a calculus operator
+ * is such a literal, and it can call the ones that it holds.
  *
  * Not followed: a function that the expression calls (`c()`, `helper(x)`,
  * `Map(c, L)`). Which variable such a function writes depends on its scope,
  * not on its name, so the reads after the call copy the value at the store,
  * even in held code. Memoize each expression for this snapshot.
  */
-function namesWrittenBy(): (expr: Expression) => ReadonlySet<string> {
+function namesWrittenBy({ inFunctions = false } = {}): (
+  expr: Expression
+) => ReadonlySet<string> {
   const memo = new Map<Expression, ReadonlySet<string>>();
   // The names of the variables that the target `t` of a storing operator
   // writes.
@@ -7586,10 +7603,36 @@ function namesWrittenBy(): (expr: Expression) => ReadonlySet<string> {
     if (isSymbol(t)) into.add(t.symbol);
     else if (isFunction(t, 'Tuple'))
       for (const op of t.ops) targetNames(op, into);
-    // An element target writes its collection; a call target `f(x)` defines
-    // `f` and writes no variable.
-    else if ((isFunction(t, 'At') || isFunction(t, 'Subscript')) && t.nops > 0)
+    // An element or a field target writes its collection or its object; a call
+    // target `f(x)` defines `f` and writes no variable.
+    else if (
+      (isFunction(t, 'At') ||
+        isFunction(t, 'Field') ||
+        isFunction(t, 'Subscript')) &&
+      t.nops > 0
+    )
       targetNames(t.ops[0], into);
+  };
+  // The locals of the block `e` whose own initializer writes their name: the
+  // initializer runs before the local exists, so it writes the variable around
+  // the block. In `{ let c = do { c = 5; 1 }; c }`, the outer `c` becomes 5.
+  const writtenByInitializers = (
+    e: Expression & FunctionInterface
+  ): ReadonlySet<string> => {
+    if (e.operator !== 'Block') return NO_NAMES;
+    const names = new Set<string>();
+    for (const op of e.ops) {
+      const statement = typedStatement(op);
+      if (!isFunction(statement, 'Declare')) continue;
+      if (!declarationReadsOuterNames(statement.ops)) continue;
+      const own = statementDeclaredNames(statement);
+      for (const x of statement.ops.slice(1)) {
+        if (isDictionary(x) && isFunction(x.get('value'), 'Function')) continue;
+        const written = writesOf(x);
+        for (const n of own) if (written.has(n)) names.add(n);
+      }
+    }
+    return names;
   };
   const writesOf = (e: Expression): ReadonlySet<string> => {
     if (!isFunction(e) && !isDictionary(e)) return NO_NAMES;
@@ -7604,14 +7647,19 @@ function namesWrittenBy(): (expr: Expression) => ReadonlySet<string> {
       if (e.operator === 'ReleaseHold') {
         for (const op of e.ops)
           add(isFunction(op, 'Hold') ? writesOf(op.op1) : writesOf(op));
-      } else if (e.operator !== 'Function' && e.operator !== 'Hold') {
+      } else if (
+        (inFunctions || e.operator !== 'Function') &&
+        e.operator !== 'Hold'
+      ) {
         if (
           (e.operator === 'Assign' || e.operator === 'AddTo') &&
           e.op1 !== undefined
         )
           targetNames(e.op1, found);
         for (const op of e.ops) add(writesOf(op));
-        for (const n of boundVariableNames(e)) found.delete(n);
+        const outer = writtenByInitializers(e);
+        for (const n of valueBinderNames(e, boundVariableNames(e)))
+          if (!outer.has(n)) found.delete(n);
       }
     }
     const result = found.size === 0 ? NO_NAMES : found;
@@ -10517,8 +10565,11 @@ function closeFormula(
       formulaBinds
     );
   };
+  // A name that the formula writes does not have its value of now in the
+  // formula.
+  const assigned = namesWrittenBy({ inFunctions: true })(formula);
   const inFormula = (names: readonly string[]) =>
-    new Set([...(shadowed ?? []), ...names]);
+    new Set([...(shadowed ?? []), ...names, ...assigned]);
 
   let next = replaced(formula, inFormula(variables));
   // The collection of a domain is a value in the caller. Its condition is a

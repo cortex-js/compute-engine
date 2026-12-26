@@ -117,6 +117,14 @@
 
 ### Resolved Issues
 
+- **A `limit`, a derivative, an integral or a `solve` that is assigned to a
+  variable keeps the names that its formula assigns** (CE-4745). With
+  `let c = 0` and `let r = limit(j => { c = 5*j; c*j }, 2)`, which stays
+  unevaluated, the formula of `r` was `{ c = 5j; 0j }` and is now
+  `{ c = 5j; c*j }`, as `print` of the limit shows it. The other names of the
+  formula still take their values at the assignment. Not fixed: a name that a
+  function called in the formula assigns, when the function is defined outside
+  the formula (CE-5109).
 - **A `limit`, a derivative, an integral, a series or a `solve` reads the
   argument of the function around it in its variable, also in a field of a
   written record** (CE-4743). With
