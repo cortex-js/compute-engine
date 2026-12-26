@@ -137,7 +137,6 @@ import {
   isSymbol,
 } from './boxed-expression/type-guards.js';
 import {
-  functionLiteralParameterName,
   markFunctionLiteralParameter,
   markListReceivingParameter,
 } from './boxed-expression/function-literal.js';
@@ -232,6 +231,7 @@ import type {
   EffectHandlers,
 } from './types-effects.js';
 import { isValidSymbol } from '../math-json/symbols.js';
+import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { temporaryName as temporaryNameImpl } from './temporary-name.js';
 
 import { getFunctionProperties } from './function-properties/index.js';
@@ -418,33 +418,39 @@ import {
 /** True if `x`, a part of a complex value given as a double or a big
  * decimal, is zero. `undefined` (a part that is not given) is zero. */
 /**
- * The names that the canonical form binds as the implicit variable of an
- * integral that names no variable: the parameters of the function literal in
- * `Integrate(Function(x^2, x), Limits(Nothing, 0, 1))`, the canonical form of
- * `\int_0^1 x^2` (see `implicitLiteralParameters()` in
- * `library/calculus.ts`). In the source these names are free, so their
- * `undeclared-symbol` diagnostics are correct, and the bound-only check of
- * `parse()` skips them.
+ * The names that the canonical form `expr` binds as the variable of an
+ * integral, and that no limit of an integral names in the source `source`:
+ * the canonical form of `\int_0^1 x^2` is
+ * `Integrate(Function(x^2, x), Limits(x, 0, 1))` (`nameIntegralLimits()`,
+ * `boxed-expression/binding-sites.ts`). In the source these names are free, so
+ * their `undeclared-symbol` diagnostics are correct, and the bound-only check
+ * of `parse()` skips them.
  */
-function implicitIntegralVariables(expr: Expression): Set<string> {
+function implicitIntegralVariables(
+  expr: Expression,
+  source: MathJsonExpression | null
+): Set<string> {
+  const written = new Set<string>();
+  const visitSource = (e: MathJsonExpression): void => {
+    if (operator(e) === 'Integrate')
+      for (const limit of operands(e).slice(1)) {
+        const name = symbol(limit) ?? symbol(operand(limit, 1));
+        if (name) written.add(name);
+      }
+    for (const op of operands(e)) visitSource(op);
+  };
+  if (source !== null) visitSource(source);
   const result = new Set<string>();
   const visit = (e: Expression): void => {
     if (!isFunction(e)) return;
-    const integrand = e.op1;
-    if (
-      e.operator === 'Integrate' &&
-      isFunction(integrand, 'Function') &&
-      e.ops
-        .slice(1)
-        .some(
-          (limit) =>
-            isFunction(limit, 'Limits') &&
-            isSymbol(limit.op1) &&
-            limit.op1.symbol === 'Nothing'
+    if (e.operator === 'Integrate')
+      for (const limit of e.ops.slice(1))
+        if (
+          isFunction(limit, 'Limits') &&
+          isSymbol(limit.op1) &&
+          !written.has(limit.op1.symbol)
         )
-    )
-      for (const param of integrand.ops.slice(1))
-        result.add(functionLiteralParameterName(param));
+          result.add(limit.op1.symbol);
     for (const op of e.ops) visit(op);
   };
   visit(expr);
@@ -5390,7 +5396,7 @@ export class ComputeEngine implements IComputeEngine {
           try {
             const symbols = new Set(boxed.symbols);
             const free = new Set(boxed.freeVariables);
-            const implicit = implicitIntegralVariables(boxed);
+            const implicit = implicitIntegralVariables(boxed, result);
             for (const d of diagnostics) {
               if (d.code !== 'undeclared-symbol') continue;
               const name = d.detail?.name;

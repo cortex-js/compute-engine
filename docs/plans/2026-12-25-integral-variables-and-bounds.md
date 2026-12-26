@@ -1,8 +1,9 @@
 # The variable and the bounds of an integral are settled once
 
-Status: stage 0 not started. Waits for the user's approval of the two choices in
-"Decisions". The measurements were made at
-`453e142f6315a7da3144a63150cba9c6f5fe1e49`.
+Status: stages 0 to 2 are done, with the recommended option of each decision.
+Stage 3 is not started. "The problem" and "What was measured" describe the code
+at `453e142f6315a7da3144a63150cba9c6f5fe1e49`, before stage 1. The rules of
+stage 1 are in `docs/SCOPING-MODEL.md`.
 
 ## The problem
 
@@ -93,16 +94,19 @@ scope where the bound is written:
 
 ## Stages
 
-0. **Tests that hold the current values.** A table of integrals: the integrand (a
+0. **Tests that hold the current values** (done:
+   `test/compute-engine/calculus/integration/integral-variables-and-bounds.test.ts`; the
+   wrong rows are `test.failing`, and the number of evaluations of a bound is left
+   to stage 3). A table of integrals: the integrand (a
    number, a formula, a list, a tuple, `NaN`, with `Abs`), the limit (named, not
    named, two limits, reversed), the bound (a number, the name of the variable,
    another name, a list, a matrix), under `evaluate()` and `N()`, with the number
    of evaluations of a bound. The wrong rows above are marked as such.
-1. **Write the variable.** Update the 9 forms, the check of
+1. **Write the variable** (done). Update the 9 forms, the check of
    `parse-diagnostics.ts` and the compiled code tests. Close CE-4091 and
    CE-4802. Measure the time to box an integral: the prototype makes the
    integrand canonical twice.
-2. **Remove the readers** that find the variable again.
+2. **Remove the readers** that find the variable again (done).
 3. **Evaluate the bounds once**, and remove the evaluations in the routes. Close
    CE-4008.
 4. Move the rules to `docs/SCOPING-MODEL.md`, add the entry in

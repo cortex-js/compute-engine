@@ -9,41 +9,32 @@ import { collectBinderNames } from './utils.js';
 import { isImplicitVariableCandidate } from './implicit-variable-rule.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 
-// The variable of an integration limit that names no variable
-// (`Limits(Nothing, a, b)`), used by the interpreter (`Integrate` in
-// `library/calculus.ts`). The compile targets (`integral()` in
-// `compilation/ir/lower-calculus.ts`) take the parameter of a function
-// literal of one parameter, the variable this rule gives it, and decline
-// the other cases, so they never integrate with respect to another variable.
+// The variable of a limit that names none (`Limits(Nothing, a, b)`) in a
+// canonical `Integrate`. The canonical form writes the variable of each limit
+// (`nameIntegralLimits()`, `binding-sites.ts`), so only two kinds of integrand
+// leave one without a name: an integrand that does not depend on it, and a
+// single name.
 
 /**
- * The integration variable of the limit at index `i` of
- * `Integrate(f, ...limits)` when that limit names no variable
- * (`Limits(Nothing, a, b)`, from `\int_a^b f` with no `dx`). It is a
- * parameter of the function literal `f`, as the documentation says: the
- * variable can be omitted when it is the argument of the function. The
- * limits that name no variable take the parameters that no named limit
- * uses, in order: in `Integrate(Function(b, a, b), Limits(Nothing, 0, 1),
- * Limits(a, 0, 2))`, the first limit takes `b`. A bare-symbol integrand
- * (`x` in `\int_0^1 x`) with no value is the function `x ↦ x`, and its symbol
- * is the variable of the first limit that names no variable. A bare symbol
- * with a value stands for that value: `Integrate` replaces it before it calls
- * this function (`formulaParts()`, `prepare-quotation.ts`), so with `x := 5`,
- * `\int_0^1 x` is 5. A limit that names the symbol makes it the variable:
- * `\int_0^1 x dx` is 1/2. A constant (`Pi`) is not a variable
- * (`isImplicitVariableCandidate()`).
+ * The integration variable of the limit at index `i` of the canonical
+ * `Integrate(f, ...limits)` when that limit names no variable. A bare-symbol
+ * integrand (`x` in `\int_0^1 x`) with no value is the function `x ↦ x`, and
+ * its symbol is the variable of the first limit that names no variable. The
+ * canonical form does not write it, because the symbol can hold a formula when
+ * the integral is evaluated. A bare symbol with a value stands for that value:
+ * `Integrate` replaces it before it calls this function (`formulaParts()`,
+ * `prepare-quotation.ts`), so with `x := 5`, `\int_0^1 x` is 5. A limit that
+ * names the symbol makes it the variable: `\int_0^1 x dx` is 1/2. A constant
+ * (`Pi`) is not a variable (`isImplicitVariableCandidate()`).
  *
  * The result is:
  * - the name of the variable;
- * - `undefined` when the integrand has no parameter for the limit: the
- *   integrand does not depend on the variable of this limit, and its
- *   integral over `[a, b]` is `f·(b − a)`: `\int_0^1 \pi` is `π`. When
- *   no limit names a variable, the canonical form of `Integrate` makes the
- *   parameters of `f` from the symbols of the integrand, with or without a
- *   value, so with `x := 4`, `\int_0^1 \sqrt{x}` has the parameter `x` and
- *   its value is 2/3;
- * - `null` when the integral is not computed: a parameter that is not a
- *   name (a destructuring pattern), a bare-symbol integrand whose value is a
+ * - `undefined` when the integrand does not depend on the variable of this
+ *   limit: its integral over `[a, b]` is `f·(b − a)`, and `\int_0^1 \pi` is
+ *   `π`;
+ * - `null` when the integral is not computed: a parameter that no limit
+ *   names (a destructuring pattern, or a node that is not in the canonical
+ *   form), a bare-symbol integrand whose value is a
  *   function (`g` with `g := t ↦ t^2`, or `Sin`), which is not a constant.
  */
 export function implicitIntegrationVariable(
@@ -63,8 +54,7 @@ export function implicitIntegrationVariable(
   }
   if (isFunction(f, 'Function')) {
     const names = f.ops.slice(1).map((p) => functionLiteralParameterName(p));
-    if (names.some((name) => name === '')) return null;
-    return names.filter((name) => !named.has(name))[position];
+    return names.some((name) => !named.has(name)) ? null : undefined;
   }
   if (isSymbol(f)) {
     // The integrand of `Integrate` is held: a bare symbol is not bound. Its

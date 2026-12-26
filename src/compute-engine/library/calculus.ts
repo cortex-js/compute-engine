@@ -110,7 +110,6 @@ import {
   functionLiteralParameterName,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
-  optionalParameterTarget,
 } from '../boxed-expression/function-literal.js';
 import {
   broadcastableParamSlots,
@@ -124,6 +123,7 @@ import {
 } from '../boxed-expression/effects-of.js';
 import {
   indefiniteIntegralVariables,
+  nameIntegralLimits,
   pointVariableNames,
   recordScalarBinderParameters,
 } from '../boxed-expression/binding-sites.js';
@@ -857,16 +857,33 @@ function* prepareIntegralInputs(
   return ambiguous ? { unevaluated } : (prepared ?? ops);
 }
 
+/** The variable of the limit at index `i` of `Integrate(...ops)` before the
+ * evaluation writes the variable of an integrand that is a single name. */
+function variableOfLimit(
+  ops: readonly Expression[],
+  i: number
+): string | undefined {
+  const [integrand, ...limits] = ops;
+  return (
+    limitVariable(limits[i]) ??
+    (isSymbol(integrand) &&
+    isFunction(limits[i]) &&
+    sym(limits[i].op1) === 'Nothing'
+      ? (implicitIntegrationVariable(integrand, limits, i) ?? undefined)
+      : undefined)
+  );
+}
+
 /** The names of the integration variables of `Integrate(...ops)`: the
- * variable of each limit (`limitVariable()`) and the names that the
+ * variable of each limit (`variableOfLimit()`) and the names that the
  * parameters of a function-literal integrand bind. */
 function integrationVariableNames(ops: readonly Expression[]): string[] {
   const [integrand, ...limits] = ops;
   if (integrand === undefined) return [];
   const names: string[] = [];
   for (const i of limits.keys()) {
-    const v = limitVariable(integrand, limits, i);
-    if (v && v !== 'Nothing') names.push(v);
+    const v = variableOfLimit(ops, i);
+    if (v) names.push(v);
   }
   if (isFunction(integrand, 'Function'))
     for (const p of integrand.ops.slice(1))
@@ -908,13 +925,15 @@ function* boundValueInCaller(
   const read = namesReadByCalledFunctions(written);
   if (!effectful && !variables.some((v) => read.has(v))) return written;
   const ce = written.engine;
-  const [integrand, ...limits] = ops;
+  const limits = ops.slice(1);
 
-  // A symbol of the bound is a variable of the integral when it has the
-  // binding of a variable that a limit names, or the name of a variable that
-  // an outer limit leaves implicit. Another symbol of the same name (the
-  // upper bound of `∫₀ᵏ k dk`) is read in the caller.
-  const implicit = implicitVariablesRead(integrand, limits, k, written);
+  // A symbol of the bound is a variable of the integral when it has the binding
+  // of a variable that a limit names, or the name of a variable that an outer
+  // limit takes from an integrand that is a single name. Another symbol of the
+  // same name (the upper bound of `∫₀ᵏ k dk`) is read in the caller.
+  const implicit = limits
+    .slice(0, k)
+    .map((l, i) => (limitVariable(l) ? undefined : variableOfLimit(ops, i)));
   const named = new Map<string, Expression['valueDefinition']>();
   for (const l of limits)
     if (isFunction(l) && isSymbol(l.op1))
@@ -969,7 +988,7 @@ function* boundValueInCaller(
   // with `a := x`, `k(a)` holds the global `x`.
   const outer = [...limits.keys()]
     .slice(0, k)
-    .map((i) => limitVariable(integrand, limits, i))
+    .map((i) => variableOfLimit(ops, i))
     .filter(
       (v): v is string =>
         v !== undefined &&
@@ -4636,8 +4655,7 @@ function constantFactorPoleVerdict(
 /**
  * The integral over `[lower, upper]` of `integrand`, a lifted integrand that
  * does not depend on the variable of the limit: a limit that names no
- * variable, for an integrand with no parameter for it
- * (`implicitIntegrationVariable`). The value is `c·(upper − lower)`, where
+ * variable. The value is `c·(upper − lower)`, where
  * `c` is the value of the integrand, with `evaluate()` or, when `numeric` is
  * true, `N()`. A function literal with no parameter whose body is a block of
  * several statements is not lifted (`liftIntegrand`): it is applied to no
@@ -5901,91 +5919,41 @@ function listIntegrandShape(
 }
 
 /**
- * The variable that the limit at index `i` of `Integrate(integrand,
- * ...limits)` binds: the name that the limit gives, or, for a limit that
- * names no variable, the one that `implicitIntegrationVariable()` gives it.
- * `undefined` when the limit binds no name.
+ * The variable that the limit `l` of an integral names, or `undefined`. The
+ * canonical form of `Integrate` writes the variable of each limit, also when
+ * the source names none (`nameIntegralLimits()`), except for an integrand
+ * that does not have one: a constant, or a single name (`\int_0^1 x`), whose
+ * variable `Integrate` writes when it is evaluated.
  */
-function limitVariable(
-  integrand: Expression,
-  limits: ReadonlyArray<Expression>,
-  i: number
-): string | undefined {
-  const l = limits[i];
-  if (!isFunction(l)) return undefined;
-  const v = sym(l.op1);
-  if (v !== 'Nothing') return v;
-  return implicitIntegrationVariable(integrand, limits, i) ?? undefined;
+function limitVariable(l: Expression): string | undefined {
+  const v = isFunction(l) ? sym(l.op1) : undefined;
+  return v === 'Nothing' ? undefined : v;
 }
 
 /**
- * The limits of `Integrate(integrand, ...limits)` where each limit that names
- * no variable names the parameter of the function literal `integrand` that
- * `limitVariable()` gives it. An element of a list integrand, or a coordinate
- * of a tuple integrand, is not that literal (`1` for `(x, y) ↦ [1, 2]`): with
- * `Limits(Nothing, 0, 1)`, it would be a constant over that limit, and a
- * bound of an inner limit that reads the variable (`Limits(y, 0, x)`) would
- * keep it free. The variable is the parameter symbol of the literal, which
- * the body reads, and not `ce.symbol()` of its name, which can be a library
- * constant (`i`). A limit stays as written when the integrand is not a
- * function literal or the parameter is not a plain or annotated name.
- */
-function limitsWithImplicitVariables(
-  integrand: Expression,
-  limits: ReadonlyArray<Expression>
-): ReadonlyArray<Expression> {
-  if (!isFunction(integrand, 'Function')) return limits;
-  const params = integrand.ops.slice(1).map((p) => {
-    const target = optionalParameterTarget(p);
-    return isFunction(target, 'Typed') ? target.op1 : target;
-  });
-  return limits.map((l, k) => {
-    if (!isFunction(l, 'Limits') || sym(l.op1) !== 'Nothing') return l;
-    const v = limitVariable(integrand, limits, k);
-    const param = params.find((p) => isSymbol(p) && p.symbol === v);
-    return param ? l.engine.function('Limits', [param, l.op2, l.op3]) : l;
-  });
-}
-
-/**
- * The canonical limits of `Integrate(integrand, ...clauses)`.
+ * The canonical limits of `Integrate(f, ...clauses)`.
  *
- * A symbol such as `i` or `e` is replaced by the value of its library
- * constant when it is made canonical, unless a scope binds its name. The
- * scope of the operator, `scope`, binds only the variable that the first
- * limit names before the limits are made canonical. When another limit has a
- * variable with the name of a constant, its name is declared in `scope` after
- * its own limit, so that the bounds of the later limits read the variable:
- * in `Integrate(Function(1, i, y), Limits(Nothing, 0, 1), Limits(y, 0, i))`,
- * the last bound is the parameter `i`. The bounds of a limit are outside the
- * scope of its variable, so they still read the constant.
- *
- * A limit that names no variable and that takes such a parameter of a
- * function literal is returned with that name (`Limits(i, 0, 1)`). The scope
- * of the integral then binds it, as it binds a written variable, and the
- * evaluation, which lifts the integrand out of its literal
- * (`liftIntegrand()`), finds the variable under this name and not the
- * constant. The other limits that name no variable are then named too: an
- * operand before the first limit that names a variable is read as the body of
- * the integral, inside the scope of every variable (`bindBindingSites()`,
- * `boxed-expression/box.ts`), so the bound `Pi` of a `Limits(Nothing, 0, Pi)`
- * before `Limits(Pi, 0, 3)` would be that variable.
+ * A symbol such as `i` or `e` is replaced by the value of its library constant
+ * when it is made canonical, unless a scope binds its name. The scope of the
+ * operator, `scope`, binds only the variable that the first limit names before
+ * the limits are made canonical. When another limit has a variable with the
+ * name of a constant, its name is declared in `scope` after its own limit, so
+ * that the bounds of the later limits read the variable: in
+ * `Integrate(Function(1, x, i, y), Limits(x, 0, 1), Limits(i, 0, 1), Limits(y,
+ * 0, i))`, the last bound is the parameter `i`. The bounds of a limit are
+ * outside the scope of its variable, so they still read the constant.
  */
 function canonicalIntegralLimits(
   ce: ComputeEngine,
-  integrand: Expression,
   clauses: ReadonlyArray<Expression>,
   scope: Scope | undefined
 ): Expression[] {
   const limits = canonicalLimitsSequence(clauses, { engine: ce });
   if (scope === undefined) return limits;
 
-  const names = limits.map((l, k) => {
-    if (!isFunction(l, 'Limits')) return undefined;
-    if (sym(l.op1) === 'Nothing' && !isFunction(integrand, 'Function'))
-      return undefined;
-    return limitVariable(integrand, limits, k);
-  });
+  const names = limits.map((l) =>
+    isFunction(l, 'Limits') ? limitVariable(l) : undefined
+  );
   const isConstantName = names.map((name) => {
     if (name === undefined || scope.bindings.has(name)) return false;
     const def = ce.lookupDefinition(name);
@@ -6015,48 +5983,11 @@ function canonicalIntegralLimits(
             canonicalLimitsSequence(clauses, { engine: ce })
           );
         });
-      return sym(limit.op1) === 'Nothing'
-        ? ce._fn('Limits', [
-            ce.symbol(name, { canonical: false }),
-            ...limit.ops.slice(1),
-          ])
-        : limit;
+      return limit;
     });
   } finally {
     scope.noAutoDeclare = wasNoAutoDeclare;
   }
-}
-
-/**
- * The variables of the limits before the limit at index `k` that name no
- * variable (`limitVariable()`), and that the bound `b` of limit `k` reads.
- * The scope of `Integrate` does not bind them, so such a symbol of `b` has
- * the binding of the enclosing scope: its value there must be hidden while
- * `b` is evaluated. Only the free symbols of `b` itself count: a function
- * that `b` calls, and a binder of `b` with the same name (`Function(…, x)`),
- * read another variable.
- */
-function implicitVariablesRead(
-  integrand: Expression,
-  limits: ReadonlyArray<Expression>,
-  k: number,
-  b: Expression
-): string[] {
-  const candidates: string[] = [];
-  for (let j = 0; j < k; j++) {
-    const l = limits[j];
-    if (!isFunction(l) || sym(l.op1) !== 'Nothing') continue;
-    const v = limitVariable(integrand, limits, j);
-    if (v && !candidates.includes(v)) candidates.push(v);
-  }
-  if (!candidates.some((v) => b.symbols.includes(v))) return [];
-  const result = new Set<string>();
-  rewriteWithBinders(b, (s, shadowed) => {
-    if (candidates.includes(s.symbol) && !shadowed?.has(s.symbol))
-      result.add(s.symbol);
-    return s;
-  });
-  return [...result];
 }
 
 /**
@@ -6129,24 +6060,14 @@ function integrateListIntegrand(
 
   // The integration variables are bound by `Integrate`: a same-named global
   // assignment (`x := 5`) must not substitute into the integrand or into a
-  // bound that refers to an outer integration variable. A limit that names
-  // no variable binds the variable that `implicitIntegrationVariable()`
-  // gives it.
-  const names: string[] = [];
-  for (const i of limits.keys()) {
-    const v = limitVariable(integrand, limits, i);
-    if (v) names.push(v);
-  }
+  // bound that refers to an outer integration variable.
+  const names = limits.flatMap((l) => limitVariable(l) ?? []);
   // Every name a parameter binds: an annotated parameter, a parameter with
   // a default value and a destructuring pattern are read through their
   // wrappers.
   if (isFunction(integrand, 'Function'))
     for (const p of integrand.ops.slice(1))
       names.push(...functionLiteralParameterNames(p));
-
-  // The elements are integrated over limits that name their variables
-  // (`limitsWithImplicitVariables()`).
-  const named = limitsWithImplicitVariables(integrand, limits);
 
   return withValueShield(ce, names, () => {
     // A function literal whose body is a list because a call in it maps over
@@ -6185,7 +6106,7 @@ function integrateListIntegrand(
       }
       value = distributeRestriction(ce, value);
       if (isFunction(value, 'Tuple'))
-        return integrateTupleIntegrand(ce, value, named, numericApproximation);
+        return integrateTupleIntegrand(ce, value, limits, numericApproximation);
       // Two lists of different lengths in the integrand.
       if (
         isFunction(value, 'Error') &&
@@ -6201,7 +6122,7 @@ function integrateListIntegrand(
 
     // Evaluate each bound once, and pair a list bound with the integrand.
     const bounds: (Expression[] | undefined)[] = [];
-    for (const l of named) {
+    for (const l of limits) {
       if (!isFunction(l, 'Limits')) {
         bounds.push(undefined);
         continue;
@@ -6219,7 +6140,7 @@ function integrateListIntegrand(
     }
 
     const results = elements.map((element, i) => {
-      const elementLimits = named.map((l, k) => {
+      const elementLimits = limits.map((l, k) => {
         const b = bounds[k];
         if (!isFunction(l, 'Limits') || b === undefined) return l;
         const [lo, hi] = b.map((x) => (isFunction(x, 'List') ? x.ops[i] : x));
@@ -6289,12 +6210,10 @@ function integrateNestedListBound(
   // (`x := 5`) must not substitute into `Limits(y, 0, x)` after
   // `Limits(x, …)`. Each bound is evaluated with the values of those
   // variables hidden, and only those: a bound of the first limit reads the
-  // enclosing scope, where `x` can hold a matrix (`Limits(x, 0, x)`). A
-  // limit that names no variable binds the variable that
-  // `implicitIntegrationVariable()` gives it, as in the scalar route.
+  // enclosing scope, where `x` can hold a matrix (`Limits(x, 0, x)`).
   const outer: string[] = [];
   const bounds: (Expression[] | undefined)[] = [];
-  for (const [i, l] of limits.entries()) {
+  for (const l of limits) {
     if (!isFunction(l, 'Limits')) {
       bounds.push(undefined);
     } else {
@@ -6309,7 +6228,7 @@ function integrateNestedListBound(
         )
       );
     }
-    const v = limitVariable(integrand, limits, i);
+    const v = limitVariable(l);
     if (v) outer.push(v);
   }
 
@@ -7614,25 +7533,18 @@ function nIntegrateMultiple(
   splitAtSingularPoint = true
 ): Expression | undefined {
   const vars: string[] = [];
-  // The variables of the limits that name no variable and that the integrand
-  // has no parameter for. The integrand does not depend on them.
+  // The variables given to the limits that name none. The integrand does not
+  // depend on them.
   const constantVars = new Set<string>();
-  for (const [d, l] of limits.entries()) {
+  for (const l of limits) {
     if (!isFunction(l)) return undefined;
     let v = sym(l.op1);
-    // A limit that names no variable reads it from the parameters of the
-    // integrand, as the exact route does (`implicitIntegrationVariable`).
-    // When the integrand has no parameter for it, the integrand is constant
-    // in that dimension, and the dimension gets a variable that the
-    // integrand does not read.
+    // The integrand is constant in the dimension of a limit that names no
+    // variable: the dimension gets a variable that the integrand does not
+    // read.
     if (v === 'Nothing') {
-      const implicit = implicitIntegrationVariable(f, limits, d);
-      if (implicit === null) return undefined;
-      v = implicit;
-      if (v === undefined) {
-        v = unusedVariableName([f, ...limits], constantVars);
-        constantVars.add(v);
-      }
+      v = unusedVariableName([f, ...limits], constantVars);
+      constantVars.add(v);
     }
     if (!v) return undefined;
     vars.push(v);
@@ -12448,7 +12360,7 @@ volumes
         const returnError = canonicalWithEscapingReturn(ce, 'Integrate', ops);
         if (returnError) return returnError;
 
-        const limits = canonicalIntegralLimits(ce, ops[0], ops.slice(1), scope);
+        const limits = canonicalIntegralLimits(ce, ops.slice(1), scope);
 
         // Bind only the integration variable(s) from the limits, not every
         // free symbol of the integrand: a free coefficient (e.g. `a` in
@@ -12533,7 +12445,11 @@ volumes
         // `∫₋₁¹ K(x) dx` is a `number`.
         recordScalarBinderParameters(f, ops[0]);
 
-        return ce._fn('Integrate', [f, ...limits]);
+        // The variables of a formula are chosen from its canonical body, and
+        // those of a function literal are written in its limits before its
+        // operands are bound (`nameIntegralLimits()`). In the two cases, each
+        // limit names its variable in the canonical form.
+        return ce._fn('Integrate', nameIntegralLimits([f, ...limits]));
       },
 
       ...calculusEvaluation(
@@ -12572,14 +12488,14 @@ volumes
                   return undefined;
               }
 
-              // A limit that names no variable takes it from the parameters of the
-              // integrand (`implicitIntegrationVariable`). The integral stays
+              // A limit that names no variable
+              // (`implicitIntegrationVariable()`). The integral stays
               // unevaluated, under `evaluate()` and `N()` alike, when that
-              // variable cannot be read (a destructuring parameter, a bare-symbol
-              // integrand whose value is a function), and for an indefinite limit
-              // with no variable for an integrand with no parameter
-              // (`Integrate(2, Nothing)`): its antiderivative was taken with
-              // respect to the symbol `Nothing`.
+              // variable cannot be read (a destructuring parameter, a
+              // bare-symbol integrand whose value is a function), and for an
+              // indefinite limit with no variable for an integrand with no
+              // parameter (`Integrate(2, Nothing)`): its antiderivative was
+              // taken with respect to the symbol `Nothing`.
               for (const [i, l] of ops.slice(1).entries()) {
                 if (!isFunction(l, 'Limits') || sym(l.op1) !== 'Nothing')
                   continue;
@@ -12847,14 +12763,10 @@ volumes
               // assigned symbol, so compiling `x ↦ |x| cos x` with `x := 5` saw a
               // positive `x`, dropped the `Abs`, and `∫_{−π}^{π} |x| cos x dx`
               // numericized to `0` instead of `−4`.
-              // A limit that names no variable binds the variable that
-              // `implicitIntegrationVariable` gives it, and a typed parameter
-              // (`Typed(x, 'real')`) binds its name.
-              const intVarNames: string[] = [];
-              for (const i of ops.slice(1).keys()) {
-                const v = limitVariable(ops[0], ops.slice(1), i);
-                if (v) intVarNames.push(v);
-              }
+              // A typed parameter (`Typed(x, 'real')`) binds its name.
+              const intVarNames = ops
+                .slice(1)
+                .flatMap((l) => limitVariable(l) ?? []);
               if (isFunction(ops[0]))
                 for (const p of ops[0].ops.slice(1)) {
                   const n = functionLiteralParameterName(p);
@@ -13032,16 +12944,9 @@ volumes
                 // `ReferenceError: _ is not defined` escapes out of generated code
                 // to the caller of `.N()`.
                 const boundVars = new Set<string>();
-                for (const [k, l] of ops.slice(1).entries()) {
-                  const v = isFunction(l) ? sym(l.op1) : undefined;
+                for (const l of ops.slice(1)) {
+                  const v = limitVariable(l);
                   if (v) boundVars.add(v);
-                  // A limit that names no variable binds the symbol of a
-                  // bare-symbol integrand (`\int_0^1 x`).
-                  const implicit =
-                    v === 'Nothing'
-                      ? implicitIntegrationVariable(f, ops.slice(1), k)
-                      : undefined;
-                  if (implicit) boundVars.add(implicit);
                 }
                 // `unknowns` is a SURFACE property: for `∫ n(x) dx` where
                 // `n = x ↦ q + x`, it reports nothing, because `q` lives in `n`'s
@@ -13132,28 +13037,15 @@ volumes
                 // read `NaN` and the integral stayed inert under `.N()`, while the
                 // symbolic path (through `EvaluateAt`) already answered a list. The
                 // `type` handler above reports `list<number>` for the same shapes.
-                // A bound can read the variable of a limit before it (the
-                // first limit is the outermost integral). The scope of
-                // `Integrate` binds a variable that a limit names, but not
-                // the one of a limit that names no variable: there, a global
-                // `x := 5` would replace the bound `x` of `Limits(y, 0, x)`.
-                // The value of such a variable is hidden while the bound is
-                // evaluated (`implicitVariablesRead()`).
                 const limitValues: Expression[][] = [];
                 let count: number | undefined;
-                for (const [k, l] of ops.slice(1).entries()) {
+                for (const l of ops.slice(1)) {
                   if (!isFunction(l, 'Limits')) {
                     limitValues.push([]);
                     continue;
                   }
                   limitValues.push(
-                    [l.op2, l.op3].map((b) =>
-                      withValueShield(
-                        ce,
-                        implicitVariablesRead(ops[0], ops.slice(1), k, b),
-                        () => asWrittenList(ce, b.N())
-                      )
-                    )
+                    [l.op2, l.op3].map((b) => asWrittenList(ce, b.N()))
                   );
                 }
                 // A bound that is not a real number (`Limits(t, i, 0)`): the
@@ -13277,35 +13169,20 @@ volumes
                 const [lower, upper] = [lowerValue.re, upperValue.re];
                 if (isNaN(lower) || isNaN(upper)) return undefined;
 
-                // Get the integration variable from the limits. A limit that names
-                // no variable reads it from the parameters of the integrand, as
-                // the exact route does (`implicitIntegrationVariable`). When the
-                // integrand has no parameter for it, the integrand is a constant
-                // (see below), so `∫₀¹ 2` is `2` here too. The cases that
-                // `implicitIntegrationVariable` declines were refused at the start
-                // of the evaluation.
-                let variable = sym(firstLimit.op1) ?? 'x';
-                if (variable === 'Nothing') {
-                  const implicit = implicitIntegrationVariable(
-                    f,
-                    ops.slice(1),
-                    0
+                // The integrand is a constant when the limit names no variable:
+                // the integral is `integrand·(upper − lower)`, as on the exact
+                // route, with no quadrature (`constantIntegral`). Quadrature
+                // gave this value only when it recognized the constant tail of
+                // an infinite interval.
+                const variable = sym(firstLimit.op1) ?? 'x';
+                if (variable === 'Nothing')
+                  return constantIntegral(
+                    ce,
+                    liftIntegrand(f),
+                    lowerValue,
+                    upperValue,
+                    true
                   );
-                  // A constant integrand: its integral is
-                  // `integrand·(upper − lower)`, as on the exact route, with no
-                  // quadrature (`constantIntegral`). Quadrature gave this value
-                  // only when it recognized the constant tail of an infinite
-                  // interval.
-                  if (implicit === undefined)
-                    return constantIntegral(
-                      ce,
-                      liftIntegrand(f),
-                      lowerValue,
-                      upperValue,
-                      true
-                    );
-                  variable = implicit ?? variable;
-                }
 
                 // Compile the integrand as a function.
                 // If it's already a Function expression, compile directly.
@@ -13519,27 +13396,16 @@ volumes
               // `k := 2` the bound read no value and the integral was `k²/2`
               // instead of `2`. Such a bound is evaluated here, before the shield.
               // A bound that reads a variable of this integral (the bound `x` of
-              // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not. Nor
-              // is a bound that reads the variable of an outer limit that
-              // names no variable (the bound `x` of `Limits(y, 0, x)` after
-              // `Limits(Nothing, 0, 1)` with the integrand `(x, y) ↦ 1`): the
-              // scope of `Integrate` does not bind that variable, so the
-              // symbol has the binding of the enclosing scope, and its value
-              // stays hidden when another symbol of the bound makes it
-              // evaluated (`implicitVariablesRead()`).
+              // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not.
               const ownBindings =
                 expression !== undefined
                   ? boundVariableBindings(expression)
                   : undefined;
-              const readsOuterNamesake = (
-                b: Expression,
-                implicitOuter: ReadonlyArray<string>
-              ): boolean =>
+              const readsOuterNamesake = (b: Expression): boolean =>
                 b.symbols.some((name) => intVarNames.includes(name)) &&
                 rewriteWithBinders(b, (s, shadowed) => {
                   if (
                     !intVarNames.includes(s.symbol) ||
-                    implicitOuter.includes(s.symbol) ||
                     shadowed?.has(s.symbol)
                   )
                     return s;
@@ -13551,24 +13417,16 @@ volumes
                     return s;
                   return ce.Nothing;
                 }) !== b;
-              // A scope that binds no name (a single limit that names no
-              // variable) has no `ownBindings`: every symbol of a bound with
+              // A scope that binds no name (an integrand with no variable) has
+              // no `ownBindings`: every symbol of a bound with
               // the name of a variable then has the binding of an enclosing
               // scope.
-              const limitsSequence = ops.slice(1).map((l, k) => {
+              const limitsSequence = ops.slice(1).map((l) => {
                 if (!isFunction(l, 'Limits') || expression === undefined)
                   return l;
-                const bounds = l.ops.slice(1).map((b) => {
-                  const implicitOuter = implicitVariablesRead(
-                    ops[0],
-                    ops.slice(1),
-                    k,
-                    b
-                  );
-                  return readsOuterNamesake(b, implicitOuter)
-                    ? withValueShield(ce, implicitOuter, () => b.evaluate())
-                    : b;
-                });
+                const bounds = l.ops
+                  .slice(1)
+                  .map((b) => (readsOuterNamesake(b) ? b.evaluate() : b));
                 return bounds.every((b, i) => b === l.ops[i + 1])
                   ? l
                   : ce.function('Limits', [l.op1, ...bounds]);
@@ -13603,17 +13461,8 @@ volumes
                   const [varExpr, lower, upper] = limitFn.ops;
                   let variable = sym(varExpr);
 
-                  // A limit that names no variable reads it from the parameters of
-                  // the integrand (`implicitIntegrationVariable`). When the
-                  // integrand has no parameter for it, `variable` stays `Nothing`
-                  // and the integrand is a constant (see below). The cases that
-                  // `implicitIntegrationVariable` declines (`null`) were refused at
-                  // the start of the evaluation.
-                  if (variable === 'Nothing')
-                    variable =
-                      implicitIntegrationVariable(ops[0], limitsSequence, i) ??
-                      variable;
-                  // Default variable name if missing
+                  // The integrand is a constant when the variable is `Nothing`
+                  // (see below). Default variable name if missing
                   if (!variable && i < argNames.length) variable = argNames[i];
                   if (!variable) variable = 'x';
 

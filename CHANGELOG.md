@@ -77,6 +77,14 @@
   `[v * [5,1], v * [2,3]]`, which has another value than the matrix product once
   `v` is assigned. `evaluate()` now gives the product as written.
 
+- **An integral written with no variable names its variable in its MathJSON and
+  its LaTeX.** `\int_0^1 \sqrt{x}` had the limit `["Limits", "Nothing", 0, 1]`
+  and now has `["Limits", "x", 0, 1]`, and its LaTeX ends with
+  `\differentialD x`. The same applies to an integral with no bounds
+  (`\int \sin(x)`). The value is the same. `Nothing` stays when the integrand has
+  no variable (`\int_0^1 \pi`) and when it is a single name (`\int_0^1 x`), which
+  can hold a formula.
+
 ### Performance
 
 - **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
@@ -84,6 +92,22 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **The bound of an integral that names no variable reads the right symbol**
+  (CE-4091). With `y := 5`, the integral of `1` for `x` from 0 to `y` and `y`
+  from 0 to 3, with the first variable not written, was `3y`, and `N()` left it
+  unevaluated. Both now give `15`. The variable of such an integral is also no
+  longer in `freeVariables` when the bound of a later limit reads it.
+
+- **A nested integral compares the same as itself read back when its inner bound
+  has the name of its own variable.** `isSame()` of
+  `\int_0^1\int_0^x \sqrt{x}\,dx\,dx` parsed twice was `false`. The bound `x` is
+  the variable of the outer integral in both. The same applies to a comprehension
+  and to a series in a function whose parameter has the name of its variable.
+
+- **The LaTeX of a double integral written with no `dx` has no parentheses and no
+  semicolon that the source does not have** (CE-4802). `\int_0^1\int_0^1 xy` was
+  written `\int_{0}^{1}\!\int_{0}^{1}\!\left(xy;\right)`.
 
 - **A map over a list of rows applies its function to a row that holds an error**
   (CE-4821). With `let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]`,

@@ -1105,15 +1105,32 @@ id(Integrate(x^2)) }; f(5)` gives `Integrate(Function(Block(25)))`.
 
 The variable of a definite limit of `Integrate` that names no variable is
 bound in the integrand, as a written variable is: it is not an unknown of the
-integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
-`\int_0^1\int_0^1 xy`, the inner integral binds `x` and the outer one takes
-`y`.
+integral. So in `\int_0^1\int_0^1 xy`, the inner integral binds `x` and the
+outer one takes `y`.
 
-A parameter of a written function literal can have the name of a constant
-(`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). The canonical form then
-writes the name in the limit, `Limits(i, 0, 2)`, so that the scope of the
-integral binds it (`canonicalIntegralLimits()` in `library/calculus.ts`).
-Outside that scope, `i` is the imaginary unit.
+The canonical form of `Integrate` writes the variable in each limit, definite or
+not (`nameIntegralLimits()` in `binding-sites.ts`): `\int_0^1 \sqrt{x}` is
+`Integrate(Function(√x, x), Limits(x, 0, 1))`. The names of the parameters of a
+function literal are written before the operands are bound, so the scope of the
+integral binds them in the bounds too. A later step reads the variable in the
+limit and does not look for it again. `Nothing` stays in a canonical limit in
+these cases:
+
+- the integrand does not depend on the variable (`\int_0^1 \pi`), or has fewer
+  parameters than the integral has limits: the integrand is a constant over that
+  limit;
+- the integrand is a single name, or a call whose function is not known, which
+  can supply the formula at evaluation (`\int_0^1 x`, `\int_0^1 f(x)`);
+- a parameter of the literal is a destructuring pattern: the integral stays
+  unevaluated.
+
+The forms that are not canonical keep their limits as written, and
+`implicitIntegralVariables()` in `binding-sites.ts` reads their variables.
+
+A parameter can have the name of a constant
+(`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). In the scope of the
+integral, `i` is the variable (`canonicalIntegralLimits()` in
+`library/calculus.ts`). Outside that scope, `i` is the imaginary unit.
 
 The value of `D`, of `Series` and of an indefinite `Integrate` is an expression
 in the variable, in the scope of the caller. When that scope reads the name as a

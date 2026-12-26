@@ -54,7 +54,7 @@ describe('A formula that reads a symbol that holds a formula', () => {
     expect(integral.json).toEqual([
       'Integrate',
       ['Function', ['Block', ['Add', 'G', 'x']], 'G'],
-      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'G', 0, 1],
     ]);
     expect(integral.evaluate().toString()).toBe('x + 1/2');
     const supplied = ce.parse('\\int_0^1 \\operatorname{Evaluate}(G) + x');
@@ -245,12 +245,12 @@ describe('A symbol that holds a formula, read inside a calculus operator', () =>
           [
             'Integrate',
             ['Function', ['Block', ['Multiply', 'G', 'y']], 'G'],
-            ['Limits', 'Nothing', 0, 1],
+            ['Limits', 'G', 0, 1],
           ],
         ],
         'y',
       ],
-      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'y', 0, 1],
     ]);
     expect(integral.evaluate().toString()).toBe('1/4');
     expect(ce.parse('\\int_0^1\\int_0^1 G y \\,dx').evaluate().toString()).toBe(
@@ -407,7 +407,7 @@ describe('A symbol that holds a formula, read inside a calculus operator', () =>
         ],
         'G',
       ],
-      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'G', 0, 1],
     ]);
   });
 });

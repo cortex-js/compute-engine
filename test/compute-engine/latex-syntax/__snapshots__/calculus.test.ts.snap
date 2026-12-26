@@ -27,13 +27,9 @@ int_(0)^(1)(sin(x) dx)
 `;
 
 exports[`DEFINITE INTEGRAL Lower and upper bounds with no index 1`] = `
-\\int_{0}^{1}\\!\\sin(x)
+\\int_{0}^{1}\\!\\sin(x)\\, \\differentialD x
 int_(0)^(1)(sin(x) dx)
-[
-  "Integrate",
-  ["Function", ["Sin", "x"], "x"],
-  ["Limits", "Nothing", 0, 1]
-]
+["Integrate", ["Function", ["Sin", "x"], "x"], ["Limits", "x", 0, 1]]
 `;
 
 exports[`DEFINITE INTEGRAL Lower bound only (malformed) 1`] = `
@@ -374,14 +370,14 @@ int(sin(x) dx) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL No index 1`] = `
-\\int\\!\\sin(x)+1=2
+\\int\\!\\sin(x)+1\\, \\differentialD x=2
 int(sin(x) + 1 dx) == 2
 [
   "Equal",
   [
     "Integrate",
     ["Function", ["Add", ["Sin", "x"], 1], "x"],
-    ["Limits", "Nothing", "Nothing", "Nothing"]
+    ["Limits", "x", "Nothing", "Nothing"]
   ],
   2
 ]
