@@ -11502,9 +11502,10 @@ export class BoxedFunction
       // An operator that is not broadcastable threads the positions its
       // `threadsConditionals` flag selects (`Dot`, `PointX`, `At`, …: the
       // operators that read a point or a vector whole). For those positions,
-      // a `List` whose every cell is restricted by the same condition — the
-      // value of a restricted list whose condition is not decided — is first
-      // read back as that restricted list (`regroupRestrictedCells`).
+      // a `List` whose every cell is restricted by the same condition is
+      // first read as one restricted list (`regroupRestrictedCells`), except
+      // by an operator that reads only the number of cells
+      // (`readsOnlyCellCount`).
       //
       // The cheap test of the lift is made first, so that an application with
       // no `Which`, `List` or single-branch `If` operand does not create the
@@ -16284,8 +16285,10 @@ function liftsConditionalOperands(
  * broadcastable lifts it at the positions that its `threadsConditionals`
  * flag selects; at those positions a `List` whose every cell has the same
  * condition is first read back as that restricted list
- * (`regroupRestrictedCells`). Such an operator does not lift a `Which` with a
- * list of conditions (`threadConditional`).
+ * (`regroupRestrictedCells`), except by an operator that reads only the
+ * number of cells (`readsOnlyCellCount`). An operator that is not
+ * broadcastable does not lift a `Which` with a list of conditions
+ * (`threadConditional`).
  *
  * The lift is written once for the two routes, as steps
  * (`ConditionalThreadingSteps`): it yields each application of the operator
@@ -16352,9 +16355,11 @@ function* threadConditionalOperands(
     )
   )
     return undefined;
-  const regrouped = tail.map((x, i) =>
-    def.threadsConditionalsAt(i) ? regroupRestrictedCells(ce, x) : x
-  );
+  const regrouped = readsOnlyCellCount(expr)
+    ? tail
+    : tail.map((x, i) =>
+        def.threadsConditionalsAt(i) ? regroupRestrictedCells(ce, x) : x
+      );
   if (
     !regrouped.some(
       (x, i) => threadsAt(i) && (isRestriction(x) || isFunction(x, 'Which'))
@@ -16370,6 +16375,28 @@ function* threadConditionalOperands(
     expr,
     def.resolvedMissingBehavior === 'propagate',
     threadsAt
+  );
+}
+
+/**
+ * Whether the application `expr` reads only the number of cells of its
+ * collection: `Length`, `IsEmpty`, and `Count` with one operand.
+ *
+ * The cells of `[If(c, a), If(c, b)]` are there when `c` is false, each with
+ * an absent value, so the length is 2 whatever `c` is. With the condition
+ * moved out of the application, the length would be absent when `c` is false.
+ *
+ * An operator that gives a list (`Reverse`, `ListFrom`) is not one of these:
+ * an operator that compares the cells, such as `IndexOf`, can read its
+ * result, and needs the condition outside of the list.
+ */
+function readsOnlyCellCount(expr: BoxedFunction): boolean {
+  const operator = expr.operator;
+  return (
+    (operator === 'Length' ||
+      operator === 'IsEmpty' ||
+      (operator === 'Count' && expr.nops === 1)) &&
+    isLibraryOperator(expr)
   );
 }
 

@@ -3331,11 +3331,12 @@ export type OperatorDefinitionFlags = {
    *   threads its collection (position `0`) and not its indices, and `Norm`
    *   threads its operand and not its order.
    *
-   * The engine also recognizes the form a restricted LIST takes after
-   * evaluation. With the condition undecided, `If(c, [a, b])` evaluates to
-   * the list of restricted cells `[If(c, a), If(c, b)]`. When every cell
-   * of a `List` in a threaded position has the same condition, the list is
-   * read as `If(c, [a, b])` and the condition moves out as above. A list
+   * When every cell of a `List` in a threaded position has the same
+   * undecided condition, `[If(c, a), If(c, b)]`, the list is read as
+   * `If(c, [a, b])` and the condition moves out as above. `Length`,
+   * `IsEmpty` and `Count` with one operand are an exception, because the
+   * cells are there when the condition is false:
+   * `Length([If(c, a), If(c, b)])` is `2`. A list
    * whose cells have different conditions, or only some of them a condition,
    * is given to the handler as it is: only the operator knows whether it
    * maps over the cells (a list of points) or reads the list whole (a

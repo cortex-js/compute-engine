@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **The length of a list whose elements all have the same condition does not depend
+  on the condition** (CE-4785). When `c` has no value, `Length([If(1 < c, c)])` was
+  `If(1 < c, 1, "Missing")` and is now 1. With `c = 0`,
+  `Length(Solve([x == c, x > 1], x))` was `Missing` and is now 1. The same applies
+  to `IsEmpty` and to `Count` with one argument. Not fixed: an operator that gives a
+  list or reads the elements, such as `Reverse` and `Sort`, is still `Missing` when
+  the condition becomes false (CE-5147).
+
 - **An assumption with a decimal no longer proves a comparison with a constant
   that is equal to the decimal only once rounded** (CE-4737). At 17 digits,
   after `assume(s >= 6.2831853071795864770)`, which is just above `2pi`,
