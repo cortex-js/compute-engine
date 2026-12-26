@@ -1768,4 +1768,136 @@ function k(x) { u((z => z + x, 3)) }
 k(7)`)
     ).toBe('16');
   });
+
+  // A derivative below another one is evaluated first. The names of the local
+  // function in it are the variables of both.
+  describe('CE-4797: a derivative of a derivative', () => {
+    test('the witness', () => {
+      expect(
+        values(
+          'function g(x, y) { let f = z => z * x * y; if q > 0 { D(D(f(1), x), y) } else { 0 } }',
+          'g(7, 8)'
+        )
+      ).toEqual(both('1'));
+    });
+
+    test.each([
+      // f(1) = x^2 y^2 at (7, 8)
+      ['D(D(f(1), x), y)', '224'],
+      ['D(D(f(1), y), x)', '224'],
+      ['D(D(f(1), x), x)', '128'],
+      ['D(D(D(f(1), x), x), y)', '32'],
+      ['D(D(f(x), x), y)', '2352'],
+      ['D(D(f(y), x), y)', '2688'],
+      ['D(D(f(1), x) + f(2), y)', '1792'],
+      ['D(f(D(f(1), x)), y)', '1404928'],
+      ['D(integrate(f(1), (x, 0, 1)), y)', '16/3'],
+      ['D(limit(f(1), x, 3), y)', '144'],
+      ['D(sum(D(f(k), x), (k, 1, 2)), y)', '672'],
+    ])('%s', (expr, value) => {
+      expect(
+        values(
+          `function g(x, y) { let f = z => z * x^2 * y^2; if q > 0 { ${expr} } else { 0 } }`,
+          'g(7, 8)'
+        )
+      ).toEqual(both(value));
+    });
+
+    test('three variables', () => {
+      expect(
+        values(
+          'function g(x, y, w) { let f = z => z * x^2 * y^2 * w^2; if q > 0 { D(D(D(f(1), x), w), y) } else { 0 } }',
+          'g(7, 8, 2)'
+        )
+      ).toEqual(both('896'));
+    });
+
+    test('an argument that names the variables', () => {
+      expect(
+        values(
+          'function g(x, y) { let f = z => z * x^2 * y^2; if q > 0 { D(D(f(1), x), y) } else { 0 } }',
+          'g(x^2, x*y)'
+        )
+      ).toEqual(both('4y * x^3'));
+    });
+
+    // The body of the function cannot be written in the formula.
+    test('a function of several statements', () => {
+      const f = 'let f = z => { let k = z * x^2; k * y^2 }';
+      expect(
+        values(
+          `function g(x, y) { ${f}; if q > 0 { D(f(1), x) } else { 0 } }`,
+          'g(7, 8)'
+        )
+      ).toEqual(both('896'));
+      expect(
+        later(
+          `function g(x, y) { ${f}; if q > 0 { D(D(f(1), x), y) } else { 0 } }\ng(7, 8)`
+        )
+      ).toContain('D(');
+    });
+
+    test('a function of several statements in an EvaluateAt', () => {
+      const f = 'let f = z => { let k = z * x^2; k * y^2 }';
+      expect(
+        later(
+          `function g(x, y) { ${f}; if q > 0 { D(evaluateAt(t => f(t), 3), x) } else { 0 } }\ng(7, 8)`
+        )
+      ).toContain('D(');
+      expect(
+        values(
+          'function g(x, y) { let f = z => z * x^2 * y^2; if q > 0 { D(evaluateAt(t => f(t), 3), x) } else { 0 } }',
+          'g(7, 8)'
+        )
+      ).toEqual(both('2688'));
+    });
+
+    // A body written in place at each level doubles the formula each time.
+    test('a function applied many times beside a derivative', () => {
+      const [before, after] = values(
+        'function g(x) { let f = z => z*z + x; if q > 0 { D(f(f(f(f(f(f(f(f(1)))))))) + D(x^2, x), x) } else { 0 } }',
+        'g(0.5)'
+      );
+      expect(before).toMatch(/^1\.0444/);
+      expect(after).toBe(before);
+    });
+
+    // The variables of the call are names of the second function too.
+    test.each([
+      ['D(D(m(1), x) * y, x)', '1024'],
+      ['D([D(m(1), x), D(m(1), y)], x)', '[128,224]'],
+      ['D(D(m(1), x), y)', '224'],
+      ['D(jacobianMatrix(m(1), [x, y]), x)', '[128,224]'],
+      [
+        'jacobianMatrix(jacobianMatrix(m(1), [x, y]), [x, y])',
+        '[[128,224],[224,98]]',
+      ],
+    ])('the second of two local functions: %s', (expr, value) => {
+      expect(
+        values(
+          `function g(x, y) { let f = z => z * x; let m = z => z * x^2 * y^2; if q > 0 { ${expr} } else { 0 } }`,
+          'g(7, 8)'
+        )
+      ).toEqual(both(value));
+    });
+
+    // The operator beside the function does not read the function.
+    test.each([
+      ['D(f(1) + integrate(t^2, (t, 0, x)), x)', '945'],
+      ['D(f(1) * limit(sin(t)/t, t, 0), x)', '896'],
+      ['D(f(1) + D(x^3, x), x)', '938'],
+      ['D(f(1) + D(y^2, y), x)', '896'],
+      ['D(D(h(1), x) + f(1), y)', '1008'],
+    ])(
+      'a function of several statements beside an operator: %s',
+      (expr, value) => {
+        expect(
+          values(
+            `function g(x, y) { let h = z => z * x^2 * y^2; let f = z => { let k = z * x^2; k * y^2 }; if q > 0 { ${expr} } else { 0 } }`,
+            'g(7, 8)'
+          )
+        ).toEqual(both(value));
+      }
+    );
+  });
 });

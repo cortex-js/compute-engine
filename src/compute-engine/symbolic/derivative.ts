@@ -4891,10 +4891,11 @@ function differentiateNode(
   // replaced by `y` is `EvaluateAt(Function(D(x^3, x), x), y)`, whose value
   // is `3y^2`), so without this rule the derivative of a substituted
   // expression stayed unevaluated. A value that is still an `EvaluateAt`
-  // has no closed form, and the derivative stays unevaluated too.
-  if (expr.operator === 'EvaluateAt') {
+  // has no closed form, and the derivative stays unevaluated too. The value of a
+  // `JacobianMatrix` is the list of its derivatives.
+  if (expr.operator === 'EvaluateAt' || expr.operator === 'JacobianMatrix') {
     const evaluated = expr.evaluate();
-    if (evaluated.operator === 'EvaluateAt') return undefined;
+    if (evaluated.operator === expr.operator) return undefined;
     recordD(trace, expr, v, 'derivative.rewrite', () =>
       dPlaceholder(evaluated, v)
     );

@@ -108,6 +108,7 @@ import {
   ownIndexClauseAt,
   type OwnIndexClause,
   pointVariableNames,
+  resultVariableNames,
   setBuilderVariables,
   someOwnIndexClause,
 } from './boxed-expression/binding-sites.js';
@@ -5543,9 +5544,9 @@ export function resolveEscapingLambda(
  *   value of `b`, and so is the index in the bounds of its own `Limits`
  *   clause, which read the enclosing variable (`Sum(x, Limits(x, 1, x))`
  *   stores the upper bound `3`). A name bound by a binder stays bound in
- *   the binders nested in it. The value of a `D`, a `Series` or an indefinite
- *   `Integrate` is read at the variable that it binds, so the node is taken at
- *   the value of that variable (`calculusAtArgument()`): with `x = 3`,
+ *   the binders nested in it. The value of a `D`, a `Series`, an indefinite
+ *   `Integrate` or a `JacobianMatrix` is a function of its variables, so the
+ *   node is taken at their values (`calculusAtArgument()`): with `x = 3`,
  *   `If(c, D(x^2, x), 0)` stores `If(c, EvaluateAt(x ↦ D(x^2, x), 3), 0)`.
  * - The target of a storing operator (`STORING_OPERATORS`: `Assign`,
  *   `AddTo`, `Declare`): a name, not a read, so `Assign(b, 4)` keeps
@@ -5972,7 +5973,7 @@ export function snapshotRunVariables(
       )
     );
     const state = stateAt(e);
-    if (state !== 'held' && (state !== 'evaluated' || e.operator !== 'D'))
+    if (state !== 'held' && (state !== 'evaluated' || !isDerivative(e)))
       return undefined;
     try {
       return calculusAtArgument(points, e, ops, subs, capturing, e, true);
@@ -6190,8 +6191,9 @@ export function snapshotRunVariables(
         const local = isLocal ? asLocalFunction(kept) : kept;
         // In g(a) with f(z) = z + a, calling g(x) introduces x through a
         // formula. In g(x) with f(z) = z + x, the ordinary closure replaces
-        // x. Only names free in both versions can belong to the caller.
-        const written = freeNamesOf(overScopeWithoutFormulas(held));
+        // x. Only names free in both versions can belong to the caller, and
+        // not the x of g, which stays in both versions below an operator in x.
+        const written = freeNamesOfOthers(overScopeWithoutFormulas(held), held);
         callerNames.set(
           local,
           new Set([...freeNamesOf(next)].filter((name) => written.has(name)))
@@ -7390,8 +7392,8 @@ type DerivativePoint = {
 };
 
 /**
- * A derivative, held series or held indefinite integral at the arguments of
- * the call, as `.subs()` writes it (`valueAtPoint()`, `boxed-function.ts`).
+ * A derivative, Jacobian matrix, held series or held indefinite integral at the
+ * arguments of the call, as `.subs()` writes it (`valueAtPoint()`, `boxed-function.ts`).
  * For example, the antiderivative in `t` at 2 is
  * `EvaluateAt(Function(Integrate(f, Limits(t)), t), 2)`. A definite
  * integral binds a dummy variable, so only its bounds and other free
@@ -7716,6 +7718,12 @@ function isParameterAround(
   return false;
 }
 
+/** True for a `D` or a `JacobianMatrix`: when its evaluation left it as it is, its
+ * value is still read at the variables of the call. */
+function isDerivative(e: Expression): boolean {
+  return e.operator === 'D' || e.operator === 'JacobianMatrix';
+}
+
 /** A pending derivative or series chooses its variable after its requests run.
  * Retain possible points without choosing a variable for it. */
 function argumentVariables(
@@ -7728,13 +7736,15 @@ function argumentVariables(
     pendingFormula(e)
   )
     return new Set(implicitVariableCandidatesAsWritten(formula));
-  return pointVariableNames(e);
+  return resultVariableNames(e);
 }
 
-/** True for a canonical derivative, series or indefinite integral with a variable. */
+/** True for a canonical derivative, series, indefinite integral or Jacobian matrix
+ * with a variable. */
 function isCalculusNodeWithVariable(e: Expression): boolean {
   if (!isFunction(e) || !e.isCanonical) return false;
-  if (e.operator === 'Integrate') return pointVariableNames(e) !== undefined;
+  if (e.operator === 'Integrate' || e.operator === 'JacobianMatrix')
+    return resultVariableNames(e) !== undefined;
   return (
     (e.operator === 'D' || e.operator === 'Series') &&
     (e.nops >= 2 || pendingFormula(e))
@@ -8794,7 +8804,7 @@ function bindingKeyedSubs(
   // parameters that are its variables. `written` is the node before every rename.
   const isReadAtParameters = (app: Expression, written: Expression) => {
     const state = stateOf(written);
-    return state === 'held' || (state === 'evaluated' && app.operator === 'D');
+    return state === 'held' || (state === 'evaluated' && isDerivative(app));
   };
   const visitCall = (
     app: Expression,
@@ -10379,6 +10389,36 @@ function freeNamesOf(
     bindsNames
   );
   return names;
+}
+
+/** The free names of `expr`, a copy of the function value `fn` with the functions
+ * it calls in place, less the names that are only variables of the calls around
+ * `fn`. */
+function freeNamesOfOthers(
+  expr: Expression,
+  fn: Expression
+): ReadonlySet<string> {
+  const others = new Set<string>();
+  const variables = new Set<string>();
+  const isVariableAround = (name: string, def: BoxedValueDefinition) => {
+    let s = isFunction(fn) ? fn.op1.localScope?.parent : undefined;
+    for (; s; s = s.parent) {
+      const binding = s.bindings.get(name);
+      if (binding === undefined || !('value' in binding)) continue;
+      if (activationValuesOf(s) === undefined) continue;
+      if (sameBindingDef(binding.value, def)) return true;
+    }
+    return false;
+  };
+  const free = freeNamesOf(expr, true, false, (sym) => {
+    const def = sym.valueDefinition;
+    if (def !== undefined && isVariableAround(sym.symbol, def))
+      variables.add(sym.symbol);
+    else others.add(sym.symbol);
+  });
+  return new Set(
+    [...free].filter((name) => others.has(name) || !variables.has(name))
+  );
 }
 
 /**

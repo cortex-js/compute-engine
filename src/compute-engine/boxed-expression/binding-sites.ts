@@ -1944,6 +1944,28 @@ export function pointVariableNames(
 }
 
 /**
+ * The variables of the program that the value of `expr` is a function of: those
+ * of `pointVariableNames()`, and the variables of a `JacobianMatrix`, which its
+ * node does not bind. With no written variable, these are the parameters of the
+ * function literal that the `JacobianMatrix` is given. `undefined` when there is
+ * none, and when a variable of a `JacobianMatrix` is computed or is not written.
+ */
+export function resultVariableNames(
+  expr: Expression
+): ReadonlySet<string> | undefined {
+  if (!isFunction(expr, 'JacobianMatrix')) return pointVariableNames(expr);
+  const [system, spec] = expr.ops;
+  let variables: readonly Expression[] = [];
+  if (spec !== undefined)
+    variables = isFunction(spec, 'List') ? spec.ops : [spec];
+  else if (isFunction(system, 'Function')) variables = system.ops.slice(1);
+  const names = variables.flatMap((v) => (isSymbol(v) ? [v.symbol] : []));
+  return names.length === 0 || names.length !== variables.length
+    ? undefined
+    : new Set(names);
+}
+
+/**
  * The binders whose indexing clause is read outside the scope of its own
  * index: the bounds of a `Limits` clause and the collection of an `Element`
  * clause. In `∫₀ᵏ k dk`, `∏_{k=1}^{k} k` and `∑_{k ∈ 1..k} k`, the `k` of

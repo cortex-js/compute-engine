@@ -436,6 +436,7 @@ import {
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
+  resultVariableNames,
   scopeForRebuild,
   withSetBuilderNames,
 } from '../boxed-expression/binding-sites.js';
@@ -702,12 +703,14 @@ const ABSENCE_MARKERS: ReadonlySet<string> = new Set(['Nothing', 'Missing']);
 const MODULE_OPERATOR = 'Module';
 
 /**
- * The variables of `expr` when it is a `D`, a `Series` or an indefinite
- * `Integrate`: a node whose value is a function of its variables. Empty for
- * any other node.
+ * The variables of `expr` when it is a `D`, a `Series`, an indefinite
+ * `Integrate` or a `JacobianMatrix`: a node whose value is a function of its
+ * variables. Empty for any other node.
  */
 function pointVariablesOf(expr: Expression): string[] {
   if (!isFunction(expr)) return [];
+  if (expr.operator === 'JacobianMatrix')
+    return [...(resultVariableNames(expr) ?? [])];
   const variables =
     expr.operator === 'D'
       ? expr.ops.slice(1)
@@ -755,13 +758,15 @@ function hasPointNodeOf(
 }
 
 /**
- * The `D`, `Series` and `Integrate` nodes of the points `points`. A value
- * of a function at these points can contain them, and they do not come
- * from the body of the function (see `hasPointNodeOf()`).
+ * The `D`, `Series`, `Integrate` and `JacobianMatrix` nodes of the points
+ * `points`. A value of a function at these points can contain them, and they do
+ * not come from the body of the function (see `hasPointNodeOf()`).
  */
 function pointNodesOf(points: ReadonlyArray<Expression>): Expression[] {
   return points.flatMap((p) =>
-    ['D', 'Series', 'Integrate'].flatMap((h) => [...p.getSubexpressions(h)])
+    ['D', 'Series', 'Integrate', 'JacobianMatrix'].flatMap((h) => [
+      ...p.getSubexpressions(h),
+    ])
   );
 }
 

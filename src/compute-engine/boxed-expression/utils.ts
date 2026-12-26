@@ -1606,16 +1606,26 @@ export function withBodiesReadingUnknowns(
  *
  * `undefined` when such a body cannot be written in the formula (it has several
  * statements, or it calls itself).
+ *
+ * With `nestedOnly`, the only applications replaced are the ones inside a calculus
+ * operator of `expr` whose function reads one of `names`. That operator reads its
+ * own variables in the function, and not the ones of the operator around it.
  */
 export function withAppliedBodiesReadingVariables(
   expr: Expression,
-  names: ReadonlyArray<string>
+  names: ReadonlyArray<string>,
+  nestedOnly = false
 ): Expression | undefined {
   let found = 0;
+  const outer: ReadonlySet<string> = new Set(names);
   const budget: InlineBudget = {
     n: MAX_LAMBDA_INLINE,
-    avoid: new Set(names),
-    only: (call, variables) => {
+    avoid: outer,
+    only: (call, variables, nested) => {
+      if (nestedOnly) {
+        if (!nested) return false;
+        variables = outer;
+      }
       const literal = appliedLiteral(call);
       if (literal === undefined) return false;
       if (localFunctionSource(literal) === undefined) return false;
@@ -2328,7 +2338,13 @@ type InlineBudget = {
   integrandParameter?: BoxedValueDefinition;
   avoid?: ReadonlySet<string>;
   variables?: ReadonlySet<string>;
-  only?: (call: Expression, variables: ReadonlySet<string>) => boolean;
+  only?: (
+    call: Expression,
+    variables: ReadonlySet<string>,
+    nested: boolean
+  ) => boolean;
+  /** Whether the traversal is inside a calculus operator, `EvaluateAt` included. */
+  nested?: boolean;
   indexes?: ReadonlySet<string>;
   /** The whole expression whose calls are inlined. */
   root?: Expression;
@@ -2421,7 +2437,10 @@ export function inlineLambdaApplications(
   }
 
   const keptNames = budget.variables ?? budget.avoid ?? EMPTY_NAME_SET;
-  if (budget.n > 0 && budget.only?.(expr, keptNames) !== false) {
+  if (
+    budget.n > 0 &&
+    budget.only?.(expr, keptNames, budget.nested === true) !== false
+  ) {
     const reduced = betaReduceLambda(
       expr,
       enclosing,
@@ -2466,13 +2485,14 @@ export function inlineLambdaApplications(
   if (!isFunction(expr)) return expr;
   const ops = expr.ops;
   const variables = formulaVariablesOf(expr);
-  const inner =
-    variables.length === 0
-      ? budget
-      : {
-          ...budget,
-          variables: new Set([...keptNames, ...variables]),
-        };
+  let inner = budget;
+  if (variables.length > 0)
+    inner = {
+      ...budget,
+      variables: new Set([...keptNames, ...variables]),
+      nested: true,
+    };
+  else if (expr.operator === 'EvaluateAt') inner = { ...budget, nested: true };
   const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
     ? ops.map((op, i) =>
         i === 0 && isFunction(op, 'Function')

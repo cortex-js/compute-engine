@@ -165,6 +165,19 @@
 
 ### Resolved Issues
 
+- **A second derivative and a Jacobian matrix in an `if` that is decided after the
+  call have the value of the decided `if`** (CE-4797). With
+  `function g(x, y) { let f = z => z * x * y; if q > 0 { D(D(f(1), x), y) } else { 0 } }`,
+  the value of `g(7, 8)` once `q` is 1 was `0` and is now `1`, as when `q` is 1
+  before the call. The same applies to the derivative of an integral of `f(1)`. With
+  `function g(x, y) { if q > 0 { jacobianMatrix([x*y, 1+x], [x, y]) } else { 0 } }`,
+  it was `[[y,x],[1,0]]` and is now `[[8,7],[1,0]]`. A derivative of
+  a derivative, an integral, a limit, a series or an `evaluateAt` that applies a
+  local function of several statements stays unevaluated there: the second
+  derivative was `0`. The derivative of a Jacobian matrix now has a value, also
+  outside an `if`: `D(jacobianMatrix(x^2*y^2, [x, y]), x)` is `[2y^2,4x * y]` and
+  stayed unevaluated.
+
 - **A written `evaluate(...)` in the formula of a calculus operator reads a local
   variable of the formula** (CE-4775). `limit(t => { let u = 3; t*evaluate(u) }, 2)`
   was `2u` and is now `6`. The same applies to the parameter of a function in the

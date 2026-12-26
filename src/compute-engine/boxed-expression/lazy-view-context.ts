@@ -21,7 +21,7 @@ import type {
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
 import { pointDefinition } from './binders.js';
-import { pointVariableNames, withSetBuilderNames } from './binding-sites.js';
+import { resultVariableNames, withSetBuilderNames } from './binding-sites.js';
 import {
   LAZY_VIEW_RECORDS as RECORDS,
   contextOfScope,
@@ -285,12 +285,11 @@ export function readsActivatedName(expr: Expression): boolean {
 
 type PointVariable = { name: string; def: BoxedValueDefinition };
 
-/** The variables of the program that the node `e` reads
- * although it binds their name: the `w` around `D(w^2, w)`
- * (`pointVariableNames()`). */
+/** The variables of the program that the node `e` takes as its own: the `w`
+ * around `D(w^2, w)` (`resultVariableNames()`). */
 export function pointVariables(e: Expression): PointVariable[] {
   const home = e.localScope?.parent;
-  const names = home && pointVariableNames(e);
+  const names = home && resultVariableNames(e);
   if (!home || !names) return [];
   const variables: PointVariable[] = [];
   for (const name of names) {

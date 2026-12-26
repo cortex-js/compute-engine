@@ -578,3 +578,111 @@ describe('JacobianMatrix of a function that is not defined yet', () => {
     expect(result.value?.toString()).toBe('-a + b');
   });
 });
+
+// The value of the matrix is a function of its variables, which are the
+// parameters of the function around it.
+describe('CE-4797: a Jacobian matrix in an if that is decided after the call', () => {
+  // The value when `q` is 1 before the call, and when it gets 1 after.
+  const values = (functions: string, call: string): string[] => {
+    const before = executeEpsil(
+      new ComputeEngine(),
+      `let q = 1\n${functions}\n${call}`
+    );
+    const ce = new ComputeEngine();
+    const after = executeEpsil(ce, `${functions}\n${call}`);
+    ce.assign('q', 1);
+    return [before.value!.toString(), after.value!.evaluate().toString()];
+  };
+
+  test.each([
+    [
+      'function g(x, y) { if q > 0 { jacobianMatrix([x*y, 1+x], [x, y]) } else { 0 } }',
+      '[[8,7],[1,0]]',
+    ],
+    [
+      'function g(x, y) { let f = z => [z * x * y, z + x]; if q > 0 { jacobianMatrix(f(1), [x, y]) } else { 0 } }',
+      '[[8,7],[1,0]]',
+    ],
+  ])('the witness: %s', (functions, value) => {
+    expect(values(functions, 'g(7, 8)')).toEqual([value, value]);
+  });
+
+  test.each([
+    ['jacobianMatrix(x^2*y, [x, y])', '[112,49]'],
+    ['jacobianMatrix([x^2*y, y + z], [x, z])', '[[112,0],[0,1]]'],
+    ['jacobianMatrix([f(1), f(x)], [x, y])', '[[112,49],[1176,343]]'],
+    ['jacobianMatrix([D(f(1), x), y], [x, y])', '[[16,14],[0,1]]'],
+    ['jacobianMatrix(h, [x, y])', '[[112,49],[1,0]]'],
+    ['jacobianMatrix([x*y, 1+x], [x, y])[1]', '[8,7]'],
+    ['determinant(jacobianMatrix([x^2*y, y+x], [x, y]))', '63'],
+  ])('%s', (expr, value) => {
+    expect(
+      values(
+        `function g(x, y) { let f = z => z * x^2 * y; let h = (u, v) => [u*v*x, u]; if q > 0 { ${expr} } else { 0 } }`,
+        'g(7, 8)'
+      )
+    ).toEqual([value, value]);
+  });
+
+  test('a function of several statements beside a derivative', () => {
+    expect(
+      values(
+        'function g(x, y) { let f = z => { let k = z * x^2; k * y^2 }; if q > 0 { jacobianMatrix([f(1), D(x^2*y, x)], [x, y]) } else { 0 } }',
+        'g(7, 8)'
+      )
+    ).toEqual(['[[896,784],[16,14]]', '[[896,784],[16,14]]']);
+  });
+
+  test.each([
+    ['D(jacobianMatrix(x^2*y^2, [x, y]), x)', '[128,224]'],
+    ['D(jacobianMatrix([x^2*y, x], [x, y])[1][1], x)', '16'],
+    [
+      'jacobianMatrix(jacobianMatrix(x^2*y^2, [x, y]), [x, y])',
+      '[[128,224],[224,98]]',
+    ],
+  ])('a derivative of a matrix: %s', (expr, value) => {
+    expect(
+      values(
+        `function g(x, y) { if q > 0 { ${expr} } else { 0 } }`,
+        'g(7, 8)'
+      )
+    ).toEqual([value, value]);
+    // The value stays the same when it is evaluated again.
+    const { value: result } = executeEpsil(
+      new ComputeEngine(),
+      `function g(x, y) { ${expr} }\nlet r = g(7, 8)\nr`
+    );
+    expect(result!.toString()).toBe(value);
+    expect(result!.evaluate().toString()).toBe(value);
+  });
+
+  test('a derivative of a matrix outside a function', () => {
+    const ce = new ComputeEngine();
+    expect(
+      executeEpsil(
+        ce,
+        'jacobianMatrix(jacobianMatrix(x^2*y^2, [x, y]), [x, y])'
+      ).value!.toString()
+    ).toBe('[[2y^2,4x * y],[4x * y,2x^2]]');
+  });
+
+  test('symbolic arguments, also with the names of the variables', () => {
+    const g =
+      'function g(x, y) { if q > 0 { jacobianMatrix([x^2*y, 1+x], [x, y]) } else { 0 } }';
+    for (const [call, value] of [
+      ['g(a, b)', '[[2a * b,a^2],[1,0]]'],
+      ['g(x, y)', '[[2x * y,x^2],[1,0]]'],
+      ['g(x^2, x*y)', '[[3y * x^4,x^4],[1,0]]'],
+    ])
+      expect(values(g, call)).toEqual([value, value]);
+  });
+
+  test('a local variable, and a value that is assigned again', () => {
+    const matrix = 'if q > 0 { jacobianMatrix([x*y, 1+x], [x, y]) } else { 0 }';
+    for (const g of [
+      `function g(a) { let x = a; let y = 8; ${matrix} }`,
+      `function g(x) { let y = 8; let r = ${matrix}; x = 1; r }`,
+    ])
+      expect(values(g, 'g(7)')).toEqual(['[[8,7],[1,0]]', '[[8,7],[1,0]]']);
+  });
+});
