@@ -350,6 +350,55 @@ describe('CE-4529 ARITHMETIC ON A PRODUCT OR A SUM OF A SPREAD', () => {
   });
 });
 
+// The operands of a `Sequence` are operands of the call around it, so a spread
+// in a `Sequence` is a spread argument of that call.
+describe('CE-4643 A SPREAD IN A SEQUENCE IN A SUM OR A PRODUCT', () => {
+  const S = ['Sequence', ['Spread', 'xs']] as const;
+
+  test.each([
+    // The witnesses of the issue
+    [['Multiply', 2, ['Sequence', ['Spread', 'xs']]], 24, 60],
+    [['Add', 2, ['Sequence', ['Spread', 'xs']]], 9, 13],
+    [['Add', S], 7, 11],
+    [['Multiply', S, S], 144, 900],
+    [['Multiply', 2, ['Sequence', 5, S]], 120, 300],
+    [['Add', 2, ['Sequence', ['Multiply', 2, S], S]], 33, 73],
+    [['Negate', ['Multiply', 2, S]], -24, -60],
+  ])('%j', async (expr, expected, later) => {
+    const ce = new ComputeEngine();
+    ce.assign('xs', ce.box(['List', 3, 4]));
+    const x = ce.box(expr as any);
+    // The operands of `ce.function()` are canonical before the call is made.
+    const [head, ...ops] = expr as [string, ...any[]];
+    const y = ce.function(
+      head,
+      ops.map((op) => ce.box(op))
+    );
+    for (const e of [x, y]) {
+      expect(e.evaluate().json).toEqual(expected);
+      expect((await e.evaluateAsync()).json).toEqual(expected);
+      expect(e.N().json).toEqual(expected);
+      expect(e.simplify().evaluate().json).toEqual(expected);
+      expect(ce.box(e.json).evaluate().json).toEqual(expected);
+    }
+    ce.assign('xs', ce.box(['List', 5, 6]));
+    expect(x.evaluate().json).toEqual(later);
+    expect(y.evaluate().json).toEqual(later);
+  });
+
+  test.each(['Add', 'Multiply'])(
+    '%s has the canonical form of the call with the spread as an operand',
+    (head) => {
+      const ce = new ComputeEngine();
+      expect(ce.box([head, 2, S] as any).json).toEqual([
+        head,
+        2,
+        ['Spread', 'xs'],
+      ]);
+    }
+  );
+});
+
 // A quotient, a power, a root or a difference with a spread argument has fewer
 // operands than its operator until the spread is replaced. Its type is made from
 // the declared result of the operator, and the arithmetic around it does not read

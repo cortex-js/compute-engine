@@ -98,6 +98,12 @@
 
 ### Resolved Issues
 
+- **A sum or a product computes a list that is spread inside a `Sequence`**
+  (CE-4643). With `xs` that holds `[3, 4]`,
+  `["Multiply", 2, ["Sequence", ["Spread", "xs"]]]` was
+  `["Multiply", 2, ["Sequence", 3, 4]]` and is now `24`, and
+  `["Add", 2, ["Sequence", ["Spread", "xs"]]]` was an error and is now `9`.
+
 - **The `epsil` command prints an imaginary number that reads back as the same
   value when the program gives `i` another meaning** (CE-4639). After
   `let i = 2`, `sqrt(-4)` was printed `2i`, which is `4` in the next input of the
