@@ -133,6 +133,7 @@ export const machineText = {
     count?: number
   ) {
     s = conditionText(s);
+    const to = plain(by) as typeof by;
     if (!(target instanceof Pattern))
       return text.srep(s, conditionText(target), conditionText(by), count);
     if (
@@ -147,7 +148,7 @@ export const machineText = {
     for (const m of target.matches(s)) {
       out.push(
         s.slice(from, m.index),
-        conditionText(typeof by === 'string' ? by : by(record(m)))
+        conditionText(typeof to === 'string' ? to : to(record(m)))
       );
       from = m.index + m[0].length;
       if (++done === count) break;
@@ -238,6 +239,7 @@ export const machineText = {
   NumberFrom(s: string, base?: string | number) {
     const value = conditionText(s);
     if (base === undefined) return text.tnumfrom(value);
+    base = plain(base) as string | number;
     if (typeof base === 'string') {
       if (!/^[0-9]+$/.test(base.trim())) throw new RangeError('Invalid base.');
       base = Number(base);

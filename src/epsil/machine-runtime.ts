@@ -1336,7 +1336,8 @@ export function machineRuntime(
         ? machineLists.Length(x)
         : Object.keys(x).length,
     At(root: unknown[], ...ix: number[]) {
-      const key = plain(ix[0]);
+      const first = plain(ix[0]);
+      const key: unknown = Array.isArray(first) ? first.map(plain) : first;
       if (typeof key === 'function' && 'descending' in key) return key(root);
       if (Array.isArray(root) && typeof key === 'string')
         return root.map((x) =>

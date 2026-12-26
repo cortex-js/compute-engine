@@ -165,6 +165,15 @@
 
 ### Resolved Issues
 
+- **In a structured compiled program, `join` takes a character as one element, as
+  the interpreter does** (CE-4853). `print(join("ab"[1], "c"))` wrote `ac` in a
+  program compiled with `structured: true`, and now writes `["a","c"]`. Only
+  strings join into a string: `join("ab", "c")` is still `"abc"`. The same applies
+  to `join` in a pipe, in `reduce`, and in a function whose parameter has no type.
+  Also, the result of a structured program that tests a type holds a string for
+  each character: `let c = "ab"[1]` and `[c, c is character]` gave an internal
+  object in place of `"a"`.
+
 - **A second derivative and a Jacobian matrix in an `if` that is decided after the
   call have the value of the decided `if`** (CE-4797). With
   `function g(x, y) { let f = z => z * x * y; if q > 0 { D(D(f(1), x), y) } else { 0 } }`,

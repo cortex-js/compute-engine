@@ -309,6 +309,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   first five, `...` and the last five. The same applies to
   `join(join(s, ["c"]), ["d"])`, and to `append(s, "c")` in a function whose
   parameter `s` has no type. The value is the same.
+- structured Epsil program (crafted): a program that gives as its result an
+  object that holds a character, and a function that reads the character: the
+  function reads a string after the program ends. With
+  `let q = Q(c: "ab"[1])` and the result `[q, () => join(q.c, "x")]`, a call of
+  the function by the host gives `"ax"`, and `["a","x"]` inside the program.
 - structured Epsil program (crafted): `join("ab", set("x"))` gives the list
   `["a","b",Set("x")]`, and the interpreter gives a set of the three characters.
 - structured Epsil program (crafted): a pattern that repeats a name matches two

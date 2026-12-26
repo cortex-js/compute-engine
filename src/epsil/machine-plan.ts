@@ -866,6 +866,11 @@ export function verifyMachinePlan(
       key(n, operation) === operation
     )
       symbolic = true;
+    // A join takes a character as one element and splices a string. The type
+    // of an operand does not tell them apart: the type of a parameter with no
+    // written type comes from the body of its function.
+    if (operation === 'Join' && key(n, operation) === operation)
+      distinguishCharacters = true;
     if (
       ['ForAll', 'Exists', 'ExistsUnique', 'NotForAll', 'NotExists'].includes(
         head

@@ -39,6 +39,7 @@ import {
   prepareSolverCall,
   type prepareMachineSolver,
 } from './machine-solver.js';
+import { plainResult } from './machine-lists.js';
 import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
@@ -2354,7 +2355,9 @@ export function lowerMachineProgram(
   const code =
     prelude.join('\n') +
     '\n' +
-    (rewrite || symbolic ? 'return R.exit((()=>{' + body + '})());' : body);
+    (rewrite || symbolic || distinguishCharacters
+      ? 'return R.exit((()=>{' + body + '})());'
+      : body);
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
     ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
@@ -2387,7 +2390,10 @@ export function lowerMachineProgram(
       return {
         scalars,
         sym,
-        exit: (x: unknown) => (sym ? sym.exit(x) : x),
+        exit(x: unknown) {
+          const result = sym ? sym.exit(x) : x;
+          return distinguishCharacters ? plainResult(result) : result;
+        },
         equations: core?.calls,
         services,
         ...runtime,
