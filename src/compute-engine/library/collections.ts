@@ -280,6 +280,7 @@ import {
 import {
   atSteps,
   awaitsAsyncOnlyOperators,
+  operandAwaitsAsyncOnlyOperators,
   eachSteps,
   facetsApplyAsyncOnlyOperator,
   positionalViewWalks,
@@ -14763,6 +14764,97 @@ function joinCells(expr: Expression, route: CallbackRoute): ElementSteps {
 }
 
 /**
+ * The elements of the `Append` `expr` on `route` (see `CallbackRoute`), before a
+ * set-kind result deduplicates them or a keyed result merges them: the elements
+ * of the source, then the added values. The synchronous iterator, and the
+ * asynchronous walk (the `walkSteps` handler), where the source is read with its
+ * own walk (`eachSteps`).
+ */
+function appendCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  return (function* () {
+    try {
+      for (;;) {
+        const r =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (r.done) break;
+        yield r.value;
+      }
+      for (const value of expr.ops.slice(1))
+        yield yield* addedValueSteps(value, route);
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+    return undefined;
+  })();
+}
+
+/**
+ * The element of the `Append` `expr` at the 1-based position `index` (a negative
+ * index counts from the end) on `route` (see `CallbackRoute`): the `at` handler
+ * on the synchronous route, and the `atSteps` handler on the asynchronous route,
+ * where the source is read with its own read by position (`atSteps`).
+ */
+function* appendAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || !isFunction(expr)) return undefined;
+  // The count of the `count` handler.
+  const count = countOfSource(expr.op1);
+  if (count === undefined) return undefined;
+  // A set-kind result is indexed through the DEDUPLICATED enumeration
+  // and a keyed one through the MERGED entries, so that `at`, `each` and
+  // `count` agree; the positional arithmetic below counts repeats and
+  // would skip past elements. The total length is known only for a
+  // finite source, and only a negative index needs it (see `distinctAt`).
+  if (producesMergedView(expr))
+    return distinctAt(expr, index, () =>
+      Number.isFinite(count) ? count + expr.nops - 1 : undefined
+    );
+  // An infinite source never ends, so a positive index is always an
+  // index into the source, and the appended values have no position.
+  // A negative index counts from an end that does not exist, so it has
+  // no element. Before, every index answered `undefined` here, so
+  // `At(Append(Range(1, +oo), 0), 2)` was `NaN` and
+  // `Take(Append(Range(1, +oo), 0), 3)` did not evaluate.
+  if (!Number.isFinite(count)) {
+    if (!Number.isInteger(index) || index < 1) return undefined;
+    return yield* atSteps(expr.op1, index, route);
+  }
+  const total = count + expr.nops - 1;
+  // A negative index counts from the end of the appended collection.
+  if (index < 0) index = total + index + 1;
+  if (index < 1) return undefined;
+  if (index <= count) return yield* atSteps(expr.op1, index, route);
+  if (index <= total)
+    return yield* addedValueSteps(expr.ops[index - count], route);
+  return undefined;
+}
+
+/** The value `value` that an `Append` adds, as a step of its walk. An `Append`
+ * that is the source of a view under `.N()` is held: a call in `value` of an
+ * operator with only an `evaluateAsync` handler is awaited here. */
+function* addedValueSteps(
+  value: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
+  if (
+    route === undefined ||
+    value.isLazyCollection ||
+    !appliesAsyncOnlyOperator(value)
+  )
+    return value;
+  return (yield value.evaluateAsync(route)) as Expression;
+}
+
+/**
  * The element of the `Join` or `ListJoin` `expr` at the 1-based position
  * `index` (a negative index counts from the end) on `route` (see
  * `CallbackRoute`): the `at` handler on the synchronous route, and the
@@ -20197,23 +20289,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           return true;
         return expr.op1.contains(target);
       },
+      // The walk is shared with the asynchronous route (`appendCells`).
       iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        // Index into the trailing (appended) operands, yielded one at a time
-        // once the source is exhausted.
-        let appended = 1;
-        const concatenation: Iterator<Expression> = {
-          next: () => {
-            const { value, done } = source.next();
-            if (!done) return { value, done: false };
-            // Source exhausted: yield each appended element once, in order.
-            if (appended < expr.nops)
-              return { value: expr.ops[appended++], done: false };
-            return { value: undefined, done: true };
-          },
-        };
+        const concatenation = appendCells(expr, undefined) as Iterator<
+          Expression,
+          undefined
+        >;
         // A keyed result merges its entries by key (last value wins), so an
         // appended entry OVERWRITES a same-key one from the source. The merge
         // cannot stream, so it declines rather than yielding a wrong prefix —
@@ -20234,41 +20315,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             )
           : concatenation;
       },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-        // The count of the `count` handler.
-        const count = countOfSource(expr.op1);
-        if (count === undefined) return undefined;
-        // A set-kind result is indexed through the DEDUPLICATED enumeration
-        // and a keyed one through the MERGED entries, so that `at`, `each` and
-        // `count` agree; the positional arithmetic below counts repeats and
-        // would skip past elements. The total length is known only for a
-        // finite source, and only a negative index needs it (see `distinctAt`).
-        if (producesMergedView(expr))
-          return distinctAt(expr, index, () =>
-            Number.isFinite(count) ? count + expr.nops - 1 : undefined
-          );
-        // An infinite source never ends, so a positive index is always an
-        // index into the source, and the appended values have no position.
-        // A negative index counts from an end that does not exist, so it has
-        // no element. Before, every index answered `undefined` here, so
-        // `At(Append(Range(1, +oo), 0), 2)` was `NaN` and
-        // `Take(Append(Range(1, +oo), 0), 3)` did not evaluate.
-        if (!Number.isFinite(count)) {
-          if (!Number.isInteger(index) || index < 1) return undefined;
-          return expr.op1.at(index);
-        }
-        const total = count + expr.nops - 1;
-        // A negative index counts from the end of the appended collection.
-        if (index < 0) index = total + index + 1;
-        if (index < 1) return undefined;
-        if (index <= count) return expr.op1.at(index);
-        if (index <= total) return expr.ops[index - count];
-        return undefined;
+      // As the asynchronous walk and the asynchronous read by position of a
+      // `Join`.
+      walkSteps: (expr, route) => {
+        if (!positionalViewWalks(expr)) return undefined;
+        const cells = appendCells(expr, route);
+        return producesSet(expr) ? deduplicatingSteps(cells, expr) : cells;
       },
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr) &&
+        !producesSet(expr) &&
+        !facetsApplyAsyncOnlyOperator(expr)
+          ? appendAtSteps(expr, index, route)
+          : undefined,
+      // The read by position is shared with the asynchronous route
+      // (`appendAtSteps`).
+      at: (expr, index) => runUnyielding(appendAtSteps(expr, index, undefined)),
     },
   },
 
@@ -25738,56 +25800,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // non-empty). Cheap and keeps the collection materializable.
       isEmpty: (expr) =>
         isFunction(expr) ? expr.op1.isEmptyCollection : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // As `Filter`: an impure literal, or one with an element that may
-        // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
-        // each element is compared and emitted by its value
-        // (`selectedElementValue`). Compared as written, `Dedup([x, 5])` with
-        // `x := 5` kept both elements and materialized as `[5, 5]`.
-        const source = walkedSource(expr.op1).each();
-        // `isSameValue()`: exact structural/symbolic equality, and two type
-        // values of one text name the same types (see ChunkBy note).
-        let prev: Expression | undefined = undefined;
-        let hasPrev = false;
-        // Cap the SOURCE walk at `ce.iterationLimit`: the loop advances only on
-        // DISTINCT elements, so a source that repeats one value forever (e.g.
-        // `Cycle([1,1])`) would spin here without ever emitting. Mirror the
-        // Filter guard — throw `iteration-limit-exceeded`, which the terminal
-        // consumers (`count`, `at`) swallow to `undefined`; any other
-        // cancellation (deadline/timeout) propagates.
-        //
-        // Counted since the last EMISSION, not in total, for the same reason
-        // as Filter: only an unbroken run of duplicates is the walk that
-        // cannot finish. A dedup that keeps emitting is bounded by whatever
-        // consumes it, and counting its productive pulls capped long
-        // all-distinct sources that were never at risk.
-        let sinceEmit = 0;
-        const limit = expr.engine._walkIterationLimit(expr);
-        return {
-          next: () => {
-            while (true) {
-              const next = source.next();
-              if (next.done) return { value: undefined, done: true };
-              const value = selectedElementValue(next.value);
-              if (hasPrev && isSameValue(prev!, value)) {
-                // A DUPLICATE — the only pull that counts toward the cap.
-                if (++sinceEmit > limit)
-                  throw new CancellationError({
-                    cause: 'iteration-limit-exceeded',
-                    message: `Iteration limit of ${limit} exceeded while evaluating Dedup()`,
-                  });
-                continue;
-              }
-              prev = value;
-              hasPrev = true;
-              sinceEmit = 0;
-              return { value, done: false };
-            }
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`dedupCells`).
+      iterator: (expr) =>
+        dedupCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `Dedup` whose source can apply an operator
+      // that has only an `evaluateAsync` handler compares the awaited elements.
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? dedupCells(expr, route) : undefined,
       // The k-th deduped element: iterate the guarded Dedup iterator (which
       // collapses adjacent equals AND caps the source walk at
       // `ce.iterationLimit`) until the k-th element is reached. Iterating the
@@ -32529,7 +32548,8 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * await, or a view with no asynchronous walk) has elements that are not
  * known: the walk ends there and records that it missed elements
  * (`noteIncompleteWalk()`), so that its reader keeps the view, as the
- * listing of `flatMapListingWalk` does.
+ * listing of `flatMapListingWalk` does. A source that applies such an operator
+ * and does not await it ends the walk before the first application.
  *
  * A walk over an infinite source never gives an element when each inner
  * result is empty (`FlatMap(Range(1, ∞), x ↦ [])`). In the bounded walk of a
@@ -32552,11 +32572,17 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const limit = ce._boundsWalk ? ce._walkIterationLimit(expr.op1) : Infinity;
   const source: ElementSteps =
     route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  const isSourceUnawaited =
+    route !== undefined && !operandAwaitsAsyncOnlyOperators(expr.op1);
   return (function* () {
     let inner: ElementSteps | undefined = undefined;
     // The number of inner results in a row that gave no element.
     let sinceEmit = 0;
     try {
+      if (isSourceUnawaited) {
+        noteIncompleteWalk();
+        return undefined;
+      }
       for (;;) {
         const next =
           route === undefined
@@ -33062,6 +33088,68 @@ function mapCellsAsync(
 /** A walk with no element. */
 function* noSteps(): Generator<Expression, undefined, unknown> {
   return undefined;
+}
+
+/**
+ * The elements of the `Dedup` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps` handler),
+ * where the source is read with its own walk (`walkedSourceSteps`).
+ */
+function dedupCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // As `Filter`: an impure literal, or one with an element that may
+  // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
+  // each element is compared and emitted by its value
+  // (`selectedElementValue`). Compared as written, `Dedup([x, 5])` with
+  // `x := 5` kept both elements and materialized as `[5, 5]`.
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : walkedSourceSteps(expr.op1, route);
+  // Cap the SOURCE walk at `ce.iterationLimit`: the loop advances only on
+  // DISTINCT elements, so a source that repeats one value forever (e.g.
+  // `Cycle([1,1])`) would spin here without ever emitting. Mirror the
+  // Filter guard — throw `iteration-limit-exceeded`, which the terminal
+  // consumers (`count`, `at`) swallow to `undefined`; any other
+  // cancellation (deadline/timeout) propagates.
+  //
+  // Counted since the last EMISSION, not in total, for the same reason
+  // as Filter: only an unbroken run of duplicates is the walk that
+  // cannot finish. A dedup that keeps emitting is bounded by whatever
+  // consumes it, and counting its productive pulls capped long
+  // all-distinct sources that were never at risk.
+  let sinceEmit = 0;
+  const limit = expr.engine._walkIterationLimit(expr);
+  return (function* () {
+    // `isSameValue()`: exact structural/symbolic equality, and two type
+    // values of one text name the same types (see ChunkBy note).
+    let prev: Expression | undefined = undefined;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = selectedElementValue(next.value);
+        if (prev !== undefined && isSameValue(prev, value)) {
+          // A DUPLICATE — the only pull that counts toward the cap.
+          if (++sinceEmit > limit)
+            throw new CancellationError({
+              cause: 'iteration-limit-exceeded',
+              message: `Iteration limit of ${limit} exceeded while evaluating Dedup()`,
+            });
+          continue;
+        }
+        prev = value;
+        sinceEmit = 0;
+        yield value;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
 }
 
 /**

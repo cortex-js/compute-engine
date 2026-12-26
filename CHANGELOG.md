@@ -125,6 +125,19 @@
 
 ### Resolved Issues
 
+- **Under `evaluateAsync()`, `ListFrom` of a `FlatMap`, an `Append` or a `Dedup`
+  of a function mapped over a collection gives the values of the function**
+  (CE-4151), when the function has only an `evaluateAsync` handler. It compared
+  or kept the unevaluated calls. With `f` such a function that gives 0,
+  `ListFrom(Dedup(Map(f, [1, 2])))` was `[f(1), f(2)]` and is now `[0]`, and
+  `ListFrom(Append(Map(f, Set(1, 2)), 3))` was `[f(1), f(2), 3]` and is now
+  `[0, 3]`. The same applies to the other readers (`Count`, `Sum`, `Mean`,
+  `First`, `SetFrom`, `TupleFrom`, `Partition`), to a conversion with several
+  operands, and under `.N()` to a view over a set operation, such as
+  `Count(Map(g, Union(xs, ys)))`. A reader of a `FlatMap` with more than
+  `maxCollectionSize` elements, or of the `Reverse` of a `Dedup`, stays
+  unevaluated.
+
 - **Under `evaluateAsync()`, a membership test, an equality or a set operation on
   a function mapped over a collection compares the values of the function**
   (CE-4149), when the function has only an `evaluateAsync` handler. It compared
@@ -133,7 +146,7 @@
   `Intersection(Map(f, Set(1, 2)), Set(0))` was `EmptySet` and is now `Set(0)`.
   The same applies to `Equal`, `Union`, `SetMinus`, `Subset`, `StartsWith` and
   the operators like them. When the elements cannot be awaited (an infinite
-  collection, or an `Append` to such a map), the operator stays unevaluated.
+  collection), the operator stays unevaluated.
 
 - **A comprehension, a `map` or a `filter` over a range whose bound calls a
   function with an effect calls that function once** (CE-4135). With

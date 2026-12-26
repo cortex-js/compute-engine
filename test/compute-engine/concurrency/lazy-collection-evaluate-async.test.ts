@@ -1457,20 +1457,20 @@ describe('A VIEW THAT GIVES A SET MERGES THE AWAITED VALUES', () => {
 
   const dedup = ['Dedup', ['Map', 'slowF', ['List', 1, 2]]];
 
-  // An `Append` and a `Dedup` have no asynchronous walk. Their count would
-  // compare the unevaluated calls (`3` and `2`), so it stays unevaluated.
-  // The count of a `ListJoin` is the sum of the counts of its operands.
+  // The calls `slowF(1)` and `slowF(2)` are one value.
   test.each([
-    ['Append', ['Append', m, 3]],
-    ['Dedup', dedup],
-    ['ListJoin', ['ListJoin', ['List', 7], m]],
-  ] as [string, unknown][])('Count of %s', async (_, view) => {
-    expect(await read(['Count', view])).toEqual([['Count', view], 0]);
+    ['Append', ['Append', m, 3], 2],
+    ['Dedup', dedup, 1],
+    ['Reverse', ['Reverse', dedup], 1],
+    ['ListJoin', ['ListJoin', ['List', 7], m], 2],
+  ] as [string, unknown, number][])('the count of %s', async (_, view, n) => {
+    expect(await read(['Count', view])).toEqual([n, 2]);
   });
 
   test('a position from the end that needs such a count', async () => {
-    const json = ['At', ['ListJoin', ['List', 7], m], -3];
-    expect(await read(json)).toEqual([json, 0]);
+    const view = ['ListJoin', ['List', 7], m];
+    expect(await read(['At', view, -2])).toEqual([7, 2]);
+    expect(await read(['At', view, -3])).toEqual(['NaN', 2]);
   });
 
   // These counts compare no element.
@@ -1551,6 +1551,7 @@ describe('AN OPERATOR THAT COMPARES ELEMENTS COMPARES THE AWAITED VALUES', () =>
   const l = ['Map', 'slowF', ['List', 1, 2]];
   const m = ['Map', 'slowF', ['Set', 1, 2]];
   const infinite = ['Map', 'slowF', ['Range', 1, 'PositiveInfinity']];
+  const append = ['Append', m, 3];
   const zeros = ['List', 0, 0];
   const evens = ['Filter', 'Integers', 'slowEven'];
   const dict = (x: unknown) => ['Dictionary', ['KeyValuePair', "'a'", x]];
@@ -1609,6 +1610,13 @@ describe('AN OPERATOR THAT COMPARES ELEMENTS COMPARES THE AWAITED VALUES', () =>
     [['RangeOf', l, ['List', 0]], ['Range', 1, 1], 2],
     // The operand of a lazy reader.
     [['Sum', ['Union', l, ['Set', 5]]], 5, 2],
+    [['Element', 0, append], 'True', 1],
+    [['Equal', append, ['Set', 0, 3]], 'True', 2],
+    [['Intersection', append, ['Set', 0]], ['Set', 0], 2],
+    [['Count', ['Union', append, ['Set', 5]]], 3, 2],
+    [['Contains', ['Union', append, ['Set', 5]], 0], 'True', 2],
+    [['IsEmpty', ['SetMinus', append, ['Set', 0, 3]]], 'True', 2],
+    [['ListFrom', ['Intersection', append, ['Set', 0]]], ['List', 0], 2],
     // An empty operand decides: no element is compared.
     [['Intersection', 'EmptySet', infinite], 'EmptySet', 0],
     [['SetMinus', 'EmptySet', m], 'EmptySet', 0],
@@ -1735,16 +1743,16 @@ describe('AN OPERATOR THAT COMPARES ELEMENTS COMPARES THE AWAITED VALUES', () =>
     }
   });
 
-  // An `Append` has no asynchronous walk, and an infinite view has no end.
-  const append = ['Append', m, 3];
+  // The `Reverse` of a `Dedup` has no asynchronous walk, and an infinite view has
+  // no end.
+  const reversed = ['Reverse', ['Dedup', l]];
   test.each([
-    [['Element', 0, append]],
-    [['Equal', append, ['Set', 0, 3]]],
-    [['Intersection', append, ['Set', 0]]],
-    [['Count', ['Union', append, ['Set', 5]]]],
-    [['Contains', ['Union', append, ['Set', 5]], 0]],
-    [['IsEmpty', ['SetMinus', append, ['Set', 0, 3]]]],
-    [['ListFrom', ['Intersection', append, ['Set', 0]]]],
+    [['Element', 0, reversed]],
+    [['Equal', reversed, ['List', 0]]],
+    [['Intersection', reversed, ['Set', 0]]],
+    [['Count', ['Union', reversed, ['Set', 5]]]],
+    [['Contains', ['Union', reversed, ['Set', 5]], 0]],
+    [['ListFrom', ['Intersection', reversed, ['Set', 0]]]],
     [['Element', 0, infinite]],
     [['SetMinus', ['Set', 0, 5], infinite]],
     [['Element', 4, evens]],
@@ -2346,5 +2354,396 @@ describe('THE READERS OF A VIEW READ ITS AWAITED ELEMENTS', () => {
       'Any(Map("AsyncOnly", Range(1, 3)), (x) => 7 < x)'
     );
     expect(sync(['Sort', MA])).toBe('Sort(Map("AsyncOnly", Range(1, 3)))');
+  });
+});
+
+describe('A FLATMAP, AN APPEND AND A DEDUP GIVE THE AWAITED ELEMENTS', () => {
+  const identity = ['Function', 'x', 'x'];
+  const addOne = ['Function', ['Add', 'x', 1], 'x'];
+  const oneAndTwo = ['Function', ['Range', 1, 2], 'x'];
+  const isPositive = ['Function', ['Greater', 'x', 0], 'x'];
+  // The number of elements depends on the element: the result is not known to
+  // be finite.
+  const repeated = [
+    'Function',
+    ['If', ['Greater', 'x', 0], ['List', 'x'], ['List', 'x', 'x']],
+    'x',
+  ];
+
+  // `slowF(x)` is `x mod 2`, `slowPair(x)` is `[x mod 2, 7]`.
+  function setup() {
+    const counter = { calls: 0 };
+    const ce = new ComputeEngine();
+    ce.declare('slowF', {
+      signature: '(integer) -> integer',
+      evaluateAsync: async ([x]) => {
+        counter.calls += 1;
+        return ce.number(x.re % 2);
+      },
+    } as never);
+    ce.declare('slowPair', {
+      signature: '(integer) -> vector<2>',
+      evaluateAsync: async ([x]) => {
+        counter.calls += 1;
+        return ce.box(['List', x.re % 2, 7]);
+      },
+    } as never);
+    const read = async (json: unknown, options = {}) =>
+      (await ce.box(json as never).evaluateAsync(options)).json;
+    return { ce, counter, read };
+  }
+  const overList = ['Map', 'slowF', ['List', 1, 3, 2]];
+  const overSet = ['Map', 'slowF', ['Set', 1, 3, 2]];
+
+  test('the witnesses of CE-4151', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('slowF', {
+      signature: '(integer) -> integer',
+      evaluateAsync: async (_ops, { engine: e }) => e.Zero,
+    });
+    const l = ['Map', 'slowF', ['List', 1, 2]];
+    const m = ['Map', 'slowF', ['Set', 1, 2]];
+    const f = ['Function', ['Range', 1, 2], 'x'];
+    const value = async (x: unknown) =>
+      (await ce.box(['ListFrom', x] as never).evaluateAsync()).json;
+    expect(await value(['FlatMap', m, f])).toEqual(['List', 1, 2]);
+    expect(await value(['Append', m, 3])).toEqual(['List', 0, 3]);
+    expect(await value(['Dedup', l])).toEqual(['List', 0]);
+
+    const u = ['Union', l, ['Set', 5]];
+    const g = ['Function', ['Add', 'x', 1], 'x'];
+    expect(
+      (
+        await ce
+          .box(['Count', ['Map', g, u]] as never)
+          .evaluateAsync({ numericApproximation: true })
+      ).json
+    ).toBe(2);
+  });
+
+  test('each view, and a view over it', async () => {
+    const { read } = setup();
+    for (const [json, expected] of [
+      [
+        ['Append', overList, 4],
+        ['List', 1, 1, 0, 4],
+      ],
+      [
+        ['Append', overSet, 1],
+        ['List', 1, 0],
+      ],
+      [
+        ['Append', overSet, ['slowF', 5]],
+        ['List', 1, 0],
+      ],
+      [
+        ['Dedup', overList],
+        ['List', 1, 0],
+      ],
+      [
+        ['Dedup', ['Dedup', overList]],
+        ['List', 1, 0],
+      ],
+      [
+        ['Dedup', ['Append', overList, 0]],
+        ['List', 1, 0],
+      ],
+      [
+        ['FlatMap', overSet, oneAndTwo],
+        ['List', 1, 2, 1, 2],
+      ],
+      [
+        ['FlatMap', overSet, repeated],
+        ['List', 1, 0, 0],
+      ],
+      [
+        ['FlatMap', ['List', 1, 2], 'slowPair'],
+        ['List', 1, 7, 0, 7],
+      ],
+      [
+        ['FlatMap', ['Dedup', overList], repeated],
+        ['List', 1, 0, 0],
+      ],
+      [
+        ['Map', addOne, ['Dedup', overList]],
+        ['List', 2, 1],
+      ],
+      [
+        ['Map', addOne, ['Append', overSet, 4]],
+        ['List', 2, 1, 5],
+      ],
+      [
+        ['Join', ['Dedup', overList], ['List', 4]],
+        ['List', 1, 0, 4],
+      ],
+      [
+        ['Reverse', ['Append', overList, 4]],
+        ['List', 4, 0, 1, 1],
+      ],
+      [
+        ['Take', ['Dedup', overList], 1],
+        ['List', 1],
+      ],
+    ] as const)
+      expect([json, await read(['ListFrom', json])]).toEqual([json, expected]);
+  });
+
+  test('the other readers', async () => {
+    const { read } = setup();
+    for (const [json, expected] of [
+      [['Count', ['Append', overSet, 1]], 2],
+      [['Length', ['Dedup', overList]], 2],
+      [['Sum', ['Append', overSet, 4]], 5],
+      [['Sum', ['Dedup', overList]], 1],
+      [['Sum', ['FlatMap', overSet, oneAndTwo]], 6],
+      [['Max', ['FlatMap', overSet, repeated]], 1],
+      [['Mean', ['Append', overSet, 5]], 2],
+      [
+        ['SetFrom', ['Dedup', overList]],
+        ['Set', 0, 1],
+      ],
+      [
+        ['TupleFrom', ['Dedup', overList]],
+        ['Tuple', 1, 0],
+      ],
+      [['Element', 0, ['Append', overSet, 4]], 'True'],
+      [['Equal', ['Dedup', overList], ['List', 1, 0]], 'True'],
+      [
+        ['Dedup', overList],
+        ['List', 1, 0],
+      ],
+      [
+        ['Append', overList, 4],
+        ['List', 1, 1, 0, 4],
+      ],
+    ] as const)
+      expect([json, await read(json)]).toEqual([json, expected]);
+  });
+
+  test('a conversion with several operands lists each of them', async () => {
+    const { read } = setup();
+    expect(await read(['ListFrom', overList, 7])).toEqual(['List', 1, 1, 0, 7]);
+    expect(await read(['ListFrom', overSet, ['Dedup', overList]])).toEqual([
+      'List',
+      1,
+      0,
+      1,
+      0,
+    ]);
+    expect(await read(['SetFrom', overList, overSet])).toEqual(['Set', 0, 1]);
+    expect(await read(['TupleFrom', overList, 7])).toEqual([
+      'Tuple',
+      1,
+      1,
+      0,
+      7,
+    ]);
+  });
+
+  test('a view over a set operation under `.N()`', async () => {
+    const { read } = setup();
+    const union = ['Union', overList, ['Set', 5]];
+    const N = { numericApproximation: true };
+    expect(await read(['Count', ['Map', addOne, union]], N)).toBe(3);
+    expect(await read(['Sum', ['Filter', union, isPositive]], N)).toBe(6);
+    expect(
+      await read(
+        ['Count', ['Map', addOne, ['Append', overSet, ['slowF', 1]]]],
+        N
+      )
+    ).toBe(2);
+  });
+
+  // Each reader applies the function at the positions that it reads only.
+  test('the number of calls', async () => {
+    const { counter, read } = setup();
+    const infinite = ['Map', 'slowF', ['Range', 1, 'PositiveInfinity']];
+    for (const [json, expected, calls] of [
+      [['At', ['Append', overList, 4], 3], 0, 1],
+      [['At', ['Append', overList, 4], -1], 4, 0],
+      [['Length', ['Append', overList, 4]], 4, 0],
+      [['First', ['Append', infinite, 4]], 1, 1],
+      [['First', ['Dedup', infinite]], 1, 1],
+      [['At', ['Dedup', overList], 2], 0, 3],
+      [['IsEmpty', ['Dedup', overList]], 'False', 0],
+    ] as const) {
+      counter.calls = 0;
+      expect([json, await read(json), counter.calls]).toEqual([
+        json,
+        expected,
+        calls,
+      ]);
+    }
+  });
+
+  test('a view that a symbol holds, and a view over a `Dedup`', async () => {
+    const { ce, read } = setup();
+    ce.assign('uu', ce.box(['Union', overList, ['Set', 5]] as never));
+    expect(
+      await read(['Count', ['Map', addOne, 'uu']], {
+        numericApproximation: true,
+      })
+    ).toBe(3);
+    const nested = ['Append', ['Dedup', overList], 4];
+    expect(await read(['Last', nested])).toBe(4);
+    expect(await read(['At', nested, -2])).toBe(0);
+    expect(await read(['Length', nested])).toBe(3);
+    expect(
+      await read(['Last', ['Join', ['Dedup', overList], ['List', 4]]])
+    ).toBe(4);
+    expect(await read(['Partition', ['Dedup', overList], 1])).toEqual([
+      'List',
+      ['List', 1],
+      ['List', 0],
+    ]);
+    expect(
+      await read(['Partition', ['FlatMap', overSet, oneAndTwo], 2])
+    ).toEqual(['List', ['List', 1, 2], ['List', 1, 2]]);
+  });
+
+  // The limit of a window reader is not `maxCollectionSize`.
+  test('a window reader with a small `maxCollectionSize`', async () => {
+    const { ce, counter, read } = setup();
+    ce.maxCollectionSize = 3;
+    expect(
+      await read(['Partition', ['Map', 'slowF', ['Range', 1, 4]], 2])
+    ).toEqual(['List', ['List', 1, 0], ['List', 1, 0]]);
+    expect(counter.calls).toBe(4);
+  });
+
+  test('a view of a host collection longer than the limit', async () => {
+    const { ce, read } = setup();
+    const values = [1, 2, 3, 4].map((x) => ce.number(x));
+    ce.declare('Host', {
+      signature: '() -> list<integer>',
+      collection: {
+        count: () => 4,
+        isFinite: () => true,
+        isEmpty: () => false,
+        iterator: () => values[Symbol.iterator](),
+        asyncIterator: async function* () {
+          yield* values;
+        },
+        at: (_x: unknown, i: number) => values[i - 1],
+      },
+    } as never);
+    ce.maxCollectionSize = 5;
+    const twice = ['Function', ['List', 'x', 'x'], 'x'];
+    expect(await read(['Sum', ['FlatMap', ['Host'], twice]])).toBe(20);
+  });
+
+  // The callback of the first operand assigns `n` before the second one reads
+  // it.
+  test('the callbacks run in the order of the operands', async () => {
+    const { ce, counter, read } = setup();
+    ce.declare('n', 'integer');
+    ce.assign('n', 0);
+    ce.declare('slowN', {
+      signature: '(integer) -> integer',
+      evaluateAsync: async ([x]) => {
+        counter.calls += 1;
+        return ce.number(x.re + ce.box('n').value!.re);
+      },
+    } as never);
+    const count = [
+      'Function',
+      ['Block', ['Assign', 'n', ['Add', 'n', 1]], 'n'],
+      'x',
+    ];
+    const first = ['Map', count, ['List', 1, 2]];
+    expect(
+      await read(['ListFrom', first, ['Map', 'slowN', ['List', 10]], first])
+    ).toEqual(['List', 1, 2, 12, 3, 4]);
+    expect(counter.calls).toBe(1);
+    // `ListFrom` lists a finite collection of any size.
+    ce.maxCollectionSize = 1;
+    ce.assign('n', 0);
+    expect(
+      await read(['ListFrom', first, ['Map', 'slowN', ['List', 10]]])
+    ).toEqual(['List', 1, 2, 12]);
+    // The count of the first operand does not apply its callback.
+    ce.maxCollectionSize = 100;
+    await read(['Count', ['ListJoin', first, ['Dedup', overList]]]);
+    expect(ce.box('n').value!.json).toBe(2);
+  });
+
+  test('a pure callback or an empty view beside an awaited view', async () => {
+    const { ce, read } = setup();
+    const pure = ['Map', addOne, ['List', 1, 2]];
+    const dedup = ['Dedup', overList];
+    expect(await read(['Length', ['Join', pure, dedup]])).toBe(4);
+    expect(await read(['Last', ['Join', pure, dedup, ['List', 4]]])).toBe(4);
+    expect(await read(['At', ['Append', ['Join', pure, dedup], 9], -2])).toBe(
+      0
+    );
+    // `Linspace(a, 1, 0)` cannot be enumerated, and has no elements.
+    ce.declare('a', 'real');
+    const empty = ['Map', addOne, ['Linspace', 'a', 1, 0]];
+    expect(await read(['ListFrom', empty, overList])).toEqual([
+      'List',
+      1,
+      1,
+      0,
+    ]);
+  });
+
+  // A `FlatMap` with more elements than an eager window reader takes.
+  test('a window reader of a long view', async () => {
+    const { counter, read } = setup();
+    const long = ['FlatMap', ['Map', 'slowF', ['Range', 1, 80]], oneAndTwo];
+    const windows = ['Partition', long, 2];
+    expect(await read(['Length', windows])).toBe(80);
+    expect(counter.calls).toBe(80);
+    expect(await read(['At', windows, 80])).toEqual(['List', 1, 2]);
+  });
+
+  // A list that cannot be read with the calls awaited is not made from the
+  // calls.
+  test('the reader stays unevaluated', async () => {
+    const { ce, read } = setup();
+    const isHeld = async (json: unknown) =>
+      ((await read(json)) as unknown[])[0] === (json as unknown[])[0];
+    expect(await isHeld(['ListFrom', ['Reverse', ['Dedup', overList]]])).toBe(
+      true
+    );
+    expect(
+      await isHeld([
+        'ListFrom',
+        ['FlatMap', ['Reverse', ['Dedup', overList]], identity],
+      ])
+    ).toBe(true);
+    expect(
+      await isHeld(['Partition', ['Reverse', ['Dedup', overList]], 1])
+    ).toBe(true);
+    ce.maxCollectionSize = 5;
+    expect(
+      await read(['ListFrom', ['FlatMap', ['List', 1, 2], 'slowPair']])
+    ).toEqual(['List', 1, 7, 0, 7]);
+    expect(await isHeld(['ListFrom', ['FlatMap', overList, oneAndTwo]])).toBe(
+      true
+    );
+  });
+
+  test('an abort closes the walks', async () => {
+    for (const view of [
+      ['Append', ['Map', 'AsyncOnly', ['Range', 1, 5]], 4],
+      ['Dedup', ['Map', 'AsyncOnly', ['Range', 1, 5]]],
+      ['FlatMap', ['Map', 'AsyncOnly', ['Range', 1, 5]], oneAndTwo],
+    ]) {
+      const controller = new AbortController();
+      const counter: Counter = { calls: 0 };
+      const ce = engine(counter);
+      const expr = ce.box(['ListFrom', view] as never);
+      const { open, restore } = recordWalks(expr);
+      try {
+        const result = expr.evaluateAsync({ signal: controller.signal });
+        controller.abort();
+        await expect(result).rejects.toThrow();
+      } finally {
+        restore();
+      }
+      expect([view, open.size]).toEqual([view, 0]);
+      expect(counter.calls).toBeLessThan(2);
+    }
   });
 });

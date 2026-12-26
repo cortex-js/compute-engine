@@ -195,7 +195,9 @@ describe('THE FACTS OF THE LAZY VIEWS', () => {
   test('the views with an asynchronous walk', () => {
     // `givesAsyncWalk()` reads these as views of kind P.
     expect(where((v, h) => h.walkSteps && !v.callback)).toEqual([
+      'Append',
       'Cycle',
+      'Dedup',
       'Differences',
       'Drop',
       'Join',
@@ -212,7 +214,9 @@ describe('THE FACTS OF THE LAZY VIEWS', () => {
       'Zip',
     ]);
     expect(where((v, h) => h.walkSteps && !v.refusesUnindexedSource)).toEqual([
+      'Append',
       'Cycle',
+      'Dedup',
       'Filter',
       'FlatMap',
       'Iterate',

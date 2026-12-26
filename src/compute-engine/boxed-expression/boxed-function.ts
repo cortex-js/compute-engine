@@ -247,6 +247,9 @@ import {
   isTupleOrTupleUnionShapedType,
   isBroadcastableCollection,
   isWalkableFiniteCollection,
+  countBeforeListing,
+  listFiniteUncountedCollection,
+  walkedElements,
   holdsConditionalValue,
   isBroadcastCollectionType,
   isDrawFreeBroadcast,
@@ -28076,9 +28079,10 @@ function* finalResultSteps(
  * only an `evaluateAsync` handler awaited: `x` gives an asynchronous walk
  * (`givesAsyncWalk()`), and so does each lazy operand of `x` that applies
  * such an operator (`appliesAsyncOnlyOperator()`), down to that operator.
- * The walk of a view reads a source with no walk of its own (an `Append`)
- * with its synchronous iterator: `Map(s ↦ s, …)` over
- * such a source would list `"AsyncOnly(1)"`. A source that is a symbol is
+ * The walk of a view reads a source with no walk of its own (a `Reverse` of a
+ * `Filter`) with its synchronous iterator: `Map(s ↦ s, …)` over
+ * such a source would list `"AsyncOnly(1)"`. A set operation is read by its
+ * value (`setOperationSteps()`). A source that is a symbol is
  * read with the walk of its value when that value is a lazy view
  * (`eachSteps()`, `lazyCollectionValue()`); any other symbol source that
  * applies such an operator (a symbol with collection handlers of its own)
@@ -28092,7 +28096,10 @@ export function awaitsAsyncOnlyOperators(x: Expression): boolean {
 /** Whether the operand `op` of a view that gives an asynchronous walk is
  * read with each operator that has only an `evaluateAsync` handler awaited
  * (`awaitsAsyncOnlyOperators()`). */
-function operandAwaitsAsyncOnlyOperators(op: Expression): boolean {
+export function operandAwaitsAsyncOnlyOperators(op: Expression): boolean {
+  const operation = awaitedSetOperation(op);
+  if (operation !== undefined)
+    return operation.ops.every(operandAwaitsAsyncOnlyOperators);
   if (isFunction(op))
     return (
       !(op.isLazyCollection && appliesAsyncOnlyOperator(op)) ||
@@ -28183,7 +28190,8 @@ function isPositiveIntegerLiteral(x: Expression): boolean {
  * these facets applies such an operator (`facetsApplyAsyncOnlyOperator()`,
  * a `Filter` source), it would apply it synchronously: then only a view
  * that reads its sources in order, with no facet, gives a walk (a `Take` or
- * a `Drop` of a count that is a literal, a `Join` that does not merge keys).
+ * a `Drop` of a count that is a literal, a `Dedup`, a `Join` or an `Append`
+ * that does not merge keys).
  * A view whose source is listed first (`viewCanListSource()`, a `Reverse` of
  * a source with no count) gives none, and neither does a `Join` that merges
  * keys, or a view whose source has a count that is not a `number` (`Reverse`
@@ -28192,7 +28200,9 @@ function isPositiveIntegerLiteral(x: Expression): boolean {
 export function positionalViewWalks(x: Expression): boolean {
   if (!isFunction(x) || x.nops === 0 || !walksAsynchronously(x)) return false;
   const op = x.operator;
-  if (op === 'Join' || op === 'ListJoin') return !producesKeyed(x);
+  if (op === 'Dedup') return true;
+  if (op === 'Join' || op === 'ListJoin' || op === 'Append')
+    return !producesKeyed(x);
   // A window view is read with a size and a step that are literal integers
   // only (`Partition` with a predicate has no view).
   if (
@@ -28228,7 +28238,9 @@ function readsCallbackView(x: Expression): boolean {
  * of the source; for a `Map`, the smallest bound of its sources; for a
  * `Join` that applies an operator with only an `evaluateAsync` handler, whose
  * readers need the awaited elements, the sum of the bounds of its operands,
- * where an operand that cannot be a collection is one element. Otherwise
+ * where an operand that cannot be a collection is one element; for an `Append`
+ * that applies such an operator, the bound of its source and one for each added
+ * value. Otherwise
  * (`FlatMap`, `Iterate`, `FixedPoint`, a custom view) `undefined`.
  */
 function countBound(x: Expression): number | undefined {
@@ -28251,6 +28263,10 @@ function countBound(x: Expression): number | undefined {
       .map(countBound)
       .filter((b): b is number => b !== undefined);
     return bounds.length === 0 ? undefined : Math.min(...bounds);
+  }
+  if (op === 'Append' && appliesAsyncOnlyOperator(x)) {
+    const bound = countBound(x.op1);
+    return bound === undefined ? undefined : bound + x.nops - 1;
   }
   if ((op === 'Join' || op === 'ListJoin') && appliesAsyncOnlyOperator(x)) {
     let total = 0;
@@ -28534,9 +28550,30 @@ export function eachSteps(
   route: ApplyOptions | undefined
 ): ElementSteps {
   if (route === undefined) return expr.each();
+  const operation = awaitedSetOperation(expr);
+  if (operation !== undefined) return setOperationSteps(operation, route);
   const view = lazyCollectionValue(expr);
   if (!(view instanceof BoxedFunction)) return expr.each();
   return view._eachSteps(route) ?? expr.each();
+}
+
+/**
+ * The asynchronous walk of the set operation `view` (`isAwaitedSetOperation()`):
+ * the walk of its value, evaluated at the first step, because its iterator
+ * compares the unevaluated calls. The walk misses elements when the operation
+ * stays unevaluated.
+ */
+function* setOperationSteps(
+  view: Expression,
+  route: ApplyOptions
+): Generator<Expression | PromiseLike<unknown>, undefined, unknown> {
+  const value = (yield view.evaluateAsync(route)) as Expression;
+  if (isAwaitedSetOperation(value)) {
+    noteIncompleteWalk();
+    return undefined;
+  }
+  const walk = eachSteps(value, route);
+  return yield* { [Symbol.iterator]: () => walk };
 }
 
 /**
@@ -28934,6 +28971,21 @@ function isAwaitedSetOperation(x: Expression): boolean {
   );
 }
 
+/** The set operation (`isAwaitedSetOperation()`) that `x` is, or that the symbol
+ * `x` holds, or `undefined`. A set operation is not a lazy view, so
+ * `lazyCollectionValue()` does not give the one that a symbol holds. */
+function awaitedSetOperation(
+  x: Expression
+): (Expression & FunctionInterface) | undefined {
+  if (!x.engine._hasAsyncOnlyOperator) return undefined;
+  const value = isSymbol(x) ? x.value : x;
+  return value !== undefined &&
+    isFunction(value) &&
+    isAwaitedSetOperation(value)
+    ? value
+    : undefined;
+}
+
 /** Whether `x` is a view that gives a set and keeps one copy of equal
  * elements (`ViewFacts.mergesInSet`). */
 function isDeduplicatingSetView(x: Expression): boolean {
@@ -29305,9 +29357,10 @@ function awaitedViewRead(
  * operator that has only an `evaluateAsync` handler
  * (`facetsApplyAsyncOnlyOperator()`), applies only callbacks that its count
  * applies too, at positions that its count reads: the views whose count
- * walks them (`facetsApplyCallback()`, except `Iterate`, and
- * `isDeduplicatingSetView()`), and a `Take` or a `Drop` of a literal count
- * over such a view (`positionalViewWalks()`). A `Map` over a `Filter` that
+ * walks them (`facetsApplyCallback()`, except `Iterate`,
+ * `isDeduplicatingSetView()` and `Dedup`), and a `Take` or a `Drop` of a literal count
+ * over such a view, or an `Append` or a `Join` of such views and of views whose
+ * walk applies no such operator and has no effect (`positionalViewWalks()`). A `Map` over a `Filter` that
  * gives a list does not qualify: its count is the count of the `Filter`, and
  * its walk applies its own callback too. With `emptinessOnly`, the test is
  * the one of the emptiness, which a deduplicating view reads from its
@@ -29320,6 +29373,31 @@ function walkReadsFacetPositions(
   if (!isFunction(x)) return false;
   if (facetsApplyCallback(x)) return x.operator !== 'Iterate';
   if (!emptinessOnly && isDeduplicatingSetView(x)) return true;
+  // A `Dedup` is empty when its source is.
+  if (x.operator === 'Dedup')
+    return !emptinessOnly || walkReadsFacetPositions(x.op1, true);
+  // The count is the sum of the counts of the operands. An operand whose walk
+  // applies a callback that its count does not apply (a `Map` over a list) does
+  // not qualify when the callback has an effect or is asynchronous, so `Length(Join(Map(AsyncOnly, xs), Dedup(…)))` stays
+  // unevaluated.
+  if (
+    !emptinessOnly &&
+    (x.operator === 'Append' ||
+      x.operator === 'Join' ||
+      x.operator === 'ListJoin')
+  )
+    return (
+      positionalViewWalks(x) &&
+      (x.operator === 'Append' ? [x.op1] : x.ops).every((source) => {
+        const view = lazyCollectionValue(source);
+        return (
+          view === undefined ||
+          (!appliesAsyncOnlyOperator(view) &&
+            (!readsCallbackView(view) || isTransitivelyPure(view))) ||
+          walkReadsFacetPositions(view)
+        );
+      })
+    );
   if (x.operator === 'Take' || x.operator === 'Drop')
     return (
       positionalViewWalks(x) && walkReadsFacetPositions(x.op1, emptinessOnly)
@@ -29569,6 +29647,7 @@ const ALL_ELEMENT_READERS: ReadonlyMap<string, ElementStop | undefined> =
     ['Unique', undefined],
     ['ListFrom', undefined],
     ['SetFrom', undefined],
+    ['TupleFrom', undefined],
   ]);
 
 /** The readers of `ALL_ELEMENT_READERS` that are given the list of an
@@ -29577,6 +29656,15 @@ const ALL_ELEMENT_READERS: ReadonlyMap<string, ElementStop | undefined> =
 const LIST_KEEPING_READERS: ReadonlySet<string> = new Set([
   'Unique',
   'ListFrom',
+  'TupleFrom',
+]);
+
+/** The readers of `ALL_ELEMENT_READERS` that read every element of each of
+ * their operands. The other ones are listed with one operand only. */
+const VARIADIC_LISTING_READERS: ReadonlySet<string> = new Set([
+  'ListFrom',
+  'SetFrom',
+  'TupleFrom',
 ]);
 
 /**
@@ -29654,11 +29742,12 @@ const EAGER_WINDOW_READERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The operand of a reader that reads every element of its first operand,
+ * The operands of a reader that reads every element of its first operand, or
+ * of each operand (`VARIADIC_LISTING_READERS`), with that operand
  * listed from the asynchronous walk of the operand, so that the handler
  * reads the awaited elements (section 4, items 3, 4 and 6, of
  * `docs/plans/2026-10-31-ce111-4-async-lazy-iterator.md`): a reader of
- * `ALL_ELEMENT_READERS` (`Sum`, `Mean`, `Max`, …) with one operand, and
+ * `ALL_ELEMENT_READERS` (`Sum`, `Mean`, `Max`, …), and
  * the eager branch of `Partition` and `SlidingWindow`
  * (`EAGER_WINDOW_READERS`) with a size and a step that are positive integer
  * literals. The operand must be a finite lazy view, or a symbol whose value
@@ -29666,16 +29755,19 @@ const EAGER_WINDOW_READERS: ReadonlySet<string> = new Set([
  * `evaluateAsync` handler and awaits it (`awaitsAsyncOnlyOperators()`), or a
  * set operation over such a view, which is evaluated instead.
  * A reader of `ALL_ELEMENT_READERS` lists a view of at most
- * `maxCollectionSize` elements by its count bound (`countBound()`); a
- * window reader lists a view of at most `MAX_SIZE_EAGER_COLLECTION`
- * elements by a count that applies no such operator
- * (`facetsApplyAsyncOnlyOperator()`), as its handler lists it, or by the
- * count bound of a view that gives a set. `undefined`
+ * `maxCollectionSize` elements by its count bound (`countBound()`), and a
+ * finite view with no count bound that walks to count (a `FlatMap`) up to that number of elements:
+ * the application stays unevaluated when the view has more. A
+ * window reader lists a view in the same way, but one with a count bound only
+ * up to `MAX_SIZE_EAGER_COLLECTION` elements, the limit of its handler.
+ * `undefined`
  * when the operand is read by the handler as before (a larger or infinite
  * view: `Mean(Map(AsyncOnly, Range(1, 10^6)))` reads the view
  * synchronously). Otherwise the promise of the operands with the list in
  * place, or of `null` when the walk missed elements or reached
- * `iterationLimit`: the application then stays unevaluated.
+ * `iterationLimit`, or when a finite view that compares its elements gives no
+ * asynchronous walk (a `Reverse` of a `Dedup`): the application then stays
+ * unevaluated.
  *
  * A statistic stops at its first failed or non-numeric datum
  * (`statisticStopsAt()`, and `meanStopsAt()` for `Mean`, which reads on
@@ -29695,44 +29787,125 @@ function listedReaderOperands(
     (ops.length === 2 || ops.length === 3) &&
     ops.slice(1).every(isPositiveIntegerLiteral);
   if (!readsAll && !windowed) return undefined;
-  if (readsAll && ops.length !== 1) return undefined;
   if (!isLibraryOperator(expr)) return undefined;
-  const view = lazyCollectionValue(ops[0]);
+  if (windowed || ops.length === 1)
+    return listedReaderOperand(expr, ops[0], options, stops, windowed)?.().then(
+      (list) =>
+        list === null || list === undefined ? list : [list, ...ops.slice(1)]
+    );
+  if (!VARIADIC_LISTING_READERS.has(expr.operator)) return undefined;
+  const listings = ops.map((op) =>
+    listedReaderOperand(expr, op, options, stops, false)
+  );
+  let last = listings.length - 1;
+  while (last >= 0 && listings[last] === undefined) last -= 1;
+  if (last < 0) return undefined;
+  // One operand after the other: the callbacks run in the order of the
+  // operands. The handler reads the views after the last awaited one.
+  return (async () => {
+    const listed: Expression[] = [];
+    for (const [i, op] of ops.entries()) {
+      const list =
+        listings[i] !== undefined
+          ? await listings[i]!()
+          : i < last
+            ? expr.engine.withEvaluationContext(options, () =>
+                listedBeforeAwait(op)
+              )
+            : op;
+      if (list === null) return null;
+      listed.push(list ?? op);
+    }
+    return listed;
+  })();
+}
+
+/** The operand `op` of a reader, before another operand is awaited: the list of
+ * its elements when `op` is a view that applies a callback, or is not pure, so
+ * that its callbacks run first. `null` when such a view cannot be listed: the
+ * reader then stays unevaluated. */
+function listedBeforeAwait(op: Expression): Expression | null {
+  if (!op.isLazyCollection) return op;
+  const isPure = isTransitivelyPure(op);
+  if (isPure && !readsCallbackView(op)) return op;
+  if (op.isFiniteCollection !== true) {
+    const elements = listFiniteUncountedCollection(op);
+    if (elements !== undefined) return op.engine._fn('List', elements);
+    return isPure ? op : null;
+  }
+  // A conversion lists a finite collection of any size, except one whose count
+  // is a `bigint`, as its handler does.
+  if (
+    !isWalkableFiniteCollection(op) ||
+    typeof countBeforeListing(op) === 'bigint'
+  )
+    return null;
+  const before = incompleteWalkCount();
+  try {
+    const elements = walkedElements(op, -1);
+    if (incompleteWalkCount() !== before) return null;
+    return op.engine._fn('List', elements);
+  } catch (e) {
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return null;
+    throw e;
+  }
+}
+
+/** The listing of the operand `op` of the reader `expr`, not started, or
+ * `undefined` when the handler reads the operand as before. See
+ * `listedReaderOperands()`. */
+function listedReaderOperand(
+  expr: BoxedFunction,
+  op: Expression,
+  options: Partial<EvaluateOptions> | undefined,
+  stops: ElementStop | undefined,
+  windowed: boolean
+): (() => Promise<Expression | null | undefined>) | undefined {
+  const view = lazyCollectionValue(op);
   // A set operation has no asynchronous walk. Its evaluation compares the
   // awaited elements of its operands (`listedComparedOperands()`), and gives a
   // set literal, or a view when an operand cannot be listed. The operand of a
   // lazy reader (`Sum`) is not evaluated yet.
-  if (readsAll && view !== undefined && isAwaitedSetOperation(view))
-    return view
-      .evaluateAsync(options)
-      .then((set) =>
-        expr.engine.withEvaluationContext(options, () =>
-          isAwaitedSetOperation(set) ? null : [set]
-        )
-      );
+  if (!windowed && view !== undefined && isAwaitedSetOperation(view))
+    return () =>
+      view
+        .evaluateAsync(options)
+        .then((set) =>
+          expr.engine.withEvaluationContext(options, () =>
+            isAwaitedSetOperation(set) ? null : set
+          )
+        );
   if (
     !(view instanceof BoxedFunction) ||
     !(view.isLazyCollection || isAsyncHostCollection(view)) ||
-    !readsAwaitedElements(view) ||
     view.isFiniteCollection !== true
   )
     return undefined;
+  if (!readsAwaitedElements(view))
+    return countComparesAsyncElements(view)
+      ? () => Promise.resolve(null)
+      : undefined;
   // A view that reads a collection of the host and gives no asynchronous
   // walk (a host collection with an `atAsync` handler only) is read by the
   // handler, with the synchronous iterator: its elements are the same.
   if (!appliesAsyncOnlyOperator(view) && !givesAsyncWalk(view))
     return undefined;
+  const maxSize = windowed
+    ? MAX_SIZE_EAGER_COLLECTION
+    : expr.engine.maxCollectionSize;
+  let bound: number | undefined;
   if (windowed) {
-    // The bound of a view that gives a set applies no callback.
-    const isSet = isDeduplicatingSetView(view);
-    if (
-      (!isSet && facetsApplyAsyncOnlyOperator(view)) ||
-      view.type.matches('string')
-    )
-      return undefined;
-    const n = isSet ? countBound(view) : view.count;
-    if (typeof n !== 'number' || n > MAX_SIZE_EAGER_COLLECTION)
-      return undefined;
+    if (view.type.matches('string')) return undefined;
+    // The count bound applies no callback.
+    const n = facetsApplyAsyncOnlyOperator(view)
+      ? countBound(view)
+      : view.count;
+    if (typeof n === 'bigint') return undefined;
+    bound = n;
   } else {
     if (
       LIST_KEEPING_READERS.has(expr.operator) &&
@@ -29740,17 +29913,30 @@ function listedReaderOperands(
       !producesSet(view)
     )
       return undefined;
-    const bound = countBound(view);
-    if (bound === undefined || bound > expr.engine.maxCollectionSize)
-      return undefined;
+    bound = countBound(view);
   }
-  return runMaterializationAsync(
-    expr.engine,
-    awaitedListSteps(view, asyncWalkRoute(options), stops),
-    options
-  ).then((list) =>
-    list === null || list === undefined ? list : [list, ...ops.slice(1)]
-  );
+  if (bound !== undefined && bound > maxSize) return undefined;
+  // The view is walked up to the limit when its count needs a walk. A count that
+  // is not known for another reason (a source that is an unevaluated call) is
+  // left to the handler, which evaluates the source. So is a view that applies
+  // no operator with only an `evaluateAsync` handler: the handler reads the same
+  // elements.
+  if (
+    bound === undefined &&
+    !(holdsWalkedCount(view) && appliesAsyncOnlyOperator(view))
+  )
+    return undefined;
+  return () =>
+    runMaterializationAsync(
+      expr.engine,
+      awaitedListSteps(
+        view,
+        asyncWalkRoute(options),
+        stops,
+        bound === undefined ? expr.engine.maxCollectionSize : Infinity
+      ),
+      options
+    );
 }
 
 /**
@@ -30147,14 +30333,16 @@ function* searchedCollectionSteps(
 
 /** The steps of the `List` of the elements of the walk of `view`, up to
  * the first element that `stopAfter` accepts, or `null` when the walk
- * missed elements or reached `iterationLimit`, or when `stopAfter` cannot
+ * missed elements or reached `iterationLimit`, when `view` has more than
+ * `limit` elements, or when `stopAfter` cannot
  * decide. `undefined` when `view` reads a collection of the host whose
  * `asyncIterator` handler gave no iterator: the reader reads the view with
  * its handler, as on the synchronous route. */
 function* awaitedListSteps(
   view: BoxedFunction,
   route: ApplyOptions,
-  stopAfter: ElementStop | undefined
+  stopAfter: ElementStop | undefined,
+  limit: number
 ): MaterializationSteps<Expression | null | undefined> {
   const walk = BufferedSteps.of(view, route);
   if (walk === undefined)
@@ -30164,6 +30352,7 @@ function* awaitedListSteps(
     for (let i = 0; ; i++) {
       const r = yield* walk.at(i);
       if (r.done) break;
+      if (i >= limit) return null;
       xs.push(r.value);
       const stops = stopAfter?.(r.value);
       if (stops === null) return null;
