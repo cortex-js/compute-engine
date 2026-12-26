@@ -12,6 +12,7 @@ import {
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
+import { isQualifiedName } from '../library-shadowing.js';
 import { functionLiteralDefiningScope } from '../function-utils.js';
 import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js';
 import { isQuotationPosition } from '../boxed-expression/quotation.js';
@@ -351,7 +352,7 @@ export function lowerLevel(expr: Expression): LoweredLevel | undefined {
     body = body.op1;
   }
 
-  if (isSymbol(body)) {
+  if (isSymbol(body) && !isQualifiedName(body)) {
     const index = names.indexOf(sym(body) ?? '');
     if (index < 0) return undefined;
     // An identity body under the numeric marker is NOT a pass-through: the
@@ -428,7 +429,7 @@ export function lowerLevel(expr: Expression): LoweredLevel | undefined {
       slots.push(o);
       continue;
     }
-    if (isSymbol(o)) {
+    if (isSymbol(o) && !isQualifiedName(o)) {
       const index = names.indexOf(sym(o) ?? '');
       if (index >= 0) {
         // A slot would pass the element as a value. A quoted parameter

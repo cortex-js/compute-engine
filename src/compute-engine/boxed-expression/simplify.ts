@@ -50,6 +50,7 @@ import {
 } from './binders.js';
 import {
   isLibraryOperator,
+  isQualifiedName,
   isShadowedSymbol,
   libraryNamesShadowedIn,
   shadowedLibraryNames,
@@ -2064,7 +2065,9 @@ function libraryDefinition(ce: Expression['engine'], name: string) {
  * operator there was made outside the local scope, and reads the local
  * binding when its MathJSON is boxed again. For a node with no definition
  * and another name, the current scope decides (the fallback of
- * `isLibraryOperator()` and `isShadowedSymbol()`).
+ * `isLibraryOperator()` and `isShadowedSymbol()`). A qualified name
+ * (`isQualifiedName()`), such as the base that `Exp` makes, is never an
+ * occurrence: its MathJSON names the library constant.
  *
  * A call of the library operator with a spread argument is an occurrence too
  * (`isOpaqueSpreadCall()`).
@@ -2074,6 +2077,7 @@ function isShadowedOccurrence(
   locals: ReadonlySet<string>
 ): boolean {
   if (isSymbol(x)) {
+    if (isQualifiedName(x)) return false;
     const def = libraryDefinition(x.engine, x.symbol);
     if (!isValueDef(def) || !def.value.isConstant) return false;
     if (locals.has(x.symbol)) return true;

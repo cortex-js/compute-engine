@@ -20,7 +20,7 @@ import {
   sym,
   hasInferredType,
 } from './type-guards.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { conditionalValue, restrictionParts } from './conditional-value.js';
 import {
@@ -4531,7 +4531,8 @@ function powerOfBase(base: Expression, exponent: Expression): Expression {
   const ce = base.engine;
   // `v` when `e` is `log_b(v)` with the base `base`, otherwise `undefined`.
   const logArgument = (e: Expression): Expression | undefined => {
-    if (isFunction(e, 'Ln') && isSymbol(base, 'ExponentialE')) return e.op1;
+    if (isFunction(e, 'Ln') && isLibraryConstant(base, 'ExponentialE'))
+      return e.op1;
     if (!isFunction(e, 'Log')) return undefined;
     const b = e.op2;
     const logBase = b === undefined || isSymbol(b, 'Nothing') ? 10 : b;
@@ -4650,7 +4651,7 @@ function solveSingleExponential(
   if (ratio.isNegative === true && stats) stats.complexRootRemoved = true;
   if (ratio.isNonPositive === true) return [];
   if (ratio.isPositive !== true) return null;
-  const value = isSymbol(base, 'ExponentialE')
+  const value = isLibraryConstant(base, 'ExponentialE')
     ? ce.function('Ln', [ratio])
     : ce.function('Log', [ratio, base]);
   const child = childStats();
@@ -5192,7 +5193,8 @@ function combineLogarithmsOfUnknown(expr: Expression, x: string): Expression {
       const base = term.op2;
       if (base === undefined || isSymbol(base, 'Nothing'))
         return { key: '10', base: ce.number(10), arg: term.op1 };
-      if (isSymbol(base, 'ExponentialE')) return { key: '', arg: term.op1 };
+      if (isLibraryConstant(base, 'ExponentialE'))
+        return { key: '', arg: term.op1 };
       return { key: JSON.stringify(base.json), base, arg: term.op1 };
     }
     return undefined;

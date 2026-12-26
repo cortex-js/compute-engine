@@ -73,6 +73,7 @@ import { CONTROL_FLOW_HEADS } from '../compiler-tables.js';
 import { R, row, rowOfOp, type OperatorRow } from './operators.js';
 import type { Lane, V } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
+import { isLibraryConstant } from '../../library-shadowing.js';
 
 const ENCLOSURE: KindTypeNames = { has: (name) => name === 'enclosure' };
 
@@ -461,7 +462,7 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
   /** `base^e` for a point exponent `e` (a number, a class 2 constant, or a
    *  free symbol typed by a number type, a point at run time). */
   const powerByPoint = (base: Expression, e: Expression): V | undefined => {
-    if (isSymbol(base, 'ExponentialE')) {
+    if (isLibraryConstant(base, 'ExponentialE')) {
       const y = operand(e, true);
       return y === undefined ? undefined : enclose(op('enc.exp', [y]));
     }
@@ -492,7 +493,8 @@ export function enclosureLowering(cx: Lowering, use: () => void): (e: Fn) => V {
     if (point !== undefined) return powerByPoint(base, point);
     const y = operand(exponent, false);
     if (y === undefined) return undefined;
-    if (isSymbol(base, 'ExponentialE')) return enclose(op('enc.exp', [y]));
+    if (isLibraryConstant(base, 'ExponentialE'))
+      return enclose(op('enc.exp', [y]));
     // An exponent that is not a point: the base must be provably positive,
     // else the interpreter leaves the call unevaluated.
     if (!provablyPositiveBase(base)) return undefined;

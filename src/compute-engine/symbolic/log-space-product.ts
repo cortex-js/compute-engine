@@ -1,9 +1,6 @@
 import type { Expression } from '../global-types.js';
-import {
-  isFunction,
-  isNumber,
-  isSymbol,
-} from '../boxed-expression/type-guards.js';
+import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /**
  * The product `body` written in log space, `sign · exp(Σ log|factor|)`, for
@@ -61,7 +58,8 @@ export function logSpaceProduct(
 
   const exponentOf = (e: Expression): Expression | undefined => {
     if (isFunction(e, 'Exp')) return e.op1;
-    if (isFunction(e, 'Power') && isSymbol(e.op1, 'ExponentialE')) return e.op2;
+    if (isFunction(e, 'Power') && isLibraryConstant(e.op1, 'ExponentialE'))
+      return e.op2;
     return undefined;
   };
   const hasDecay = factors.some(({ factor }) => {

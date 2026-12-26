@@ -134,6 +134,19 @@
 
 ### Resolved Issues
 
+- **`Exp` is the exponential function where a variable is named `ExponentialE`, and
+  a power of that variable is not a power of the constant** (CE-4339). With
+  `f = ["Function", ["Exp", ["Multiply", 2, "ExponentialE"]], "ExponentialE"]`,
+  `["Apply", f, 1]` was `1` and is now `e^2`, and the integral of `f` from 0 to 1
+  was `0` and is now `-1/2 + 1/2 * e^2`. With a local variable `ExponentialE`,
+  `["Power", "ExponentialE", ["Ln", 3]]` was `3` and now stays a power of the
+  variable. The MathJSON of `Exp` in such a function names the constant:
+  `["Power", ["Module", "ExponentialE"], …]`. The derivatives, limits, series,
+  maps and compiled code of such a function are also corrected.
+  `subs()` does not replace the base that `Exp` makes: `subs({ ExponentialE: 3 })`
+  of `Exp(x)` was `3^x` and is now `e^x`. The base of a written power,
+  `["Power", "ExponentialE", "x"]`, is still replaced.
+
 - **A list comprehension, a pipe or a numerical integral in an undecided `if` keeps
   the values of the local variables of the function** (CE-4263). With
   `function g(a) { let c = a; if q > 0 { [c * n for n in 1..3] } else { [0] } }` and

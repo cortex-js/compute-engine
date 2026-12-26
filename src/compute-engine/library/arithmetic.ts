@@ -630,8 +630,8 @@ import {
   evaluateIncompleteBeta,
 } from './generalized-special-forms.js';
 import {
+  isLibraryConstant,
   isLibraryOperator,
-  isShadowedSymbol,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import {
@@ -15528,12 +15528,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // identity with `ce.E.N()`, and that float is another object while
           // the handler runs with guard digits, at a raised precision. A user
           // declaration of the name `ExponentialE` with another value is not
-          // `e` (`isShadowedSymbol()`), so its power is computed by `pow()`.
+          // `e` (`isLibraryConstant()`), so its power is computed by `pow()`.
           if (
             numericApproximation &&
             isFunction(expression) &&
-            isSymbol(expression.op1, 'ExponentialE') &&
-            !isShadowedSymbol(expression.op1) &&
+            isLibraryConstant(expression.op1, 'ExponentialE') &&
             isNumber(x) &&
             x.re > 2.718 &&
             x.re < 2.719 &&
@@ -15564,7 +15563,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // imaginary exponent (`e^{i·10^{20}·π}`) only when the base is the
         // float of `e` at the working precision.
         (original, index) =>
-          !(index === 0 && isSymbol(original, 'ExponentialE')),
+          !(index === 0 && isLibraryConstant(original, 'ExponentialE')),
         // `b^x` is ill conditioned at a large exponent: the error of `x`
         // reaches the result multiplied by `|x·ln b|`, and that of `b` by
         // `|x|` (`2^(3000000000000001/3)` lost 5 digits at 30). So the size

@@ -18,7 +18,7 @@ import {
 import { isOperatorDef } from './utils.js';
 import { orderedProductOperands } from './matrix-operand.js';
 import { sameNamesAndCallHeads, sameSyntactic } from './compare.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import { readsActivationHalf, withCallableBinding } from './binders.js';
 import {
   isDictionary,
@@ -1231,7 +1231,7 @@ function matchVariations(
     // `Power(E, z)`) matches an `Exp` pattern as `Exp(z)`
     if (
       isFunction(expr, 'Power') &&
-      isSymbol(expr.op1, 'ExponentialE') &&
+      isLibraryConstant(expr.op1, 'ExponentialE') &&
       headAdmits(operator, expr, options)
     ) {
       const result = matchVariation('Exp', [expr.op2]);
@@ -1246,7 +1246,7 @@ function matchVariations(
       if (result !== null) return result;
     }
     // Exp(x) -> Power(E, x)
-    if (isSymbol(pattern.op1, 'ExponentialE')) {
+    if (isLibraryConstant(pattern.op1, 'ExponentialE')) {
       const result = matchVariation('Exp', [expr]);
       if (result !== null) return result;
     }

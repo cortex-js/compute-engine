@@ -10,7 +10,6 @@ import {
   isFunction,
   isNumber,
   isSymbol,
-  sym,
 } from '../boxed-expression/type-guards.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
@@ -592,7 +591,7 @@ function computeExactComplexParts(z: Expression): Point | undefined {
   // exponent is handled below, as an exact real constant.
   const power = isFunction(z, 'Exp')
     ? z.op1
-    : isFunction(z, 'Power') && sym(z.op1) === 'ExponentialE'
+    : isFunction(z, 'Power') && isLibraryConstant(z.op1, 'ExponentialE')
       ? z.op2
       : undefined;
   if (power && ce.angularUnit === 'rad') {

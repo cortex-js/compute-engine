@@ -5,6 +5,7 @@ import {
   isNumber,
   isFunction,
 } from './boxed-expression/type-guards.js';
+import { isLibraryConstant } from './library-shadowing.js';
 
 /**
  * The Cost Function is used to select the simplest between two expressions:
@@ -158,7 +159,7 @@ export function costFunction(expr: Expression): number {
       ePow: Expression
     ): { xBase: Expression; eExp: Expression } | null => {
       if (!isFunction(ePow, 'Power')) return null;
-      if (!isSymbol(ePow.op1, 'ExponentialE')) return null;
+      if (!isLibraryConstant(ePow.op1, 'ExponentialE')) return null;
 
       if (!isFunction(xPow, 'Power')) return null;
 

@@ -30,6 +30,7 @@ import {
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
+import { isLibraryConstantName, withVariableRenamed } from './solver-utils.js';
 import {
   isExactConstantExpression,
   refineExactConstants,
@@ -2672,6 +2673,13 @@ export function computeSeries(
   ce: ComputeEngine,
   resolveLimit?: LimitResolver
 ): Expression | undefined {
+  if (isLibraryConstantName(ce, x))
+    return withVariableRenamed(
+      f,
+      x,
+      (f, x) => computeSeries(f, x, x0, n, ce, resolveLimit),
+      x0
+    );
   // A call made while another one runs (a coefficient whose evaluation
   // expands a series) gets its own state, and the state of the outer call is
   // put back when it returns.

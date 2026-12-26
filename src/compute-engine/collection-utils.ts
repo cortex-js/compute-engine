@@ -6542,6 +6542,25 @@ function elementsByHash(
   return index;
 }
 
+/**
+ * The MathJSON of the body of the function literal `fn`, without the `Block`
+ * of its canonical form when that block has one statement. It is read in the
+ * MathJSON of the literal: written alone, a library constant that a parameter
+ * hides (the base of `Exp(ExponentialE)` for a parameter `ExponentialE`) has
+ * no `Module` qualifier, and a literal made again from it reads the parameter.
+ */
+export function literalBodyJson(
+  fn: Expression
+): MathJsonExpression | undefined {
+  const json = fn.json;
+  if (!isFunction(fn, 'Function') || !Array.isArray(json)) return undefined;
+  const body = json[1] as MathJsonExpression;
+  if (!isFunction(fn.op1, 'Block') || fn.op1.nops !== 1) return body;
+  return Array.isArray(body) && body[0] === 'Block'
+    ? (body[1] as MathJsonExpression)
+    : undefined;
+}
+
 export function lazyMapNumericApproximation(
   ce: Expression['engine'],
   expr: Expression
@@ -6704,9 +6723,11 @@ export function lazyMapNumericApproximation(
     // gives an `incompatible-type` error for each element.
     const fnJson = fn.json;
     if (body === undefined || !Array.isArray(fnJson)) return undefined;
+    const bodyJson = literalBodyJson(fn);
+    if (bodyJson === undefined) return undefined;
     const json = [
       'Function',
-      ['NumericApproximation', body.json],
+      ['NumericApproximation', bodyJson],
       ...fnJson.slice(2),
     ] as MathJsonExpression;
     wrappedFn = keepInferredTypes

@@ -1273,7 +1273,10 @@ export type CopiedNode = (
  * operators — `Sum`, `Block`, `Comprehension` — count, not just `Function`
  * parameter lists); the visitor decides what, if anything, the shadowing
  * means for its rewrite. Returning the same object means "unchanged", and
- * untouched subtrees are preserved by identity.
+ * untouched subtrees are preserved by identity. `visit` is not called for a
+ * qualified name (`isQualifiedName()`), such as the base that `Exp` makes,
+ * unless `options.qualifiedNames` asks for it: it is the library constant, also
+ * where a variable has its name.
  *
  * `skipRootBinds` ignores what the root node itself binds — for a caller
  * whose whole purpose is to rewrite occurrences of the root's own bound
@@ -1364,9 +1367,15 @@ export function rewriteWithBinders(
       node: Expression,
       shadowed: ReadonlySet<string> | undefined
     ) => boolean;
+    // When true, `visit` is also called for a qualified name: for a walk that
+    // compares the symbols that have one name.
+    qualifiedNames?: boolean;
   }
 ): Expression {
-  if (isSymbol(expr)) return visit(expr, shadowed);
+  if (isSymbol(expr))
+    return options?.qualifiedNames !== true && isQualifiedName(expr)
+      ? expr
+      : visit(expr, shadowed);
 
   if (!isFunction(expr) && !isDictionary(expr)) return expr;
   if (
@@ -1757,8 +1766,8 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  *   unchanged, so an already-correct body is preserved by identity.
  * - A qualified name, the canonical form of `["Module", name]` made where a
  *   local definition shadows the name (`isQualifiedName()`,
- *   `library-shadowing.ts`), is returned unchanged: it names the library
- *   definition on purpose.
+ *   `library-shadowing.ts`), is returned unchanged by `rewriteWithBinders()`:
+ *   it names the library definition on purpose.
  * - Everything else is re-pointed at `replacements`.
  *
  * `accept` restricts a name to part of the tree — the clause ordering of
@@ -1813,7 +1822,6 @@ export function rebindToBindings(
       // imports this module).
       const own = scope.bindings.get(name);
       if (own !== undefined && 'value' in own && own.value === def) return sym;
-      if (isQualifiedName(sym)) return sym;
       return target;
     },
     undefined,

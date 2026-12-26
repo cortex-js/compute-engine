@@ -2466,7 +2466,7 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
     if (
       isSymbol(op1) &&
       isSymbol(op2) &&
-      op1.symbol === op2.symbol &&
+      op1.isSame(op2) &&
       op1.isConstant &&
       !op2HasBlockLocal &&
       !isConstantThatMayBeZero(op2)

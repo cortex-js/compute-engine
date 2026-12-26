@@ -3,7 +3,7 @@ import type {
   FunctionInterface,
   SymbolInterface,
 } from '../global-types.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { sgn } from './sgn.js';
 import { hasAssignedVariable } from './utils.js';
@@ -438,7 +438,7 @@ function isFiniteAtFiniteOperands(x: Expression & FunctionInterface): boolean {
     case 'Power':
       return (
         (isNumber(x.op2) && x.op2.isPositive === true) ||
-        (isSymbol(x.op1) && x.op1.symbol === 'ExponentialE')
+        isLibraryConstant(x.op1, 'ExponentialE')
       );
     case 'Root':
       return isNumber(x.op2) && x.op2.isPositive === true;

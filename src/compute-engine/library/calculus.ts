@@ -429,6 +429,7 @@ import {
 } from '../boxed-expression/integration-variables.js';
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
+  isLibraryConstant,
   isLibraryOperator,
   libraryNameHiddenInContext,
   libraryNamesShadowedIn,
@@ -2008,7 +2009,7 @@ function isFiniteEverywhere(
     case 'Divide':
       return isFinite(e.op1) && !readsAny(e.op2, names);
     case 'Power':
-      return isSymbol(e.op1, 'ExponentialE')
+      return isLibraryConstant(e.op1, 'ExponentialE')
         ? isFinite(e.op2)
         : isNumber(e.op2) &&
             e.op2.isInteger === true &&
@@ -3552,7 +3553,8 @@ function classifyEndpointLeak(
   }
 
   // e^{c·(±∞)} as x → ±∞ : → 0 when the exponent → −∞.
-  if (isSymbol(base, 'ExponentialE')) return classifyExpEndpointLeak(exp, ce);
+  if (isLibraryConstant(base, 'ExponentialE'))
+    return classifyExpEndpointLeak(exp, ce);
 
   return null;
 }
@@ -3947,7 +3949,8 @@ function polyExpRates(
     return rates;
   }
   if (
-    (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE')) ||
+    (isFunction(expr, 'Power') &&
+      isLibraryConstant(expr.op1, 'ExponentialE')) ||
     isFunction(expr, 'Exp')
   ) {
     const q = expr.operator === 'Exp' ? expr.op1 : expr.op2;
@@ -5646,7 +5649,7 @@ function neverZero(factor: Expression): boolean {
       return factor.op1.isFinite !== false && factor.op1.isNaN !== true;
     if (factor.operator === 'Power') {
       const k = factor.op2;
-      if (isSymbol(factor.op1, 'ExponentialE'))
+      if (isLibraryConstant(factor.op1, 'ExponentialE'))
         return k.isFinite !== false && k.isNaN !== true;
       if (isNumber(k) && k.isNumberLiteral && k.re < 0) return true;
       if (isNumber(k) && k.isNumberLiteral && k.re > 0)

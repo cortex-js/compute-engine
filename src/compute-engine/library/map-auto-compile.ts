@@ -17,6 +17,7 @@ import {
   functionLiteralParameterName,
 } from '../boxed-expression/function-literal.js';
 import { lookup } from '../function-utils.js';
+import { literalBodyJson } from '../collection-utils.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { _mapAutoCompileStats } from '../map-auto-compile-stats.js';
@@ -723,11 +724,12 @@ function attemptCompileOnce(
     // compiled code is already numeric, so the marker (`NumericApproximation`
     // or `N`) is dropped.
     const fnJson = fn.json;
-    if (inner === undefined || !Array.isArray(fnJson))
+    const marked = literalBodyJson(fn);
+    if (inner === undefined || !Array.isArray(fnJson) || !Array.isArray(marked))
       return noCompile('structural');
     literal = ce.box([
       'Function',
-      inner.json,
+      marked[1],
       ...(fnJson as unknown[]).slice(2),
     ] as Parameters<ComputeEngine['box']>[0]);
     if (!literal.isValid) return noCompile('structural');

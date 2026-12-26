@@ -86,6 +86,9 @@ import {
   enclosingVariableNames,
 } from '../boxed-expression/utils.js';
 import {
+  isLibraryConstant,
+  isLibraryOperator,
+  isQualifiedName,
   isShadowOf,
   keepsLibraryCalculus,
   libraryExpr,
@@ -93,7 +96,6 @@ import {
   libraryFunction,
   libraryRuleBlocked,
   shadowsLibraryOperator,
-  isLibraryOperator,
 } from '../library-shadowing.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
@@ -524,13 +526,20 @@ export type DerivativeTraceStep = {
 
 export type DerivativeTrace = DerivativeTraceStep[];
 
+/** True when `x` is the symbol of the variable `v` of the derivative. The base
+ * that `Exp` makes is a library constant (`isQualifiedName()`), also when `v`
+ * has its name, `ExponentialE`. */
+function isVariable(x: Expression, v: string): boolean {
+  return isSymbol(x, v) && !isQualifiedName(x);
+}
+
 /** The placeholder for the derivative of `child` in a rule template:
  * trivial derivatives are resolved inline (matching what the recursion
  * returns without recording a step), everything else is an inert
  * `D(child, v)` that a later trace record replaces. */
 function dPlaceholder(child: Expression, v: string): Expression {
   const ce = child.engine;
-  if (isSymbol(child) && child.symbol === v) return ce.One;
+  if (isVariable(child, v)) return ce.One;
   if (!dependsOnVariable(child, v)) return ce.Zero;
   return ce._fn('D', [child, ce.symbol(v)]);
 }
@@ -2914,25 +2923,6 @@ export function differentiate(
 }
 
 /**
- * True when `base` is the symbol `ExponentialE` bound to the library
- * definition of Euler's number, so that ln(base) = 1. A user declaration can
- * give the name `ExponentialE` another value
- * (`ce.declare('ExponentialE', { value: 3 })`). Then ln(base) is not 1, and
- * the symbol is bound to a definition other than the one in the system
- * scope, where the standard library is installed.
- */
-function isLibraryExponentialE(base: Expression): boolean {
-  if (!isSymbol(base) || base.symbol !== 'ExponentialE') return false;
-  const library =
-    base.engine.contextStack[0]?.lexicalScope.bindings.get('ExponentialE');
-  return (
-    library !== undefined &&
-    'value' in library &&
-    library.value === base.valueDefinition
-  );
-}
-
-/**
  * The operators that select elements of an indexed collection by their
  * positions and do not compute with the values of the elements, with the
  * smallest and the largest number of operands of each. The first operand
@@ -4136,7 +4126,7 @@ function differentiateNode(
   if (isAbsentSymbol(expr)) return expr;
   if (isNumber(expr)) return expr.isNaN ? expr : expr.engine.Zero;
   if (isSymbol(expr)) {
-    if (expr.symbol === v) return expr.engine.One;
+    if (isVariable(expr, v)) return expr.engine.One;
 
     // Resolve user-defined functions: e.g. f where f(x) := 2x
     if (isUserFunction(expr) && !isRecursiveUserFunction(expr)) {
@@ -5113,7 +5103,7 @@ function differentiateNode(
       // (base.ln() evaluates to a numeric value).
       recordD(trace, expr, v, 'derivative.exponential-rule', () =>
         // For base e, ln(e) = 1 — show the textbook (eᵘ)′ = eᵘ·u′
-        isLibraryExponentialE(base)
+        isLibraryConstant(base, 'ExponentialE')
           ? libraryFunction(ce, 'Multiply', [expr, dPlaceholder(exponent, v)])
           : libraryFunction(ce, 'Multiply', [
               expr,
@@ -5127,7 +5117,7 @@ function differentiateNode(
       // For base e, the factor ln(e) is 1. `Ln(ExponentialE)` does not fold
       // at canonicalization, and a first derivative is not simplified, so
       // without this test `Derivative(Exp)` evaluated to `x ↦ ln(e)·e^x`.
-      const lnBase = isLibraryExponentialE(base)
+      const lnBase = isLibraryConstant(base, 'ExponentialE')
         ? ce.One
         : libraryFn(ce, 'Ln', [base]);
       return simplifyDerivative(expr.mul(lnBase).mul(gPrime));
@@ -5737,11 +5727,9 @@ function differentiateNode(
     trace,
     expr,
     v,
-    isSymbol(g) && g.symbol === v
-      ? 'derivative.known-derivative'
-      : 'derivative.chain-rule',
+    isVariable(g, v) ? 'derivative.known-derivative' : 'derivative.chain-rule',
     () =>
-      isSymbol(g) && g.symbol === v
+      isVariable(g, v)
         ? derivFormula
         : libraryFunction(ce, 'Multiply', [derivFormula, dPlaceholder(g, v)])
   );
@@ -6034,7 +6022,7 @@ function dependsOnVariable(
       if (visited.has(e)) continue;
       visited.add(e);
       if (isSymbol(e)) {
-        if (e.symbol === v) return true;
+        if (isVariable(e, v)) return true;
         calls.push({ name: e.symbol, nargs: 1, fn: e });
         continue;
       }
@@ -6961,7 +6949,7 @@ function isContinuousInVariable(
         (isNumber(exponent) &&
           exponent.isInteger === true &&
           exponent.isNonNegative === true) ||
-        isSymbol(base, 'ExponentialE') ||
+        isLibraryConstant(base, 'ExponentialE') ||
         (isNumber(base) && base.isPositive === true)
       )
         return ok();
@@ -7680,10 +7668,26 @@ function isReplacedConstantName(
 }
 
 /**
+ * True when `ce.symbol(name)` is, in the current scope, a constant and not a
+ * variable: a constant that boxing replaces by its value
+ * (`isReplacedConstantName()`), or a constant of the library, such as
+ * `ExponentialE` or `Pi`.
+ */
+function isConstantName(ce: Expression['engine'], name: string): boolean {
+  if (isReplacedConstantName(ce, name)) return true;
+  const def = ce.lookupDefinition(name);
+  return (
+    isValueDef(def) &&
+    def.value.isConstant === true &&
+    ce._evalContextStack[0]?.lexicalScope.bindings.get(name) === def
+  );
+}
+
+/**
  * The body of the function literal `literal`, with the symbol named `holes[i]`
  * in place of its parameter `i`, when a function that the body calls reads a
  * free name equal to the name of a parameter, or when the name of a parameter
- * is a constant in the current scope (`isReplacedConstantName()`). Otherwise
+ * is a constant in the current scope (`isConstantName()`). Otherwise
  * `undefined`. The holes must be declared in the current scope.
  *
  * `differentiate()` expands the body of a called function and finds the
@@ -7731,7 +7735,7 @@ export function literalBodyOverHoles(
   const names = params.map((p) => functionLiteralParameterName(p));
   // A parameter that is a tuple pattern has no name.
   const hasReplacedName = names.some(
-    (name) => name !== '' && isReplacedConstantName(ce, name)
+    (name) => name !== '' && isConstantName(ce, name)
   );
   const noHoles = hasReplacedName ? 'decline' : undefined;
   if (params.some((p) => !isSymbol(p) && !isFunction(p, 'Typed')))

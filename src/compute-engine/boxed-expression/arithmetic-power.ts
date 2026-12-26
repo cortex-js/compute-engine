@@ -50,6 +50,7 @@ import {
 } from './maybe-zero.js';
 import {
   callsLibraryReplacement,
+  isLibraryConstant,
   isLibraryOperator,
   isShadowedSymbol,
   libraryFn,
@@ -759,7 +760,7 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
       // (note: 0^∞ = 0, 1^∞ = NaN, covered prior)
 
       // e^∞ = ∞ (handle explicitly before general case)
-      if (isSymbol(a, 'ExponentialE')) return ce.PositiveInfinity;
+      if (isLibraryConstant(a, 'ExponentialE')) return ce.PositiveInfinity;
 
       // (-1)^∞ = NaN, because of oscillations in the limit. A float
       // base `1.0` is the form `1^∞`: `NaN`
@@ -817,7 +818,7 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // x^-oo
     if (b.isNegative) {
       // e^(-∞) = 0 (handle explicitly before general case)
-      if (isSymbol(a, 'ExponentialE')) return ce.Zero;
+      if (isLibraryConstant(a, 'ExponentialE')) return ce.Zero;
 
       // (-1)^-∞ = NaN, and so is the float `1.0^-∞`, as for +∞.
       if (a.isSame(-1) || a.isSame(1)) return ce.NaN;
@@ -1974,7 +1975,7 @@ export function pow(
           ? exp.re
           : undefined;
 
-  if (isSymbol(x, 'ExponentialE')) {
+  if (isLibraryConstant(x, 'ExponentialE')) {
     // e^(ln(y)) = y. (Previously this only reduced because `ln(y)` of a
     // numeric `y` evaluated to a float and `e^float` was computed; now that
     // `ln(2)` stays the exact symbol `Ln(2)`, reduce the inverse pair here.)

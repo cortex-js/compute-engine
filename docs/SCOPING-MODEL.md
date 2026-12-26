@@ -59,7 +59,13 @@ canonical form of `["Module", name]` is the symbol bound to the system-scope
 definition; in a scope that shadows the name, it is a new symbol marked as
 qualified, which the parameter repair of a function literal does not rebind
 to the parameter (`hidesLibraryBinding()`, `markQualifiedName()`,
-`library-shadowing.ts`; the `Module` operator, `library/core.ts`). A
+`library-shadowing.ts`; the `Module` operator, `library/core.ts`). The base of
+the canonical form of `Exp(u)`, `ce.E`, is marked in the same way in every
+scope: `Exp(ExponentialE)` in a function whose parameter is `ExponentialE` is
+the constant to the power of the parameter. `subs()` and the walks of
+`rewriteWithBinders()` do not replace a symbol that has the mark. Code that
+finds a variable by its name must test `isQualifiedName()`, or rename the
+variable first (`withVariableRenamed()`, `symbolic/solver-utils.ts`). A
 qualified call `["Apply", ["Module", f], …]` is the plain call `[f, …]`
 bound to the library definition of `f`, in every scope, and every rule of
 the library operator applies to it. It is boxed before its arguments are

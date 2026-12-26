@@ -56,11 +56,7 @@ import type {
 import type { Type } from '../../common/type/types.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import { SIGNED_INFINITY_TYPE } from '../../common/type/primitive.js';
-import {
-  isFunction,
-  isNumber,
-  isSymbol,
-} from '../boxed-expression/type-guards.js';
+import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import {
   exactConstantOrder,
   isExactConstantExpression,
@@ -82,6 +78,7 @@ import { nextDown, nextUp } from '../numerics/numeric.js';
 import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { IntervalArithmetic as IA } from '../interval/index.js';
 import type { Interval, IntervalResult } from '../interval/types.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 //
 // The values
@@ -951,7 +948,7 @@ function powerByPoint(
     form.kind === 'integer' ? form.exact : form.kind !== 'float';
   // A power of `e` (what `Exp(x)` canonicalizes to) uses `exp` on both
   // routes.
-  if (isSymbol(base, 'ExponentialE')) {
+  if (isLibraryConstant(base, 'ExponentialE')) {
     const y = pointRange(e);
     return compute(
       [y],
@@ -1067,7 +1064,8 @@ function numericPower(
  * so the base as written is read too. */
 function isEulerBase(b: KindOperand): boolean {
   return (
-    isSymbol(b.evaluated, 'ExponentialE') || isSymbol(b.written, 'ExponentialE')
+    isLibraryConstant(b.evaluated, 'ExponentialE') ||
+    isLibraryConstant(b.written, 'ExponentialE')
   );
 }
 

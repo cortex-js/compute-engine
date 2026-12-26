@@ -15,6 +15,7 @@ import {
 import { checkDeadline } from '../../common/interruptible.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { BigDecimal } from '../../big-decimal/index.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /**
  * A loop over doubles checks the evaluation deadline once every
@@ -747,7 +748,7 @@ function powerKernel(
   // keeps `e^k` exact for an integer `k` (excluded by `integers: false`) and
   // answers `√e` for `0.5`; every other float gives the float `Math.exp`
   // gives (measured on a grid of 1,000 values).
-  if (!numericApproximation && isSymbol(base, 'ExponentialE'))
+  if (!numericApproximation && isLibraryConstant(base, 'ExponentialE'))
     return [
       {
         apply: Math.exp,

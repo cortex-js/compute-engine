@@ -1,5 +1,5 @@
 import type { Expression } from '../global-types.js';
-import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
+import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import {
   getPolynomialCoefficients,
   polynomialDegree,
@@ -9,6 +9,7 @@ import {
   refineExactConstants,
 } from '../boxed-expression/compare.js';
 import { checkDeadline } from '../../common/interruptible.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 const MAX_DEGREE = 64;
 
@@ -41,7 +42,8 @@ function finiteConstant(e: Expression): boolean {
 
 export function exponentialArgument(e: Expression): Expression | undefined {
   if (isFunction(e, 'Exp')) return e.op1;
-  if (isFunction(e, 'Power') && sym(e.op1) === 'ExponentialE') return e.op2;
+  if (isFunction(e, 'Power') && isLibraryConstant(e.op1, 'ExponentialE'))
+    return e.op2;
   return undefined;
 }
 

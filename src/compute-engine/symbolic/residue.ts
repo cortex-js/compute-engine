@@ -36,6 +36,7 @@ import {
   polynomialExponentialSingularity,
 } from './essential-residue.js';
 import { exactComplexParts, exactlyEqual, exactSign } from './contour.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 // The base `Expression` type only exposes operands after a type guard; the
 // boxed objects always have an `ops` getter (see limit.ts for the same idiom).
@@ -369,7 +370,7 @@ function isAnalyticAt(
       const [base, exponent] = ops;
       if (exponent.has(varName)) {
         // b^g = exp(g·ln b): analytic when g is, and b is off the cut of ln.
-        if (sym(base) === 'ExponentialE') return analytic(exponent);
+        if (isLibraryConstant(base, 'ExponentialE')) return analytic(exponent);
         return analytic(exponent) && offCutAt(base);
       }
       if (isNumber(exponent) && exponent.isInteger === true)
@@ -592,7 +593,8 @@ function isFiniteConstant(c: Expression): boolean {
       break;
     case 'Power': {
       const [base, k] = ops;
-      if (sym(base) === 'ExponentialE' && isFiniteConstant(k)) return true;
+      if (isLibraryConstant(base, 'ExponentialE') && isFiniteConstant(k))
+        return true;
       if (isNumber(k) && k.isInteger === true && isFiniteConstant(base)) {
         if (k.isNonNegative === true) return true;
         if (exactlyEqual(base, ce.Zero) === false) return true;

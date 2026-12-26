@@ -1006,8 +1006,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
     // ln(e) = 1 (natural log)
     // ln_c(e) = 1/ln(c) (for other bases)
-    if (this.symbol === 'ExponentialE') {
-      if (!base || isSymbol(base, 'ExponentialE')) return this.engine.One;
+    if (isLibraryConstant(this, 'ExponentialE')) {
+      if (!base || isLibraryConstant(base, 'ExponentialE'))
+        return this.engine.One;
       return this.engine.One.div(base.ln()); // log_c(e) = 1/ln(c)
     }
 
@@ -3763,6 +3764,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       return this.engine._withOperation(substitutionInput(this, sub), () =>
         this.subs(sub, options)
       );
+    // A qualified name is a constant of the library or of a module, not the
+    // variable of that name.
+    if (isQualifiedName(this)) return this;
     // A structural symbol with no requested form keeps the structural form:
     // its replacement is boxed structurally, which keeps the written names
     // (`_structuralForm`).

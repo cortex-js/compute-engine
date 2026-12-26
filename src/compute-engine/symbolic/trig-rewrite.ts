@@ -21,6 +21,7 @@ import {
   mayBeTensorProductOperand,
 } from '../boxed-expression/matrix-operand.js';
 import { angularChainFactor } from './angular-unit.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 //
 // This module implements three symbolic trigonometric rewrite verbs, modeled
@@ -509,7 +510,7 @@ function hasSpecialAngleOrRoot(expr: Expression): boolean {
   if (op === 'Sqrt' || op === 'Root') return true;
   if (
     op === 'Power' &&
-    !isSymbol(expr.op1, 'ExponentialE') &&
+    !isLibraryConstant(expr.op1, 'ExponentialE') &&
     asSmallInteger(expr.op2) === null
   )
     return true;
@@ -521,7 +522,7 @@ function containsImaginaryExp(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
   if (
     isFunction(expr, 'Power') &&
-    isSymbol(expr.op1, 'ExponentialE') &&
+    isLibraryConstant(expr.op1, 'ExponentialE') &&
     containsImaginary(expr.op2)
   )
     return true;
@@ -552,8 +553,8 @@ function collectFactors(e: Expression, out: Expression[]): void {
 
 /** The exponent `θ` when `expr` is `e^θ`, or `null`. */
 function exponentOfE(expr: Expression): Expression | null {
-  if (isSymbol(expr, 'ExponentialE')) return expr.engine.One;
-  if (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE'))
+  if (isLibraryConstant(expr, 'ExponentialE')) return expr.engine.One;
+  if (isFunction(expr, 'Power') && isLibraryConstant(expr.op1, 'ExponentialE'))
     return expr.op2;
   return null;
 }

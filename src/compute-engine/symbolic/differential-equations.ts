@@ -40,6 +40,7 @@ import {
   integrationConstantNames,
   withIntegrationConstants,
 } from '../boxed-expression/arbitrary-constants.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /**
  * The step budget of one variation-of-parameters step of `DSolve`: the two
@@ -587,7 +588,7 @@ function hasOperator(expr: Expression, operator: string): boolean {
  */
 function foldExponentialExponents(expr: Expression): Expression {
   const ce = expr.engine;
-  if (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE'))
+  if (isFunction(expr, 'Power') && isLibraryConstant(expr.op1, 'ExponentialE'))
     return ce.function('Power', [
       expr.op1,
       foldExponentialExponents(expr.op2).simplify(),
@@ -599,7 +600,10 @@ function foldExponentialExponents(expr: Expression): Expression {
     const rest: Expression[] = [];
     for (const op of expr.ops) {
       const folded = foldExponentialExponents(op);
-      if (isFunction(folded, 'Power') && isSymbol(folded.op1, 'ExponentialE'))
+      if (
+        isFunction(folded, 'Power') &&
+        isLibraryConstant(folded.op1, 'ExponentialE')
+      )
         exponents.push(folded.op2);
       else rest.push(folded);
     }
@@ -609,7 +613,7 @@ function foldExponentialExponents(expr: Expression): Expression {
           ? exponents[0]
           : ce.function('Add', exponents).simplify();
       if (!exponent.isSame(0))
-        rest.push(ce.function('Power', [ce.symbol('ExponentialE'), exponent]));
+        rest.push(ce.function('Power', [ce.E, exponent]));
     }
     if (rest.length === 0) return ce.One;
     if (rest.length === 1) return rest[0];
@@ -2842,7 +2846,7 @@ function polynomialResidualExpressions(
 
 function exponentialArgument(expr: Expression): Expression | undefined {
   if (isFunction(expr, 'Exp')) return expr.op1;
-  if (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE'))
+  if (isFunction(expr, 'Power') && isLibraryConstant(expr.op1, 'ExponentialE'))
     return expr.op2;
   return undefined;
 }

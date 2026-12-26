@@ -45,6 +45,7 @@ import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
 import { isReplacedByValue } from '../boxed-expression/constant-unknown.js';
 import {
   isLibraryOperator,
+  isQualifiedName,
   libraryFn,
   libraryFunction,
 } from '../library-shadowing.js';
@@ -7997,7 +7998,8 @@ function setComprehensionElementType(
     elt === 'never'
   )
     return 'unknown';
-  if (isSymbol(body)) return body.symbol === variable ? elt : 'unknown';
+  if (isSymbol(body))
+    return body.symbol === variable && !isQualifiedName(body) ? elt : 'unknown';
   if (!isFunction(body)) return body.type.type;
 
   const def = ce.lookupDefinition(body.operator);
@@ -8006,6 +8008,10 @@ function setComprehensionElementType(
 
   const args: OperandDescriptor[] = [];
   for (const arg of body.ops) {
+    if (isQualifiedName(arg)) {
+      args.push(describeOperand(arg));
+      continue;
+    }
     if (isSymbol(arg) && arg.symbol === variable) {
       args.push(describeBoundElement(elt, 0));
       continue;
@@ -30131,7 +30137,7 @@ function enumerateSetComprehension(
   // duplicate elements: equal substituted bodies collapse, e.g.
   // `{k mod 2 : k ∈ 1..4}` has two elements, `{0, 1}`. Two draws (bodies
   // that are not `isMergeable()`, see `pushDistinct()`) are both kept.
-  const isIdentity = isSymbol(body) && body.symbol === variable;
+  const isIdentity = isSymbol(body, variable) && !isQualifiedName(body);
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
   for (const value of values) {
@@ -30388,7 +30394,7 @@ async function enumerateSetComprehensionAsync(
     )?.values;
   }
   if (values === undefined) return undefined;
-  const isIdentity = isSymbol(body) && body.symbol === variable;
+  const isIdentity = isSymbol(body, variable) && !isQualifiedName(body);
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
   for (const extracted of values) {

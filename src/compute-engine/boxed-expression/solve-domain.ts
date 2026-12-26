@@ -72,6 +72,7 @@ import {
 import { holdsKindValue } from './residue-class.js';
 import { congruenceResidue, solveCongruence } from './solve-congruence.js';
 import {
+  isLibraryConstant,
   isLibraryOperator,
   shadowsLibraryName,
   shadowsLibraryOperator,
@@ -4821,7 +4822,7 @@ function exponentialFactorFamilies(
   if (!exponentialNodes(factor, unknown, nodes) || nodes.length === 0)
     return undefined;
   const base = nodes[0].base;
-  const natural = sym(base) === 'ExponentialE';
+  const natural = isLibraryConstant(base, 'ExponentialE');
   if (!natural && (base.isPositive !== true || base.isEqual(1) !== false))
     return undefined;
   if (!nodes.every((n) => n.base.isSame(base))) return undefined;

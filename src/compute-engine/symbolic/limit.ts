@@ -29,6 +29,7 @@ import {
   laurentDataNear,
 } from './series.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
+import { isLibraryConstantName, withVariableRenamed } from './solver-utils.js';
 import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
 import { expand, expandAll } from '../boxed-expression/expand.js';
 import { contextAssumptions } from '../boxed-expression/constraint-subject.js';
@@ -121,6 +122,19 @@ export function symbolicLimit(
   ce: ComputeEngine,
   genericParameters = false
 ): Expression | undefined {
+  // The strategies find the variable by its name. A variable with the name of a
+  // library constant (`ExponentialE`) gets another name, because the body can
+  // hold the constant too: the base that `Exp` makes.
+  if (isLibraryConstantName(ce, x))
+    return withVariableRenamed(
+      body,
+      x,
+      (body, x) => {
+        const r = symbolicLimit(body, x, point, dir, ce, genericParameters);
+        return r?.has(x) ? undefined : r;
+      },
+      point
+    );
   const savedGeneric = allowGenericParameters;
   allowGenericParameters = genericParameters;
   // Each call has its own cache of growth comparisons: a nested call (the
@@ -559,7 +573,7 @@ export function boundedRemainderRatio(
         isNumber(u.op2) &&
         u.op2.isPositive === true &&
         u.op2.isFinite === true) ||
-        (isSymbol(u.op1, 'ExponentialE') && variable(u.op2))));
+        (isLibraryConstant(u.op1, 'ExponentialE') && variable(u.op2))));
   if (!grows) return undefined;
   if (rounded(n) && withoutOffset(n.op1).isSame(u)) return ce.One;
   if (
@@ -1961,8 +1975,7 @@ export function isEntireIn(e: Expression, x: string): boolean {
   if (!isFunction(e)) return false;
   const op = e.operator;
   if (op === 'Power') {
-    if (isSymbol(e.op1) && e.op1.symbol === 'ExponentialE')
-      return isEntireIn(e.op2, x);
+    if (isLibraryConstant(e.op1, 'ExponentialE')) return isEntireIn(e.op2, x);
     const k = e.op2;
     return (
       !k.has(x) &&
@@ -3878,7 +3891,10 @@ function realAndImaginaryParts(
     const d = partsOf(o2(e));
     return n && d && div(n, d);
   }
-  if (op === 'Exp' || (op === 'Power' && isSymbol(o1(e), 'ExponentialE'))) {
+  if (
+    op === 'Exp' ||
+    (op === 'Power' && isLibraryConstant(o1(e), 'ExponentialE'))
+  ) {
     // e^(a + ib) = e^a·cos b + i·e^a·sin b
     const p = partsOf(op === 'Exp' ? o1(e) : o2(e));
     if (!p) return undefined;
