@@ -970,6 +970,87 @@ N(map(w => floor(w * w), ${source}))`)
     ).toEqual(['List', 0.5]);
   });
 
+  // The last digits of a float can differ between the exact evaluation of an
+  // expression and its evaluation under the request, which the function reads.
+  test('a float element is equal to the same expression in the function', async () => {
+    const hash = (k: number) => ['Mod', ['Multiply', 10000, ['Sin', k]], 1];
+    const cell = (k: number) => [
+      'Square',
+      ['Subtract', 'y', ['Divide', ['Add', k, hash(k)], 4]],
+    ];
+    const cells = [2, 3, 5, 6].map(cell);
+    for (const elements of [
+      cells,
+      // The exact element is kept, and the floats are replaced
+      [...cells, ['Multiply', 100, ['Sqrt', 3]]],
+      [...cells, 'PositiveInfinity'],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.tolerance = 0;
+      const body = ['Function', ['List', ...elements], 'y'];
+      ce.box(['DefineFunction', 'd', body] as any).evaluate();
+      const d = ['d', -0.8];
+      const isMin = (w: string) => ['Equal', w, ['Min', d]];
+      const mark = (w: string) => ['Which', isMin(w), 1, 'True', 0];
+      const map = ['Map', ['Function', mark('w'), 'w'], d];
+      for (const json of [
+        // The callback of a `Map` is evaluated with the request.
+        ['Max', map],
+        // The other callbacks are evaluated exactly.
+        ['Length', ['Filter', d, ['Function', isMin('w'), 'w']]],
+        ['Reduce', d, ['Function', ['Add', 'a', mark('w')], 'a', 'w'], 0],
+        ['Max', ['Comprehension', mark('w'), ['Element', 'w', d]]],
+      ]) {
+        const expr = ce.box(json as any);
+        expect(expr.evaluate().json).toBe(1);
+        expect(expr.N().json).toBe(1);
+        const awaited = await expr.evaluateAsync({
+          numericApproximation: true,
+        });
+        expect(awaited.json).toBe(1);
+      }
+      const marks = [1, ...elements.slice(1).map(() => 0)];
+      const view = ce.box(map as any);
+      expect([...view.N().each()].map((x) => x.json)).toEqual(marks);
+      const options = { numericApproximation: true, materialization: true };
+      expect(view.evaluate(options).json).toEqual(['List', ...marks]);
+    }
+    // A view over the source, and a set, whose elements have another order
+    // under the request
+    const ce = new ComputeEngine();
+    const body = ['Function', ['List', ...cells], 'y'];
+    ce.box(['DefineFunction', 'd', body] as any).evaluate();
+    const d = ['d', -0.8];
+    const isMin = ['Equal', 'w', ['Min', d]];
+    const mark = ['Function', ['Which', isMin, 1, 'True', 0], 'w'];
+    for (const source of [
+      ['Reverse', d],
+      ['Rest', ['Reverse', d]],
+      ['Dedup', d],
+      ['Filter', d, ['Function', ['Less', 'w', 100], 'w']],
+      ['Filter', d, ['Function', isMin, 'w']],
+    ])
+      expect(ce.box(['Max', ['Map', mark, source]] as any).N().json).toBe(1);
+    ce.box([
+      'DefineFunction',
+      's',
+      ['Function', ['Set', 'y', 'Pi'], 'y'],
+    ] as any).evaluate();
+    // A predicate that is not decided keeps its elements
+    const undecided = ['Filter', d, ['Function', ['Less', 'w', 'z'], 'w']];
+    expect(ce.box(undecided as any).N().operator).toBe('Filter');
+    // A view that a call returns reads the locals of the call
+    expect(
+      value(`function g(y) { let k = 10.5; join([y / 3], map(v => v + k, [1, 2])) }
+N(map(w => 2w, g(0.5)))`)
+    ).toBe('[0.333333333333333333333,23,25]');
+    const twice = ['Function', ['Multiply', 2, 'w'], 'w'];
+    expect(ce.box(['Max', ['Map', twice, ['s', 4.5]]] as any).N().re).toBe(9);
+    expect(value('N(map(w => floor(w * w), sort([sqrt(3), 0.5])))')).toBe(
+      '[0,3]'
+    );
+  });
+
   test('a source with a value only under a numeric request', () => {
     const ce = new ComputeEngine();
     ce.declare('numeric', {

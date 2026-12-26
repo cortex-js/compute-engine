@@ -11318,7 +11318,7 @@ export class BoxedFunction
           this.operator,
           def,
           this._ops!,
-          (x) => heldSourceValue(x, options)
+          (x) => heldSourceValue(this, x, options)
         );
         if (resolved !== undefined) {
           if ('error' in resolved) return resolved.error;
@@ -13103,7 +13103,7 @@ export class BoxedFunction
           this.operator,
           def,
           this._ops!,
-          (x) => heldSourceValueAsync(x, options)
+          (x) => heldSourceValueAsync(this, x, options)
         );
         if (resolved !== undefined) {
           if ('error' in resolved) return resolved.error;
@@ -27137,6 +27137,9 @@ const ELEMENTWISE_SCOPED_OPERATORS = new Set([
 /** The operators whose value holds each operand as a part. */
 const LITERAL_OPERATORS = new Set(['Function', 'List', 'Set', 'Tuple']);
 
+/** The literals whose elements `withRequestedFloats()` reads. */
+const LITERAL_COLLECTIONS = new Set(['List', 'Set', 'Tuple']);
+
 /** Whether `def` is an operator with a handler of the host. */
 function isHostOperator(def: BoxedOperatorDefinition): boolean {
   return !def._standardLibrary && !def.isUserFunctionDefinition;
@@ -27289,20 +27292,30 @@ function heldSourceOptions(
 }
 
 /**
- * The value of `source`, a collection operand that a lazy operator holds,
- * evaluated with `heldSourceOptions()`.
+ * The value of `source`, a collection operand that the lazy operator `expr`
+ * holds, evaluated with `heldSourceOptions()`.
  *
  * An exact value that settles nothing (`needsNumericSourceValue()`) is
  * evaluated again with the request. The second evaluation is that of the
  * value, not of the source, so a call that already gave a value does not run
  * its effects again.
+ *
+ * When the callback of `expr` is evaluated with the request, the float
+ * elements of an exact value are those of the evaluation of the source with
+ * the request (`needsRequestedFloats()`, `withRequestedFloats()`).
  */
 function heldSourceValue(
+  expr: Expression,
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const request = heldSourceOptions(source, options);
   const value = source.evaluate(request);
+  if (needsRequestedFloats(expr, source, value, request, options))
+    return withRequestedFloats(
+      value,
+      source.evaluate(operandOptions(options))
+    );
   return needsNumericSourceValue(value, request, options)
     ? value.evaluate(operandOptions(options))
     : value;
@@ -27312,6 +27325,7 @@ function heldSourceValue(
  * the facets of its value are read after an `await`, so in the context of the
  * evaluation. */
 async function heldSourceValueAsync(
+  expr: Expression,
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
@@ -27320,11 +27334,230 @@ async function heldSourceValueAsync(
     heldSourceOptions(source, options)
   );
   const value = await source.evaluateAsync(request);
+  if (
+    ce.withEvaluationContext(options, () =>
+      needsRequestedFloats(expr, source, value, request, options)
+    )
+  ) {
+    const requested = await source.evaluateAsync(operandOptions(options));
+    return ce.withEvaluationContext(options, () =>
+      withRequestedFloats(value, requested)
+    );
+  }
   return ce.withEvaluationContext(options, () =>
     needsNumericSourceValue(value, request, options)
   )
     ? await value.evaluateAsync(operandOptions(options))
     : value;
+}
+
+/**
+ * Whether `value`, the value of the source `source` of `expr` evaluated with
+ * `request`, needs `withRequestedFloats()`: `request` was exact, and the
+ * value has a float element all the same, because `source` reads a float.
+ *
+ * This applies to a `Map` that is not materialized, because its callback is
+ * evaluated with the request (`lazyMapNumericApproximation()`), and to an
+ * operator with no callback (`Dedup`). The callback of `Filter`, `Reduce` or
+ * a comprehension is evaluated exactly, and so are the elements of a
+ * materialized `Map`: they must read the floats of the exact evaluation. The
+ * selection of a `Filter` has the floats of the request
+ * (`filterWithRequestedFloats()`). A source with an effect is not evaluated
+ * again.
+ */
+function needsRequestedFloats(
+  expr: Expression,
+  source: Expression,
+  value: Expression,
+  request: Partial<EvaluateOptions> | undefined,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  return (
+    (isLibraryOperator(expr, 'Map') ||
+      (isFunction(expr) && !hasCallback(expr))) &&
+    hasOtherFloats(source, value, request, options)
+  );
+}
+
+/** Whether `value`, the exact value of `source`, can have other floats than
+ * the evaluation of `source` with the numeric request of `options`. False
+ * when the result is materialized, or when `source` has an effect. */
+function hasOtherFloats(
+  source: Expression,
+  value: Expression,
+  request: Partial<EvaluateOptions> | undefined,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  return (
+    options?.numericApproximation === true &&
+    request?.numericApproximation !== true &&
+    (options.materialization ?? false) === false &&
+    value.isValid &&
+    value.isCollection &&
+    holdsFloatElement(value) &&
+    isTransitivelyPure(source)
+  );
+}
+
+/** Whether `expr` evaluates a body for its elements: an operand is a function,
+ * or the operator has a scope (`Comprehension`). */
+function hasCallback(expr: Expression & FunctionInterface): boolean {
+  return (
+    expr.operatorDefinition?.scoped === true ||
+    expr.ops.some((x) => x.type.matches('function'))
+  );
+}
+
+/**
+ * Whether `value` is a float, a literal with a float element, or a lazy view
+ * over one. The elements of a lazy `Map` are not read: its callback computes
+ * them.
+ */
+function holdsFloatElement(value: Expression): boolean {
+  if (isNumber(value)) return !value.isExact;
+  if (!isFunction(value)) return false;
+  if (value._numericStore !== undefined)
+    return (
+      value._numericStoreFloats ||
+      value._numericStore.some((x) => !Number.isInteger(x))
+    );
+  return (
+    (LITERAL_COLLECTIONS.has(value.operator) ||
+      isLibraryOperator(value, 'Filter') ||
+      isViewWithoutCallback(value)) &&
+    value.ops.some(holdsFloatElement)
+  );
+}
+
+/** Whether `value` is a lazy view that only selects or moves the elements of
+ * its operands, such as `Reverse(xs)`. */
+function isViewWithoutCallback(value: Expression & FunctionInterface): boolean {
+  return value.isLazyCollection && !hasCallback(value);
+}
+
+/**
+ * `exact`, the exact value of a source, with each float element replaced by
+ * the element of `requested`, the value of the source under the numeric
+ * request.
+ *
+ * The last digits of a float depend on the order of the operations, and an
+ * exact evaluation keeps the exact terms of a sum apart from the floats. A
+ * function that computes the same expression under the request gets the other
+ * digits: with float elements in `f(x)`, `Map(w ↦ w = Min(f(x)), f(x)).N()`
+ * would find no element equal to the minimum.
+ *
+ * The elements are paired by position. A float with no near value at its
+ * position is kept: the elements of a set can have another order.
+ */
+function withRequestedFloats(
+  exact: Expression,
+  requested: Expression
+): Expression {
+  if (isNumber(exact))
+    return !exact.isExact &&
+      isNumber(requested) &&
+      areRoundingsOfOne(exact, requested)
+      ? requested
+      : exact;
+  // The value of a `Filter` with the request is the list of its elements.
+  if (isLibraryOperator(exact, 'Filter') && isFunction(requested, 'List'))
+    return requested;
+  if (
+    !isFunction(exact) ||
+    !isFunction(requested, exact.operator) ||
+    requested.nops !== exact.nops
+  )
+    return exact;
+  const isLiteral = LITERAL_COLLECTIONS.has(exact.operator);
+  if (!isLiteral && !isViewWithoutCallback(exact)) return exact;
+  const elements = requested.ops;
+  // The other operands of a view are parameters: the count of a `Take`
+  const ops = exact.ops.map((x, i) =>
+    isLiteral || x.isCollection ? withRequestedFloats(x, elements[i]) : x
+  );
+  if (ops.every((x, i) => x === exact.ops[i])) return exact;
+  const result = exact.engine.function(exact.operator, ops);
+  // A view that a call returned reads the locals of that call.
+  shareLazyViewRecord(exact, result);
+  return result;
+}
+
+/** Whether `expr` is a `Filter` to replace by the list of its elements
+ * (`filterWithRequestedFloats()`): `value`, the exact value of its source
+ * `source`, has float elements. A predicate with an effect, or with only an
+ * asynchronous handler, is not evaluated here, nor one whose result type is not
+ * `boolean`: the walk throws at an element where it gives another value, and a
+ * reader of the first element does not reach it. The source must be a list
+ * literal: a walk of a view can run callbacks. A longer list than the
+ * iteration limit stays lazy, because its reader can stop at the first
+ * element, before a walk of the whole list reaches the limit. */
+function listsFilter(
+  expr: BoxedFunction,
+  source: Expression,
+  value: Expression,
+  settled: SettledSources | undefined,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  if (!isLibraryOperator(expr, 'Filter')) return false;
+  const verdict = functionResult(expr.op2.type.type);
+  return (
+    verdict !== undefined &&
+    isSubtype(verdict, 'boolean') &&
+    settled !== undefined &&
+    'ops' in settled &&
+    hasOtherFloats(
+      source,
+      value,
+      heldSourceOptions(source, options),
+      options
+    ) &&
+    isTransitivelyPure(expr.op2) &&
+    !hasAsyncOnlyApplication(expr.op2, true) &&
+    isFunction(value, 'List') &&
+    value.nops <= expr.engine.iterationLimit
+  );
+}
+
+/**
+ * The list of the elements that the `Filter` `expr` selects from the list
+ * `exact`, the exact value of its source, with the floats of `requested`, the
+ * value of the source under the numeric request. The predicate is evaluated
+ * exactly, so it reads the exact elements. `undefined` when the predicate is not
+ * decided for an element, or when an element is not in the source: the error of
+ * the predicate.
+ */
+function filterWithRequestedFloats(
+  expr: BoxedFunction,
+  exact: Expression,
+  requested: Expression
+): Expression | undefined {
+  const ce = expr.engine;
+  const list = withRequestedFloats(exact, requested);
+  if (!isFunction(exact) || !isFunction(list)) return undefined;
+  const walksBefore = incompleteWalkCount();
+  const selected = [...ce._fn('Filter', [exact, expr.op2]).each()];
+  if (incompleteWalkCount() !== walksBefore) {
+    takeBackIncompleteWalks(walksBefore);
+    return undefined;
+  }
+  // The walk gives the elements themselves. They are not compared by value: the
+  // predicate can select `0.5` and not `1/2`.
+  const values = list.ops;
+  const result: Expression[] = [];
+  exact.ops.forEach((x, i) => {
+    if (x === selected[result.length]) result.push(values[i]);
+  });
+  return result.length === selected.length
+    ? ce.function('List', result)
+    : undefined;
+}
+
+/** Whether `x` and `y` can be two roundings of one number. The limit is wide,
+ * because a computation can amplify a rounding (`Mod(10^4 * Sin(x), 1)`), and it
+ * does not depend on `ce.tolerance`, which can be 0. */
+function areRoundingsOfOne(x: Expression, y: Expression): boolean {
+  const limit = 1e-10 * Math.max(1, Math.abs(x.re), Math.abs(x.im));
+  return Math.abs(x.re - y.re) <= limit && Math.abs(x.im - y.im) <= limit;
 }
 
 /**
@@ -27361,12 +27594,15 @@ function resolveHeldEagerSources(
 ): SettledSources | undefined {
   const sources = heldEagerSources(expr, def, options);
   if (sources.length === 0) return undefined;
-  return settleHeldEagerSources(
-    expr,
-    sources,
-    sources.map(({ source }) => heldSourceValue(source, options)),
-    options
+  const values = sources.map(({ source }) =>
+    heldSourceValue(expr, source, options)
   );
+  const settled = settleHeldEagerSources(expr, sources, values, options);
+  const { source } = sources[0];
+  if (!listsFilter(expr, source, values[0], settled, options)) return settled;
+  const requested = source.evaluate(operandOptions(options));
+  const list = filterWithRequestedFloats(expr, values[0], requested);
+  return list ? { value: list } : settled;
 }
 
 /** `resolveHeldEagerSources` on the asynchronous evaluation route: the
@@ -27392,10 +27628,18 @@ async function resolveHeldEagerSourcesAsync(
   if (sources.length === 0) return undefined;
   const values: Expression[] = [];
   for (const { source } of sources)
-    values.push(await heldSourceValueAsync(source, options));
-  return ce.withEvaluationContext(options, () =>
-    settleHeldEagerSources(expr, sources, values, options)
-  );
+    values.push(await heldSourceValueAsync(expr, source, options));
+  const { source } = sources[0];
+  const [settled, lists] = ce.withEvaluationContext(options, () => {
+    const settled = settleHeldEagerSources(expr, sources, values, options);
+    return [settled, listsFilter(expr, source, values[0], settled, options)];
+  });
+  if (!lists) return settled;
+  const requested = await source.evaluateAsync(operandOptions(options));
+  return ce.withEvaluationContext(options, () => {
+    const list = filterWithRequestedFloats(expr, values[0], requested);
+    return list ? { value: list } : settled;
+  });
 }
 
 /**

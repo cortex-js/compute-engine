@@ -207,6 +207,22 @@ of a sequence, the power of a matrix, `Iterate`, `Scan`, `Reduce`, `Fold`,
 double in size at each step (`canFeedBack()`); a function that jumps then reads
 floats (CE-5173).
 
+A source that reads a float has float elements in its exact value too, and their
+last digits can differ from those of its evaluation with the request. A callback
+that computes the same expression, `w ↦ w = Min(f(x))` over `f(x)`, must get the
+same digits:
+
+- The callback of a `Map` that is not materialized is evaluated with the request
+  (`lazyMapNumericApproximation()`), so the source is evaluated with the request
+  too, and gives the float elements. The exact elements are kept
+  (`withRequestedFloats()`). The same applies to an operator with no callback,
+  such as `Dedup`, and to a view over the source, such as `Reverse(f(x))`.
+- The callback of `Reduce` or of a comprehension is evaluated exactly, and it
+  reads the exact value of the source as it is.
+- The predicate of `Filter` is evaluated exactly too. The value of the `Filter`
+  is then the list of the selected elements, with the floats of the request
+  (`filterWithRequestedFloats()`).
+
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot
 be a collection (the number `5`), the value of the node is the
