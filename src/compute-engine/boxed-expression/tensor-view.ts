@@ -42,6 +42,8 @@ import {
   makeTensorField,
 } from '../tensor/tensor-fields.js';
 import { makeTensor } from '../tensor/tensors.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import { isListReceivingParameter } from './function-literal.js';
 
 import {
   isFunction,
@@ -312,6 +314,75 @@ export function mayHoldList(t: Type): boolean {
   );
 }
 
+/**
+ * Whether `x` is a symbol whose value can be a list, or a call that has the
+ * value of a list when such a symbol has one: an application of an element-wise
+ * library operator (`2x`, `x + 1`), a branch of `If` or `Which`, or a row of a
+ * matrix (`x[1]`, `first(x)`). The symbol is a parameter of a function literal
+ * that may receive a list (`isListReceivingParameter()`), or it is declared with
+ * a type that admits a number and a list (`any`).
+ *
+ * The type of a parameter does not tell this: a use in the body types a
+ * parameter with no declared type as a number (`[x, y] * [5, 6]`), but a call
+ * can still give it a list. A symbol that is not declared, and is not a
+ * parameter, is a number.
+ */
+export function readsPossibleList(x: Expression): boolean {
+  // A shared operand is visited once.
+  let seen: Set<Expression> | undefined;
+  const visit = (e: Expression): boolean => {
+    if (isSymbol(e)) {
+      if (isListReceivingParameter(e.valueDefinition)) return true;
+      const t = e.type.type;
+      return t !== 'unknown' && mayHoldNumber(t) && mayHoldList(t);
+    }
+    if (!isFunction(e) || seen?.has(e)) return false;
+    if (!isLibraryOperator(e)) return false;
+    seen ??= new Set();
+    seen.add(e);
+    if (e.operatorDefinition?._mapsEveryOperand === true)
+      return e.ops.some(visit);
+    switch (e.operator) {
+      case 'If':
+        return e.ops.slice(1).some(visit);
+      case 'Which':
+        return e.ops.some((op, i) => i % 2 === 1 && visit(op));
+      case 'At':
+        return e.nops === 2 && mayHoldRows(e.op1);
+      case 'First':
+      case 'Last':
+        return mayHoldRows(e.op1);
+    }
+    return false;
+  };
+  return visit(x);
+}
+
+/** Whether `x` is a symbol whose value can be a matrix, so that an element of it
+ * can be a row: a parameter with no declared type, or a symbol whose declared
+ * type does not say that its elements are numbers. */
+function mayHoldRows(x: Expression): boolean {
+  if (!isSymbol(x) || !readsPossibleList(x)) return false;
+  if (x.valueDefinition?.inferredType === true) return true;
+  const element = collectionElementType(x.type.type);
+  return element === undefined || mayHoldList(element);
+}
+
+/** Whether the elements of the `List` literal `x` are rows or not according to
+ * the value of a symbol: `[x, y]` with `x` and `y` parameters that may receive a
+ * list, or symbols declared `any` (`readsPossibleList()`). The other elements
+ * can be rows by their type (`[x, [2, 3]]`), but not numbers. */
+function elementsMayBeRows(x: Expression): boolean {
+  if (!isFunction(x, 'List') || x._numericStore !== undefined) return false;
+  let waits = false;
+  for (const op of x.ops) {
+    if (readsPossibleList(op)) waits = true;
+    else if (!mayBeRowOfNumbers(op) || mayHoldNumber(op.type.type))
+      return false;
+  }
+  return waits;
+}
+
 /** Whether the element `x` of a list can be a row of a matrix: a `List`
  * literal, or a value whose type can hold a list of numbers or of lists. A list
  * of points or of strings is not such a row. */
@@ -458,6 +529,9 @@ export function lazyCollectionAsList(x: Expression): Expression | undefined {
  * `any`. A product of two vectors, or of a number and a matrix, answers
  * `false`: it stays the product of each entry.
  *
+ * A list whose elements can be numbers or rows (`elementsMayBeRows()`) counts
+ * as a matrix: `[x, y] * [5, 6]` is a matrix product when `x` and `y` are rows.
+ *
  * O(rank) for each factor (`candidateShape()`), so a hot dispatch site may
  * call it. A factor whose rows are not written as lists (`[v, v]`) also costs
  * one type read for each row.
@@ -504,7 +578,7 @@ export function isMatrixProductOfValues(
     const rank =
       (shape.length === 1 ? listOfLazyRowsRank(v) : undefined) ??
       shape.length - 1 + (rankFromRowTypes(innermostFirstList(v)) ?? 1);
-    if (rank >= 2) matrix = true;
+    if (rank >= 2 || elementsMayBeRows(v)) matrix = true;
     if (rank < 3) belowRank3 = true;
   }
   if (matrix && vectorSources > 0) {

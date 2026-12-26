@@ -11,9 +11,16 @@ import {
   mayBeRowOfNumbers,
   mayHoldList,
   mayHoldNumber,
+  readsPossibleList,
   structuralShape,
 } from './tensor-view.js';
-import { isFunction, isString, isSymbol, isTensor } from './type-guards.js';
+import {
+  isFunction,
+  isNumber,
+  isString,
+  isSymbol,
+  isTensor,
+} from './type-guards.js';
 
 /**
  * Tensors with a cell that applies a function of unknown result type, such as
@@ -102,7 +109,8 @@ export function hasCallCells(x: Expression): boolean {
  * Whether the `List` literal `x` has a cell, at any depth, whose type tells
  * neither that it is a number nor that it is not one: a parameter of a
  * function literal with no declared type, or a symbol declared `any` or
- * `number | list<number>`.
+ * `number | list<number>`. A parameter that may receive a list counts also when
+ * a use in the body types it as a number (`readsPossibleList()`).
  *
  * With a number in place of `x`, `[[x, 1], [2, 3]]` is a matrix, and with a
  * list it is a list of lists that is not a matrix. Its product with a matrix
@@ -116,10 +124,13 @@ export function hasCallCells(x: Expression): boolean {
  * with the matching element of the other factor is then the matrix product.
  */
 export function hasCellsOfUnknownRank(x: Expression): boolean {
-  // The type is read first: a tensor can keep its numbers in a store, and
-  // reading its operands would box each of them.
-  const tensor: boolean = isTensor(x);
-  if (tensor || !isFunction(x, 'List')) return false;
+  if (!isFunction(x, 'List')) return false;
+  // The numbers of a list with a store are not read: each would be boxed.
+  if (x._numericStore !== undefined) return false;
+  // The type of a tensor reads an undeclared symbol as a number, so only a
+  // cell that reads a possible list is a cell of unknown rank in it.
+  const isTensorType: boolean = isTensor(x);
+  if (isTensorType && !hasCell(x, readsPossibleList)) return false;
   return (
     x.ops.some(hasCellOfUnknownRank) &&
     (mayBeRegular(x.ops) ||
@@ -130,6 +141,19 @@ export function hasCellsOfUnknownRank(x: Expression): boolean {
           row.ops.some(hasCellOfUnknownRank)
       ))
   );
+}
+
+/**
+ * Whether the `List` literal `x` is a matrix or not according to the value of
+ * a symbol that a cell reads (`readsPossibleList()`): `[[2x, 1], [2, 3]]` with
+ * `x` a parameter with no declared type, or declared `any`.
+ *
+ * `2x` with `x: any` is also a call that is not typed as a number
+ * (`hasCallCells()`), but it is not one cell: a product and a power test this
+ * first, and wait for the value of `x`.
+ */
+export function rankWaitsForSymbol(x: Expression): boolean {
+  return hasCell(x, readsPossibleList) && hasCellsOfUnknownRank(x);
 }
 
 /**
@@ -165,12 +189,31 @@ export function hasRowsWithoutValue(x: Expression): boolean {
   return (waits && mayBeRegular(x.ops)) || x.ops.some(hasRowsWithoutValue);
 }
 
+/** Whether the `List` literal `x` is a matrix or not according to the value of
+ * a symbol, which is a cell (`rankWaitsForSymbol()`) or a row
+ * (`hasRowsWithoutValue()`) of it. */
+export function isListWaitingForRank(x: Expression): boolean {
+  return rankWaitsForSymbol(x) || hasRowsWithoutValue(x);
+}
+
+/** Whether the cell or the row `x` is, or holds, a cell that satisfies
+ * `test`. */
+function hasCell(x: Expression, test: (cell: Expression) => boolean): boolean {
+  if (!isFunction(x, 'List')) return test(x);
+  // The numbers of a list with a store are not read: each would be boxed.
+  return x._numericStore === undefined && x.ops.some((op) => hasCell(op, test));
+}
+
 /** Whether the cell or the row `x` is, or holds, a cell that can be a number
  * or a list. */
 function hasCellOfUnknownRank(x: Expression): boolean {
-  if (isFunction(x, 'List')) return x.ops.some(hasCellOfUnknownRank);
-  const t = x.type.type;
-  return mayHoldNumber(t) && !isSubtype(t, 'number');
+  return hasCell(x, (cell) => {
+    if (isNumber(cell)) return false;
+    const t = cell.type.type;
+    return (
+      mayHoldNumber(t) && (!isSubtype(t, 'number') || readsPossibleList(cell))
+    );
+  });
 }
 
 /** Whether the elements `ops` of a list can be the numbers of a vector, or
@@ -194,9 +237,10 @@ function mayBeRegular(ops: ReadonlyArray<Expression>): boolean {
 }
 
 /** Whether the element `x` of a list, not a `List` literal, can be a list:
- * its type is a list, is not known, or is a union with a list arm. */
+ * its type is a list, is not known, or is a union with a list arm, or it reads
+ * a symbol whose value can be a list. */
 export function mayBeRow(x: Expression): boolean {
-  return mayHoldList(x.type.type);
+  return mayHoldList(x.type.type) || readsPossibleList(x);
 }
 
 /**

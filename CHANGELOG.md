@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **The integer power of a list of parameters is the matrix power when the
+  arguments are rows** (CE-4681). `(x => [x, x]^2)([1, 2])` was `[[1,4],[1,4]]`
+  and is now `[[3,6],[3,6]]`, the value of `[[1, 2], [1, 2]]^2`. When the rows
+  make a matrix that is not square, the result is the error
+  `expected-square-matrix`. The power of rows of different lengths is still the
+  power of each entry. For the power of each entry of a matrix `m`, write
+  `map(row => row^2, m)`.
+
 - **`toString()` writes a quantity whose magnitude is not a decimal number as a
   call** (CE-4637), so that Epsil reads the same value. `quantity(sqrt(2), m)` was
   `sqrt(2) m` and `quantity(1 + pi, m)` was `(1 + pi) m`, which are errors in a
@@ -97,6 +105,17 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **`simplify()` of a function that multiplies a list of its parameters keeps the
+  matrix product** (CE-4681). The parameters can be the rows of a matrix. With
+  `f` equal to `(x, y) => [x, y] * [5, 6]`, `simplify()` of `f([7, 1], [2, 3])`
+  had the value `[[35,5],[12,18]]`; the value is now `[41,28]`, as with
+  `evaluate()`. So
+  `simplify()` keeps `(x, y) => [[5, 1], [2, 3]] * [x, y]` as written, and also
+  a product of matrices with cells computed from such a parameter. The simplified
+  function does not compile and an integral of an element of it has no closed
+  form, as without `simplify()`. Declare the parameters as numbers,
+  `(x: number, y: number) => …`, to get `[5x + y,2x + 3y]`.
 
 - **A derivative, a series or an antiderivative of a formula with a list spread in
   a call gets the value of its variable** (CE-4651). With `xs = [3, 4]` and

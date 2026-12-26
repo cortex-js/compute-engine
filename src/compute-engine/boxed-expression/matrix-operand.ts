@@ -7,6 +7,7 @@ import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isFunctionLiteralParameter } from './function-literal.js';
 import { isWildcard } from './pattern-utils.js';
+import { isListWaitingForRank } from './call-cells.js';
 
 /** An unknown source contract cannot acquire a scalar type from its use. */
 function isFixedUnknownSymbol(x: Expression): boolean {
@@ -85,11 +86,16 @@ export function mayBeMatrixPowerBase(x: Expression): boolean {
  * This is `true` when two factors or more can be a collection and one of them
  * can be a matrix: the product of a matrix and a vector is a vector, whose
  * power is element-wise. A scalar factor commutes with every factor, and the
- * product of two lists of numbers is element-wise.
+ * product of two lists of numbers is element-wise. A list of parameters that can
+ * be rows (`[x, y]`) can be a matrix, although its type is a vector
+ * (`isListWaitingForRank()`).
  */
 export function mayBeMatrixProduct(xs: ReadonlyArray<Expression>): boolean {
   const factors = xs.filter(mayBeTensorProductOperand);
-  return factors.length > 1 && factors.some(mayBeMatrixPowerBase);
+  return (
+    factors.length > 1 &&
+    factors.some((x) => mayBeMatrixPowerBase(x) || isListWaitingForRank(x))
+  );
 }
 
 /**

@@ -30,6 +30,7 @@ import {
   computeWithCallCells,
   hasCellsOfUnknownRank,
   hasRowsWithoutValue,
+  rankWaitsForSymbol,
 } from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
 import {
@@ -1650,17 +1651,30 @@ export class Product {
    * known only when `L` has a value. A term that has no finite value is kept
    * too: `0·L·ln(∞·x)` is a list of `NaN`. So is a term whose evaluation gives
    * an error (`0·L·sin(∞·x)`).
+   *
+   * A list literal is a factor here only when the product waits for the value
+   * of a symbol (`[x, y]·[5, 6]`, see `hasCellsOfUnknownRank()`). Such a list, and
+   * a product of them, is kept with its exponent: the power of a matrix that is
+   * not square is an error.
    */
   private zeroTimesLists(): Expression | undefined {
-    const lists = this.terms.map((t) => t.term).filter(isUnresolvedList);
-    if (lists.length === 0) return undefined;
     const ce = this.engine;
+    const isListTerm = (t: { term: Expression }) =>
+      isUnresolvedList(t.term) || isFunction(t.term, 'List');
+    const lists = this.terms
+      .filter(isListTerm)
+      .map((t) =>
+        !isOne(t.exponent) &&
+        (isFunction(t.term, 'List') || isFunction(t.term, 'Multiply'))
+          ? libraryFn(ce, 'Power', [t.term, ce.number(t.exponent)])
+          : t.term
+      );
+    if (lists.length === 0) return undefined;
     const coef = this.coefficient;
     const nonFinite = this.terms
       .filter(
         (t) =>
-          !isUnresolvedList(t.term) &&
-          (isNonFiniteTerm(t) || holdsErrorAtInfinity(t.term))
+          !isListTerm(t) && (isNonFiniteTerm(t) || holdsErrorAtInfinity(t.term))
       )
       .map((t) =>
         isOne(t.exponent) ? t.term : t.term.pow(ce.number(t.exponent))
@@ -5711,12 +5725,15 @@ function mulTensors(
   // not a tensor value, and the broadcast would multiply each entry by an
   // entry. Its product with a vector or a matrix is the matrix product.
   if (isMatrixProductOfValues(evaluated)) {
-    const product = computeWithCallCells(ce, evaluated, (tensors) =>
-      mulTensors(ce, tensors, numericApproximation, expand, true)
-    );
+    const product = evaluated.some(rankWaitsForSymbol)
+      ? undefined
+      : computeWithCallCells(ce, evaluated, (tensors) =>
+          mulTensors(ce, tensors, numericApproximation, expand, true)
+        );
     if (product) return product;
     // `[[x, 1], [2, 3]]` with `x` an untyped parameter is a matrix only if
     // `x` is a number: the product stays as written until `x` has a value.
+    // So does `[x, y] * [5, 6]`, a matrix product if `x` and `y` are rows.
     // So does the product of `[v, v]` with `v` a list that has no value here:
     // the broadcast would multiply each row.
     // Under `.N()`, its factors are rounded.

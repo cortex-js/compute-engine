@@ -423,6 +423,7 @@ import {
   hasCellsOfUnknownRank,
   hasRowsWithoutValue,
   mayBeRow,
+  rankWaitsForSymbol,
 } from './call-cells.js';
 import {
   candidateShape,
@@ -14904,7 +14905,9 @@ function squareMatrixPower(
       // The cells of `[[a(t), 2], [3, 1]]`, with `a` not declared, keep the
       // extents out of the type. With an absent cell, the power applies to
       // each entry, as for `[[2, Missing], [3, 1]]`.
-      const dims = callCellsShape(value);
+      const dims = rankWaitsForSymbol(value)
+        ? undefined
+        : callCellsShape(value);
       if (
         dims?.length === 2 &&
         isFunction(value) &&
