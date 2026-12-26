@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- **An integral or an equation over an element of a list is computed when a loop
+  index or a local variable gives the position of the element** (CE-4355), in a
+  list or a function that a program gives as its result.
+  `[integrate([1, r^2][i], r) for i in 1..2]` was
+  `[int(At([1,r^2], 1) dr),int(At([1,r^2], 2) dr)]` and is now `[r,1/3 * r^3]`;
+  `[solve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]` is now `[[1],[2,-2]]`.
+  Other integrals and equations that have a solution only for the value of the
+  index are computed too, such as `[integrate(1/(x^7 + k*x + 1), x) for k in 1..2]`.
+  A list of integrals that have no closed form can take about twice as long,
+  because each one is tried again with the value of the index.
+
 - **The length of a list whose elements all have the same condition does not depend
   on the condition** (CE-4785). When `c` has no value, `Length([If(1 < c, c)])` was
   `If(1 < c, 1, "Missing")` and is now 1. With `c = 0`,

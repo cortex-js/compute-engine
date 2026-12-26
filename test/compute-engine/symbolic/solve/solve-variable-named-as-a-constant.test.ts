@@ -123,7 +123,10 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
 
     test('a variable of a comprehension', () => {
       expect(run(`[solve(${v}^2 == k, ${v} in 1..5) for k in [1, 4]]`)).toBe(
-        `[Solve(${v}^2 == 1, Element(${v}, 1..5)),Solve(${v}^2 == 4, Element(${v}, 1..5))]`
+        '[[1],[2]]'
+      );
+      expect(run(`[solve(${v}^2 < k, ${v}) for k in [1, 4]]`)).toBe(
+        `[Solve(${v}^2 < 1, ${v}),Solve(${v}^2 < 4, ${v})]`
       );
     });
 

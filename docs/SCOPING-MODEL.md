@@ -900,8 +900,16 @@ again too (`foldBranches()`), so the derivative of `if r > 0 {k*sin(r)} else
 block, and a branch that can call a function of the program or of the host or
 that iterates (`callsOrIterates()`), are kept as they are, because no decided
 condition stops a recursive function or a long iteration. A
-function literal, a lazy collection, a part with an effect and a part that holds
-a calculus operator or a solver with no closed form are not evaluated again.
+function literal, a lazy collection and a part with an effect are not evaluated
+again. A calculus operator or a solver that gave no closed form while the index
+was a symbol is evaluated again with the value: the element 2 of
+`[integrate([1, r^2][i], r) for i in 1..2]` is `1/3 * r^3`. In a larger part,
+only the operators that the replacement changed are tried, not the ones that are
+in the value of the index, and the part is evaluated when one of them gives a
+value (`computesFormulas()`), because an attempt can be long. An operator in a
+branch that is not decided is kept, and so is an operator over the call of a
+function literal that was not made (`holdsLiteralCall()`), because its variable
+cannot be told from a name of the function.
 
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds

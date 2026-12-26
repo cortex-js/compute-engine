@@ -20,13 +20,20 @@ import { formulaSymbols, withValueShield } from './utils.js';
  * it is evaluated, because they are symbols of the formula: with `r = 3`, the
  * derivative `2r` stays `2r`.
  *
+ * A calculus operator or a solver that gave no closed form while the variable
+ * was a symbol can have one for its value: `Integrate(At([1, r^2], i), r)` is
+ * `r^3 / 3` once `i` is 2. It is evaluated again too. Its handler reads the
+ * values of its bounds, as in the first evaluation (`inFormulaCaller()`). A part
+ * that holds such operators is evaluated only when it helps
+ * (`computesFormulas()`).
+ *
  * A list, a tuple or a dictionary is evaluated part by part. The branches of
  * an `If` or a `Which` with a condition that is not decided are evaluated too
  * (`foldBranches()`). These parts are not evaluated again:
  * - A function literal, a quotation and a lazy collection, which run later.
  * - A part with an effect, which would happen twice.
- * - A part that holds a calculus operator or a solver that gave no closed
- *   form: a second attempt can be as long as the first one.
+ * - A part that holds a calculus operator or a solver over the call of a
+ *   function literal (`holdsLiteralCall()`).
  */
 export function foldReplacedValue(
   before: Expression,
@@ -92,8 +99,10 @@ function foldPart(
 
   if (!after.isValid || !after.isPure) return after;
   const definitions = assignedDefinitions(after);
-  if (definitions === undefined) return after;
-  const evaluate = () => foldBranches(before, after.evaluate());
+  const evaluate = () =>
+    computesFormulas(before, after)
+      ? foldBranches(before, after.evaluate())
+      : after;
   return withValueShield(
     ce,
     formulaSymbols(after),
@@ -110,6 +119,99 @@ function foldPart(
 }
 
 /**
+ * Whether to evaluate the part `after`: it holds no calculus operator and no
+ * solver, or one that the replacement changed gives a value now. Only the
+ * operators that the replacement changed are tried, because an attempt can be
+ * long: with `f(n) = { let k = n; integrate(g(k*x), x) + f(n - 1) }`, the sum
+ * holds the integrals of all the inner calls, and only one of them is new.
+ *
+ * When one gives a value, the evaluation of the part tries the others again.
+ * An operator that only the inserted value holds was tried when that value was
+ * computed: `k*cos(r)` with an integral for `k` is kept.
+ *
+ * An operator in a function literal, in a quotation or in a branch does not
+ * count, because the evaluation of the part does not run it. The function of
+ * an `EvaluateAt` is run: `EvaluateAt(r ↦ Integrate(g, r), 7)` is the integral
+ * at the value 7 of its variable.
+ */
+function computesFormulas(before: Expression, after: Expression): boolean {
+  if (!holdsFormulaOperator(after)) return true;
+  const unchanged = new Set<Expression>();
+  visitParts(before, (e) => {
+    if (isFunction(e) && isFormulaHead(e.operator)) unchanged.add(e);
+    return false;
+  });
+  if (unchanged.size === 0) return false;
+  // Also in a branch: the evaluation can select it, and nothing tells before it.
+  if (
+    visitParts(
+      after,
+      (e) => isFunction(e) && isFormulaHead(e.operator) && holdsLiteralCall(e)
+    )
+  )
+    return false;
+
+  let isDecided = false;
+  const changed: Expression[] = [];
+  const visited = new Set<Expression>();
+  const pending = [after];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (visited.has(e)) continue;
+    visited.add(e);
+    if (isDictionary(e)) pending.push(...e.values);
+    if (
+      !isFunction(e) ||
+      e.operator === 'Function' ||
+      e._numericStore !== undefined ||
+      isConstructedQuotation(e)
+    )
+      continue;
+    if (isFormulaHead(e.operator)) {
+      if (!unchanged.has(e)) changed.push(e);
+      continue;
+    }
+    if (isLibraryOperator(e, 'EvaluateAt') && isFunction(e.op1, 'Function')) {
+      pending.push(e.op1.op1, ...e.ops.slice(1));
+      continue;
+    }
+    if (!isConditional(e)) pending.push(...e.ops);
+    else if (holdsFormulaOperator(e.op1)) pending.push(e.op1);
+    else {
+      // The replacement can decide the first condition. The evaluation then
+      // runs the operands that the condition selects. It does not run the
+      // operands after a condition that is not decided.
+      const condition = e.op1.evaluate();
+      isDecided ||= isSymbol(condition, 'True') || isSymbol(condition, 'False');
+    }
+  }
+  if (isDecided) return true;
+  // The evaluation of the part is the attempt when the part is the operator.
+  if (changed[0] === after) return true;
+  return changed.some((e) => !e.evaluate().isSame(e));
+}
+
+/** Whether `expr` holds a calculus operator or a solver, at any depth. */
+function holdsFormulaOperator(expr: Expression): boolean {
+  return visitParts(expr, (e) => isFunction(e) && isFormulaHead(e.operator));
+}
+
+/**
+ * Whether `expr` holds the call of a function literal that was not made. The
+ * evaluation of a calculus operator leaves such a call in its formula when it
+ * cannot tell the variable of the operator from a name of the function: with
+ * `f = z => { let w = z; t => t*w }`, `integrate(f(x)(3), x)` stays. The
+ * replacement of the locals of the function removes the names that show it, and
+ * the integral would be `3z * x`.
+ */
+function holdsLiteralCall(expr: Expression): boolean {
+  return visitParts(
+    expr,
+    (e) => isFunction(e, 'Apply') && isFunction(e.op1, 'Function')
+  );
+}
+
+/**
  * The evaluated value `value` with the branches of each `If` and `Which` that
  * it still holds evaluated. The evaluation of a conditional whose condition is
  * not decided keeps the branches as they are: with `k = 0`, the derivative of
@@ -121,6 +223,8 @@ function foldPart(
  *   function of the program or of the host, or that iterates
  *   (`callsOrIterates()`). With no decided condition to stop it, a recursive
  *   function does not end, and a long iteration runs for nothing.
+ * - A branch that holds a calculus operator or a solver: it is computed, with
+ *   the value that its variable then has, when the condition is decided.
  * - A branch whose value is an error: the condition can exclude it.
  */
 function foldBranches(before: Expression, value: Expression): Expression {
@@ -132,6 +236,7 @@ function foldBranches(before: Expression, value: Expression): Expression {
     if (
       unchanged.has(branch) ||
       isFunction(branch, 'Block') ||
+      holdsFormulaOperator(branch) ||
       callsOrIterates(branch)
     )
       return branch;
@@ -245,13 +350,13 @@ function visitParts(
 
 /**
  * The definitions with an assigned value that the symbols of `expr` are bound
- * to, or `undefined` when `expr` holds a calculus operator or a solver.
+ * to.
  *
  * `withValueShield()` finds a definition by name, from the current scope. A
  * symbol of a formula that another function made can be bound to a global that
  * a parameter or a local of the current scope shadows.
  */
-function assignedDefinitions(expr: Expression): object[] | undefined {
+function assignedDefinitions(expr: Expression): object[] {
   const definitions = new Set<object>();
   const visited = new Set<Expression>();
   const pending = [expr];
@@ -272,10 +377,8 @@ function assignedDefinitions(expr: Expression): object[] | undefined {
       )
         definitions.add(def);
     } else if (isDictionary(e)) pending.push(...e.values);
-    else if (isFunction(e) && e._numericStore === undefined) {
-      if (isFormulaHead(e.operator)) return undefined;
+    else if (isFunction(e) && e._numericStore === undefined)
       pending.push(...e.ops);
-    }
   }
   return [...definitions];
 }
