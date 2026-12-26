@@ -859,6 +859,11 @@
   gives `6`. The result is also computed when a name in the argument is the index of
   a sum around the derivative.
 
+- **The limit at infinity of `x*(pi/2 - arctan(x))` is `1` again.** `arctan` has
+  no series about an infinite argument, so the difference with its end value was
+  left unevaluated. It is now read as `arctan(1/x)`, as are
+  `x^2*(pi/2 - arctan(x^2))` and the same forms at `-oo`.
+
 - **A map over a list of rows applies its function to a row that holds an error**
   (CE-4821). With `let l = [{a: numberFrom("bad"), b: 2}, {a: 1, b: 5}]`,
   `l |> map(x => x["b"])`, `l |> map(x => x.b)` and `l["b"]` gave `[NaN,5]` and

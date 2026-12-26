@@ -5139,7 +5139,9 @@ function constantTermAtInfinity(
   ce.pushScope();
   try {
     ce.declare(u, 'real');
-    const f = e.subs({ [x]: ce.function('Divide', [ce.One, ce.symbol(u)]) });
+    const f = reflectArctanAtInfinity(e, x, ce).subs({
+      [x]: ce.function('Divide', [ce.One, ce.symbol(u)]),
+    });
     const L = laurentData(f, u, ce.Zero, ce, 3);
     if (!L || L.v < 0) return undefined;
     if (L.v > 0) return ce.Zero;
@@ -5150,6 +5152,35 @@ function constantTermAtInfinity(
   } finally {
     ce.popScope();
   }
+}
+
+/**
+ * `e` with each `arctan(v)`, where `v → ±∞` as `x → +∞`, replaced by
+ * `±π/2 − arctan(1/v)`. The two are equal when `v` is real with the sign of
+ * its limit. `arctan` has no series about an infinite argument, and `1/v`
+ * tends to 0, where it has one: `x·(π/2 − arctan x)` becomes
+ * `x·arctan(1/x)`, which tends to 1.
+ */
+function reflectArctanAtInfinity(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): Expression {
+  if (!isFunction(e) || !e.has(x)) return e;
+  // The variable of a binder is not the variable of the limit.
+  if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
+  const ops = e.ops.map((op) => reflectArctanAtInfinity(op, x, ce));
+  const f = ops.every((op, i) => op === e.ops[i])
+    ? e
+    : ce.function(e.operator, ops);
+  if (f.operator !== 'Arctan' || ops.length !== 1) return f;
+  const v = o1(e);
+  if (!isRealWherever(v, x)) return f;
+  const l = limitAtPosInf(v, x, ce, 0);
+  if (l?.isInfinity !== true) return f;
+  if (l.isPositive !== true && l.isNegative !== true) return f;
+  const end = l.isPositive === true ? ce.Pi.div(2) : ce.Pi.div(-2);
+  return end.sub(ce.function('Arctan', [ce.One.div(o1(f))]));
 }
 
 /**
