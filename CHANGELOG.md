@@ -119,6 +119,15 @@
 
 ### Performance
 
+- **A recursive function that makes the same call to itself twice runs the call
+  once, also when an argument is a list or holds a symbol with no value**
+  (CE-4166). With
+  `function r(l, x) { if length(l) == 0 { x } else { r(rest(l), x) + g(r(rest(l), x)) } }`,
+  the time of `r([1, 2, 3], p)` doubled for each element added to the list: a list
+  of 14 elements took 34 s and takes 0.05 s. Not fixed: a function whose body
+  declares or assigns a variable (CE-5161), or that receives a function literal or a
+  dictionary, still runs each call.
+
 - **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
   `scan` take a time that is linear in its length.** It was quadratic:
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.

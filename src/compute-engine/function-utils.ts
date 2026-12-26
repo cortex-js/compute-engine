@@ -213,6 +213,7 @@ import {
   typedStatement,
 } from './boxed-expression/tuple-pattern.js';
 import {
+  isActivatedDefinition,
   callFrameBodyOf,
   chainContains,
   activationOnLinks,
@@ -312,7 +313,10 @@ import {
   presentedValueType,
 } from './boxed-expression/effects-inference.js';
 import { isTestedAtRead } from './boxed-expression/store-admission.js';
-import { effectsOf } from './boxed-expression/effects-of.js';
+import {
+  effectsOf,
+  isPureBesideUndefinedCalls,
+} from './boxed-expression/effects-of.js';
 import { readsOtherBindings } from './boxed-expression/names-read.js';
 import { isOperatorDef } from './boxed-expression/definition-guards.js';
 import { releaseKeptEagerSourceValues } from './boxed-expression/eager-source-values.js';
@@ -12066,8 +12070,9 @@ function applyFunctionValue(
  * differentiator whose rule for `sin(w)` is `cos(w) * d(w, v)` gives the
  * derivative of `sin(sin(x))`.
  *
- * A recursion that branches and carries a free symbol (`fib(n, s)`) runs every
- * application: the application memo keys on number arguments only. Ground
+ * A recursion that branches and carries a free symbol (`fib(n, s)`) runs each
+ * different application once: the outermost application shares the values of
+ * the equal ones (`SharedCalls`). Ground
  * arguments — numbers, strings, booleans, constants with a value, collections
  * and dictionaries of those, closed function literals — never throw here: a
  * recursive scanner over a literal list, or a string-building recursion,
@@ -12125,11 +12130,19 @@ function suspendApplicationCount(key: number): () => void {
 }
 
 /**
- * The structural hash of the literal of each call frame of a user-function
+ * The number of applications that a `SymbolicRecursion` declined. Whether an
+ * application declines depends on the applications that are running around it,
+ * so a value computed while this number changed is not shared
+ * (`SharedCalls`).
+ */
+let symbolicRecursionDeclines = 0;
+
+/**
+ * The literal of each call frame of a user-function
  * application, and the call frames of the applications that are re-entrant
  * with a free symbol in an argument. `symbolicRecursionTarget()` reads them.
  */
-const callFrameLiterals = new WeakMap<Scope, number>();
+const callFrameLiterals = new WeakMap<Scope, Expression>();
 const symbolicReentryFrames = new WeakSet<Scope>();
 
 /**
@@ -12148,27 +12161,214 @@ interface FrameArguments {
 const callFrameArguments = new WeakMap<Scope, FrameArguments>();
 
 /**
- * The arguments of the innermost running application of the literal whose
+ * The call frame of the innermost running application of the literal whose
  * structural hash is `literal`, in the evaluation contexts `contexts`: for a
  * recursive application, the one that makes it, directly or through other
  * functions. The frame of a hold application whose held argument is being
  * read is not one (`suspendedFramesOf()`).
  */
-function callerArguments(
+function callerFrame(
   literal: number,
   contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
-): FrameArguments | undefined {
+): Scope | undefined {
   const suspended = suspendedFramesOf(contexts);
   for (let i = contexts.length - 1; i >= 0; i -= 1) {
     const { lexicalScope, name } = contexts[i];
     if (
       name === 'call' &&
-      callFrameLiterals.get(lexicalScope) === literal &&
+      callFrameLiterals.get(lexicalScope)?.hash === literal &&
       suspended?.has(lexicalScope) !== true
     )
-      return callFrameArguments.get(lexicalScope);
+      return lexicalScope;
   }
   return undefined;
+}
+
+/**
+ * The values of the recursive applications of a function literal, during one
+ * outermost application of it. A body that makes the same call to itself
+ * twice, such as `r(rest(l), x) + g(r(rest(l), x))`, then runs once for each
+ * different call, not twice as often at each level.
+ *
+ * The application memo (`IComputeEngine._applicationMemo`) keeps values for
+ * the life of the engine, for arguments that are numbers and a body that is
+ * pure. This one serves the other recursive applications: the arguments can be
+ * lists and expressions with symbols that have no value
+ * (`isShareableArgument()`), and the body can call functions with no
+ * definition (`isPureBesideUndefinedCalls()`). The record is valid under the
+ * same conditions as a record of the application memo.
+ *
+ * The first recursive application makes the record and puts it on the call
+ * frame of its caller; each recursive application puts it on its own call
+ * frame. The end of the application removes it from the frame.
+ */
+interface SharedCalls {
+  worldVersion: number;
+  objectStoreEpoch: number;
+  /** `undefined` when the applications of the literal are not shared: its
+   * body is not pure, or its dependencies cannot be recorded. */
+  deps: MemoDeps | undefined;
+  /** The applications, by the hash of their arguments. */
+  results: Map<number, SharedCall[]>;
+  count: number;
+}
+
+interface SharedCall {
+  /** The conditions of the evaluation, other than the arguments. */
+  readonly request: string;
+  readonly args: ReadonlyArray<Expression>;
+  readonly value: Expression;
+}
+
+const callFrameSharedCalls = new WeakMap<Scope, SharedCalls>();
+
+/** Record in `shared` the state that the values of the applications of
+ * `literal` depend on, and drop the values computed in another state. */
+function resetSharedCalls(shared: SharedCalls, literal: Expression): void {
+  const ce = literal.engine;
+  shared.worldVersion = ce._worldVersion;
+  shared.objectStoreEpoch = ce._objectStoreEpoch;
+  shared.deps =
+    isFunction(literal) && isPureBesideUndefinedCalls(literal.op1)
+      ? snapshotMemoDeps(literal, {
+          dictionaryValues: true,
+          rawStatements: true,
+        })
+      : undefined;
+  shared.results.clear();
+  shared.count = 0;
+}
+
+/** Can the values of the applications of `literal` be read from `shared` and
+ * added to it now? Drops the values that are no longer valid. */
+function refreshSharedCalls(shared: SharedCalls, literal: Expression): boolean {
+  const ce = literal.engine;
+  if (
+    shared.worldVersion !== ce._worldVersion ||
+    shared.objectStoreEpoch !== ce._objectStoreEpoch ||
+    (shared.deps !== undefined && !memoDepsStillValid(literal, shared.deps))
+  )
+    resetSharedCalls(shared, literal);
+  return shared.deps !== undefined;
+}
+
+/**
+ * The record of the shared applications of `literal` for a recursive
+ * application that the application with the call frame `caller` makes.
+ * `undefined` when the caller applies another literal with the same structure,
+ * which can read other variables.
+ */
+function sharedCallsFrom(
+  caller: Scope,
+  literal: Expression
+): SharedCalls | undefined {
+  if (callFrameLiterals.get(caller) !== literal) return undefined;
+  let shared = callFrameSharedCalls.get(caller);
+  if (shared === undefined) {
+    shared = {
+      worldVersion: -1,
+      objectStoreEpoch: -1,
+      deps: undefined,
+      results: new Map(),
+      count: 0,
+    };
+    callFrameSharedCalls.set(caller, shared);
+  }
+  return shared;
+}
+
+/**
+ * Does `arg` have the same value each time it is an argument during one
+ * outermost application? It is data, or an expression whose symbols are
+ * constants, library functions or names with no value. A function literal, a
+ * scoped expression, a call of a user function and a symbol with a value can
+ * read a variable that changes from one application to the next. An object is
+ * mutable. A dictionary is not shared, because `sameArguments()` does not see
+ * the order of its entries, which `keys()` gives.
+ *
+ * The caller tests the effects of the argument: the body evaluates an argument
+ * of a `hold` parameter at each read, and `random()` has another value then.
+ */
+function isShareableArgument(
+  arg: Expression,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (isNumber(arg) || isString(arg)) return true;
+  if (isObjectOrArray(arg)) return false;
+  if (visited.has(arg)) return true;
+  visited.add(arg);
+  const visit = (e: Expression) => isShareableArgument(e, visited);
+  const appliesUserFunction = (e: Expression) => {
+    const def = e.operatorDefinition as
+      | { _lambdaLiteral?: Expression; _multiClauseFunction?: object }
+      | undefined;
+    return (
+      def?._lambdaLiteral !== undefined ||
+      def?._multiClauseFunction !== undefined
+    );
+  };
+  if (isSymbol(arg)) {
+    const def = arg.valueDefinition;
+    if (def?.isConstant) return !isActivatedDefinition(def);
+    return arg.value === undefined && !appliesUserFunction(arg);
+  }
+  if (!isFunction(arg)) return false;
+  if (arg._isLiteralData()) return true;
+  return (
+    arg.localScope === undefined &&
+    arg.operator !== 'Function' &&
+    arg.valueDefinition?.value === undefined &&
+    lazyViewActivationOf(arg) === undefined &&
+    !appliesUserFunction(arg) &&
+    arg.ops.every(visit)
+  );
+}
+
+/**
+ * Are `a` and `b` the same arguments? `isSame()` alone is not enough: the
+ * exact `1/2` and the float `0.5` are the same number, but not the same
+ * argument. The digest alone is not either: it reads a symbol by its name.
+ *
+ * A slice is compared as it is, not as the list of its elements: a body can
+ * tell `Rest([1, 2])` from `[2]` (`head(u)`, or a pattern).
+ */
+function sameArguments(
+  a: ReadonlyArray<Expression>,
+  b: ReadonlyArray<Expression>
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (x, i) => x === b[i] || (x.digest === b[i].digest && x.isSame(b[i]))
+    )
+  );
+}
+
+function argumentsHash(args: ReadonlyArray<Expression>): number {
+  return args.reduce((h, arg) => (Math.imul(h, 31) + arg.hash) | 0, 0);
+}
+
+function readSharedCall(
+  shared: SharedCalls,
+  request: string,
+  args: ReadonlyArray<Expression>
+): Expression | undefined {
+  return shared.results
+    .get(argumentsHash(args))
+    ?.find((call) => call.request === request && sameArguments(call.args, args))
+    ?.value;
+}
+
+function storeSharedCall(shared: SharedCalls, call: SharedCall): void {
+  if (shared.count >= MAX_APPLICATION_MEMO_RESULTS) {
+    shared.results.clear();
+    shared.count = 0;
+  }
+  const hash = argumentsHash(call.args);
+  const sameHash = shared.results.get(hash);
+  if (sameHash === undefined) shared.results.set(hash, [call]);
+  else sameHash.push(call);
+  shared.count += 1;
 }
 
 /**
@@ -12194,7 +12394,7 @@ function symbolicRecursionTarget(
   // longer runs. A literal with no running application is never a target.
   const literals = contexts.map((c) => {
     if (c.name !== 'call') return undefined;
-    const k = callFrameLiterals.get(c.lexicalScope);
+    const k = callFrameLiterals.get(c.lexicalScope)?.hash;
     if (k === undefined) return undefined;
     return (activeApplications.get(k) ?? 0) > 0 ||
       awaitedApplicationCount.has(k)
@@ -12781,10 +12981,9 @@ function hasOperands(
  * A recursion where one position gives a proper part at each call ends, and
  * the size of the first argument at that position bounds its depth. Its value
  * can still be large: a body that makes the same recursive call twice, such as
- * `r(rest(l), x) + sin(r(rest(l), x))`, doubles it at each level, and doubles
- * the time too, because the application memo accepts number arguments only. The
- * workaround in a program is to make the call once: `let q = r(rest(l), x)`,
- * then `q + sin(q)`.
+ * `r(rest(l), x) + sin(r(rest(l), x))`, doubles its written form at each level.
+ * The two values are one shared expression, and the call runs once
+ * (`SharedCalls`).
  *
  * The arguments are compared as lists (`sliceAsList()`), and also as they are:
  * an operand of a held `Rest([p, q])` is `[p, q]`, which is not a part of
@@ -12863,8 +13062,10 @@ function guardSymbolicRecursion(
       if (!enclosed && isThenable(result))
         return (result as unknown as Promise<Expression | undefined>).catch(
           (e: unknown) => {
-            if (e instanceof SymbolicRecursion && e.literal === key)
+            if (e instanceof SymbolicRecursion && e.literal === key) {
+              symbolicRecursionDeclines += 1;
               return undefined;
+            }
             throw e;
           }
         ) as unknown as Expression;
@@ -12875,8 +13076,10 @@ function guardSymbolicRecursion(
         e.literal === key &&
         depth === 0 &&
         !enclosed
-      )
+      ) {
+        symbolicRecursionDeclines += 1;
         return undefined;
+      }
       throw e;
     } finally {
       if (depth === 0) activeApplications.delete(key);
@@ -16387,19 +16590,74 @@ function makeLambda(
     // (`insideAwaitedApplication`). Such an application that reaches the
     // recursion limit, a recursion with no base case (`u(x) := u(x)` with
     // `u(y)`), declines the same way: it gives no value.
+    const reentrant =
+      (activeApplications.get(fnExpr.hash) ?? 0) > 1 ||
+      insideAwaitedApplication(
+        fnExpr.hash,
+        options?._contextStack ?? ce._evalContextStack
+      );
     const symbolicReentry =
-      ((activeApplications.get(fnExpr.hash) ?? 0) > 1 ||
-        insideAwaitedApplication(
-          fnExpr.hash,
-          options?._contextStack ?? ce._evalContextStack
-        )) &&
-      evaluatedArgs.some((a) => containsFreeSymbol(a));
+      reentrant && evaluatedArgs.some((a) => containsFreeSymbol(a));
+    // The frame of the application that makes this one, read before the
+    // frame of this one is pushed, and its arguments.
+    const caller = reentrant
+      ? callerFrame(fnExpr.hash, options?._contextStack ?? ce._evalContextStack)
+      : undefined;
+    const callerArgs =
+      symbolicReentry && caller !== undefined
+        ? callFrameArguments.get(caller)
+        : undefined;
     // The signal of a decline, for the outermost application that
     // `symbolicRecursionTarget()` gives. `contexts` are the enclosing
     // contexts of this application.
     const symbolicRecursion = (
       contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
     ) => new SymbolicRecursion(symbolicRecursionTarget(fnExpr.hash, contexts));
+    const abandons = (value: Expression): boolean =>
+      symbolicReentry &&
+      containsFreeSymbol(value) &&
+      !isPartOfArgument(value, evaluatedArgs) &&
+      !walksDownArgument(evaluatedArgs, callerArgs);
+
+    // The value of an equal recursive application, when the application memo
+    // does not serve this one (see `SharedCalls`). The test of the value is
+    // made again, because it reads the arguments of the caller.
+    const shared =
+      caller !== undefined &&
+      memoKey === undefined &&
+      iterationStatements === undefined &&
+      debugStatementHook === undefined &&
+      debugStatementResultHook === undefined &&
+      !cacheOff('appmemo') &&
+      !staticViewDiverges(ce)
+        ? sharedCallsFrom(caller, fnExpr)
+        : undefined;
+    const sharedRequest =
+      shared !== undefined &&
+      refreshSharedCalls(shared, fnExpr) &&
+      evaluatedArgs.every(
+        (a) => isShareableArgument(a) && isPureBesideUndefinedCalls(a)
+      ) &&
+      writtenSources?.some(
+        (s, i) => s !== undefined && !isSameWritten(s, evaluatedArgs[i])
+      ) !== true
+        ? [
+            numeric ? 'N' : 'E',
+            precisionKey,
+            asyncOnly ? 'A' : '',
+            ce._factsHidden() ? 'H' : '',
+            payloadKey(),
+            JSON.stringify(options?.holdArguments ?? false),
+          ].join('|')
+        : undefined;
+    if (shared !== undefined && sharedRequest !== undefined) {
+      const hit = readSharedCall(shared, sharedRequest, evaluatedArgs);
+      if (hit !== undefined) {
+        if (abandons(hit)) throw symbolicRecursion(ce._evalContextStack);
+        return readCachedNumericTuple(hit);
+      }
+    }
+    const declinesBefore = symbolicRecursionDeclines;
 
     // A list-producing recursion can run one ordinary call frame per step.
     // Analyze current bindings and effects here, after argument validation,
@@ -16450,15 +16708,8 @@ function makeLambda(
     // (`holdsFrameSince`).
     const firstFrameSerial = nextCallFrameSerial;
     addCallFrame(freshScope);
-    // The arguments of the application that makes this one, read before the
-    // frame of this one is pushed.
-    const callerArgs = symbolicReentry
-      ? callerArguments(
-          fnExpr.hash,
-          options?._contextStack ?? ce._evalContextStack
-        )
-      : undefined;
-    callFrameLiterals.set(freshScope, fnExpr.hash);
+    callFrameLiterals.set(freshScope, fnExpr);
+    if (shared !== undefined) callFrameSharedCalls.set(freshScope, shared);
     if (symbolicReentry) symbolicReentryFrames.add(freshScope);
     // No frame reads this scope until it is pushed (`pending-call-scopes.ts`).
     notePendingCallScope(freshScope);
@@ -16703,6 +16954,7 @@ function makeLambda(
     const cleanup = (): void => {
       releaseHeldArguments?.forEach((release) => release());
       callFrameArguments.delete(freshScope);
+      callFrameSharedCalls.delete(freshScope);
       ce.popScope();
       exitAppliedBodyScope(bodyScope);
     };
@@ -16756,13 +17008,24 @@ function makeLambda(
         }
       }
       const value = bodyResultValue(result);
+      if (abandons(value)) throw symbolicRecursion(ce._evalContextStack);
+      // The conditions are those of the application memo above.
       if (
-        symbolicReentry &&
-        containsFreeSymbol(value) &&
-        !isPartOfArgument(value, evaluatedArgs) &&
-        !walksDownArgument(evaluatedArgs, callerArgs)
+        store &&
+        shared !== undefined &&
+        sharedRequest !== undefined &&
+        result.isValid &&
+        symbolicRecursionDeclines === declinesBefore &&
+        guard.movedOnly('lazyValueProvisional', 'reentrantSignature') &&
+        !holdsFrameSince(result, firstFrameSerial) &&
+        !staticViewDiverges(ce) &&
+        refreshSharedCalls(shared, fnExpr)
       )
-        throw symbolicRecursion(ce._evalContextStack);
+        storeSharedCall(shared, {
+          request: sharedRequest,
+          args: evaluatedArgs,
+          value: numeric ? cacheNumericTuple(value) : value,
+        });
       return value;
     };
 
@@ -16774,7 +17037,12 @@ function makeLambda(
       // dependencies of the literal are snapshotted now, and the store is
       // skipped when one of them, or a world stamp, moved during the wait.
       const depsBefore =
-        memoKey === undefined ? undefined : snapshotMemoDeps(fnExpr);
+        memoKey === undefined && sharedRequest === undefined
+          ? undefined
+          : snapshotMemoDeps(fnExpr, {
+              dictionaryValues: memoKey === undefined,
+              rawStatements: memoKey === undefined,
+            });
       const worldBefore = ce._worldVersion;
       const epochBefore = ce._objectStoreEpoch;
       const answer = awaitBodyStatements(

@@ -388,21 +388,168 @@ count`)
     );
   });
 
-  test(
-    'the cost of a branching recursion that carries a free symbol',
-    () => {
-      // The application memo keys on number arguments only, so each
-      // application of `fib(n, p)` runs its body: about 2·fib(n)
-      // applications. Measured on 2026-12-05 (Windows box, one process):
-      // n = 20 about 1 s, n = 25 about 7.5 s, n = 30 about 78 s to 98 s.
-      // Before CE-2062 the call declined at the first recursive application.
-      // The standard run uses n = 20, so that it stays short; a run with
-      // `CE_PERF=1` also runs n = 30.
-      const src = (n: number) =>
-        `function fib(n, s) { if n < 2 { 1 } else { fib(n - 1, s) + fib(n - 2, s) } }\nfib(${n}, p)`;
-      expect(run(src(20))).toBe('10946');
-      if (process.env.CE_PERF === '1') expect(run(src(30))).toBe('1346269');
-    },
-    process.env.CE_PERF === '1' ? 600_000 : undefined
-  );
+  test('the cost of a branching recursion that carries a free symbol', () => {
+    // Equal recursive applications share one value during the outermost
+    // one (CE-4166), so the body runs once for each different `n`, not
+    // about 2·fib(n) times.
+    const src = (n: number) =>
+      `function fib(n, s) { if n < 2 { 1 } else { fib(n - 1, s) + fib(n - 2, s) } }\nfib(${n}, p)`;
+    expect(run(src(20))).toBe('10946');
+    expect(run(src(30))).toBe('1346269');
+  });
+});
+
+describe('equal recursive calls run once during an outermost call (CE-4166)', () => {
+  const R =
+    'function r(l, x) { if length(l) == 0 { x } else { r(rest(l), x) + g(r(rest(l), x)) } }\n';
+  const list = (n: number) =>
+    `[${Array.from({ length: n }, (_, i) => i + 1).join(', ')}]`;
+
+  /** The value of `src`, and how many times it calls `tick`, a pure host
+   * function that gives its argument. */
+  function counted(src: string): { value: any; calls: () => number } {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '(number) -> number',
+      pure: true,
+      evaluate: ([n]) => {
+        calls += 1;
+        return n;
+      },
+    });
+    return {
+      value: (executeEpsil(ce, src) as any).value,
+      calls: () => calls,
+    };
+  }
+
+  // The body of `R`, with a call of `tick` in each application.
+  const COUNTED =
+    'function r(l, x) { if tick(length(l)) == 0 { x } else { r(rest(l), x) + g(r(rest(l), x)) } }\n';
+
+  test('the program of the issue', () => {
+    // `[1..12]` is a list with one element, a range.
+    expect(run(R + 'r([1..12], p)')).toBe('p + g(p)');
+    // The same program over a list of 12 elements, written two ways. The
+    // value is a sum of 13 terms, `p` and `g` of the value of each level.
+    for (const l of [list(12), '[...1..12]'])
+      for (const x of ['p', '5']) {
+        const { value } = counted(R + `r(${l}, ${x})`);
+        expect(value.operator).toBe('Add');
+        expect(value.nops).toBe(13);
+      }
+  });
+
+  test.each([
+    ['a symbol with no value', 'p'],
+    ['a number', '5'],
+  ])('the body runs once for each different call: %s', (_, x) => {
+    const { value, calls } = counted(COUNTED + `r(${list(12)}, ${x})`);
+    expect(value.nops).toBe(13);
+    expect(calls()).toBe(13);
+  });
+
+  test('number arguments, with a function that has no definition', () => {
+    const { value, calls } = counted(
+      'function r(n) { if tick(n) == 0 { 1 } else { r(n - 1) + g(r(n - 1)) } }\nr(12)'
+    );
+    expect(value.nops).toBe(13);
+    expect(calls()).toBe(13);
+  });
+
+  test('a mutual recursion', () => {
+    const { calls } = counted(
+      'function r(l, x) { if tick(length(l)) == 0 { x } else { s(l, x) + g(s(l, x)) } }\n' +
+        `function s(l, x) { r(rest(l), x) }\nr(${list(12)}, p)`
+    );
+    expect(calls()).toBe(13);
+  });
+
+  test('the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, R);
+    const value = await ce
+      .box(['r', ['List', ...Array.from({ length: 12 }, (_, i) => i)], 'p'])
+      .evaluateAsync();
+    expect((value as any).nops).toBe(13);
+  });
+
+  test('the values are not kept after the outermost call', () => {
+    const { value, calls } = counted(
+      COUNTED + `[r(${list(3)}, p), r(${list(3)}, p)]`
+    );
+    expect(value.nops).toBe(2);
+    expect(calls()).toBe(8);
+  });
+
+  test('a later value of a name is read', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, R);
+    const call = ce.box(['r', ['List', 1, 2], 'p']);
+    expect(call.evaluate().toString()).toBe('p + g(p) + g(p + g(p))');
+    ce.assign('p', 2);
+    expect(call.evaluate().toString()).toBe('2 + g(2) + g(2 + g(2))');
+  });
+
+  test.each([
+    [
+      'an exact number and a float with the same value',
+      'function f(l, v) { if length(l) == 0 { v } else { [f(rest(l), 1/2), f(rest(l), 0.5)] } }\nf([a], 1)',
+      '[1/2,0.5]',
+    ],
+    [
+      'a list and a slice with the same elements',
+      'function f(n, v) { if n == 0 { head(v) } else { [f(n - 1, rest([1, 2])), f(n - 1, [2]), f(n - 1, most([2, 3]))] } }\nf(1, [1])',
+      '["Rest","List","Most"]',
+    ],
+    [
+      'two different functions',
+      'function f(l, h) { if length(l) == 0 { h(1) } else { [f(rest(l), w => w + first(l)), f(rest(l), w => w * first(l))] } }\nf([3, 5], w => w)',
+      '[[6,5],[6,5]]',
+    ],
+    [
+      'two dictionaries with their entries in another order',
+      'function f(n, d) { if n == 0 { keys(d) } else { [f(n - 1, {a: 1, b: 2}), f(n - 1, {b: 2, a: 1})] } }\nf(1, {a: 1})',
+      '[["a","b"],["b","a"]]',
+    ],
+    [
+      'two different names',
+      'function f(l, x) { if length(l) == 0 { x } else { [f(rest(l), p), f(rest(l), q)] } }\nf([1], p)',
+      '[p,q]',
+    ],
+  ])('different calls do not share a value: %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  test('a held argument with an effect is evaluated in each call', () => {
+    const ce = new ComputeEngine();
+    let draws = 0;
+    ce.declare('draw', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number((draws += 1)),
+    });
+    const { value } = executeEpsil(
+      ce,
+      'function f(l, hold e) { if length(l) == 0 { e } else { [f(rest(l), e), f(rest(l), e)] } }\nf([1], draw())'
+    ) as any;
+    expect(value.toString()).toBe('[1,2]');
+  });
+
+  test('a body that draws a random number runs for each call', () => {
+    const ce = new ComputeEngine();
+    let draws = 0;
+    ce.declare('draw', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number((draws += 1)),
+    });
+    executeEpsil(
+      ce,
+      'function f(l, x) { if length(l) == 0 { draw() } else { [f(rest(l), x), f(rest(l), x)] } }'
+    );
+    ce.box(['f', ['List', 1, 2], 'p']).evaluate();
+    expect(draws).toBe(4);
+  });
 });

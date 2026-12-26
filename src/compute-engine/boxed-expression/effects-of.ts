@@ -48,6 +48,7 @@ import type {
 
 import {
   isDictionary,
+  isFreeCallHead,
   isFreeName,
   isFunction,
   isNumber,
@@ -406,6 +407,66 @@ export function effectsOf(expr: Expression): ComputedEffects {
   return typeof expr._effectsOf === 'function'
     ? expr._effectsOf()
     : applicationEffects(expr);
+}
+
+/**
+ * Is the evaluation of `expr` pure when a call of a function that has no
+ * definition (`isFreeCallHead()`) counts as pure? {@link effectsOf} gives such
+ * a call the effect `any`, because a later definition can have any effect.
+ * But while the function has no definition, the evaluation of the call only
+ * evaluates its operands. A caller that keeps a value on this answer must
+ * drop the value when one of these functions gets a definition.
+ *
+ * The body of each user function that `expr` applies is read too. Every other
+ * node whose own effects are not pure makes the answer `false`, and so does a
+ * quotation or a release of one.
+ */
+export function isPureBesideUndefinedCalls(
+  expr: Expression,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (isPureComputedEffects(effectsOf(expr))) return true;
+  // A node that is being visited (a recursive function) adds no effect of its
+  // own to those that its first visit finds.
+  if (visited.has(expr)) return true;
+  visited.add(expr);
+  const visit = (e: Expression) => isPureBesideUndefinedCalls(e, visited);
+  // Building a function literal is pure: its body is read where the literal
+  // can be applied.
+  const applies = (e: Expression) =>
+    isPureComputedEffects(latentEffectsOf(e)) ||
+    (isFunction(e, 'Function') && visit(e.op1));
+
+  if (isDictionary(expr)) return expr.values.every(visit);
+  if (!isFunction(expr)) return false;
+
+  const def = operatorDefinitionOf(expr);
+  if (def === undefined)
+    return (
+      isFreeCallHead(expr) &&
+      nodeDefinition(expr, expr.operator) === undefined &&
+      expr.ops.every(visit)
+    );
+  if (def.holdClass === 'quote' || def.holdClass === 'release') return false;
+
+  const { _lambdaLiteral: literal, _multiClauseFunction: multiClause } =
+    def as {
+      _lambdaLiteral?: Expression;
+      _multiClauseFunction?: {
+        clauses?: ReadonlyArray<{ literal: Expression }>;
+      };
+    };
+  const literals =
+    literal !== undefined
+      ? [literal]
+      : (multiClause?.clauses ?? []).map((clause) => clause.literal);
+  const own =
+    literals.length > 0
+      ? literals.every((x) => isFunction(x, 'Function') && visit(x.op1))
+      : isPureComputedEffects(
+          mutationEffects(expr, ownEffects(expr.engine, expr.ops, def))
+        );
+  return own && expr.ops.every((op) => visit(op) && applies(op));
 }
 
 /**
