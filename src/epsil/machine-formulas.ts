@@ -1,5 +1,4 @@
 import type { rewritePlan } from './machine-rewrite.js';
-import { symbolicRules } from './machine-symbolic-rules.js';
 import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
 import { recurrencePlans } from './machine-recurrences.js';
@@ -52,12 +51,11 @@ type Formula = Expression | Formula[];
 export type Slice = number | { kernel: number } | Slice[];
 
 export function planFormulas(
-  candidates: Node[],
   statements: Node[],
   facts: KernelFacts,
   layouts: PointLayouts,
   engine: Expression['engine'],
-  rewrite: ReturnType<typeof rewritePlan>
+  { points: candidates, rewrite }: ReturnType<typeof rewritePlan>
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
@@ -73,7 +71,7 @@ export function planFormulas(
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
   const result = {
-    rewrite,
+    rewrite: rewrite && { ...rewrite, points: candidates },
     materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
     slices,
@@ -85,30 +83,19 @@ export function planFormulas(
     prepared,
     captures,
   };
-  if (result.rewrite) return result;
+  // A whole-model plan can erase formulas and replace their bindings with
+  // kernels. When syntax is observable, numericalSlice samples each point
+  // independently and leaves all bindings intact.
+  if (rewrite) return result;
   const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
   const variables: number[] = [];
-  const live = symbolicRules(facts);
   const signatures = new Map<Node, number[]>();
-  for (const n of candidates) {
-    if (op(n) !== 'ReplaceAll' || recurrences.points.has(n)) continue;
-    const [target, rules, ...more] = operands(n);
-    if (
-      (more.length > 0 && op(rules) === 'List') ||
-      !target ||
-      operands(target).length !== 1 ||
-      op(target) !== 'Evaluate' ||
-      !rules
-    )
-      throw new UnsupportedProgram(n);
-    // Inline views can still be lazy when Core applies a rule. A stored
-    // collection has already evaluated the callback in its lexical scope.
-    const subject = op(operands(target)[0]);
-    if (subject === 'Map' || subject === 'Comprehension')
-      throw new UnsupportedProgram(target);
-    if (!more.length && op(rules) === 'Comprehension') {
+  for (const [n, pairs] of candidates) {
+    if (recurrences.points.has(n)) continue;
+    const [target, rules] = operands(n);
+    if (op(rules) === 'Comprehension') {
       const input = operands(target)[0];
       const plan = indexedRules(n, input, rules, facts, records);
       indexed.set(n, plan);
@@ -123,16 +110,9 @@ export function planFormulas(
       replacements.set(n, [input]);
       continue;
     }
-    const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
-    if (live.register(n, pairs)) continue;
     const names = pairs.map((pair) => {
       const [name] = operands(pair);
-      if (
-        op(pair) !== 'Rule' ||
-        operands(pair).length !== 2 ||
-        !symbol(name) ||
-        bindings[id(name)]?.kind !== 'unresolved'
-      )
+      if (bindings[id(name)]?.kind !== 'unresolved')
         throw new UnsupportedProgram(pair);
       return id(name);
     });
@@ -145,7 +125,6 @@ export function planFormulas(
       ...pairs.map((p) => operands(p)[1]),
     ]);
   }
-  live.verify();
   records.verify();
   const ruleVariables = new Set(variables);
   // Definite integrals can close a table without any ReplaceAll.
@@ -224,7 +203,6 @@ export function planFormulas(
     new Set([...derivatives.values()].map(({ other }) => other)),
     replacements,
     signatures,
-    live,
     layouts
   );
   result.materialized = materialized;

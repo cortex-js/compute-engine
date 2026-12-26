@@ -296,7 +296,12 @@ export function symbolicProvider(
     }
     return visit(x);
   }
-  const expressions = expressionService(ce, box, handle);
+  const expressions = expressionService(
+    ce,
+    box,
+    (v) => handle(v, 1),
+    (v) => handle(v, bounded(totalDegree(v)))
+  );
   function name(k: string) {
     return handle(ce.symbol(k), 0);
   }
@@ -371,34 +376,11 @@ export function symbolicProvider(
     return roots.ops.map((x) => number(x.N()));
   }
 
-  function rule(key: unknown, value: unknown) {
-    return handle(
-      ce.function('Rule', [box(key), box(value)]).evaluate(),
-      boundOf(value)
-    );
-  }
-  function pattern(data: Parameters<typeof ce.box>[0]) {
-    return handle(ce.box(data, { form: 'raw' }).evaluate(), 1);
-  }
-  function replace(closed: boolean, target: unknown, ...rules: unknown[]) {
-    const args = rules.flat().map(box);
-    const answer = ce.function('ReplaceAll', [box(target), ...args]).evaluate();
-    const convert = (v: Expression) =>
-      closed
-        ? number(v.N())
-        : result(v, bounded(Math.max(boundOf(target), totalDegree(v))), true);
-    return isFunction(answer, 'List')
-      ? answer.ops.map(convert)
-      : convert(answer);
-  }
   return {
     ...expressions,
     exit,
     variables,
     solve,
-    rule,
-    pattern,
-    replace,
     apply,
     substitute,
     name,

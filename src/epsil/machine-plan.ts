@@ -634,7 +634,7 @@ export function verifyMachinePlan(
   const uses: [Node, number][] = [];
   const propositions = new Set<number>();
   let symbolic = false;
-  const replacements: Node[] = [];
+  let hasReplacement = false;
   const syntax = new Map<Node, Node>();
   const fanout = new Map<Node, [Node, Node][]>();
   const selectors = new Set<Node>();
@@ -752,7 +752,7 @@ export function verifyMachinePlan(
       )
         standard.set(n, name);
     }
-    if (head === 'ReplaceAll') replacements.push(n);
+    if (head === 'ReplaceAll') hasReplacement = true;
     // Keep just the sites that can observe syntax, with their lexical
     // owners. Check direct held calls after collecting all references.
     if (
@@ -887,7 +887,7 @@ export function verifyMachinePlan(
   // parallel expression is outside the lexical scope of WithRandomSeed.
   if (parallel && seeded)
     fail(parallel, 'Parallel random frames are unavailable.');
-  const needsShapes = hasSolver || replacements.length > 0;
+  const needsShapes = hasSolver || hasReplacement;
   const declarations = new Map<number, KernelShape>();
   function collectionAnnotation(annotation: string) {
     // A method's Self or a local type parameter may only resolve inside
@@ -1443,12 +1443,17 @@ export function verifyMachinePlan(
     kernels,
     analytic: planDerivatives(kernels, layouts),
     formulas: planFormulas(
-      replacements,
       statements,
       kernels,
       layouts,
       program.engine,
-      rewritePlan(syntax, statements.at(-1)!, kernels, sites.scalar)
+      rewritePlan(
+        syntax,
+        statements.at(-1)!,
+        kernels,
+        sites.scalar,
+        program.engine
+      )
     ),
     layouts,
     erased,

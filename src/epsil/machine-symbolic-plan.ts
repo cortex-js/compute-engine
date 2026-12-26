@@ -1,5 +1,4 @@
 import type { PointLayouts } from './machine-point.js';
-import type { symbolicRules } from './machine-symbolic-rules.js';
 import type { Expression } from '../compute-engine.js';
 import {
   symbolicService,
@@ -17,6 +16,12 @@ import { initializer } from './machine-facts.js';
 import { type KernelFacts } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
+export function symbolicOperation(engine: Expression['engine'], head: string) {
+  const binding = engine.lookupDefinition(head);
+  if (binding && 'operator' in binding && binding.operator)
+    return symbolicService(binding.operator);
+}
+
 // Follow free coordinates through lexical bindings and direct calls.
 // A call reached through a formal can also have numerical callers. Its
 // arithmetic sites therefore keep their ordinary numerical implementation.
@@ -26,15 +31,12 @@ export function symbolicPlan(
   prepared: ReadonlySet<Node>,
   replacements: ReadonlyMap<Node, Node[]>,
   signatures: ReadonlyMap<Node, number[]>,
-  live: ReturnType<typeof symbolicRules>,
   layouts: PointLayouts
 ) {
   const { id, op, parents, bindings, immutable, references } = facts;
   function service(node: Node) {
     if (!operator(node) || !facts.library(node)) return;
-    const binding = engine.lookupDefinition(operator(node));
-    if (binding && 'operator' in binding && binding.operator)
-      return symbolicService(binding.operator);
+    return symbolicOperation(engine, operator(node));
   }
   function literal(n: Node) {
     if (op(n) === 'Negate' && operands(n).length === 1) {
@@ -57,8 +59,7 @@ export function symbolicPlan(
     Node,
     { input: Node; variable: number; rhs: Node }
   >();
-  const residual = new Set<Node>();
-  let structural = live.calls.size > 0;
+  let structural = false;
   for (const node of references.keys()) {
     const args = operands(node);
     const mode = service(node);
@@ -216,13 +217,8 @@ export function symbolicPlan(
     }
     for (const x of facts.matched(variable)) {
       const parent = parents.get(x);
-      if (parent && op(parent) === 'Rule' && operands(parent)[0] === x) {
-        if (live.consumers.has(parent)) {
-          variables.add(x);
-          needed = true;
-        }
+      if (parent && op(parent) === 'Rule' && operands(parent)[0] === x)
         continue;
-      }
       if (parent && equations.has(parent) && operands(parent)[1] === x)
         continue;
       let p: Node | undefined = x;
@@ -361,15 +357,6 @@ export function symbolicPlan(
       }
       let nonPolynomial = false;
       switch (head) {
-        case 'Rule': {
-          const uses = live.consumers.get(p) ?? reject(p);
-          needed = true;
-          for (const use of uses) {
-            residual.add(use);
-            follow(use, flow);
-          }
-          continue;
-        }
         case 'Evaluate': {
           const call = parents.get(p) ?? reject(p);
           if (member && !vector) reject(p);
@@ -380,25 +367,6 @@ export function symbolicPlan(
               reject(solver);
             needed = true;
             operations.add(solver);
-            continue;
-          }
-          if (live.consumers.has(call)) {
-            needed = true;
-            continue;
-          }
-          const pairs = live.calls.get(call);
-          if (pairs) {
-            needed = true;
-            const matches = (pair: Node) =>
-              live.key(pair, frame.call) === coordinate(variable);
-            if (
-              !(live.alternatives.has(call)
-                ? pairs.every(matches)
-                : pairs.some(matches))
-            ) {
-              residual.add(call);
-              follow(call, flow);
-            }
             continue;
           }
           const contract = service(call);
@@ -861,10 +829,7 @@ export function symbolicPlan(
       // The IR has its own proofs for binders, identities and tables.
     }
   }
-  if (!coordinates.size) {
-    if (live.calls.size) reject(live.calls.keys().next().value!);
-    return;
-  }
+  if (!coordinates.size) return;
   // Iteration visits newly added dependencies too. A rule is one
   // operation, even when its variables arrive along separate paths.
   for (const variable of coordinates.keys()) {
@@ -961,10 +926,6 @@ export function symbolicPlan(
         return { id: coordinate(id(node)), kind: 'variable' } as const;
       const eq = equations.get(node);
       if (eq && sites.has(node)) return { kind: 'equation', ...eq } as const;
-      if (live.calls.has(node))
-        return { kind: 'replace', closed: !residual.has(node) } as const;
-      if (live.consumers.has(node))
-        return { kind: 'rule', quoted: live.quoted.has(node) } as const;
       const rule = substitutions.get(node);
       if (rule) return { ...rule, kind: 'substitute' } as const;
       if (

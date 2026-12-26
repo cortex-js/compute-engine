@@ -814,20 +814,6 @@ export function lowerMachineProgram(
           read(operation.rhs) +
           ')'
         );
-      if (operation.kind === 'rule' || operation.kind === 'replace') {
-        const args = operands(node);
-        if (operation.kind === 'rule' && operation.quoted)
-          return provider + '.pattern(' + JSON.stringify(node) + ')';
-        const first =
-          operator(args[0]) === 'Evaluate' ? operands(args[0])[0] : args[0];
-        const fn =
-          operation.kind === 'rule'
-            ? '.rule('
-            : '.replace(' + operation.closed + ',';
-        return (
-          provider + fn + [first, ...args.slice(1)].map(read).join(',') + ')'
-        );
-      }
       if (operation.kind === 'structure') {
         const args = operands(node);
         if (head === 'Same') {
