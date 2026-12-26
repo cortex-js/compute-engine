@@ -9541,11 +9541,16 @@ export class BoxedFunction
       }
 
       // Return an empty generator if no iterator is defined. A declined
-      // evaluation of a collection with a count has elements that cannot be
-      // computed now (`declinedWithElements()`), so the walk misses them.
+      // evaluation of a collection has elements that cannot be computed now,
+      // unless its count is known to be 0 (`declinedWithElements()`), so the
+      // walk misses them. The miss is recorded at the first pull: `Join` and
+      // `Zip` open the walks of all their operands before the first element,
+      // and `Take(Join([1, 2], v), 2)` pulls no element of `v`.
       if (!iter) {
-        if (declinedWithElements(this, 1)) noteIncompleteWalk();
-        return (function* () {})();
+        const missed = declinedWithElements(this, 1);
+        return (function* () {
+          if (missed) noteIncompleteWalk();
+        })();
       }
     }
 
@@ -10070,8 +10075,9 @@ export class BoxedFunction
       (isFunction(evaluated) &&
         evaluated.operatorDefinition?.collection?.at === undefined)
     ) {
-      // A declined evaluation at a position inside the count has an element
-      // that cannot be computed now (`declinedWithElements()`).
+      // A declined evaluation at a position inside the count, or with no
+      // known count, has an element that cannot be computed now
+      // (`declinedWithElements()`).
       if (declinedWithElements(this, Math.abs(index))) noteIncompleteWalk();
       return undefined;
     }
@@ -25205,9 +25211,14 @@ function zipLiftingUnindexed(
  * `[1, ...linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1])]` was listed as
  * `[1]`.
  *
- * The count of an arithmetic broadcast comes from its operands (`2P` for a
- * point `P` with no value has the count 2) and does not tell that elements
- * were missed, so it is not read.
+ * The count of an arithmetic broadcast whose result is not a collection (`2P`
+ * for a point `P` with no value has the count 2) does not tell that elements
+ * were missed, so it is not read. The count of `2 * Sort([x, 2])`, a list, is.
+ *
+ * An application of a collection type with no known count can have an
+ * element at every position: `D(Take([x, y], 2), x)` stays unevaluated and
+ * has the type `list<number>`. Without this, `[...D(Take([x, y], 2), x), 1]`
+ * was listed as `[1]`.
  */
 function declinedWithElements(expr: BoxedFunction, position: number): boolean {
   if (position < 1) return false;
@@ -25216,9 +25227,11 @@ function declinedWithElements(expr: BoxedFunction, position: number): boolean {
   // A count that is not a safe integer is a `bigint`, and finite.
   let count: number | bigint | undefined;
   if (def.elementCount !== undefined) count = expr.count;
-  else if (def._mapsEveryOperand !== true) count = expr.staticShape?.count;
+  else if (def._mapsEveryOperand !== true || expr.type.matches('collection'))
+    count = expr.staticShape?.count;
+  if (count === undefined) return expr.type.matches('collection');
   if (typeof count === 'bigint') return BigInt(position) <= count;
-  return count !== undefined && Number.isFinite(count) && position <= count;
+  return Number.isFinite(count) && position <= count;
 }
 
 /** The rows of the cells of a broadcast. `next()` answers `undefined` when the

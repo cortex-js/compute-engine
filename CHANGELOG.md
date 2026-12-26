@@ -106,6 +106,15 @@
 
 ### Resolved Issues
 
+- **A list joined from a derivative that stays unevaluated keeps the elements of
+  the derivative** (CE-4711). `[...D(take([x, y], 2), x), 1]` was `[1]`, and now
+  stays unevaluated, as `D(take([x, y], 2), x)` does. With `g` declared
+  `(number) -> list<number>` and no value yet, `take(D(g(x), x), 2)` and
+  `zip(D(g(x), x), [1, 2])` were `[]` and now stay unevaluated too. The same
+  holds for each call of a library function that stays unevaluated and gives a
+  list whose length is not known, and for arithmetic with such a call:
+  `[...(2 * sort([x, 2])), 1]` was `[1]` and now stays unevaluated.
+
 - **A product of two calls of a host function keeps its order when the function
   can give a matrix for a number** (CE-4709). With `f` declared
   `(broadcastable<real>) -> any`, `f(1)` the matrix `[[1, 2], [3, 4]]` and `f(2)`
