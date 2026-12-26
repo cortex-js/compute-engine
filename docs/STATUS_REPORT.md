@@ -1,6 +1,6 @@
 # Internal Architecture Status
 
-Last updated: 2026-12-24.
+Last updated: 2026-12-26.
 
 This report records the internal and architectural history that remains useful
 after an implementation initiative is complete. It is not a user-facing
@@ -35,6 +35,20 @@ Storage preserves constructed syntax and captures active reads in deferred
 quotations. Numerical callbacks retain their stored-formula lookup.
 See the [operand model](OPERAND-EVALUATION-MODEL.md) and
 [scoping model](SCOPING-MODEL.md#quotation-storage).
+
+### The variable and the bounds of an integral — complete
+
+In December 2026 the canonical form of `Integrate` started to write the variable in
+each limit, and the bounds started to be evaluated once, before a method of
+integration is chosen. Before, each reader of an integral written without its
+variable found the variable again, and ten places evaluated a bound, with different
+rules about the names that they hid (CE-4008, CE-4091, CE-4381, CE-4383, CE-4802).
+Keeping `Nothing` in the MathJSON and the name inside only was considered and not
+done: each reader of the MathJSON would still need the rule. `Integrate(f)` with no
+limit, `NIntegrate`, `Limit`, `NLimit`, `ND`, `D` and `Series` keep their own rule
+for a variable that is not written. The rules are in
+[SCOPING-MODEL.md](SCOPING-MODEL.md), and `integral-variables-and-bounds.test.ts`
+has the table of integrands, limits and bounds.
 
 ### One check of the effects that a function states — complete
 
