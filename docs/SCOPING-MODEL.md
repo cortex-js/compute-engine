@@ -371,6 +371,20 @@ the body holds itself keeps its own binding: with
 scope of the body leaves such a name out, because library code makes symbols by
 name.
 
+When a value with such a call leaves another call, the values of the parameters are
+put in it. With `g(p) = [dd(k*p, k) for k in 1..2]`, `g(k*t)` cannot hold
+`dd(k*(k*t), k)`: the index and the `k` of the argument would be one name. So a
+parameter whose value has the name of a variable of the call becomes an argument
+of a literal around the call, `((p, k) => dd(k*p, k))(k*t, k_1)`, where `k_1` is the
+index (`withParametersOfBindCalls()`, `function-utils.ts`). The body of `dd` then reads
+`p` as it does during the call: `D` reads the formula in its variable, and with
+`hold same(e, bind v) = e`, the `k` of `k*t` is the one of the caller. The same
+applies to a parameter in an argument of a `hold` function
+(`inlineFrameLocals()`, same file). `Apply` evaluates the argument again, so the call
+stays as written when a held argument has an effect, when the value names the
+variable of a calculus operator around the call, and when the parameter is in an
+operand that `expand` or `Latex` keeps as written.
+
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-5131 (a derivative in a list with a function that reads a name of the caller
 with the spelling of its variable), CE-5133 (the same name in a function that
@@ -400,7 +414,12 @@ operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-5111
 place of the variable), CE-5137 (a derivative in an applied literal in a list, of a
 function that reads the caller's names), CE-5139 (the same function in an applied
 literal in a derivative), CE-5143 (an argument of a literal around a list that has the
-name of an outer variable).
+name of an outer variable), CE-5175 (a call of a function with a `bind` parameter in
+the argument of another one that adds over the same variable), CE-5177 (a local
+variable in the argument of a function with a `bind` parameter), CE-5179 (a list
+argument in a limit of a call of such a function), CE-5181 (an argument of such a
+function with a name that has a value), CE-5183 (a parameter in the operand of
+`expand` in the argument of such a function).
 
 ## Macros
 

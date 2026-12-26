@@ -134,6 +134,17 @@
 
 ### Resolved Issues
 
+- **A function with a `bind` parameter, called in a list or in a returned function,
+  gives the same value as during the call when an argument of the function around it
+  has the name of the variable** (CE-4244). With `hold dd(e, bind v) = D(e, v)` and
+  `function g(p) { [dd(k*p, k) + p for k in 1..2] }`, `g(k*t)` was
+  `[2k * t, 2k * t]` and is now `[k * t + 2t, k * t + 4t]`, as with `D` in place of
+  `dd`. With `dd(k*k*p, k)`, the value had a name that the program did not write,
+  `"k_2"`, and is now `[k * t + 3t, k * t + 12t]`. Not fixed: a call of such a
+  function in the argument of another one that adds or multiplies over the same
+  variable (CE-5175), a name of the argument that has a value (CE-5181), and a
+  parameter in the operand of `expand` (CE-5183).
+
 - **Under `N()`, a function mapped over a computed list reads the exact elements
   of the list** (CE-4177), so a function that jumps gives the value it has without
   `N()`. `N(map(w => floor(w * w), dedup([sqrt(2), sqrt(3), sqrt(5)])))` was

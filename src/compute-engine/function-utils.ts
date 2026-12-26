@@ -8099,11 +8099,18 @@ function bindingKeyedSubs(
     return false;
   });
   if (substituted.length === 0) return expr;
-  const numerical = openedNumericalOperands(expr, substituted, kept);
-  if (numerical !== undefined) expr = numerical.opened;
   const { visitSymbol, visitApplication, symbolValue, applicationValue } =
     parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
+  expr = withParametersOfBindCalls(
+    expr,
+    symbolValue,
+    applicationValue,
+    binds,
+    kept
+  );
+  const numerical = openedNumericalOperands(expr, substituted, kept);
+  if (numerical !== undefined) expr = numerical.opened;
   const stateOf = calculusStateOf(expr);
   // Only combine points created by this substitution. A point already in
   // the formula can have a different binding for the same variable name.
@@ -9471,8 +9478,12 @@ function captureAvoidingBinderVisitor(
     for (const name of bound) if (capturesIn(name)) names.push(name);
     if (names.length === 0) return undefined;
     used ??= namesIn([expr, ...subs.map(([, , value]) => value)]);
-    if (!isLibraryOperator(node, 'Integrate'))
-      return renameBoundVariables(node, names, used);
+    if (!isLibraryOperator(node, 'Integrate')) {
+      const renamed = renameBoundVariables(node, names, used);
+      return renamed && callBoundNames(node).length > 0
+        ? atWrittenPoint(node, renamed)
+        : renamed;
+    }
     // The differential and the parameter of the integrand denote the
     // same variable. Give them the same fresh name before descending.
     const chosen = new Map<string, string>();
@@ -10999,16 +11010,20 @@ export function renamedApartFromCalls(
   return atWrittenPoint(closed, renamed);
 }
 
-/** `renamed`, a copy of the calculus node `node` with another name for its
- * variable, taken at the name that `node` has (`atCapturingPoint()`). */
+/** `renamed`, a copy of the calculus node `node`, or of the call `node` of a
+ * function with `bind` parameters, with another name for its variable, taken at
+ * the name that `node` has (`atCapturingPoint()`). */
 function atWrittenPoint(node: Expression, renamed: Expression): Expression {
-  const before = [...(pointVariableNames(node) ?? [])];
-  const after = [...(pointVariableNames(renamed) ?? [])];
+  const before = valueVariableNames(node);
+  const after = valueVariableNames(renamed);
+  const ce = node.engine;
+  // An `i` that nothing binds around a call is not the variable of the call.
+  const isPoint = (name: string) =>
+    callBoundNames(node).length === 0 || isSymbol(ce.symbol(name), name);
   const moved = before.flatMap((name, i) =>
-    after[i] === undefined || after[i] === name ? [] : [i]
+    after[i] === undefined || after[i] === name || !isPoint(name) ? [] : [i]
   );
   if (moved.length === 0) return renamed;
-  const ce = node.engine;
   return atPoint(
     renamed,
     moved.map((i) => after[i]),
@@ -11044,32 +11059,283 @@ export function atPoint(
   points: readonly Expression[],
   from?: Scope
 ): Expression {
+  return node.engine.function('EvaluateAt', [
+    literalAround(node, names, from),
+    points.length === 1 ? points[0] : node.engine.function('Tuple', points),
+  ]);
+}
+
+/** The function literal of the parameters `names` whose body is `node`, for
+ * `atPoint()`, which describes `from`. */
+function literalAround(
+  node: Expression,
+  names: readonly string[],
+  from?: Scope
+): Expression {
   const ce = node.engine;
   const make = () =>
-    ce.function('Function', [node, ...names.map((name) => ce.symbol(name))]);
+    // A parameter can be named `i`, which `ce.symbol()` reads as a number.
+    ce.function('Function', [node, ...names.map((name) => ({ sym: name }))]);
   // Made in `from`, the literal keeps the scopes between the renamed binder and
   // the node: the local `j` of `do { let j = 3; D(k*j*p, k) + p }`.
   let literal = from ? ce._inScope(scopeReadBy(node, from), make) : make();
   const block = isFunction(literal, 'Function') ? literal.op1 : undefined;
   const scope = block?.localScope;
   if (from && scope && isFunction(literal) && isFunction(block)) {
-    const copy =
-      isFunction(node) && node.localScope?.parent === from
+    // The boxing of the literal can bind a parameter in a copy of `node`.
+    const copy = (op: Expression) =>
+      op === node && isFunction(node) && node.localScope?.parent === from
         ? calculusNodeIn(node, scope)
-        : rerootScopes(node, scope, new Map(), undefined, from);
-    const body = ce._fn(
-      'Block',
-      block.ops.map((op) => (op === node ? copy : op)),
-      { scope, metadata: { sourceOffsets: block.sourceOffsets } }
-    );
+        : rerootScopes(op, scope, new Map(), undefined, from);
+    const body = ce._fn('Block', block.ops.map(copy), {
+      scope,
+      metadata: { sourceOffsets: block.sourceOffsets },
+    });
     literal = ce._fn('Function', [body, ...literal.ops.slice(1)]);
     resolveFunctionLiteralTypes(literal);
     markFunctionLiteralCaptures(body);
   }
-  return ce.function('EvaluateAt', [
-    literal,
-    points.length === 1 ? points[0] : ce.function('Tuple', points),
+  return literal;
+}
+
+/** The names of the arguments at the `bind` parameters of `call`, when it is a
+ * call of a function with `bind` parameters. */
+function callBoundNames(call: Expression): readonly string[] {
+  if (!isFunction(call)) return NO_CALL_NAMES;
+  let def = call.operatorDefinition;
+  if (def === undefined && !call.isCanonical) {
+    const known = call.engine.lookupDefinition(call.operator);
+    if (known !== undefined && 'operator' in known) def = known.operator;
+  }
+  if (
+    def?.operands === undefined ||
+    (def as { _isMultiClause?: boolean })._isMultiClause !== true
+  )
+    return NO_CALL_NAMES;
+  const roles = def.operandRoles(call.ops);
+  return call.ops.flatMap((op, i) =>
+    roles?.[i] === 'bound' && isSymbol(op) ? [op.symbol] : []
+  );
+}
+
+const NO_CALL_NAMES: readonly string[] = [];
+
+/** The variables that the value of `node` can be a function of, although `node`
+ * binds them: those of a calculus node (`pointVariableNames()`) or of a call of a
+ * function with `bind` parameters (`callBoundNames()`). */
+function valueVariableNames(node: Expression): readonly string[] {
+  const calculus = pointVariableNames(node);
+  return calculus ? [...calculus] : callBoundNames(node);
+}
+
+/** Whether an operand that the call `call` of a function with `bind` parameters
+ * holds reads a name of `names` in the operand of an operator that keeps it as written
+ * (`Expand(p*x)`), where a parameter of the function around the call cannot be
+ * read (`heldUnreadCallerLocal()`), or in a `Latex`, which shows its operand. */
+function readsUnbound(
+  call: Expression & FunctionInterface,
+  names: ReadonlySet<string>
+): boolean {
+  const ce = call.engine;
+  const around = call.localScope?.parent ?? undefined;
+  const bind = () => bindHeldOperands(ce, call, undefined);
+  const bound = around ? ce._inScope(around, bind) : bind();
+  const reads = (e: Expression): boolean => {
+    for (const name of namesIn([e])) if (names.has(name)) return true;
+    return false;
+  };
+  if (!isFunction(bound)) return false;
+  const roles = call.operatorDefinition?.operandRoles(call.ops);
+  return bound.ops.some((op, i) => {
+    // `withArguments()` puts the other operands outside the literal.
+    if (roles?.[i] === 'value' || roles?.[i] === 'bound') return false;
+    if (heldUnreadNodes(op).some(({ node }) => reads(node))) return true;
+    let found = false;
+    eachNodeOnce(op, (e) => {
+      if (!found && isLibraryOperator(e, 'Latex')) found = reads(e);
+    });
+    return found;
+  });
+}
+
+/** The call `call` of a function with `bind` parameters as the application of a
+ * literal of the parameters `names` to the names themselves, for
+ * `withParametersOfBindCalls()`. */
+function withArguments(
+  call: Expression & FunctionInterface,
+  names: readonly string[]
+): Expression {
+  const ce = call.engine;
+  const around = call.localScope?.parent ?? undefined;
+  const inScope = <T>(f: () => T): T => (around ? ce._inScope(around, f) : f());
+  // An `i` that nothing binds around the call is the imaginary unit there. The
+  // call binds it, so it is no parameter of the literal.
+  const args: Expression[] = inScope(() =>
+    names.map((name) => ce.symbol(name))
+  ).filter((x, i) => isSymbol(x, names[i]));
+  const parameters = args.map((x) => (isSymbol(x) ? x.symbol : ''));
+  const lifted: string[] = [];
+  const values: Expression[] = [];
+  const roles = call.operatorDefinition?.operandRoles(call.ops);
+  const used = namesIn([call]);
+  let i = 1;
+  // All of them, in the order written and before the names: an operand can assign
+  // a value to the variable of the call.
+  const ops = call.ops.map((op, k) => {
+    if (roles?.[k] !== 'value') return op;
+    while (used.has(`a_${i}`)) i += 1;
+    const name = `a_${i}`;
+    used.add(name);
+    lifted.push(name);
+    values.push(op);
+    return ce.symbol(name);
+  });
+  const body =
+    values.length === 0
+      ? call
+      : ce._fn(call.operator, ops, { scope: call.localScope });
+  return ce.function('Apply', [
+    literalAround(body, [...lifted, ...parameters], around),
+    ...values,
+    ...args,
   ]);
+}
+
+/** Call `visit` once for each function node of `expr`, itself included. */
+function eachNodeOnce(
+  expr: Expression,
+  visit: (node: Expression) => void
+): void {
+  const seen = new Set<Expression>();
+  const walk = (e: Expression): void => {
+    if (seen.has(e)) return;
+    seen.add(e);
+    if (isDictionary(e)) e.values.forEach(walk);
+    if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
+      return;
+    visit(e);
+    e.ops.forEach(walk);
+  };
+  walk(expr);
+}
+
+/**
+ * `expr`, in which a rewrite puts values in place of names, where each call of a
+ * function with `bind` parameters that reads a parameter receives it as an
+ * argument, when the value of the parameter has the name of a variable of the call.
+ * `valueOf` gives the value of a symbol that is a parameter to replace, and
+ * `callValueOf` the function value of the operator of a call.
+ *
+ * With `hold dd(e, bind v) = D(e, v)`, the `dd(k*p, k)` of
+ * `[dd(k*p, k) for k in 1..2]` becomes `((p, k) => dd(k*p, k))(p, k)`. The
+ * substitution then replaces the last `p` only, and an index `k` around the call
+ * can get another name. The body of `dd` reads the parameter `p` as it does during
+ * the call: a calculus operator reads the formula in its variable, and in any other
+ * place the `k` of `k*t` is the one of the caller. With the value written in the
+ * operand of `dd`, the two names could not be told apart.
+ *
+ * An operand that `dd` does not hold is evaluated around the call, where its names
+ * are not the variables of the call, so it is an argument of the literal too.
+ *
+ * A call stays as written where the literal would give another value: the value of
+ * a `hold` parameter has an effect, or a value reads the variable of a calculus operator
+ * around the call, which has a number as its value when a `Limit` is computed, or
+ * the call reads the parameter where a literal cannot give it (`readsUnbound()`).
+ */
+function withParametersOfBindCalls(
+  expr: Expression,
+  valueOf: (
+    sym: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ) => Expression | undefined,
+  callValueOf: (
+    app: Expression,
+    shadowed: ReadonlySet<string> | undefined
+  ) => Expression | undefined,
+  binds?: (node: Expression, names: readonly string[]) => readonly string[],
+  kept?: ReadonlySet<Expression>
+): Expression {
+  const calls = new Map<Expression, readonly string[]>();
+  const calculus = new Map<Expression, readonly string[]>();
+  eachNodeOnce(expr, (e) => {
+    const names = callBoundNames(e);
+    if (names.length > 0) calls.set(e, names);
+    const variables = calculusVariablesOf(e);
+    if (variables && variables.length > 0) calculus.set(e, variables);
+  });
+  if (calls.size === 0) return expr;
+  // The variables of the calculus operators around each call.
+  const around = new Map<Expression, Set<string>>();
+  for (const [node, names] of calculus)
+    eachNodeOnce(node, (e) => {
+      if (!calls.has(e)) return;
+      const known = around.get(e) ?? new Set<string>();
+      for (const name of names) known.add(name);
+      around.set(e, known);
+    });
+  const options = { setBuilders: true, capture: true };
+  return rewriteWithBinders(
+    expr,
+    (sym) => sym,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node, shadowed) => {
+      const own = calls.get(node);
+      if (own === undefined || !isFunction(node) || !node.isCanonical)
+        return undefined;
+      if (kept?.has(node)) return undefined;
+      // The variables of the call and of the calls in it.
+      const variables = new Set(own);
+      const read = new Set<string>();
+      let keepsWritten = false;
+      eachNodeOnce(node, (e) => {
+        for (const name of calls.get(e) ?? []) variables.add(name);
+      });
+      const note = (
+        name: string,
+        value: Expression | undefined,
+        held: boolean
+      ) => {
+        if (value === undefined || own.includes(name)) return;
+        for (const x of freeNamesOf(value)) {
+          if (!variables.has(x)) continue;
+          read.add(name);
+          // The argument of the literal is evaluated each time the literal is
+          // applied. The value of a parameter that is not held is evaluated
+          // already, and has no effect left.
+          if (around.get(node)?.has(x) || (held && !value.isPure))
+            keepsWritten = true;
+        }
+      };
+      rewriteWithBinders(
+        node,
+        (sym, here) => {
+          const value = valueOf(sym, here);
+          const held = value !== undefined && isHeldParameter(sym, value);
+          note(sym.symbol, value, held);
+          return sym;
+        },
+        shadowed,
+        false,
+        undefined,
+        (app, _ops, here) => {
+          note(app.operator, callValueOf(app, here), false);
+          return undefined;
+        },
+        undefined,
+        binds,
+        // The formula of a calculus operator below `node` is not an active read.
+        { setBuilders: true }
+      );
+      if (read.size === 0 || keepsWritten || readsUnbound(node, read))
+        return undefined;
+      return withArguments(node, [...new Set([...read, ...own])]);
+    },
+    binds,
+    options
+  );
 }
 
 /**
@@ -11545,7 +11811,7 @@ function renameBoundVariables(
       // variable as written, so a node that waits for one keeps its variable
       // and is taken at the renamed index (`atPoint()`).
       (node, shadowed) => {
-        const point = [...(pointVariableNames(node) ?? [])].filter(
+        const point = valueVariableNames(node).filter(
           (name) =>
             targets.has(name) && shadowed?.has(name) !== true && inScope(name)
         );
@@ -11560,8 +11826,8 @@ function renameBoundVariables(
         const renamed = renameBoundVariables(node, point, used, chosen);
         if (renamed === undefined) throw new UnavoidableCapture();
         const result = renameIntegrandParameters(renamed, point, used, chosen);
-        const left = pointVariableNames(result);
-        if (point.some((name) => left?.has(name) === true))
+        const left = valueVariableNames(result);
+        if (point.some((name) => left.includes(name)))
           throw new UnavoidableCapture();
         return result;
       },
@@ -13971,8 +14237,22 @@ function inlineFrameLocals(
     }
   }
   const closed = new Set<Expression>();
+  const parameterValue = (
+    name: string,
+    own: BoxedValueDefinition | undefined,
+    shadowed: ReadonlySet<string> | undefined
+  ) =>
+    isFunctionLiteralParameter(own)
+      ? frameValue(name, own, shadowed)
+      : undefined;
   return rewriteWithBinders(
-    expr,
+    withParametersOfBindCalls(
+      expr,
+      (sym, shadowed) =>
+        parameterValue(sym.symbol, sym.valueDefinition, shadowed),
+      (app, shadowed) =>
+        parameterValue(app.operator, app.valueDefinition, shadowed)
+    ),
     (sym, shadowed) =>
       frameValue(sym.symbol, sym.valueDefinition, shadowed) ?? sym,
     undefined,

@@ -3564,3 +3564,171 @@ describe('CE-4779: the variable of a derivative in a list is the parameter of a 
     expect(value!.toString()).toBe('[20t,40t]');
   });
 });
+
+describe('CE-4244: a call of a function with a bind parameter in a value that leaves a call', () => {
+  const HOLD = [
+    'hold dd(e, bind v) = D(e, v)',
+    'hold same(e, bind v) = e',
+    'hold twice(e, bind v) = D(e, v) + D(e*v, v)',
+    'hold total(e, bind i, n) = sum(e, (i, 1, n))',
+    'hold lim(e, bind v, a) = limit(e, v, a)',
+    'hold integ(e, bind v) = integrate(e, v)',
+    'hold both(e, bind u, bind v) = D(e, u) + D(e, v)',
+    'times(hold e, bind v, n) = n*D(e, v)',
+  ].join('\n');
+
+  test('the witness', () => {
+    const program = (body: string) =>
+      `hold dd(e, bind v) = D(e, v)\nfunction g(p) { ${body} }\ng(k*t)`;
+    expect(run(program('[dd(k*p, k) + p for k in 1..2]'))).toBe(
+      '[k * t + 2t,k * t + 4t]'
+    );
+    expect(run(program('[dd(k*k*p, k) + p for k in 1..2]'))).toBe(
+      '[k * t + 3t,k * t + 12t]'
+    );
+    expect(run(program('sum(dd(k*p, k) + p, (k, 1, 2))'))).toBe('2k * t + 6t');
+  });
+
+  // The value of a list that the call returns, and the one of a list that the
+  // body computes during the call.
+  test.each([
+    ['dd(k*p, k)', 'k*t', '[2t,4t]'],
+    ['dd(k*p, k)', '[k, t]', '[[2,t],[4,t]]'],
+    ['dd(k*u*p, u) + p', 'u*t', '[3t * u,5t * u]'],
+    ['dd(k*u*p, u) + p', 'k*u', '[3k * u,5k * u]'],
+    ['do { let j = 3; dd(k*j*p, k) + p }', 'k*j', '[j * k + 6j,j * k + 12j]'],
+    // The parameter outside a calculus operator is a name of the caller.
+    ['same(k*p, k)', 'k*t', '[k * t,2k * t]'],
+    ['same(k, k) + p', 'k*t', '[k * t + 1,k * t + 2]'],
+    ['twice(k*p, k)', 'k*t', '[5t,16t]'],
+    ['total(k*p, k, 3)', 'k*t', '[14t,14t]'],
+    ['lim(k*p, k, 5)', 'k*t', '[25t,25t]'],
+    ['integ(k*p, k)', 'k*t', '[1/3 * t,8/3 * t]'],
+    ['both(k*j*p, k, j) + p', 'k*t', '[2j * t + 2k * t,4j * t + 3k * t]'],
+    // An operand that the function does not hold is evaluated in the caller.
+    ['times(k*p, k, k)', 'k*t', '[2t,8t]'],
+    ['times(k*p, k, p)', 'k*t', '[2k * t^2,4k * t^2]'],
+    ['times(k*j, k, k) + p', 'k*t', '[k * t + j,k * t + 2j]'],
+    // Without a binding around the call, `i` is the imaginary unit.
+    ['total(i*p, i, k) + total(j, j, k)', 'j', '[j + 1,3j + 3]'],
+    ['total(i*p, i, 3) + dd(k*p, k)', 'k*t', '[6k * t + 2t,6k * t + 4t]'],
+    // A call in the argument of another one.
+    ['same(dd(k*k*p, k), k)', 'k*t', '[3t,12t]'],
+    ['dd(D(k*k*p, k), k)', 'k*t', '[6t,12t]'],
+  ])('%s with %s', (element, argument, expected) => {
+    const list = `[${element} for k in 1..2]`;
+    const call = `g(${argument})`;
+    expect(run(`${HOLD}\nfunction g(p) { ${list} }\n${call}`)).toBe(expected);
+    expect(run(`${HOLD}\nfunction g(p) { let r = ${list}; r }\n${call}`)).toBe(
+      expected
+    );
+  });
+
+  test.each([
+    [
+      'g(p) { map(k => dd(k*p, k) + p, [1, 2]) }',
+      'g(k*t)',
+      '[k * t + 2t,k * t + 4t]',
+    ],
+    ['g(p) { k => dd(k*p, k) + p }', 'g(k*t)(3)', 'k * t + 6t'],
+    ['g(p) { take([dd(k*p, k) for k in 1..oo], 2) }', 'g(k*t)', '[2t,4t]'],
+    [
+      'g(p) { q => [dd(k*p*q, k) for k in 1..2] }',
+      'g(k*t)(k*s)',
+      '[3s * t,12s * t]',
+    ],
+    ['g(f) { [dd(k*f(k), k) for k in 1..2] }', 'g(z => k*z)', '[3,12]'],
+    // The variable of the call is a parameter of the function around it.
+    ['g(k, p) { [dd(j*k^2*p, k) for j in 1..2] }', 'g(5, k*z)', '[75z,150z]'],
+    ['g(p) { same(dd(k*k*p, k), k) }', 'g(k*t)', '3t * k^2'],
+  ])('%s, %s', (definition, call, expected) => {
+    expect(run(`${HOLD}\nfunction ${definition}\n${call}`)).toBe(expected);
+  });
+
+  test('the variable of another call does not change a call', () => {
+    const source = `${HOLD}
+      function g(p) { [dd(expand((k + p)^2), k) + total(j, j, 2) for k in 1..2] }`;
+    expect(run(`${source}\ng(j)`)).toBe('[2j + 5,2j + 7]');
+  });
+
+  test('the operands that the function does not hold are evaluated in order', () => {
+    const body = 'k => h(k*p, k, tick(), tick() + k)';
+    const source = `let n = 0
+      function tick() scope { n = n + 1; n }
+      h(hold e, bind v, a, b) = D(e, v) + 10*a + b
+      function g(p) { ${body} }`;
+    // `2*3*t + 10*1 + (2 + 3)`
+    expect(run(`${source}\ng(k*t)(3)`)).toBe('6t + 15');
+  });
+
+  test('an operand that the function does not hold assigns the variable', () => {
+    const source = `h(hold e, bind v, a) = D(e, v) + a
+      function g(p) { k => h(k*p, k, do { k = 5; 0 }) }`;
+    expect(run(`${source}\ng(k*t)(3)`)).toBe('10t');
+  });
+
+  test('a limit does not give its variable a value in the argument', () => {
+    const source = `${HOLD}
+      function g(p) { [limit(dd(x*p, x)/x, x, 2) for k in 1..2] }`;
+    const limit = 'lim_(x -> 2) {dd(x * x^2, x) / x}';
+    expect(run(`${source}\ng(x^2)`)).toBe(`[${limit},${limit}]`);
+  });
+
+  test('an operand that a library operator keeps as written', () => {
+    const source = `hold same(e, bind v) = e
+      function g(p) { [same(expand(p*(z+1)), k) for k in 1..2] }`;
+    expect(run(`${source}\ng(k + 1)`)).toBe(
+      '[k * z + k + z + 1,k * z + k + z + 1]'
+    );
+  });
+
+  test('an operand kept as written that the function does not hold', () => {
+    const source = `times(hold e, bind v, n) = n*D(e, v)
+      function g(p) { [times(k*p, k, simplify(p + p)) for k in 1..2] }`;
+    expect(run(`${source}\ng(k)`)).toBe('[4k,8k]');
+    const latex = `h(hold e, bind v, a) = D(e, v)
+      function g(p) { [h(k*p, k, Latex(p)) + p for k in 1..2] }`;
+    expect(run(`${latex}\ng(k*t)`)).toBe('[k * t + 2t,k * t + 4t]');
+  });
+
+  test('an argument with a function that has no definition', () => {
+    const source = `${HOLD}\nfunction g(p) { [dd(k*p, k) for k in 1..2] }`;
+    expect(run(`${source}\ng(k*f(t))`)).toBe('[2f(t),4f(t)]');
+  });
+
+  test('a held argument with an effect is evaluated at each read', () => {
+    const source = `let n = 0
+      function tick() scope { n = n + 1; n }
+      hold same(e, bind v) = e
+      hold g(p) = [same(p + p, k) for k in 1..2]`;
+    expect(run(`${source}\ng(k*tick())`)).toBe('[3k,7k]');
+  });
+
+  test('a held argument is shown as written by Latex', () => {
+    const source = `hold same(e, bind v) = e
+      hold g(p) = [same(Latex(p), k) for k in 1..2]`;
+    expect(run(`${source}\ng(k + k)`)).toBe('["k+k","k+k"]');
+  });
+
+  test('a call that waits for a condition', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `${HOLD}
+      function g(p) { if c > 0 { [dd(k*k*p, k) for k in 1..2] } else { p } }
+      g(k*t)`
+    );
+    ce.assign('c', 1);
+    expect(value!.evaluate().toString()).toBe('[3t,12t]');
+    // The expression written as MathJSON has the same value.
+    expect(ce.expr(value!.json).evaluate().toString()).toBe('[3t,12t]');
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      `${HOLD}\nfunction g(p) { [dd(k*p, k) + p for k in 1..2] }\ng(k*t)`
+    );
+    expect(value!.toString()).toBe('[k * t + 2t,k * t + 4t]');
+  });
+});
