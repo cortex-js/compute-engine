@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
+import { hasRecordedArgument } from '../../../src/compute-engine/boxed-expression/recorded-calls';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
 // Under `N()`, an operation that needs an exact operand evaluates the operand
@@ -983,6 +984,176 @@ describe('a call of a function before an operand that assigns (CE-4717)', () => 
       expect(calls).toBe(1);
     }
   );
+});
+
+// Under `N()`, a statement of a function that applies itself runs exactly, and
+// its parameter holds the float of the argument.
+describe('a statement of a recursive function (CE-4723)', () => {
+  /** `p := v`, with the value `result`. */
+  const assignP = (
+    v: MathJsonExpression,
+    result: MathJsonExpression
+  ): MathJsonExpression => ['Block', ['Assign', 'p', v], result];
+
+  /** The values of `k(x)` by the four routes, with
+   * `k(p) = Block(If(condition, Return(1)), If(p > limit, k(p − 1), 2))`. */
+  const values = async (
+    condition: MathJsonExpression,
+    x: MathJsonExpression = BELOW_25,
+    limit: MathJsonExpression = 1000,
+    signature = '(number) -> number'
+  ): Promise<string[]> => {
+    const results: string[] = [];
+    for (const numericApproximation of [false, true])
+      for (const isAsync of [false, true]) {
+        const ce = new ComputeEngine();
+        const define = (
+          name: string,
+          body: MathJsonExpression,
+          ...params: string[]
+        ) => ce.assign(name, ce.box(['Function', body, ...params]));
+        define('f', ['Floor', 'q'], 'q', 'r');
+        define('id', 'q', 'q');
+        define('last', ['Floor', 's'], 'q', 'r', 's');
+        ce.assign('y', 0);
+        ce.assign('x', ce.box(x));
+        ce.declare('k', signature);
+        define('k', [
+          'Block',
+          ['If', condition, ['Return', 1]],
+          ['If', ['Greater', 'p', limit], ['k', ['Subtract', 'p', 1]], 2],
+        ], 'p');
+        const e = ce.box(['k', 'x']);
+        const result = isAsync
+          ? await e.evaluateAsync({ numericApproximation })
+          : e.evaluate({ numericApproximation });
+        results.push(result.toString());
+      }
+    return results;
+  };
+
+  test.each([
+    ['no assignment', ['Less', 'p', 25]],
+    ['Less', ['Less', 'p', assignP(99, 25)]],
+    ['a chain', ['Less', 1, 'p', assignP(99, 25)]],
+    ['Mod', ['Greater', ['Mod', 'p', assignP(99, 5)], 1]],
+    ['Floor', ['Equal', ['Floor', 'p', assignP(99, 1)], 24]],
+  ] as [string, MathJsonExpression][])(
+    'the witnesses: %s',
+    async (_name, condition) => {
+      expect(await values(condition)).toEqual(['1', '1', '1', '1']);
+    }
+  );
+
+  const HALF = R(1, 2);
+  test.each([
+    ['Equal', ['NotEqual', 'p', assignP(99, 25)]],
+    ['an expression', ['Less', ['Multiply', 2, 'p'], assignP(99, 50)]],
+    [
+      'a comparison that is an operand',
+      ['Equal', ['Boole', ['Less', 'p', assignP(99, 25)]], 1],
+    ],
+    [
+      'a chain that is an operand',
+      ['Equal', ['Boole', ['Less', 1, 'p', assignP(99, 25)]], 1],
+    ],
+    ['Round', ['Equal', ['Round', ['Add', 'p', HALF], assignP(99, 1)], 25]],
+    ['Truncate', ['Equal', ['Truncate', 'p', assignP(99, 1)], 24]],
+    ['Element', ['NotElement', 'p', assignP(99, ['Set', 25, 3])]],
+    ['an argument', ['Equal', ['f', 'p', assignP(99, 1)], 24]],
+    [
+      'Apply',
+      [
+        'Equal',
+        ['Apply', ['Function', ['Floor', 'q'], 'q', 'r'], 'p', assignP(99, 1)],
+        24,
+      ],
+    ],
+    ['a call', ['Less', ['id', 'p'], assignP(99, 25)]],
+    [
+      'a local that an earlier operand assigns',
+      [
+        'Block',
+        ['Declare', 'z'],
+        [
+          'Less',
+          ['Block', ['Assign', 'z', 'p'], 1],
+          'z',
+          ['Block', ['Assign', 'z', 99], 25],
+        ],
+      ],
+    ],
+    // Far from a jump, and a value that is not below the bound
+    ['another value', ['Less', 'p', assignP(1, 26)]],
+    ['a false comparison', ['Not', ['Less', 'p', assignP(99, 24)]]],
+  ] as [string, MathJsonExpression][])(
+    'the value from before the assignment is read: %s',
+    async (_name, condition) => {
+      expect(await values(condition)).toEqual(['1', '1', '1', '1']);
+    }
+  );
+
+  test('an argument that is a constant, or is rounded to an integer', async () => {
+    const one = ['1', '1', '1', '1'];
+    const isPi: MathJsonExpression = ['Equal', 'p', assignP(99, 'Pi')];
+    expect(await values(['Equal', ['Boole', isPi], 1], 'Pi')).toEqual(one);
+    expect(
+      await values(['Equal', ['Mod', 'p', assignP(99, 'Pi')], 0], 'Pi')
+    ).toEqual(one);
+    expect(await values(['Less', 'p', assignP(99, 1)], ['Tanh', 100])).toEqual(
+      one
+    );
+  });
+
+  test('an argument that is a dictionary is still the one of the caller', () => {
+    const ce = new ComputeEngine();
+    ce.declare('k', '(any) -> any');
+    ce.assign(
+      'k',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['If', ['Equal', 'p', assignP(99, 25)], ['Return', 1]],
+          ['If', ['Equal', 'p', 98], ['k', 'p'], 2],
+        ],
+        'p',
+      ])
+    );
+    const dictionary = ce.box(['Dictionary', ['Tuple', "'a'", R(1, 3)]]);
+    expect(ce.function('k', [dictionary]).N().toString()).toBe('2');
+    expect(hasRecordedArgument(dictionary)).toBe(false);
+  });
+
+  test('an operand that calls a function that is then assigned', async () => {
+    const condition: MathJsonExpression = [
+      'Less',
+      ['id', 3],
+      'p',
+      ['Block', ['Assign', 'id', ['Function', 99, 'q']], assignP(99, 25)],
+    ];
+    expect(
+      await values(condition, BELOW_25, 1000, '(number) scope -> number')
+    ).toEqual(['1', '1', '1', '1']);
+  });
+
+  test('an argument after the operand that assigns', async () => {
+    const assignY: MathJsonExpression = ['Block', ['Assign', 'y', 99], 1];
+    const condition: MathJsonExpression = [
+      'Equal',
+      ['last', 0, assignY, 'p'],
+      24,
+    ];
+    expect(
+      await values(condition, BELOW_25, 1000, '(number) scope -> number')
+    ).toEqual(['1', '1', '1', '1']);
+  });
+
+  test('the argument of a recursive call', async () => {
+    // `k(x)` calls `k(x − 1)`, whose argument is just below 24.
+    const condition = ['Less', 'p', assignP('p', 24)] as MathJsonExpression;
+    expect(await values(condition, BELOW_25, 24)).toEqual(['1', '1', '1', '1']);
+  });
 });
 
 describe('a loop in a function body', () => {

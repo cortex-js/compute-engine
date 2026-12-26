@@ -1,6 +1,8 @@
 /**
  * The operands of an evaluation under `.N()`, as they read when each one is
- * evaluated, when a later operand assigns a variable.
+ * evaluated, when a later operand assigns a variable. A statement of a function
+ * that runs exactly under `.N()` has a record too, because its parameters hold
+ * approximated arguments.
  *
  * A handler that needs the exact value of an operand evaluates the operand as
  * written a second time, after all the operands (`exact-operand.ts`). In
@@ -19,7 +21,10 @@
 
 import { isWalkableFiniteCollection } from '../collection-utils.js';
 import type { Expression } from '../global-types.js';
-import { exactSourceOfComputed } from '../function-utils.js';
+import {
+  exactSourceOfComputed,
+  recordsWrittenArguments,
+} from '../function-utils.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import {
   memoDepsStillValid,
@@ -41,7 +46,11 @@ import {
   readsSameAgainTest,
 } from './exact-operand.js';
 import { readsNoVariable } from './kind-compare.js';
-import { markRecordedCall } from './recorded-calls.js';
+import {
+  isRecordedCall,
+  markRecordedArgument,
+  markRecordedCall,
+} from './recorded-calls.js';
 import { storedValue } from './stored-value-hook.js';
 import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
@@ -158,6 +167,24 @@ function unchangedCallTest(op: Expression): (() => boolean) | undefined {
     memoDepsStillValid(op, deps);
 }
 
+/** Record that `op`, an operand of a record, holds a recorded argument
+ * (`markRecordedArgument()`). The answer is a copy when another expression can
+ * hold `op`: the argument can be a number that a variable holds. Only a number
+ * and a function expression have a copy; for a symbol, see
+ * `readsRecordedArgument()`. A list of machine numbers is not marked, because
+ * its elements were not rounded. */
+function withArgumentMark(op: Expression): Expression {
+  if (!isNumber(op) && !isFunction(op)) return op;
+  if (isFunction(op) && op._numericStore !== undefined) return op;
+  const copy = isRecordedCall(op)
+    ? op
+    : isFunction(op)
+      ? copyOf(op)
+      : (op as unknown as { _unshared(): Expression })._unshared();
+  markRecordedArgument(copy);
+  return copy;
+}
+
 /** The operands that a handler can read again (`recordOperands()`). */
 export class OperandRecord {
   /** The operands as written, with the replacements made so far. Each one that
@@ -176,18 +203,40 @@ export class OperandRecord {
     { value: Expression; isUnchanged: () => boolean }
   >();
 
+  /** True when the operand that is being evaluated reads a parameter that is
+   * bound to the float of its argument. */
+  private readsArgument = false;
+
+  /** True when a handler can need the record: always with the numeric request,
+   * and in a statement that runs exactly when an operand reads an approximated
+   * argument. */
+  isNeeded: boolean;
+
   constructor(
     private readonly written: ReadonlyArray<Expression>,
     /** The index of the last operand that can write a variable. */
-    private readonly lastWriter: number
+    private readonly lastWriter: number,
+    /** False in a statement that runs exactly. A handler then reads an operand
+     * again only when the operand reads an approximated argument
+     * (`readsApproximatedParameter()`). */
+    private readonly isNumeric: boolean
   ) {
     this.operands = [...written];
+    this.isNeeded = isNumeric;
   }
 
   /** Call this before the evaluation of the operand `i`. */
   before(i: number): void {
-    if (i < this.lastWriter)
-      this.operands[i] = withCurrentValues(this.operands[i]);
+    const op = this.operands[i];
+    if (!this.isNumeric) {
+      // An operand after the last write counts too: a call records its argument
+      // only when no other operand has an effect (`exactArgumentSources()`), and
+      // in the record a number is in the place of the operand that writes.
+      this.readsArgument = readsRecordedParameter(op);
+      if (!this.readsArgument) return;
+      this.isNeeded = true;
+    }
+    if (i < this.lastWriter) this.operands[i] = withCurrentValues(op);
   }
 
   /**
@@ -200,7 +249,15 @@ export class OperandRecord {
    */
   after(i: number, value: Expression): void {
     if (!canWrite(this.operands[i])) {
-      if (i < this.lastWriter) this.recordCall(i, value);
+      if (i >= this.lastWriter) return;
+      if (!this.isNumeric && !this.readsArgument) {
+        // The value was computed exactly: there is nothing to read again.
+        this.operands[i] = value;
+        return;
+      }
+      this.recordCall(i, value);
+      if (this.readsArgument && this.operands[i] !== this.written[i])
+        this.operands[i] = withArgumentMark(this.operands[i]);
       return;
     }
     this.removeChangedCalls();
@@ -246,17 +303,24 @@ export class OperandRecord {
 
 /**
  * The record of the operands `written`, to fill as they are evaluated in
- * order, or `undefined` when there is nothing to record: no numeric
- * approximation, or no operand after the first that can write a variable. An
+ * order, or `undefined` when there is nothing to record: no operand after the
+ * first can write a variable, or no operand is approximated (there is no numeric
+ * request, and no call around this evaluation recorded its arguments). An
  * operand can then be read again as written.
  */
 export function recordOperands(
   written: ReadonlyArray<Expression>,
   numericApproximation: boolean | undefined
 ): OperandRecord | undefined {
-  if (!numericApproximation) return undefined;
-  for (let i = written.length - 1; i > 0; i--)
-    if (canWrite(written[i])) return new OperandRecord(written, i);
+  for (let i = written.length - 1; i > 0; i--) {
+    const op = written[i];
+    if (!isFunction(op) || op.isPure === true) continue;
+    // This test comes before `canWrite()`, which can walk the operand.
+    if (!recordsWrittenArguments(op.engine, numericApproximation))
+      return undefined;
+    if (canWrite(op))
+      return new OperandRecord(written, i, numericApproximation === true);
+  }
   return undefined;
 }
 

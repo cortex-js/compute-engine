@@ -6577,7 +6577,7 @@ export class BoxedFunction
     def: BoxedOperatorDefinition,
     numericApproximation: boolean
   ): OperandRecord | undefined {
-    if (!numericApproximation || def.lazy || this.nops < 2) return undefined;
+    if (def.lazy || this.nops < 2) return undefined;
     if (this._localScope !== undefined) return undefined;
     if (def.associative && this.ops.some((x) => x.operator === this._operator))
       return undefined;
@@ -11414,7 +11414,7 @@ export class BoxedFunction
         return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
-      if (record !== undefined)
+      if (record?.isNeeded)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
       const written = (handlerExpression as BoxedFunction | undefined) ?? this;
@@ -13249,7 +13249,7 @@ export class BoxedFunction
         },
         options
       );
-      if (record !== undefined)
+      if (record?.isNeeded)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
       const written = (handlerExpression as BoxedFunction | undefined) ?? this;

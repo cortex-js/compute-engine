@@ -387,7 +387,7 @@ function evaluateChainOperands(
     if (!Array.isArray(ops)) return ops;
     if (
       nearTieTest ||
-      (rawOps.length === 2 && readsApproximatedPair(rawOps, ops, 0))
+      (rawOps.length === 2 && readsApproximatedPair(written, ops, 0))
     ) {
       const exact = exactPairAtNearTie(written[0], ops[0], written[1], ops[1]);
       if (exact !== undefined) return exact;
@@ -559,7 +559,7 @@ async function evaluateChainOperandsAsync(
     if (
       ops.length === 2 &&
       ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
-        inContext(() => readsApproximatedPair(rawOps, ops, 0)))
+        inContext(() => readsApproximatedPair(written(), ops, 0)))
     ) {
       const exact = inContext(() =>
         exactPairAtNearTie(written()[0], ops[0], written()[1], ops[1])

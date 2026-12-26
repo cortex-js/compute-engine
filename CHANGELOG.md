@@ -165,6 +165,16 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a statement of a recursive function reads the exact value of a
+  parameter when a later operand assigns the parameter** (CE-4723), as under
+  `evaluate()`. With `x = (25! - 1)/24!`, which is just below 25, and
+  `k(p) = Block(If(p < Block(Assign(p, 99), 25), Return(1)), If(p > 1000, k(p - 1), 2))`,
+  `k(x)` was `2` and is now `1`. The same applies to `Mod`, `Remainder`,
+  `Element`, the rounding functions with a step, and the argument of a call. Not
+  fixed: an assignment inside a sum or `Max`, as in
+  `p - Block(Assign(p, 99), 25) < 0` (CE-5275), and `GCD`, `LCM` and `Congruent`,
+  which read the rounded parameter there, also with no assignment (CE-5277).
+
 - **An operation on each element of a list uses the list as it was before a later
   operand assigns it** (CE-4719), as the same operation on a number does. With
   `x = [5, 3]`, `Mod(x, Block(Assign(x, [8, 8]), 2))` was `[0, 0]` and is now

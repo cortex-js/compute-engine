@@ -1032,6 +1032,12 @@ condition passes. A lazy operator that evaluates its operands itself (`Less`,
 When the operand that writes gives a list, `exactScalarOperands()` gives the
 cells the exact value of a scalar operand.
 
+A statement of a function that applies itself runs exactly under `N()`, and its
+parameters hold approximated arguments. Its operands are recorded too, and an
+operand that held a recorded argument is marked (`markRecordedArgument()`), so
+that a handler knows, after the write, that it must read the operand again
+(`readsRecordedArgument()`).
+
 An operand that calls a user function or a scoped operator (`Sum`) can read more
 than its arguments, and a later operand can assign the function itself. So what
 the operand reads is recorded after its evaluation (`snapshotMemoDeps()`), and

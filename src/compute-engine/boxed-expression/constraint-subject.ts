@@ -55,6 +55,7 @@ import {
   hasExactSourceEntries,
   sourceOfNumber,
 } from './exact-argument-source.js';
+import { hasRecordedArgument } from './recorded-calls.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
 /**
@@ -544,6 +545,24 @@ export function readsRecordedParameter(expr: Expression): boolean {
 }
 
 /**
+ * True when the operand `written` reads a recorded parameter
+ * (`readsRecordedParameter()`), or did when it was evaluated: the record of the
+ * operands (`operand-record.ts`) holds the argument in place of a parameter that
+ * a later operand can assign.
+ *
+ * The argument in a record can be a constant such as `Pi`, which has no mark. A
+ * constant outside a record gives `true` too: its value is exact there, so the
+ * caller finds nothing to read again.
+ */
+export function readsRecordedArgument(written: Expression): boolean {
+  return (
+    hasRecordedArgument(written) ||
+    (isSymbol(written) && written.isConstant) ||
+    readsRecordedParameter(written)
+  );
+}
+
+/**
  * True when a jump evaluated with no numeric request must still read the
  * exact argument behind its operand: `written`, the operand as written,
  * reads a parameter whose activation records the argument the caller wrote
@@ -568,9 +587,8 @@ export function readsApproximatedParameter(
   written: Expression | undefined,
   value: Expression
 ): boolean {
-  if (written === undefined || isNumber(written)) return false;
-  if (!isNumber(value) || value.isExact) return false;
-  return readsRecordedParameter(written);
+  if (written === undefined || !isNumber(value) || value.isExact) return false;
+  return readsRecordedArgument(written);
 }
 
 /**
@@ -582,11 +600,10 @@ export function readsRoundedParameter(
   written: Expression | undefined,
   value: Expression
 ): boolean {
-  if (written === undefined || isNumber(written) || !isNumber(value))
-    return false;
+  if (written === undefined || !isNumber(value)) return false;
   // When no call has recorded its arguments, `written` is not walked.
   if (!hasExactSourceEntries(value.engine.context.lexicalScope)) return false;
-  return readsRecordedParameter(written);
+  return readsRecordedArgument(written);
 }
 
 /**

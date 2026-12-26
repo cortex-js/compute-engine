@@ -2968,14 +2968,14 @@ function evaluateCondition(
     // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
     let relationOps = ops;
     const written = record?.operands ?? c.ops;
-    if (record !== undefined) {
+    if (record !== undefined && numericApproximation) {
       const cells = comparisonBesideWrittenList(ce, op, ops, written);
       if (cells !== undefined) return twoValued(cells);
     }
     if (
       ops.length === c.nops &&
       (numericApproximation ||
-        c.ops.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
+        written.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
       written.every((x) => isTransitivelyPure(x))
     ) {
       const isNearJump = (v: Expression, i: number, j: number) =>

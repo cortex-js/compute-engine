@@ -1,8 +1,10 @@
 /**
- * The operands of a record (`operand-record.ts`) that call a function, when no
- * later operand changed what the call reads. A second evaluation of such an
- * operand gives the value of the first, although a later operand writes a
- * variable.
+ * What is known of the operands of a record (`operand-record.ts`), which take
+ * the place of the operands as written.
+ *
+ * A record holds a call of a function when no later operand changed what the
+ * call reads. A second evaluation of such an operand gives the value of the
+ * first, although a later operand writes a variable.
  *
  * This module imports only types, so that `compare.ts` can use it without an
  * import cycle.
@@ -35,4 +37,18 @@ export function isRecordedCall(op: Expression): boolean {
  * value is computed only when its approximation is near a jump. */
 export function replacesVariables(op: Expression): boolean {
   return recordedCalls.get(op) === true;
+}
+
+const recordedArguments = new WeakSet<Expression>();
+
+/** Record that `op`, a node that only the record of the operands holds, has the
+ * recorded argument of a call in the place of a parameter that is bound to the
+ * float of this argument. */
+export function markRecordedArgument(op: Expression): void {
+  recordedArguments.add(op);
+}
+
+/** True for an operand that `markRecordedArgument()` recorded. */
+export function hasRecordedArgument(op: Expression): boolean {
+  return recordedArguments.has(op);
 }
