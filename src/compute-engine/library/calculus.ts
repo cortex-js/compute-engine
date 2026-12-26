@@ -158,7 +158,6 @@ import {
 } from '../boxed-expression/conditional-value.js';
 import {
   binderBindingOf,
-  boundVariableBindings,
   boundVariableNames,
   boundVariableNamesInOperand,
   calledParameterValue,
@@ -799,15 +798,22 @@ function* prepareSeriesInputs(
   return [body, variable, at, n];
 }
 
-/** Prepare inputs that the symbolic reductions and quadrature can revisit.
+/** The operands of `Integrate` with each bound replaced by its value, in the
+ * scope where the bound is written (`boundValueInCaller()`). The bounds are
+ * evaluated here only: the reductions and the quadrature read the values, and
+ * hide the names of the integration variables, which the values do not read.
+ * The values are exact also under `N()`, except those of a sum, a product or an
+ * integral: a bound `2π` selects the residue method, and the quadrature takes
+ * the decimal value of an exact number.
+ *
  * The integral stays unevaluated when the value of a bound cannot be told
- * apart from an integration variable (`boundValueInCaller()`). That bound is
- * then left as written, so its effects run again when the result is
- * evaluated. The other bounds with an effect keep their values. */
+ * apart from an integration variable. That bound is then left as written, so
+ * its effects run again when the result is evaluated. The other bounds with an
+ * effect keep their values. */
 function* prepareIntegralInputs(
   ops: readonly Expression[]
 ): Generator<
-  Expression,
+  Expression | { exact: Expression },
   readonly Expression[] | { unevaluated: readonly Expression[] },
   Expression
 > {
@@ -830,8 +836,6 @@ function* prepareIntegralInputs(
       }
     }
   }
-  // Give the reductions each effectful bound once in source order.
-  // An unresolved mathematical function can remain part of the bound.
   const variables = integrationVariableNames(ops);
   // After an ambiguous bound, the others are still evaluated: each effect
   // runs once. `unevaluated` holds the values of the bounds with an effect.
@@ -892,18 +896,20 @@ function integrationVariableNames(ops: readonly Expression[]): string[] {
 }
 
 /**
- * The bound `bound` of the limit at index `k` of `Integrate(...ops)`, with
- * the integration variables `variables`, where a call of a user function
- * whose body reads the name of a variable is computed in the caller
- * (`callsReadingVariables()`). A bound with an effect is evaluated there as a
- * whole, once.
+ * The value of the bound `bound` of the limit at index `k` of
+ * `Integrate(...ops)`, with the integration variables `variables`, computed
+ * once in the caller. A name in the bound that the integral binds is the
+ * variable of an enclosing limit and stays a symbol; any other name is read in
+ * the caller, also when it is spelled as a variable: with `x := 5`, the upper
+ * bound of `∫₀ˣ 2x dx` is `5`.
  *
- * A call can also have an integration variable in its arguments: with
- * `x := 5` and `h := t ↦ x + t`, the bound `h(x)` of `Limits(y, 0, h(x))`
- * after `Limits(x, 0, 1)` is `5 + x`, where `5` is the global `x` and `x` is
- * the variable. The two are told apart by name here: the occurrences of the
- * variable in the bound are renamed to a fresh symbol, the bound is computed,
- * and the fresh symbol is renamed back.
+ * A function that the bound calls can read a global by the name of a variable
+ * that is also in the arguments of the call: with `x := 5` and `h := t ↦ x +
+ * t`, the bound `h(x)` of `Limits(y, 0, h(x))` after `Limits(x, 0, 1)` is `5 +
+ * x`, where `5` is the global `x` and `x` is the variable. The two are told
+ * apart by name here: the occurrences of the variable in the bound are renamed
+ * to a fresh symbol, the bound is computed, and the fresh symbol is renamed
+ * back.
  *
  * The fresh symbol is bound in a scope that is never pushed. The evaluation
  * of a request can throw or be asynchronous, and no context is then left on
@@ -919,11 +925,15 @@ function* boundValueInCaller(
   k: number,
   bound: Expression,
   variables: ReadonlyArray<string>
-): Generator<Expression, Expression | undefined, Expression> {
+): Generator<
+  Expression | { exact: Expression },
+  Expression | undefined,
+  Expression
+> {
   const written = bound.canonical;
+  if (isNumber(written) || sym(written) === 'Nothing') return written;
   const effectful = hasDefinedEffect(bound);
   const read = namesReadByCalledFunctions(written);
-  if (!effectful && !variables.some((v) => read.has(v))) return written;
   const ce = written.engine;
   const limits = ops.slice(1);
 
@@ -978,14 +988,18 @@ function* boundValueInCaller(
       : s;
   });
 
-  let value = effectful
-    ? yield renamed
-    : yield* callsReadingVariables(renamed, variables);
+  // The exact value of a long sum can take much more time than its decimal
+  // value, and no route needs it under `N()`. A function with an effect can
+  // have a value under `N()` only, and must not run again for each route.
+  const result = yield effectful || renamed.has(['Sum', 'Product', 'Integrate'])
+    ? renamed
+    : { exact: renamed };
+  let value = withCallerValues(withListsWrittenOut(ce, result), variables);
   // The names of the enclosing variables, without one that keeps its name in
   // a bound with an effect. Each occurrence of the others was renamed, so one
   // of these names in `value` is the symbol of the caller, and it has no
-  // value. It comes from the body of a called function, or from an argument:
-  // with `a := x`, `k(a)` holds the global `x`.
+  // value. It comes from the body of a called function, or from the value of a
+  // name: with `a := x`, `a` and `k(a)` hold the global `x`.
   const outer = [...limits.keys()]
     .slice(0, k)
     .map((i) => variableOfLimit(ops, i))
@@ -1000,15 +1014,6 @@ function* boundValueInCaller(
     const names = namesReadByCalledFunctions(e);
     return outer.some((v) => names.has(v));
   };
-  // With no variable renamed, a symbol of that name in the bound is one of
-  // the caller, and the caller of this function evaluates the bound.
-  if (
-    fresh.size === 0 &&
-    (effectful || holdsFreeSymbol(written, variables)) &&
-    !readsOuter(value)
-  )
-    return value;
-
   // A call in a branch that the evaluation did not select (the condition
   // reads the variable) is still there. Its body is inlined, and the globals
   // that the body reads are replaced by their values. Nothing is evaluated:
@@ -1044,27 +1049,7 @@ function* boundValueInCaller(
   // variable of this limit, or of a later one, is not taken for it: the
   // integral over that variable is computed before the bound is put in.
   if (readsOuter(value)) return undefined;
-  // The bound is then left as written, so that an integral that stays
-  // unevaluated reads the global when it has a value. A bound with an effect
-  // must not run again, and a function that reads another global that has a
-  // value must not run while the integral hides it: they keep the value.
-  // All the scopes are searched: the innermost one can be the scope of the
-  // integral, where the name is the variable, which has no value.
-  const readsValue = (v: string) => {
-    if (!read.has(v)) return false;
-    let s: Scope | null = ce.context.lexicalScope;
-    for (; s; s = s.parent) {
-      const def = s.bindings.get(v);
-      if (isValueDef(def) && def.value.value !== undefined) return true;
-    }
-    return false;
-  };
-  if (
-    !effectful &&
-    holdsFreeSymbol(value, variables) &&
-    !variables.some(readsValue)
-  )
-    return written;
+  if (fresh.size === 0) return value;
 
   const restore = (s: Expression & { symbol: string }) =>
     original.get(s.symbol);
@@ -1094,9 +1079,7 @@ function withCallerValues(
   variables: ReadonlyArray<string>
 ): Expression {
   return rewriteWithBinders(expr, (s, shadowed) =>
-    shadowed?.has(s.symbol) || !variables.includes(s.symbol)
-      ? s
-      : (s.value ?? s)
+    shadowed?.has(s.symbol) || !variables.includes(s.symbol) ? s : s.evaluate()
   );
 }
 
@@ -1115,77 +1098,127 @@ function holdsFreeSymbol(
   return found;
 }
 
-/** The lazy operators that evaluate each of their operands
- * (`callsReadingVariables()`). */
-const EAGER_LAZY_OPERATORS: ReadonlySet<string> = new Set(['Add', 'Multiply']);
+/** The bounds of each of the `limits`, whose values are computed
+ * (`prepareIntegralInputs()`), with a list written out. `undefined` for an
+ * operand that is not a `Limits`. */
+function listedBounds(
+  ce: ComputeEngine,
+  limits: ReadonlyArray<Expression>
+): (Expression[] | undefined)[] {
+  return limits.map((l) =>
+    isFunction(l, 'Limits')
+      ? [l.op2, l.op3].map((b) =>
+          sym(b) === 'Nothing' ? b : asWrittenList(ce, b)
+        )
+      : undefined
+  );
+}
+
+/** The integral over two equal bounds `bound`: zero, for each element when the
+ * bounds are lists. */
+function zeroOver(bound: Expression): Expression {
+  const ce = bound.engine;
+  return isFunction(bound, 'List')
+    ? ce.function('List', bound.ops.map(zeroOver))
+    : ce.Zero;
+}
+
+/** The prepared operands `ops` of the integral `expression` with its bounds as
+ * written, except a bound with an effect, which keeps its value. */
+function writtenLimits(
+  ops: ReadonlyArray<Expression>,
+  expression: Expression | undefined
+): ReadonlyArray<Expression> {
+  if (!isFunction(expression)) return ops;
+  return ops.map((op, i) => {
+    const limit = expression.ops[i];
+    if (!isFunction(op, 'Limits') || !isFunction(limit) || op === limit)
+      return op;
+    const bounds = limit.ops.map((b, j) =>
+      j > 0 && hasDefinedEffect(b) ? op.ops[j] : b
+    );
+    return bounds.every((b, j) => b === limit.ops[j])
+      ? limit
+      : op.engine._fn('Limits', bounds);
+  });
+}
 
 /**
- * The bound `bound` of an integral with the integration variables
- * `variables`, where each subexpression that calls a user function whose body
- * reads the name of a variable is replaced by its value in the caller. A
- * bound is a value computation (`docs/SCOPING-MODEL.md`): with `x := 5` and
- * `g := t ↦ x`, the bound `g(0)` of `Limits(y, 0, g(0))` after
- * `Limits(x, 0, 1)` is `5`. The integral hides the values of its variables
- * by name while it integrates (`withValueShield()`), and the shield also hid
- * the global `x` that the body of `g` reads, so the bound was `0`. The
- * subexpression is evaluated here, before the shield.
- *
- * The outermost subexpression that holds no free symbol with the name of a
- * variable is replaced (`Sum(g(x), Limits(x, 1, 2))` binds its own `x`): in `x + g(0)` the `x` stays the variable, and `g(0)`
- * becomes `5`. The walk does not enter a node that binds a name or the
- * operands of a lazy operator that it evaluates only when it needs them.
- * `boundValueInCaller()` renames the variables of the integral first, so
- * that a call such as `g(x)` is replaced too. `bound` itself is returned
- * when nothing is replaced.
+ * The value `value` of the integral `expression` with the prepared operands
+ * `ops`. In an integral over the same limits, also one nested in another or an
+ * element of a list or a tuple, the bounds are the ones of `expression` again,
+ * so that it reads the names of the caller when it is evaluated later: with
+ * `a := 5`, `∫₁ᵃ xˣ dx` stays `∫₁ᵃ xˣ dx`. A bound with an effect keeps its
+ * value, and so do the bounds of the integral for one element of a list bound,
+ * which is not one of the limits.
  */
-function* callsReadingVariables(
-  bound: Expression,
-  variables: ReadonlyArray<string>
-): Generator<Expression, Expression, Expression> {
-  if (variables.length === 0 || !isFunction(bound)) return bound;
-  const read = namesReadByCalledFunctions(bound);
-  if (!variables.some((v) => read.has(v))) return bound;
-  // The subexpressions to replace, outermost first.
-  const parts: Expression[] = [];
-  // A subtree reached through several operands (a shared node) is walked
-  // once, and its value is computed once.
-  const visited = new Set<Expression>();
-  const collect = (node: Expression): void => {
-    if (!isFunction(node) || visited.has(node)) return;
-    visited.add(node);
-    if (
-      !holdsFreeSymbol(node, variables) &&
-      [...namesReadByCalledFunctions(node)].some((n) => variables.includes(n))
-    ) {
-      parts.push(node);
-      return;
+function withWrittenBounds(
+  value: Expression | undefined,
+  ops: ReadonlyArray<Expression>,
+  expression: Expression | undefined
+): Expression | undefined {
+  if (!isFunction(expression)) return value;
+  const limits = writtenLimits(ops, expression).slice(1);
+  if (!value) {
+    // The integral stays unevaluated. An effect that ran does not run again.
+    if (limits.every((l, i) => l === expression.ops[i + 1])) return undefined;
+    return expression.engine._fn('Integrate', [expression.op1, ...limits], {
+      scope: expression.localScope,
+    });
+  }
+  // The limits are compared by their form: a name in a limit that was built
+  // again can have another binding, which `isSame()` tells apart.
+  const formOf = (l: Expression) => JSON.stringify(l.json);
+  type Written = { form: string; limit: Expression };
+  const written: Written[] = [];
+  const restore = (
+    node: Expression,
+    left: ReadonlyArray<Written>
+  ): Expression => {
+    if (left.length === 0 || !isFunction(node)) return node;
+    const ce = node.engine;
+    if (node.operator === 'List' || node.operator === 'Tuple') {
+      const elements = node.ops.map((x) => restore(x, left));
+      return elements.every((x, i) => x === node.ops[i])
+        ? node
+        : ce.function(node.operator, elements);
     }
-    if (boundVariableNames(node).length > 0) return;
-    // A lazy operator always evaluates at most its first operand, when its
-    // role is `value`: the condition of an `If` or the first condition of a
-    // `Which`. A branch, a later condition of a `Which`, and an operand of
-    // `And` or `Or` after the first are evaluated only when needed. `Add` and
-    // `Multiply` are lazy and evaluate every operand.
-    const def = node.operatorDefinition;
-    if (def?.lazy === true && !EAGER_LAZY_OPERATORS.has(node.operator)) {
-      if (def.operandRoles(node.ops)?.[0] === 'value') collect(node.ops[0]);
-      return;
-    }
-    for (const op of node.ops) collect(op);
+    if (node.operator !== 'Integrate') return node;
+    // Each limit is put back once, the outermost first: an integral that is
+    // written in the integrand can have the same limits.
+    const rest = [...left];
+    const limits = node.ops.slice(1).map((l) => {
+      const form = formOf(l);
+      const k = rest.findIndex((x) => x.form === form);
+      return k < 0 ? l : rest.splice(k, 1)[0].limit;
+    });
+    const inner = liftIntegrand(node.op1);
+    const integrand = isFunction(inner, 'Integrate')
+      ? restore(inner, rest)
+      : inner;
+    if (integrand === inner && limits.every((l, i) => l === node.ops[i + 1]))
+      return node;
+    return ce.function('Integrate', [
+      integrand === inner ? node.op1 : integrand,
+      ...limits,
+    ]);
   };
-  collect(bound);
-  if (parts.length === 0) return bound;
-  const values = new Map<Expression, Expression>();
-  for (const part of parts)
-    values.set(part, withCallerValues(yield part, variables));
-  return rewriteWithBinders(
-    bound,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    (app) => values.get(app)
-  );
+  if (!['Integrate', 'List', 'Tuple'].includes(value.operator)) return value;
+  limits.forEach((limit, i) => {
+    if (limit !== ops[i + 1]) written.push({ form: formOf(ops[i + 1]), limit });
+  });
+  return restore(value, written);
+}
+
+/** `value` with each list in it written out, when it is not too long: the
+ * elements of a lazy list (`Map(g, Range(1, 3))`) are computed here. */
+function withListsWrittenOut(ce: ComputeEngine, value: Expression): Expression {
+  const list = asWrittenList(ce, value);
+  if (!isFunction(list, 'List')) return value;
+  const rows = list.ops.map((x) => withListsWrittenOut(ce, x));
+  return rows.every((x, i) => x === list.ops[i])
+    ? list
+    : ce.function('List', rows);
 }
 
 /**
@@ -1451,6 +1484,17 @@ function withSymbolicIntegrand(
   expression: Expression | undefined,
   integrate: (prepared: readonly Expression[]) => Expression | undefined
 ): Expression | undefined {
+  const value = symbolicIntegral(ops, numeric, expression, integrate);
+  return withWrittenBounds(value, ops, expression);
+}
+
+/** The value of `withSymbolicIntegrand()`, with the prepared bounds. */
+function symbolicIntegral(
+  ops: readonly Expression[],
+  numeric: boolean | undefined,
+  expression: Expression | undefined,
+  integrate: (prepared: readonly Expression[]) => Expression | undefined
+): Expression | undefined {
   const body = ops[0];
   if (!body) return undefined;
   const ce = body.engine;
@@ -1579,10 +1623,8 @@ function withSymbolicIntegrand(
   const prepared = limits.map((l) => {
     if (!isFunction(l, 'Limits')) return l;
     const bounds = l.ops.slice(1).map((b) => {
-      if (!readsLists)
-        return b.symbols.some((name) => names.has(name)) ? b.evaluate() : b;
-      if (sym(b) === 'Nothing') return b;
-      const value = asWrittenList(ce, b.evaluate());
+      if (!readsLists || sym(b) === 'Nothing') return b;
+      const value = asWrittenList(ce, b);
       if (isFunction(value, 'List')) count ??= value.nops;
       return value;
     });
@@ -6120,24 +6162,11 @@ function integrateListIntegrand(
     }
     const count = elements.length;
 
-    // Evaluate each bound once, and pair a list bound with the integrand.
-    const bounds: (Expression[] | undefined)[] = [];
-    for (const l of limits) {
-      if (!isFunction(l, 'Limits')) {
-        bounds.push(undefined);
-        continue;
-      }
-      const values = [l.op2, l.op3].map((b) =>
-        sym(b) === 'Nothing'
-          ? b
-          : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
-      );
-      for (const b of values) {
-        if (!isFunction(b, 'List') || b.nops === count) continue;
+    // A list bound is paired with the integrand.
+    const bounds = listedBounds(ce, limits);
+    for (const b of bounds.flatMap((bs) => bs ?? []))
+      if (isFunction(b, 'List') && b.nops !== count)
         return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
-      }
-      bounds.push(values);
-    }
 
     const results = elements.map((element, i) => {
       const elementLimits = limits.map((l, k) => {
@@ -6171,17 +6200,14 @@ function isListOfLists(ce: ComputeEngine, b: Expression): boolean {
  * exact route put the whole matrix in the antiderivative `t²/2`, where the
  * power of a square matrix is the matrix power.
  *
- * Each bound is evaluated once. The rows are paired with the elements of
- * the other list bounds, as list bounds are paired, and their numbers must
- * agree, or the value is the `incompatible-dimensions` error. Each row then
- * goes through the route of a list bound, or through this function again
- * when it is a list of lists too.
+ * The rows are paired with the elements of the other list bounds, as list
+ * bounds are paired, and their numbers must agree, or the value is the
+ * `incompatible-dimensions` error. Each row then goes through the route of a
+ * list bound, or through this function again when it is a list of lists too.
  *
- * Return `undefined` when no bound is typed as a list of lists or is a
- * symbol whose value is one. When no bound value is a list of lists, the
- * integral is evaluated with the values of its bounds, or, when no bound
- * changed (a symbol declared `matrix` with no value), stays unevaluated
- * (`null`).
+ * Return `undefined` when no bound is typed as a list of lists. When no value
+ * of such a bound is a list of lists (a symbol declared `matrix` with no
+ * value), the integral stays unevaluated (`null`).
  */
 function integrateNestedListBound(
   ce: ComputeEngine,
@@ -6189,15 +6215,12 @@ function integrateNestedListBound(
   limits: ReadonlyArray<Expression>,
   numericApproximation: boolean
 ): Expression | null | undefined {
-  // A bound typed as a list of lists, or a symbol whose value is one (a
-  // symbol declared `any` holding a matrix is typed `any`). The empty list
-  // is typed `list<never>`, a subtype of every list type: it stays a list
-  // bound.
+  // The empty list is typed `list<never>`, a subtype of every list type: it
+  // stays a list bound.
   const isNested = (b: Expression) =>
     sym(b) !== 'Nothing' &&
-    ((isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
-      !isSubtype(b.type.type, EMPTY_LIST_TYPE)) ||
-      (isSymbol(b) && b.value !== undefined && isListOfLists(ce, b.value)));
+    isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
+    !isSubtype(b.type.type, EMPTY_LIST_TYPE);
   if (
     !limits.some(
       (l) => isFunction(l, 'Limits') && (isNested(l.op2) || isNested(l.op3))
@@ -6205,74 +6228,9 @@ function integrateNestedListBound(
   )
     return undefined;
 
-  // A bound of a limit can read the variables of the limits before it (the
-  // first limit is the outermost integral): a same-named global assignment
-  // (`x := 5`) must not substitute into `Limits(y, 0, x)` after
-  // `Limits(x, …)`. Each bound is evaluated with the values of those
-  // variables hidden, and only those: a bound of the first limit reads the
-  // enclosing scope, where `x` can hold a matrix (`Limits(x, 0, x)`).
-  const outer: string[] = [];
-  const bounds: (Expression[] | undefined)[] = [];
-  for (const l of limits) {
-    if (!isFunction(l, 'Limits')) {
-      bounds.push(undefined);
-    } else {
-      const hidden = [...outer];
-      bounds.push(
-        withValueShield(ce, hidden, () =>
-          [l.op2, l.op3].map((b) =>
-            sym(b) === 'Nothing'
-              ? b
-              : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
-          )
-        )
-      );
-    }
-    const v = limitVariable(l);
-    if (v) outer.push(v);
-  }
-
-  // The integrals below are evaluated with the values of every integration
-  // variable hidden, and of each parameter of a function-literal integrand,
-  // as in `integrateListIntegrand()`: their bounds are values now, and a
-  // bound that reads an outer variable keeps it.
-  if (isFunction(integrand, 'Function'))
-    for (const p of integrand.ops.slice(1))
-      outer.push(...functionLiteralParameterNames(p));
-  return withValueShield(ce, outer, () =>
-    integrateRows(ce, integrand, limits, bounds, numericApproximation)
-  );
-}
-
-/** The integrals of `integrateNestedListBound()` with the values `bounds`
- * of the bounds of `limits`: one for each row of a bound that is a list of
- * lists. */
-function integrateRows(
-  ce: ComputeEngine,
-  integrand: Expression,
-  limits: ReadonlyArray<Expression>,
-  bounds: ReadonlyArray<Expression[] | undefined>,
-  numericApproximation: boolean
-): Expression | null {
+  const bounds = listedBounds(ce, limits);
   const values = bounds.flatMap((b) => b ?? []);
-  if (!values.some((b) => isListOfLists(ce, b))) {
-    // No bound value is a list of lists (a symbol declared `matrix` with
-    // no value): the integral goes on with the values of its bounds, so
-    // that each bound is evaluated once. When no bound changed, it stays
-    // unevaluated.
-    const original = limits.flatMap((l) =>
-      isFunction(l, 'Limits') ? [l.op2, l.op3] : []
-    );
-    if (values.every((b, i) => b.isSame(original[i]))) return null;
-    const evaluated = limits.map((l, k) => {
-      const b = bounds[k];
-      return isFunction(l, 'Limits') && b !== undefined
-        ? ce.function('Limits', [l.op1, ...b])
-        : l;
-    });
-    const integral = ce.function('Integrate', [integrand, ...evaluated]);
-    return numericApproximation ? integral.N() : integral.evaluate();
-  }
+  if (!values.some((b) => isListOfLists(ce, b))) return null;
 
   let count: number | undefined;
   for (const b of values) {
@@ -6282,20 +6240,29 @@ function integrateRows(
     count = b.nops;
   }
 
-  const results: Expression[] = [];
-  for (let i = 0; i < count!; i++) {
-    const rowLimits = limits.map((l, k) => {
-      const b = bounds[k];
-      if (!isFunction(l, 'Limits') || b === undefined) return l;
-      const [lo, hi] = b.map((x) =>
-        isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
-      );
-      return ce.function('Limits', [l.op1, lo, hi]);
-    });
-    const integral = ce.function('Integrate', [integrand, ...rowLimits]);
-    results.push(numericApproximation ? integral.N() : integral.evaluate());
-  }
-  return ce.function('List', results);
+  // The integrals are evaluated with the values of every integration variable
+  // hidden, and of each parameter of a function-literal integrand, as in
+  // `integrateListIntegrand()`.
+  return withValueShield(
+    ce,
+    integrationVariableNames([integrand, ...limits]),
+    () =>
+      ce.function(
+        'List',
+        Array.from({ length: count! }, (_, i) => {
+          const rowLimits = limits.map((l, k) => {
+            const b = bounds[k];
+            if (!isFunction(l, 'Limits') || b === undefined) return l;
+            const [lo, hi] = b.map((x) =>
+              isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
+            );
+            return ce.function('Limits', [l.op1, lo, hi]);
+          });
+          const integral = ce.function('Integrate', [integrand, ...rowLimits]);
+          return numericApproximation ? integral.N() : integral.evaluate();
+        })
+      )
+  );
 }
 
 /**
@@ -6939,31 +6906,17 @@ function integrateTupleIntegrand(
     return numericApproximation ? integral.N() : integral.evaluate();
   };
 
-  // Evaluate each bound once, and find the length of the list bounds.
+  // The length of the list bounds.
   let count: number | undefined;
-  const bounds: (Expression[] | undefined)[] = [];
-  for (const l of limits) {
-    if (!isFunction(l, 'Limits')) {
-      bounds.push(undefined);
-      continue;
-    }
-    const values = [l.op2, l.op3].map((b) =>
-      sym(b) === 'Nothing'
-        ? b
-        : asWrittenList(ce, numericApproximation ? b.N() : b.evaluate())
-    );
-    for (const b of values) {
-      if (!isFunction(b, 'List')) continue;
-      if (count === undefined) count = b.nops;
-      else if (count !== b.nops)
-        return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
-    }
-    bounds.push(values);
+  const bounds = listedBounds(ce, limits);
+  for (const b of bounds.flatMap((bs) => bs ?? [])) {
+    if (!isFunction(b, 'List')) continue;
+    if (count === undefined) count = b.nops;
+    else if (count !== b.nops)
+      return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
   }
 
-  // The limits of the integral for element `i` of the list bounds. The
-  // bound values computed above are used, so that a bound with side effects
-  // (`Random()`) is evaluated once, and all the coordinates see one value.
+  // The limits of the integral for element `i` of the list bounds.
   const limitsAt = (i: number) =>
     limits.map((l, k) => {
       const b = bounds[k];
@@ -12521,6 +12474,11 @@ volumes
               // the names bind to other definitions, so the code there lifts the
               // integrand again and does not read this value.
               let liftedIntegrand: Expression | undefined;
+              // The exact value, on the values of the bounds.
+              const exactValue = () =>
+                ce
+                  ._fn('Integrate', [...ops], { scope: expression?.localScope })
+                  .evaluate();
               const liftedHere = (): Expression =>
                 (liftedIntegrand ??= liftIntegrand(ops[0]));
 
@@ -12690,7 +12648,7 @@ volumes
                 // A list bound gives one integral per element (see the `type`
                 // handler), so the answer is a list of the same length, and two
                 // list bounds of different lengths are an error, as for any other
-                // integrand. The value of each bound is computed once.
+                // integrand.
                 const hasListBound = ops
                   .slice(1)
                   .some(
@@ -12700,21 +12658,13 @@ volumes
                         isSubtype(l.op3.type.type, 'list<any>'))
                   );
                 if (!hasListBound) return ce.NaN;
-                const limitValues = ops
-                  .slice(1)
-                  .map((l) =>
-                    isFunction(l, 'Limits')
-                      ? [l.op2, l.op3].map((b) =>
-                          numericApproximation ? b.N() : b.evaluate()
-                        )
-                      : []
-                  );
+                const limitValues = listedBounds(ce, ops.slice(1));
                 // The lengths are compared in the order of the numeric route
                 // below (the last limit first, the lower bound before the upper),
                 // so that the error names them in the same order.
                 let count: number | undefined;
                 for (const bounds of [...limitValues].reverse()) {
-                  for (const b of bounds) {
+                  for (const b of bounds ?? []) {
                     if (!isFunction(b, 'List')) continue;
                     if (count !== undefined && count !== b.nops)
                       return ce.error(
@@ -12785,7 +12735,7 @@ volumes
                 if (!isFunction(l, 'Limits')) continue;
                 const [lo, hi] = [l.op2, l.op3];
                 if (sym(lo) === 'Nothing' || sym(hi) === 'Nothing') continue;
-                if (lo.isSame(hi)) return ce.Zero;
+                if (lo.isSame(hi)) return zeroOver(lo);
               }
 
               // A call of a user function that has the name of a library function
@@ -12927,7 +12877,7 @@ volumes
                 !indefinite &&
                 !liftedHere().isValid
               ) {
-                const exact = expression?.evaluate();
+                const exact = exactValue();
                 if (isFunction(exact, 'Error')) return exact;
               }
 
@@ -13058,7 +13008,7 @@ volumes
                     bounds.some((b) => isNumber(b) && b.im !== 0)
                   )
                 ) {
-                  const exact = expression?.evaluate();
+                  const exact = exactValue();
                   return exact === undefined || exact.has('Integrate')
                     ? undefined
                     : exact.N();
@@ -13388,49 +13338,7 @@ volumes
                 return measurementFromParts(ce, value, im.unconfirmed ?? im);
               }
 
-              // A bound can read a symbol that has the name of an integration
-              // variable but another binding: the upper bound of `∫₀ᵏ k dk` is the
-              // `k` of the enclosing scope, since the bounds of a limit are
-              // outside the scope of its variable. The shield below hides the
-              // value of every symbol with the name of a variable, so with
-              // `k := 2` the bound read no value and the integral was `k²/2`
-              // instead of `2`. Such a bound is evaluated here, before the shield.
-              // A bound that reads a variable of this integral (the bound `x` of
-              // `Integrate(f, Limits(y, 0, x), Limits(x, 0, 1))`) is not.
-              const ownBindings =
-                expression !== undefined
-                  ? boundVariableBindings(expression)
-                  : undefined;
-              const readsOuterNamesake = (b: Expression): boolean =>
-                b.symbols.some((name) => intVarNames.includes(name)) &&
-                rewriteWithBinders(b, (s, shadowed) => {
-                  if (
-                    !intVarNames.includes(s.symbol) ||
-                    shadowed?.has(s.symbol)
-                  )
-                    return s;
-                  const def = s.valueDefinition;
-                  if (
-                    def === undefined ||
-                    sameBindingDef(def, ownBindings?.get(s.symbol) ?? undefined)
-                  )
-                    return s;
-                  return ce.Nothing;
-                }) !== b;
-              // A scope that binds no name (an integrand with no variable) has
-              // no `ownBindings`: every symbol of a bound with
-              // the name of a variable then has the binding of an enclosing
-              // scope.
-              const limitsSequence = ops.slice(1).map((l) => {
-                if (!isFunction(l, 'Limits') || expression === undefined)
-                  return l;
-                const bounds = l.ops
-                  .slice(1)
-                  .map((b) => (readsOuterNamesake(b) ? b.evaluate() : b));
-                return bounds.every((b, i) => b === l.ops[i + 1])
-                  ? l
-                  : ce.function('Limits', [l.op1, ...bounds]);
-              });
+              const limitsSequence = ops.slice(1);
 
               // Indefinite integral?
               if (limitsSequence.length === 0) {
@@ -13518,7 +13426,7 @@ volumes
                         0)
                   ) {
                     isIndefinite = false;
-                    expr = ce.Zero;
+                    expr = zeroOver(lower);
                     continue;
                   }
                   // An infinite constant integrand — typically the value of a
@@ -14337,7 +14245,8 @@ volumes
               });
             }
           ),
-        prepareIntegralInputs
+        prepareIntegralInputs,
+        { unevaluatedOperands: writtenLimits }
       ),
     },
 

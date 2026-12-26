@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **A name in a bound of a double integral that holds a formula in the outer
+  variable is a formula of the caller, also under `evaluate()`** (CE-4383). With
+  `a := 1 - x`, the integral of `1` for `x` from 0 to 1 and `y` from 0 to `a` was
+  `1/2` under `evaluate()` and had no value under `N()`. It now has no value under
+  both, and is `-4` under both after `x := 5`. To use the outer variable, write a
+  function: with `top := x ↦ 1 - x`, the bound `top(x)` gives `1/2`.
+
 - **In a `hold` function, a global variable that holds a derivative is a number
   when the `bind` parameter stands for one** (CE-4439). With
   `hold function p(e, bind v) scope { G = D(e, v); D(G, v) }` and
@@ -92,6 +99,18 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **The bounds of an integral are read in the same way by `evaluate()` and
+  `N()`, for every integrand** (CE-4008, CE-4381). A bound is evaluated
+  once, before the integral is computed.
+  - With `x := 5`, the integral of `[1, 2x]` from 0 to `x` was `[x, x^2]` and
+    `N()` gave two integrals. The value is now `[5, 25]`. A tuple follows the
+    same rule.
+  - `\int_0^x x\,dx` parsed before `x := 5` was `x^2/2` and is now `25/2`.
+  - An integral that has no closed form keeps a bound with the name of its
+    variable as written, as it keeps any other bound: with `x := 5`, `∫₁ˣ xˣ dx`
+    was given back with the bound `5`. The same applies to an
+    integral that is left in a list or a tuple by a list or a tuple integrand.
 
 - **The bound of an integral that names no variable reads the right symbol**
   (CE-4091). With `y := 5`, the integral of `1` for `x` from 0 to `y` and `y`

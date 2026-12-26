@@ -55,12 +55,20 @@ import {
   quotationRequests,
 } from './quotation.js';
 
-type Requests<T> = Generator<
-  Expression | { formula: Expression },
-  T,
-  Expression
->;
+/** An expression to evaluate for the generator. `formula` is evaluated while
+ * the names are read as syntax, and `exact` is evaluated exactly, also under
+ * `N()`. */
+type Request = Expression | { formula: Expression } | { exact: Expression };
+type Requests<T> = Generator<Request, T, Expression>;
 type Prepared<T = Expression> = { value: T } | { error: Expression };
+
+/** The options of an exact evaluation, also under `N()`. The formula of a
+ * numeric solver, for example, keeps its exact coefficients: `N()` of `x^(1/3)`
+ * is another function of `x`. */
+const exactly = (options: EvaluateHandlerOptions): EvaluateHandlerOptions =>
+  options.numericApproximation
+    ? { ...options, numericApproximation: false }
+    : options;
 
 function prepare<T>(
   walk: Requests<T>,
@@ -72,7 +80,9 @@ function prepare<T>(
     const value =
       'formula' in request
         ? readingNames(options.engine, () => request.formula.evaluate(options))
-        : request.evaluate(options);
+        : 'exact' in request
+          ? request.exact.evaluate(exactly(options))
+          : request.evaluate(options);
     if (isFunction(value, 'Error')) return { error: value };
     step = walk.next(value);
   }
@@ -89,13 +99,19 @@ async function prepareAsync<T>(
   const pacer = new EventLoopPacer();
   while (!step.done) {
     const request = step.value;
-    const input = awaitedOperandOptions(options);
+    const input = awaitedOperandOptions(
+      'exact' in request ? exactly(options) : options
+    );
     if ('formula' in request)
       input._contextStack = nameReadingStack(
         options._contextStack ?? options.engine._evalContextStack
       );
     const value = await (
-      'formula' in request ? request.formula : request
+      'formula' in request
+        ? request.formula
+        : 'exact' in request
+          ? request.exact
+          : request
     ).evaluateAsync(input);
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
@@ -325,13 +341,6 @@ function* specRequests(spec: Expression): Requests<Expression> {
     return spec;
   return spec.engine.function('List', items, { form: 'raw' });
 }
-
-/** A numeric solver computes floats, but its formula keeps its exact
- * coefficients: `N()` of `x^(1/3)` is another function of `x`. */
-const exactly = (options: EvaluateHandlerOptions): EvaluateHandlerOptions =>
-  options.numericApproximation
-    ? { ...options, numericApproximation: false }
-    : options;
 
 /** An expression in place of the operands is the error of a spec. */
 function solverOperands(
@@ -683,13 +692,17 @@ function unevaluatedOn(
  * The value of the formula operator `expression` when the formula of its
  * prepared operands `args` holds a `Symbol` call that computes its name
  * (`holdsComputedName()`): the operator stays unevaluated, on the prepared
- * operands when they differ from `ops`, so that a bound or a point is not
- * evaluated again. `null` when the formula holds no such call.
+ * operands when they differ from `ops` (`kept()`), so that a bound or a point
+ * with an effect is not evaluated again. `null` when the formula holds no such call.
  */
 function opaqueFormula(
   args: readonly Expression[],
   ops: readonly Expression[],
-  expression: Expression | undefined
+  expression: Expression | undefined,
+  kept: (
+    args: readonly Expression[],
+    expression: Expression | undefined
+  ) => readonly Expression[]
 ): Expression | undefined | null {
   const head = expression?.operator ?? '';
   if (
@@ -697,7 +710,7 @@ function opaqueFormula(
     !holdsComputedName(args[0], formulaVariableNames(head, args))
   )
     return null;
-  return unevaluatedOn(args, ops, expression);
+  return unevaluatedOn(kept(args, expression), ops, expression);
 }
 
 /**
@@ -821,13 +834,23 @@ function valueWithLists(
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
-  policy?: { exactInputs: boolean }
+  policy?: {
+    exactInputs?: boolean;
+    /** The operands of the operator when it is left unevaluated on the prepared
+     * operands `args`. */
+    unevaluatedOperands?: (
+      args: readonly Expression[],
+      expression: Expression | undefined
+    ) => readonly Expression[];
+  }
 ) {
   // A limit at an algebraic pole needs the exact point even under N().
   const inputs = (options: EvaluateHandlerOptions) =>
-    policy?.exactInputs && options.numericApproximation
-      ? { ...options, numericApproximation: false }
-      : options;
+    policy?.exactInputs ? exactly(options) : options;
+  const kept = (
+    args: readonly Expression[],
+    expression: Expression | undefined
+  ) => policy?.unevaluatedOperands?.(args, expression) ?? args;
   const run = {
     evaluate: (
       ops: readonly Expression[],
@@ -861,8 +884,12 @@ export function formulaEvaluation(
         if (spread)
           return 'evaluate' in spread
             ? spread.evaluate.evaluate(options)
-            : unevaluatedOn(args, ops, options.expression);
-        const opaque = opaqueFormula(args, ops, options.expression);
+            : unevaluatedOn(
+                kept(args, options.expression),
+                ops,
+                options.expression
+              );
+        const opaque = opaqueFormula(args, ops, options.expression, kept);
         return opaque !== null ? opaque : evaluate(args, options);
       }),
     evaluateAsync: (
@@ -906,10 +933,14 @@ export function formulaEvaluation(
           return context(() =>
             'evaluate' in spread
               ? spread.evaluate.evaluateAsync(awaitedOperandOptions(options))
-              : unevaluatedOn(args, ops, options.expression)
+              : unevaluatedOn(
+                  kept(args, options.expression),
+                  ops,
+                  options.expression
+                )
           );
         return context(() => {
-          const opaque = opaqueFormula(args, ops, options.expression);
+          const opaque = opaqueFormula(args, ops, options.expression, kept);
           return opaque !== null ? opaque : evaluate(args, options);
         });
       }),

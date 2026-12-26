@@ -1127,6 +1127,19 @@ these cases:
 The forms that are not canonical keep their limits as written, and
 `implicitIntegralVariables()` in `binding-sites.ts` reads their variables.
 
+The bounds of an integral are evaluated once, in the scope where they are
+written, before a method of integration is chosen (`prepareIntegralInputs()` in
+`library/calculus.ts`). A name that the integral binds is the variable of an
+enclosing limit and stays a symbol. Any other name is read in the caller, also
+when it is spelled as a variable: with `x := 5`, the integral of `[1, 2x]` from 0
+to `x` is `[5, 25]`. The value is exact, also under `N()`, except when the bound
+holds a sum, a product or an integral, and every method reads the value. An
+integral that has no value, also one left in a list or a tuple, keeps its bounds
+as written (`withWrittenBounds()`): with `a := 5`, `∫₁ᵃ xˣ dx` stays
+`∫₁ᵃ xˣ dx`. A bound with an effect keeps its value there, so that the effect
+does not run again. When a bound is a list, the integral for each of its
+elements has the values of the bounds.
+
 A parameter can have the name of a constant
 (`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). In the scope of the
 integral, `i` is the variable (`canonicalIntegralLimits()` in

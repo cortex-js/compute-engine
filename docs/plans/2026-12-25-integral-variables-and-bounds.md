@@ -1,9 +1,9 @@
 # The variable and the bounds of an integral are settled once
 
-Status: stages 0 to 2 are done, with the recommended option of each decision.
-Stage 3 is not started. "The problem" and "What was measured" describe the code
+Status: stages 0 to 3 are done, with the recommended option of each decision.
+Stage 4 is not started. "The problem" and "What was measured" describe the code
 at `453e142f6315a7da3144a63150cba9c6f5fe1e49`, before stage 1. The rules of
-stage 1 are in `docs/SCOPING-MODEL.md`.
+stages 1 and 3 are in `docs/SCOPING-MODEL.md`.
 
 ## The problem
 
@@ -87,7 +87,9 @@ scope where the bound is written:
 
 - a name that the integral binds is the variable of an earlier limit and stays a
   symbol; a name of the caller is read, also when it has the same spelling;
-- under `N()`, the value is the numeric one, as in the numeric route today;
+- the value is exact, also under `N()`: a bound `2π` selects the residue method,
+  and the numeric route takes the decimal value of the exact one. A sum, a
+  product or an integral gets its decimal value, which takes less time;
 - the routes receive the values and evaluate no bound;
 - an integral with no closed form keeps its bounds as written, as a scalar
   integral does today: with `a := 5`, `∫₁ᵃ xˣ dx` stays `∫₁ᵃ xˣ dx`.
@@ -107,8 +109,8 @@ scope where the bound is written:
    CE-4802. Measure the time to box an integral: the prototype makes the
    integrand canonical twice.
 2. **Remove the readers** that find the variable again (done).
-3. **Evaluate the bounds once**, and remove the evaluations in the routes. Close
-   CE-4008.
+3. **Evaluate the bounds once**, and remove the evaluations in the routes (done).
+   Close CE-4008. It also closes CE-4381, and CE-4383 with its option A.
 4. Move the rules to `docs/SCOPING-MODEL.md`, add the entry in
    `docs/STATUS_REPORT.md`, and delete this plan.
 

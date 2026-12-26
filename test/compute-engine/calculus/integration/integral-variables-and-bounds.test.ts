@@ -1,5 +1,6 @@
 import { ComputeEngine, isFunction } from '../../../../src/compute-engine.js';
 import type { Expression } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 // The variable of each limit of an integral is written once, in the canonical
 // form (`nameIntegralLimits()`, `boxed-expression/binding-sites.ts`).
@@ -257,8 +258,8 @@ describe.each(['x', NONE])('a bound with the variable name (limit %s)', (v) => {
       expect(value(['Multiply', 2, 'x'], numeric).re).toBeCloseTo(25);
       expect(value(3, numeric).re).toBeCloseTo(15);
     });
-    // CE-4008: the bound keeps the symbol `x`.
-    test.failing.each(['List', 'Tuple'])(`a %s, ${by}`, (head) => {
+    // CE-4008: the bound kept the symbol `x`.
+    test.each(['List', 'Tuple'])(`a %s, ${by}`, (head) => {
       const e = value([head, 1, ['Multiply', 2, 'x']], numeric);
       expect((e as { ops?: Expression[] }).ops?.map((x) => x.re)).toEqual([
         expect.closeTo(5),
@@ -266,4 +267,267 @@ describe.each(['x', NONE])('a bound with the variable name (limit %s)', (v) => {
       ]);
     });
   }
+});
+
+describe('a bound is evaluated once, in the caller', () => {
+  test.each([
+    ['a formula', ['Multiply', 2, 'x']],
+    ['a list', ['List', 1, 'x']],
+    ['a tuple', ['Tuple', 1, 'x']],
+    ['a formula with a kink', ['Abs', ['Subtract', 'x', 1]]],
+    ['no value', 'NaN'],
+  ])('the integrand is %s', (_, body) => {
+    for (const method of ['evaluate', 'N'] as const) {
+      const ce = new ComputeEngine();
+      let count = 0;
+      ce.declare('tick', {
+        signature: '(number) -> number',
+        evaluate: ([x]) => {
+          count += 1;
+          return x;
+        },
+      });
+      ce.assign('a', 3);
+      ce.box([
+        'Integrate',
+        literal(body, 'x'),
+        limits('x', 0, ['tick', 'a']),
+      ] as Parameters<ComputeEngine['box']>[0])[method]();
+      expect(count).toBe(1);
+    }
+  });
+
+  // CE-4381: the exact value kept the name `x`.
+  test('a variable that gets its value after the integral is written', () => {
+    const ce = new ComputeEngine();
+    const e = ce.parse('\\int_0^{x+1} x\\,dx');
+    ce.assign('x', 5);
+    expect(e.evaluate().re).toBe(18);
+    expect(e.N().re).toBeCloseTo(18);
+  });
+
+  // CE-4383: `x` in the value of `a` is the global, not the outer variable.
+  test.each([
+    ['a', ['Subtract', 1, 'x'], -4],
+    ['a', 'x', 5],
+    [['Add', 'x', 'a'], 'x', 5.5],
+  ])('the bound %j with a := %j', (bound, a, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign('a', ce.box(a as Parameters<ComputeEngine['box']>[0]));
+    const e = ce.box([
+      'Integrate',
+      literal(1, 'x', 'y'),
+      limits('x', 0, 1),
+      limits('y', 0, bound),
+    ] as Parameters<ComputeEngine['box']>[0]);
+    expect(e.evaluate().operator).toBe('Integrate');
+    expect(e.N().operator).toBe('Integrate');
+    ce.assign('x', 5);
+    expect(e.evaluate().re).toBe(expected);
+    expect(e.N().re).toBeCloseTo(expected);
+  });
+
+  test('an exact constant stays exact', () => {
+    const e = box([
+      'Integrate',
+      literal(1, 'x', 'Pi'),
+      limits('x', 0, 'Pi'),
+      limits('Pi', 0, 3),
+    ]);
+    expect(e.evaluate().json).toEqual(['Multiply', 3, 'Pi']);
+  });
+
+  test('an integral with no closed form keeps its bounds as written', () => {
+    const json = ['Integrate', literal(['Power', 'x', 'x'], 'x')];
+    for (const bound of ['a', 'x', ['Add', 'x', 1]]) {
+      const e = box([...json, limits('x', 1, bound)], { a: 5, x: 5 });
+      const value = e.evaluate();
+      expect(value.isSame(e)).toBe(true);
+      e.engine.assign('x', 2);
+      e.engine.assign('a', 2);
+      expect(value.N().re).toBeCloseTo(e.N().re);
+    }
+    const nested = box(
+      [
+        'Integrate',
+        literal(['Power', 'y', 'y'], 'x', 'y'),
+        limits('x', 0, 'x'),
+        limits('y', 0, 'a'),
+      ],
+      { a: 5, x: 5 }
+    );
+    const form = JSON.stringify(nested.evaluate().json);
+    expect(form).toContain('["Limits","x",0,"x"]');
+    expect(form).toContain('["Limits","y",0,"a"]');
+  });
+
+  test('an integral left in a list or a tuple keeps its bounds too', () => {
+    for (const head of ['List', 'Tuple']) {
+      const e = box(
+        [
+          'Integrate',
+          literal([head, ['Power', 'x', 'x'], 1], 'x'),
+          limits('x', 1, 'a'),
+        ],
+        { a: 5 }
+      );
+      const form = JSON.stringify(e.evaluate().json);
+      expect(form).toContain('["Limits","x",1,"a"]');
+    }
+  });
+
+  test('a bound with an effect keeps its value, and the other bound its name', () => {
+    const ce = new ComputeEngine();
+    let count = 0;
+    ce.declare('next', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++count),
+    });
+    ce.assign('a', 5);
+    const value = ce
+      .box([
+        'Integrate',
+        literal(['Power', 'x', 'x'], 'x'),
+        limits('x', ['next'], 'a'),
+      ] as Parameters<ComputeEngine['box']>[0])
+      .evaluate();
+    expect(JSON.stringify(value.json)).toContain('["Limits","x",1,"a"]');
+    expect(count).toBe(1);
+  });
+
+  test('a bound with an effect does not run again after a decline', async () => {
+    const ce = new ComputeEngine();
+    let count = 0;
+    ce.declare('next', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++count),
+    });
+    // The integral has only one bound.
+    const e = ce.box([
+      'Integrate',
+      literal('x', 'x'),
+      limits('x', NONE, ['next']),
+    ] as Parameters<ComputeEngine['box']>[0]);
+    for (const [i, value] of [
+      e.evaluate(),
+      await e.evaluateAsync(),
+    ].entries()) {
+      expect(count).toBe(2);
+      expect(JSON.stringify(value.evaluate().json)).toContain(
+        `["Limits","x","Nothing",${i + 1}]`
+      );
+    }
+    expect(count).toBe(2);
+  });
+
+  test('a bound with an effect that has a value under N() only', () => {
+    for (const head of ['List', 'Tuple']) {
+      const ce = new ComputeEngine();
+      let count = 0;
+      ce.declare('next', {
+        signature: '() -> number',
+        pure: false,
+        evaluate: (_, { numericApproximation }) =>
+          numericApproximation ? ce.number(++count) : undefined,
+      });
+      const value = ce
+        .box([
+          'Integrate',
+          literal([head, 1, 1], 'x'),
+          limits('x', 0, ['next']),
+        ] as Parameters<ComputeEngine['box']>[0])
+        .N();
+      if (!isFunction(value)) throw new Error('expected a collection');
+      expect(value.ops.map((x) => x.re)).toEqual([
+        expect.closeTo(1),
+        expect.closeTo(1),
+      ]);
+    }
+  });
+
+  test('two names of equal lists give a zero for each element', () => {
+    const ce = new ComputeEngine();
+    for (const name of ['a', 'b']) ce.assign(name, ce.box(['List', 1, 2]));
+    const e = ce.box([
+      'Integrate',
+      literal('x', 'x'),
+      limits('x', 'a', 'b'),
+    ] as Parameters<ComputeEngine['box']>[0]);
+    expect(e.evaluate().json).toEqual(['List', 0, 0]);
+    expect(e.N().json).toEqual(['List', 0, 0]);
+  });
+
+  // The integrand computes the name of its variable, so no method reads it.
+  test('an integral that is declined before a method is chosen', async () => {
+    const make = () => {
+      const { value } = executeEpsil(
+        new ComputeEngine(),
+        'v(k) = symbol("x{k}")\nlet a = 5\nHold(integrate(v(1)^2, (x1, 0, a)))'
+      );
+      return isFunction(value, 'Hold') ? value.op1.canonical : value;
+    };
+    for (const value of [make().evaluate(), await make().evaluateAsync()])
+      expect(JSON.stringify(value.json)).toContain('["Limits","x1",0,"a"]');
+  });
+
+  test('an integral written in the integrand keeps its own bounds', () => {
+    const xx = literal(['Power', 'x', 'x'], 'x');
+    const e = box(
+      [
+        'Integrate',
+        literal(['Integrate', xx, limits('x', 1, 5)], 'x'),
+        limits('x', 1, 'a'),
+      ],
+      { a: 5 }
+    );
+    const form = JSON.stringify(e.evaluate().json);
+    expect(form).toContain('["Limits","x",1,5]');
+    expect(form).toContain('["Limits","x",1,"a"]');
+  });
+
+  test('a complex bound is evaluated once', () => {
+    const ce = new ComputeEngine();
+    let count = 0;
+    ce.declare('tick', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => {
+        count += 1;
+        return x;
+      },
+    });
+    const e = ce.box([
+      'Integrate',
+      literal('x', 'x'),
+      limits('x', ['tick', ['Complex', 0, 1]], 0),
+    ] as Parameters<ComputeEngine['box']>[0]);
+    expect(e.N().re).toBeCloseTo(0.5);
+    expect(count).toBe(1);
+  });
+
+  // The elements of the lazy list call `g`, which reads the global `x`.
+  test.each([
+    ['x', '[25/2,50]', [12.5, 50]],
+    [['List', 1, 'x'], '[5,50]', [5, 50]],
+    [['Tuple', 1, 'x'], '[(5, 25/2),(10, 50)]', undefined],
+  ])('a list bound that is computed by a function, %j', (body, exact, n) => {
+    const make = () => {
+      const ce = new ComputeEngine();
+      ce.assign('x', 5);
+      ce.assign('g', ce.box(['Function', ['Multiply', 'k', 'x'], 'k']));
+      return ce.box([
+        'Integrate',
+        literal(body, 'x'),
+        limits('x', 0, ['Map', 'g', ['Range', 1, 2]]),
+      ] as Parameters<ComputeEngine['box']>[0]);
+    };
+    expect(make().evaluate().toString()).toBe(exact);
+    const value = make().N();
+    expect(value.has('Integrate')).toBe(false);
+    if (n && isFunction(value))
+      expect(value.ops.map((x) => x.re)).toEqual(
+        n.map((x) => expect.closeTo(x))
+      );
+  });
 });
