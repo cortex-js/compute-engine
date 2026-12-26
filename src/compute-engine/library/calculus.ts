@@ -15,6 +15,7 @@ import {
   holdsFunction,
   isFormulaClause,
   isFormulaHead,
+  isMeaning,
   isSolverHead,
   pendingFormula,
   solverDomain,
@@ -23,6 +24,8 @@ import {
   writesOwnVariable,
 } from '../boxed-expression/quotation.js';
 import { isVariableRequest } from '../boxed-expression/operand-evaluation.js';
+import { freeNameHomeScope } from '../binding-unit.js';
+import { sameSyntactic } from '../boxed-expression/compare.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
@@ -81,6 +84,7 @@ import {
   namesReadThroughValues as namesReadByFunction,
   rebuildCall,
   formulaLiteralApart,
+  leavingParameters,
   namesInUse,
   userFunctionLiteral,
   valueDefinitionOfOccurrence,
@@ -178,6 +182,7 @@ import {
   ownBindingRewriteCount,
   parameterActivation,
   parameterActivationValue,
+  readsActivation,
   readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
@@ -653,6 +658,17 @@ function apartFromCallees(
       const value = separate(apart, { ...options, expression: node });
       return value === node ? undefined : value;
     }
+    const hidden = expression && hiddenParameters(ce, expression.operator, ops);
+    if (hidden === null) return undefined;
+    if (expression && hidden) {
+      const node = ce._fn(expression.operator, hidden.ops, {
+        scope: expression.localScope,
+      });
+      const value = separate(hidden.ops, { ...options, expression: node });
+      return value === undefined || value === node
+        ? undefined
+        : hidden.restore(value);
+    }
     const renamed =
       expression &&
       renamedApartFromCallees(ce, expression, ops, numericApproximation);
@@ -679,6 +695,109 @@ function apartFromCallees(
 }
 
 /**
+ * The operands `ops` of the calculus operator `operator`, with a name that has no
+ * meaning in the current scopes for each parameter of the function literal written
+ * as the formula that has one, and `restore`, which gives the written names back to
+ * the value of the operator, as free names.
+ *
+ * The value of `D(t => t*j, j)` is `t`, with no literal around it, and the symbolic
+ * rules make that `t` by its name: in `g(t) = D(t => t*j, j)`, it would be the
+ * parameter of `g`. The rules also read its type, so the name is hidden before the
+ * evaluation: with `g(t: real<0..10>) = D(t => abs(t)*j, j)`, the value is `|t|`.
+ *
+ * `undefined` when no parameter has a meaning, and `null` when one cannot get
+ * another name.
+ */
+function hiddenParameters(
+  ce: ComputeEngine,
+  operator: string,
+  ops: readonly Expression[]
+):
+  | { ops: readonly Expression[]; restore: (value: Expression) => Expression }
+  | null
+  | undefined {
+  const written = [...(leavingParameters(operator, ops)?.parameters ?? [])];
+  const homes = new Map<string, Scope>();
+  for (const name of written) {
+    const home = scopeAboveMeanings(ce, name);
+    if (home) homes.set(name, home);
+  }
+  if (homes.size === 0) return undefined;
+  const literal = formulaLiteralApart(
+    operator,
+    ops,
+    () => homes.keys(),
+    () => namesAroundOperators(ce, ops)
+  );
+  if (!literal) return null;
+  const renamed = [literal, ...ops.slice(1)];
+  const fresh = [...(leavingParameters(operator, renamed)?.parameters ?? [])];
+  const names = new Map(fresh.map((name, i) => [name, written[i]]));
+  return {
+    ops: renamed,
+    restore: (value) => {
+      // An operator with no closed form keeps the literal as written.
+      if (isFunction(value, operator) && sameSyntactic(value.op1, literal))
+        return rebuildCall(value, [ops[0], ...value.ops.slice(1)]);
+      const writtenName = (id: string, shadowed?: ReadonlySet<string>) => {
+        const name = names.get(id);
+        const home = name !== undefined ? homes.get(name) : undefined;
+        return name === undefined ||
+          home === undefined ||
+          shadowed?.has(id) ||
+          shadowed?.has(name)
+          ? undefined
+          : { name, home };
+      };
+      return rewriteWithBinders(
+        value,
+        (s, shadowed) => {
+          const free = writtenName(s.symbol, shadowed);
+          return free ? ce._moduleSymbol(free.name, free.home) : s;
+        },
+        undefined,
+        false,
+        undefined,
+        // The literal can call its parameter: `D(t => t(2)*j, j)`.
+        (app, args, shadowed) => {
+          const free = writtenName(app.operator, shadowed);
+          if (!free) return undefined;
+          // The home can bind the name to a variable that has no value yet.
+          return (
+            ce._moduleCall(free.name, args, free.home) ??
+            ce._inScope(free.home, () => ce.function(free.name, [...args]))
+          );
+        }
+      );
+    },
+  };
+}
+
+/**
+ * The home scope of a free name `name` that must not denote what `name` is in the
+ * current scopes: the scope above the outermost one where `name` is a parameter, a
+ * local, an index, a function or a variable with a value. `undefined` when there is
+ * none, and `null` when the library defines the name too, so that no scope is above
+ * its meanings, or when the name is a library constant.
+ */
+function scopeAboveMeanings(
+  ce: ComputeEngine,
+  name: string
+): Scope | null | undefined {
+  let home: Scope | undefined;
+  let scope = ce.context.lexicalScope;
+  while (scope.parent) {
+    const def = scope.bindings.get(name);
+    if (def && (isMeaning(def) || readsActivation(def))) home = scope.parent;
+    scope = scope.parent;
+  }
+  const library = scope.bindings.get(name);
+  // Boxing reads the name of a library constant as the constant.
+  if (home === undefined) return isValueDef(library) ? null : undefined;
+  return library ? null : freeNameHomeScope(home);
+}
+
+/**
  * The operands of the calculus operators that are being evaluated, innermost
  * first. An operator in the body of a function that the formula of another one
  * calls is evaluated without the binders around the call: with
@@ -697,7 +816,10 @@ let runningOperators: RunningOperators | undefined;
  * each parameter of the function literal written as its formula, or as the formula
  * of an operator nested in it, that has the name of a symbol of a function called
  * in the literal (`formulaLiteralApart()`). The function can be the value of a
- * parameter of the running call.
+ * parameter of the running call. A parameter of a nested literal gets another name
+ * too when a binder around it in the formula binds its name: with the same name, the
+ * value of the inner operator of `D(t => D(t => t*j^2, j)*t, j)` would read the
+ * parameter of the outer literal.
  *
  * The literals of the nested operators are renamed here, before one of them is
  * evaluated, because the binders around it are known here: the value of the inner
@@ -715,38 +837,38 @@ function withParametersApart(
   if (!ops[0]) return undefined;
   const rootHasParameters = formulaParameters(operator, ops).size > 0;
   if (!rootHasParameters && !holdsLiteralParameters(ops[0])) return undefined;
-  const valuesIn = (expr: Expression) =>
-    namesOfValuesIn(
-      expr,
-      () => undefined,
-      (app) => functionParameterValue(ce, app)
+  const valuesIn = (expr: Expression) => namesOfCalledParameters(ce, expr);
+  let names: ReadonlySet<string> | undefined;
+  const around = () => (names ??= namesAroundOperators(ce, ops));
+  const apart = (
+    head: string,
+    operands: readonly Expression[],
+    binders: ReadonlySet<string> = NO_NAMES
+  ) =>
+    formulaLiteralApart(
+      head,
+      operands,
+      (literal) => [
+        ...valuesIn(literal),
+        ...binders,
+        // The value cannot hold a free name that the library defines.
+        ...[...formulaParameters(head, operands)].filter(
+          (name) => scopeAboveMeanings(ce, name) === null
+        ),
+      ],
+      around
     );
-  let names: Set<string> | undefined;
-  const around = (): ReadonlySet<string> => {
-    if (names === undefined) {
-      const operands = [...ops];
-      // A host function that one engine calls can evaluate in another one.
-      for (let r = runningOperators; r; r = r.outer)
-        if (r.ce === ce) operands.push(...r.ops);
-      names = namesInUse(operands);
-      for (const op of operands)
-        for (const name of valuesIn(op)) names.add(name);
-    }
-    return names;
-  };
-  const apart = (head: string, operands: readonly Expression[]) =>
-    formulaLiteralApart(head, operands, valuesIn, around);
   let refused = false;
   let formula = rewriteWithBinders(
     ops[0],
     (s) => s,
-    undefined,
+    formulaOperatorVariables(operator, ops),
     false,
     undefined,
     undefined,
-    (node) => {
+    (node, binders) => {
       if (!isFormulaOperator(node) || !isFunction(node)) return undefined;
-      const literal = apart(node.operator, node.ops);
+      const literal = apart(node.operator, node.ops, binders);
       if (literal === null) refused = true;
       return literal
         ? rebuildCall(node, [literal, ...node.ops.slice(1)])
@@ -758,6 +880,35 @@ function withParametersApart(
   if (literal === null) return null;
   formula = literal ?? formula;
   return formula === ops[0] ? undefined : [formula, ...ops.slice(1)];
+}
+
+/** The names bound or read in the operands `ops` of a calculus operator and in those
+ * of the operators around it (`runningOperators`). */
+function namesAroundOperators(
+  ce: ComputeEngine,
+  ops: readonly Expression[]
+): ReadonlySet<string> {
+  const operands = [...ops];
+  // A host function that one engine calls can evaluate in another one.
+  for (let r = runningOperators; r; r = r.outer)
+    if (r.ce === ce) operands.push(...r.ops);
+  const names = namesInUse(operands);
+  for (const op of operands)
+    for (const name of namesOfCalledParameters(ce, op)) names.add(name);
+  return names;
+}
+
+/** The names that the functions read that `expr` calls through a parameter of the
+ * running call. */
+function namesOfCalledParameters(
+  ce: ComputeEngine,
+  expr: Expression
+): ReadonlySet<string> {
+  return namesOfValuesIn(
+    expr,
+    () => undefined,
+    (app) => functionParameterValue(ce, app)
+  );
 }
 
 /** Whether `expr` holds a calculus operator whose formula is a function literal

@@ -1,4 +1,5 @@
 import type {
+  BoxedDefinition,
   IComputeEngine as ComputeEngine,
   DictionaryInterface,
   Expression,
@@ -1520,7 +1521,12 @@ export function formulaParameters(
  * literal around it, so a new name for that parameter must not be one of these. */
 export function hasMeaning(ce: ComputeEngine, name: string): boolean {
   const def = ce.lookupDefinition(name);
-  if (def === undefined) return false;
+  return def !== undefined && isMeaning(def);
+}
+
+/** Whether `def` is a function, a parameter or a variable with a value
+ * (`hasMeaning()`). */
+export function isMeaning(def: BoxedDefinition): boolean {
   return (
     !isValueDef(def) ||
     isFunctionLiteralParameter(def.value) ||
@@ -2345,12 +2351,16 @@ function insertedIndexes(
  * index does not capture these names, and they do not get the new name of an
  * index. An index whose name is itself such a value, as in
  * `sum(b, (evaluate(v), 1, 2))`, keeps it, so that a value in `b` can read it.
+ *
+ * `around` holds the names that the binders around the operator bind. A new name is
+ * not one of them.
  */
 export function renameCapturingIndexes(
   operator: string,
   operands: readonly Expression[],
   valueOf: (symbol: Expression) => Expression | undefined,
-  inserted: ReadonlyMap<Expression, ReadonlySet<string>> = new Map()
+  inserted: ReadonlyMap<Expression, ReadonlySet<string>> = new Map(),
+  around: ReadonlySet<string> = NO_NAMES
 ): Expression {
   const written = operands[0];
   const literal = formulaLiteral(operator, operands);
@@ -2496,7 +2506,7 @@ export function renameCapturingIndexes(
   );
   if (captured.size === 0 && capturingParameters.size === 0) return written;
 
-  const used = new Set<string>();
+  const used = new Set<string>(around);
   const seen = new Set<Expression>();
   const pending = [...operands, ...values];
   for (let node = pending.pop(); node; node = pending.pop()) {

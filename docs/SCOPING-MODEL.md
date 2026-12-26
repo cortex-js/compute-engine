@@ -229,7 +229,13 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   another name too when it has the name of a symbol that a called function, or the
   value of a name in the literal, reads (`formulaLiteralApart()`,
   `boxed-expression/utils.ts`): with `h(x) = x^2*t`, `D(t => h(j)*t, j)` is
-  `2j*t*t_1`. The operator stays unevaluated when the parameter cannot be renamed.
+  `2j*t*t_1`. So does a parameter that has a name of a bound, or the name of a
+  binder around the operator in the formula of another one: `integrate(t => t*j,
+  (j, 0, t))` is `1/2*t_1*t^2`. The operator stays unevaluated when the parameter
+  cannot be renamed. In the value of the operator, the parameter is a free name that
+  denotes nothing around the operator (`hiddenParameters()`,
+  `library/calculus.ts`): with `g(t) = D(t => t*j, j)`, `g(5)` is `t`, and it is `t`
+  too with a local, an index or a variable `t` that has a value.
 - The variable of the operator can have the name of another parameter. The
   formula is still read in it, and a value that is a function of the variable is
   taken at the argument: with `f(p, x) = D(p*x, x)`, `f(x, 7)` is 14, and with
@@ -363,10 +369,9 @@ a written list), CE-4911
 (a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
 its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
 an integral at a list, in a written list or a called function inside another
-operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-4747
-(a literal that calls a function whose body has a name of its parameter), CE-4749
-(a literal whose parameter has the name of a parameter of the function around
-it).
+operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-5111
+(an argument that has the name of a parameter of the literal, and that takes the
+place of the variable).
 
 ## Macros
 

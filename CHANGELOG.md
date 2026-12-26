@@ -117,6 +117,15 @@
 
 ### Resolved Issues
 
+- **A derivative or an integral of a function literal no longer gives the value of
+  a parameter, a local, an index or a variable that has the name of the parameter
+  of the literal** (CE-4749). With `function g(t) { D(t => t*j, j) }`, `g(5)` was
+  `5` and is now `t`. With `function g(t) { integrate(t => t*j, (j, 0, 1)) }`,
+  `g(5)` was `5/2` and is now `1/2 * t`. When a bound or a binder around the
+  operator has that name, the parameter gets another one:
+  `integrate(t => t*j, (j, 0, t))` was `1/2 * t^3` and is now `1/2 * t_1 * t^2`.
+  So does a parameter with the name of a constant: `N(D(e => e*j, j))` was `2.718…`
+  and is now `e_1`.
 - **A derivative or an integral of a function literal keeps the parameter of the
   literal apart from a variable of the same name in a function that it calls**
   (CE-4747). With `function h(x) { x^2*t }`, `D(t => h(j)*t, j)` was `2j * t^2`

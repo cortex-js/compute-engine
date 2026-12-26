@@ -2394,28 +2394,18 @@ export function renameBinderCapturingCalls(expr: Expression): Expression {
 }
 
 /**
- * The function literal written as the formula of the calculus operator
- * `operator`, the first of its operands `ops`, with another name for each
- * parameter that is not a variable of the operator and that has the name of a
- * symbol that a function called in the literal, or the value of a name in it,
- * reads. That symbol is not the parameter: with `h(x) = x^2*t`,
- * `D(t => h(j)*t, j)` is `D(t_1 => h(j)*t_1, j)`, whose value is `2j*t*t_1`.
- * `moreNames`, when given, gives other names that the parameters must not have.
- * `around`, when given, gives the names bound or read around the operator: a new
- * name is not one of them, because the value of the operator holds the new name.
- *
- * `undefined` when no parameter needs another name, and `null` when one cannot
- * get another name (`renameCapturingBinder()`, `function-utils.ts`).
+ * The parameters of the function literal written as the formula of the calculus
+ * operator `operator`, the first of its operands `ops`, that are not variables of
+ * the operator, and its variables. The value of the operator holds these
+ * parameters with no literal around them: the value of `D(t => t*j, j)` is `t`.
+ * `undefined` when there is no such parameter.
  */
-export function formulaLiteralApart(
+export function leavingParameters(
   operator: string,
-  ops: ReadonlyArray<Expression>,
-  moreNames?: (literal: Expression) => Iterable<string>,
-  around?: () => Iterable<string>
-): Expression | null | undefined {
-  const literal = ops[0];
+  ops: ReadonlyArray<Expression>
+): { parameters: Set<string>; variables: Set<string> } | undefined {
   // The parameter is always the variable of a numerical operator.
-  if (!isFunction(literal, 'Function') || !isFormulaHead(operator))
+  if (!isFunction(ops[0], 'Function') || !isFormulaHead(operator))
     return undefined;
   const parameters = new Set(formulaParameters(operator, ops));
   const variables = formulaVariableNames(operator, ops);
@@ -2431,7 +2421,34 @@ export function formulaLiteralApart(
       variables.add(name);
     }
   }
-  if (parameters.size === 0) return undefined;
+  return parameters.size === 0 ? undefined : { parameters, variables };
+}
+
+/**
+ * The function literal written as the formula of the calculus operator
+ * `operator`, the first of its operands `ops`, with another name for each
+ * parameter that is not a variable of the operator and that has the name of a
+ * symbol that a function called in the literal, the value of a name in it, or an
+ * operand after it reads. That symbol is not the parameter: with `h(x) = x^2*t`,
+ * `D(t => h(j)*t, j)` is `D(t_1 => h(j)*t_1, j)`, whose value is `2j*t*t_1`, and
+ * `integrate(t => t*j, (j, 0, t))` is `1/2*t_1*t^2`.
+ * `moreNames`, when given, gives other names that the parameters must not have.
+ * `around`, when given, gives the names bound or read around the operator: a new
+ * name is not one of them, because the value of the operator holds the new name.
+ *
+ * `undefined` when no parameter needs another name, and `null` when one cannot
+ * get another name (`renameCapturingBinder()`, `function-utils.ts`).
+ */
+export function formulaLiteralApart(
+  operator: string,
+  ops: ReadonlyArray<Expression>,
+  moreNames?: (literal: Expression) => Iterable<string>,
+  around?: () => Iterable<string>
+): Expression | null | undefined {
+  const literal = ops[0];
+  const leaving = leavingParameters(operator, ops);
+  if (!leaving || !isFunction(literal)) return undefined;
+  const { parameters, variables } = leaving;
 
   const read = namesReadByCalledFunctions(literal);
   _freeNames(literal, (sym) => {
@@ -2442,16 +2459,15 @@ export function formulaLiteralApart(
       for (const name of namesReadThroughValues(def.value)) read.add(name);
   });
   for (const name of moreNames?.(literal) ?? []) read.add(name);
+  for (const op of ops.slice(1))
+    for (const name of namesReadThroughValues(op)) read.add(name);
   const captured = [...parameters].filter((name) => read.has(name));
   if (captured.length === 0) return undefined;
 
   // The value of the operator holds the parameter with no literal around it, so
-  // the new name must not have a meaning in the current scope. It must not be a
-  // name that a bound brings in.
+  // the new name must not have a meaning in the current scope.
   const ce = literal.engine;
   const avoid = new Set([...read, ...(around?.() ?? [])]);
-  for (const op of ops.slice(1))
-    for (const name of namesReadThroughValues(op)) avoid.add(name);
   for (;;) {
     const renamed = _renameBinder(literal, captured, [
       ...ops.slice(1),

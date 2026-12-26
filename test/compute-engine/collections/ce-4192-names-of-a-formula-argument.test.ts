@@ -2787,3 +2787,110 @@ describe('CE-4747: the parameter of the literal has the name of a variable of a 
     expect(value!.toString()).toBe('2j * t * "t_1"');
   });
 });
+
+describe('CE-4749: the parameter of the literal has the name of a parameter around the operator', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(t) { D(t => t*j, j) }',
+        'print(g(5))',
+        'let t = 5',
+        'print(D(t => t*j, j))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['t', 't']);
+  });
+
+  test.each([
+    ['function f(p, t) { D(t => p*t, j) }\nf(j, 7)', 't'],
+    ['do { let t = 5; D(t => t*j, j) }', 't'],
+    ['function g(t) { integrate(t => t*j, (j, 0, 1)) }\ng(5)', '1/2 * t'],
+    ['function g(t) { [D(t => t*j, j) for i in 1..1] }\ng(5)', '[t]'],
+    // The new name of the parameter is not the name of a binder around it.
+    [
+      'function k(p) { [D(t => p*t, j) for t_1 in 5..6] }\nk(t*j)',
+      '[t * "t_2",t * "t_2"]',
+    ],
+    ['function k(p) { t_1 => D(t => p*t, j) }\nk(t*j)(5)', 't * "t_2"'],
+    // Beside the parameter of the function.
+    ['function g(t) { D(t => t*j, j) + t }\ng(5)', 't + 5'],
+    ['function g(t) { D(t => t*j, j) + t }\ng(t)', '2t'],
+    ['function g(t) { let r = D(t => t*j, j); r*t }\ng(5)', '5t'],
+    ['function g(t) { [D(t => t*j, j), t] }\ng(5)', '[t,5]'],
+    ['function g(t) { s => D(t => t*j, j)*s*t }\ng(5)(3)', '15t'],
+    ['function g(p, t) { D(p, j) }\ng(t => t*j, 5)', 't'],
+    ['function g(t) { t = 7; D(t => t*j, j) }\ng(5)', 't'],
+    ['function g(t) { D(((t, b)) => t*b*j, j) }\ng(5)', 'b * t'],
+    // An index, and a variable that is read again later.
+    ['[D(t => t*j, j) for t in 1..2]', '[t,t]'],
+    ['sum(D(t => t*j, j), t in 1..3)', '3t'],
+    ['let t = 5\nlet r = D(t => t*j, j)\nr', 't'],
+    // A bound reads the name of the parameter.
+    ['integrate(t => t*j, (j, 0, t))', '1/2 * "t_1" * t^2'],
+    ['function g(t) { integrate(t => t*j, (j, 0, t)) }\ng(5)', '25/2 * "t_1"'],
+    // The parameter is the variable of the integral.
+    ['function g(t) { integrate(t => t^2, (0, t)) }\ng(3)', '9'],
+    // A binder in the formula of another operator.
+    ['D(t => D(t => t*j^2, j)*t, j)', '2t * "t_1"'],
+    ['D(t => D(t => t*j^2, j), t)', '0'],
+    ['D(sum(D(t => t*j^2, j), t in 1..3), j)', '6 * "t_1"'],
+    // The library defines the name of the parameter.
+    ['function g(N) { D(N => N*j, j) }\ng(5)', '"N_1"'],
+    ['D(e => e*j, j)', '"e_1"'],
+    ['N(D(e => e*j, j))', '"e_1"'],
+    // An integral with no closed form keeps the literal.
+    [
+      'function g(t) { integrate(t => unknownf(t, j), (j, 0, 1)) }\ng(5)',
+      'int_(0)^(1)(unknownf(t, j) dj)',
+    ],
+    // The type of the name around the operator is not the one of the parameter.
+    ['function g(t: real<0..10>) { D(t => abs(t)*j, j) }\ng(5)', '|t|'],
+    [
+      'function g(t: real<0..10>) { integrate(t => abs(t)*j, (j, 0, 1)) }\ng(5)',
+      '1/2 * |t|',
+    ],
+    ['function g(t: integer) { D(t => floor(t)*j, j) }\ng(5)', 'floor(t)'],
+    [
+      'function g(t: real<0..10>) { D(D(t => abs(t)*j^2, j), j) }\ng(5)',
+      '2 * |t|',
+    ],
+    ['[D(t => abs(t)*j, j) for t in 1..2]', '[|t|,|t|]'],
+    ['let t: real<0..10> = 5\nD(t => abs(t)*j, j)', '|t|'],
+    ['let t = "a"\nD(t => t*j, j)', 't'],
+    ['function g(t: string) { D(t => t*j, j) }\ng("a")', 't'],
+    ['function t(x) { x }\nD(t => t*j, j)', 't'],
+    // The literal calls its parameter.
+    ['function g(t) { D(t => t(2)*j, j) }\ng(5)', 't(2)'],
+    ['let t = 5\nD(t => t(2)*j, j)', 't(2)'],
+    ['[D(t => t(2)*j, j) for t in 1..2]', '[t(2),t(2)]'],
+    ['function g(t) { integrate(t => t(2)*j, (j, 0, 1)) }\ng(5)', '1/2 * t(2)'],
+    [
+      'function g(t) { D(t => t(j)*j, j) }\ng(5)',
+      'j * Apply(Derivative(t, 1), j) + t(j)',
+    ],
+    [
+      'function g(t) { D(t => t(j)*j, j) }\nlet r = g(5)\nlet t = x => x^2\nr',
+      '3j^2',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('with evaluateAsync()', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function g(t) { D(t => t*j, j) }\ng(5)'
+    );
+    expect(value!.toString()).toBe('t');
+  });
+});

@@ -10189,10 +10189,15 @@ export function keepWrittenFormulas(
         for (const name of freeNamesOf(value)) if (shadowed.has(name)) return;
     const variables = formulaReadNames(head, formula.raw);
     const opened = [
-      renameCapturingIndexes(head, formula.raw, (sym) =>
-        isSymbol(sym) && !variables.has(sym.symbol)
-          ? values.get(sym.symbol)
-          : undefined
+      renameCapturingIndexes(
+        head,
+        formula.raw,
+        (sym) =>
+          isSymbol(sym) && !variables.has(sym.symbol)
+            ? values.get(sym.symbol)
+            : undefined,
+        undefined,
+        shadowed
       ),
       ...formula.raw.slice(1),
     ];
@@ -10371,8 +10376,15 @@ function closeFormula(
   // would capture a name of a value put below it.
   const withFreeIndexes = (raw: readonly Expression[]): Expression => {
     const own = formulaReadNames(head, raw);
-    return renameCapturingIndexes(head, raw, (param) =>
-      isSymbol(param) && own.has(param.symbol) ? undefined : nestedValue(param)
+    return renameCapturingIndexes(
+      head,
+      raw,
+      (param) =>
+        isSymbol(param) && own.has(param.symbol)
+          ? undefined
+          : nestedValue(param),
+      undefined,
+      shadowed
     );
   };
   const template = parameterFormula(node);
