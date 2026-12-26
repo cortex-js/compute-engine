@@ -27,7 +27,9 @@ import { BigDecimal } from '../../big-decimal/index.js';
 import {
   isLibraryConstant,
   isLibraryOperator,
+  libraryFunction,
   shadowsLibraryName,
+  withoutReplacedOperators,
 } from '../library-shadowing.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import { isLibraryConstantName, withVariableRenamed } from './solver-utils.js';
@@ -1581,7 +1583,10 @@ function specialLaurent(
     let factorial = 1n;
     for (let k = 1; k <= W; k++) {
       factorial *= BigInt(k);
-      const gk = ce.function('StieltjesGamma', [ce.number(k)]);
+      const gk = withoutReplacedOperators(ce, () =>
+        libraryFunction(ce, 'StieltjesGamma', [ce.number(k)])
+      );
+      if (gk === undefined) return null;
       c.push(
         ce
           .function('Divide', [

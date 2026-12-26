@@ -95,7 +95,9 @@ import {
   libraryFn,
   libraryFunction,
   libraryRuleBlocked,
+  noteLibraryNameUse,
   shadowsLibraryOperator,
+  withoutReplacedOperators,
 } from '../library-shadowing.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
@@ -1025,14 +1027,21 @@ function scaleForAngularUnit(
   operator: string
 ): Expression {
   const ce = formula.engine;
-  if (ce.angularUnit === 'rad') return formula;
+  if (
+    ce.angularUnit === 'rad' ||
+    !(
+      DIRECT_TRIG_OPERATORS.has(operator) ||
+      INVERSE_TRIG_OPERATORS.has(operator)
+    )
+  )
+    return formula;
+  // The factor holds `Pi`.
+  noteLibraryNameUse(ce, 'Pi');
   // `libraryFunction(ce, 'Multiply'|'Divide', …)`, not `.mul()`/`.div()`: the
   // formula can be a sum, and `mul()` would distribute over it.
   if (DIRECT_TRIG_OPERATORS.has(operator))
     return libraryFunction(ce, 'Multiply', [angularChainFactor(ce), formula]);
-  if (INVERSE_TRIG_OPERATORS.has(operator))
-    return libraryFunction(ce, 'Divide', [formula, angularChainFactor(ce)]);
-  return formula;
+  return libraryFunction(ce, 'Divide', [formula, angularChainFactor(ce)]);
 }
 
 /**
@@ -1063,12 +1072,68 @@ function tableFormula(
 }
 
 /**
+ * The derivatives of `DERIVATIVES_TABLE` that name a reciprocal or a quotient
+ * of the sine and the cosine, written with the sine and the cosine only. They
+ * have the same values, and are used only when a library given to the
+ * constructor replaces an operator that the table formula names: `Sec` for the
+ * derivative of `Tan`.
+ */
+const SINE_COSINE_DERIVATIVES: ReadonlyMap<string, ExpressionInput> = new Map<
+  string,
+  ExpressionInput
+>([
+  ['Tan', ['Power', ['Cos', '_'], -2]],
+  ['Cot', ['Negate', ['Power', ['Sin', '_'], -2]]],
+  ['Sec', ['Multiply', ['Sin', '_'], ['Power', ['Cos', '_'], -2]]],
+  ['Csc', ['Negate', ['Multiply', ['Cos', '_'], ['Power', ['Sin', '_'], -2]]]],
+  ['Tanh', ['Power', ['Cosh', '_'], -2]],
+  ['Coth', ['Negate', ['Power', ['Sinh', '_'], -2]]],
+  [
+    'Sech',
+    ['Negate', ['Multiply', ['Sinh', '_'], ['Power', ['Cosh', '_'], -2]]],
+  ],
+  [
+    'Csch',
+    ['Negate', ['Multiply', ['Cosh', '_'], ['Power', ['Sinh', '_'], -2]]],
+  ],
+]);
+
+/** True when a head or a symbol of the table formula `formula` is a name that a
+ * library given to the constructor replaces. */
+function usesReplacedName(
+  ce: Expression['engine'],
+  formula: ExpressionInput | undefined
+): boolean {
+  if (ce._replacedLibraryNames.size === 0) return false;
+  if (typeof formula === 'string') return ce._replacedLibraryNames.has(formula);
+  return (
+    Array.isArray(formula) &&
+    (formula as ExpressionInput[]).some((x) => usesReplacedName(ce, x))
+  );
+}
+
+/** The formula of the derivative of `operator` in `DERIVATIVES_TABLE`, or in
+ * `SINE_COSINE_DERIVATIVES` when the first one uses a replaced name. */
+function derivativeTableEntry(
+  ce: Expression['engine'],
+  operator: string
+): ExpressionInput | undefined {
+  const formula = DERIVATIVES_TABLE[
+    operator as keyof typeof DERIVATIVES_TABLE
+  ] as ExpressionInput | undefined;
+  return usesReplacedName(ce, formula)
+    ? (SINE_COSINE_DERIVATIVES.get(operator) ?? formula)
+    : formula;
+}
+
+/**
  * The derivative of the unary function `operator` at `arg`, from the
  * derivative table, scaled for the engine's angular unit; `undefined` for a
- * head the table does not know. The formula is not evaluated, so an exact
- * `arg` keeps an exact derivative (`ln 10` stays symbolic). A step function
- * (`Floor`, `Ceil`, `Round`, `Truncate`, `Sign`) has the derivative `0`: its
- * slope is zero almost everywhere.
+ * head the table does not know, and for a formula that needs an operator that a
+ * library given to the constructor replaces (`withoutReplacedOperators()`). The
+ * formula is not evaluated, so an exact `arg` keeps an exact derivative (`ln
+ * 10` stays symbolic). A step function (`Floor`, `Ceil`, `Round`, `Truncate`,
+ * `Sign`) has the derivative `0`: its slope is zero almost everywhere.
  *
  * Used by the error propagation of a `Measurement` operand
  * (`partialDerivative()`, `library/measurement-arithmetic.ts`): the
@@ -1079,10 +1144,11 @@ export function unaryDerivativeFormula(
   operator: string,
   arg: Expression
 ): Expression | undefined {
-  const h = DERIVATIVES_TABLE[operator as keyof typeof DERIVATIVES_TABLE] as
-    ExpressionInput | undefined;
+  const h = derivativeTableEntry(ce, operator);
   if (h === undefined) return undefined;
-  return scaleForAngularUnit(tableFormula(ce, h, arg), operator);
+  return withoutReplacedOperators(ce, () =>
+    scaleForAngularUnit(tableFormula(ce, h, arg), operator)
+  );
 }
 
 /**
@@ -2839,6 +2905,10 @@ function differentiateApplied(
  * `undefined` decline rather than a result too large to be of any use.
  * The limit applies to each element of a list (`withLimitPerElement()`).
  *
+ * The result is also `undefined` when a rule needs a standard operator that a
+ * library given to the constructor replaces (`withoutReplacedOperators()`):
+ * the derivative of `Tan` when such a library defines `Sec` and `Cos`.
+ *
  * @param expr - The expression to differentiate
  * @param v - The variable to differentiate with respect to
  * @param depth - Internal recursion depth counter (do not pass manually)
@@ -2876,7 +2946,17 @@ export function differentiate(
   differentiationListAllowance = 0;
   try {
     if (differentiationOverBudget) throw kOverBudget;
-    const result = differentiateNode(expr, v, depth, trace);
+    // The test is made once, for the whole derivative: a rule that gets no
+    // derivative for an operand writes an unevaluated `D` in its place.
+    const recorded = trace?.length ?? 0;
+    const result =
+      depth === 0
+        ? withoutReplacedOperators(expr.engine, () =>
+            differentiateNode(expr, v, depth, trace)
+          )
+        : differentiateNode(expr, v, depth, trace);
+    // The steps of a derivative that is not given are not steps of the result.
+    if (depth === 0 && result === undefined && trace) trace.length = recorded;
     // Guard against runaway expression GROWTH. Checked on the way out of
     // EVERY level of the recursion, not just the top: a single top-level
     // `differentiate()` call is what assembles the runaway result, so a
@@ -4221,6 +4301,16 @@ function differentiateNode(
   if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
+  // The derivative of a constant call needs no formula. The rules below build
+  // the formula first, and one that needs an operator that a library replaces
+  // would leave the derivative unevaluated.
+  if (
+    ce._replacedLibraryNames.size > 0 &&
+    expr.type.matches('number') &&
+    !dependsOnVariable(expr, v)
+  )
+    return ce.Zero;
+
   if (expr.operator === 'Negate') {
     recordD(trace, expr, v, 'derivative.constant-multiple', () =>
       dPlaceholder(expr.op1, v).neg()
@@ -4923,6 +5013,8 @@ function differentiateNode(
   // Root rule: Root(base, n) = base^(1/n)
   if (expr.operator === 'Root') {
     const [base, n] = expr.ops;
+    // The powers below are built in the structural form, by name.
+    noteLibraryNameUse(ce, 'Power');
 
     // If the degree depends on v, the constant-degree power rule below is
     // invalid — it drops the ∂/∂n contribution (e.g. d/dx Root(x, x) would
@@ -5705,9 +5797,7 @@ function differentiateNode(
     return simplifyDerivative(add(...terms));
   }
 
-  const h = DERIVATIVES_TABLE[
-    expr.operator as keyof typeof DERIVATIVES_TABLE
-  ] as ExpressionInput | undefined;
+  const h = derivativeTableEntry(ce, expr.operator);
   if (h === undefined)
     return differentiateUnknownApplication(expr, v, depth, trace);
 

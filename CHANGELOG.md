@@ -157,6 +157,17 @@
 
 ### Resolved Issues
 
+- **A derivative or a residue does not call the function of a library that
+  replaces a standard one** (CE-4375). When a library given to the constructor
+  before the standard ones defines `Sec` as a function that is always 7,
+  `D(tan(z), z)` at 1 and the residue of `tan(z)/(z - 1)^2` at 1 were `49` and
+  are now `3.4255…`. The same applies to `Derivative`, to a limit or a series that
+  uses the derivative, to the error of a measurement such as `tan(1 ± 0.1)`, and
+  to the compiled code of a derivative. When the derivative cannot be written
+  without the replaced function, it stays unevaluated: `D(sin(z), z)` with
+  another `Cos`. Not fixed: a definite integral can still call the replaced
+  function (CE-5203).
+
 - **Above machine precision, the last digit of a product of a decimal and a root
   or a fraction no longer depends on the order of its factors, except in rare
   cases** (CE-4361), so

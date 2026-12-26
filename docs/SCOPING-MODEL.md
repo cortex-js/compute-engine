@@ -1981,7 +1981,13 @@ configures the engine.
   arithmetic uses is left out (`withLibraryArithmetic()`, `contour.ts`;
   CE-4118): with a user `Power`, `∮ dz/sin(z)` of an integrand made before the
   definition is `2πi`, and the integral of a sum with a call of the user
-  `Power` has no value.
+  `Power` has no value. A library given to the constructor before the standard
+  ones replaces the standard definition, so no library definition is left to
+  bind. A derivative that needs such an operator is written with the sine and
+  the cosine when the table has that form (`Tan` with another `Sec`), and
+  otherwise has no value (`withoutReplacedOperators()`,
+  `library-shadowing.ts`; CE-4375). An antiderivative that holds such an
+  operator still calls the replacement (CE-5203).
 - (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
   `evaluate` handler, is bound by name in the scope current when it is built,
   not to the binding of the call ("Callable resolution" above holds for the

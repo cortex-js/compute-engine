@@ -97,8 +97,9 @@ export function withLibraryArithmetic<T>(
       RESIDUE_ARITHMETIC.some((name) => callsReplacement(ce, name)) ||
       (special &&
         SPECIAL_POLE_FUNCTIONS.some((name) => callsReplacement(ce, name))) ||
-      // `_customLibraryOperators` also holds the new names of a library of the
-      // caller, which replace nothing.
+      // A library of the caller is left out: the Taylor code reads the
+      // functions of the operands, which are not calls of its definitions, and
+      // `differentiate()` gives no derivative that needs one of them.
       ([...shadowedLibraryNames(ce)].some(
         (name) =>
           !ce._customLibraryOperators.has(name) && callsReplacement(ce, name)

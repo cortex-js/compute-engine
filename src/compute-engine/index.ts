@@ -648,6 +648,12 @@ export class ComputeEngine implements IComputeEngine {
    * `loadLibrary()` installs into the global scope and does not add to it. */
   readonly _customLibraryOperators = new Set<string>();
 
+  /** @internal See `IComputeEngine._replacedLibraryNames`. */
+  readonly _replacedLibraryNames = new Set<string>();
+
+  /** @internal See `IComputeEngine._replacedNameUses`. */
+  _replacedNameUses = 0;
+
   /** @internal See `IComputeEngine._libraryProvenance`. */
   readonly _libraryProvenance = new Map<
     string,
@@ -3876,6 +3882,7 @@ export class ComputeEngine implements IComputeEngine {
   ): Expression | undefined {
     const library = this._evalContextStack[0]?.lexicalScope.bindings.get(name);
     if (library === undefined || !('operator' in library)) return undefined;
+    if (this._replacedLibraryNames.has(name)) this._replacedNameUses += 1;
     const call = boxFunction(this, name, ops, {
       metadata: options?.metadata,
       scope: options?.scope,

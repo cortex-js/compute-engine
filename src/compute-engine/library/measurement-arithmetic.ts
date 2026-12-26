@@ -55,6 +55,10 @@ import {
 } from '../symbolic/derivative.js';
 import { cmp, exactOrder } from '../boxed-expression/compare.js';
 import { isOperatorDef } from '../boxed-expression/definition-guards.js';
+import {
+  libraryFunction,
+  withoutReplacedOperators,
+} from '../library-shadowing.js';
 import { overloadArms } from '../boxed-expression/overload.js';
 import { paramAt } from '../../common/type/instantiate.js';
 import { isSubtype } from '../../common/type/subtype.js';
@@ -667,40 +671,47 @@ const CLOSED_PARTIALS: Readonly<
   // Hypot(x, y) = √(x² + y²): ∂/∂x = x/Hypot(x, y), ∂/∂y = y/Hypot(x, y).
   Hypot: (ce, args, i) =>
     args.length === 2
-      ? ce.function('Divide', [args[i], ce.function('Hypot', [...args])])
+      ? libraryFunction(ce, 'Divide', [
+          args[i],
+          libraryFunction(ce, 'Hypot', [...args]),
+        ])
       : undefined,
   // Degrees(x) is linear: its derivative is the conversion factor,
   // Degrees(1) (π/180 in radians).
-  Degrees: (ce) => ce.function('Degrees', [ce.One]),
+  Degrees: (ce) => libraryFunction(ce, 'Degrees', [ce.One]),
   // Haversine(x) = (1 − cos x)/2: the derivative is −cos′(x)/2.
   Haversine: (ce, [x]) => {
     const d = unaryDerivativeFormula(ce, 'Cos', x);
-    return d === undefined ? undefined : ce.function('Divide', [d, -2]);
+    return d === undefined
+      ? undefined
+      : libraryFunction(ce, 'Divide', [d, ce.number(-2)]);
   },
   // InverseHaversine(x) = 2·arcsin(√x): the derivative is arcsin′(√x)/√x.
   InverseHaversine: (ce, [x]) => {
-    const root = ce.function('Sqrt', [x]);
+    const root = libraryFunction(ce, 'Sqrt', [x]);
     const d = unaryDerivativeFormula(ce, 'Arcsin', root);
-    return d === undefined ? undefined : ce.function('Divide', [d, root]);
+    return d === undefined
+      ? undefined
+      : libraryFunction(ce, 'Divide', [d, root]);
   },
   PreIncrement: (ce) => ce.One,
   PreDecrement: (ce) => ce.One,
   // x! = Γ(x + 1): the derivative is Γ(x + 1)·ψ(x + 1).
   Factorial: (ce, [x]) => {
-    const shifted = ce.function('Add', [x, ce.One]);
-    return ce.function('Multiply', [
-      ce.function('Gamma', [shifted]),
-      ce.function('Digamma', [shifted]),
+    const shifted = libraryFunction(ce, 'Add', [x, ce.One]);
+    return libraryFunction(ce, 'Multiply', [
+      libraryFunction(ce, 'Gamma', [shifted]),
+      libraryFunction(ce, 'Digamma', [shifted]),
     ]);
   },
   // ζ(s, a) = Σ (n + a)^(−s): ∂/∂a = −s·ζ(s + 1, a). The derivative in `s`
   // has no closed form.
   HurwitzZeta: (ce, args, i) =>
     args.length === 2 && i === 1
-      ? ce.function('Multiply', [
-          ce.function('Negate', [args[0]]),
-          ce.function('HurwitzZeta', [
-            ce.function('Add', [args[0], ce.One]),
+      ? libraryFunction(ce, 'Multiply', [
+          libraryFunction(ce, 'Negate', [args[0]]),
+          libraryFunction(ce, 'HurwitzZeta', [
+            libraryFunction(ce, 'Add', [args[0], ce.One]),
             args[1],
           ]),
         ])
@@ -729,7 +740,8 @@ function partialDerivative(
 ): Expression | undefined {
   if (!hasLibraryDerivative(ce, operator)) return undefined;
   const closed = CLOSED_PARTIALS[operator];
-  if (closed !== undefined) return closed(ce, args, i);
+  if (closed !== undefined)
+    return withoutReplacedOperators(ce, () => closed(ce, args, i));
   if (args.length === 1) {
     const formula = unaryDerivativeFormula(ce, operator, args[0]);
     if (formula !== undefined) return formula;
