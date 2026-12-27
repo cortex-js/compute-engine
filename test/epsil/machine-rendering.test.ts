@@ -764,6 +764,19 @@ test('a variable that holds points plus one point prints its two ends', () => {
   ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
 });
 
+// CE-4869: the plan follows the calls of a function that a variable holds.
+test('a function that a variable holds prints points plus one point by the ends', () => {
+  const text =
+    '[(2, 3),(3, 4),(4, 5),(5, 6),(6, 7),...,' +
+    '(107, 108),(108, 109),(109, 110),(110, 111),(111, 112)]';
+  expect(
+    printed(
+      'let n = listFrom([(i, i) for i in 1..110])\n' +
+        'let g = z => { let w = z + (1, 2)\nprint(w) }\ng(n)\n42'
+    )
+  ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
+});
+
 // Whether each line shows only the two ends of its list.
 test.each<[string, boolean[]]>([
   ...[
@@ -829,9 +842,98 @@ test.each<[string, boolean[]]>([
       'f(n, 1)\nf(n * 2, 1)\nf(map(x => x * 2, n), 1)',
     [true, true, false, false, false, false],
   ],
-  // The calls of the function are not known.
+  // A variable holds the function (CE-4869).
   ['let g = z => { let w = z + p\nprint(w) }\ng(n * 2)', [false]],
   ['function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n * 2)', [false]],
+  [
+    'let g = z => { let w = z + p\nprint(w) }\ng(n)\ng(n * 2)\ng(reverse(n))',
+    [true, false, true],
+  ],
+  [
+    'const g = z => { let w = z + p\nprint(w) }\nlet h = g\nh(n)\ng(n * 2)',
+    [true, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n)\nf(n * 2)',
+    [true, false],
+  ],
+  [
+    'let g = z => print(z)\ng(n)\ng(n * 2)\ng(reverse(n))\ng(1..11)',
+    [false, true, true, true],
+  ],
+  [
+    'let g = (z, d) => { let w = z + p\nprint(w)\nif d > 0 { g(z, d - 1) } }\n' +
+      'g(n, 1)\ng(n * 2, 1)',
+    [true, true, false, false],
+  ],
+  // The calls of the function are not known.
+  ['let r = { go: z => { let w = z + p\nprint(w) } }\nr.go(n * 2)', [false]],
+  // The function changes its parameter. An assignment lists a view that keeps a
+  // name.
+  [
+    'function f(z) { let w = z + p\nprint(w)\nz = 1 }\nf(n)\nf(n * 2)',
+    [true, false],
+  ],
+  ['function f(z) { z = z * 2\nlet w = z + p\nprint(w) }\nf(n * 2)', [true]],
+  [
+    'function f(z) { for i in 1..2 { let w = z + p\nprint(w)\n' +
+      'z = map(x => x * 2, z) } }\nf(n)\nf(n * 2)',
+    [true, true, false, true],
+  ],
+  // A call replaces the local names of its arguments with their values, which
+  // can keep a name of the program.
+  [
+    'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z * 2, d - 1) } }\n' +
+      'f(n, 1)\nf(n * 2, 1)',
+    [true, true, false, false],
+  ],
+  [
+    'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z + n, d - 1) } }\n' +
+      'f(n, 1)',
+    [true, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nfunction g(q) { let u = q\n' +
+      'f(q * 2)\nf(-(u + p))\nf(n * 2) }\ng(n)\ng(n * 2)',
+    [true, true, false, false, true, false],
+  ],
+  [
+    'function f(z) { let w = z + p\nprint(w) }\nfor q in [n, m] { f(q * 2) }',
+    [true, true],
+  ],
+  [
+    'function f(z) { z }\nfunction g(q) { let w = f(q * 2) + p\nprint(w) }\n' +
+      'g(n)\ng(n * 2)',
+    [true, false],
+  ],
+  // A tuple in the value of a comprehension reads the names around it.
+  ...[
+    'for j in 1..2 { let q = [(i, j) for i in 1..110]\nprint(q) }',
+    'for j in 1..2 { let q = reverse([(i, j) for i in 1..110])\nprint(q) }',
+    'let g = z => { let w = z + p\nprint(w) }\n' +
+      'for j in 1..2 { g([(i, j) for i in 1..110]) }',
+    'function f(z) { let w = z + p\nprint(w)\nz = 1 }\n' +
+      'for j in 1..2 { f([(i, j) for i in 1..110]) }',
+    'function f(k) { let q = map(x => (x, k), 1..110)\nprint(q) }\nf(3)\nf(4)',
+  ].map((x): [string, boolean[]] => [x, [false, false]]),
+  ['let q = [(a, b) for (a, b) in [(i, i) for i in 1..110]]\nprint(q)', [true]],
+  ['let q = map((x: integer) => (x, x), 1..110)\nprint(q)', [true]],
+  [
+    'for j in 1..2 { let q = map((x: integer) => (x, j), 1..110)\nprint(q) }',
+    [false, false],
+  ],
+  // The interpreter compares names: the parameter of the callback has the name
+  // of a variable around it.
+  ...['x', '(x: integer)'].flatMap((x): [string, boolean[]][] => {
+    const print = `let q = map(${x} => x + 1, 1..110)\nprint(q)`;
+    return [
+      [`function f() { let x = 3\n${print}\nx }\nf()`, [false]],
+      [`function f(x) { ${print} }\nf(3)`, [false]],
+      [`for x in 1..2 { ${print} }`, [false, false]],
+      [`function f() { const x = 3\n${print}\nx }\nf()`, [true]],
+      [`function f() { if true { let x = 3\nx }\n${print} }\nf()`, [true]],
+    ];
+  }),
   // The argument can be a point.
   [
     'function f(z: list<tuple<number, number>>, v: any) { let w = z + v\n' +
@@ -2231,7 +2333,7 @@ test.each([
   // The program cannot compute the elements.
   'print([1..oo])',
   // The calls of a function value are not known.
-  'let f = xs => print(xs)\nf(1..11)',
+  'let r = { go: xs => print(xs) }\nr.go(1..11)',
   // Only the value tells whether the pipe gives a list.
   'function f(x) { 7 }\nfunction g(v) { print(v |> f |> f) }\ng(1..11)',
   'function f(x) { 7 }\nfunction g(v) { print(v |> f) }\ng(1..11)',

@@ -188,6 +188,11 @@ function union(items: readonly (Sources | undefined)[]): Sources | undefined {
   return result;
 }
 
+// These can declare a local name.
+const SCOPES = new Set(
+  `Block Function Loop Comprehension ParallelComprehension`.split(' ')
+);
+
 // The operands of these are computed first, so the view holds no name.
 const PLAIN_VIEWS = new Set(
   `Reverse Take Drop Rest Most RotateLeft Slice`.split(' ')
@@ -645,6 +650,29 @@ export function planPreviews({
     );
   }
 
+  /** Whether `n` is the name of a parameter or of a loop variable where it is
+   * declared, also in a pattern: `(a, b)` in `for (a, b) in pairs`, but not in
+   * the value `[(a, b) for b in xs]`. */
+  function isDeclared(n: Node): boolean {
+    let child = n;
+    let parent = parents.get(n);
+    while (
+      parent &&
+      ['Tuple', 'Typed', 'Optional'].includes(operator(parent))
+    ) {
+      // The other operand of these is a type or a default value.
+      if (operator(parent) !== 'Tuple' && operands(parent)[0] !== child)
+        return false;
+      child = parent;
+      parent = parents.get(parent);
+    }
+    if (!parent) return false;
+    const position = operands(parent).indexOf(child);
+    return operator(parent) === 'Function'
+      ? position > 0
+      : operator(parent) === 'Element' && position === 0;
+  }
+
   /** Whether the names in a view include a variable that is bound outside
    * it. The value of a local that is only the source of the view has already
    * replaced its name (`replaced`), and so has the value of a parameter that
@@ -663,19 +691,9 @@ export function planPreviews({
       source ||= n === replaced;
       if (source) inside.add(n);
       const index = references.get(n);
-      const parent = parents.get(n);
-      if (index !== undefined && parent) {
-        const head = operator(parent);
-        const position = operands(parent).indexOf(n);
-        if (
-          (head === 'Function' && position > 0) ||
-          (head === 'Element' && position === 0) ||
-          (head === 'Tuple' && bindings[index].form === 'parameter') ||
-          (head === 'Tuple' && bindings[index].form === 'loop')
-        ) {
-          own.add(index);
-          names.add(bindings[index].name);
-        }
+      if (index !== undefined && isDeclared(n)) {
+        own.add(index);
+        names.add(bindings[index].name);
       }
       for (const child of operands(n)) collect(child, source);
     };
@@ -706,8 +724,28 @@ export function planPreviews({
         names.has(b.name) &&
         !own.has(index) &&
         (b.kind === 'external' ||
-          (b.kind === 'program' && b.form !== 'function' && !isConstant(index)))
+          (b.form !== 'function' &&
+            !isConstant(index) &&
+            (b.kind === 'program' ||
+              (b.kind === 'local' &&
+                (b.mutable || !env.get(index)?.replaced) &&
+                isVisible(index, view)))))
     );
+  }
+
+  /** Whether `n` is in the function, the block or the loop that declares a
+   * local name. */
+  function isVisible(index: number, n: Node): boolean {
+    const name = facts
+      .matched(index)
+      .find(
+        (x) => isDeclared(x) || operator(parents.get(x) ?? x) === 'Declare'
+      );
+    let scope = name && parents.get(name);
+    while (scope && !SCOPES.has(operator(scope))) scope = parents.get(scope);
+    for (let x: Node | undefined = n; scope && x; x = parents.get(x))
+      if (x === scope) return true;
+    return false;
   }
 
   /** The elements of a source that is an ordered list. */
@@ -1232,6 +1270,37 @@ export function planPreviews({
       .find((p) => p && operator(p) === 'Typed');
   }
 
+  /** The calls of the function that is the value of `definition`. A variable
+   * that keeps its first value can hold the function, or another name of it.
+   * Undefined when the function has a use that is not a call. */
+  function callsOf(definition: Node): readonly Node[] | undefined {
+    const [name] = operands(definition);
+    if (operator(definition) !== 'DefineFunction') {
+      const index = references.get(name);
+      if (operator(definition) !== 'Declare' || index === undefined) return;
+      if (bindings[index].mutable) return;
+    }
+    const calls: Node[] = [];
+    for (const use of facts.completeUses(name) ?? [undefined]) {
+      const holder = use && !operator(use) && declarationOf(use);
+      const found = holder ? callsOf(holder) : use && [use];
+      if (!found) return;
+      calls.push(...found);
+    }
+    return calls;
+  }
+
+  /** The declaration of the variable whose first value is `n`. */
+  function declarationOf(n: Node): Node | undefined {
+    const attributes = parents.get(parents.get(n) ?? n);
+    const declaration = attributes && parents.get(attributes);
+    return declaration &&
+      operator(declaration) === 'Declare' &&
+      initializer(declaration) === n
+      ? declaration
+      : undefined;
+  }
+
   /** What each call of its function gives to a parameter: an argument, or the
    * default value. `written` is the operand that the call emits, which is `_`
    * for a piped value. Undefined when a call is not known. */
@@ -1250,11 +1319,12 @@ export function planPreviews({
       if (fn && operator(fn) === 'Function' && operands(fn)[0] !== param) break;
       fn = undefined;
     }
-    const definition = fn && parents.get(fn);
-    if (!fn || !param || !definition) return;
-    if (operator(definition) !== 'DefineFunction') return;
+    const parent = fn && parents.get(fn);
+    if (!fn || !param || !parent) return;
+    const definition =
+      operator(parent) === 'DefineFunction' ? parent : declarationOf(fn);
     const position = operands(fn).indexOf(param) - 1;
-    const uses = facts.completeUses(operands(definition)[0]);
+    const uses = definition && callsOf(definition);
     if (position < 0 || !uses) return;
     const initial = operator(param) === 'Optional' && operands(param)[1];
     const result: { node: Node; written: Node; given: boolean }[] = [];
@@ -1438,11 +1508,8 @@ export function planPreviews({
     if (pipes.pipedValue(n) !== n)
       return isUnknown(typeOf(n)) ? [{ names: [n], test: 'list' }] : true;
     const head = operator(n);
-    if (!head) {
-      if (!readsVariable(n)) return false;
-      const type = typeOf(n);
-      return isUnknown(type) ? [{ names: [n], test: 'list' }] : true;
-    }
+    if (!head)
+      return isReplacedInCall(n) ? nameKeepsName(n) : writtenNameKeepsName(n);
     const views = valueOf(n, env);
     // The interpreter keeps a call of `append` or `join` as it is written, also
     // when the call adds to a list and its value prints in full.
@@ -1455,6 +1522,29 @@ export function planPreviews({
     return ordersComputedList(head, args, values)
       ? anyOf(args.map((x) => valueKeepsName(x, env)))
       : operandsKeepName(n, env);
+  }
+
+  /** `keepsName()` for a name that the interpreter keeps as it is written. */
+  function writtenNameKeepsName(n: Node): LongOrigin['named'] {
+    if (!readsVariable(n)) return false;
+    return isUnknown(typeOf(n)) ? [{ names: [n], test: 'list' }] : true;
+  }
+
+  /** Whether `n` is a name of a function or a block, in an argument of a call
+   * of a function of the program. The interpreter replaces the name with its
+   * value before the call, because the called function cannot read it. A
+   * function of the library that a name holds keeps the argument as written. */
+  function isReplacedInCall(n: Node): boolean {
+    if (binding(n)?.kind !== 'local') return false;
+    for (let x = parents.get(n); x; x = parents.get(x)) {
+      const head = operator(x);
+      if (!isLibrary(x) || head === 'MemberCall' || head === 'Apply')
+        return !!functionsCalled(x, EMPTY)?.every(
+          (fn) => operator(fn.node) === 'Function'
+        );
+      if (!mathHeads.has(head)) return false;
+    }
+    return false;
   }
 
   /** Whether `n` is a call of `append` or `join` that an operator maps over
@@ -1731,7 +1821,7 @@ export function planPreviews({
   function valueKeepsName(n: Node, env: Environment): LongOrigin['named'] {
     n = pipes.pipedValue(n);
     if (isScalarValue(n)) return false;
-    if (!operator(n)) return nameKeepsName(n, env);
+    if (!operator(n)) return nameKeepsName(n);
     const views = valueOf(n, env);
     if (views?.length) return views[0].reads ?? keepsName(n, env);
     if (isKnownValue(n, env))
@@ -1870,23 +1960,25 @@ export function planPreviews({
   }
 
   /** `valueKeepsName()` for a name. */
-  function nameKeepsName(n: Node, env: Environment): LongOrigin['named'] {
+  function nameKeepsName(n: Node): LongOrigin['named'] {
     const index = references.get(n);
     if (index === undefined || bindings[index].form !== 'parameter')
       return false;
-    if (unrecorded.has(index)) return keepsName(n, env);
+    if (unrecorded.has(index)) return writtenNameKeepsName(n);
     // The argument of a recursive call can read the parameter.
     if (followed.has(index)) return [{ names: [n], test: 'view' }];
-    const values = bindings[index].mutable ? undefined : received(index);
-    if (fuel-- <= 0 || !values?.length) return keepsName(n, env);
+    const values = received(index);
+    if (fuel-- <= 0 || !values?.length) return writtenNameKeepsName(n);
     followed.add(index);
     const kept = values.map(({ node }) => argumentKeepsName(node));
     followed.delete(index);
+    // An assignment to the parameter lists a view that keeps a name.
+    if (bindings[index].mutable) kept.push(false);
     if (kept.includes(undefined)) {
       // The arguments that read the parameter must not use the test either.
       unrecorded.add(index);
       for (const { node } of values) argumentKeepsName(node);
-      return keepsName(n, env);
+      return writtenNameKeepsName(n);
     }
     if (kept.every((x) => x === kept[0]) && kept[0] !== 'recorded')
       return kept[0] === true;

@@ -208,6 +208,25 @@
   fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
   list. To print every number in both, write `print(listFrom(q))`.
 
+- **A compiled function that a variable holds prints a long list of points plus a
+  point as the interpreter does** (CE-4869). With
+  `let n = listFrom([(i, i) for i in 1..110])` and
+  `let g = z => { let w = z + (1, 2); print(w) }`, `g(n)` wrote every point in a
+  program compiled with `structured: true`, and now writes the first and the last
+  five points. The same applies to another name of a function (`let h = f`), to a
+  function that changes its parameter, and to a function that passes `z * 2` to
+  itself or to another function. `let f = xs => print(xs)` followed by `f(1..11)`
+  did not compile, and now does. The opposite difference is fixed for points that
+  read a loop index or a parameter, and for a callback whose parameter has the name
+  of a local variable around it: with `let q = [(i, j) for i in 1..110]` in
+  `for j in 1..3 { … }`, `print(q)` wrote only the two ends, and now writes every
+  point. `let q = map((x: integer) => x + 1, 1..110)`, with a type on the
+  parameter, wrote every number, and now writes the two ends. Not fixed: a
+  function in a record, a list or a tuple, a function that is passed to another
+  function, a variable that is assigned a second function, and some calls that
+  pass `reverse(z)`, `append(z, …)`, `map(…, z)` or an `if` in place of `z * 2`,
+  still write every point.
+
 - **A structured compiled program prints a variable that holds arithmetic or a
   comparison on `append` or `join` of a long list as the interpreter does**
   (CE-4865). With `let n = listFrom([(i, i) for i in 1..110])` and
@@ -1324,8 +1343,7 @@
   and now writes `[(2, 3),(3, 4),...,(110, 111),(111, 112)]`, with the first and
   the last five points. The same applies to `2 * (n + (1, 2))`, to the right side
   of `+=`, and to a sum in a function that receives the list. Not fixed: a
-  subtraction, as in `let q = n - (1, 2)`, and a sum in a function that a
-  variable holds, still write every point.
+  subtraction, as in `let q = n - (1, 2)`, still writes every point.
 
 - **A structured compiled program prints a sum or a product of three or more
   terms of a long range as the interpreter does** (CE-4659). With

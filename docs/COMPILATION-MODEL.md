@@ -325,6 +325,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `append(xs, 1) > h(append(xs, 2))` with `function h(v) { v }`: the type of the
   call does not tell that it gives a list. `xs > g()` agrees when `g` gives
   `listFrom(xs * 2)`.
+- structured Epsil program (plausible?): with a list `n` of more than 100 points,
+  `function f(z, d) { let w = z + (1, 2); print(w); if d > 0 { f(map(x => x * 2, z), d - 1) } }`
+  and `f(n, 1)` print every point two times, and the interpreter prints only the
+  two ends. The same applies to `f(reverse(q) * 2)`, `f(append(q * 2, (1, 2)))` and
+  `f(if length(q) > 2 { q * 2 } else { n * 2 })` in a function `g(q)` that is called
+  with `n`, to `f(reverse(q))` when the program calls `g(n)` and `g(n * 2)`, and,
+  for these two calls, to `f(q * 2)` after `q = q * 2`. `f(z * 2, d - 1)` agrees.
 - structured Epsil program (crafted): with `let m = tabulate(i => [i, i], 110)`,
   `print(map(v => v * (1, 2), [m, m]))` prints every row, and the interpreter
   prints only the two ends of each table. `[v * (1, 2) for v in [m, m]]` agrees.
