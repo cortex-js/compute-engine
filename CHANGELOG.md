@@ -23,6 +23,11 @@
 
 ### Resolved Issues
 
+- **Numeric reads of a lazy map** reuse the original draws, even
+  when one reader sums the list and another reads individual elements.
+  Pure maps use the requested precision through `Take` and other maps
+  just as they do for the direct source (CE-5195, CE-5205).
+
 - **An element-wise function that has one value for every number waits for the
   length of a list that has no value yet** (CE-5069). With `L: list<number>`,
   `Pochhammer(L, 0)`, `Binomial(L, 0)` and `(2L)^0` evaluated to `1`, also after

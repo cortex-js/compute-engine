@@ -901,6 +901,29 @@ describe('A SLICE IN A FUNCTION BODY READS THE CURRENT ARGUMENT', () => {
 });
 
 describe('CE-4177: A NUMERIC REQUEST READS THE EXACT ELEMENTS OF THE SOURCE', () => {
+  test('CE-5195: the minimum and its search read the same floats through a view', async () => {
+    const ce = new ComputeEngine();
+    const cell = (k: number) =>
+      ['Square', ['Subtract', 'y', ['Divide',
+        ['Add', k, ['Mod', ['Multiply', 10000, ['Sin', k]], 1]], 4]]] as const;
+    ce.box([
+      'DefineFunction', 'd',
+      ['Function', ['List', ...[2, 3, 5, 6].map(cell)], 'y'],
+    ]).evaluate();
+    const d = ce.box(['d', -0.8]);
+    const f = ce.box(['Function', ['Which', ['Equal', 'w', ['Min', d]], 1, 'True', 0], 'w']);
+    for (const source of [
+      d,
+      ce.box(['Take', d, 3]),
+      ce.box(['Map', ['Function', 'q', 'q'], d]),
+    ]) {
+      const found = ce.box(['Max', ['Map', f, source]]);
+      expect(found.evaluate().json).toBe(1);
+      expect(found.N().json).toBe(1);
+      expect((await found.evaluateAsync({ numericApproximation: true })).json).toBe(1);
+    }
+  });
+
   const ROOTS = ['List', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]];
   const SQUARE = ['Function', ['Floor', ['Multiply', 'w', 'w']], 'w'];
   const value = (source: string): string =>

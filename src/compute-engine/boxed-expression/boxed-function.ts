@@ -26883,7 +26883,8 @@ function isSelectedCollectionSource(x: Expression): boolean {
 export function isViewOverHeldEagerSource(
   x: Expression,
   depth = 0,
-  untypedOnly = false
+  untypedOnly = false,
+  numericMap = false
 ): boolean {
   if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
   // The scans cover every depth, so the nested calls do not repeat them.
@@ -26892,7 +26893,10 @@ export function isViewOverHeldEagerSource(
     (hasImpureHeldEagerSource(x) || pairsSourceOfUnknownPositions(x, 0))
   )
     return true;
-  const narrow = untypedOnly || x.isFiniteCollection !== undefined;
+  // Even a typed call of known length can have different floats under N.
+  // Let the map read the same floats through a view as through the call.
+  const narrow =
+    untypedOnly || (!numericMap && x.isFiniteCollection !== undefined);
   return x.ops.some(
     (op, index) =>
       (isHeldSourceOfView(x, op, index) &&
@@ -26902,7 +26906,7 @@ export function isViewOverHeldEagerSource(
           !isSelectedCollectionSource(op) &&
           !isLiteralWithSequenceElement(op)
         )) ||
-      isViewOverHeldEagerSource(op, depth + 1, narrow)
+      isViewOverHeldEagerSource(op, depth + 1, narrow, numericMap)
   );
 }
 
@@ -27320,7 +27324,14 @@ function heldEagerSources(
       const held =
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
-        isViewOverHeldEagerSource(x) ||
+        isViewOverHeldEagerSource(
+          x,
+          0,
+          false,
+          options?.numericApproximation === true &&
+            expr.operator === 'Map' &&
+            expr.isPure
+        ) ||
         // A `Map` with several sources refuses one whose value has no
         // positions: `Filter(h(1), p)` is evaluated to know it.
         (expr.operator === 'Map' &&
@@ -27790,11 +27801,11 @@ async function heldSourceValueAsync(
  * `request`, needs `withRequestedFloats()`: `request` was exact, and the
  * value has a float element all the same, because `source` reads a float.
  *
- * This applies to a `Map` that is not materialized, because its callback is
+ * This applies to a pure `Map` that is not materialized, because its callback is
  * evaluated with the request (`lazyMapNumericApproximation()`), and to an
  * operator with no callback (`Dedup`). The callback of `Filter`, `Reduce` or
  * a comprehension is evaluated exactly, and so are the elements of a
- * materialized `Map`: they must read the floats of the exact evaluation. The
+ * materialized or impure `Map`: they must read the floats of the exact evaluation. The
  * selection of a `Filter` has the floats of the request
  * (`filterWithRequestedFloats()`). A source with an effect is not evaluated
  * again.
@@ -27807,8 +27818,9 @@ function needsRequestedFloats(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   return (
-    (isLibraryOperator(expr, 'Map') ||
-      (isFunction(expr) && !hasCallback(expr))) &&
+    (isLibraryOperator(expr, 'Map')
+      ? expr.isPure
+      : isFunction(expr) && !hasCallback(expr)) &&
     hasOtherFloats(source, value, request, options)
   );
 }
@@ -27835,12 +27847,13 @@ function hasOtherFloats(
 
 /**
  * Whether `value` is a float, a literal with a float element, or a lazy view
- * over one. The elements of a lazy `Map` are not read: its callback computes
- * them.
+ * over one. For a lazy map, inspect the source without running the callback.
  */
 function holdsFloatElement(value: Expression): boolean {
   if (isNumber(value)) return !value.isExact;
   if (!isFunction(value)) return false;
+  if (isLibraryOperator(value, 'Map'))
+    return value.ops.slice(1).some(holdsFloatElement);
   if (value._numericStore !== undefined)
     return (
       value._numericStoreFloats ||
@@ -27890,11 +27903,14 @@ function withRequestedFloats(
   )
     return exact;
   const isLiteral = LITERAL_COLLECTIONS.has(exact.operator);
-  if (!isLiteral && !isViewWithoutCallback(exact)) return exact;
+  const map = isLibraryOperator(exact, 'Map');
+  if (!isLiteral && !map && !isViewWithoutCallback(exact)) return exact;
   const elements = requested.ops;
   // The other operands of a view are parameters: the count of a `Take`
   const ops = exact.ops.map((x, i) =>
-    isLiteral || x.isCollection ? withRequestedFloats(x, elements[i]) : x
+    isLiteral || (x.isCollection && (!map || i > 0))
+      ? withRequestedFloats(x, elements[i])
+      : x
   );
   if (ops.every((x, i) => x === exact.ops[i])) return exact;
   const result = exact.engine.function(exact.operator, ops);

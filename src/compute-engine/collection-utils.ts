@@ -6709,29 +6709,34 @@ export function lazyBroadcastOrigin(
  * the body in the numeric marker `NumericApproximation` only when the
  * broadcast is CONSTRUCTED under `.N()`).
  *
- * Return a `Map` over the same sources whose mapping-function body is wrapped
- * in the numeric marker `NumericApproximation(…)`, so every element
+ * For a pure map, return a `Map` over the same sources with its mapping
+ * function's body wrapped in `NumericApproximation(…)`, so every element
  * numericizes on access — laziness preserved. The marker gives the result of
  * the `.N()` method (an integer stays exact), not of the `N` operator.
  * Returns `undefined` when `expr` is not such a `Map`, or its body is already
  * wrapped in the marker or in `N` (idempotence: `x.N().N()` must not grow the
  * wrapping; a body in `N` is already numeric).
  *
+ * An impure map supplies its own elements to the numeric reader, so that
+ * readers of a completed sample share the original map's draws.
+ *
  * The rewrap is **memoized per original instance**: repeated `.N()` calls on
  * one logical `Map` return the *same* rewrapped instance, so any per-instance
  * state keyed on the rewrapped `Map` (the auto-compile cache in
  * `library/map-auto-compile.ts`) survives across top-level drains. The rewrap
- * is purely structural (built from `fn.json`, or around `fn` itself for a
- * closure), so the memo needs no invalidation — with one exception: a rewrap
- * whose callback is the function literal that a value-bound SYMBOL holds at
- * this moment (see `boundLiteral` below) depends on the frame it was made
+ * depends on whether the map is pure, which can change when a name
+ * is reassigned. A rewrap whose callback is the function literal a symbol
+ * holds at this moment (see `boundLiteral` below) depends on the frame it was made
  * in, and is not memoized. The body `Map(h, [1, 2, 3])` of `f(h) := …` is one
  * instance for every application of `f`; a memoized rewrap would map the
  * callback of the first application in all later ones. Per-instance
  * semantics stay as item 40 ratified: a `subs()` or re-boxed copy is a new
  * original and runs cold.
  */
-const lazyMapNRewraps = new WeakMap<Expression, Expression>();
+const lazyMapNRewraps = new WeakMap<
+  Expression,
+  { pure: boolean; value: Expression }
+>();
 
 /** A literal collection with fewer elements is searched element by element:
  * an index costs more than it saves. */
@@ -6789,9 +6794,10 @@ export function lazyMapNumericApproximation(
   ce: Expression['engine'],
   expr: Expression
 ): Expression | undefined {
-  const memo = lazyMapNRewraps.get(expr);
-  if (memo !== undefined) return memo;
   if (!isFunction(expr, 'Map')) return undefined;
+  const memo = lazyMapNRewraps.get(expr);
+  const pure = expr.isPure;
+  if (memo?.pure === pure) return memo.value;
   const fn = expr.op1;
   if (!isSymbol(fn) && !(isFunction(fn, 'Function') && fn.nops >= 1))
     return undefined;
@@ -6806,6 +6812,15 @@ export function lazyMapNumericApproximation(
     // Idempotence: the body already numericizes.
     if (body.operator === 'NumericApproximation' || body.operator === 'N')
       return undefined;
+  }
+
+  // Rebuilding an impure callback would give it a second element memo.
+  // Read the original map first, then approximate each result (CE-5205).
+  if (!pure) {
+    const rounded = mapNumericElements(expr);
+    if (rounded !== expr && readsOnlyGlobalBindings(ce, expr))
+      lazyMapNRewraps.set(expr, { pure, value: rounded });
+    return rounded;
   }
 
   // A type that inference wrote for a parameter of the callback (the type of
@@ -6978,7 +6993,7 @@ export function lazyMapNumericApproximation(
   // `Map(k ↦ Map(j ↦ k + j, [10, 20]), [1, 2])` under `.N()` gave
   // `[[11, 21], [11, 21]]`, not `[[11, 21], [12, 22]]`.
   if (boundLiteral === undefined && readsOnlyGlobalBindings(ce, expr))
-    lazyMapNRewraps.set(expr, rewrapped);
+    lazyMapNRewraps.set(expr, { pure, value: rewrapped });
   return rewrapped;
 }
 
@@ -7074,6 +7089,12 @@ export function approximatedElements(xs: Expression): Expression {
       xs.ops.some((x) => x.type.matches('function') && x.unknowns.length > 0))
   )
     return xs;
+  return mapNumericElements(xs);
+}
+
+/** Round the original elements lazily. A map can return a formula with
+ * free names and still have a numeric part to approximate. */
+function mapNumericElements(xs: Expression): Expression {
   const ce = xs.engine;
   const symbols = new Set(xs.symbols);
   let k = 1;
