@@ -1,5 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { BigDecimal } from '../../../src/big-decimal';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { executeEpsil, executeEpsilAsync } from '../../../src/epsil/execute-epsil';
 
 export const ce = new ComputeEngine();
 
@@ -106,16 +108,22 @@ describe('ReplaceAll', () => {
 describe('N / Evaluate nesting collapse', () => {
   // Shape pins use `.json` (no evaluation).
 
-  test('N(Evaluate(x)) keeps the OUTER N (the numericization)', () => {
-    expect(ce.box(['N', ['Evaluate', 'Pi']]).json).toEqual(['N', 'Pi']);
-    // …and still numericizes: collapsing to `Evaluate(x)` returned exact pi.
+  test('N(Evaluate(x)) keeps both nodes, and gives a number', () => {
+    expect(ce.box(['N', ['Evaluate', 'Pi']]).json).toEqual([
+      'N',
+      ['Evaluate', 'Pi'],
+    ]);
     expect(ce.box(['N', ['Evaluate', 'Pi']]).evaluate().isNumberLiteral).toBe(
       true
     );
   });
 
-  test('N(Evaluate(x), p) drops the redundant Evaluate, keeps the precision', () => {
-    expect(ce.box(['N', ['Evaluate', 'Pi'], 50]).json).toEqual(['N', 'Pi', 50]);
+  test('N(Evaluate(x), p) keeps both nodes and the precision', () => {
+    expect(ce.box(['N', ['Evaluate', 'Pi'], 50]).json).toEqual([
+      'N',
+      ['Evaluate', 'Pi'],
+      50,
+    ]);
   });
 
   test('N(N(x)) collapses; N(N(x), p) does not (different rounding)', () => {
@@ -131,12 +139,75 @@ describe('N / Evaluate nesting collapse', () => {
     expect(ce.box(['Evaluate', ['N', 'Pi']]).json).toEqual(['N', 'Pi']);
   });
 
-  test('mixed chains normalize to a single wrapper', () => {
+  test('mixed chains', () => {
     expect(ce.box(['N', ['Evaluate', ['N', 'Pi']]]).json).toEqual(['N', 'Pi']);
     expect(ce.box(['Evaluate', ['N', ['Evaluate', 'Pi']]]).json).toEqual([
       'N',
-      'Pi',
+      ['Evaluate', 'Pi'],
     ]);
+  });
+});
+
+describe('N(Evaluate(x)) evaluates x exactly, then approximates the value', () => {
+  const program = `g(x) = x/2
+f(x) = floor(3x)
+k(xs: list<number>) = sum(floor(3*xs))
+h(xs) = xs/2
+`;
+  test.each([
+    ['N(evaluate(f(g(2/3))))', '1'],
+    ['evaluate(f(g(2/3))) |> N', '1'],
+    ['N(evaluate(k([1/3, 2/3, 1])))', '6'],
+    ['N(evaluate(k(h([2/3, 4/3, 2]))))', '6'],
+    ['N(evaluate(k([1/3, 2/3, 1])) + 1/2)', '6.5'],
+    ['N([evaluate(1/3), 1/2])', '[0.333333333333333333333,0.5]'],
+    ['N(evaluate(1/3), 5)', '0.33333'],
+    ['N(evaluate(pi), 30)', '3.14159265358979323846264338328'],
+    ['N(evaluate(1/7), 30)', '0.142857142857142857142857142857'],
+  ])('%s', async (call, expected) => {
+    const source = program + call;
+    expect(executeEpsil(new ComputeEngine(), source).value?.toString()).toBe(
+      expected
+    );
+    const awaited = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(awaited.value?.toString()).toBe(expected);
+  });
+
+  test('the .N() method', async () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'k',
+      ce.box(['Function', ['Sum', ['Floor', ['Multiply', 3, 'p']]], 'p'])
+    );
+    const expr = ce.box([
+      'Evaluate',
+      ['k', ['List', ['Rational', 1, 3], ['Rational', 2, 3], 1]],
+    ]);
+    expect(expr.N().toString()).toBe('6');
+    const awaited = await expr.evaluateAsync({ numericApproximation: true });
+    expect(awaited.toString()).toBe('6');
+  });
+
+  test('an effect of the operand runs once', async () => {
+    for (const isAsync of [false, true]) {
+      const ce = new ComputeEngine();
+      ce.assign('c', 0);
+      const expr = ce.box([
+        'N',
+        ['Evaluate', ['Block', ['Assign', 'c', ['Add', 'c', 1]], 'c']],
+      ]);
+      const value = isAsync ? await expr.evaluateAsync() : expr.evaluate();
+      expect(value.re).toBe(1);
+      expect(ce.box('c').evaluate().re).toBe(1);
+    }
+  });
+
+  test('compiled code is that of N(x)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    const compiled = compile(ce.box(['N', ['Evaluate', ['Sin', 'x']]]));
+    expect(compiled.success).toBe(true);
+    expect(compiled.run!({ x: 1 })).toBeCloseTo(Math.sin(1), 15);
   });
 });
 

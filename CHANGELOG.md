@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **`N(evaluate(x))` computes `x` exactly, then rounds the result.** It was the
+  same as `N(x)`, which can round intermediate values. With
+  `k(xs: list<number>) = sum(floor(3*xs))`, `N(evaluate(k([1/3, 2/3, 1])))` was 5
+  and is now 6. The exact computation can be slower. Compiled code does not
+  change (CE-5384).
+
 - **An integral with a list bound and no closed form is a list of integrals.**
   `\int_0^{[1,2]} x^x\,dx` was one integral with the bound `[1,2]` and is now
   `[∫₀¹ xˣ dx, ∫₀² xˣ dx]`. `evaluate()` computes one exact integral for each

@@ -49,6 +49,19 @@ N(ln(2))
 
 evaluates to `0.6931471805599453…`.
 
+`N(expr)` can round intermediate values. When the result depends on a rounding
+function or a comparison, use `N(evaluate(expr))`: it computes the exact value
+first, and rounds only the result.
+
+```epsil
+thirds(xs: list<number>) = sum(floor(3 * xs))
+N(evaluate(thirds([1/3, 2/3, 1])))
+// ➔ 6
+```
+
+The exact computation can be much slower, for example in a loop that computes
+each value from the previous one. Use `N(expr)` there.
+
 ## Values and bindings
 
 Epsil keeps apart two things many languages blur together:

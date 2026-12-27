@@ -1,135 +1,90 @@
-# Exact values under `N()`: bind them, or record where they came from?
+# Exact values under `N()`: remove the record of where a value came from
 
-Status: review complete, waits for the user's decision. No change to the source.
-Measured at `b93eefbc06ae49ef1836f9e5bff9aa2f08e5111d`.
+Status: direction approved on 2026-12-27. Stage 1 is written. Stages 2 and 3 wait for the
+user's review of stage 1.
 
-## Recommendation
+## The promise
 
-Keep the rule of 2026-09-30: under `N()`, `Floor`, a comparison and the other functions
-that jump read an exact operand exactly. Change how a function call keeps it. Today a
-parameter holds a float, and the call records the expression that the float came from.
-**Bind the exact value to the parameter instead, and round a value when it is stored if it
-has more than about 100 digits or is not a number literal.**
+This replaces "What `.N()` promises" (user decision 2026-09-30, `ARCHITECTURE.md`) when
+stage 2 lands:
 
-In the prototype this repairs nine ordinary programs, is not slower, and leaves about 420
-lines of code (without doc comments) with no use. It is not ready to merge: 33 tests of
-119,582 fail, and one group of them shows a real gap (below).
+> `N(expr)` calculates numerically and may round intermediate values. If the result depends
+> on an exact comparison or rounding, use `N(evaluate(expr))`: it calculates exactly first,
+> and rounds only the result.
 
-## The question
+A function such as `Floor` still reads an operand that is written in its call exactly. What
+goes is the exactness of a value that went through a function parameter, a local or a
+returned list. For those, an exact result is best effort.
 
-The rule itself is needed. With the default precision of 21 digits, 3 times the float of 1/3
-is 0.999…, so `floor(3x)` at 1/3 would be 0. Fractions such as thirds are enough; no
-factorial is necessary.
+## Why
 
-The first proposal of this review was to stop the guarantee at a list that goes through a
-function. **It is rejected.** With that part disabled, `f(xs) = floor(3*xs)` at
-`[1/3, 2/3, 1]` gives `[0,2,3]`.
+Today a parameter holds a float, and the call records the expression that the float came
+from. Each route from an argument to a jump needs its own code to find the record. Some
+routes have none, so ordinary programs are wrong (`issues/CE-5384.md`).
 
-The present design also fails on such programs: five are in `issues/CE-5384.md`. Each route from
-an argument to a jump needs its own code to find the recorded expression, and these routes
-have none.
+The usual need is to round a final result. `N(evaluate(expr))` does that with no record. It
+did not work before stage 1, because `N(Evaluate(x))` was simplified to `N(x)`.
 
-## Experiments
+## Stages
 
-A worktree had a switch for each part of the mechanism. Three measures were used:
+| Stage | Work | State |
+| --- | --- | --- |
+| 1 | `N(Evaluate(x))` evaluates `x` exactly, then approximates the value | written |
+| 2 | A parameter holds the exact value of a small argument. Remove the records of arguments, of computed locals and of returned lists | waits |
+| 3 | Change the tests that need a record, `ARCHITECTURE.md` and the guides | waits, with stage 2 |
 
-- **Programs**: 37 short Epsil programs with thirds, at two precisions. The value under
-  `N()` must be the numeric value of `evaluate()`. 74 cases.
-- **Tests**: 222 test files about exactness, 18,441 tests.
-- **Full suite**: the final prototype only, without the nightly tests.
+### Stage 2, in detail
 
-| Variant | Wrong programs | Failed tests |
+- An argument of an outermost call is bound as its exact value. In a loop or a recursion, a
+  number of more than about 100 digits, or a constant that is not a number (`cos(1/3)`), is
+  rounded when it is stored. Without that, 60 steps of `z = cos(z) + z/2` took 8.7 s in place
+  of 37 ms.
+- **Accepted loss**: a nested call. With `g(x) = x/2` and `f(x) = floor(3x)`,
+  `N(f(g(2/3)))` is 1 today and becomes 0. `N(evaluate(f(g(2/3))))` is 1.
+- `f(hold e, x: real) = floor(3x)` at `(0, 1/3)`, and probably a tuple argument, have the same
+  loss in the prototype. Repair them only if it is simple.
+- **Not removed**: the record of the operands before a later operand writes a variable
+  (`OperandRecord`), the exact search, the cells of a comparison and the elements of a
+  selection. They are not records of arguments. Without the first one, the prototype gave
+  40401 in place of 9.
+- No mark for a rounded value. An earlier version of this plan asked for one.
+
+## Measurements of the prototype of stage 2
+
+The prototype has the records of arguments, computed locals and returned lists disabled, and
+exact values bound.
+
+| Check | Today | Prototype |
 | --- | ---: | ---: |
-| Today | 9 of 74 | 0 of 18,441 |
-| Today, with `isSameWritten()` corrected for lists | 8 of 74 | not run |
-| No record of arguments, nothing in its place | not counted | 190 of 18,441 |
-| Exact binding, first version | 0 of 74 | 19 of 18,441 |
-| Exact binding, constants rounded when stored | 0 of 74 | 33 of 119,582 (full suite) |
+| 37 short programs with thirds, at two precisions: wrong | 9 of 74 | 0 of 74 |
+| Full suite: failed | 0 | 16 of 119,582 |
+| Epsil application programs: failed | 3 of 99 | the same 3 |
 
-Each other part was disabled alone, with the present design:
+The 37 programs were written to reach a jump, and they had no nested call. They show what can
+go wrong, not how often.
 
-| Part | Failed tests | A program of the 74 that changes |
+About 420 lines (677 with doc comments) have no more use. The prototype adds about 60.
+
+Times, for an earlier version that rounded more constants: of 17 programs, 3 were faster (1.8
+to 4 times), 13 were within 15% on a loaded machine, and the sum of a stored list of 600
+powers took twice as long (about 50 ms in place of 25). To be measured again.
+
+### The 16 tests
+
+| Group | Tests | Decision |
 | --- | ---: | --- |
-| Record of the operands before a later operand writes a variable | 90 | none |
-| Exact source of a number in the cells of a comparison | 47 | none |
-| Exact search (`Element`, `Count`, `IndexOf`) | 39 | `f(xs) = contains(3*xs, 1)` |
-| Exact argument put in a returned lazy list | 6 | `map(k => floor(k*p), 1..200)` |
-| Exact elements of a selection | 4 | none |
-| Exact source of an assigned local | 3 | `let y = p; g(y)` |
+| Nested call; `hold` parameter; destructured tuple; `Sinc(Pi)`; nearly singular matrix (4) | 8 | Change to `N(Evaluate(…))` where the loss is accepted, keep the others |
+| "The float of the argument is kept" | 3 | Test the time, which is their purpose |
+| Fewer calls (12 in place of 23); an expected failure that passes | 2 | Update |
+| `2^2000` modulo 7 | 1 | Keep. The size estimate is probably too strict |
+| `0 / exp(-790)` | 1 | Keep if an exact 0 repairs it |
+| An assumption, and an element read at a rounded index | 1 | Cause not known |
 
-"None" means none of these programs. It does not show that no ordinary program exists.
+## Rejected
 
-## Cost
-
-Median of seven runs in milliseconds, default precision. The range is over two runs of the
-whole set. These are for the first version of the prototype, before constants were rounded.
-
-| Program | Today | Exact binding, 100 digits |
-| --- | ---: | ---: |
-| `4z(1 − z)`, 18 steps | 9.6–13.1 | 7.6–7.7 |
-| `4z(1 − z)`, 200 steps | 18.8–23.9 | 17.4–17.5 |
-| Newton for a square root, 30 steps | 7.4–10.9 | 6.2–6.4 |
-| Euler, 300 steps | 77–94 | 17.5–18.3 |
-| Mean of 2,000 fractions | 29.6–35.8 | 29.3–29.8 |
-| `f(k/7)` for 1,000 values | 164–211 | 161–166 |
-
-One program was slower in single measurements: the sum of a stored list `p^k`, `k` to 600,
-took 52 ms in place of 24 ms.
-
-Precision is better where it was compared with a reference value:
-
-| Program                            | Reference                | Today                     | Prototype                 |
-| ---------------------------------- | ------------------------ | ------------------------- | ------------------------- |
-| `4z(1 − z)`, 18 steps from 1/3     | `0.99897909470189463822` | `0.998979094701894632303` | `0.99897909470189463821`  |
-| Sum of `(8/7)^k`, `k` from 1 to 600 | `4.99181145838972451422·10³⁵` | `4.99181145838972450682·10³⁵` | `4.99181145838972451422·10³⁵` |
-
-**Rounding a stored constant is necessary.** Without it, `z = cos(z) + z/2` nests one more
-`cos` at each step: 60 steps took 8.7 s in place of 37 ms, and 15 steps of Newton did not end
-in the time allowed.
-
-## What the prototype does not do yet
-
-1. **A rounded value is not marked.** With an assumption about `x + z`, a rounded argument now
-   decides `x + z < c` as `True`, where the answer must stay undecided. Three tests show it. The
-   records gave this information. A value that is rounded when it is bound needs a mark.
-   This is the first thing to design, because the answer is wrong and not only less precise.
-2. **An argument that is a constant loses its exact form** when the function has several
-   statements: `tanh(q)` near 1, or a predicate near a tie. An argument could keep it, because
-   only an assignment or a recursion can nest it.
-3. **Large exact values are rounded too early**: a residue of an integer of 602 digits, a
-   nearly singular matrix, the mean of a range. The limit must be larger for an integer, and
-   a range and a matrix must be bound exactly.
-4. **Three tests require a float in a returned list** whose elements are powers up to 2,000, to
-   limit the cost. A returned list needs its own limit.
-5. **One new loss**: `let y = pi*p; floor(y/pi*3)` at 1/3 gives 0, and gives 1 today. It follows
-   from rounding a stored constant.
-
-The other failures were not studied one by one.
-
-## Options
-
-| | Users | Code |
-| --- | --- | --- |
-| **1. Local repair**: record the argument on each missing route | The five programs work. The next route fails in the same way | Grows. Closed issues with this subject added about 3,800 net lines of source from 22 to 27 December |
-| **2. Exact binding** (recommended) | The five programs work, without code for each route. Item 5 is lost | About 420 lines (677 with doc comments) have no more use, before what items 1 to 4 add |
-| **3. Simpler rule**: the guarantee stops at a function call | `f(x) = floor(3x)` at 1/3 gives 0 | Removes the most. Rejected: ordinary programs are wrong |
-| **4. Evaluate exactly, then round** | Correct | Rejected on 2026-09-30: 80 ms against 5 ms for a sum of 1,000 terms |
-
-## A second, separate question
-
-The record of the operands before a later write (`OperandRecord`, about 220 lines) protects
-programs such as `Mod(x, (x := 7; 1))` near a jump. Its tests are crafted, and no program of
-the 74 needs it. Without it, the approximation is used near the jump. Recommended: decide
-after option 2, because option 2 already removes the part of it that marks arguments.
-
-## Stages, if option 2 is approved
-
-| Stage | Work | Stop when |
-| --- | --- | --- |
-| 0 | Add the 37 programs as a test, with the known wrong ones listed | |
-| 1 | Design the mark of a rounded value (item 1) | it needs a record for each route again |
-| 2 | Bind exact arguments, with items 2 to 4. Keep the records beside it | a benchmark is more than 3% slower |
-| 3 | Remove the records and what only they use | |
-
-CE-5209, CE-5211 and CE-5269 are to be measured again after stage 2. They were not run with
-the prototype. Do not repair them one by one before the decision.
+- **A value near an integer is taken as that integer.** It made 7 more application tests fail,
+  and it changes `evaluate()`.
+- **Every `N(x)` evaluates exactly first.** 60 steps of `z = cos(z) + z/2` took 14.5 s in place
+  of 48 ms, and `(36501/36500)^10950` 3.2 s in place of 1 ms.
+- **The arguments of each call are evaluated exactly, once.** It would repair the nested call,
+  at an unknown cost. `N(evaluate(expr))` makes it unnecessary.
