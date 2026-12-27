@@ -445,6 +445,28 @@ argument in a limit of a call of such a function), CE-5181 (an argument of such 
 function with a name that has a value), CE-5183 (a parameter in the operand of
 `expand` in the argument of such a function).
 
+### A delayed result can contain names from two calls
+
+Preserve the origin of each read across argument passing, storage and
+return. A branch can combine the local `m` of this call and a caller
+formula that reads another `m`. Looking up both names in the scope of the
+branch, or both in the scope that eventually evaluates it, loses one of
+the bindings. The same source node can also run in two activations.
+
+For example, let the caller's `m` be 1. In `Simplify(m*x+p)` let the
+local `m` be 7 and let `p` supply a delayed `m*x` from the caller. Once
+both conditions are true the answer must be `8x`, whether the outer
+condition was known at the call or decided afterwards. The
+[mixed case in CE-5251](plans/2026-12-26-binding-and-scoping.md#can-the-return-repair-stand-alone)
+still gives `2x` after delay. A check for membership in the original
+body can lose this distinction when a rewrite constructs a new node.
+
+Preserving a binding does not force a read. A local leaving a call, a
+live program variable and the destination of an assignment can require
+different treatment. Keep the [role of each occurrence](OPERAND-EVALUATION-MODEL.md#delayed-operands)
+through a rewrite. Compare a mathematical variable with an ordinary
+callback parameter using the examples [above](#the-arguments-of-a-call).
+
 ## Macros
 
 A macro (`ce.declare(name, { macro: body })`, `boxed-expression/macro.ts`)
@@ -1226,6 +1248,22 @@ not candidates. The variable is a bound variable that hides the assigned
 value: after `x := 4`, `\int_0^1 \sqrt{x}` is 2/3, and `D(x^3)` is `3x^2`.
 When nothing is assigned, the candidates are the unknowns of `expr`.
 
+**EvaluateAt (CE-4090).** An explicit function keeps its parameters.
+For a compound expression, first use the unknowns. Only if that would
+give a function with no parameters does `evaluateAtLiteral()` in
+[core.ts](../src/compute-engine/library/core.ts) try the implicit variable
+candidates above. The usual choice among several parameters for a point
+or two bounds still applies. A lone name that supplies a stored formula
+is a separate case.
+
+With `let n = 7`, `evaluateAt(n^2 + 1, 3)` gives 10 in that cell and
+in a later cell on the same engine. With `let c = 5`,
+`evaluateAt(c + x, 3)` gives 8 because `x` is unknown,
+`evaluateAt(c + 1, 3)` gives 4 and `evaluateAt(t => c + 1, 3)` gives 6.
+These [checks](../test/compute-engine/binding/apply-binder-variable-argument.test.ts)
+concern numeric assignments. Whether to expand a stored formula inside
+a larger expression such as `e + 1` is a separate question (CE-4092).
+
 In `D(expr)` and `Series(expr)`, a function literal with a parameter writes its
 own variable, so its free names are never candidates: `D(j ↦ a·j)` stays
 unevaluated, and `D(j ↦ a·j, j)` is `a`. The same applies to a list or a tuple
@@ -1840,6 +1878,20 @@ that its other names have when the rule is made (`snapshotRunVariables()`,
 `function-utils.ts`). So does a literal that a call in the replacement uses
 (`(t => t + k)(1)`), unless it writes a variable.
 
+**Free names in a match (CE-5257).** When `ReplaceAll` inserts a match,
+rename an ordinary binder in the replacement if it would capture a free
+name of the match. In `replaceAll(sin(t), Rule(sin(_x), map(t => t + _x, [1])))`
+the result is `[t + 1]`, also when the callback parameter is `s`.
+When the wildcard itself supplies the variable, as in
+`Rule(sin(_x), D(_x^2, _x))`, the derivative at the same match is `2t`.
+
+Structural rules supplied to the engine's `.replace()` can deliberately
+introduce a binder. The corresponding structural map rule gives `[2]`.
+Keep the [two substitution paths](../src/compute-engine/boxed-expression/rules.ts)
+and their [paired tests](../test/compute-engine/symbolic/rules/replace-all.test.ts)
+distinct. Avoiding capture of the match alone does not preserve the
+destination of a write in a callback created by the rule (CE-5259).
+
 The operands of a lazy operator (`Expand`, `Simplify`, `Rule`) are raw, so a
 name in them has no definition. When an assignment stores an undecided `If`, a
 raw name in a branch that is a part of the right-hand side as written reads the
@@ -2010,7 +2062,9 @@ symbol, as it does in a closed form.
 When the variable holds a list, the value is the list of the values at each element,
 paired with the elements of the other lists that the formula reads
 (`openValueForEachElement()`, `library/calculus.ts`). A formula that writes a list
-keeps the whole list as its point. In a function with a `bind`
+keeps the whole list as its point. The [same pairing](BROADCAST-MODEL.md#nested-calculus-points)
+applies when an inner integral or derivative supplies an implicit point.
+In a function with a `bind`
 parameter, the variable is the one of the call, and the end of the call takes the
 node at the value that this variable has for the caller (`leavingBindScope()`,
 `multi-clause.ts`).

@@ -208,6 +208,21 @@ Corollary rules for the strict regime:
   `Sin([1,2,3]) + [1,2]` is. The pairing constructors are unaffected —
   `PointList` and `Zip` still pair up to the shorter input.
 
+### Nested calculus points
+
+When a derivative or indefinite integral takes its variable at a list
+of points, nested point applications participating in the same broadcast
+use the same position (CE-5363). For
+`g(t,b) = D(integrate(t^2*b^2,t),b)`, the call `g([1,2],[3,4])`
+gives the two scalar results `[g(1,3),g(2,4)]`, or `[2,64/3]`.
+Check the lengths before solving the formula. Two empty inputs give
+`[]` and lengths two and three give `incompatible-dimensions`.
+
+An integral left unevaluated keeps its own point in each pair. An
+access such as `p[1]` still reads the whole list. See the
+[point application rule](SCOPING-MODEL.md#lazy-view-context-lifetime)
+and [parameter list tests](../test/compute-engine/calculus/parameter-lists.test.ts).
+
 ## Why this split
 
 - **Failure-mode asymmetry.** In the lifted case a mismatch almost always
@@ -524,6 +539,16 @@ however the factors are written: literals, symbols that hold matrices, or
 computed factors. A vector or a plain list times a vector or a plain list is
 the product of each entry. A number times a matrix scales each entry.
 `HadamardProduct` is the product of each entry of two matrices.
+
+When generating a product, check what it must mean after substitution.
+For a matrix `W`, the derivative of `sin(t*W)` with respect to `t` has
+entries `W[i,j]*cos(t*W[i,j])`. An ordinary product of two matrices
+would mix entries. Inspecting the current value alone cannot justify
+that rewrite for a derivative stored before `W` is assigned. The
+[comparison for CE-5321](plans/2026-12-26-shape-specialization.md#a-derivative-needs-a-cellwise-product)
+leaves the representation for unresolved rank open. The rule for
+written multiplication remains in force.
+
 A value of type `list<list<number>>` is a matrix only when its rows have one
 length. When they do not, the product with a vector pairs each row with one
 number: `[[1, 2], [3]] · [1, 2]` is `[[1, 2], [6]]`. So the static type of the
