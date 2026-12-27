@@ -82,6 +82,16 @@
 
 ### Resolved Issues
 
+- **In a function, `join` adds each point of a computed list of points**
+  (CE-5379). With `let n = listFrom([(i, i) for i in 1..3])` and
+  `function f(v) { join(n - (1, 2), n) }`, `f(3)` was
+  `[[(0,-1),(1,0),(2,1)],(1,1),(2,2),(3,3)]` and is now
+  `[(0,-1),(1,0),(2,1),(1,1),(2,2),(3,3)]`. The same applies to a parameter
+  with no declared type, to a local such as `let p = n - (1, 2)` or
+  `let s = 2n`, and to the call of a function that returns such a value. The
+  spread `[...(n - (1, 2)), ...n]` was a `spread-tuple` error and gives the same
+  list. When the value is one point, it is still one element.
+
 - **The `epsil` command prints a function call that reads back as the same value
   when the program gives the name of the function a value** (CE-5057). After
   `let max = 3`, `Max(x, y)` was printed `max(x, y)`, which is an error in the

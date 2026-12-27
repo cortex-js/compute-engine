@@ -29,6 +29,8 @@ import { initializeLocalContract } from '../boxed-expression/boxed-value-definit
 import {
   hasRunTimeDictionaryEntries,
   isMappedNumberApplication,
+  mapsOverUntypedOperand,
+  mapsPointOverUntypedOperand,
 } from '../boxed-expression/validate.js';
 import { DefinitionRestorePoint } from '../boxed-expression/definition-restore-point.js';
 
@@ -167,10 +169,16 @@ export function recordInitializerContract(
       dictionaryInitializer(value)
     );
     // A mapped numeric call with untyped parameters can return a list
-    // even when its static type is number (CE-2259).
+    // even when its static type is number (CE-2259), or a list of points
+    // when it is a tuple.
     if (local)
       local._mappedNumberInitializer =
-        value.isValid && isMappedNumberApplication(value) ? value : undefined;
+        value.isValid &&
+        (isMappedNumberApplication(value) ||
+          mapsOverUntypedOperand(value) ||
+          mapsPointOverUntypedOperand(value))
+          ? value
+          : undefined;
   } else if (isFunction(target, 'Tuple')) {
     const leaves = tuplePatternLeafTypes(target, type);
     // The component of a literal tuple that each name of the pattern gets,

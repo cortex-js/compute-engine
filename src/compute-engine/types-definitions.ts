@@ -2913,7 +2913,9 @@ export interface BoxedValueDefinition extends BoxedBaseDefinition {
   /** The initializer of a local with no declared type, when it is typed as
    * a number only by the scalar reading of a parameter with no declared
    * type (`let s = u + v`): the value of the local can be a list
-   * (`isMappedNumberApplication()`, `validate.ts`).
+   * (`isMappedNumberApplication()`, `validate.ts`). Also an initializer typed
+   * as one point whose value can be a list of points
+   * (`mapsPointOverUntypedOperand()`).
    * @internal */
   _mappedNumberInitializer?: Expression;
 

@@ -148,28 +148,19 @@ describe('CE-2259: the cases that are still refused when the literal is boxed', 
 });
 
 describe('CE-2259: compiled code', () => {
-  // A compiled call gives the value of the interpreter, or declines. Each
-  // form compiles, except `Join` over a local: the compiler declines a
-  // `Join` of an operand that is not typed as a list.
-  test.each(BODIES)('%s', (label, body, expected) => {
+  // Each form compiles, and gives the value of the interpreter.
+  test.each(BODIES)('%s', (_label, body, expected) => {
     const ce = new ComputeEngine();
     ce.declare('a', 'list<number>');
     ce.declare('b', 'list<number>');
     const expr = ce.expr(call(body, 'a', 'b', 1));
-    let compiled: ReturnType<typeof compile> | undefined;
-    try {
-      compiled = compile(expr, { fallback: false });
-    } catch {
-      compiled = undefined;
-    }
-    expect(compiled?.success === true).toBe(label !== 'Join of a local');
-    if (compiled?.success) {
-      const value = compiled.run!({ a: [1, 2], b: [3, 4] });
-      const json = Array.isArray(expected)
-        ? (expected as unknown[]).slice(1)
-        : expected;
-      expect(value).toEqual(json);
-    }
+    const compiled = compile(expr, { fallback: false });
+    expect(compiled.success).toBe(true);
+    const value = compiled.run!({ a: [1, 2], b: [3, 4] });
+    const json = Array.isArray(expected)
+      ? (expected as unknown[]).slice(1)
+      : expected;
+    expect(value).toEqual(json);
   });
 });
 

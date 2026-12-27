@@ -111,6 +111,7 @@ import {
   isUntypedAtCollectionSlot,
   isMappedNumberApplication,
   mapsOverUntypedOperand,
+  mapsPointOverUntypedOperand,
   canonicalValueOperand,
   isOptimumFunctionOperand,
   inferOptimumDomain,
@@ -9049,18 +9050,6 @@ function isAtomicJoinOperandD(d: OperandDescriptor): boolean {
 }
 
 /**
- * Descriptor twin of {@link mayBeListOfPointsJoinOperand}. A descriptor with
- * no structure (one made from a type alone) is not read as such an operand.
- */
-function mayBeListOfPointsJoinOperandD(d: OperandDescriptor): boolean {
-  const s = d.structureOf?.();
-  if (s === undefined || s.kind === 'symbol' || s.kind === 'tuple')
-    return false;
-  if (s.kind === 'application' && s.head === 'Tuple') return false;
-  return hasUnsettledTupleCoordinate(d.type);
-}
-
-/**
  * The element type of the list a list literal with a spread produces
  * (`ListJoin`), or `undefined` when an operand's type does not say what its
  * elements are. A tuple operand is one element (it does not splice), and any
@@ -9224,10 +9213,18 @@ function joinResultTypeD(ops: ReadonlyArray<OperandDescriptor>): Type {
 
 /** The number of elements that the operand `op` adds to a `Join`, when its
  * type states it: 1 for a tuple (`isAtomicJoinOperandD`), and the length of
- * a list of one axis with a known length. `undefined` otherwise. */
+ * a list of one axis with a known length. `undefined` otherwise.
+ *
+ * A computed operand or a local typed as a tuple states no count: the
+ * canonical form wraps it in a one-element list, unless its value may be a
+ * list (`wrapScalarJoinOperand`). */
 function joinOperandCountD(op: OperandDescriptor): number | undefined {
-  if (isAtomicJoinOperandD(op))
-    return mayBeListOfPointsJoinOperandD(op) ? undefined : 1;
+  if (isAtomicJoinOperandD(op)) {
+    const s = op.structureOf?.();
+    return s?.kind === 'application' || (s?.kind === 'symbol' && s.local)
+      ? undefined
+      : 1;
+  }
   const t = resolveTypeAlias(op.type);
   if (typeof t === 'string' || t.kind !== 'list') return undefined;
   const dims = t.dimensions;
@@ -29593,7 +29590,8 @@ function canonicalList(
         segments.push(x);
       } else if (
         isFunction(x, 'Tuple') ||
-        isTupleOrTupleUnionShapedType(x.type.type)
+        (isTupleOrTupleUnionShapedType(x.type.type) &&
+          !mayBeListOfPointsJoinOperand(x))
       ) {
         // Tuples do not spread. The error is an ELEMENT, so the list
         // freezes with the error cell in place (error-propagation §6a.2).
@@ -29693,7 +29691,8 @@ function canonicalSet(
         segments.push(x);
       } else if (
         isFunction(x, 'Tuple') ||
-        isTupleOrTupleUnionShapedType(x.type.type)
+        (isTupleOrTupleUnionShapedType(x.type.type) &&
+          !mayBeListOfPointsJoinOperand(x))
       )
         run.push(engine.error(['spread-tuple'], x.toString()));
       else if (isProvablyScalarJoinOperand(x)) run.push(x);
@@ -31115,10 +31114,13 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
 
 /**
  * True when the `Join` operand `op` is typed as a tuple, but its value may be
- * a list of points: `op` is computed (not a `Tuple` literal and not a
- * symbol), and a coordinate of a tuple arm of its type is `unknown` or of
- * the open form of an operator that maps over an operand of type `unknown`
- * (`openDepthScalarArms`).
+ * a list of points. Two cases:
+ * - `op` is computed from an operand with no type yet, such as
+ *   `n - (1, 2)` (`mapsPointOverUntypedOperand`);
+ * - `op` is computed (not a `Tuple` literal and not a symbol), and a
+ *   coordinate of a tuple arm of its type is `unknown` or of the open form of
+ *   an operator that maps over an operand of type `unknown`
+ *   (`openDepthScalarArms`).
  *
  * A `PointList` reads such a coordinate as one number, so
  * `PointList(PointX(p), -5, PointY(p))` with `p` not declared is typed
@@ -31130,9 +31132,11 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
  * list.
  *
  * A `Tuple` literal is a tuple whatever its operands are, and a symbol is
- * typed by its declaration, so neither is read here.
+ * typed by its declaration, so neither is read here, except a local that
+ * carries a value of the first case.
  */
 function mayBeListOfPointsJoinOperand(op: Expression): boolean {
+  if (mapsPointOverUntypedOperand(op)) return true;
   if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
   return hasUnsettledTupleCoordinate(op.type.type);
 }
