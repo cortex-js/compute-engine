@@ -30,6 +30,23 @@ binding's contract. See [Declarations](/epsil/declarations/).
 
 ## Symbolic by default
 
+When you factor a scalar polynomial with numeric coefficients in an
+explicit variable, the result keeps that variable symbolic. Use
+`evaluate` to read its value where you need it.
+
+```epsil
+let k = 7
+let p = factor(k+1, k)
+k = 10
+[p, evaluate(p)]
+// ➔ [k + 1, 11]
+```
+
+This rule covers the two-argument form. Without the variable,
+`factor` reads ordinary names as usual. Each `evaluate` opens one
+layer of polynomial arithmetic. To evaluate an element of a list,
+apply `evaluate` to that element.
+
 Values stay **exact** unless you ask otherwise. A transcendental of an exact
 argument stays symbolic —
 

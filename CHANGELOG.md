@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **A factored polynomial keeps its explicit variable.** With `let k=7`,
+  `let p=factor(k+1,k)` keeps `k+1` when you read `p`. After `k=10`,
+  `evaluate(p)` gives 11. This applies to scalar polynomials with numeric
+  coefficients and no field generator. Ordinary `factor(k+1)` still reads k.
+
 - **`N(evaluate(x))` computes `x` exactly, then rounds the result.** It was the
   same as `N(x)`, which can round intermediate values. With
   `k(xs: list<number>) = sum(floor(3*xs))`, `N(evaluate(k([1/3, 2/3, 1])))` was

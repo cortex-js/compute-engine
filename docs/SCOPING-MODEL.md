@@ -190,6 +190,23 @@ The setters `value` and `type` of a free name are host writes: they declare
 the name in its home scope, as `ce.assign()` and `ce.declare()` do
 (`ce.box('w').value = 3` declares `w`).
 
+## Mathematical letters in scalar polynomials
+
+After operand preparation, two-argument `Factor` gives its explicit
+variable a mathematical identity if the polynomial consists of numbers,
+that variable and existing mathematical letters. Library names are excluded.
+One-argument `Factor` preserves these letters when they are the only
+variables. It introduces none. The field-generator overload is unchanged.
+
+The engine shares a read-only scope for these letters under the system
+scope. Two such letters with the same spelling have the same identity
+within an engine. A program variable with that spelling has another
+identity. Its assignments and assumptions do not follow the letter.
+The scope covers synchronous factor construction, including variables
+recreated from names. Argument preparation still runs in the caller.
+MathJSON carries the spelling alone. Boxing it again resolves the name
+in the receiving scope, as does explicit host rebinding.
+
 ## The arguments of a call
 
 The rule is in `AGENTS.md`, "What a call does with its arguments". This section

@@ -1,4 +1,5 @@
 import { registerSymbolicServices } from './machine-alternatives.js';
+import { factorInMathScope } from '../boxed-expression/polynomial-value.js';
 import {
   computedSymbol,
   isForcedOperand,
@@ -536,7 +537,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         'Uses exact modular factorization for univariate rational polynomials within its work limits, with structural methods for other expressions. ' +
         'A rational polynomial in several unknowns is split into its content in each unknown and its square-free factors, and each square-free factor into irreducible factors by a Kronecker substitution: x^2y + 2xy + x + 2 gives (x + 2)(xy + 1), and x^2 + 2xy + y^2 + 3x + 3y + 2 gives (x + y + 1)(x + y + 2). A square-free factor whose substitution has a degree over 512, or needs more than the work limit, is kept as it is: the expanded form of (x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3) stays expanded. ' +
         'Without a variable, a factor common to every term of a sum is taken out, a term that is not a polynomial (such as sin(t)) is treated as a variable, and like terms are collected. ' +
-        'An optional third argument selects the generator of an exact number field.',
+        'An optional third argument selects the generator of an exact number field. ' +
+        'With an explicit variable, numeric coefficients and no generator, the variable stays symbolic when you store or reuse the polynomial. Use `Evaluate` to read its current value.',
       examples: [
         'Factor(x^2 + 5x + 6)',
         'Factor(x^4 - 1, x)',
@@ -612,7 +614,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           return (
             absentTransformerOperandError('Factor', 1, target) ??
             evaluateTensorProduct(
-              factorPolynomial(collectLikeTerms(target), variable)
+              factorInMathScope(target, variable, x =>
+                factorPolynomial(collectLikeTerms(x), variable)
+              )
             )
           );
         }
@@ -623,7 +627,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const target = reduceTransformerOperand(x.canonical);
         return (
           absentTransformerOperandError('Factor', 1, target) ??
-          evaluateTensorProduct(factorExpression(target))
+          evaluateTensorProduct(factorInMathScope(target, undefined, factorExpression))
         );
       },
     },

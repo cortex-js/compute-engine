@@ -15,6 +15,7 @@ import {
   isString,
 } from '../compute-engine.js';
 import type { MachineSymbolic } from './machine-symbolic.js';
+import { openPolynomial } from '../compute-engine/boxed-expression/polynomial-value.js';
 
 // Core calls share one store with the bounded numerical operations.
 // Return exact non-integers through that store until a numerical exit.
@@ -75,6 +76,16 @@ export function expressionService(
       ...args: unknown[]
     ) => {
       const target = input(x);
+      // The operand is already a value. Only a mathematical occurrence
+      // requests a lexical read. Preserve ordinary names and quotations.
+      if (h === 'Evaluate') {
+        const opened = openPolynomial(target, (name) => {
+          if (!Object.hasOwn(env, name)) return undefined;
+          const value = env[name]();
+          return typeof value === 'function' ? undefined : input(value);
+        });
+        return opened === target ? x : out(opened.evaluate());
+      }
       const keys = target.symbols.filter((k) => Object.hasOwn(env, k));
       if (!keys.length) return run(h, x, ...args);
       return scope(() => {

@@ -5,10 +5,41 @@
 **Implementation status.** The [trial](#implementation-results) adopted
 the whole-name input rule for direct replacement and known rule stages.
 Both result representations failed the rollback criteria below. The
-remaining changes to results, storage and explicit opening are proposals.
+first implementation of the third approach covers scalar polynomial
+factorization and explicit opening. Other result and storage changes
+remain proposals.
 The examples marked “today” record the baseline before the trial.
 The [unbound construction experiment](#unbound-construction-experiment)
 tests a third approach on the committed whole-name implementation.
+
+**Rollout boundary.** With `let k=7`, `let p=factor(k+1,k)` and
+`let q=factor(p^2-1)`, the interpreter keeps k+1 and k(k+2), then
+`evaluate(q)` gives 63. This includes factors reconstructed by spelling.
+Passing through the original occurrences alone would miss those factors.
+The [scope model](../SCOPING-MODEL.md#mathematical-letters-in-scalar-polynomials)
+specifies eligibility. Validation and mapping cost linear time and space
+in the arithmetic graph. Opening walks only arithmetic paths. No scope
+is allocated per answer, and the ordinary number path needs no walk.
+MathJSON round trips lose identity. A new serialization format and
+mathematical assumptions remain open.
+
+**Comparison and execution.** Subtracting the result of
+`factor(x^6-1,x)` from its expansion written with a program x no longer
+cancels. The rewrite application now opens the result before comparing
+it. This exposed an independent shortcut in the rewrite compiler, which
+erased `evaluate`. The compiler now supplies the lexical values of
+explicit variables on demand. The interpreter and rewrite machine both
+give 11 after storing `factor(k+1,k)` at k = 7 and changing k to 10.
+
+**Why stop here.** The broad derivative trial failed 197 tests in 16
+of 113 suites. A narrower attempt to infer completion from stored numbers
+still failed nine tests in three suites, including quotation, derivative
+lowering and hold functions. For instance, a loop index can be a number
+and still belong to the loop. Neither trial ships. Keep the coordinate's
+role through operand preparation before changing how derivatives escape.
+For replacement, first separate template requests from surviving program
+calls. Using a mathematical scope alone cannot enforce their timing.
+Neither consumer needs a change to accept the polynomial as an operand.
 
 **Store the answer, and run a computation only where the program asks
 to run it.** A mathematical expression can be a finished answer even
