@@ -25,7 +25,16 @@ describe('x*(a - arctan x) at infinity', () => {
     [times('x', minus(atan('x'), halfPi)), 'PositiveInfinity', '-1'],
     [times('x', minus(minusHalfPi, atan('x'))), 'NegativeInfinity', '1'],
     [times('x', minus(halfPi, atan(times(2, 'x')))), 'PositiveInfinity', '1/2'],
-    [times('x', minus(halfPi, atan(['Negate', 'x']))), 'NegativeInfinity', '-1'],
+    [
+      times(times(2, 'x'), minus(halfPi, atan(times(3, 'x')))),
+      'PositiveInfinity',
+      '2/3',
+    ],
+    [
+      times('x', minus(halfPi, atan(['Negate', 'x']))),
+      'NegativeInfinity',
+      '-1',
+    ],
     [
       times(['Power', 'x', 2], minus(halfPi, atan(['Power', 'x', 2]))),
       'PositiveInfinity',
