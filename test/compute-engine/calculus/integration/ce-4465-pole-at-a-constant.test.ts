@@ -434,7 +434,7 @@ describe('CE-4975: A LIST OF BOUNDS WITH A POLE BEFORE SOME OF THEM', () => {
     ['Integrate(x*Exp(x), Limits(x, -oo, [0, 1]))', '[-1,0]'],
     [
       'Integrate(x^n, Limits(x, 1, [2, 3]))',
-      'If(n != -1, [-1 / (n + 1) + 2^(n + 1) / (n + 1),-1 / (n + 1) + 3^(n + 1) / (n + 1)])',
+      '[If(n != -1, -1 / (n + 1) + 2^(n + 1) / (n + 1)),If(n != -1, -1 / (n + 1) + 3^(n + 1) / (n + 1))]',
     ],
     // The bound is a name, and the variable has a value in the program.
     [`let b = [1/2, 5]\n${integral('Limits(x, 0, b)')}`, '[1,+oo]'],
@@ -500,11 +500,15 @@ describe('CE-4975: A LIST OF BOUNDS WITH A POLE BEFORE SOME OF THEM', () => {
     );
   });
 
-  test('an integral with no closed form stays unevaluated', () => {
-    for (const bounds of ['[2, 3]', '2..200'])
-      expect(
-        run(`Integrate(Sqrt(x^2 + 1)/x, Limits(x, 1, ${bounds}))`).operator
-      ).toBe('Integrate');
+  test('an integral with no closed form is a list of integrals', () => {
+    const open = 'Integrate(Sqrt(x^2 + 1)/x, Limits(x, 1, ';
+    for (const bounds of ['[2, 3]', '2..200']) {
+      const value = run(`${open}${bounds}))`);
+      expect(value.isIndexedCollection).toBe(true);
+      expect(value.at(2)!.evaluate().toString()).toBe(
+        run(`${open}3))`).toString()
+      );
+    }
     // An interval that has a value without a closed form, first or last.
     const e = 'Integrate(Cos(x)/(x^2 + 1), Limits(x, 0, [1, +oo]))';
     expect(run(`${e}[2]`).toString()).toBe('pi / (2e)');
@@ -552,7 +556,7 @@ describe('CE-4975: A LIST OF BOUNDS WITH A POLE BEFORE SOME OF THEM', () => {
         expect(ce.box(e).evaluate().operator).not.toBe('Integrate');
         expect(calls).toBe(1);
       }
-    // An unevaluated integral holds the value of the bound.
+    // An integral that stays in the list holds the value of the bound.
     const open = [
       'Divide',
       ['Sqrt', ['Add', ['Square', 'x'], 1]],
@@ -565,7 +569,8 @@ describe('CE-4975: A LIST OF BOUNDS WITH A POLE BEFORE SOME OF THEM', () => {
       calls = 0;
       const e = ['Integrate', open, ['Limits', 'x', 0, bound]] as any;
       const value = ce.box(e).evaluate();
-      expect(value.operator).toBe('Integrate');
+      expect(value.isIndexedCollection).toBe(true);
+      expect(value.has('Integrate')).toBe(true);
       expect(value.has('draw')).toBe(false);
       expect(calls).toBe(1);
     }

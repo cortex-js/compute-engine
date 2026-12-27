@@ -1189,7 +1189,7 @@ function makeIntegral(
   // The differentials of a multiple integral are written innermost first:
   // in `\iint f\,dx\,dy` the integral over `x` is inside the integral over
   // `y`. The first limit of `Integrate` is the outermost integral (the
-  // evaluation and `nIntegrateMultiple()` in `library/calculus.ts` use this
+  // evaluation and `nIntegrateMultiple()` in `library/integrate.ts` use this
   // order, as `Sum` and `Product` do), so the indexes are reversed:
   // `Integrate(f, y, x)`. The bounds written on the sign (`\iint_D`) stay
   // with the first limit, the outermost integral, as the bounds of the first

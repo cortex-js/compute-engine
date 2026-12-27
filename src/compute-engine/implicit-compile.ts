@@ -50,7 +50,7 @@ import {
  * probes), or computes such an element again: with the interpreter (the
  * `Map` drain, the `Reduce` fast path and the stochastic-equality probes), or
  * with the integrand compiled in `mode: 'complex'` (the quadrature kernels,
- * `withComplexAtNaN()` in `library/calculus.ts`), so it gets the
+ * `withComplexAtNaN()` in `library/integrand-quadrature.ts`), so it gets the
  * interpreter's value. A quadrature integrand that is not pure keeps the
  * `NaN`, because it cannot be evaluated a second time
  * (`withLogSpaceFallback()`).

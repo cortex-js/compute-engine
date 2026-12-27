@@ -661,7 +661,9 @@ matching).
 
 The durable details for polymorphism, declarations, overloads, protocols,
 objects, provenance, and first-class type values are in
-[`docs/TYPE-SYSTEM.md`](./docs/TYPE-SYSTEM.md). Open proposals remain in
+[`docs/TYPE-SYSTEM.md`](./docs/TYPE-SYSTEM.md). The order in which the arguments of a
+call are checked is in [`docs/ARGUMENT-CHECKS.md`](./docs/ARGUMENT-CHECKS.md). Open
+proposals remain in
 `docs/TYPE_SYSTEM_ROADMAP.md` or an active plan.
 
 ## LaTeX syntax
@@ -907,6 +909,9 @@ the recursion constraints are documented in
 [implementation conventions](CODING-STYLEGUIDE.md#engine-implementation).
 
 ## Integration rules: Rubi and Fungrim
+
+The order in which `Integrate` tries its methods is in
+[docs/INTEGRATION-MODEL.md](docs/INTEGRATION-MODEL.md).
 
 Symbolic capabilities beyond the built-in tables come from two optional,
 separately-bundled plugins whose rule corpora live in `data/`:

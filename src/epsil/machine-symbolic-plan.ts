@@ -138,30 +138,25 @@ export function symbolicPlan(
     throw new UnsupportedProgram(x, 'Cannot prove a closed symbolic use.');
   };
 
-  // A dependency can widen from scalar to vector, or lose evidence
-  // that a coefficient consumer will see a polynomial.
+  // Track where a value travels and which cell carries it. Core sees
+  // the actual operand when extracting coefficients or solving an equation.
   function trace(variable: number) {
     // Keep a path to the symbolic cell. A read of a sibling field
     // carries no dependency, even when the record is itself in a list.
     type Flow = {
       vector: boolean;
-      general: boolean;
       member?: { tag: string; key: string | number; value: Flow };
     };
     function wrap(value: Flow, tag: string, key: string | number): Flow {
-      return {
-        vector: tag === 'List',
-        general: value.general,
-        member: { tag, key, value },
-      };
+      return { vector: tag === 'List', member: { tag, key, value } };
     }
     function item(flow: Flow): Flow {
-      return flow.member?.value ?? { vector: false, general: flow.general };
+      return flow.member?.value ?? { vector: false };
     }
     function collection(flow: Flow): Flow {
       return flow.member || flow.vector
         ? wrap(flow, 'List', 0)
-        : { vector: true, general: flow.general };
+        : { vector: true };
     }
     type Frame = {
       mapped?: number;
@@ -227,18 +222,15 @@ export function symbolicPlan(
       if (p) continue;
       if (!symbol(x) || bindings[variable].name === 'i') reject(x);
       variables.add(x);
-      follow(x, { vector: false, general: false });
+      follow(x, { vector: false });
     }
     while (pending.length) {
-      const [x, next, context] = pending.pop()!;
+      const [x, flow, context] = pending.pop()!;
       if (--budget < 0) reject(x);
       frame = context;
-      const flow = next;
-      const { vector, general, member } = flow;
+      const { vector, member } = flow;
       const prior = frame.seen.get(x) ?? new Set<string>();
-      const path = member
-        ? JSON.stringify(flow)
-        : String(+vector + 2 * +general);
+      const path = member ? JSON.stringify(flow) : String(vector);
       if (prior.has(path)) continue;
       // A loop can keep nesting a value. Stop when the dependency
       // path keeps growing instead of converging on a storage shape.
@@ -299,8 +291,7 @@ export function symbolicPlan(
         transform = true;
         if (head !== 'Expand' && head !== 'Simplify') needed = true;
         if (mode === 'coefficients') {
-          if (vector || general)
-            throw new UnsupportedProgram(p, 'Expected a scalar polynomial.');
+          if (vector) reject(p);
           if (
             args.length !== 2 ||
             coordinate(id(args[1])) !== coordinate(variable)
@@ -316,7 +307,7 @@ export function symbolicPlan(
         if (mode === 'linear') {
           if (args.length !== 2 || !vector) reject(p);
           operations.add(p);
-          follow(p, { vector: true, general: true });
+          follow(p, { vector: true });
           continue;
         }
         if (typeof mode === 'object') {
@@ -344,7 +335,6 @@ export function symbolicPlan(
                       op(a) === 'List' ||
                       op(a) === 'Range'
                   ))),
-            general: mode.result === 'general',
           });
           continue;
         }
@@ -356,7 +346,6 @@ export function symbolicPlan(
         follow(p, flow);
         continue;
       }
-      let nonPolynomial = false;
       switch (head) {
         case 'Evaluate': {
           const call = parents.get(p) ?? reject(p);
@@ -495,8 +484,8 @@ export function symbolicPlan(
             const list = parents.get(p) ?? reject(p);
             if (op(list) !== 'List' || operands(list).length !== 1) reject(p);
             leaves.add(p);
-            follow(list, { vector: true, general });
-          } else follow(p, { vector: false, general: true });
+            follow(list, { vector: true });
+          } else follow(p, { vector: false });
           continue;
         case 'Same':
           if (args.length !== 2) reject(p);
@@ -506,7 +495,7 @@ export function symbolicPlan(
         case 'Apply':
           if (op(args[0]) !== 'Head') reject(p);
           operations.add(p);
-          follow(p, { vector: false, general: true });
+          follow(p, { vector: false });
           continue;
         case 'First':
         case 'Last':
@@ -618,7 +607,6 @@ export function symbolicPlan(
           const n = literal(args[1]);
           const reciprocal = head === 'Power' && n !== null && n < 0;
           if (reciprocal || (head === 'Divide' && args[1] === x)) {
-            nonPolynomial = true;
             // A direct coordinate divisor stays with the scalar domain
             // proof. A compound denominator needs Core evaluation.
             if (reciprocal || id(x) !== variable) needed = true;
@@ -784,19 +772,9 @@ export function symbolicPlan(
         (arg) =>
           facts.collection(arg) || op(arg) === 'Range' || op(arg) === 'List'
       );
-      follow(p, {
-        vector: !reduced && (vector || broadcast),
-        general: general || nonPolynomial || symbolicUnary.has(head),
-      });
+      follow(p, { vector: !reduced && (vector || broadcast) });
     }
 
-    // A periodic solution family cannot cross the numeric root boundary.
-    // Conservatively keep a coordinate with transcendental uses out of it.
-    const equation = [...operations].find((n) => equations.has(n));
-    if (equation)
-      for (const n of operations)
-        if (symbolicUnary.has(operator(n)) || operator(n) === 'Apply')
-          reject(equation);
     return {
       vectors,
       leaves,
@@ -889,7 +867,9 @@ export function symbolicPlan(
   // x * x / x is not a polynomial here, but it is after assignment.
   const held = new Set<Node>();
   function hold(x: Node) {
-    if (!sites.has(x) || !symbolicArithmetic.has(String(op(x)))) return;
+    if (!sites.has(x)) return;
+    const head = operator(x);
+    if (!symbolicArithmetic.has(head) && !symbolicUnary.has(head)) return;
     held.add(x);
     operands(x).forEach(hold);
   }

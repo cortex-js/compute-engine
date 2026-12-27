@@ -83,7 +83,18 @@ export function planFormulas(
   const recurrences = recurrencePlans(statements, facts);
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
+  // A formula can emit a whole result or individual returned cells.
+  // A comprehension source, guard or binding can still have exact uses.
+  const outputs = new Set<Node>();
+  function output(n: Node) {
+    outputs.add(n);
+    const head = facts.op(n);
+    if (head === 'List' || head === 'Tuple') operands(n).forEach(output);
+    else if (head === 'Comprehension') output(operands(n)[0]);
+  }
+  output(statements.at(-1)!);
   const result = {
+    outputs,
     rewrite: rewrite && { ...rewrite, points: candidates },
     materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
@@ -740,7 +751,7 @@ export function planFormulas(
     }
     // Only a final result may approximate a closed expression. Print
     // and structural uses inside the program still need its exact form.
-    if (n === statements.at(-1) && !isNumber(x) && !x.freeVariables.length)
+    if (outputs.has(n) && !isNumber(x) && !x.freeVariables.length)
       x = x.N();
     if (isNumber(x) && x.im === 0 && Number.isFinite(x.re)) return x.re;
     // Keep argument expressions in source order, even when successive

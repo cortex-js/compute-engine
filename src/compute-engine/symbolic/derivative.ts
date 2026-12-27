@@ -1439,7 +1439,7 @@ export function readCoefficientsOfCalls(
 }
 
 /** `expr` with the calls that read one of the `names` through a stored formula
- * replaced (`expandFormulaCalls()`, `library/calculus.ts`), or `null` when one cannot be. */
+ * replaced (`expandFormulaCalls()`, `library/calculus-formulas.ts`), or `null` when one cannot be. */
 export function expandHiddenReads(
   expr: Expression,
   names: readonly string[],
@@ -4579,7 +4579,7 @@ function differentiateNode(
   // library. A partial `Derivative(Zeta, 1)` still reads `Zeta` by name when
   // it is evaluated, after the handler returns, so the handler leaves the
   // `D` unevaluated when its value holds one (`calculusEvaluation()`,
-  // `calculus.ts`).
+  // `calculus-formulas.ts`).
   if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 

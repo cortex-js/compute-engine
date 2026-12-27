@@ -508,7 +508,7 @@ function namesBoundAroundFormulas(
  *   names (`nameIntegralLimits()`, `binding-sites.ts`): a literal can list more
  *   parameters than its limits bind. With an operand that is not a literal,
  *   they take the first candidates of the operand, as the canonical form does
- *   (`implicitLiteralParameters()`, `library/calculus.ts`).
+ *   (`implicitLiteralParameters()`, `library/integrate.ts`).
  * - `Limit`: the parameter of its literal, or the variable written after
  *   an operand that is not a literal (`Limit(f, y, 0)`,
  *   `Limit(f, To(y, 0))`); otherwise the first candidate of the operand.

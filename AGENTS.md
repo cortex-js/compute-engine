@@ -121,7 +121,9 @@ review alone neither files a defect nor changes its priority.
   A compiled-code difference with a `crafted` witness is one line in the
   known-limitations list of `docs/COMPILATION-MODEL.md` instead. A defect is
   not queued in a handoff file or in a report. The Bug Review Board picks the
-  work; an agent takes the next item from `node scripts/issues.mjs backlog`. A
+  work; an agent takes the next item from `node scripts/issues.mjs backlog`. An
+  issue with a `crafted` witness is not in that list: fix one only when the fix
+  removes more source code than it adds, or when the board gives it a release. A
   fix needs a user decision only when no option is clearly sound, or when the
   fix changes a documented contract; the issue is then `needs-decision` and
   states the options with an example.

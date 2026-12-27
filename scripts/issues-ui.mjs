@@ -440,6 +440,7 @@ function data() {
       release: backlog.release.map(ref),
       pool: backlog.pool.map(ref),
       p4Count: backlog.p4Count,
+      craftedCount: backlog.craftedCount,
     },
     closed,
     progress: progress(all, closed),
@@ -1061,7 +1062,7 @@ function renderMain() {
       const versions = [...new Set(data.backlog.release.map((r) => map.get(r.id)?.fields.release))].filter(Boolean);
       html += list('In the release scope' + (versions.length ? ' (' + versions.join(', ') + ')' : ''), keep(data.backlog.release), map);
       html += list('Pool, by priority, size and age', keep(data.backlog.pool), map);
-      html += '<p class="none">P4 items not listed: ' + data.backlog.p4Count + '</p>';
+      html += '<p class="none">P4 items not listed: ' + data.backlog.p4Count + '. Other items with a crafted witness not listed: ' + data.backlog.craftedCount + '</p>';
     }
     if (data.backlog.leftOut.length) html += '<p class="none">Left out, with lint errors: ' + data.backlog.leftOut.map(esc).join(', ') + '</p>';
   } else if (view === 'progress') {

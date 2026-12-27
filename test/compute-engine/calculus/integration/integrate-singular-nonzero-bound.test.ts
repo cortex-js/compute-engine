@@ -6,7 +6,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 // `∫_{1/2}^1 dt/((1 − t)(−ln(1 − t))^1.1) = 10·(ln 2)^(−0.1)`. The integral is
 // now computed again on the two halves of the interval, each written in the
 // distance `u` to its bound, with `1 − t` computed as `u`
-// (`endpointHalves`, `src/compute-engine/library/calculus.ts`).
+// (`endpointHalves`, `src/compute-engine/library/integrand-quadrature.ts`).
 
 const ce = new ComputeEngine();
 

@@ -134,8 +134,15 @@ export function rewritePlan(
     )
       inert.add(id(args[0]));
     if (h === 'Assume' && owner) scoped.add(owner);
-    if (h === 'Hold' || h === 'IsSame' || (h === 'Rule' && args.length === 3))
-      required = true;
+    if (h === 'Hold' || h === 'IsSame') required = true;
+    if (h === 'Rule') {
+      // A point owns its direct rules, including a list or comprehension.
+      // Other rules are values even when no substitution reads them.
+      let parent = facts.parents.get(n);
+      if (parent && (op(parent) === 'List' || op(parent) === 'Comprehension'))
+        parent = facts.parents.get(parent);
+      if (!parent || !points.has(parent) || args.length === 3) required = true;
+    }
   }
   if (!required && !(fixedPoint && points.size)) return { points };
   // A real annotation alone also admits an exact Core value. Use the

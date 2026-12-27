@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **An integral with a list bound and no closed form is a list of integrals.**
+  `\int_0^{[1,2]} x^x\,dx` was one integral with the bound `[1,2]` and is now
+  `[∫₀¹ xˣ dx, ∫₀² xˣ dx]`. `evaluate()` computes one exact integral for each
+  element. A list of more than 100 numbers gives a lazy list, whose elements are
+  computed when they are read.
+
+- **With a list bound, a variable that holds a list is paired with the bound**, as a
+  constant, a parameter and a local are. With `q := [1, 2]`, the integral of `q·t`
+  from 0 to `[1, 2]` was `[1/2 * q, 2q]` and is now `[1/2, 4]`, as under `N()`.
+
 - **A `for` loop stops with `unresolved-loop-domain`** when the
   interpreter cannot compute its collection. An empty collection still
   runs zero iterations. A sequential loop keeps the effects of iterations
@@ -295,17 +305,17 @@
   written: with `r = -3`, the value of `root(ExpIntegralEi(ln(r))^3, 3)` once
   simplified was `-0.049 + 4.029i` and is now `3.513 - 1.972i`.
 
-- **A definite integral up to each number of a list has the value of the
-  integral up to that number** (CE-4975, CE-4921), also when the function is infinite
-  inside or at the end of the interval. `Integrate(1/(x - 1)^2, Limits(x, 0, [1/2, 5]))`
-  was `[1,-5/4]` and is now `[1,+oo]`, and `Integrate(Ln(x), Limits(x, 0, [1, 2]))`
-  was `[NaN,NaN]` and is now `[-1,-2 + 2ln(2)]`. A list or a range of more than
-  100 numbers at a bound gives a lazy list, whose elements are computed when they
-  are read. When no number of the list gives a value, the integral stays
-  unevaluated, as before. In a function, `f([c, 5])` leaves the integral up to an
-  unknown `c` unevaluated when the function can be infinite before `c`. For a
-  function that can be infinite, each element that is read now takes the time of
-  one integral.
+- **An integral with a list bound has the values of the integrals over its
+  elements** (CE-4921, CE-4975). Under `evaluate()`, the integral of `1/x^2` from -1 to
+  `[1, 2]` was `[-2, -3/2]` and is now `[+oo, +oo]`, and the integral of `ln(x)`
+  from 0 to `[1, 2]` was `[NaN, NaN]` and is now `[-1, -2 + 2ln(2)]`. The same
+  applies when a function pairs its own list with the bound.
+
+- **The result of a double integral with no exact value has a numeric value**
+  (CE-4948). `\int_0^1\int_0^x y^y\,dy\,dx`, written as one `Integrate` with two
+  limits, has the value 0.380396 under `N()`, but `N()` of the result of
+  `evaluate()` left it unevaluated. Some of these integrals now have an exact value:
+  the integral of `Boole(y^2 < 1)` for `y` from -2 to 2 and all real `x` is `+oo`.
 
 ## 0.238.0 _2026-12-26_
 

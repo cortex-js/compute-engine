@@ -33,6 +33,8 @@ For agent workflow use [AGENTS.md](../AGENTS.md); for writing code use
 | Understand implemented type-system invariants                                    | [`TYPE-SYSTEM.md`](./TYPE-SYSTEM.md)                   |
 | Understand binding and scope invariants                                          | [`SCOPING-MODEL.md`](./SCOPING-MODEL.md)               |
 | Understand collection representation and execution                               | [`COLLECTIONS-MODEL.md`](./COLLECTIONS-MODEL.md)       |
+| Understand how the arguments of a call are checked                               | [`ARGUMENT-CHECKS.md`](./ARGUMENT-CHECKS.md)           |
+| Understand how an integral is evaluated                                          | [`INTEGRATION-MODEL.md`](./INTEGRATION-MODEL.md)       |
 | Understand compilation invariants                                                | [`COMPILATION-MODEL.md`](./COMPILATION-MODEL.md)       |
 | Understand Epsil lowering semantics                                              | [`EPSIL-LANGUAGE-MODEL.md`](./EPSIL-LANGUAGE-MODEL.md) |
 | Track active Epsil language and tooling work                                     | [`epsil/ROADMAP.md`](./epsil/ROADMAP.md)               |

@@ -822,7 +822,8 @@ function board(all) {
 /**
  * The agents' list: the confirmed P0 items, the workable items of a release
  * and of the pool (each a list of `[issue, note]` pairs, by priority, size and
- * age), and the number of P4 items in the pool, which the list leaves out.
+ * age), and the number of items that the pool leaves out: the P4 items, and
+ * the other items with a `crafted` witness.
  * While a confirmed P0 is open, the command line prints only the P0.
  */
 export function backlogSections(all) {
@@ -834,18 +835,20 @@ export function backlogSections(all) {
     .filter((i) => i.fields.release)
     .sort(byPrioritySizeAge)
     .map((i) => [i, note(i)]);
-  const pool = workable
-    .filter((i) => !i.fields.release && i.fields.priority !== 'P4')
+  const unassigned = workable.filter((i) => !i.fields.release);
+  const listed = unassigned.filter((i) => i.fields.priority !== 'P4');
+  const pool = listed
+    .filter((i) => i.fields.witness !== 'crafted')
     .sort(byPrioritySizeAge)
     .map((i) => [i, note(i)]);
-  const p4Count = workable.filter(
-    (i) => !i.fields.release && i.fields.priority === 'P4'
-  ).length;
-  return { leftOut, p0, release, pool, p4Count };
+  const p4Count = unassigned.length - listed.length;
+  const craftedCount = listed.length - pool.length;
+  return { leftOut, p0, release, pool, p4Count, craftedCount };
 }
 
 function backlog(all) {
-  const { leftOut, p0, release, pool, p4Count } = backlogSections(all);
+  const { leftOut, p0, release, pool, p4Count, craftedCount } =
+    backlogSections(all);
   printLeftOut(leftOut);
   if (opts.json) {
     asJson(
@@ -854,6 +857,7 @@ function backlog(all) {
         release: p0.length ? [] : release,
         pool: p0.length ? [] : pool,
         p4Count,
+        craftedCount,
       },
       leftOut
     );
@@ -874,6 +878,7 @@ function backlog(all) {
   );
   printList('Pool, by priority, size and age', pool);
   console.log(`\nP4 items not listed: ${p4Count}`);
+  console.log(`Other items with a crafted witness not listed: ${craftedCount}`);
 }
 
 function inProgress(all) {

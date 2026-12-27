@@ -50,15 +50,25 @@ test.each([
   'let p=x\ncoefficientList(p,x)\n[p]',
   'let p=x\ncoefficientList(p,x)\nsin(p)',
   'let p=x+1\ncoefficientList(p,x)\np==1',
-  'coefficientList(x^-1,x)',
   'coefficientList(x^65,x)',
   'coefficientList(expand((x^3 + 1)^50),x)',
   'let k=1\ncoefficientList(x^(k-2),x)',
-  'coefficientList(1/x,x)',
   'let p=x+1\ncoefficientList(p,x)\nlet q=p+y\ncoefficientList(q,y)',
   'let d=D(exp(sin(x)),x)\n[d==cos(x)*exp(sin(x)),d]',
 ])('declines before entry for %s', (source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test.each([
+  'coefficientList(x^-1,x)',
+  'coefficientList(1/x,x)',
+  'coefficientList(x*x/x,x)',
+  'coefficientList(sin(x-x)+x,x)',
+  'let p=polynomial([1,2],x)\ncoefficientList(sin(p),x)',
+  'let p=polynomial([1,2],x)\ncoefficientList(1/(p+1),x)',
+])('requires Core to return a coefficient list for %s', (source) => {
+  const entry = compile(source).link();
+  expect(() => entry.run()).toThrow('Expected numerical coefficients.');
 });
 
 const app = readFileSync(

@@ -25,7 +25,7 @@
  * overflow. The quadrature does not report a slowly decaying convergent tail
  * (`x^(−1.01)`) as divergent, and this test would not either. An integrand
  * whose sign changes (`sin x`, `x − 1`) gives `0`, and the caller keeps the
- * answer it had. Used by `integrateRealPart` (`library/calculus.ts`) and by
+ * answer it had. Used by `integrateRealPart` (`library/integrand-quadrature.ts`) and by
  * the compiled `_SYS.integrate` (`compilation/javascript-runtime.ts`), so that
  * both give the same answer.
  */

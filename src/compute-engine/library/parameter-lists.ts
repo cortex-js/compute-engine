@@ -725,9 +725,6 @@ export function listLengthError(
  * point: the value is then a list in which element `i` reads element `i` of
  * each parameter list. Without a `count`, each list is put in whole.
  *
- * `slice` says that `result` is for `length` elements of the list at the
- * bound, from the element `start`. The value then has `length` elements.
- *
  * `compute` gives the value of one element; by default, it evaluates the
  * element, except when it holds an operator that stays unevaluated.
  *
@@ -749,11 +746,10 @@ export function withParameterLists(
     numericApproximation?: boolean;
     scope?: Expression['localScope'];
     compute?: (element: Expression) => Expression;
-    slice?: { start: number; length: number };
     each?: boolean;
   }
 ): Expression | undefined {
-  const { start, length } = options.slice ?? { start: 0, length: count ?? 0 };
+  const length = count ?? 0;
   let mismatch: number | undefined;
   let captured = false;
   let foldable = true;
@@ -864,7 +860,7 @@ export function withParameterLists(
           mismatch ??= elements.length;
           return e;
         }
-        return count === 0 ? e : insert(elements[start + index!], shadowed);
+        return count === 0 ? e : insert(elements[index!], shadowed);
       }
       if (!isFunction(e)) return e;
       const isList = maps && index !== undefined && e.operator === 'List';
@@ -964,7 +960,7 @@ export function withParameterLists(
       }
       return ce.function('List', values);
     }
-    if (own.length === count) return own[start + i];
+    if (own.length === count) return own[i];
     mismatch = own.length;
     return value;
   };

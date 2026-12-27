@@ -134,7 +134,7 @@ Some spellings are fixed on purpose:
   `Integrate(1, Limits(x, 0, 1), Limits(y, 0, x))` is the area of a triangle,
   `1/2`. A bound that refers to its own variable or to a later (inner) variable
   is a free symbol for the symbolic route, and the numeric route declines it.
-  See `nIntegrateMultiple` in `library/calculus.ts`.
+  See `nIntegrateMultiple` in `library/integrate.ts`.
 
 `CircularIntegrate` (`\oint`) shares the parser/serializer but is **not**
 canonicalized the same way — its body is left as a bare application and its

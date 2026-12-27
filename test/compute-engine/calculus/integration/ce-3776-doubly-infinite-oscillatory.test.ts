@@ -6,7 +6,7 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 // CE-3776: over `(−∞, ∞)`, an integrand that oscillates on both tails is
 // integrated on `(−∞, 0]` and `[0, ∞)` by its lobes, as on a semi-infinite
 // interval, when the adaptive quadrature does not converge
-// (`integrateRealPart`, library/calculus.ts, and `integrate`,
+// (`integrateRealPart`, library/integrand-quadrature.ts, and `integrate`,
 // compilation/javascript-runtime.ts). Before, the value of the quadrature
 // (`π/e` was `1.1557239`) or of Monte Carlo (`∫ sin x/x dx = π` was `21`) was
 // used.

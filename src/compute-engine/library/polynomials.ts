@@ -1372,7 +1372,7 @@ registerSymbolicServices(POLYNOMIALS_LIBRARY, {
     result: 'scalar',
     eliminatesCoordinate: true,
   },
-  Apart: { arity: 2, coordinate: 1, result: 'general' },
+  Apart: { arity: 2, coordinate: 1, result: 'scalar' },
   GroebnerBasis: { arity: 2, orderOptions: true, result: 'list' },
   Polynomial: 'construct',
   CoefficientList: 'coefficients',
