@@ -6487,12 +6487,13 @@ export function rootsOfEquation(
  * unknown) and the multi-variable path (a whole candidate tuple at once).
  *
  * Returns `undefined` when the check does not decide because the value
- * still has a free symbol: a parameter with no value. `x − a = 0` at `x = 1`
- * is `1 − a`, which is zero for `a = 1` only, and `x > a` at `x = 1` is
- * `1 > a`. Such a candidate is not a non-root, and the caller stays inert:
- * before, each candidate was dropped, and `Solve(x − a = 0, x ∈ 1..5)` and
- * `Solve(x > a, x ∈ 1..5)` were `[]`, which states that there is no
- * solution.
+ * still has a call that was not computed (`holdsOpenCall()`: `x + g(2) = 9`
+ * at `x = 1` is `g(2) - 8`), or a free symbol: a parameter with no value.
+ * `x − a = 0` at `x = 1` is `1 − a`, which is zero for `a = 1` only, and
+ * `x > a` at `x = 1` is `1 > a`. Such a candidate is not a non-root, and the
+ * caller stays inert: before, each candidate was dropped, and
+ * `Solve(x − a = 0, x ∈ 1..5)` and `Solve(x > a, x ∈ 1..5)` were `[]`,
+ * which states that there is no solution.
  *
  * A predicate that is neither `True` nor `False` and whose free symbols are
  * all collections is read as `False`, as before: `n > 17 ∨ sin(P) > 5` over
@@ -6512,16 +6513,35 @@ function confirmExact(
   if (checked !== written && !v.isValid) return undefined;
   if (isEquation) {
     if (v.isIdenticallyEqual(0) === true) return true;
-    return v.unknowns.length > 0 || hasArbitraryConstant(v) ? undefined : false;
+    return v.unknowns.length > 0 || hasArbitraryConstant(v) || holdsOpenCall(v)
+      ? undefined
+      : false;
   }
   const s = sym(v);
   if (s === 'True') return true;
   if (s === 'False') return false;
   const ce = v.engine;
   return hasArbitraryConstant(v) ||
+    holdsOpenCall(v) ||
     v.unknowns.some((name) => !ce.symbol(name).type.matches('collection<any>'))
     ? undefined
     : false;
+}
+
+/** Whether the evaluated expression `e` holds a call that the evaluation did
+ * not compute: a call of an undeclared function, of one declared with a type
+ * only, or of one whose handler gives no value. The value of the call is not
+ * known, and `unknowns` does not hold the name of the function. A call of a
+ * library operator is not such a call, nor is a collection. An `Error` is not
+ * entered: its trace is made of heads with no definition. */
+function holdsOpenCall(e: Expression): boolean {
+  if (!isFunction(e) || e._numericStore !== undefined) return false;
+  if (e.operator === 'Error') return false;
+  if (e.ops.some(holdsOpenCall)) return true;
+  return (
+    !isLibraryOperator(e, e.operator) &&
+    e.operatorDefinition?.collection === undefined
+  );
 }
 
 /** Whether no expression of `exprs`, with the values of the constants, draws a

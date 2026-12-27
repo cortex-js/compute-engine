@@ -803,3 +803,101 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
     ).toBe('[]');
   });
 });
+
+describe('CE-5051: an equation with a call of a function that has no definition', () => {
+  // The value of `g(2)` is not known: the check of a candidate root does not
+  // show that the equation has no solution.
+  const run = (source: string): string | undefined =>
+    executeEpsil(new ComputeEngine(), source).value?.toString();
+
+  test('the witnesses of the issue', () => {
+    expect(run('Solve(x + g(2) == 9, x)')).toBe('Solve(x + g(2) == 9, x)');
+    expect(run('Solve(2x == g(3), x)')).toBe('Solve(2x == g(3), x)');
+    expect(new ComputeEngine().parse('x + g(2) = 9').solve('x')).toBeNull();
+  });
+
+  test('the controls of the issue', () => {
+    expect(run('Solve(x + g(a) == 9, x)')).toBe('Solve(x + g(a) == 9, x)');
+    const ce = new ComputeEngine();
+    ce.declare('h', 'function');
+    expect(ce.parse('x + h(2) = 9').solve('x')?.map(String)).toEqual([
+      '9 - h(2)',
+    ]);
+  });
+
+  test('a function that gets a value later', () => {
+    const ce = new ComputeEngine();
+    const equation = ce.parse('x + g(2) = 9');
+    expect(equation.solve('x')).toBeNull();
+    ce.assign('g', ce.parse('t \\mapsto t^2'));
+    expect(equation.solve('x')?.map(String)).toEqual(['5']);
+  });
+
+  test.each(['ln(x) == g(2)', 'abs(x) == g(2)', '1/x == g(2)', 'x == g()'])(
+    'Solve(%s, x) stays unevaluated',
+    (equation) => {
+      expect(run(`Solve(${equation}, x)`)).toMatch(/^Solve\(/);
+    }
+  );
+
+  test('a root with a condition is kept, as with a parameter', () => {
+    expect(run('Solve(sqrt(x) == g(2), x)')).toBe('[If(0 <= g(2), g(2)^2)]');
+    expect(run('Solve(sqrt(x) == g(a), x)')).toBe('[If(0 <= g(a), g(a)^2)]');
+  });
+
+  test('a constant that is not zero still rejects a root', () => {
+    expect(run('Solve(sqrt(x) == -sqrt(2), x)')).toBe('[]');
+    expect(run('Solve(abs(x) == -Pi, x)')).toBe('[]');
+  });
+
+  // `g` is not declared, `k` is declared with a type only, and the handler of
+  // `w` gives no value.
+  test.each([
+    ['x + g(2) = 9', ['Range', 1, 20]],
+    ['x + g(2) = 9', ['Set', 5, 6]],
+    ['x > g(2)', ['Range', 1, 5]],
+    ['g(x) = 1', ['Range', 1, 5]],
+    ['x + k(2) = 9', ['Range', 1, 20]],
+    ['x > k(2)', ['Range', 1, 5]],
+    ['x + w(2) = 9', ['Range', 1, 20]],
+    ['x > w(2)', ['Range', 1, 5]],
+  ])('`Solve` of %s over the domain %j', (equation, domain) => {
+    const ce = new ComputeEngine();
+    ce.declare('k', '(number) -> number');
+    ce.declare('w', {
+      signature: '(number) -> number',
+      evaluate: () => undefined,
+    });
+    const result = ce
+      .box(['Solve', ce.parse(equation), ['Element', 'x', domain as any]])
+      .evaluate();
+    expect(result.operator).toBe('Solve');
+  });
+
+  test('`Solve` over a grid of two unknowns', () => {
+    const ce = new ComputeEngine();
+    const range = ['Range', 0, 3] as any;
+    const result = ce
+      .box([
+        'Solve',
+        ce.parse('x + y = g(2)'),
+        ['Element', 'x', range],
+        ['Element', 'y', range],
+      ])
+      .evaluate();
+    expect(result.operator).toBe('Solve');
+  });
+
+  // A pole and an error are not roots, and they are decided.
+  test('an element where the equation has no value is not a root', () => {
+    const ce = new ComputeEngine();
+    const result = ce
+      .box([
+        'Solve',
+        ce.parse('\\frac{1}{x-3} = 1'),
+        ['Element', 'x', ['Range', 1, 9]],
+      ])
+      .evaluate();
+    expect(result.toString()).toBe('[4]');
+  });
+});

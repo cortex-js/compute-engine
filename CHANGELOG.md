@@ -165,6 +165,15 @@
 
 ### Resolved Issues
 
+- **An equation with a call of a function that has no definition is no longer
+  said to have no solution** (CE-5051). When `g` is not declared, the value of
+  `g(2)` is not known. `Solve(x + g(2) == 9, x)` was `[]` and now stays
+  unevaluated, as `Solve(x + g(a) == 9, x)` does, and
+  `ce.parse('x + g(2) = 9').solve('x')` was `[]` and is now `null`.
+  `Solve(sqrt(x) == g(2), x)` was `[]` and is now `[If(0 <= g(2), g(2)^2)]`.
+  Over a finite domain, `Solve(x > g(2), Element(x, 1..5))` was `[]` and now
+  stays unevaluated, also for a `g` that is declared but gives no value.
+
 - **An integral with no closed form that a function computes keeps the value of
   its variable** (CE-4991), and so does a series. With
   `function f(t) { integrate(q(t), t) }`, where `q` is not defined, `f(5)` was
