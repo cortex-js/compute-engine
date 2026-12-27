@@ -736,11 +736,16 @@ export function planPreviews({
   /** Whether `n` is in the function, the block or the loop that declares a
    * local name. */
   function isVisible(index: number, n: Node): boolean {
+    // `let (i, j) = …` declares each name of the tuple.
+    const isInDeclare = (x: Node): boolean => {
+      let parent = parents.get(x);
+      while (parent && ['Tuple', 'Typed'].includes(operator(parent)))
+        parent = parents.get(parent);
+      return parent !== undefined && operator(parent) === 'Declare';
+    };
     const name = facts
       .matched(index)
-      .find(
-        (x) => isDeclared(x) || operator(parents.get(x) ?? x) === 'Declare'
-      );
+      .find((x) => isDeclared(x) || isInDeclare(x));
     let scope = name && parents.get(name);
     while (scope && !SCOPES.has(operator(scope))) scope = parents.get(scope);
     for (let x: Node | undefined = n; scope && x; x = parents.get(x))
@@ -1595,8 +1600,8 @@ export function planPreviews({
   }
 
   /** The factors of a product, as its canonical form holds them: it merges the
-   * inner products, and moves the signs and the written divisors to one
-   * number. */
+   * inner products, and moves the signs and the written integer divisors to one
+   * number. A quotient by a decimal, `rs / 2.0`, stays a factor of its own. */
   function factorsOf(n: Node): readonly Term[] {
     const [a, b] = operands(n);
     if (isLibrary(n))
@@ -1606,7 +1611,7 @@ export function planPreviews({
         case 'Negate':
           return factorsOf(a);
         case 'Divide':
-          if (isWrittenNumber(b)) return factorsOf(a);
+          if (integerLiteral(b)) return factorsOf(a);
       }
     return [{ node: n, negated: false }];
   }

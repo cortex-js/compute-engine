@@ -306,6 +306,57 @@ export function readsParameterList(
   return visit(formula, NO_NAMES, false) && reads;
 }
 
+/** The operators that do not read a list as a whole: those that hold a formula and
+ * name its variable in another operand, and those that write their operands as
+ * elements. */
+const FORMULA_OPERATORS = new Set([
+  'List',
+  'Tuple',
+  'Function',
+  'Limits',
+  'D',
+  'Series',
+  'Integrate',
+  'Limit',
+  'Block',
+  'JacobianMatrix',
+]);
+
+/** True when a library operator of `formula` reads a whole list at a variable of
+ * `names`: `Mean(t)`, `Norm(t)`, `t[1]`, `Max(t^2)`. The value of the formula at
+ * the list is then not the list of its values at the elements. A function with no
+ * definition, or of the program, is not known to read a whole list. */
+export function readsListWhole(
+  formula: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  if (!isFunction(formula)) return false;
+  // `t |> mean` reads as `mean(t)`.
+  if (isFunction(formula, 'Pipe') && isLibraryOperator(formula)) {
+    let input = formula.op1;
+    for (const stage of formula.ops.slice(1)) {
+      if (!isSymbol(stage)) break;
+      input = formula.engine.function(stage.symbol, [input]);
+      if (readsListWhole(input, names)) return true;
+    }
+  }
+  const isKnown =
+    isLibraryOperator(formula) &&
+    !FORMULA_OPERATORS.has(formula.operator) &&
+    formula.operator !== 'Apply' &&
+    formula.operator !== 'Pipe' &&
+    formula.operator !== 'Derivative';
+  return formula.ops.some(
+    (op, i) =>
+      (isKnown &&
+        !mapsOperand(formula, i) &&
+        // An index selects an element: `[4, 5, 6][t]`.
+        !(formula.operator === 'At' && i > 0) &&
+        op.symbols.some((name) => names.has(name))) ||
+      readsListWhole(op, names)
+  );
+}
+
 /** True when the value of `e` is a list or a tuple that `e` writes. The list in
  * `[1, 2][i]` is not such a list: `At` reads it whole. */
 export function writesList(e: Expression): boolean {

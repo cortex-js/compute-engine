@@ -6,8 +6,10 @@
   symbol has a value** (CE-5069), because the value can be a number or a list.
   With `a: any` and no value, `a * [5, 6]` was `[5a,6a]` and is now
   `a * [5,6]`, so its value is `[35,6]`, not `[[35,5],[42,6]]`, after
-  `a = [7, 1]`. Declare the symbol as a number to get `[5a,6a]`. A symbol that is
-  not declared is still read as a number.
+  `a = [7, 1]`. An operation of this product and another list, such as
+  `a * [5, 6] + [1, 1]` or `round(a * [5, 6]) + [1, 1]`, waits for the value too.
+  Declare the symbol as a number to get `[5a,6a]`. A symbol that is not declared is
+  still read as a number.
 
 - **A function literal in the replacement of a rule that names a wildcard keeps the
   values that its other variables have when the rule is made** (CE-4699), as the rest
@@ -205,7 +207,9 @@
   function is no longer taken at a parameter with the name of its variable: with
   `function h(t, y) { y }`, `h(5, D(abs(q(t)), t))` is `D(|q(t)|, t)`.
   For a list, each element of the result has its own point: `f([1, 2])[1]` is
-  `f(1)`. The derivative of a stored integral at a point is 0: after
+  `f(1)`. A formula that needs the whole list, such as `q(t) + mean(t)`,
+  keeps the list as its point. The derivative of a stored integral at a point is 0:
+  after
   `function k(t) { let y = integrate(q(t), t); D(y, t) }`, `k(5)` was `q(5)` and is
   now `0`, as for an integral with a closed form.
 

@@ -931,4 +931,71 @@ function m(t, b) { D(t^2*limit(s, s, b), t) }
 print(m([1, 2], [3, 4]))`)
     ).toEqual(['[9,32]', '[11,36]', '[91,168]', '[29/2,98]', '[6,16]']);
   });
+
+  // A function of the whole list is not computed for each element.
+  test.each([
+    ['D((t - mean(t))^2, t)', '((t) => D((t - Mean(t))^2, t))|_([1,2,6])'],
+    ['D(abs(q(t)) + t*length(t), t)', '((t) => D(|q(t)|, t))|_([1,2,6]) + 3'],
+    ['D(norm(t)^2, t)', '2sqrt(41) * ((t) => D(||t||, t))|_([1,2,6])'],
+  ])('a formula that reads its whole list: %s', (body, value) => {
+    expect(
+      printed(`function f(t) { ${body} }
+print(f([1, 2, 6]))`)
+    ).toEqual([value]);
+  });
+
+  // No element holds the operator at the whole list: a later value would be a
+  // table.
+  test('a formula that reads its whole list is not split', () => {
+    expect(
+      printed(`function f(t) { integrate(q(t) + t + mean(t), t) }
+print(f([1, 2]))
+function g(t) { D(abs(q(t)) + t^2*(t |> sin), t) }
+print(length(g([1, 2])))`)
+    ).toEqual(['((t) => int(t + Mean(t) + q(t) dt))|_([1,2])', '2']);
+  });
+
+  test('a pipe to a function of the whole list, and an index', () => {
+    expect(
+      printed(`function f(t) { D((t - (t |> mean))^2, t) }
+print(f([1, 2, 6]))
+function g(t) { D([1, 2, 3][t]*t, t) }
+print(length(g([1, 2])))`)
+    ).toEqual(['((t) => D((t - Pipe(t, Mean))^2, t))|_([1,2,6])', '2']);
+  });
+
+  // The integral over `u` is the same number for each element.
+  test('a number with no closed form in a formula of the whole list', () => {
+    expect(
+      printed(`function f(t) { D(sum([t, t^2]) + t^2*integrate(exp(u^3), u, 0, 1), t) }
+let r = N(f([1, 2]))
+print(abs(r[1] - 5.6838) < 0.001)
+print(abs(r[2] - 10.3676) < 0.001)`)
+    ).toEqual(['true', 'true']);
+  });
+
+  test('the point of an operator left open is read once', () => {
+    const count = (body: string) =>
+      printed(`let c = 0
+function k(x) scope { c = c + 1; x > 0 }
+function f(t) { ${body} }
+f(filter([1, 2], k))
+print(c)`);
+    expect(count('D(abs(q(t)) + t + mean(t), t)')).toEqual(['2']);
+  });
+
+  test('a limit with the length of a list that is paired', () => {
+    expect(
+      printed(`function F(x, p) { limit(p*t + [1, 2]*length(p), t, x) }
+print(F([1, 2], [100, 10]))`)
+    ).toEqual(['[102,24]']);
+  });
+
+  test('two nested integrals, each at its own list', () => {
+    expect(
+      printed(`function k(t, s) { integrate(integrate(t*s, t), s) }
+print(k([1, 2], [10, 20]))
+print(k(2, 20))`)
+    ).toEqual(['((s) => int([1/2 * s,2s] ds))|_([10,20])', '400']);
+  });
 });

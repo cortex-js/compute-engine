@@ -2643,4 +2643,52 @@ describe('a parameter that may be a list, times a list (CE-5069)', () => {
         expect(x.evaluate().toString()).toBe(expected);
     }
   });
+
+  // The product that waits is a list: it is paired with the other list, not used
+  // whole in each element (CE-5373).
+  const ONES: MathJsonExpression = ['List', 1, 1];
+  const PAIR: MathJsonExpression = ['List', 1, 2];
+  it.each([
+    [['Add', P, ONES], '[36,7]', '[11,13]'],
+    [['Subtract', P, ONES], '[34,5]', '[9,11]'],
+    [['Add', ONES, ['Multiply', 2, P]], '[71,13]', '[21,25]'],
+    [['Add', ['Negate', P], ONES], '[-34,-5]', '[-9,-11]'],
+    [['Divide', P, PAIR], '[35,3]', '[10,6]'],
+    [['Divide', PAIR, P], '[1/35,1/3]', '[1/10,1/6]'],
+    [['Power', P, PAIR], '[35,36]', '[10,144]'],
+    [['Mod', P, ['List', 4, 5]], '[3,1]', '[2,2]'],
+    [['Add', ['Abs', P], ONES], '[36,7]', '[11,13]'],
+    [['Add', P, ['Range', 1, 2]], '[36,8]', '[11,14]'],
+    [['Less', P, ['List', 11, 11]], '[False,True]', '[True,False]'],
+    // An operator that maps over its first operand only.
+    [['Add', ['Round', P], ONES], '[36,7]', '[11,13]'],
+    [['Multiply', ['Floor', P], PAIR], '[35,12]', '[10,24]'],
+    [['Add', ['Mod', P, 3], ONES], '[3,1]', '[2,1]'],
+    [['Less', ['Round', P], ['List', 3, 20]], '[False,True]', '[False,True]'],
+    [['Multiply', ['Round', 'x'], V], '[35,6]', '[10,12]'],
+    [['Multiply', ['Mod', 'x', 4], V], '[15,6]', '[10,12]'],
+    // Not one element of the union.
+    [['Length', ['Union', P, ['List', 1]]], '3', '3'],
+  ] as [MathJsonExpression, string, string][])(
+    'an operation of the product and a list waits for the value: %j',
+    async (body, ofList, ofNumber) => {
+      for (const [value, expected] of [
+        [L, ofList],
+        [2, ofNumber],
+      ] as const) {
+        const ce = new ComputeEngine();
+        ce.declare('x', 'any');
+        const e = ce.box(body);
+        const early = [
+          e.evaluate(),
+          await e.evaluateAsync(),
+          e.simplify(),
+          e.N(),
+        ];
+        ce.assign('x', ce.box(value));
+        for (const v of [e, ...early])
+          expect(v.evaluate().toString()).toBe(expected);
+      }
+    }
+  );
 });

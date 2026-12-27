@@ -46,6 +46,8 @@ import {
 } from '../common/type/subtype.js';
 import { declarationOf } from '../common/type/reference.js';
 import { parseType } from '../common/type/parse.js';
+import { mapsElementsOf } from './boxed-expression/maps-elements.js';
+import { readsPossibleList } from './boxed-expression/tensor-view.js';
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
 import {
   BARE_SET_STRUCTURAL_TYPE,
@@ -1165,11 +1167,12 @@ export function membershipSource(
   let isComplete = true;
   try {
     for (const x of xs.each()) {
-      if (elements.length >= limit) {
+      // The predicate accepted this element too, so it can be the one searched.
+      elements.push(x);
+      if (elements.length > limit) {
         isComplete = false;
         break;
       }
-      elements.push(x);
     }
   } catch (e) {
     if (
@@ -1184,7 +1187,18 @@ export function membershipSource(
     elements
   );
   const missed = incompleteWalkCount() !== walks;
-  if (isComplete && !missed) return listed;
+  if (isComplete && !missed) {
+    // A range compares numbers, so it does not decide the membership of a symbol
+    // with no value. A `List` compares the written forms, and would answer no. The
+    // source of the filters is asked: this does not apply their predicates.
+    if (value.unknowns.length === 0 || listed.contains(value) === true)
+      return listed;
+    let source = xs;
+    while (isFunction(source, 'Filter')) source = source.op1;
+    const isUndecided =
+      source !== xs && source.isPure && source.contains(value) === undefined;
+    return isUndecided ? undefined : listed;
+  }
   if (missed && !isFilterOfLiteral(xs)) return undefined;
   if (listed.contains(value) !== true) return undefined;
   // The elements that the walk missed do not change the answer.
@@ -2393,6 +2407,20 @@ export function mayHoldAPointLater(
   return isSubtype('tuple', t) || typeCouldBeNumericTuple(t);
 }
 
+/** Whether `x`, or an operand that it maps over, is an element-wise application to
+ * a list and to another operand that can be a list once it has a value:
+ * `x * [5, 6]` with `x: any`, and `Round(x * [5, 6])`. It is not when no other
+ * operand can be a list: `[1, 2] * length(p)`, or `2p` with a list at `p`. */
+function pairsListWithPossibleList(x: Expression): boolean {
+  if (!isFunction(x) || !isListValued(x)) return false;
+  const mapped = x.ops.filter((_, i) => mapsElementsOf(x, i));
+  const others = mapped.filter((op) => !isListValued(op));
+  return (
+    (others.length < mapped.length && others.some(readsPossibleList)) ||
+    mapped.some(pairsListWithPossibleList)
+  );
+}
+
 /**
  * The shape half of {@link isUnresolvedCollectionOperand}, applied to ONE
  * expression with no symbol-value hop: collection-shaped, carrying no
@@ -2407,6 +2435,11 @@ export function mayHoldAPointLater(
  * — which is a collection, so it satisfies `isValuelessCollectionTyped` —
  * would be vetoed, and `[1, 2, 3] · r` would stop scaling the list by the
  * tuple component-wise the way it does for a tuple that has a value.
+ *
+ * An element-wise application to a list has the shape of a list whatever its type
+ * is (`isListValued()`): with `x: any`, `x * [5, 6]` stays as written until `x` has
+ * a value, and `x * [5, 6] + [1, 1]` must wait too, not add the whole product to
+ * each 1 (`pairsListWithPossibleList()`).
  */
 function isUnresolvedCollectionShape(x: Expression): boolean {
   if (isTuple(x) || isTextAtom(x)) return false;
@@ -2419,7 +2452,8 @@ function isUnresolvedCollectionShape(x: Expression): boolean {
   if (x.isCollection) return false;
   return (
     mayHoldAnIndexedCollection(resolved) ||
-    (!hasInferredType(x) && declaredUnionMayHoldACollection(resolved))
+    (!hasInferredType(x) && declaredUnionMayHoldACollection(resolved)) ||
+    pairsListWithPossibleList(x)
   );
 }
 
@@ -5338,16 +5372,12 @@ export function isListValued(x: Expression): boolean {
   const visit = (e: Expression): boolean => {
     if (e.type.facts.collection === false) return false;
     if (isCollectionShaped(e)) return true;
-    if (
-      !isFunction(e) ||
-      e.operatorDefinition?._mapsEveryOperand !== true ||
-      seen?.has(e) ||
-      !isLibraryOperator(e)
-    )
-      return false;
+    if (!isFunction(e) || seen?.has(e) || !isLibraryOperator(e)) return false;
     seen ??= new Set();
     seen.add(e);
-    return e.ops.some((op) => !op.type.matches('string') && visit(op));
+    return e.ops.some(
+      (op, i) => mapsElementsOf(e, i) && !op.type.matches('string') && visit(op)
+    );
   };
   return visit(x);
 }

@@ -1236,4 +1236,71 @@ describe('CE-4873: AN OPERATOR THAT READS A FILTER WITH AN EFFECT', () => {
     expect(ce.expr(['Sort', 'ys']).evaluate().toString()).toBe('[2,3]');
     expect(ce.expr('n').evaluate().toString()).toBe('3');
   });
+
+  test.each([
+    // A set of points
+    [['Set', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]], '[3,5]', 3],
+    // A list with no point: the read stops at the first accepted element
+    [['List', "'a'", "'b'", "'c'", "'d'"], '"b"', 2],
+  ] as [MathJsonExpression, string, number][])(
+    'PointX of a filter of %j',
+    (source, value, calls) => {
+      const ce = new ComputeEngine();
+      run(COUNT, ce);
+      const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+      const e = ce.expr([
+        'PointX',
+        ['Filter', source, keep],
+      ] as MathJsonExpression);
+      expect(e.evaluate().toString()).toBe(value);
+      expect(ce.expr('n').evaluate().valueOf()).toBe(calls);
+    }
+  );
+
+  test.each([
+    'reverse(1..3)',
+    'linspace(1, 3, 3)',
+    'filter(1..3, k => t(k) > 0)',
+  ])('a symbol with no value in a filter of %s is not decided', (source) => {
+    const e = executeEpsil(
+      new ComputeEngine(),
+      `${COUNT}contains(filter(${source}, k => t(k) > 0), x)`
+    ).value;
+    expect(e.operator).toBe('Contains');
+  });
+
+  test('a symbol that holds a string is not in a filter of a range', () => {
+    const ce = new ComputeEngine();
+    ce.declare('w', 'string');
+    expect(run(`${COUNT}contains(filter(1..3, k => t(k) > 0), w)`, ce)).toBe(
+      'False'
+    );
+  });
+
+  test('a symbol with no value in a filter of a range is not decided', () => {
+    const ce = new ComputeEngine();
+    const e = executeEpsil(
+      ce,
+      `${COUNT}contains(filter(1..3, k => do { t(k); k > 1 }), x)`
+    ).value;
+    expect(e.operator).toBe('Contains');
+    ce.assign('x', 2);
+    expect(e.evaluate().toString()).toBe('True');
+  });
+
+  test('a view with no known length does not run the condition early', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    ce.declare('m', 'integer');
+    const keep = ['Function', ['Greater', ['t', 'k'], 0], 'k'];
+    const e = ce.expr([
+      'Multiply',
+      ['List', ['List', 1, 2], ['List', 3, 4]],
+      ['Take', ['Filter', ['List', 1, 2], keep], 'm'],
+    ] as MathJsonExpression);
+    const early = e.evaluate();
+    expect(ce.expr('n').evaluate().valueOf()).toBe(0);
+    ce.assign('m', 2);
+    expect(early.evaluate().toString()).toBe('[5,11]');
+  });
 });

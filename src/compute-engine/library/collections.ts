@@ -13738,16 +13738,30 @@ function pointListElementAt(
 /**
  * The operand `xs` of `PointX`, `PointY` or `PointZ` (`position` 1, 2 or 3),
  * read by one walk when it has an effect (`operandOfOneWalk()`). A collection
- * whose element type is a number has no points, so the accessor reads the
- * element at `position`, and the walk ends there.
+ * whose elements are numbers, strings or booleans has no points, so the accessor
+ * reads the element at `position`, and the walk ends there. The points of a set
+ * are read by one walk too.
  */
 function pointAccessorSource(
   xs: Expression,
   position: number
 ): Expression | undefined {
   const element = collectionElementType(xs.type.type);
-  const holdsNumbers = element !== undefined && isSubtype(element, 'number');
-  return operandOfOneWalk(xs, holdsNumbers ? position : undefined);
+  const holdsNoPoint =
+    element !== undefined &&
+    (isSubtype(element, 'number') ||
+      isSubtype(element, 'string') ||
+      isSubtype(element, 'boolean'));
+  if (
+    xs.isIndexedCollection !== true &&
+    impureCountIsReadByWalk(xs) &&
+    xs.type.matches('set<any>') &&
+    isWalkableFiniteCollection(xs)
+  ) {
+    const elements = listedByOneWalk(xs, Infinity, effectWalkLimit(xs.engine));
+    return elements && xs.engine.function('Set', elements);
+  }
+  return operandOfOneWalk(xs, holdsNoPoint ? position : undefined);
 }
 
 // Evaluate a point-component accessor, broadcasting the coordinate over a list

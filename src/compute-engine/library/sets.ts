@@ -71,6 +71,7 @@ import {
   shapeIncludedIn,
   typeSaturatedShape,
   typeSaturatedSubsetOf,
+  isListValued,
   isTextAtom,
   isValuelessCollectionTyped,
   MAX_SIZE_EAGER_COLLECTION,
@@ -2284,7 +2285,10 @@ function union(
   // such an operand unwrapped, so the finiteness gate below keeps the whole
   // `Union` symbolic until the value arrives.
   let xs = ops.map((op) =>
-    op.isCollection || op.type.matches('collection<any>')
+    op.isCollection ||
+    op.type.matches('collection<any>') ||
+    // `x * [5, 6]` with `x: any` is a list, whatever its type is.
+    isListValued(op)
       ? op
       : ce.function('Set', [op])
   );

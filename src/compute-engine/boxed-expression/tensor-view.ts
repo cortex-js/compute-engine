@@ -30,6 +30,7 @@ import { Complex } from 'complex.js';
 
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
+import { mapsElementsOf } from './maps-elements.js';
 import {
   type AliasDescent,
   collectionElementType,
@@ -187,7 +188,9 @@ export function isCollectionWithoutElements(x: Expression): boolean {
     if (!x.isPure) return false;
     for (const _ of x.each()) return false;
   }
-  return x.isEmptyCollection !== true;
+  // The emptiness of a `Filter` applies its condition. When that has an effect,
+  // it is left to the reader of the elements.
+  return !x.isPure || x.isEmptyCollection !== true;
 }
 
 /**
@@ -438,8 +441,7 @@ export function readsPossibleList(x: Expression): boolean {
     if (!isLibraryOperator(e)) return false;
     seen ??= new Set();
     seen.add(e);
-    if (e.operatorDefinition?._mapsEveryOperand === true)
-      return e.ops.some(visit);
+    if (e.ops.some((op, i) => mapsElementsOf(e, i) && visit(op))) return true;
     switch (e.operator) {
       case 'If':
         return e.ops.slice(1).some(visit);

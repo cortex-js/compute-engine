@@ -424,6 +424,7 @@ import {
   listLengthError,
   nestedListLength,
   writesList,
+  readsListWhole,
   readsGlobalList,
   readsParameterList,
   rebuildWithBinding,
@@ -992,6 +993,9 @@ function valueForEachElement(
     ? expression
     : ce._fn(expression.operator, [...ops], { scope: expression.localScope });
   if (!isFunction(call)) return undefined;
+  // The lists are read only for a formula with a nested operator.
+  if (length === undefined && !call.op1.has(['Limit', 'Series', 'Integrate']))
+    return undefined;
   const points = listsAtVariables(expression);
   const count = length ?? nestedListLength(ce, call, new Set(points.keys()));
   if (count === undefined) return undefined;
@@ -1047,12 +1051,70 @@ function listsAtVariables(
   return lists;
 }
 
+/** The names of the variables of the calculus operator `node` that hold a list in
+ * the running call. The elements are not read: that can have an effect. */
+function namesOfListVariables(node: Expression): string[] {
+  return calculusPointValues(node)
+    .filter(
+      ([, value]) =>
+        value.isIndexedCollection === true && !isFunction(value, 'Tuple')
+    )
+    .map(([name]) => name);
+}
+
+/** True when a calculus operator in `formula` has a variable, not one of `names`,
+ * that holds a list in the running call: the inner integral of
+ * `integrate(integrate(t*s, t), s)` with lists at `t` and `s`. Its value for an
+ * element of `s` would be the list of its values for all the elements of `t`. */
+function holdsListAtInnerVariable(
+  formula: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  if (!isFunction(formula)) return false;
+  return (
+    namesOfListVariables(formula).some((name) => !names.has(name)) ||
+    formula.ops.some((op) => holdsListAtInnerVariable(op, names))
+  );
+}
+
+/** True when the value of `formula` at the lists of its variables `names` is not
+ * the list of its values at the elements: in `D(q(t) + mean(t), t)`, the mean is not
+ * the one of an element. The operator then keeps the whole lists as its point. */
+function needsWholeLists(
+  formula: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  return (
+    readsListWhole(formula, names) || holdsListAtInnerVariable(formula, names)
+  );
+}
+
+/** True when `value`, the value of `expression` at whole lists, is a list with an
+ * operator left in its elements that needs these lists whole. Each element holds
+ * that operator at the whole list, so its later value would add a level:
+ * `integrate(q(t) + t + mean(t), t)` once `q` has a definition. An operator at no
+ * list, as `integrate(exp(u^3), u, 0, 1)`, is a number in each element. */
+function isSplitTooEarly(value: Expression, expression: Expression): boolean {
+  if (!isFunction(expression) || !expression.localScope) return false;
+  if (!value.isIndexedCollection || !value.has(OPERATORS_WITH_POINT))
+    return false;
+  const names = new Set(namesOfListVariables(expression));
+  const isAtList = (e: Expression): boolean =>
+    isFunction(e) &&
+    ([...(pointVariableNames(e) ?? [])].some((name) => names.has(name)) ||
+      e.ops.some(isAtList));
+  return (
+    names.size > 0 && isAtList(value) && needsWholeLists(expression.op1, names)
+  );
+}
+
 /**
  * The value of the calculus operator on the operands `ops` at each element of the
  * lists that its variables hold in the running call, when `value`, its value for
  * the whole lists (`undefined` when it has none), holds an operator with no closed
  * form. `undefined` otherwise, for a matrix, for a formula that writes a list, and
- * when an evaluation can have an effect.
+ * when an evaluation can have an effect. It is `undefined` also when the formula
+ * needs a whole list (`needsWholeLists()`).
  *
  * With `f(t) = integrate(q(t) + t, t)`, the `t^2/2` of the value is a list for
  * `f([1, 2])`, and the operator left in the value has one point for each element
@@ -1068,6 +1130,11 @@ function openValueForEachElement(
   if (value !== undefined && !value.has(OPERATORS_WITH_POINT)) return undefined;
   // The value of `[q(t), t]` is the list of the values of `q(t)` and of `t`.
   if (writesList(expression.op1)) return undefined;
+  // Asked before the elements are read.
+  if (
+    needsWholeLists(expression.op1, new Set(namesOfListVariables(expression)))
+  )
+    return undefined;
   const lists = listsAtVariables(expression);
   const [first] = lists.values();
   if (first === undefined) return undefined;
@@ -1107,7 +1174,8 @@ function calculusEvaluation(
       if (
         value !== undefined &&
         value !== expression &&
-        !holdsHiddenLibraryDerivative(value)
+        !holdsHiddenLibraryDerivative(value) &&
+        !(expression !== undefined && isSplitTooEarly(value, expression))
       )
         // Done after the handler, which hides the values of the names of the
         // formula while it runs.

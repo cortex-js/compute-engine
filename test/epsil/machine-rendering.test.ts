@@ -1547,6 +1547,18 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+test('a view with the name of a local that a tuple declares is complete', () => {
+  const { interpreted, compiled } = printed(`function h() {
+  let (i, j) = (1, 2)
+  let q = [i for i in 1..110]
+  print(q)
+}
+h()
+42`);
+  expect(interpreted[0]).not.toContain('...');
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4857: the interpreter replaces each term of a sum or a product with its
 // value when one of them is a computed call, and the view then has no name.
 test('a variable that holds a list plus a computed range prints its two ends', () => {
@@ -1588,6 +1600,11 @@ test.each<[string, boolean]>([
   ['xs + map(x => x + 1, xs) + k^2', false],
   // The interpreter keeps the fractions of `xs / 2` in a view with names.
   ['floor(xs / 2) + rs', false],
+  // A divisor that is an integer joins the number of the product. A quotient by a
+  // decimal stays a view with a name.
+  ['rs / 1 * xs^2', true],
+  ['rs / 2.0 * xs^2', false],
+  ['rs / 2.5 * max(xs)', false],
 ])('a variable that holds the sum or the product %s', (expression, isView) => {
   const { interpreted, compiled } = printed(
     long +
