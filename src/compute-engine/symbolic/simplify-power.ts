@@ -786,10 +786,12 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     // Only when the negation removes at least as many minus signs as it adds
     // (`root(-sin 4, 3)` extracts, `root(sin 4, 3)` has no sign to extract):
     // otherwise arithmetic pulls the Negate back out and the rules loop.
+    // A sum is exempt: its `Negate` terms stay inside it, and extracting lets
+    // roots of opposite sums cancel.
     if (
       rootIndex.isOdd === true &&
       arg.isNegative === true &&
-      minusSigns(arg.neg()) <= minusSigns(arg)
+      (isFunction(arg, 'Add') || minusSigns(arg.neg()) <= minusSigns(arg))
     ) {
       // Cost-gate exempt (mathematically preferred normalization): the
       // `purpose: 'transform'` tag replaces the former `root(-` label match in

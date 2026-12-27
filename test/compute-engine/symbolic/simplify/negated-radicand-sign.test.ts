@@ -71,6 +71,8 @@ describe('SIGN EXTRACTION FROM AN ODD ROOT', () => {
     ['Csc', 4],
     ['Divide', ['Sin', 4], ['Cos', 1]],
     ['Divide', -1, ['Sin', 4]],
+    ['Add', ['Sin', 4], ['Cos', 2]],
+    ['Add', ['Sin', 4], ['Cos', 2], ['Negate', ['Sin', 1]]],
   ];
 
   test.each(RADICANDS.map((r) => [JSON.stringify(r), r]))(
@@ -116,6 +118,21 @@ describe('SIGN EXTRACTION FROM AN ODD ROOT', () => {
       defect(['Multiply', COEFFICIENTS[0], ['Root', -2, 3]])
     ).toBeUndefined();
   });
+
+  test.each(RADICANDS.slice(-2).map((r) => [JSON.stringify(r), r]))(
+    'cube roots of %s and of its opposite cancel',
+    (_, r) => {
+      const root: Expression = ['Root', r as Expression, 3];
+      const opposite: Expression = [
+        'Root',
+        ce.expr(['Negate', r as Expression]).json,
+        3,
+      ];
+      expect(
+        ce.expr(['Add', root, opposite]).simplify().toString()
+      ).toBe('0');
+    }
+  );
 
   test('root(-1 + sin(4), 3) still loses its sign', () => {
     expect(
