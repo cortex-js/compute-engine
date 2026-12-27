@@ -244,6 +244,7 @@ import {
   canonicalLimitsSequence,
   canonicalWithEscapingReturn,
 } from './utils.js';
+import { isLibraryConstantName } from '../symbolic/solver-utils.js';
 import { accurateLimit } from './accurate-limit.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
@@ -3146,6 +3147,9 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
  * converge. Its samples come from the interpreter, because a compiled
  * function answers `NaN` for some functions of a complex argument (`Gamma`).
  *
+ * At an infinite point, the asymptotic expansion of the function gives the limit
+ * when it has one (`limitByExpansionAtInfinity()`), and no sample is used.
+ *
  * When the machine samples of a real function give no limit at 0 or at an
  * infinite point, they are computed again with big decimals
  * (`accurateLimit()`).
@@ -3186,19 +3190,31 @@ function numericLimitValue(
   // An infinite point has one side.
   const bothSides = twoSided && Number.isFinite(target);
 
-  if (
-    !mirrored &&
-    target === Infinity &&
-    isFunction(f, 'Function') &&
-    f.nops === 2
-  ) {
-    const variable = functionLiteralParameterName(f.op2);
+  // At infinity, the samples can stop before the terms that decide the limit
+  // are the largest: `5 + 1/ln(x)`, or `x/(10^20 + x)`. The body is read
+  // outside its literal, where a variable named `e` or `i` is the constant.
+  const parameter =
+    target === Infinity && isFunction(f, 'Function') && f.nops === 2
+      ? f.op2
+      : undefined;
+  const variable = parameter && functionLiteralParameterName(parameter);
+  if (parameter && variable && !isLibraryConstantName(engine, variable)) {
     const body = liftIntegrand(f);
-    const tail = removeEventualCaps(body, variable);
-    if (tail !== body) f = engine.function('Function', [tail, f.op2]);
-    const r = boundedRemainderRatio(tail, variable, engine)?.N();
-    if (r && Number.isFinite(r.re) && r.im === 0)
-      return engine.number(engine._inexactNumericValue(r.re));
+    let limit: Expression | undefined;
+    if (!mirrored) {
+      const tail = removeEventualCaps(body, variable);
+      if (tail !== body) f = engine.function('Function', [tail, parameter]);
+      limit = boundedRemainderRatio(tail, variable, engine);
+    }
+    if (body.unknowns.every((name) => name === variable))
+      limit ??= limitByExpansionAtInfinity(body, variable, x, engine);
+    const value = limit?.N();
+    if (value !== undefined && isNumber(value) && value.isNaN !== true) {
+      const { re, im } = value;
+      return engine.number(
+        engine._inexactNumericValue(im === 0 ? re + 0 : { re, im })
+      );
+    }
   }
 
   if (!hasNonRealConstant(f)) {
@@ -3257,33 +3273,6 @@ function numericLimitValue(
     ) {
       const checked = accurateLimit(engine, f, sampled, at, target, direction);
       if (Number.isFinite(checked)) value = checked;
-    }
-    // Factorials can overflow even the decimal samples before another
-    // factor changes. Reject an estimate contradicted by the expansion.
-    if (
-      Number.isFinite(value) &&
-      !mirrored &&
-      target === Infinity &&
-      f.has('Factorial') &&
-      f.has('Add') &&
-      isFunction(f, 'Function') &&
-      f.nops === 2
-    ) {
-      const variable = functionLiteralParameterName(f.op2);
-      const body = liftIntegrand(f);
-      if (variable && body.unknowns.every((name) => name === variable)) {
-        const expanded = limitByExpansionAtInfinity(
-          body,
-          variable,
-          engine.PositiveInfinity,
-          engine
-        )?.N();
-        if (
-          expanded &&
-          Math.abs(expanded.re - value) > 1e-6 * Math.max(1, Math.abs(value))
-        )
-          return engine.NaN;
-      }
     }
     if (Number.isFinite(value))
       value = limitWithJumps(engine, f, sampler, target, direction, value);
@@ -4802,7 +4791,7 @@ volumes
           if (
             !f.isValid ||
             (!isSymbol(f) && f.isCollection === true) ||
-            hasQuotationRequests(f, new Set()) ||
+            hasQuotationRequests(f, true) ||
             callsImpureHostOperator(f, new Set(formulaSymbols(f)))
           )
             return undefined;

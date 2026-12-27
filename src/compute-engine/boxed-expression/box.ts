@@ -13,7 +13,6 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
-  openWaitingRequests,
   requestComputedNames,
   withoutTableIterators,
   readsFormulaName,
@@ -5275,7 +5274,7 @@ function makeCanonicalFunctionCore(
     return isFunctionLiteralParameter(op.valueDefinition ?? local);
   };
   if (head && formula) {
-    const opened = openWaitingRequests(head, withoutTableIterators(formula));
+    const opened = withoutTableIterators(formula);
     if (opened !== formula) ops = formula = opened;
   }
   const raw =

@@ -306,45 +306,32 @@ block are a part of the formula too (`blockParts()`, same file), and a local of
 the block gets another name in the same way: with
 `g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `12u`. The values of a
 written dictionary are parts of the formula, and its keys are not names of it
-(`dictionaryParts()`, same file). The value of a
-written `evaluate(...)` is put in the formula before that. The names that the value
-of a parameter or of a local gives to it are names of the caller too
-(`prepareFormulaRequest()`, same file): with
-`g(p) = D(sum(t*evaluate(p), (x, 1, 2)), t)`, `g(t*x)` is `4t*x`, and with
-`evaluate(p + x)`, `g(x)` is `2x + 3`. Every other name in such a value is a name
-of the formula, so an index binds it: a name that the operand of the `evaluate`
-writes (`evaluate(x)`), a name in the value of a variable of the program (with
-`a = x`, `D(sum(t*evaluate(a), (x, 1, 2)), t)` is 3), a name that a `Symbol` call
-computes, and a name of a quotation that `ReleaseHold` releases. With `a = x`,
-`evaluate(p + a)` in that sum gives the same result as `evaluate(p + x)`.
-The caller's `x` has a temporary name during evaluation so the two terms
-cannot combine. A function that the operand calls reads its names where it was
-written, so its free names, and those of the values that it reads, are names of the
-caller too: with `g(p) = { let f = y => p*y; D(sum(t*evaluate(f(2)), (x, 1, 2)), t) }`,
-`g(x)` is `4x`. Those names are in the body of the function, so the names that the
-operand itself writes get the temporary name in that case: with `evaluate(f(x))`,
-`g(x)` is `3x`. Only occurrences that survive evaluation keep the caller's
-binding when the index is renamed. An `evaluate` in
-the formula runs before the formula, except when it reads a local of a block, or a
-name that a function literal of the formula binds or assigns, and except below a
-pattern of a `match` in an applied literal (`requestsBelow()`, same file). Such an
-`evaluate` waits for the block or the call of the literal: with
-`g(p) = limit(t => { let u = 3; t*evaluate(p + u) }, 2)`, `g(t)` is 10. Its
-operand takes its place in the formula (`openWaitingRequests()`, same file), except when the operand has a known
-effect or reads a name that the formula assigns, and where the `evaluate` asks for a
-name or a unit or is an argument of a `hold` function: with
-`g(p) = limit((j => j*t*evaluate(p + j))(3), t, 2)`, `g(t)` is 30, as with `p + j`.
-The other names of the operand keep an `evaluate` (`withRequestedNames()`, same
-file): with `a = t`, `D((j => t*evaluate(a + j))(3), t)` is `2t + 3`. So does a
-name in an argument of a function, and a parameter in the body of a sum or of a function given to `map`. A
-variable of the program there, and a name below a calculus operator, a block or a
-branch, do not (CE-5283). An `evaluate`
-in the formula of an operator inside another one is a request of the outer operator
-too, which reads its value in the variables of both: with
-`h(p) = limit(limit(u*t*evaluate(p), u, 3), t, 2)`, `h(t)` is 12. When it reads a
-name that is bound between the two operators (`namesBoundBelow()`, same file), or
-the variable of the outer one, its operand takes its place in the same way: with
-`k = 9`, `limit(sum(limit(u*t*evaluate(k), u, 3), (k, 1, 2)), t, 2)` is 18. A
+(`dictionaryParts()`, same file). A
+written `evaluate(...)` runs before the formula. The names that the value of a
+parameter or of a local gives to it are names of the caller, so an index, a parameter
+of a function literal or a local that has such a name gets another name first
+(`renameCapturingIndexes()`, `boxed-expression/quotation.ts`): with
+`g(p) = D(sum(t*evaluate(p), (x, 1, 2)), t)`, `g(t*x)` is `4t*x`. The operand itself
+cannot read a name that the formula binds: an index, the variable of a `for` loop, the
+parameter of a function literal, a local of a block, or a name that a `match` binds. The operator then stays
+unevaluated, and the `evaluate` does not run (`readsBoundName()`, same file, called by
+`formulaParts()`, `boxed-expression/prepare-quotation.ts`):
+`D(sum(t*evaluate(x), (x, 1, 2)), t)` has no value, and `D(sum(t*x, (x, 1, 2)), t)` is
+3. The names in the value of a variable of the program that the operand reads are names
+of the formula: with `a = x`, `evaluate(a)` in that sum has no value either. The form
+without a value holds the values that these variables have now
+(`withValuesInRequests()`, `boxed-expression/quotation.ts`), so a later assignment does
+not change it. The same applies to a name that the operand computes or releases from a
+quotation, which can be any name. That form gets no value later either: its operand is
+put in a `ReleaseHold`. So is an operand with a binder that would capture one of the
+values. `ND`, `NIntegrate` and `NLimit` do not follow this
+rule: an `evaluate` in their operand can read an index. The
+variable of the operator, and that of an operator inside the formula, are not names
+that the formula binds in this sense: with
+`h(p) = limit(limit(u*t*evaluate(p), u, 3), t, 2)`, `h(t)` is 12 and `h(u*t)` is 36.
+The call also stays unevaluated where a name must change and cannot: a name that a
+`match` binds, and an index next to a computed name or to a quotation that
+`ReleaseHold` releases, which would not follow it. A
 parameter that the formula assigns is not read as a formula. A parameter or a
 local of the body can have a name of the formula too: with
 `g(p) = { let r = k => D(D(k*u*t*p, u), t); r(3) }`, `g(k*t)` is `6k*t`. The
@@ -418,11 +405,7 @@ runs after the call, with a function that reads its unknown), CE-5145 (a double 
 in a list, with the outer variable in an argument that is an inner bound), CE-4925 (`factor` and
 `partialFraction` of two names with one spelling), CE-4769 (a written
 `evaluate` in an applied literal in a numerical operand),
-CE-5119 (a written `evaluate` in an argument of a `hold` function), CE-5117 (a `match` in the operand), CE-5121 (a written
-`evaluate` with an effect that reads an index), CE-5123 (a written `evaluate` below an
-index `i`), CE-5125 (a list of a formula and a function in a written `evaluate`), CE-5127
-(a derivative in a written `evaluate`), CE-5129 (a name
-computed from an index in a written `evaluate`), CE-4198 (a numerical operand whose
+CE-5117 (a `match` in the operand), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-5099 (a `{dict: …}` of MathJSON in the operand),
 CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a function

@@ -199,7 +199,13 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
   const numeric = (e: Fn, want: boolean): V | undefined => {
     if (e.nops < 1 || e.nops > 2)
       decline(e, '`N` of other than one or two operands');
-    const [x, p] = e.ops;
+    const [operand, p] = e.ops;
+    // Compiled code computes with machine numbers, so the exact evaluation that
+    // `N(Evaluate(x))` requests is that of `x`.
+    const x =
+      isFunction(operand, 'Evaluate') && operand.nops === 1
+        ? operand.op1
+        : operand;
     if (p !== undefined && !machinePrecision(p)) {
       const parameter =
         cx.can.fullRuntime && isSymbol(p)

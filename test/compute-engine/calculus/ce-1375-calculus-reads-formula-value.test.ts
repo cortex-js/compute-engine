@@ -396,7 +396,7 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
         ])
         .N().re
     ).toBeCloseTo(6 + 3 * (1 - Math.cos(1)), 12);
-    // The inner x binds the occurrence inserted by Evaluate.
+    // The value of `G` has the name of the index: the `D` stays unevaluated.
     expect(
       ce
         .box([
@@ -404,20 +404,19 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
           ['Sum', ['Multiply', ['Evaluate', 'G'], 'x'], ['Limits', 'x', 1, 'n']],
           'x',
         ])
-        .evaluate().json
-    ).toBe(0);
+        .evaluate().operator
+    ).toBe('D');
   });
 
   test('a name of the formula that is not the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('H', ce.box(['Multiply', 'y', ['Sin', 'x']]));
-    // The sum binds the inserted y, giving (1 + 2 + 3) sin(x).
+    // The value of `H` has the name of the index: the `D` stays unevaluated.
     expect(
       ce
         .box(['D', ['Sum', ['Evaluate', 'H'], ['Limits', 'y', 1, 3]], 'x'])
-        .evaluate()
-        .isSame(ce.box(['Multiply', 6, ['Cos', 'x']]))
-    ).toBe(true);
+        .evaluate().operator
+    ).toBe('D');
     // Evaluating the whole call first preserves the free y of H.
     expect(
       ce
