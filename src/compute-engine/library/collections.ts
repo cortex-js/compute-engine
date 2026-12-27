@@ -30325,8 +30325,8 @@ const WRITTEN_DOMAIN_OPERATORS = new Set(['List', 'Set', 'Range', 'Interval']);
  * `n := 5`), so a written `[a, b]` of two integers keeps its meaning, the
  * range `a..b`, and its limit of 1000 values. Another domain (a call
  * such as `Sort([5, 1])`, a lazy view such as `Take(L, 2)`, which evaluates
- * to itself, or a symbol with a value) is read as the elements of the
- * collection it evaluates to (`asCollection`): a computed list of two
+ * to itself, a set-builder, or a symbol with a value) is read as the elements
+ * of the collection it evaluates to (`asCollection`): a computed list of two
  * integers holds two elements, not the integers between them. The caller
  * filters these values with the condition. A value that is not a finite
  * collection (an `Interval`, a string) is read by `extract`.
@@ -30339,10 +30339,25 @@ function evaluatedDomainValues(
   value: Expression,
   extract: (dom: Expression) => ReturnType<typeof extractFiniteDomainWithReason>
 ): { values: Expression[]; asCollection: boolean } | undefined {
+  // The operands of a set-builder are not its elements, so it is not read as
+  // written.
+  const isWritten =
+    isFunction(domain) &&
+    WRITTEN_DOMAIN_OPERATORS.has(domain.operator) &&
+    !(domain.operator === 'Set' && parseSetComprehension(domain.ops) !== null);
+  // Each read of a set-builder enumerates it again. One that `evaluate()` left
+  // as it is and that has an effect (random elements) is not read, so that the
+  // effect does not run once for each read.
+  if (
+    isFunction(value, 'Set') &&
+    !value.isPure &&
+    parseSetComprehension(value.ops) !== null
+  )
+    return undefined;
   // A string is not read as the collection of its characters, as in
   // `extractFiniteDomainWithReason`.
   if (
-    !(isFunction(domain) && WRITTEN_DOMAIN_OPERATORS.has(domain.operator)) &&
+    !isWritten &&
     isFunction(value) &&
     value.isValid &&
     value.isFiniteCollection === true

@@ -165,6 +165,13 @@
 
 ### Resolved Issues
 
+- **A sum, a product or a quantifier over a set written with a condition reads the
+  elements of the set** (CE-5081). It read the two parts of the notation as two
+  elements. `\sum_{k\in\{x^2\mid x\in\{1,2,3\}\}} 1` was `2` and is now `3`, and the
+  sum of `k` over the same set was an `incompatible-type` error and is now `14`. A set
+  that cannot be listed, such as `\{x\mid x>0\}`, one with random elements, or one
+  whose domain has more than 1000 values leaves the operator unevaluated.
+
 - **A structured compiled program prints a variable that holds a long list plus a
   computed range as the interpreter does** (CE-4857). With
   `let xs = listFrom(1..110)` and `let q = xs + (1..110)^2`, `print(q)` wrote all

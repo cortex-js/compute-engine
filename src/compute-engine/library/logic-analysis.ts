@@ -11,6 +11,8 @@ import {
 } from '../symbolic/logic-utils.js';
 import { isSymbol, isFunction, sym } from '../boxed-expression/type-guards.js';
 import { rewriteWithBinders } from '../boxed-expression/binders.js';
+import { appliesAsyncOnlyOperator } from '../boxed-expression/async-only-descendants.js';
+import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
 import { isLiteralWithSequenceElement } from '../boxed-expression/listed-element.js';
 import {
   isPairList,
@@ -31,7 +33,9 @@ import {
  * - `status: 'success'` - Domain was successfully extracted
  * - `status: 'non-enumerable'` - Domain exists but cannot be enumerated (e.g., infinite set, unknown symbol,
  *   a condition that is neither `True` nor `False` at a value: reason `'undecided-condition'`,
- *   or an `Interval` read as a set of real numbers: reason `'real-interval'`)
+ *   an `Interval` read as a set of real numbers: reason `'real-interval'`,
+ *   or a set-builder with an operator that has only an `evaluateAsync`
+ *   handler: reason `'async-only-operator'`)
  * - `status: 'error'` - Invalid Element expression (missing variable, malformed domain)
  */
 export type ExtractDomainResult =
@@ -108,6 +112,60 @@ export function filterValuesWithCondition(
 }
 
 /**
+ * True when the `Set` expression `set` is a set-builder
+ * (`Set(Power(x, 2), Element(x, Range(1, 3)))`), not a literal set. A
+ * set-builder computes its elements, so it is a lazy collection, and a literal
+ * set is not.
+ */
+function isSetBuilder(set: Expression): boolean {
+  return set.canonical.isLazyCollection;
+}
+
+/**
+ * True when the elements of `domain` depend on a set-builder over an
+ * `Interval`: the domain is such a set-builder, a symbol that holds one, or a
+ * call with one as an operand (`Union({x^2 | x in Interval(1, 2)}, {9})`).
+ *
+ * A set-builder enumerates the integers of an `Interval`, so a quantifier,
+ * which reads an `Interval` as a set of real numbers, cannot use its elements.
+ * An `Interval` that is an operand of a call is not such a case: the call reads
+ * it as a set of real numbers (`Intersection(Interval(1, 5), {1, 2, 3})`).
+ */
+function readsIntegersOfInterval(domain: Expression): boolean {
+  // The symbol is not evaluated: the evaluation of a held set-builder gives
+  // the literal set of its elements.
+  const read = isSymbol(domain) ? domain.value : domain;
+  if (!read || !isFunction(read)) return false;
+  if (read.operator === 'Set' && isSetBuilder(read)) {
+    const paths = setBuilderVariables(read)?.domains ?? [];
+    return paths.some((path) => {
+      let node: Expression = read;
+      for (const i of path) {
+        if (!isFunction(node)) return false;
+        node = node.ops[i];
+      }
+      const source = node.canonical;
+      return readsIntegersOfInterval(source) || isInterval(source);
+    });
+  }
+  if (['Set', 'List', 'Range', 'Interval'].includes(read.operator))
+    return false;
+  // Only the selected branch of an `If` gives elements.
+  if (read.operator === 'If' && read.op1.isPure) {
+    const verdict = sym(read.op1.evaluate());
+    if (verdict === 'True') return readsIntegersOfInterval(read.op2);
+    if (verdict === 'False') return readsIntegersOfInterval(read.op3);
+  }
+  return read.ops.some(readsIntegersOfInterval);
+}
+
+/** True for an `Interval`, and for a symbol or a pure call whose value is one. */
+function isInterval(domain: Expression): boolean {
+  if (isFunction(domain, 'Interval')) return true;
+  return domain.isPure && isFunction(domain.evaluate(), 'Interval');
+}
+
+/**
  * The elements of `value` when it is a valid finite collection of at most
  * 1000 elements, `'too-large'` when it has more, and `undefined` otherwise.
  *
@@ -133,6 +191,8 @@ function finiteCollectionElements(
  * - ["Element", "x", ["Interval", 1, 5]] → [1, 2, 3, 4, 5] (integers only),
  *   when `intervals` is `'integers'`
  * - ["Element", "x", ["Set", 1, 2, 3], condition] → filtered values (EL-3)
+ * - ["Element", "x", ["Set", ["Power", "y", 2], ["Element", "y", ["Range", 1, 3]]]]
+ *   → [1, 4, 9], when `evaluateCalls` is true
  * Returns detailed result indicating success, non-enumerable domain, or error.
  *
  * `intervals` says what the elements of an `Interval` are. With `'integers'`
@@ -149,7 +209,8 @@ function finiteCollectionElements(
  * values, and so are the elements of a finite collection that a symbol holds
  * (`Element(k, L)`). A caller that does not read the values, or that evaluates
  * the domain itself, passes `false`, so that the domain is evaluated once. A
- * set that a symbol holds is read whether `evaluateCalls` is true or false.
+ * literal set that a symbol holds is read whether `evaluateCalls` is true or
+ * false.
  */
 export function extractFiniteDomainWithReason(
   condition: Expression,
@@ -205,8 +266,38 @@ export function extractFiniteDomainWithReason(
     return { status: 'success', variable, values };
   };
 
+  if (evaluateCalls && intervals === 'reals' && readsIntegersOfInterval(domain))
+    return {
+      status: 'non-enumerable',
+      variable,
+      domain,
+      reason: 'real-interval',
+    };
+
+  // An operator with only an `evaluateAsync` handler stays unevaluated in the
+  // synchronous enumeration of a set-builder, written or held by a symbol, so
+  // equal elements would not be merged.
+  const held = isSymbol(domain) ? domain.value : domain;
+  if (
+    evaluateCalls &&
+    isFunction(held, 'Set') &&
+    isSetBuilder(held) &&
+    appliesAsyncOnlyOperator(held)
+  )
+    return {
+      status: 'non-enumerable',
+      variable,
+      domain,
+      reason: 'async-only-operator',
+    };
+
   // Handle explicit sets: ["Set", 1, 2, 3]
-  if (domain.operator === 'Set' || domain.operator === 'List') {
+  // The operands of a set-builder are its body and its specification, not its
+  // elements, so it is read below, as a call is.
+  if (
+    (domain.operator === 'Set' && !isSetBuilder(domain)) ||
+    domain.operator === 'List'
+  ) {
     // A literal with an element that can evaluate to a `Sequence`
     // (`[Tail(u)]`) has its elements only in its value. An impure literal is
     // read as written, for the reason given below for an impure call.
@@ -419,7 +510,8 @@ export function extractFiniteDomainWithReason(
     if (
       domainValue &&
       domainValue.operator === 'Set' &&
-      isFunction(domainValue)
+      isFunction(domainValue) &&
+      !isSetBuilder(domainValue)
     ) {
       const values = domainValue.ops;
       if (values && values.length <= 1000) {
@@ -435,8 +527,8 @@ export function extractFiniteDomainWithReason(
       }
     }
     // Any other finite collection that the symbol holds (a list, a range, a
-    // view) is read by its elements, as a computed collection is below: a
-    // held list of two integers is not a range. An impure value (a `Map` that
+    // view, a set-builder) is read by its elements, as a computed collection is
+    // below: a held list of two integers is not a range. An impure value (a `Map` that
     // draws random numbers) is not read, for the reason given below for an
     // impure call. A string and a dictionary are not function expressions, so
     // they are not read as collections.
@@ -466,8 +558,9 @@ export function extractFiniteDomainWithReason(
   }
 
   // A call whose value is a finite collection (`Sort(L)`, `Reverse(L)`,
-  // `Take(L, 2)`): its elements are the values. They are read from the
-  // evaluated collection as they are, so a computed list of two integers is
+  // `Take(L, 2)`), or a set-builder with a finite enumeration
+  // (`{x^2 | x in {1, 2, 3}}`): its elements are the values. They are read
+  // from the evaluated collection as they are, so a computed list of two integers is
   // not read as a range, as a written `[a, b]` is above. Only a pure call is
   // evaluated: the caller can still give up on the values (a condition or a
   // predicate that is not decided) and return the call as written, so the
