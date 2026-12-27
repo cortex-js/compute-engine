@@ -187,17 +187,22 @@ function canFollowNumber(unit: Expression): boolean {
 
 /** A quantity as an Epsil call. The unit `in` is written `inch`, because `in`
  * is an operator of Epsil. */
-function quantityCall(magnitude: string, unit: string): string {
+function quantityCall(
+  magnitude: string,
+  unit: string,
+  options?: Partial<AsciiMathOptions>
+): string {
   const name = unit.replace(/[\p{L}\p{N}_]+/gu, (word) =>
     word === 'in' ? 'inch' : word
   );
-  return `quantity(${magnitude}, ${name})`;
+  return `${callName('Quantity', 'quantity', options)}(${magnitude}, ${name})`;
 }
 
 /** Serialize a unit expression to a human-readable string like "m/s^2". */
 export function unitToString(
   expr: Expression,
-  serialize: AsciiMathSerializer
+  serialize: AsciiMathSerializer,
+  options?: Partial<AsciiMathOptions>
 ): string {
   if (isSymbol(expr)) return expr.symbol;
   if (isNumber(expr)) return String(expr.re);
@@ -206,7 +211,7 @@ export function unitToString(
   // put in parentheses: `m/(kg⋅s)` and `(mi/h)^2`, not `m/kg⋅s` and
   // `mi/h^2`.
   const group = (x: Expression): string => {
-    const s = unitToString(x, serialize);
+    const s = unitToString(x, serialize, options);
     return isFunction(x, 'Multiply') || isFunction(x, 'Divide') ? `(${s})` : s;
   };
   const op = expr.operator;
@@ -223,10 +228,12 @@ export function unitToString(
       );
       if (!factors.includes(undefined)) return factors.join('\u22C5');
     }
-    return `${unitToString(expr.op1, serialize)}/${group(expr.op2)}`;
+    return `${unitToString(expr.op1, serialize, options)}/${group(expr.op2)}`;
   }
   if (op === 'Multiply')
-    return expr.ops.map((x) => unitToString(x, serialize)).join('\u22C5');
+    return expr.ops
+      .map((x) => unitToString(x, serialize, options))
+      .join('\u22C5');
   if (op === 'Power') {
     const base = group(expr.op1);
     // An integer exponent or a float exponent is written as its value. Any
@@ -240,9 +247,10 @@ export function unitToString(
   // A root of a unit is written from its parts, so that the unit symbol is
   // not quoted as a multi-letter symbol is by the serializer: `sqrt(Hz)`,
   // not `sqrt("Hz")`.
-  if (op === 'Sqrt') return `sqrt(${unitToString(expr.op1, serialize)})`;
+  if (op === 'Sqrt')
+    return `${callName('Sqrt', 'sqrt', options)}(${unitToString(expr.op1, serialize, options)})`;
   if (op === 'Root')
-    return `root(${unitToString(expr.op1, serialize)}, ${serialize(expr.op2)})`;
+    return `${callName('Root', 'root', options)}(${unitToString(expr.op1, serialize, options)}, ${serialize(expr.op2)})`;
   // Another unit operator is written with the serializer, not dropped.
   return serialize(expr);
 }
@@ -277,6 +285,12 @@ export type AsciiMathOptions = {
    * the imaginary unit, `2i`. For a text that is read where the name `i` is
    * not the imaginary unit. */
   complexFunction?: string;
+  /** The name to write for a call of the library function `name`, which has
+   * the default name `text` (`sqrt` for `Sqrt`). It applies to each call that
+   * the text has, also in a number (`2sqrt(2)`), a power with the exponent 1/2
+   * and a unit. For a text that is read where a program gives `text` another
+   * meaning. */
+  callName?: (name: string, text: string) => string;
   symbols: Record<string, string>;
   operators: Record<string, [string | ((expr: Expression) => string), number]>;
   functions: Record<
@@ -291,6 +305,24 @@ export type AsciiMathOptions = {
   /** Controls how many digits numbers are displayed with. See `DisplayDigits`. */
   digits?: DisplayDigits;
 };
+
+/** The name to write for a call of the library function `name`, which has the
+ * default name `text`. */
+function callName(
+  name: string,
+  text: string,
+  options: Partial<AsciiMathOptions> | undefined
+): string {
+  return options?.callName?.(name, text) ?? text;
+}
+
+/** The text of a number, `2sqrt(2)`, with the name that `options` gives to the
+ * square root. */
+function nameRoots(text: string, options: Partial<AsciiMathOptions>): string {
+  return text.includes('sqrt(')
+    ? text.replaceAll('sqrt(', `${callName('Sqrt', 'sqrt', options)}(`)
+    : text;
+}
 
 /** The text of the real and of the imaginary part of a complex number, with
  * the digits that the text of the whole number shows. */
@@ -408,7 +440,14 @@ const SYMBOLS: Record<string, string> = {
 const OPERATORS: Record<
   string,
   [
-    string | ((x: Expression, serialize: AsciiMathSerializer) => string),
+    (
+      | string
+      | ((
+          x: Expression,
+          serialize: AsciiMathSerializer,
+          options?: Partial<AsciiMathOptions>
+        ) => string)
+    ),
     precedence: number,
   ]
 > = {
@@ -530,7 +569,7 @@ const OPERATORS: Record<
   ],
   Divide: ['/', 13],
   Power: [
-    (expr_, serialize) => {
+    (expr_, serialize, options) => {
       const expr = expr_ as FnExpr;
       const exponent = serialize(expr.op2, 14);
       // `x^1` prints as its base. The base is serialized at the precedence
@@ -540,9 +579,9 @@ const OPERATORS: Record<
       // An EXACT half: `Power(2, 0.5)` is a float power, printed as one
       // (the LaTeX and the JSON keep it too), and its value is a float.
       if (exponent === '(1/2)' || exponent === '1/2')
-        return `sqrt(${serialize(expr.op1)})`;
+        return `${callName('Sqrt', 'sqrt', options)}(${serialize(expr.op1)})`;
       if (exponent === '-1/2' || exponent === '(-1/2)')
-        return `1 / sqrt(${serialize(expr.op1)})`;
+        return `1 / ${callName('Sqrt', 'sqrt', options)}(${serialize(expr.op1)})`;
       const base = serializePowerBase(expr.op1, serialize);
       // Wrap the exponent in parentheses if longer than 1 character
       if (exponent.length === 1) return `${base}^${exponent}`;
@@ -672,14 +711,14 @@ const FUNCTIONS: Record<
   Ln: 'ln',
   Log10: 'log10',
   Sqrt: 'sqrt',
-  Root: (expr_, serialize) => {
+  Root: (expr_, serialize, options) => {
     const expr = expr_ as FnExpr;
     const x = expr.op1;
     const n = expr.op2;
     // An EXACT 2: `Root(2, 2.0)` (the parse of `\sqrt[2.0]{2}`) is a float
     // root, printed as one.
     if (isNumber(n) && n.isExact && n.isSame(2))
-      return `sqrt${wrap(serialize(x))}`;
+      return `${callName('Sqrt', 'sqrt', options)}${wrap(serialize(x))}`;
     return `root${wrap(serialize(n))}${wrap(serialize(x))}`;
   },
   Square: (expr, serialize) =>
@@ -689,12 +728,13 @@ const FUNCTIONS: Record<
   Dim: 'dim',
   Mod: 'mod',
 
-  Quantity: (expr_, serialize) => {
+  Quantity: (expr_, serialize, options) => {
     const expr = expr_ as FnExpr;
-    const unit = unitToString(expr.op2, serialize);
+    const unit = unitToString(expr.op2, serialize, options);
     const magnitude = serialize(expr.op1);
     // A unit that Epsil cannot read after a number is written in a call.
-    if (!canFollowNumber(expr.op2)) return quantityCall(magnitude, unit);
+    if (!canFollowNumber(expr.op2))
+      return quantityCall(magnitude, unit, options);
     // A Measurement is parenthesised so that the unit applies to the whole
     // measurement: `(5.1 ± 0.2) cm`.
     if (isFunction(expr.op1, 'Measurement')) return `(${magnitude}) ${unit}`;
@@ -702,7 +742,7 @@ const FUNCTIONS: Record<
     // that number alone: `pi m` is an error, and `205/9 degC` is 205 divided
     // by `9 degC`. Any other magnitude is written in a call.
     if (!/^-?\d+(\.\d+)?(e[+-]?\d+)?$/.test(magnitude))
-      return quantityCall(magnitude, unit);
+      return quantityCall(magnitude, unit, options);
     return `${magnitude} ${unit}`;
   },
 
@@ -760,10 +800,10 @@ const FUNCTIONS: Record<
   Sum: (expr: Expression, serialize) => bigOp(expr, 'sum', serialize),
   Product: (expr: Expression, serialize) => bigOp(expr, 'prod', serialize),
   Integrate: (expr: Expression, serialize) => bigOp(expr, 'int', serialize),
-  Limit: (expr_: Expression, serialize) => {
+  Limit: (expr_: Expression, serialize, options) => {
     const expr = expr_ as FnExpr;
     if (!expr.isCanonical || pendingFormula(expr))
-      return `Limit(${expr.ops.map((op) => serialize(op)).join(', ')})`;
+      return `${callName('Limit', 'Limit', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`;
     const [fn, val] = expr.ops;
 
     if (isFunction(fn, 'Function')) {
@@ -1318,10 +1358,9 @@ export function toAsciiMath(
     // (a parameter `Sin`) is written as its name, as a call of it is below,
     // not with the spelling of the library operator (`sin`). A spelling
     // that the caller gives for the name is used.
-    if (
-      !(options.symbols && Object.hasOwn(options.symbols, expr.symbol)) &&
-      namesProgramDefinitionOfLibraryName(expr)
-    )
+    if (options.symbols && Object.hasOwn(options.symbols, expr.symbol))
+      return options.symbols[expr.symbol];
+    if (namesProgramDefinitionOfLibraryName(expr))
       return options.bareSymbols ? expr.symbol : `"${expr.symbol}"`;
     const written = writtenName(expr.symbol);
     if (written !== expr.symbol)
@@ -1335,7 +1374,11 @@ export function toAsciiMath(
     if (printItem) {
       if (container) return printItem(x);
       // The context of an error is syntax. Only its code holds values.
-      if (isFunction(expr, 'Error') && x === expr.op1 && isFunction(x, 'ErrorCode'))
+      if (
+        isFunction(expr, 'Error') &&
+        x === expr.op1 &&
+        isFunction(x, 'ErrorCode')
+      )
         return printItem(x);
     }
     return toAsciiMath(x, options, p);
@@ -1392,7 +1435,7 @@ export function toAsciiMath(
     try {
       const cells: string[] = [];
       for (let i = 0; i < count; i++) cells.push(serialize(expr._peek(i)));
-      return `arrayFrom([${cells.join(', ')}], "${escapeStringLiteral(expr.cellType.toString(), options.epsilLiterals)}")`;
+      return `${callName('ArrayFrom', 'arrayFrom', options)}([${cells.join(', ')}], "${escapeStringLiteral(expr.cellType.toString(), options.epsilLiterals)}")`;
     } finally {
       exitCycleQuery(expr, guard);
     }
@@ -1427,8 +1470,11 @@ export function toAsciiMath(
     }
     if (typeof num === 'number') return num.toString();
     if (num.isComplex && options.complexFunction !== undefined)
-      return `${options.complexFunction}(${complexPartsText(expr.engine, num).join(', ')})`;
-    let text = num.toString(expr.engine.precision);
+      return nameRoots(
+        `${options.complexFunction}(${complexPartsText(expr.engine, num).join(', ')})`,
+        options
+      );
+    let text = nameRoots(num.toString(expr.engine.precision), options);
     // The `i` of `2i`, `3i/2` and `sqrt(2)/2 * i`
     if (num.isComplex && expr.engine.latexOptions.imaginaryUnit === 'j')
       text = text.replace(/i(?=(\/[\de+]+)?\)?$)/, 'j');
@@ -1478,7 +1524,7 @@ export function toAsciiMath(
     // Go over each operands and convert them to ascii math
     let result = '';
     if (typeof operator === 'function') {
-      result = operator(fnExpr, serialize);
+      result = operator(fnExpr, serialize, options);
     } else {
       // A prefix operator binds less tightly than a higher-precedence
       // context, so wrap it like any other operator result: the base of a
@@ -1517,8 +1563,8 @@ export function toAsciiMath(
   // fall through to JSON serialization if no matching function/operator handler
   if (fnExpr) {
     if (typeof func === 'string')
-      return `${func}(${fnExpr.ops.map((x) => serialize(x)).join(', ') ?? ''})`;
-    return `${writtenName(expr.operator)}(${
+      return `${callName(expr.operator, func, options)}(${fnExpr.ops.map((x) => serialize(x)).join(', ') ?? ''})`;
+    return `${callName(expr.operator, writtenName(expr.operator), options)}(${
       fnExpr.ops.map((x) => serialize(x)).join(', ') ?? ''
     })`;
   }
@@ -1543,7 +1589,11 @@ function holdsPrintedValues(expr: Expression): boolean {
   if (isTagConstructor(expr.operatorDefinition)) return true;
   // A record declaration has a type but does not mint an operator.
   const body = expr.engine._typeRegistry[expr.operator]?.def;
-  return !expr.operatorDefinition && typeof body === 'object' && body.kind === 'record';
+  return (
+    !expr.operatorDefinition &&
+    typeof body === 'object' &&
+    body.kind === 'record'
+  );
 }
 
 function joinMul(lhs: string, rhs: string) {

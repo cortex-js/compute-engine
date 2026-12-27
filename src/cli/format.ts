@@ -13,6 +13,7 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import type { Expression } from '../compute-engine/types-expression.js';
+import { programName, writtenName } from '../common/program-names.js';
 import type {
   DiagnosticNote,
   ParsingDiagnostic,
@@ -113,7 +114,10 @@ const CALL_FORM_FUNCTIONS = ['Abs', 'Norm', 'Root'] as const;
  * for `phiSymbol`, and `i`, also in a number (`2i`). Where the session or the
  * value itself gives that name another meaning, the text would read back as
  * another value, so the symbol has its long name (`exponentialE`) and a
- * complex number is a call (`complex(0, 2)`).
+ * complex number is a call (`complex(0, 2)`). In the same way, a call of a
+ * library function whose short name is taken has its MathJSON name
+ * (`Max(x, y)`, `2Sqrt(2)`), or its qualified name (`std::max(x, y)`) where the
+ * program binds the MathJSON name too.
  */
 export function epsilValueText(value: Expression): string {
   try {
@@ -190,6 +194,18 @@ export function epsilValueText(value: Expression): string {
       complexFunction: isTaken('i')
         ? serializeEpsil('Complex', spelling)
         : undefined,
+      callName: (name, text) => {
+        // Where the text is the MathJSON name, only a library function can
+        // have another spelling: a function of the program has the name that
+        // the program writes. A short name of a function that the library does
+        // not define (`dim`) does not read back as the function.
+        const isLibraryFunction = library?.get(name) !== undefined;
+        const taken =
+          text === writtenName(name)
+            ? isLibraryFunction && spelling.isBound(programName(name))
+            : !isLibraryFunction || isTaken(text);
+        return taken ? serializeEpsil({ sym: name }, spelling) : text;
+      },
     });
   } catch {
     // `toString()` never throws and turns a failure into a message.

@@ -77,6 +77,17 @@
 
 ### Resolved Issues
 
+- **The `epsil` command prints a function call that reads back as the same value
+  when the program gives the name of the function a value** (CE-5057). After
+  `let max = 3`, `Max(x, y)` was printed `max(x, y)`, which is an error in the
+  next input of the REPL; it is now `Max(x, y)`. After `let sqrt = 3`,
+  `8^(1/2)` was printed `2sqrt(2)` and is now `2Sqrt(2)`. When the program also
+  gives `Max` a value, the text is `std::max(x, y)`. In the same way, a
+  parameter with the name of a library function is no longer printed in quotes:
+  `Max => Max + 1` was `("Max") => "Max" + 1` and is now `(Max) => Max + 1`. A
+  program that does not use these names prints `max(x, y)` as before, and
+  `toString()` does not change.
+
 - **`NLimit` at infinity uses the asymptotic expansion of the function** when it
   has one, and samples otherwise. For a function that settles or grows slowly,
   the samples gave `NaN` or a wrong number: `NLimit(5 + 1/ln(x), +∞)` was `NaN`
