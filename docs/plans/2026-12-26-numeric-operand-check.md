@@ -1,6 +1,6 @@
 # One rule for the operands of the arithmetic operators
 
-Status: not started. Measurements are for
+Status: stages 0 and 1 are done; stage 2 is next. Measurements are for
 `a81feb3b5d80e9548f2cf1547c4bfb4a041450c8`.
 
 ## The problem
@@ -79,11 +79,14 @@ fits a declared parameter, and it is too slow here.
 
 Each stage is one commit that can ship alone.
 
-0. **Tests.** The grid of operators and operands above as a test: the verdict and the
-   error of `checkNumericArgs()`, and the answer of `numericOperandTypeRefused()` for
-   the same type. It lists the nominal type as the known difference.
-1. **One decision on the type.** The nominal type, then the prototype. No result of a
-   call changes.
+0. **Tests** (done). `numeric-operand-check.test.ts` has the operands that twelve
+   operators refuse, by type and by expression, and compares them with
+   `numericOperandTypeRefused()`.
+1. **One decision on the type** (done). `checkNumericArgs()` tests first whether the
+   operand is a value of a kind that the operator admits: a list of residue classes
+   must not be read as a list of numbers. The review found this; the grid and the full
+   suite did not, because no variable in them held such a list. One result differs:
+   `-""` is refused when it is boxed, as `-"a"` is, and not when it is evaluated.
 2. **One table of the operators.** `NUMERIC_OPERAND_CHECK` and the options written in
    the callers become one table. First find whether `Exp` differs for a program: it
    needs a kind admitted as a number that has no `power` hook. If it does, the canonical
