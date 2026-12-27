@@ -1,3 +1,6 @@
+import type { Expression } from '../compute-engine.js';
+import { mathHeads } from './machine-math.js';
+import { symbolicOperation } from './machine-symbolic-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   operands,
@@ -26,7 +29,9 @@ function attribute(n: Node, key: string) {
 export function rewritePlan(
   sites: ReadonlyMap<Node, Node>,
   last: Node,
-  facts: KernelFacts
+  facts: KernelFacts,
+  scalar: ReadonlySet<Node>,
+  engine: Expression['engine']
 ) {
   const quoted = new Set<string>();
   const held = new Map<number, Node[]>();
@@ -36,19 +41,47 @@ export function rewritePlan(
   const { id, op } = facts;
   let required = false;
   let fixedPoint = false;
-  let replacement = false;
-  let openQuote = false;
+  const points = new Map<Node, readonly Node[]>();
+  // A stored rule, a computed key or a symbolic right hand side is
+  // ordinary expression data. Only direct points need a slot order.
+  const free = (x: Node): boolean =>
+    symbol(x)
+      ? facts.bindings[id(x)]?.kind === 'unresolved'
+      : operands(x).some(free);
+  function direct(pair: Node) {
+    const [key, value] = operands(pair);
+    return (
+      op(pair) === 'Rule' &&
+      operands(pair).length === 2 &&
+      symbol(key) &&
+      (typeof op(value) === 'number' || !free(value))
+    );
+  }
+  const open = new Set<Node>();
   for (const [n, owner] of sites) {
     const args = operands(n);
     const h = op(n);
     if (h === 'FixedPoint') fixedPoint = true;
-    if (h === 'ReplaceAll') replacement = true;
+    if (h === 'ReplaceAll') {
+      const [target, rules, ...more] = args;
+      if (!target || !rules || (op(rules) === 'List' && more.length))
+        throw new UnsupportedProgram(n);
+      const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
+      if (
+        op(target) === 'Evaluate' &&
+        operands(target).length === 1 &&
+        !view(operands(target)[0]) &&
+        ((!more.length && op(rules) === 'Comprehension') || pairs.every(direct))
+      )
+        points.set(n, pairs);
+      else required = true;
+    }
     if ((h === 'Hold' || h === 'ReplaceAll') && args.length) {
       function collect(x: Node) {
         const k = symbol(x);
         if (k) quoted.add(k);
         if (h === 'Hold' && facts.bindings[id(x)]?.kind === 'unresolved')
-          openQuote = true;
+          open.add(n);
         operands(x).forEach(collect);
       }
       collect(args[0]);
@@ -101,47 +134,69 @@ export function rewritePlan(
     )
       inert.add(id(args[0]));
     if (h === 'Assume' && owner) scoped.add(owner);
-    if (
-      h === 'Hold' ||
-      h === 'IsSame' ||
-      (h === 'Rule' && args.length === 3) ||
-      (h === 'ReplaceAll' &&
-        args.length >= 2 &&
-        (op(args[0]) !== 'Evaluate' || view(operands(args[0])[0])))
-    )
+    if (h === 'Hold' || h === 'IsSame' || (h === 'Rule' && args.length === 3))
       required = true;
   }
-  if (!required && !(fixedPoint && replacement)) return;
-  // The public run result cannot contain private symbolic handles.
+  if (!required && !(fixedPoint && points.size)) return { points };
+  // A real annotation alone also admits an exact Core value. Use the
+  // same boundary for a comparison and a numerical slice. Only direct
+  // callers can establish the representation of a parameter.
+  const machineOperand = (x: Node) =>
+    machineValue(x) !== null || op(x) === 'Length';
+  const inputs = new Map<number, boolean>();
+  function native(x: Node) {
+    if (machineOperand(x)) return true;
+    const i = id(x);
+    if (!symbol(x) || syntax.has(i)) return false;
+    if (facts.bindings[i]?.form === 'loop') return facts.integerExpression(x);
+    if (!facts.scalarInput(i)) return false;
+    if (!inputs.has(i))
+      inputs.set(
+        i,
+        facts.parameterSources(i)?.args.every(machineOperand) ?? false
+      );
+    return inputs.get(i)!;
+  }
+  const comparison = (x: Node) => scalar.has(x) && operands(x).every(native);
+  // Decline a directly returned quotation or an open release. Other
+  // results cross the same checked boundary as propositions. An unrelated
+  // open quotation says nothing about the value being released.
+  const release = op(last) === 'ReleaseHold';
+  const target = release ? operands(last)[0] : last;
+  const def = symbol(target) && facts.definition(id(target));
+  const result = (def && initializer(def)) || target;
+  // A returned function could reveal a private value on a later call.
+  // Decline visible escapes before any earlier effects run.
+  function exportsFunction(n: Node): boolean {
+    if (symbol(n)) return facts.bindings[id(n)]?.form === 'function';
+    return (
+      ['List', 'Tuple', 'Dictionary', 'KeyValuePair'].includes(operator(n)) &&
+      operands(n).some(exportsFunction)
+    );
+  }
   if (
-    (openQuote && op(last) === 'ReleaseHold') ||
-    (machineValue(last) === null &&
-      stringValue(last) === null &&
-      ![
-        'String',
-        'IsTrue',
-        'IsTautology',
-        'IsSatisfiable',
-        'IsSame',
-        'Equal',
-        'Same',
-        'MatchesType',
-        'Length',
-        'ReleaseHold',
-      ].includes(operator(last)))
+    release
+      ? open.has(result)
+      : op(result) === 'Hold' || exportsFunction(result)
   )
     throw new UnsupportedProgram(
       last,
       'Expected an observation of the symbolic value.'
     );
-  return { held, syntax, inert, scoped, quoted };
+  const math = new Set([
+    ...mathHeads,
+    ...'Cot Csc Sec Factor Together Cancel PartialFraction Numerator Denominator TrigExpand TrigReduce D NIntegrate N Sum Product'.split(
+      ' '
+    ),
+  ]);
+  for (const { kind, name } of facts.bindings)
+    if (kind === 'library' && symbolicOperation(engine, name)) math.add(name);
+  return {
+    points,
+    rewrite: { held, syntax, inert, scoped, quoted, native, comparison, math },
+  };
 }
 
-const math = new Set(
-  `Add Subtract Multiply Divide Negate Power Sqrt Exp Ln Sin Cos Tan Cot Csc Sec Arctan Abs Mod Factorial Expand Simplify Factor Together Cancel Apart PartialFraction Numerator Denominator PolynomialDegree CoefficientList TrigExpand TrigReduce D Solve NIntegrate N Sum`.split(
-    ' '
-  )
-);
 const predicate = new Set(
   'Less Greater LessEqual GreaterEqual Equal And Or Not MatchesType TypeFrom'.split(
     ' '
@@ -154,11 +209,12 @@ const names = new Set(
 );
 const quote = JSON.stringify;
 export function rewriteEmitter(
-  plan: NonNullable<ReturnType<typeof rewritePlan>>,
+  plan: NonNullable<ReturnType<typeof rewritePlan>['rewrite']>,
   facts: KernelFacts,
   relations: ReadonlyMap<string, string>
 ) {
   const { id, op, bindings } = facts;
+  const { math } = plan;
   const fail = (n: Node): never => {
     throw new UnsupportedProgram(n, 'Unsupported quoted expression.');
   };
@@ -168,6 +224,19 @@ export function rewriteEmitter(
     call('raw', quote(head), ...args);
   function inert(n: Node) {
     return plan.inert.has(id(n)) || bindings[id(n)]?.kind === 'unresolved';
+  }
+  // These are reads of lexical thunks, not injected Core calls.
+  function readHeld(n: Node, env: ReadonlyMap<string | number, string>) {
+    if (!plan.syntax.size) return;
+    if (symbol(n) && plan.syntax.has(id(n))) return env.get(id(n)) + '.read()';
+    const args = operands(n);
+    const [a] = args;
+    if (op(n) === 'Head' && plan.syntax.has(id(a)))
+      return env.get(id(a)) + '.head()';
+    if (op(n) === 'List' && args.length === 1 && op(a) === 'Tail') {
+      const [target] = operands(a);
+      if (plan.syntax.has(id(target))) return env.get(id(target)) + '.tail()';
+    }
   }
   function emit(
     n: Node,
@@ -180,6 +249,7 @@ export function rewriteEmitter(
       [a, b] = args;
     const name = symbol(n);
     if (pattern) return data(n, 'pattern');
+    if (plan.comparison(n)) return;
     function resolve(head: string, target: string, ...args: string[]) {
       const entries: string[] = [];
       for (const [k, v] of env ?? []) {
@@ -240,6 +310,15 @@ export function rewriteEmitter(
         return fail(x);
       }
       if (typeof op(x) === 'number' && !inert(x)) return fail(x);
+      // A named source of a quoted map must be a collection. A scalar
+      // formula can also carry an unevaluated Core expression.
+      if (
+        mode === 'view' &&
+        head === 'Map' &&
+        symbol(xs[1]) &&
+        !facts.collection(xs[1])
+      )
+        return fail(x);
       if (head === 'Hold')
         return raw(
           head,
@@ -380,5 +459,5 @@ export function rewriteEmitter(
     }
     return '{read:()=>' + code + inspection + '}';
   }
-  return { emit, argument };
+  return { readHeld, emit, argument };
 }

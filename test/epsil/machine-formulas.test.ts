@@ -126,6 +126,29 @@ test.each([
     'opt(p)=p/2\ng(t,p)=p*t-t^2\nsimplify(replaceAll(evaluate(D(g(t,p),t)),Rule(t,opt(p))))',
     0,
   ],
+  ['let g=sin(x-y)\nreplaceAll(evaluate(g),Rule(y,1),Rule(x,3))', Math.sin(2)],
+  ['let g=cos(x)\nreplaceAll(evaluate(g),Rule(x,2))', Math.cos(2)],
+  [
+    'let p=sin(x)\nlet g=exp(p)\nreplaceAll(evaluate(g),Rule(x,2))',
+    Math.exp(Math.sin(2)),
+  ],
+  [
+    'let g=sin(x)\nreplaceAll(evaluate(D(evaluate(g),x)),Rule(x,2))',
+    Math.cos(2),
+  ],
+  ['let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nsin(a)', Math.sin(1 / 3)],
+  [
+    'let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nlet s=sin(a)\nlet v=s\nv',
+    Math.sin(1 / 3),
+  ],
+  [
+    'let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nlet t=[a,a]\nlet s=sin(t)\ns[1]',
+    Math.sin(1 / 3),
+  ],
+  [
+    'let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nlet c=erf(a)\nlet g=c*x\nreplaceAll(evaluate(g),Rule(x,2))',
+    0.7252962235321259,
+  ],
   ['let g=erf(x)\nreplaceAll(evaluate(g),Rule(x,1))', 0.8427007929497149],
 ])('closes a scalar formula before entry in %s', (source, expected) => {
   const ce = new ComputeEngine({ precision: 'machine' });
@@ -141,6 +164,9 @@ test.each([
 });
 
 test.each([
+  'let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\nlet s=sin(a)\nprint(s)',
+  'let g=sin(x+y)\nreplaceAll(evaluate(g),Rule(x,1))',
+  'let g=cos(x)\n[replaceAll(evaluate(g),Rule(x,1)),g]',
   'replaceAll(evaluate(ln(x)),Rule(x,0))',
   'let g=sqrt(x)\nreplaceAll(evaluate(g),Rule(x,-1))',
   'let g=x/x\nreplaceAll(evaluate(g),Rule(x,0))',
@@ -150,4 +176,18 @@ test.each([
   'function opt(p) console {print(p)\np}\nsimplify(replaceAll(evaluate(D(t^2,t)),Rule(t,opt(p))))',
 ])('declines unverified domains and open identities in %s', (source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test('threads a unary call over a list of formulas', () => {
+  const source =
+    'let t=[x,x+1]\nlet s=sin(t)\nreplaceAll(evaluate(s),Rule(x,2))';
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics).toEqual([]);
+  const expected = [Math.sin(2), Math.sin(3)];
+  expect(result.value.N().json).toEqual(['List', ...expected]);
+  const unit = compileEpsil(source, { structured: true });
+  if (unit.kind !== 'compiled') throw Error(unit.message);
+  expect(unit.program.link().run()).toEqual(expected);
 });

@@ -21,167 +21,6 @@
   Declare the symbol as a number to get `[5a,6a]`. A symbol that is not declared is
   still read as a number.
 
-- **A function literal in the replacement of a rule that names a wildcard keeps the
-  values that its other variables have when the rule is made** (CE-4699), as the rest
-  of the replacement does. After `let k = 2`,
-  `let r = Rule(Sin(_x), map(t => t + k + _x, [1]))` and `k = 9`,
-  `ReplaceAll(Sin(3), r)` was `[13]` and is now `[6]`. A predicate, or a callback of
-  `map` that names no wildcard and no index of a loop around it, still reads the
-  variable when the rule is applied.
-
-- **Above machine precision, the numeric value of a root has four digits more than
-  the precision, and at least 25** (CE-4361). The root of an integer already had
-  25 digits at the default precision; it now has the four digits at a higher
-  precision too, and the root of a decimal (`sqrt(2.5)`, `2.5^0.5`), a half-integer
-  power (`5^(3/2)`) and the modulus of a complex number have them at every
-  precision. The digits are visible in the MathJSON of the value:
-  `["N", ["Sqrt", 2.5]]` was `{"num": "1.581138830084189666"}` and is now
-  `{"num": "1.581138830084189665999447"}`. The last digit of a result that uses
-  a root can change. The difference of an exact root and the root of the same
-  decimal is now 0: at the default precision, `sqrt(2) - sqrt(x)` with `x`
-  holding `2.0` was `1.689e-21`.
-
-- **An integral or an equation over an element of a list is computed when a loop
-  index or a local variable gives the position of the element** (CE-4355), in a
-  list or a function that a program gives as its result.
-  `[integrate([1, r^2][i], r) for i in 1..2]` was
-  `[int(At([1,r^2], 1) dr),int(At([1,r^2], 2) dr)]` and is now `[r,1/3 * r^3]`;
-  `[solve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]` is now `[[1],[2,-2]]`.
-  Other integrals and equations that have a solution only for the value of the
-  index are computed too, such as `[integrate(1/(x^7 + k*x + 1), x) for k in 1..2]`.
-  A list of integrals that have no closed form can take about twice as long,
-  because each one is tried again with the value of the index.
-
-- **The length of a list whose elements all have the same condition does not depend
-  on the condition** (CE-4785). When `c` has no value, `Length([If(1 < c, c)])` was
-  `If(1 < c, 1, "Missing")` and is now 1. With `c = 0`,
-  `Length(Solve([x == c, x > 1], x))` was `Missing` and is now 1. The same applies
-  to `IsEmpty` and to `Count` with one argument. Not fixed: an operator that gives a
-  list or reads the elements, such as `Reverse` and `Sort`, is still `Missing` when
-  the condition becomes false (CE-5147).
-
-- **An assumption with a decimal no longer proves a comparison with a constant
-  that is equal to the decimal only once rounded** (CE-4737). At 17 digits,
-  after `assume(s >= 6.2831853071795864770)`, which is just above `2pi`,
-  `s >= 2pi` was `True` and now stays undecided, because an exact number just
-  below `2pi` satisfies the assumption. The same applies to `s <= pi` after
-  `assume(s <= 3.141592653589793)` at machine precision, to a symbol declared
-  with such a range, and to `N(s >= 1/3)`, which was `True` where `s >= 1/3` was
-  undecided. A strict assumption still proves the strict comparison:
-  `s > 6.2831853071795864770` proves `s > 2pi`. After `assume(s >= 2pi)`, the
-  value of `s >= 2pi` is still `True`.
-
-- **The integer power of a list of parameters is the matrix power when the
-  arguments are rows** (CE-4681). `(x => [x, x]^2)([1, 2])` was `[[1,4],[1,4]]`
-  and is now `[[3,6],[3,6]]`, the value of `[[1, 2], [1, 2]]^2`. When the rows
-  make a matrix that is not square, the result is the error
-  `expected-square-matrix`. The power of rows of different lengths is still the
-  power of each entry. For the power of each entry of a matrix `m`, write
-  `map(row => row^2, m)`.
-
-- **`toString()` writes a quantity whose magnitude is not a decimal number as a
-  call** (CE-4637), so that Epsil reads the same value. `quantity(sqrt(2), m)` was
-  `sqrt(2) m` and `quantity(1 + pi, m)` was `(1 + pi) m`, which are errors in a
-  program; they are now `quantity(sqrt(2), m)` and `quantity(1 + pi, m)`. `2.5 m`
-  and a measurement, `(5.10 ± 0.20) cm`, do not change.
-
-- **A symbol made before a local variable of its name is declared does not read that
-  variable in a bound of a sum, a product or an integral, also when the index has
-  the same name** (CE-4455). With `const k = ce.symbol('k')`, the block
-  `ce.function('Block', [ce.function('Declare', [k, 'integer', 3]), ce.function('Sum', [k, ce.function('Limits', [k, 1, k])])])`
-  was `6` and is now `sum_(k=1)^(k)(k)`, as with an index `x`. A block written in
-  MathJSON with names, `['Sum', 'k', ['Limits', 'k', 1, 'k']]`, is still `6`.
-
-- **In a `hold` function, a global variable that holds a derivative is a number
-  when the `bind` parameter stands for one** (CE-4439). With
-  `hold function p(e, bind v) scope { G = D(e, v); D(G, v) }` and
-  `function q(x) scope { p(x^2, x) }`, `q(3)` was `2` and is now `0`, as in a
-  function without `hold`: `G` holds `6`. To differentiate the value again, keep
-  it in a local variable: with `let r = D(e, v)`, `D(r, v)` is `2`.
-
-- **The diagnostic `type-not-callable` has a second argument** (CE-4713), which
-  says how the type was declared: `distinct`, `alias`, `generic-alias` or
-  `named-tuple-alias`. The message for `R(1)` after `type R = record{v: number}`
-  was `["type-not-callable", "R"]` and is now
-  `["type-not-callable", "R", "distinct"]`.
-
-- **A derivative or a series of a function literal with no variable written is no
-  longer taken in a coefficient of the literal** (CE-4757). `D(j => a*j)` gave
-  `j`, the derivative in `a`, and now stays `D((j) => a * j)`, as `D(j => 2*j)`
-  does. `Series(j => a*j)`, and the derivative of a list or a tuple of function
-  literals such as `D((t => a*t, t => a*t^2))`, took `a` as the variable too.
-  Write the variable to get a value: `D(j => a*j, j)` is `a`. Such a formula, and
-  an integral with no bounds of a function literal, now also takes the value of a
-  local variable or of an index when it leaves its function or its list:
-  `[integrate(j => k*j) for k in 1..2]` gave `int(j * k dj)` twice, and now gives
-  `[int(j dj),int(2j dj)]`.
-
-- **A condition of a list inside `HoldValues` does not read the value of a held
-  variable** (CE-4595). It is not decided, as when the variable has no value.
-  After `let x = 5`, `HoldValues([k for k in 1..9 if k > x])` was `[6,7,8,9]` and
-  is now `[]`. To keep the value of `x`, name the variables to hold:
-  `HoldValues([k*y for k in 1..9 if k > x], y)`.
-
-- **The search for the next element of an endless list stops when it meets more
-  than 1024 elements that the condition does not decide** (CE-4593), or more than
-  `iterationLimit` when the engine has a limit. With `x` that has no value,
-  `take([m for m in 1..oo if m > x || m > 2990], 3)` was `[2991,2992,2993]` and
-  now stays unevaluated. A list over a collection that is known to be finite does
-  not change, and neither does a list over a `takeWhile` with no effect that has
-  at most `maxCollectionSize` elements.
-
-- **An element by position of a comprehension stays unevaluated when the search
-  for it reaches `iterationLimit`** (CE-4593). With the default limit, `First` of
-  `m` for `m` in `Range(1, PositiveInfinity)` with the condition `m < 0` threw a
-  `CancellationError`. The same applies to an element of a finite comprehension
-  that is after the limit.
-
-- **A comparison computes every element of a finite list whose elements have an
-  effect** (CE-4603), also when the lengths of the two lists or an earlier
-  element decide the result. With `f` that prints its argument,
-  `map(f, 1..3) == [1, 2]` printed nothing and now prints three lines.
-
-- **The declared type of an empty dictionary decides the value of a key read
-  with a dot** (CE-4611), as it does for a key read with brackets. With
-  `let d: dictionary<integer> = {}`, `d.zz` was `Missing` and is now `NaN`, as
-  `d["zz"]` is.
-
-- **A view reads its source once when the function of the source changes a
-  variable** (CE-4786). The elements of `take`, `rest`, `reverse`, `cycle` and
-  the other views over a `scan`, an `iterate` or a `chunkBy` came from several
-  runs of the function. After `let n = 0`,
-  `take(scan([1, 2, 3], (a, x) => do { n = n + 1; a + n }, 0), 3)` is now
-  `[1, 3, 6]` and not `[1, 5, 15]`. `slidingWindow` and `partition` over a
-  `takeWhile` or a `filter` of such a function no longer lose elements. A
-  `length`, or a read of one element, of `reverse` or a rotation of a `scan` now
-  computes the whole scan. A function that is awaited (`evaluateAsync`) is not
-  changed. The same change makes `take(iterate(x => x + random(1..9), 0), 6)`
-  one random walk: with a fixed seed, its values differ from the earlier ones.
-- The type of `Length`, `Count` and `IsEmpty` of a `Slice`, `RotateLeft`,
-  `RotateRight`, `Insert`, `DeleteAt` or `ReplaceAt` over a list with a failed
-  element was `unknown`. It is now the type that the other views give.
-
-- **The product of `[v, v]` with a vector or a matrix, and its integer power,
-  stay as written while `v` is declared as a list and has no value** (CE-4683).
-  With `v: list<number>`, `[v, v] * [[5, 1], [2, 3]]` was
-  `[v * [5,1], v * [2,3]]`, which has another value than the matrix product once
-  `v` is assigned. `evaluate()` now gives the product as written.
-
-### Performance
-
-- **A recursive function that makes the same call to itself twice runs the call
-  once, also when an argument is a list or holds a symbol with no value**
-  (CE-4166). With
-  `function r(l, x) { if length(l) == 0 { x } else { r(rest(l), x) + g(r(rest(l), x)) } }`,
-  the time of `r([1, 2, 3], p)` doubled for each element added to the list: a list
-  of 14 elements took 34 s and takes 0.05 s. Not fixed: a function whose body
-  declares or assigns a variable (CE-5161), or that receives a function literal or a
-  dictionary, still runs each call.
-
-- **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
-  `scan` take a time that is linear in its length.** It was quadratic:
-  `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
-
 ### Resolved Issues
 
 - **An element-wise function that has one value for every number waits for the
@@ -357,6 +196,294 @@
   Also, the result of a structured program that tests a type holds a string for
   each character: `let c = "ab"[1]` and `[c, c is character]` gave an internal
   object in place of `"a"`.
+
+- **`N()` of an element read from a filtered list or a comprehension is a decimal**
+  (CE-5299, CE-5217). `N(max(filter([1/3, sin(1)], w => w < 5)))` was `sin(1)` and
+  is now `0.8414…`, and `N([x for x in [1/3, sin(1)]][-1])` too. The same applies
+  to the other functions that read an element, such as `last` and `find`, to
+  `TakeWhile` and `DropWhile`, and to the elements of the list that the `.N()`
+  method gives. The predicate still reads the exact elements.
+
+- **A calculus operator and `solve` read the argument of the function around them
+  in a `table` with an iterator** (CE-4911). With
+  `function g(p) { limit(sum(table(k*p, (k, 1, 3))), t, 2) }`, `g(t)` was `6t` and
+  is now 12, as with `t` written in place of `p`. The iterator does not capture a
+  name of the argument: `g(k*t)` was `6k * t` and is now `12k`. The same applies to
+  the other forms of an iterator, such as `k in 1..3` and `(k, 3)`, and to a
+  derivative: with `function d(p) { D(sum(table(k*p, (k, 3))), t) }`, `d(t)` was 0
+  and is now 6.
+
+- **`sort`, `unique`, `groupBy` and other functions of a filtered list whose
+  condition changes a variable read the list once** (CE-4873). With a function `t`
+  that adds 1 to a counter and gives the counter,
+  `sort(filter(1..3, k => t(k) > 1))` was `[1, 2, 3]`, with an element that the
+  condition refuses, and is now `[2, 3]`. The same applies to `unique`, `tally`,
+  `counts`, `ordering`, `chunk`, `chunkBy`, `partition` and `position` with a
+  function, `startsWith`, `endsWith`, `containsSequence`, `rangeOf`, `count` with a
+  value, `first`, `second`, `third`, `last`, `PointX`, `PointY`, `PointZ`, `norm`,
+  `dot`, `distance`, `shape`, `rank`, `reshape`, the matrix functions, `contains`,
+  `in`, `random`, `randomShuffle` and `randomSample`, and to a `takeWhile`, a `dropWhile`
+  or a view of one of them. Not fixed: `N` of the `filter` itself, `flatMap`,
+  `permutations` and the set operators such as `intersection` (CE-5365). Write
+  `listFrom(…)` around the `filter` there.
+
+- **Arithmetic, a function such as `abs` or a comparison on a `map` over the call
+  of a function that changes a variable calls that function once** (CE-4871).
+  With a function `h` that adds 1 to a counter and gives `[1, 2]`,
+  `map(x => x + 1, h()) + 1` called `h` 27 times and now calls it once. The value
+  could be wrong too: with a function `f` that adds 1 to a counter and gives the
+  counter, `(1..f() + 1) + 1` was a list of 54 elements and is now `[2, 3]`, and
+  `(1..f() + 1) == [1, 2]` was `false` and is now `true`. `reverse` and `join` of
+  such a list still call the function more than once.
+
+- **The product of a matrix and a part of a list that has no value yet stays as
+  written** (CE-4841). With `v: list<number>`, the value of
+  `[[5, 1], [2, 3]] * Take(v, 2)` multiplied each row by one element, and was
+  `[[15,3],[8,12]]` once `v` was `[3, 4, 9]`. It is now `[19,18]`, as when the
+  product is evaluated after the assignment. The same applies to `Slice`,
+  `Filter`, `Drop` and `Reverse` of `v`, to `Range(1, n)`, and to a matrix with
+  such rows: `[Take(v, 2), Take(v, 2)] * [5, 6]` was the error
+  `incompatible-dimensions` while `v` had no value, and also in `simplify()` when
+  it had one, and its square was the error `expected-square-matrix`.
+
+- **The type of `Hypergeometric2F1` and `ExpIntegralEi` admits a complex value
+  where the function has one** (CE-4895), so `simplify()` no longer changes the value
+  of a root of a power of them. With `r` declared `real`,
+  `Hypergeometric2F1(0.5, 1.3, 0.7, r)` had the type `real`, but its value is complex
+  for `r > 1`; the type is now `complex | infinity`. It is still `real` for a last
+  argument declared less than 1, and for a polynomial, such as
+  `Hypergeometric2F1(-2, 1.3, 0.7, r)`. The type of `ExpIntegralEi(ln(r))` was
+  `real | signed_infinity` and is now `complex | infinity`. The cube root of
+  the cube of each of the two simplified to the function itself, and now stays as
+  written: with `r = -3`, the value of `root(ExpIntegralEi(ln(r))^3, 3)` once
+  simplified was `-0.049 + 4.029i` and is now `3.513 - 1.972i`.
+
+- **A definite integral up to each number of a list has the value of the
+  integral up to that number** (CE-4975), also when the function is infinite
+  inside or at the end of the interval. `Integrate(1/(x - 1)^2, Limits(x, 0, [1/2, 5]))`
+  was `[1,-5/4]` and is now `[1,+oo]`, and `Integrate(Ln(x), Limits(x, 0, [1, 2]))`
+  was `[NaN,NaN]` and is now `[-1,-2 + 2ln(2)]`. A list or a range of more than
+  100 numbers at a bound gives a lazy list, whose elements are computed when they
+  are read. When no number of the list gives a value, the integral stays
+  unevaluated, as before. In a function, `f([c, 5])` leaves the integral up to an
+  unknown `c` unevaluated when the function can be infinite before `c`. For a
+  function that can be infinite, each element that is read now takes the time of
+  one integral.
+
+## 0.238.0 _2026-12-26_
+
+### Behavior Changes
+
+- **A name in a bound of a double integral that holds a formula in the outer
+  variable is a formula of the caller, also under `evaluate()`** (CE-4383). With
+  `a := 1 - x`, the integral of `1` for `x` from 0 to 1 and `y` from 0 to `a` was
+  `1/2` under `evaluate()` and had no value under `N()`. It now has no value under
+  both, and is `-4` under both after `x := 5`. To use the outer variable, write a
+  function: with `top := x ↦ 1 - x`, the bound `top(x)` gives `1/2`.
+
+- **A function literal in the replacement of a rule that names a wildcard keeps the
+  values that its other variables have when the rule is made** (CE-4699), as the rest
+  of the replacement does. After `let k = 2`,
+  `let r = Rule(Sin(_x), map(t => t + k + _x, [1]))` and `k = 9`,
+  `ReplaceAll(Sin(3), r)` was `[13]` and is now `[6]`. A predicate, or a callback of
+  `map` that names no wildcard and no index of a loop around it, still reads the
+  variable when the rule is applied.
+
+- **Above machine precision, the numeric value of a root has four digits more than
+  the precision, and at least 25** (CE-4361). The root of an integer already had
+  25 digits at the default precision; it now has the four digits at a higher
+  precision too, and the root of a decimal (`sqrt(2.5)`, `2.5^0.5`), a half-integer
+  power (`5^(3/2)`) and the modulus of a complex number have them at every
+  precision. The digits are visible in the MathJSON of the value:
+  `["N", ["Sqrt", 2.5]]` was `{"num": "1.581138830084189666"}` and is now
+  `{"num": "1.581138830084189665999447"}`. The last digit of a result that uses
+  a root can change. The difference of an exact root and the root of the same
+  decimal is now 0: at the default precision, `sqrt(2) - sqrt(x)` with `x`
+  holding `2.0` was `1.689e-21`.
+
+- **An integral or an equation over an element of a list is computed when a loop
+  index or a local variable gives the position of the element** (CE-4355), in a
+  list or a function that a program gives as its result.
+  `[integrate([1, r^2][i], r) for i in 1..2]` was
+  `[int(At([1,r^2], 1) dr),int(At([1,r^2], 2) dr)]` and is now `[r,1/3 * r^3]`;
+  `[solve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]` is now `[[1],[2,-2]]`.
+  Other integrals and equations that have a solution only for the value of the
+  index are computed too, such as `[integrate(1/(x^7 + k*x + 1), x) for k in 1..2]`.
+  A list of integrals that have no closed form can take about twice as long,
+  because each one is tried again with the value of the index.
+
+- **The length of a list whose elements all have the same condition does not depend
+  on the condition** (CE-4785). When `c` has no value, `Length([If(1 < c, c)])` was
+  `If(1 < c, 1, "Missing")` and is now 1. With `c = 0`,
+  `Length(Solve([x == c, x > 1], x))` was `Missing` and is now 1. The same applies
+  to `IsEmpty` and to `Count` with one argument. Not fixed: an operator that gives a
+  list or reads the elements, such as `Reverse` and `Sort`, is still `Missing` when
+  the condition becomes false (CE-5147).
+
+- **An assumption with a decimal no longer proves a comparison with a constant
+  that is equal to the decimal only once rounded** (CE-4737). At 17 digits,
+  after `assume(s >= 6.2831853071795864770)`, which is just above `2pi`,
+  `s >= 2pi` was `True` and now stays undecided, because an exact number just
+  below `2pi` satisfies the assumption. The same applies to `s <= pi` after
+  `assume(s <= 3.141592653589793)` at machine precision, to a symbol declared
+  with such a range, and to `N(s >= 1/3)`, which was `True` where `s >= 1/3` was
+  undecided. A strict assumption still proves the strict comparison:
+  `s > 6.2831853071795864770` proves `s > 2pi`. After `assume(s >= 2pi)`, the
+  value of `s >= 2pi` is still `True`.
+
+- **The integer power of a list of parameters is the matrix power when the
+  arguments are rows** (CE-4681). `(x => [x, x]^2)([1, 2])` was `[[1,4],[1,4]]`
+  and is now `[[3,6],[3,6]]`, the value of `[[1, 2], [1, 2]]^2`. When the rows
+  make a matrix that is not square, the result is the error
+  `expected-square-matrix`. The power of rows of different lengths is still the
+  power of each entry. For the power of each entry of a matrix `m`, write
+  `map(row => row^2, m)`.
+
+- **`toString()` writes a quantity whose magnitude is not a decimal number as a
+  call** (CE-4637), so that Epsil reads the same value. `quantity(sqrt(2), m)` was
+  `sqrt(2) m` and `quantity(1 + pi, m)` was `(1 + pi) m`, which are errors in a
+  program; they are now `quantity(sqrt(2), m)` and `quantity(1 + pi, m)`. `2.5 m`
+  and a measurement, `(5.10 ± 0.20) cm`, do not change.
+
+- **A symbol made before a local variable of its name is declared does not read that
+  variable in a bound of a sum, a product or an integral, also when the index has
+  the same name** (CE-4455). With `const k = ce.symbol('k')`, the block
+  `ce.function('Block', [ce.function('Declare', [k, 'integer', 3]), ce.function('Sum', [k, ce.function('Limits', [k, 1, k])])])`
+  was `6` and is now `sum_(k=1)^(k)(k)`, as with an index `x`. A block written in
+  MathJSON with names, `['Sum', 'k', ['Limits', 'k', 1, 'k']]`, is still `6`.
+
+- **In a `hold` function, a global variable that holds a derivative is a number
+  when the `bind` parameter stands for one** (CE-4439). With
+  `hold function p(e, bind v) scope { G = D(e, v); D(G, v) }` and
+  `function q(x) scope { p(x^2, x) }`, `q(3)` was `2` and is now `0`, as in a
+  function without `hold`: `G` holds `6`. To differentiate the value again, keep
+  it in a local variable: with `let r = D(e, v)`, `D(r, v)` is `2`.
+
+- **The diagnostic `type-not-callable` has a second argument** (CE-4713), which
+  says how the type was declared: `distinct`, `alias`, `generic-alias` or
+  `named-tuple-alias`. The message for `R(1)` after `type R = record{v: number}`
+  was `["type-not-callable", "R"]` and is now
+  `["type-not-callable", "R", "distinct"]`.
+
+- **A derivative or a series of a function literal with no variable written is no
+  longer taken in a coefficient of the literal** (CE-4757). `D(j => a*j)` gave
+  `j`, the derivative in `a`, and now stays `D((j) => a * j)`, as `D(j => 2*j)`
+  does. `Series(j => a*j)`, and the derivative of a list or a tuple of function
+  literals such as `D((t => a*t, t => a*t^2))`, took `a` as the variable too.
+  Write the variable to get a value: `D(j => a*j, j)` is `a`. Such a formula, and
+  an integral with no bounds of a function literal, now also takes the value of a
+  local variable or of an index when it leaves its function or its list:
+  `[integrate(j => k*j) for k in 1..2]` gave `int(j * k dj)` twice, and now gives
+  `[int(j dj),int(2j dj)]`.
+
+- **A condition of a list inside `HoldValues` does not read the value of a held
+  variable** (CE-4595). It is not decided, as when the variable has no value.
+  After `let x = 5`, `HoldValues([k for k in 1..9 if k > x])` was `[6,7,8,9]` and
+  is now `[]`. To keep the value of `x`, name the variables to hold:
+  `HoldValues([k*y for k in 1..9 if k > x], y)`.
+
+- **The search for the next element of an endless list stops when it meets more
+  than 1024 elements that the condition does not decide** (CE-4593), or more than
+  `iterationLimit` when the engine has a limit. With `x` that has no value,
+  `take([m for m in 1..oo if m > x || m > 2990], 3)` was `[2991,2992,2993]` and
+  now stays unevaluated. A list over a collection that is known to be finite does
+  not change, and neither does a list over a `takeWhile` with no effect that has
+  at most `maxCollectionSize` elements.
+
+- **An element by position of a comprehension stays unevaluated when the search
+  for it reaches `iterationLimit`** (CE-4593). With the default limit, `First` of
+  `m` for `m` in `Range(1, PositiveInfinity)` with the condition `m < 0` threw a
+  `CancellationError`. The same applies to an element of a finite comprehension
+  that is after the limit.
+
+- **A comparison computes every element of a finite list whose elements have an
+  effect** (CE-4603), also when the lengths of the two lists or an earlier
+  element decide the result. With `f` that prints its argument,
+  `map(f, 1..3) == [1, 2]` printed nothing and now prints three lines.
+
+- **The declared type of an empty dictionary decides the value of a key read
+  with a dot** (CE-4611), as it does for a key read with brackets. With
+  `let d: dictionary<integer> = {}`, `d.zz` was `Missing` and is now `NaN`, as
+  `d["zz"]` is.
+
+- **A view reads its source once when the function of the source changes a
+  variable** (CE-4786). The elements of `take`, `rest`, `reverse`, `cycle` and
+  the other views over a `scan`, an `iterate` or a `chunkBy` came from several
+  runs of the function. After `let n = 0`,
+  `take(scan([1, 2, 3], (a, x) => do { n = n + 1; a + n }, 0), 3)` is now
+  `[1, 3, 6]` and not `[1, 5, 15]`. `slidingWindow` and `partition` over a
+  `takeWhile` or a `filter` of such a function no longer lose elements. A
+  `length`, or a read of one element, of `reverse` or a rotation of a `scan` now
+  computes the whole scan. A function that is awaited (`evaluateAsync`) is not
+  changed. The same change makes `take(iterate(x => x + random(1..9), 0), 6)`
+  one random walk: with a fixed seed, its values differ from the earlier ones.
+- The type of `Length`, `Count` and `IsEmpty` of a `Slice`, `RotateLeft`,
+  `RotateRight`, `Insert`, `DeleteAt` or `ReplaceAt` over a list with a failed
+  element was `unknown`. It is now the type that the other views give.
+
+- **The product of `[v, v]` with a vector or a matrix, and its integer power,
+  stay as written while `v` is declared as a list and has no value** (CE-4683).
+  With `v: list<number>`, `[v, v] * [[5, 1], [2, 3]]` was
+  `[v * [5,1], v * [2,3]]`, which has another value than the matrix product once
+  `v` is assigned. `evaluate()` now gives the product as written.
+
+- **An integral written with no variable names its variable in its MathJSON and
+  its LaTeX.** `\int_0^1 \sqrt{x}` had the limit `["Limits", "Nothing", 0, 1]`
+  and now has `["Limits", "x", 0, 1]`, and its LaTeX ends with
+  `\differentialD x`. The same applies to an integral with no bounds
+  (`\int \sin(x)`). The value is the same. `Nothing` stays when the integrand has
+  no variable (`\int_0^1 \pi`) and when it is a single name (`\int_0^1 x`), which
+  can hold a formula.
+
+### Performance
+
+- **A recursive function that makes the same call to itself twice runs the call
+  once, also when an argument is a list or holds a symbol with no value**
+  (CE-4166). With
+  `function r(l, x) { if length(l) == 0 { x } else { r(rest(l), x) + g(r(rest(l), x)) } }`,
+  the time of `r([1, 2, 3], p)` doubled for each element added to the list: a list
+  of 14 elements took 34 s and takes 0.05 s. Not fixed: a function whose body
+  declares or assigns a variable (CE-5161), or that receives a function literal or a
+  dictionary, still runs each call.
+
+- **`rest`, `take`, `drop`, `slice`, `reverse`, `cycle` and the other views of a
+  `scan` take a time that is linear in its length.** It was quadratic:
+  `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
+
+### Resolved Issues
+
+- **An integral with equal bounds in one limit and a list bound in another one
+  gives one zero for each element of the list.** `Integrate` of `1` with
+  `Limits(x, 0, 0)` and `Limits(y, 0, [1, 2])` was `0` and is now `[0, 0]`.
+  List bounds of different lengths are an error there too.
+
+- **The bounds of an integral are read in the same way by `evaluate()` and
+  `N()`, for every integrand** (CE-4008, CE-4381). A bound is evaluated
+  once, before the integral is computed.
+  - With `x := 5`, the integral of `[1, 2x]` from 0 to `x` was `[x, x^2]` and
+    `N()` gave two integrals. The value is now `[5, 25]`. A tuple follows the
+    same rule.
+  - `\int_0^x x\,dx` parsed before `x := 5` was `x^2/2` and is now `25/2`.
+  - An integral that has no closed form keeps a bound with the name of its
+    variable as written, as it keeps any other bound: with `x := 5`, `∫₁ˣ xˣ dx`
+    was given back with the bound `5`. The same applies to an
+    integral that is left in a list or a tuple by a list or a tuple integrand.
+
+- **The bound of an integral that names no variable reads the right symbol**
+  (CE-4091). With `y := 5`, the integral of `1` for `x` from 0 to `y` and `y`
+  from 0 to 3, with the first variable not written, was `3y`, and `N()` left it
+  unevaluated. Both now give `15`. The variable of such an integral is also no
+  longer in `freeVariables` when the bound of a later limit reads it.
+
+- **A nested integral compares the same as itself read back when its inner bound
+  has the name of its own variable.** `isSame()` of
+  `\int_0^1\int_0^x \sqrt{x}\,dx\,dx` parsed twice was `false`. The bound `x` is
+  the variable of the outer integral in both. The same applies to a comprehension
+  and to a series in a function whose parameter has the name of its variable.
+
+- **The LaTeX of a double integral written with no `dx` has no parentheses and no
+  semicolon that the source does not have** (CE-4802). `\int_0^1\int_0^1 xy` was
+  written `\int_{0}^{1}\!\int_{0}^{1}\!\left(xy;\right)`.
 
 - **A second derivative and a Jacobian matrix in an `if` that is decided after the
   call have the value of the decided `if`** (CE-4797). With
@@ -567,13 +694,6 @@
   (CE-5173), because its exact elements can be very large. So is a list computed
   by an operator of your own that is declared with `pure: false`.
 
-- **`N()` of an element read from a filtered list or a comprehension is a decimal**
-  (CE-5299, CE-5217). `N(max(filter([1/3, sin(1)], w => w < 5)))` was `sin(1)` and
-  is now `0.8414…`, and `N([x for x in [1/3, sin(1)]][-1])` too. The same applies
-  to the other functions that read an element, such as `last` and `find`, to
-  `TakeWhile` and `DropWhile`, and to the elements of the list that the `.N()`
-  method gives. The predicate still reads the exact elements.
-
 - **Under `.N()`, a comparison is no longer decided by a difference that comes
   only from rounding** (CE-4174). After `assume(x > 0)`,
   `0 < 2x/3 - x/3 - x/3` was `True` and is now `False`, as with `evaluate()`.
@@ -616,8 +736,8 @@
   `let q = [i for i in 1..f() + 1]` was the integers from 1 to 21 and is now
   `[1,2]`; `map(x => x, 1..f() + 1)` is `[1,2]` too. The same holds for a random
   bound and for `take(xs, f())` as the source. Not fixed: the range of a second
-  clause (CE-5149), and `reverse` and `join` of such a range and `tabulate`
-  (CE-5151).
+  clause (CE-5149), `reverse` and `join` of such a range and `tabulate`
+  (CE-5151), and arithmetic or a comparison on it (CE-4871).
 
 - **A limit or an integral in a list, and a calculus operator inside another one,
   no longer take a name in a function argument for their variable** (CE-4777).
@@ -1167,15 +1287,6 @@
   `function s(p) { limit((p |> sum)*j, j, 2) }`, `s([j, 2])` is 8 too: the
   argument is read in a pipe with any stage.
 
-- **A calculus operator and `solve` read the argument of the function around them
-  in a `table` with an iterator** (CE-4911). With
-  `function g(p) { limit(sum(table(k*p, (k, 1, 3))), t, 2) }`, `g(t)` was `6t` and
-  is now 12, as with `t` written in place of `p`. The iterator does not capture a
-  name of the argument: `g(k*t)` was `6k * t` and is now `12k`. The same applies to
-  the other forms of an iterator, such as `k in 1..3` and `(k, 3)`, and to a
-  derivative: with `function d(p) { D(sum(table(k*p, (k, 3))), t) }`, `d(t)` was 0
-  and is now 6.
-
 - **Under `N()`, a comparison reads the exact value of an `If` or a `Which` that
   has no final branch** (CE-4725), as under `evaluate()`. With
   `x = (25! - 1)/24!`, which is just below 25, `(If(True, x) < 25).N()` and
@@ -1249,20 +1360,6 @@
   again. It now recommends `x => f()(x)` in place of `f()`, or storing `f()` in a
   variable first to use one function for all the elements.
 
-- **`sort`, `unique`, `groupBy` and other functions of a filtered list whose
-  condition changes a variable read the list once** (CE-4873). With a function `t`
-  that adds 1 to a counter and gives the counter,
-  `sort(filter(1..3, k => t(k) > 1))` was `[1, 2, 3]`, with an element that the
-  condition refuses, and is now `[2, 3]`. The same applies to `unique`, `tally`,
-  `counts`, `ordering`, `chunk`, `chunkBy`, `partition` and `position` with a
-  function, `startsWith`, `endsWith`, `containsSequence`, `rangeOf`, `count` with a
-  value, `first`, `second`, `third`, `last`, `PointX`, `PointY`, `PointZ`, `norm`,
-  `dot`, `distance`, `shape`, `rank`, `reshape`, the matrix functions, `contains`,
-  `in`, `random`, `randomShuffle` and `randomSample`, and to a `takeWhile`, a `dropWhile`
-  or a view of one of them. Not fixed: `N` of the `filter` itself, `flatMap`,
-  `permutations` and the set operators such as `intersection` (CE-5365). Write
-  `listFrom(…)` around the `filter` there.
-
 - **Arithmetic or a function such as `abs` on a filtered list whose condition
   changes a variable computes each element once** (CE-4819). With a function `t`
   that adds 1 to a counter and gives the counter,
@@ -1271,17 +1368,10 @@
   and is now `[12, 23]`. The same applies to `takeWhile`, `dropWhile`, `dedup`,
   a comprehension with a condition and a view of one of them, to an argument of a
   `broadcastable<T>` parameter, to `pointList`, and to a list of conditions in an
-  `if`. A list over a source of more than `maxCollectionSize` elements is not
-  covered: write `listFrom(…)` around the operand.
-
-- **Arithmetic, a function such as `abs` or a comparison on a `map` over the call
-  of a function that changes a variable calls that function once** (CE-4871).
-  With a function `h` that adds 1 to a counter and gives `[1, 2]`,
-  `map(x => x + 1, h()) + 1` called `h` 27 times and now calls it once. The value
-  could be wrong too: with a function `f` that adds 1 to a counter and gives the
-  counter, `(1..f() + 1) + 1` was a list of 54 elements and is now `[2, 3]`, and
-  `(1..f() + 1) == [1, 2]` was `false` and is now `true`. `reverse` and `join` of
-  such a list still call the function more than once.
+  `if`. Two cases are not covered: a list over a source of more than
+  `maxCollectionSize` elements, and a `map` over the call of a function that
+  changes a variable, as in `map(x => x + 1, g()) + 1`. Write `listFrom(…)` around
+  the operand: `listFrom(map(x => x + 1, g())) + 1`.
 
 - **The warning for a call of a type with no constructor recommends a
   declaration that is accepted** (CE-4713). After
@@ -1378,7 +1468,8 @@
   and now writes `[(2, 3),(3, 4),...,(110, 111),(111, 112)]`, with the first and
   the last five points. The same applies to `2 * (n + (1, 2))`, to the right side
   of `+=`, and to a sum in a function that receives the list. Not fixed: a
-  subtraction, as in `let q = n - (1, 2)`, still writes every point.
+  subtraction, as in `let q = n - (1, 2)`, and a sum in a function that a
+  variable holds, still write every point.
 
 - **A structured compiled program prints a sum or a product of three or more
   terms of a long range as the interpreter does** (CE-4659). With
@@ -1393,16 +1484,6 @@
   `[[15,4],[6,12]]`. The value is now `[[23,15],[23,15]]`, as with `evaluate()`.
   The same applies to `[v, v] * [v, v]`, to `[v, v] * [5, 6]`, and to rows such
   as `2v` or `m[1]`.
-
-- **The product of a matrix and a part of a list that has no value yet stays as
-  written** (CE-4841). With `v: list<number>`, the value of
-  `[[5, 1], [2, 3]] * Take(v, 2)` multiplied each row by one element, and was
-  `[[15,3],[8,12]]` once `v` was `[3, 4, 9]`. It is now `[19,18]`, as when the
-  product is evaluated after the assignment. The same applies to `Slice`,
-  `Filter`, `Drop` and `Reverse` of `v`, to `Range(1, n)`, and to a matrix with
-  such rows: `[Take(v, 2), Take(v, 2)] * [5, 6]` was the error
-  `incompatible-dimensions` while `v` had no value, and also in `simplify()` when
-  it had one, and its square was the error `expected-square-matrix`.
 
 - **Two spellings of the same accented letter are equal in a structured Epsil
   program** (CE-4631), as in the interpreter. `"e\u{301}"` (the letter and an
@@ -1508,18 +1589,6 @@
   type, to other functions that are not real for some real arguments, such as
   `LogGamma`, `LambertW`, `BesselK` or `PolyLog`. With `t` declared
   `real<0..> | nan`, or not declared, the powers of `ln(t)` simplify as before.
-
-- **The type of `Hypergeometric2F1` and `ExpIntegralEi` admits a complex value
-  where the function has one** (CE-4895), so `simplify()` no longer changes the value
-  of a root of a power of them. With `r` declared `real`,
-  `Hypergeometric2F1(0.5, 1.3, 0.7, r)` had the type `real`, but its value is complex
-  for `r > 1`; the type is now `complex | infinity`. It is still `real` for a last
-  argument declared less than 1, and for a polynomial, such as
-  `Hypergeometric2F1(-2, 1.3, 0.7, r)`. The type of `ExpIntegralEi(ln(r))` was
-  `real | signed_infinity` and is now `complex | infinity`. The cube root of
-  the cube of each of the two simplified to the function itself, and now stays as
-  written: with `r = -3`, the value of `root(ExpIntegralEi(ln(r))^3, 3)` once
-  simplified was `-0.049 + 4.029i` and is now `3.513 - 1.972i`.
 
 - **The logarithm of a real number that is not negative has the type
   `real | signed_infinity`** (CE-4615). With `p` declared `real<0..>`, the type of
@@ -1649,18 +1718,6 @@
   `Integrate((1..10001)*x, Limits(x, 0, 5))`, still has one closed form for all
   its elements. The integral stays unevaluated when a function that the program
   defines receives the whole list in the integrand.
-
-- **A definite integral up to each number of a list has the value of the
-  integral up to that number** (CE-4975), also when the function is infinite
-  inside or at the end of the interval. `Integrate(1/(x - 1)^2, Limits(x, 0, [1/2, 5]))`
-  was `[1,-5/4]` and is now `[1,+oo]`, and `Integrate(Ln(x), Limits(x, 0, [1, 2]))`
-  was `[NaN,NaN]` and is now `[-1,-2 + 2ln(2)]`. A list or a range of more than
-  100 numbers at a bound gives a lazy list, whose elements are computed when they
-  are read. When no number of the list gives a value, the integral stays
-  unevaluated, as before. In a function, `f([c, 5])` leaves the integral up to an
-  unknown `c` unevaluated when the function can be infinite before `c`. For a
-  function that can be infinite, each element that is read now takes the time of
-  one integral.
 
 - **A definite integral does not take a symbol of a constant list for its
   variable** (CE-4823). The `x` of `const c = [x, 1]` is the `x` of the

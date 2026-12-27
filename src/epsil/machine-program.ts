@@ -400,11 +400,7 @@ export function lowerMachineProgram(
       ? received.map((x) => guard(x, 'return ')).join('')
       : '';
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
-    const slice =
-      !rewrite &&
-      operator(value) === 'Block' &&
-      !words?.parents.has(value) &&
-      numericalSlice(engine, plan, value, local, host, selection);
+    const slice = operator(value) === 'Block' && numerical(value, local);
     const code = slice
       ? 'return ' + slice + ';'
       : operator(value) === 'Block'
@@ -424,24 +420,13 @@ export function lowerMachineProgram(
     return 'function ' + name + '(' + args.join(',') + '){' + scoped + '}';
   }
 
-  // A scalar relation can still have exact or symbolic operands in a
-  // quotation program. Only bypass Core for known machine operands.
-  function nativeRelation(n: Node) {
-    return (
-      sites.scalar.has(n) &&
-      (!rewrite ||
-        operands(n).every(
-          (x) => machineValue(x) !== null || plan.kernels.op(x) === 'Length'
-        ))
-    );
-  }
   function concreteTruth(x: Node) {
     const op = plan.kernels.op(x);
     return (
       op === 'IsTrue' ||
       op === 'IsMissing' ||
       op === 'IsError' ||
-      nativeRelation(x) ||
+      (formulas.rewrite?.comparison(x) ?? sites.scalar.has(x)) ||
       symbol(x) === 'True' ||
       symbol(x) === 'False'
     );
@@ -754,31 +739,22 @@ export function lowerMachineProgram(
       : value(node, env, selector);
   }
 
+  function numerical(node: Node, env: Scope) {
+    if (operator(node) && !words?.parents.has(node))
+      return numericalSlice(engine, plan, node, env, host, selection);
+  }
+
   function value(node: Node, env: Scope, selector: boolean): string {
-    if (rewrite && formulas.rewrite) {
-      const held = formulas.rewrite.syntax;
-      const [a] = operands(node);
-      if (plan.kernels.op(node) === 'Head' && held.has(plan.kernels.id(a)))
-        return env.get(plan.kernels.id(a)) + '.head()';
-      if (
-        operator(node) === 'List' &&
-        operands(node).length === 1 &&
-        plan.kernels.op(a) === 'Tail'
-      ) {
-        const [target] = operands(a);
-        if (held.has(plan.kernels.id(target)))
-          return env.get(plan.kernels.id(target)) + '.tail()';
+    // Try a slice before Core consumes its arithmetic. Ordinary programs
+    // give prepared kernels and word operations first choice below.
+    if (rewrite) {
+      const local = rewrite.readHeld(node, env) ?? numerical(node, env);
+      if (local) return local;
+      const code = rewrite.emit(node, (x) => expr(x, env), false, env);
+      if (code !== undefined) {
+        if (operator(node)) selection?.record(node, 'injected-core');
+        return code;
       }
-      if (symbol(node) && held.has(plan.kernels.id(node)))
-        return env.get(plan.kernels.id(node)) + '.read()';
-    }
-    const rewritten = nativeRelation(node)
-      ? undefined
-      : rewrite?.emit(node, (x) => expr(x, env), false, env);
-    if (rewritten !== undefined) {
-      if (operator(node))
-        selection?.record(node, 'injected-core', { name: operator(node) });
-      return rewritten;
     }
     const operation = materialized?.operation(node);
     if (operation) {
@@ -807,20 +783,6 @@ export function lowerMachineProgram(
           read(operation.rhs) +
           ')'
         );
-      if (operation.kind === 'rule' || operation.kind === 'replace') {
-        const args = operands(node);
-        if (operation.kind === 'rule' && operation.quoted)
-          return provider + '.pattern(' + JSON.stringify(node) + ')';
-        const first =
-          operator(args[0]) === 'Evaluate' ? operands(args[0])[0] : args[0];
-        const fn =
-          operation.kind === 'rule'
-            ? '.rule('
-            : '.replace(' + operation.closed + ',';
-        return (
-          provider + fn + [first, ...args.slice(1)].map(read).join(',') + ')'
-        );
-      }
       if (operation.kind === 'structure') {
         const args = operands(node);
         if (head === 'Same') {
@@ -973,11 +935,10 @@ export function lowerMachineProgram(
         ? 'R.strict(' + code + ')'
         : code;
     }
-    const slice =
-      !rewrite &&
-      !words?.parents.has(node) &&
-      numericalSlice(engine, plan, node, env, host, selection);
-    if (slice) return slice;
+    if (!rewrite) {
+      const slice = numerical(node, env);
+      if (slice) return slice;
+    }
     const args = operands(node);
     const [a, b, c] = args;
     const read = (n: Node) => expr(n, env);

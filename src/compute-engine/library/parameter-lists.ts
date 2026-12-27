@@ -242,24 +242,6 @@ export function readsGlobalList(
   return visit(formula, NO_NAMES);
 }
 
-/** True when the value of `e` can be a list although its type does not say so:
- * `e` reads a symbol that holds a list, or calls a function of the program. The
- * type of `2b` in the body of a function is computed without the argument that
- * the call gives to `b`. */
-export function mayReadList(ce: ComputeEngine, e: Expression): boolean {
-  if (isSymbol(e)) {
-    const value = parameterValue(ce, e) ?? e.value;
-    return (
-      value !== undefined &&
-      (isFunction(value, 'List') || lazyListCount(value) !== undefined)
-    );
-  }
-  return (
-    isFunction(e) &&
-    (!isLibraryOperator(e) || e.ops.some((op) => mayReadList(ce, op)))
-  );
-}
-
 /**
  * True when `formula` reads a parameter of the running call that holds a
  * list, and its result can be paired with the list of a bound or a point.

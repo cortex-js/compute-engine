@@ -3889,7 +3889,17 @@ describe('CE-4749: the parameter of the literal has the name of a parameter arou
     ['let t = 5\nlet r = D(t => t*j, j)\nr', 't'],
     // A bound reads the name of the parameter.
     ['integrate(t => t*j, (j, 0, t))', '1/2 * "t_1" * t^2'],
-    ['function g(t) { integrate(t => t*j, (j, 0, t)) }\ng(5)', '25/2 * "t_1"'],
+    // The bound is evaluated first: its value `5` does not hold the name.
+    ['function g(t) { integrate(t => t*j, (j, 0, t)) }\ng(5)', '25/2 * t'],
+    ['function g(t) { integrate(t => t*j, (j, 0, t))*t }\ng(5)', '125/2 * t'],
+    [
+      'function g(t) { let r = integrate(t => t*j, (j, 0, t)); r + t }\ng(5)',
+      '25/2 * t + 5',
+    ],
+    [
+      'function g(t) { integrate(t => t*j, (j, 0, t)) }\ng(t)',
+      '1/2 * "t_1" * t^2',
+    ],
     // The parameter is the variable of the integral.
     ['function g(t) { integrate(t => t^2, (0, t)) }\ng(3)', '9'],
     // A binder in the formula of another operator.
