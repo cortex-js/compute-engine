@@ -270,6 +270,15 @@ A parameter follows the same rule as a variable. In a function with
 parameter `e`, write `replaceAll(evaluate(e), Rule(x, 3))` to match inside
 the argument. A bare `e` matches the name itself.
 
+A wildcard carries the free names of the part it matched. In the
+following rule, the parameter of `map` supplies 1. The `t` matched by
+`_x` stays free.
+
+```epsil
+replaceAll(sin(t), Rule(sin(_x), map(t => t + _x, [1])))
+// ➔ [t + 1]
+```
+
 For structural replacement, hold the target. The rule can match inside
 the wrapper, which keeps the result unevaluated.
 

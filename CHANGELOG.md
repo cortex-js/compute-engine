@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **`ReplaceAll` keeps free names in wildcard matches.** A callback
+  parameter in a replacement no longer captures a name in the matched
+  expression. Structural library rules retain their binding behavior
+  (CE-5257).
+
 - **`print` shows the first 100 elements of each list**, followed by
   `...` if more follow. Ranges, lazy views and lists made with `listFrom`
   now print alike, including ranges inside other lists. Short views used

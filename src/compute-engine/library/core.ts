@@ -19018,7 +19018,10 @@ function* replaceAllSteps(
 }
 
 /** The options of `replace()` for the whole expression of a `ReplaceAll`. */
-const REPLACE_PART: InternalReplaceOptions = { once: true };
+const REPLACE_PART: InternalReplaceOptions = {
+  once: true,
+  renameCapturingBinders: true,
+};
 
 /** The options of `replace()` for the operands of `expr`, where `options` are
  * those of `expr`. The replacement of an operand of a lazy operator is left as
