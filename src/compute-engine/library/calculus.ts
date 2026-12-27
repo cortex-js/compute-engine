@@ -992,12 +992,44 @@ function valueForEachElement(
     : ce._fn(expression.operator, [...ops], { scope: expression.localScope });
   if (!isFunction(call)) return undefined;
   // The lists are read only for a formula with a nested operator.
-  if (length === undefined && !call.op1.has(['Limit', 'Series', 'Integrate']))
+  if (
+    length === undefined &&
+    !call.op1.has(['D', 'Limit', 'Series', 'Integrate'])
+  )
     return undefined;
   const points = listsAtVariables(expression);
-  const count = length ?? nestedListLength(ce, call, new Set(points.keys()));
-  if (count === undefined) return undefined;
-  if (length === undefined && !isTransitivelyPure(call)) return undefined;
+  const outer = new Set(points.keys());
+  // A nested derivative or indefinite integral can have its own point.
+  // Shield it with the outer points until the formula is computed, then
+  // apply the same index to all of them, including an unsolved integral.
+  let canPair = true;
+  const nestedPoints = (node: Expression): number | undefined => {
+    let size: number | undefined;
+    for (const [name, value] of calculusPointValues(node)) {
+      if (points.has(name)) continue;
+      if (!value.isIndexedCollection || isFunction(value, 'Tuple')) continue;
+      const elements = isTransitivelyPure(value) ? listElements(value) : undefined;
+      if (!elements) {
+        canPair = false;
+        continue;
+      }
+      points.set(name, elements);
+      size ??= elements.length;
+    }
+    return size;
+  };
+  const count = length ?? nestedListLength(ce, call, outer, nestedPoints);
+  if (count === undefined || !canPair) return undefined;
+  if (points.size > outer.size) {
+    if (
+      !repeatsWithoutEffect([call], new Set()) ||
+      readsListWhole(call.op1, new Set(points.keys()))
+    )
+      return undefined;
+    for (const elements of points.values())
+      if (elements.some((x) => x.isIndexedCollection && !isFunction(x, 'Tuple')))
+        return undefined;
+  } else if (length === undefined && !isTransitivelyPure(call)) return undefined;
   for (const elements of points.values())
     if (elements.length !== count)
       return ce.error(

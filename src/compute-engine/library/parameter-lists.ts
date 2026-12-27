@@ -604,13 +604,15 @@ function pointsOf(e: Expression & FunctionInterface): readonly Expression[] {
  * `listVariables` are the variables of `call` that hold a list in the running
  * call: the formula reads that list too. With `t` and `b` at `[1, 2]` and `[3, 4]`,
  * `D(∫₀ᵇ t²·s ds, t)` is `[9, 32]`.
+ * `nestedPoints` records the points supplied by variables of nested
+ * operators and gives the length of the first new list, if any.
  */
 export function nestedListLength(
   ce: ComputeEngine,
   call: Expression & FunctionInterface,
-  listVariables: ReadonlySet<string> = NO_NAMES
+  listVariables: ReadonlySet<string>,
+  nestedPoints: (node: Expression) => number | undefined
 ): number | undefined {
-  if (!call.op1.has(['Limit', 'Series', 'Integrate'])) return undefined;
   let count: number | undefined;
   let reads = false;
   const own = shadowedIn(call, NO_NAMES);
@@ -641,6 +643,17 @@ export function nestedListLength(
     if (visited.has(e)) return true;
     visited.add(e);
     const inner = shadowedIn(e, shadowed);
+    if (
+      e !== call &&
+      maps &&
+      !written &&
+      !atPoint &&
+      (e.operator === 'D' || e.operator === 'Integrate') &&
+      isLibraryOperator(e)
+    ) {
+      const length = nestedPoints(e);
+      count ??= length;
+    }
     const points = e === call ? [] : pointsOf(e);
     for (const point of points) {
       if (!maps || count !== undefined || !isTransitivelyPure(point)) continue;

@@ -28,6 +28,10 @@
 
 ### Resolved Issues
 
+- **Nested derivatives and indefinite integrals** pair list arguments
+  by position, including when an integral remains symbolic. Unequal
+  lengths give a dimension error (CE-5363).
+
 - **Division by infinity** preserves a missing factor and evaluates
   potential poles before returning zero. For example, `tan(π/2)/∞`
   now gives `NaN` (CE-5035, CE-5037).

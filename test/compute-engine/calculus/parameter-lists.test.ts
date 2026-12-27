@@ -650,6 +650,26 @@ describe('CE-4755: a limit or an integral in another formula pairs its lists', (
   const DLIMIT = 'function d(p, x) { D(limit(p*t*j, t, x), j) }';
   const DINTEGRAL = 'function e(p, x) { D(integrate(p*t*j, (t, 0, x)), j) }';
 
+  test.each([
+    ['D(integrate(t^2*b^2,t),b)', '[2,64/3]'],
+    ['D(D(t^2*b^2,t),b)', '[12,32]'],
+    ['integrate(integrate(t*b,t),b)', '[9/4,16]'],
+  ])('CE-5363: nested points in %s', (body, expected) => {
+    const f = `function g(t,b) { ${body} }`;
+    expect(run(f, 'g([1,2],[3,4])').toString()).toBe(expected);
+    expect(run(f, 'g([1,2],[3,4,5])').toString()).toContain(
+      'incompatible-dimensions'
+    );
+    expect(run(f, 'g([],[])').toString()).toBe('[]');
+  });
+
+  test('CE-5363: an unsolved integral keeps the point of its own pair', () => {
+    const f = 'function g(t,b) { D(integrate(q(t)*b^2,t),b) }';
+    expect(run(f, 'g([1,2],[3,4])').toString()).toBe(
+      run(f, '[g(1,3),g(2,4)]').toString()
+    );
+  });
+
   test('the witnesses', () => {
     expect(run(DLIMIT, 'd([1, 2], [3, 4])').toString()).toBe('[3,8]');
     expect(run(DINTEGRAL, 'e([1, 2], [3, 4])').toString()).toBe('[9/2,16]');
