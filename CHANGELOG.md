@@ -53,6 +53,12 @@
 
 ### Resolved Issues
 
+- **`NLimit` at infinity uses the asymptotic expansion of the function** when it
+  has one, and samples otherwise. For a function that settles or grows slowly, the
+  samples gave `NaN` or a wrong number: `NLimit(5 + 1/ln(x), +∞)` was `NaN` and is
+  now 5, and the limit of `e^(∛x)/x^20` was 0 and is now `+∞`. A limit at infinity
+  that is infinite, such as that of `2^x/x^3`, was `NaN` and is now `+∞`.
+
 - **Definite integrals** keep a symbolic bound when its value could
   cross a pole. Scaled repeated factors now reveal interior poles before
   numerical root finding can miss them (CE-5315, CE-5317).

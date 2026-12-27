@@ -146,3 +146,40 @@ describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
     expect(run(source)).toMatch(/^lim_/);
   });
 });
+
+describe('NLimit at infinity from the asymptotic expansion', () => {
+  const value = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value!;
+
+  test.each([
+    // The samples settle too slowly, or decrease before they grow.
+    ['nLimit(x => 5 + 1/ln(x), oo)', '5'],
+    ['nLimit(x => x/(10^20 - x), -oo)', '-1'],
+    ['nLimit(x => x^20/e^x, oo)', '0'],
+    ['nLimit(x => e^(x^(1/3))/x^20, oo)', '+oo'],
+    // The value of a name is read.
+    ['let a = 0; nLimit(x => x/(a*x^2 + 1), oo)', '+oo'],
+    ['let a = 3; nLimit(x => a*x/(10^20 + x), oo)', '3'],
+    // A parameter with a type, and a cap larger than every sample.
+    ['nLimit((x: real) => 1 - min(x, 1e100)/1e100, oo)', '0'],
+    ['nLimit((x: real) => 5 + 1/ln(x), oo)', '5'],
+    // The variable is not the constant of the same name.
+    ['nLimit(i => i/(i + 1), oo)', '1'],
+    // There is no expansion: the value comes from samples.
+    ['nLimit(x => exp(x + exp(-x)) - exp(x), oo)', '1'],
+    ['nLimit(x => floor(1 - 1/x), oo)', '0'],
+    ['nLimit(x => sin(x), oo)', 'NaN'],
+  ])('%s', (source, expected) => {
+    expect(String(value(source))).toBe(expected);
+  });
+
+  test.each([
+    ['sqrt(1.5*x^2+x)-sqrt(1.5)*x', 1 / (2 * Math.sqrt(1.5))],
+    ['sqrt(2.25*x^2+x)-1.5*x', 1 / 3],
+    ['sqrt(0.1*x+1)-sqrt(0.1*x)', 0],
+    ['(1+0.3/x)^(2.5*x)', Math.exp(0.75)],
+  ])('decimal coefficients that cancel: %s', (body, expected) => {
+    for (const f of ['limit', 'nLimit'])
+      expect(value(`N(${f}(x => ${body}, oo))`).re).toBeCloseTo(expected, 9);
+  });
+});

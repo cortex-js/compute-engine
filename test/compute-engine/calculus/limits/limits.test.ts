@@ -1310,21 +1310,28 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
   test('a function with no limit, or a slow convergence, stays NaN', () => {
     const factor = '(1 + 1/n)^(n^2) * exp(-n)';
     for (const f of [
-      '2^n / n^3',
       `${factor} * sin(n)`,
       `${factor} * (1 + cos(pi*n)/1000 + 1/sqrt(n))`,
       `${factor} * (1 + cos(ln(n)))`,
-      `${factor} * n^0.1`,
-      `${factor} * (1 + 1/ln(n + 1))`,
-      // The samples are near 1/e up to n = 10^11; the limit is 2/e.
-      '(n!)^(1/n)/n * (1 + n/(10^14 + n))',
-      // CE-4097: even the last finite sample misses the transition.
-      '(n!)^(1/n)/n * (1 + n/(10^20 + n))',
       // The exponentials leave the range of a big decimal near n = 10^8,
       // before the slow term is small: the samples from there are 1.
       '1 + (1 + 1/n)^(n^3) * exp(-n^2 + n/2) * (1 + n^(-0.3))',
     ])
       expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+  });
+
+  test('a slow convergence with an asymptotic expansion has its value', () => {
+    const factor = '(1 + 1/n)^(n^2) * exp(-n)';
+    for (const [f, value] of [
+      ['2^n / n^3', Infinity],
+      [`${factor} * n^0.1`, Infinity],
+      [`${factor} * (1 + 1/ln(n + 1))`, Math.exp(-1 / 2)],
+      // The samples are near 1/e up to n = 10^11.
+      ['(n!)^(1/n)/n * (1 + n/(10^14 + n))', 2 / Math.E],
+      // CE-4097: even the last finite sample misses the transition.
+      ['(n!)^(1/n)/n * (1 + n/(10^20 + n))', 2 / Math.E],
+    ] as const)
+      expect(run(`nLimit(${f}, oo)`).re).toBeCloseTo(value, 12);
   });
 
   test('an exponentially small term is not lost', () => {
