@@ -49,10 +49,6 @@ function isFixedUnknownSymbol(x: Expression): boolean {
  * `['Multiply', 'A', ['Multiply', ['g', 'x'], ['k', 'x'], ['g', 'x']]]`
  * keeps the written order `A·g(x)·k(x)·g(x)`.
  *
- * A negative integer power of such an operand stays a `Power`
- * (`canonicalPower()` in `arithmetic-power.ts`): it is the matrix inverse
- * when the operand is a matrix.
- *
  * This function is in its own file because `arithmetic-power.ts` and
  * `order.ts` both use it, and `order.ts` imports `arithmetic-power.ts`.
  */
@@ -64,16 +60,16 @@ export function mayBeTensorProductOperand(x: Expression): boolean {
 
 /**
  * Can the base `x` of a power be a matrix, although its type does not say
- * so? This is `mayBeTensorProductOperand()` (the call `g(x)` of a function
- * that was not declared, an operand of type `any`, a union with a
- * collection), except for a list of numbers (`[1, 2, 3]`, a symbol declared
- * `vector<3>` or `list<number>`): it has one dimension, so it is not a
+ * so? This includes an undeclared call, even though `canonicalPower()`
+ * writes its reciprocal as a quotient when the result type is unknown.
+ * A list of numbers (`[1, 2, 3]`, a symbol declared
+ * `vector<3>` or `list<number>`) has one dimension, so it is not a
  * matrix, and its power is element-wise.
  *
  * A negative integer power of such a base is the matrix inverse (or a power
- * of it) when the base is a matrix. So it stays a `Power`: it is not made
- * canonical as a quotient (`canonicalPower()`), it is not moved to the
- * denominator of a product (`Product` in `arithmetic-mul-div.ts`), and it is
+ * of it) when the base is a matrix. A power kept by `canonicalPower()`
+ * stays out of the denominator of a product (`Product` in
+ * `arithmetic-mul-div.ts`), and it is
  * not written as a fraction (`serialize.ts` and the LaTeX serializer). The
  * quotient `1/g(x)` is the element-wise reciprocal of a matrix.
  */

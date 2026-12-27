@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **The reciprocal of an undeclared call** with unknown result type is
+  now a quotient. For example, `a(t)^(-1)` and `1/a(t)` agree in a
+  symbolic product. Declare a possible matrix result before boxing to
+  keep the matrix inverse (CE-3944).
+
 - **`ReplaceAll` keeps free names in wildcard matches.** A callback
   parameter in a replacement no longer captures a name in the matched
   expression. Structural library rules retain their binding behavior

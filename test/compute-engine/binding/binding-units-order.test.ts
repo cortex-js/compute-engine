@@ -385,14 +385,14 @@ describe('THE RESULT OF A BOXING DOES NOT DEPEND ON THE ORDER', () => {
 // (`x(x)`, whose argument refers to the head) stays a product.
 describe('A CALL HEAD AFTER A CALL OF THE SAME FREE NAME', () => {
   test.each([
-    ['g(x)g(x)^{-1}', ['Multiply', ['g', 'x'], ['Power', ['g', 'x'], -1]]],
+    ['g(x)g(x)^{-1}', ['Multiply', ['Divide', 1, ['g', 'x']], ['g', 'x']]],
     [
       'g(x)^2g(x)^{-1}',
-      ['Multiply', ['Power', ['g', 'x'], 2], ['Power', ['g', 'x'], -1]],
+      ['Multiply', ['Divide', 1, ['g', 'x']], ['Power', ['g', 'x'], 2]],
     ],
     [
       'f(x)^{-1}f(x)^{-1}',
-      ['Multiply', ['Power', ['f', 'x'], -1], ['Power', ['f', 'x'], -1]],
+      ['Multiply', ['Divide', 1, ['f', 'x']], ['Divide', 1, ['f', 'x']]],
     ],
     ['2x(x)^{-1}', ['Multiply', 2, 'x', ['Divide', 1, 'x']]],
     ['x(x)x(x)^{-1}', ['Multiply', 'x', 'x', 'x', ['Divide', 1, 'x']]],

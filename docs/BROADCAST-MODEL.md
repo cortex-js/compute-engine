@@ -589,6 +589,12 @@ Two behaviors that differ on purpose, and that a reader may not expect:
 
 - `Divide(p, q)` of two matrices stays the quotient of each entry, while
   `p·q^-1` is the matrix product with the inverse of `q`.
+- At boxing, the reciprocal of an undeclared call of unknown type follows
+  the same rule as an undeclared symbol. `g(x)^(-1)` becomes `1/g(x)`.
+  If the host later assigns a matrix function, this quotient still divides
+  each entry. Declare the result before boxing to preserve the inverse.
+  A declaration such as `(any) -> any` suffices. The call still keeps
+  its position in a product with a matrix.
 - `Exp` of a matrix, and a power of a matrix with an exponent that is not an
   integer, apply to each entry: `Exp([[0, 1], [1, 0]])` is `[[1, e], [e, 1]]`,
   not the matrix exponential, and `[[4, 9], [16, 25]]^{1/2}` is `[[2, 3], [4,

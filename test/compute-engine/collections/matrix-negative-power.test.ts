@@ -3,7 +3,7 @@ import type { Expression } from '../../../src/compute-engine';
 import { LatexSyntax } from '../../../src/latex-syntax';
 
 // A negative integer power of an operand that can be a matrix (the call
-// `g(x)` of a function that was not declared, an operand of type `any`, a
+// `g(x)` with a declared unknown result, an operand of type `any`, a
 // union with a matrix) stays a `Power`: when the value of the operand is a
 // matrix, the power is the matrix inverse. It is not made the quotient
 // `1/g(x)`, which is the element-wise reciprocal of a matrix. A symbol with
@@ -12,6 +12,8 @@ import { LatexSyntax } from '../../../src/latex-syntax';
 const ce = new ComputeEngine();
 ce.declare('A', 'matrix<2x2>');
 ce.declare('M', 'matrix<2x2>');
+ce.declare('g', '(any) -> unknown');
+ce.declare('f', '(any) -> unknown');
 ce.declare('h', '(any) -> any');
 ce.declare('p', 'any');
 ce.declare('u', 'number | matrix');
@@ -66,6 +68,31 @@ function engineWithValues(): ComputeEngine {
   ce2.assign('x', 5);
   return ce2;
 }
+
+describe('Reciprocals of undeclared calls (CE-3944)', () => {
+  test('a derivative times the reciprocal agrees with the quotient', () => {
+    const engine = new ComputeEngine();
+    const a = engine.box(['a', 't']);
+    const d = engine.box(['D', a, 't']).evaluate();
+    const product = engine.box(['Multiply', d, ['Power', a, -1]]);
+    const quotient = engine.box(['Divide', d, a]);
+    expect(engine.box(['Subtract', product, quotient]).simplify().json).toBe(0);
+    expect(engine.box(['Equal', product, quotient]).evaluate().json).toBe('True');
+    expect(engine.parse('w a(t)^{-2}-\\frac{w}{a(t)^2}').simplify().json).toBe(0);
+  });
+
+  test('a later matrix value gives an entry-wise reciprocal', () => {
+    const engine = new ComputeEngine();
+    const reciprocal = engine.parse('g(x)^{-1}');
+    expect(reciprocal.json).toEqual(['Divide', 1, ['g', 'x']]);
+    expect(reciprocal.latex).toBe('\\frac{1}{g(x)}');
+    expect(engineWithValues().box(reciprocal.json).evaluate().json).toEqual([
+      'List',
+      ['List', ['Rational', 1, 2], 1],
+      ['List', 1, 1],
+    ]);
+  });
+});
 
 describe('A NEGATIVE POWER OF AN OPERAND THAT CAN BE A MATRIX', () => {
   test.each([
