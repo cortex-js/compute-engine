@@ -21,6 +21,7 @@ import {
 import { isProvablyNonIntegerIndex, spanPositions } from './index-span.js';
 import { qualifiedProtocolKey } from '../protocol-member-index.js';
 import { cacheOff } from '../../common/cache-switches.js';
+import { expandedTable } from '../boxed-expression/table-iterators.js';
 import { tagConstructorEpoch } from '../boxed-expression/tag-constructor-epoch.js';
 import { registerProvedAbsentDomain } from '../boxed-expression/proved-absent-domain.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
@@ -25440,143 +25441,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     ],
     canonical: (ops, { engine: ce }) => {
-      const specs = ops.slice(1);
+      const expanded = expandedTable(ops);
 
       // Alias form: no iterator present (e.g. `Table(fn, 5)`). Delegate to
       // `Tabulate`, which — also being lazy — canonicalizes the raw held ops
-      // through its own canonical handler. A bare integer (or pair of
-      // integers) is NOT an iterator.
-      if (
-        !specs.some(
-          (op) =>
-            iteratorSpecOperands(op) !== undefined || isElementIterator(op)
-        )
-      )
-        return ce.function('Tabulate', ops);
+      // through its own canonical handler.
+      if (expanded === undefined) return ce.function('Tabulate', ops);
 
-      // An index over a collection, `Element(i, xs)` or, with a condition,
-      // `Element(i, xs, cond)` (`i in xs`): the table is the nested list
-      // comprehension, the first iterator outermost. A comprehension gives a
-      // list over any collection, a set too (a `Map` over a set is a set,
-      // which would merge equal values), and takes the condition. An
-      // iterator tuple in the same table is the `Element` clause over its
-      // `Range`.
-      if (specs.some(isElementIterator)) {
-        const clauses: Expression[] = [];
-        for (const op of specs) {
-          if (isElementIterator(op)) {
-            clauses.push(op);
-            continue;
-          }
-          const tuple = iteratorSpecOperands(op);
-          if (
-            tuple === undefined ||
-            !isSymbol(tuple[0]) ||
-            tuple.length < 2 ||
-            tuple.length > 4
-          )
-            return null;
-          const [lo, hi] =
-            tuple.length === 2 ? [ce.One, tuple[1]] : tuple.slice(1);
-          clauses.push(
-            ce._fn(
-              'Element',
-              [
-                tuple[0],
-                ce._fn('Range', [lo, hi, tuple[3] ?? ce.One], {
-                  canonical: false,
-                }),
-              ],
-              { canonical: false }
-            )
-          );
-        }
-        let acc: Expression = ops[0];
-        for (let k = clauses.length - 1; k >= 0; k--)
-          acc = ce._fn('Comprehension', [acc, clauses[k]], {
-            canonical: false,
-          });
-        return acc.canonical;
-      }
-
-      // Iterator tuples: EVERY operand after the body must be a valid
-      // iterator: `(sym, n)` (`sym` from 1 to `n`), `(sym, lo, hi)` or
-      // `(sym, lo, hi, step)`. A malformed iterator (non-symbol first
-      // element, wrong arity, or a mix of iterator and non-iterator operands)
-      // keeps the strict posture: return `null` so the expression stays inert
-      // rather than guessing a bound.
-      type Spec = {
-        index: Expression;
-        lo: Expression;
-        hi: Expression;
-        step?: Expression;
-      };
-      const parsed: Spec[] = [];
-      for (const op of specs) {
-        const setOps = iteratorSpecOperands(op);
-        if (setOps === undefined) return null;
-        const idx = setOps[0];
-        if (!idx || !isSymbol(idx) || setOps.length < 2 || setOps.length > 4)
-          return null;
-        // `(i, n)` is `(i, 1, n)`.
-        if (setOps.length === 2) {
-          parsed.push({ index: idx, lo: ce.One, hi: setOps[1] });
-          continue;
-        }
-        parsed.push({
-          index: idx,
-          lo: setOps[1],
-          hi: setOps[2],
-          step: setOps.length === 4 ? setOps[3] : undefined,
-        });
-      }
-
-      // All-ones fast path: every spec is exactly `(v, 1, n)` (lower bound the
-      // literal integer 1, no step). Canonicalize to
-      // `Tabulate(Function(expr, v₁, …), n₁, …)`; `Tabulate` applies the
-      // function to 1-based indices, matching the iterator semantics.
-      // An upper bound that is a number literal below 1 is an empty range.
-      // Such a spec takes the general route below, whose `Range` with step 1
-      // is empty: `Table(k², {k, 1, 0})` is `[]`, as in Mathematica. (A
-      // `Tabulate` with a dimension that is not positive is `[]` too, which
-      // is what `Table(k², {k, 1, n})` gives once `n` has such a value, but
-      // its compilation declines it, and a bound that is not an integer,
-      // `Table(k², {k, 1, 0.5})`, is not a dimension.)
-      if (
-        parsed.every(
-          (s) =>
-            s.step === undefined &&
-            s.lo.isSame(1) &&
-            !(isNumber(s.hi) && s.hi.re < 1)
-        )
-      ) {
-        const fn = ce._fn('Function', [ops[0], ...parsed.map((s) => s.index)], {
-          canonical: false,
-        });
-        return ce.function('Tabulate', [fn, ...parsed.map((s) => s.hi)]);
-      }
-
-      // General `lo`/`step` case: nested `Map` over `Range`. Fold from the LAST
-      // spec inward so the FIRST spec is the outermost dimension (Mathematica
-      // row order: `Table[i·j, {i,1,2}, {j,1,3}]` → `[[1,2,3],[2,4,6]]`). Build
-      // the tree raw and canonicalize it in a single top-down pass so each
-      // `Function`'s parameters shadow their index symbols (keeping the inner
-      // body symbolic).
-      // The default step is `1`, and it is written in the `Range`: a `Range`
-      // with no step counts DOWN when its upper bound is below its lower
-      // bound (`Range(2, 0)` is `[2, 1, 0]`), but an iterator spec with no
-      // step is empty then (`Table(k², {k, 2, 0})` is `[]`, as in
-      // Mathematica). A count-down needs an explicit negative step.
-      let acc: Expression = ops[0];
-      for (let k = parsed.length - 1; k >= 0; k--) {
-        const s = parsed[k];
-        const range = ce._fn('Range', [s.lo, s.hi, s.step ?? ce.One], {
-          canonical: false,
-        });
-        const fn = ce._fn('Function', [acc, s.index], { canonical: false });
-        acc = ce._fn('Map', [fn, range], { canonical: false });
-      }
-      return acc.canonical;
+      // A malformed iterator keeps the strict posture: the expression stays
+      // inert. The raw tree is canonicalized in a single top-down pass so each
+      // index is bound before the body is canonicalized.
+      return expanded && expanded.canonical;
     },
   },
 
@@ -37595,56 +37470,6 @@ function walkedPrefixCount(xs: Expression, n: number): number | undefined {
   }
   if (incompleteWalkCount() !== before) return undefined;
   return found;
-}
-
-/**
- * The heads a `Table` iterator tuple can wear: the paren spelling
- * `(i, lo, hi)` is a `Tuple` (or one of its arity-named aliases). A set is
- * not an iterator: its elements have no order.
- *
- * An iterator tuple has 2, 3 or 4 operands: `(i, n)` (`i` from 1 to `n`),
- * `(i, lo, hi)` and `(i, lo, hi, step)`. So the 2-tuple alias `Pair` is a
- * head of an iterator, but `Single` is not: a 1-tuple can never be an
- * iterator, and listing it here would only turn a `Single` operand from a
- * clear `Tabulate` type error into a silently inert `Table`.
- *
- * This is a *positional* reinterpretation: it applies only in `Table`'s
- * iterator slot. The operand is held (raw), so its index symbol has not been
- * canonicalized (`i` has not folded to the imaginary unit).
- */
-const TABLE_ITERATOR_SPEC_OPERATORS = new Set(['Tuple', 'Pair', 'Triple']);
-
-/**
- * Whether `expr` is the `Table` iterator over a collection: `Element(i, xs)`
- * or `Element(i, xs, cond)`, with a symbol index (`i in xs`).
- */
-function isElementIterator(expr: Expression | undefined): boolean {
-  return (
-    isFunction(expr, 'Element') &&
-    (expr.nops === 2 || expr.nops === 3) &&
-    isSymbol(expr.op1) &&
-    expr.op1.symbol !== 'Nothing'
-  );
-}
-
-/**
- * The operands of a `Table` iterator spec, or `undefined` when `expr` does
- * not have the shape of a spec. The operand is held (raw), so the paren
- * spelling `(i, lo, hi)` parsed from LaTeX is still a
- * `Delimiter(Sequence(i, lo, hi), "(,)")`: it has not been canonicalized to a
- * `Tuple` yet, and it is read as one here.
- */
-function iteratorSpecOperands(
-  expr: Expression | undefined
-): ReadonlyArray<Expression> | undefined {
-  if (!isFunction(expr)) return undefined;
-  if (TABLE_ITERATOR_SPEC_OPERATORS.has(expr.operator)) return expr.ops;
-  if (expr.operator === 'Delimiter' && isFunction(expr.op1, 'Sequence')) {
-    if (expr.nops === 1) return expr.op1.ops;
-    if (expr.nops === 2 && isString(expr.op2) && expr.op2.string === '(,)')
-      return expr.op1.ops;
-  }
-  return undefined;
 }
 
 /**

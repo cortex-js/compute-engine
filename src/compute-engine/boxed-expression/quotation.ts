@@ -24,7 +24,9 @@ import {
 } from './binding-sites.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { isFunctionSymbolName } from './implicit-variable-rule.js';
+import { expandedTable } from './table-iterators.js';
 import {
+  freeAnonymousSlots,
   functionLiteralParameterName,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
@@ -771,7 +773,10 @@ function isValuePosition(call: Call, i: number): boolean {
     head === 'Loop' ||
     BINDS_NO_NAME.has(head) ||
     isFieldCall(call) ||
-    isCollectionReduction(head, call.nops) ||
+    isCollectionReduction(
+      head,
+      qualified === undefined ? call.nops : call.nops - 1
+    ) ||
     callsItsLiterals(head, call.ops)
   );
 }
@@ -809,6 +814,100 @@ function hasKnownEffect(operand: Expression): boolean {
       return Array.isArray(own) && own.length > 0;
     })
   );
+}
+
+/** The operands of the raw node `node` when it is a call of the library operator
+ * `Table`, also a qualified one. */
+function tableOperands(node: Call): readonly Expression[] | undefined {
+  if (qualifiedName(node) === 'Table') return node.ops.slice(1);
+  return node.operator === 'Table' && isLibraryOperator(node)
+    ? node.ops
+    : undefined;
+}
+
+/** Whether operand `i` of the raw call `call` is evaluated, so that a `Table` in it
+ * can be the expression that it stands for. An operator that inspects its operand
+ * as written, as `IsSame` and `Head` do, and a function with a `hold` parameter
+ * keep the table. */
+function isTablePosition(call: Call, i: number): boolean {
+  if (isQuotedOperand(call.operator, i)) return isFormulaHead(call.operator);
+  const quotation = quotationOperator(call);
+  if (quotation !== undefined) return quotation === 'Evaluate';
+  if (!isLibraryOperator(call) && qualifiedName(call) === undefined) {
+    const def = call.engine.lookupDefinition(call.operator);
+    // A function that holds only some arguments has a handler for their roles.
+    if (isOperatorDef(def) && def.operator.operands !== undefined)
+      return def.operator.operandRoles(call.ops)?.[i] === 'value';
+  }
+  if (tableOperands(call) || declaredBinders(call)) return true;
+  return isValuePosition(call, i);
+}
+
+/**
+ * The operands `ops` of a calculus operator, as written, where each `Table` of the
+ * formula that has an iterator is the expression that it stands for
+ * (`expandedTable()`): `table(k*p, (k, 3))` becomes `tabulate(k => k*p, 3)`, and
+ * `table(k*p, k in xs)` becomes `[k*p for k in xs]`.
+ *
+ * `Table` declares no binding site, so the walks of a formula do not see that an
+ * iterator binds a name. They see it in the literal or in the comprehension: they
+ * read the formula of the caller in the body, and an index that would capture a
+ * name of it gets another name. The canonical form is the same.
+ *
+ * A stage of a pipe that is a table with no slot, `p |> table((k, 1, 3))`, stays as
+ * written: the type of the value of the pipe decides which operand it is.
+ */
+export function withoutTableIterators(ops: Expression[]): Expression[] {
+  if (!ops[0]) return ops;
+  if (
+    !holdsNode(
+      ops[0],
+      (x) => isFunction(x) && !x.isCanonical && !!tableOperands(x)?.[1]
+    )
+  )
+    return ops;
+  const memo = new Map<Expression, Expression>();
+  let depth = 0;
+  const visit = (node: Expression): Expression => {
+    if (!isFunction(node) || node.isCanonical || constructed.has(node))
+      return node;
+    if (depth >= MAX_NESTED_FORMULA_DEPTH) return node;
+    let result = memo.get(node);
+    if (!result) {
+      depth += 1;
+      const isBinder =
+        tableOperands(node) !== undefined ||
+        (!isFormulaHead(node.operator) && declaredBinders(node) !== undefined);
+      result = rebuildRaw(
+        node,
+        node.ops.map((op, i) => {
+          if (!isTablePosition(node, i)) return op;
+          // The clause of an index: its bounds are values.
+          if (isBinder && i > 0 && isFunction(op, 'Element'))
+            return rebuildRaw(
+              op,
+              op.ops.map((x) => expanded(visit(x)))
+            );
+          const x = visit(op);
+          return node.operator === 'Pipe' &&
+            i > 0 &&
+            freeAnonymousSlots(op).size === 0
+            ? x
+            : expanded(x);
+        })
+      );
+      depth -= 1;
+      memo.set(node, result);
+    }
+    return result;
+  };
+  const expanded = (node: Expression): Expression => {
+    if (!isFunction(node) || node.isCanonical) return node;
+    const table = tableOperands(node);
+    return (table?.[1] && expandedTable(table)) || node;
+  };
+  const formula = expanded(visit(ops[0]));
+  return formula === ops[0] ? ops : [formula, ...ops.slice(1)];
 }
 
 /**
@@ -4379,8 +4478,8 @@ export function requestComputedNames(
       return { bound };
     }
     // A lazy operator holds its operands as written, and its canonical form
-    // can bind a name that they read: `Table(Symbol("x{k}"), (k, 1, 2))` is
-    // a comprehension over `k`. The walk goes only into the lazy operators
+    // can bind a name that they read, as that of a `Table` with an iterator does
+    // (`withoutTableIterators()` replaces a valid one). The walk goes only into the lazy operators
     // known to bind no name or to only call their function literals, and into a
     // pipe.
     if (

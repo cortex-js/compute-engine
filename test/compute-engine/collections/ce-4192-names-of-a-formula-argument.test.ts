@@ -1901,6 +1901,137 @@ test('CE-4427: the condition of the index of a list in a calculus operator', () 
   ).toBe('10');
 });
 
+describe('CE-4911: a table with an iterator, in a calculus operator', () => {
+  test('the witness', () => {
+    expect(
+      printed(
+        [
+          'function g(p) { limit(sum(table(k*p, (k, 1, 3))), t, 2) }',
+          'print(g(t))',
+          'print(limit(sum(table(k*t, (k, 1, 3))), t, 2))',
+        ].join('\n')
+      )
+    ).toEqual(['12', '12']);
+  });
+
+  test.each([
+    // The forms of an iterator.
+    ['limit(sum(table(k*p, k in 1..3)), t, 2)', 't', '12'],
+    ['limit(sum(table(k*p, (k, 3))), t, 2)', 't', '12'],
+    ['limit(sum(std::table(k*p, (k, 1, 3))), t, 2)', 't', '12'],
+    ['limit(sum(std::table(k*p, k in 1..3)), t, 2)', 't', '12'],
+    ['limit(sum(table(k*p, (k, 2, 4))), t, 2)', 't', '18'],
+    ['limit(sum(table(k*p, (k, 1, 5, 2))), t, 2)', 't', '18'],
+    // The index does not capture a name of the argument.
+    ['limit(sum(table(k*p, (k, 1, 3))), t, 2)', 'k*t', '12k'],
+    ['limit(sum(table(k*p, k in 1..3)), t, 2)', 'k*t', '12k'],
+    ['limit(sum(table(k*p, (k, 2, 4))), t, 2)', 'k*t', '18k'],
+    ['limit(sum(std::table(k*p, (k, 1, 3))), t, 2)', 'k*t', '12k'],
+    // Several iterators.
+    [
+      'limit(sum(flatten(table(j*k*p, (j, 1, 2), (k, 1, 3)))), t, 2)',
+      'j*k*t',
+      '36j * k',
+    ],
+    [
+      'limit(sum(flatten(table(k*j*p, k in 1..2, j in 1..k))), t, 2)',
+      'k*t',
+      '14k',
+    ],
+    // A bound is read outside the scope of the index, and the index hides a
+    // parameter of the function.
+    ['limit(t*sum(table(p, (p, 1, p))), t, 2)', '3', '12'],
+    ['limit(sum(table(p*t, (p, 1, 3))), t, 2)', '7', '12'],
+    // The other operators.
+    ['limit(table(k*p, (k, 1, 3)), t, 2)', 'k*t', '[2k,4k,6k]'],
+    ['D(sum(table(k*p, (k, 1, 3))), t)', 'k*t', '6k'],
+    ['integrate(sum(table(k*p, (k, 1, 3))), (t, 0, 1))', 'k*t', '3k'],
+    ['solve(sum(table(k*p, (k, 1, 3))) == 12, t)', 't', '[2]'],
+    ['limit(t => sum(table(k*p, (k, 1, 3))), 2)', 't', '12'],
+    ['D(limit(sum(table(k*p*u, (k, 1, 3))), u, 2), t)', 't', '12'],
+    // In another literal, and with a written `evaluate`.
+    [
+      'limit(sum(map(m => sum(table(m*k*p, (k, 1, 3))), [1, 2])), t, 2)',
+      't',
+      '36',
+    ],
+    ['limit(sum(table(k*evaluate(p), (k, 1, 3))), t, 2)', 'k*t', '12k'],
+    ['limit(std::sum(table(k*p, (k, 1, 3))), t, 2)', 'k*t', '12k'],
+    // In the bound of an index.
+    ['limit(t*sum(j, (j, 1, sum(table(k*p, (k, 1, 2))))), t, 2)', '1', '12'],
+    // A stage of a pipe.
+    ['limit(sum(p |> table(k*_, (k, 1, 3))), t, 2)', 'k*t', '12k'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('an evaluate that reads the index of an iterator tuple', () => {
+    const table = 'sum(table(k*evaluate(k*t), (k, 1, 3)))';
+    expect(run(`let k = 5\nlimit(${table}, t, 2)`)).toBe('28');
+    expect(run(`let k = 5\nlet t = 2\n${table}`)).toBe('28');
+  });
+
+  // The type of the value of a pipe decides which operand of the table it is.
+  test.each(['function g(p: integer) { OP }\ng(4)', 'let p = 1 + 3\nOP'])(
+    'a table with no body in a pipe: %s',
+    (program) => {
+      const pipe = 'length(p |> table((k, 1, 3)))';
+      expect(run(program.replace('OP', `limit(t*${pipe}, t, 2)`))).toBe(
+        run(program.replace('OP', `2*${pipe}`))
+      );
+    }
+  );
+
+  test('a table that an operator inspects as written is kept', () => {
+    const same = 'IsSame(table(k, (k, 3)), table(k, (k, 1, 3)))';
+    expect(run(`limit(If(${same}, 1, 2)*t, t, 2)`)).toBe(
+      run(`If(${same}, 1, 2)*2`)
+    );
+  });
+
+  test('a table in the argument of a function with a hold parameter', () => {
+    expect(
+      run(
+        [
+          'function h(e, hold v) { sum(e) }',
+          'function g(p) { limit(h(table(k*p, (k, 3)), x), t, 2) }',
+          'g(t)',
+        ].join('\n')
+      )
+    ).toBe('12');
+  });
+
+  test('a table in the argument of a lazy operator of the host is kept', () => {
+    const ce = new ComputeEngine();
+    const heads: string[] = [];
+    ce.declare('Inspect', {
+      lazy: true,
+      signature: '(any) -> number',
+      operands: () => [],
+      canonical: (ops) => {
+        heads.push(ops[0].operator);
+        return ce.One;
+      },
+    });
+    const table = ['Table', ['Multiply', 'k', 't'], ['Tuple', 'k', 1, 3]];
+    ce.expr(['D', ['Multiply', 't', ['Inspect', table]], 't'] as any);
+    expect(new Set(heads)).toEqual(new Set(['Table']));
+  });
+
+  test('a table in a quotation, or of another definition, is kept', () => {
+    const ce = new ComputeEngine();
+    const table = ['Table', ['Multiply', 'k', 't'], ['Tuple', 'k', 1, 3]];
+    expect(ce.expr(['D', ['Hold', table], 't'] as any).json).toEqual([
+      'D',
+      ['Hold', table],
+      't',
+    ]);
+    expect(
+      run('function Table(a, b) { 5t }\nD(Table(k*t, (k, 1, 3)), t)')
+    ).toBe('5');
+  });
+});
+
 describe('CE-4847: a stage of a pipe that is an operator with a variable', () => {
   test.each([
     ['limit((P |> integrate(_, (t, 0, 1)))*t, t, 2)', '4'],

@@ -1056,6 +1056,15 @@
   `function s(p) { limit((p |> sum)*j, j, 2) }`, `s([j, 2])` is 8 too: the
   argument is read in a pipe with any stage.
 
+- **A calculus operator and `solve` read the argument of the function around them
+  in a `table` with an iterator** (CE-4911). With
+  `function g(p) { limit(sum(table(k*p, (k, 1, 3))), t, 2) }`, `g(t)` was `6t` and
+  is now 12, as with `t` written in place of `p`. The iterator does not capture a
+  name of the argument: `g(k*t)` was `6k * t` and is now `12k`. The same applies to
+  the other forms of an iterator, such as `k in 1..3` and `(k, 3)`, and to a
+  derivative: with `function d(p) { D(sum(table(k*p, (k, 3))), t) }`, `d(t)` was 0
+  and is now 6.
+
 - **Under `N()`, a comparison reads the exact value of an `If` or a `Which` that
   has no final branch** (CE-4725), as under `evaluate()`. With
   `x = (25! - 1)/24!`, which is just below 25, `(If(True, x) < 25).N()` and

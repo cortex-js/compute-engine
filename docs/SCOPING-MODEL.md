@@ -429,8 +429,8 @@ CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a funct
 literal in a written list or tuple), CE-5105 (a member call), CE-5107 (a function of
 the caller in a returned list, or called by its name), CE-5115 (a list argument
 in a series of a list, a condition times a number, an integral of a condition, or a
-block with a local), CE-4911
-(a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
+block with a local), CE-5347
+(a pipe into a `table` that has only its iterators), CE-4909 (a limit of a literal that calls a function of
 its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
 an integral at a list, in a written list or a called function inside another
 operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-5111

@@ -15,6 +15,7 @@ import {
   preserveConstruction,
   openWaitingRequests,
   requestComputedNames,
+  withoutTableIterators,
   readsFormulaName,
   isUnboundPendingScope,
 } from './quotation.js';
@@ -5267,7 +5268,7 @@ function makeCanonicalFunctionCore(
     return isFunctionLiteralParameter(op.valueDefinition ?? local);
   };
   if (head && formula) {
-    const opened = openWaitingRequests(head, formula);
+    const opened = openWaitingRequests(head, withoutTableIterators(formula));
     if (opened !== formula) ops = formula = opened;
   }
   const raw =
