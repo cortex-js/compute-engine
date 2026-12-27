@@ -181,10 +181,19 @@
   `xs * ((1..110) + 1)`, `xs + (1..110) + max(xs)`, `sign(1..110) + xs`, and
   `rs - xs` with `let rs = 1..110`. The opposite difference is also fixed: with
   `let q = xs + 1 + (1..110)` or `let q = 2 * xs * (1..110)`, `print(q)` wrote only
-  the two ends, and now writes every number. Not fixed: a product divided by an
-  integer, as in `let q = xs * (1..110)^2 / 2` (CE-4861), and a sum with a list of
+  the two ends, and now writes every number. Not fixed: a sum with a list of
   fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
   list. To print every number in both, write `print(listFrom(q))`.
+
+- **A structured compiled program prints a long list minus a value, or a product
+  divided by an integer, as the interpreter does** (CE-4861).
+  `let q = (1..110) - 1` followed by `print(q)` did not compile with
+  `structured: true`, and now writes `[0,1,2,3,4,...,105,106,107,108,109]`. The
+  same applies to `let q = xs - (1..110)` with `let xs = listFrom(1..110)`, and to
+  `(1..110) - 1 |> reverse`. With `let q = xs * (1..110)^2 / 2`, `print(q)` wrote
+  all 110 numbers, and now writes only the two ends. The opposite difference is
+  fixed for `let q = xs |> join(_, (1..110) + 1)`: `print(q)` wrote only the two
+  ends, and now writes every number.
 
 - **`simplify()` keeps the list when an identity removes a list operand**
   (CE-5073). With `v` equal to `[1, 2, 3]`, or declared `list<number>` with no

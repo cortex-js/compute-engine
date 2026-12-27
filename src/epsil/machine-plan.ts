@@ -4,7 +4,7 @@ import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { kernelFacts, type KernelShape } from './machine-kernels.js';
 import { machineErrors } from './machine-errors.js';
-import { initializer, machineFacts } from './machine-facts.js';
+import { initializer, isRewrittenAs, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -97,6 +97,9 @@ type Sites = {
   projections: Set<Node>;
   frameReads: Set<Node>;
   checked: Map<Node, Expression>;
+  /** The canonical form of a call when it has another operator: the sum of a
+   * subtraction, and the product of a quotient such as `xs * 3 / 2`. */
+  rewritten: Map<Node, Expression>;
   scalar: Set<Node>;
   chains: Map<Node, { reverse: boolean; broadcast: boolean; eager: boolean }>;
   chainScalars: Set<Node>;
@@ -251,6 +254,13 @@ function checkOperation(
     )
       return checkOperation(node.op1, statement, sites, raw);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
+    else if (
+      raw &&
+      isRewrittenAs(operator(raw), node.operator) &&
+      isLibraryOperator(node) &&
+      !sites.rewritten.has(raw)
+    )
+      sites.rewritten.set(raw, node);
     // A negated equality with pure middle terms canonicalizes to And. With
     // scalar leaves there is no intervening effect or hidden call.
     if (
@@ -606,6 +616,7 @@ export function verifyMachinePlan(
     projections: new Set(),
     frameReads: new Set(),
     checked: new Map(),
+    rewritten: new Map(),
     scalar: new Set(),
     chains: new Map(),
     chainScalars: new Set(),
@@ -1410,6 +1421,7 @@ export function verifyMachinePlan(
     bindings,
     pipes,
     checked: sites.checked,
+    rewritten: sites.rewritten,
     origins: sites.origins,
     layouts,
     methods,

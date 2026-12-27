@@ -1412,6 +1412,112 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4861: the canonical form of a subtraction is a sum, and the one of a
+// quotient can be a product.
+test.each([
+  [
+    `let n = listFrom([(i, i) for i in 1..110])
+let q = n - (1, 2)
+print(q)
+42`,
+    '[(0, -1),(1, 0),(2, 1),(3, 2),(4, 3),...,' +
+      '(105, 104),(106, 105),(107, 106),(108, 107),(109, 108)]',
+  ],
+  [
+    `let n = listFrom([(i, i) for i in 1..110])
+let q = 2 * (n - (1, 2))
+print(q)
+42`,
+    '[(0, -2),(2, 0),(4, 2),(6, 4),(8, 6),...,' +
+      '(210, 208),(212, 210),(214, 212),(216, 214),(218, 216)]',
+  ],
+  [
+    `let q = (1..110) - 1
+print(q)
+42`,
+    '[0,1,2,3,4,...,105,106,107,108,109]',
+  ],
+])(
+  'a variable that holds a subtraction prints its two ends: %#',
+  (source, text) => {
+    expect(printed(source)).toEqual({
+      interpreted: [text],
+      compiled: [text],
+      value: 42,
+    });
+  }
+);
+
+test('a variable that holds a product divided by an integer prints its two ends', () => {
+  // The interpreter keeps the fractions, and the program has doubles.
+  expect(
+    printed(`let xs = listFrom(1..110)
+let q = xs * (1..110)^2 / 2
+print(q)
+42`)
+  ).toEqual({
+    interpreted: [
+      '[1/2,4,27/2,32,125/2,...,595508,1225043/2,629856,1295029/2,665500]',
+    ],
+    compiled: [
+      '[0.5,4,13.5,32,62.5,...,595508,612521.5,629856,647514.5,665500]',
+    ],
+    value: 42,
+  });
+});
+
+test.each<[string, boolean]>([
+  ['xs - (1..110)', true],
+  ['xs - (rs + 1)', false],
+  ['xs - rs * xs', false],
+  ['rs - rs^2', false],
+  ['reverse(xs) - 1', false],
+  ['reverse(rs - 1)', false],
+  ['append(rs, 1) - 1', false],
+  ['[i for i in 1..110] - 1', true],
+  ['take(rs - 1, 50)', false],
+  ['ms - 1', false],
+  ['ds * rs / 2', false],
+  ['ds * rs^2 / 2', false],
+  ['rs * (rs - 1) / 2', false],
+  ['rs * 4 / 2', false],
+  // The value of a pipe has the same canonical form.
+  ['(rs - 1) |> reverse', false],
+  ['(xs - (1..110)) |> reverse', true],
+  ['(xs - reverse(xs)) |> reverse', false],
+  ['(reverse(xs) - xs) |> reverse', true],
+  ['(-xs^2 - rs) |> reverse', false],
+  ['(ms - 1) |> reverse', false],
+  ['(rs - (1..110)^2) |> abs', true],
+  // The canonical form merges the inner sum or product of a piped value.
+  ['(xs - reverse(xs) - 1) |> reverse', false],
+  ['(xs - (reverse(xs) - 1)) |> reverse', false],
+  ['(rs - max(xs) - 1) |> reverse', true],
+  ['(rs + max(xs) + 1) |> reverse', true],
+  ['(rs * max(xs) / 2.0) |> reverse', true],
+  ['(xs + (-(a + b)) - 1) |> reverse', true],
+  ['(-(xs - reverse(xs)) - 1) |> reverse', false],
+  ['(xs - -reverse(xs) - 1) |> reverse', false],
+  ['(-(rs - max(xs)) - 1) |> reverse', true],
+  // A stage with `_` keeps the names in its written arguments.
+  ['xs |> join(_, rs + max(xs))', false],
+  ['xs |> join(_, rs + max(xs) + 1)', false],
+  ['rs |> zip(_, (1..110) - 1)', false],
+  ['rs |> zip(_, xs * 2)', true],
+])(
+  'a variable that holds the subtraction or the quotient %s',
+  (expression, isView) => {
+    const { interpreted, compiled } = printed(
+      long +
+        'let ds = xs * 0.5\nlet rs = 1..110\nlet a = 2\nlet b = 5\n' +
+        'let ms = listFrom([[i, i + 1] for i in 1..110])\n' +
+        `let q = ${expression}\nprint(q)\nprint(${expression})\n42`
+    );
+    expect(interpreted[0].includes('...')).toBe(isView);
+    expect(compiled).toEqual(interpreted);
+  }
+);
+
 // `a * 2` is computed when `a` holds a list, and keeps the name `a` when `a`
 // holds a view. The assignment then lists the result, so the text alternates.
 test.each([

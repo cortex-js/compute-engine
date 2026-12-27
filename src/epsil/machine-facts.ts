@@ -2,6 +2,16 @@ import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operands, operator, symbol } from '../math-json/utils.js';
 import type { EpsilProgramSites } from './program-sites.js';
 
+/** Whether the canonical form of a call of the operator `source` can be a call
+ * of `canonical` with the same value: the sum of a subtraction, or the product
+ * of a quotient such as `xs * 3 / 2`. */
+export function isRewrittenAs(source: string, canonical: string): boolean {
+  return (
+    (source === 'Subtract' && canonical === 'Add') ||
+    (source === 'Divide' && canonical === 'Multiply')
+  );
+}
+
 export function initializer(declaration: Node): Node | undefined {
   const attributes = operands(declaration).at(-1);
   if (attributes === undefined || operator(attributes) !== 'Dictionary') return;

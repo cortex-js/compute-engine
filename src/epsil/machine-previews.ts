@@ -324,6 +324,9 @@ type Plan = {
   facts: MachineFacts;
   bindings: readonly (EpsilSiteBinding & { mutable: boolean })[];
   checked: ReadonlyMap<Node, Expression>;
+  /** The canonical form of a call when it has another operator, such as the sum
+   * of a subtraction. */
+  rewritten: ReadonlyMap<Node, Expression>;
   origins: ReadonlyMap<readonly number[], Node>;
   layouts: ReadonlyMap<string, { fields: readonly string[] }>;
   /** The functions of the protocols of the program, by name. */
@@ -353,6 +356,7 @@ export function planPreviews({
   facts,
   bindings,
   checked,
+  rewritten,
   origins,
   layouts,
   methods,
@@ -403,12 +407,21 @@ export function planPreviews({
     }[]
   >();
 
+  /** The canonical form that the checks of the program recorded for a call. A
+   * subtraction or a quotient of an `if` has none, because the plan of a sum
+   * does not know which branch gives a view (CE-5351). */
+  function recordedForm(n: Node): Expression | undefined {
+    const form = checked.get(n) ?? pipes.held.get(n) ?? rewritten.get(n);
+    if (form && form.operator !== operator(n) && hasBranch(n)) return;
+    return form;
+  }
+
   function boxed(n: Node): Expression | undefined {
     n = pipes.pipedValue(n);
-    const own = checked.get(n) ?? pipes.held.get(n);
+    const own = recordedForm(n);
     if (own) return own;
     const parent = parents.get(n);
-    const call = parent && (checked.get(parent) ?? pipes.held.get(parent));
+    const call = parent && recordedForm(parent);
     if (!call || !('ops' in call)) return;
     return (call.ops as readonly Expression[]).find(
       (x) => x.sourceOffsets && origins.get(x.sourceOffsets) === n
@@ -1492,7 +1505,7 @@ export function planPreviews({
       ['Add', 'Multiply'].includes(node.operator)
     )
       return node.ops.some(isComputedCall);
-    // A subtraction has no expression of its own (`boxed()`).
+    // `boxed()` finds no expression for a sum that an outer sum merges.
     return terms.some(({ node, negated }) => {
       if (isWrittenNumber(node)) return false;
       const x = boxed(node);
@@ -1918,6 +1931,14 @@ export function planPreviews({
 
   function isArithmetic(n: Node): boolean {
     return isLibrary(n) && mathHeads.has(operator(n));
+  }
+
+  /** Whether `n` is an `if` or a `match`, or arithmetic on one. */
+  function hasBranch(n: Node): boolean {
+    return (
+      branchesOf(n).length > 0 ||
+      (isArithmetic(n) && operands(n).some(hasBranch))
+    );
   }
 
   /** Whether an operand is known to be a list that only its evaluation gives:
@@ -2559,7 +2580,23 @@ export function planPreviews({
         : head === 'Map'
           ? [...rest, input]
           : [input, ...rest];
-    return library(n, head, args, env);
+    const views = library(n, head, args, env);
+    // The interpreter holds the written arguments of a stage with `_`. An
+    // assignment lists the view when one of them holds lazy arithmetic.
+    const keepsWritten =
+      hole >= 0 && rest.some((x) => holdsLazyArithmetic(x, env));
+    return keepsWritten && views?.[0]?.reads === false
+      ? [{ ...views[0], reads: true }, ...views.slice(1)]
+      : views;
+  }
+
+  /** Whether `n` is arithmetic that gives a view, or a view of it. */
+  function holdsLazyArithmetic(n: Node, env: Environment): boolean {
+    if (isScalarValue(n)) return false;
+    if (isArithmetic(n)) return !isFull(valueOf(n, env));
+    return (
+      isWrittenView(n) && operands(n).some((x) => holdsLazyArithmetic(x, env))
+    );
   }
 
   /** The value of a pipe whose stage is a function that a name or a field

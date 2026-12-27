@@ -287,11 +287,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `let q = xs * 1 % 7`, and for `let q = xs / 2 % 7`, where the elements of
   `xs / 2` are exact fractions, with `xs` a list of more than 100 integers:
   `print(q)` prints only the two ends, and the interpreter prints every element.
+  With `let r = 1..110`, `let q = r - 0` and `let q = r / 1` have the first
+  difference.
 - structured Epsil program (plausible?): with `let xs = listFrom(1..110)` and
   `let q = xs / 3 + (1..110)`, `print(q)` prints only the two ends, and the
   interpreter, which keeps the exact fractions of `xs / 3` in a view that reads
   `xs`, prints every element. The same applies to `sqrt(xs) + (1..110)`. The
-  opposite difference exists for `let q = xs^2 / 2 + rs` with `let rs = 1..110`.
+  opposite difference exists for `let q = xs^2 / 2 + rs` with `let rs = 1..110`,
+  and for `let q = rs - pi`.
   `print(listFrom(q))` prints every element in both.
 - structured Epsil program (crafted): with a list `ds` of more than 100 decimal
   numbers and `function f(v) { let w = append(v * 2, 1); w * 2 }`,
