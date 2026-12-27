@@ -8,6 +8,10 @@ return. Both prototypes fixed the primary examples and broke a rule
 match. Earlier binding added machinery and missed three transfers.
 Neither patch is suitable for production.
 
+The [design questions for the board](#design-questions-for-the-board)
+separate the parts that can proceed independently. The issue files
+record which parts the board has approved.
+
 **Initial hypothesis. Preserve the binding of a read when its lexical scope is
 known, even when the enclosing operation still needs raw syntax.** Start
 with delayed transformer operands crossing a call. Reuse the engine's
@@ -825,3 +829,26 @@ Keep rule subjects separate from replacements and from ordinary formula
 operands. Reopen a structural trial when it can preserve a match and
 remove an existing recovery decision across two boundaries. No language
 change is required for this recommendation.
+
+## Design questions for the board
+
+**Proposed scope after the trials, 27 December.** Keep the call rules.
+Review the following changes independently. For each, name the first
+operation that loses the read, what must survive that operation and who
+eventually reads it. Prefer an existing binding or a change to one walk
+when that suffices. A change in one row need not fix the other rows.
+
+| Where to intervene | Proposed design and test of its limits |
+| --- | --- |
+| Wrapped formulas (CE-5221, CE-5223) | Let the formula walk distinguish an untouched quotation from a handled escape. Identify the callable head, coefficient reads and the written variable by position before either substitution walk runs. Compare a wrapped derivative with its bare form, and degree with resultant. A parameter named x must leave the written x intact. Check two calls of the same factory, a shadowed operator and an active escape. |
+| Argument transfer and return (CE-5249, CE-5251) | Preserve each read before mixing caller and body syntax. Trace the [mixed return](#can-the-return-repair-stand-alone) before widening the return walk. Keep program reads live, preserve the local 7 and postpone evaluation of the arm. A rule target must still match before an unmatched name reads its value. |
+| Held calls (CE-5253) | Trace the first asynchronous demand and compare it with forcing the synchronous result. Give a permitted read the caller's binding at that boundary. Keep the error for a prohibited read of a caller local. Eager binding lost that error. |
+| Rule construction (CE-5255) | Preserve the rule creator's free reads and callable heads while leaving the written variable, pattern and match slots intact. Compare a closed replacement with one that needs a wildcard. Evaluating the replacement at construction would run code even on a failed match. |
+| A callback that writes (CE-5259) | Keep the creator's writable binding until the callback runs. Supply the matched part separately. Compare a write with a free name that could be captured by the callback. A snapshot can supply a number but cannot identify a destination. Check sequence wildcards and callback arity before introducing a function over the match. |
+
+For changes to shared walks, retain the [paired rule targets](../OPERAND-EVALUATION-MODEL.md#delayed-operands),
+the delayed derivative giving 27 and the [quotation and activation controls](#independent-checks-reserved-before-choosing-the-design).
+Run the relevant comparisons immediately and after delay on both routes.
+Distinguish a pre-existing miss in a different row from a regression.
+For example, the named function and renaming problems in CE-5185 and
+CE-5301 can be addressed independently under the existing call rules.

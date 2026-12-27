@@ -5,10 +5,19 @@ and [assumption audit](2026-12-26-assumption-audit.md)
 
 **Keep the existing binding architecture.** Both wider trials changed
 what a rule matches. The narrow trial fixes a bare return but fails when
-one branch reads both a local and a caller formula. Keep automatic
-batches paused during integration. After validation, ordinary issue
-selection is appropriate for independent defects. Keep the A1 comparisons
-together for a future repair.
+one branch reads both a local and a caller formula.
+
+**For batch workers.** Start with the [current issue and its state](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner).
+Use the [inventory](2026-12-26-backlog-architecture-review.md#appendix-complete-pool-at-the-snapshot)
+to find a group, then use the comparisons below to choose a control.
+The inventory predates the fixes. Newer issues can share a comparison
+even when their number is absent. A shared source file alone does not
+make two issues depend on the same decision.
+
+For delayed operands see the [separate binding proposals](2026-12-26-binding-and-scoping.md#design-questions-for-the-board).
+For a generated chain-rule product see the [late assignment test](2026-12-26-shape-specialization.md#a-derivative-needs-a-cellwise-product).
+The proposals describe what the board needs to assess. Only the issue
+records determine which work is eligible.
 
 The inventory names 182 cases at `208da385c`. At `0886908b6`, 163 of
 those files remained. Of the 19 removed, ten were the earlier display
@@ -92,7 +101,8 @@ stored before assignment. Prefer comparing an internal representation
 with a deferred derivative before extending the public HadamardProduct
 operator to scalars and ragged lists. Requiring a matrix declaration
 works for known inputs but would change the validity of ordinary untyped
-calls. No such restriction was introduced. Keep CE-5321 open.
+calls. No such restriction was introduced. CE-5321 needs a design
+that covers the stored derivative.
 
 **The approved loop decision** in `95ae0d1e0` distinguishes a completed empty walk from
 an unresolved domain. In CE-5087 the interpreter used to report zero

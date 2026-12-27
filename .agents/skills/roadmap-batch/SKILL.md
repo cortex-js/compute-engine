@@ -13,6 +13,7 @@ first run in a session. The decisions of the board are not part of this skill:
 the user answers them in the issues web app or with
 `node scripts/issues.mjs board`, and an item that waits for the board
 (`needs-review`, `needs-decision`, `needs-design`) is not in the backlog.
+For architecture reviews, follow [the issue workflow](../../../docs/ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner).
 
 Arguments (all optional): a number, the size of the batch (default 12); a list
 of ids (`CE-1,CE-2`) to run exactly those.
@@ -158,7 +159,8 @@ Read `<out>/summary.md` and each `<out>/<id>.report.md`. Then:
   1. a table: item or run of the suite, result, minutes, the API-price
      equivalent (the sessions run on the user's subscription; the amount is what
      the tokens would cost at API list prices, not a charge);
-  2. the items that now wait for the board (`needs-decision`), with their `ask`
+  2. the items that now wait for the board (`needs-decision`, `needs-design`
+     or `needs-review`), with their state and `ask`
      line each;
   3. the issue files that the sessions added, and what is still open in a partly
      done item;

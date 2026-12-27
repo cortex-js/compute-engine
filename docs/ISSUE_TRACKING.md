@@ -376,6 +376,32 @@ item with `needs-review`, and any item while a confirmed P0 is open), and
 deletes the file (or sets `fixed` for a Tycho issue) in the commit that fixes
 it.
 
+### Architecture reviews and the batch runner
+
+The issue file controls eligibility. `node scripts/issues.mjs board` lists
+the questions and `node scripts/issues.mjs backlog --json` supplies a fresh
+queue. A plan, a related issue or an entry in an old queue cannot claim
+an item. The worker runs `start` against the current file even when the
+runner used a saved queue. An unflagged `investigate` item can still be
+selected for investigation.
+
+When a comparison changes how an issue should be fixed, link the relevant
+section from the issue. Include the example that rules out the tempting
+fix and the control that must keep working. For example, see the
+[family comparisons](plans/2026-12-27-family-dispositions.md). Keep
+independent issues eligible even when they touch the same function.
+
+- Use `needs-decision` when the answer depends on a choice of behavior.
+- Use `needs-design` when implementation depends on board approval of a
+  design. State what the design must preserve and link the proposal in
+  `docs/plans/` when available. A shared proposal can have separately
+  reviewable parts.
+
+Give each affected issue its own `ask`. After approving a design, the
+board records the choice, sets the approved issues to `open` and clears
+their `ask`. The web app's **Record decision** action reopens only
+`needs-decision` automatically. Refresh the queue after review.
+
 ## Releases
 
 `node scripts/issues.mjs release <version>` counts the items with that
