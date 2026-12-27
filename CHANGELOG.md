@@ -150,6 +150,11 @@
 
 ### Performance
 
+- **A limit at infinity of a difference with an arctangent is found faster.** A
+  sum whose terms do not change is no longer compared term by term, and a growth
+  comparison that failed is not run again with the same nesting. The value does
+  not change: `Limit(2x(π/2 − arctan(3x)), x → ∞)` is `2/3`.
+
 - **A recursive function that makes the same call to itself twice runs the call
   once, also when an argument is a list or holds a symbol with no value**
   (CE-4166). With
@@ -164,6 +169,24 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **A limit at infinity of a product with a factor that tends to 0 is no longer
+  wrong.** A negative power of a base that tends to 0 was ranked as bounded, and
+  a series product with a term that cancels in the computed window claimed more
+  terms than it had. `x(π/2 − arctan x)²` and `x·ln(1+2/x)²` gave `+∞` and are
+  `0`; `x²·tan(1/x)²` gave `+∞` and is `1`;
+  `x⁴(sin(1/x) − 1/x)·ln(1+2/x) − 1` gave `−1` and is `−4/3`. Some limits where
+  such a base has no series in `1/x`, as `x(π/2 − arctan(ln x))²`, are now left
+  unevaluated: they rested on the same guess that gave the wrong values.
+
+- **The limit at infinity of `x*(pi/2 - arctan(x))` is `1` again.** `arctan` has
+  no series about an infinite argument, so the difference with its end value was
+  left unevaluated. It is now read as `arctan(1/x)`, as are
+  `x^2*(pi/2 - arctan(x^2))` and the same forms at `-oo`.
+
+- **The limit at infinity of `arctan(x)^x` is `+oo` again.** A power whose base
+  is real with a positive limit, such as `arctan(x)` or `2 + tanh(x)`, now has a
+  limit when the exponent contains the variable.
 
 - **A second derivative and a Jacobian matrix in an `if` that is decided after the
   call have the value of the decided `if`** (CE-4797). With
