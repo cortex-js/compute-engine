@@ -2526,6 +2526,9 @@ export function laurentData(
  * `undefined`. `p` is a fraction for a Puiseux series (`1/2` for `√x + x`).
  * The window is widened only when every complete coefficient is proved 0, not
  * when there is no series.
+ *
+ * `undefined` for a step, `|·|` or a branch cut at `x0`: the series reads it at
+ * the point itself, which need not be its value beside the point.
  */
 export function leadingTermAbove(
   f: Expression,
@@ -2533,6 +2536,7 @@ export function leadingTermAbove(
   x0: Expression,
   ce: ComputeEngine
 ): { p: number; c: Expression } | undefined {
+  if (!isSmoothAt(f, x, x0) || crossesCutAt(f, x, x0)) return undefined;
   for (let W = 3; W <= 18; W = 2 * W + 2) {
     const L = expandLaurent(f, x, x0, ce, W);
     if (!L) return undefined;

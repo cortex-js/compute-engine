@@ -4165,8 +4165,8 @@ function logMagnitudeCompare(
     key !== undefined &&
     (growthFailures!.get(key) ?? Infinity) <= growthNesting
   ) {
-    // A remembered failure still costs a comparison, so that the search does
-    // not run further than it did without the memory.
+    // A remembered failure still costs a comparison, to limit how much further
+    // the search runs than it did without the memory.
     if (growthBudget !== undefined && growthBudget.left > 0)
       growthBudget.left -= 1;
     return undefined;
@@ -5210,19 +5210,28 @@ function constantTermAtInfinity(
  * its limit. `arctan` has no series about an infinite argument, and `1/v`
  * tends to 0, where it has one: `x·(π/2 − arctan x)` becomes
  * `x·arctan(1/x)`, which tends to 1.
+ *
+ * Also `|v|` replaced by `v` or `−v` where `eventualSignAtInf()` proves the
+ * sign of `v`: the series engines read `|·|` at the point itself, so
+ * `leadingTermAbove()` declines a series that keeps one.
  */
 function reflectArctanAtInfinity(
   e: Expression,
   x: string,
   ce: ComputeEngine
 ): Expression {
-  if (!isFunction(e) || !e.has(x) || !e.has('Arctan')) return e;
+  if (!isFunction(e) || !e.has(x) || !(e.has('Arctan') || e.has('Abs')))
+    return e;
   // The variable of a binder is not the variable of the limit.
   if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
   const ops = e.ops.map((op) => reflectArctanAtInfinity(op, x, ce));
   const f = ops.every((op, i) => op === e.ops[i])
     ? e
     : ce.function(e.operator, ops);
+  if (f.operator === 'Abs') {
+    const sign = eventualSignAtInf(o1(f), x, ce);
+    return sign === 0 ? f : sign > 0 ? o1(f) : o1(f).neg();
+  }
   if (f.operator !== 'Arctan' || ops.length !== 1) return f;
   const v = o1(e);
   // `√x` is not real for every real `x`, but it is for large `x`.

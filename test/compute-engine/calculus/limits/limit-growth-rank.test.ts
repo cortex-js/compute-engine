@@ -81,6 +81,26 @@ describe('a factor that tends to 0 as a power', () => {
   });
 });
 
+describe('a step or a kink at the limit point', () => {
+  const u = div(1, 'x');
+  const twice = times(2, pow('x', 2));
+
+  // The series reads a step at the point itself, so it gives no value.
+  test('a step is not decided', () => {
+    expect(limitOf(minus('x', times(pow('x', 2), ['Ceil', u])))).toMatch(
+      /^lim/
+    );
+  });
+
+  // `|·|` with a sign that is proved for large x is dropped instead.
+  test.each([
+    [minus('x', times(twice, ['Abs', sin(u)])), '-oo'],
+    [times(pow('x', 2), pow(add(u, ['Abs', sin(u)]), 2)), '4'],
+  ])('%j tends to %s', (body, expected) => {
+    expect(limitOf(body)).toBe(expected);
+  });
+});
+
 describe('a series product with an operand that is 0 in the window', () => {
   const sinDiff = minus(sin('x'), 'x');
   const cosDiff = minus(['Cos', 'x'], 1);
@@ -95,11 +115,14 @@ describe('a series product with an operand that is 0 in the window', () => {
     [add(times(cosDiff, csc), 'x'), 1, '1/2'],
   ])('%j starts at (x^%i) times %s or is not known', (body, v, lead) => {
     const f = ce.expr(body as any);
+    let known = 0;
     for (const w of [1, 2, 3, 4, 6]) {
       const L = series.laurentData(f, 'x', ce.Zero, ce, w);
       if (L === null) continue;
+      known += 1;
       expect([w, L.v, L.coeff(L.v).toString()]).toEqual([w, v, lead]);
     }
+    expect(known).toBeGreaterThan(0);
   });
 });
 
