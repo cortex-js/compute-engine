@@ -7,6 +7,8 @@ the whole-name input rule for direct replacement and known rule stages.
 Both result representations failed the rollback criteria below. The
 remaining changes to results, storage and explicit opening are proposals.
 The examples marked “today” record the baseline before the trial.
+The [unbound construction experiment](#unbound-construction-experiment)
+tests a third approach on the committed whole-name implementation.
 
 **Store the answer, and run a computation only where the program asks
 to run it.** A mathematical expression can be a finished answer even
@@ -620,3 +622,183 @@ to build a factor from the original variable and domain, and for a
 producer to distinguish a completed coordinate from a pending read.
 Require the factoring, local coefficient and open shape controls
 before broadening the producer set.
+
+## Unbound construction experiment
+
+27 December 2026, `b3e48e3a0`. Investigation only. The changes below ran
+in individual Node processes. They did not change the checkout's engine.
+
+**Use unbound mathematical names. Keep the decision to run code separate.**
+A letter in a finished polynomial has a mathematical identity and possibly
+a domain. It has no path to a program variable. A binder can introduce a
+coordinate. A program read can supply an operand. An explicit request can
+interpret a free letter in the requesting scope. None of those operations
+requires putting a program binding back on the stored letter.
+
+This solves a real problem with the previous representation. A factor
+created from the string `"k"` can have the right identity from birth, even
+in an algorithm that never saw the original occurrence. But where a name
+resolves and whether a call runs are independent. A library-only scope
+still knows how to execute `Random()`.
+
+### Reproduce the decisive comparison
+
+Run this JavaScript with `node --require tsx/cjs` from the repo root.
+The experiment makes a sibling of the global scope with the system
+library as parent. It uses the same engine, operators and arithmetic.
+The private scope here is deliberately just a probe.
+
+```js
+const { ComputeEngine } = require('./src/compute-engine')
+const { factorExpression } = require('./src/compute-engine/boxed-expression/factor')
+const { reduceTransformerOperand } = require('./src/compute-engine/boxed-expression/utils')
+const ce = new ComputeEngine()
+const system = ce._evalContextStack[0].lexicalScope
+const home = { parent: system, bindings: new (system.bindings.constructor)() }
+const math = f => ce._inScope(home, f)
+ce.assign('k', 7)
+const p = math(() => ce.box(['Add', 'k', 1]))
+ce.assign('p', p)
+for (const a of ['p', ['Add', 'p', 'k'], 'k']) {
+  const input = ce.box(['Subtract', ['Power', a, 2], 1])
+  const arg = reduceTransformerOperand(input)
+  const q = math(() => factorExpression(arg))
+  console.log(q.evaluate().toString(), ce.rebind(q).evaluate().toString())
+}
+```
+
+| Operand a in a²−1 | Stored result on a read | Explicitly rebound |
+| --- | --- | --- |
+| p | k(k+2) | 63 |
+| p+k | (k+7)(k+9) | 224 |
+| k | 48 | 48 |
+
+Remove the scope change around `factorExpression` and the first
+factorization still prints k(k+2) but reads as 63. Alternating the
+two contexts on the same prepared input repeated the difference.
+Move the switch out around the whole handler and p itself becomes a
+letter, giving (p−1)(p+1). Wrapping an already bound child also fails.
+With program x = 5, boxing x+1 first and then constructing twice that
+expression in the sibling still gave 12. A scope controls **new**
+occurrences.
+
+The useful boundary is after the program has supplied its operands and
+before mathematics constructs new variables. This is an existing seam
+between [operand preparation](../../src/compute-engine/boxed-expression/utils.ts)
+and [factoring](../../src/compute-engine/boxed-expression/factor.ts).
+It is not a switch for the duration of a user call.
+
+### Transfer to real programs
+
+I changed the following paths in memory during module loading and
+overrode handlers on fresh engines. I ran Epsil in interpret mode through
+both `executeEpsil` and `executeEpsilAsync`. Both routes agreed on the
+rows below, including the failures.
+
+1. Keep target requests, provider reads and predicate preparation in
+   program scope. In `replaceAllSteps` canonicalize the prepared target
+   and rule sides and construct the matched result in the sibling.
+   Return the result without the final evaluation. Treat the second slot
+   of Rule as syntax during scope closing. This last change matters
+   independently. Without it the stored template below gave 8 instead
+   of k+1. The experiment did not isolate callbacks inside the matcher.
+2. Run only the one-argument factoring algorithm in the sibling after
+   `reduceTransformerOperand`. The probe bypassed normal error and
+   tensor handling. Keep both checks in any implementation.
+3. In [rebindEscapingBinderResult](../../src/compute-engine/library/calculus-formulas.ts)
+   retain point substitution and the binder walk. For a non-point result
+   create the escaping coordinate in the sibling. Also try this for
+   coefficients with assigned nonconstant definitions outside an
+   activation. Preserve locals and pending declarations. Changing a
+   letter's home alone must not trigger the final numerical fold.
+4. For ordinary `Evaluate`, obtain the operand then use `ce.rebind` and
+   evaluate in the requesting context. Remove the canonical shortcuts
+   that erase nested requests and `N(Evaluate(...))`. Keep insertion
+   inside quotation separate. This deliberately broad rebind is an
+   oracle for scalar examples only.
+
+| Program or control | Observed in the narrow experiment |
+| --- | --- |
+| `let k=7`, `let p=replaceAll(k+y,Rule(y,3))`, then `k=100` | `[p,p+1,evaluate(p)]` gave [k+3,k+4,103]. |
+| `let x=5`, `let p=D(x^3,x)`, `let q=factor(p-3)` | `[p,p+x,q,D(p,x),evaluate(p)]` gave [3x²,3x²+5,3(x−1)(x+1),6x,75]. After x = 10 the derivative still read as 3x² and opened to 300. |
+| Same p, `function g(x){evaluate(p)}` | `[g(3),g(2)]` gave [27,12]. `(x=>p+x)(1)` gave 3x²+1. |
+| x = 5, `let p=D(x^2,x)` | `[N(p),N(evaluate(p)),evaluate(N(p))]` gave [2x,10,10]. Before removing the shortcut the second element was 2x. |
+| x = 5, `let y=replaceAll(x+1,Rule(z,3))`, `let r=replaceAll(y+1,Rule(z,3))` | `[r,evaluate(r),evaluate(evaluate(r))]` gave [y+1,x+2,7]. Collapsing nested requests gave x+2 twice. |
+| `let k=2`, `let r=Rule(q,k+1)`, then `k=9` | Replacing q gave k+1 and opening gave 10. |
+| `let x=9`, `function g(x){If(u>0,replaceAll(x^2+y,Rule(y,3)),0)}`, `g(5)`, then u = 1 | x²+3 on resumed demand. This changes the CE-5251 expectation. It does not establish general closure correctness. |
+| `function f(p){D(2*p,x)}`, `f(x^2)` | 4x. Moving the entire D handler to the sibling gave 0. |
+| `function g(x,e){D(x*e,x)}`, `g(3,If(u>0,Simplify(x^2),0))`, then u = 1 | 27. Moving the derivation alone gave 2x·x+9. Rebinding the entire answer left a pending If. |
+| `let r=3`, `function h(){D(r^2,r)}`, `[D(k*s^2,s)*h() for r in 1..1,k in 2..2]` | [8rs] (CE-4357). Rebinding the entire answer lost k's value and gave [4krs]. |
+| CE-4761 in `collections-and-points.test.ts`, W declared `list<number>`, D of W+x², later W = [5,6] | Returning every coefficient as a letter gave scalar 2x and second derivative 2. Preserving the pending declaration gave [2x,2x] and [2,2]. The scalar-or-list coefficient u also followed 3 and then [3,4] correctly. |
+
+### What remains unsolved
+
+- **Execution.** An unknown program `tick()` survived a miss and two
+  explicit demands ran it once each. A system `Random()` ran on ordinary
+  reads. A miss on cos(0) yielded 1. With
+  `Rule(q,evaluate(bump()))` the miss correctly ran nothing but the hit
+  could return the unevaluated request with zero calls. A scope cannot
+  identify an executable request in an otherwise inert tree. Process
+  requests at their owning template sites, never by scanning the
+  substituted result. Keep arbitrary executable residuals out of a first
+  scalar implementation. Do not silently fall back to executing them.
+- **Facts and identity.** Two k occurrences from the same sibling compared
+  equal. Another sibling's k and the program's k each compared unequal.
+  A later program declaration of real y left the mathematical y typed
+  unknown. With a program assumption z > 0, a previously constructed
+  |z| evaluated to z outside the sibling and stayed |z| inside it.
+  [inScope](../../src/compute-engine/engine-scope.ts) copies assumptions.
+  Assigning z inside the sibling also changed an old z+1. A writable
+  scope is unsuitable as a permanent identity. Require a read-only
+  mathematical namespace per engine with explicit domain and assumption
+  identity. Do not equate a same-spelled program read with that letter.
+- **Completion.** In the trial a mutable a = 5 in `D(a*x^2,x)` left
+  2ax, a constant a gave 10x, and a local j = 7 gave 14x. The trial
+  guessed from definition state. It cannot tell a declared mathematical
+  unknown from a program awaiting initialization. Decide this from
+  the operand role and declaration at preparation. Preserve shape
+  dependencies even when a coefficient cancels. Ordinary forward
+  references remain outside this trial.
+- **Transport.** A thousand host reads of the stored derivative entered
+  the sibling zero times. A lazy map over 1 to infinity supplied z+2 and
+  z+3. This does not measure retained heap or establish constant-time
+  reads. An async continuation after `await` was already back outside
+  `_inScope`. Pass the factory explicitly or re-enter for synchronous
+  construction blocks. Never leave a scope pushed across suspension.
+- **Opening and compilation.** [rebind](../../src/compute-engine/boxed-expression/box.ts)
+  uses a shared MathJSON intermediate. Applied indiscriminately it can
+  reinterpret closures and pending work. In a separate host probe with
+  x declared real, compiling the sibling's 3x² succeeded and returned 27
+  for x = 3 without an explicit opening. Compilation needs a deliberate
+  input contract before this representation becomes public. A finite
+  numeric answer is wrong when a symbolic return was requested.
+
+### Decision and next gate
+
+Prefer **one mathematical construction path using existing boxed
+expressions**. Local repairs to the factoring constructors would help
+that algorithm alone. An isolated second engine would separate facts
+but require translation at every boundary. Explicit Hold protects
+syntax but cannot participate in ordinary algebra. The strongest case
+against a shared mathematical namespace is that every consumer must
+respect its identity, including assumptions, optimizers and compilation.
+The sibling experiment proves those consumers do not all do so today.
+
+First test a read-only factory on prepared scalar polynomials with no
+program calls. Make explicit opening substitute formal free sites only.
+Keep the ordinary number path unchanged. Compare the factory with
+passing the original variables to the same factor constructors. Reject
+either design if it needs per-consumer repair after serialization,
+loses a coordinate or depends on a program assumption accidentally.
+Only after those checks attempt a producer change. Replace the
+outward rebind for a completed coordinate at its original escape site,
+instead of rebinding twice as this probe did. Retain point substitution,
+shape dependencies, predicate environments and pending work. Do not
+remove closure machinery on the strength of the scalar results.
+
+One language choice remains especially important. I recommend permitting
+exact mathematical reductions such as cos(0) → 1 on finished values,
+while requiring explicit demand for any effect or program lookup.
+If every surviving call must remain structurally unchanged, even cos(0),
+a separate inert call representation or quotation boundary is necessary.
+No change to that contract is implied by these measurements.
