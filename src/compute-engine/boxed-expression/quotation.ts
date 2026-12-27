@@ -1582,6 +1582,7 @@ export function rewriteQuotedOperand(
   const head = quotationHeadAt(expr, index);
   if (!head) return undefined;
   if (constructed.has(expr)) return operand;
+  if (head === 'ReplaceAll' && isSymbol(operand)) return rewriteValue(operand);
   if (isFormulaHead(head)) {
     const qualified = expr.operator === 'Apply';
     // In an already prepared formula a splice can have inserted

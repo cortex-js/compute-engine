@@ -67,7 +67,6 @@ function checkVanishes(
   samples: list,
   tol = 1e-12,
 ) any {
-  // `evaluate`: a bare parameter in `replaceAll` is the name itself.
   let worst =
     max([abs(N(replaceAll(evaluate(difference), rules))) for rules in samples])
   if isTrue(worst <= tol) {

@@ -69,7 +69,8 @@ that evaluates to an error value also raises a diagnostic, so nothing vanishes
 silently.
 
 To replace in the value of a variable, use
-`replaceAll(Evaluate(expr), Rule(x, 3))`. See
+`replaceAll(expr, Rule(x, 3))`. For a compound target, use
+`evaluate` to compute it before matching. See
 [explicit evaluation](/epsil/evaluation/#asking-for-a-value-explicitly).
 
 ### `==` vs `===` (Wolfram's `SameQ`) {#equality-vs-sameq}

@@ -381,8 +381,9 @@ describe('ReplaceAll with an operand held in a variable', () => {
     expect(value('function h(a) { a }; replaceAll(h, Rule(h, k))')).toBe('k');
   });
 
-  test('a variable that holds a number is matched by name', () => {
-    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('5');
+  test('a variable that holds a number supplies that number', () => {
+    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('2');
+    expect(value('let x = 2; replaceAll(x, Rule(2, 5))')).toBe('5');
     expect(value('let x = 2; replaceAll(Evaluate(x), Rule(x, 5))')).toBe('2');
   });
 });

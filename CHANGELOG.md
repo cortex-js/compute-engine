@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **`ReplaceAll` reads a whole name before matching**, as a rule stage does.
+  With `let e = x^2`, `replaceAll(e, Rule(x, 3))` gives 9. To match the
+  name itself, write `replaceAll(ReleaseHold(Hold(e)), Rule(e, 3))`.
+  Compound targets and patterns keep their written names.
+
 - **An integral with a list bound and no closed form is a list of integrals.**
   `\int_0^{[1,2]} x^x\,dx` was one integral with the bound `[1,2]` and is now
   `[∫₀¹ xˣ dx, ∫₀² xˣ dx]`. `evaluate()` computes one exact integral for each

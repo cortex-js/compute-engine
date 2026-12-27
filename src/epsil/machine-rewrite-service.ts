@@ -77,10 +77,6 @@ export function expressionService(
       const target = input(x);
       const keys = target.symbols.filter((k) => Object.hasOwn(env, k));
       if (!keys.length) return run(h, x, ...args);
-      if (h === 'ReplaceAll' && isSymbol(target)) {
-        const v = run(h, x, ...args);
-        return isSymbol(input(v), target.symbol) ? env[target.symbol]() : v;
-      }
       return scope(() => {
         for (const k of keys) {
           const value = env[k]();

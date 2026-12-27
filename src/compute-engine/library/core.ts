@@ -1589,17 +1589,17 @@ function knownRuleStage(
   );
 }
 
-// ReplaceAll owns quotation, effects and traversal. Only a name or a
-// preceding pipe requests a value before matching.
+// A preceding pipe supplies its result. ReplaceAll handles a whole name
+// the same way in direct calls and in a rule stage.
 function ruleStageCall(
   ce: ComputeEngine,
   input: Expression,
   provider: Expression
 ): Expression {
   const target =
-    isSymbol(input) || isFunction(input, 'Pipe')
+    isFunction(input, 'Pipe')
       ? libraryFunction<Expression>(ce, 'Evaluate', [input])
-      : input;
+      : replacementTarget(input);
   return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
@@ -14563,7 +14563,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'matrix factor keeps the order of its factors, so it is replaced whole',
         'only.',
         '',
-        'Match the target as written, then evaluate the result. With',
+        'A single name supplies its value. Match a compound target as',
+        'written, then evaluate the result. With',
         '`let k = [h^2, 3h]`, `ReplaceAll(k[2], Rule(h, 2))` gives `3h`.',
         'Use `ReplaceAll(Evaluate(k[2]), Rule(h, 2))` to match the value',
         'of the element and get `6`. Inside the target and the pattern,',
@@ -14571,8 +14572,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'before matching. A variable or computation can supply',
         'a rule or a finite collection of rules.',
       ],
-      // Hold the arguments: the target must not evaluate before substitution,
-      // and the rules carry raw `To`/`Rule` forms.
+      // Preserve the distinction between k and k+0 until preparation.
       lazy: true,
       keywords: ['substitute', 'substitution'],
       // The rule parameter names its type so that a piped target takes the
@@ -14603,13 +14603,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, options) => {
         if (ops.length < 2) return undefined;
-        const target = prepareQuotation(ops[0], options);
+        const target = prepareQuotation(replacementTarget(ops[0]), options);
         if ('error' in target) return target.error;
         return runOperandSteps(replaceAllSteps(target.value, ops.slice(1)));
       },
       evaluateAsync: async (ops, options) => {
         if (ops.length < 2) return undefined;
-        const target = await prepareQuotationAsync(ops[0], options);
+        const target = await prepareQuotationAsync(
+          replacementTarget(ops[0]),
+          options
+        );
         if ('error' in target) return target.error;
         return options.engine.withEvaluationContext(options, () =>
           runOperandStepsAsync(
@@ -18954,6 +18957,14 @@ function* readRule(x: Expression): OperandSteps<Expression> {
   )
     return yield value.canonical;
   return value;
+}
+
+/** Read a written name exactly as an explicit insertion. Decide before
+ * canonicalization or splicing, either of which could produce a name. */
+function replacementTarget(input: Expression): Expression {
+  return isSymbol(input)
+    ? libraryFunction<Expression>(input.engine, 'Evaluate', [input])
+    : input;
 }
 
 /** Gather providers in order, then match once and evaluate the result.

@@ -272,9 +272,18 @@ let k = [h^2, 3h]
 // ➔ (3h, 6)
 ```
 
-A parameter follows the same rule as a variable. In a function with
-parameter `e`, write `replaceAll(evaluate(e), Rule(x, 3))` to match inside
-the argument. A bare `e` matches the name itself.
+A name on its own supplies its value, including a function argument.
+With `let e = x^2`, `replaceAll(e, Rule(x, 3))` gives 9. An unbound name
+supplies the symbol. A compound input keeps its written names, even
+when it simplifies to one name. To supply a literal name, splice it
+from a quotation.
+
+```epsil
+let k = 7
+let r = Rule(k, 3)
+(replaceAll(k, r), replaceAll(k+0, r), replaceAll(ReleaseHold(Hold(k)), r))
+// ➔ (7, 3, 3)
+```
 
 A wildcard carries the free names of the part it matched. In the
 following rule, the parameter of `map` supplies 1. The `t` matched by
@@ -327,8 +336,8 @@ known rules and a stage whose type guarantees a rule or a collection of
 rules. A stage of type `expression<Rule> | function` is dynamic. Epsil
 evaluates the input first, then the stage, and applies a returned rule
 to that value. To match the formula even with a dynamic stage, write
-`replaceAll(formula, stage)`. To match a bound name itself, use
-`replaceAll(name, rule)`.
+`replaceAll(formula, stage)`. A whole name supplies the same value
+in either form.
 
 Building a rule prepares its pattern once. Storing it copies the values
 its right side reads. A wildcard such as `_x` takes its value from the match.

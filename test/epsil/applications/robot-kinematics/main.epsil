@@ -398,8 +398,6 @@ checkNear("quintic at t = 0.5", quintic(0.2, 1.4, 2, 0.5), 0.32421875, 1e-15)
 let qt = quinticFormula(0.2, 1.4, 2, t)
 let vt = D(qt, t)
 let at = D(qt, t, t)
-// workaround: `replaceAll` reads its argument as written, so a variable that
-// holds a formula is evaluated first.
 function atTime(f, s) { replaceAll(evaluate(f), Rule(t, s)) }
 check(
   "quintic starts and ends at rest",
