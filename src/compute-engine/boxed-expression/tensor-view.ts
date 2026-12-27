@@ -31,8 +31,10 @@ import { Complex } from 'complex.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import {
+  type AliasDescent,
   collectionElementType,
   resolveTypeAlias,
+  unfoldAliasOnDescent,
 } from '../../common/type/utils.js';
 import type { Type } from '../../common/type/types.js';
 import {
@@ -371,28 +373,42 @@ export function lazyMatrixAsList(x: Expression): Expression | undefined {
 
 /** Whether a value of type `t` can be a number: `t` is not known, holds the
  * numbers (`any`, `value`), or is a union with a number arm, whatever its
- * other arms are. */
-export function mayHoldNumber(t: Type): boolean {
-  const r = resolveTypeAlias(t);
+ * other arms are. An alias that names itself adds nothing to its other arms
+ * (`unfoldAliasOnDescent()`). */
+export function mayHoldNumber(
+  t: Type,
+  seen: AliasDescent = undefined
+): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
   if (r === 'never' || r === 'error') return false;
   if (r === 'unknown' || isSubtype(r, 'number') || isSubtype('number', r))
     return true;
   if (typeof r === 'string') return false;
-  if (r.kind === 'broadcastable') return mayHoldNumber(r.elements);
-  return r.kind === 'union' && r.types.some(mayHoldNumber);
+  if (r.kind === 'broadcastable')
+    return mayHoldNumber(r.elements, unfolded.seen);
+  return (
+    r.kind === 'union' &&
+    r.types.some((arm) => mayHoldNumber(arm, unfolded.seen))
+  );
 }
 
 /** Whether a value of type `t` can be a list: `t` is a list, is not known, or
- * is a union with a list arm. */
-export function mayHoldList(t: Type): boolean {
-  const r = resolveTypeAlias(t);
+ * is a union with a list arm. An alias that names itself is read as in
+ * `mayHoldNumber()`. */
+export function mayHoldList(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
   if (r === 'never' || r === 'error') return false;
   if (r === 'unknown' || isSubtype(r, 'list') || isSubtype('list<number>', r))
     return true;
   if (typeof r === 'string') return false;
   return (
     r.kind === 'broadcastable' ||
-    (r.kind === 'union' && r.types.some(mayHoldList))
+    (r.kind === 'union' &&
+      r.types.some((arm) => mayHoldList(arm, unfolded.seen)))
   );
 }
 

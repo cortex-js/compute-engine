@@ -141,6 +141,39 @@ export function mapsOperand(
   );
 }
 
+/** The entries of the value of `e`, when a mapped operand of `e` is a written
+ * list: `1·Max(p)` and `2·Max(p)` for `[1, 2]·Max(p)`. `undefined` when `e` has
+ * no such list, or has two of different lengths. */
+function mappedEntries(
+  ce: ComputeEngine,
+  e: Expression
+): Expression[] | undefined {
+  let count: number | undefined;
+  let sameLength = true;
+  const find = (x: Expression): void => {
+    if (!isFunction(x)) return;
+    if (x.operator === 'List') {
+      count ??= x.nops;
+      if (x.nops !== count) sameLength = false;
+      return;
+    }
+    x.ops.forEach((op, i) => {
+      if (mapsOperand(x, i)) find(op);
+    });
+  };
+  find(e);
+  if (count === undefined || !sameLength) return undefined;
+  const entry = (x: Expression, k: number): Expression => {
+    if (!isFunction(x)) return x;
+    if (x.operator === 'List') return x.ops[k];
+    const ops = x.ops.map((op, i) => (mapsOperand(x, i) ? entry(op, k) : op));
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : rebuildWithBinding(ce, x, ops);
+  };
+  return Array.from({ length: count }, (_, k) => entry(e, k));
+}
+
 /** The names shadowed in the operands of `e`.
  *
  * The scope of the block that is the body of a function literal holds each
@@ -873,6 +906,18 @@ export function withParameterLists(
     if (own === undefined) return value;
     // With `each`, the list can also be the value of a formula that is a list.
     if (rows || options.each) return undefined;
+    // The element `[1, 2]·p[1]` of a closed form is a row. Its entries are
+    // computed one by one, as those of `[1·p[1], 2·p[1]]` are.
+    const entries = mappedEntries(ce, element);
+    if (entries !== undefined) {
+      const values: Expression[] = [];
+      for (const entry of entries) {
+        const v = valueOf(entry, undefined, i);
+        if (v === undefined) return undefined;
+        values.push(v);
+      }
+      return ce.function('List', values);
+    }
     if (own.length === count) return own[start + i];
     mismatch = own.length;
     return value;

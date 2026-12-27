@@ -18,7 +18,7 @@ import {
   mayBeNonReal,
 } from '../function-properties/index.js';
 import { staticallyTrue } from '../boxed-expression/static-fact.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isListValued } from '../collection-utils.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import { combineSameBasePowers } from '../boxed-expression/same-base-powers.js';
@@ -33,6 +33,7 @@ import {
   mayBeMatrixValued,
   typeMayHoldMatrix,
 } from '../boxed-expression/matrix-operand.js';
+import { readsPossibleList } from '../boxed-expression/tensor-view.js';
 
 /**
  * The factor `|x|^n` that a perfect power pulls out of an even root:
@@ -658,13 +659,13 @@ export function canCombineSameBase(
   // `Random()^2·Random()` is not `Random()^3`, and `Random()/Random()` is
   // not `1`.
   if (!isMergeable(base)) return false;
-  if (exponents.some(isCollectionShaped)) return false;
+  if (exponents.some(isListValued)) return false;
   // A base whose type admits a matrix (`any`, `tensor<number>`) is treated
   // as a collection: `p·p^-1` is the identity matrix, not the number 1.
   if (
-    !isCollectionShaped(base) &&
+    !isListValued(base) &&
     !typeMayHoldMatrix(base) &&
-    !factors.some(isCollectionShaped)
+    !factors.some(isListValued)
   )
     return true;
   if (kind === 'quotient') return false;
@@ -1289,7 +1290,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     const matrixFactors =
       isFunction(base, 'Multiply') && exp.isInteger === true
         ? base.ops.some(mayBeMatrixValued) || mayBeMatrixProduct(base.ops)
-          ? base.ops.filter((f) => !isProvablyScalar(f))
+          ? base.ops.filter((f) => !isProvablyScalar(f) || readsPossibleList(f))
           : []
         : [];
     if (matrixFactors.length >= 2 && isFunction(base, 'Multiply')) {

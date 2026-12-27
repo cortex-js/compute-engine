@@ -5321,6 +5321,35 @@ export function isCollectionShaped(x: Expression): boolean {
 }
 
 /**
+ * True when the value of `x` is a collection by its type, or by its structure:
+ * the application of an element-wise library operator to such an operand. The
+ * type of `x * [5, 6]` with `x: any` is `any`, and so is the type of its sine,
+ * but the value of both is a list.
+ *
+ * An operand typed `any` or `unknown` is not enough: `sin(f(x))` with `f`
+ * undeclared is a scalar in almost every program.
+ */
+export function isListValued(x: Expression): boolean {
+  // A shared operand is visited once.
+  let seen: Set<Expression> | undefined;
+  const visit = (e: Expression): boolean => {
+    if (e.type.facts.collection === false) return false;
+    if (isCollectionShaped(e)) return true;
+    if (
+      !isFunction(e) ||
+      e.operatorDefinition?._mapsEveryOperand !== true ||
+      seen?.has(e) ||
+      !isLibraryOperator(e)
+    )
+      return false;
+    seen ??= new Set();
+    seen.add(e);
+    return e.ops.some(visit);
+  };
+  return visit(x);
+}
+
+/**
  * True when `x` is a collection by its type and has no collection value yet
  * (`L` or `L + 1` with `L: list<real>`). A zero times such an operand keeps the
  * operand: `0·L` is a list of zeros of the length of `L`, and the length is
@@ -5331,9 +5360,13 @@ export function isCollectionShaped(x: Expression): boolean {
  * has a union type with a list member, and is a scalar in almost every program.
  * There a false positive of that test only holds a broadcast. Here it would stop
  * `sin(f(x)) - sin(f(x))` from folding to `0`.
+ *
+ * An element-wise application with a list as an operand is a list whatever its
+ * type is (`isListValued()`): the type of `x * [5, 6]` with `x: any` is `any`.
  */
 export function isUnresolvedList(x: Expression): boolean {
-  return isCollectionShaped(x) && isUnresolvedCollectionOperand(x);
+  if (isCollectionShaped(x)) return isUnresolvedCollectionOperand(x);
+  return isListValued(x);
 }
 
 /**
@@ -5351,7 +5384,7 @@ export function keepsCollections(
   result: Expression,
   original: Expression
 ): boolean {
-  if (!isCollectionShaped(original)) return true;
+  if (!isListValued(original)) return true;
   const kept = elementSources(result);
   return elementSources(original).every((x) => kept.some((y) => y.isSame(x)));
 }
@@ -5363,7 +5396,7 @@ export function keepsCollections(
  * operator that gives a list for each element: `PrimeFactors(L)` is a list of
  * lists. */
 function elementSources(x: Expression): Expression[] {
-  if (!isCollectionShaped(x)) return [];
+  if (!isListValued(x)) return [];
   const def = x.operatorDefinition;
   if (!isFunction(x) || def?._mapsEveryOperand !== true) return [x];
   const cell = functionResult(def.signature.type);

@@ -638,6 +638,7 @@ import {
 import {
   isLibraryConstant,
   isLibraryOperator,
+  libraryFn,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import {
@@ -22687,7 +22688,17 @@ function mulEvaluatedOperands(
       const r = mulFactoredArray(
         exactOperands(ops, evaluated, numericApproximation, again)
       );
-      return numericApproximation ? r.N() : r;
+      if (!numericApproximation) return r;
+      // A product that waits for the value of a factor (`a * [m, 1]` with
+      // `a: any` and `m` a residue class) is still a product. Its numeric
+      // evaluation is this one, so only its factors are evaluated.
+      return isFunction(r, 'Multiply')
+        ? libraryFn(
+            engine!,
+            'Multiply',
+            r.ops.map((x) => x.N())
+          )
+        : r.N();
     }
     return kindEvaluatedOperands('Multiply', again ?? ops, evaluated, {
       numericApproximation,

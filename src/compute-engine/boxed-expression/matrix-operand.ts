@@ -13,6 +13,7 @@ import { isFunction, isSymbol } from './type-guards.js';
 import { isFunctionLiteralParameter } from './function-literal.js';
 import { isWildcard } from './pattern-utils.js';
 import { isListWaitingForRank } from './call-cells.js';
+import { readsPossibleList } from './tensor-view.js';
 
 /** An unknown source contract cannot acquire a scalar type from its use. */
 function isFixedUnknownSymbol(x: Expression): boolean {
@@ -93,13 +94,36 @@ export function mayBeMatrixPowerBase(x: Expression): boolean {
  * power is element-wise. A scalar factor commutes with every factor, and the
  * product of two lists of numbers is element-wise. A list of parameters that can
  * be rows (`[x, y]`) can be a matrix, although its type is a vector
- * (`isListWaitingForRank()`).
+ * (`isListWaitingForRank()`). So can a parameter beside a collection
+ * (`matrixProductFactors()`).
  */
 export function mayBeMatrixProduct(xs: ReadonlyArray<Expression>): boolean {
-  const factors = xs.filter(mayBeTensorProductOperand);
+  const factors = matrixProductFactors(xs);
   return (
     factors.length > 1 &&
-    factors.some((x) => mayBeMatrixPowerBase(x) || isListWaitingForRank(x))
+    factors.some(
+      (x) =>
+        !mayBeTensorProductOperand(x) ||
+        mayBeMatrixPowerBase(x) ||
+        isListWaitingForRank(x)
+    )
+  );
+}
+
+/**
+ * The factors of the product `xs` that can be a collection. A parameter that
+ * may receive a list, typed as a number by its use in the body
+ * (`readsPossibleList()`), counts only beside a collection: `(x * [5, 6])^2`
+ * with `x` a matrix is not `x^2 * [5, 6]^2`, and `(x * y)^2` reads `x` and `y`
+ * as numbers.
+ */
+export function matrixProductFactors(
+  xs: ReadonlyArray<Expression>
+): Expression[] {
+  const besideCollection = xs.some((x) => x.type.facts.collection === true);
+  return xs.filter(
+    (x) =>
+      mayBeTensorProductOperand(x) || (besideCollection && readsPossibleList(x))
   );
 }
 

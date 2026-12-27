@@ -15,6 +15,7 @@ import { isInvalidNonCanonical } from './error-value.js';
 import { add, canonicalAdd } from './arithmetic-add.js';
 import {
   mayBeMatrixValued,
+  matrixProductFactors,
   mayBeTensorProductOperand,
   typeMayHoldNumber,
 } from './matrix-operand.js';
@@ -25,6 +26,7 @@ import {
   mayHoldNonFiniteConstant,
 } from './maybe-zero.js';
 import { isLibraryOperator, libraryFn } from '../library-shadowing.js';
+import { isListValued } from '../collection-utils.js';
 
 const binomials = [
   [1],
@@ -170,7 +172,7 @@ function expandPowerOfProduct(
   if (
     isQuotient
       ? mayBeTensorProductOperand(base.ops[1])
-      : base.ops.filter(mayBeTensorProductOperand).length > 1
+      : matrixProductFactors(base.ops).length > 1
   )
     return null;
   const powers: Expression[] = [];
@@ -228,7 +230,9 @@ function expandPower(
   // A base that holds a constant symbol whose value may be zero keeps the
   // power (`isConstantThatMayBeZero()`): with `z` a constant of value 0,
   // `(1/z)^0` is `(~∞)^0`, which is `NaN`, not `1`.
-  if (exp === 0) return isConstantThatMayBeZero(base) ? null : ce.One;
+  // The power of a list is a list: `[1, 2]^0` is `[1, 1]`, not `1`.
+  if (exp === 0)
+    return isConstantThatMayBeZero(base) || isListValued(base) ? null : ce.One;
   if (exp === 1) return expand(base, powersOfProducts);
   // A sum or a product with an ellipsis is notational (see `expand()`)
   if (isNotational(base)) return null;

@@ -7,7 +7,7 @@ import {
   typeMayHoldMatrix,
 } from '../boxed-expression/matrix-operand.js';
 import { baseOffset } from './simplify-factorial.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isListValued } from '../collection-utils.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import {
   holdsErrorAtInfinity,
@@ -61,7 +61,7 @@ export function simplifyDivide(x: Expression): RuleStep | undefined {
     !isConstantThatMayBeZero(denom) &&
     !holdsErrorAtInfinity(denom) &&
     (isNumber(denom) || denom.symbols.length !== 0) &&
-    !isCollectionShaped(denom)
+    !isListValued(denom)
   ) {
     return { value: ce.Zero, because: '0/a -> 0' };
   }
@@ -80,7 +80,7 @@ export function simplifyDivide(x: Expression): RuleStep | undefined {
     !isConstantThatMayBeZero(num) &&
     num.isInfinity !== true &&
     (isNumber(num) || num.symbols.length !== 0) &&
-    !isCollectionShaped(num) &&
+    !isListValued(num) &&
     !typeMayHoldMatrix(num) &&
     isMergeable(num)
   ) {

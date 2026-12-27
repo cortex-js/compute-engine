@@ -1,5 +1,5 @@
 import type { Expression } from '../global-types.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isListValued } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { typeMayHoldMatrix } from './matrix-operand.js';
 import { isFunction, isNumber } from './type-guards.js';
@@ -62,7 +62,7 @@ export function sameBasePowers(x: Expression): SameBasePowers[] {
   const all = [...parts.num, ...parts.den];
   // Most sums have no power with a symbolic exponent
   if (!all.some((f) => isFunction(f, 'Power') && !isNumber(f.op2))) return [];
-  if (all.some((f) => isCollectionShaped(f) || typeMayHoldMatrix(f))) return [];
+  if (all.some((f) => isListValued(f) || typeMayHoldMatrix(f))) return [];
 
   all.forEach((factor, i) => {
     // A number literal is a coefficient, not a base

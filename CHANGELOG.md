@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **The product of a symbol declared `any` and a list stays as written until the
+  symbol has a value** (CE-5069), because the value can be a number or a list.
+  With `a: any` and no value, `a * [5, 6]` was `[5a,6a]` and is now
+  `a * [5,6]`, so its value is `[35,6]`, not `[[35,5],[42,6]]`, after
+  `a = [7, 1]`. Declare the symbol as a number to get `[5a,6a]`. A symbol that is
+  not declared is still read as a number.
+
 - **A function literal in the replacement of a rule that names a wildcard keeps the
   values that its other variables have when the rule is made** (CE-4699), as the rest
   of the replacement does. After `let k = 2`,
@@ -164,6 +171,20 @@
   `sum(reverse(scan(1..1000, (a, x) => a + x, 0)))` took 1.7 s and takes 0.05 s.
 
 ### Resolved Issues
+
+- **An element-wise function that has one value for every number waits for the
+  length of a list that has no value yet** (CE-5069). With `L: list<number>`,
+  `Pochhammer(L, 0)`, `Binomial(L, 0)` and `(2L)^0` evaluated to `1`, also after
+  `L = [3, 4]`. They now stay as written until `L` has a value, and are then
+  `[1,1]`. Not fixed: `simplify()` of `(t * L)^0` is still `1` (CE-5367).
+
+- **`simplify()` of a function that multiplies its parameter by a list keeps the
+  product as written** (CE-5069). The parameter can receive a list or a matrix.
+  With `f` equal to `x => x * [5, 6]`, `simplify()` of `f([7, 1])` had the value
+  `[[35,5],[42,6]]`; the value is now `[35,6]`, as with `evaluate()`. The same
+  applies to a range and to a point: `simplify()` of `x => x * (5, 6)` keeps the
+  product. Declare the parameter as a number, `(x: number) => x * [5, 6]`, to get
+  `[5x,6x]`.
 
 - **An equation with a call of a function that has no definition is no longer
   said to have no solution** (CE-5051). When `g` is not declared, the value of

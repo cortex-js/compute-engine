@@ -12869,8 +12869,9 @@ export class BoxedFunction
   }
 
   /** Step 6c of the evaluation, the last one: the exact coordinates of an
-   * evaluated tuple are recorded, and a numeric evaluation at a known pole
-   * gives `ComplexInfinity` and not `NaN` (`applyPoleOverride()`).
+   * evaluated tuple are recorded, an element-wise application to a list with
+   * no value yet is kept, and a numeric evaluation at a known pole gives
+   * `ComplexInfinity` and not `NaN` (`applyPoleOverride()`).
    * `declined` is true when no handler gave `result` (`_declinedCall()`). */
   private _finishedResult(
     result: Expression,
@@ -12881,6 +12882,20 @@ export class BoxedFunction
   ): Expression {
     if (tupleSources)
       recordNumericTupleSources(result, tupleSources, tail, declined);
+    // The value of an element-wise operator over a list is a list. A handler
+    // that gives a number for every value of a list with no value yet
+    // (`Pochhammer(L, 0)` is `1` for a number `L`) would lose the length of
+    // that list, so the application stays until the list has a value. An
+    // impure application does not stay: `tail` holds the operands of a lazy
+    // operator as written, and their effects would run again.
+    if (
+      isNumber(result) &&
+      this.operatorDefinition?._mapsEveryOperand === true &&
+      tail.some(isUnresolvedList) &&
+      this.isPure &&
+      isLibraryOperator(this)
+    )
+      return this._withSameBinding(tail);
     return numericApproximation
       ? applyPoleOverride(this.engine, this._operator, tail, result)
       : result;

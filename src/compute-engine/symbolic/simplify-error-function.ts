@@ -3,7 +3,7 @@ import { isFunction } from '../boxed-expression/type-guards.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isListValued } from '../collection-utils.js';
 import { shadowsLibraryName } from '../library-shadowing.js';
 
 /**
@@ -28,7 +28,7 @@ export function simplifyErfcSum(x: Expression): RuleStep | undefined {
   if (!isFunction(x, 'Add')) return undefined;
   const factors = x.ops.map(errorFunctionFactor);
   if (!factors.some((f) => f?.name === 'Erfc')) return undefined;
-  if (x.ops.some(isCollectionShaped)) return undefined;
+  if (x.ops.some(isListValued)) return undefined;
   const ce = x.engine;
   if (shadowsLibraryName(ce, 'Erf') || shadowsLibraryName(ce, 'Erfc'))
     return undefined;

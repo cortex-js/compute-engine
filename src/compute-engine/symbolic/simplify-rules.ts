@@ -64,7 +64,7 @@ import {
   simplifyFactorial2,
   simplifyFactorialAdd,
 } from './simplify-factorial.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isCollectionShaped, isListValued } from '../collection-utils.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import {
   hasCollectionShape,
@@ -408,7 +408,7 @@ export const SIMPLIFY_RULES: Rule[] = [
     // Polynomial arithmetic reads each operand as a scalar. A quotient with an
     // operand that is a list by its type is a list: `0/L` with `L: list<real>`
     // is a list of zeros of the length of `L`, not the scalar `0`.
-    if (x.ops.some(isCollectionShaped)) return undefined;
+    if (x.ops.some(isListValued)) return undefined;
 
     // `cancelCommonFactors` finds a common factor in several unknowns too
     // (`(x² − y²)/(x + y)` is `x − y`).
@@ -539,7 +539,7 @@ export const SIMPLIFY_RULES: Rule[] = [
     const ops = x.ops;
     if (ops.length < 2 || ops.length > MAX_TERMS_OVER_ONE_DENOMINATOR)
       return undefined;
-    if (ops.some(isCollectionShaped)) return undefined;
+    if (ops.some(isListValued)) return undefined;
     let quotients = 0;
     let size = 0;
     const compound: boolean[] = [];
@@ -651,7 +651,7 @@ export const SIMPLIFY_RULES: Rule[] = [
     // Skip an operand that is or may be a collection: the expansion combines
     // like terms as scalars, so `[x] - [x]` became the number 0, where the
     // element-wise evaluation gives the list `[0]`.
-    if (isFunction(x) && x.ops.some(isCollectionShaped)) return undefined;
+    if (isFunction(x) && x.ops.some(isListValued)) return undefined;
 
     // Skip expand for Multiply expressions with same-base powers
     // Let simplifyPower handle e^x * e^2 -> e^{x+2} instead of evaluating e^2
@@ -692,7 +692,7 @@ export const SIMPLIFY_RULES: Rule[] = [
   (x): RuleStep | undefined => {
     if (!isFunction(x, 'Add')) return undefined;
     // A term that is or may be a collection: see `elementWise()`.
-    if (x.ops.some(isCollectionShaped)) return elementWise(x, 'addition');
+    if (x.ops.some(isListValued)) return elementWise(x, 'addition');
     // The Add function has a 'lazy' property, so we need to ensure operands
     // are canonical. A constant operand (`3!`, `ln(e)`) is already folded by
     // `simplify()` before the rule runs (`foldConstants()` in

@@ -574,6 +574,12 @@ of `If` or `Which`, and a row `m[1]`, `first(m)` or `last(m)`. A product or a
 power that waits keeps its shape when its coefficient is 0: `P - P` is `0 * P`,
 not the number 0. Its integer power is not distributed: `([x, y] * [5, 6])^2` is
 not `[x, y]^2 * [5, 6]^2` when `x` and `y` are rows.
+A product of such a parameter and a collection or a point waits in the same way
+(`hasPossibleListCofactor()` in `boxed-expression/arithmetic-mul-div.ts`):
+`x * [5, 6]` is `[5x, 6x]` only when `x` is a number, and is the product of the
+matching elements when `x` is a list. So `simplify()` of `x => x * [5, 6]` keeps
+the product, also for `x * (5, 6)` and `x * (1..2)`, and so does `evaluate()` for
+a symbol declared `any` with no value.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

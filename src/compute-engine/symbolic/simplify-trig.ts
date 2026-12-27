@@ -5,7 +5,7 @@ import type {
 } from '../global-types.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
-import { isCollectionShaped, keepsCollections } from '../collection-utils.js';
+import { isListValued, keepsCollections } from '../collection-utils.js';
 import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
 import {
   crossCompositionValue,
@@ -747,11 +747,7 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
         const argA = a.op1;
         const argB = b.op1;
         // Not for an argument that draws: two independent values.
-        if (
-          argA?.isSame(argB) &&
-          isMergeable(argA) &&
-          !isCollectionShaped(argA)
-        ) {
+        if (argA?.isSame(argB) && isMergeable(argA) && !isListValued(argA)) {
           return { value: ce.One, because: 'tan(x)*cot(x) -> 1' };
         }
       }
@@ -761,11 +757,7 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
         const argA = a.op1;
         const argB = b.op1;
         // Not for an argument that draws: two independent values.
-        if (
-          argA?.isSame(argB) &&
-          isMergeable(argA) &&
-          !isCollectionShaped(argA)
-        ) {
+        if (argA?.isSame(argB) && isMergeable(argA) && !isListValued(argA)) {
           return { value: ce.One, because: 'cot(x)*tan(x) -> 1' };
         }
       }
@@ -1260,7 +1252,7 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
           aBase.op1?.isSame(bBase.op1) &&
           // Not for an argument that draws: two independent values.
           isMergeable(aBase.op1) &&
-          !isCollectionShaped(aBase.op1)
+          !isListValued(aBase.op1)
         ) {
           return { value: ce.NegativeOne, because: '-sin²(x) - cos²(x) -> -1' };
         }

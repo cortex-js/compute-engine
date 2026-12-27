@@ -75,6 +75,7 @@ import {
   mayBeMatrixProduct,
   mayBeMatrixValued,
 } from './matrix-operand.js';
+import { readsPossibleList } from './tensor-view.js';
 import {
   collectionCellsAreTuples,
   isCollectionShaped,
@@ -2272,7 +2273,7 @@ export function pow(
     const matrixFactors =
       expIsInteger &&
       (x.ops.some(mayBeMatrixValued) || mayBeMatrixProduct(x.ops))
-        ? x.ops.filter((t) => !isProvablyScalar(t))
+        ? x.ops.filter((t) => !isProvablyScalar(t) || readsPossibleList(t))
         : [];
     if (matrixFactors.length >= 2) {
       const isInverse = typeof exp === 'number' ? exp === -1 : exp.isSame(-1);

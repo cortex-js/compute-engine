@@ -2451,3 +2451,173 @@ describe('a list of parameters that may be rows (CE-4681)', () => {
     expect(early.evaluate().toString()).toBe('[41,28]');
   });
 });
+
+describe('a parameter that may be a list, times a list (CE-5069)', () => {
+  const V: MathJsonExpression = ['List', 5, 6];
+  const L: MathJsonExpression = ['List', 7, 1];
+  const M: MathJsonExpression = ['List', ['List', 7, 1], ['List', 2, 3]];
+  const P: MathJsonExpression = ['Multiply', 'x', V];
+
+  it('simplify() keeps the product: the program of the issue', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Apply',
+      ['Function', ['Multiply', 'x', ['List', 5, 6]], 'x'],
+      ['List', 7, 1],
+    ]);
+    expect(e.evaluate().toString()).toBe('[35,6]');
+    expect(e.simplify().evaluate().toString()).toBe('[35,6]');
+  });
+
+  const CASES: [MathJsonExpression, MathJsonExpression, string][] = [
+    [['Multiply', 2, 'x', V], L, '[70,12]'],
+    [P, M, '[41,28]'],
+    [P, 7, '[35,42]'],
+    [['Multiply', ['Power', 'x', 2], V], L, '[245,6]'],
+    [['Multiply', ['If', ['Greater', 1, 0], 'x', 2], V], L, '[35,6]'],
+    [['Multiply', 'x', V, V], L, '[175,36]'],
+    [['Multiply', 'x', ['List', 'x', 1]], L, '[[49,7],1]'],
+    [['Multiply', 'x', ['Range', 1, 2]], L, '[7,2]'],
+    [['Multiply', 'x', ['Tuple', 5, 6]], L, '[(35, 42),(5, 6)]'],
+    [['Multiply', 'x', ['Tuple', 5, 6]], 7, '(35, 42)'],
+    [['Divide', P, 2], L, '[35/2,3]'],
+    [['Add', P, V], L, '[40,12]'],
+    [['Sum', P], L, '41'],
+    [['At', P, 1], L, '35'],
+    [['Apply', ['Function', ['Multiply', 'y', V], 'y'], 'x'], L, '[35,6]'],
+    // The power of the product is not the product of the powers for a matrix.
+    [['Power', P, 2], L, '[1225,36]'],
+    [['Power', P, 2], M, '[1681,784]'],
+    // Terms that cancel leave a list, not a number.
+    [['Subtract', P, P], L, '[0,0]'],
+    [['Multiply', 0, P], L, '[0,0]'],
+    [['Power', P, 0], L, '[1,1]'],
+    [['Power', P, 0], 7, '[1,1]'],
+    [['Add', ['Subtract', P, P], 3], L, '[3,3]'],
+    [['Subtract', ['Sin', P], ['Sin', P]], L, '[0,0]'],
+    [['Divide', 0, P], 7, '[0,0]'],
+    [['Divide', 0, ['Sin', P]], 7, '[0,0]'],
+    [['Divide', ['Add', P, 1], ['Add', P, 1]], 7, '[1,1]'],
+    [['Binomial', P, 0], 7, '[1,1]'],
+    [['Subtract', ['Power', P, 2], ['Power', P, 2]], L, '[0,0]'],
+    [['Multiply', 0, ['Add', P, 1]], 7, '[0,0]'],
+    [['Power', ['Sin', P], 0], 7, '[sin(35)^0,sin(42)^0]'],
+  ];
+  describe.each([undefined, "'any'"])('parameter declared %s', (type) => {
+    it.each(CASES)('%j of %j', (body, arg, expected) => {
+      const ce = new ComputeEngine();
+      const param = type === undefined ? 'x' : (['Typed', 'x', type] as const);
+      const e = ce.box(['Apply', ['Function', body, param], arg]);
+      expect(e.evaluate().toString()).toBe(expected);
+      expect(e.simplify().evaluate().toString()).toBe(expected);
+      expect(e.simplify().N().toString()).toBe(e.N().toString());
+    });
+  });
+
+  it('a parameter declared as a number: simplify() computes the product', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Function', P, ['Typed', 'x', "'number'"]]);
+    expect(f.simplify().toString()).toBe('(x) => [5x,6x]');
+  });
+
+  it('a symbol with no declaration is a number', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['Multiply', 'u', V]).evaluate().toString()).toBe('[5u,6u]');
+    const e = ce.box(['Apply', ['Function', P, 'x'], 'u']);
+    expect(e.evaluate().toString()).toBe('[5u,6u]');
+  });
+
+  it('an identity does not replace a list by a number', () => {
+    const ce = new ComputeEngine();
+    const square = (f: string): MathJsonExpression => ['Square', [f, P]];
+    const body: MathJsonExpression = ['Add', square('Sin'), square('Cos')];
+    const f = ce.box(['Function', body, ['Typed', 'x', "'any'"]]);
+    expect(f.simplify().toString()).toBe(
+      '(x) => sin(x * [5,6])^2 + cos(x * [5,6])^2'
+    );
+  });
+
+  it('N() of a product with a residue class that waits for a value ends', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'any');
+    const e = ce.box(['Multiply', 'a', ['List', ['ResidueClass', 2, 4], 1]]);
+    expect(e.N().toString()).toBe('a * [ResidueClass(2, 4),1]');
+  });
+
+  it('terms that cancel wait for the value of a symbol declared `any`', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'any');
+    const p: MathJsonExpression = ['Sin', ['Multiply', 'a', V]];
+    const zeros = [
+      ce.box(['Subtract', p, p]),
+      ce.box(['Divide', 0, p]),
+      ce.box(['Divide', 0, ['Multiply', 'a', V]]),
+    ];
+    const early = zeros.flatMap((e) => [e.evaluate(), e.simplify(), e.N()]);
+    ce.assign('a', 7);
+    for (const x of [...zeros, ...early])
+      expect(x.evaluate().toString()).toBe('[0,0]');
+  });
+
+  it.each([
+    [['Multiply', ['At', 'p', 1], 't'], '[[10,20],[30,40]]'],
+    [['Multiply', ['Sort', 'p'], 't'], '[[10,20],[300,400]]'],
+  ] as [MathJsonExpression, string][])(
+    'a limit at a matrix computes the entries of a row: %j',
+    (body, expected) => {
+      const ce = new ComputeEngine();
+      const limit: MathJsonExpression = ['Limit', ['Function', body, 't'], 'x'];
+      ce.assign('F', ce.box(['Function', limit, 'x', 'p']));
+      const rows: MathJsonExpression = ['List', ['List', 1, 2], ['List', 3, 4]];
+      const call = ce.box(['F', rows, ['List', 10, 100]]);
+      expect(call.evaluate().toString()).toBe(expected);
+      expect(call.N().toString()).toBe(expected);
+    }
+  );
+
+  it('a sum with an effect and a list with no value runs the effect once', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++calls),
+    });
+    ce.declare('M', 'list<number>');
+    const value = ce.box(['Add', ['Tick'], 'NaN', 'M']).evaluate();
+    value.evaluate();
+    expect(calls).toBe(1);
+  });
+
+  it('a function that is 1 for each number waits for the length of a list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'any');
+    ce.declare('M', 'list<number>');
+    const ones = [
+      ce.box(['Pochhammer', ['Multiply', 'a', V], 0]),
+      ce.box(['Pochhammer', 'M', 0]),
+      ce.box(['Binomial', 'M', 0]),
+      ce.box(['ChebyshevT', 0, 'M']),
+      ce.box(['Power', ['Multiply', 2, 'M'], 0]),
+    ];
+    const early = ones.flatMap((e) => [e.evaluate(), e.N()]);
+    ce.assign('a', 7);
+    ce.assign('M', ce.box(['List', 3, 4]));
+    for (const x of [...ones, ...early]) expect(x.N().toString()).toBe('[1,1]');
+  });
+
+  it('the product of a symbol declared `any` waits for its value', () => {
+    for (const [value, expected] of [
+      [L, '[35,6]'],
+      [7, '[35,42]'],
+    ] as const) {
+      const ce = new ComputeEngine();
+      ce.declare('a', 'any');
+      const e = ce.box(['Multiply', 'a', V]);
+      const early = [e.evaluate(), e.simplify(), e.N()];
+      ce.assign('a', ce.box(value));
+      for (const x of [e, ...early])
+        expect(x.evaluate().toString()).toBe(expected);
+    }
+  });
+});

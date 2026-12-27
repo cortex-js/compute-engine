@@ -26,6 +26,7 @@ import {
   numericCollectionAsList,
   tensorShape,
   packTensor,
+  readsPossibleList,
   tensorCellExpression,
 } from './tensor-view.js';
 import {
@@ -92,6 +93,7 @@ import {
   isTupleWithListCoordinate,
   isAbsentScalarTerm,
   isCollectionShaped,
+  isListValued,
   isTupleShapedType,
   MAX_SIZE_EAGER_COLLECTION,
   withExactRead,
@@ -134,6 +136,7 @@ import {
 } from './arithmetic-power.js';
 import {
   mayBeElementwiseMatrixQuotient,
+  matrixProductFactors,
   mayBeMatrixPowerBase,
   mayBeMatrixProduct,
   mayBeMatrixValued,
@@ -546,7 +549,7 @@ export class Product {
       // -1 of a quotient) is not a power. It is split, unless `p·q` is
       // already a term: `(g(x)·h(x))^2/(g(x)·h(x))` is `g(x)·h(x)`.
       if (!isOne(e) && mayBeMatrixProduct(term.ops)) {
-        const factors = term.ops.filter(mayBeTensorProductOperand);
+        const factors = matrixProductFactors(term.ops);
         const product =
           factors.length === term.ops.length
             ? term
@@ -2384,7 +2387,7 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
     // with `L: list<real>` is a list of zeros of the length of `L`, not the
     // scalar `0`. The quotient stays, and evaluation broadcasts it over the
     // value of `L`.
-    if (isCollectionShaped(op2)) return libraryFn(ce, 'Divide', [op1, op2]);
+    if (isListValued(op2)) return libraryFn(ce, 'Divide', [op1, op2]);
     // Be conservative with constant (no-unknown) denominators that aren't
     // already a literal number. Avoid 0/(1-1) -> 0 during canonicalization.
     // Use structural mode so the expression is bound and can evaluate later.
@@ -2952,7 +2955,7 @@ export function div(num: Expression, denom: number | Expression): Expression {
     if (
       isFunction(denom, 'Multiply') &&
       denom.ops.some((op) => isLiteral(op, 0)) &&
-      isCollectionShaped(denom)
+      isListValued(denom)
     )
       return libraryFn(ce, 'Divide', [num, denom]);
     if (isLiteral(num, 0)) {
@@ -2963,8 +2966,7 @@ export function div(num: Expression, denom: number | Expression): Expression {
       // A divisor that is a collection by its type gives a list of zeros of its
       // length, as in `canonicalDivide`: the quotient stays, and evaluation
       // broadcasts it.
-      if (isCollectionShaped(denom))
-        return libraryFn(ce, 'Divide', [num, denom]);
+      if (isListValued(denom)) return libraryFn(ce, 'Divide', [num, denom]);
       // A divisor that is a constant whose value may be zero keeps the
       // quotient (`isConstantThatMayBeZero()`): `0/z` with `z` a constant of
       // value 0 is `0/0`, and its evaluation gives `NaN`.
@@ -4045,6 +4047,37 @@ function hasPointProductOperands(xs: ReadonlyArray<Expression>): boolean {
   return false;
 }
 
+/**
+ * True when a factor of the product `xs` is a collection or a point, and
+ * another one is a number only if a symbol in it has no list as its value
+ * (`readsPossibleList()`): `x * [5, 6]` with `x` a parameter with no declared
+ * type, or a symbol declared `any`.
+ *
+ * With a number in place of `x`, each element of the collection is multiplied
+ * by it. With a list, the elements are paired, or the product is a matrix
+ * product. The product of each element by `x` has the value of the first case
+ * only: `[5x, 6x]` with `x = [7, 1]` is `[[35, 5], [42, 6]]`, not `[35, 6]`.
+ * So such a product stays as written until the symbol has a value.
+ *
+ * `operandsAreValues` is `true` when the factors are already evaluated.
+ */
+function hasPossibleListCofactor(
+  xs: ReadonlyArray<Expression>,
+  operandsAreValues: boolean
+): boolean {
+  const isWhole = (x: Expression) => isBroadcastableCollection(x) || isTuple(x);
+  // The collections are read first: a product of numbers and symbols, the
+  // usual case, has none.
+  if (!xs.some(isWhole)) return false;
+  return xs.some(
+    (x) =>
+      !isWhole(x) &&
+      readsPossibleList(x) &&
+      // A symbol that has a value does not wait for one.
+      (operandsAreValues || readsPossibleList(x.evaluate()))
+  );
+}
+
 function mulImpl(
   xs: ReadonlyArray<Expression>,
   expand: boolean,
@@ -4095,6 +4128,11 @@ function mulImpl(
   // (`M * Take(v, 2)`, `M * Range(1, n)`) stays as written: each branch below
   // would pair the rows of the matrix with these elements.
   if (!unresolvedFactor && isMatrixProductWithoutElements(xs))
+    return libraryFn(ce, 'Multiply', xs);
+
+  // `x * [5, 6]` with `x` a parameter that may receive a list stays as
+  // written until `x` has a value.
+  if (hasPossibleListCofactor(xs, operandsAreValues))
     return libraryFn(ce, 'Multiply', xs);
 
   // An unknown/infinite-length indexed collection (a `Cycle`, a `Filter`, a
@@ -4912,6 +4950,12 @@ export function mulNEvaluated(
       'Multiply',
       xs.map((x, i) => (numeric?.[i] ? x : x.N()))
     );
+  if (hasPossibleListCofactor(xs, false))
+    return libraryFn(
+      ce,
+      'Multiply',
+      xs.map((x, i) => (numeric?.[i] ? x : x.N()))
+    );
   // Unknown/infinite-length indexed collection → lazy `Map` (see `mul`, which
   // documents why this precedes the tensor branch); the `N`-wrap threads
   // through so elements float on access.
@@ -5075,6 +5119,7 @@ export function mulNEvaluated(
     }
     if (!unresolvedFactor && isMatrixProductWithoutElements(xs))
       return libraryFn(ce, 'Multiply', xs);
+    if (hasPossibleListCofactor(xs, true)) return libraryFn(ce, 'Multiply', xs);
     if (!unresolvedFactor && xs.some(isUnknownLengthBroadcast))
       return lazyBroadcastMap(
         ce,

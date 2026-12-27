@@ -21,7 +21,7 @@ import {
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
-import { isCollectionShaped, keepsCollections } from '../collection-utils.js';
+import { isListValued, keepsCollections } from '../collection-utils.js';
 
 // ============================================================================
 // Helper Functions
@@ -1901,7 +1901,7 @@ export function TR22i(expr: Expression): Expression | undefined {
   const p1 = extractPower2(ops[1]);
 
   // Not for a list: the difference is a list of ones, not a number.
-  if (p0 && p1 && p0.arg.isSame(p1.arg) && !isCollectionShaped(p0.arg)) {
+  if (p0 && p1 && p0.arg.isSame(p1.arg) && !isListValued(p0.arg)) {
     // cot^2(x) - csc^2(x) = -1
     if (
       (p0.func === 'Cot' && !p0.neg && p1.func === 'Csc' && p1.neg) ||

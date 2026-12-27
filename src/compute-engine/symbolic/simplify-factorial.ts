@@ -1,7 +1,7 @@
 import type { Expression, RuleStep } from '../global-types.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { infinitePoint } from '../boxed-expression/infinite-point.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isListValued } from '../collection-utils.js';
 
 /**
  * True when `x` is a number literal at a non-finite point — `NaN` or one of
@@ -81,7 +81,7 @@ export function simplifyBinomial(x: Expression): RuleStep | undefined {
   // C(n, 0) → 1. Holds at the three named infinities too (C(±∞, 0) and
   // C(~oo, 0) are 1), so only the point whose value is NaN whatever the
   // second operand (the NaN literal) is excluded.
-  if (k.isSame(0) && !isIndeterminateLiteral(n) && !isCollectionShaped(n))
+  if (k.isSame(0) && !isIndeterminateLiteral(n) && !isListValued(n))
     return { value: ce.One, because: 'C(n,0) -> 1' };
 
   // C(n, 1) → n
@@ -89,7 +89,7 @@ export function simplifyBinomial(x: Expression): RuleStep | undefined {
 
   // C(n, n) → 1. The diagonal has no limit at any infinite point, so every
   // non-finite literal is excluded here. A symbolic n still simplifies.
-  if (k.isSame(n) && !isNonFiniteLiteral(n) && !isCollectionShaped(n))
+  if (k.isSame(n) && !isNonFiniteLiteral(n) && !isListValued(n))
     return { value: ce.One, because: 'C(n,n) -> 1' };
 
   // C(n, n-1) → n (structural check via baseOffset)
