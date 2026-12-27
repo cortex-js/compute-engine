@@ -1,4 +1,5 @@
 import type { Expression, IComputeEngine } from '../global-types.js';
+import { isNeverFinite } from '../boxed-expression/maybe-zero.js';
 import { isFunction, sym } from '../boxed-expression/type-guards.js';
 import { differentiate } from './derivative.js';
 import { checkDeadline } from '../../common/interruptible.js';
@@ -18,6 +19,7 @@ import {
   normalizeIntegrationFunctions,
 } from './integration-normalize.js';
 import { reduceIntegrationRational } from './integration-rational.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 const active = new WeakMap<IComputeEngine, number>();
 
@@ -118,7 +120,7 @@ export function integrateComposition(
       candidates.push(e.op1);
     if (
       e.operator === 'Exp' ||
-      (e.operator === 'Power' && sym(e.op1) === 'ExponentialE')
+      (e.operator === 'Power' && isLibraryConstant(e.op1, 'ExponentialE'))
     ) {
       candidates.push(e);
       if (e.operator === 'Power') candidates.push(e.op2);
@@ -147,7 +149,7 @@ export function integrateComposition(
   const exponentialArgument = (e: Expression) =>
     isFunction(e, 'Exp')
       ? e.op1
-      : isFunction(e, 'Power') && sym(e.op1) === 'ExponentialE'
+      : isFunction(e, 'Power') && isLibraryConstant(e.op1, 'ExponentialE')
         ? e.op2
         : undefined;
   active.set(ce, depth + 1);
@@ -158,6 +160,9 @@ export function integrateComposition(
       if (p && !p.isInteger && !positive) continue;
       const derivative = differentiate(g, x)?.evaluate();
       if (!derivative || derivative.isSame(0)) continue;
+      // The substitution divides by the derivative. With `u = ∞·x²`, it would
+      // change `cos(∞·x²)` to `0·cos(u)`, whose integral is 0.
+      if (isNeverFinite(derivative)) continue;
       let transformedBounds: [Expression, Expression] | undefined;
       if (bounds) {
         // These maps are continuous and monotone on their declared intervals.
@@ -166,7 +171,7 @@ export function integrateComposition(
         const isLog = isFunction(g, 'Ln') && sym(g.op1) === x;
         const exponential = isFunction(g, 'Exp')
           ? g.op1
-          : isFunction(g, 'Power') && sym(g.op1) === 'ExponentialE'
+          : isFunction(g, 'Power') && isLibraryConstant(g.op1, 'ExponentialE')
             ? g.op2
             : undefined;
         if (

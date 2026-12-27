@@ -599,7 +599,7 @@ BuiltinFunction("Sqrt")(16)
 MathJSON `CallOrMultiply` · `(head: any, argument: any, postfixes: any*) -> unknown`
 
 - `head` — A function or a factor. Sample: `x => x + 1`.
-- `argument` — The argument, or the other factor. Sample: `2`.
+- `argument` — The argument, or the other factor. A `Sequence` holds several arguments: in the product, they are the group `(x, y)`, a tuple or a list of points. Sample: `2`.
 - `postfixes` — An exponent, or the symbol of a postfix operator such as `Factorial` or `Transpose`, which applies to the call or to the other factor. Sample: `3`.
 
 The call `f(x)` when `f` is a function, and the product `f * x` when it is not (engine-internal). It is the form of `f(x)` in a LaTeX island when only the evaluation tells what `f` is.

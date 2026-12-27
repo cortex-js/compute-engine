@@ -12,10 +12,11 @@ import {
   logarithmAtExceptionalPoint,
 } from '../boxed-expression/logarithm.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /** Whether `logBase` is Euler's number — `Log(x, e)` is `Ln(x)`. */
 function isNaturalLogBase(base: Expression): boolean {
-  return sym(base) === 'ExponentialE';
+  return isLibraryConstant(base, 'ExponentialE');
 }
 
 /**
@@ -548,7 +549,10 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     }
 
     // ln(e^x) -> x
-    if (isFunction(arg, 'Power') && sym(arg.op1) === 'ExponentialE') {
+    if (
+      isFunction(arg, 'Power') &&
+      isLibraryConstant(arg.op1, 'ExponentialE')
+    ) {
       return { value: arg.op2, because: 'ln(e^x) -> x' };
     }
 
@@ -558,7 +562,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         const factor = arg.ops[i];
         if (
           isFunction(factor, 'Power') &&
-          sym(factor.op1) === 'ExponentialE' &&
+          isLibraryConstant(factor.op1, 'ExponentialE') &&
           isRealLogExponent(factor.op2)
         ) {
           const exp = factor.op2;
@@ -580,7 +584,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       if (
         arg.op1?.operator === 'Power' &&
         isFunction(arg.op1) &&
-        sym(arg.op1.op1) === 'ExponentialE' &&
+        isLibraryConstant(arg.op1.op1, 'ExponentialE') &&
         isRealLogExponent(arg.op1.op2)
       ) {
         return {
@@ -608,7 +612,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       if (
         arg.op2?.operator === 'Power' &&
         isFunction(arg.op2) &&
-        sym(arg.op2.op1) === 'ExponentialE' &&
+        isLibraryConstant(arg.op2.op1, 'ExponentialE') &&
         isRealLogExponent(arg.op2.op2)
       ) {
         return {
@@ -658,7 +662,10 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
 
     // log_c(e) -> 1/ln(c) when c ≠ e
     // This handles log_10(e) -> 1/ln(10) ~ 0.434
-    if (sym(arg) === 'ExponentialE' && sym(logBase) !== 'ExponentialE') {
+    if (
+      isLibraryConstant(arg, 'ExponentialE') &&
+      !isLibraryConstant(logBase, 'ExponentialE')
+    ) {
       return {
         value: ce.One.div(ce._fn('Ln', [logBase])),
         because: 'log_c(e) -> 1/ln(c)',
@@ -681,8 +688,8 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     // This handles log_10(e^x) -> x/ln(10)
     if (
       isFunction(arg, 'Power') &&
-      sym(arg.op1) === 'ExponentialE' &&
-      !sym(logBase)?.match(/ExponentialE/)
+      isLibraryConstant(arg.op1, 'ExponentialE') &&
+      !isLibraryConstant(logBase, 'ExponentialE')
     ) {
       return {
         value: arg.op2.div(ce._fn('Ln', [logBase])),
@@ -695,7 +702,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
       isFunction(arg, 'Exp') &&
       arg.op1 &&
       isRealLogExponent(arg.op1) &&
-      !sym(logBase)?.match(/ExponentialE/)
+      !isLibraryConstant(logBase, 'ExponentialE')
     ) {
       return {
         value: arg.op1.div(ce._fn('Ln', [logBase])),
@@ -861,7 +868,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
 
     // e^ln(x) -> x
     if (
-      sym(base) === 'ExponentialE' &&
+      isLibraryConstant(base, 'ExponentialE') &&
       exp.operator === 'Ln' &&
       isFunction(exp)
     ) {
@@ -871,7 +878,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     // e^log_c(x) -> x^{1/ln(c)} when c ≠ e
     // This handles exp(log(x)) = x^{1/ln(10)}
     if (
-      sym(base) === 'ExponentialE' &&
+      isLibraryConstant(base, 'ExponentialE') &&
       exp.operator === 'Log' &&
       isFunction(exp) &&
       exp.op1
@@ -888,7 +895,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
         };
       }
       // For other bases: e^log_c(x) = x^{1/ln(c)}
-      if (logBase && sym(logBase) !== 'ExponentialE') {
+      if (logBase && !isLibraryConstant(logBase, 'ExponentialE')) {
         return {
           value: exp.op1.pow(ce.One.div(ce._fn('Ln', [logBase]))),
           because: 'e^log_c(x) -> x^{1/ln(c)}',
@@ -903,7 +910,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
     // whole plane, so it does not need the combination ln(a) + ln(b) ->
     // ln(ab), which requires non-negative arguments.
     if (
-      sym(base) === 'ExponentialE' &&
+      isLibraryConstant(base, 'ExponentialE') &&
       exp.operator === 'Add' &&
       isFunction(exp)
     ) {
@@ -936,7 +943,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
 
         const expOfLog = isDefaultOrBase10
           ? term.op1.pow(ce.One.div(ce._fn('Ln', [ce.number(10)])))
-          : sym(logBase) === 'ExponentialE'
+          : isLibraryConstant(logBase, 'ExponentialE')
             ? term.op1
             : term.op1.pow(ce.One.div(ce._fn('Ln', [logBase])));
 
@@ -949,7 +956,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
 
     // e^(ln(x) * y) -> x^y
     if (
-      sym(base) === 'ExponentialE' &&
+      isLibraryConstant(base, 'ExponentialE') &&
       exp.operator === 'Multiply' &&
       isFunction(exp)
     ) {
@@ -971,7 +978,7 @@ function simplifyLogCore(x: Expression): RuleStep | undefined {
 
     // e^(ln(x) / y) -> x^(1/y)
     if (
-      sym(base) === 'ExponentialE' &&
+      isLibraryConstant(base, 'ExponentialE') &&
       exp.operator === 'Divide' &&
       isFunction(exp) &&
       exp.op1?.operator === 'Ln' &&

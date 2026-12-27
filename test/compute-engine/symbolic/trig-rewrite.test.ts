@@ -1226,3 +1226,62 @@ describe('Trig rewrite: the operand denotes a value', () => {
     ).toBe('-i/2 * e^(i * x) + i/2 * e^(-i * x)');
   });
 });
+
+// The rewritten form has several copies of the angle, and each copy of a call
+// that draws a random number is another number.
+describe('Trig rewrite: an angle with a random number (CE-4583)', () => {
+  const OPERATORS = [
+    ...['Sin', 'Cos', 'Tan', 'Sec', 'Csc', 'Cot'],
+    ...['Sinh', 'Cosh', 'Tanh', 'Sech', 'Csch', 'Coth'],
+  ];
+
+  test('the witness', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'trigExpand(sin(random() + 1))'
+    );
+    expect(value.toString()).toBe('sin(1 + Random())');
+    // The sine of one number of [1, 2).
+    const n = value.N().re;
+    expect(n).toBeGreaterThanOrEqual(Math.sin(1));
+    expect(n).toBeLessThanOrEqual(1);
+  });
+
+  test.each(OPERATORS)('%s keeps an angle that draws', (op) => {
+    for (const angle of [
+      ['Add', ['Random'], 1],
+      ['Add', ['Random'], 'x'],
+      ['Multiply', 2, ['Random']],
+    ])
+      for (const verb of ['TrigExpand', 'TrigToExp']) {
+        const call = ce.box([op, angle] as any);
+        const result = ce.box([verb, [op, angle]] as any).evaluate();
+        expect(result.json).toEqual(call.json);
+      }
+  });
+
+  test('the other functions of the expression are rewritten', () => {
+    expect(
+      ce
+        .box([
+          'TrigExpand',
+          [
+            'Add',
+            ['Sin', ['Multiply', 2, 'x']],
+            ['Cos', ['Add', ['Random'], 1]],
+          ],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('2sin(x) * cos(x) + cos(1 + Random())');
+  });
+
+  test('a call with unknown effects is expanded', () => {
+    expect(
+      ce
+        .box(['TrigExpand', ['Sin', ['Add', ['h', 'x'], 'y']]])
+        .evaluate()
+        .toString()
+    ).toBe('sin(y) * cos(h(x)) + sin(h(x)) * cos(y)');
+  });
+});

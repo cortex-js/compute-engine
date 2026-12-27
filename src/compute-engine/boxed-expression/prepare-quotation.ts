@@ -1,11 +1,13 @@
 import {
   boundVariableNames,
+  isBorrowedBindingScope,
   parameterActivationValue,
   readsActivation,
 } from './binders.js';
 import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
-import { nameReadingStack } from './evaluation-epoch.js';
+import { repeatsWithoutEffect } from './transitive-purity.js';
+import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
 import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
@@ -16,6 +18,7 @@ import {
   awaitedOperandOptions,
   holdsComputedName,
   isBoundOutsideActivations,
+  namesReadByCalledFunctions,
   valueDefinitionOfOccurrence,
   withDecidedJuxtapositions,
 } from './utils.js';
@@ -32,9 +35,15 @@ import {
   prepareFormulaRequest,
   requestIndexes,
   formulaBinder,
+  formulaBody,
+  formulaBoundNames,
+  insertedCopy,
   insertedSyntax,
   parameterFormula,
   isComputedNameCall,
+  isFunctionOfCaller,
+  bindAndRestore,
+  restoreOfNestedFormulas,
   formulaNameRequest,
   formulaOrder,
   formulaReadNames,
@@ -196,9 +205,7 @@ function noteInserted(
   const syntax = insertedSyntax(request, value);
   if (isSymbol(syntax)) {
     if (!callerNames.has(syntax.symbol)) return value;
-    const copy = (syntax as unknown as { _unshared(): Expression })._unshared();
-    inserted.set(copy, callerNames);
-    return copy;
+    return insertedCopy(syntax, callerNames, inserted);
   }
   // A function is not a formula, and a quotation is syntax that the program can
   // release later.
@@ -212,10 +219,7 @@ function noteInserted(
   if (!names.length) return value;
   // A program variable can supply the very same expression to another
   // request. Only this occurrence belongs to the caller.
-  const copy = syntax.engine.function(syntax.operator, syntax.ops, {
-    form: 'raw',
-  });
-  inserted.set(copy, new Set(names));
+  const copy = insertedCopy(syntax, new Set(names), inserted);
   return syntax === value ? copy : value.engine._fn('Hold', [copy]);
 }
 
@@ -229,7 +233,8 @@ function noteInserted(
  * the program writes in a formula gives the symbol too.
  *
  * `inserted` receives each value that is put below the root of the formula and
- * that has a name of the caller, for `renameCapturingIndexes()`.
+ * that has a name of the caller, for `renameCapturingIndexes()`. `ops` holds the
+ * operands as written of `call`, when `body` is its formula.
  */
 function* syntaxRequests(
   body: Expression,
@@ -237,9 +242,12 @@ function* syntaxRequests(
   call?: Expression,
   parameters?: Map<Expression, Expression>,
   inserted?: InsertedValues,
-  indexes?: ReadonlySet<string>
+  ops?: readonly Expression[]
 ): Requests<Expression> {
-  const walk = quotationRequests(body, mode, undefined, call !== undefined);
+  const indexes = call && ops && requestIndexes(call.operator, ops);
+  const variables =
+    call && (ops ? formulaBoundNames(call.operator, ops) : new Set<string>());
+  const walk = quotationRequests(body, mode, undefined, variables);
   let step = walk.next();
   while (!step.done) {
     if (parameters && isParameterRequest(step.value)) {
@@ -256,8 +264,16 @@ function* syntaxRequests(
             request,
             indexes,
             (name) => localRequestValue(call, name),
+            (operand) =>
+              namesReadByCalledFunctions(requestOperand(call, operand)),
             inserted,
-            (expr) => requestOperand(call, expr)
+            (expr) => {
+              const resolved = requestOperand(call, expr);
+              const parts = isComputedNameCall(expr)
+                ? nameCallParts(resolved)
+                : undefined;
+              return parts?.length ? symbolOfNameCall(parts) : resolved;
+            }
           )
         : undefined;
     const raw = prepared?.operand ?? quotationArgument(request);
@@ -472,6 +488,7 @@ function* formulaParts(
       const arg = requestOperand(call, symbol);
       const value = arg.value;
       if (!value || isFunction(value, 'Function')) continue;
+      if (isFunctionOfCaller(value, variables)) continue;
       // Insert even scalar coefficients before a surrounding Hold can
       // capture the result. A list independent of the variable stays
       // paired with the point by the canonical evaluation path
@@ -513,7 +530,7 @@ function* formulaParts(
       call,
       parameters,
       inserted,
-      requestIndexes(call.operator, ops)
+      ops
     );
   const finish = function* (): Requests<Expression> {
     const names = formulaReadNames(call.operator, args);
@@ -540,13 +557,21 @@ function* formulaParts(
             request,
             symbol.engine.symbol(symbol.symbol, { canonical: false })
           );
-        else parameters.set(request, yield* storedFormula(call, symbol));
+        else {
+          const value = yield* storedFormula(call, symbol);
+          parameters.set(
+            request,
+            isFunctionOfCaller(value, names)
+              ? requestOperand(call, symbol)
+              : value
+          );
+        }
       }
       args[0] = quotationRequests(
         args[0],
         'construct',
         (request) => parameters.get(request) ?? request,
-        true
+        formulaBoundNames(call.operator, args)
       ).next().value as Expression;
     }
     args[0] = spliceNestedFormulas(
@@ -555,8 +580,12 @@ function* formulaParts(
       valueOfParameter,
       lists.insert || infersVariable(call.operator, args)
     );
-    if (args[0] !== ops[0])
+    const isChanged = args[0] !== ops[0];
+    if (isChanged)
       args[0] = withValuesOfSharedNames(call.operator, args, valueOfName);
+    const bindArgs = isChanged
+      ? bindAndRestore(bind, restoreOfNestedFormulas(ops[0]))
+      : bind;
     // The variable was explicit before insertion. A stored list or
     // tuple need not mention it, so the positional Limit overload could
     // otherwise reinterpret the variable as the point.
@@ -570,9 +599,9 @@ function* formulaParts(
       const fn = call.engine.function('Function', [args[0], args[1]], {
         form: 'raw',
       });
-      return bind([fn, ...args.slice(2)]);
+      return bindArgs([fn, ...args.slice(2)]);
     }
-    return bind(args);
+    return bindArgs(args);
   };
   if (solver || call.operator === 'JacobianMatrix') {
     let expanded = false;
@@ -791,44 +820,239 @@ function showsList(call: Expression, value: Expression): boolean {
   });
 }
 
+/** The positions of the operands of `node` that are its elements, for a list or a
+ * tuple, or its branches, for a condition. `undefined` for another node. */
+function partPositions(node: Expression): readonly number[] | undefined {
+  if (!isFunction(node)) return undefined;
+  const positions = [...node.ops.keys()];
+  switch (node.operator) {
+    case 'List':
+    case 'Tuple':
+      return positions;
+    case 'If':
+      return positions.slice(1);
+    case 'Which':
+      return positions.filter((i) => i % 2 === 1);
+    default:
+      return undefined;
+  }
+}
+
+/** The elements or the branches of the formula `written`, which is not canonical:
+ * a branch can be a block with one statement. */
+function writtenParts(written: Expression): readonly Expression[] | undefined {
+  const node = singleStatement(written);
+  return partPositions(node)?.map((i) => (node as FormulaCall).ops[i]);
+}
+
+type FormulaCall = Expression & { ops: readonly Expression[] };
+
+function singleStatement(node: Expression): Expression {
+  while (isFunction(node, 'Block') && node.nops === 1) node = node.op1;
+  return node;
+}
+
+/** How the formula of a calculus operator reads the lists of its parameters. */
+interface ListReads {
+  /** The formula as written. */
+  formula: Expression;
+  /** Whether the formula or its point can read a list that is not put in the
+   * formula, for example in the variable. Element `i` of the value then reads
+   * element `i` of each list, and the value with a list in the formula can pair
+   * them in another way. */
+  pairs: boolean;
+  /** Whether a written list, tuple or condition has one of the lists in an
+   * element or in a branch. The value then can show a list and have a part that
+   * lost one: the derivative of `[p, j]` in `j` is `[0, 1]`. */
+  inPart: boolean;
+}
+
+/** `ListReads` of the formula operator `call`, or `undefined` when no parameter in
+ * its formula holds a list. */
+function listReads(call: Expression): ListReads | undefined {
+  const raw = parameterFormula(call)?.raw;
+  if (!raw) return undefined;
+  const held = new Map<string, boolean>();
+  const holdsList = (symbol: Expression & { symbol: string }): boolean => {
+    let result = held.get(symbol.symbol);
+    if (result === undefined) {
+      result = requestOperand(call, symbol).value?.isCollection === true;
+      held.set(symbol.symbol, result);
+    }
+    return result;
+  };
+  const listNames = (x: Expression) =>
+    [...symbolsOf(x)].filter(holdsList).map((symbol) => symbol.symbol);
+  const formula = formulaBody(call.operator, raw);
+  const variables = formulaReadNames(call.operator, raw);
+  const names = new Set(listNames(formula));
+  const isParameter = (name: string) => {
+    const symbol = requestOperand(
+      call,
+      call.engine.symbol(name, { canonical: false })
+    );
+    return (
+      isSymbol(symbol) &&
+      parameterActivationValue(call.engine, symbol) !== undefined
+    );
+  };
+  // With two lists, one can be in the point of an operator below the formula.
+  const pairs =
+    (names.size > 1 &&
+      (holdsFormulaHead(formula) || ![...names].every(isParameter))) ||
+    [...variables].some((name) => names.has(name)) ||
+    raw.slice(1).some((spec) => listNames(spec).length > 0);
+  for (const name of variables) names.delete(name);
+  if (names.size === 0) return undefined;
+  const partReadsList = (node: Expression): boolean =>
+    writtenParts(node)?.some((part) =>
+      listNames(part).some((name) => names.has(name))
+    ) === true;
+  return {
+    formula,
+    pairs,
+    inPart: pairs ? partReadsList(formula) : someNode(formula, partReadsList),
+  };
+}
+
+/** Whether `test` holds for a node of `formula`, also in the formulas as written
+ * of the calculus operators below it. An explicit stack handles a very deep
+ * operand. */
+function someNode(
+  formula: Expression,
+  test: (node: Expression) => boolean
+): boolean {
+  const seen = new Set<Expression>();
+  const pending = [formula];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!isFunction(node) || seen.has(node)) continue;
+    if (node._numericStore !== undefined) continue;
+    if (test(node)) return true;
+    seen.add(node);
+    pending.push(...node.ops, ...(parameterFormula(node)?.raw ?? []));
+  }
+  return false;
+}
+
 /**
- * Whether the formula operator `call`, whose value is `value`, must be evaluated
- * again with the lists of its parameters in the formula (`ParameterLists`). The
- * derivative of `p + j` in `j` is 1 with the parameter `p`, which does not show
- * the elements of the list that `p` holds. The bounds and the points run again
- * too, also those of an operator in the formula, so the call must have no effect.
+ * How the formula operator `call`, whose value is `value`, reads the lists of its
+ * parameters, when it must be evaluated again with these lists in the formula
+ * (`ParameterLists`), or `undefined`. The derivative of `p + j` in `j` is 1 with
+ * the parameter `p`, which does not show the elements of the list that `p` holds.
+ * The bounds and the points run again too, also those of an operator in the
+ * formula, so the call must have no effect. A call of a function that has no
+ * definition stays as it is, so it has none (`repeatsWithoutEffect()`).
  */
-function losesList(
+function lostLists(
   call: Expression | undefined,
   value: Expression | undefined,
   lists: ParameterLists
-): boolean {
-  return (
-    call !== undefined &&
-    isFunction(call) &&
-    value !== undefined &&
-    lists.stays !== undefined &&
-    !isFunction(value, 'Error') &&
-    !showsList(call, value) &&
-    call.ops.every((op) => op.isPure) &&
-    lists.stays()
-  );
+): ListReads | undefined {
+  if (
+    call === undefined ||
+    !isFunction(call) ||
+    value === undefined ||
+    lists.stays === undefined ||
+    isFunction(value, 'Error') ||
+    !lists.stays()
+  )
+    return undefined;
+  const reads = listReads(call);
+  if (!reads) return undefined;
+  const shows = showsList(call, value);
+  if (shows && !reads.inPart) return undefined;
+  // `isPure` does not read what a function of the caller does. It is enough only
+  // where the first value has no list at all.
+  return (!shows && call.ops.every((op) => op.isPure)) ||
+    repeatsWithoutEffect(call.ops, new Set())
+    ? reads
+    : undefined;
 }
 
-/** `inserted`, the value with the lists in the formula, or `value` when there is
- * none, or when only `value` is computed: the limit of `p[1]/j` can have a value
- * with the parameter `p` and stay unevaluated with the written list. */
+/**
+ * The value of the formula operator `call` from `value`, computed with the lists
+ * in their parameters, and `inserted`, computed with the lists in the formula.
+ *
+ * It is `value` where that shows a list, and where `inserted` is not computed: the
+ * limit of `p[1]/j` can have a value with the parameter `p` and stay unevaluated
+ * with the written list. Elsewhere it is `inserted`, also for a number, which can
+ * come from a list: `norm(D(p + t, t))`. The elements of a list or a tuple, and the
+ * branches of a condition, are chosen one by one: in `D([p, abs(p - j)], j)`, only
+ * the first element needs the list. When the formula pairs its lists
+ * (`ListReads.pairs`), only the elements and the branches that it writes are
+ * chosen, because the other lists in `value` are the pairs, and a number is not
+ * replaced by another one.
+ */
 function valueWithLists(
-  value: Expression | undefined,
-  inserted: Expression | undefined
-): Expression | undefined {
-  return inserted === undefined ||
-    isFunction(inserted, 'Error') ||
-    (value !== undefined &&
-      holdsFormulaHead(inserted) &&
-      !holdsFormulaHead(value))
-    ? value
-    : inserted;
+  call: Expression,
+  value: Expression,
+  inserted: Expression | undefined,
+  { formula, pairs }: ListReads
+): Expression {
+  if (inserted === undefined || isFunction(inserted, 'Error')) return value;
+  const choose = (
+    kept: Expression,
+    put: Expression,
+    written: Expression | undefined
+  ): Expression => {
+    if (
+      !showsList(call, kept) &&
+      (holdsFormulaHead(kept) || !holdsFormulaHead(put))
+    )
+      return kept === value || showsList(call, put) || (!pairs && !put.isNaN)
+        ? put
+        : kept;
+    const positions = partPositions(kept);
+    const parts = written && writtenParts(written);
+    if (
+      !positions ||
+      !isFunction(kept) ||
+      !isFunction(put, kept.operator) ||
+      put.nops !== kept.nops ||
+      (pairs && parts?.length !== positions.length)
+    )
+      return kept;
+    const ops = [...kept.ops];
+    positions.forEach((position, i) => {
+      ops[position] = choose(kept.ops[position], put.ops[position], parts?.[i]);
+    });
+    return ops.every((op, i) => op === kept.ops[i])
+      ? kept
+      : kept.engine._fn(kept.operator, ops);
+  };
+  return choose(value, inserted, formula);
+}
+
+/**
+ * Run `run` in the scope around the frame of the formula operator
+ * `options.expression`, whose handler is running.
+ *
+ * The handler evaluates the operator again on a rewritten formula, and that
+ * evaluation pushes a frame of the same scope. Below the frame of the handler,
+ * the value of a `D` would be bound again to the variable of that frame, not to
+ * the name around the operator: the `t` of `8t`, the value of
+ * `D(t^2 * Max(...xs), t)`, would not be the parameter of
+ * `t => D(t^2 * Max(...xs), t)`, and would not get its value.
+ */
+function aroundFrame<T>(options: EvaluateHandlerOptions, run: () => T): T {
+  // An operator with no scope of its own has no frame.
+  if (options.expression?.localScope === undefined) return run();
+  const ce = options.engine;
+  let frame = ce.context.lexicalScope;
+  // The handler of a shadowed library operator runs in a scope that lends its
+  // definition, on top of the frame.
+  while (isBorrowedBindingScope(frame) && frame.parent) frame = frame.parent;
+  return ce._inScope(frame.parent ?? undefined, run);
+}
+
+/** The options of an asynchronous evaluation in the scope of `aroundFrame()`.
+ * Must be called in the context of the handler. */
+function optionsAroundFrame(options: EvaluateHandlerOptions) {
+  return awaitedOperandOptions(options, {
+    _contextStack: aroundFrame(options, () =>
+      copyContextStack(options.engine._evalContextStack)
+    ),
+  });
 }
 
 export function formulaEvaluation(
@@ -875,7 +1099,8 @@ export function formulaEvaluation(
           return args.evaluate(options);
         }
         const decided = decidedFormula(args, options.expression);
-        if (decided !== undefined) return decided.evaluate(options);
+        if (decided !== undefined)
+          return aroundFrame(options, () => decided.evaluate(options));
         const spread = spreadFormula(
           args,
           options.expression,
@@ -883,7 +1108,7 @@ export function formulaEvaluation(
         );
         if (spread)
           return 'evaluate' in spread
-            ? spread.evaluate.evaluate(options)
+            ? aroundFrame(options, () => spread.evaluate.evaluate(options))
             : unevaluatedOn(
                 kept(args, options.expression),
                 ops,
@@ -916,7 +1141,7 @@ export function formulaEvaluation(
             input._contextStack = context(() =>
               options.engine._inScope(
                 args.localScope?.parent ?? undefined,
-                () => [...options.engine._evalContextStack]
+                () => copyContextStack(options.engine._evalContextStack)
               )
             );
           return args.evaluateAsync(input);
@@ -924,7 +1149,7 @@ export function formulaEvaluation(
         const decided = context(() => decidedFormula(args, options.expression));
         if (decided !== undefined)
           return context(() =>
-            decided.evaluateAsync(awaitedOperandOptions(options))
+            decided.evaluateAsync(optionsAroundFrame(options))
           );
         const spread = context(() =>
           spreadFormula(args, options.expression, options.numericApproximation)
@@ -932,7 +1157,7 @@ export function formulaEvaluation(
         if (spread)
           return context(() =>
             'evaluate' in spread
-              ? spread.evaluate.evaluateAsync(awaitedOperandOptions(options))
+              ? spread.evaluate.evaluateAsync(optionsAroundFrame(options))
               : unevaluatedOn(
                   kept(args, options.expression),
                   ops,
@@ -949,10 +1174,13 @@ export function formulaEvaluation(
     evaluate: (ops: readonly Expression[], options: EvaluateHandlerOptions) => {
       const lists: ParameterLists = { insert: false };
       const value = run.evaluate(ops, options, lists);
-      if (!losesList(options.expression, value, lists)) return value;
+      const reads = lostLists(options.expression, value, lists);
+      if (!reads) return value;
       return valueWithLists(
-        value,
-        run.evaluate(ops, options, { insert: true })
+        options.expression!,
+        value!,
+        run.evaluate(ops, options, { insert: true }),
+        reads
       );
     },
     evaluateAsync: async (
@@ -963,11 +1191,13 @@ export function formulaEvaluation(
         options.engine.withEvaluationContext(options, f);
       const lists: ParameterLists = { insert: false };
       const value = await run.evaluateAsync(ops, options, lists);
-      if (!context(() => losesList(options.expression, value, lists)))
-        return value;
-      return valueWithLists(
-        value,
-        await context(() => run.evaluateAsync(ops, options, { insert: true }))
+      const reads = context(() => lostLists(options.expression, value, lists));
+      if (!reads) return value;
+      const inserted = await context(() =>
+        run.evaluateAsync(ops, options, { insert: true })
+      );
+      return context(() =>
+        valueWithLists(options.expression!, value!, inserted, reads)
       );
     },
   };

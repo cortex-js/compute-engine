@@ -549,6 +549,20 @@ in `[v, v]` with `v: list<number>`: the product with a vector or a matrix, and
 the integer power, stay as written until `v` has a value
 (`hasRowsWithoutValue()`). `simplify()` does not read the value of a variable,
 so it keeps such a product also when `v` has a value.
+A parameter of a function literal that may receive a list (no declared type, or
+a type that admits a list) can be a number or a row also when a use in the body
+types it as a number: `[x, y] * [5, 6]` types `x` and `y` as numbers, and is a
+matrix product when the arguments are rows. The product and the integer power
+then stay as written in the body
+(`readsPossibleList()` in `boxed-expression/tensor-view.ts`), so
+`simplify()` computes `[[5, 1], [2, 3]] * [x, y]` only when the parameters are
+declared as numbers. A symbol that is not declared, and is not a parameter, is a
+number.
+The same applies to a cell that has the value of such a parameter: `2x`, a branch
+of `If` or `Which`, and a row `m[1]`, `first(m)` or `last(m)`. A product or a
+power that waits keeps its shape when its coefficient is 0: `P - P` is `0 * P`,
+not the number 0. Its integer power is not distributed: `([x, y] * [5, 6])^2` is
+not `[x, y]^2 * [5, 6]^2` when `x` and `y` are rows.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

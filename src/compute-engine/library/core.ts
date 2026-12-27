@@ -26,6 +26,7 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
+  solverVariables,
 } from '../boxed-expression/quotation.js';
 import {
   formulaEvaluation,
@@ -175,8 +176,11 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
+  solverApartFromCallees,
   withWrittenScope,
   viewOverSavedValues,
+  atPoint,
+  receivesFormula,
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
@@ -336,6 +340,7 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
+  isRestrictedUnknown,
   solveForConstants,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
@@ -357,6 +362,7 @@ import {
   programStatementWrites,
   elementRebindingFailure,
   isDeclaredForAssignment,
+  lazyIncrementOf,
 } from './control-structures.js';
 // BoxedDictionary will be dynamically imported to avoid circular dependency
 import type {
@@ -425,10 +431,12 @@ import {
   markRefusedDeclaration,
   readsActivationHalf,
   replacedProgramConstant,
+  rewriteWithBinders,
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
+  resultVariableNames,
   scopeForRebuild,
   withSetBuilderNames,
 } from '../boxed-expression/binding-sites.js';
@@ -463,6 +471,7 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withDecidedJuxtapositions,
+  withBodiesReadingUnknowns,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -694,12 +703,14 @@ const ABSENCE_MARKERS: ReadonlySet<string> = new Set(['Nothing', 'Missing']);
 const MODULE_OPERATOR = 'Module';
 
 /**
- * The variables of `expr` when it is a `D`, a `Series` or an indefinite
- * `Integrate`: a node whose value is a function of its variables. Empty for
- * any other node.
+ * The variables of `expr` when it is a `D`, a `Series`, an indefinite
+ * `Integrate` or a `JacobianMatrix`: a node whose value is a function of its
+ * variables. Empty for any other node.
  */
 function pointVariablesOf(expr: Expression): string[] {
   if (!isFunction(expr)) return [];
+  if (expr.operator === 'JacobianMatrix')
+    return [...(resultVariableNames(expr) ?? [])];
   const variables =
     expr.operator === 'D'
       ? expr.ops.slice(1)
@@ -747,13 +758,94 @@ function hasPointNodeOf(
 }
 
 /**
- * The `D`, `Series` and `Integrate` nodes of the points `points`. A value
- * of a function at these points can contain them, and they do not come
- * from the body of the function (see `hasPointNodeOf()`).
+ * The `D`, `Series`, `Integrate` and `JacobianMatrix` nodes of the points
+ * `points`. A value of a function at these points can contain them, and they do
+ * not come from the body of the function (see `hasPointNodeOf()`).
  */
 function pointNodesOf(points: ReadonlyArray<Expression>): Expression[] {
   return points.flatMap((p) =>
-    ['D', 'Series', 'Integrate'].flatMap((h) => [...p.getSubexpressions(h)])
+    ['D', 'Series', 'Integrate', 'JacobianMatrix'].flatMap((h) => [
+      ...p.getSubexpressions(h),
+    ])
+  );
+}
+
+/**
+ * Whether a part of `body` outside its `D`, `Series` and `Integrate` nodes can
+ * give one of these nodes on a name of `names`: a variable whose value holds one,
+ * or a call of a function of the program. That node is an expression in the
+ * variable of the caller. With
+ * `function k(x, y) { EvaluateAt(t => integrate(x, t) + y, 5) }`, the `t` of
+ * `integrate(q(t), t)` given for `y` is not 5.
+ */
+function bringsPointNode(
+  body: Expression,
+  names: ReadonlySet<string>,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (visited.has(body)) return false;
+  visited.add(body);
+  if (isSymbol(body)) {
+    const value = body.value;
+    return value !== undefined && hasPointNodeOf(value, names);
+  }
+  if (!isFunction(body) || body._isLiteralData()) return false;
+  if (pointVariablesOf(body).some((v) => names.has(v))) return false;
+  return (
+    body.valueDefinition !== undefined ||
+    body.operatorDefinition?.lambda !== undefined ||
+    body.ops.some((op) => bringsPointNode(op, names, visited))
+  );
+}
+
+/**
+ * `value`, the value at `points` of a literal with the parameters `names`, with
+ * each `D`, `Series` or `Integrate` of a parameter that is left in it taken at the
+ * points. `undefined` when a node of the body `body` does not receive a formula
+ * from a parameter around the literal (the value of a parameter can be in the
+ * body: the `y` of `y => (x => EvaluateAt(t => integrate(x, t) + y, 5))`), or when
+ * a node of `value` can come from the caller: from a variable or a call in the
+ * body (`bringsPointNode()`), or from a point.
+ *
+ * With `function f(x) { EvaluateAt(t => integrate(x, t), 5) }`, `f(q(t))` is
+ * `EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The literal as written names `x`, which
+ * has no value after the call.
+ */
+function receivedFormulasAt(
+  value: Expression,
+  body: Expression,
+  names: ReadonlyArray<string>,
+  points: ReadonlyArray<Expression>
+): Expression | undefined {
+  const nodes = pointNodesOf([body]);
+  if (
+    nodes.length === 0 ||
+    !nodes.every(receivesFormula) ||
+    bringsPointNode(body, new Set(names)) ||
+    points.some((point) => hasPointNodeOf(point, new Set(names)))
+  )
+    return undefined;
+  return rewriteWithBinders(
+    value,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app, ops, shadowed) => {
+      if (!isFunction(app)) return undefined;
+      const variables = [...new Set(pointVariablesOf(app))].filter(
+        (v) => names.includes(v) && shadowed?.has(v) !== true
+      );
+      if (variables.length === 0) return undefined;
+      const node = ops.every((op, i) => op === app.ops[i])
+        ? app
+        : app.engine._fn(app.operator, [...ops], { scope: app.localScope });
+      return atPoint(
+        node,
+        variables,
+        variables.map((v) => points[names.indexOf(v)])
+      );
+    }
   );
 }
 
@@ -6138,8 +6230,9 @@ function randomListType(
  *
  * A store to a field or to a cell applies it to the value, and so do the
  * constructor of an object type, to each field, and `ArrayFrom`, to each
- * cell (`storedValue()`, CE-3485): an object or an array is shared, not
- * copied, so the walk of an assignment does not enter it.
+ * cell (`storedValue()`, CE-3485), and lists what stays lazy
+ * (`storedPart()`): an object or an array is shared, not copied, so the walk
+ * of an assignment does not enter it.
  *
  * The host function `ce.assign()` is not changed: a host that defines one
  * name from another with an expression wants the live view.
@@ -6159,7 +6252,13 @@ function randomListType(
  *
  * With `isDeclaration`, the statement declares `target` in the current scope.
  * `listElements` gives the variable of each leaf of a tuple pattern that is an
- * element of a list variable.
+ * element of a list variable. With `isComputedFromVariable`, `value` counts as
+ * a collection that reads a variable, also when it no longer names one
+ * (`isSumOfVariable()`).
+ *
+ * `code` is the right-hand side as written. The names of a part of it that was not
+ * evaluated (a branch of an undecided `If`) are the ones of the code that runs
+ * (`snapshotRunVariables()`).
  */
 function assignedValue(
   ce: ComputeEngine,
@@ -6168,9 +6267,13 @@ function assignedValue(
   {
     isDeclaration = false,
     listElements,
+    isComputedFromVariable = false,
+    code,
   }: {
     isDeclaration?: boolean;
     listElements?: ReadonlyMap<Expression, string>;
+    isComputedFromVariable?: boolean;
+    code?: Expression;
   } = {}
 ): Expression {
   // Only a value that holds a lazy collection uses the targets.
@@ -6187,7 +6290,9 @@ function assignedValue(
       listedAssignedValue(ce, held, {
         uninitialized: new Set(),
         undeclared: new Set(),
-      })
+      }),
+      undefined,
+      code
     );
   value = assignedToCallVariable(ce, value, names, stored);
   if (!isDeclaration)
@@ -6201,7 +6306,22 @@ function assignedValue(
         targets.uninitialized.add(binding.value);
     }
   }
-  return snapshotRunVariables(ce, listedAssignedValue(ce, value, targets));
+  if (isComputedFromVariable) targets.computed = value;
+  return snapshotRunVariables(
+    ce,
+    listedAssignedValue(ce, value, targets),
+    undefined,
+    code
+  );
+}
+
+/** Whether `value`, the right-hand side of a store that is not evaluated yet,
+ * is the sum of an update (`t += r * 2`) whose increment is a lazy collection
+ * that reads a variable. Read before the evaluation of the sum, which can
+ * replace the variable with its value. */
+function isSumOfVariable(ce: ComputeEngine, value: Expression): boolean {
+  const increment = lazyIncrementOf(value);
+  return increment !== undefined && readsVariable(ce, increment, new Set());
 }
 
 /** The variables that an assignment writes, as `assignedValue()` reads them
@@ -6212,6 +6332,9 @@ type AssignTargets = {
   /** The names that have no definition yet: `ce.assign()` declares them when
    * it stores the value. */
   undeclared: Set<string>;
+  /** The collection that was computed from a variable that it no longer
+   * names. */
+  computed?: Expression;
   /** The name of the function that a declaration is replacing: only the
    * collections that call it are listed (`listCollectionsOfReplacedFunction()`). */
   replaced?: string;
@@ -6516,9 +6639,33 @@ function isValuelessTarget(def: BoxedValueDefinition): boolean {
   return isUninitialized(def) || (!def.isConstant && def.value === undefined);
 }
 
+/**
+ * The value that a store to a field of an object or to a cell of an array
+ * keeps for `value`: the value of an assignment (`assignedValue()`), with a
+ * finite lazy collection replaced by the list of its elements, as an element
+ * of a list literal is (`listedStoredValues()`). A variable keeps such a
+ * collection when it reads no variable, but a field or a cell is a part of a
+ * value: left as a view, it would print as its call. The constructor of an
+ * object and `ArrayFrom` list their parts together, within one budget.
+ */
+function storedPart(
+  ce: ComputeEngine,
+  value: Expression,
+  code: Expression,
+  isComputedFromVariable = false
+): Expression {
+  const stored = assignedValue(ce, value, undefined, {
+    isComputedFromVariable,
+    code,
+  });
+  return listedStoredValues(ce, [stored], false)[0];
+}
+
 // The constructor of an object type and `ArrayFrom` store each field and
 // each cell as a store to a field or a cell does (CE-3485).
-setStoredValueHook((ce, value) => assignedValue(ce as ComputeEngine, value));
+setStoredValueHook((ce, value, code) =>
+  assignedValue(ce as ComputeEngine, value, undefined, { code })
+);
 
 /** Whether a read of the variable `def` is the error
  * `read-before-initialization` now. */
@@ -6535,7 +6682,7 @@ function constructedRule(
   ops: readonly Expression[]
 ): Expression {
   const rule = markConstructedRule(ce._fn('Rule', [pattern, ...ops.slice(1)]));
-  return snapshotRunVariables(ce, rule, undefined, true);
+  return snapshotRunVariables(ce, rule, undefined, rule);
 }
 
 /** `assignedValue` without the copy of the variables of the run: the lazy
@@ -6642,6 +6789,7 @@ function listedAssignedValueUncached(
     )
       return withOperandValues(ce, value, undefined, targets.replaced);
   } else if (
+    value !== targets.computed &&
     !readsVariable(ce, value, uninitialized) &&
     !hasListingEffect(value)
   )
@@ -8997,7 +9145,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       signature: '(head: any, argument: any, postfixes: any*) -> unknown',
       parameters: [
         { description: 'A function or a factor.', sample: 'x => x + 1' },
-        { description: 'The argument, or the other factor.', sample: '2' },
+        {
+          description:
+            'The argument, or the other factor. A `Sequence` holds several arguments: in the product, they are the group `(x, y)`, a tuple or a list of points.',
+          sample: '2',
+        },
         {
           description:
             'An exponent, or the symbol of a postfix operator such as `Factorial` or `Transpose`, which applies to the call or to the other factor.',
@@ -13574,16 +13726,36 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           )
             return result;
           const bodyNodes = body !== undefined ? pointNodesOf([body]) : [];
-          const fromPoints = pointNodesOf(points).filter(
+          let fromPoints = pointNodesOf(points).filter(
             (x) => !bodyNodes.some((y) => y.isSame(x))
           );
-          if (hasIntegrateNotFrom(result, fromPoints)) return undefined;
+          // A node of the body that receives a formula can have the value of a
+          // node of a point: `integrate(x, t)` with the value `q(t)` for `x`,
+          // at the point `integrate(q(t), t)`.
+          // With a number in place of each such point, the value has only the
+          // nodes of the body.
           if (
-            body !== undefined &&
-            hasPointNodeOf(body, params) &&
-            hasPointNodeOf(result, params, fromPoints)
+            fromPoints.length > 0 &&
+            body?.isPure &&
+            bodyNodes.some(receivesFormula)
+          ) {
+            const elsewhere = application(
+              points.map((x) => (pointNodesOf([x]).length > 0 ? ce.One : x))
+            );
+            const received = elsewhere ? pointNodesOf([elsewhere]) : [];
+            fromPoints = fromPoints.filter(
+              (x) => !received.some((y) => y.isSame(x))
+            );
+          }
+          if (
+            hasIntegrateNotFrom(result, fromPoints) ||
+            (body !== undefined &&
+              hasPointNodeOf(body, params) &&
+              hasPointNodeOf(result, params, fromPoints))
           )
-            return undefined;
+            return body !== undefined && params.size === points.length
+              ? receivedFormulasAt(result, body, [...params], points)
+              : undefined;
           // See `requested` above.
           return requested(result);
         };
@@ -13947,12 +14119,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // The names stay symbols in the value, also when the value is the
         // value of a block or a call that ends (`noteShieldedResult`).
         return noteShieldedResult(
-          withValueShield(ce, names, () => {
-            const value = body.evaluate({ numericApproximation });
-            return names.length === 0
-              ? value
-              : listedHeldValue(ce, value, numericApproximation);
-          }),
+          withValueShield(
+            ce,
+            names,
+            () => {
+              const value = body.evaluate({ numericApproximation });
+              return names.length === 0
+                ? value
+                : listedHeldValue(ce, value, numericApproximation);
+            },
+            'held'
+          ),
           names
         );
       },
@@ -19769,7 +19946,7 @@ function* assignSteps(
       // (`assignedValue`): a lazy collection of the value reads the locals
       // of the loops and blocks that `joinedName` outlives with their
       // values now.
-      const val = assignedValue(ce, yield op2);
+      const val = assignedValue(ce, yield op2, undefined, { code: op2 });
       // Errors surface as VALUES on this route, exactly as on the
       // regular symbol-assignment path below.
       try {
@@ -19994,7 +20171,7 @@ function* assignSteps(
     // assignment is simultaneous, so a leaf reads the variables of the
     // run as they were before the statement. In `(x, r) := (100, If(x >
     // y, x, 0))` the second leaf stores the old `x`, not `100`.
-    let val = assignedValue(ce, yield op2, op1, { listElements });
+    let val = assignedValue(ce, yield op2, op1, { listElements, code: op2 });
     for (const name of tuplePatternNames(op1))
       if (name !== undefined)
         val = listCollectionsBeforeAssignment(ce, name, val);
@@ -20044,7 +20221,7 @@ function* assignSteps(
   ) {
     const resolved = yield* propertyPlace(ce, op1, numericApproximation);
     if (!('place' in resolved)) return resolved.refused;
-    return resolved.place.write(assignedValue(ce, yield op2));
+    return resolved.place.write(storedPart(ce, yield op2, op2));
   }
 
   // A store of a cell, `Assign(At(x, p…), v)` (`cellAssignSteps()`).
@@ -20109,6 +20286,7 @@ function* assignSteps(
         held
       );
   }
+  const isComputedFromVariable = isSumOfVariable(ce, op2);
   // `c = "a"` where `c` was declared `character` — see
   // `narrowDeclaredCharacter`. The narrowed character IS the assigned
   // value, so it replaces the evaluation of the operand. The `isString`
@@ -20119,7 +20297,11 @@ function* assignSteps(
   let val =
     (isString(op2)
       ? narrowDeclaredCharacter(ce, declaredTypeOfSymbol(ce, symbolName), op2)
-      : undefined) ?? assignedValue(ce, selectionResult ?? (yield op2), symbol);
+      : undefined) ??
+    assignedValue(ce, selectionResult ?? (yield op2), symbol, {
+      isComputedFromVariable,
+      code: op2,
+    });
   // A property write in VALUE position — `x = ProtocolProperty(P, "n",
   // p, v)`, which a hand-built expression can spell — that was REFUSED
   // (a readonly property, a non-object receiver, a missing
@@ -20414,13 +20596,15 @@ function* cellAssignSteps(
 ): OperandSteps<Expression | undefined> {
   const cell = yield* cellSteps(ce, root, positions, rootValue);
   if ('refused' in cell) return cell.refused;
-  if ('array' in cell)
+  if ('array' in cell) {
+    const isComputedFromVariable = isSumOfVariable(ce, value);
     return storeCell(
       ce,
       cell.array,
       cell.index,
-      assignedValue(ce, yield value)
+      storedPart(ce, yield value, value, isComputedFromVariable)
     );
+  }
   return yield* assignSteps(
     ce,
     root,
@@ -20919,7 +21103,10 @@ function* declareValueSteps(
     value =
       narrowDeclaredCharacter(ce, type, valueSource) ??
       (hasValue
-        ? assignedValue(ce, yield valueSource!, ops[0], { isDeclaration: true })
+        ? assignedValue(ce, yield valueSource!, ops[0], {
+            isDeclaration: true,
+            code: valueSource,
+          })
         : undefined);
     if (
       value !== undefined &&
@@ -21481,17 +21668,47 @@ function solvePrepared(
   numeric = false,
   scope?: Scope
 ): Expression {
-  const [written, ...rawSpecs] = ops;
-  if (!written) return evaluateSolve(ce, ops);
+  if (!ops[0]) return evaluateSolve(ce, ops);
+  const head = numeric ? 'NSolve' : 'Solve';
   // Before the canonical form of the equation, which reads the constant.
-  const solved = solveForConstants(
-    ce,
-    numeric ? 'NSolve' : 'Solve',
-    ops,
-    scope,
-    (renamed) => solvePrepared(ce, renamed, numeric)
+  const solved = solveForConstants(ce, head, ops, scope, (renamed) =>
+    solvePrepared(ce, renamed, numeric, scope)
   );
   if (solved !== undefined) return solved;
+  // Before the reduction of the equation, which writes the body of a called
+  // function in place of its call.
+  const node = ce._fn(head, [...ops], { scope });
+  const unknowns = new Set(solverVariables(node).flatMap((x) => sym(x) ?? []));
+  const { eq, isComplete } = withBodiesReadingUnknowns(ops[0], unknowns);
+  const apart = solverApartFromCallees(
+    eq === ops[0] ? node : ce._fn(head, [eq, ...ops.slice(1)], { scope })
+  );
+  if (apart === null || (apart && !isComplete)) return node;
+  if (apart && isFunction(apart)) {
+    // The solver reads the declared type of an unknown, and the assumptions about
+    // it, by its name. The new name can also be a declared one.
+    const renamed = new Set(
+      solverVariables(apart).flatMap((x) => sym(x) ?? [])
+    );
+    for (const name of new Set([...unknowns, ...renamed]))
+      if (
+        !(unknowns.has(name) && renamed.has(name)) &&
+        isRestrictedUnknown(ce, name)
+      )
+        return node;
+    ops = apart.ops;
+  }
+  return solveWithUnknownsApart(ce, ops, numeric);
+}
+
+/** `solvePrepared()` for an equation whose called functions have no free name
+ * with the spelling of an unknown, except the functions called by their name. */
+function solveWithUnknownsApart(
+  ce: ComputeEngine,
+  ops: readonly Expression[],
+  numeric: boolean
+): Expression {
+  const [written, ...rawSpecs] = ops;
   // A domain whose unknown read as a constant is held as written
   // (`canonicalSolve()`). Here the name is a variable: the parameter `i` of a
   // function whose body is `Solve(i^2 = 4, i ∈ 1..5)`.

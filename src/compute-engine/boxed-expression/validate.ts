@@ -1,5 +1,8 @@
 import { literalSymbolNames } from './parameter-defaults.js';
-import { isRestriction, mayHoldRestriction } from './conditional-value.js';
+import {
+  isRestriction,
+  mayHoldRestrictionInValue,
+} from './conditional-value.js';
 import {
   broadcastCellTypeOf,
   couldBeUnkeyedCollectionOperand,
@@ -2829,12 +2832,13 @@ export function isAbsentableCollectionOperand(op: Expression): boolean {
   // `Sort(At(x, i))`), are typed as their present value: the absence marker
   // of a read is implicit in its type (`mayHoldRestriction()`), so the type
   // alone does not show that such an operand can be absent.
+  // The value of a symbol is read too: with `L` assigned `If(c, xs)`, `L` and
+  // `2L` are absent where `c` fails.
   // An operand typed `missing` alone (`Map(f, Missing)`) is always absent.
   if (op.type.type === 'missing') return op.isPure;
-  const present = mayHoldRestriction(op)
-    ? op.type.type
-    : threadedPresentType(op.type.type);
-  if (present === undefined || !typeCouldBeCollection(present)) return false;
+  const present = threadedPresentType(op.type.type);
+  if (!typeCouldBeCollection(present ?? op.type.type)) return false;
+  if (present === undefined && !mayHoldRestrictionInValue(op)) return false;
   return op.isPure;
 }
 

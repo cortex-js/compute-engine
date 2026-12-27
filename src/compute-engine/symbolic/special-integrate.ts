@@ -1,8 +1,8 @@
 import type { Expression } from '../global-types.js';
-import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
+import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { getPolynomialCoefficients } from '../boxed-expression/polynomials.js';
 import { exactSign } from './contour.js';
-import { shadowsLibraryName } from '../library-shadowing.js';
+import { isLibraryConstant, shadowsLibraryName } from '../library-shadowing.js';
 import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import {
@@ -173,13 +173,13 @@ export function integrateBoseMoment(
   const fermiExponential = op('Subtract', fn.op2, 1);
   const isExponential = (e: Expression) =>
     isFunction(e, 'Exp') ||
-    (isFunction(e, 'Power') && sym(e.op1) === 'ExponentialE');
+    (isFunction(e, 'Power') && isLibraryConstant(e.op1, 'ExponentialE'));
   const fermi = isExponential(fermiExponential);
   const exponential = fermi ? fermiExponential : op('Add', fn.op2, 1);
   const exponent = isFunction(exponential, 'Exp')
     ? exponential.op1
     : isFunction(exponential, 'Power') &&
-        sym(exponential.op1) === 'ExponentialE'
+        isLibraryConstant(exponential.op1, 'ExponentialE')
       ? exponential.op2
       : undefined;
   if (!exponent) return undefined;

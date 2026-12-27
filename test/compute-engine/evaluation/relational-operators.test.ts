@@ -1267,6 +1267,219 @@ let y = f(-1)
     }
   });
 
+  describe('N() of a comparison with a function that answers later (CE-4727)', () => {
+    const N = { numericApproximation: true };
+    const tiny: MathJsonExpression = ['Power', 10, -30];
+    const s: MathJsonExpression = ['Add', ['two'], tiny];
+    const third: MathJsonExpression = ['Rational', 1, 3];
+    // `two()` is 2 and `later(x)` is `x`. `runs` counts the calls.
+    const engine = () => {
+      const ce = new ComputeEngine();
+      const count = { runs: 0 };
+      ce.declare('two', {
+        signature: '() -> integer',
+        evaluateAsync: async () => {
+          count.runs += 1;
+          return ce.number(2);
+        },
+      });
+      ce.declare('later', {
+        signature: '(number) -> number',
+        evaluateAsync: async ([x]) => {
+          count.runs += 1;
+          return x;
+        },
+      });
+      return { ce, count };
+    };
+
+    test('the witness', async () => {
+      const ce = new ComputeEngine();
+      ce.declare('two', {
+        signature: '() -> integer',
+        evaluateAsync: async () => ce.number(2),
+      });
+      const n = { numericApproximation: true };
+      const list = ce.box(['Less', ['List', 2], s]);
+      expect((await list.evaluateAsync()).json).toEqual(['List', 'True']);
+      expect((await list.evaluateAsync(n)).json).toEqual(['List', 'True']);
+      const scalar = ce.box(['Less', 2, s]);
+      expect((await scalar.evaluateAsync(n)).json).toBe('True');
+      const cycle = await ce
+        .box(['Less', ['Cycle', ['List', 2]], s])
+        .evaluateAsync(n);
+      expect(cycle.at(1)!.evaluate(n).json).toBe('True');
+    });
+
+    test.each([
+      [['Equal', ['List', 2, 3], s], '[False,False]'],
+      [['NotEqual', 2, s], 'True'],
+      [['LessEqual', s, 2], 'False'],
+      [['GreaterEqual', ['List', 2, 3], s], '[False,True]'],
+      [['Less', ['List', s], 2], '[False]'],
+      [['Less', 1, 2, s], 'True'],
+      [['At', ['Less', ['Range', 1, 200], s], 2], 'True'],
+      [['Less', ['List', 2], ['If', 'True', s]], '[True]'],
+      [['Less', 2, ['If', 'True', s]], 'True'],
+      // The function gets the exact argument.
+      [
+        ['Less', ['List', 1], ['Add', ['Multiply', 3, ['later', third]], tiny]],
+        '[True]',
+      ],
+      // The rounded parameter of a function.
+      [[['Function', ['Less', 2, ['Add', ['two'], 'p']], 'p'], tiny], 'True'],
+      // The other terms are not evaluated exactly far from a tie.
+      [['Less', 1, s], 'True'],
+    ] as [MathJsonExpression, string][])('%j', async (e, expected) => {
+      const { ce, count } = engine();
+      const value = await ce.box(e).evaluateAsync(N);
+      expect(value.toString()).toBe(expected);
+      expect(count.runs).toBe(1);
+    });
+
+    test('a chain stops before the function', async () => {
+      const { ce, count } = engine();
+      const value = await ce.box(['Less', 2, 1, s]).evaluateAsync(N);
+      expect(value.json).toBe('False');
+      expect(count.runs).toBe(0);
+      // A chain that is an operand
+      for (const [chain, runs] of [
+        [['Less', 2, 1, s], 0],
+        [['Less', s, 2], 1],
+      ] as [MathJsonExpression, number][]) {
+        count.runs = 0;
+        const nested = await ce.box(['Equal', chain, 'False']).evaluateAsync(N);
+        expect(nested.json).toBe('True');
+        expect(count.runs).toBe(runs);
+      }
+    });
+
+    test('a boolean operand', async () => {
+      const { ce, count } = engine();
+      ce.declare('m', 'number');
+      ce.declare('aboveTwo', {
+        signature: '(number) -> boolean',
+        evaluateAsync: async ([x]) =>
+          x.isGreater(2) === true ? ce.True : ce.False,
+      });
+      for (const [e, expected, runs] of [
+        // The function gets the exact argument.
+        [['Equal', 'True', ['aboveTwo', ['Add', 2, tiny]]], 'True', 0],
+        // A comparison that stays undecided keeps the value of the function.
+        [
+          ['Equal', ['Less', 2, ['Add', ['two'], 'm']], 'False'],
+          '(2 < m + 2) == False',
+          1,
+        ],
+        [['Less', 2, ['Add', ['two'], 'm']], '2 < m + 2', 1],
+      ] as [MathJsonExpression, string, number][]) {
+        count.runs = 0;
+        const value = await ce.box(e).evaluateAsync(N);
+        expect(value.toString()).toBe(expected);
+        expect(count.runs).toBe(runs);
+      }
+      // An undecided chain calls the function once.
+      count.runs = 0;
+      await ce
+        .box(['Equal', ['Less', 1, ['two'], 'm'], 'False'])
+        .evaluateAsync(N);
+      expect(count.runs).toBe(1);
+    });
+
+    test('a long chain that is an operand decides a near tie', async () => {
+      const ce = new ComputeEngine();
+      ce.declare('near', {
+        signature: '() -> number',
+        evaluateAsync: async (_ops, { numericApproximation }) => {
+          const x = ce.box(s2).evaluate();
+          return numericApproximation ? x.N() : x;
+        },
+      });
+      const s2: MathJsonExpression = ['Add', 2, tiny];
+      const more = Array.from({ length: 32 }, (_, i) => i + 3);
+      const chain: MathJsonExpression = ['Less', 2, ['near'], ...more];
+      for (const first of ['True', ['If', 'True', 'True']])
+        expect(
+          (
+            await ce
+              .box(['Equal', first, chain] as MathJsonExpression)
+              .evaluateAsync(N)
+          ).json
+        ).toBe('True');
+    });
+
+    test.each([
+      // Undecided: the exact form of the operand is not known.
+      [['Less', 2, ['Add', ['numeric'], tiny]], '2 < numeric() + 10^(-30)'],
+      [['Less', ['List', 1], ['Add', ['numeric'], tiny]], '[True]'],
+    ] as [MathJsonExpression, string][])(
+      'a handler with no exact value is called again: %j',
+      async (e, expected) => {
+        const ce = new ComputeEngine();
+        const requests: (boolean | undefined)[] = [];
+        ce.declare('numeric', {
+          signature: '() -> number',
+          evaluateAsync: async (_ops, { numericApproximation }) => {
+            requests.push(numericApproximation);
+            return numericApproximation ? ce.number(1.5) : undefined;
+          },
+        });
+        const value = await ce.box(e).evaluateAsync(N);
+        expect(value.toString()).toBe(expected);
+        expect(requests).toEqual([false, true]);
+      }
+    );
+
+    test.each([
+      // `x` is 1 when the first operand reads it, and 7 after the block.
+      [['Less', ['Add', 'x', s], ['Block', ['Assign', 'x', 7], 3]], 'False'],
+      [
+        ['Less', ['Add', 'x', s], ['Block', ['Assign', 'x', 7], ['List', 3]]],
+        '[False]',
+      ],
+      [['Less', ['Block', ['Assign', 'x', 7], 9], ['Add', 'x', s]], 'True'],
+      [
+        [
+          'Equal',
+          ['If', 'True', ['Block', ['Assign', 'x', 7], 7]],
+          ['later', 'x'],
+        ],
+        'True',
+      ],
+    ] as [MathJsonExpression, string][])(
+      'an operand that assigns a variable: %j',
+      async (e, expected) => {
+        const { ce, count } = engine();
+        ce.assign('x', 1);
+        const value = await ce.box(e).evaluateAsync(N);
+        expect(value.toString()).toBe(expected);
+        expect(count.runs).toBe(1);
+      }
+    );
+
+    test('an argument that is long to evaluate exactly is approximated', async () => {
+      const ce = new ComputeEngine();
+      const requests: (boolean | undefined)[] = [];
+      ce.declare('later', {
+        signature: '(number) -> number',
+        evaluateAsync: async ([x], { numericApproximation }) => {
+          requests.push(numericApproximation);
+          return x;
+        },
+      });
+      const sum: MathJsonExpression = [
+        'Sum',
+        ['Divide', 1, 'k'],
+        ['Limits', 'k', 1, 100],
+      ];
+      const value = await ce
+        .box(['Less', ['List', 1], ['later', sum]])
+        .evaluateAsync(N);
+      expect(value.toString()).toBe('[True]');
+      expect(requests).toEqual([true]);
+    });
+  });
+
   describe('N() of a finite list and a computed number compares exactly (CE-4353)', () => {
     // The float of `1 + 10⁻³⁰` at the working precision is 1.
     const x: MathJsonExpression = ['Add', 1, ['Power', 10, -30]];

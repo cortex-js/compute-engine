@@ -46,11 +46,34 @@ describe('ANTIDERIVATIVE STEP BUDGET', () => {
     antiderivativeBudget.steps = 100;
     const result = ce.parse(NO_PROGRESS).evaluate();
     expect(result.operator).toBe('Integrate');
-    expect(result.toString()).toBe(
-      'int(e^y * (sin(y) + cos(2y) + 1)^(12) dy)'
-    );
+    expect(result.toString()).toBe('int(e^y * (sin(y) + cos(2y) + 1)^(12) dy)');
     expect(antiderivativeStats.spent).toBe(true);
     expect(antiderivativeStats.steps).toBeGreaterThan(100);
+  }, 120_000);
+
+  // The variable is renamed for the search (CE-4339), and a second search by
+  // name follows: the two spend one budget.
+  test('a variable with the name of a constant has one budget', () => {
+    const ce = new ComputeEngine();
+    antiderivativeBudget.steps = 100;
+    const withBudget = jest.spyOn(ce, '_withBudget');
+    const v = 'Pi';
+    const result = ce
+      .box([
+        'Integrate',
+        [
+          'Multiply',
+          ['Exp', v],
+          ['Power', ['Add', ['Sin', v], ['Cos', ['Multiply', 2, v]], 1], 12],
+        ],
+        v,
+      ])
+      .evaluate();
+    expect(result.operator).toBe('Integrate');
+    expect(antiderivativeStats.spent).toBe(true);
+    expect(
+      withBudget.mock.calls.filter(([limit]) => limit.steps === 100).length
+    ).toBe(1);
   }, 120_000);
 
   test('the default budget stops an integrand that makes no progress', () => {
@@ -59,9 +82,7 @@ describe('ANTIDERIVATIVE STEP BUDGET', () => {
     // rule steps it took about 15 minutes).
     const ce = new ComputeEngine();
     const result = ce.parse(NO_PROGRESS).evaluate();
-    expect(result.toString()).toBe(
-      'int(e^y * (sin(y) + cos(2y) + 1)^(12) dy)'
-    );
+    expect(result.toString()).toBe('int(e^y * (sin(y) + cos(2y) + 1)^(12) dy)');
     expect(antiderivativeStats.spent).toBe(true);
     expect(antiderivativeStats.steps).toBeGreaterThan(
       ANTIDERIVATIVE_STEP_BUDGET

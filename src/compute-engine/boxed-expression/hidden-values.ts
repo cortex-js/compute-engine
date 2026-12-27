@@ -12,12 +12,15 @@ type Shield = {
   formula: boolean;
   /** The formula is an equation that is solved (`isHiddenCoefficient()`). */
   equation: boolean;
+  /** The program asks for the names to stay symbols (`HoldValues`). */
+  held: boolean;
 };
 const hidden: Shield[] = [];
 
-/** What a shield hides the values for: the coefficients of a formula, or
- * the coefficients of an equation, which is a formula that is solved. */
-export type ShieldMode = 'formula' | 'equation';
+/** What a shield hides the values for: the coefficients of a formula, the
+ * coefficients of an equation, which is a formula that is solved, or the names
+ * that a `HoldValues` of the program holds. */
+export type ShieldMode = 'formula' | 'equation' | 'held';
 
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
@@ -68,8 +71,9 @@ export function withHiddenValues<T>(
 ): T {
   hidden.push({
     defs,
-    formula: mode !== undefined,
+    formula: mode === 'formula' || mode === 'equation',
     equation: mode === 'equation',
+    held: mode === 'held',
   });
   try {
     return fn();
@@ -92,6 +96,55 @@ export function inFormulaCaller<T>(run: () => T): T {
     enclosingFormulas.pop();
     hidden.length = 0;
     hidden.push(...outer);
+  }
+}
+
+/** Run `fn` with the values of the definitions `defs` visible, except those
+ * that a `HoldValues` of the program hides. The variable of an integral has
+ * the name of a variable of the program, and the shield of the integral hides
+ * the value of the second one. A stored formula that reads the variable of the
+ * program is computed with this function. */
+export function withVisibleValues<T>(
+  defs: ReadonlySet<object>,
+  fn: () => T
+): T {
+  const outer = hidden.splice(0);
+  hidden.push(
+    ...outer.map((shield) =>
+      shield.held
+        ? shield
+        : { ...shield, defs: shield.defs.filter((def) => !defs.has(def)) }
+    )
+  );
+  try {
+    return fn();
+  } finally {
+    hidden.length = 0;
+    hidden.push(...outer);
+  }
+}
+
+let zeroProductsKept = false;
+
+/** True while `withZeroProductsKept()` runs. */
+export function keepsZeroProducts(): boolean {
+  return zeroProductsKept;
+}
+
+/**
+ * Run `fn` with each product of 0 and a variable whose value is hidden kept as
+ * a product. Elsewhere the product is 0 (`zeroProductReadsVariable()` in
+ * `utils.ts`). The code that takes a limit reads the product as the sign that
+ * the limit is 0 for a generic value only: with `k := 0`,
+ * `t·ln(k)·sin(1/t)` has no limit at 0.
+ */
+export function withZeroProductsKept<T>(fn: () => T): T {
+  const outer = zeroProductsKept;
+  zeroProductsKept = true;
+  try {
+    return fn();
+  } finally {
+    zeroProductsKept = outer;
   }
 }
 

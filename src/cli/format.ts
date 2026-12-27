@@ -4,9 +4,11 @@ import {
   LITERAL_CONSTANT_WORDS,
   toAsciiMath,
 } from '../compute-engine/boxed-expression/ascii-math.js';
+import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
 import {
   isDictionary,
   isFunction,
+  isMutableArray,
   isObject,
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
@@ -106,6 +108,12 @@ const CALL_FORM_FUNCTIONS = ['Abs', 'Norm', 'Root'] as const;
  * absolute value, a norm and a root are calls (`abs(a)`, `norm(M, 3)`,
  * `root(2, 3)`), not the `|a|` and `||M||` of the textual form. A lazy
  * collection shows the same preview as `toString()`.
+ *
+ * The textual form writes some symbols with a short name: `e`, `pi`, `varphi`
+ * for `phiSymbol`, and `i`, also in a number (`2i`). Where the session or the
+ * value itself gives that name another meaning, the text would read back as
+ * another value, so the symbol has its long name (`exponentialE`) and a
+ * complex number is a call (`complex(0, 2)`).
  */
 export function epsilValueText(value: Expression): string {
   try {
@@ -117,38 +125,57 @@ export function epsilValueText(value: Expression): string {
       if (!materialized.isLazyCollection) shown = materialized;
     }
     const engine = value.engine;
-    // A symbol or a function name whose Epsil spelling the session binds keeps
-    // its MathJSON name, so that the text reads back as the value.
-    const spelling = {
-      isBound: (name: string) => engine.lookupDefinition(name) !== undefined,
-    };
-    // A null prototype, so that a symbol named `__proto__` is a key.
-    const symbols: Record<string, string> = Object.create(null);
     // Every place that `toAsciiMath` prints a symbol from: the operands of a
-    // function, the values of a dictionary and the slots of an object. The
-    // set of visited nodes stops the walk at a cycle of objects.
+    // function, the values of a dictionary, the slots of an object and the
+    // cells of an array that it shows. The set of visited nodes stops the walk
+    // at a cycle of objects.
     const visited = new Set<Expression>();
+    const symbolNodes = new Map<string, Expression>();
     const collect = (node: Expression): void => {
       if (visited.has(node)) return;
       visited.add(node);
       if (isSymbol(node)) {
-        const name = node.symbol;
-        if (Object.hasOwn(symbols, name)) return;
-        const word = LITERAL_CONSTANT_WORDS[name];
-        if (word !== undefined) {
-          symbols[name] = word;
-          return;
-        }
-        // A name of one character is not quoted, but it can need backticks
-        // (`ⁿ`).
-        if (name.length > 1 && !toAsciiMath(node).startsWith('"')) return;
-        // A bare string is a symbol only when it is ASCII.
-        symbols[name] = serializeEpsil({ sym: name }, spelling);
+        if (!symbolNodes.has(node.symbol)) symbolNodes.set(node.symbol, node);
       } else if (isFunction(node)) node.ops.forEach(collect);
       else if (isDictionary(node)) node.values.forEach(collect);
       else if (isObject(node)) node._slots.forEach(collect);
+      else if (isMutableArray(node) && node.count <= MAX_DISPLAYED_ARRAY_CELLS)
+        for (let i = 0; i < node.count; i++) collect(node._peek(i));
     };
     collect(shown);
+    // A symbol or a function name whose Epsil spelling the session binds, or a
+    // symbol of the value has (a parameter `complex`), keeps its MathJSON name,
+    // so that the text reads back as the value.
+    const spelling = {
+      isBound: (name: string) =>
+        symbolNodes.has(name) || engine.lookupDefinition(name) !== undefined,
+    };
+    // Whether `name` is not the constant that the textual form writes with it:
+    // a symbol of the value has this name (the parameter of `i => 2i * i`), or
+    // the session binds it. The library defines `i` and `e` in the system
+    // scope.
+    const library = engine._evalContextStack[0]?.lexicalScope.bindings;
+    const isTaken = (name: string): boolean =>
+      symbolNodes.has(name) ||
+      engine.lookupDefinition(name) !== library?.get(name);
+    // A null prototype, so that a symbol named `__proto__` is a key.
+    const symbols: Record<string, string> = Object.create(null);
+    for (const [name, node] of symbolNodes) {
+      const word = LITERAL_CONSTANT_WORDS[name];
+      if (word !== undefined) {
+        symbols[name] = word;
+        continue;
+      }
+      // A name of one character is not quoted, but it can need backticks
+      // (`ⁿ`).
+      if (name.length > 1) {
+        const text = toAsciiMath(node);
+        if (!text.startsWith('"') && (text === name || !isTaken(text)))
+          continue;
+      }
+      // A bare string is a symbol only when it is ASCII.
+      symbols[name] = serializeEpsil({ sym: name }, spelling);
+    }
     // The textual form writes `Abs` as `|a|`, `Norm` as `||M||` (without its
     // second operand) and `Root` as `root(3)(2)`, which Epsil cannot read;
     // here each is a call with the Epsil spelling of its name.
@@ -160,6 +187,9 @@ export function epsilValueText(value: Expression): string {
       operators: { And: ['and', 4], Or: ['or', 3], Not: ['not ', 5] },
       symbols,
       functions,
+      complexFunction: isTaken('i')
+        ? serializeEpsil('Complex', spelling)
+        : undefined,
     });
   } catch {
     // `toString()` never throws and turns a failure into a message.

@@ -1,5 +1,5 @@
 import type { Expression, RuleStep } from '../global-types.js';
-import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
+import { isFunction } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import { isConstantThatMayBeZero } from '../boxed-expression/maybe-zero.js';
 import { isLibraryConstant } from '../library-shadowing.js';
@@ -195,11 +195,11 @@ export function simplifyInfinity(x: Expression): RuleStep | undefined {
       const expIsNegInf = expIsInf && exp.isNegative === true;
 
       // e^(+inf) -> +inf (handle exponential base explicitly)
-      if (isSymbol(base, 'ExponentialE') && expIsPosInf) {
+      if (isLibraryConstant(base, 'ExponentialE') && expIsPosInf) {
         return { value: ce.PositiveInfinity, because: 'e^(+inf) -> +inf' };
       }
       // e^(-inf) -> 0
-      if (isSymbol(base, 'ExponentialE') && expIsNegInf) {
+      if (isLibraryConstant(base, 'ExponentialE') && expIsNegInf) {
         return { value: ce.Zero, because: 'e^(-inf) -> 0' };
       }
 

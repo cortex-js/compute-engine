@@ -24,7 +24,11 @@ import {
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  libraryFunction,
+} from '../library-shadowing.js';
 import { bernoulliRational } from '../numerics/bernoulli.js';
 import {
   add as addRational,
@@ -298,7 +302,8 @@ class AsymptoticExpansion {
         return this.rationalPower(this.expand(base), asExponent(r));
     }
     const v = this.plain(this.expand(exponent));
-    if (isSymbol(base, 'ExponentialE') && !base.has(this.x)) return this.exp(v);
+    if (isLibraryConstant(base, 'ExponentialE') && !base.has(this.x))
+      return this.exp(v);
     return this.exp(this.mul(v, this.ln(this.expand(base))));
   }
 

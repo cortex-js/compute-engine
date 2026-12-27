@@ -1104,12 +1104,11 @@ export function impureCountIsReadByWalk(xs: Expression): boolean {
  *   `Max(FlatMap([1, 2], x ↦ [x, slowF(x)]))` was
  *   `max(2, slowF(1), slowF(2))`. Listed here, the elements are the awaited
  *   values.
- * - Not listed: a view whose source applies such an operator
- *   (`FlatMap(Map(slowF, [1, 2]), x ↦ [x])`). The elements of the source are
- *   computed synchronously when they are read, also by the asynchronous
- *   walk of `FlatMap`, so the listing would hold the unevaluated calls. The
- *   answer is then `undefined`, and the consumer does what it does for a
- *   view that is not listed.
+ * - Not listed: a view whose source applies such an operator and has no
+ *   asynchronous walk that awaits it (a `Reverse` of a `Filter`). The `FlatMap`
+ *   handler then keeps the view (`flatMapListingWalk()`), the answer is
+ *   `undefined`, and the consumer does what it does for a view that is not
+ *   listed.
  */
 export function listedFlatMapViewAsync(
   xs: Expression,
@@ -1123,7 +1122,7 @@ export function listedFlatMapViewAsync(
   // then lost the bindings of the caller.
   if (!isFlatMapOverFiniteSource(xs) && !isFiniteFlatMapWithAsyncOnly(xs))
     return undefined;
-  if (!isFunction(xs) || appliesAsyncOnlyOperator(xs.op1)) return undefined;
+  if (!isFunction(xs)) return undefined;
   // The listings of this handler call (see `ListingMemo`): the memo given by
   // a caller that resumed after an `await`, or else the memo of the
   // synchronous handler call that runs now.
@@ -6543,6 +6542,25 @@ function elementsByHash(
   return index;
 }
 
+/**
+ * The MathJSON of the body of the function literal `fn`, without the `Block`
+ * of its canonical form when that block has one statement. It is read in the
+ * MathJSON of the literal: written alone, a library constant that a parameter
+ * hides (the base of `Exp(ExponentialE)` for a parameter `ExponentialE`) has
+ * no `Module` qualifier, and a literal made again from it reads the parameter.
+ */
+export function literalBodyJson(
+  fn: Expression
+): MathJsonExpression | undefined {
+  const json = fn.json;
+  if (!isFunction(fn, 'Function') || !Array.isArray(json)) return undefined;
+  const body = json[1] as MathJsonExpression;
+  if (!isFunction(fn.op1, 'Block') || fn.op1.nops !== 1) return body;
+  return Array.isArray(body) && body[0] === 'Block'
+    ? (body[1] as MathJsonExpression)
+    : undefined;
+}
+
 export function lazyMapNumericApproximation(
   ce: Expression['engine'],
   expr: Expression
@@ -6705,9 +6723,11 @@ export function lazyMapNumericApproximation(
     // gives an `incompatible-type` error for each element.
     const fnJson = fn.json;
     if (body === undefined || !Array.isArray(fnJson)) return undefined;
+    const bodyJson = literalBodyJson(fn);
+    if (bodyJson === undefined) return undefined;
     const json = [
       'Function',
-      ['NumericApproximation', body.json],
+      ['NumericApproximation', bodyJson],
       ...fnJson.slice(2),
     ] as MathJsonExpression;
     wrappedFn = keepInferredTypes

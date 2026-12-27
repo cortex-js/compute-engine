@@ -2,6 +2,7 @@ import { BoxedNumber } from './boxed-expression/boxed-number.js';
 import {
   type CommonSymbolTable,
   initializeCommonSymbols,
+  qualifiedCommonSymbol,
 } from './engine-common-symbols.js';
 import {
   loadLibraryDefinitions,
@@ -87,7 +88,7 @@ export class EngineStartupCoordinator {
       True: expectCommonSymbol(commonSymbols, 'True'),
       False: expectCommonSymbol(commonSymbols, 'False'),
       Pi: expectCommonSymbol(commonSymbols, 'Pi'),
-      E: expectCommonSymbol(commonSymbols, 'ExponentialE'),
+      E: qualifiedCommonSymbol(this.engine, 'ExponentialE'),
       Nothing: expectCommonSymbol(commonSymbols, 'Nothing'),
       Missing: expectCommonSymbol(commonSymbols, 'Missing'),
     };

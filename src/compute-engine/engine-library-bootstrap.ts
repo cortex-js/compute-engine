@@ -61,6 +61,35 @@ function isStandardLibrary(library: LibraryDefinition): boolean {
   return STANDARD_LIBRARIES.includes(library);
 }
 
+/**
+ * Does `definition`, the entry of a caller library for `name`, compute
+ * something other than the standard library operator or constant of that name?
+ * False for a name that no standard library defines, and for a copy of the
+ * standard entry that keeps its handlers and its value (a copy with another
+ * description).
+ */
+function replacesStandardDefinition(
+  name: string,
+  definition: unknown
+): boolean {
+  for (const { definitions } of STANDARD_LIBRARIES) {
+    if (!definitions) continue;
+    const tables = Array.isArray(definitions) ? definitions : [definitions];
+    for (const table of tables) {
+      if (!Object.hasOwn(table, name)) continue;
+      type Entry = { evaluate?: unknown; canonical?: unknown; value?: unknown };
+      const standard = table[name] as Entry;
+      const custom = definition as Entry;
+      return (
+        custom.evaluate !== standard.evaluate ||
+        custom.canonical !== standard.canonical ||
+        custom.value !== standard.value
+      );
+    }
+  }
+  return false;
+}
+
 export function loadLibraryDefinitions(
   engine: ComputeEngine,
   libraries: readonly LibraryDefinition[]
@@ -124,7 +153,8 @@ function installLibraryDefinitions(
       // skipped, and a name that an earlier library already defines keeps
       // that library's binding. So the provenance of a name is recorded
       // only when this table installed a NEW binding for it.
-      const names = Object.keys(table).map((name) => name.normalize());
+      const entries = Object.entries(table);
+      const names = entries.map(([name]) => name.normalize());
       const before = names.map((name) => bindings.get(name));
       // The operator definitions that a standard library makes are marked as
       // library code, not host code (`host-handler-changes.ts`).
@@ -133,11 +163,13 @@ function installLibraryDefinitions(
         withStandardLibraryInstall(() => setSymbolDefinitions(engine, table));
       names.forEach((name, i) => {
         const binding = bindings.get(name);
-        if (binding !== undefined && binding !== before[i])
-          engine._libraryProvenance.set(name, {
-            library: library.name,
-            binding,
-          });
+        if (binding === undefined || binding === before[i]) return;
+        engine._libraryProvenance.set(name, {
+          library: library.name,
+          binding,
+        });
+        if (custom && replacesStandardDefinition(name, entries[i][1]))
+          engine._replacedLibraryNames.add(name);
       });
     }
   }

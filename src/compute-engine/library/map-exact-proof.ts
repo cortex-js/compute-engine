@@ -23,6 +23,7 @@ import type { Type } from '../../common/type/types.js';
 import { callableBindingInContext } from '../boxed-expression/binders.js';
 import { isValueDef } from '../boxed-expression/utils.js';
 import { lookup } from '../function-utils.js';
+import { isQualifiedName } from '../library-shadowing.js';
 
 /**
  * The static proof behind the **exact-mode** auto-compilation tier for lazy
@@ -964,7 +965,7 @@ function proveIntegerOperands(
   // nothing, so a body that the table cannot bound declines at little cost.
   const boundsOf = (x: Expression, depth: number): Interval | undefined => {
     if (depth > MAX_BODY_DEPTH) return undefined;
-    if (isSymbol(x)) {
+    if (isSymbol(x) && !isQualifiedName(x)) {
       const i = params.indexOf(x.symbol);
       if (i >= 0) return sources[i].interval;
     }
@@ -1005,7 +1006,7 @@ function proveIntegerOperands(
     }
 
     const probeOf = (x: Expression): Expression | undefined => {
-      if (isSymbol(x)) {
+      if (isSymbol(x) && !isQualifiedName(x)) {
         const i = params.indexOf(x.symbol);
         if (i >= 0) return standIns[i];
       }

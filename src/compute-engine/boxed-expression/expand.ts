@@ -12,7 +12,7 @@ import { isSpreadArithmetic } from './spread-argument.js';
 import { asSmallInteger } from './numerics.js';
 import { mul, expandProducts, negateTerm } from './arithmetic-mul-div.js';
 import { isInvalidNonCanonical } from './error-value.js';
-import { add } from './arithmetic-add.js';
+import { add, canonicalAdd } from './arithmetic-add.js';
 import {
   mayBeMatrixValued,
   mayBeTensorProductOperand,
@@ -20,8 +20,11 @@ import {
 } from './matrix-operand.js';
 import { holdsKindValue, residueFoldOrKeep } from './residue-class.js';
 import { isMergeable } from './effects-of.js';
-import { isConstantThatMayBeZero } from './maybe-zero.js';
-import { libraryFn } from '../library-shadowing.js';
+import {
+  isConstantThatMayBeZero,
+  mayHoldNonFiniteConstant,
+} from './maybe-zero.js';
+import { isLibraryOperator, libraryFn } from '../library-shadowing.js';
 
 const binomials = [
   [1],
@@ -335,6 +338,53 @@ function expandPower(
   return add(...result);
 }
 
+/**
+ * Are `factors` the factors of a product of 0 and a constant expression that
+ * is infinite (`0·sec(π/2)`, `0·x·ln(0)`)? The value of such a product is
+ * `NaN`, and the fold of an expansion gives 0.
+ *
+ * Only a numeric evaluation tells `0·sec(π/2)` from `0·tan(1)`, which is 0 and
+ * must not stop the expansion of the expression that holds it. It runs only
+ * for a product with a factor 0 and a constant that is not known to be finite.
+ * A factor that draws or can have another effect is not evaluated, and does
+ * not keep the product (`0·f(2)`, with `f` not declared).
+ */
+function isZeroTimesNonFinite(factors: ReadonlyArray<Expression>): boolean {
+  const zero = factors.find((x) => isNumber(x) && x.isSame(0));
+  if (zero === undefined) return false;
+  const constants = factors.filter(
+    (x) => mayHoldNonFiniteConstant(x) && x.isPure
+  );
+  if (constants.length === 0) return false;
+  const product = libraryFn(zero.engine, 'Multiply', [zero, ...constants]);
+  return product.N().isNaN === true;
+}
+
+/**
+ * Does a sum, a product, a quotient or a power that an expansion of `x` opens
+ * hold a product for which `isZeroTimesNonFinite()` is true?
+ */
+function holdsZeroTimesNonFinite(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (!isFunction(x) || !isLibraryOperator(x) || seen.has(x)) return false;
+  seen.add(x);
+  switch (x.operator) {
+    case 'Multiply':
+      if (isZeroTimesNonFinite(x.ops)) return true;
+      break;
+    case 'Add':
+    case 'Negate':
+    case 'Divide':
+    case 'Power':
+      break;
+    default:
+      return false;
+  }
+  return x.ops.some((op) => holdsZeroTimesNonFinite(op, seen));
+}
+
 /** Attempt to transform the expression (h, ops) into a sum. See `expand()` for
  * `powersOfProducts`. */
 export function expandFunction(
@@ -345,6 +395,14 @@ export function expandFunction(
 ): Expression | null {
   // See `expand()`: an expression with a residue class is not expanded.
   if (ops.some(holdsKindValue)) return null;
+  // A product, a quotient or a power that holds `0·sec(π/2)` is not expanded:
+  // the distribution would fold that product to 0.
+  if (
+    (h === 'Multiply' && isZeroTimesNonFinite(ops)) ||
+    ((h === 'Multiply' || h === 'Divide' || h === 'Power') &&
+      ops.some((x) => holdsZeroTimesNonFinite(x)))
+  )
+    return null;
   let result: Expression | null = null;
 
   //
@@ -402,7 +460,20 @@ export function expandFunction(
   // Add
   //
 
-  if (h === 'Add') return add(...ops.map((x) => expand(x, powersOfProducts)));
+  if (h === 'Add') {
+    const kept: Expression[] = [];
+    const others: Expression[] = [];
+    for (const x of ops) (holdsZeroTimesNonFinite(x) ? kept : others).push(x);
+    if (kept.length === 0)
+      return add(...ops.map((x) => expand(x, powersOfProducts)));
+    // `add()` drops a term with a zero coefficient, so a term that holds
+    // `0·sec(π/2)` is put beside the sum of the other terms.
+    if (others.length === 0) return null;
+    return canonicalAdd(ce, [
+      add(...others.map((x) => expand(x, powersOfProducts))),
+      ...kept,
+    ]);
+  }
 
   //
   // Power

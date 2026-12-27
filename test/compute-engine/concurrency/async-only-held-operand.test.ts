@@ -66,6 +66,10 @@ describe('an asynchronous-only operator inside a held operand', () => {
       'Missing',
     ]);
     expect(ce.calls).toBe(6);
+    expect(
+      await value(['Product', ['Add', ['If', undecided, list], 1]])
+    ).toEqual(['If', undecided, 56, 'Missing']);
+    expect(ce.calls).toBe(8);
     // A value that is not an indexed finite collection is held too: a set,
     // an infinite list.
     ce.calls = 0;

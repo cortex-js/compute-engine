@@ -30,7 +30,11 @@ the arm of the `…From` family that makes an array from a finite collection;
 
 Implicitly lifted operators use strict length agreement. Explicit pairing
 constructors (`Zip`, variadic `Map`, and `PointList`) use shortest-input
-semantics. Scalars lift and are evaluated once. The detailed mismatch policy,
+semantics. Scalars lift and are evaluated once, before the elements of the
+lists. When that evaluation writes a variable, a list operand written before the
+scalar is evaluated first, so it has the value that it had at its turn: with `x`
+holding `[5, 3]`, `Mod(x, (x := [8, 8]; 2))` is `[1, 1]` (`EarlyListValues` in
+`boxed-expression/operand-record.ts`). The detailed mismatch policy,
 including unknown and infinite lengths, is normative in
 `BROADCAST-MODEL.md`.
 
@@ -171,7 +175,8 @@ to `[3, 1, 2]`, and `ArgMax(At(t, 1))` evaluates to `1`. The rule applies to:
   `Reduce`, `Scan`, `Any`, `All`, `TakeWhile`, `DropWhile`, `FlatMap`,
   `MaxBy`, `MinBy`, `ArgMax`, `ArgMin`, `Dedup` and `Differences`;
 - the collection of the first `Element` clause of a `Comprehension`, when it
-  does not mention the index of a clause;
+  does not mention the index of a clause (the parameter of a callback in it can
+  have that name);
 - a collection-typed operand at a numeric parameter of a lazy broadcastable
   operator (`Numerator`, `Denominator`, `NumeratorDenominator`), which then
   broadcasts over the value as it does over a literal list;
@@ -183,6 +188,45 @@ to `[3, 1, 2]`, and `ArgMax(At(t, 1))` evaluates to `1`. The rule applies to:
   member (`integer | list<integer>`) is evaluated first too, also in a nested
   view (`Reverse(Rest(q(1)))`).
 
+A source that is a view is evaluated once too when the view evaluates an
+operand that is not pure, at any depth: `Range(1, f())`, `Take(xs, f())`. Each
+facet of such a view (its finiteness, its count, its walk) evaluates `f()`
+again. This holds for the source slots and for the collection of the first
+`Element` clause. A view whose only effect is in its callback
+(`Map(f, Range(1, 3))`) is not such a source: its evaluation applies no
+callback. Nor is a `Tabulate` with such a dimension: it is lazy, and its
+evaluation does not evaluate its dimensions (CE-5151).
+
+Under a numeric request, the source is evaluated exactly, and the request
+applies to what the operator computes from the elements, as for a list literal:
+with `l` the list of `√2`, `√3` and `√5`, `Map(w ↦ Floor(w * w), Sort(l)).N()`
+is `[2, 3, 5]`, and the floats of the roots would give `[2, 2, 5]`. There are three
+exceptions. A call of a host operator that is not pure is evaluated with the
+request only, so that its effect runs once (`readsImpureHostSource()`). A source
+whose exact value is not a collection (a call that has a value only under a
+numeric request) is evaluated again with the request. A source that can compute
+a value from its own previous value (a loop, a sum, a recursive function, a term
+of a sequence, the power of a matrix, `Iterate`, `Scan`, `Reduce`, `Fold`,
+`FixedPoint`) is evaluated with the request only, because an exact rational can
+double in size at each step (`canFeedBack()`); a function that jumps then reads
+floats (CE-5173).
+
+A source that reads a float has float elements in its exact value too, and their
+last digits can differ from those of its evaluation with the request. A callback
+that computes the same expression, `w ↦ w = Min(f(x))` over `f(x)`, must get the
+same digits:
+
+- The callback of a `Map` that is not materialized is evaluated with the request
+  (`lazyMapNumericApproximation()`), so the source is evaluated with the request
+  too, and gives the float elements. The exact elements are kept
+  (`withRequestedFloats()`). The same applies to an operator with no callback,
+  such as `Dedup`, and to a view over the source, such as `Reverse(f(x))`.
+- The callback of `Reduce` or of a comprehension is evaluated exactly, and it
+  reads the exact value of the source as it is.
+- The predicate of `Filter` is evaluated exactly too. The value of the `Filter`
+  is then the list of the selected elements, with the floats of the request
+  (`filterWithRequestedFloats()`).
+
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot
 be a collection (the number `5`), the value of the node is the
@@ -192,9 +236,28 @@ is. The display preview (`toString()`, the `latex` getter, `toLatex()` without
 a `materialization` option) does not evaluate an operand of a view that is not
 a collection value yet: an unevaluated view over such an operand prints as
 written (`\mathrm{Reverse}(t[1])`, `\mathrm{Join}(\mathrm{src}(1), [4])`), and
-its value prints after an evaluation. The implementation is
-`heldEagerSources()`, `materializesAfterOperands()` and
-`previewHoldsEagerOperand()` in `boxed-expression/boxed-function.ts`.
+its value prints after an evaluation. At a source slot, the operand can have any
+type: with `h` declared `() -> any`, `Join(h(), [4])` prints as written. At
+another slot, only an operand typed as a collection counts: `Range(1, f(2))`
+with `f(2)` typed `any` prints its elements. The source of a nested view counts
+too (`Reverse(Rest(h()))`), except where the evaluation keeps the call in its
+value, because the preview is how that value prints. This is the case of a view
+nested in a lazy operator when its source is typed as a collection
+(`Dedup(Rest(h()))` with `h` declared `() -> list`), of an operand of a lazy
+operator that is not a source (the initial value of `Scan`), and of every call in
+a comprehension other than one that is itself the collection of the first clause.
+The implementation is
+`heldEagerSources()`, `materializesAfterOperands()`,
+`previewHoldsEagerOperand()` and `hasUnsettledPreviewSource()` in
+`boxed-expression/boxed-function.ts`.
+
+A cell of a mutable array, a field of an object and an argument of an evaluated
+call of a type with no constructor (`R(…)` after `type R = record{…}`) hold the
+elements of a finite lazy collection, by the rules of a list literal, so their
+text shows the elements: `R([1,4,9])`. A range stays a range, and a collection
+with no end stays lazy (`storedPart()` in `library/core.ts`, `evaluateArrayFrom()` in
+`library/collections.ts`,
+`listedTypeCallOperands()` in `boxed-expression/boxed-function.ts`).
 
 The callback of `Map` and `Filter` is evaluated at each element. In one walk
 of the view (one `each()`), a sub-expression of a pure callback body that

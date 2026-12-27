@@ -122,11 +122,12 @@ reversed(f(x, f(y, z)))
 // ➔ f(f(z, y), x)
 ```
 
-When the body makes the same recursive call twice and the two values stay in
-the result, the time can double at each level, and so can the length of the
-written value. To avoid the cost in time, make the call once and use its value
-twice: write `let q = r(rest(l), x)`, then `q + g(q)`, in place of
-`r(rest(l), x) + g(r(rest(l), x))`.
+When the body makes the same recursive call twice, as in
+`r(rest(l), x) + g(r(rest(l), x))`, the call runs once and the two places share
+its value. The length of the written value can still double at each level. Equal
+calls are not shared when the body assigns a variable, declares a local or has
+another effect, nor when an argument is a function literal or a dictionary: make
+the call once there, with `let q = r(rest(l), x)`, and use `q` twice.
 
 A recursion that passes such a symbol on, and only counts down a number, is not
 written out when its value grows at each level: the call stays as written. Give

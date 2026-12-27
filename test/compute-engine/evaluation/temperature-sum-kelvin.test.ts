@@ -70,7 +70,7 @@ describe('A SUM WITH A TEMPERATURE THAT HAS AN OFFSET IS A SUM IN KELVIN', () =>
   test('a symbolic magnitude', () => {
     expect(
       evaluate(['Add', ['Quantity', 'x', 'degC'], ['Quantity', 0, 'degF']])
-    ).toBe('(x + 47567/90) K');
+    ).toBe('quantity(x + 47567/90, K)');
   });
 
   test('a Measurement magnitude keeps its error', () => {
@@ -186,7 +186,9 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
     const ce2 = new ComputeEngine();
     ce2.assign('t', ce2.box(['Quantity', 10, 'degC']));
     ce2.assign('u', ce2.box(['Quantity', 20, 'degC']));
-    expect(ce2.box(['Subtract', 'u', 't']).evaluate().toString()).toBe('10 deltaK');
+    expect(ce2.box(['Subtract', 'u', 't']).evaluate().toString()).toBe(
+      '10 deltaK'
+    );
     expect(
       ce2
         .box(['Subtract', 'u', ['Multiply', 2, 't']])
@@ -202,7 +204,7 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
         ['Quantity', 'x', 'degC'],
         ['Quantity', 'y', 'degC'],
       ])
-    ).toBe('(x - y) deltaK');
+    ).toBe('quantity(x - y, deltaK)');
   });
 
   test('the parse route', () => {
@@ -243,21 +245,46 @@ describe('Temperature intervals', () => {
   });
 
   test('only the scale applies to an interval and its uncertainty', () => {
-    expect(evaluate(['UnitConvert', ['Quantity', ['Measurement', 18, 1], 'deltaF'], 'deltaK']))
-      .toBe('(10 ± 5/9) deltaK');
-    expect(evaluate(['UnitConvert', ['Quantity', 1, 'deltaF'], 'deltaC']))
-      .toBe('quantity(5/9, deltaK)');
-    expect(evaluate(['Quantity', 3, ['Divide', 'deltaC', 's']])).toBe('3 deltaK/s');
-    expect(evaluate(['Divide', ['Quantity', 10, 'deltaK'], ['Quantity', 18, 'deltaF']])).toBe('1');
+    expect(
+      evaluate([
+        'UnitConvert',
+        ['Quantity', ['Measurement', 18, 1], 'deltaF'],
+        'deltaK',
+      ])
+    ).toBe('(10 ± 5/9) deltaK');
+    expect(evaluate(['UnitConvert', ['Quantity', 1, 'deltaF'], 'deltaC'])).toBe(
+      'quantity(5/9, deltaK)'
+    );
+    expect(evaluate(['Quantity', 3, ['Divide', 'deltaC', 's']])).toBe(
+      '3 deltaK/s'
+    );
+    expect(
+      evaluate([
+        'Divide',
+        ['Quantity', 10, 'deltaK'],
+        ['Quantity', 18, 'deltaF'],
+      ])
+    ).toBe('1');
   });
 
   test('readings and intervals cannot convert directly except through kelvin', () => {
-    for (const [from, to] of [['degF', 'deltaK'], ['deltaF', 'degC']]) {
-      expect(ce.expr(['IsCompatibleUnit', from, to]).evaluate().symbol).toBe('False');
-      expect(evaluate(['UnitConvert', ['Quantity', 10, from], to])).toContain('incompatible-type');
+    for (const [from, to] of [
+      ['degF', 'deltaK'],
+      ['deltaF', 'degC'],
+    ]) {
+      expect(ce.expr(['IsCompatibleUnit', from, to]).evaluate().symbol).toBe(
+        'False'
+      );
+      expect(evaluate(['UnitConvert', ['Quantity', 10, from], to])).toContain(
+        'incompatible-type'
+      );
     }
-    expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'deltaF'])).toBe('18 deltaF');
-    expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'degF'])).toBe('-441.67 degF');
+    expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'deltaF'])).toBe(
+      '18 deltaF'
+    );
+    expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'degF'])).toBe(
+      '-441.67 degF'
+    );
   });
 });
 

@@ -2,6 +2,7 @@ import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import {
   hiddenVariableNames,
+  keepsZeroProducts,
   valueIsHidden,
   withHiddenValues,
   type ShieldMode,
@@ -14,7 +15,9 @@ import {
 } from './definition-guards.js';
 import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
 import {
+  formulaParameters,
   formulaVariableNames,
+  hasMeaning,
   isComputedNameCall,
   isFormulaHead,
 } from './quotation.js';
@@ -88,6 +91,7 @@ import {
   functionLiteralArity,
   functionLiteralParameterName,
   isFunctionLiteralParameter,
+  localFunctionSource,
   isRestParameter,
   literalBroadcastElements,
   literalMappedParameters,
@@ -112,8 +116,10 @@ import {
   readsActivation,
   rewriteWithBinders,
   withCallableBinding,
+  calledParameterValue,
 } from './binders.js';
 import {
+  functionValueTemplateOf,
   isActivatedDefinition,
   isCallVariablesScope,
   savedVariable,
@@ -1542,6 +1548,148 @@ function callsAnyOf(expr: Expression, names: ReadonlySet<string>): boolean {
 }
 
 /**
+ * The equation `eq` of a solver with the body of each function that is called by
+ * its name, and that reads one of the `unknowns`, in place of its call. The name
+ * in such a body is the unknown, so an unknown can get another name only after
+ * this. A call of a function that a parameter of the running call holds stays: its
+ * names are those of the caller.
+ *
+ * `isComplete` is false when such a body is still read by a call, or through the
+ * value of a variable: an unknown then cannot get another name.
+ */
+export function withBodiesReadingUnknowns(
+  eq: Expression,
+  unknowns: ReadonlySet<string>
+): { eq: Expression; isComplete: boolean } {
+  const readsUnknown = (call: Expression): boolean => {
+    if (calledParameterValue(eq.engine, call) !== undefined) return false;
+    const literal = userFunctionLiteral(call);
+    if (literal === undefined) return false;
+    const read = namesReadThroughValues(literal);
+    return [...unknowns].some((name) => read.has(name));
+  };
+  const written = eq.canonical;
+  if (!someCall(written, readsUnknown)) return { eq, isComplete: true };
+  const inlined = inlineLambdaApplications(written, {
+    n: MAX_LAMBDA_INLINE,
+    avoid: unknowns,
+    only: readsUnknown,
+  });
+  // A variable that holds a formula in the unknown is a coefficient where the
+  // equation writes its name, and that formula in a body.
+  const holdsUnknown = [...freeSymbolNames(inlined)].some((name) => {
+    const def = eq.engine.lookupDefinition(name);
+    const value = isValueDef(def) ? def.value.value : undefined;
+    if (value === undefined) return false;
+    const read = namesReadThroughValues(value);
+    return [...unknowns].some((x) => read.has(x));
+  });
+  return {
+    eq: inlined,
+    isComplete: !holdsUnknown && !someCall(inlined, readsUnknown),
+  };
+}
+
+/**
+ * The formula `expr` of a calculus operator with the variables `names`, where
+ * each application of a function value that reads a variable is replaced by the
+ * body of the function. The variable is one of `names`, or the variable of an
+ * operator inside `expr` that holds the application.
+ *
+ * A call of a local function has this form when it is held after the function
+ * that declares the local has ended (`betaReduceLambda()`). The name in the body
+ * is the variable of the operator, but the evaluation of the application would
+ * read the variable of the function that has ended: with `x = 7` there,
+ * `Apply(z ↦ z + x, 1)` is 8, and the formula of `∫₀¹ f(1) dx` is `x + 1`. Only
+ * a function of `asLocalFunction()` is replaced: another one can be an argument,
+ * which reads its own `x`.
+ *
+ * `undefined` when such a body cannot be written in the formula (it has several
+ * statements, or it calls itself).
+ *
+ * With `nestedOnly`, the only applications replaced are the ones inside a calculus
+ * operator of `expr` whose function reads one of `names`. That operator reads its
+ * own variables in the function, and not the ones of the operator around it.
+ */
+export function withAppliedBodiesReadingVariables(
+  expr: Expression,
+  names: ReadonlyArray<string>,
+  nestedOnly = false
+): Expression | undefined {
+  let found = 0;
+  const outer: ReadonlySet<string> = new Set(names);
+  const budget: InlineBudget = {
+    n: MAX_LAMBDA_INLINE,
+    avoid: outer,
+    only: (call, variables, nested) => {
+      if (nestedOnly) {
+        if (!nested) return false;
+        variables = outer;
+      }
+      const literal = appliedLiteral(call);
+      if (literal === undefined) return false;
+      if (localFunctionSource(literal) === undefined) return false;
+      if (!readsInOwnCode(literal, variables)) return false;
+      found += 1;
+      return true;
+    },
+  };
+  // An application in the body of another one can be replaced first, and the
+  // outer one only after it.
+  for (let current = expr; budget.n > 0;) {
+    found = 0;
+    const next = inlineLambdaApplications(current, budget);
+    if (found === 0) return next;
+    if (next === current) return undefined;
+    current = next;
+  }
+  return undefined;
+}
+
+/** True when the local function `literal` reads one of `names` outside the
+ * functions of other calls that it holds: in `z => h(z)`, the names of the
+ * argument `h` are names of the caller. */
+function readsInOwnCode(
+  literal: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  const visit = (e: Expression): boolean => {
+    if (![..._freeNames(e)].some((name) => names.has(name))) return false;
+    if (!isFunction(e)) return true;
+    if (names.has(e.operator)) return true;
+    if (e !== literal && isFunction(e, 'Function')) {
+      const body = e.op1.localScope;
+      if (
+        body &&
+        functionValueTemplateOf(body) !== undefined &&
+        localFunctionSource(e) === undefined
+      )
+        return false;
+    }
+    return e.ops.some(visit);
+  };
+  return visit(literal);
+}
+
+/** Whether `test` is true for a function expression in `expr`. A node that occurs
+ * more than once is tested once. */
+function someCall(
+  expr: Expression,
+  test: (call: Expression) => boolean
+): boolean {
+  const seen = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  for (let e = pending.pop(); e; e = pending.pop()) {
+    if (!isFunction(e) || seen.has(e)) continue;
+    seen.add(e);
+    if (test(e)) return true;
+    // A store-backed list holds numbers only.
+    if (e._numericStore === undefined) pending.push(...e.ops);
+  }
+  return false;
+}
+
+/**
  * The `Function` literal that `call` applies when `call` is a call of a user
  * function defined by a function literal, or `undefined` otherwise.
  *
@@ -1885,6 +2033,29 @@ export function namesReadByCalledFunctions(
   return names;
 }
 
+/** The names that `expr` reads (`namesReadIn()`, `function-utils.ts`), with those
+ * of the functions that it calls and those of the values of these names, at any
+ * depth: with `q` a parameter of value `j`, `z => z*q` reads `q` and `j`. */
+export function namesReadThroughValues(expr: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending = [expr];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (seen.has(node)) continue;
+    seen.add(node);
+    // A function made in a call that is no longer reached from here holds its
+    // variables by name: their values are put in it.
+    const reachable = _functionWithReachableNames(node) ?? node;
+    const free = _freeNames(reachable, (symbol) => {
+      const def = valueDefinitionOfOccurrence(symbol);
+      if (def && !def.isConstant && def.value) pending.push(def.value);
+    });
+    for (const name of free) names.add(name);
+    for (const name of namesReadByCalledFunctions(reachable)) names.add(name);
+  }
+  return names;
+}
+
 /**
  * `expr` with the calls of user functions inlined, when the body of a called
  * function reads a free symbol with one of the `names`, the variables of a
@@ -2103,12 +2274,31 @@ export function freeSymbolNames(
  * plus those of every descendant), used to keep lambda inlining capture-safe. */
 export function collectBinderNames(
   expr: Expression,
-  acc: Set<string> = new Set()
+  acc: Set<string> = new Set(),
+  seen: Set<Expression> = new Set()
 ): Set<string> {
-  if (!isFunction(expr)) return acc;
+  // A node reached through several operands is walked once, and a numeric store
+  // holds only numbers.
+  if (!isFunction(expr) || seen.has(expr)) return acc;
+  if (expr._numericStore !== undefined) return acc;
+  seen.add(expr);
   for (const n of boundVariableNames(expr)) acc.add(n);
-  for (const op of expr.ops) collectBinderNames(op, acc);
+  for (const op of expr.ops) collectBinderNames(op, acc, seen);
   return acc;
+}
+
+/** The names that a parameter which leaves its function literal in one of
+ * `exprs` must not get (`formulaLiteralApart()`): the names that the binders of
+ * `exprs` bind, and those that `exprs` read, also through a called function or the
+ * value of a name. */
+export function namesInUse(exprs: ReadonlyArray<Expression>): Set<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  for (const expr of exprs) {
+    collectBinderNames(expr, names, seen);
+    for (const name of namesReadThroughValues(expr)) names.add(name);
+  }
+  return names;
 }
 
 /**
@@ -2148,8 +2338,16 @@ type InlineBudget = {
   integrandParameter?: BoxedValueDefinition;
   avoid?: ReadonlySet<string>;
   variables?: ReadonlySet<string>;
-  only?: (call: Expression) => boolean;
+  only?: (
+    call: Expression,
+    variables: ReadonlySet<string>,
+    nested: boolean
+  ) => boolean;
+  /** Whether the traversal is inside a calculus operator, `EvaluateAt` included. */
+  nested?: boolean;
   indexes?: ReadonlySet<string>;
+  /** The whole expression whose calls are inlined. */
+  root?: Expression;
 };
 
 /** Whether `expr` holds an undecided juxtaposition, or calls a user function
@@ -2220,6 +2418,8 @@ export function inlineLambdaApplications(
   enclosing: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
   if (!isFunction(expr)) return expr;
+  budget.root ??= expr;
+  const { root } = budget;
 
   // The value of a head that an enclosing binder binds is not known here.
   if (
@@ -2236,7 +2436,11 @@ export function inlineLambdaApplications(
       return inlineLambdaApplications(decided, budget, enclosing);
   }
 
-  if (budget.n > 0 && budget.only?.(expr) !== false) {
+  const keptNames = budget.variables ?? budget.avoid ?? EMPTY_NAME_SET;
+  if (
+    budget.n > 0 &&
+    budget.only?.(expr, keptNames, budget.nested === true) !== false
+  ) {
     const reduced = betaReduceLambda(
       expr,
       enclosing,
@@ -2261,19 +2465,34 @@ export function inlineLambdaApplications(
   // operands where their names are in scope.
   if (!FORMULA_VARIABLE_OPERATORS.has(expr.operator))
     expr = renameBinderCapturingCalls(expr);
+  else if (isLibraryOperator(expr)) {
+    // A parameter of the literal that is not a variable of the operator does
+    // enclose the call. The calls stay opaque when it cannot be renamed.
+    const literal = formulaLiteralApart(
+      expr.operator,
+      expr.ops,
+      undefined,
+      () => [
+        ...enclosing,
+        ...(budget.avoid ?? []),
+        ...(budget.variables ?? []),
+        ...namesInUse([root]),
+      ]
+    );
+    if (literal === null) return expr;
+    if (literal) expr = rebuildCall(expr, [literal, ...expr.ops.slice(1)]);
+  }
   if (!isFunction(expr)) return expr;
   const ops = expr.ops;
   const variables = formulaVariablesOf(expr);
-  const inner =
-    variables.length === 0
-      ? budget
-      : {
-          ...budget,
-          variables: new Set([
-            ...(budget.variables ?? budget.avoid ?? []),
-            ...variables,
-          ]),
-        };
+  let inner = budget;
+  if (variables.length > 0)
+    inner = {
+      ...budget,
+      variables: new Set([...keptNames, ...variables]),
+      nested: true,
+    };
+  else if (expr.operator === 'EvaluateAt') inner = { ...budget, nested: true };
   const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
     ? ops.map((op, i) =>
         i === 0 && isFunction(op, 'Function')
@@ -2325,6 +2544,99 @@ export function renameBinderCapturingCalls(expr: Expression): Expression {
       [...read].map((name) => ce.symbol(name, { canonical: false }))
     ) ?? expr
   );
+}
+
+/**
+ * The parameters of the function literal written as the formula of the calculus
+ * operator `operator`, the first of its operands `ops`, that are not variables of
+ * the operator, and its variables. The value of the operator holds these
+ * parameters with no literal around them: the value of `D(t => t*j, j)` is `t`.
+ * `undefined` when there is no such parameter.
+ */
+export function leavingParameters(
+  operator: string,
+  ops: ReadonlyArray<Expression>
+): { parameters: Set<string>; variables: Set<string> } | undefined {
+  // The parameter is always the variable of a numerical operator.
+  if (!isFunction(ops[0], 'Function') || !isFormulaHead(operator))
+    return undefined;
+  const parameters = new Set(formulaParameters(operator, ops));
+  const variables = formulaVariableNames(operator, ops);
+  if (variables.delete('Nothing')) {
+    // The limits of an integral that name no variable take the first parameters
+    // that no other limit names (`implicitIntegrationVariable()`,
+    // `integration-variables.ts`).
+    const unnamed = ops
+      .slice(1)
+      .filter((l) => isFunction(l) && isSymbol(l.op1, 'Nothing')).length;
+    for (const name of [...parameters].slice(0, unnamed)) {
+      parameters.delete(name);
+      variables.add(name);
+    }
+  }
+  return parameters.size === 0 ? undefined : { parameters, variables };
+}
+
+/**
+ * The function literal written as the formula of the calculus operator
+ * `operator`, the first of its operands `ops`, with another name for each
+ * parameter that is not a variable of the operator and that has the name of a
+ * symbol that a function called in the literal, the value of a name in it, or an
+ * operand after it reads. That symbol is not the parameter: with `h(x) = x^2*t`,
+ * `D(t => h(j)*t, j)` is `D(t_1 => h(j)*t_1, j)`, whose value is `2j*t*t_1`, and
+ * `integrate(t => t*j, (j, 0, t))` is `1/2*t_1*t^2`.
+ * `moreNames`, when given, gives other names that the parameters must not have.
+ * `around`, when given, gives the names bound or read around the operator: a new
+ * name is not one of them, because the value of the operator holds the new name.
+ *
+ * `undefined` when no parameter needs another name, and `null` when one cannot
+ * get another name (`renameCapturingBinder()`, `function-utils.ts`).
+ */
+export function formulaLiteralApart(
+  operator: string,
+  ops: ReadonlyArray<Expression>,
+  moreNames?: (literal: Expression) => Iterable<string>,
+  around?: () => Iterable<string>
+): Expression | null | undefined {
+  const literal = ops[0];
+  const leaving = leavingParameters(operator, ops);
+  if (!leaving || !isFunction(literal)) return undefined;
+  const { parameters, variables } = leaving;
+
+  const read = namesReadByCalledFunctions(literal);
+  _freeNames(literal, (sym) => {
+    if (variables.has(sym.symbol)) return;
+    const def = valueDefinitionOfOccurrence(sym);
+    if (!def || (def.isConstant && !isFormulaConstant(sym, def))) return;
+    if (def.value)
+      for (const name of namesReadThroughValues(def.value)) read.add(name);
+  });
+  for (const name of moreNames?.(literal) ?? []) read.add(name);
+  for (const op of ops.slice(1))
+    for (const name of namesReadThroughValues(op)) read.add(name);
+  const captured = [...parameters].filter((name) => read.has(name));
+  if (captured.length === 0) return undefined;
+
+  // The value of the operator holds the parameter with no literal around it, so
+  // the new name must not have a meaning in the current scope.
+  const ce = literal.engine;
+  const avoid = new Set([...read, ...(around?.() ?? [])]);
+  for (;;) {
+    const renamed = _renameBinder(literal, captured, [
+      ...ops.slice(1),
+      ...[...avoid].map((name) => ce.symbol(name, { canonical: false })),
+    ]);
+    if (renamed === undefined) return null;
+    const inUse = boundVariableNames(renamed).filter(
+      (name) =>
+        !avoid.has(name) &&
+        !parameters.has(name) &&
+        !variables.has(name) &&
+        hasMeaning(ce, name)
+    );
+    if (inUse.length === 0) return renamed;
+    for (const name of inUse) avoid.add(name);
+  }
 }
 
 /** The variables of the symbolic operator `expr` that holds a formula (`D`,
@@ -3858,11 +4170,39 @@ export function declaredOperator(ce: ComputeEngine, name: string) {
  * name `Pi` finds the user variable, but `ce.Pi` is still bound to the
  * library constant π. So `ce.Pi.mul(0)` is `0`, and is not held as the
  * product `0·Pi`, whose MathJSON would box again with the user value.
+ *
+ * A variable whose value is hidden (`withValueShield()`) is counted:
+ * `simplify()` hides the values, and its folds must still find the variables.
  */
 export function hasAssignedVariable(expr: Expression): boolean {
   const ce = expr.engine;
   for (const name of expr.symbols) {
     if (isAssignedVariableName(ce, name) && !isBoundToConstant(expr, name))
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a product of 0 and `expr` keeps `expr` because of a variable with an
+ * assigned value: the variable can hold `NaN` or an infinity when the product
+ * is evaluated.
+ *
+ * This is {@link hasAssignedVariable} without the variables whose value is a
+ * hidden number (`withValueShield()`). Such a variable is a symbol with no
+ * value, and `0·x` is `0` for a symbol with no value: the derivative of
+ * `0·sin(r)` with respect to `r` is `0`, not `0·cos(r)`, also when the program
+ * gives `r` a value. It is counted while a limit is taken (`withZeroProductsKept()`).
+ */
+export function zeroProductReadsVariable(expr: Expression): boolean {
+  if (keepsZeroProducts()) return hasAssignedVariable(expr);
+  const ce = expr.engine;
+  for (const name of expr.symbols) {
+    if (
+      isAssignedVariableName(ce, name) &&
+      !isHiddenNumber(ce, name) &&
+      !isBoundToConstant(expr, name)
+    )
       return true;
   }
   return false;
@@ -3900,6 +4240,17 @@ export function assignedVariableNames(expr: Expression): string[] {
     if (isAssignedVariableName(ce, name)) names.push(name);
   }
   return names;
+}
+
+/** True when a value shield hides the value of the variable `name` of the
+ * current scope, and the type of the variable is a number that can be finite.
+ * With another type, a product of 0 and the variable is not the number 0: it is
+ * a tuple, a quantity, an error, or `NaN` for the type `infinity`. */
+function isHiddenNumber(ce: Expression['engine'], name: string): boolean {
+  const def = ce.lookupDefinition(name);
+  if (!isValueDef(def) || !valueIsHidden(def.value)) return false;
+  const type = def.value.type;
+  return type.matches('number') && !type.isDisjointFrom('complex');
 }
 
 function isAssignedVariableName(
@@ -4045,7 +4396,11 @@ export function withValueShield<T>(
 ): T {
   const found = new Set<object>(definitions);
   for (const name of new Set(names)) {
-    const def = assignedBindingOutsideBinders(ce, name, mode);
+    const def = assignedBindingOutsideBinders(
+      ce,
+      name,
+      mode === 'held' ? undefined : mode
+    );
     if (def !== undefined && 'value' in def) found.add(def.value);
   }
   if (found.size === 0) return fn();
@@ -4240,15 +4595,15 @@ export function rebindEscaping(
   outerSymbol: (name: string) => Expression = (name) => expr.engine.symbol(name)
 ): Expression {
   if (scope.bindings.size === 0) return expr;
-  return rewriteWithBinders(expr, (sym, shadowed) => {
+  return rewriteWithBinders(expr, (sym) => {
     const name = sym.symbol;
-    // An occurrence bound by a binder INSIDE `expr` is self-contained: leave
-    // a returned closure's own parameters alone.
-    if (shadowed?.has(name)) return sym;
     const def = sym.valueDefinition;
     if (def === undefined) return sym;
     const binding = scope.bindings.get(name);
-    // Only a symbol pointing at THIS scope's binding is re-bound.
+    // Only a symbol pointing at THIS scope's binding is re-bound. The parameter
+    // of a closure inside `expr` has a definition of its own. The scope of its
+    // body can also hold the binding of `scope`, which hides nothing: the `t` of
+    // `(u => D(u^2*t, u))(5)` in an integral over `t` is the `t` of the integral.
     if (binding === undefined || !isValueDef(binding) || binding.value !== def)
       return sym;
     return outerSymbol(name);

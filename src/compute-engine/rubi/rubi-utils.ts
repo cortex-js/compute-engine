@@ -4349,9 +4349,13 @@ function foldEPowers(ce: ComputeEngine, term: Expression): Expression {
   let eExp: Expression | null = null;
   const others: Expression[] = [];
   for (const f of term.ops) {
-    if (f.operator === 'Power' && f.ops && f.ops[0].symbol === 'ExponentialE')
+    if (
+      f.operator === 'Power' &&
+      f.ops &&
+      isLibraryConstant(f.ops[0], 'ExponentialE')
+    )
       eExp = eExp === null ? f.ops[1] : eExp.add(f.ops[1]);
-    else if (f.symbol === 'ExponentialE')
+    else if (isLibraryConstant(f, 'ExponentialE'))
       eExp = eExp === null ? ce.One : eExp.add(ce.One);
     else others.push(f);
   }
@@ -5036,7 +5040,7 @@ function exponentialEiQuotient(u: Expression, x: string): Expression | null {
   )
     return null;
   const exp = u.ops!.find(
-    (t) => t.operator === 'Power' && t.op1?.symbol === 'ExponentialE'
+    (t) => t.operator === 'Power' && isLibraryConstant(t.op1, 'ExponentialE')
   );
   if (
     !exp?.op2 ||
@@ -5742,14 +5746,14 @@ export function foldLnExponentialE(
   if (
     (op === 'Ln' || op === 'Log') &&
     e.ops?.length === 1 &&
-    e.ops[0].symbol === 'ExponentialE'
+    isLibraryConstant(e.ops[0], 'ExponentialE')
   )
     return ce.One;
   // E^(0·…) → 1 (the exponent canonicalizes to a literal 0 multiple)
   if (
     op === 'Power' &&
     e.ops?.length === 2 &&
-    e.ops[0].symbol === 'ExponentialE'
+    isLibraryConstant(e.ops[0], 'ExponentialE')
   )
     if (e.ops[1].N().isSame(0)) return ce.One;
   if (!e.ops || e.ops.length === 0) return e;

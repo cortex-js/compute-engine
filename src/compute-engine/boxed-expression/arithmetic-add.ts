@@ -79,6 +79,7 @@ import {
   libraryFunction,
 } from '../library-shadowing.js';
 import { machinePairBroadcast } from './machine-broadcast.js';
+import { holdsErrorAtInfinity, isNeverFinite } from './maybe-zero.js';
 
 import type { NumericValue } from '../numeric-value/types.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
@@ -1499,9 +1500,10 @@ export class Terms {
     if (term.isSame(0)) return;
     // A float `0` coefficient (`0.0·x`, or `0.0` itself) is the float `0`:
     // it is kept as a numeric term, so the sum stays numeric.
-    // A list with no value yet goes on with its zero coefficient, so that it
-    // merges with a like term: see `zeroTimesList()`.
-    if (coef.isZero && !isUnresolvedList(term)) {
+    // A list with no value yet, and a term with no finite value, go on with
+    // their zero coefficient, so that they merge with a like term: see
+    // `zeroTimesTerm()`.
+    if (coef.isZero && !staysWithZeroCoefficient(term)) {
       if (!coef.isExact && !term.isSame(1)) this._add(coef, this.engine.One);
       else if (!coef.isExact)
         this.push({ coef: [], term: this.engine.number(coef) });
@@ -1639,8 +1641,9 @@ export class Terms {
         const exactCoef = coef.every((x) => x.isExact);
 
         if (sum.isZero) {
-          const list = zeroTimesList(ce, sum, term);
-          if (list !== undefined) rest.push(list);
+          const kept = zeroTimesTerm(ce, sum, term);
+          if (kept?.isNaN && !this.outlastsNaN()) return ce.NaN;
+          if (kept !== undefined) rest.push(kept);
           else if (!exactCoef) cancelledFloat ??= sum;
           continue;
         }
@@ -1660,6 +1663,17 @@ export class Terms {
       rest.push(ce.expr(sum));
     }
     return canonicalAdd(ce, rest);
+  }
+
+  /**
+   * Does a term keep the sum when another term is `NaN`? With a list with no
+   * value yet, the sum is a list of `NaN`. With a term whose evaluation gives an
+   * error (`sin(∞·x)`), the sum is that error.
+   */
+  private outlastsNaN(): boolean {
+    return this.terms.some(
+      (t) => isUnresolvedList(t.term) || holdsErrorAtInfinity(t.term)
+    );
   }
 
   asExpression(): Expression {
@@ -1701,8 +1715,8 @@ export class Terms {
       // A float sum of coefficients stays a float coefficient: `0.5x + 0.5x`
       // is `1.0·x`, and `0.5x - 0.5x` is the float `0`
       if (sum.isZero) {
-        const list = zeroTimesList(ce, sum, term);
-        if (list !== undefined) return list;
+        const kept = zeroTimesTerm(ce, sum, term);
+        if (kept !== undefined) return kept;
         if (sum.isExact) return ce.Zero;
         // A new boxed number: the filter below tells it apart from a
         // float `0` operand of the sum by its identity.
@@ -1741,6 +1755,11 @@ export class Terms {
       return term.mul(ce.expr(sum));
     });
 
+    // `ln(∞·x) - ln(∞·x) + y` is `NaN`: the `NaN` absorbs the other terms,
+    // except those of `outlastsNaN()`.
+    if (ops.some((x) => isNumber(x) && x.isNaN) && !this.outlastsNaN())
+      return ce.NaN;
+
     if (cancelledFloats.size === 0) return canonicalAdd(ce, ops);
     const others = ops.filter((x) => !cancelledFloats.has(x));
     if (floatTermKept) return canonicalAdd(ce, others);
@@ -1763,22 +1782,36 @@ export class Terms {
   }
 }
 
+/** Does the term of a sum change the sum when its coefficient is 0? See
+ * `zeroTimesTerm()`. */
+function staysWithZeroCoefficient(term: Expression): boolean {
+  return (
+    isUnresolvedList(term) || isNeverFinite(term) || holdsErrorAtInfinity(term)
+  );
+}
+
 /**
- * The term of a sum with a zero coefficient, when `term` is a list with no
- * value yet; `undefined` otherwise. With `L: list<real>`, `0·L` and `L - L` are
- * lists of zeros of the length of `L`, so they stay in the sum: `L - L + 1` is
- * a list of ones, not the scalar `1`.
+ * The term of a sum with a zero coefficient, when it changes the sum;
+ * `undefined` otherwise.
+ *
+ * - With `L: list<real>` and no value, `0·L` and `L - L` are lists of zeros of
+ *   the length of `L`, so they stay in the sum: `L - L + 1` is a list of ones,
+ *   not the scalar `1`.
+ * - `0·ln(∞·x)` and `ln(∞·x) - ln(∞·x)` are `NaN` (`isNeverFinite()`).
+ * - The evaluation of `0·sin(∞·x)` gives an error when `x` has a value, so the
+ *   term stays (`holdsErrorAtInfinity()`).
  */
-function zeroTimesList(
+function zeroTimesTerm(
   ce: ComputeEngine,
   coef: NumericValue,
   term: Expression
 ): Expression | undefined {
-  if (!isUnresolvedList(term)) return undefined;
-  return libraryFn(ce, 'Multiply', [
-    coef.isExact ? ce.Zero : ce.number(coef),
-    term,
-  ]);
+  if (isUnresolvedList(term) || holdsErrorAtInfinity(term))
+    return libraryFn(ce, 'Multiply', [
+      coef.isExact ? ce.Zero : ce.number(coef),
+      term,
+    ]);
+  return isNeverFinite(term) ? ce.NaN : undefined;
 }
 
 function nvSum(

@@ -51,11 +51,13 @@ write the unit as a string.
 
 A unit with integer powers and no numerator is printed with negative powers.
 A power after a number is an integer, so a quantity whose unit has a root or a
-fractional power is printed with `quantity()`.
+fractional power is printed with `quantity()`. So is a quantity whose magnitude
+is not a decimal number, such as a fraction, a root or a name. A measurement
+keeps the form `(5.10 ± 0.20) cm`.
 
 ```epsil
-[0.5 / (2 m * 1 s), sqrt(9 Hz)]
-// ➔ [0.25 m^-1⋅s^-1, quantity(3, sqrt(Hz))]
+[0.5 / (2 m * 1 s), sqrt(9 Hz), quantity(pi, m)]
+// ➔ [0.25 m^-1⋅s^-1, quantity(3, sqrt(Hz)), quantity(pi, m)]
 ```
 
 ## Exact results
@@ -82,7 +84,7 @@ gives a decimal number.
 
 ```epsil
 [180 deg |> rad, quantity(pi / 4, rad) |> deg, 1 rad |> deg, 0.5 rad |> deg]
-// ➔ [pi rad, 45 deg, 180 / pi deg, 28.6478897565411604384 deg]
+// ➔ [quantity(pi, rad), 45 deg, quantity(180 / pi, deg), 28.6478897565411604384 deg]
 ```
 
 ## Unit names and abbreviations

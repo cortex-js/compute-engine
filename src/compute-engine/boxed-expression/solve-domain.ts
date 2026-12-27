@@ -44,6 +44,7 @@ import {
   declaredRange,
   filterRootsByType,
   findUnivariateRoots,
+  isDecisiveCheck,
   hasHostSolveRules,
   lambertWForm,
   realRootGuard,
@@ -71,6 +72,7 @@ import {
 import { holdsKindValue } from './residue-class.js';
 import { congruenceResidue, solveCongruence } from './solve-congruence.js';
 import {
+  isLibraryConstant,
   isLibraryOperator,
   shadowsLibraryName,
   shadowsLibraryOperator,
@@ -117,6 +119,29 @@ function isSideConditionPredicate(item: Expression): boolean {
   if (op && SIDE_CONDITION_OPERATORS.has(op)) return true;
   if (op === 'Equal') return false;
   return isBooleanOrBroadcastableBooleanType(item.type.type);
+}
+
+/**
+ * Whether the operand `eq` of `Solve` is a function or a string, or a list,
+ * a set, a tuple or a conjunction that holds one. Such an operand is not an
+ * equation, and it has no value that can be 0: a solver that tests the elements
+ * of a domain in it would find that none is a solution. An operand whose type
+ * is `unknown` can still be a number. So can one of the `unknowns`: its type can
+ * come from an assigned value, which the solver does not read.
+ */
+function holdsNonEquation(
+  eq: Expression,
+  unknowns: ReadonlySet<string>
+): boolean {
+  if (
+    isFunction(eq, 'List') ||
+    isFunction(eq, 'Set') ||
+    isFunction(eq, 'Tuple') ||
+    isFunction(eq, 'And')
+  )
+    return eq.ops.some((item) => holdsNonEquation(item, unknowns));
+  if (isSymbol(eq) && unknowns.has(eq.symbol)) return false;
+  return eq.type.matches('function') || eq.type.matches('string');
 }
 
 /**
@@ -486,7 +511,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
  * `number` (`x: integer`), the same types that `filterRootsByType()` in
  * `solve.ts` checks.
  */
-function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
+export function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
   const type = unknownType(ce, x).type;
   if (typeof type !== 'string' || (type !== 'number' && type !== 'unknown'))
     return true;
@@ -522,6 +547,9 @@ function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
  *   `cos(sin(x)) = 0` has complex roots where `sin(x) = ±π/2`. `Solve`
  *   stays unevaluated. For an unknown declared `real`, or with `realDomain`
  *   (the caller solves over `RealNumbers`), the answer is `[]`.
+ * - A contradiction that a random number gives (`x + c = x + 3`, with a
+ *   constant `c` whose value is a draw) is not a decision
+ *   (`isDecisiveCheck()`).
  * - When no strategy of the root finder applied, the empty list is not a
  *   proof: the equation can have roots that the solver cannot find
  *   (`a·x⁵ + x + 1 = 0`, `sin(x) = x³ + eˣ`). `Solve` stays unevaluated.
@@ -569,7 +597,10 @@ export function emptyRootsAnswer(
     const constants = residuals.map((residual) => expand(residual));
     if (
       constants.some(
-        (constant) => !constant.has(x) && constant.isEqual(0) === false
+        (constant) =>
+          !constant.has(x) &&
+          isDecisiveCheck(constant) &&
+          constant.isEqual(0) === false
       )
     )
       return ce.function('List', []);
@@ -904,6 +935,10 @@ function solveReducedOperands(
       ...ops.slice(1),
     ]);
 
+  // A function is not solved, with a domain or with none: `Solve(x ↦ 2x = 4,
+  // x ∈ 1..5)` stays unevaluated, as `Solve(x ↦ 2x = 4, x)` does.
+  if (holdsNonEquation(ceq, solveUnknownNames(ceq, specs))) return undefined;
+
   // Shared (multi-unknown) side-condition predicates lifted out of a constraint
   // set (e.g. `a < b` in `Solve(\{a+b=5, a<b\}, \{a,b\})`). Single-unknown side
   // conditions merge into their spec's `condition` slot instead; these are the
@@ -1174,6 +1209,15 @@ function solveForSpecs(
       isFunction(ceq, 'List') &&
       !ceq.ops.some((item) => isFunction(item, 'Equal')) &&
       ceq.ops.some((item) => INEQUALITY_OPERATORS.includes(item.operator))
+    )
+      return undefined;
+    // A condition that draws would be tested with another random number at each
+    // root.
+    if (
+      !areDecisiveChecks(
+        [...specs.map((s) => s.condition), ...sideConditions],
+        names
+      )
     )
       return undefined;
     // A single (string) unknown always yields the univariate root list
@@ -1690,6 +1734,17 @@ export function solveOverDomain(
   // `Divides`, `Less`, `And`, …) goes straight to enumeration.
   const { predBody, isEquation } = classifyPredicate(ceq);
 
+  // Each element or root would be tested with another random number. A domain
+  // with no element has no solution in any case.
+  if (
+    !isEmptyDomain(domain) &&
+    !areDecisiveChecks(
+      [predBody, domain, condition, ...sideConditions],
+      [unknown]
+    )
+  )
+    return undefined;
+
   // The element type of the domain refines the scratch unknown's type (an
   // integer `Range` → `integer`), so `filterRootsByType` discards non-integer
   // roots before any membership test.
@@ -2162,6 +2217,21 @@ export function solveOverMultipleDomains(
     unknown,
     condition,
   }));
+
+  // Each tuple would be tested with another random number. A domain with no
+  // element has no solution in any case.
+  if (
+    !specs.some((s) => s.domain !== undefined && isEmptyDomain(s.domain)) &&
+    !areDecisiveChecks(
+      [
+        predBody,
+        ...specs.flatMap((s) => [s.domain, s.condition]),
+        ...sideConditions,
+      ],
+      unknowns
+    )
+  )
+    return undefined;
 
   // Phase 3: symbolic diophantine dispatch. Before the enumeration budget check,
   // when the equation is an integer equation and every domain is integer-valued
@@ -4752,7 +4822,7 @@ function exponentialFactorFamilies(
   if (!exponentialNodes(factor, unknown, nodes) || nodes.length === 0)
     return undefined;
   const base = nodes[0].base;
-  const natural = sym(base) === 'ExponentialE';
+  const natural = isLibraryConstant(base, 'ExponentialE');
   if (!natural && (base.isPositive !== true || base.isEqual(1) !== false))
     return undefined;
   if (!nodes.every((n) => n.base.isSame(base))) return undefined;
@@ -6109,7 +6179,9 @@ function domainMembership(
   value: Expression
 ): boolean | undefined {
   domain = withConstantValues(domain);
-  value = withConstantValues(value).evaluate();
+  value = withConstantValues(value);
+  if (!isDecisiveCheck(domain) || !isDecisiveCheck(value)) return undefined;
+  value = value.evaluate();
   let contained = domain.contains(value);
   // A concrete-valued root that the (exact) membership test cannot decide —
   // e.g. an expanded periodic root `2π` against an integer `Range`'s step grid,
@@ -6450,6 +6522,25 @@ function confirmExact(
     v.unknowns.some((name) => !ce.symbol(name).type.matches('collection<any>'))
     ? undefined
     : false;
+}
+
+/** Whether no expression of `exprs`, with the values of the constants, draws a
+ * random number (`isDecisiveCheck()`). */
+function areDecisiveChecks(
+  exprs: ReadonlyArray<Expression | undefined>,
+  unknowns: ReadonlyArray<string>
+): boolean {
+  return exprs.every(
+    (e) => e === undefined || isDecisiveCheck(withConstantValues(e), unknowns)
+  );
+}
+
+/** Whether `domain` has no element, and its bounds do not draw a random
+ * number. */
+function isEmptyDomain(domain: Expression): boolean {
+  return (
+    smallCount(domain) === 0 && isDecisiveCheck(withConstantValues(domain))
+  );
 }
 
 /**

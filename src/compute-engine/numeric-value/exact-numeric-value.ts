@@ -59,6 +59,78 @@ type WritableExact = {
 type ExactComponent = { rat: Rational; rad: number };
 
 /**
+ * The number of digits of the big decimal of a root (`√7`, `2√3/5`, `√2.5`) at
+ * the working precision `prec`: four digits more, and at least 25.
+ *
+ * A root is often a factor of a product. With the working precision only, the
+ * last digit of the product would depend on the order of the factors: at 60
+ * digits, `0.1·2·√7·(1/3)` and `0.2·√7·(1/3)` would be two values. The digits
+ * are added to the root, not where a product is computed, so that every route
+ * (`evaluate()`, `.N()`, a call that returns `√7`) reads the same decimal. The
+ * root of a float has them too, so that `√2 − √2.0` is 0.
+ *
+ * At least 25, because a machine-precision engine has the working precision
+ * 15, and a root rounded to 15 digits before its `.toNumber()` conversion is a
+ * wrong double (√175 came out 265 ulp off). 25 digits keep the double exact
+ * (17 are needed).
+ */
+export function rootDigits(prec: number): number {
+  return Math.max(prec + 4, 25);
+}
+
+/**
+ * `x`, a root computed with more than `rootDigits(prec)` digits, rounded to
+ * `rootDigits(prec)` digits.
+ *
+ * The result is rounded again, to `prec` digits, when it is printed or
+ * compared, and that gives the correct last digit: when the first rounding
+ * gives the middle of two decimals of `prec` digits (`…8|50003` rounded to
+ * `…8|5000`), the result is moved by one unit of its last digit, toward the
+ * root.
+ *
+ * `side(y)` is the sign of `y` minus the root. Give it when it can be computed
+ * without rounding: `x` itself can be such a middle when the root is not one
+ * (`√1.00000000000000000003` at 21 digits).
+ */
+export function roundRoot(
+  x: BigDecimal,
+  prec: number,
+  side: (y: BigDecimal) => number = (y) => y.cmp(x)
+): BigDecimal {
+  const digits = rootDigits(prec);
+  const y = x.toPrecision(digits);
+  const below = y.toPrecisionToward(prec, 'floor');
+  const above = y.toPrecisionToward(prec, 'ceiling');
+  if (below.eq(above) || !below.add(above).eq(y.mul(2))) return y;
+  const unit = above.sub(below).mul(new BigDecimal(`1e${prec - digits}`));
+  const s = side(y);
+  if (s === 0) return y;
+  return s > 0 ? y.sub(unit) : y.add(unit);
+}
+
+/** Whether `n` is an odd number divided by 2, such as `1/2` or `-3/2`. */
+export function isHalfInteger(n: BigDecimal): boolean {
+  return n.isFinite() && !n.isInteger() && n.mul(2).isInteger();
+}
+
+/** The power `xⁿ` of a real number. With a half-integer exponent it is a root
+ * (`5^(3/2)` is `5√5`) and has `rootDigits(prec)` digits. */
+export function bigPower(
+  x: BigDecimal,
+  n: BigDecimal | number,
+  prec: number
+): BigDecimal {
+  const e = new BigDecimal(n);
+  if (!x.isPositive() || !x.isFinite() || !isHalfInteger(e))
+    return x.pow(n, prec);
+  const digits = rootDigits(prec) + 10;
+  if (e.eq(0.5)) return roundRoot(x.sqrt(digits), prec, (y) => y.mul(y).cmp(x));
+  if (e.eq(-0.5))
+    return roundRoot(x.pow(e, digits), prec, (y) => y.mul(y).mul(x).cmp(1));
+  return roundRoot(x.pow(e, digits), prec);
+}
+
+/**
  * An ExactNumericValue is the sum of two components, each the product of a
  * rational number and a square root of an integer:
  *
@@ -307,10 +379,10 @@ export class ExactNumericValue extends NumericValue {
   // repeated-conversion overhead. The field-immutability precondition is
   // now compiler-enforced (`rational`/`radical` are `readonly` as of
   // 2026-07-18), but a memo has a SECOND staleness axis: the result depends
-  // on the working precision (computed at
-  // `max(current, 25)` digits, see `_bignumComponent`). A naive lazy cache
-  // would serve a low-precision value after `ce.precision` is raised — or
-  // cache an inflated value if first accessed inside a guard-digits window.
+  // on the working precision (a root has `rootDigits(prec)` digits, see
+  // `_bignumComponent`). A naive lazy cache would serve a low-precision value
+  // after `ce.precision` is raised — or cache an inflated value if first
+  // accessed inside a guard-digits window.
   // Any memo must therefore store `{value, precision}` and recompute on
   // mismatch. Instrumented (2026-07-18) across representative workloads
   // (solve/integrate/Gaussian/simplify/Γ at 21d; ζ/Γ, Σ1/n², radical and
@@ -373,33 +445,15 @@ export class ExactNumericValue extends NumericValue {
         ? new BigDecimal(r[0]).div(r[1], p)
         : new BigDecimal(r[0]).div(new BigDecimal(r[1]), p);
     }
-    // rational × √radical: compute the two rounded factors with guard
-    // digits, then round the (exact, ~2P-digit) product back to the working
-    // precision. Without the guard the product carried the full unrounded
-    // tail — `bignumRe` of (7/3)√3 at precision 100 printed ~200 digits of
-    // which only ~103 were correct — and even a rounded product of two
-    // P-digit factors is off by up to ~2.5 ulp (Power(2, -1/2) at 2.35 ulp).
-    //
-    // The output precision is floored at 25 digits: a machine-precision
-    // engine has the working precision 15, and rounding the
-    // product to 15 digits before its `.toNumber()` conversion corrupted
-    // the double (√175 came out 265 ulp off). 25 digits keep the double
-    // exact (17 needed) with margin, while still cutting the garbage tail.
-    // (CORRECTNESS P2 #17/#21)
-    const outPrec = Math.max(prec, 25);
-    const guarded = outPrec + 10;
+    // rational × √radical: compute the two rounded factors with ten more
+    // digits than the result, then round their exact product. The unrounded
+    // product has a tail of about `prec` wrong digits, and a product of two
+    // factors rounded at the digits of the result is off by up to ~2.5 ulp.
+    const digits = rootDigits(prec) + 10;
     const quotient = isMachineRational(r)
-      ? new BigDecimal(r[0]).div(r[1], guarded)
-      : new BigDecimal(r[0]).div(new BigDecimal(r[1]), guarded);
-    // Fused multiply-and-round: rounds the raw product ONCE to outPrec
-    // instead of mul() rounding at the guard precision (outPrec+10)
-    // and toPrecision() rounding again. Single rounding is at least as
-    // accurate as the previous double rounding (battery-verified vs
-    // mpmath), and skips a full-width normalize + digit re-scan.
-    return quotient._mulToPrecision(
-      new BigDecimal(radical).sqrt(guarded),
-      outPrec
-    );
+      ? new BigDecimal(r[0]).div(r[1], digits)
+      : new BigDecimal(r[0]).div(new BigDecimal(r[1]), digits);
+    return roundRoot(quotient.mul(new BigDecimal(radical).sqrt(digits)), prec);
   }
 
   get numerator(): ExactNumericValue {

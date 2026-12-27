@@ -11,6 +11,7 @@ import { operands, operator } from '../../math-json/utils.js';
 import { canonicalAdd } from './arithmetic-add.js';
 import { canonicalMultiply, canonicalDivide } from './arithmetic-mul-div.js';
 import { canonicalPower, canonicalRoot } from './arithmetic-power.js';
+import { flatten } from './flatten.js';
 import { canonicalNegate } from './negate.js';
 import { checkArity, checkNumericArgs } from './validate.js';
 import { isExpression, isFunction, isNumber } from './type-guards.js';
@@ -515,8 +516,9 @@ export function canonicalNumericOperator(
  * When the generic route does call it (a named-argument call, a `Spread`
  * operand): the operands of the lazy `Add` and `Multiply` arrive as they were
  * written, not canonical, so the handler makes them canonical first. With a
- * `Spread` operand the handler keeps the operands as they arrived, as the
- * generic route did before these definitions had a handler.
+ * `Spread` operand the handler keeps the operands as they arrived, except that
+ * a `Sequence` operand is replaced by its own operands: the evaluation of the
+ * call splices only a `Spread` that is a direct operand of the call.
  */
 export function numericCanonicalHandler(
   name: string
@@ -536,7 +538,10 @@ export function numericCanonicalHandler(
         : ops.map((x) => (x.isCanonical ? x : engine.expr(x, { scope }))));
     return (
       canonicalNumericOperator(engine, name, xs) ??
-      engine._fn(name, ops, { canonical: true, scope })
+      engine._fn(name, flatten(ops, undefined, false), {
+        canonical: true,
+        scope,
+      })
     );
   });
 }

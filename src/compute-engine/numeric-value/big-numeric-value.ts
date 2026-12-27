@@ -1,7 +1,11 @@
 import { BigDecimal } from '../../big-decimal/index.js';
 import type { SmallInteger } from '../numerics/types.js';
 import { NumericValue, NumericValueData } from './types.js';
-import { ExactNumericValue } from './exact-numeric-value.js';
+import {
+  bigPower,
+  ExactNumericValue,
+  isHalfInteger,
+} from './exact-numeric-value.js';
 import { MachineNumericValue } from './machine-numeric-value.js';
 import { isInMachineRange } from '../numerics/numeric-bignum.js';
 import {
@@ -828,6 +832,9 @@ export class BigNumericValue extends NumericValue {
       if (n.isNegative()) return this.clone({ im: Infinity }); // Complex/unsigned infinity
     }
 
+    if (!this.isComplex && isHalfInteger(n))
+      return this.clone(bigPower(this.decimal, n, prec));
+
     if (n.isNegative()) return this.pow(this.clone(n.neg()), prec).inv(prec);
 
     if (!this.isComplex) {
@@ -962,6 +969,8 @@ export class BigNumericValue extends NumericValue {
     if (exp === 2) return this.sqrt(prec);
 
     if (!this.isComplex) {
+      if (exp === -2 && this.decimal.isPositive())
+        return this.clone(bigPower(this.decimal, -0.5, prec));
       if (this.decimal.isNegative()) {
         // Odd root of a negative real: real-root convention, matching
         // MachineNumericValue.root (e.g. (-8)^(1/3) = -2). Even roots of
@@ -1047,8 +1056,9 @@ export class BigNumericValue extends NumericValue {
       });
     }
 
-    if (this.decimal.isPositive()) return this.clone(this.decimal.sqrt(prec));
-    return this.clone({ im: this.decimal.neg().sqrt(prec) });
+    // As many digits as the root of an exact number: see `rootDigits()`.
+    const root = bigPower(this.decimal.abs(), 0.5, prec);
+    return this.clone(this.decimal.isPositive() ? root : { im: root });
   }
 
   gcd(other: NumericValue): NumericValue {
@@ -1092,7 +1102,11 @@ export class BigNumericValue extends NumericValue {
     if (!this.isComplex)
       return this.decimal.isPositive() ? this : this.clone(this.decimal.neg());
 
-    return this.clone(modulus(this.decimal, this.imDecimal, prec));
+    // As many digits as the root of a real number: see `rootDigits()`.
+    const [a, b] = [this.decimal, this.imDecimal];
+    if (a.isZero() || isSmallBeside(b, a, prec) || isSmallBeside(a, b, prec))
+      return this.clone(modulus(a, b, prec));
+    return this.clone(bigPower(a.mul(a).addBounded(b.mul(b), prec), 0.5, prec));
   }
 
   ln(base?: number, prec: number = BigDecimal.precision): NumericValue {

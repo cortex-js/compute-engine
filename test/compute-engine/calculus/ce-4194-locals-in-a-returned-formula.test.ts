@@ -265,7 +265,7 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     ['let r = 3\n[D(k*r^2, r) for k in 1..2]', '[2r,4r]'],
     ['let r = 3\nlet a = 5\n[D(a*k*r^2, r) for k in 1..2]', '[2a * r,4a * r]'],
     ['let r = 3\nfunction f() { let k = 2; D(k*r^2, r) }\nf()', '4r'],
-    // A function and an integral with no closed form are not evaluated again.
+    // A function is not evaluated again, and an integral can have no closed form.
     ['[(x => k*x) for k in 0..1]', '[(x) => 0 * x,(x) => x]'],
     [
       '[integrate(exp(-k*r^3)*sin(r), r) for k in 1..1]',
@@ -292,6 +292,259 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
       expect(run(h + source)).toBe(expected);
     }
   );
+
+  test.each([
+    // The witnesses, as written.
+    ['let r = 3\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
+    ['let w = 3\nD(0*w*x + sin(0)*w*x, x)', '0'],
+    // The value of the variable is not read, also when it is `NaN`.
+    ['let r = NaN\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
+    ['let r = 3\n[D(k*2.5*sin(r), r) for k in 0..1]', '[0,2.5 * cos(r)]'],
+    ['let r = 3\n[D(k*[r, r^2], r) for k in 0..1]', '[[0,0],[1,2r]]'],
+    ['let r = 3\nfunction f() { let k = 0; D(k*sin(r), r) }\nf()', '0'],
+    ['let w = 3\n[limit(k*w*x, x, 1) for k in 0..1]', '[0,w]'],
+    ['let r = 3\n[integrate(k*sin(r), r) for k in 0..1]', '[0,-cos(r)]'],
+    ['let w = 3\n[integrate(k*w*x, (x, 0, 1)) for k in 0..1]', '[0,1/2 * w]'],
+    ['let w = 3\nintegrate(exp(w*x), (x, 0, 1))', '-1 / w + e^w / w'],
+  ])(
+    'CE-4621: a product with 0 is 0 where a variable with a value is a symbol: %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
+  test.each([
+    // The witness, as written.
+    [
+      '[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
+      '[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]',
+    ],
+    // The variable has a value, which is not read.
+    [
+      'let r = 3\n[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
+      '[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]',
+    ],
+    [
+      'function f() { let k = 0; D(if r > 0 {k*sin(r)} else {k*r}, r) }\nf()',
+      'If(0 < r, 0, 0)',
+    ],
+    [
+      '[D(Which(r > 0, k*sin(r), r > -1, k*r, True, k*r^2), r) for k in 0..1]',
+      '[Which(0 < r, 0, -1 < r, 0, True, 0),Which(0 < r, cos(r), -1 < r, 1, True, 2r)]',
+    ],
+    // A conditional in a branch, and in a product.
+    [
+      '[D(if r > 0 {k*r^2} else if r > -1 {k*sin(r)} else {k*r}, r) for k in 0..0]',
+      '[If(0 < r, 0, If(-1 < r, 0, 0))]',
+    ],
+    [
+      '[2*D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
+      '[2If(0 < r, 0, 0),2If(0 < r, cos(r), 1)]',
+    ],
+    // A block that the program wrote is not evaluated.
+    [
+      '[if q > 0 {k*sin(r)} else {k*r} for k in 0..0]',
+      '[If(0 < q, {0sin(r)}, {0r})]',
+    ],
+    // A branch that calls a recursive function, or gives it to an operator,
+    // is not evaluated: no condition stops the calls.
+    [
+      'function g(n) { Which(n == q, 1, True, n*g(n-1)) }\n[g(k) for k in 0..1]',
+      '[Which(0 == q, 1, True, 0g(-1)),Which(1 == q, 1, True, g(0))]',
+    ],
+    [
+      'function g(n) { Which(n == q, 1, True, max(map(g, [n - 1]))) }\n[Which(q > 0, k*g(3), True, k*r) for k in 0..0]',
+      '[Which(0 < q, 0g(3), True, 0)]',
+    ],
+    [
+      'function g(a, b) { Which(a == q, 1, True, g(b, a-1)) }\n[Which(q > 0, k*reduce([1, 2], g), True, k*r) for k in 0..0]',
+      '[Which(0 < q, 0Reduce([1,2], g), True, 0)]',
+    ],
+    [
+      'let g = (a, b) => a + b\n[Which(q > 0, k*reduce([1, 2], g), True, k*r) for k in 0..0]',
+      '[Which(0 < q, 0Reduce([1,2], g), True, 0)]',
+    ],
+    // A branch that iterates is not evaluated.
+    [
+      '[Which(q > 0, fold((a, b) => a + b*k, 0, 1..10^9), True, k*r) for k in 0..0]',
+      '[Which(0 < q, Reduce(1..1000000000, (a, b) => a + 0 * b, 0), True, 0)]',
+    ],
+    [
+      '[Which(q > 0, mean(repeat(k, 10^8)), True, k*r) for k in 0..0]',
+      '[Which(0 < q, Mean(Repeat(0, 100000000)), True, 0)]',
+    ],
+  ])(
+    'CE-4623: a branch of a formula is computed with the value of the index: %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
+  test('CE-4623: a branch that calls a function of a host library is not evaluated', () => {
+    let calls = 0;
+    const ce = new ComputeEngine({
+      libraries: [
+        'core',
+        'control-structures',
+        'logic',
+        'relop',
+        'collections',
+        'arithmetic',
+        {
+          name: 'host',
+          requires: ['arithmetic'],
+          definitions: {
+            HostF: {
+              signature: '(number) -> number',
+              evaluate: ([x]) => {
+                calls += 1;
+                return x;
+              },
+            },
+          },
+        },
+      ],
+    });
+    const branch = (k: number | string) =>
+      ce.box(['Which', ['Less', 0, 'q'], ['HostF', k], 'True', 1]);
+    expect(foldReplacedValue(branch('k'), branch(2)).toString()).toBe(
+      'Which(0 < q, HostF(2), True, 1)'
+    );
+    expect(calls).toBe(0);
+  });
+
+  test.each([
+    // The witnesses, as written.
+    ['[integrate([1, r^2][i], r) for i in 1..2]', '[r,1/3 * r^3]'],
+    ['[solve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]', '[[1],[2,-2]]'],
+    [
+      'function f(g) { let i = 2; integrate(g[i], r) }\nf([1, r^2])',
+      '1/3 * r^3',
+    ],
+    // Other operators, and an operator that is a part of the element.
+    ['[nSolve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]', '[[1],[2,-2]]'],
+    ['[integrate([1, r^2][i], (r, 0, 1)) for i in 1..2]', '[1,1/3]'],
+    [
+      '[2*integrate([1, r^2][i], r) + i for i in 1..2]',
+      '[2r + 1,2/3 * r^3 + 2]',
+    ],
+    [
+      '[{a: integrate([1, r^2][i], r)} for i in 1..2]',
+      '[{"a" -> r},{"a" -> 1/3 * r^3}]',
+    ],
+    ['[solve([r - 1, r^2 - 4][i] == 0, r)[1] for i in 1..2]', '[1,2]'],
+    [
+      '[[integrate([[1, r], [r^2, r^3]][i][j], r) for i in 1..2] for j in 1..2]',
+      '[[r,1/3 * r^3],[1/2 * r^2,1/4 * r^4]]',
+    ],
+    // The variable is a parameter: the integral is taken at its value.
+    [
+      'function f(r) { [integrate([1, r^2][i], r) for i in 1..2] }\nf(7)',
+      '[7,343/3]',
+    ],
+    // The value of the variable is not read, and the value of a bound is.
+    ['let r = 3\n[integrate([1, r^2][i], r) for i in 1..2]', '[r,1/3 * r^3]'],
+    [
+      'let r = 3\n[solve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]',
+      '[[1],[2,-2]]',
+    ],
+    [
+      'let a = 5\n[integrate([1, r^2][i], (r, 0, a)) for i in 1..2]',
+      '[5,125/3]',
+    ],
+    // An element that the list does not have, or that is random, stays.
+    [
+      '[integrate([1, r^2][i], r) for i in 2..3]',
+      '[1/3 * r^3,int(At([1,r^2], 3) dr)]',
+    ],
+    [
+      '[integrate([random(), r^2][i], r) for i in 2..2]',
+      '[int(At([Random(),r^2], 2) dr)]',
+    ],
+    // An integral in a branch that is not decided is not computed.
+    [
+      '[Which(q > 0, integrate(k*r^2, r), True, D(k*r, r)) for k in 2..2]',
+      '[Which(0 < q, int(2r^2 dr), True, D(2r, r))]',
+    ],
+  ])(
+    'CE-4355: an operator with no closed form is computed with the value of the index: %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
+  test('CE-4355: an operator over a call that was not made stays', () => {
+    const f = 'let f = z => { let w = z; t => t*w*c }';
+    expect(run(`function g(c) { ${f}; integrate(f(x)(3), x) }\ng(m)`)).toMatch(
+      /^int\(Apply/
+    );
+  });
+
+  test('CE-4355: an integral over a call that was not made, in a local, stays', () => {
+    const f = 'let f = z => { let w = z; t => t*w*c }';
+    expect(
+      run(
+        `function g(c) { ${f}; let k = integrate(f(x)(3), x); D(k*sin(r), r) }\ng(m)`
+      )
+    ).toMatch(/int\(Apply/);
+  });
+
+  test('CE-4355: a condition after one that is not decided is not evaluated', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    const part = (k: number | string, count = false) => {
+      const integral = ce.box([
+        'Integrate',
+        ['Multiply', k, 'x'],
+        ['Limits', 'x', 0, 1],
+      ]);
+      const evaluate = integral.evaluate.bind(integral);
+      integral.evaluate = (options) => {
+        if (count) calls += 1;
+        return evaluate(options);
+      };
+      return ce._fn('Which', [
+        ce.box(['Less', 0, 'q']),
+        ce.One,
+        ce._fn('Less', [ce.Zero, integral]),
+        ce.Zero,
+      ]);
+    };
+    foldReplacedValue(part('k'), part(2, true));
+    expect(calls).toBe(0);
+  });
+
+  test('CE-4355: a condition that the replacement decides selects the operands', () => {
+    const ce = new ComputeEngine();
+    const part = (k: number | string) =>
+      ce.box([
+        'Which',
+        ['Less', k, 0],
+        1,
+        ['Less', 0, ['Integrate', ['Multiply', k, 'x'], ['Limits', 'x', 0, 1]]],
+        2,
+        'True',
+        3,
+      ]);
+    expect(foldReplacedValue(part('k'), part(2)).json).toBe(2);
+  });
+
+  test('CE-4355: an integral that the replacement did not change is not tried again', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    const integral = (k: number | string) =>
+      ce.box(['Integrate', ['h', ['Multiply', k, 'x']], 'x']);
+    const inner = integral(5);
+    const evaluate = inner.evaluate.bind(inner);
+    inner.evaluate = (options) => {
+      calls += 1;
+      return evaluate(options);
+    };
+    const before = ce._fn('Add', [integral('k'), inner]);
+    const after = ce._fn('Add', [integral(2), inner]);
+    expect(foldReplacedValue(before, after) === after).toBe(true);
+    expect(calls).toBe(0);
+  });
 
   test('CE-4357: a part that occurs many times is computed once', () => {
     const ce = new ComputeEngine();

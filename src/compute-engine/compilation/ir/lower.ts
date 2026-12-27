@@ -107,7 +107,9 @@ import {
 } from '../../boxed-expression/undecided-juxtaposition.js';
 import { typeTextBindingsKey } from '../../boxed-expression/type-value-bindings.js';
 import {
+  isLibraryConstant,
   isLibraryLowering,
+  isQualifiedName,
   isShadowedSymbol,
   shadowsLibraryName,
 } from '../../library-shadowing.js';
@@ -8066,6 +8068,17 @@ function lowerOnce(
       if (want) decline(e, 'Nothing as a value', POSSIBLE_NOTHING);
       return undefined;
     }
+    // The base that `Exp` makes, or a `["Module", "Pi"]`: the constant, also
+    // where a parameter or an input has its name.
+    const constant = CONSTANTS.get(name);
+    if (
+      constant !== undefined &&
+      isQualifiedName(e) &&
+      isLibraryConstant(e, name)
+    )
+      return can.numbers === 'interval'
+        ? inexactReal(constant, 1)
+        : b.constant(constant, 'real');
     const known = lookup(name);
     if (known !== undefined && lists.isEndlessLocal(known.binding))
       decline(
@@ -8193,14 +8206,13 @@ function lowerOnce(
         decline(e, 'Missing is not the library symbol here');
       return b.constant(NaN, 'real');
     }
-    const c = CONSTANTS.get(name);
-    if (c !== undefined) {
+    if (constant !== undefined) {
       // The symbol's binding, and the innermost binding of its name.
       if (isShadowedSymbol(e as never) || held(name)?.library !== true)
         decline(e, `\`${name}\` is not the library constant here`);
       return can.numbers === 'interval'
-        ? inexactReal(c, 1)
-        : b.constant(c, 'real');
+        ? inexactReal(constant, 1)
+        : b.constant(constant, 'real');
     }
     // In a function body the interpreter reads the binding of the body,
     // which need not be the binding of the name where the call is: a name

@@ -195,13 +195,19 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     );
   });
 
-  // The point `t` would go below the parameter `t` of the literal: the call
-  // declines, and stays as it is.
+  // The point `t` goes below the parameter `t` of the literal, which gets
+  // another name.
   test('a point that a binder around the derivative would capture', () => {
-    const { value } = run(
+    const { ce, value } = run(
       'let g = (s) => if u > 0 { (t) => D(s^2, s) } else { 0 }; g(t)'
     );
-    expect(String(value)).toBe('g(t)');
+    expect(String(value)).toBe(
+      'If(0 < u, {("t_1") => ((s) => D(s^2, s))|_(t)}, {0})'
+    );
+    ce.assign('u', 1);
+    expect(String(ce.function('Apply', [value.evaluate(), 4]).evaluate())).toBe(
+      '2t'
+    );
   });
 
   test('a closure in the value', () => {
@@ -224,5 +230,197 @@ describe('a derivative in a parameter, at the argument of the call', () => {
   test('a derivative that the call evaluates', () => {
     const { value } = run('let y = 3; let g = (t) => D(y * t^2, t); g(2)');
     expect(String(value)).toBe('12');
+  });
+});
+
+// CE-4443: a value that a variable of the run holds is read when the value is
+// stored, or when the block that declares the variable ends.
+describe('a derivative in an undecided branch, at the value of a variable of the run', () => {
+  test('the witness of CE-4443', () => {
+    const ce = new ComputeEngine();
+    const lines: string[] = [];
+    ce.effects = {
+      console: { log: (l) => void lines.push(l), readLine: () => undefined },
+    };
+    executeEpsil(
+      ce,
+      `function a(x) { let r = if c > 0 { D(x^2, x) } else { 0 }; x = 5; r }
+print(a(3))`
+    );
+    expect(lines).toEqual(['If(0 < c, {((x) => D(x^2, x))|_(3)}, {0})']);
+    ce.assign('c', 1);
+    expect(ce.box(['a', 3]).evaluate().toString()).toBe('6');
+  });
+
+  // The value after `c` has a value. `k`, `w` and `x` have none.
+  test.each([
+    ['an expression', '{ B; x = 5; r }', 'w + 1', '2(w + 1)'],
+    ['the symbol with the same name', '{ B; x = 5; r }', 'x', '2x'],
+    ['an expression in that symbol', '{ B; x = 5; r }', 'x + 1', '2(x + 1)'],
+    ['a list', '{ B; x = 5; r }', '[1, 2]', '[2,4]'],
+    ['an update of the variable', '{ B; x = x + 1; r + x }', '3', '10'],
+    ['a loop', '{ B; while x < 9 { x = x + 1 }; r }', '3', '6'],
+    [
+      'two values of the variable',
+      '{ B; x = x + 1; r = r + if c > 0 { D(x^2, x) } else { 0 }; x = 9; r }',
+      '3',
+      '14',
+    ],
+    [
+      'an element, an entry and a cell',
+      '{ B; let p = [0]; p[1] = if c > 0 { D(x^2, x) } else { 0 }; let d = {k: r}; x = 5; [r, p[1], d.k] }',
+      '3',
+      '[6,6,6]',
+    ],
+    ['the derivative of the stored value', '{ B; D(r, x) }', '3', '0'],
+    [
+      'a local',
+      '{ let y = x; let r = if c > 0 { D(y^2, y) } else { 0 }; y = 5; r }',
+      '3',
+      '6',
+    ],
+    [
+      'a local that is not assigned again',
+      '{ let y = x; if c > 0 { D(y^2, y) } else { 0 } }',
+      '3',
+      '6',
+    ],
+    [
+      'the variable of a loop',
+      '{ let r = 0; for i in 1..x { r = r + if c > 0 { D(i^2, i) } else { 0 } }; r }',
+      '3',
+      '12',
+    ],
+    [
+      'an indefinite integral',
+      '{ let r = if c > 0 { integrate(x^2, x) } else { 0 }; x = 5; r }',
+      '3',
+      '9',
+    ],
+    [
+      'two variables',
+      '{ let y = 2; let r = if c > 0 { D(x^2 * y^3, x, y) } else { 0 }; x = 5; y = 7; r }',
+      '3',
+      '72',
+    ],
+    [
+      'nested derivatives',
+      '{ let y = 2; let r = if c > 0 { D(D(x^2 * y^3, x), y) } else { 0 }; x = 5; y = 7; r }',
+      '3',
+      '72',
+    ],
+    [
+      'an index with the name of the value',
+      '{ let r = if c > 0 { sum(D(x^2, x) * k, (k, 1, 2)) } else { 0 }; x = 5; r }',
+      'k',
+      '6k',
+    ],
+    [
+      // The `y` of the argument is the variable of the outer derivative.
+      'the variable of a derivative around it with the name of the value',
+      '{ let r = if c > 0 { D(D(x^2 * y, x), y) } else { 0 }; x = 5; r }',
+      'y',
+      '4y',
+    ],
+    [
+      'a formula in the variable, held by another variable',
+      '{ let s = u; let r = if c > 0 { D(s * x^2, x) } else { 0 }; x = 5; s = 7; r }',
+      '3',
+      '6u',
+    ],
+  ])('%s', (_name, body, argument, expected) => {
+    const { ce, value } = run(
+      `function a(x) ${body.replace('B', 'let r = if c > 0 { D(x^2, x) } else { 0 }')}
+a(${argument})`
+    );
+    ce.assign('c', 1);
+    expect(value.evaluate().toString()).toBe(expected);
+  });
+
+  test('a formula in the variable of the derivative, given by the caller', () => {
+    const { ce, value } = run(
+      `function a(x, s) { let r = if c > 0 { D(s * x^2, x) } else { 0 }; x = 5; s = 7; r }
+a(3, x)`
+    );
+    ce.assign('c', 1);
+    expect(value.evaluate().toString()).toBe('27');
+  });
+
+  // The value put in the formula of the outer derivative joins the sum or the
+  // product around the inner one.
+  test.each([
+    ['D(x + D(x^2 * y, x), y)', 'y + 1', '4y + 3'],
+    ['D(x * D(x^2 * y, x), y)', '2y', '24y^2'],
+    ['D(D(x^2 * y, x) * x * D(x^3, x), y)', 'y^2', '54y^8'],
+  ])('a derivative inside %s at %s', (branch, argument, expected) => {
+    const { ce, value } = run(
+      `function a(x) { let r = if c > 0 { ${branch} } else { 0 }; x = 5; r }
+a(${argument})`
+    );
+    ce.assign('c', 1);
+    expect(value.evaluate().toString()).toBe(expected);
+  });
+
+  test.each([
+    [
+      'a statement',
+      ['Block', ['Assign', 'y', 1], ['D', ['Power', 'x', 2], 'x']],
+    ],
+    [
+      'an index of an assignment',
+      [
+        'Assign',
+        [
+          'At',
+          'A',
+          ['Block', ['Assign', 'y', 1], 1],
+          ['D', ['Power', 'x', 2], 'x'],
+        ],
+        7,
+      ],
+    ],
+  ])(
+    'a symbol of the caller with the name of a local that held code writes: %s',
+    (_name, code) => {
+      const ce = new ComputeEngine();
+      ce.declare('Deferred', {
+        signature: '(any) -> any',
+        lazy: true,
+        canonical: (ops, { engine }) =>
+          engine._fn(
+            'Deferred',
+            ops.map((op) => op.canonical)
+          ),
+        evaluate: () => undefined,
+      });
+      const f = [
+        'Function',
+        [
+          'Block',
+          ['Declare', 'y', 'any', 0],
+          ['Declare', 'A', 'any', ['List', ['List', 1, 2]]],
+          ['Declare', 'r', 'any', ['Deferred', ['Block', code]]],
+          ['Assign', 'x', 5],
+          'r',
+        ],
+        'x',
+      ];
+      expect(
+        ce
+          .box(['Apply', f, 'y'] as any)
+          .evaluate()
+          .toString()
+      ).toContain('((x) => D(x^2, x))|_(y)');
+    }
+  );
+
+  // A function keeps the variable and reads its last value.
+  test('a derivative in a function', () => {
+    const { ce, value } = run(
+      `function a() { let x = 3; let f = () => if c > 0 { D(x^2, x) } else { 0 }; x = 5; f() }
+a()`
+    );
+    ce.assign('c', 1);
+    expect(value.evaluate().toString()).toBe('10');
   });
 });

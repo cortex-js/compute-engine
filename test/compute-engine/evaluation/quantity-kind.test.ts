@@ -174,7 +174,7 @@ describe('THE `multiply`, `divide`, `power` AND `negate` HOOKS', () => {
 
   test('a scalar and a symbol are factors of the magnitude', () => {
     expect(evalStr(['Multiply', 2, Q(3, 'm')])).toBe('6 m');
-    expect(evalStr(['Multiply', 'x', Q(3, 'm')])).toBe('3x m');
+    expect(evalStr(['Multiply', 'x', Q(3, 'm')])).toBe('quantity(3x, m)');
   });
 
   test('a quotient of one dimension is a number', () => {

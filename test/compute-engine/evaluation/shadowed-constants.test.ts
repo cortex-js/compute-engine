@@ -691,3 +691,188 @@ describe('CE-103: A BLOCK LOCAL NAMED Pi AND A RESULT BUILT WITH π', () => {
     expect(value.json).toEqual(['Hold', ['List', 'c', 5]]);
   });
 });
+
+// CE-4339. The canonical form of `Exp(u)` is a power whose base is the library
+// constant, also where a variable is named `ExponentialE`. A power of that
+// variable is not a power of the constant.
+describe('A VARIABLE NAMED ExponentialE', () => {
+  const V = 'ExponentialE';
+
+  test('the witness of CE-4339, as written', () => {
+    const ce = new ComputeEngine();
+    const f: Expression = [
+      'Function',
+      ['Exp', ['Multiply', 2, 'ExponentialE']],
+      'ExponentialE',
+    ];
+    const value = ce.box(['Apply', f, 1]).evaluate();
+    expect(value.toString()).toBe('e^2');
+    expect(value.N().re).toBeCloseTo(Math.exp(2), 12);
+    const g = ce.box(['Integrate', f, ['Limits', 'ExponentialE', 0, 1]]);
+    expect(g.evaluate().toString()).toBe('-1/2 + 1/2 * e^2');
+    expect(g.N().toString()).toMatch(/^3\.19452804946532/);
+
+    ce.pushScope();
+    ce.declare('ExponentialE', 'real');
+    const power = ce.box(['Power', 'ExponentialE', ['Ln', 3]]).evaluate();
+    expect(power.json).toEqual(['Power', 'ExponentialE', ['Ln', 3]]);
+    expect(
+      ce
+        .box(['Exp', ['Ln', 3]])
+        .evaluate()
+        .toString()
+    ).toBe('3');
+  });
+
+  test('the MathJSON of Exp names the constant', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Function', ['Exp', V], V]);
+    expect(f.json).toEqual([
+      'Function',
+      ['Block', ['Power', ['Module', V], V]],
+      V,
+    ]);
+    expect(ce.box(['Apply', f.json, 2]).evaluate().toString()).toBe('e^2');
+    // Where no variable hides the constant, the form does not change.
+    expect(ce.box(['Exp', 'x']).json).toEqual(['Power', V, 'x']);
+  });
+
+  // The value of each expression is that of the same expression in `x`.
+  const formulas: [string, (v: string) => Expression][] = [
+    ['Exp(v)', (v) => ['Exp', v]],
+    ['Exp(1) v', (v) => ['Multiply', ['Exp', 1], v]],
+    ['v / Exp(1)', (v) => ['Divide', v, ['Exp', 1]]],
+    ['v^Exp(1)', (v) => ['Power', v, ['Exp', 1]]],
+    ['v^v', (v) => ['Power', v, v]],
+    ['Ln(v)', (v) => ['Ln', v]],
+    ['Exp(Exp(v))', (v) => ['Exp', ['Exp', v]]],
+    ['Cosh(v)', (v) => ['Cosh', v]],
+  ];
+  const operators: [string, (body: Expression, v: string) => Expression][] = [
+    ['Apply', (b, v) => ['Apply', ['Function', b, v], 3]],
+    ['Map', (b, v) => ['Map', ['Function', b, v], ['List', 1, 2, 3]]],
+    ['Derivative', (b, v) => ['Apply', ['Derivative', ['Function', b, v]], 3]],
+    ['Simplify', (b, v) => ['Apply', ['Function', ['Simplify', b], v], 3]],
+    ['Limit', (b, v) => ['Limit', ['Function', b, v], 2]],
+    ['NLimit', (b, v) => ['NLimit', ['Function', b, v], 2]],
+    [
+      'Integrate',
+      (b, v) => ['Integrate', ['Function', b, v], ['Limits', v, 1, 2]],
+    ],
+    ['Sum', (b, v) => ['Sum', b, ['Limits', v, 1, 4]]],
+    [
+      'Series',
+      (b, v) => [
+        'Apply',
+        ['Function', ['Normal', ['Series', b, v, 1, 3]], v],
+        2,
+      ],
+    ],
+  ];
+  test.each(operators)('%s', (_name, operator) => {
+    const ce = new ComputeEngine();
+    // The numbers of a value: a number, a measurement or a list of these. Any
+    // other expression fails the test.
+    const numbers = (x: any): number[] => {
+      if (x.isCollection) return [...x.each()].flatMap(numbers);
+      const value = x.operator === 'Measurement' ? x.op1.re : x.re;
+      if (!Number.isFinite(value)) throw new Error(`Not a number: ${x}`);
+      return [value];
+    };
+    const values = (v: string): number[][] =>
+      formulas.flatMap(([, formula]) => {
+        const expr = ce.box(operator(formula(v), v));
+        return [numbers(expr.N()), numbers(expr.evaluate().N())];
+      });
+    const x = values('x');
+    const e = values(V);
+    x.forEach((list, i) => {
+      expect(e[i].length).toBe(list.length);
+      list.forEach((n, j) =>
+        expect((e[i][j] - n) / (1 + Math.abs(n))).toBeCloseTo(0, 9)
+      );
+    });
+  });
+
+  // The polynomial arithmetic makes its symbols by name.
+  test('Cancel and Together', () => {
+    const E1: Expression = ['Exp', 1];
+    const values = (v: string): number[] => {
+      const ce = new ComputeEngine();
+      ce.pushScope();
+      ce.declare(v, 'real');
+      ce.declare('y', 'real');
+      const quotients: Expression[] = [
+        [
+          'Divide',
+          ['Subtract', ['Square', v], ['Multiply', v, E1]],
+          ['Add', v, E1],
+        ],
+        [
+          'Divide',
+          ['Subtract', ['Multiply', v, 'y'], v],
+          ['Subtract', ['Multiply', E1, 'y'], E1],
+        ],
+        [
+          'Divide',
+          ['Subtract', ['Square', 'y'], ['Square', v]],
+          ['Subtract', 'y', E1],
+        ],
+      ];
+      const results = quotients.flatMap((q) => [
+        ce.box(['Together', q]).evaluate(),
+        ce.box(['Cancel', q, v]).evaluate(),
+      ]);
+      ce.assign(v, 3);
+      ce.assign('y', 2);
+      return results.map((r) => r.N().re);
+    };
+    const x = values('x');
+    values(V).forEach((n, i) => expect(n).toBeCloseTo(x[i], 10));
+  });
+
+  test('a series or a limit at a point named as the new name of the variable', () => {
+    const ce = new ComputeEngine();
+    const at = ce.box([
+      'Normal',
+      ['Series', ['Square', V], V, 'ExponentialE_1', 1],
+    ]);
+    // a^2 + 2a(v - a) at a = 5, v = 7
+    const f = ce.box([
+      'Apply',
+      ['Function', at.evaluate().json, V, 'ExponentialE_1'],
+      7,
+      5,
+    ]);
+    expect(f.evaluate().re).toBe(45);
+    expect(
+      ce
+        .box(['Limit', ['Function', ['Add', 'Pi', 1], 'Pi'], 'Pi_1'])
+        .evaluate()
+        .isSame(ce.box(['Add', 'Pi_1', 1]))
+    ).toBe(true);
+  });
+
+  test('an integral in Pi keeps the part that has a closed form', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .box([
+          'Integrate',
+          ['Add', 'Pi', ['Exp', ['Sin', ['Exp', 'Pi']]]],
+          'Pi',
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('int(e^(sin(e^(pi))) dpi) + 1/2 * pi^2');
+  });
+
+  test('compiled code', () => {
+    const ce = new ComputeEngine();
+    const f = compile(
+      ce.box(['Function', ['Add', ['Exp', V], ['Multiply', 10, V]], V])
+    );
+    expect(f.success).toBe(true);
+    expect((f.run as any)(2)).toBeCloseTo(Math.exp(2) + 20, 12);
+  });
+});

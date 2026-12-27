@@ -337,6 +337,107 @@ g(7)`;
     }
   );
 
+  test('CE-4585: the free name of a function argument is not the unknown', () => {
+    const src = `function g(f) { if q > 0 { solve(f(x) == 3, x) } else { [0] } }
+g(z => z + x)`;
+    expect(run(`let q = 1\n${src}`).value.toString()).toBe('[3 - x]');
+    const { engine, value } = run(src);
+    engine.assign('q', 1);
+    expect(value.evaluate().toString()).toBe('[3 - x]');
+  });
+
+  // The `x` of the function is the one of the caller, and the `x` of a formula
+  // argument is the unknown.
+  test.each([
+    ['nSolve(f(x) == 3, x)', 'f', 'z => z + x', '[3 - x]'],
+    ['solve(f(x) == 3)', 'f', 'z => z + x', '[3 - x]'],
+    ['solve(f(f(x)) == 3, x)', 'f', 'z => z + x', '[-2x + 3]'],
+    ['solve(expand(f(x)^2) == 9, x)', 'f', 'z => z + x', '[3 - x,-x - 3]'],
+    [
+      'solve([f(x) == 3, x - y == 2], [x, y])',
+      'f',
+      'z => z + y',
+      '[(3 - y, 1 - y)]',
+    ],
+    ['solve(f(x) + p == 3, x)', 'f, p', 'z => z + x, 2x', '[-1/3 * x + 1]'],
+    ['solve(f(x) == p, x)', 'f, p', 'z => z + x, 5', '[5 - x]'],
+    ['solve(f(x) == 3, x)', 'f, x', 'z => z + x, 7', '[3 - x]'],
+    ['solve(f(x) == 3, x)', 'f', 'z => z + 5', '[-2]'],
+  ])(
+    'CE-4585: %s in g(%s) called with %s, decided and undecided',
+    (expr, params, args, expected) => {
+      const src = `function g(${params}) { if q > 0 { ${expr} } else { [0] } }
+g(${args})`;
+      expect(run(`let q = 1\n${src}`).value.toString()).toBe(expected);
+      const { engine, value } = run(src);
+      engine.assign('q', 1);
+      expect(value.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  test.each([
+    ['a function called by name', 'function h(z) { z + x }', 'h', '[3 - x]'],
+    ['the value of a variable', 'let a = x + 1', 'z => z + a', '[3 - a]'],
+  ])('CE-4585: the name is read through %s', (_, before, arg, expected) => {
+    const src = `${before}\nfunction g(f) { solve(f(x) == 3, x) }\ng(${arg})`;
+    expect(run(src).value.toString()).toBe(expected);
+  });
+
+  // The `x` in the body of a function called in the equation is the unknown,
+  // and the `x` of the function argument is the one of the caller.
+  test.each([
+    [
+      'function g(f) { let h = z => z + x; solve(f(x) + h(x) == 6, x) }',
+      '[-1/3 * x + 2]',
+    ],
+    [
+      'function k(z) { z * x }\nfunction g(f) { solve(f(x) + k(2) == 6, x) }',
+      '[-1/3 * x + 2]',
+    ],
+    ['function g(f) { let h = z => f(z) + 1; solve(h(x) == 3, x) }', '[2 - x]'],
+  ])('CE-4585: a function called in the equation, in %s', (src, expected) => {
+    expect(run(`${src}\ng(z => z + x)`).value.toString()).toBe(expected);
+  });
+
+  test.each([
+    ['solve(f(x) == 3, x)', 'z => h(z) + x', '[-x - "x_1" + 3]'],
+    ['solve(f(x) + h(1) == 3, x)', 'z => z + x', '[-x - "x_1" + 2]'],
+  ])(
+    'CE-4585: the new name of the unknown of %s is not a name that h reads',
+    (expr, arg, expected) => {
+      const src = `function h(z) { z + x_1 }\nfunction g(f) { ${expr} }\ng(${arg})`;
+      expect(run(src).value.toString()).toBe(expected);
+    }
+  );
+
+  test('CE-4585: a recursive function applies its function argument once', () => {
+    const src = `function g(f, n) { if n == 0 { solve(f(x) == 3, x) } else { g(z => f(z) + 1, n - 1) } }
+let r = g(z => z + x, 2)
+evaluate(r)`;
+    expect(run(src).value.toString()).toBe('[1 - x]');
+  });
+
+  // The type, the assumptions and the stored formulas are read by the name of the
+  // unknown, so it cannot get another name.
+  test.each([
+    ['assume(x > 0)', 'solve(f(x^2) == 4 + f(0), x)'],
+    ['let x: integer', 'solve(2*x + f(0) == 3 + f(0), x)'],
+    ['let x_1: integer', 'solve(2*x + f(0) == 3 + f(0), x)'],
+    [
+      'let c = x\nfunction h(z) { z + c }',
+      'solve(h(x) + c + f(0) == 4 + f(0), x)',
+    ],
+    ['let c = x', 'let h = z => f(z) + x; solve(h(x) == c, x)'],
+  ])('CE-4585: after %s, %s stays unevaluated', (before, expr) => {
+    const src = `${before}\nfunction g(f) { ${expr} }\ng(z => z + x)`;
+    expect(run(src).value.operator).toBe('Solve');
+  });
+
+  test('CE-4585: a domain of the unknown does not restrict the name of the caller', () => {
+    const src = 'function g(f) { solve(f(x) == 3, x in 1..5) }\ng(z => z * x)';
+    expect(run(src).value.operator).toBe('Solve');
+  });
+
   test('the other parameters of the local function keep their values', () => {
     const { engine, value } = run(
       'function g(x, a) { let f = z => z + x + a; if q > 0 { solve(f(x) == 3, x) } else { [0] } }\ng(7, 5)'
@@ -483,10 +584,9 @@ describe('CE-4533: a call of a function with a rest parameter', () => {
     'CE-4783: %s propagates a dimension error in the unused argument',
     (f) => {
       const call = (arg: string) =>
-        executeEpsil(
-          new ComputeEngine(),
-          `let F = ${f}\nexpand(F(2, ${arg}))`
-        ).value.evaluate().toString();
+        executeEpsil(new ComputeEngine(), `let F = ${f}\nexpand(F(2, ${arg}))`)
+          .value.evaluate()
+          .toString();
       expect(call('[[1,2]] * [[1,2]]')).toBe(
         'Error("incompatible-dimensions", "2 vs 1")'
       );

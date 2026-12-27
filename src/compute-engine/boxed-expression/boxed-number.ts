@@ -9,6 +9,7 @@ import type {
 
 import { mul, div } from './arithmetic-mul-div.js';
 import {
+  isLibraryConstant,
   libraryFn,
   libraryFunction,
   qualifyHiddenHeads,
@@ -82,7 +83,6 @@ import {
   isAbsentArithmeticOperand,
   isAbsentSymbol,
   isNumber,
-  isSymbol,
 } from './type-guards.js';
 import { isKindValue } from './kind-compare.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
@@ -935,8 +935,8 @@ export class BoxedNumber
 
     if (base && this.isSame(base)) return ce.One;
     if (
-      (!base || isSymbol(base, 'ExponentialE')) &&
-      this.symbol === 'ExponentialE'
+      (!base || isLibraryConstant(base, 'ExponentialE')) &&
+      isLibraryConstant(this, 'ExponentialE')
     )
       return ce.One;
 
@@ -1041,10 +1041,10 @@ export class BoxedNumber
     // base failed the `isNumber(base)` test and was wrongly treated as inexact.
     const baseExact =
       base === undefined ||
-      isSymbol(base, 'ExponentialE') ||
+      isLibraryConstant(base, 'ExponentialE') ||
       !(isNumber(base) && base.isExact === false);
     if (this.isExact && baseExact) {
-      if (base === undefined || isSymbol(base, 'ExponentialE'))
+      if (base === undefined || isLibraryConstant(base, 'ExponentialE'))
         return ce._fn('Ln', [this]);
       return ce._fn('Log', [this, base]);
     }

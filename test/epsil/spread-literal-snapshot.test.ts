@@ -387,3 +387,72 @@ describe('CE-3553 a spread of a declined call stays a view', () => {
     expect(view.toString()).toBe(VIEW);
   });
 });
+
+//
+// CE-4711: the result type of a declined call can be a list with no length (a
+// derivative that stays unevaluated). The number of its elements is not known,
+// so a walk or a read by position of it records an incomplete walk, and the
+// collection that holds it stays unevaluated.
+//
+describe('CE-4711 a declined call with no known length keeps its elements', () => {
+  const value = (source: string): string => run(source).value.toString();
+  const G = 'let g: (number) -> list<number>\n';
+  const DG = 'Apply(Derivative(g, 1), x)';
+
+  test.each([
+    // The witnesses
+    ['[...D(take([x, y], 2), x), 1]', 'ListJoin(D(Take([x,y], 2), x), [1])'],
+    ['join(D(take([x, y], 2), x), [1])', 'Join(D(Take([x,y], 2), x), [1])'],
+    ['[...D(sort([x, 2]), x), 1]', 'ListJoin(D(Sort([x,2]), x), [1])'],
+    [`${G}[...take(D(g(x), x), 2), 1]`, `ListJoin(Take(${DG}, 2), [1])`],
+    // A broadcast over the declined call
+    [
+      '[...(2 * D(take([x, y], 2), x)), 1]',
+      'ListJoin(2D(Take([x,y], 2), x), [1])',
+    ],
+    // A broadcast over a declined call with a known length
+    ['[...(2 * sort([x, 2])), 1]', 'ListJoin(2Sort([x,2]), [1])'],
+    ['join(2 * sort([x, 2]), [1])', 'Join(2Sort([x,2]), [1])'],
+    [
+      '[...(2 * linearSolve([[1, sqrt(2)], [sqrt(2), 2]], [1, 1])), 1]',
+      'ListJoin(2LinearSolve([[1,sqrt(2)],[sqrt(2),2]], [1,1]), [1])',
+    ],
+    // A view that reads the declined call by position
+    [`${G}take(D(g(x), x), 2)`, `Take(${DG}, 2)`],
+    [`${G}zip(D(g(x), x), [1, 2])`, `Zip(${DG}, [1,2])`],
+    // A derivative with a value is listed.
+    ['[...D([x^2, x * y], x), 1]', '[2x,y,1]'],
+  ])('%s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  // The walk of the declined call is opened, but none of its elements is
+  // needed for the value.
+  test.each([
+    ['take(join([1, 2], D(g(x), x)), 2)', '[1,2]'],
+    ['sum(take(join([1, 2], D(g(x), x)), 2))', '3'],
+    ['take([1, ...D(g(x), x)], 1)', '[1]'],
+    ['zip([1], [2, ...D(g(x), x)])', '[(1, 2)]'],
+    ['zip([], D(g(x), x))', '[]'],
+    // The third element is an element of the declined call.
+    ['take(join([1, 2], D(g(x), x)), 3)', `Take(Join([1,2], ${DG}), 3)`],
+  ])('%s', (source, expected) => {
+    expect(value(G + source)).toBe(expected);
+  });
+
+  test('the list has its elements after the function gets a value', () => {
+    const define = 'g(t) = [t, t^2]';
+    expect(value(`${G}let r = [...take(D(g(x), x), 2), 1]\n${define}\nr`)).toBe(
+      '[1,2x,1]'
+    );
+    expect(value(`${G}let r = take(D(g(x), x), 2)\n${define}\nr`)).toBe(
+      '[1,2x]'
+    );
+  });
+
+  test('a reduction of the joined list stays unevaluated', () => {
+    const r = 'let r = [...D(take([x, y], 2), x), 1]\n';
+    expect(value(`${r}sum(r)`)).toBe('sum(r)');
+    expect(value(`${r}r + 1`)).toBe('Map((_) => _ + 1, r)');
+  });
+});

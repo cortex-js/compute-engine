@@ -4,10 +4,12 @@
  * each view into an array, like a list, so the difference is decided here,
  * from the source, before any code is emitted. */
 import type { Expression } from '../compute-engine.js';
+import { mayBroadcastAtOnce } from '../compute-engine/boxed-expression/machine-broadcast.js';
 import { hasListingEffect } from '../compute-engine/boxed-expression/listed-element.js';
 import { isSubtype } from '../common/type/subtype.js';
 import type { Type } from '../common/type/types.js';
 import { collectionElementType } from '../common/type/utils.js';
+import { isFunction as isFunctionCall } from '../compute-engine/boxed-expression/type-guards.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -44,6 +46,8 @@ type View = {
  * - `mapped`: the same, when an operand is such a view;
  * - `numbers`: the same, or when the elements of the result are lists or
  *   tuples, not numbers;
+ * - `named`: as `cells`, and only the run time knows whether an operand is a
+ *   view that keeps the name of a variable;
  * - `parts`: an operand is such a view, as in `append(insert(xs, 1, 2), 3)`;
  * - `rebuilt`: the source is long, for a copy with one change;
  * - `windows`: the source is long, for a list of parts of the source;
@@ -55,6 +59,7 @@ export type Origin =
   | 'cells'
   | 'mapped'
   | 'numbers'
+  | 'named'
   | 'parts'
   | 'rebuilt'
   | 'windows'
@@ -195,6 +200,12 @@ const READS_ELEMENTS = new Set([
   ...SOURCE_VIEWS,
   ...`Map Scan FlatMap Zip Join ListFrom Sort Length Sum Product Mean Max Min
   Contains Element Count CountIf All Any`.split(/\s+/),
+]);
+// The operators that the canonical form writes for these.
+const CANONICAL_HEADS = new Map([
+  ['Exp', 'Power'],
+  ['Log2', 'Log'],
+  ['Subtract', 'Add'],
 ]);
 const COMPARISONS = new Set(
   `Less LessEqual Greater GreaterEqual Equal NotEqual ApproxEqual
@@ -949,7 +960,7 @@ export function planPreviews({
     const name = operator(fn) ? undefined : binding(fn)?.name;
     if (!name || !list?.elements) return;
     if (call && !other && mathHeads.has(name))
-      return heldArithmetic(call, list);
+      return heldArithmetic(name, call, list);
     if (ELEMENTS.has(name))
       return other && WITH_DEFAULT.has(name)
         ? join([list.elements, other.views])
@@ -981,20 +992,30 @@ export function planPreviews({
 
   /** The value of a call of a function such as `abs` that a name holds, with
    * one list of numbers. The interpreter computes the result at once, unless
-   * the list is a range or a view of more than 100 elements. */
+   * the list is a range or a view of more than 100 elements, or the function
+   * is one such as `sign` (`isComputedAtOnce()`). */
   function heldArithmetic(
+    name: string,
     call: Call,
     { views, elements }: Argument
   ): Views | undefined {
     const { node, args, env } = call;
     if (!views || elements !== FULL || views[0]?.holds) return;
-    if (!views.length) return FULL;
+    const atOnce = isComputedAtOnce(name);
+    if (atOnce && !views.length) return FULL;
     if (args.length !== 1 || !callsOnly(call, (x) => mathHeads.has(x))) return;
     // Another call of the function around it can give a list to this call.
     const all = valueOf(args[0], EMPTY);
-    if (!all?.length) return;
+    if (all === SHORT) return SHORT;
+    if (!all || (atOnce && !all.length)) return;
+    // One record cannot describe `abs` and `sign` of the same list.
+    if (
+      (!all.length || all[0].long) &&
+      !callsOnly(call, (x) => isComputedAtOnce(x) === atOnce)
+    )
+      return;
     let origin: Origin = 'cells';
-    if (all[0].long) {
+    if (atOnce && all[0].long) {
       // Only a direct call reads the record of its operand.
       const direct = node === call.callee ? !isLibrary(node) : call.isStage;
       if (!direct) return;
@@ -1305,6 +1326,10 @@ export function planPreviews({
     // call of the function gives to the operator.
     else if (origin === 'numbers' && longOrigins.get(call)?.origin === 'cells')
       origin = 'cells';
+    // Another pass, or another call of the function, gives a list to the
+    // operator. The runtime then also reads the operands.
+    else if (origin === 'cells' && longOrigins.get(call)?.origin === 'named')
+      origin = 'named';
     setOrigin(call, { origin, named });
     return [{ reads, long: true, holds }];
   }
@@ -1357,6 +1382,7 @@ export function planPreviews({
     const views = valueOf(n, env);
     if (views?.length === 0) return false;
     if (!isLibrary(n)) return views?.[0].reads === true || readsVariable(n);
+    if (mathHeads.has(head) && views?.[0].reads === false) return false;
     return mapsCells(n, head) ? operandsKeepName(n, env) : readsVariable(n);
   }
 
@@ -1535,6 +1561,44 @@ export function planPreviews({
     }
   }
 
+  /** Whether the interpreter computes at once an arithmetic operator on a long
+   * list of numbers, when its elements allow it. `node` is the canonical form
+   * of the call. */
+  function isComputedAtOnce(
+    head: string,
+    node?: Expression,
+    args: readonly Node[] = []
+  ): boolean {
+    if (!node) return mayBroadcastAtOnce(CANONICAL_HEADS.get(head) ?? head);
+    // `xs * 1` is `xs`, and `xs^(1/3)` is a `Root`.
+    if (!isFunctionCall(node)) return true;
+    if (!mathHeads.has(node.operator) && node.operator !== 'Root') return true;
+    // The type of a base can say one number for a list (`isLoose()`).
+    const isListBase = args[0] !== undefined && isLoose(args[0]);
+    return mayBroadcastAtOnce(node.operator, node.ops, isListBase);
+  }
+
+  /** Whether only the run time knows if the value of an arithmetic operator is
+   * a view or a list. */
+  function isMapped(n: Node): boolean {
+    const origin = longOrigins.get(maker(n))?.origin;
+    return origin === 'mapped' || origin === 'numbers';
+  }
+
+  function isArithmetic(n: Node): boolean {
+    return isLibrary(n) && mathHeads.has(operator(n));
+  }
+
+  /** Whether an operand is known to be a list that only its evaluation gives:
+   * `xs * 2`, but not `xs`, `[1, 2]` or `reverse(xs)`. */
+  function givesComputedList(n: Node, views: Views | undefined): boolean {
+    const head = operator(n);
+    if (!head || head === 'List' || isScalarValue(n)) return false;
+    if (!isLibrary(n)) return true;
+    if (isUnknown(typeOf(n))) return false;
+    return isFull(views) || mathHeads.has(head);
+  }
+
   /** The value of an operator that maps over its list operands. */
   function cellsOf(
     n: Node,
@@ -1550,8 +1614,11 @@ export function planPreviews({
     if (values.includes(SHORT) || args.some((x) => keepsEffect(x) === true))
       return FULL;
     let origin: Origin = 'cells';
+    let isAtOnce = true;
     if (mathHeads.has(head)) {
       const node = boxed(n);
+      const written = node?.operator === 'Pipe' ? pipes.stages.get(n) : node;
+      isAtOnce = isComputedAtOnce(head, written, args);
       // `xs + 0` and `1 * xs` have the canonical form `xs`. The operand and
       // the stage of `abs(xs) |> sqrt` have no expression of their own. The
       // canonical form of a merged operator still maps over its operands.
@@ -1572,7 +1639,8 @@ export function planPreviews({
         )
       )
         return;
-      // The interpreter computes the arithmetic of a list of numbers at once.
+      // The interpreter computes the arithmetic of a list of numbers at once,
+      // but the result of an operator such as `Mod` is always a view.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
       // Arithmetic on a list of points is a view. When the type of the list is
@@ -1587,19 +1655,14 @@ export function planPreviews({
         !hasNumbers &&
         typeof type === 'object' &&
         type.kind === 'broadcastable';
-      if (hasNumbers || isTested) {
+      if ((hasNumbers || isTested) && isAtOnce) {
         if (values.some((v, i) => !v && isLoose(args[i]))) return;
         if (!isTested && !values.some((v) => v?.length || v === ITEM))
           return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
         // call such as `insert(1..100, 1, 0)` is a view of its own.
-        const isView = (x: Node) => {
-          const inner = longOrigins.get(maker(x))?.origin;
-          return (
-            inner !== undefined && inner !== 'mapped' && inner !== 'numbers'
-          );
-        };
+        const isView = (x: Node) => longOrigins.has(maker(x)) && !isMapped(x);
         if (
           values.every((v) => canHoldRange(v) || isListOrLong(v)) &&
           !args.some(isView)
@@ -1607,13 +1670,36 @@ export function planPreviews({
           origin = isTested ? 'numbers' : 'mapped';
       }
     }
+    // The interpreter maps over the operands as they are written, unless one of
+    // them must be computed to give its list, as in `xs % (xs * 2)`. It then
+    // computes each operand, and the view does not keep their names.
+    const isComputed =
+      !isAtOnce &&
+      (args.some((x, i) => givesComputedList(x, values[i])) ||
+        args.every((x) => isScalarValue(x) || isArithmetic(x)));
+    // `a * 2` keeps the name `a` only when `a` holds a view, and the result of
+    // an operator on it keeps the same names.
+    const isUndecided = (x: Node, i: number) =>
+      !!values[i]?.[0]?.long &&
+      (longOrigins.get(maker(x))?.origin === 'named' ||
+        (isComputed && isMapped(x)));
+    const hasUndecided = args.some(isUndecided);
+    if (hasUndecided) origin = 'named';
+    const keeps = isComputed ? valueKeepsName : keepsName;
     const named =
       isResultOfFunction(n) ||
-      (operator(n) === head
-        ? operandsKeepName(n, env)
-        : anyKeepsName(args, env));
-    const reads = typeof named === 'boolean' ? named : undefined;
-    return longView(n, origin, reads, named);
+      (isComputed || hasUndecided
+        ? anyOf(
+            args.map(
+              (x, i) =>
+                !isFull(values[i]) && !isUndecided(x, i) && keeps(x, env)
+            )
+          )
+        : operator(n) === head
+          ? operandsKeepName(n, env)
+          : anyKeepsName(args, env));
+    const isKnown = named === true || (named === false && origin !== 'named');
+    return longView(n, origin, isKnown ? named : undefined, named);
   }
 
   /** Whether an effect of a view happens when its elements are read, not
@@ -1707,8 +1793,9 @@ export function planPreviews({
     const values = sources.map((s) => valueOf(s, env));
     if (values.some((v) => v?.[0]?.reads)) return true;
     // A fully computed arithmetic source no longer refers to its operands.
+    const [first] = values;
     const computed =
-      isFull(values[0]) &&
+      (isFull(first) || (first?.[0]?.long && first[0].reads === false)) &&
       mathHeads.has(operator(sources[0])) &&
       isLibrary(sources[0]);
     if (keepsCallback(n, sources[0])) return true;

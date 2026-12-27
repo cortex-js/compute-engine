@@ -598,6 +598,17 @@ read-coherence property, not replay determinism — for guaranteed replay,
 seed and materialize inside a frame (`WithRandomSeed(s, ListFrom(…))`),
 exactly as before.
 
+A type that an evaluation infers for a free name is not such a dependency of an
+impure instance: it ends with the evaluation. With
+`f = k ↦ Random() + Integrate(x^2, (x, 0, 1))`, `L = Map(f, Range(1, 2))` and
+`M = Map(f, Range(1, 3))`, the first evaluation of `[Sum(L), Sum(M)]` computes
+`M` when `x` is known to be a number, and a later one reads `L` from its memo and
+infers nothing. `M` keeps its draws (`stampObjectDepsOutsideOperation()`,
+`boxed-expression/object-deps.ts`). A type that another part of the reader
+requires of the name, as `x + 1` in `[Sum(M), x + 1]`, does not end the set of
+draws either. A type that the uses in the unit of the list or of its function
+require is still a dependency. A pure instance is computed again.
+
 One asymmetry for impure instances: PARTIAL element caches (an abandoned or
 over-cap walk's prefix, a fill-to-n) are kept for pure bodies only. A
 partial cache of a drawing body would be replaced wholesale by a later

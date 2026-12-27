@@ -19,7 +19,15 @@ import {
   readsActivation,
 } from '../boxed-expression/binders.js';
 import { optionalParameterDefault } from '../boxed-expression/function-literal.js';
-import { lookup } from '../function-utils.js';
+import {
+  activationRecordOf,
+  isActivatedDefinition,
+} from '../boxed-expression/ambient-chain.js';
+import {
+  lazyViewActivationOf,
+  noteOwnNames,
+} from '../boxed-expression/lazy-view-context.js';
+import { capturedActivationOf, lookup } from '../function-utils.js';
 import { CompileDeclineError } from './diagnostics.js';
 
 /**
@@ -69,6 +77,17 @@ export function compilationScope(
   const ce = expr.engine;
   const current = ce.context.lexicalScope;
   const library = ce.contextStack[0]?.lexicalScope;
+  const kept = misreadKeptName(expr, current, inputs);
+  if (kept !== undefined)
+    return new CompileDeclineError({
+      code: 'compile-error',
+      kind: 'correctness',
+      binding: kept,
+      message:
+        `Could not compile: a lazy collection or a function value in the ` +
+        `expression reads \`${kept}\`, a variable of the call or the block ` +
+        `that made it, which the compiled code cannot read by its name.`,
+    });
   // Each occurrence, with the scope that it is read from: the scope of its
   // definition (`bound`), the home scope of a free name (`free`), or, for a
   // held (not canonical) name, which an evaluation binds where it runs, the
@@ -402,6 +421,102 @@ export function compilationScope(
       `operands boxed in different scopes). Box the expression in one ` +
       `scope, or bind it again in the current scope with \`ce.rebind()\`.`,
   });
+}
+
+/**
+ * The name of a variable that a lazy collection or a function value of `expr`
+ * reads in the activation that it keeps, and that a lookup by name from the
+ * scope `current` does not read there, or `undefined`. With `w = 7`, the `w` of
+ * a collection made in a call with a local `w = 5` is 5.
+ *
+ * When `expr` itself is a function value, the compiler reads its variables in
+ * the activation (`readsKeptActivation()`, `ir/lower.ts`).
+ */
+function misreadKeptName(
+  expr: Expression,
+  current: Scope,
+  inputs?: Readonly<Record<string, unknown>>
+): string | undefined {
+  // For each node and each activation that it is read in, the definitions that
+  // the binders and the blocks around it bind. A node can be shared: it is
+  // visited again only when a path to it binds fewer of them.
+  type Bound = ReadonlySet<object>;
+  type Visited = Map<Expression, Map<Scope | undefined, Bound>>;
+  const NONE: Bound = new Set();
+  const direct: Visited = new Map();
+  const named: Visited = new Map();
+  // An explicit stack: a deep expression would exhaust the one of JavaScript.
+  // `from` is the activation that the node is read in.
+  const stack: {
+    e: Expression;
+    from?: Scope;
+    bound: Bound;
+    visited: Visited;
+  }[] = [{ e: expr, bound: NONE, visited: direct }];
+  // The value of a name. The lowering compares the definition of each name in
+  // it with the one that the name has in the code, so only another activation of
+  // the same definition is not seen there. The same call can run again in
+  // itself: the `w` of a collection that it gives to a parameter is then the one
+  // of the outer call.
+  const pushValue = (def: BoxedValueDefinition): void => {
+    const value = def.storedValue;
+    if (value?.isLazyCollection || isFunction(value, 'Function'))
+      stack.push({ e: value!, bound: NONE, visited: named });
+  };
+  while (stack.length > 0) {
+    const { e, from, visited, ...entry } = stack.pop()!;
+    if (isNumber(e)) continue;
+    let bound = entry.bound;
+    let seen = visited.get(e);
+    if (seen === undefined) visited.set(e, (seen = new Map()));
+    const before = seen.get(from);
+    if (before !== undefined) {
+      const common = [...before].filter((def) => bound.has(def));
+      if (common.length === before.size) continue;
+      bound = new Set(common);
+    }
+    seen.set(from, bound);
+    // A variable, or the head of a call of a function that a variable holds.
+    const name = isSymbol(e) ? e.symbol : e.operator;
+    const def = e.valueDefinition;
+    if (def !== undefined && !bound.has(def)) {
+      if (from === undefined) {
+        // An input has the name of a variable of the caller. A variable of
+        // the call that made a collection is another one.
+        if (inputs === undefined || !Object.hasOwn(inputs, name))
+          pushValue(def);
+      } else if (isActivatedDefinition(def)) {
+        if (halfOf(lookup(name, current)) !== def) {
+          if (visited === direct) return name;
+        } else {
+          const values = activationRecordOf(def, from);
+          if (
+            values !== undefined &&
+            activationRecordOf(def, current) !== values
+          )
+            return name;
+        }
+      }
+    }
+    if (isDictionary(e)) {
+      for (const value of e.values)
+        stack.push({ e: value, from, bound, visited });
+      continue;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
+      continue;
+    const kept =
+      lazyViewActivationOf(e) ??
+      (e === expr ? undefined : capturedActivationOf(e));
+    // The variables of the binders around a value that keeps an activation are
+    // read in it, not in the code. The value binds its own names.
+    const own = new Set(kept === undefined ? bound : NONE);
+    noteOwnNames(e, own);
+    if (kept !== undefined || own.size !== bound.size) bound = own;
+    for (const op of e.ops)
+      stack.push({ e: op, from: kept ?? from, bound, visited });
+  }
+  return undefined;
 }
 
 // The scope of the call of `compile()`, which the interpreter fallback is

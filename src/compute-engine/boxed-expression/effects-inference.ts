@@ -133,6 +133,7 @@ import {
 import { signatureResultType } from './callee-type-derivation.js';
 import { matchPatternReferences } from './pattern-utils.js';
 import { isStoredPlace, tuplePatternPlaces } from './tuple-pattern.js';
+import { heldArguments } from './undecided-juxtaposition.js';
 import {
   notePartialEffects,
   startEffectsComputation,
@@ -3590,7 +3591,12 @@ class Walker {
       }
       // The callee is handled above; the remaining operands are ordinary
       // invoking positions (`Apply(hof, callback)`).
-      this.projectOperands(head, expr.ops, 1, unresolved);
+      // `CallOrMultiply` holds several arguments as one `Sequence`.
+      const operands =
+        head === 'CallOrMultiply'
+          ? expr.ops.flatMap((op, i) => (i === 1 ? heldArguments(op) : [op]))
+          : expr.ops;
+      this.projectOperands(head, operands, 1, unresolved);
       for (const op of expr.ops.slice(1)) this.visit(op, ctx);
       return;
     }

@@ -33,6 +33,7 @@ import {
 } from './number-values.js';
 import {
   hasInferredType,
+  isDictionary,
   isFunction,
   isSymbol,
   isNumber,
@@ -54,6 +55,7 @@ import {
   hasExactSourceEntries,
   sourceOfNumber,
 } from './exact-argument-source.js';
+import { hasRecordedArgument } from './recorded-calls.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
 /**
@@ -312,16 +314,13 @@ export function rereadValueOf(written: Expression): Expression | undefined {
  * where the value is 24.
  *
  * The cost is one exact evaluation of `expr`, made only near a jump. So
- * `expr` must not iterate on the exact argument, where an exact rational
- * can double in size at each step: each application in it is a library
- * operator that is not scoped (no `Sum`, no loop, no function literal, no
- * user function), and no symbol in it names a function, which `Iterate`,
- * `Fold` or `Map` would apply again and again (`Iterate(Square, x, 20)`),
- * or holds a value that is not a number, which could name one
- * (`sq := Square`, `Apply(At(L, 1), x)`). Each other symbol reads its
+ * `expr` must not iterate on the exact argument (`visitWithoutIteration()`),
+ * and no symbol in it holds a value that is not a number, which could name a
+ * function (`sq := Square`, `Apply(At(L, 1), x)`). Each other symbol reads its
  * value in the current scope, as in `expr`. A recorded argument has no free
  * symbol (`exactArgumentSources` in `function-utils.ts`), so it reads the
- * same in the body as in the caller.
+ * same in the body as in the caller, except below an operator of `expr` that
+ * binds one of its variables: there is no replacement then.
  *
  * With `values`, the exact value of the argument is used in place of the
  * argument, when it has no free symbol: it is computed once for each call.
@@ -334,38 +333,187 @@ function withRecordedArguments(
   const scope = ce.context.lexicalScope;
   // With no prototype, a parameter named `constructor` is not already a key.
   const substitution: Record<string, Expression> = Object.create(null);
-  const pending: Expression[] = [expr];
+  const bound = visitWithoutIteration(expr, (name) => {
+    if (Object.hasOwn(substitution, name)) return true;
+    const def = ce.lookupDefinition(name);
+    if (def === undefined) return true;
+    if ('operator' in def) return false;
+    if (!('value' in def)) return true;
+    const source = exactArgumentSourceOf(def.value, scope);
+    if (
+      source !== undefined &&
+      !boundValueIsExactSource(def.value.value, source)
+    ) {
+      const value = values ? exactArgumentValueOf(def.value, scope) : undefined;
+      substitution[name] =
+        value !== undefined && value.symbols.length === 0 ? value : source;
+      return true;
+    }
+    const value = def.value.value;
+    return value === undefined || isNumber(value);
+  });
+  if (bound === undefined) return undefined;
+  if (bound.size > 0)
+    for (const [name, value] of Object.entries(substitution))
+      if (bound.has(name) || value.symbols.some((s) => bound.has(s)))
+        return undefined;
+  return expr.subs(substitution);
+}
+
+/** The operators that apply a function, or evaluate a body, one time for each
+ * element of their sources. */
+const ELEMENTWISE_OPERATORS: ReadonlySet<string> = new Set([
+  'Map',
+  'Filter',
+  'Comprehension',
+]);
+
+/** The largest exponent that `isSmallSource()` accepts. */
+const MAX_ELEMENT_EXPONENT = 16;
+
+/** True when `source` is a written list or range of small numbers. */
+function isSmallSource(source: Expression): boolean {
+  return (
+    (isFunction(source, 'List') || isFunction(source, 'Range')) &&
+    source.nops <= MAX_ELEMENT_EXPONENT &&
+    source.ops.every(
+      (x) =>
+        isNumber(x) && !x.isComplex && Math.abs(x.re) <= MAX_ELEMENT_EXPONENT
+    )
+  );
+}
+
+/**
+ * Call `visit` with the name of each symbol that `expr` reads, except where
+ * `expr` binds it, and give the names that `expr` binds; `undefined` when
+ * `visit` gives `false`, or when an evaluation of `expr` can iterate on a value.
+ *
+ * An exact rational can double in size at each step of an iteration
+ * (`Iterate(Square, x, 20)`). So each application in `expr` is a library
+ * operator that is not scoped (no `Sum`, no loop, no user function), and no
+ * operand is a function. The operators of `ELEMENTWISE_OPERATORS` are accepted
+ * with their function or their body, because each element goes through it one
+ * time: `Filter(p, x ↦ x > 2)`. They are accepted only where their elements are
+ * not combined into one value: the exact sum of the elements of
+ * `Map(k ↦ k/p, Range(1, 10^6))` has a very large denominator. A power whose
+ * exponent changes with the element is accepted only for a base that is a number
+ * (`10^k`), or for the small elements of a written source (`isSmallSource()`):
+ * `p^k` has `k` times as many digits as `p`.
+ *
+ * With `acceptsFunction`, `expr` can be a function literal.
+ */
+export function visitWithoutIteration(
+  expr: Expression,
+  visit: (name: string) => boolean,
+  acceptsFunction = false
+): ReadonlySet<string> | undefined {
+  const bound = new Set<string>();
+  type Names = ReadonlyMap<string, boolean>;
+  // Each node, whether its elements stay separate in the value of `expr`, and
+  // the names that are bound where it is, with `true` for a name whose values
+  // are small
+  const pending: [node: Expression, isSeparate: boolean, inner: Names][] = [];
+  const binding = (
+    outer: Names,
+    names: Iterable<string>,
+    isSmall: boolean
+  ): Names => {
+    const inner = new Map(outer);
+    for (const name of names) {
+      bound.add(name);
+      inner.set(name, isSmall);
+    }
+    return inner;
+  };
+  const pushFunction = (
+    fn: Expression,
+    isSeparate: boolean,
+    outer: Names,
+    isSmall = false
+  ): boolean => {
+    if (!isFunction(fn, 'Function')) return false;
+    let body = fn.op1;
+    const names = fn.ops.slice(1).flatMap((param) => [...param.symbols]);
+    if (isFunction(body, 'Block')) {
+      if (body.nops !== 1) return false;
+      body = body.op1;
+    }
+    pending.push([body, isSeparate, binding(outer, names, isSmall)]);
+    return true;
+  };
+  if (acceptsFunction && isFunction(expr, 'Function')) {
+    if (!pushFunction(expr, true, new Map())) return undefined;
+  } else pending.push([expr, true, new Map()]);
+
   while (pending.length > 0) {
-    const node = pending.pop()!;
+    const [node, isSeparate, outer] = pending.pop()!;
     if (isSymbol(node)) {
-      if (Object.hasOwn(substitution, node.symbol)) continue;
-      const def = ce.lookupDefinition(node.symbol);
-      if (def === undefined) continue;
-      if ('operator' in def) return undefined;
-      if (!('value' in def)) continue;
-      const source = exactArgumentSourceOf(def.value, scope);
-      if (
-        source !== undefined &&
-        !boundValueIsExactSource(def.value.value, source)
-      ) {
-        const value = values
-          ? exactArgumentValueOf(def.value, scope)
-          : undefined;
-        substitution[node.symbol] =
-          value !== undefined && value.symbols.length === 0 ? value : source;
-        continue;
-      }
-      const value = def.value.value;
-      if (value !== undefined && !isNumber(value)) return undefined;
+      if (!outer.has(node.symbol) && !visit(node.symbol)) return undefined;
       continue;
     }
-    if (!isFunction(node)) continue;
+    if (isDictionary(node)) {
+      for (const value of node.values) pending.push([value, isSeparate, outer]);
+      continue;
+    }
+    if (!isFunction(node) || node._numericStore !== undefined) continue;
     const def = node.operatorDefinition;
-    if (def === undefined || def.isUserFunctionDefinition || node.isScoped)
+    if (def === undefined || def.isUserFunctionDefinition) return undefined;
+    if (
+      node.operator === 'Power' &&
+      !isNumber(node.op1) &&
+      node.op2.symbols.some((name) => outer.has(name)) &&
+      !(isSymbol(node.op2) && outer.get(node.op2.symbol) === true)
+    )
       return undefined;
-    pending.push(...node.ops);
+    const isElementwise =
+      isSeparate && ELEMENTWISE_OPERATORS.has(node.operator);
+    const isSmall =
+      isElementwise &&
+      node.ops.every((op, i) =>
+        node.isScoped
+          ? i === 0 || (isFunction(op, 'Element') && isSmallSource(op.op2))
+          : isFunction(op, 'Function') || isSmallSource(op)
+      );
+    let inner = outer;
+    if (node.isScoped) {
+      if (!isElementwise) return undefined;
+      inner = binding(outer, node.localScope!.bindings.keys(), isSmall);
+    }
+    const separates =
+      isSeparate &&
+      (node.isCollection ||
+        node.operator === 'Tuple' ||
+        node.operator === 'NumericApproximation');
+    if (node.operator === 'Apply' && isFunction(node.op1, 'Function')) {
+      // The literal is applied one time, to operands that are visited too.
+      if (!pushFunction(node.op1, isSeparate, outer)) return undefined;
+      for (const op of node.ops.slice(1)) pending.push([op, false, outer]);
+      continue;
+    }
+    for (const op of node.ops) {
+      if (isElementwise) {
+        if (isFunction(op, 'Function')) {
+          // The value of the function is one element. A function that is the
+          // body of a comprehension is applied later, to any argument.
+          if (!pushFunction(op, true, inner, isSmall && !node.isScoped))
+            return undefined;
+          continue;
+        }
+        // The source of a clause does not read the variable of the clause.
+        if (node.isScoped && isFunction(op, 'Element')) {
+          pending.push([op.op1, false, inner], [op.op2, separates, outer]);
+          for (const guard of op.ops.slice(2))
+            pending.push([guard, false, inner]);
+          continue;
+        }
+        // `Map(Floor, p)`
+        const callee = isSymbol(op) ? op.operatorDefinition : undefined;
+        if (callee !== undefined && !callee.isUserFunctionDefinition) continue;
+      } else if (isFunction(op, 'Function')) return undefined;
+      pending.push([op, separates, inner]);
+    }
   }
-  return expr.subs(substitution);
+  return bound;
 }
 
 /**
@@ -397,6 +545,24 @@ export function readsRecordedParameter(expr: Expression): boolean {
 }
 
 /**
+ * True when the operand `written` reads a recorded parameter
+ * (`readsRecordedParameter()`), or did when it was evaluated: the record of the
+ * operands (`operand-record.ts`) holds the argument in place of a parameter that
+ * a later operand can assign.
+ *
+ * The argument in a record can be a constant such as `Pi`, which has no mark. A
+ * constant outside a record gives `true` too: its value is exact there, so the
+ * caller finds nothing to read again.
+ */
+export function readsRecordedArgument(written: Expression): boolean {
+  return (
+    hasRecordedArgument(written) ||
+    (isSymbol(written) && written.isConstant) ||
+    readsRecordedParameter(written)
+  );
+}
+
+/**
  * True when a jump evaluated with no numeric request must still read the
  * exact argument behind its operand: `written`, the operand as written,
  * reads a parameter whose activation records the argument the caller wrote
@@ -421,9 +587,8 @@ export function readsApproximatedParameter(
   written: Expression | undefined,
   value: Expression
 ): boolean {
-  if (written === undefined || isNumber(written)) return false;
-  if (!isNumber(value) || value.isExact) return false;
-  return readsRecordedParameter(written);
+  if (written === undefined || !isNumber(value) || value.isExact) return false;
+  return readsRecordedArgument(written);
 }
 
 /**
@@ -435,11 +600,10 @@ export function readsRoundedParameter(
   written: Expression | undefined,
   value: Expression
 ): boolean {
-  if (written === undefined || isNumber(written) || !isNumber(value))
-    return false;
+  if (written === undefined || !isNumber(value)) return false;
   // When no call has recorded its arguments, `written` is not walked.
   if (!hasExactSourceEntries(value.engine.context.lexicalScope)) return false;
-  return readsRecordedParameter(written);
+  return readsRecordedArgument(written);
 }
 
 /**

@@ -1497,6 +1497,23 @@ export interface IComputeEngine {
    * @internal */
   readonly _customLibraryOperators: Set<string>;
 
+  /** The names of `_customLibraryOperators` whose definition is used in place
+   * of the one of a standard library: the standard definition is refused as a
+   * duplicate, so the engine has no definition of the standard operator or
+   * constant. A new name of a caller library is not in this set, and neither is
+   * a definition that is itself refused because the standard library is
+   * installed first. Read by `withoutReplacedOperators()`
+   * (`library-shadowing.ts`).
+   * @internal */
+  readonly _replacedLibraryNames: Set<string>;
+
+  /** The number of times that `_libraryCall()` built a call of a name of
+   * `_replacedLibraryNames`, or that `noteLibraryNameUse()` recorded another
+   * use. `withoutReplacedOperators()` (`library-shadowing.ts`) compares it
+   * before and after a computation.
+   * @internal */
+  _replacedNameUses: number;
+
   /** For each name a library defined — standard or caller, at construction
    * or with `loadLibrary()` — the library name and the binding it
    * installed. `libraryOf()` answers the library name only while the name

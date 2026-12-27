@@ -30,6 +30,7 @@ import {
   computeWithCallCells,
   hasCellsOfUnknownRank,
   hasRowsWithoutValue,
+  rankWaitsForSymbol,
 } from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
 import {
@@ -38,7 +39,7 @@ import {
   isStoredAsDouble,
   machinePairBroadcast,
 } from './machine-broadcast.js';
-import { bignumPreferred, hasAssignedVariable } from './utils.js';
+import { bignumPreferred, zeroProductReadsVariable } from './utils.js';
 import {
   isLibraryOperator,
   libraryFn,
@@ -164,6 +165,7 @@ import {
   nestedExponents,
 } from './branch-exponents.js';
 import {
+  holdsErrorAtInfinity,
   isConstantThatMayBeZero,
   isNeverFinite,
   isProvablyNonZeroNumerator,
@@ -1318,6 +1320,27 @@ export class Product {
         ? [exponents.reduce(rationalAdd)]
         : combinedExponents(exponents);
 
+    // The roots of a number can multiply to the number (`∛6·∛36` is `6`). It
+    // is multiplied with the coefficient, or `3·∛6·∛36` would be written
+    // `3·6`.
+    if (
+      this._isCanonical &&
+      sum.length === 1 &&
+      isOne(reducedRational(sum[0])) &&
+      isNumber(term) &&
+      term.isExact &&
+      term.isFinite === true
+    ) {
+      for (const x of entries) this.removeTermAt(this._terms.indexOf(x));
+      if (
+        !this.foldIntoCoefficient(
+          this.engine._numericValue(numericValue(term)!)
+        )
+      )
+        this.addTerm(entry([1, 1]));
+      return;
+    }
+
     // The entries keep their positions
     sum.forEach((e, i) => {
       if (i >= entries.length) this.addTerm(entry(e));
@@ -1566,6 +1589,8 @@ export class Product {
         return ce.typeError('number', nonNumeric.term.type, nonNumeric.term);
       const zeroList = this.zeroTimesLists();
       if (zeroList !== undefined) return zeroList;
+      const failing = this.zeroTimesErrorsAtInfinity();
+      if (failing !== undefined) return failing;
       if (this.terms.some(isNonFiniteTerm)) return ce.NaN;
       // A float `0` coefficient gives a float `0` (`0.0·x`)
       return coef.isExact ? ce.Zero : ce.number(coef);
@@ -1624,15 +1649,33 @@ export class Product {
    * yet (`L: list<real>`); `undefined` otherwise. `0·L` and `0·(L + 1)` are
    * lists of zeros of the length of `L`, not the scalar `0`, and the length is
    * known only when `L` has a value. A term that has no finite value is kept
-   * too: `0·L·ln(∞·x)` is a list of `NaN`.
+   * too: `0·L·ln(∞·x)` is a list of `NaN`. So is a term whose evaluation gives
+   * an error (`0·L·sin(∞·x)`).
+   *
+   * A list literal is a factor here only when the product waits for the value
+   * of a symbol (`[x, y]·[5, 6]`, see `hasCellsOfUnknownRank()`). Such a list, and
+   * a product of them, is kept with its exponent: the power of a matrix that is
+   * not square is an error.
    */
   private zeroTimesLists(): Expression | undefined {
-    const lists = this.terms.map((t) => t.term).filter(isUnresolvedList);
-    if (lists.length === 0) return undefined;
     const ce = this.engine;
+    const isListTerm = (t: { term: Expression }) =>
+      isUnresolvedList(t.term) || isFunction(t.term, 'List');
+    const lists = this.terms
+      .filter(isListTerm)
+      .map((t) =>
+        !isOne(t.exponent) &&
+        (isFunction(t.term, 'List') || isFunction(t.term, 'Multiply'))
+          ? libraryFn(ce, 'Power', [t.term, ce.number(t.exponent)])
+          : t.term
+      );
+    if (lists.length === 0) return undefined;
     const coef = this.coefficient;
     const nonFinite = this.terms
-      .filter((t) => !isUnresolvedList(t.term) && isNonFiniteTerm(t))
+      .filter(
+        (t) =>
+          !isListTerm(t) && (isNonFiniteTerm(t) || holdsErrorAtInfinity(t.term))
+      )
       .map((t) =>
         isOne(t.exponent) ? t.term : t.term.pow(ce.number(t.exponent))
       );
@@ -1642,6 +1685,35 @@ export class Product {
         coef.isExact ? ce.Zero : ce.number(coef),
         ...lists,
         ...nonFinite,
+      ])
+    );
+  }
+
+  /**
+   * The product with a zero coefficient, when the evaluation of a term gives
+   * an error for each value of its variables (`holdsErrorAtInfinity()`);
+   * `undefined` otherwise. `0·y·sin(∞·x)` is `0·sin(∞·x)`, whose evaluation
+   * gives the error when `x` has a value. The other terms are dropped, as the
+   * fold to 0 drops them. That includes a term with no finite value
+   * (`ln(∞·x)`), because an error takes precedence over `NaN`.
+   */
+  private zeroTimesErrorsAtInfinity(): Expression | undefined {
+    const failing = this.terms.filter((t) => holdsErrorAtInfinity(t.term));
+    if (failing.length === 0) return undefined;
+    const ce = this.engine;
+    const coef = this.coefficient;
+    return libraryFn(
+      ce,
+      'Multiply',
+      sortProductOperands([
+        coef.isExact ? ce.Zero : ce.number(coef),
+        // A term that a divisor cancelled (`sin(∞·x)/sin(∞·x)`) has the
+        // exponent 0. Its power would fold to 1.
+        ...failing.map((t) =>
+          isOne(t.exponent) || isZero(t.exponent)
+            ? t.term
+            : t.term.pow(ce.number(t.exponent))
+        ),
       ])
     );
   }
@@ -1693,6 +1765,7 @@ export class Product {
       return [
         this.zeroTimesUnresolvedPoint() ??
           this.zeroTimesLists() ??
+          this.zeroTimesErrorsAtInfinity() ??
           (this.terms.some(isNonFiniteTerm)
             ? ce.NaN
             : coef.isExact
@@ -1938,11 +2011,15 @@ function termsAsExpression(
       foldedNumbers = true;
       return libraryPower(ce, base, ce.number(exponent)).evaluate();
     }
-    if (isFunction(base))
-      return pow(base, ce.number(exponent), {
+    if (isFunction(base)) {
+      const power = pow(base, ce.number(exponent), {
         numericApproximation: false,
         factorsTallied: true,
       });
+      // `(∛(-6))^3` is the number `-6`
+      if (isNumber(power)) foldedNumbers = true;
+      return power;
+    }
     return base.pow(ce.number(exponent));
   });
 
@@ -2314,6 +2391,8 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
       return ce.function('Divide', [op1, op2], {
         form: 'structural',
       });
+    // The evaluation of `0/sin(∞·x)` gives an error when `x` has a value
+    if (holdsErrorAtInfinity(op2)) return libraryFn(ce, 'Divide', [op1, op2]);
     // A float `0` gives a float `0`. A float divisor gives a float `0` too
     // (`0/2.5` is `0.0`): a float operand makes a numeric result a float.
     if (isNumber(op1) && !op1.isExact) return op1;
@@ -2332,6 +2411,16 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
     // [0, 0] at evaluation rather than collapsing to the scalar 0.
     if (typeMayCarryQuotientShape(op1.type.type))
       return libraryFn(ce, 'Divide', [op1, op2]);
+    // `∞·x` has no known finiteness, because it is `NaN` when `x` is 0, but
+    // it has no finite value: its quotient by `∞` is `NaN` for every `x`.
+    // A constant expression keeps the quotient, because its evaluation can
+    // give an error (`∞·Root(2, 0)`).
+    // The evaluation of `sin(∞·x)/∞` gives an error when `x` has a value.
+    if (holdsErrorAtInfinity(op1)) return libraryFn(ce, 'Divide', [op1, op2]);
+    if (isNeverFinite(op1))
+      return op1.unknowns.length === 0
+        ? libraryFn(ce, 'Divide', [op1, op2])
+        : ce.NaN;
     // A float numerator gives the float `0` (`2.5/∞` is `0.0`): a float
     // operand makes a numeric result a float.
     return isNumber(op1) && !op1.isExact ? asFloat(ce.Zero) : ce.Zero;
@@ -2377,7 +2466,7 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
     if (
       isSymbol(op1) &&
       isSymbol(op2) &&
-      op1.symbol === op2.symbol &&
+      op1.isSame(op2) &&
       op1.isConstant &&
       !op2HasBlockLocal &&
       !isConstantThatMayBeZero(op2)
@@ -2398,6 +2487,8 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
         return ce.function('Divide', [op1, op2], {
           form: 'structural',
         });
+      // `(∞·x)/(∞·x)` is `∞/∞` or `NaN/NaN` for every `x`
+      if (isNeverFinite(op1)) return ce.NaN;
       return ce.One;
     }
   }
@@ -2822,9 +2913,20 @@ export function div(num: Expression, denom: number | Expression): Expression {
     }
     // An infinite divisor reaches a/∞ = 0 through the Product tail below,
     // which would collapse a shaped numerator the same way — keep it inert
-    // instead ([1,2]/∞ → [0, 0] at evaluation). NaN was handled above.
-    if (!Number.isFinite(denom) && typeMayCarryQuotientShape(num.type.type))
+    // instead ([1,2]/∞ → [0, 0] at evaluation). NaN was handled above. An
+    // invalid numerator is kept too, so that its error is not lost.
+    if (
+      !Number.isFinite(denom) &&
+      (!num.isValid || typeMayCarryQuotientShape(num.type.type))
+    )
       return libraryFn(ce, 'Divide', [num, ce.number(denom)]);
+    // A scalar with no finite value for any value of its variables (`∞·x`),
+    // divided by an infinity, is `NaN`, as in `canonicalDivide`.
+    if (!Number.isFinite(denom)) {
+      if (holdsErrorAtInfinity(num))
+        return libraryFn(ce, 'Divide', [num, ce.number(denom)]);
+      if (isNeverFinite(num)) return ce.NaN;
+    }
 
     if (isNumber(num)) {
       const n = num.numericValue;
@@ -2862,7 +2964,8 @@ export function div(num: Expression, denom: number | Expression): Expression {
       // A divisor that is a constant whose value may be zero keeps the
       // quotient (`isConstantThatMayBeZero()`): `0/z` with `z` a constant of
       // value 0 is `0/0`, and its evaluation gives `NaN`.
-      if (isConstantThatMayBeZero(denom))
+      // So does a divisor whose evaluation gives an error (`0/sin(∞·x)`).
+      if (isConstantThatMayBeZero(denom) || holdsErrorAtInfinity(denom))
         return libraryFn(ce, 'Divide', [num, denom]);
       // A float `0` numerator is kept (`0.0/∞` is the float `0`), as in the
       // JavaScript-number branch above. A float divisor gives a float `0`
@@ -2896,9 +2999,19 @@ export function div(num: Expression, denom: number | Expression): Expression {
     // An infinite divisor reaches a/∞ = 0 through the Product tail below,
     // which would collapse a shaped numerator the same way — keep it inert
     // instead ([1,2]/∞ → [0, 0] at evaluation). A NaN divisor was handled
-    // above.
-    if (denom.isInfinity && typeMayCarryQuotientShape(num.type.type))
+    // above. An invalid numerator is kept too, so that its error is not lost.
+    if (
+      denom.isInfinity &&
+      (!num.isValid || typeMayCarryQuotientShape(num.type.type))
+    )
       return libraryFn(ce, 'Divide', [num, denom]);
+    // As in the JavaScript-number branch above. A divisor that is infinite
+    // only by the value that it holds now gives no answer here.
+    if (staticallyTrue(denom, (x) => x.isInfinity)) {
+      if (holdsErrorAtInfinity(num))
+        return libraryFn(ce, 'Divide', [num, denom]);
+      if (isNeverFinite(num)) return ce.NaN;
+    }
 
     // ∞/a = ±∞ for a finite and definitely nonzero (a known sign). The Product
     // path below returns NaN for an infinite numerator over a symbolic finite
@@ -3224,7 +3337,7 @@ export function canonicalMultiply(
           (!nonNumeric.some(
             (x) => isNumber(x) && (x.isInfinity === true || x.isNaN === true)
           ) &&
-            nonNumeric.some((x) => hasAssignedVariable(x)))
+            nonNumeric.some((x) => zeroProductReadsVariable(x)))
         )
           return ce._fn(
             'Multiply',
@@ -3241,12 +3354,21 @@ export function canonicalMultiply(
             (x) => x.type.type === 'error' || x.type.type === 'missing'
           )
         ) {
-          if (nonNumeric.some((x) => isNeverFinite(x))) return ce.NaN;
+          if (
+            nonNumeric.some((x) => isNeverFinite(x)) &&
+            !nonNumeric.some((x) => holdsErrorAtInfinity(x))
+          )
+            return ce.NaN;
           // A factor whose evaluation can give an infinity keeps the product,
           // as `Multiply(0, k(0))` with one exact factor does: with `k(z)` a
           // function of the host that returns `1/z`, `2·0·k(0)` is `NaN`, and
-          // a limit that substitutes 0 in `2·z·k(z)` reads that value.
-          if (nonNumeric.some(mayEvaluateToNonFinite))
+          // a limit that substitutes 0 in `2·z·k(z)` reads that value. So does
+          // a factor whose evaluation gives an error (`2·0·sin(∞·x)`).
+          if (
+            nonNumeric.some(
+              (x) => mayEvaluateToNonFinite(x) || holdsErrorAtInfinity(x)
+            )
+          )
             return libraryFn(
               ce,
               'Multiply',
@@ -3781,8 +3903,12 @@ export function expandProducts(
   // With a factor 0 and a list with no value yet, the product is built from
   // all its factors (`Product.zeroTimesLists()`). The fold by pairs would
   // give the scalar `NaN` for the part `0·ln(∞·x)` of `L·0·ln(∞·x)`, and the
-  // product would lose the shape of `L`.
-  if (ops.some((x) => isLiteral(x, 0)) && ops.some(isUnresolvedList))
+  // product would lose the shape of `L`. The same applies to a factor whose
+  // evaluation gives an error (`sin(∞·x)·0·ln(∞·x)`).
+  if (
+    ops.some((x) => isLiteral(x, 0)) &&
+    ops.some((x) => isUnresolvedList(x) || holdsErrorAtInfinity(x))
+  )
     return new Product(ce, ops, { matrixContext }).asExpression();
   if (matrixContext && ops.some(hasDistributableSum)) {
     if (!ops.every((x) => isScalarFactor(x) || isMergeable(x)))
@@ -4081,7 +4207,17 @@ function mulImpl(
         x.operator === 'Error' || x.type.isDisjointFrom(PRODUCT_OPERAND_TYPE)
     )
   ) {
-    const held = xs.filter((x) => !isNumber(x) && hasAssignedVariable(x));
+    // A factor with no finite value is kept beside the held factors:
+    // `0·w·ln(∞·x)` is `NaN` for each value of `w`.
+    const held = xs.some((x) => !isNumber(x) && zeroProductReadsVariable(x))
+      ? xs.filter(
+          (x) =>
+            !isNumber(x) &&
+            (zeroProductReadsVariable(x) ||
+              isNeverFinite(x) ||
+              holdsErrorAtInfinity(x))
+        )
+      : [];
     // A float factor is kept beside the held factors, as the canonical
     // `Multiply(0, 2.5, w)` keeps it. The zero itself is excluded from them: a
     // float zero is inexact too, and `0.0.mul(w)` was `0 · 0 · w`.
@@ -5321,7 +5457,9 @@ function mulTuples(
     if (radical !== undefined && isExactGaussianRationalLiteral(c))
       return mulN(mul(radical.exact, c), ...radical.rest);
     const cv = numericApproximation
-      ? (exactScalar && isExactRationalLiteral(c)) || isExactTupleCompanion(c)
+      ? (exactScalar && isExactRationalLiteral(c)) ||
+        isKeptExactCell(c) ||
+        isExactTupleCompanion(c)
         ? c
         : c.N()
       : c.evaluate();
@@ -5589,12 +5727,15 @@ function mulTensors(
   // not a tensor value, and the broadcast would multiply each entry by an
   // entry. Its product with a vector or a matrix is the matrix product.
   if (isMatrixProductOfValues(evaluated)) {
-    const product = computeWithCallCells(ce, evaluated, (tensors) =>
-      mulTensors(ce, tensors, numericApproximation, expand, true)
-    );
+    const product = evaluated.some(rankWaitsForSymbol)
+      ? undefined
+      : computeWithCallCells(ce, evaluated, (tensors) =>
+          mulTensors(ce, tensors, numericApproximation, expand, true)
+        );
     if (product) return product;
     // `[[x, 1], [2, 3]]` with `x` an untyped parameter is a matrix only if
     // `x` is a number: the product stays as written until `x` has a value.
+    // So does `[x, y] * [5, 6]`, a matrix product if `x` and `y` are rows.
     // So does the product of `[v, v]` with `v` a list that has no value here:
     // the broadcast would multiply each row.
     // Under `.N()`, its factors are rounded.

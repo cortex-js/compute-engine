@@ -344,6 +344,31 @@ export function writesNoVariable(expr: Expression): boolean {
   });
 }
 
+/**
+ * False when a second evaluation of `expr` can give another value because an
+ * expression that it reads states the effect `random`, `entropy` or `time`.
+ *
+ * The walk is that of `isTransitivelyPure()`. Another effect, such as
+ * `console`, is accepted. Unknown effects (`any`) are accepted too, and what
+ * the expression reads is still checked: they are those of a call of a
+ * function that is declared with no body, or of a host function declared
+ * `pure: false`.
+ *
+ * The walk does not enter an expression below `expr` for which `skip` is true:
+ * the value of such a symbol is not read.
+ */
+export function readsNoChangingValue(
+  expr: Expression,
+  skip?: (e: Expression) => boolean
+): boolean {
+  return readsOnly(expr, undefined, skip, ({ effects }) => {
+    if (effects === undefined || effects === 'any') return true;
+    return !effects.some(
+      (label) => label === 'random' || label === 'entropy' || label === 'time'
+    );
+  });
+}
+
 /** The walk of `isTransitivelyPure()`. `accepts` tells whether an expression
  * that is not pure is accepted; `confined` is true for one in the body of a
  * function whose writes stay in the call. */

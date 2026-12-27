@@ -3,12 +3,13 @@ import {
   isEligibleByType,
   isEligibleRealRewrite,
 } from '../function-properties/index.js';
-import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { isFunction, isNumber } from './type-guards.js';
 import { asFloat, hasFloatOperand } from './float-result.js';
 import {
   typeCouldBeTuple,
   typeCouldBeUnkeyedCollection,
 } from '../collection-utils.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /**
  * Pulling an exponent out of a principal logarithm can lose a multiple
@@ -152,7 +153,7 @@ export function logarithmAtExceptionalPoint(
     (base !== undefined && logOperandMayThread(base))
   )
     return undefined;
-  const natural = base === undefined || isSymbol(base, 'ExponentialE');
+  const natural = base === undefined || isLibraryConstant(base, 'ExponentialE');
   // A float argument or base gives the float `0`, not the exact `0`:
   // `\ln(1.0)` is the float `0`, as `\ln(1.5)` is a float.
   const zero = hasFloatOperand([x, base]) ? asFloat(ce.Zero) : ce.Zero;

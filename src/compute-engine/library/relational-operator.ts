@@ -45,6 +45,7 @@ import {
   eqIdentical,
   isExactConstantExpression,
   isExactSymbol,
+  isProvedNonReal,
   refineExactConstants,
   roundingCrossesBound,
   sameValue,
@@ -90,7 +91,10 @@ import {
   mayBeRounded,
   readsRoundedParameter,
 } from '../boxed-expression/constraint-subject.js';
-import { hasAsyncOnlyApplication } from '../boxed-expression/async-only-descendants.js';
+import {
+  awaitAsyncOnlyExactly,
+  hasAsyncOnlyApplication,
+} from '../boxed-expression/async-only-descendants.js';
 import {
   constantOfNumber,
   exactValueOfNumber,
@@ -99,14 +103,22 @@ import {
   sourceOfNumber,
 } from '../boxed-expression/exact-argument-source.js';
 import { listedComparisonOperands } from '../boxed-expression/listed-element.js';
+import { isSameValueTree } from '../boxed-expression/number-values.js';
+import {
+  facetsApplyAsyncOnlyOperator,
+  holdsAwaitedView,
+  listedComparedValue,
+} from '../boxed-expression/boxed-function.js';
 import {
   mapToValues,
   recordPendingValues,
 } from '../boxed-expression/pending-values.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
+  exactOperandOfRoundedSign,
   exactOperandUnderN,
   exactScalarOperands,
+  isExactWithUnknowns,
   readsSameAgain,
 } from '../boxed-expression/exact-operand.js';
 import {
@@ -114,6 +126,7 @@ import {
   type OperandRecord,
   recordOperands,
 } from '../boxed-expression/operand-record.js';
+import { isRecordedCall } from '../boxed-expression/recorded-calls.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
   isKindValue,
@@ -377,7 +390,7 @@ function evaluateChainOperands(
     if (!Array.isArray(ops)) return ops;
     if (
       nearTieTest ||
-      (rawOps.length === 2 && readsApproximatedPair(rawOps, ops, 0))
+      (rawOps.length === 2 && readsApproximatedPair(written, ops, 0))
     ) {
       const exact = exactPairAtNearTie(written[0], ops[0], written[1], ops[1]);
       if (exact !== undefined) return exact;
@@ -462,6 +475,17 @@ function chainStep(
  * handling under `.N()`. The synchronous work after an `await` (the pair
  * decider, the exact re-evaluation at a near tie) runs with this
  * evaluation's registry and context stack (`runWithEvaluationEffects`).
+ *
+ * An equality of two collections compares their elements. A view that applies
+ * an operator with only an `evaluateAsync` handler is replaced by the
+ * collection of its awaited elements (`listedComparedValue()`): the
+ * synchronous walk of the view would give the unevaluated calls. `listed`
+ * receives these collections, by operand index. An equality with such a view
+ * that cannot be listed is given back over the values, not decided.
+ *
+ * Under `.N()`, `listed` also receives each operand whose applications of such
+ * an operator were awaited exactly (`awaitAsyncOnlyExactly()`): the operand is
+ * evaluated in that form, and read again in it at a near tie.
  */
 async function evaluateChainOperandsAsync(
   ce: ComputeEngine,
@@ -479,7 +503,8 @@ async function evaluateChainOperandsAsync(
     rhs: Expression,
     written: readonly [Expression, Expression]
   ) => boolean,
-  record: OperandRecord | undefined
+  record: OperandRecord | undefined,
+  listed: Map<number, Expression>
 ): Promise<Expression[] | Expression> {
   const {
     numericApproximation,
@@ -490,9 +515,29 @@ async function evaluateChainOperandsAsync(
   const inContext = <T>(f: () => T): T =>
     runWithEvaluationEffects(ce, effects, f, _contextStack, _precisionWindow);
   // As in the synchronous form
-  const written = record?.operands ?? rawOps;
+  const written = () => withListed(record?.operands ?? rawOps, listed);
+  const listsViews = ce._hasAsyncOnlyOperator && COLLECTION_EQUALITIES.has(op);
+  // The value `v` of the operand `i`, listed, or `null`
+  const listedValue = async (
+    v: Expression,
+    i: number
+  ): Promise<Expression | null> => {
+    const value = await inContext(() => listedComparedValue(v, options));
+    if (value === undefined) return v;
+    if (value !== null && value !== v) listed.set(i, value);
+    return value;
+  };
   const valueOf = async (op: Expression, i: number): Promise<Expression> => {
     if (record !== undefined) inContext(() => record.before(i));
+    if (numericApproximation) {
+      const source = record?.operands[i] ?? op;
+      const awaited = await awaitAsyncOnlyExactly(source, options);
+      if (awaited !== source) {
+        if (record !== undefined) record.operands[i] = awaited;
+        else listed.set(i, awaited);
+        op = awaited;
+      }
+    }
     const v = await op.evaluateAsync(options);
     if (record !== undefined) inContext(() => record.after(i, v));
     return v;
@@ -510,29 +555,54 @@ async function evaluateChainOperandsAsync(
     } finally {
       endRecord?.();
     }
-    const listed = inContext(() => listedValues(ce, op, values));
-    if (!Array.isArray(listed)) return listed;
-    ops.push(...listed);
+    // A pair of known elements decides, wherever the views are.
+    if (
+      listsViews &&
+      (op === 'Equal' || op === 'NotEqual') &&
+      inContext(() => differInKnownElement(values))
+    )
+      return op === 'Equal' ? ce.False : ce.True;
+    if (listsViews && inContext(() => comparesTwoCollections(values))) {
+      for (const [i, v] of values.entries()) {
+        const value = await listedValue(v, i);
+        if (value === null) return inContext(() => ce._fn(op, values));
+        values[i] = value;
+      }
+    }
+    const elements = inContext(() => listedValues(ce, op, values));
+    if (!Array.isArray(elements)) return elements;
+    ops.push(...elements);
     if (
       ops.length === 2 &&
       ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
-        inContext(() => readsApproximatedPair(rawOps, ops, 0)))
+        inContext(() => readsApproximatedPair(written(), ops, 0)))
     ) {
       const exact = inContext(() =>
-        exactPairAtNearTie(written[0], ops[0], written[1], ops[1])
+        exactPairAtNearTie(written()[0], ops[0], written()[1], ops[1])
       );
       if (exact !== undefined) return exact;
     }
     return ops;
   }
   const endRecord = recordPendingValues(ce, ops, { stack: _contextStack });
+  // A view that cannot be listed: no later pair is decided.
+  let isUnlisted = false;
   try {
     for (let i = 0; i < rawOps.length; i++) {
-      const v = await valueOf(rawOps[i], i);
+      let v = await valueOf(rawOps[i], i);
+      if (listsViews) {
+        const value = await listedValue(v, i);
+        if (value === null) isUnlisted = true;
+        else v = value;
+      }
+      if (isUnlisted) {
+        ops.push(v);
+        continue;
+      }
       const stop = inContext(() =>
         chainStep(
           ce,
-          written,
+          written(),
           i,
           listedComparisonOperands([v]).values[0],
           ops,
@@ -545,7 +615,70 @@ async function evaluateChainOperandsAsync(
   } finally {
     endRecord?.();
   }
+  if (isUnlisted && inContext(() => comparesTwoCollections(ops)))
+    return inContext(() => ce._fn(op, ops));
   return ops;
+}
+
+/** The relations that compare two collections element by element, as one
+ * value. */
+const COLLECTION_EQUALITIES: ReadonlySet<string> = new Set([
+  'Equal',
+  'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
+]);
+
+/** Whether an equality of `values` compares the elements of two collections or
+ * tuples: two values are one, and they are not all the same expression. Two
+ * lists of different lengths are not equal, whatever their elements are. */
+function comparesTwoCollections(values: ReadonlyArray<Expression>): boolean {
+  const collections = values.filter(
+    (x) => (x.isCollection && !isTextAtom(x)) || isTuple(x)
+  );
+  if (collections.length < 2) return false;
+  if (values.length === 2) {
+    const [a, b] = values.map(knownLength);
+    if (a !== undefined && b !== undefined && a !== b) return false;
+  }
+  return collections.some((x) => !isSameValueTree(x, collections[0]));
+}
+
+/** The number of elements of the finite list `x`, when it is found without a
+ * call of an operator that has only an `evaluateAsync` handler. */
+function knownLength(x: Expression): number | bigint | undefined {
+  if (isTuple(x) && isFunction(x)) return x.nops;
+  if (!x.isIndexedCollection || facetsApplyAsyncOnlyOperator(x))
+    return undefined;
+  return x.isFiniteCollection === true ? x.count : undefined;
+}
+
+/** Whether `values` are two tuple literals, or two list literals, that hold a
+ * view to await, with two elements at one position that hold no such view and
+ * are not equal. */
+function differInKnownElement(values: ReadonlyArray<Expression>): boolean {
+  if (values.length !== 2 || !values.some(holdsAwaitedView)) return false;
+  const [a, b] = values;
+  if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return false;
+  if (
+    !(isTuple(a) && isTuple(b)) &&
+    !(a.operator === 'List' && b.operator === 'List')
+  )
+    return false;
+  return a.ops.some(
+    (x, i) =>
+      !holdsAwaitedView(x) &&
+      !holdsAwaitedView(b.ops[i]) &&
+      x.isEqual(b.ops[i]) === false
+  );
+}
+
+/** `ops` with the collections of `listed` at their index. */
+function withListed(
+  ops: ReadonlyArray<Expression>,
+  listed: ReadonlyMap<number, Expression>
+): ReadonlyArray<Expression> {
+  return listed.size === 0 ? ops : ops.map((x, i) => listed.get(i) ?? x);
 }
 
 /**
@@ -664,6 +797,16 @@ function exactPairAtNearTie(
     const exactA = exactValueOrConstant(rawA);
     return exactA === undefined ? undefined : [exactA, b];
   }
+  // The sign of an operand with unknowns, beside a zero.
+  if (isNumber(b) && b.isSame(0)) {
+    const exact = readsSameAgain([rawA, rawB], 0)
+      ? exactOperandOfRoundedSign(rawA, a)
+      : undefined;
+    if (exact !== undefined) return [exact, b];
+  } else if (isNumber(a) && a.isSame(0)) {
+    const exact = exactOperandOfRoundedSign(rawB, b);
+    if (exact !== undefined) return [a, exact];
+  }
   if (!isNearTiePair(a, b, rawA, rawB)) return undefined;
   // The first operand is not evaluated again when the second one has an
   // effect that can change what it reads (`readsSameAgain()`).
@@ -736,7 +879,9 @@ export function isNearNumber(a: Expression, b: Expression): boolean {
  *
  * The value of a read of an element can be absent (`mayHoldRestriction()`),
  * and a comparison with it is not decided: `First([7/3, 1]) < 80`. The exact
- * value that it gives takes its place.
+ * value that it gives takes its place. So does the exact value of a call that is
+ * read again (`isRecordedCall()`): a later operand of a chain can assign the
+ * function.
  *
  * A number in a cell of a broadcast stands for the constant expression that
  * it was computed from (`constantOfNumber()`).
@@ -745,7 +890,8 @@ function exactConstantOf(raw: Expression): Expression | undefined {
   const written = constantOfNumber(raw) ?? raw;
   const canonical = written.isCanonical ? written : written.canonical;
   if (!isExactConstantExpression(canonical)) return undefined;
-  if (!mayHoldRestriction(canonical)) return canonical;
+  if (!mayHoldRestriction(canonical) && !isRecordedCall(canonical))
+    return canonical;
   const value = canonical.evaluate();
   if (isExactRealLiteral(value)) return value;
   return isExactConstantExpression(value) && !mayHoldRestriction(value)
@@ -862,9 +1008,12 @@ function exactValueOrConstant(raw: Expression): Expression | undefined {
   if (value !== undefined && isExactRealLiteral(value)) return value;
   const constant = exactConstantOf(raw);
   if (constant !== undefined) return constant;
-  return value === undefined || hasAsyncOnlyApplication(value, true)
-    ? undefined
-    : exactConstantOf(value);
+  if (value === undefined || hasAsyncOnlyApplication(value, true))
+    return undefined;
+  // The terms of an operand with unknowns can cancel only once rounded: the
+  // value of `x − x·tanh(100)` is 0 under `.N()`.
+  if (isExactWithUnknowns(value)) return value;
+  return exactConstantOf(value);
 }
 
 /**
@@ -1123,7 +1272,10 @@ function inertRelation(
  * An imaginary part of the approximation of size up to `10⁻¹⁴` times the
  * modulus is not read as nonzero: it can be the rounding error of a real
  * value that was computed through complex intermediate values. This is the
- * noise rule of `boxComplexResult()` in `library/arithmetic.ts`.
+ * noise rule of `boxComplexResult()` in `library/arithmetic.ts`. An exact
+ * constant whose imaginary part is proved nonzero is not real, whatever its
+ * size (`isProvedNonReal()`), also when the approximation rounds it to 0
+ * (`1 + i·√(1 + 10⁻³⁰) − i`).
  */
 function nonRealKind(
   x: Expression,
@@ -1142,8 +1294,9 @@ function nonRealKind(
       : undefined;
   }
   const kind = literalNonRealKind(v);
-  if (kind !== 'complex') return kind;
-  return isRoundingNoiseImaginaryPart(v) ? undefined : 'complex';
+  if (kind === 'pole') return kind;
+  if (kind === 'complex' && !isRoundingNoiseImaginaryPart(v)) return kind;
+  return v.isFinite === true && isProvedNonReal(x) ? 'complex' : undefined;
 }
 
 /** `nonRealKind()` of a number literal: no tolerance, no approximation. */
@@ -1271,18 +1424,27 @@ function chainedRelationHandlers(
   // The verdict reads the operands as written again. When an operand can
   // assign a variable, it reads them from the record of the walk. It answers
   // `undefined` when the operands did not change; the operand that assigns did
-  // run, so the relation is then kept over the values.
+  // run, so the relation is then kept over the values. A view of `listed` is
+  // not read again as written: its elements were awaited. An undecided relation
+  // over an operand of `listed` is kept over the values too, so that a handler
+  // that ran is not called again.
   const verdict = (
     ce: ComputeEngine,
     rawOps: ReadonlyArray<Expression>,
     record: OperandRecord | undefined,
     chain: Expression[] | Expression,
-    numericApproximation: boolean | undefined
+    numericApproximation: boolean | undefined,
+    listed: ReadonlyMap<number, Expression> = new Map()
   ): Expression | undefined =>
-    record === undefined
-      ? decide(ce, rawOps, chain, numericApproximation)
-      : (decide(ce, record.operands, chain, numericApproximation) ??
-        (Array.isArray(chain) ? ce._fn(op, chain) : undefined));
+    decide(
+      ce,
+      withListed(record?.operands ?? rawOps, listed),
+      chain,
+      numericApproximation
+    ) ??
+    ((record !== undefined || listed.size > 0) && Array.isArray(chain)
+      ? ce._fn(op, chain)
+      : undefined);
   return {
     evaluate: (rawOps, { engine: ce, numericApproximation }) => {
       const record = recordOperands(rawOps, numericApproximation);
@@ -1314,19 +1476,22 @@ function chainedRelationHandlers(
         _contextStack,
         _precisionWindow
       );
+      const options = {
+        numericApproximation,
+        signal,
+        _effects: effects,
+        _contextStack,
+        _precisionWindow,
+      };
+      const listed = new Map<number, Expression>();
       const chain = await evaluateChainOperandsAsync(
         ce,
         op,
         rawOps,
-        {
-          numericApproximation,
-          signal,
-          _effects: effects,
-          _contextStack,
-          _precisionWindow,
-        },
+        options,
         CHAIN_PAIR_IS_FALSE[op](ce, numericApproximation),
-        record
+        record,
+        listed
       );
       // The verdict runs after the `await`s: it may evaluate (an exact
       // operand at a near tie, an assumption), and a synchronous evaluation
@@ -1336,7 +1501,7 @@ function chainedRelationHandlers(
       return runWithEvaluationEffects(
         ce,
         effects,
-        () => verdict(ce, rawOps, record, chain, numericApproximation),
+        () => verdict(ce, rawOps, record, chain, numericApproximation, listed),
         _contextStack,
         _precisionWindow
       );
@@ -3324,7 +3489,7 @@ function isDecided(x: Expression): boolean {
  *  symbol of `x` has an exact value (`π`, `L := [1, 2, 3]`,
  *  `isExactSymbol()`): its value is exact, and evaluating it again gives the
  *  same value. A call that draws a random number is not pure. */
-function hasOnlyExactNumbers(x: Expression): boolean {
+export function hasOnlyExactNumbers(x: Expression): boolean {
   if (x.isPure !== true) return false;
   if (isNumber(x)) return x.isExact;
   if (isSymbol(x)) return isExactSymbol(x);

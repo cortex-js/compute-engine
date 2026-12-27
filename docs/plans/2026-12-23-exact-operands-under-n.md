@@ -142,6 +142,7 @@ Two limits:
   declared `pure: false`), the function gives no value and the approximation is
   used. `LCM` then gives `NaN` and not `9`, but `Mod` and `<` next to a jump can
   still be wrong. A separate change fixes these: it records each operand at its
-  turn (`boxed-expression/operand-record.ts`).
+  turn (`boxed-expression/operand-record.ts`). An operand that calls a function
+  whose body reads the assigned variable keeps its approximation.
 - A matrix operation in a user function does more work under `N()`: it evaluates
   the recorded matrix exactly, as the same operation does outside a function.

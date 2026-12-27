@@ -14,6 +14,7 @@
 import { valueIsHidden } from './hidden-values.js';
 import type {
   BoxedDefinition,
+  BoxedValueDefinition,
   IComputeEngine as ComputeEngine,
   Expression,
   Scope,
@@ -105,9 +106,33 @@ export function isImplicitVariableCandidate(
   if (!isValueDef(def)) return true;
   if (def.value.isConstant) return false;
   if (!isUnknown && isLibraryDefinition(engine, name, def)) return false;
+  return canHoldNumber(def.value);
+}
+
+/** Whether the declared type of `def`, and the type of its value, have a value
+ * in common with `number`. */
+function canHoldNumber(def: BoxedValueDefinition): boolean {
   return !(
-    def.value.type.isDisjointFrom('number') ||
-    def.value.value?.type.isDisjointFrom('number') === true
+    def.type.isDisjointFrom('number') ||
+    def.value?.type.isDisjointFrom('number') === true
+  );
+}
+
+/**
+ * Whether a numerical callback does not read the value of `def`, the definition
+ * of `name`, as a formula because it is a constant: a constant of a library, or
+ * one whose value a function of the host computes (the read would call the
+ * host). The value of a constant that a program or a host declared is read as
+ * the value of a variable is.
+ */
+export function isOpaqueConstant(
+  engine: ComputeEngine,
+  name: string,
+  def: BoxedValueDefinition
+): boolean {
+  return (
+    def.isConstant === true &&
+    (def._hasValueProvider || isLibraryDefinition(engine, name, def))
   );
 }
 
@@ -124,9 +149,11 @@ export function isImplicitVariableCandidate(
  * change when a symbol gets a value before or after boxing. When nothing has
  * a value, the candidates are the unknowns.
  *
- * A constant (`Pi`, `ExponentialE`), a symbol of a library, a symbol that
- * names a function, an anonymous slot (`_`, `_1`) and a symbol bound inside
- * the expression (the index of a `Sum`) are not candidates. A symbol whose
+ * A constant (`Pi`, `ExponentialE`, `c` after `const c = 3`), a symbol of a
+ * library, a symbol that names a function, an anonymous slot (`_`, `_1`) and a
+ * symbol bound inside the expression (the index of a `Sum`) are not candidates.
+ * A constant that holds a formula gives the candidates of its formula, as a
+ * variable does. A symbol whose
  * declared type, or the type of whose value, has no value in common with
  * `number` (a list, a string, a boolean, a function value) is not a
  * candidate either: with `L := [1, 2, 3]`, the variable of `Total(L)·t` is
@@ -294,6 +321,7 @@ function candidatesOfExpressions(
         unknowns: e.unknowns,
         references: e.references,
         referencedFunctions: e.referencedFunctions,
+        withConstants: read ? e._referencesWithConstants : undefined,
       },
       read,
       e
@@ -331,11 +359,14 @@ export function implicitVariableCandidatesFrom(
 }
 
 /** The walks of an expression that give its candidates
- * (`implicitVariableCandidatesFrom()`). */
+ * (`implicitVariableCandidatesFrom()`). `withConstants` has the `references` and
+ * the constants (`_referencesWithConstants`), when the formulas of the symbols
+ * are read. */
 type CandidateWalks = {
   unknowns: Iterable<string>;
   references: Iterable<string>;
   referencedFunctions: Iterable<string>;
+  withConstants?: Iterable<string>;
 };
 
 /**
@@ -350,17 +381,27 @@ function candidatesFromWalks(
 ): Set<string> {
   const functions = new Set(walks.referencedFunctions);
   const unknowns = new Set(walks.unknowns);
+  const names = new Set([...unknowns, ...walks.references]);
   const candidates = new Set<string>();
   // The names that a calculus operator binds around every occurrence of a
   // symbol, for the symbols that hold a formula, read once when the first
   // such symbol is found (`namesBoundAroundFormulas()`).
   let boundAround: Map<string, ReadonlySet<string>> | undefined;
-  for (const s of [...unknowns, ...walks.references]) {
+  for (const s of new Set([...names, ...(walks.withConstants ?? [])])) {
     if (ANONYMOUS_SLOT_NAMES.has(s) || functions.has(s)) continue;
     // The rule for one symbol: operator names, constants, library
     // symbols and symbols that cannot hold a number are excluded
-    // (`isImplicitVariableCandidate()`).
-    if (!isImplicitVariableCandidate(engine, s, unknowns.has(s))) continue;
+    // (`isImplicitVariableCandidate()`). A constant is never a candidate, but
+    // the names of the formula that it holds can be.
+    const isConstant = !names.has(s);
+    if (isConstant) {
+      const def = engine.lookupDefinition(s);
+      if (!isValueDef(def) || !def.value.isConstant) continue;
+      // Tested first: `canHoldNumber()` reads the value.
+      if (isOpaqueConstant(engine, s, def.value)) continue;
+      if (!canHoldNumber(def.value)) continue;
+    } else if (!isImplicitVariableCandidate(engine, s, unknowns.has(s)))
+      continue;
     // A symbol that holds a formula gives the candidates of the formula:
     // with `G := sin(x)`, the candidate of `2G` is `x`. An unknown has no
     // value, so it holds no formula.
@@ -369,7 +410,7 @@ function candidatesFromWalks(
         ? undefined
         : formulaAndCandidates(engine, s, read);
     if (held === undefined || read === undefined) {
-      candidates.add(s);
+      if (!isConstant) candidates.add(s);
       continue;
     }
     // A name of the formula that a calculus operator of `expr` binds around
@@ -596,8 +637,9 @@ function limitParts(l: Expression): { index?: string; definite: boolean } {
  * `G := sin(x)`, `NLimit(G, 0)` is the limit of `sin(x)` as x → 0.
  *
  * A symbol holds a formula when it is a user symbol with a value
- * definition, is not a constant, and its value is not a function and has a
- * candidate for the variable (`implicitVariableCandidates()`). A symbol that
+ * definition, a variable or a constant (`isOpaqueConstant()`), and its value is
+ * not a function and has a candidate for the variable
+ * (`implicitVariableCandidates()`). A symbol that
  * names a function (`Sin`, `g(t) := t^2`, a value of function type) keeps
  * its reading: its parameter is the variable. A symbol with no value, or
  * whose value has no candidate (`c := 5`), stays a constant.
@@ -1021,7 +1063,7 @@ function readFormulaAndCandidates(
   const def = engine.lookupDefinition(name);
   if (!isValueDef(def)) return undefined;
   if (
-    def.value.isConstant ||
+    isOpaqueConstant(engine, name, def.value) ||
     isFunctionLiteralParameter(def.value) ||
     isLibraryDefinition(engine, name, def)
   )

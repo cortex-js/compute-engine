@@ -260,7 +260,15 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `print(listFrom(xs - mean(xs)))` prints every element in both.
 - structured Epsil program (crafted): with `let xs = listFrom(1..110)`,
   `print(xs * (0.5 + 1i) / 2)`, a list of complex numbers divided by an integer,
-  prints every element, and the interpreter prints only the two ends.
+  prints every element, and the interpreter prints only the two ends. The same
+  applies to `abs(zs)`, with `zs` a list of more than 100 complex numbers.
+- structured Epsil program (crafted): with a list `xs` of more than 100 decimal
+  numbers, `print(log(xs, b))` with `let b = 3`, and `print(xs^b)` with
+  `let b = 1/3`, print every element, and the interpreter prints only the two
+  ends: the program does not know the value of `b`. The same applies to
+  `function f(v, k) { v^k }` that receives two lists. The opposite difference
+  exists for `print(b^xs)` with `let b = e`. `print(log(xs, 3))` and
+  `print(e^xs)` agree.
 - structured Epsil program (crafted): with `function show(xs) { print(xs) }`,
   `show` prints every element of a list, and the interpreter prints only the two
   ends, for the result of a function `app(f, x) { f(x) }` that the program calls
@@ -273,6 +281,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `let y = 11..14 |> map(n => map(k => k + 1, map(k => k + 2, 1..14)))` and
   `let z = y[2]`, `print(z)` prints every element, and the interpreter prints
   only the two ends. The rows do not use the parameter `n`.
+- structured Epsil program (crafted): with `function f(z) { let a = z * 1; print(a) }`,
+  `f(1..110)` prints every element, and the interpreter, where `z * 1` is `z`,
+  prints only the two ends. The opposite difference exists for
+  `let q = xs * 1 % 7`, and for `let q = xs / 2 % 7`, where the elements of
+  `xs / 2` are exact fractions, with `xs` a list of more than 100 integers:
+  `print(q)` prints only the two ends, and the interpreter prints every element.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
@@ -5170,6 +5184,14 @@ and `g("abc")`, decline (`outside-profile`) and run on the interpreter;
 `Length(t)` compiles. Every other target declines a string.
 
 ### Function values
+
+A lazy collection or a function value keeps the activation of the call that
+made it. The compiler reads a name by its spelling, so an expression that holds
+such a value declines when a local or a parameter that the value reads is
+another variable, or has another value, in the scope of the compilation
+(`misreadKeptName()`, `compile-scope.ts`): with `w = 7`, the `w` of a
+`Map(x ↦ x·w, [1, 2])` made where a local `w` is 5. A function value that is
+the whole expression reads its locals as described below.
 
 Compiled code calls a function only when it can see the callee (user decision
 of 2026-11-02, options page 5, option B, in

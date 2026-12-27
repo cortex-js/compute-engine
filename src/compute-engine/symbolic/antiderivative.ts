@@ -49,6 +49,12 @@ import {
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
+import { isLibraryConstant } from '../library-shadowing.js';
+import {
+  holdsQualifiedName,
+  isLibraryConstantName,
+  withVariableRenamed,
+} from './solver-utils.js';
 
 //  @todo: implement using Risch Algorithm
 
@@ -316,7 +322,7 @@ function antiderivativeSimple(
     const a = linearIndexCoefficient(fn.op1, index);
     if (a) return fn.div(a).simplify();
   }
-  if (isFunction(fn, 'Power') && sym(fn.op1) === 'ExponentialE') {
+  if (isFunction(fn, 'Power') && isLibraryConstant(fn.op1, 'ExponentialE')) {
     const a = linearIndexCoefficient(fn.op2, index);
     if (a) return fn.div(a).simplify();
   }
@@ -499,7 +505,11 @@ function getInnerFunction(
   }
 
   // Handle e^(g(x)) which is ['Power', 'ExponentialE', g(x)]
-  if (op === 'Power' && isFunction(expr) && sym(expr.op1) === 'ExponentialE') {
+  if (
+    op === 'Power' &&
+    isFunction(expr) &&
+    isLibraryConstant(expr.op1, 'ExponentialE')
+  ) {
     const inner = expr.op2;
     // Only interesting if inner is more complex than just the variable
     if (sym(inner) === index) return null;
@@ -519,9 +529,9 @@ function applyOuter(
   arg: Expression,
   ce: Expression['engine']
 ): Expression {
-  // Exp is represented as ['Power', 'ExponentialE', arg] in canonical form
+  // Exp is represented as ['Power', ce.E, arg] in canonical form
   if (outer === 'Exp') {
-    return ce.expr(['Power', 'ExponentialE', arg]);
+    return ce.expr(['Power', ce.E, arg]);
   }
   return ce.expr([outer, arg]);
 }
@@ -690,7 +700,7 @@ function tryCyclicExpTrigIntegral(
       expFactor = f;
     } else if (
       isFunction(f, 'Power') &&
-      sym(f.op1) === 'ExponentialE' &&
+      isLibraryConstant(f.op1, 'ExponentialE') &&
       sym(f.op2) === index
     ) {
       expFactor = f;
@@ -826,7 +836,7 @@ function tryPolyExpTrigIntegral(
       !expFactor &&
       ((isFunction(f, 'Exp') && sym(f.op1) === index) ||
         (isFunction(f, 'Power') &&
-          sym(f.op1) === 'ExponentialE' &&
+          isLibraryConstant(f.op1, 'ExponentialE') &&
           sym(f.op2) === index))
     )
       expFactor = f;
@@ -962,7 +972,7 @@ function tryPolyTimesLinearExpTrig(
       const u =
         f.operator === 'Exp' || f.operator === 'Sin' || f.operator === 'Cos'
           ? f.op1
-          : f.operator === 'Power' && sym(f.op1) === 'ExponentialE'
+          : f.operator === 'Power' && isLibraryConstant(f.op1, 'ExponentialE')
             ? f.op2
             : null;
       if (u) {
@@ -2899,7 +2909,7 @@ function tryGaussianIntegral(fn: Expression, index: string): Expression | null {
   // Identify e^(arg): either Exp(arg) or Power(ExponentialE, arg).
   let arg: Expression | null = null;
   if (isFunction(fn, 'Exp')) arg = fn.op1;
-  else if (isFunction(fn, 'Power') && sym(fn.op1) === 'ExponentialE')
+  else if (isFunction(fn, 'Power') && isLibraryConstant(fn.op1, 'ExponentialE'))
     arg = fn.op2;
   if (!arg || !arg.has(index)) return null;
 
@@ -3943,14 +3953,27 @@ export function antiderivative(fn: Expression, index: string): Expression {
   // call, or an integral that the integrator evaluates) spends steps from the
   // budget of the outermost call.
   if (ce._deadlineFrame?.spans.includes(ANTIDERIVATIVE_SPAN))
-    return antiderivativeInUnit(fn, index);
+    return antiderivativeInVariable(fn, index);
   return withIntegrationStepBudget(
     ce,
     { steps: antiderivativeBudget.steps, label: ANTIDERIVATIVE_SPAN },
-    () => antiderivativeInUnit(fn, index),
+    () => antiderivativeInVariable(fn, index),
     () => integrate(fn, index),
     antiderivativeStats
   );
+}
+
+/** The search finds the variable by its name, so a variable that has the name
+ * of a library constant gets another name first (`withVariableRenamed()`). */
+function antiderivativeInVariable(fn: Expression, index: string): Expression {
+  if (isLibraryConstantName(fn.engine, index)) {
+    const result = withVariableRenamed(fn, index, antiderivativeInUnit);
+    if (result !== undefined) return result;
+    // The result holds an integral over the new name. The search by name gives
+    // it with the variable, when the name has one meaning in `fn`.
+    if (holdsQualifiedName(fn, index)) return integrate(fn, index);
+  }
+  return antiderivativeInUnit(fn, index);
 }
 
 function antiderivativeInUnit(fn: Expression, index: string): Expression {
@@ -4101,7 +4124,7 @@ function establishedAntiderivativeInRadians(
   // not recurse through the full integrator if the chain match fails.
   const exponent = isFunction(fn, 'Exp')
     ? fn.op1
-    : isFunction(fn, 'Power') && sym(fn.op1) === 'ExponentialE'
+    : isFunction(fn, 'Power') && isLibraryConstant(fn.op1, 'ExponentialE')
       ? fn.op2
       : undefined;
   if (
@@ -4112,7 +4135,8 @@ function establishedAntiderivativeInRadians(
       (op) =>
         op.has(index) &&
         (isFunction(op, 'Exp') ||
-          (isFunction(op, 'Power') && sym(op.op1) === 'ExponentialE'))
+          (isFunction(op, 'Power') &&
+            isLibraryConstant(op.op1, 'ExponentialE')))
     )
   ) {
     // `ce._fn` and not `ce.function`: a canonical `Multiply` of exponentials
@@ -4514,7 +4538,7 @@ function establishedAntiderivativeInRadians(
       if (isFunction(fn.op1, 'Exp')) expArg = fn.op1.op1;
       else if (
         isFunction(fn.op1, 'Power') &&
-        sym(fn.op1.op1) === 'ExponentialE'
+        isLibraryConstant(fn.op1.op1, 'ExponentialE')
       )
         expArg = fn.op1.op2;
       if (expArg && expArg.has(index)) {
@@ -5210,7 +5234,7 @@ function establishedAntiderivativeInRadians(
     // ∫e^{L(x)} dx = e^{L(x)} / L′ for a linear exponent (e^x is the L′=1 case;
     // e^x is canonicalized to ['Power', 'ExponentialE', …]). See the `Exp`
     // handler above — this is the same rule for the `Power`-headed form.
-    if (sym(fn.op1) === 'ExponentialE') {
+    if (isLibraryConstant(fn.op1, 'ExponentialE')) {
       const a = linearIndexCoefficient(fn.op2, index);
       if (a) return fn.div(a);
     }

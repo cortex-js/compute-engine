@@ -1417,14 +1417,25 @@ export function cancelCommonFactors(
   if (result === expr) return expr;
   const symbols = new Map<string, Expression>();
   let distinct = true;
-  // The index of a sum in `expr` is not a variable of the polynomials.
-  rewriteWithBinders(expr, (symbol, shadowed) => {
-    if (shadowed?.has(symbol.symbol)) return symbol;
-    const known = symbols.get(symbol.symbol);
-    if (known === undefined) symbols.set(symbol.symbol, symbol);
-    else if (!known.isSame(symbol)) distinct = false;
-    return symbol;
-  });
+  // The index of a sum in `expr` is not a variable of the polynomials. The base
+  // that `Exp` makes is a symbol to compare too: a variable can have its name.
+  rewriteWithBinders(
+    expr,
+    (symbol, shadowed) => {
+      if (shadowed?.has(symbol.symbol)) return symbol;
+      const known = symbols.get(symbol.symbol);
+      if (known === undefined) symbols.set(symbol.symbol, symbol);
+      else if (!known.isSame(symbol)) distinct = false;
+      return symbol;
+    },
+    undefined,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { qualifiedNames: true }
+  );
   // Two variables of `expr` have one name: the arithmetic took them for one.
   if (!distinct) return expr;
   return rewriteWithBinders(result, (symbol, shadowed) => {

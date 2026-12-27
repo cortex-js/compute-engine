@@ -152,6 +152,50 @@ export function libraryFn<T>(
   );
 }
 
+/**
+ * The value of `fn`, or `undefined` when `fn` built, with
+ * `ce._libraryCall()` ({@link libraryFn}, {@link libraryFunction},
+ * {@link libraryExpr}), a call of a standard operator that a library given to
+ * the constructor replaces (`_replacedLibraryNames`).
+ *
+ * A definition made with `ce.declare()` is in another scope than the standard
+ * one, so these functions still find the standard operator. A library given to
+ * the constructor before the standard ones takes the place of the standard
+ * definition in the system scope, so they can only build a call of the
+ * replacement. A formula that names the standard operator (the derivative
+ * `Cos(x)` of `Sin(x)`) then has another value, so no value is given.
+ *
+ * The count is put back at the end: the calls of an inner computation that
+ * gives no value are not in the value of the outer one. For the same reason,
+ * an `undefined` that a cache answers needs no count.
+ */
+export function withoutReplacedOperators<T>(
+  ce: { _replacedNameUses: number },
+  fn: () => T | undefined
+): T | undefined {
+  const before = ce._replacedNameUses;
+  try {
+    const value = fn();
+    return ce._replacedNameUses === before ? value : undefined;
+  } finally {
+    ce._replacedNameUses = before;
+  }
+}
+
+/** Record for {@link withoutReplacedOperators} that a formula uses the library
+ * name `name`, when a library given to the constructor replaces it. For a use
+ * that `ce._libraryCall()` does not see: a constant, or a call that is built in
+ * the structural form. */
+export function noteLibraryNameUse(
+  ce: {
+    readonly _replacedLibraryNames: ReadonlySet<string>;
+    _replacedNameUses: number;
+  },
+  name: string
+): void {
+  if (ce._replacedLibraryNames.has(name)) ce._replacedNameUses += 1;
+}
+
 /** The names for which {@link withCallsBoundByName} is running. */
 const namesBoundByName: string[] = [];
 
@@ -261,9 +305,12 @@ export function libraryExpr<T, I>(
     ): NoInfer<T> | undefined;
     function(name: string, ops: ReadonlyArray<NoInfer<T>>): NoInfer<T>;
     expr(formula: I): T;
+    readonly _replacedLibraryNames: ReadonlySet<string>;
+    _replacedNameUses: number;
   },
   formula: I
 ): T {
+  if (ce._replacedLibraryNames.size > 0) noteConstantUses(ce, formula);
   if (!hasShadowedHead(ce, formula)) return ce.expr(formula);
   const box = (f: I): T => {
     if (!isCallFormula(f)) return ce.expr(f);
@@ -275,6 +322,17 @@ export function libraryExpr<T, I>(
     );
   };
   return box(formula);
+}
+
+/** Record the use of each symbol of the MathJSON `formula` that is not the head
+ * of a call (`Pi`): {@link noteLibraryNameUse}. */
+function noteConstantUses(
+  ce: Parameters<typeof noteLibraryNameUse>[0],
+  formula: unknown
+): void {
+  if (typeof formula === 'string') noteLibraryNameUse(ce, formula);
+  else if (isCallFormula(formula))
+    for (const op of formula.slice(1)) noteConstantUses(ce, op);
 }
 
 /** True when `formula` is a MathJSON call whose head is a name. */
@@ -915,9 +973,9 @@ export function structuralScope(structural: object): ScopeLike | undefined {
 /**
  * The symbol nodes that the canonical form of `["Module", name]` made in a
  * scope where a local definition shadows `name`. Each one is bound to the
- * library definition of its name on purpose, and a repair that points the
- * occurrences of a name at a local binding (`rebindToBindings()`,
- * `binders.ts`) leaves it alone.
+ * library definition of its name on purpose, as is `ce.E`, the base of the
+ * canonical form of `Exp`. A repair that points the occurrences of a name at a
+ * local binding (`rebindToBindings()`, `binders.ts`) leaves it alone.
  */
 const QUALIFIED_NAMES = new WeakSet<object>();
 
@@ -928,7 +986,9 @@ export function markQualifiedName(symbol: object): void {
 
 /**
  * True when `symbol` is the canonical form of a `["Module", name]` made in a
- * scope where a local definition shadows the name (`markQualifiedName()`).
+ * scope where a local definition shadows the name (`markQualifiedName()`), or
+ * is `ce.E`. Code that finds a variable by its name must not read such a symbol
+ * as the variable.
  */
 export function isQualifiedName(symbol: object): boolean {
   return QUALIFIED_NAMES.has(symbol);
@@ -1097,20 +1157,22 @@ export function isShadowedSymbol(sym: {
 /**
  * True when `x` is a symbol that denotes the library constant `name`
  * (`ImaginaryUnit`, `NaN`), and not a parameter or a user variable of that
- * name (`isShadowedSymbol()`). An expression that is not a symbol gives
- * false. In an engine whose libraries do not define `name` (`libraries:
+ * name (`isShadowedSymbol()`). An expression that is not a symbol, or
+ * `undefined`, gives false. In an engine whose libraries do not define `name` (`libraries:
  * ['core']`), the name is the constant unless it has a definition, which is
  * then one of the user.
  */
 export function isLibraryConstant(
-  x: {
-    readonly symbol?: string;
-    readonly valueDefinition: unknown;
-    readonly engine: Parameters<typeof shadowsLibraryName>[0];
-  },
+  x:
+    | {
+        readonly symbol?: string;
+        readonly valueDefinition: unknown;
+        readonly engine: Parameters<typeof shadowsLibraryName>[0];
+      }
+    | undefined,
   name: string
 ): boolean {
-  if (x.symbol !== name) return false;
+  if (x?.symbol !== name) return false;
   const { engine, valueDefinition } = x;
   if (!engine._evalContextStack[0]?.lexicalScope.bindings.get(name))
     return valueDefinition === undefined;
@@ -1120,7 +1182,7 @@ export function isLibraryConstant(
 /** True when `x` is the library value `Nothing`, not a user variable of that
  *  name. */
 export function isLibraryNothing(
-  x: Parameters<typeof isLibraryConstant>[0]
+  x: NonNullable<Parameters<typeof isLibraryConstant>[0]>
 ): boolean {
   return isLibraryConstant(x, 'Nothing');
 }

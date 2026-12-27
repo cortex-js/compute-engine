@@ -11,9 +11,15 @@ import {
 import { isSubtype, provablyDisjoint } from '../../common/type/subtype.js';
 import { aliasDefinitionAt } from '../../common/type/instantiate.js';
 
-import type { Expression } from '../global-types.js';
+import type { Expression, NumberLiteralInterface } from '../global-types.js';
+import { BigDecimal } from '../../big-decimal/index.js';
+import {
+  ExactNumericValue,
+  orderExactAgainstInexact,
+} from '../numeric-value/exact-numeric-value.js';
 
 import { matchesForValueCheck } from './broadcast-cell-widening.js';
+import { exactCompareNumbers } from './constraint-subject.js';
 import {
   isAbsentSymbol,
   isCharacter,
@@ -549,18 +555,26 @@ function accepts(
       // boxed exactness-aware comparators — `.re` would project an exact
       // bignum or rational onto a double and could round it onto an
       // endpoint (e.g. 2^53 + 1 admitted by an upper bound of 2^53).
+      // They compare at the working precision, so an exact value must also be
+      // within a closed end exactly (`isExactlyBeyondEnd()`). An open end
+      // needs no such check: a value that is beyond it once rounded is beyond
+      // it exactly.
       const ce = v.engine;
       if (t.lower !== undefined) {
         const lower = ce.number(t.lower);
         const above =
           t.lowerOpen === true ? v.isGreater(lower) : v.isGreaterEqual(lower);
         if (above !== true) return false;
+        if (t.lowerOpen !== true && isExactlyBeyondEnd(v, t.lower, -1))
+          return false;
       }
       if (t.upper !== undefined) {
         const upper = ce.number(t.upper);
         const below =
           t.upperOpen === true ? v.isLess(upper) : v.isLessEqual(upper);
         if (below !== true) return false;
+        if (t.upperOpen !== true && isExactlyBeyondEnd(v, t.upper, 1))
+          return false;
       }
       return true;
     }
@@ -683,6 +697,35 @@ function accepts(
     default:
       return isSubtype(v.type.type, t);
   }
+}
+
+/**
+ * Whether the exact number `v` is outside the closed end `end` of a type
+ * range: above it for the `side` `1` (an upper end), below it for `-1`.
+ * `3/10 + 10⁻³⁰` is equal to the end of `real<..0.3>` at the working
+ * precision, but it is above `3/10`, and the type proves that its values are at
+ * most `3/10`. `false` for a float, which has the working precision only.
+ *
+ * The end is the number `ce.number(end)`. At machine precision this is a
+ * double, whose value is not always the decimal that its digits spell: the
+ * double `0.3` is below `3/10`, which is the end as it was written. So a value
+ * is beyond an end that is not an integer only when it is beyond both. An
+ * integer end is the exact integer that the double holds, `2^60` for
+ * `1152921504606847000`: of the integers between the two, only the one that was
+ * written is within the range.
+ */
+function isExactlyBeyondEnd(
+  v: Expression & NumberLiteralInterface,
+  end: number,
+  side: -1 | 1
+): boolean {
+  const x = v.numericValue;
+  // An exact number that is a JavaScript number is a safe integer: the
+  // comparison at the working precision is exact.
+  if (!(x instanceof ExactNumericValue)) return false;
+  if (exactCompareNumbers(v, v.engine.number(end)) !== side) return false;
+  const order = orderExactAgainstInexact(x, new BigDecimal(end.toString()));
+  return Number.isInteger(end) ? order !== 0 : order === side;
 }
 
 /** The shape of the concrete `List` value `v` read as a tensor, with its

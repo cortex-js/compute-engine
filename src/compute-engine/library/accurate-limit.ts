@@ -16,7 +16,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, isQualifiedName } from '../library-shadowing.js';
 import { limit } from '../numerics/numeric.js';
 
 /** The digits of a sample at an argument near 1. */
@@ -155,7 +155,7 @@ function evaluateAt(
 ): { value: BigDecimal; needed: number } {
   let needed = 0;
   const valueOf = (e: Expression): BigDecimal => {
-    if (isSymbol(e, variable)) return x;
+    if (isSymbol(e, variable) && !isQualifiedName(e)) return x;
     if (!isFunction(e) || !e.has(variable)) return realValue(e.N());
     const values: BigDecimal[] = [];
     for (const op of e.ops) {

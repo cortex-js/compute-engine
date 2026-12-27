@@ -37,10 +37,15 @@ import {
 } from '../boxed-expression/async-only-descendants.js';
 import {
   callableBindingInContext,
+  markBinderVariable,
+  rebindToBindings,
   replacedProgramConstant,
 } from '../boxed-expression/binders.js';
+import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
+import { isReplacedByValue } from '../boxed-expression/constant-unknown.js';
 import {
   isLibraryOperator,
+  isQualifiedName,
   libraryFn,
   libraryFunction,
 } from '../library-shadowing.js';
@@ -230,11 +235,16 @@ import {
   filterValuesWithCondition,
   substituteElement,
 } from './logic-analysis.js';
+import { exactOperandSource } from '../boxed-expression/exact-operand.js';
+import { exactSizeWithin } from '../boxed-expression/exact-size.js';
+import { hasOnlyExactNumbers } from './relational-operator.js';
 import {
   applicable,
   canonicalFunctionLiteral,
   isApplicableDef,
   lookupApplicable,
+  exactArgumentSources,
+  recordsWrittenArguments,
   type ApplyOptions,
 } from '../function-utils.js';
 // Dynamic import for compile to avoid circular dependency
@@ -276,6 +286,7 @@ import {
 import {
   atSteps,
   awaitsAsyncOnlyOperators,
+  operandAwaitsAsyncOnlyOperators,
   eachSteps,
   facetsApplyAsyncOnlyOperator,
   positionalViewWalks,
@@ -1871,12 +1882,15 @@ function withOperands(
  * the storage with `v` and builds no list. The interpreter
  * (`repeatSource()`) and compiled code (`arrayMaker()` of `print-js.ts`)
  * give it with `v` and `n` evaluated.
+ *
+ * `code` is the call as written (`storedValue()`).
  */
 export function evaluateArrayFrom(
   ce: ComputeEngine,
   xs: Expression,
   typeOperand: Expression | undefined,
-  staticType: Type
+  staticType: Type,
+  code?: Expression
 ): Expression | undefined {
   let cellType: Type | undefined;
   if (typeOperand !== undefined) {
@@ -1899,7 +1913,12 @@ export function evaluateArrayFrom(
   // so a later `k = 5` does not change the cell (CE-3485). A copied array
   // holds values that its own stores made.
   if (fill !== undefined && fill.count !== null && fill.count >= 1) {
-    source = { fill: storedValue(ce, fill.fill), count: fill.count };
+    const [stored] = listedStoredValues(
+      ce,
+      [storedValue(ce, fill.fill, code)],
+      false
+    );
+    source = { fill: stored, count: fill.count };
   } else if (isMutableArray(xs)) {
     noteArrayRead(xs);
     cellType ??= xs.cellType.type;
@@ -1926,9 +1945,11 @@ export function evaluateArrayFrom(
     if (typeof known === 'number') checkAllocation(frame, known);
     const elements: Expression[] = [];
     for (const x of xs.each())
-      if ((elements.push(storedValue(ce, x)) & 0x3ff) === 0)
+      if ((elements.push(storedValue(ce, x, code)) & 0x3ff) === 0)
         checkAllocation(frame, elements.length);
-    source = { elements };
+    // A cell holds the elements of a finite lazy collection, as an element of
+    // a list literal does.
+    source = { elements: listedStoredValues(ce, elements, false) };
   }
   cellType ??= 'any';
   if (source === undefined) return undefined;
@@ -7980,7 +8001,8 @@ function setComprehensionElementType(
     elt === 'never'
   )
     return 'unknown';
-  if (isSymbol(body)) return body.symbol === variable ? elt : 'unknown';
+  if (isSymbol(body))
+    return body.symbol === variable && !isQualifiedName(body) ? elt : 'unknown';
   if (!isFunction(body)) return body.type.type;
 
   const def = ce.lookupDefinition(body.operator);
@@ -7989,6 +8011,10 @@ function setComprehensionElementType(
 
   const args: OperandDescriptor[] = [];
   for (const arg of body.ops) {
+    if (isQualifiedName(arg)) {
+      args.push(describeOperand(arg));
+      continue;
+    }
     if (isSymbol(arg) && arg.symbol === variable) {
       args.push(describeBoundElement(elt, 0));
       continue;
@@ -14752,6 +14778,97 @@ function joinCells(expr: Expression, route: CallbackRoute): ElementSteps {
 }
 
 /**
+ * The elements of the `Append` `expr` on `route` (see `CallbackRoute`), before a
+ * set-kind result deduplicates them or a keyed result merges them: the elements
+ * of the source, then the added values. The synchronous iterator, and the
+ * asynchronous walk (the `walkSteps` handler), where the source is read with its
+ * own walk (`eachSteps`).
+ */
+function appendCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  const source: ElementSteps =
+    route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  return (function* () {
+    try {
+      for (;;) {
+        const r =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (r.done) break;
+        yield r.value;
+      }
+      for (const value of expr.ops.slice(1))
+        yield yield* addedValueSteps(value, route);
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+    return undefined;
+  })();
+}
+
+/**
+ * The element of the `Append` `expr` at the 1-based position `index` (a negative
+ * index counts from the end) on `route` (see `CallbackRoute`): the `at` handler
+ * on the synchronous route, and the `atSteps` handler on the asynchronous route,
+ * where the source is read with its own read by position (`atSteps`).
+ */
+function* appendAtSteps(
+  expr: Expression,
+  index: number | string,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
+  if (typeof index !== 'number' || !isFunction(expr)) return undefined;
+  // The count of the `count` handler.
+  const count = countOfSource(expr.op1);
+  if (count === undefined) return undefined;
+  // A set-kind result is indexed through the DEDUPLICATED enumeration
+  // and a keyed one through the MERGED entries, so that `at`, `each` and
+  // `count` agree; the positional arithmetic below counts repeats and
+  // would skip past elements. The total length is known only for a
+  // finite source, and only a negative index needs it (see `distinctAt`).
+  if (producesMergedView(expr))
+    return distinctAt(expr, index, () =>
+      Number.isFinite(count) ? count + expr.nops - 1 : undefined
+    );
+  // An infinite source never ends, so a positive index is always an
+  // index into the source, and the appended values have no position.
+  // A negative index counts from an end that does not exist, so it has
+  // no element. Before, every index answered `undefined` here, so
+  // `At(Append(Range(1, +oo), 0), 2)` was `NaN` and
+  // `Take(Append(Range(1, +oo), 0), 3)` did not evaluate.
+  if (!Number.isFinite(count)) {
+    if (!Number.isInteger(index) || index < 1) return undefined;
+    return yield* atSteps(expr.op1, index, route);
+  }
+  const total = count + expr.nops - 1;
+  // A negative index counts from the end of the appended collection.
+  if (index < 0) index = total + index + 1;
+  if (index < 1) return undefined;
+  if (index <= count) return yield* atSteps(expr.op1, index, route);
+  if (index <= total)
+    return yield* addedValueSteps(expr.ops[index - count], route);
+  return undefined;
+}
+
+/** The value `value` that an `Append` adds, as a step of its walk. An `Append`
+ * that is the source of a view under `.N()` is held: a call in `value` of an
+ * operator with only an `evaluateAsync` handler is awaited here. */
+function* addedValueSteps(
+  value: Expression,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression, unknown> {
+  if (
+    route === undefined ||
+    value.isLazyCollection ||
+    !appliesAsyncOnlyOperator(value)
+  )
+    return value;
+  return (yield value.evaluateAsync(route)) as Expression;
+}
+
+/**
  * The element of the `Join` or `ListJoin` `expr` at the 1-based position
  * `index` (a negative index counts from the end) on `route` (see
  * `CallbackRoute`): the `at` handler on the synchronous route, and the
@@ -17532,7 +17649,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const adjusted = validateAgainstDeclaration(ce, 'Count', stripped, true);
       return ce._fn('Count', adjusted ?? stripped);
     },
-    evaluate: (ops, { engine, numericApproximation, expression }) => {
+    evaluate: (ops, options) => {
+      const { engine, numericApproximation, expression } = options;
       const [operand, what, levels] = ops;
       // The count of the elements and the count of a value do not depend on
       // the order of the elements, so a `Sort` that could not order them
@@ -17629,7 +17747,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           isEnumerableSource(filtered.op1)
         ) {
           const limit = engine.iterationLimit;
-          const f = applicable(filtered.op2);
+          const f = overWrittenElements(
+            applicable(filtered.op2),
+            writtenElements(xs, options)
+          );
           try {
             let n = 0;
             // The rejected elements since the last selected one: as for
@@ -20186,23 +20307,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           return true;
         return expr.op1.contains(target);
       },
+      // The walk is shared with the asynchronous route (`appendCells`).
       iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        const source = expr.op1.each();
-        // Index into the trailing (appended) operands, yielded one at a time
-        // once the source is exhausted.
-        let appended = 1;
-        const concatenation: Iterator<Expression> = {
-          next: () => {
-            const { value, done } = source.next();
-            if (!done) return { value, done: false };
-            // Source exhausted: yield each appended element once, in order.
-            if (appended < expr.nops)
-              return { value: expr.ops[appended++], done: false };
-            return { value: undefined, done: true };
-          },
-        };
+        const concatenation = appendCells(expr, undefined) as Iterator<
+          Expression,
+          undefined
+        >;
         // A keyed result merges its entries by key (last value wins), so an
         // appended entry OVERWRITES a same-key one from the source. The merge
         // cannot stream, so it declines rather than yielding a wrong prefix —
@@ -20223,41 +20333,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             )
           : concatenation;
       },
-      at: (
-        expr: Expression,
-        index: number | string
-      ): undefined | Expression => {
-        if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-        // The count of the `count` handler.
-        const count = countOfSource(expr.op1);
-        if (count === undefined) return undefined;
-        // A set-kind result is indexed through the DEDUPLICATED enumeration
-        // and a keyed one through the MERGED entries, so that `at`, `each` and
-        // `count` agree; the positional arithmetic below counts repeats and
-        // would skip past elements. The total length is known only for a
-        // finite source, and only a negative index needs it (see `distinctAt`).
-        if (producesMergedView(expr))
-          return distinctAt(expr, index, () =>
-            Number.isFinite(count) ? count + expr.nops - 1 : undefined
-          );
-        // An infinite source never ends, so a positive index is always an
-        // index into the source, and the appended values have no position.
-        // A negative index counts from an end that does not exist, so it has
-        // no element. Before, every index answered `undefined` here, so
-        // `At(Append(Range(1, +oo), 0), 2)` was `NaN` and
-        // `Take(Append(Range(1, +oo), 0), 3)` did not evaluate.
-        if (!Number.isFinite(count)) {
-          if (!Number.isInteger(index) || index < 1) return undefined;
-          return expr.op1.at(index);
-        }
-        const total = count + expr.nops - 1;
-        // A negative index counts from the end of the appended collection.
-        if (index < 0) index = total + index + 1;
-        if (index < 1) return undefined;
-        if (index <= count) return expr.op1.at(index);
-        if (index <= total) return expr.ops[index - count];
-        return undefined;
+      // As the asynchronous walk and the asynchronous read by position of a
+      // `Join`.
+      walkSteps: (expr, route) => {
+        if (!positionalViewWalks(expr)) return undefined;
+        const cells = appendCells(expr, route);
+        return producesSet(expr) ? deduplicatingSteps(cells, expr) : cells;
       },
+      atSteps: (expr, index, route) =>
+        positionalViewWalks(expr) &&
+        !producesSet(expr) &&
+        !facetsApplyAsyncOnlyOperator(expr)
+          ? appendAtSteps(expr, index, route)
+          : undefined,
+      // The read by position is shared with the asynchronous route
+      // (`appendAtSteps`).
+      at: (expr, index) => runUnyielding(appendAtSteps(expr, index, undefined)),
     },
   },
 
@@ -24423,8 +24514,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     canonical: (ops, { engine }) =>
       canonicalFunctionSlot(engine, 'IndexWhere', ops, 1, PER_ELEMENT_SUPPLY),
-    evaluate: ([xs, fn], { engine: ce }) => {
-      const f = applicable(fn);
+    evaluate: ([xs, fn], options) => {
+      const ce = options.engine;
+      const f = overWrittenElements(
+        applicable(fn),
+        writtenElements(xs, options)
+      );
       if (!f) return ce.Zero;
       // An element-valued predicate failure, or an undecided verdict, ends
       // the search (see `indexWhereTest`). Kept here rather than thrown:
@@ -24446,7 +24541,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // It walks the source with `each()` (`indexWhereAsyncWalk`), not with
     // the `indexWhere` collection handler, whose predicate is synchronous.
     evaluateAsync: ([xs, fn], options) => {
-      const f = applicable(fn);
+      const f = overWrittenElements(
+        applicable(fn),
+        writtenElements(xs, options)
+      );
       if (!f) return Promise.resolve(options.engine.Zero);
       return runWalkAsync(
         indexWhereAsyncWalk(
@@ -24511,8 +24609,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // The element type of the operand as written decides the absent value
     // when the evaluated source does not show it (`absenceMarker()`): with
     // `E: list<integer>` and `E := []`, the answer is `NaN`.
-    evaluate: ([xs, fn], { engine: ce, expression }) =>
-      runWalk(findWalk(xs, fn, ce, undefined, findReadType(expression)), ce),
+    evaluate: ([xs, fn], options) =>
+      runWalk(
+        findWalk(
+          xs,
+          fn,
+          options.engine,
+          undefined,
+          findReadType(options.expression),
+          writtenElements(xs, options)
+        ),
+        options.engine
+      ),
     // The same walk, with the predicate awaited (`asyncCallbackRoute`).
     evaluateAsync: ([xs, fn], options) =>
       runWalkAsync(
@@ -24521,7 +24629,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           asyncCallbackRoute(options),
-          findReadType(options.expression)
+          findReadType(options.expression),
+          writtenElements(xs, options)
         ),
         options
       ),
@@ -24562,12 +24671,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     canonical: (ops, { engine }) =>
       canonicalFunctionSlot(engine, 'CountIf', ops, 1, PER_ELEMENT_SUPPLY),
-    evaluate: ([xs, fn], { engine: ce }) =>
-      runWalk(countIfWalk(xs, fn, ce), ce),
+    evaluate: ([xs, fn], options) =>
+      runWalk(
+        countIfWalk(
+          xs,
+          fn,
+          options.engine,
+          undefined,
+          writtenElements(xs, options)
+        ),
+        options.engine
+      ),
     // The same walk, with the predicate awaited (`asyncCallbackRoute`).
     evaluateAsync: ([xs, fn], options) =>
       runWalkAsync(
-        countIfWalk(xs, fn, options.engine, asyncCallbackRoute(options)),
+        countIfWalk(
+          xs,
+          fn,
+          options.engine,
+          asyncCallbackRoute(options),
+          writtenElements(xs, options)
+        ),
         options
       ),
   },
@@ -24603,12 +24727,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     canonical: (ops, { engine }) =>
       canonicalFunctionSlot(engine, 'Position', ops, 1, PER_ELEMENT_SUPPLY),
-    evaluate: ([xs, fn], { engine: ce }) =>
-      runWalk(positionWalk(xs, fn, ce), ce),
+    evaluate: ([xs, fn], options) =>
+      runWalk(
+        positionWalk(
+          xs,
+          fn,
+          options.engine,
+          undefined,
+          writtenElements(xs, options)
+        ),
+        options.engine
+      ),
     // The same walk, with the predicate awaited (`asyncCallbackRoute`).
     evaluateAsync: ([xs, fn], options) =>
       runWalkAsync(
-        positionWalk(xs, fn, options.engine, asyncCallbackRoute(options)),
+        positionWalk(
+          xs,
+          fn,
+          options.engine,
+          asyncCallbackRoute(options),
+          writtenElements(xs, options)
+        ),
         options
       ),
   },
@@ -25727,56 +25866,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // non-empty). Cheap and keeps the collection materializable.
       isEmpty: (expr) =>
         isFunction(expr) ? expr.op1.isEmptyCollection : undefined,
-      iterator: (expr) => {
-        if (!isFunction(expr))
-          return { next: () => ({ value: undefined, done: true }) };
-        // As `Filter`: an impure literal, or one with an element that may
-        // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
-        // each element is compared and emitted by its value
-        // (`selectedElementValue`). Compared as written, `Dedup([x, 5])` with
-        // `x := 5` kept both elements and materialized as `[5, 5]`.
-        const source = walkedSource(expr.op1).each();
-        // `isSameValue()`: exact structural/symbolic equality, and two type
-        // values of one text name the same types (see ChunkBy note).
-        let prev: Expression | undefined = undefined;
-        let hasPrev = false;
-        // Cap the SOURCE walk at `ce.iterationLimit`: the loop advances only on
-        // DISTINCT elements, so a source that repeats one value forever (e.g.
-        // `Cycle([1,1])`) would spin here without ever emitting. Mirror the
-        // Filter guard — throw `iteration-limit-exceeded`, which the terminal
-        // consumers (`count`, `at`) swallow to `undefined`; any other
-        // cancellation (deadline/timeout) propagates.
-        //
-        // Counted since the last EMISSION, not in total, for the same reason
-        // as Filter: only an unbroken run of duplicates is the walk that
-        // cannot finish. A dedup that keeps emitting is bounded by whatever
-        // consumes it, and counting its productive pulls capped long
-        // all-distinct sources that were never at risk.
-        let sinceEmit = 0;
-        const limit = expr.engine._walkIterationLimit(expr);
-        return {
-          next: () => {
-            while (true) {
-              const next = source.next();
-              if (next.done) return { value: undefined, done: true };
-              const value = selectedElementValue(next.value);
-              if (hasPrev && isSameValue(prev!, value)) {
-                // A DUPLICATE — the only pull that counts toward the cap.
-                if (++sinceEmit > limit)
-                  throw new CancellationError({
-                    cause: 'iteration-limit-exceeded',
-                    message: `Iteration limit of ${limit} exceeded while evaluating Dedup()`,
-                  });
-                continue;
-              }
-              prev = value;
-              hasPrev = true;
-              sinceEmit = 0;
-              return { value, done: false };
-            }
-          },
-        };
-      },
+      // The walk is shared with the asynchronous route (`dedupCells`).
+      iterator: (expr) =>
+        dedupCells(expr, undefined) as Iterator<Expression, undefined>,
+      // On the asynchronous route, a `Dedup` whose source can apply an operator
+      // that has only an `evaluateAsync` handler compares the awaited elements.
+      walkSteps: (expr, route) =>
+        positionalViewWalks(expr) ? dedupCells(expr, route) : undefined,
       // The k-th deduped element: iterate the guarded Dedup iterator (which
       // collapses adjacent equals AND caps the source walk at
       // `ce.iterationLimit`) until the k-th element is reached. Iterating the
@@ -25912,8 +26008,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       ),
     canonical: (ops, { engine }) =>
       canonicalFunctionSlot(engine, 'Partition', ops, 1, PER_ELEMENT_SUPPLY),
-    evaluate: ([xs, arg, stepArg], { engine: ce }) =>
-      runWalk(partitionWalk(xs, arg, stepArg, ce), ce),
+    evaluate: ([xs, arg, stepArg], options) =>
+      runWalk(
+        partitionWalk(
+          xs,
+          arg,
+          stepArg,
+          options.engine,
+          undefined,
+          arg.isFunction ? writtenElements(xs, options) : undefined
+        ),
+        options.engine
+      ),
     // The same walk, with the predicate awaited (`asyncCallbackRoute`).
     evaluateAsync: ([xs, arg, stepArg], options) =>
       runWalkAsync(
@@ -25922,7 +26028,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           arg,
           stepArg,
           options.engine,
-          asyncCallbackRoute(options)
+          asyncCallbackRoute(options),
+          arg.isFunction ? writtenElements(xs, options) : undefined
         ),
         options
       ),
@@ -26104,12 +26211,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     canonical: (ops, { engine }) =>
       canonicalFunctionSlot(engine, 'ChunkBy', ops, 1, PER_ELEMENT_SUPPLY),
-    evaluate: ([xs, fn], { engine: ce }) =>
-      runWalk(chunkByWalk(xs, fn, ce), ce),
+    evaluate: ([xs, fn], options) =>
+      runWalk(
+        chunkByWalk(
+          xs,
+          fn,
+          options.engine,
+          undefined,
+          writtenElements(xs, options)
+        ),
+        options.engine
+      ),
     // The same walk, with the key function awaited (`asyncCallbackRoute`).
     evaluateAsync: ([xs, fn], options) =>
       runWalkAsync(
-        chunkByWalk(xs, fn, options.engine, asyncCallbackRoute(options)),
+        chunkByWalk(
+          xs,
+          fn,
+          options.engine,
+          asyncCallbackRoute(options),
+          writtenElements(xs, options)
+        ),
         options
       ),
     // Lazy view (Dedup-shape streaming). Runs of an infinite source are
@@ -26212,12 +26334,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // depends on the key function and the element walk, so never `true` —
     // see `canEnumerateFiniteSource`.
     canEnumerate: canEnumerateFiniteSource,
-    evaluate: ([xs, fn], { engine: ce }) =>
-      runWalk(groupByWalk(xs, fn, ce), ce),
+    evaluate: ([xs, fn], options) =>
+      runWalk(
+        groupByWalk(
+          xs,
+          fn,
+          options.engine,
+          undefined,
+          writtenElements(xs, options)
+        ),
+        options.engine
+      ),
     // The same walk, with the key function awaited (`asyncCallbackRoute`).
     evaluateAsync: ([xs, fn], options) =>
       runWalkAsync(
-        groupByWalk(xs, fn, options.engine, asyncCallbackRoute(options)),
+        groupByWalk(
+          xs,
+          fn,
+          options.engine,
+          asyncCallbackRoute(options),
+          writtenElements(xs, options)
+        ),
         options
       ),
   },
@@ -26981,7 +27118,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           numericApproximation,
         });
       const staticType = (call?.op1 ?? xs).type.type;
-      const result = evaluateArrayFrom(ce, source, type, staticType);
+      const result = evaluateArrayFrom(ce, source, type, staticType, call);
       // A call that stays unevaluated (a count with no value) keeps the
       // evaluated source, as the call of any operator does.
       if (result !== undefined || source === xs || call === undefined)
@@ -29638,6 +29775,9 @@ function canonicalSet(
     return engine._fn('SetFrom', [engine.function('Join', segments)]);
   }
 
+  const builder = constantNamedSetBuilder(engine, ops, ctx.scope);
+  if (builder !== undefined) return builder;
+
   // Since the `Set` operator is `lazy`, the canonical handler receives raw
   // operands: canonicalize them first. `flatten` does that AND runs the
   // framework's default flatten step, which this custom `canonical` handler
@@ -29666,6 +29806,143 @@ function canonicalSet(
     'Set',
     isUnorderedSet('Set', set) ? sortSetElements(set) : set
   );
+}
+
+/** The operands `ops`, not canonical, with each `Sequence` replaced by its
+ * elements. */
+function spliceWrittenSequences(ops: ReadonlyArray<Expression>): Expression[] {
+  return ops.flatMap((op) =>
+    isFunction(op, 'Sequence') ? spliceWrittenSequences(op.ops) : [op]
+  );
+}
+
+/** `x`, not canonical, without the parentheses around a symbol, a membership
+ * or a `Condition`, and around the variable of a membership. Any other
+ * expression is returned as it is. */
+function withoutWrittenParentheses(x: Expression): Expression {
+  let inner = x;
+  while (isFunction(inner, 'Delimiter') && inner.nops > 0) {
+    // The canonical form keeps other delimiters, such as those of `[x]`.
+    const delimiters = inner.ops[1];
+    if (isString(delimiters) && !/^(\(.*\))?$/.test(delimiters.string)) break;
+    inner = inner.op1;
+  }
+  if (isSymbol(inner) || isFunction(inner, 'Condition')) return inner;
+  if (!isFunction(inner, 'Element')) return x;
+  const [variable, ...rest] = inner.ops;
+  if (!isFunction(variable, 'Delimiter')) return inner;
+  return inner.engine.function(
+    'Element',
+    [withoutWrittenParentheses(variable), ...rest],
+    { form: 'raw' }
+  );
+}
+
+/**
+ * The canonical form of the set-builder with the operands `ops` when one of its
+ * variables has a name that boxing replaces by the value of a constant
+ * (`isReplacedByValue()`): the `i` of `{i^2 | i ∈ {1, 2, 3}}`. `undefined` for
+ * any other set.
+ *
+ * A set-builder has no scope: its variable is a name of the enclosing scope,
+ * which the enumeration replaces by each value of the domain. The enclosing
+ * scope reads `i` as the imaginary unit, so this set-builder gets a scope that
+ * declares the variable. Its body and its condition are canonicalized there.
+ * The domain of a membership is canonicalized in the enclosing scope, where it
+ * is evaluated: the last `i` of `{i^2 | i ∈ {1, i}}` is the imaginary unit.
+ *
+ * `scope` is the scope of the node when a canonical set-builder is rebuilt. It
+ * is used again when it declares the variables, and a new one is made after the
+ * variable was renamed.
+ */
+function constantNamedSetBuilder(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  scope: Scope | undefined
+): Expression | undefined {
+  // A long set literal is not copied.
+  if (ops.length > 2 && !ops.some((op) => isFunction(op, 'Sequence')))
+    return undefined;
+
+  // The operands are read as their canonical forms will be: the elements of a
+  // `Sequence` are operands of the set, and the parentheses around an operand
+  // or around the variable of a membership are removed.
+  const [body, spec, ...others] = spliceWrittenSequences(ops).map(
+    withoutWrittenParentheses
+  );
+  if (
+    others.length > 0 ||
+    (!isFunction(spec, 'Element') && !isFunction(spec, 'Condition'))
+  )
+    return undefined;
+
+  const builder = setBuilderVariables(
+    ce.function('Set', [body, spec], { form: 'raw' })
+  );
+  const names = builder?.names.filter(
+    (name) => scope?.bindings.has(name) || isReplacedByValue(ce, name)
+  );
+  if (builder === undefined || names === undefined || names.length === 0)
+    return undefined;
+
+  // The free names of the body are declared around this scope.
+  const own: Scope =
+    scope !== undefined && names.every((name) => scope.bindings.has(name))
+      ? scope
+      : {
+          parent: ce.context.lexicalScope,
+          bindings: new Map(),
+          noAutoDeclare: true,
+        };
+  const variables = new Map<string, Expression>();
+  for (const name of names) {
+    if (!own.bindings.has(name))
+      ce._inScope(own, () =>
+        ce.declare(name, { type: 'unknown', inferred: true })
+      );
+    markBinderVariable(own, name);
+    const variable = ce._bindingSymbol(name, own);
+    if (variable !== undefined) variables.set(name, variable);
+  }
+
+  const domainsBelow = (domains: number[][], i: number): number[][] =>
+    domains.filter((path) => path[0] === i).map((path) => path.slice(1));
+
+  // `domains` holds the paths, relative to `x`, of the operands that read the
+  // enclosing scope.
+  const bind = (x: Expression, domains: number[][]): Expression => {
+    if (domains.some((path) => path.length === 0)) return x.canonical;
+    if (isFunction(x) && domains.length > 0) {
+      const parts = x.ops.map((op, i) => bind(op, domainsBelow(domains, i)));
+      return ce._inScope(own, () => ce.function(x.operator, parts));
+    }
+    // A part that was canonical before the variable was declared has another
+    // binding for the name.
+    return rebindToBindings(
+      ce._inScope(own, () => x.canonical),
+      own,
+      variables
+    );
+  };
+  // A `Condition` holds its operand as written, but here each part of its
+  // conjunction is made canonical, so that it reads the variable of this scope.
+  // The conjunction itself is kept, because the enumeration looks for the
+  // membership among its parts.
+  const bindHeld = (x: Expression, domains: number[][]): Expression =>
+    isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')
+      ? ce._fn(
+          x.operator,
+          x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)))
+        )
+      : bind(x, domains);
+
+  const parts = [
+    bind(body, domainsBelow(builder.domains, 0)),
+    isFunction(spec, 'Condition')
+      ? bindHeld(spec, domainsBelow(builder.domains, 1))
+      : bind(spec, domainsBelow(builder.domains, 1)),
+  ];
+  return ce._fn('Set', parts, { scope: own });
 }
 
 /**
@@ -29828,7 +30105,7 @@ function enumerateSetComprehension(
   const extract = (dom: Expression) =>
     extractFiniteDomainWithReason(
       ce._fn('Element', [
-        ce.symbol(variable),
+        ce.symbol(variable, { canonical: false }),
         dom,
         ...(condition ? [condition] : []),
       ]),
@@ -29863,7 +30140,7 @@ function enumerateSetComprehension(
   // duplicate elements: equal substituted bodies collapse, e.g.
   // `{k mod 2 : k ∈ 1..4}` has two elements, `{0, 1}`. Two draws (bodies
   // that are not `isMergeable()`, see `pushDistinct()`) are both kept.
-  const isIdentity = isSymbol(body) && body.symbol === variable;
+  const isIdentity = isSymbol(body, variable) && !isQualifiedName(body);
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
   for (const value of values) {
@@ -30103,7 +30380,7 @@ async function enumerateSetComprehensionAsync(
   const ce = body.engine;
   const extract = (dom: Expression) =>
     extractFiniteDomainWithReason(
-      ce._fn('Element', [ce.symbol(variable), dom]),
+      ce._fn('Element', [ce.symbol(variable, { canonical: false }), dom]),
       ce,
       'integers',
       // The retry below evaluates the domain asynchronously.
@@ -30120,7 +30397,7 @@ async function enumerateSetComprehensionAsync(
     )?.values;
   }
   if (values === undefined) return undefined;
-  const isIdentity = isSymbol(body) && body.symbol === variable;
+  const isIdentity = isSymbol(body, variable) && !isQualifiedName(body);
   const elements: Expression[] = [];
   const kept = new Map<number, Expression[]>();
   for (const extracted of values) {
@@ -32378,7 +32655,8 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * await, or a view with no asynchronous walk) has elements that are not
  * known: the walk ends there and records that it missed elements
  * (`noteIncompleteWalk()`), so that its reader keeps the view, as the
- * listing of `flatMapListingWalk` does.
+ * listing of `flatMapListingWalk` does. A source that applies such an operator
+ * and does not await it ends the walk before the first application.
  *
  * A walk over an infinite source never gives an element when each inner
  * result is empty (`FlatMap(Range(1, ∞), x ↦ [])`). In the bounded walk of a
@@ -32401,11 +32679,17 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const limit = ce._boundsWalk ? ce._walkIterationLimit(expr.op1) : Infinity;
   const source: ElementSteps =
     route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
+  const isSourceUnawaited =
+    route !== undefined && !operandAwaitsAsyncOnlyOperators(expr.op1);
   return (function* () {
     let inner: ElementSteps | undefined = undefined;
     // The number of inner results in a row that gave no element.
     let sinceEmit = 0;
     try {
+      if (isSourceUnawaited) {
+        noteIncompleteWalk();
+        return undefined;
+      }
       for (;;) {
         const next =
           route === undefined
@@ -32911,6 +33195,68 @@ function mapCellsAsync(
 /** A walk with no element. */
 function* noSteps(): Generator<Expression, undefined, unknown> {
   return undefined;
+}
+
+/**
+ * The elements of the `Dedup` `expr` on `route` (see `CallbackRoute`): the
+ * synchronous iterator, and the asynchronous walk (the `walkSteps` handler),
+ * where the source is read with its own walk (`walkedSourceSteps`).
+ */
+function dedupCells(expr: Expression, route: CallbackRoute): ElementSteps {
+  if (!isFunction(expr)) return noSteps();
+  // As `Filter`: an impure literal, or one with an element that may
+  // evaluate to `Nothing`, is walked by its value (`walkedSource`), and
+  // each element is compared and emitted by its value
+  // (`selectedElementValue`). Compared as written, `Dedup([x, 5])` with
+  // `x := 5` kept both elements and materialized as `[5, 5]`.
+  const source: ElementSteps =
+    route === undefined
+      ? walkedSource(expr.op1).each()
+      : walkedSourceSteps(expr.op1, route);
+  // Cap the SOURCE walk at `ce.iterationLimit`: the loop advances only on
+  // DISTINCT elements, so a source that repeats one value forever (e.g.
+  // `Cycle([1,1])`) would spin here without ever emitting. Mirror the
+  // Filter guard — throw `iteration-limit-exceeded`, which the terminal
+  // consumers (`count`, `at`) swallow to `undefined`; any other
+  // cancellation (deadline/timeout) propagates.
+  //
+  // Counted since the last EMISSION, not in total, for the same reason
+  // as Filter: only an unbroken run of duplicates is the walk that
+  // cannot finish. A dedup that keeps emitting is bounded by whatever
+  // consumes it, and counting its productive pulls capped long
+  // all-distinct sources that were never at risk.
+  let sinceEmit = 0;
+  const limit = expr.engine._walkIterationLimit(expr);
+  return (function* () {
+    // `isSameValue()`: exact structural/symbolic equality, and two type
+    // values of one text name the same types (see ChunkBy note).
+    let prev: Expression | undefined = undefined;
+    try {
+      for (;;) {
+        const next =
+          route === undefined
+            ? (source.next() as IteratorResult<Expression, undefined>)
+            : yield* pullElement(source);
+        if (next.done) return undefined;
+        const value = selectedElementValue(next.value);
+        if (prev !== undefined && isSameValue(prev, value)) {
+          // A DUPLICATE — the only pull that counts toward the cap.
+          if (++sinceEmit > limit)
+            throw new CancellationError({
+              cause: 'iteration-limit-exceeded',
+              message: `Iteration limit of ${limit} exceeded while evaluating Dedup()`,
+            });
+          continue;
+        }
+        prev = value;
+        sinceEmit = 0;
+        yield value;
+      }
+    } finally {
+      // The synchronous iterator never closed its source.
+      if (route !== undefined) source.return?.(undefined);
+    }
+  })();
 }
 
 /**
@@ -34313,10 +34659,11 @@ function* groupByWalk(
   xs: Expression,
   fn: Expression,
   ce: ComputeEngine,
-  route: CallbackRoute = undefined
+  route: CallbackRoute = undefined,
+  written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (!isWalkableWhenCounted(xs)) return undefined;
-  const f = applicable(fn);
+  const f = overWrittenElements(applicable(fn), written);
   if (!f) return undefined;
 
   // No prototype: `constructor` and `__proto__` are ordinary keys.
@@ -34476,7 +34823,8 @@ function* partitionWalk(
   arg: Expression,
   stepArg: Expression | undefined,
   ce: ComputeEngine,
-  route: CallbackRoute = undefined
+  route: CallbackRoute = undefined,
+  written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Partition', xs);
   if (refused) return refused;
@@ -34555,7 +34903,7 @@ function* partitionWalk(
   if (isSymbol(arg, 'Missing')) return ce.typeError('integer', arg.type, arg);
 
   // Partition(collection, predicate)
-  const fn = applicable(arg);
+  const fn = overWrittenElements(applicable(arg), written);
   if (!fn) return undefined;
 
   const trueGroup: Expression[] = [];
@@ -34624,7 +34972,8 @@ function* chunkByWalk(
   xs: Expression,
   fn: Expression,
   ce: ComputeEngine,
-  route: CallbackRoute = undefined
+  route: CallbackRoute = undefined,
+  written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'ChunkBy', xs);
   if (refused) return refused;
@@ -34643,7 +34992,7 @@ function* chunkByWalk(
     if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
       return undefined;
   }
-  const f = applicable(fn);
+  const f = overWrittenElements(applicable(fn), written);
   if (!f) return undefined;
 
   // A run, or the error of an element whose key a function literal refused
@@ -35161,6 +35510,83 @@ function findReadType(expression: Expression | undefined): Type | undefined {
   return collectionElementType(expression.op1.type.type);
 }
 
+/** The written element behind the element at an index (from 0) of a walked
+ * collection, where there is one: see `writtenElements()`. */
+type WrittenElements = ((index: number) => Expression | undefined) | undefined;
+
+/**
+ * Under `.N()`, the written elements behind the approximated elements of `xs`,
+ * the first operand of `expression`, a call with `count` evaluated operands.
+ *
+ * An eager operator receives its collection approximated, and its callback can
+ * jump: the float of `1 − 10⁻³⁰` is 1, so `CountIf([1 - 10^-30], c ↦ c < 1)`
+ * counted nothing. The call of the callback records the written element, as a
+ * call `f(1 − 10⁻³⁰)` does (`exactArgumentSources()`), and a jump in the body
+ * reads it when the float is too near to decide. Nothing is evaluated here
+ * for a written list.
+ *
+ * The elements of a computed list (`Range(1, 3)/3`) are read one by one, at the
+ * call that records each of them, when the operand has exact numbers and
+ * constants only (`hasOnlyExactNumbers()`) and its exact value is not much
+ * larger than its approximation (`exactSizeWithin()`). Another computed list
+ * keeps its floats.
+ */
+function writtenElements(
+  xs: Expression,
+  { engine: ce, expression, numericApproximation }: EvaluateHandlerOptions,
+  count = 2
+): WrittenElements {
+  if (!recordsWrittenArguments(ce, numericApproximation)) return undefined;
+  if (!xs.isIndexedCollection || xs.isFiniteCollection !== true)
+    return undefined;
+  const source = exactOperandSource(expression, count, 0);
+  if (source === undefined || source === xs) return undefined;
+  const list = isSymbol(source) ? source.value : source;
+  if (list === undefined || list === xs) return undefined;
+  // An integer is not rounded to another number (`mayBeRounded()`).
+  if (list.type.matches('collection<integer>')) return undefined;
+  const sourceOf = (element: Expression | undefined) =>
+    element === undefined || (isNumber(element) && element.isInteger)
+      ? undefined
+      : exactArgumentSources(ce, [element])[0];
+  if (isFunction(list, 'List')) {
+    // The elements of a list of machine numbers are exact already.
+    if (list._numericStore !== undefined || list.nops !== xs.count)
+      return undefined;
+    return (i) => sourceOf(list.ops[i]);
+  }
+  if (
+    !hasOnlyExactNumbers(list) ||
+    !exactSizeWithin(list, true) ||
+    hasAsyncOnlyApplication(list, true) ||
+    list.count !== xs.count
+  )
+    return undefined;
+  let elements: Iterator<Expression> | undefined;
+  // `overWrittenElements()` asks for the elements in order, each one once.
+  return () => {
+    elements ??= list.each()[Symbol.iterator]();
+    const next = elements.next();
+    return next.done ? undefined : sourceOf(next.value);
+  };
+}
+
+/** The function `f` applied to the elements of a collection in order, one for
+ * each call: each call records the written element (`writtenElements()`). */
+function overWrittenElements(
+  f: ReturnType<typeof applicable>,
+  written: WrittenElements
+): ReturnType<typeof applicable> {
+  if (written === undefined) return f;
+  let index = 0;
+  return (args, options) => {
+    const source = written(index++);
+    return source === undefined
+      ? f(args, options)
+      : f(args, { ...options, exactSources: [source] });
+  };
+}
+
 /** The walk of `Find`, shared by its synchronous and asynchronous
  * handlers, which differ only in how the predicate is applied (`route`,
  * see `CallbackRoute`). When no element matches, the answer is the absent
@@ -35171,11 +35597,12 @@ function* findWalk(
   fn: Expression,
   ce: ComputeEngine,
   route: CallbackRoute = undefined,
-  readType: Type | undefined = undefined
+  readType: Type | undefined = undefined,
+  written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Find', xs);
   if (refused) return refused;
-  const f = applicable(fn);
+  const f = overWrittenElements(applicable(fn), written);
   if (!f) return absenceMarker(ce, xs, readType);
   // A source that cannot be enumerated has no first match to report AND no
   // grounds for the NOT-FOUND answer — stay inert (see
@@ -35218,9 +35645,10 @@ function* countIfWalk(
   xs: Expression,
   fn: Expression,
   ce: ComputeEngine,
-  route: CallbackRoute = undefined
+  route: CallbackRoute = undefined,
+  written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-  const f = applicable(fn);
+  const f = overWrittenElements(applicable(fn), written);
   if (!f) return ce.Zero;
   // Stay inert on non-finite or unknown-length input: a count requires
   // totality (walking every element).
@@ -35272,11 +35700,12 @@ function* positionWalk(
   xs: Expression,
   fn: Expression,
   ce: ComputeEngine,
-  route: CallbackRoute = undefined
+  route: CallbackRoute = undefined,
+  written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Position', xs);
   if (refused) return refused;
-  const f = applicable(fn);
+  const f = overWrittenElements(applicable(fn), written);
   if (!f) return ce.function('List', []);
   // Stay inert on non-finite or unknown-length input: reporting positions
   // requires totality (walking every element).

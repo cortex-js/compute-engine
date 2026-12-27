@@ -88,6 +88,7 @@ import {
 import { contractTupleOfNarrow } from './index-read-tuple.js';
 import {
   collectionTypeBesideAbsence,
+  isTupleShapedType,
   isUnresolvedList,
   staticShapeOfType,
   typeCouldBeNumericCollection,
@@ -115,7 +116,7 @@ import {
   isValueDef,
   updateDef,
   defIsCallableShaped,
-  hasAssignedVariable,
+  zeroProductReadsVariable,
 } from './utils.js';
 import { pow } from './arithmetic-power.js';
 import { add } from './arithmetic-add.js';
@@ -925,8 +926,14 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     const isZeroRhs = rhs === 0 || (rhs instanceof NumericValue && rhs.isZero);
     if (isZeroRhs) {
       // A list with no value yet (`L: list<real>`) keeps the product too: it
-      // is a list of zeros of the length of `L`.
-      if (hasAssignedVariable(this) || isUnresolvedList(this))
+      // is a list of zeros of the length of `L`. So does a tuple or a
+      // quantity, whose product with 0 is not the number 0.
+      if (
+        zeroProductReadsVariable(this) ||
+        isUnresolvedList(this) ||
+        isTupleShapedType(this.type.type) ||
+        this.type.matches('quantity')
+      )
         return libraryFunction(this.engine, 'Multiply', [
           this.engine.Zero,
           this,
@@ -999,8 +1006,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
     // ln(e) = 1 (natural log)
     // ln_c(e) = 1/ln(c) (for other bases)
-    if (this.symbol === 'ExponentialE') {
-      if (!base || isSymbol(base, 'ExponentialE')) return this.engine.One;
+    if (isLibraryConstant(this, 'ExponentialE')) {
+      if (!base || isLibraryConstant(base, 'ExponentialE'))
+        return this.engine.One;
       return this.engine.One.div(base.ln()); // log_c(e) = 1/ln(c)
     }
 
@@ -3756,6 +3764,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       return this.engine._withOperation(substitutionInput(this, sub), () =>
         this.subs(sub, options)
       );
+    // A qualified name is a constant of the library or of a module, not the
+    // variable of that name.
+    if (isQualifiedName(this)) return this;
     // A structural symbol with no requested form keeps the structural form:
     // its replacement is boxed structurally, which keeps the written names
     // (`_structuralForm`).

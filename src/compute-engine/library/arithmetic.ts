@@ -547,6 +547,7 @@ import type { NumericValue } from '../numeric-value/types.js';
 import {
   ExactNumericValue,
   doubleDigits,
+  isHalfInteger,
 } from '../numeric-value/exact-numeric-value.js';
 import {
   isNumber,
@@ -565,6 +566,7 @@ import {
 import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
   isElementwiseWhich,
+  isListCondition,
   isRestriction,
   restrictionParts,
 } from '../boxed-expression/conditional-value.js';
@@ -577,11 +579,14 @@ import {
   isExactConstantExpression,
   refineExactConstants,
 } from '../boxed-expression/compare.js';
+import { isActivatedDefinition } from '../boxed-expression/ambient-chain.js';
+import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
 import {
   isExactRealLiteral,
   exactRealValueOf,
   exactSourceOf,
   readsApproximatedParameter,
+  rereadValueOf,
 } from '../boxed-expression/constraint-subject.js';
 import {
   canonical,
@@ -629,8 +634,8 @@ import {
   evaluateIncompleteBeta,
 } from './generalized-special-forms.js';
 import {
+  isLibraryConstant,
   isLibraryOperator,
-  isShadowedSymbol,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import {
@@ -1460,6 +1465,40 @@ function exactBaseIntegerPower(
   // less accurate than the double of the base raised to the power.
   if (working <= MACHINE_PRECISION) return ce.number(value.toNumber());
   return ce.number(ce._numericValue(value.toPrecision(working)));
+}
+
+/**
+ * The value `power` of a power of the function expression `base`, with its
+ * factors multiplied.
+ *
+ * `pow()` writes the power of a product as the product of the powers, and
+ * does not multiply them: `(2r)^{-3}` is `1/8·r^{-3}`. The value of that
+ * product is `1/(8r^3)`, so without this step a second evaluation would give
+ * another form. Under `.N()`, the number factors are multiplied in the same
+ * way: `(⁴√π·⁴√(2x))^2` is `2.506…·√x`. The step is here and not in
+ * `pow()`, because the multiplication calls `pow()` to write its result.
+ */
+function multipliedPowers(
+  base: Expression,
+  power: Expression,
+  numericApproximation: boolean
+): Expression {
+  if (!isFunction(base) || !isFunction(power)) return power;
+  // `(-r·s)^{-3}` is the negation of the product of the powers
+  if (power.operator === 'Negate' && isLibraryOperator(power, 'Negate')) {
+    const product = multipliedPowers(base, power.op1, numericApproximation);
+    return product === power.op1 ? power : product.neg();
+  }
+  if (power.operator !== 'Multiply' || !isLibraryOperator(power, 'Multiply'))
+    return power;
+  // The factors are values. They are not evaluated again: with `x := 5`, the
+  // value `2x` of `D(x^2, x)` would then read the 5.
+  return numericApproximation
+    ? mulNEvaluated(
+        power.ops,
+        power.ops.map((op) => !isNumber(op))
+      )
+    : mulFactoredArray(power.ops);
 }
 
 /**
@@ -9048,6 +9087,110 @@ function withAbsentableOperandResolvedAsync(
 }
 
 /**
+ * The value of `Sum(xs)` or `Product(xs)` (no indexing set) over a restricted
+ * collection `If(c, xs)` whose condition is not decided: the reduction of
+ * `xs` under the condition, with `Missing` as the value where the condition
+ * fails. `Sum(If(c, [1, 2]))` is `If(c, 3, Missing)`. The reduction of the
+ * restricted cells, `If(c, 3)`, would be `NaN` there (a restricted number is
+ * `NaN`), where the sum of an absent collection is `Missing`. A list of
+ * conditions restricts each cell, not the collection, so it is not lifted.
+ *
+ * The result is `undefined` when `operand` is not a restriction, and otherwise
+ * the value of the reduction (`value`), or the operand to continue with
+ * (`operand`) when its condition is decided.
+ *
+ * The reduction of `xs` is made in its canonical form: a product of an
+ * infinite collection is then a `Reduce`, which stays unevaluated, where the
+ * handler of `Product` would fold its elements without end.
+ */
+function restrictedReduction(
+  operator: 'Sum' | 'Product',
+  operand: Expression,
+  numericApproximation: boolean | undefined
+): RestrictedReduction | undefined {
+  if (!isRestriction(operand)) return undefined;
+  const value = operand.evaluate();
+  const held = wholeRestriction(value);
+  if (held === undefined) return decidedRestriction(operator, operand, value);
+  const ce = operand.engine;
+  return {
+    value: ce
+      ._fn('If', [
+        held.condition,
+        ce.function(operator, [held.value]).evaluate({ numericApproximation }),
+        ce.Missing,
+      ])
+      .evaluate(),
+  };
+}
+
+type RestrictedReduction = { value: Expression } | { operand: Expression };
+
+/**
+ * The answer of `restrictedReduction` for a restriction `operand` whose
+ * condition is decided, with the value `value`. The value is kept when a
+ * second evaluation of the operand would repeat an effect: the operand is not
+ * pure, or it applies an operator with only an `evaluateAsync` handler.
+ */
+function decidedRestriction(
+  operator: 'Sum' | 'Product',
+  operand: Expression,
+  value: Expression
+): RestrictedReduction {
+  if (operand.isPure && !hasAsyncOnlyApplication(operand)) return { operand };
+  if (isAbsentScalarSymbol(value)) return { value: operand.engine.Missing };
+  const refusal = errorValue(value, { operator, index: 1 });
+  return refusal !== undefined ? { value: refusal } : { operand: value };
+}
+
+/** The parts of `x` when it is a collection restricted as a whole. */
+function wholeRestriction(
+  x: Expression
+): { value: Expression; condition: Expression } | undefined {
+  const parts = restrictionParts(x);
+  return parts?.value.isCollection && !isListCondition(parts.condition)
+    ? parts
+    : undefined;
+}
+
+/**
+ * `restrictedReduction` for the asynchronous handlers of `Sum` and
+ * `Product`. As for `withAbsentableOperandResolvedAsync`, the caller awaits
+ * only the promise.
+ */
+function restrictedReductionAsync(
+  operator: 'Sum' | 'Product',
+  operand: Expression,
+  options: EvaluateHandlerOptions
+): Promise<RestrictedReduction> | undefined {
+  if (!isRestriction(operand)) return undefined;
+  const ce = operand.engine;
+  const exact = awaitedOperandOptions(options, { numericApproximation: false });
+  return (async () => {
+    const value = await operand.evaluateAsync(exact);
+    const held = wholeRestriction(value);
+    // Each step after an `await` runs in the context of this evaluation.
+    if (held !== undefined) {
+      const reduced = await ce.withEvaluationContext(exact, () =>
+        ce
+          .function(operator, [held.value])
+          .evaluateAsync(awaitedOperandOptions(options))
+      );
+      return {
+        value: await ce.withEvaluationContext(exact, () =>
+          ce
+            ._fn('If', [held.condition, reduced, ce.Missing])
+            .evaluateAsync(exact)
+        ),
+      };
+    }
+    return ce.withEvaluationContext(exact, () =>
+      decidedRestriction(operator, operand, value)
+    );
+  })();
+}
+
+/**
  * Whether `Gamma(x)` on the exact route is Γ(n) = (n − 1)! for an exact
  * positive integer n: the value is an integer, so `evaluate()` answers it
  * (`Gamma(4)` is `6`, as `Factorial(3)` is). Only an EXACT integer takes this
@@ -15389,12 +15532,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // identity with `ce.E.N()`, and that float is another object while
           // the handler runs with guard digits, at a raised precision. A user
           // declaration of the name `ExponentialE` with another value is not
-          // `e` (`isShadowedSymbol()`), so its power is computed by `pow()`.
+          // `e` (`isLibraryConstant()`), so its power is computed by `pow()`.
           if (
             numericApproximation &&
             isFunction(expression) &&
-            isSymbol(expression.op1, 'ExponentialE') &&
-            !isShadowedSymbol(expression.op1) &&
+            isLibraryConstant(expression.op1, 'ExponentialE') &&
             isNumber(x) &&
             x.re > 2.718 &&
             x.re < 2.719 &&
@@ -15405,7 +15547,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             return engine.number(
               engine._numericValue(n.numericValue).exp(engine.precision)
             );
-          return pow(x, n, {
+          const power = pow(x, n, {
             numericApproximation: shouldNumericize(numericApproximation, x, n),
             // The node's own exponent, BEFORE numericization: `n` above may be a
             // double by now, which loses the exact rational terms that decide the
@@ -15418,13 +15560,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 ? expression.op2
                 : undefined,
           });
+          return multipliedPowers(x, power, numericApproximation === true);
         },
         // The base `e` is not approximated again: `exp()` of the exponent
         // does not read it, and `pow()` reads the exact multiples of π in an
         // imaginary exponent (`e^{i·10^{20}·π}`) only when the base is the
         // float of `e` at the working precision.
         (original, index) =>
-          !(index === 0 && isSymbol(original, 'ExponentialE')),
+          !(index === 0 && isLibraryConstant(original, 'ExponentialE')),
         // `b^x` is ill conditioned at a large exponent: the error of `x`
         // reaches the result multiplied by `|x·ln b|`, and that of `b` by
         // `|x|` (`2^(3000000000000001/3)` lost 5 digits at 30). So the size
@@ -15443,6 +15586,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               expression.op2.isInteger === true &&
               (!isNumber(expression.op2) || expression.op2.isExact)
             ),
+          root: ([, n]) =>
+            isNumber(n) &&
+            !n.isComplex &&
+            isHalfInteger(n.bignumRe ?? new BigDecimal(n.re)),
         }
       ),
       // Defined as RealNumbers for all power in RealNumbers when base > 0;
@@ -15841,7 +15988,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           return root(x, n, {
             numericApproximation: shouldNumericize(numericApproximation, x, n),
           });
-        }
+        },
+        undefined,
+        { root: ([, n]) => isNumber(n) && !n.isComplex && Math.abs(n.re) === 2 }
       ),
     },
 
@@ -16470,7 +16619,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // symbolic part too — returning `rest` un-rooted dropped the radical
           // (e.g. √(4y) → 2y instead of 2√y, and Sqrt(y).N() → y instead of √y).
           return cSqrt.mul(rest.sqrt());
-        }
+        },
+        undefined,
+        { root: () => true }
       ),
       // evalDomain: Square root of a prime is irrational
       // https://proofwiki.org/wiki/Square_Root_of_Prime_is_Irrational
@@ -17991,6 +18142,18 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1) {
           const refusal = heldTupleReduction(ops[0]);
           if (refusal !== undefined) return refusal;
+          const restricted = restrictedReduction(
+            'Product',
+            ops[0],
+            options.numericApproximation
+          );
+          if (restricted !== undefined) {
+            if ('value' in restricted) return restricted.value;
+            ops = [restricted.operand];
+          }
+          // The fold below would walk an infinite collection without end.
+          if (ops[0].isCollection && ops[0].isFiniteCollection === false)
+            return undefined;
         }
         // EL-4 (revised): see the matching comment in `Sum.evaluate` — an
         // infinite domain stays symbolic under exact evaluate (`.N()` owns
@@ -18176,6 +18339,19 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1) {
           const refusal = heldTupleReduction(ops[0]);
           if (refusal !== undefined) return refusal;
+          const pendingReduction = restrictedReductionAsync(
+            'Product',
+            ops[0],
+            options
+          );
+          if (pendingReduction !== undefined) {
+            const reduced = await pendingReduction;
+            if ('value' in reduced) return reduced.value;
+            ops = [reduced.operand];
+          }
+          // As in the synchronous handler.
+          if (ops[0].isCollection && ops[0].isFiniteCollection === false)
+            return undefined;
         }
         const numeric = options.numericApproximation;
         // A clause with no bounds runs over 1..+∞, as in the synchronous
@@ -18476,24 +18652,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const refusal = heldTupleReduction(first);
           if (refusal !== undefined) return refusal;
         }
-        // A restricted list whose condition is not decided, `[1, 2]{c}`, is
-        // summed under its condition, with `Missing` as the value where the
-        // condition fails: `If(c, 3, Missing)`. The sum of its restricted
-        // cells, `If(c, 3)`, would give `NaN` there (a restricted number is
-        // `NaN`), where a fresh evaluation gives `Missing`, the sum of an
-        // absent collection.
-        if (rest.length === 0 && first !== undefined && isRestriction(first)) {
-          const held = restrictionParts(first.evaluate());
-          if (held !== undefined && held.value.isCollection)
-            return engine
-              ._fn('If', [
-                held.condition,
-                engine
-                  ._fn('Sum', [held.value])
-                  .evaluate({ numericApproximation }),
-                engine.Missing,
-              ])
-              .evaluate();
+        if (rest.length === 0 && first !== undefined) {
+          const restricted = restrictedReduction(
+            'Sum',
+            first,
+            numericApproximation
+          );
+          if (restricted !== undefined) {
+            if ('value' in restricted) return restricted.value;
+            first = restricted.operand;
+          }
         }
         // A view over a source that is not a collection value yet
         // (`Rest(g(3))`) is not known to be finite before it is evaluated:
@@ -18771,40 +18939,14 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const refusal = heldTupleReduction(first);
           if (refusal !== undefined) return refusal;
         }
-        // A restricted list whose condition is not decided is summed under its
-        // condition, with `Missing` as its else branch: as in the synchronous
-        // handler.
-        if (rest.length === 0 && first !== undefined && isRestriction(first)) {
-          const exact = awaitedOperandOptions(options, {
-            numericApproximation: false,
-          });
-          const awaited = hasAsyncOnlyApplication(first);
-          const value = await first.evaluateAsync(exact);
-          const held = restrictionParts(value);
-          // Each step after an `await` runs in the context of this evaluation.
-          const pendingSum = engine.withEvaluationContext(exact, () =>
-            held?.value.isCollection
-              ? engine
-                  ._fn('Sum', [held.value])
-                  .evaluateAsync(awaitedOperandOptions(options))
-              : undefined
-          );
-          if (held !== undefined && pendingSum !== undefined) {
-            const sum = await pendingSum;
-            return engine.withEvaluationContext(exact, () =>
-              engine
-                ._fn('If', [held.condition, sum, engine.Missing])
-                .evaluateAsync(exact)
-            );
-          }
-          // The condition was decided. The value is kept, so that a handler
-          // that is only asynchronous does not run again.
-          if (awaited) {
-            if (isAbsentScalarSymbol(value)) return engine.Missing;
-            const refusal = errorValue(value, { operator: 'Sum', index: 1 });
-            if (refusal !== undefined) return refusal;
-            first = value;
-          }
+        const pendingReduction =
+          rest.length === 0 && first !== undefined
+            ? restrictedReductionAsync('Sum', first, options)
+            : undefined;
+        if (pendingReduction !== undefined) {
+          const reduced = await pendingReduction;
+          if ('value' in reduced) return reduced.value;
+          first = reduced.operand;
         }
         // A view over a source that is not a collection value yet: as in the
         // synchronous handler. (CE-97.1)
@@ -21580,13 +21722,31 @@ function isOutsideDoubleRange(x: Expression): boolean {
  */
 function divideOutsideDoubleRange(
   ce: ComputeEngine,
-  originals: ReadonlyArray<Expression> | undefined,
+  written: ReadonlyArray<Expression> | undefined,
   operands: [Expression, Expression]
 ): Expression | undefined {
-  if (originals?.length !== 2 || bignumPreferred(ce)) return undefined;
+  if (written?.length !== 2 || bignumPreferred(ce)) return undefined;
   if (!isNumber(operands[0]) || !isNumber(operands[1])) return undefined;
+  // A parameter holds the float of its argument, which can have underflowed or
+  // overflowed: in `(u ↦ u / e^{-790})(e^{-800})`, `u` holds 0. The recorded
+  // argument is read in its place, everywhere in the operand. When that is not
+  // possible, or when a parameter or a local with such a float has no recorded
+  // argument, the value of the operand is not known. An operand in the double
+  // range has its value already.
+  const originals: Expression[] = [];
+  for (const [i, x] of written.entries()) {
+    if (!isOutsideDoubleRange(operands[i]) || !isTransitivelyPure(x)) {
+      originals.push(x);
+      continue;
+    }
+    const source = exactSourceOf(x);
+    if (source === undefined || readsLocalOutsideDoubleRange(source))
+      return undefined;
+    // The exact value of a recorded argument is computed once for each call.
+    originals.push(source === x ? x : (rereadValueOf(x) ?? source));
+  }
   const values = operands.map((x, i) =>
-    canReadAgain(originals, i)
+    canReadAgain(written, i)
       ? valueOutsideDoubleRange(ce, originals[i], x)
       : undefined
   );
@@ -21612,12 +21772,32 @@ function divideOutsideDoubleRange(
   return ce.number(q.isComplex ? ce.complex(re, part(q.bignumIm, q.im)) : re);
 }
 
+/** Whether `expr` reads a parameter or a local that holds 0, an infinity or a
+ * subnormal number: it can be the float of a value outside the double range.
+ * `expr` is the value of `exactSourceOf()`: a parameter in it that has a
+ * recorded argument holds exactly that argument, such as a written 0. */
+function readsLocalOutsideDoubleRange(expr: Expression): boolean {
+  const ce = expr.engine;
+  return expr.symbols.some((name) => {
+    const def = ce.lookupDefinition(name);
+    if (def === undefined || !('value' in def)) return false;
+    if (!isActivatedDefinition(def.value)) return false;
+    const value = def.value.value;
+    return (
+      value !== undefined &&
+      isOutsideDoubleRange(value) &&
+      exactArgumentSourceOf(def.value, ce.context.lexicalScope) === undefined
+    );
+  });
+}
+
 /** Whether the operand `i` of a quotient, whose numeric value is 0 or not
  * finite, is known to have that value: it is not a float that underflowed or
- * overflowed in a computation. A symbol that holds a number is known. A number
- * literal is known only for a numerator above a pure divisor that is not a
- * literal: with an operand that has a side effect, the expression given to a
- * handler holds computed values, such as the `+oo` of `tick()·e^{790}`. */
+ * overflowed in a computation. A symbol that holds a number is known: the caller
+ * excludes a parameter and a local (`readsLocalOutsideDoubleRange()`). A number
+ * literal is known only for a numerator above a pure divisor that is not a literal: with an
+ * operand that has a side effect, the expression given to a handler holds
+ * computed values, such as the `+oo` of `tick()·e^{790}`. */
 function isTrueZeroOrInfinity(
   originals: ReadonlyArray<Expression>,
   i: number
@@ -22525,15 +22705,15 @@ function mulEvaluatedOperands(
     // The cells that are not exact are those of `evaluated[i]`: the operand
     // is not evaluated again.
     let keptExactCells = false;
-    // At machine precision, a symbol that holds an exact number passes the
-    // number, so that it is folded as an exact literal is. `evaluate()` folds
-    // the exact value, so both evaluations give the same float: with `t := 1/3`,
-    // `6.3·t` was `2.1`, and `2.0999999999999996` under `.N()`.
-    const machine = !bignumPreferred(engine!);
+    // A symbol that holds an exact number passes the number, so that it is
+    // folded as an exact literal is. `evaluate()` folds the exact value, so
+    // both evaluations give the same float: with `t := 1/3`, the machine value
+    // of `6.3·t` is `2.1`, and the product with the rounded `t` is
+    // `2.0999999999999996`.
     const factors = ops.map((op, i) => {
       if (raw[i]) {
         const form = forms[i]!;
-        const held = machine && isSymbol(form) ? form.value : undefined;
+        const held = isSymbol(form) ? form.value : undefined;
         return held !== undefined &&
           isNumber(held) &&
           held.isExact &&

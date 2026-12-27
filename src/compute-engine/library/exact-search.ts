@@ -17,7 +17,7 @@ import {
 } from '../collection-utils.js';
 import {
   mayBeRounded,
-  readsRecordedParameter,
+  readsRecordedArgument,
 } from '../boxed-expression/constraint-subject.js';
 import {
   exactArgumentSourceOf,
@@ -334,7 +334,7 @@ function memoized(test: () => boolean): () => boolean {
  * `value` and `collection` are the evaluated operands of the call `expression`,
  * at the positions `positions` of its `count` operands. They are read again
  * (`exactOperandUnderN()`) under `.N()`, and in a statement of a user function
- * that reads an approximated argument (`readsRecordedParameter()`).
+ * that reads an approximated argument (`readsRecordedArgument()`).
  *
  * The answer for the approximated operands is kept in three cases:
  *
@@ -371,7 +371,7 @@ export function searchExactly<T>(
     call.numericApproximation !== true &&
     !(
       hasExactSourceEntries(value.engine.context.lexicalScope) &&
-      positions.some((i) => readsRecordedParameter(expression.ops[i]))
+      positions.some((i) => readsRecordedArgument(expression.ops[i]))
     )
   )
     return approximated;

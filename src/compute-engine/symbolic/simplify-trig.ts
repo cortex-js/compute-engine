@@ -15,6 +15,7 @@ import {
 } from '../boxed-expression/trigonometry.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /**
  * Trigonometric simplification rules consolidated from simplify-rules.ts.
@@ -333,7 +334,11 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
   // e^(i·b·π·c) for an integer literal b and a symbolic integer c is
   // (-1)^(b·c), which is 1 for an even b and (-1)^c for an odd one:
   // e^(2πim) = 1 and e^(πim) = (-1)^m.
-  if (op === 'Power' && isFunction(x) && sym(x.op1) === 'ExponentialE') {
+  if (
+    op === 'Power' &&
+    isFunction(x) &&
+    isLibraryConstant(x.op1, 'ExponentialE')
+  ) {
     const turn = integerTurnExponent(x.op2, ce);
     if (turn) {
       return {

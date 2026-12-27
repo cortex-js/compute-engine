@@ -25,7 +25,11 @@ import {
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
-import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  libraryFunction,
+} from '../library-shadowing.js';
 import { asPoleQuotient, laurentData } from './series.js';
 import { differentiate } from './derivative.js';
 import { polynomialExponentialSingularity } from './essential-residue.js';
@@ -49,7 +53,8 @@ const MAX_DEGREE = 64;
 
 function finiteValue(e: Expression): boolean {
   if (!e.isPure || !e.isValid) return false;
-  if (sym(e) === 'ExponentialE' || sym(e) === 'Pi') return true;
+  if (isLibraryConstant(e, 'ExponentialE') || isLibraryConstant(e, 'Pi'))
+    return true;
   if (e.isFinite === true) return true;
   if (!isFunction(e)) return false;
   if (
@@ -59,8 +64,7 @@ function finiteValue(e: Expression): boolean {
   )
     return e.ops.every(finiteValue);
   if (e.operator === 'Power') {
-    if (isSymbol(e.op1) && e.op1.symbol === 'ExponentialE')
-      return finiteValue(e.op2);
+    if (isLibraryConstant(e.op1, 'ExponentialE')) return finiteValue(e.op2);
     if ((integerExponent(e) ?? -1) >= 0) return finiteValue(e.op1);
   }
   if (e.operator === 'Divide') return finiteValue(e.op1) && nonzero(e.op2);
@@ -70,8 +74,9 @@ function finiteValue(e: Expression): boolean {
 }
 
 function nonzero(e: Expression): boolean {
-  if (sym(e) === 'ExponentialE' || sym(e) === 'Pi') return true;
-  if (isFunction(e, 'Power') && sym(e.op1) === 'ExponentialE')
+  if (isLibraryConstant(e, 'ExponentialE') || isLibraryConstant(e, 'Pi'))
+    return true;
+  if (isFunction(e, 'Power') && isLibraryConstant(e.op1, 'ExponentialE'))
     return finiteValue(e.op2);
   if (isFunction(e, 'Multiply')) return e.ops.every(nonzero);
   if (isFunction(e, 'Divide')) return nonzero(e.op1) && nonzero(e.op2);
@@ -358,7 +363,7 @@ function isEntire(e: Expression, variable: string): boolean {
   )
     return e.ops.every((x) => isEntire(x, variable));
   if (e.operator === 'Power') {
-    if (isSymbol(e.op1) && e.op1.symbol === 'ExponentialE')
+    if (isLibraryConstant(e.op1, 'ExponentialE'))
       return isEntire(e.op2, variable);
     return (integerExponent(e) ?? -1) >= 0 && isEntire(e.op1, variable);
   }
@@ -1567,9 +1572,7 @@ function realLineIntegral(
       (f) =>
         isFunction(f, 'Cos') ||
         isFunction(f, 'Sin') ||
-        (isFunction(f, 'Power') &&
-          isSymbol(f.op1) &&
-          f.op1.symbol === 'ExponentialE')
+        (isFunction(f, 'Power') && isLibraryConstant(f.op1, 'ExponentialE'))
     );
     if (oscillatory.length > 1)
       return {

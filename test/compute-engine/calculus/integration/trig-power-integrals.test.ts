@@ -119,7 +119,8 @@ describe('Integrals of powers of sin and cos', () => {
 });
 
 // `isInteger` is true for a symbol of type `integer`, but the exponent has no
-// value to expand with.
+// value to expand with. An integral in a list is computed again when the loop
+// index has its value (CE-4355).
 describe('CE-4359: an integer symbol as the exponent of sin or cos', () => {
   const run = (source: string) =>
     executeEpsil(new ComputeEngine(), source).value;
@@ -127,9 +128,12 @@ describe('CE-4359: an integer symbol as the exponent of sin or cos', () => {
   const programs: [string, string][] = [
     [
       '[integrate(sin(r)^k, r) for k in 1..2]',
-      '[int(sin(r) dr),int(sin(r)^2 dr)]',
+      '[-cos(r),1/2 * r - 1/4 * sin(2r)]',
     ],
-    ['[integrate(cos(r)^k, r) for k in 2..2]', '[int(cos(r)^2 dr)]'],
+    [
+      '[integrate(cos(r)^k, r) for k in 2..2]',
+      '[1/2 * r + 1/4 * sin(2r)]',
+    ],
     [
       '[integrate(sin(r)^k*cos(r), (r,0,1)) for k in 1..3]',
       '[1/2 * sin(1)^2,1/3 * sin(1)^3,1/4 * sin(1)^4]',

@@ -12,7 +12,11 @@ import type { Expression } from '../global-types.js';
  * would make a cycle of imports.
  */
 
-type StoredValue = (ce: object, value: Expression) => Expression;
+type StoredValue = (
+  ce: object,
+  value: Expression,
+  code: Expression | undefined
+) => Expression;
 
 let hook: StoredValue | undefined;
 
@@ -26,8 +30,17 @@ export function setStoredValueHook(f: StoredValue): void {
  * that reads a variable is listed, or keeps the values that its variables
  * hold now, so that a later assignment of the variable does not change it
  * (`assignedValue()` in `library/core.ts`). `value` itself when the hook is
- * not installed.
+ * not installed. The caller then lists the other finite lazy collections of
+ * all the fields or cells with `listedStoredValues()`, which shares one budget
+ * between them.
+ *
+ * `code` is the call of the constructor as written: a part of `value` that was not
+ * evaluated reads the names of the code that makes the call.
  */
-export function storedValue(ce: object, value: Expression): Expression {
-  return hook === undefined ? value : hook(ce, value);
+export function storedValue(
+  ce: object,
+  value: Expression,
+  code: Expression | undefined
+): Expression {
+  return hook === undefined ? value : hook(ce, value, code);
 }

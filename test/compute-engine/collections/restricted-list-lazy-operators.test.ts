@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.ts';
 
 // A restricted collection, `[1,3,5]{0<t}`, is ONE held restriction over the list
 // (user decision 2026-09-25). A collection operator threads it whole: the
@@ -310,5 +311,64 @@ describe('Partition over an absent collection', () => {
         .evaluate()
         .toString()
     ).toBe('"Missing"');
+  });
+});
+
+// The cells of a literal list are there when their condition is false, each
+// with an absent value, so the number of cells does not depend on the
+// condition, also when every cell has the same one.
+describe('the number of cells that all have the same condition (CE-4785)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test('the witness', () => {
+    expect(run('let c = 0\nLength([If(1 < c, c)])')).toBe('1');
+    expect(run('let c = 0\nLength(Solve([x == c, x > 1], x))')).toBe('1');
+    expect(run('Length([If(1 < c, c)])')).toBe('1');
+    expect(run('Length([If(1 < c, c), 3])')).toBe('2');
+    expect(run('IsEmpty([If(1 < c, c)])')).toBe('False');
+    expect(run('Count([If(1 < c, c)])')).toBe('1');
+  });
+
+  const r = (x: unknown) => ['If', ['Less', 0, 't'], x];
+  const CELLS = ['List', r(4), r(5)];
+  const ROWS = ['List', ['List', r(1), r(2)], ['List', r(3), r(4)]];
+
+  test.each([
+    [['Length', CELLS], '2'],
+    [['Length', ROWS], '2'],
+    [['Length', ['List', r(['List', 1, 2]), r(['List', 3])]], '2'],
+    [['Count', CELLS], '2'],
+    [['IsEmpty', CELLS], 'False'],
+  ])('%j does not depend on the condition', async (json, expected) => {
+    for (const t of [undefined, 1, -1]) {
+      const e = engine(t).box(json as never);
+      expect(e.evaluate().toString()).toBe(expected);
+      expect((await e.evaluateAsync()).toString()).toBe(expected);
+    }
+  });
+
+  test('a restricted list stays absent as a whole', () => {
+    const e = ['Length', r(['List', 4, 5])] as never;
+    expect(engine().box(e).evaluate().toString()).toBe(
+      'If(0 < t, 2, "Missing")'
+    );
+    expect(engine(-1).box(e).evaluate().toString()).toBe('"Missing"');
+  });
+
+  // An operator that reads the cells cannot answer before the condition is
+  // decided, so the condition stays outside of the list.
+  test.each([
+    [['Count', CELLS, 4], '1'],
+    [['IndexOf', ['Reverse', CELLS], 4], '2'],
+    [['Count', ['Take', CELLS, 2], 4], '1'],
+    [['IndexOf', ['ListFrom', CELLS, 9], 4], '1'],
+    [['ReplaceAt', ['List', 10, 20], ['List', r(1)], 7], '[7,20]'],
+  ])('%j follows a later value', (json, expected) => {
+    const ce = engine();
+    const held = ce.box(json as never).evaluate();
+    expect(held.operator).toBe('If');
+    ce.assign('t', 1);
+    expect(held.evaluate().toString()).toBe(expected);
   });
 });

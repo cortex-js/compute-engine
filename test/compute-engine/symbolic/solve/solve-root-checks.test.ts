@@ -606,3 +606,200 @@ describe('Solve of an equation with a coefficient that is zero for each paramete
     ).toBeNull();
   });
 });
+
+describe('CE-4605: an equation that reads a constant with a random value', () => {
+  // The value of `c` is the expression `2 + Random(…)`: each read of `c` is
+  // another number, so the evaluation of the equation at a candidate does not
+  // show whether the candidate is a root.
+  const withConstant = (domain?: (string | number)[]) => {
+    const engine = new ComputeEngine();
+    const value = engine.box([
+      'Add',
+      2,
+      domain ? ['Random', domain as any] : ['Random'],
+    ]);
+    engine.declare('c', { value, isConstant: true });
+    return engine;
+  };
+
+  test('the witnesses of the issue', () => {
+    const ce = withConstant();
+    expect(ce.parse('x + c = 9').solve('x')).toBeNull();
+    const power = ce
+      .box(['Solve', ['Equal', ['Power', 'x', 'c'], 9], 'x'])
+      .evaluate();
+    expect(power.toString()).toBe('Solve(x^c == 9, x)');
+  });
+
+  // With an integer draw, two reads are equal by chance: the answer must not
+  // depend on the draws.
+  test.each([[undefined], [['Range', 1, 2]]])(
+    'the answer does not depend on the draws of Random(%j)',
+    (domain) => {
+      const ce = withConstant(domain);
+      for (let i = 0; i < 10; i++) {
+        for (const s of [
+          'x + c = 9',
+          'x^5 + x = c',
+          'x + c = x + 3',
+          'x^2 = c',
+          'x^3 = c',
+          '(x - 1)(x - c) = 0',
+          'x = 3 = c',
+          '(c - 3)x = 1',
+          'e^x = c - 3',
+          '\\sqrt{x} = c - 4',
+        ])
+          expect(ce.parse(s).solve('x')).toBeNull();
+        for (const s of ['|x| = x + c - 3', '\\sqrt{x + c} + \\sqrt{x} = 3'])
+          expect(ce.box(['Solve', ce.parse(s), 'x']).evaluate().operator).toBe(
+            'Solve'
+          );
+        expect(
+          ce.box(['Or', ce.parse('x = 1'), ce.parse('x = c')]).solve('x')
+        ).toBeNull();
+      }
+    }
+  );
+
+  test.each([
+    ['Equal', 'RealNumbers'],
+    ['Equal', ['Range', 1, 10]],
+    ['Equal', ['Set', 5, 6]],
+    ['Greater', ['Range', 1, 10]],
+  ])('`Solve` of a relation `%s` over the domain %j', (relation, domain) => {
+    const ce = withConstant(['Range', 1, 2]);
+    for (let i = 0; i < 10; i++) {
+      const result = ce
+        .box([
+          'Solve',
+          [relation, ['Add', 'x', 'c'], 9],
+          ['Element', 'x', domain as any],
+        ])
+        .evaluate();
+      expect(result.operator).toBe('Solve');
+    }
+  });
+
+  // The operator hides the value of the constant: it is not read.
+  test('`Solve` gives the roots with the name of the constant', () => {
+    const ce = withConstant(['Range', 1, 2]);
+    const roots = ce.box(['Solve', ce.parse('x^2 = c'), 'x']).evaluate();
+    expect(roots.toString()).toBe('[sqrt(c),-sqrt(c)]');
+  });
+
+  test('`Solve` with a domain: a root or a condition that draws', () => {
+    const ce = withConstant(['Range', 1, 2]);
+    const domain = (equation: string, ...condition: any[]) =>
+      ce
+        .box([
+          'Solve',
+          ce.parse(equation),
+          ['Element', 'x', 'RealNumbers', ...condition],
+        ])
+        .evaluate().operator;
+    for (let i = 0; i < 10; i++) {
+      expect(domain('x^2 = c - 4')).toBe('Solve');
+      expect(domain('x^2 = 4', ['Greater', 'x', ['Subtract', 'c', 2]])).toBe(
+        'Solve'
+      );
+    }
+  });
+
+  test('`Solve` over a grid of two unknowns', () => {
+    const range = ['Range', 0, 3] as any;
+    const result = withConstant(['Range', 1, 2])
+      .box([
+        'Solve',
+        ['Equal', ['Add', 'x', 'y'], 'c'],
+        ['Element', 'x', range],
+        ['Element', 'y', range],
+      ])
+      .evaluate();
+    expect(result.operator).toBe('Solve');
+  });
+
+  test('a draw in the equation, or in the value of a variable', () => {
+    const engine = new ComputeEngine();
+    engine.declare('p', { value: engine.box(['Random']) });
+    expect(
+      engine.box(['Equal', ['Add', 'x', ['Random']], 9]).solve('x')
+    ).toBeNull();
+    expect(engine.parse('x + p = 9').solve('x')).toBeNull();
+    // `Solve` keeps the name of a variable, and does not read its value.
+    expect(
+      engine
+        .box(['Solve', engine.parse('x + p = 9'), 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('[9 - p]');
+  });
+
+  test('the value of the unknown is not read', () => {
+    const engine = new ComputeEngine();
+    engine.declare('x', { value: engine.box(['Random']) });
+    const equation = engine.parse('x^2 = 4');
+    expect(equation.solve('x')?.map(String)).toEqual(['2', '-2']);
+    const solve = (unknown: any) =>
+      engine.box(['Solve', equation, unknown]).evaluate().toString();
+    expect(solve('x')).toBe('[2,-2]');
+    expect(solve(['Element', 'x', 'RealNumbers'])).toBe('[2,-2]');
+    expect(solve(['Element', 'x', ['Range', 0, 5]])).toBe('[2]');
+  });
+
+  test('a coefficient, a condition or the size of a domain that draws', () => {
+    const engine = new ComputeEngine();
+    engine.declare('c', {
+      value: engine.box(['Random', ['Range', 1, 2]]),
+      isConstant: true,
+    });
+    const solve = (equation: any, unknown: any = 'x') =>
+      engine.box(['Solve', equation, unknown]).evaluate().operator;
+    for (let i = 0; i < 10; i++) {
+      expect(solve(engine.parse('c\\sqrt{x + 3} + \\sqrt{x} = 3'))).toBe(
+        'Solve'
+      );
+      expect(solve(['Set', ['Equal', 'x', 2], ['Greater', 'x', 'c']])).toBe(
+        'Solve'
+      );
+      const range = ['Range', 1, ['Subtract', 'c', 1], 1];
+      expect(solve(engine.parse('x^2 = 1'), ['Element', 'x', range])).toBe(
+        'Solve'
+      );
+    }
+  });
+
+  test('an equation without a draw has the same roots as before', () => {
+    const engine = new ComputeEngine();
+    engine.declare('c', { value: 3, isConstant: true });
+    engine.declare('h', 'function');
+    const roots = (s: string) => engine.parse(s).solve('x')?.map(String);
+    expect(roots('x + c = 9')).toEqual(['6']);
+    // The effects of a function with no body are not known.
+    expect(roots('x + h(2) = 9')).toEqual(['9 - h(2)']);
+    // A function that prints gives the same value at each call.
+    engine.declare('printed', {
+      signature: '(number) console -> number',
+      evaluate: ([a]) => a.mul(2),
+    });
+    expect(
+      engine
+        .box(['Equal', ['Add', 'x', ['printed', 2]], 9])
+        .solve('x')
+        ?.map(String)
+    ).toEqual(['5']);
+  });
+
+  test('a domain with no element has no solution', () => {
+    expect(
+      withConstant()
+        .box([
+          'Solve',
+          ['Equal', ['Add', 'x', 'c'], 9],
+          ['Element', 'x', ['List']],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('[]');
+  });
+});

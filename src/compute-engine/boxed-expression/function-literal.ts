@@ -32,6 +32,10 @@ import {
 import { mapTuplePatternPlaces, tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
+import {
+  functionValueTemplateOf,
+  registerFunctionValueScope,
+} from './ambient-chain.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { retiredBindingScope } from './forward-call-reference.js';
 
@@ -418,6 +422,51 @@ export function isFunctionLiteralParameter(def: object | undefined): boolean {
     (def as FunctionLiteralParameter | undefined)?._functionLiteralParameter ===
     true
   );
+}
+
+/** The body scope of each function value made by `asLocalFunction()`, with the
+ * value it was made from. The scope stays when a copy of the function is
+ * made. */
+const LOCAL_FUNCTIONS = new WeakMap<Scope, Expression>();
+
+/**
+ * A copy of the function value `literal`, the value of a local that the call
+ * in progress declares and that was made in that call. In a calculus operator, a
+ * name in its body that is the variable of the operator is that variable.
+ *
+ * A copy, because the same function can also be an argument, whose names are
+ * names of the caller (`docs/SCOPING-MODEL.md`, "The arguments of a call").
+ */
+export function asLocalFunction(literal: Expression): Expression {
+  if (!isFunction(literal, 'Function')) return literal;
+  const block = literal.op1;
+  const scope = block.localScope;
+  const template = scope && functionValueTemplateOf(scope);
+  if (!isFunction(block) || !template || LOCAL_FUNCTIONS.has(scope))
+    return literal;
+  const bodyScope: Scope = { ...scope };
+  registerFunctionValueScope(bodyScope, template);
+  LOCAL_FUNCTIONS.set(bodyScope, literal);
+  const body = literal.engine._fn(block.operator, block.ops, {
+    canonical: block.isCanonical,
+    scope: bodyScope,
+    metadata: { sourceOffsets: block.sourceOffsets },
+  });
+  return literal.engine._fn('Function', [body, ...literal.ops.slice(1)], {
+    canonical: literal.isCanonical,
+    metadata: { sourceOffsets: literal.sourceOffsets },
+  });
+}
+
+/** The function value that `asLocalFunction()` made `literal` from, or
+ * `undefined`. */
+export function localFunctionSource(
+  literal: Expression
+): Expression | undefined {
+  const scope = isFunction(literal, 'Function')
+    ? literal.op1.localScope
+    : undefined;
+  return scope && LOCAL_FUNCTIONS.get(scope);
 }
 
 /**

@@ -8,11 +8,14 @@ import {
   deferFormula,
   formulaBinder,
   formulaNameRequest,
+  formulaParameters,
   formulaSpecs,
   formulaVariableNames as formulaOperatorVariables,
   hasQuotationRequests,
+  holdsFunction,
   isFormulaClause,
   isFormulaHead,
+  isMeaning,
   isSolverHead,
   pendingFormula,
   solverDomain,
@@ -21,6 +24,8 @@ import {
   writesOwnVariable,
 } from '../boxed-expression/quotation.js';
 import { isVariableRequest } from '../boxed-expression/operand-evaluation.js';
+import { freeNameHomeScope } from '../binding-unit.js';
+import { sameSyntactic } from '../boxed-expression/compare.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
@@ -76,6 +81,11 @@ import {
   inlineLambdaApplications,
   holdsLiteralReadingTwice,
   namesReadByCalledFunctions,
+  namesReadThroughValues as namesReadByFunction,
+  rebuildCall,
+  formulaLiteralApart,
+  leavingParameters,
+  namesInUse,
   userFunctionLiteral,
   valueDefinitionOfOccurrence,
   withValueShield,
@@ -88,6 +98,7 @@ import {
   callsImpureHostOperator,
   holdsComputedName,
   formulaSymbols,
+  withAppliedBodiesReadingVariables,
   withDecidedJuxtapositions,
 } from '../boxed-expression/utils.js';
 import {
@@ -137,6 +148,7 @@ import { continuousDistributionClosedForms } from './distributions.js';
 import {
   implicitVariableCandidatesAsWritten,
   isFunctionSymbolName,
+  isOpaqueConstant,
   loneSymbolFormula,
   noteImplicitLiteral,
   isWrittenOperand,
@@ -162,12 +174,15 @@ import {
   boundVariableNamesInOperand,
   calledParameterValue,
   callableBindingInContext,
+  hasReplacedVariables,
   replacedProgramConstant,
   withBorrowedBinding,
+  isBinderVariable,
   markBinderVariable,
   ownBindingRewriteCount,
   parameterActivation,
   parameterActivationValue,
+  readsActivation,
   readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
@@ -197,6 +212,7 @@ import {
   inFormulaCaller,
   isEnclosingCoefficient,
   valueIsHidden,
+  withVisibleValues,
 } from '../boxed-expression/hidden-values.js';
 import { inScopeContext } from '../boxed-expression/lazy-view-context.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
@@ -209,13 +225,14 @@ import {
   applicable,
   applicableN1,
   atPoint,
+  renamedApartFromCalls,
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
   functionWithReachableNames,
   isApplicableDef,
-  holdsFunction,
   renameBinderCapturingValues,
+  withKeptActivationValues,
   withWrittenScope,
   valueBinderNames,
 } from '../function-utils.js';
@@ -392,6 +409,7 @@ import { accurateLimit } from './accurate-limit.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
   asWrittenList,
+  isLongList,
   listElements,
   mapsOperand,
   listLengthError,
@@ -399,6 +417,7 @@ import {
   readsGlobalList,
   readsParameterList,
   rebuildWithBinding,
+  splitLongLists,
   withParameterLists,
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
@@ -410,6 +429,7 @@ import {
 } from '../boxed-expression/integration-variables.js';
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
+  isLibraryConstant,
   isLibraryOperator,
   libraryNameHiddenInContext,
   libraryNamesShadowedIn,
@@ -537,6 +557,8 @@ function rebindEscapingBinderResult(
     return isFunctionLiteralParameter(def) && def?.value !== undefined;
   });
   let safeToFold = true;
+  // The free names of the values that a binding around the node also has.
+  const captured = new Set<string>();
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
     if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
       return s;
@@ -554,25 +576,26 @@ function rebindEscapingBinderResult(
       }
     }
     if (value === undefined) return s;
-    if (
-      value.freeVariables.some(
-        (name) =>
-          !point ||
-          binderBindingOf(ce, name, expression?.localScope?.parent) !==
-            undefined
+    for (const name of value.freeVariables)
+      if (!point) safeToFold = false;
+      else if (
+        binderBindingOf(ce, name, expression?.localScope?.parent) !== undefined
       )
-    )
-      safeToFold = false;
+        captured.add(name);
     return value;
   });
   // The result was folded before the values were put in it: `2x` at `3.5`
   // is `2 · 3.5`. It is folded again, with the numeric request of the
-  // handler, when no free name can be captured by the call frame.
+  // handler. A free name of a value that the call frame also binds is hidden, so
+  // that the fold does not read the variable of the frame: `4t + 4` at `t + 1` is
+  // `4t + 8`.
   // A point can include a symbolic coordinate and still broadcast.
   // A series keeps its `BigO` remainder through this fold:
   // `Series(sin x, x, 0, 3)` at `0.5` is `0.479… + BigO(0.03125)`.
   return inlined !== rebound && safeToFold
-    ? inlined.evaluate({ numericApproximation })
+    ? withValueShield(ce, captured, () =>
+        inlined.evaluate({ numericApproximation })
+      )
     : inlined;
 }
 
@@ -607,15 +630,51 @@ function endedCallVariableValue(
  * The value of a `D`, a `Series` or an indefinite integral is a function of
  * its variable, so it gets the written name back.
  *
+ * The variable of a definite integral is renamed too when a list that its
+ * integrand reads holds its name (`capturingListReader()`).
+ *
  * The body of a function called by its own name is read by name instead
  * (`docs/SCOPING-MODEL.md`): with `g := a ↦ a·x²`, `D(g(2), x)` is `4x`.
  */
 function apartFromCallees(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
 ): NonNullable<EvaluateHandlerOptions['inherited']> {
-  return (ops, options) => {
+  const separate: typeof evaluate = (ops, options) => {
+    const outer = runningOperators;
+    runningOperators = { ce: options.engine, ops, outer };
+    try {
+      return separateHere(ops, options);
+    } finally {
+      runningOperators = outer;
+    }
+  };
+  const separateHere: typeof evaluate = (ops, options) => {
     const { engine: ce, expression, numericApproximation } = options;
-    const renamed = expression && renamedApartFromCallees(ce, expression, ops);
+    const apart =
+      expression && withParametersApart(ce, expression.operator, ops);
+    if (apart === null) return undefined;
+    if (expression && apart) {
+      const node = ce._fn(expression.operator, apart, {
+        scope: expression.localScope,
+      });
+      const value = separate(apart, { ...options, expression: node });
+      return value === node ? undefined : value;
+    }
+    const hidden = expression && hiddenParameters(ce, expression.operator, ops);
+    if (hidden === null) return undefined;
+    if (expression && hidden) {
+      const node = ce._fn(expression.operator, hidden.ops, {
+        scope: expression.localScope,
+      });
+      const value = separate(hidden.ops, { ...options, expression: node });
+      return value === undefined || value === node
+        ? undefined
+        : hidden.restore(value);
+    }
+    const renamed =
+      expression &&
+      renamedApartFromCallees(ce, expression, ops, numericApproximation);
+    if (renamed === null) return undefined;
     if (!expression || !renamed) return evaluate(ops, options);
     const value = renamed.evaluate({ numericApproximation });
     const written = [...(pointVariableNames(expression) ?? [])];
@@ -634,6 +693,270 @@ function apartFromCallees(
       expression
     );
   };
+  return separate;
+}
+
+/**
+ * The operands `ops` of the calculus operator `operator`, with a name that has no
+ * meaning in the current scopes for each parameter of the function literal written
+ * as the formula that has one, and `restore`, which gives the written names back to
+ * the value of the operator, as free names.
+ *
+ * The value of `D(t => t*j, j)` is `t`, with no literal around it, and the symbolic
+ * rules make that `t` by its name: in `g(t) = D(t => t*j, j)`, it would be the
+ * parameter of `g`. The rules also read its type, so the name is hidden before the
+ * evaluation: with `g(t: real<0..10>) = D(t => abs(t)*j, j)`, the value is `|t|`.
+ *
+ * `undefined` when no parameter has a meaning, and `null` when one cannot get
+ * another name.
+ */
+function hiddenParameters(
+  ce: ComputeEngine,
+  operator: string,
+  ops: readonly Expression[]
+):
+  | { ops: readonly Expression[]; restore: (value: Expression) => Expression }
+  | null
+  | undefined {
+  const written = [...(leavingParameters(operator, ops)?.parameters ?? [])];
+  const homes = new Map<string, Scope>();
+  for (const name of written) {
+    const home = scopeAboveMeanings(ce, name);
+    if (home) homes.set(name, home);
+  }
+  if (homes.size === 0) return undefined;
+  const literal = formulaLiteralApart(
+    operator,
+    ops,
+    () => homes.keys(),
+    () => namesAroundOperators(ce, ops)
+  );
+  if (!literal) return null;
+  const renamed = [literal, ...ops.slice(1)];
+  const fresh = [...(leavingParameters(operator, renamed)?.parameters ?? [])];
+  const names = new Map(fresh.map((name, i) => [name, written[i]]));
+  return {
+    ops: renamed,
+    restore: (value) => {
+      // An operator with no closed form keeps the literal as written.
+      if (isFunction(value, operator) && sameSyntactic(value.op1, literal))
+        return rebuildCall(value, [ops[0], ...value.ops.slice(1)]);
+      const writtenName = (id: string, shadowed?: ReadonlySet<string>) => {
+        const name = names.get(id);
+        const home = name !== undefined ? homes.get(name) : undefined;
+        return name === undefined ||
+          home === undefined ||
+          shadowed?.has(id) ||
+          shadowed?.has(name)
+          ? undefined
+          : { name, home };
+      };
+      return rewriteWithBinders(
+        value,
+        (s, shadowed) => {
+          const free = writtenName(s.symbol, shadowed);
+          return free ? ce._moduleSymbol(free.name, free.home) : s;
+        },
+        undefined,
+        false,
+        undefined,
+        // The literal can call its parameter: `D(t => t(2)*j, j)`.
+        (app, args, shadowed) => {
+          const free = writtenName(app.operator, shadowed);
+          if (!free) return undefined;
+          // The home can bind the name to a variable that has no value yet.
+          return (
+            ce._moduleCall(free.name, args, free.home) ??
+            ce._inScope(free.home, () => ce.function(free.name, [...args]))
+          );
+        }
+      );
+    },
+  };
+}
+
+/**
+ * The home scope of a free name `name` that must not denote what `name` is in the
+ * current scopes: the scope above the outermost one where `name` is a parameter, a
+ * local, an index, a function or a variable with a value. `undefined` when there is
+ * none, and `null` when the library defines the name too, so that no scope is above
+ * its meanings, or when the name is a library constant.
+ */
+function scopeAboveMeanings(
+  ce: ComputeEngine,
+  name: string
+): Scope | null | undefined {
+  let home: Scope | undefined;
+  let scope = ce.context.lexicalScope;
+  while (scope.parent) {
+    const def = scope.bindings.get(name);
+    if (def && (isMeaning(def) || readsActivation(def))) home = scope.parent;
+    scope = scope.parent;
+  }
+  const library = scope.bindings.get(name);
+  // Boxing reads the name of a library constant as the constant.
+  if (home === undefined) return isValueDef(library) ? null : undefined;
+  return library ? null : freeNameHomeScope(home);
+}
+
+/**
+ * The operands of the calculus operators that are being evaluated, innermost
+ * first. An operator in the body of a function that the formula of another one
+ * calls is evaluated without the binders around the call: with
+ * `q() = D(t => h(j)*t, j)`, the new name of `t` in `D(sum(q(), (t_1, 1, 3)), j)`
+ * must not be the index `t_1`.
+ */
+type RunningOperators = {
+  ce: ComputeEngine;
+  ops: readonly Expression[];
+  outer: RunningOperators | undefined;
+};
+let runningOperators: RunningOperators | undefined;
+
+/**
+ * The operands `ops` of the calculus operator `operator`, with another name for
+ * each parameter of the function literal written as its formula, or as the formula
+ * of an operator nested in it, that has the name of a symbol of a function called
+ * in the literal (`formulaLiteralApart()`). The function can be the value of a
+ * parameter of the running call. A parameter of a nested literal gets another name
+ * too when a binder around it in the formula binds its name: with the same name, the
+ * value of the inner operator of `D(t => D(t => t*j^2, j)*t, j)` would read the
+ * parameter of the outer literal.
+ *
+ * The literals of the nested operators are renamed here, before one of them is
+ * evaluated, because the binders around it are known here: the value of the inner
+ * operator of `D(sum(D(t => h(j)*t, j), (t_1, 1, 3)), j)` holds the parameter, and
+ * its new name must not be the index `t_1`.
+ *
+ * `undefined` when no parameter needs another name, and `null` when one cannot
+ * get it: the operator then stays unevaluated.
+ */
+function withParametersApart(
+  ce: ComputeEngine,
+  operator: string,
+  ops: readonly Expression[]
+): readonly Expression[] | null | undefined {
+  if (!ops[0]) return undefined;
+  const rootHasParameters = formulaParameters(operator, ops).size > 0;
+  if (!rootHasParameters && !holdsLiteralParameters(ops[0])) return undefined;
+  const valuesIn = (expr: Expression) => namesOfCalledParameters(ce, expr);
+  let names: ReadonlySet<string> | undefined;
+  const around = () => (names ??= namesAroundOperators(ce, ops));
+  const apart = (
+    head: string,
+    operands: readonly Expression[],
+    binders: ReadonlySet<string> = NO_NAMES
+  ) =>
+    formulaLiteralApart(
+      head,
+      operands,
+      (literal) => [
+        ...valuesIn(literal),
+        ...binders,
+        // The value cannot hold a free name that the library defines.
+        ...[...formulaParameters(head, operands)].filter(
+          (name) => scopeAboveMeanings(ce, name) === null
+        ),
+      ],
+      around
+    );
+  let refused = false;
+  let formula = rewriteWithBinders(
+    ops[0],
+    (s) => s,
+    formulaOperatorVariables(operator, ops),
+    false,
+    undefined,
+    undefined,
+    (node, binders) => {
+      if (!isFormulaOperator(node) || !isFunction(node)) return undefined;
+      const literal = apart(node.operator, node.ops, binders);
+      if (literal === null) refused = true;
+      return literal
+        ? rebuildCall(node, [literal, ...node.ops.slice(1)])
+        : undefined;
+    }
+  );
+  if (refused) return null;
+  const literal = apart(operator, [formula, ...ops.slice(1)]);
+  if (literal === null) return null;
+  formula = literal ?? formula;
+  return formula === ops[0] ? undefined : [formula, ...ops.slice(1)];
+}
+
+/** The names bound or read in the operands `ops` of a calculus operator and in those
+ * of the operators around it (`runningOperators`). */
+function namesAroundOperators(
+  ce: ComputeEngine,
+  ops: readonly Expression[]
+): ReadonlySet<string> {
+  const operands = [...ops];
+  // A host function that one engine calls can evaluate in another one.
+  for (let r = runningOperators; r; r = r.outer)
+    if (r.ce === ce) operands.push(...r.ops);
+  const names = namesInUse(operands);
+  for (const op of operands)
+    for (const name of namesOfCalledParameters(ce, op)) names.add(name);
+  return names;
+}
+
+/** The names that the functions read that `expr` calls through a parameter of the
+ * running call. */
+function namesOfCalledParameters(
+  ce: ComputeEngine,
+  expr: Expression
+): ReadonlySet<string> {
+  return namesOfValuesIn(
+    expr,
+    () => undefined,
+    (app) => functionParameterValue(ce, app)
+  );
+}
+
+/** Whether `expr` holds a calculus operator whose formula is a function literal
+ * with a parameter that is not a variable of the operator. */
+function holdsLiteralParameters(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (!isFunction(e) || seen.has(e) || e._numericStore !== undefined)
+      return false;
+    seen.add(e);
+    return (
+      (isFormulaOperator(e) && formulaParameters(e.operator, e.ops).size > 0) ||
+      e.ops.some(visit)
+    );
+  };
+  return visit(expr);
+}
+
+/** The names that the values read which a rewrite puts in `expr`: `valueAt` gives
+ * the value of a symbol, and `callValueAt` the function that takes the place of
+ * the operator of a call. */
+function namesOfValuesIn(
+  expr: Expression,
+  valueAt: FormulaValueAt,
+  callValueAt?: (app: Expression) => Expression | undefined
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const add = (value: Expression | undefined): void => {
+    if (value !== undefined)
+      for (const name of namesReadByFunction(value)) names.add(name);
+  };
+  rewriteWithBinders(
+    expr,
+    (s, shadowed) => {
+      if (!shadowed?.has(s.symbol)) add(valueAt(s));
+      return s;
+    },
+    undefined,
+    false,
+    undefined,
+    (app, _ops, shadowed) => {
+      if (!shadowed?.has(app.operator)) add(callValueAt?.(app));
+      return undefined;
+    }
+  );
+  return names;
 }
 
 /**
@@ -761,13 +1084,16 @@ function holdsHiddenLibraryDerivative(expr: Expression): boolean {
 }
 
 /** The calculus node `expression` on the operands `ops` with its variable
- * renamed, or `undefined` when no function that a parameter holds has a free
- * symbol of that name (`apartFromCallees()`). */
+ * renamed, or `undefined` when no function that a parameter holds, and no list
+ * that the integrand of a definite integral reads, has a free symbol of that
+ * name (`apartFromCallees()`). `null` when a list has one and the variable cannot
+ * be renamed: the node then stays unevaluated. */
 function renamedApartFromCallees(
   ce: ComputeEngine,
   expression: Expression,
-  ops: readonly Expression[]
-): Expression | undefined {
+  ops: readonly Expression[],
+  numericApproximation: boolean | undefined
+): Expression | null | undefined {
   const apart = (node: Expression) =>
     renameBinderCapturingValues(
       node,
@@ -777,13 +1103,228 @@ function renamedApartFromCallees(
       node.operator === 'Integrate'
     );
   // The function literal of a limit binds its variable.
-  if (expression.operator === 'Limit') {
-    const formula = ops[0] && apart(ops[0]);
-    return formula && ce._fn('Limit', [formula, ...ops.slice(1)]);
-  }
-  return apart(
-    ce._fn(expression.operator, [...ops], { scope: expression.localScope })
+  const limitApart = (limit: readonly Expression[]) => {
+    const formula = limit[0] && apart(limit[0]);
+    return formula && ce._fn('Limit', [formula, ...limit.slice(1)]);
+  };
+  // An operator nested in the formula applies the same function, and is evaluated
+  // where the call is already replaced by its value: the variable of the `D` of
+  // `limit(D(u*f(t), u), t, 2)` gets another name here.
+  const nested = nestedApartFromCallees(ce, ops[0], (inner) =>
+    inner.operator === 'Limit' && isFunction(inner)
+      ? limitApart(inner.ops)
+      : apart(inner)
   );
+  const separated = nested !== undefined;
+  if (nested) ops = [nested, ...ops.slice(1)];
+  if (expression.operator === 'Limit')
+    return (
+      limitApart(ops) ?? (separated ? ce._fn('Limit', [...ops]) : undefined)
+    );
+  const node = ce._fn(expression.operator, [...ops], {
+    scope: expression.localScope,
+  });
+  const separate = apart(node);
+  const renamed = renamedApartFromLists(
+    ce,
+    separate ?? node,
+    numericApproximation
+  );
+  if (renamed === null) return null;
+  const outer = renamed ?? separate ?? (separated ? node : undefined);
+  if (!numericApproximation || !isDefiniteIntegral(node)) return outer;
+  const inLists = nestedApartFromLists(ce, outer ?? node, numericApproximation);
+  return inLists === undefined ? outer : inLists;
+}
+
+/**
+ * The formula `formula` of a calculus operator with `apart` applied to each
+ * calculus operator in it (`renamedApartFromCalls()`), or `undefined` when
+ * `apart` renames nothing.
+ */
+function nestedApartFromCallees(
+  ce: ComputeEngine,
+  formula: Expression | undefined,
+  apart: (node: Expression) => Expression | undefined
+): Expression | undefined {
+  if (!formula?.has([...FORMULA_OPERATORS])) return undefined;
+  const result = rewriteWithBinders(
+    formula,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node, shadowed) =>
+      isFormulaOperator(node)
+        ? renamedApartFromCalls(
+            node,
+            shadowed,
+            (s) => parameterActivationValue(ce, s),
+            (app) => functionParameterValue(ce, app),
+            apart
+          )
+        : undefined
+  );
+  return result === formula ? undefined : result;
+}
+
+/**
+ * The definite integral `node` with its variables renamed, or `undefined` when
+ * no list that a name of its integrand holds (`capturingListReader()`) has a
+ * free symbol with the name of a variable. `null` when there is such a list and
+ * the variable cannot be renamed. `shadowed` holds the names bound around
+ * `node`.
+ *
+ * Two parts of the integrand read the variable by name, and are written out
+ * before the rename:
+ *
+ * - the body of a called function: with `g(t) = t*x` and `const c = [x, 1]`, the
+ *   integrand `g(x)*c` is `x_1^2*c` in the variable `x_1`;
+ * - a list that is the whole formula of a calculus operator: with
+ *   `const c = [x^2, 1]`, `c*D(c, x)` is `c*D([x_1^2, 1], x_1)`.
+ */
+function renamedApartFromLists(
+  ce: ComputeEngine,
+  node: Expression,
+  numericApproximation: boolean | undefined,
+  shadowed?: ReadonlySet<string>
+): Expression | null | undefined {
+  if (!isDefiniteIntegral(node) || singleNameOf(node.op1)) return undefined;
+  // The integration hides the values of its variables by name, also in the
+  // lists that it reads. A list is read here in the same way: with `x := 3`, the
+  // list of `const c = [x, 1]` holds `x`.
+  const variables = integrationVariableNames(node.ops);
+  const hidden = <T>(fn: () => T): T => withValueShield(ce, variables, fn);
+  const listAt = capturingListReader(ce, numericApproximation);
+  const apart = (e: Expression) =>
+    hidden(() =>
+      renameBinderCapturingValues(e, shadowed, listAt, undefined, true)
+    );
+  const limits = node.ops.slice(1);
+  const written = limits.flatMap((l) => limitName(l) ?? []);
+  const rename = (integral: Expression): Expression | undefined => {
+    const renamed = apart(integral);
+    // A limit that names no variable takes a parameter of the integrand, which
+    // only the literal binds.
+    const e = renamed ?? integral;
+    if (written.length === limits.length || !isFunction(e)) return renamed;
+    const literal = isFunction(e.op1, 'Function') ? apart(e.op1) : undefined;
+    if (!isFunction(literal)) return renamed;
+    // A parameter that a limit names is renamed with the limit only.
+    const parameters = new Set(boundVariableNames(literal));
+    const named = e.ops.slice(1).flatMap((l) => limitName(l) ?? []);
+    if (named.some((v) => !parameters.has(v))) return renamed;
+    return ce.function('Integrate', [literal, ...e.ops.slice(1)]);
+  };
+  const withIntegrand = (integrand: Expression): Expression => {
+    const parameters = isFunction(node.op1, 'Function')
+      ? node.op1.ops.slice(1)
+      : [];
+    return ce.function('Integrate', [
+      parameters.length > 0
+        ? ce.function('Function', [integrand, ...parameters])
+        : integrand,
+      ...limits,
+    ]);
+  };
+
+  // The rename refuses an operator whose formula is a name, so the lists are
+  // written first.
+  let integrand = liftIntegrand(node.op1);
+  const formulas = hidden(() => withListsAsFormulas(ce, integrand, listAt));
+  const renamed = rename(
+    formulas === integrand ? node : withIntegrand(formulas)
+  );
+  if (renamed === undefined) return undefined;
+  integrand = formulas;
+  const names = formulaVariableNames(node.op1, integrand, written);
+  const read = namesReadByCalledFunctions(integrand);
+  if (!names.some((name) => read.has(name))) return renamed;
+  if (holdsLiteralReadingTwice(integrand, names)) return null;
+  // A coefficient that is written in the integrand keeps its name, and the
+  // called body reads its value (`withCoefficientsApart()`).
+  const inlined = withValueShield(
+    ce,
+    formulaSymbols(integrand),
+    () => expandFormulaCalls(formulas, names),
+    'formula'
+  );
+  if (!inlined) return null;
+  if (numericApproximation && readsNamesOfTwoBindings(inlined, names))
+    return null;
+  return rename(withIntegrand(inlined)) ?? null;
+}
+
+/** `node` with the variables of each definite integral below it renamed
+ * (`renamedApartFromLists()`), `undefined` when there is nothing to rename, and
+ * `null` when a variable cannot be renamed.
+ * `N()` integrates over the nested integrals by quadrature, and reads the lists
+ * by name. */
+function nestedApartFromLists(
+  ce: ComputeEngine,
+  node: Expression,
+  numericApproximation: boolean | undefined
+): Expression | null | undefined {
+  if (!isFunction(node) || !node.ops.some((op) => op.has('Integrate')))
+    return undefined;
+  let refused = false;
+  const renamed = rewriteWithBinders(
+    node,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (e, shadowed) => {
+      if (e === node) return undefined;
+      const inner = renamedApartFromLists(
+        ce,
+        e,
+        numericApproximation,
+        shadowed
+      );
+      if (inner === null) refused = true;
+      return inner ?? undefined;
+    }
+  );
+  if (refused) return null;
+  return renamed === node ? undefined : renamed;
+}
+
+/** The name of the variable of the limit `l`, or `undefined` when it names
+ * none. */
+function limitName(l: Expression): string | undefined {
+  const name = isFunction(l) ? sym(l.op1) : undefined;
+  return name === 'Nothing' ? undefined : name;
+}
+
+/**
+ * The reader of the lists that a definite integral puts in its integrand in
+ * place of a name: the constant lists (`withConstantLists()`) and, under `N()`,
+ * the list or the tuple that a constant or a variable holds. A free symbol of such a list is the one of the program: with
+ * `const c = [x, 1]`, the integrand `(x − c)⁻²` is `[(x_1 − x)⁻², (x_1 − 1)⁻²]`
+ * in the variable `x_1`.
+ *
+ * The argument of a parameter is not read: it is a part of the formula, and its
+ * symbols can be the variable (`docs/SCOPING-MODEL.md`).
+ */
+function capturingListReader(
+  ce: ComputeEngine,
+  numericApproximation: boolean | undefined
+): (s: Expression & { symbol: string }) => Expression | undefined {
+  const constantListOf = constantListReader(ce);
+  return (s) => {
+    const constant = constantListOf(s);
+    if (constant !== undefined || !numericApproximation) return constant;
+    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    if (!def || def._hasValueProvider || isFunctionLiteralParameter(def))
+      return undefined;
+    const value = def.value;
+    return isFunction(value, 'List') || isFunction(value, 'Tuple')
+      ? value
+      : undefined;
+  };
 }
 
 /** The point and order are values in the caller. Read them in order
@@ -1143,6 +1684,32 @@ function writtenLimits(
   });
 }
 
+/** The operators that the differentiation of a formula evaluates before it takes
+ * the derivative of their value. */
+const NESTED_FORMULA_HEADS: string[] = [
+  'D',
+  'EvaluateAt',
+  'Integrate',
+  'JacobianMatrix',
+  'Limit',
+  'Series',
+];
+
+/**
+ * The formula `formula` of a derivative in the variables `names` with the bodies of
+ * the local functions that it applies inside an operator that is evaluated before
+ * the differentiation written in place (`withAppliedBodiesReadingVariables()`): that
+ * operator would read `names` in the activation of the function. `undefined` when
+ * such a body cannot be written in place. The differentiation reads the other bodies.
+ */
+function withLocalBodiesInNestedFormulas(
+  formula: Expression,
+  names: ReadonlyArray<string>
+): Expression | undefined {
+  if (!formula.has(NESTED_FORMULA_HEADS)) return formula;
+  return withAppliedBodiesReadingVariables(formula, names, true);
+}
+
 /**
  * The value `value` of the integral `expression` with the prepared operands
  * `ops`. In an integral over the same limits, also one nested in another or an
@@ -1221,6 +1788,61 @@ function withListsWrittenOut(ce: ComputeEngine, value: Expression): Expression {
     : ce.function('List', rows);
 }
 
+/** `expr` with each name that is the whole formula of a calculus operator
+ * replaced by the list with a free symbol that `listAt` gives for it. */
+function withListsAsFormulas(
+  ce: ComputeEngine,
+  expr: Expression,
+  listAt: (s: Expression & { symbol: string }) => Expression | undefined
+): Expression {
+  if (![...FORMULA_OPERATORS].some((head) => expr.has(head))) return expr;
+  const listOf = (app: Expression): Expression | undefined => {
+    if (!isFunction(app) || !FORMULA_OPERATORS.has(app.operator))
+      return undefined;
+    const name = isLibraryOperator(app) ? singleNameOf(app.op1) : undefined;
+    const list = name && listAt(name);
+    return list && list.freeVariables.length > 0 ? list : undefined;
+  };
+  // An index around the operator that has the name of a symbol of the list is
+  // renamed: with `const c = [k*x, 1]`, the `k` of `D(c, x)` in a sum over `k`
+  // is the one of the program.
+  return rewriteFormula(
+    expr,
+    () => undefined,
+    (app, ops, shadowed) => {
+      const list = listOf(app);
+      if (list === undefined || shadowed?.has(singleNameOf(ops[0])!.symbol))
+        return undefined;
+      return ce.function(app.operator, [list, ...ops.slice(1)]);
+    },
+    listOf
+  );
+}
+
+/** True when `expr` is an `Integrate` whose value is not a function of one of
+ * its variables: each of its limits has bounds. */
+function isDefiniteIntegral(
+  expr: Expression
+): expr is Expression & FunctionInterface {
+  return (
+    isFunction(expr, 'Integrate') &&
+    expr.nops > 1 &&
+    (pointVariableNames(expr)?.size ?? 0) === 0
+  );
+}
+
+/** The symbol that is the whole formula `f`. The value of that symbol is then
+ * the formula, and a symbol of the value can be the variable of the integral
+ * (`docs/SCOPING-MODEL.md`). The body `c` of a literal with parameters, such as
+ * `x => c`, is not such a formula: a symbol of its value is not a parameter. */
+function singleNameOf(
+  f: Expression | undefined
+): (Expression & { symbol: string }) | undefined {
+  let body = isFunction(f, 'Function') && f.nops === 1 ? f.op1 : f;
+  while (isFunction(body, 'Block') && body.nops === 1) body = body.op1;
+  return isSymbol(body) ? body : undefined;
+}
+
 /**
  * The integrand `body` of a definite integral with each constant of the
  * program that holds a list replaced by that list.
@@ -1233,45 +1855,19 @@ function withListsWrittenOut(ce: ComputeEngine, value: Expression): Expression {
  *
  * A constant stays a symbol when its value has an effect, when it is too long
  * to be written out (`listElements()`), or when it holds a free symbol that a
- * binder of `body` or an enclosing integral would capture.
+ * binder of `body` or an enclosing integral would capture. The variable of a
+ * definite integral in `body` is renamed instead: with `const c = [x, 1]`,
+ * `∫₀¹ ∫₀⁵ (x − c)⁻² dx dy` has a pole for the second element.
  */
 function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
-  const lists = new Map<object, Expression | undefined>();
-  const listOf = (s: Expression & { symbol: string }) => {
-    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
-    if (def?.isConstant !== true) return undefined;
-    // The value of a constant that is a number is not read, since a value
-    // function would compute it. The type of a constant local of a function
-    // is found without the arguments of the call: with `const d = k + 1`, it
-    // is `number` also when `k` holds a list.
-    if (isSubtype(def.type.type, 'number') && !readsActivationHalf(def))
-      return undefined;
-    if (!lists.has(def)) {
-      // The value can read another constant that is hidden, in the scope of
-      // its declaration.
-      const value = inFormulaCaller(() => {
-        const stored = def.storedValue;
-        return stored && isTransitivelyPure(stored)
-          ? asWrittenList(ce, stored.evaluate())
-          : undefined;
-      });
-      // An enclosing integral that left the constant as a symbol can bind a
-      // free symbol of the list: in `∫₀¹ ∫₀² c·x dx dy` with
-      // `const c = [y, 9]`, the `y` of the list is not the variable.
-      const usable =
-        isFunction(value, 'List') &&
-        !(isEnclosingCoefficient(def) && value.freeVariables.length > 0);
-      lists.set(def, usable ? value : undefined);
-    }
-    return lists.get(def);
-  };
+  const listOf = constantListReader(ce);
   const visit = (
     s: Expression & { symbol: string },
     shadowed: ReadonlySet<string> | undefined
   ): Expression => {
     if (shadowed?.has(s.symbol)) return s;
     const list = listOf(s);
-    if (list === undefined) return s;
+    if (list === undefined || isLongList(list)) return s;
     return shadowed && list.freeVariables.some((name) => shadowed.has(name))
       ? s
       : list;
@@ -1297,17 +1893,252 @@ function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
     false,
     undefined,
     undefined,
-    undefined,
+    (node, shadowed) =>
+      renamedApartFromLists(ce, node, false, shadowed) ?? undefined,
     undefined,
     { keep }
   );
 }
 
+/** The reader of the lists that the constants of the program hold: the list
+ * that the constant `s` holds, or `undefined`. A list that is too long to be
+ * written out (`isLongList()`) is a lazy collection. */
+function constantListReader(
+  ce: ComputeEngine
+): (s: Expression & { symbol: string }) => Expression | undefined {
+  const lists = new Map<object, Expression | undefined>();
+  return (s) => {
+    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    if (def?.isConstant !== true) return undefined;
+    // The value of a constant that is a number is not read, since a value
+    // function would compute it. The type of a constant local of a function
+    // is found without the arguments of the call: with `const d = k + 1`, it
+    // is `number` also when `k` holds a list.
+    if (isSubtype(def.type.type, 'number') && !readsActivationHalf(def))
+      return undefined;
+    if (!lists.has(def)) {
+      // The value can read another constant that is hidden, in the scope of
+      // its declaration.
+      const value = inFormulaCaller(() => {
+        const stored = def.storedValue;
+        return stored && isTransitivelyPure(stored)
+          ? asWrittenList(ce, stored.evaluate())
+          : undefined;
+      });
+      // An enclosing integral that left the constant as a symbol can bind a
+      // free symbol of the list: in `∫₀¹ ∫₀² c·x dx dy` with
+      // `const c = [y, 9]`, the `y` of the list is not the variable.
+      const usable =
+        value !== undefined &&
+        (isFunction(value, 'List') || isLongList(value)) &&
+        !(isEnclosingCoefficient(def) && value.freeVariables.length > 0);
+      lists.set(def, usable ? value : undefined);
+    }
+    return lists.get(def);
+  };
+}
+
 /**
- * `e` with each constant of the program replaced by its value. A constant
- * stays a symbol when its value has an effect, holds a free symbol or is a
- * function, when a value function of the host computes it or a constant that
- * it reads (the value of a formula does not call one), and when it is a
+ * The definite integral of an integrand that maps over a list that is too long
+ * to be written out (`isLongList()`): the lazy list of the integrals of its
+ * elements. `∫₀⁵ (x − (1..20000))⁻² dx` is `Map(k ↦ ∫₀⁵ (x − k)⁻² dx,
+ * 1..20000)`. One closed form for the whole list cannot be used, because the
+ * integrand has a pole between the bounds for some of the elements only. An
+ * element is integrated when it is read, by the route of a scalar integrand.
+ *
+ * Return `undefined` when the integrand maps over no such list, or when one
+ * closed form is correct for every element (`factorsOfVariables()`). Return
+ * `null` when the integral cannot be split: it stays unevaluated.
+ */
+function integrateLongLists(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  numericApproximation: boolean
+): Expression | null | undefined {
+  const [integrand, ...limits] = ops;
+  if (
+    severalStatementsBody(integrand) ||
+    !limits.every(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        sym(l.op2) !== 'Nothing' &&
+        sym(l.op3) !== 'Nothing'
+    )
+  )
+    return undefined;
+  const formula = liftIntegrand(integrand).canonical;
+  const variables = new Set(integrationVariableNames(ops));
+  const constantList = constantListReader(ce);
+  const split = (e: Expression, points: ReadonlyArray<Expression>) =>
+    splitLongLists(ce, e, points, variables, constantList);
+  const valueOf = (e: Expression) =>
+    numericApproximation ? e.N() : e.evaluate();
+
+  const isWritten = isFunction(formula, 'List') || isFunction(formula, 'Tuple');
+  if (
+    isWritten
+      ? formula.ops.every((e) => split(e, []) === undefined)
+      : split(formula, []) === undefined
+  )
+    return undefined;
+
+  // The bounds are values already (`prepareIntegralInputs()`), so a later
+  // assignment does not change an element.
+  const bounds = limits.flatMap((l) =>
+    (l as Expression & FunctionInterface).ops.slice(1)
+  );
+  const hasListBound = bounds.some(
+    (b) => b.isIndexedCollection && !isFunction(b, 'Tuple')
+  );
+
+  // Each element of a list or a tuple has an integral of its own.
+  if (isWritten) {
+    if (hasListBound) return null;
+    return ce.function(
+      formula.operator,
+      formula.ops.map((e) => valueOf(componentIntegral(ce, e, limits)))
+    );
+  }
+
+  const parts = split(formula, bounds);
+  if (!parts) return parts;
+  const { element, lists, points } = parts;
+  // The closed form of an integrand that holds an integral is not used: the
+  // inner integral would be a lazy list in it.
+  if (!hasListBound && !formula.has('Integrate')) {
+    const names = new Set(lists.map((x) => x.name));
+    const isFiniteBound = bounds.every((b) => b.isInfinity !== true);
+    const factors = factorsOfVariables(element, names, variables);
+    if (
+      factors?.every(
+        (f) =>
+          (isFiniteBound && isFiniteEverywhere(f, variables)) ||
+          componentIntegral(ce, f, limits).evaluate().isFinite === true
+      )
+    ) {
+      if (!numericApproximation) return undefined;
+      // The quadrature cannot sample the whole list.
+      const exact = ce.function('Integrate', [integrand, ...limits]).evaluate();
+      if (!exact.has('Integrate')) return exact.N();
+    }
+  }
+
+  // The nodes are not canonical here: the canonical form of the literal binds
+  // the names of the elements, also in the bounds.
+  const raw = (operator: string, ops: ReadonlyArray<Expression>) =>
+    ce._fn(operator, ops, { canonical: false });
+  const integral = raw('Integrate', [
+    raw('Function', [
+      element,
+      ...[...variables].map((v) => ce.symbol(v, { canonical: false })),
+    ]),
+    ...limits.map((l, i) =>
+      raw('Limits', [
+        (l as Expression & FunctionInterface).op1,
+        points[2 * i],
+        points[2 * i + 1],
+      ])
+    ),
+  ]);
+  return ce.function('Map', [
+    ce.function('Function', [
+      numericApproximation ? raw('NumericApproximation', [integral]) : integral,
+      ...lists.map(({ name }) => ce.symbol(name, { canonical: false })),
+    ]),
+    ...lists.map(({ list }) => list),
+  ]);
+}
+
+/** True when `e` reads one of `names`. */
+function readsAny(e: Expression, names: ReadonlySet<string>): boolean {
+  return e.symbols.some((name) => names.has(name));
+}
+
+/** True when `e` is known to be finite for every finite value of `names`: a
+ * polynomial, a sine, a cosine or an exponential of these names. */
+function isFiniteEverywhere(
+  e: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  if (isSymbol(e) || !readsAny(e, names)) return true;
+  if (!isFunction(e) || !isLibraryOperator(e)) return false;
+  const isFinite = (op: Expression) => isFiniteEverywhere(op, names);
+  switch (e.operator) {
+    case 'Add':
+    case 'Multiply':
+    case 'Negate':
+    case 'Sin':
+    case 'Cos':
+    case 'Exp':
+      return e.ops.every(isFinite);
+    case 'Divide':
+      return isFinite(e.op1) && !readsAny(e.op2, names);
+    case 'Power':
+      return isLibraryConstant(e.op1, 'ExponentialE')
+        ? isFinite(e.op2)
+        : isNumber(e.op2) &&
+            e.op2.isInteger === true &&
+            e.op2.isNonNegative === true &&
+            isFinite(e.op1);
+    default:
+      return false;
+  }
+}
+
+/**
+ * The factors that do not read `elements` when `e` is a sum of products
+ * `c·f`, where `c` is finite and does not read `variables`, and `f` does not
+ * read `elements`: `x²` and `1` for `k·x² + k`. When the integral of each
+ * factor is finite, one closed form of the integral over `variables` is
+ * correct for every value of `elements`. Return `undefined` for another
+ * expression, such as `sin(k·x)`: `-cos(k·x)/k` has no value at `k = 0`.
+ */
+function factorsOfVariables(
+  e: Expression,
+  elements: ReadonlySet<string>,
+  variables: ReadonlySet<string>
+): Expression[] | undefined {
+  const ce = e.engine;
+  if (!readsAny(e, elements)) return [e];
+  if (!readsAny(e, variables))
+    return isFiniteEverywhere(e, elements) ? [ce.One] : undefined;
+  if (!isFunction(e) || !isLibraryOperator(e)) return undefined;
+  const factorsOf = (op: Expression) =>
+    factorsOfVariables(op, elements, variables);
+  if (e.operator === 'Negate') return factorsOf(e.op1);
+  if (e.operator === 'Add') {
+    const terms = e.ops.map(factorsOf);
+    return terms.every((x) => x !== undefined) ? terms.flat() : undefined;
+  }
+  if (e.operator === 'Divide') {
+    if (readsAny(e.op2, elements)) return undefined;
+    return factorsOf(e.op1)?.map((f) => ce.function('Divide', [f, e.op2]));
+  }
+  if (e.operator !== 'Multiply') return undefined;
+  // The products of the factors: `(k + 1)·(k + x)·x` has `x` and `x²`.
+  let products: Expression[] = [ce.One];
+  for (const op of e.ops) {
+    const factors = factorsOf(op);
+    if (factors === undefined) return undefined;
+    products = products.flatMap((p) =>
+      factors.map((f) => ce.function('Multiply', [p, f]))
+    );
+    if (products.length > 16) return undefined;
+  }
+  return products;
+}
+
+/**
+ * `e` with each constant of the program replaced by its value, and also each
+ * loop index and each local of a function or of a block, whose name does not
+ * leave its scope. A parameter is replaced only by a number: a list that it
+ * holds is put in the result (`withParameterLists()`). A variable of the program
+ * stays a symbol, and so does an index or a local whose value is hidden, or has
+ * a part that is not finite.
+ *
+ * A constant stays a symbol when its value has an effect, holds a free symbol
+ * or is a function, when a value function of the host computes it or a constant
+ * that it reads (the value of a formula does not call one), and when it is a
  * constant of the library (`Pi`). The names `variables` are not constants:
  * they are the integration variables.
  */
@@ -1346,13 +2177,20 @@ function withConstantValues(
   ): Expression => {
     if (shadowed?.has(s.symbol)) return s;
     const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
-    if (def?.isConstant !== true || def._hasValueProvider) return s;
+    if (def === undefined || def._hasValueProvider) return s;
+    const isConstant = def.isConstant;
+    if (!isConstant && !readsActivationHalf(def)) return s;
     if (isLibraryConstant(s.symbol, def)) return s;
     if (!values.has(def)) {
       // The value can read another constant that is hidden, in the scope of
       // its declaration.
       const value = inFormulaCaller(() => {
+        // A hidden variable is the one of an operator around the integral:
+        // `D(∫ cos(k·r) dr, k)` differentiates in `k`.
+        if (!isConstant && valueIsHidden(def)) return undefined;
         const stored = def.storedValue;
+        if (stored && isFunctionLiteralParameter(def))
+          return isNumber(stored) ? stored : undefined;
         return stored &&
           !readsValueFunction(stored, new Set()) &&
           isTransitivelyPure(stored)
@@ -1363,12 +2201,38 @@ function withConstantValues(
         value !== undefined &&
         value.isValid &&
         !isFunction(value, 'Function') &&
-        value.freeVariables.length === 0;
+        value.freeVariables.length === 0 &&
+        (isConstant || !hasPartWithoutValue(value));
       values.set(def, usable ? value : undefined);
     }
     return values.get(def) ?? s;
   };
   return rewriteWithBinders(e, visit, variables);
+}
+
+/**
+ * The integrand `e` with the value of each product with the factor 0 whose
+ * value is 0. The integrator reads `0r` as a linear argument and divides by its
+ * coefficient, so the integral of `r·sin(0r)` would be `NaN`. The number put in
+ * place of an index or of a constant makes such a product.
+ */
+function withoutZeroProducts(e: Expression): Expression {
+  const hasZeroFactor = (x: Expression): boolean =>
+    isFunction(x, 'Multiply') && x.ops.some((op) => op.isSame(0));
+  if (!e.getSubexpressions('Multiply').some(hasZeroFactor)) return e;
+  return rewriteWithBinders(
+    e,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app) => {
+      if (!hasZeroFactor(app) || !isTransitivelyPure(app)) return undefined;
+      // The value and not `ce.Zero`: the zero of `0.0·r` is not exact.
+      const value = app.evaluate();
+      return value.isSame(0) ? value : undefined;
+    }
+  );
 }
 
 /** True when a part of the evaluated expression `e` has no finite value:
@@ -1391,10 +2255,10 @@ function hasPartWithoutValue(e: Expression): boolean {
 
 /**
  * True when `value`, the integral of a formula that keeps the names of the
- * constants of the program, has no finite value for the values of these
- * constants. The antiderivative of `x^c` is `x^(c + 1)/(c + 1)`, which is not
- * the one of `x^(-1)`, so with `const c = -1` the closed form is not the
- * integral.
+ * constants of the program, of the loop indices and of the locals, has no finite
+ * value for their values (`withConstantValues()`). The antiderivative of `x^c`
+ * is `x^(c + 1)/(c + 1)`, which is not the one of `x^(-1)`, so with
+ * `const c = -1` the closed form is not the integral.
  *
  * The value is computed in exact arithmetic first: with `const c = 1/3`,
  * `1 - 3c` is zero, and its approximation can be a small number. `variables`
@@ -1475,9 +2339,10 @@ function withValueAtConstants(
  * whole list of `p` in each element.
  *
  * When the closed form has no value for the values of the constants of the
- * program (`lacksValueAtConstants()`), the integral is computed again with
- * these values in the integrand: with `const c = -1`, `∫₁² x^c dx` is
- * `ln(2)`. */
+ * program, of the loop indices and of the locals (`lacksValueAtConstants()`),
+ * the integral is computed again with these values in the integrand: with
+ * `const c = -1`, `∫₁² x^c dx` is `ln(2)`, and the integral of `cos(k·r)` is
+ * `r` for the index `k = 0`, not `sin(0r)/0`. */
 function withSymbolicIntegrand(
   ops: readonly Expression[],
   numeric: boolean | undefined,
@@ -1499,6 +2364,10 @@ function symbolicIntegral(
   if (!body) return undefined;
   const ce = body.engine;
   const limits = ops.slice(1);
+  const perElement = integrateLongLists(ce, ops, numeric ?? false);
+  if (perElement !== undefined) return perElement ?? undefined;
+  const integral = ([formula, ...rest]: readonly Expression[]) =>
+    integrate([withoutZeroProducts(formula), ...rest]);
   const run = (
     prepared: readonly Expression[],
     hidden?: Iterable<string>,
@@ -1513,7 +2382,7 @@ function symbolicIntegral(
         ce,
         hidden!,
         () => {
-          const result = integrate(args);
+          const result = integral(args);
           return result && expression?.localScope
             ? rebindVariablesOfResult(ce, result, [
                 ...(indefiniteIntegralVariables(expression) ?? []),
@@ -1522,7 +2391,7 @@ function symbolicIntegral(
         },
         'formula'
       );
-    let value = hidden ? compute(prepared) : integrate(prepared);
+    let value = hidden ? compute(prepared) : integral(prepared);
     if (hidden && value) {
       const variables = new Set(
         prepared
@@ -1810,7 +2679,8 @@ type FormulaRead = {
 };
 
 /** The value of the symbol `s`, which is not a parameter of the running call,
- * when it can be a formula: not a constant and not a function. */
+ * when it can be a formula: not a function, and not the value of a constant that
+ * is not read (`isOpaqueConstant()`). */
 function storedFormulaOf(
   ce: ComputeEngine,
   s: Expression & { symbol: string }
@@ -1820,7 +2690,11 @@ function storedFormulaOf(
   if (!s.isCanonical && ce.lookupDefinition(s.symbol) === undefined)
     return undefined;
   const bound = s.canonical;
-  if (bound.isConstant) return undefined;
+  if (bound.isConstant) {
+    const def = bound.valueDefinition;
+    if (def === undefined || isOpaqueConstant(ce, s.symbol, def))
+      return undefined;
+  }
   const value = bound.value;
   return isFunction(value, 'Function') ? undefined : value;
 }
@@ -2296,12 +3170,22 @@ function rewriteFormula(
         rewritten.add(operator);
         return operator;
       }
+      if (isFormulaOperator(node) && isFunction(node)) {
+        // A parameter that is not a variable of the operator captures a name of
+        // a value, as an index does.
+        const literal = formulaLiteralApart(
+          node.operator,
+          node.ops,
+          (f) => namesOfValuesIn(f, valueAt, callValueAt),
+          () => shadowed ?? NO_NAMES
+        );
+        if (!literal) return undefined;
+        const apart = rebuildCall(node, [literal, ...node.ops.slice(1)]);
+        addFormulaLiterals(apart, literals, seen);
+        return apart;
+      }
       const isLiteral = isFunction(node, 'Function');
-      if (
-        isFormulaOperator(node) ||
-        (isLiteral && (node === root || literals.has(node)))
-      )
-        return undefined;
+      if (isLiteral && (node === root || literals.has(node))) return undefined;
       const renamed = renameBinderCapturingValues(
         node,
         shadowed,
@@ -2477,7 +3361,11 @@ function numericalCallback(
           body,
           ce.symbol(NINTEGRATE_VARIABLE, { canonical: false }),
         ]);
-      if (value?.type.matches('number')) return constantFunction(value);
+      if (
+        value?.type.matches('number') &&
+        implicitVariableCandidates(value).length === 0
+      )
+        return constantFunction(value);
       return withBorrowedBinding(ce, f.symbol, kept, () => {
         const callback = numericalCallback(ce, f, operator);
         if (!callback || !isSymbol(callback) || value === undefined)
@@ -2511,7 +3399,11 @@ function numericalCallback(
   const varName = sym(f.op2);
   if (varName === undefined) return f;
   const lifted = liftIntegrand(f);
-  const body = withCallerFormulas(ce, lifted, varName);
+  const formula = withCallerFormulas(ce, lifted, varName);
+  // The compiler and the check for a pole read a name by its spelling.
+  const body = isTransitivelyPure(formula)
+    ? withKeptActivationValues(ce, formula)
+    : formula;
   return body === lifted ? f : ce.function('Function', [body, f.op2]);
 }
 
@@ -2777,7 +3669,8 @@ function classifyEndpointLeak(
   }
 
   // e^{c·(±∞)} as x → ±∞ : → 0 when the exponent → −∞.
-  if (isSymbol(base, 'ExponentialE')) return classifyExpEndpointLeak(exp, ce);
+  if (isLibraryConstant(base, 'ExponentialE'))
+    return classifyExpEndpointLeak(exp, ce);
 
   return null;
 }
@@ -3172,7 +4065,8 @@ function polyExpRates(
     return rates;
   }
   if (
-    (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE')) ||
+    (isFunction(expr, 'Power') &&
+      isLibraryConstant(expr.op1, 'ExponentialE')) ||
     isFunction(expr, 'Exp')
   ) {
     const q = expr.operator === 'Exp' ? expr.op1 : expr.op2;
@@ -3583,12 +4477,26 @@ function integrateAtSymbolicExponentZeros(
  * replaces by their value in an integrand. */
 const INTEGRAND_BINDERS_EVALUATED_FIRST = new Set(['Sum', 'Product', 'D']);
 
+/** Whether `expr` is a derivative at a point, `EvaluateAt(t ↦ D(f, t), p)`, with
+ * no effect: a branch of the integrand that is not taken must not run one. */
+function isDerivativeAtPoint(expr: Expression): boolean {
+  if (!isFunction(expr, 'EvaluateAt') || expr.nops !== 2) return false;
+  if (!isLibraryOperator(expr) || !isFunction(expr.op1, 'Function'))
+    return false;
+  let body = expr.op1.op1;
+  if (isFunction(body, 'Block') && body.nops === 1) body = body.op1;
+  return (
+    isFunction(body, 'D') && isLibraryOperator(body) && isTransitivelyPure(expr)
+  );
+}
+
 /** `expr` with each inner `Integrate` subexpression replaced by its value,
  * when that value has no `Integrate` left. Otherwise the inner integral is
  * kept as it is. An inner integral binds its own variable, so its value can
  * be computed before the outer integral: `∫_0^1 x·(∫_{−1}^{1} x² dx) dx` is
  * `∫_0^1 (2/3)·x dx`. A `Sum`, `Product` or `D` is replaced by its value in
- * the same way (`INTEGRAND_BINDERS_EVALUATED_FIRST`). `variables` are the
+ * the same way (`INTEGRAND_BINDERS_EVALUATED_FIRST`), and so is a derivative at
+ * a point (`isDerivativeAtPoint()`). `variables` are the
  * names of the integration variables of this integral and of the enclosing
  * integrals. The operands of other binders (a function literal) and of a
  * quote operator (`Hold`) are not searched. */
@@ -3608,6 +4516,10 @@ function evaluateInnerIntegrals(
   ) {
     const value = expr.evaluate();
     return value.has(expr.operator) ? expr : value;
+  }
+  if (isDerivativeAtPoint(expr)) {
+    const value = expr.evaluate();
+    return value.has(['EvaluateAt', 'D']) ? expr : value;
   }
   // A held `Sum`, `Product` or `D` is evaluated as a whole, as an inner
   // integral is: `∫_0^1 2·D(x^3, x) dx` is `∫_0^1 6x^2 dx`, and
@@ -3678,7 +4590,8 @@ function evaluateInnerIntegrals(
 }
 
 /** `expr` with each subexpression that `evaluateInnerIntegrals` replaces by
- * its value (an inner `Integrate`, `Sum`, `Product` or `D`) replaced by 0.
+ * its value (an inner `Integrate`, `Sum`, `Product` or `D`, or a derivative at
+ * a point) replaced by 0.
  * The walk stops where `evaluateInnerIntegrals` stops: at a quote operator
  * and at an operand where a binder binds a variable. The result is in raw
  * form, so a product with the 0 is not folded and keeps its other factors:
@@ -3690,7 +4603,8 @@ function withoutEvaluatedFirst(expr: Expression): Expression {
   if (
     expr.operator === 'Integrate' ||
     (expr.operator === 'Limit' && isLibraryOperator(expr)) ||
-    INTEGRAND_BINDERS_EVALUATED_FIRST.has(expr.operator)
+    INTEGRAND_BINDERS_EVALUATED_FIRST.has(expr.operator) ||
+    isDerivativeAtPoint(expr)
   )
     return expr.engine.Zero;
   let changed = false;
@@ -4526,19 +5440,45 @@ function infiniteConstantIntegral(
  * a hidden constant is replaced by its value, and the check gives the answer
  * for the integrand written with the number. A variable with a hidden value
  * stays a symbol.
+ *
+ * A symbol of a value that has the name of an integration variable is another
+ * variable (`apartFromVariables()`). The argument of a parameter is different:
+ * it is a part of the formula, and its symbols can be the integration variable
+ * (`docs/SCOPING-MODEL.md`, "The arguments of a call"). So is the value of a
+ * name that is the whole integrand.
+ *
+ * With `onlyCaptured`, only the names whose value reads such a symbol are
+ * replaced.
  */
 function withAssignedValues(
   ce: ComputeEngine,
   body: Expression,
-  variables: readonly string[]
+  variables: readonly string[],
+  onlyCaptured = false
 ): Expression {
   const values: Record<string, Expression> = {};
   let found = false;
+  const isWholeFormula = singleNameOf(body) !== undefined;
+  const apart = apartFromVariables(ce, body, variables);
   for (const name of body.symbols) {
     if (variables.includes(name)) continue;
     const def = ce.lookupDefinition(name);
     if (!isValueDef(def)) continue;
     const isConstant = def.value.isConstant === true;
+    const holdsFormula =
+      isWholeFormula || isFunctionLiteralParameter(def.value);
+    if (!holdsFormula && !def.value._hasValueProvider) {
+      const stored = isConstant ? def.value.storedValue : def.value.value;
+      const separate = stored && apart(stored);
+      if (separate !== stored) {
+        if (separate === undefined) continue;
+        values[name] = separate;
+        found = true;
+        continue;
+      }
+    }
+    if (onlyCaptured) continue;
+    // The samples of the checks read the value of a constant that is visible.
     if (isConstant && !valueIsHidden(def.value)) continue;
     let value = isConstant ? def.value.storedValue : def.value.value;
     if (value === undefined || value === null) continue;
@@ -4553,10 +5493,198 @@ function withAssignedValues(
       );
       if (value === undefined) continue;
     }
+    if (!holdsFormula) {
+      value = apart(value);
+      if (value === undefined) continue;
+    }
     values[name] = value;
     found = true;
   }
   return found ? body.subs(values) : body;
+}
+
+/** The names of the symbols of `e`, and those that their values read. */
+function namesReadThroughValues(ce: ComputeEngine, e: Expression): Set<string> {
+  const names = new Set<string>();
+  const pending = [...e.symbols];
+  while (pending.length > 0) {
+    const name = pending.pop()!;
+    if (names.has(name)) continue;
+    names.add(name);
+    const def = ce.lookupDefinition(name);
+    if (!isValueDef(def) || def.value._hasValueProvider) continue;
+    pending.push(...(def.value.storedValue?.symbols ?? []));
+  }
+  return names;
+}
+
+/**
+ * The function that takes the value of a name of the integrand `body` and
+ * gives this value with no symbol that has the name of an integration
+ * variable: one of `variables`, or the variable of an enclosing integral. Such
+ * a symbol is the variable of the program: with `const c = x + 1`, the `c` of
+ * `∫₀³ (x − c)⁻² dx` is not `x + 1` in the variable of the integral, where the
+ * integrand would be 1.
+ *
+ * The symbol is replaced by the value of the variable of the program, and by
+ * a symbol with another name when that variable has no value. The other symbol
+ * has the declared type of the variable, and the known facts about it. The
+ * constant itself cannot stay in the integrand: it is not an unknown
+ * (`unknowns`), and the checks for a pole would read it as a known number. A
+ * value that reads itself (`c = d + x`, `d = c + 1`) is not known: it is
+ * replaced by one symbol.
+ *
+ * The function gives `undefined` for a value with an effect that reads such a
+ * variable: the checks would run the effect at each sample.
+ */
+function apartFromVariables(
+  ce: ComputeEngine,
+  body: Expression,
+  variables: readonly string[]
+): (value: Expression) => Expression | undefined {
+  const names = new Set([
+    ...variables,
+    ...enclosingRanges(ce).map((r) => r.name),
+  ]);
+  const renamed = new Map<string, Expression>();
+  let used: Set<string> | undefined;
+
+  // The definition of the variable of the program that the occurrence `s`
+  // reads, `null` when it has none, or `undefined` when `s` does not have the
+  // name of an integration variable, or is that variable.
+  const programDefinition = (s: Expression & { symbol: string }) => {
+    const own = s.valueDefinition;
+    const bound = ce.lookupDefinition(s.symbol);
+    const binder =
+      isValueDef(bound) && isBinderVariable(bound.value)
+        ? bound.value
+        : undefined;
+    if (!names.has(s.symbol) && binder === undefined) return undefined;
+    if (binder !== undefined && sameBindingDef(binder, own)) return undefined;
+    const def = valueDefinitionOfOccurrence(s);
+    return def === undefined || isBinderVariable(def) ? null : def;
+  };
+
+  const freshName = (name: string): string => {
+    // Only the checks for a pole read this name: it is not in their answer.
+    used ??= namesReadThroughValues(ce, body);
+    for (const variable of names) used.add(variable);
+    let other = freshSymbolName(`ProgramVariable_${name}`, used);
+    while (ce.lookupDefinition(other) !== undefined) {
+      used.add(other);
+      other = freshSymbolName(`ProgramVariable_${name}`, used);
+    }
+    used.add(other);
+    return other;
+  };
+
+  const otherSymbol = (
+    name: string,
+    def: NonNullable<Expression['valueDefinition']> | null
+  ): Expression => {
+    const known = renamed.get(name);
+    if (known !== undefined) return known;
+    const other = freshName(name);
+    let symbol: Expression | undefined;
+    const type = def?._typeWithFacts(def.declaredType, true);
+    // An inferred type that is not real says nothing about the variable, as
+    // for any other symbol of the integrand (`isUntypedFree()`).
+    if (type && (!def!.inferredType || type.matches('real'))) {
+      ce.pushScope();
+      try {
+        ce.declare(other, { type: type.type });
+        symbol = ce._bindingSymbol(other, ce.context.lexicalScope);
+      } finally {
+        ce.popScope();
+      }
+    }
+    symbol ??= ce.symbol(other);
+    renamed.set(name, symbol);
+    return symbol;
+  };
+
+  // How `value` reads a variable of the program that has the name of an
+  // integration variable: `direct` when it holds the symbol, `through` when it
+  // holds a name whose value reads the variable, as `d + 1` does with
+  // `d = x + 1`. The definitions of these variables are added to `visible`.
+  // `cyclic` when a name of `value` reads itself. The walk keeps its own stack,
+  // because each name of a long program can read the name before it.
+  const captures = (value: Expression, visible: Set<object>) => {
+    type Definition = NonNullable<Expression['valueDefinition']>;
+    const result = { direct: false, through: false, cyclic: false };
+    // The definitions that the symbols of `e` read.
+    const definitionsIn = (
+      e: Expression,
+      found: 'direct' | 'through'
+    ): Definition[] => {
+      const defs: Definition[] = [];
+      rewriteWithBinders(e, (s, shadowed) => {
+        if (shadowed?.has(s.symbol)) return s;
+        const program = programDefinition(s);
+        if (program !== undefined) {
+          result[found] = true;
+          if (program !== null) visible.add(program);
+        }
+        const def = program ?? valueDefinitionOfOccurrence(s);
+        if (
+          def !== undefined &&
+          !def._hasValueProvider &&
+          !isFunctionLiteralParameter(def) &&
+          !isBinderVariable(def)
+        )
+          defs.push(def);
+        return s;
+      });
+      return defs;
+    };
+    // The definitions whose value was read, `true` while the names of the value
+    // are being followed.
+    const seen = new Map<Definition, boolean>();
+    const stack: { def?: Definition; next: Definition[] }[] = [
+      { next: definitionsIn(value, 'direct') },
+    ];
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const def = top.next.pop();
+      if (def === undefined) {
+        if (top.def !== undefined) seen.set(top.def, false);
+        stack.pop();
+      } else if (seen.get(def) === true) result.cyclic = true;
+      else if (!seen.has(def)) {
+        const stored = def.storedValue;
+        seen.set(def, true);
+        stack.push({
+          def,
+          next: stored === undefined ? [] : definitionsIn(stored, 'through'),
+        });
+      }
+    }
+    return result;
+  };
+
+  return (value) => {
+    const visible = new Set<object>();
+    // Each evaluation can put in the value of one more name.
+    for (;;) {
+      const count = visible.size;
+      const { direct, through, cyclic } = captures(value, visible);
+      if (!direct && !through) return value;
+      if (cyclic) return ce.symbol(freshName('cycle'));
+      if (!through && visible.size === count) break;
+      if (!isTransitivelyPure(value)) return undefined;
+      const formula = value;
+      value = withVisibleValues(visible, () =>
+        ce._withValueShieldKey(() => inFormulaCaller(() => formula.evaluate()))
+      );
+      // A name that the program holds (`HoldValues`) stays in the formula.
+      if (through && value.isSame(formula)) break;
+    }
+    return rewriteWithBinders(value, (s, shadowed) => {
+      if (shadowed?.has(s.symbol)) return s;
+      const def = programDefinition(s);
+      return def === undefined ? s : otherSymbol(s.symbol, def);
+    });
+  };
 }
 
 /**
@@ -4637,7 +5765,7 @@ function neverZero(factor: Expression): boolean {
       return factor.op1.isFinite !== false && factor.op1.isNaN !== true;
     if (factor.operator === 'Power') {
       const k = factor.op2;
-      if (isSymbol(factor.op1, 'ExponentialE'))
+      if (isLibraryConstant(factor.op1, 'ExponentialE'))
         return k.isFinite !== false && k.isNaN !== true;
       if (isNumber(k) && k.isNumberLiteral && k.re < 0) return true;
       if (isNumber(k) && k.isNumberLiteral && k.re > 0)
@@ -7557,8 +8685,21 @@ function nIntegrateMultiple(
     boundFns.push([lower, upper]);
   }
 
-  const fnExpr =
+  let fnExpr =
     f.operator === 'Function' ? f : ce.expr(['Function', f, ...vars]);
+
+  // The values of the variables of the program that have the name of an
+  // integration variable are hidden here. A name of the integrand whose value
+  // reads one of them (`c` with `c := x + 1` and `x := 1`) gets its number, so
+  // that the samples have a value.
+  if (isFunction(fnExpr, 'Function')) {
+    const written = withAssignedValues(ce, fnExpr.op1, vars, true);
+    if (written !== fnExpr.op1) {
+      if (transitiveUnknowns(written, new Set(vars)).length > 0)
+        return undefined;
+      fnExpr = ce.function('Function', [written, ...fnExpr.ops.slice(1)]);
+    }
+  }
 
   // Map each integration variable to its parameter slot: a user-supplied
   // `Function` may list its parameters in a different order than the limits.
@@ -9728,6 +10869,70 @@ function preparedNumericalOperand(
 }
 
 /**
+ * The operand `operand` of a numerical operator with its variable chosen again,
+ * when a name in it got, lost or changed its formula (`staleImplicitOperand()`);
+ * otherwise `operand`.
+ */
+function currentImplicitOperand(
+  ce: ComputeEngine,
+  operand: Expression
+): Expression | undefined {
+  const stale = staleImplicitOperand(operand);
+  if (stale === undefined) return operand;
+  const { written, inBounds } = stale;
+  const values = parameterValues(written, operand);
+  const originalNames = new Map<string, string>();
+  return canonicalImplicitLimitFunction(
+    ce,
+    values
+      ? withoutCapturedNames(
+          ce,
+          rewriteFormula(written.canonical, (s) => values.get(s.symbol)),
+          values.values(),
+          originalNames
+        )
+      : written,
+    false,
+    inBounds,
+    originalNames
+  );
+}
+
+/**
+ * Run `choose`, which chooses the variable of the operand `operand` from the
+ * names in the current scope, with each constant that the operand reads and that
+ * a later program declared again (`replacedProgramConstant()`) bound to its
+ * name: with `const c = 3`, the variable of `NIntegrate(c·x, 0, 1)` stays `x`
+ * after `const c = a + 1`.
+ *
+ * The samples are not computed in `choose`: the implicit compiler finds a
+ * replaced constant by the definition that its name has in the current scope.
+ */
+function withOperandConstants<T>(
+  ce: ComputeEngine,
+  operand: Expression,
+  choose: () => T
+): T {
+  if (!hasReplacedVariables(ce)) return choose();
+  const constants = new Map<string, BoxedDefinition>();
+  rewriteWithBinders(operand, (s) => {
+    const constant = replacedProgramConstant(s);
+    const current = ce.lookupDefinition(s.symbol);
+    // A parameter or a local with the name of the constant is not a new
+    // declaration of it.
+    if (constant && isValueDef(current) && current.value._programVariable)
+      constants.set(s.symbol, constant);
+    return s;
+  });
+  let run = choose;
+  for (const [name, constant] of constants) {
+    const inner = run;
+    run = () => withBorrowedBinding(ce, name, constant, inner);
+  }
+  return run();
+}
+
+/**
  * The evaluation `evaluate` of `NIntegrate`, `NLimit` or `ND`, on the
  * operands with the requests of the first one resolved
  * (`preparedNumericalOperand()`). When `evaluate` gives no value (a bound
@@ -9747,25 +10952,14 @@ function numericalEvaluation(
     if (input === operand) {
       // With no value, the call stays unevaluated on `operand`: the names can
       // get other formulas later.
-      const stale = staleImplicitOperand(operand);
-      if (stale === undefined) return evaluate(ops, options);
-      const { written, inBounds } = stale;
-      const values = parameterValues(written, operand);
-      const originalNames = new Map<string, string>();
-      const current = canonicalImplicitLimitFunction(
-        engine,
-        values
-          ? withoutCapturedNames(
-              engine,
-              rewriteFormula(written.canonical, (s) => values.get(s.symbol)),
-              values.values(),
-              originalNames
-            )
-          : written,
-        false,
-        inBounds,
-        originalNames
+      const current = withOperandConstants(engine, operand, () =>
+        currentImplicitOperand(engine, operand)
       );
+      if (current === operand)
+        return (
+          evaluate(ops, options) ??
+          withFunctionNameBound(engine, operator, operand, rest)
+        );
       // `ND` promises a scalar when the shape of its operand is not known
       // (`numericalCallback()`). The type of `ND((F, 2F), 1)` is a point
       // before `F` gets a formula.
@@ -9785,6 +10979,34 @@ function numericalEvaluation(
       engine._fn(operator, [input, ...rest])
     );
   };
+}
+
+/**
+ * The numerical operator `operator`, which has no value yet, with its operand
+ * bound when it is the name of a function. `undefined` for any other operand.
+ *
+ * The operand has no definition: its name is looked up at the evaluation. A local
+ * has no value once its call has ended, so the end of the call must recognize its
+ * name and put the function in place (`snapshotRunVariables()`,
+ * `function-utils.ts`). A name of the caller must not be read as a local of a
+ * function that receives the call as an argument.
+ */
+function withFunctionNameBound(
+  ce: ComputeEngine,
+  operator: string,
+  operand: Expression,
+  rest: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!isSymbol(operand) || operand.isCanonical) return undefined;
+  const def = ce.lookupDefinition(operand.symbol);
+  if (def === undefined) return undefined;
+  if (isValueDef(def) && !def.value.value?.type.matches('function'))
+    return undefined;
+  const bound = operand.canonical;
+  return isSymbol(bound) &&
+    (bound.valueDefinition ?? bound.operatorDefinition) !== undefined
+    ? ce._fn(operator, [bound, ...rest])
+    : undefined;
 }
 
 /** Whether `node` is a call of the library's `NIntegrate`, `NLimit` or `ND`. */
@@ -11470,6 +12692,28 @@ volumes
             if (n) diffVars.push(n);
           }
 
+          // The names of a local function applied in the formula are the
+          // variables. An operator below this one is evaluated before the
+          // differentiation, and would read them in the activation of the
+          // function. The new node binds the names of the inlined body.
+          const inlined = withLocalBodiesInNestedFormulas(operand, diffVars);
+          if (inlined === undefined) return undefined;
+          if (inlined !== operand) {
+            const value = ce
+              .function('D', [inlined, ...ops.slice(1)])
+              .evaluate({ numericApproximation });
+            // The node as written stays, so that each evaluation of a derivative
+            // with no value gives the same expression.
+            if (value.operator === 'D') return undefined;
+            return rebindEscapingBinderResult(
+              ce,
+              value,
+              diffVars,
+              numericApproximation,
+              expression
+            );
+          }
+
           // A derivative is not worked out again while nothing it depends on
           // changed (see `withDerivativeMemo`): a derivative with no closed
           // form is its own node, and a closed form is the recorded one,
@@ -11857,6 +13101,24 @@ volumes
           }
         }
 
+        // The names of a local function applied in the system are the written
+        // variables, not those of the call that made the function.
+        const written = [
+          ...formulaOperatorVariables('JacobianMatrix', [
+            target,
+            ...ops.slice(1),
+          ]),
+        ];
+        const system = isFunction(target, 'List')
+          ? undefined
+          : withAppliedBodiesReadingVariables(target, written);
+        const prepared = withLocalBodiesInNestedFormulas(
+          isFunction(system, 'List') ? system : target,
+          written
+        );
+        if (prepared === undefined) return undefined;
+        target = prepared;
+
         // Inline a call that returns a system before choosing the row
         // orientation. A stored system has already supplied its rows.
         if (isFunction(target) && target.operator !== 'List') {
@@ -11876,7 +13138,7 @@ volumes
           if (
             !f.isValid ||
             (!isSymbol(f) && f.isCollection === true) ||
-            hasQuotationRequests(f, true) ||
+            hasQuotationRequests(f, new Set()) ||
             callsImpureHostOperator(f, new Set(formulaSymbols(f)))
           )
             return undefined;
@@ -12527,8 +13789,13 @@ volumes
               // callee is a parameter. Other names in the formula stay literal.
               {
                 const lifted = liftedHere();
+                const inlined = withAppliedBodiesReadingVariables(
+                  lifted,
+                  integrationVariableNames(ops)
+                );
+                if (inlined === undefined) return undefined;
                 const replaced = new Set<string>();
-                const applied = withParameterCalls(ce, lifted, replaced, true);
+                const applied = withParameterCalls(ce, inlined, replaced, true);
                 if (applied !== lifted)
                   return withOperandBindings(ce, applied, replaced, () =>
                     ce

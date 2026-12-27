@@ -4,7 +4,11 @@
  */
 
 import type { EvaluateHandlerOptions, Expression } from '../global-types.js';
-import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import {
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../boxed-expression/type-guards.js';
 import { bignumPreferred } from '../boxed-expression/utils.js';
 import { isExactConstantExpression } from '../boxed-expression/compare.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -12,7 +16,10 @@ import {
   exactRealValueOf,
   isExactRealLiteral,
 } from '../boxed-expression/constraint-subject.js';
-import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import {
+  ExactNumericValue,
+  roundRoot,
+} from '../numeric-value/exact-numeric-value.js';
 import { exactIntegerValue } from '../numeric-value/exact-integer-value.js';
 
 /**
@@ -416,6 +423,21 @@ export interface GuardRules {
    * 1 only; `none`: regular). */
   pole?: PoleRule | ((expression: Expression) => PoleRule | undefined);
   poleSums?: ReadonlyArray<PoleSum>;
+  /**
+   * Whether the call is a square root or a half-integer power, from its
+   * evaluated operands. A real result then has the digits of a root
+   * (`rootDigits()`), and an operand that is a symbol with an exact value is
+   * approximated again too: the digits of the root past the working precision
+   * would be wrong for a rounded operand.
+   */
+  root?: (ops: ReadonlyArray<Expression>) => boolean;
+}
+
+/** Whether `x` is a symbol that holds an exact real number with a rounding
+ * error in its approximation (`1/3`, `√2`). */
+function holdsRoundedNumber(x: Expression): boolean {
+  const value = isSymbol(x) ? x.value : undefined;
+  return value !== undefined && isNumber(value) && needsGuardDigits(value);
 }
 
 /**
@@ -475,11 +497,13 @@ export function guardDigitsN(
     )
       return evaluate(ops, options);
     const originals = expression.ops;
+    const isRoot = rules.root?.(ops) === true;
     const guarded = ops.map(
       (op, i) =>
         isNumber(op) &&
         !op.isComplex &&
-        needsGuardDigits(originals[i]) &&
+        (needsGuardDigits(originals[i]) ||
+          (isRoot && holdsRoundedNumber(originals[i]))) &&
         (readAgain === undefined || readAgain(originals[i], i))
     );
     if (!guarded.some((x) => x)) return evaluate(ops, options);
@@ -565,7 +589,7 @@ export function guardDigitsN(
       }
     });
     if (result === null) return evaluate(ops, options);
-    return roundToWorkingPrecision(result, working);
+    return roundToWorkingPrecision(result, working, isRoot);
   };
 }
 
@@ -681,11 +705,13 @@ export function guardDigitsSizePoleN(
 /**
  * `result` rounded to `working` digits when it is a finite float with
  * big-decimal parts; `result` otherwise. It is called after the precision
- * of the engine is restored to `working`.
+ * of the engine is restored to `working`. A real root (`isRoot`) keeps the
+ * digits of `rootDigits(working)`.
  */
 export function roundToWorkingPrecision(
   result: Expression | undefined,
-  working: number
+  working: number,
+  isRoot = false
 ): Expression | undefined {
   if (result === undefined || !isNumber(result)) return result;
   if (result.isExact || result.isFinite !== true) return result;
@@ -693,6 +719,8 @@ export function roundToWorkingPrecision(
   const im = result.bignumIm;
   if (re === undefined && im === undefined) return result;
   const ce = result.engine;
+  if (isRoot && !result.isComplex && re !== undefined)
+    return ce.number(ce._numericValue(roundRoot(re, working)));
   const bigRe = (re ?? ce.bignum(result.re)).toPrecision(working);
   if (!result.isComplex) return ce.number(ce._numericValue(bigRe));
   const bigIm = (im ?? ce.bignum(result.im)).toPrecision(working);

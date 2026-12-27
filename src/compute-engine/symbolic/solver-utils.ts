@@ -1,4 +1,6 @@
 import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
+import { isValueDef } from '../boxed-expression/utils.js';
+import { isQualifiedName } from '../library-shadowing.js';
 import type { Expression } from '../global-types.js';
 import {
   recordIntegrationConstant,
@@ -24,6 +26,65 @@ export function freshSymbolName(
     const name = i === 0 ? prefix : `${prefix}_${i}`;
     if (!usedSymbols.has(name)) return name;
   }
+}
+
+/** True when the library defines `name` as a constant (`ExponentialE`, `Pi`).
+ * `Nothing`, which an integral with no variable has in the place of the
+ * variable, is not one. */
+export function isLibraryConstantName(
+  ce: Expression['engine'],
+  name: string
+): boolean {
+  if (name === 'Nothing') return false;
+  const def = ce._evalContextStack[0]?.lexicalScope.bindings.get(name);
+  return isValueDef(def) && def.value.isConstant === true;
+}
+
+/** True when `expr` holds a library constant named `name` that is a qualified
+ * name (`isQualifiedName()`), such as the base that `Exp` makes. */
+export function holdsQualifiedName(expr: Expression, name: string): boolean {
+  if (isSymbol(expr, name)) return isQualifiedName(expr);
+  return (
+    isFunction(expr) &&
+    expr.has(name) &&
+    expr.ops.some((op) => holdsQualifiedName(op, name))
+  );
+}
+
+/**
+ * `f(body, variable)`, with a new name in place of `variable` in both
+ * arguments, and `variable` again in the result. The new name is not a name of
+ * `body` or of `other`, an expression that `f` also reads (the point of a limit
+ * or of a series). The value is `undefined` when the result binds the new name,
+ * so that it cannot be replaced.
+ *
+ * The code that calls this finds the variable of `body` by its name. When the
+ * variable has the name of a library constant (`isLibraryConstantName()`), the
+ * body can hold the constant too, and the name does not tell them apart: in
+ * `(ExponentialE) |-> Exp(ExponentialE) - Exp(1)`, `Exp` makes the constant
+ * (`isQualifiedName()`), which `subs()` does not replace.
+ */
+export function withVariableRenamed(
+  body: Expression,
+  variable: string,
+  f: (body: Expression, variable: string) => Expression | undefined,
+  other?: Expression
+): Expression | undefined {
+  const ce = body.engine;
+  const name = freshSymbolName(
+    `${variable}_1`,
+    new Set([...body.symbols, ...(other?.symbols ?? [])])
+  );
+  let result: Expression | undefined;
+  ce.pushScope();
+  try {
+    ce.declare(name, 'unknown');
+    result = f(body.subs({ [variable]: ce.symbol(name) }), name);
+  } finally {
+    ce.popScope();
+  }
+  result = result?.subs({ [name]: ce.symbol(variable) });
+  return result?.has(name) ? undefined : result;
 }
 
 /**

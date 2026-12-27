@@ -87,10 +87,26 @@ export function variableNames(
  * written. */
 type BindFormula = (ops: readonly Expression[], written?: Scope) => Expression;
 const pending = new WeakMap<Expression, BindFormula>();
+const pendingScopes = new WeakSet<Scope>();
 
 export function deferFormula(call: Expression, bind: BindFormula): Expression {
   pending.set(call, bind);
+  if (call.localScope) pendingScopes.add(call.localScope);
   return call;
+}
+
+/**
+ * Whether `scope` is the scope of a pending formula and holds no variable: the
+ * variables of the formula are not declared yet.
+ *
+ * A copy of the node that has its formula is bound in a new scope with the same
+ * parent, not in `scope`. A pending formula can be in the body of a function,
+ * and a variable in its scope would bind the name in each later call: the second
+ * call of `f(e) = { let L = map(j => D(e, t), 1..oo); L[1] }` would read the `t`
+ * of its argument as another name than the variable of the `D`.
+ */
+export function isUnboundPendingScope(scope: Scope): boolean {
+  return pendingScopes.has(scope) && scope.bindings.size === 0;
 }
 
 export function pendingFormula(expr: Expression): boolean {

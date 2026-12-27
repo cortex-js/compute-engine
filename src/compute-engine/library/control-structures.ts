@@ -292,6 +292,7 @@ import {
 } from '../boxed-expression/match-dispatch.js';
 import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
+import { exactOperandOfRoundedSign } from '../boxed-expression/exact-operand.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   exactComparisonOperands,
@@ -2967,14 +2968,14 @@ function evaluateCondition(
     // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
     let relationOps = ops;
     const written = record?.operands ?? c.ops;
-    if (record !== undefined) {
+    if (record !== undefined && numericApproximation) {
       const cells = comparisonBesideWrittenList(ce, op, ops, written);
       if (cells !== undefined) return twoValued(cells);
     }
     if (
       ops.length === c.nops &&
       (numericApproximation ||
-        c.ops.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
+        written.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
       written.every((x) => isTransitivelyPure(x))
     ) {
       const isNearJump = (v: Expression, i: number, j: number) =>
@@ -2992,8 +2993,15 @@ function evaluateCondition(
       // evaluated again only when its exact value can be read.
       let recorded: ReadonlyArray<Expression> | undefined;
       relationOps = ops.map((v, i) => {
-        if (!isNumber(v) || isExactConstantExpression(written[i]))
-          return isNumber(v) ? written[i] : v;
+        if (!isNumber(v)) {
+          // The relation compares the exact value in place of a sign that can
+          // come from a rounding.
+          const besideZero = [ops[i - 1], ops[i + 1]].some((x) => x?.isSame(0));
+          return besideZero
+            ? (exactOperandOfRoundedSign(written[i], v) ?? v)
+            : v;
+        }
+        if (isExactConstantExpression(written[i])) return written[i];
         const neighbors = [i - 1, i + 1].filter(
           (j) => j >= 0 && j < ops.length && isNearJump(v, i, j)
         );
@@ -9047,6 +9055,36 @@ function evaluateAddTo(
  */
 const parallelUpdates = new WeakSet<Expression>();
 
+/** The sums that `updatedSum()` made with a lazy increment. */
+const UPDATED_SUMS = new WeakSet<Expression>();
+
+/**
+ * The sum `Add(read, increment)` that an update stores, with both operands
+ * already evaluated.
+ *
+ * The sum is evaluated by the assignment that stores it. A lazy increment such
+ * as `Map(f, r)`, the value of `r * 2`, is then evaluated a second time, which
+ * replaces a local `r` with the value it holds (`withActivatedOperandValues()`,
+ * `boxed-expression/lazy-view-context.ts`). The sum no longer shows that it was
+ * computed from a variable, so the assignment reads that from the increment
+ * (`lazyIncrementOf()`).
+ */
+function updatedSum(
+  ce: ComputeEngine,
+  read: Expression,
+  increment: Expression
+): Expression {
+  const sum = ce._fn('Add', [read, increment]);
+  if (increment.isLazyCollection) UPDATED_SUMS.add(sum);
+  return sum;
+}
+
+/** The lazy increment of `value`, when `value` is a sum that `+=` or `-=`
+ * stores (`updatedSum()`). */
+export function lazyIncrementOf(value: Expression): Expression | undefined {
+  return UPDATED_SUMS.has(value) && isFunction(value) ? value.op2 : undefined;
+}
+
 /** The step that evaluates `increment`, the right-hand side of an update. `read`
  * holds the values read before it: an assignment that the increment makes finds
  * them there (`pending-values.ts`). */
@@ -9094,7 +9132,7 @@ function* addToSteps(
     if (increment.operator === 'Error') return increment;
     return yield ce._fn('Assign', [
       ce._fn('At', [base, last!]),
-      ce._fn('Add', [read[0], increment]),
+      updatedSum(ce, read[0], increment),
     ]);
   }
   if (isFunction(target, 'At') && isSymbol(target.op1)) {
@@ -9159,7 +9197,7 @@ function* addToSteps(
         if (increment.operator === 'Error') return increment;
         return yield ce._fn('Assign', [
           ce._fn('At', [base, last]),
-          ce._fn('Add', [read[0], increment]),
+          updatedSum(ce, read[0], increment),
         ]);
       }
       if (metArray) return immutableCellAssignmentError(ce, base);
@@ -9206,7 +9244,7 @@ function* addToSteps(
   const read = [yield target];
   const increment = yield* incrementAfter(ce, read, value);
   if (increment.operator === 'Error') return increment;
-  return yield ce._fn('Assign', [target, ce._fn('Add', [read[0], increment])]);
+  return yield ce._fn('Assign', [target, updatedSum(ce, read[0], increment)]);
 }
 
 /**

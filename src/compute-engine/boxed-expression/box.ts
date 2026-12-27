@@ -13,8 +13,10 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
+  openWaitingRequests,
   requestComputedNames,
   readsFormulaName,
+  isUnboundPendingScope,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -4433,11 +4435,16 @@ function makeCanonicalFunctionCore(
             ],
             { metadata, scope }
           );
-        if (reading === 'undecided' && args.length === 1)
-          return ce.function('CallOrMultiply', [head, args[0]], {
+        if (reading === 'undecided') {
+          const argument =
+            args.length === 1
+              ? args[0]
+              : ce.function('Sequence', args, { form: 'raw' });
+          return ce.function('CallOrMultiply', [head, argument], {
             metadata,
             scope,
           });
+        }
         ops = [head, ...args];
       }
     }
@@ -5233,7 +5240,7 @@ function makeCanonicalFunctionCore(
   const head = opDef.lazy && isFormulaHead(name) ? name : undefined;
   // An integral that waits for its formula is stored with these operands, so
   // its limits name their variables here too.
-  const formula =
+  let formula =
     head &&
     noteHeldConstants(ce, [
       ...withNamedLimits(ce, head, boxRawOperands(ce, ops)),
@@ -5266,6 +5273,10 @@ function makeCanonicalFunctionCore(
       );
     return isFunctionLiteralParameter(op.valueDefinition ?? local);
   };
+  if (head && formula) {
+    const opened = openWaitingRequests(head, formula);
+    if (opened !== formula) ops = formula = opened;
+  }
   const raw =
     head && formula && requestComputedNames(head, formula, isParameter);
   const nested = raw && markNestedFormulas(name, raw, isParameter);
@@ -5334,6 +5345,23 @@ function makeCanonicalFunctionCore(
         ) ?? deferFormula(call, bind)
       );
     }
+  }
+  // A copy of a pending formula (`deferFormula()`), given its scope, whose
+  // operands now make its formula known. It is bound in the scope where the
+  // formula was written, in a new scope of its own (`isUnboundPendingScope()`).
+  // Bound in the current scope, the bound `i` of
+  // `Sum(Integrate(y, Limits(x, 0, i)), Limits(i, 1, 3))` with `y` replaced by
+  // `2` would be the imaginary unit.
+  const home =
+    scope !== undefined && isUnboundPendingScope(scope)
+      ? scope.parent
+      : undefined;
+  if (home) {
+    const bind = bindIn(home);
+    const call = bind(raw ?? boxRawOperands(ce, ops));
+    if (raw && nested && isFunction(call, name))
+      noteNestedFormula(call, raw, bind);
+    return call;
   }
   if (sites !== undefined && scope !== undefined) {
     const call = canonicalizeBinder(
@@ -6935,7 +6963,18 @@ function withOwnBoundsUnbound(
         const def = s.valueDefinition;
         if (def !== undefined && def !== bound.get(name)?.valueDefinition)
           return outsideBinder(s);
-        return enclosingSymbol(name);
+        const outer = enclosingSymbol(name);
+        // A free name was made outside the binder, so it is never the index.
+        // It can also be another variable than the one of its name around the
+        // binder: in `function g(c) { let t = c; sum(t, (t, 0, t)) }`, the
+        // value of the bound in `g(t)` is the `t` of the caller, not the local.
+        // A name with no value yet can get one in the scope of either.
+        if (isFreeName(s)) {
+          const read = resolvedValueDefinition(s);
+          if (read === undefined || read !== resolvedValueDefinition(outer))
+            return s;
+        }
+        return outer;
       },
       undefined,
       false,

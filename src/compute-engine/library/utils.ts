@@ -11,7 +11,7 @@ import { resolvesToSystemBinding } from '../boxed-expression/operand-descriptor.
 import type { EffectHandlers } from '../types-effects.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import { advanceIterationScope } from '../engine-scope.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, isQualifiedName } from '../library-shadowing.js';
 
 import {
   isNumber,
@@ -1762,7 +1762,8 @@ function decomposeSeriesBody(
 
   // `inDen`: this factor sits in the denominator.
   const addFactor = (f: Expression, inDen: boolean): boolean => {
-    if (!f.has(index)) {
+    // A library constant that has the name of the index is a coefficient.
+    if (!f.has(index) || isQualifiedName(f)) {
       (inDen ? coeffDen : coeffNum).push(f);
       return true;
     }

@@ -107,9 +107,7 @@ describe('VALUE MEMBERSHIP — typeAcceptsValue', () => {
     // and wrongly admit it into a range capped there.
     const v = ce.box({ num: '9007199254740993' }); // 2^53 + 1
     expect(v.isSame(ce.box({ num: '9007199254740992' }))).toBe(false);
-    expect(
-      typeAcceptsValue(v, t('integer<0..9007199254740992>'))
-    ).toBe(false);
+    expect(typeAcceptsValue(v, t('integer<0..9007199254740992>'))).toBe(false);
   });
 
   it('a non-real value never inhabits a bounded range', () => {
@@ -328,4 +326,63 @@ describe('VALUE MEMBERSHIP — aliases and nominal references', () => {
     expect(admissionOf(ce.box(['Tuple', "'a'", 2]), t)).toBe('refute');
     expect(ce.box(['Tuple', 1, 2]).type.matches(ce.type('Pt'))).toBe(false);
   });
+});
+
+describe('VALUE MEMBERSHIP — an exact value beside the closed end of a range (CE-4735)', () => {
+  const E = 10n ** 30n;
+
+  it('the witness: a fraction above 3/10 is not assigned to real<..0.3>', () => {
+    const ce = new ComputeEngine(); // 21 digits
+    const q = ce.number([3n * E + 10n, 10n * E]); // 3/10 + 10^(-30)
+    const Q = ce.number([3, 10]);
+    ce.declare('v', 'real<..0.3>');
+    const v = ce.symbol('v');
+    expect(v.isLessEqual(Q)).toBe(true);
+    expect(() => ce.assign('v', q)).toThrow(/is not compatible with the type/);
+    expect(v.isLessEqual(Q)).toBe(true);
+    expect(v.value).toBeUndefined();
+  });
+
+  it('the witness at machine precision: 2^60 + 1 is above the double 2^60', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.declare('u', 'real<..1152921504606847000>');
+    const u = ce.symbol('u');
+    expect(u.isLessEqual(ce.number(2n ** 60n))).toBe(true);
+    expect(() => ce.assign('u', ce.number(2n ** 60n + 1n))).toThrow(
+      /is not compatible with the type/
+    );
+    expect(u.isLessEqual(ce.number(2n ** 60n))).toBe(true);
+    ce.assign('u', ce.number(2n ** 60n));
+    expect(u.isLessEqual(ce.number(2n ** 60n))).toBe(true);
+  });
+
+  it.each(['machine', 17, 21, 50] as const)(
+    'at precision %s, the end itself is a member and a fraction beyond it is not',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const accepts = (x: any, type: string) =>
+        typeAcceptsValue(ce.number(x), ce.type(type).type);
+      // The end, as a decimal, as a fraction and as an integer
+      for (const type of ['real<..0.3>', 'real<0.3..>']) {
+        expect(accepts(0.3, type)).toBe(true);
+        expect(accepts([3, 10], type)).toBe(true);
+      }
+      expect(accepts(10n ** 25n, 'real<..1e25>')).toBe(true);
+      expect(accepts(10n ** 25n, 'real<1e25..>')).toBe(true);
+      // A fraction just beyond the end
+      expect(accepts([3n * E + 10n, 10n * E], 'real<..0.3>')).toBe(false);
+      expect(accepts([E + 2n, 2n * E], 'real<..0.5>')).toBe(false);
+      expect(accepts([E - 2n, 2n * E], 'real<0.5..>')).toBe(false);
+      expect(accepts([-E - 2n, 2n * E], 'real<-0.5..>')).toBe(false);
+      // A fraction just within the end, also when the double of the end is on
+      // the other side of the fraction
+      expect(accepts([3n * E - 10n, 10n * E], 'real<..0.3>')).toBe(true);
+      expect(accepts([E + 10n, 10n * E], 'real<0.1..>')).toBe(true);
+      expect(accepts([-3n * E + 10n, 10n * E], 'real<-0.3..>')).toBe(true);
+      expect(accepts([E - 2n, 2n * E], 'real<..0.5>')).toBe(true);
+      expect(accepts([E + 2n, 2n * E], 'real<0.5..>')).toBe(true);
+    }
+  );
 });

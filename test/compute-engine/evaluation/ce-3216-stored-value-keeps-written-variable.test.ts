@@ -86,7 +86,8 @@ describe('CE-3216: only pure branches can wait for a condition', () => {
       'function sq(x) { let r = x * x; r }\nlet r = 2\nlet y = if m > 0 { sq(3) + r } else { 0 }\nr = 100\ny',
       '["If",["Less",0,"m"],["Block",["Add",2,["sq",3]]],["Block",0]]',
       '11',
-    ],  ])('%s', (_, src, form, after) => {
+    ],
+  ])('%s', (_, src, form, after) => {
     const { ce, value } = run(src);
     expect(JSON.stringify(value.json)).toBe(form);
     ce.assign('m', 5);
@@ -151,7 +152,15 @@ describe('CE-3216: only pure branches can wait for a condition', () => {
     const ce = new ComputeEngine();
     ce.declare('C', 'boolean');
     const expr = ce.box([
-      'Which', 'C', 1, 'False', ['Random'], 'True', 2, 'True', ['Random'],
+      'Which',
+      'C',
+      1,
+      'False',
+      ['Random'],
+      'True',
+      2,
+      'True',
+      ['Random'],
     ]);
     expect(expr.evaluate().operator).toBe('Which');
   });
@@ -241,6 +250,129 @@ describe('CE-3216: only pure branches can wait for a condition', () => {
       .evaluate();
     expect(JSON.stringify(r.json)).toBe(
       '["Hold",["Block",["AddTo","b",4],"b"]]'
+    );
+  });
+});
+
+describe('CE-4745: a stored calculus operator keeps the names that its formula writes', () => {
+  const FORMULA = 'limit(j => { c = 5*j; c*j }, 2)';
+
+  function printed(source: string): string[] {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    expect(executeEpsil(ce, source).diagnostics).toEqual([]);
+    return lines.map((line) => line.replace(/\s+/g, ' '));
+  }
+
+  test('the witness', () => {
+    const limit = 'lim_(j -> 2) { Assign(c, 5j); c * j }';
+    expect(printed(`let c = 0\nprint(${FORMULA})`)).toEqual([limit]);
+    expect(
+      printed(`let c = 0\nlet r = ${FORMULA}\nprint([r, c])\nprint(r)`)
+    ).toEqual([`[${limit},0]`, limit]);
+  });
+
+  // The other names of the formula, and the operands after it, have their
+  // values.
+  test.each([
+    ['0', FORMULA, 'lim_(j -> 2) { Assign(c, 5j); c * j }'],
+    [
+      '0',
+      'limit(j => { c = 5*j; c*j*k }, 2)',
+      'lim_(j -> 2) { Assign(c, 5j); 7c * j }',
+    ],
+    [
+      '3',
+      'limit(j => { c = 5*j; c*j }, c)',
+      'lim_(j -> 3) { Assign(c, 5j); c * j }',
+    ],
+    [
+      '0',
+      '[limit(j => { c = 5*j; c*j }, 2), c]',
+      '[lim_(j -> 2) { Assign(c, 5j); c * j },0]',
+    ],
+    [
+      '0',
+      'limit(j => { c += 5*j; c*j }, 2)',
+      'lim_(j -> 2) { AddTo(c, 5j); c * j }',
+    ],
+    [
+      '0',
+      'limit(j => { let g = (x => { c = x; 0 }); g(5*j); c*j }, 2)',
+      'lim_(j -> 2) { Declare(g, {"value" -> (x) => { Assign(c, x); 0 }}); g(5j); c * j }',
+    ],
+    ['0', 'D(j => { c = 5*j; c*j })', 'D((j) => { Assign(c, 5j); c * j })'],
+    [
+      '0',
+      'D(do { c = c + 5*j; c*j }, j)',
+      'D({ Assign(c, c + 5j); c * j }, j)',
+    ],
+    [
+      '0',
+      'integrate(do { c = 5*j; c*j }, (j, 0, 1))',
+      'int_(0)^(1)({ Assign(c, 5j); c * j } dj)',
+    ],
+    [
+      '4',
+      'solve(do { c = 5*j; c*j - k }, j in [c, 1])',
+      'Solve({ Assign(c, 5j); c * j - 7 }, Element(j, [4,1]))',
+    ],
+    // A name that the formula does not write has its value, and so has one that
+    // is written only as a local of a block in the formula.
+    ['2', 'limit(j => c*j*q(j), 2)', '4q(2)'],
+    ['0', 'limit(j => { let c = 5*j; c*j }, 2)', '20'],
+  ])('with c = %s, %s', (c, formula, expected) => {
+    const { value } = run(`let c = ${c}\nlet k = 7\nlet r = ${formula}\nr`);
+    expect(value.toString().replace(/\s+/g, ' ')).toBe(expected);
+  });
+
+  test('a field of an object', () => {
+    const { value } = run(
+      'type P = object{a: number}\nlet c = P(a: 1)\nlet r = limit(j => { c.a = 5*j; c.a*q(j) }, 2)\nr'
+    );
+    expect(value.toString().replace(/\s+/g, ' ')).toBe(
+      'lim_(j -> 2) { Assign(Field(c, "a"), 5j); Field(c, "a") * q(j) }'
+    );
+  });
+
+  // The block writes its own local: the other `c` is the variable.
+  test.each([
+    [
+      'limit(j => do { let c = 0; c = 5*j; q(c*j) } - c*w(j), 2)',
+      'lim_(j -> 2) {-7w(j) + { Declare(c, {"value" -> 0}); Assign(c, 5j); q(c * j) }}',
+    ],
+    [
+      'solve(do { let c = 0; c = 5*j; c*j } - c, j)',
+      'Solve({ Declare(c, {"value" -> 0}); Assign(c, 5j); c * j } - 7, j)',
+    ],
+    // The initializer of the local writes the variable.
+    [
+      'solve(do { let c = do { c = 5*j; 1 }; c*j } - c, j)',
+      'Solve(-c + { Declare(c, {"value" -> { Assign(c, 5j); 1 }}); c * j }, j)',
+    ],
+    // The function of the local writes the local.
+    [
+      'limit(j => do { let c = (x => { c = x; 1 }); c(j) } - c*w(j), 2)',
+      'lim_(j -> 2) {-7w(j) + { Declare(c, {"value" -> (x) => { Assign(c, x); 1 }}); c(j) }}',
+    ],
+  ])('a local of a block in %s', (formula, expected) => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, `let c = 7\nlet r = ${formula}\nr`);
+    expect(value!.toString().replace(/\s+/g, ' ')).toBe(expected);
+  });
+
+  test('a local of a function', () => {
+    const { value } = run(
+      `function f(k) { let c = 0; let r = limit(j => { c = 5*j; c*j*k }, 2); r }\nf(3)`
+    );
+    expect(value.toString().replace(/\s+/g, ' ')).toBe(
+      'lim_(j -> 2) { Assign(c, 5j); 3c * j }'
     );
   });
 });

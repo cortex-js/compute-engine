@@ -70,6 +70,7 @@ import {
 import {
   hidesLibraryBinding,
   inSerializationScope,
+  isLibraryConstant,
   moduleQualifier,
   qualifyHiddenHeads,
   structuralScope,
@@ -550,7 +551,10 @@ function serializePrettyJsonFunction(
 
   if (name === 'Power') {
     // e^x -> Exp(x)
-    if (!exclusions.includes('Exp') && isSymbol(args[0], 'ExponentialE'))
+    if (
+      !exclusions.includes('Exp') &&
+      isLibraryConstant(args[0], 'ExponentialE')
+    )
       return serializeJsonFunction(ce, 'Exp', [args[1]], options, metadata);
 
     // Only an exact exponent is rewritten (`Square`, `Divide`, `Sqrt`,

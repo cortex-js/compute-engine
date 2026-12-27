@@ -10,7 +10,6 @@ import {
   isFunction,
   isNumber,
   isSymbol,
-  sym,
 } from '../boxed-expression/type-guards.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
@@ -98,8 +97,9 @@ export function withLibraryArithmetic<T>(
       RESIDUE_ARITHMETIC.some((name) => callsReplacement(ce, name)) ||
       (special &&
         SPECIAL_POLE_FUNCTIONS.some((name) => callsReplacement(ce, name))) ||
-      // `_customLibraryOperators` also holds the new names of a library of the
-      // caller, which replace nothing.
+      // A library of the caller is left out: the Taylor code reads the
+      // functions of the operands, which are not calls of its definitions, and
+      // `differentiate()` gives no derivative that needs one of them.
       ([...shadowedLibraryNames(ce)].some(
         (name) =>
           !ce._customLibraryOperators.has(name) && callsReplacement(ce, name)
@@ -592,7 +592,7 @@ function computeExactComplexParts(z: Expression): Point | undefined {
   // exponent is handled below, as an exact real constant.
   const power = isFunction(z, 'Exp')
     ? z.op1
-    : isFunction(z, 'Power') && sym(z.op1) === 'ExponentialE'
+    : isFunction(z, 'Power') && isLibraryConstant(z.op1, 'ExponentialE')
       ? z.op2
       : undefined;
   if (power && ce.angularUnit === 'rad') {

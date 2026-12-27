@@ -894,3 +894,358 @@ describe('A SLICE IN A FUNCTION BODY READS THE CURRENT ARGUMENT', () => {
     expect(ce.parse('h(3)').evaluate().toString()).toBe('3');
   });
 });
+
+describe('CE-4177: A NUMERIC REQUEST READS THE EXACT ELEMENTS OF THE SOURCE', () => {
+  const ROOTS = ['List', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]];
+  const SQUARE = ['Function', ['Floor', ['Multiply', 'w', 'w']], 'w'];
+  const value = (source: string): string =>
+    String(executeEpsil(new ComputeEngine(), source).value);
+
+  test('the program of the issue, and the list held by a variable', () => {
+    expect(
+      value('N(map(w => floor(w * w), dedup([sqrt(2), sqrt(3), sqrt(5)])))')
+    ).toBe('[2,3,5]');
+    expect(
+      value(`let r = map(w => floor(w * w), dedup([sqrt(2), sqrt(3), sqrt(5)]))
+N(r)`)
+    ).toBe('[2,3,5]');
+  });
+
+  test('`N` of a map over a list literal', () => {
+    expect(
+      value('N(map(w => floor(w * w), [sqrt(2), sqrt(3), sqrt(5)]))')
+    ).toBe('[2,3,5]');
+  });
+
+  test('a source computed by a function that does not iterate', () => {
+    for (const source of [
+      'sort([sqrt(k) for k in [2, 3, 5]])',
+      'sort(map(r, [2, 3, 5]))',
+      'sort([r(2), r(3), r(5)])',
+      's([sqrt(2), sqrt(3), sqrt(5)])',
+    ])
+      expect(
+        value(`function r(k) { sqrt(k) }
+function s(xs) { sort(xs) }
+N(map(w => floor(w * w), ${source}))`)
+      ).toBe('[2,3,5]');
+  });
+
+  test('boxed, on both routes', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('several', {
+      signature: '(number) -> collection',
+      evaluate: () => ce.function('Sequence', (ROOTS as any).slice(1)),
+    });
+    ce.declare('bad', {
+      signature: '(number) -> collection',
+      evaluate: () => ce.error('no'),
+    });
+    const failed = ['Error', "'no'"];
+    const options = { numericApproximation: true, materialization: true };
+    for (const [source, tail] of [
+      [ROOTS, []],
+      [['Unique', ROOTS], []],
+      [['Sort', ROOTS], []],
+      [['At', ['Tuple', ROOTS, ROOTS], 1], []],
+      [['Dedup', ['Rest', ['List', 0, ['several', 1], ['bad', 1]]]], [failed]],
+    ]) {
+      const expr = ce.box(['Map', SQUARE, source] as any);
+      const expected = ['List', 2, 3, 5, ...tail];
+      expect(expr.evaluate(options).json).toEqual(expected);
+      expect((await expr.evaluateAsync(options)).json).toEqual(expected);
+    }
+    const add = ['Function', ['Add', 'a', ['Floor', ['Multiply', 'b', 'b']]]];
+    const reduce = ['Reduce', ['Sort', ROOTS], [...add, 'a', 'b'], 0];
+    expect(ce.box(reduce as any).N().json).toBe(10);
+  });
+
+  test('`Dedup` compares the numeric values of its source', () => {
+    const ce = new ComputeEngine();
+    const source = ['Sort', ['List', ['Rational', 1, 2], 0.5]];
+    expect(
+      ce
+        .box(['Dedup', source] as any)
+        .evaluate({ numericApproximation: true, materialization: true }).json
+    ).toEqual(['List', 0.5]);
+  });
+
+  // The last digits of a float can differ between the exact evaluation of an
+  // expression and its evaluation under the request, which the function reads.
+  test('a float element is equal to the same expression in the function', async () => {
+    const hash = (k: number) => ['Mod', ['Multiply', 10000, ['Sin', k]], 1];
+    const cell = (k: number) => [
+      'Square',
+      ['Subtract', 'y', ['Divide', ['Add', k, hash(k)], 4]],
+    ];
+    const cells = [2, 3, 5, 6].map(cell);
+    for (const elements of [
+      cells,
+      // The exact element is kept, and the floats are replaced
+      [...cells, ['Multiply', 100, ['Sqrt', 3]]],
+      [...cells, 'PositiveInfinity'],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.tolerance = 0;
+      const body = ['Function', ['List', ...elements], 'y'];
+      ce.box(['DefineFunction', 'd', body] as any).evaluate();
+      const d = ['d', -0.8];
+      const isMin = (w: string) => ['Equal', w, ['Min', d]];
+      const mark = (w: string) => ['Which', isMin(w), 1, 'True', 0];
+      const map = ['Map', ['Function', mark('w'), 'w'], d];
+      for (const json of [
+        // The callback of a `Map` is evaluated with the request.
+        ['Max', map],
+        // The other callbacks are evaluated exactly.
+        ['Length', ['Filter', d, ['Function', isMin('w'), 'w']]],
+        ['Reduce', d, ['Function', ['Add', 'a', mark('w')], 'a', 'w'], 0],
+        ['Max', ['Comprehension', mark('w'), ['Element', 'w', d]]],
+      ]) {
+        const expr = ce.box(json as any);
+        expect(expr.evaluate().json).toBe(1);
+        expect(expr.N().json).toBe(1);
+        const awaited = await expr.evaluateAsync({
+          numericApproximation: true,
+        });
+        expect(awaited.json).toBe(1);
+      }
+      const marks = [1, ...elements.slice(1).map(() => 0)];
+      const view = ce.box(map as any);
+      expect([...view.N().each()].map((x) => x.json)).toEqual(marks);
+      const options = { numericApproximation: true, materialization: true };
+      expect(view.evaluate(options).json).toEqual(['List', ...marks]);
+    }
+    // A view over the source, and a set, whose elements have another order
+    // under the request
+    const ce = new ComputeEngine();
+    const body = ['Function', ['List', ...cells], 'y'];
+    ce.box(['DefineFunction', 'd', body] as any).evaluate();
+    const d = ['d', -0.8];
+    const isMin = ['Equal', 'w', ['Min', d]];
+    const mark = ['Function', ['Which', isMin, 1, 'True', 0], 'w'];
+    for (const source of [
+      ['Reverse', d],
+      ['Rest', ['Reverse', d]],
+      ['Dedup', d],
+      ['Filter', d, ['Function', ['Less', 'w', 100], 'w']],
+      ['Filter', d, ['Function', isMin, 'w']],
+    ])
+      expect(ce.box(['Max', ['Map', mark, source]] as any).N().json).toBe(1);
+    ce.box([
+      'DefineFunction',
+      's',
+      ['Function', ['Set', 'y', 'Pi'], 'y'],
+    ] as any).evaluate();
+    // A predicate that is not decided keeps its elements
+    const undecided = ['Filter', d, ['Function', ['Less', 'w', 'z'], 'w']];
+    expect(ce.box(undecided as any).N().operator).toBe('Filter');
+    // A view that a call returns reads the locals of the call
+    expect(
+      value(`function g(y) { let k = 10.5; join([y / 3], map(v => v + k, [1, 2])) }
+N(map(w => 2w, g(0.5)))`)
+    ).toBe('[0.333333333333333333333,23,25]');
+    const twice = ['Function', ['Multiply', 2, 'w'], 'w'];
+    expect(ce.box(['Max', ['Map', twice, ['s', 4.5]]] as any).N().re).toBe(9);
+    expect(value('N(map(w => floor(w * w), sort([sqrt(3), 0.5])))')).toBe(
+      '[0,3]'
+    );
+  });
+
+  test('a source with a value only under a numeric request', () => {
+    const ce = new ComputeEngine();
+    ce.declare('numeric', {
+      signature: '(number) -> list<number>',
+      evaluate: (_ops, { numericApproximation }) =>
+        numericApproximation ? ce.box(['List', 1.5, 2.5]) : undefined,
+    });
+    expect(
+      ce
+        .box(['Map', SQUARE, ['numeric', 1]] as any)
+        .evaluate({ numericApproximation: true, materialization: true }).json
+    ).toEqual(['List', 2, 6]);
+  });
+
+  test('a source with an effect is evaluated once', () => {
+    const ce = new ComputeEngine();
+    let runs = 0;
+    ce.declare('roots', {
+      signature: '(number) -> list<number>',
+      pure: false,
+      evaluate: () => {
+        runs += 1;
+        return ce.box(ROOTS as any);
+      },
+    });
+    expect(
+      ce
+        .box(['Map', SQUARE, ['roots', 1]] as any)
+        .evaluate({ numericApproximation: true, materialization: true }).json
+    ).toEqual(['List', 2, 3, 5]);
+    expect(runs).toBe(1);
+  });
+
+  test('a host function with an effect runs once when it is numeric only', async () => {
+    const ce = new ComputeEngine();
+    let runs = 0;
+    ce.declare('roots', {
+      signature: '(number) -> list<number>',
+      pure: false,
+      evaluate: (_ops, { numericApproximation }) => {
+        runs += 1;
+        return numericApproximation ? ce.box(['List', 2, 3, 5]) : undefined;
+      },
+    });
+    executeEpsil(
+      ce,
+      `function f(x) { roots(x) }
+function g(x) { sort(f(x)) }
+let h = x => roots(x)`
+    );
+    const options = { numericApproximation: true, materialization: true };
+    for (const source of [
+      ['roots', 1],
+      ['Sort', ['roots', 1]],
+      ['f', 1],
+      ['g', 1],
+      ['h', 1],
+      ['Apply', ['Function', ['roots', 'x'], 'x'], 1],
+    ]) {
+      const expr = ce.box(['Map', SQUARE, source] as any);
+      runs = 0;
+      expect(expr.evaluate(options).json).toEqual(['List', 4, 9, 25]);
+      expect(runs).toBe(1);
+      const awaited = await expr.evaluateAsync(options);
+      expect(awaited.json).toEqual(['List', 4, 9, 25]);
+      expect(runs).toBe(2);
+    }
+  });
+
+  test('a value provider of a branch that is not taken is not called', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('k', {
+      isConstant: true,
+      value: () => {
+        calls += 1;
+        return ce.number(7);
+      },
+    } as any);
+    ce.declare('c', 'boolean');
+    ce.assign('c', true);
+    const source = ['Sort', ['If', 'c', ROOTS, ['List', 'k']]];
+    const expr = ce.box(['Map', SQUARE, source] as any);
+    const before = calls;
+    const options = { numericApproximation: true, materialization: true };
+    expect(expr.evaluate(options).json).toEqual(['List', 2, 3, 5]);
+    expect(calls).toBe(before);
+  });
+
+  test('an element with an effect leaves the other elements exact', async () => {
+    const ce = new ComputeEngine();
+    let runs = 0;
+    ce.declare('tick', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: () => {
+        runs += 1;
+        return ce.number(4);
+      },
+    });
+    const source = ['Sort', [...ROOTS, ['tick', 1]]];
+    const expr = ce.box(['Map', SQUARE, source] as any);
+    const options = { numericApproximation: true, materialization: true };
+    expect(expr.evaluate(options).json).toEqual(['List', 2, 3, 5, 16]);
+    expect(runs).toBe(1);
+    const awaited = await expr.evaluateAsync(options);
+    expect(awaited.json).toEqual(['List', 2, 3, 5, 16]);
+    expect(runs).toBe(2);
+  });
+
+  test('an operator that iterates, applied through a composition', () => {
+    const ce = new ComputeEngine();
+    const step = ['Function', ['Multiply', 4, 'z', ['Subtract', 1, 'z']], 'z'];
+    const composed = ['Composition', 'Abs', 'FixedPoint'];
+    const point = ['Apply', composed, step, ['Rational', 1, 3], 40];
+    const value = ce
+      .box(['Map', SQUARE, ['Sort', ['List', point, 2]]] as any)
+      .evaluate({ numericApproximation: true, materialization: true });
+    expect(value.count).toBe(2);
+  });
+
+  test('a renamed copy of an operator that iterates', () => {
+    const ce = new ComputeEngine();
+    const { name: _name, ...def } = (ce.lookupDefinition('FixedPoint') as any)
+      .operator;
+    ce.declare('MyFixedPoint', { ...def });
+    const step = ['Function', ['Multiply', 4, 'z', ['Subtract', 1, 'z']], 'z'];
+    const point = ['MyFixedPoint', step, ['Rational', 1, 3], 40];
+    const value = ce
+      .box(['Map', SQUARE, ['Sort', ['List', point, 2]]] as any)
+      .evaluate({ numericApproximation: true, materialization: true });
+    expect(value.count).toBe(2);
+  });
+
+  test('a host function with an effect and no value runs once', async () => {
+    const ce = new ComputeEngine();
+    let runs = 0;
+    ce.declare('none', {
+      signature: '(number) -> list<number>',
+      pure: false,
+      evaluate: () => {
+        runs += 1;
+        return undefined;
+      },
+    });
+    const expr = ce.box(['Reduce', ['none', 1], 'Add', 0]);
+    expr.evaluate({ numericApproximation: true });
+    expect(runs).toBe(1);
+    await expr.evaluateAsync({ numericApproximation: true });
+    expect(runs).toBe(2);
+  });
+
+  test('a term of a sequence and the power of a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.declareSequence('a', {
+      base: { 0: ce.box(['Rational', 1, 3]) },
+      recurrence: '4a_{n-1}(1-a_{n-1})',
+    });
+    const m = [
+      'List',
+      ['List', ['Rational', 1, 3], ['Rational', 2, 7]],
+      ['List', ['Rational', 3, 11], ['Rational', 5, 13]],
+    ];
+    for (const source of [
+      ['Sort', ['List', ['Subscript', 'a', 40], 1]],
+      ['At', ['MatrixPower', m, 100000], 1],
+      ['At', ['Power', m, 100000], 1],
+    ]) {
+      const value = ce
+        .box(['Map', SQUARE, source] as any)
+        .evaluate({ numericApproximation: true, materialization: true });
+      expect(value.count).toBe(2);
+    }
+  });
+
+  // The exact value of `4z(1 − z)` doubles in size at each step: 40 steps
+  // from 1/3 do not end when they are computed exactly.
+  test('a source that iterates is computed with floats', () => {
+    for (const source of [
+      'sort(take(iterate(z => 4z * (1 - z), 1/3), 40))',
+      'orbit(1/3)',
+      'last([orbit(1/3)])',
+      'orbit2(39, 1/3)',
+      '{"a": orbit2(39, 1/3)}["a"]',
+    ])
+      expect(
+        value(`function orbit(z) {
+  let out = [z]
+  for i in 1..39 { z = 4z * (1 - z); out = [...out, z] }
+  out
+}
+function orbit2(k, z) {
+  if k == 0 { [z] } else { orbit2(k - 1, 4z * (1 - z)) }
+}
+N(count(map(z => floor(10z), ${source})))`)
+      ).toMatch(/^(40|1)(\.0)?$/);
+  });
+});

@@ -1273,7 +1273,10 @@ export type CopiedNode = (
  * operators — `Sum`, `Block`, `Comprehension` — count, not just `Function`
  * parameter lists); the visitor decides what, if anything, the shadowing
  * means for its rewrite. Returning the same object means "unchanged", and
- * untouched subtrees are preserved by identity.
+ * untouched subtrees are preserved by identity. `visit` is not called for a
+ * qualified name (`isQualifiedName()`), such as the base that `Exp` makes,
+ * unless `options.qualifiedNames` asks for it: it is the library constant, also
+ * where a variable has its name.
  *
  * `skipRootBinds` ignores what the root node itself binds — for a caller
  * whose whole purpose is to rewrite occurrences of the root's own bound
@@ -1364,9 +1367,15 @@ export function rewriteWithBinders(
       node: Expression,
       shadowed: ReadonlySet<string> | undefined
     ) => boolean;
+    // When true, `visit` is also called for a qualified name: for a walk that
+    // compares the symbols that have one name.
+    qualifiedNames?: boolean;
   }
 ): Expression {
-  if (isSymbol(expr)) return visit(expr, shadowed);
+  if (isSymbol(expr))
+    return options?.qualifiedNames !== true && isQualifiedName(expr)
+      ? expr
+      : visit(expr, shadowed);
 
   if (!isFunction(expr) && !isDictionary(expr)) return expr;
   if (
@@ -1741,7 +1750,9 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  * symbol rather than against the scope would rewrite a correctly-bound
  * occurrence into the constant. Four rules, and they are the whole contract:
  *
- * - An occurrence shadowed by a binder INSIDE `expr` belongs to that binder.
+ * - An occurrence shadowed by a binder INSIDE `expr` belongs to that binder. A
+ *   scope below that holds the binding of `scope` itself for the name (the body of
+ *   a function literal that reads it) is not such a binder.
  * - An occurrence carrying NO binding is left alone — the equality contract's
  *   raw-operand rule: it already denotes the enclosing binder, and it is also
  *   how a BINDING SITE reaches here (a lazy operator holds its operands raw,
@@ -1755,8 +1766,8 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  *   unchanged, so an already-correct body is preserved by identity.
  * - A qualified name, the canonical form of `["Module", name]` made where a
  *   local definition shadows the name (`isQualifiedName()`,
- *   `library-shadowing.ts`), is returned unchanged: it names the library
- *   definition on purpose.
+ *   `library-shadowing.ts`), is returned unchanged by `rewriteWithBinders()`:
+ *   it names the library definition on purpose.
  * - Everything else is re-pointed at `replacements`.
  *
  * `accept` restricts a name to part of the tree — the clause ordering of
@@ -1782,6 +1793,17 @@ export function rebindToBindings(
   }
 ): Expression {
   if (replacements.size === 0) return expr;
+  const isOwnBinding = (node: Expression, name: string): boolean => {
+    const entry = node.localScope?.bindings.get(name);
+    const own = scope.bindings.get(name);
+    return (
+      entry !== undefined &&
+      own !== undefined &&
+      'value' in entry &&
+      'value' in own &&
+      entry.value === own.value
+    );
+  };
   return rewriteWithBinders(
     expr,
     (sym, shadowed) => {
@@ -1800,7 +1822,6 @@ export function rebindToBindings(
       // imports this module).
       const own = scope.bindings.get(name);
       if (own !== undefined && 'value' in own && own.value === def) return sym;
-      if (isQualifiedName(sym)) return sym;
       return target;
     },
     undefined,
@@ -1822,7 +1843,10 @@ export function rebindToBindings(
         }
       : undefined,
     undefined,
-    undefined,
+    (node, names) =>
+      names.some((name) => isOwnBinding(node, name))
+        ? names.filter((name) => !isOwnBinding(node, name))
+        : names,
     { copied: options?.copied }
   );
 }

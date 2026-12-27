@@ -675,3 +675,87 @@ describe('CE-2378: the expansion of a product of sums has a bound on its terms',
     expect(isFunction(result, 'Add') && result.ops.length).toBe(19);
   });
 });
+
+describe('CE-4569: a product of 0 and a constant that is infinite', () => {
+  const c = new ComputeEngine();
+  const pole = ['Sec', ['Divide', 'Pi', 2]];
+  const zero = ['Multiply', 0, pole];
+
+  test.each<[string, any]>([
+    ['0·2·sec(π/2)', ['Multiply', 0, 2, pole]],
+    ['0·sec(π/2)', zero],
+  ])('%s evaluates to NaN', (_, product) => {
+    expect(c.box(product).evaluate().isNaN).toBe(true);
+  });
+
+  test('0·x·sec(π/2) is NaN, also after a substitution of x', () => {
+    const product = c.box(['Multiply', 0, 'x', pole] as any);
+    expect(product.evaluate().isNaN).toBe(true);
+    expect(product.subs({ x: 2 }).evaluate().isNaN).toBe(true);
+  });
+
+  test.each<[string, any]>([
+    ['0·sec(π/2)', zero],
+    ['0·ln(0)', ['Multiply', 0, ['Ln', 0]]],
+    ['0·(x + 1)·sec(π/2)', ['Multiply', 0, ['Add', 'x', 1], pole]],
+    ['0·a/sin(0)', ['Multiply', 0, ['Divide', 'a', ['Sin', 0]]]],
+    ['−(0·sec(π/2))', ['Negate', zero]],
+    ['x + 0·sec(π/2)', ['Add', 'x', zero]],
+    ['0·sec(π/2) + 0·sec(π/2)', ['Add', zero, zero]],
+    [
+      '(x + 0·sec(π/2))(y + 1)',
+      ['Multiply', ['Add', 'x', zero], ['Add', 'y', 1]],
+    ],
+    ['(x + 0·sec(π/2))^2', ['Power', ['Add', 'x', zero], 2]],
+    ['(x + 0·sec(π/2))/y', ['Divide', ['Add', 'x', zero], 'y']],
+  ])('Expand and ExpandAll do not fold %s to a finite value', (_, x) => {
+    for (const name of ['Expand', 'ExpandAll']) {
+      const result = c.box([name, x] as any).evaluate();
+      expect(result.isSame(c.box(x))).toBe(true);
+      expect(result.evaluate().isNaN).toBe(true);
+    }
+  });
+
+  test('the other terms of the sum are expanded', () => {
+    const x = ['Add', ['Power', ['Add', 'x', 1], 2], zero];
+    expect(
+      c
+        .box(['Expand', x] as any)
+        .evaluate()
+        .toString()
+    ).toMatchInlineSnapshot(`x^2 + 2x + 1 + 0sec(1/2 * pi)`);
+  });
+
+  test('a finite constant and a function of a variable fold to 0', () => {
+    for (const factor of ['x', 'Pi', ['Ln', 3], ['Sec', 'x']])
+      expect(
+        c.box(['Expand', ['Multiply', 0, factor]] as any).evaluate().json
+      ).toBe(0);
+  });
+
+  // The type does not tell that these constants are finite
+  test.each<[string, any]>([
+    ['tan(1)', ['Tan', 1]],
+    ['Γ(1/3)', ['Gamma', ['Rational', 1, 3]]],
+    ['f(2), with f not declared', ['f', 2]],
+    [
+      '(tan(1) if y > 0 else 2)',
+      ['Which', ['Greater', 'y', 0], ['Tan', 1], 'True', 2],
+    ],
+  ])('0·%s folds to 0 and does not stop an expansion', (_, factor) => {
+    const term = ['Multiply', 0, factor];
+    const value = (x: any) => c.box(x).evaluate().toString();
+    expect(value(['Expand', term])).toBe('0');
+    const product = ['Multiply', ['Add', 'x', 1], ['Add', 'x', term]];
+    expect(value(['Expand', product])).toBe('x^2 + x');
+    expect(value(['CoefficientList', product, 'x'])).toBe('[1,1,0]');
+    expect(value(['Integrate', product, 'x'])).toBe('1/3 * x^3 + 1/2 * x^2');
+    const square = ['Power', ['Add', 'x', term], 2];
+    expect(value(['PolynomialQuotient', square, 'x', 'x'])).toBe('x');
+  });
+
+  test('a term with no value counts in the degree of a polynomial', () => {
+    const x = ['Add', ['Multiply', zero, ['Power', 'x', 2]], 'x'];
+    expect(c.box(['PolynomialDegree', x, 'x'] as any).evaluate().json).toBe(2);
+  });
+});

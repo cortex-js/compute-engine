@@ -21,7 +21,7 @@ import type {
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
 import { pointDefinition } from './binders.js';
-import { pointVariableNames, withSetBuilderNames } from './binding-sites.js';
+import { resultVariableNames, withSetBuilderNames } from './binding-sites.js';
 import {
   LAZY_VIEW_RECORDS as RECORDS,
   contextOfScope,
@@ -96,6 +96,15 @@ export function isLazyCallbackView(expr: Expression): boolean {
   );
 }
 
+/** The views that `adoptLazyView()` gave a record. */
+const ADOPTED = new WeakSet<Expression>();
+
+/** Whether `expr` got its record at the end of the call that holds it, and not
+ * from an evaluation (`adoptLazyView()`). */
+export function isAdoptedLazyView(expr: Expression): boolean {
+  return ADOPTED.has(expr);
+}
+
 /** Whether `expr` has a record, also the record `null`. */
 export function hasLazyViewRecord(expr: Expression): boolean {
   return RECORDS.has(expr);
@@ -105,6 +114,7 @@ export function hasLazyViewRecord(expr: Expression): boolean {
 export function shareLazyViewRecord(from: Expression, to: Expression): void {
   const own = RECORDS.get(from);
   if (own === undefined || RECORDS.has(to)) return;
+  if (ADOPTED.has(from)) ADOPTED.add(to);
   setRecord(to, own);
 }
 
@@ -275,12 +285,11 @@ export function readsActivatedName(expr: Expression): boolean {
 
 type PointVariable = { name: string; def: BoxedValueDefinition };
 
-/** The variables of the program that the node `e` reads
- * although it binds their name: the `w` around `D(w^2, w)`
- * (`pointVariableNames()`). */
+/** The variables of the program that the node `e` takes as its own: the `w`
+ * around `D(w^2, w)` (`resultVariableNames()`). */
 export function pointVariables(e: Expression): PointVariable[] {
   const home = e.localScope?.parent;
-  const names = home && pointVariableNames(e);
+  const names = home && resultVariableNames(e);
   if (!home || !names) return [];
   const variables: PointVariable[] = [];
   for (const name of names) {
@@ -328,6 +337,7 @@ export function adoptLazyView(
   stack: ReadonlyArray<EvalContext>
 ): void {
   if (RECORDS.has(view)) return;
+  ADOPTED.add(view);
   for (let i = stack.length - 1; i >= 0; i--)
     if (stack[i].name === 'call') {
       setRecord(view, stack[i].lexicalScope);

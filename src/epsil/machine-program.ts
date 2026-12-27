@@ -1333,8 +1333,16 @@ export function lowerMachineProgram(
         const factors = operands(low.product).map(read);
         const offset = low.offset === undefined ? '0' : read(low.offset);
         const modulus = low.width ? 2 ** low.width : read(b);
-        const reduced =
-          'R.residue(' + [...factors, offset, modulus].join(',') + ')';
+        const terms = [...factors, offset, modulus].join(',');
+        const view = plan.previews.origins.get(node);
+        if (!low.width && view?.origin === 'named') {
+          // The record of the first operand is not made. When a term is a view,
+          // the result keeps the names that this operand keeps.
+          const kept = plan.previews.origins.get(a)?.named ?? false;
+          const names = named(view.named, env) + ',' + named(kept, env);
+          return 'R.residueView(' + names + ',' + terms + ')';
+        }
+        const reduced = 'R.residue(' + terms + ')';
         if (!low.width) return reduced;
         return (
           resolve(node, head, env) +

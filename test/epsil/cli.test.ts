@@ -258,6 +258,73 @@ describe('Epsil CLI value output', () => {
   });
 });
 
+// CE-4639: `i`, `e` and `pi` name a constant in the printed text only where the
+// program gives the name no other meaning.
+describe('Epsil CLI value text where the program binds the name of a constant', () => {
+  test.each([
+    ['let i = 2; sqrt(-4)', 'complex(0, 2)'],
+    ['let i = 2; sqrt(-1)/10', 'complex(0, 1/10)'],
+    ['let i = 2; 1 + 2.5*sqrt(-1)', 'complex(1, 2.5)'],
+    ['let i = 2; sqrt(-3)/2', 'complex(0, sqrt(3)/2)'],
+    ['let i = 2; x^sqrt(-9)', 'x^(complex(0, 3))'],
+    ['let i = 2; 3 * (2*sqrt(-1))^x', '3complex(0, 2)^x'],
+    [
+      'let i = 2; [sqrt(-1), {a: sqrt(-4)}]',
+      '[complex(0, 1),{"a": complex(0, 2)}]',
+    ],
+    ['let i = 2; Hold(ImaginaryUnit * x)', 'Hold(imaginaryUnit * x)'],
+    ['let i: integer; sqrt(-4)', 'complex(0, 2)'],
+    ['let i = 2; let complex = 3; sqrt(-4)', 'Complex(0, 2)'],
+    // The name is a parameter of the value
+    ['i => i * sqrt(-4)', '(i) => complex(0, 2) * i'],
+    ['e => e * exp(x)', '(e) => e * exponentialE^x'],
+    ['let e = 3; exp(x)', 'exponentialE^x'],
+    ['let pi = 3; Pi * x', 'Pi * x'],
+    // The long name is a parameter too
+    [
+      '(i, complex) => i * complex * sqrt(-4)',
+      '(i, complex) => Complex(0, 2) * complex * i',
+    ],
+    [
+      '(e, exponentialE) => e * exponentialE * exp(x)',
+      '(e, exponentialE) => e * exponentialE * ExponentialE^x',
+    ],
+    ['let varphi = 3; phiSymbol + 1', 'phiSymbol + 1'],
+    // The name has no meaning of the program after the loop
+    ['for i in 1..3 { i }; sqrt(-4)', '2i'],
+    ['let k = 2; sqrt(-4) * exp(Pi * x)', '2i * e^(pi * x)'],
+  ])('%s', (source, expected) => {
+    const session = makeEpsilSession(0);
+    const { value, diagnostics } = session.evaluate(source);
+    expect(diagnostics).toEqual([]);
+    const printed = epsilValueText(value);
+    expect(printed).toBe(expected);
+    // The next input of the same session reads the text as the value.
+    const again = session.evaluate(printed);
+    expect(again.diagnostics).toEqual([]);
+    expect(again.value.json).toEqual(value.json);
+  });
+
+  test('the cells of an array', () => {
+    const session = makeEpsilSession(0);
+    const source = 'let e = 3; arrayFrom([exp(x), true], "any")';
+    const printed = epsilValueText(session.evaluate(source).value);
+    expect(printed).toBe('arrayFrom([exponentialE^x, true], "any")');
+    expect(epsilValueText(session.evaluate(printed).value)).toBe(printed);
+  });
+
+  test('a complex number of N(x, n) keeps its n digits', () => {
+    const session = makeEpsilSession(0);
+    const source = 'N(complex(1/3, 1/7), 40)';
+    const digits = /\d+\.\d+/g;
+    const plain = epsilValueText(session.evaluate(source).value);
+    session.evaluate('let i = 2');
+    const call = epsilValueText(session.evaluate(source).value);
+    expect(call).toMatch(/^complex\(0\.3{40}, 0\.142857\d+\)$/);
+    expect(call.match(digits)).toEqual(plain.match(digits));
+  });
+});
+
 describe('Epsil CLI value text of a symbol named after an object member', () => {
   test.each(['constructor', 'toString', 'valueOf'])('%s', (name) => {
     const session = makeEpsilSession(0);

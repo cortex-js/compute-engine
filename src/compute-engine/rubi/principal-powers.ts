@@ -52,6 +52,7 @@
 import type { IComputeEngine as ComputeEngine } from '../global-types.js';
 import type { Expr as Expression, Json } from './types.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /** A complex value as `[re, im]`. */
 type Value = [number, number];
@@ -166,7 +167,7 @@ function principalPowerBases(
     return out;
   }
   if (op !== 'Power') return out;
-  if (ops[0].symbol !== 'ExponentialE') {
+  if (!isLibraryConstant(ops[0], 'ExponentialE')) {
     if (ops[1].isInteger === true) principalPowerBases(ops[0], out);
     return out;
   }

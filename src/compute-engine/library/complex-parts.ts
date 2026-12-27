@@ -1,6 +1,6 @@
 import type { Expression } from '../global-types.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
-import { exactOrder } from '../boxed-expression/compare.js';
+import { _setComplexParts, exactOrder } from '../boxed-expression/compare.js';
 import { boxBignumResult } from '../boxed-expression/utils.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 
@@ -9,7 +9,7 @@ import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
  * or `undefined` when they cannot be found exactly. The parts are not
  * evaluated. This is the one splitter that `Abs`, `Real`, `Imaginary`,
  * `Argument` and `Conjugate` use for an operand that is not a number
- * literal.
+ * literal, and that a comparison of two exact complex values uses.
  *
  * An exact complex value such as `1 + √2·i` is an `Add` of number literals,
  * not one literal, so the literal branches of these operators do not apply
@@ -164,3 +164,5 @@ export function complexParts(
 
   return parts(z);
 }
+
+_setComplexParts(complexParts);

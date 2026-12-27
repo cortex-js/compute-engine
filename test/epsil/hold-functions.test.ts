@@ -805,6 +805,30 @@ function g(x) { h(x^2, x) }`);
         expect(undecided.evaluate().re).toBe(6);
       });
 
+      test('a derivative in an undecided branch, when the caller passes a symbol with no value', () => {
+        // CE-4443, the second witness of the issue.
+        const { ce, value } = fresh();
+        const branch =
+          value(`hold function h(e, bind v) { let r = if c > 0 { D(e, v) } else { 0 }; v = 5; r }
+h(w^2, w)`);
+        expect(ce.box(branch!).toString()).toBe(
+          'If(0 < c, {((w) => D(w^2, w))|_(w)}, {0})'
+        );
+        const pair = ce.box(
+          value(`hold function k(e, bind v) {
+  let r = if c > 0 { D(e, v) } else { 0 }
+  v = v + 1
+  let s = if c > 0 { D(e, v) } else { 0 }
+  v = v + 1
+  [r, s, D(r, v)]
+}
+k(w^3, w)`)!
+        );
+        ce.assign('c', 1);
+        expect(ce.box(branch!).evaluate().toString()).toBe('2w');
+        expect(pair.evaluate().toString()).toBe('[3w^2,3(w + 1)^2,6(w + 2)]');
+      });
+
       test('a value that is held when a function of the body assigns the `bind` parameter', () => {
         expect(
           lines(`hold function a(e, bind v) {
@@ -834,6 +858,187 @@ hold function d(e, bind v) scope { apply2(D(e, v), () => { v = 5; 0 }) }
 function d1(x) scope { d(x^2, x) }
 print(d1(3))`)
         ).toEqual(['6 2w', '6 2w', '24', '6']);
+      });
+
+      // CE-4447: the variable of a call stands for the variable of its caller.
+      test('a value stored before a function assigns the variable of the caller', () => {
+        // The witness of the issue.
+        expect(
+          lines(`function inner(hold e, bind v, f) scope { let r = D(e, v); f(); [r, D(e, v)] }
+function outer(hold e, bind v) scope {
+  let k = () => { v = 5; 0 }
+  let q = inner(e, v, k)
+  [q, D(e, v)]
+}
+function g(x) scope { outer(x^2, x) }
+print(g(3))`)
+        ).toEqual(['[[6,10],10]']);
+      });
+
+      /** The body of `inner`, which calls `f` to assign the variable of the
+       * caller, and its value at 3 and at a symbol. */
+      const CALLER_ASSIGNS: [body: string, at3: string, atSymbol: string][] = [
+        ['let r = D(e, v); f(); [r, D(e, v), v]', '[6,10,5]', '[2w,10,5]'],
+        ['[D(e, v), f(), D(e, v)]', '[6,0,10]', '[2w,0,10]'],
+        [
+          'let z = 0; for t in [D(e, v), D(e, v) + 1] { f(); z = t }; z',
+          '7',
+          '2w + 1',
+        ],
+        ['pass(D(e, v), f)', '[6,0,6]', '[2w,0,2w]'],
+        // A function reads the variable when it is called.
+        ['let r = [v, y => v + y]; f(); [r[1], r[2](0)]', '[3,5]', '[w,5]'],
+        // The parameter that the body assigned does not stand for it any more.
+        ['v = 7; let r = D(e, v); f(); [r, v]', '[14,7]', '[14,7]'],
+      ];
+      test.each(CALLER_ASSIGNS)(
+        'the caller assigns its variable during: %s',
+        (body, at3, atSymbol) => {
+          const inner = `function pass(p, f) scope { [p, f(), p] }
+function inner(hold e, bind v, f) scope { ${body} }`;
+          // The variable of the caller is the one of a call, a parameter or a local.
+          for (const caller of [
+            `function outer(hold e, bind v) scope { let k = () => { v = 5; 0 }; inner(e, v, k) }
+function g(x) scope { outer(x^2, x) }`,
+            `function mid(hold e, bind v, f) scope { inner(e, v, f) }
+function outer(hold e, bind v) scope { let k = () => { v = 5; 0 }; mid(e, v, k) }
+function g(x) scope { outer(x^2, x) }`,
+            `function g(x) scope { let k = () => { x = 5; 0 }; inner(x^2, x, k) }`,
+            `function g(y) scope { let x = y; let k = () => { x = 5; 0 }; inner(x^2, x, k) }`,
+          ])
+            expect(
+              lines(`${inner}\n${caller}\nprint(g(3))\nprint(g(w))`)
+            ).toEqual([at3, atSymbol]);
+        }
+      );
+
+      test('the caller assigns its variable several times', () => {
+        expect(
+          lines(`function inner(hold e, bind v, f) scope {
+  let r = D(e, v)
+  for i in 1..3 { f(); r = r + D(e, v) }
+  r
+}
+function g(x) scope { let k = () => { x += 1; 0 }; inner(x^2, x, k) }
+print(g(3))
+function h(hold e, bind v, f, n) scope {
+  let r = D(e, v)
+  if n > 0 { f(); r = [r, h(e, v, f, n - 1), D(e, v)] }
+  r
+}
+function o(hold e, bind v) scope { let k = () => { v = v + 1; 0 }; h(e, v, k, 2) }
+function o1(x) scope { o(x^2, x) }
+print(o1(3))
+let x = 3
+let k = () => { x = 5; 0 }
+function p(hold e, bind v, f) scope { let r = D(e, v); f(); r }
+print(p(x^2, x, k))`)
+        ).toEqual(['36', '[6,[8,10,10],10]', '6']);
+      });
+
+      test('an assignment changes no value of another call of a recursive function', () => {
+        // The inner call of `g` assigns the `x` of the outer one.
+        for (const body of [
+          'let r = D(e, v); let z = f(); [r, z, D(e, v)]',
+          '[D(e, v), f(), D(e, v)]',
+        ])
+          expect(
+            lines(`function inner(hold e, bind v, f) scope { ${body} }
+function g(x, k0, n) scope {
+  let k = () => { x = 100; 0 }
+  let next = () => { if n > 0 { g(4, k, 0) } else { k0() } }
+  inner(x^2, x, next)
+}
+print(g(3, () => 0, 1))`)
+          ).toEqual(['[6,[8,0,8],200]']);
+        // The last two calls of `h` read the 7 that one of them assigned.
+        const { ce, value } = fresh();
+        const kept = ce.box(
+          value(`function h(hold e, bind v, f, n) scope {
+  if n == 1 { v = 7 }
+  let r = if c > 0 { D(e, v) } else { 0 }
+  if n > 0 { [r, h(e, v, f, n - 1)] } else { f(); r }
+}
+function g(x) scope { let k = () => { x = 100; 0 }; h(x^2, x, k, 3) }
+g(3)`)!
+        );
+        ce.assign('c', 1);
+        expect(kept.evaluate().toString()).toBe('[6,[6,[14,14]]]');
+        expect(
+          lines(`function h(hold e, bind v, f, n) scope {
+  if n == 1 { v = 7 }
+  let r = D(e, v)
+  if n > 0 { [r, h(e, v, f, n - 1)] } else { f(); [r, D(r, v)] }
+}
+function g(x) scope { let k = () => { x = 100; 0 }; h(x^2, x, k, 3) }
+print(g(3))
+function inner(hold e, bind v, f) scope { v = v + 1; f(); [v, D(e, v)] }
+function outer(hold e, bind v) scope { let k = () => { v = 5; 0 }; [inner(e, v, k), v] }
+print(outer(w^2, w))`)
+        ).toEqual(['[6,[6,[14,[14,2]]]]', '[[w + 1,2(w + 1)],5]']);
+      });
+
+      test('a value that a function of an ended call holds, and a value next to an undecided branch', () => {
+        expect(
+          lines(`function make(p) { let q = p; () => q }
+function inner(hold e, bind v, f) scope { let h = make(D(e, v)); f(); [h(), D(e, v)] }
+function g(x) scope { let k = () => { x = 100; 0 }; inner(x^2, x, k) }
+print(g(3))`)
+        ).toEqual(['[6,200]']);
+        // Each closure reads the variable of the call that made it.
+        expect(
+          lines(`function make(p) { let q = p; () => q }
+function inner(hold e, bind v, f) scope { let h = make(D(e, v)); let z = f(); v = 50; [h(), z] }
+function g(x, n) scope {
+  let next = () => { if n > 0 { g(x + 1, n - 1) } else { 0 } }
+  inner(x^2, x, next)
+}
+print(g(3, 2))`)
+        ).toEqual(['[6,[8,[10,0]]]']);
+        // The `y` of `mid` is not the one that `k` assigns.
+        const { ce, value } = fresh();
+        const kept = ce.box(
+          value(`function inner(hold e, bind v, p, f) scope {
+  let r = [p, if c > 0 { D(e, v) } else { 0 }]
+  let s = p + (if c > 0 { D(e, v) } else { 0 })
+  f()
+  [r, s]
+}
+function outer(hold e, bind u, bind v) scope {
+  let k = () => { (u, v) := (100, 200); 0 }
+  mid(e, u, D(e, u), k)
+}
+function mid(hold e, bind u, p, f) scope { let y = 7; inner(y^2, y, p, f) }
+function g(x, y) scope { outer(x^2 * y, x, y) }
+g(3, 4)`)!
+        );
+        ce.assign('c', 0);
+        expect(kept.evaluate().toString()).toBe('[[24,0],24]');
+      });
+
+      test('an undecided branch keeps the value that the variable of the caller had', () => {
+        const { ce, value } = fresh();
+        const kept = ce.box(
+          value(`function pass(p, f) scope { [p, f(), p] }
+function inner(hold e, bind v, f) scope {
+  let b = if c > 0 { D(e, v) } else { 0 }
+  [b, if c > 0 { D(e, v) } else { 0 }, pass(if c > 0 { D(e, v) } else { 0 }, f), b]
+}
+function outer(hold e, bind v) scope { let k = () => { v = 5; 0 }; inner(e, v, k) }
+outer(w^2, w)`)!
+        );
+        ce.assign('c', 1);
+        expect(kept.evaluate().toString()).toBe('[2w,2w,[2w,0,2w],2w]');
+      });
+
+      test('the caller assigns its variable, on the asynchronous route', async () => {
+        const { ce, run } = fresh();
+        run(`function inner(hold e, bind v, f) scope { let r = D(e, v); f(); [r, D(e, v)] }
+function outer(hold e, bind v) scope { let k = () => { v = 5; 0 }; inner(e, v, k) }
+function g(x) scope { outer(x^2, x) }`);
+        expect((await ce.box(['g', 3]).evaluateAsync()).toString()).toBe(
+          '[6,10]'
+        );
       });
 
       test('a value that holds one node in many places is walked once', () => {

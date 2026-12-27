@@ -516,6 +516,272 @@ describe('MULTIPLY', () => {
     });
   });
 
+  describe('an infinite value times a variable, over infinity (CE-4571)', () => {
+    const c = new ComputeEngine();
+    const oo = 'PositiveInfinity';
+    const infinite: any = ['Multiply', 'x', oo];
+
+    test.each<[string, any]>([
+      ['(∞·x)/∞', ['Divide', infinite, oo]],
+      ['(∞·x)/(2·∞)', ['Divide', infinite, ['Multiply', 2, oo]]],
+      ['ln(∞·x)/∞', ['Divide', ['Ln', infinite], oo]],
+      ['(x + ∞)/∞', ['Divide', ['Add', 'x', oo], oo]],
+      ['∞/∞', ['Divide', oo, oo]],
+      ['(∞·x)/(-∞)', ['Divide', infinite, 'NegativeInfinity']],
+      ['(∞·x)/~∞', ['Divide', infinite, 'ComplexInfinity']],
+      ['((∞·x)/y)/∞', ['Divide', ['Divide', infinite, 'y'], oo]],
+      ['(x/0)/∞', ['Divide', ['Divide', 'x', 0], oo]],
+      ['(∞·x)/(∞·x)', ['Divide', infinite, infinite]],
+    ])('%s = NaN', (_, quotient) => {
+      const q = c.box(quotient);
+      expect(q.evaluate().isNaN).toBe(true);
+      expect(q.N().isNaN).toBe(true);
+      expect(q.simplify().isNaN).toBe(true);
+    });
+
+    test('div() gives NaN too', () => {
+      for (const n of [infinite, ['Ln', infinite], ['Add', 'x', oo]])
+        for (const d of [Infinity, -Infinity, c.box(oo), c.ComplexInfinity])
+          expect(c.box(n as any).div(d).isNaN).toBe(true);
+    });
+
+    test('a divisor that gets the value ∞ later', () => {
+      const e = new ComputeEngine();
+      const q = e.box(['Divide', infinite, 'w']);
+      e.assign('w', e.PositiveInfinity);
+      expect(q.evaluate().isNaN).toBe(true);
+    });
+
+    // The value of the numerator is finite for `x = 2`
+    test.each<[string, any]>([
+      ['x', 'x'],
+      ['1/(∞·x)', ['Divide', 1, infinite]],
+      ['arctan(∞·x)', ['Arctan', infinite]],
+    ])('%s over ∞ is 0', (_, numerator) => {
+      expect(c.box(['Divide', numerator, oo]).evaluate().isSame(0)).toBe(true);
+    });
+
+    test('div() of a value that can be finite, by ∞, is 0', () => {
+      for (const n of ['x', ['Arctan', infinite]])
+        expect(
+          c
+            .box(n as any)
+            .div(c.box(oo))
+            .isSame(0)
+        ).toBe(true);
+    });
+
+    test('a list or a tuple keeps its shape', () => {
+      const list = c.box(['Divide', ['List', infinite, 1], oo]);
+      expect(list.evaluate().toString()).toBe('[NaN,0]');
+      const point = c.box(['Divide', ['Tuple', infinite, 1], oo]);
+      expect(point.evaluate().toString()).toBe('(NaN, 0)');
+    });
+
+    test('an error in the numerator is kept', () => {
+      const q = c.box(['Divide', ['Multiply', oo, "'abc'"], oo]);
+      expect(q.isValid).toBe(false);
+      expect(q.evaluate().operator).toBe('Error');
+      for (const d of [Infinity, c.box(oo)])
+        expect(c.box(['Add', 'x', oo, "'abc'"]).div(d).isValid).toBe(false);
+      // A root of index 0 is an error only when it is evaluated
+      const n: any = ['Multiply', oo, ['Root', 2, 0]];
+      expect(c.box(['Divide', n, n]).evaluate().operator).toBe('Error');
+      expect(c.box(['Divide', n, oo]).evaluate().operator).toBe('Error');
+    });
+  });
+
+  describe('0 times the sine or the hyperbolic sine of an infinite value (CE-4573)', () => {
+    const infinite: any = ['Multiply', 'x', 'PositiveInfinity'];
+    const evaluators: [string, (e: any) => any][] = [
+      ['evaluate', (e) => e.evaluate()],
+      ['N', (e) => e.N()],
+      ['simplify', (e) => e.simplify()],
+      ['Expand', (e) => e.engine.function('Expand', [e]).evaluate()],
+    ];
+
+    test.each([
+      'Sinh',
+      'Cosh',
+      'Arsinh',
+      'Arcosh',
+      'Erfi',
+      'Gamma',
+      'GammaLn',
+      'Digamma',
+      'Factorial',
+      'Factorial2',
+      'Floor',
+      'Ceil',
+      'Round',
+      'Fract',
+      'Conjugate',
+      'LambertW',
+      'LogIntegral',
+      'Truncate',
+      'LogGamma',
+      'HarmonicNumber',
+      'BarnesG',
+      'LogBarnesG',
+      'SinhIntegral',
+      'CoshIntegral',
+      'AiryBiPrime',
+      'ErfInv',
+      'EllipticE',
+      'Real',
+    ])('0 · %s(x·∞) is NaN, as it is when x has a value', (f) => {
+      for (const ops of [
+        [0, [f, infinite]],
+        [0, 2, [f, infinite]],
+        ['y', 0, ['Add', [f, infinite], 1]],
+      ]) {
+        const c = new ComputeEngine();
+        const p = c.box(['Multiply', ...ops] as any);
+        for (const [, run] of evaluators) expect(run(p).isNaN).toBe(true);
+        for (const x of [2, -2, 0]) {
+          c.assign('x', x);
+          expect(p.evaluate().isNaN).toBe(true);
+        }
+      }
+    });
+
+    test.each([
+      'Sin',
+      'Cos',
+      'Tan',
+      'Cot',
+      'Sec',
+      'Csc',
+      'Arcsin',
+      'Arccos',
+      'Haversine',
+      'InverseHaversine',
+    ])('0 · %s(x·∞) is kept, and is an error when x has a value', (f) => {
+      const call: any = [f, infinite];
+      for (const e of [
+        ['Multiply', 0, call],
+        ['Multiply', 0, 2, call],
+        ['Multiply', 0, 'y', ['Power', call, 2]],
+        ['Multiply', 0, ['Add', call, 1]],
+        ['Add', 1, ['Multiply', 0, call]],
+        ['Multiply', 0, ['Divide', 1, call]],
+        ['Divide', 0, call],
+        ['Divide', call, 'PositiveInfinity'],
+        ['Divide', ['Multiply', 0, call], call],
+        ['Multiply', 0, call, ['Ln', infinite]],
+        ['Multiply', 0, 2, ['Ln', infinite], call],
+        ['Multiply', 0, ['Add', call, ['Ln', infinite]]],
+        ['Divide', ['Multiply', call, ['Ln', infinite]], 'PositiveInfinity'],
+      ]) {
+        const c = new ComputeEngine();
+        const p = c.box(e as any);
+        const values = evaluators.map(([name, run]) => [name, run(p)]);
+        c.assign('x', 2);
+        for (const [name, v] of values)
+          expect([name, v.evaluate().operator]).toEqual([name, 'Error']);
+      }
+    });
+
+    test('the kept product is 0 · sin(∞·x)', () => {
+      const c = new ComputeEngine();
+      const p = c.box(['Multiply', 0, 'y', ['Sin', infinite]]);
+      expect(p.evaluate().json).toEqual([
+        'Multiply',
+        0,
+        ['Sin', ['Multiply', 'PositiveInfinity', 'x']],
+      ]);
+    });
+
+    // The value of the factor is finite for `x = 2`
+    test.each<[string, any]>([
+      ['sin(x)', ['Sin', 'x']],
+      ['sinh(x)', ['Sinh', 'x']],
+      ['1/sinh(∞·x)', ['Divide', 1, ['Sinh', infinite]]],
+      ['sin(1/(∞·x))', ['Sin', ['Divide', 1, infinite]]],
+      ['tanh(∞·x)', ['Tanh', infinite]],
+    ])('0 · %s = 0', (_, factor) => {
+      const c = new ComputeEngine();
+      const p = c.box(['Multiply', 0, factor]);
+      for (const [, run] of evaluators) expect(run(p).isSame(0)).toBe(true);
+      expect(p.subs({ x: 2 }).evaluate().isSame(0)).toBe(true);
+    });
+
+    test('like terms that cancel do not hide the infinite value', () => {
+      const c = new ComputeEngine();
+      const difference = (f: string) =>
+        c.box(['Subtract', [f, infinite], [f, infinite]]).evaluate();
+      expect(difference('Ln').isNaN).toBe(true);
+      expect(difference('Sinh').isNaN).toBe(true);
+      const ln: any = ['Ln', infinite];
+      const sum = c.box(['Add', ln, ['Negate', ln], 'y', 1]);
+      for (const [, run] of evaluators) expect(run(sum).isNaN).toBe(true);
+      const kept = difference('Sin');
+      expect(
+        c.box(['Subtract', ['Sin', 'x'], ['Sin', 'x']]).evaluate().json
+      ).toBe(0);
+      c.assign('x', 2);
+      expect(kept.evaluate().operator).toBe('Error');
+    });
+
+    test('like terms that cancel to NaN do not hide an error', () => {
+      const c = new ComputeEngine();
+      const ln: any = ['Ln', infinite];
+      const sum = c.box(['Add', ln, ['Negate', ln], ['Sin', infinite]]);
+      const values = [sum.evaluate(), sum.N()];
+      c.assign('x', 2);
+      for (const v of values) expect(v.evaluate().operator).toBe('Error');
+    });
+
+    test('a branch that gives an error does not decide the product', () => {
+      const c = new ComputeEngine();
+      c.declare('b', 'boolean');
+      const branch: any = ['If', 'b', ['Sin', infinite], 1];
+      const p = c.box(['Multiply', 0, branch, ['Sinh', infinite]]);
+      const v = p.evaluate();
+      c.assign('b', c.False);
+      c.assign('x', 2);
+      expect(v.evaluate().isNaN).toBe(true);
+      expect(p.evaluate().isNaN).toBe(true);
+    });
+
+    test('two branches that give an error keep the product', () => {
+      for (const other of ['Sin', 'Cos'])
+        for (const b of ['True', 'False']) {
+          const c = new ComputeEngine();
+          c.declare('b', 'boolean');
+          const branch: any = ['If', 'b', ['Sin', infinite], [other, infinite]];
+          const p = c.box(['Multiply', 0, 2, branch, ['Sinh', infinite]]);
+          const v = p.evaluate();
+          expect(v.isNaN).not.toBe(true);
+          c.assign('b', c.box(b));
+          c.assign('x', 2);
+          expect(v.evaluate().operator).toBe('Error');
+        }
+    });
+
+    test('a variable with a value keeps the infinite factor', () => {
+      const c = new ComputeEngine();
+      c.assign('w', 4);
+      const w = c.box('w');
+      const zero = (f: string) => c.Zero.mul(w.mul(c.box([f, infinite])));
+      expect(zero('Ln').evaluate().isNaN).toBe(true);
+      const kept = zero('Sin');
+      c.assign('x', 2);
+      expect(kept.evaluate().operator).toBe('Error');
+    });
+
+    test('a list keeps the shape of the product', () => {
+      const c = new ComputeEngine();
+      c.declare('L', 'list<real>');
+      const p = c.box(['Multiply', 0, 'L', ['Sinh', infinite]]).evaluate();
+      const q = c.box(['Multiply', 0, 'L', ['Sin', infinite]]).evaluate();
+      c.assign('L', c.box(['List', 1, 2]));
+      c.assign('x', 2);
+      expect(p.evaluate().toString()).toBe('[NaN,NaN]');
+      expect(q.evaluate().isValid).toBe(false);
+    });
+  });
+
   describe('0 times a function of an infinite value (CE-4345)', () => {
     const c = new ComputeEngine();
     const pole: any = ['Multiply', 'x', ['Sec', ['Divide', 'Pi', 2]]];
@@ -703,9 +969,9 @@ describe('MULTIPLY', () => {
         ['Ln', zero],
         ['Abs', ['Tuple', 'ComplexInfinity', 3]],
       ])
-        expect(
-          c.box(['Multiply', 0, 2, factor] as any).evaluate().isNaN
-        ).toBe(true);
+        expect(c.box(['Multiply', 0, 2, factor] as any).evaluate().isNaN).toBe(
+          true
+        );
     });
 
     test('a symbol whose type has no finite value keeps the product', () => {

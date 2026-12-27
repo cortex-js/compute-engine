@@ -998,6 +998,7 @@ export function machineRuntime(
     if (!list(result)) return result;
     const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
     named ||= views.some((v) => v?.named);
+    if (origin === 'named') return longCells(result, named);
     if (origin === 'mapped' || origin === 'numbers' || origin === 'parts') {
       // `r[1] + 1` is a view when `r[1]` is a range.
       const onRange =
@@ -1035,6 +1036,25 @@ export function machineRuntime(
     const isNamed = [x, y].some((v) => list(v) && longViews.get(v)?.named);
     if (!isNamed && (isView || !addsAtOnce(x, y))) longCells(result, false);
     return result;
+  }
+  type ResidueTerms = [x: unknown, y: unknown, z: unknown, m: unknown];
+  /** `(x * y + z) % m`, exact for integers when `m` is a power of 2. */
+  function residue(...[x, y, z, m]: ResidueTerms): unknown {
+    if (typeof z === 'number' && typeof m === 'number') {
+      if (typeof x === 'number' && typeof y === 'number') {
+        if (
+          m >= 1 &&
+          m <= 2 ** 32 &&
+          Number.isInteger(Math.log2(m)) &&
+          [x, y, z].every(Number.isSafeInteger)
+        )
+          return ((Math.imul(x, y) + (z | 0)) >>> 0) % m;
+      } else if (list(x) && typeof y === 'number')
+        return x.map((v) => residue(v, y, z, m));
+      else if (typeof x === 'number' && list(y))
+        return y.map((v) => residue(x, v, z, m));
+    }
+    return math.Mod(math.Add(math.Multiply(x, y), z), m);
   }
   const multiply = (x: unknown, y: unknown) =>
     factors([x, y]) ?? math.Multiply(x, y);
@@ -1290,13 +1310,17 @@ export function machineRuntime(
     decide,
     firstError,
     noError,
-    residue: (x: number, y: number, z: number, m: number) =>
-      m >= 1 &&
-      m <= 2 ** 32 &&
-      Number.isInteger(Math.log2(m)) &&
-      [x, y, z].every(Number.isSafeInteger)
-        ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
-        : math.Mod(math.Add(math.Multiply(x, y), z), m),
+    residue,
+    residueView(named: boolean, kept: boolean, ...terms: ResidueTerms) {
+      const result = residue(...terms);
+      const isView = (x: unknown) =>
+        list(x) && (longViews.has(x) || ranges.has(x));
+      const hasName = terms.some((x) => list(x) && longViews.get(x)?.named);
+      return longCells(
+        result,
+        named || hasName || (kept && terms.slice(0, 3).some(isView))
+      );
+    },
     items(x: unknown[]) {
       if (Array.isArray(x)) return x;
       if (typeof x === 'string') return characters(x);

@@ -13423,7 +13423,9 @@ function restoreBoundSlots(node: MathJsonExpression): void {
 }
 
 /** Whether a node mentions a FREE shorthand-lambda placeholder — the bare
- * `_` or a positional `_1`…`_9` — in its operands. Heads are not inspected.
+ * `_` or a positional `_1`…`_9` — as an operand or as the operator of a
+ * call (`_(4)`). `accept` filters the operands. With `accept`, the operator of
+ * a call is not read, because it is a name and not a node.
  * A nested `Function` literal is read as `freeAnonymousSlots` in
  * `boxed-expression/function-literal.ts` reads it:
  * - a literal with no parameter list takes every placeholder in its body as
@@ -13440,14 +13442,13 @@ export function mentionsWildcard(
   bound?: ReadonlySet<string>,
   accept?: (slot: MathJsonExpression) => boolean
 ): boolean {
+  const isFreeSlot = (s: string) =>
+    (s === '_' ||
+      (s.length === 2 && s[0] === '_' && s[1] >= '1' && s[1] <= '9')) &&
+    !bound?.has(s);
   const s = symbol(node);
   if (s !== null)
-    return (
-      (s === '_' ||
-        (s.length === 2 && s[0] === '_' && s[1] >= '1' && s[1] <= '9')) &&
-      !bound?.has(s) &&
-      (accept === undefined || accept(node))
-    );
+    return isFreeSlot(s) && (accept === undefined || accept(node));
   const args = nodeArgs(node);
   if (args === undefined) return false;
   if (symbol(args[0]) === 'Function') {
@@ -13457,6 +13458,7 @@ export function mentionsWildcard(
     return mentionsWildcard(args[1], names, accept);
   }
   const head = symbol(args[0]);
+  if (accept === undefined && head !== null && isFreeSlot(head)) return true;
   // A pipe stage inside a selector owns its call placeholders.
   if (head === 'Pipe' && accept)
     return mentionsWildcard(args[1], bound, accept);

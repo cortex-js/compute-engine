@@ -1,6 +1,6 @@
 import type { Expression } from '../global-types.js';
 import { isLibraryConstant } from '../library-shadowing.js';
-import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { isFunction, isNumber } from './type-guards.js';
 import { canonicalAngle } from './utils.js';
 
 /** True if the expression carries the imaginary unit anywhere. */
@@ -31,7 +31,7 @@ export function expToTrig(expr: Expression): Expression {
   if (
     isFunction(e) &&
     e.operator === 'Power' &&
-    isSymbol(e.op1, 'ExponentialE')
+    isLibraryConstant(e.op1, 'ExponentialE')
   ) {
     const raw = e.op2.div(ce.I).evaluate();
     if (!containsImaginary(raw)) {

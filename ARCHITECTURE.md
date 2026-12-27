@@ -1016,6 +1016,12 @@ an exact evaluation can cost much more, and what to do when there is no exact
 value. A handler that receives the written operands without the call uses
 `readsSameAgain()` with `exactRealValueOf()`.
 
+The argument that a call recorded can be read only during the call. A lazy
+collection or a function that the call returns, and that applies a jump function,
+is evaluated later: the exact value of the parameter is put in it when the call
+ends, unless it can iterate on that value (`exactParameterValue()` and
+`readsExactParameters()` in `function-utils.ts`).
+
 When a later operand can write a variable (`Mod(x, (x := 7; 1))`), the operands
 are recorded as they are evaluated (`recordOperands()`,
 `boxed-expression/operand-record.ts`): just before the evaluation of an operand,
@@ -1024,10 +1030,24 @@ handler gets the recorded operands as `expression`, so the test of the third
 condition passes. A lazy operator that evaluates its operands itself (`Less`,
 `If`) keeps its own record. No exact evaluation is made to record an operand.
 When the operand that writes gives a list, `exactScalarOperands()` gives the
-cells the exact value of a scalar operand. An operand that calls a user function or
-a scoped operator (`Sum`) is not recorded, because its exact evaluation can have
-no practical bound, and its approximation is used. An operand with an operator
-that reads syntax (`IsSame`) is not recorded either.
+cells the exact value of a scalar operand.
+
+A statement of a function that applies itself runs exactly under `N()`, and its
+parameters hold approximated arguments. Its operands are recorded too, and an
+operand that held a recorded argument is marked (`markRecordedArgument()`), so
+that a handler knows, after the write, that it must read the operand again
+(`readsRecordedArgument()`).
+
+An operand that calls a user function or a scoped operator (`Sum`) can read more
+than its arguments, and a later operand can assign the function itself. So what
+the operand reads is recorded after its evaluation (`snapshotMemoDeps()`), and
+each later operand that writes a variable is followed by a test that nothing
+changed. The handler can then evaluate the operand again. When something changed
+(the body reads the assigned variable, or the function was assigned), or when
+what the operand reads is not known, the value that it gave takes its place, so
+the handler uses the approximation and never the new value. An operand with an
+operator that reads syntax (`IsSame`) keeps its variables, and the same test
+applies.
 
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21

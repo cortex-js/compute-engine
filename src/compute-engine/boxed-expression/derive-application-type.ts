@@ -228,7 +228,7 @@ const CANONICAL_HEAD_OF_KIND_CARRIER_CALL: Readonly<
     readonly [string, ((engine: ComputeEngine) => Expression) | undefined]
   >
 > = {
-  Exp: ['Power', (engine) => engine.symbol('ExponentialE')],
+  Exp: ['Power', (engine) => engine.E],
   Exp2: ['Power', (engine) => engine.number(2)],
   Lb: ['Log', (engine) => engine.number(2)],
   Log2: ['Log', (engine) => engine.number(2)],
