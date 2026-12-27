@@ -370,7 +370,12 @@ Then the board runs `node scripts/issues.mjs close --all`, which removes every
 
 **Agents take work** from `node scripts/issues.mjs backlog`: first the items of
 the current release, then the pool by priority, size (S before L) and age. P4
-items are not in the list. An agent marks the item with
+items are not in the list, and neither are the items of the pool with a
+`crafted` witness. An agent fixes such an item only when the fix removes more
+source code than it adds, or when the board gives the item a release: each
+other fix adds a handler for a case that no real program reaches. The fix can
+be a simpler rule that declines the case. A `crafted` defect that a change
+introduces is still fixed in that change. An agent marks the item with
 `issues.mjs start <id> <owner>` before it starts (the command refuses a P4, an
 item with `needs-review`, and any item while a confirmed P0 is open), and
 deletes the file (or sets `fixed` for a Tycho issue) in the commit that fixes
