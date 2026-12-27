@@ -1117,9 +1117,11 @@ function calculusEvaluation(
       // With no value, the node stays as it is written, at the value of its
       // variable. It is this node: another node, made in the current scope, would
       // take the variable of a derivative that the caller passed for a parameter of
-      // the running call.
+      // the running call. A node that holds an error declines: the error is then
+      // its value (`D(If(x), x)`).
       if (
         expression?.localScope === undefined ||
+        !expression.isValid ||
         pointVariableNames(expression) === undefined
       )
         return undefined;

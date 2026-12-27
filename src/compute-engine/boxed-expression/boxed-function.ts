@@ -664,6 +664,7 @@ import {
   mergeObjectDeps,
   objectDepsValid,
   objectReadCount,
+  takeBackObjectReads,
   engineHasObjects,
   stampObjectDepsAtEnd,
   type ObjectDeps,
@@ -12891,9 +12892,9 @@ export class BoxedFunction
     if (
       isNumber(result) &&
       this.operatorDefinition?._mapsEveryOperand === true &&
-      tail.some(isUnresolvedList) &&
-      this.isPure &&
-      isLibraryOperator(this)
+      isLibraryOperator(this) &&
+      holdsUnresolvedList(this.engine, tail) &&
+      this.isPure
     )
       return this._withSameBinding(tail);
     return numericApproximation
@@ -14134,6 +14135,32 @@ export class BoxedFunction
  * `this.evaluate()`: an override or a spy of the public method is entered
  * once per evaluation. */
 const evaluateInOperation = BoxedFunction.prototype.evaluate;
+
+/**
+ * True when an operand of `ops` is a list with no value yet
+ * (`isUnresolvedList()`).
+ *
+ * The test reads the types of the operands. After an `await`, such a read of
+ * the type of a parameter would stop the store of the walk that applies the
+ * callback (`asyncElementMemoRecordingWalk()`), and a view that draws random
+ * numbers would draw again. When there is no such list, the result of the
+ * evaluation stands and holds nothing that these reads gave, so they are not
+ * counted. They are counted in an engine with mutable objects, where a type can
+ * come from a field.
+ *
+ * The types stay in the caches of the operands. A later read of one of them in
+ * the same suspension is not counted either, as when the type was read before the
+ * walk began.
+ */
+function holdsUnresolvedList(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  const reads = objectReadCount();
+  if (ops.some(isUnresolvedList)) return true;
+  if (!engineHasObjects(ce)) takeBackObjectReads(reads);
+  return false;
+}
 
 /** Reuse the cell kernel for a scalar control. A collection at a
  * control position must never enter the zip, even after evaluation. */

@@ -2589,6 +2589,23 @@ describe('a parameter that may be a list, times a list (CE-5069)', () => {
     expect(calls).toBe(1);
   });
 
+  it('a sum that is not finite waits for the length of a list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('M', 'list<number>');
+    const early = ce.box(['Add', 'PositiveInfinity', 'M']).evaluate();
+    ce.assign('M', ce.box(['List', 3, 4]));
+    expect(early.evaluate().toString()).toBe('[+oo,+oo]');
+  });
+
+  it('a string operand does not make a value a list', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x1', 3);
+    const name: MathJsonExpression = ['Symbol', ['String', "'x'", 1]];
+    expect(ce.box(['Add', name, 1]).evaluate().toString()).toBe('4');
+    expect(ce.box(['Multiply', name, 2]).evaluate().toString()).toBe('6');
+    expect(ce.box(['Power', name, 2]).evaluate().toString()).toBe('9');
+  });
+
   it('a function that is 1 for each number waits for the length of a list', () => {
     const ce = new ComputeEngine();
     ce.declare('a', 'any');
@@ -2599,6 +2616,12 @@ describe('a parameter that may be a list, times a list (CE-5069)', () => {
       ce.box(['Binomial', 'M', 0]),
       ce.box(['ChebyshevT', 0, 'M']),
       ce.box(['Power', ['Multiply', 2, 'M'], 0]),
+      ce.box(['Multiply', 1, ['Power', 'M', 0]]),
+      ce.box([
+        'Multiply',
+        ['Power', ['Sin', ['Multiply', 'a', V]], 0],
+        ['Power', 'M', 0],
+      ]),
     ];
     const early = ones.flatMap((e) => [e.evaluate(), e.N()]);
     ce.assign('a', 7);

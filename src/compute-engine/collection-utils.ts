@@ -5327,7 +5327,10 @@ export function isCollectionShaped(x: Expression): boolean {
  * but the value of both is a list.
  *
  * An operand typed `any` or `unknown` is not enough: `sin(f(x))` with `f`
- * undeclared is a scalar in almost every program.
+ * undeclared is a scalar in almost every program. A string operand is not
+ * enough either: an element-wise operator reads it whole, so `Symbol("x1")` is
+ * not a list. Only its type is read, not the value of a symbol (`isTextAtom()`),
+ * which can call a function of the host.
  */
 export function isListValued(x: Expression): boolean {
   // A shared operand is visited once.
@@ -5344,7 +5347,7 @@ export function isListValued(x: Expression): boolean {
       return false;
     seen ??= new Set();
     seen.add(e);
-    return e.ops.some(visit);
+    return e.ops.some((op) => !op.type.matches('string') && visit(op));
   };
   return visit(x);
 }
