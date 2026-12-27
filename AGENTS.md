@@ -54,6 +54,41 @@ a formula argument right or wrong, and before you change a substitution.
 The cases, with examples and the functions that implement them, are in
 [docs/SCOPING-MODEL.md](docs/SCOPING-MODEL.md), "The arguments of a call".
 
+## Assumption review
+
+The cost of implementing a decision is new evidence about its merits. When a
+fix or review reveals disproportionate complexity, ask which behavior users
+need and what would happen if we simplified it. Revisit even a documented
+contract or an explicit user decision when new evidence warrants it. Keep
+the current rule in force until the user approves a change.
+
+Look for repeated fixes to the same distinction, exceptions that break other
+plausible programs, or two implementations that must reconstruct the same
+discarded information. Pay particular attention when explaining the result
+requires explaining how the engine stores or evaluates a value. For example,
+should two lists with the same elements print differently because only one
+was materialized? Check what users would lose before recommending a change.
+
+In **every architectural investigation**, compare a local repair, a structural
+change that preserves behavior, and at least one simpler rule that changes
+behavior. If the simpler rule loses an essential guarantee, show the program
+that needs it. Apply the same comparison to a costly assumption found during
+a fix, in proportion to the change.
+
+Raise the question in the report to the user. Keep it short.
+
+- State the observable rule and its purpose. Cite the decision if known and
+  label any inferred motivation.
+- Show a representative example under both rules and the new evidence of
+  cost or fragility. Distinguish measured costs from estimates.
+- Say what users gain and lose, what code or checks could go away, what
+  compatibility costs remain, and which option you recommend.
+
+Continue small, sound fixes and independent work. Ask the user before a
+substantial expansion whose sole purpose is to preserve the questioned
+distinction. Follow the existing witness and issue rules below. An assumption
+review alone neither files a defect nor changes its priority.
+
 ## Working rules
 
 - Preserve other sessions' edits. Do not commit or publish without explicit user
