@@ -114,6 +114,7 @@ describe('the arctangent difference of ce-mrn', () => {
         limitOf(times(2, 'x', minus(div('Pi', 2), atan(times(3, 'x')))))
       ).toBe('2/3');
       const calls = spies.reduce((n, spy) => n + spy.mock.calls.length, 0);
+      expect(calls).toBeGreaterThan(0);
       expect(calls).toBeLessThanOrEqual(20);
     } finally {
       for (const spy of spies) spy.mockRestore();
