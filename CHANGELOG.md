@@ -1432,6 +1432,18 @@
   its elements. The integral stays unevaluated when a function that the program
   defines receives the whole list in the integrand.
 
+- **A definite integral up to each number of a list has the value of the
+  integral up to that number** (CE-4975), also when the function is infinite
+  inside or at the end of the interval. `Integrate(1/(x - 1)^2, Limits(x, 0, [1/2, 5]))`
+  was `[1,-5/4]` and is now `[1,+oo]`, and `Integrate(Ln(x), Limits(x, 0, [1, 2]))`
+  was `[NaN,NaN]` and is now `[-1,-2 + 2ln(2)]`. A list or a range of more than
+  100 numbers at a bound gives a lazy list, whose elements are computed when they
+  are read. When no number of the list gives a value, the integral stays
+  unevaluated, as before. In a function, `f([c, 5])` leaves the integral up to an
+  unknown `c` unevaluated when the function can be infinite before `c`. For a
+  function that can be infinite, each element that is read now takes the time of
+  one integral.
+
 - **A definite integral does not take a symbol of a constant list for its
   variable** (CE-4823). The `x` of `const c = [x, 1]` is the `x` of the
   program, also in an integral over `x`. `Integrate(1/(x - c)^2, Limits(x, 0, 5))`

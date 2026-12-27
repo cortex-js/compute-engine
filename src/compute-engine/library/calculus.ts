@@ -50,6 +50,7 @@ import type {
 import type { Type } from '../../common/type/types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
 import {
+  collectionElementType,
   functionResult,
   isNominalType,
   isPointElementType,
@@ -412,6 +413,7 @@ import {
   asWrittenList,
   isLongList,
   listElements,
+  mayReadList,
   mapsOperand,
   listLengthError,
   nestedListLength,
@@ -1886,6 +1888,258 @@ function constantListReader(
   };
 }
 
+/** True when `b`, a bound or its value, is typed as a list. A tuple is a
+ * point. */
+function isListBound(b: Expression): boolean {
+  return (
+    sym(b) !== 'Nothing' &&
+    !isFunction(b, 'Tuple') &&
+    (b.isIndexedCollection || isSubtype(b.type.type, LIST_OF_ANY_TYPE))
+  );
+}
+
+/** True when the value `b` of a bound is not infinite, and, when it is a list,
+ * no element of it is known to be infinite. A lazy list, whose elements are not
+ * computed here, is finite when the type of its elements says so. */
+function isFiniteBoundValue(b: Expression): boolean {
+  if (!isListBound(b)) return b.isInfinity !== true;
+  const elementType = collectionElementType(b.type.type);
+  if (elementType && isSubtype(elementType, 'finite_number')) return true;
+  return isFunction(b, 'List') && b.ops.every(isFiniteBoundValue);
+}
+
+/**
+ * True when one closed form of the integral of `integrand` is correct for every
+ * element of the lists in `bounds`, the values of the bounds: the integrand has
+ * no singular point, and no element is infinite. The closed form for the whole
+ * list is then used, and it is not computed again for each element. A bound that
+ * reads the variable of another limit must have no singular point either: it is
+ * in the integrand of that limit.
+ *
+ * The other bound of a single integral can be infinite when the antiderivative
+ * has a finite value there, as `e^(−x²)` does. The antiderivative of `x·eˣ` has
+ * none at `−∞`: the integral is then a limit, which is taken for each element.
+ */
+function hasOneClosedForm(
+  integrand: Expression,
+  variables: ReadonlySet<string>,
+  bounds: ReadonlyArray<Expression>
+): boolean {
+  if (![integrand, ...bounds].every((e) => isFiniteEverywhere(e, variables)))
+    return false;
+  const [open, ...others] = bounds.filter((b) => !isFiniteBoundValue(b));
+  if (open === undefined) return true;
+  if (others.length > 0 || bounds.length !== 2 || isListBound(open))
+    return false;
+  const [variable] = variables;
+  const ce = integrand.engine;
+  const at = withValueShield(ce, variables, () =>
+    ce
+      .function('Apply', [
+        ce.function('Function', [
+          antiderivative(integrand, variable),
+          ce.symbol(variable),
+        ]),
+        open,
+      ])
+      .evaluate()
+  );
+  return at.isValid && at.isNaN !== true && at.isInfinity !== true;
+}
+
+/** The list of `values`. A condition that is the same for all of them is the
+ * condition of the list: `If(n ≠ −1, [a, b])`, not
+ * `[If(n ≠ −1, a), If(n ≠ −1, b)]`. */
+function listWithSharedCondition(
+  ce: ComputeEngine,
+  values: ReadonlyArray<Expression>
+): Expression {
+  const parts = values.map(restrictionParts);
+  const condition = parts[0]?.condition;
+  return condition !== undefined &&
+    parts.every((p) => p?.condition.isSame(condition))
+    ? ce.function('If', [
+        condition,
+        ce.function(
+          'List',
+          parts.map((p) => p!.value)
+        ),
+      ])
+    : ce.function('List', values);
+}
+
+/** True when a bound of `limits` has an effect, which must not run again. */
+function hasImpureBound(limits: ReadonlyArray<Expression>): boolean {
+  return limits.some((l) => isFunction(l) && l.isPure !== true);
+}
+
+/** The integral that `compute` gives for `read`, the values of `limits`, when
+ * a bound has an effect. Return `undefined` when no bound has one: the caller
+ * goes on with `limits`. */
+function withBoundValues<T>(
+  limits: ReadonlyArray<Expression>,
+  read: ReadonlyArray<Expression>,
+  compute: (limits: ReadonlyArray<Expression>) => T
+): T | undefined {
+  return hasImpureBound(limits) && !hasImpureBound(read)
+    ? compute(read)
+    : undefined;
+}
+
+/**
+ * True when `first`, the integral for the first element of a list bound, has no
+ * value and the integrand has no antiderivative. The search for a closed form,
+ * which is slow when it fails, is then not done again for the other elements.
+ */
+function hasNoClosedForm(
+  first: Expression | undefined,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>
+): boolean {
+  if (first !== undefined && !isFunction(first, 'Integrate')) return false;
+  // The last limit is the innermost integral.
+  const variable = limitVariable(integrand, limits, limits.length - 1);
+  return (
+    variable !== undefined &&
+    antiderivative(liftIntegrand(integrand), variable).has('Integrate')
+  );
+}
+
+/** True when an interval of `limits` can give the integral a value although
+ * `integrand` has no antiderivative: an infinite or an empty interval, or one
+ * over which the integrand has a symmetry. */
+function hasSpecialInterval(
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>
+): boolean {
+  return limits.some((l, k) => {
+    if (!isFunction(l, 'Limits')) return false;
+    const [, lower, upper] = l.ops;
+    if (lower.isInfinity || upper.isInfinity || lower.isSame(upper))
+      return true;
+    const variable = limitVariable(integrand, limits, k);
+    return (
+      variable !== undefined &&
+      integrateDefiniteElementary(
+        liftIntegrand(integrand),
+        variable,
+        lower,
+        upper
+      ) !== undefined
+    );
+  });
+}
+
+/**
+ * The exact value of a definite integral with a bound that is a list: one
+ * integral for each element, as on the numeric route. With several limits,
+ * element `i` is the complete integral in which each list is replaced by its
+ * element `i`.
+ *
+ * One closed form for the whole list cannot be used, because the interval holds
+ * a pole for some of the elements only: `∫₀ᵇ (x − 1)⁻² dx` is `[1, +∞]` for
+ * `b = [1/2, 5]`. `integrate` computes the integral of one element.
+ *
+ * Return `undefined` when no bound is a list, or when one closed form is
+ * correct for every element (`hasOneClosedForm()`). Return an `Integrate` when
+ * no element has a value, or when a list is too long to be written out. It holds
+ * the bounds of `ops`, not those of the call: a bound of the call can have an
+ * effect that ran when `ops` was prepared.
+ */
+function integrateListBounds(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  integrate: (ops: readonly Expression[]) => Expression | undefined
+): Expression | undefined {
+  const [integrand, ...limits] = ops;
+  if (
+    !limits.some(
+      (l) =>
+        isFunction(l, 'Limits') &&
+        l.ops.slice(1).some((b) => isListBound(b) || mayReadList(ce, b))
+    )
+  )
+    return undefined;
+
+  // A bound can read the variables of the limits before it.
+  const outer: string[] = [];
+  const read = limits.map((l, k) => {
+    const values = isFunction(l, 'Limits')
+      ? withValueShield(ce, [...outer], () =>
+          l.ops.slice(1).map((b) => (sym(b) === 'Nothing' ? b : b.evaluate()))
+        )
+      : [];
+    const v = limitVariable(integrand, limits, k);
+    if (v) outer.push(v);
+    return values;
+  });
+
+  // The lengths are compared in the order of the numeric route, and before the
+  // elements of a lazy list are computed.
+  let length: number | undefined;
+  for (const b of [...read].reverse().flat()) {
+    if (!isListBound(b) || b.count === undefined) continue;
+    const n = Number(b.count);
+    if (length !== undefined && length !== n)
+      return ce.error('incompatible-dimensions', `${length} vs ${n}`);
+    length = n;
+  }
+  const bounds = read.map((values) => values.map((b) => asWrittenList(ce, b)));
+  const isWrittenOrLong = (b: Expression) =>
+    isFunction(b, 'List') || isLongList(b);
+  const count = bounds.flat().some(isWrittenOrLong) ? length : undefined;
+
+  const limitsOver = (element: (b: Expression) => Expression) =>
+    limits.map((l, k) =>
+      isFunction(l, 'Limits')
+        ? ce.function('Limits', [l.op1, ...bounds[k].map(element)])
+        : l
+    );
+
+  const unevaluated = () =>
+    ce.function('Integrate', [
+      integrand,
+      ...(hasImpureBound(limits) ? limitsOver((b) => b) : limits),
+    ]);
+
+  if (
+    count === undefined ||
+    hasOneClosedForm(
+      liftIntegrand(integrand).canonical,
+      new Set(integrationVariableNames(ops)),
+      bounds.flat()
+    )
+  ) {
+    return withBoundValues(
+      limits,
+      limitsOver((b) => b),
+      (l) => integrate([integrand, ...l]) ?? unevaluated()
+    );
+  }
+  if (bounds.flat().some(isLongList)) return unevaluated();
+
+  return withValueShield(ce, outer, () => {
+    let hasValue = count === 0;
+    let isOpen = false;
+    const results: Expression[] = [];
+    for (let i = 0; i < count; i++) {
+      const element = [
+        integrand,
+        ...limitsOver((b) => (isFunction(b, 'List') ? b.ops[i] : b)),
+      ];
+      const value =
+        isOpen && !hasSpecialInterval(integrand, element.slice(1))
+          ? undefined
+          : integrate(element);
+      if (i === 0) isOpen = hasNoClosedForm(value, integrand, limits);
+      if (value !== undefined && !isFunction(value, 'Integrate'))
+        hasValue = true;
+      results.push(value ?? ce.function('Integrate', element));
+    }
+    return hasValue ? listWithSharedCondition(ce, results) : unevaluated();
+  });
+}
+
 /**
  * The definite integral of an integrand that maps over a list that is too long
  * to be written out (`isLongList()`): the lazy list of the integrals of its
@@ -1894,9 +2148,16 @@ function constantListReader(
  * integrand has a pole between the bounds for some of the elements only. An
  * element is integrated when it is read, by the route of a scalar integrand.
  *
- * Return `undefined` when the integrand maps over no such list, or when one
- * closed form is correct for every element (`factorsOfVariables()`). Return
- * `null` when the integral cannot be split: it stays unevaluated.
+ * A bound that is a long list has a lazy list of integrals too. In an exact
+ * evaluation, so has a bound that is a list of more than
+ * `MAX_SIZE_EAGER_COLLECTION` elements, as the other operations on such a list
+ * do. A list of a parameter of the running call is paired with it by
+ * `withSymbolicIntegrand()` when both are short enough to be written out.
+ *
+ * Return `undefined` when the integral has no such list, or when one closed
+ * form is correct for every element (`factorsOfVariables()`,
+ * `hasOneClosedForm()`). Return `null` when the integral cannot be split: it
+ * stays unevaluated.
  */
 function integrateLongLists(
   ce: ComputeEngine,
@@ -1918,16 +2179,32 @@ function integrateLongLists(
   const named = limitsWithImplicitVariables(integrand, limits);
   const variables = new Set(integrationVariableNames(ops));
   const constantList = constantListReader(ce);
-  const split = (e: Expression, points: ReadonlyArray<Expression>) =>
-    splitLongLists(ce, e, points, variables, constantList);
+  const split = (
+    e: Expression,
+    points: ReadonlyArray<Expression>,
+    splitAtPoints = false
+  ) => splitLongLists(ce, e, points, variables, constantList, splitAtPoints);
   const valueOf = (e: Expression) =>
     numericApproximation ? e.N() : e.evaluate();
 
   const isWritten = isFunction(formula, 'List') || isFunction(formula, 'Tuple');
+  const holdsNoLongList = isWritten
+    ? formula.ops.every((e) => split(e, []) === undefined)
+    : split(formula, []) === undefined;
+  const isShortList = (b: Expression) =>
+    isFunction(b, 'List') && b.nops <= MAX_SIZE_EAGER_COLLECTION;
   if (
-    isWritten
-      ? formula.ops.every((e) => split(e, []) === undefined)
-      : split(formula, []) === undefined
+    holdsNoLongList &&
+    (isWritten ||
+      !limits.some(
+        (l) =>
+          isFunction(l) &&
+          l.ops
+            .slice(1)
+            .some(
+              (b) => (isListBound(b) && !isShortList(b)) || mayReadList(ce, b)
+            )
+      ))
   )
     return undefined;
 
@@ -1962,8 +2239,61 @@ function integrateLongLists(
     );
   }
 
-  const parts = split(formula, bounds);
-  if (!parts) return parts;
+  const hasLongBound = bounds.some(isLongList);
+  const withReadBounds = () =>
+    withBoundValues(limits, read, (l) =>
+      valueOf(ce.function('Integrate', [integrand, ...l]))
+    );
+  if (holdsNoLongList) {
+    const isLazy =
+      hasLongBound ||
+      (!numericApproximation &&
+        !readsParameterList(ce, formula) &&
+        bounds.some(
+          (b) =>
+            !isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
+            isListBound(b) &&
+            (b.count ?? 0) > MAX_SIZE_EAGER_COLLECTION
+        ));
+    const asOneClosedForm =
+      isLazy && hasOneClosedForm(formula, variables, bounds);
+    // The quadrature cannot sample the whole list.
+    if (asOneClosedForm && hasLongBound && numericApproximation) {
+      const exact = ce.function('Integrate', [integrand, ...read]).evaluate();
+      if (!exact.has('Integrate')) return exact.N();
+    }
+    if (!isLazy || asOneClosedForm) return withReadBounds();
+  }
+
+  const parts = split(formula, bounds, holdsNoLongList);
+  if (!parts) {
+    if (!holdsNoLongList) return parts;
+    // A list that can be written out has one integral for each element, and
+    // lists of different lengths are an error.
+    return parts === null && hasLongBound ? null : withReadBounds();
+  }
+  if (holdsNoLongList && !numericApproximation) {
+    const firstLimits = named.map((l, i) =>
+      ce.function('Limits', [
+        (l as Expression & FunctionInterface).op1,
+        ...bounds
+          .slice(2 * i, 2 * i + 2)
+          .map((b) => (isListBound(b) ? (b.at(1) ?? b) : b)),
+      ])
+    );
+    const isOpen = withValueShield(ce, variables, () =>
+      hasNoClosedForm(
+        componentIntegral(ce, integrand, firstLimits).evaluate(),
+        integrand,
+        limits
+      )
+    );
+    if (isOpen)
+      return ce.function('Integrate', [
+        integrand,
+        ...(hasImpureBound(limits) ? read : limits),
+      ]);
+  }
   const { element, lists, points } = parts;
   // The closed form of an integrand that holds an integral is not used: the
   // inner integral would be a lazy list in it.
@@ -2508,6 +2838,7 @@ function withSymbolicIntegrand(
   // The closed form over a longer list is a lazy collection, in which the
   // elements cannot be paired, so a long list is integrated by slices.
   const values: Expression[] = [];
+  let isOpen: boolean | undefined;
   for (let start = 0; start < total; start += MAX_SIZE_EAGER_COLLECTION) {
     const length = Math.min(MAX_SIZE_EAGER_COLLECTION, total - start);
     const limits = prepared.map((l) =>
@@ -2537,7 +2868,23 @@ function withSymbolicIntegrand(
     // Two list bounds of different lengths, or a name that would be captured.
     if (paired === undefined) return compute();
     if (!isFunction(paired, 'List')) return paired;
-    values.push(...paired.ops);
+    // The integral of an element can have no value until the element of the
+    // list of a parameter is in it: the sign of `p` is the sign of the
+    // infinite integral `∫₀⁵ p·(x − 1)⁻² dx`.
+    if (paired.ops.some((v) => isFunction(v, 'Integrate')))
+      isOpen ??= withValueShield(
+        ce,
+        names,
+        () => hasNoClosedForm(undefined, body, prepared),
+        'formula'
+      );
+    values.push(
+      ...paired.ops.map((v) =>
+        isFunction(v, 'Integrate') && !isOpen
+          ? v.evaluate({ numericApproximation: numeric })
+          : v
+      )
+    );
   }
   return ce.function('List', values);
 }
@@ -14115,6 +14462,13 @@ volumes
                 numericApproximation ?? false
               );
               if (perRow !== undefined) return perRow ?? undefined;
+
+              // A bound that is a list: one integral for each element of it. The
+              // numeric route below reads the elements of the bounds itself.
+              if (!numericApproximation) {
+                const perBound = integrateListBounds(ce, ops, integrate);
+                if (perBound !== undefined) return perBound;
+              }
 
               // The integration variable(s) are bound by `Integrate`: a same-named
               // global assignment (`x := 5`) must not substitute into the

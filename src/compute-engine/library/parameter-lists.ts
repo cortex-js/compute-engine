@@ -209,6 +209,24 @@ export function readsGlobalList(
   return visit(formula, NO_NAMES);
 }
 
+/** True when the value of `e` can be a list although its type does not say so:
+ * `e` reads a symbol that holds a list, or calls a function of the program. The
+ * type of `2b` in the body of a function is computed without the argument that
+ * the call gives to `b`. */
+export function mayReadList(ce: ComputeEngine, e: Expression): boolean {
+  if (isSymbol(e)) {
+    const value = parameterValue(ce, e) ?? e.value;
+    return (
+      value !== undefined &&
+      (isFunction(value, 'List') || lazyListCount(value) !== undefined)
+    );
+  }
+  return (
+    isFunction(e) &&
+    (!isLibraryOperator(e) || e.ops.some((op) => mayReadList(ce, op)))
+  );
+}
+
 /**
  * True when `formula` reads a parameter of the running call that holds a
  * list, and its result can be paired with the list of a bound or a point.
@@ -277,7 +295,9 @@ export type SplitFormula = {
  * Split `formula` when it maps over a list that is too long to be written out
  * (`isLongList()`): `1/(x - (1..20000))^2` is `1/(x - k)^2` for each `k` of
  * `1..20000`. `points` are the values of the points or the bounds of the
- * operator: a list in them is paired with the lists of the formula.
+ * operator: a list in them is paired with the lists of the formula. With
+ * `splitAtPoints`, a formula that maps over no long list is split too when a
+ * point is a list.
  *
  * The lists are those that the formula writes, those of the parameters of the
  * running call, and those that `constantList` gives for a symbol. The names
@@ -293,7 +313,8 @@ export function splitLongLists(
   formula: Expression,
   points: ReadonlyArray<Expression>,
   variables: ReadonlySet<string>,
-  constantList: (s: Expression & { symbol: string }) => Expression | undefined
+  constantList: (s: Expression & { symbol: string }) => Expression | undefined,
+  splitAtPoints = false
 ): (SplitFormula & { points: ReadonlyArray<Expression> }) | null | undefined {
   const isList = (e: Expression | undefined): e is Expression =>
     e !== undefined &&
@@ -455,9 +476,12 @@ export function splitLongLists(
   };
 
   const element = visit(formula, variables);
-  if (!holdsLongList) return undefined;
+  if (!holdsLongList && !(splitAtPoints && points.some(isList)))
+    return undefined;
   if (cannotSplit) return null;
   const pointElements = points.map((p) => (isList(p) ? nameOf(p) : p));
+  // The list of a point can hold a variable: `y·(1..20000)`.
+  if (cannotSplit) return null;
   const count = lists[0].list.count;
   if (lists.some(({ list }) => list.count !== count)) return undefined;
   return { element, lists, points: pointElements };
