@@ -84,7 +84,10 @@ import {
   expectsCharacterNotString,
   inferNumericArgs,
 } from '../boxed-expression/validate.js';
-import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
+import {
+  implicitVariableCandidates,
+  isLibraryDefinition,
+} from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
   tuplePatternCellRoots,
@@ -919,12 +922,29 @@ function isConstantLiteral(f: Expression): boolean {
   return fixed === 0 && !variadic;
 }
 
+/** Prefer unknowns. If a previous cell assigned all the names, the
+ * formula can still supply a variable, as it does for Limit (CE-4090). */
+function evaluateAtLiteral(expr: Expression): Expression | undefined {
+  const fn = canonicalFunctionLiteral(expr);
+  if (
+    !isFunction(fn, 'Function') ||
+    fn.nops !== 1 ||
+    !isFunction(expr) ||
+    expr.operator === 'Function'
+  )
+    return fn;
+  const names = implicitVariableCandidates(expr);
+  if (names.length === 0) return fn;
+  return canonicalFunctionLiteral(expr, {
+    params: names.map((name) => expr.engine.box(name, { form: 'raw' })),
+  });
+}
+
 /**
  * The function that `EvaluateAt` applies when its first operand `expr` is
  * written as an expression, not as a function literal, with `pointCount`
  * operands after it (one point, or two bounds), and a point of
- * `coordinates` coordinates (`1` for two bounds). `undefined` when `expr`
- * is not a function.
+ * `coordinates` coordinates (`1` for two bounds).
  *
  * The literal made from an expression has all its free variables as
  * parameters. When there are more of them than the coordinates of the
@@ -936,17 +956,15 @@ function isConstantLiteral(f: Expression): boolean {
  * `\left.\left(F\right)\right|_{t=a}^{b}` to name the variable. A point that
  * is a `Tuple` gives one coordinate per parameter: `(x·y)|_{(1, 2)}` is `2`.
  *
- * `fn` is the literal with all the free variables as parameters, when the
- * caller has it already.
+ * `fn` is the literal with the parameters chosen by `evaluateAtLiteral()`.
  */
 function evaluateAtCallee(
   ce: ComputeEngine,
   expr: Expression,
   pointCount: number,
   coordinates: number,
-  fn: Expression | undefined = canonicalFunctionLiteral(expr)
-): Expression | undefined {
-  if (!fn) return undefined;
+  fn: Expression
+): Expression {
   if (
     (pointCount === 1 || pointCount === 2) &&
     !isFunction(expr, 'Function') &&
@@ -13498,7 +13516,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         '(f: function, lower: expression, upper: expression?) -> unknown',
       parameters: {
         f: {
-          description: 'The function, or an expression of its free variables.',
+          description:
+            'The function or formula. A formula uses its unknowns first. ' +
+            'When all names have values, eligible names can still be variables.',
           sample: 'x => x^2',
         },
         lower: {
@@ -13531,7 +13551,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return null;
-        const all = canonicalFunctionLiteral(ops[0]);
+        const all = evaluateAtLiteral(ops[0]);
         if (!all) return null;
         // The bracket `F |_a^b` or `F |_a` of an expression, not of a
         // function literal, with several free variables
@@ -13553,7 +13573,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           isFunction(point, 'Tuple') ? point.nops : 1,
           all
         );
-        if (!fn) return null;
         return ce._fn('EvaluateAt', [fn, ...points]);
       },
       // EvaluateAt(F, a, b) = F(b) - F(a); it is how a definite integral applies
@@ -13590,17 +13609,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           !isSymbol(callee) &&
           !isFunction(callee, 'Function')
         ) {
-          const all = canonicalFunctionLiteral(callee);
+          const all = evaluateAtLiteral(callee);
           if (isFunction(all, 'Function')) {
             if (upper === undefined) pointValue = lower.evaluate();
-            fn =
-              evaluateAtCallee(
-                ce,
-                callee,
-                ops.length - 1,
-                isFunction(pointValue, 'Tuple') ? pointValue.nops : 1,
-                all
-              ) ?? all;
+            fn = evaluateAtCallee(
+              ce,
+              callee,
+              ops.length - 1,
+              isFunction(pointValue, 'Tuple') ? pointValue.nops : 1,
+              all
+            );
           }
         }
         // The callee is applied as `Apply` applies it: a named callee (a user

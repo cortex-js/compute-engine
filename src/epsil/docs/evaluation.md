@@ -255,6 +255,12 @@ it once into a `let` when that matters. See
 
 ### Asking for a value explicitly
 
+For `evaluateAt`, a formula uses unknown names first. If all its names
+already have values, the point can still replace a variable. For example,
+after running `let c = 5` in another cell, `evaluateAt(c + 1, 3)` gives 4.
+To keep `c` fixed, name the parameter explicitly. Then
+`evaluateAt(t => c + 1, 3)` gives 6.
+
 Some library functions take an expression or a name in a particular
 position. Use `evaluate` to supply a value in that position.
 For example, `replaceAll` matches the target before evaluating the result.

@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **`evaluateAt` uses the same point across notebook cells.** After
+  `let n = 7`, evaluating `n^2 + 1` at 3 now gives 10 in the next
+  cell too. Unknown names still take precedence over assigned names.
+  Use an explicit function to keep a coefficient fixed (CE-4090).
+
 - **The reciprocal of an undeclared call** with unknown result type is
   now a quotient. For example, `a(t)^(-1)` and `1/a(t)` agree in a
   symbolic product. Declare a possible matrix result before boxing to
