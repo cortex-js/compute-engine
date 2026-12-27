@@ -762,7 +762,7 @@ check(
 
 // A quantity prints with its unit in an interpolated string.
 check("report line", "Q = {20 L/s}, Δp = {40 kPa}", "Q = 20 L/s, Δp = 40 kPa")
-check("pipe to inches", 100 mm |> inches, 3.937007874015748 inch) // 100 divided by 25.4
+check("pipe to inches", 100 mm |> inches, quantity(100 / 25.4, inch))
 check("convert by pipe", 2 feet |> inches, 24 inch)
 // `pumpPower` has the magnitude `23.2… / π²`: its numeric value orders it.
 let summary = [

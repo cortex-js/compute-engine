@@ -1279,9 +1279,10 @@ function differenceUnitOf(unit: Expression): Expression {
 
 /**
  * The conversion of the evaluated `quantity` to the unit `targetUnitExpr`,
- * shared by the synchronous and the asynchronous `UnitConvert` handlers.
+ * shared by the synchronous and the asynchronous `UnitConvert` handlers, and
+ * by quantity arithmetic for a temperature reading (`readingInKelvin()`).
  */
-function convertQuantity(
+export function convertQuantity(
   ce: ComputeEngine,
   quantity: Expression | undefined,
   targetUnitExpr: Expression | undefined,

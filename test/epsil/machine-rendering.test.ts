@@ -2743,10 +2743,12 @@ test.each([
   ['a dimensionless product of a list', 'product([2 rad, 3 rad])', '6'],
   ['a dimensionless quotient', '1 J / (1 N*m)', '1'],
   ['a level', '3 dB * 2 dB', '6 dB^2'],
+  // The exact offset is a sum of 251 fractions
   [
     'a long sum of decimal readings',
-    'sum([quantity(k * 1.5, "degC") for k in 1..250])',
-    '115350 K',
+    Array.from({ length: 250 }, (_, i) => `${(i + 1) * 1.5} degC`).join(' + ') +
+      ' - 1.5 degC',
+    '115075.35 K',
   ],
 ])('a sum of quantities: %s (CE-4483)', (_name, expression, text) => {
   expect(printed(`print(${expression})\n42`)).toEqual({
@@ -2763,6 +2765,7 @@ test.each([
   ['20 degC - (5 degC + 3 degC)', '-261.15 K'],
   ['20 degC + -(5 degC + 3 degC)', '-261.15 deltaK'],
   ['20 degC - 5 K', '288.15 deltaK'],
+  ['20 degC + 21 degC + 22 degC', '882.45 K'],
   ['sum([20 degC, 10 degC, 5 deltaK])', '581.3 K'],
   ['2 * 100 degC', '746.3 K'],
   ['100 degC / 2', '186.575 K'],
@@ -2773,6 +2776,32 @@ test.each([
   const { interpreted, compiled } = printed(`print(N(${expression}))\n42`);
   expect(interpreted).toEqual([text]);
   expect(compiled).toEqual([text]);
+});
+
+// A sum converts a reading to kelvin with the rounding of a conversion.
+test.each([
+  '1.5 K + q == 1.5 K + (q |> K)',
+  '1.5 K - q == 1.5 K - (q |> K)',
+  'q + p == (q |> K) + (p |> K)',
+  '2 * q == 2 * (q |> K)',
+])('a temperature and its value in kelvin: %s (CE-4887)', (comparison) => {
+  const source =
+    'let p = 20.3 degC\nfor x in [0.62, 4.34, 8.86, 35.25, 59.71] {\n' +
+    '  for q in [quantity(x, "degC"), quantity(x, "degF")] {\n' +
+    `    print(${comparison})\n  }\n}\n42`;
+  const { interpreted, compiled } = printed(source);
+  expect(interpreted).toEqual(Array(10).fill('true'));
+  expect(compiled).toEqual(interpreted);
+});
+
+test('a long sum of readings is the sum of their values in kelvin (CE-4887)', () => {
+  const source =
+    'print(sum([quantity(k * 1.5, "degC") for k in 1..250]))\n' +
+    'print(sum([quantity(k * 1.5, "degC") |> K for k in 1..250]))\n42';
+  const { interpreted, compiled } = printed(source);
+  expect(interpreted[0]).toBe(interpreted[1]);
+  expect(parseFloat(interpreted[0])).toBeCloseTo(115350, 8);
+  expect(compiled).toEqual(interpreted);
 });
 
 test('a sum of quantities in variables and cells (CE-4483)', () => {

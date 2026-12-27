@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **A sum of decimal readings in `degC` or `degF` converts each reading to
+  kelvin, then adds**, so that it is equal to the sum of the converted readings.
+  The offsets were added exactly, so the last digits of a long sum can change:
+  with `ce.precision = 15`, the sum of the 250 readings 1.5 °C, 3 °C, … 375 °C
+  was `115350 K` and is now `115349.99999999965 K` (CE-4887).
+
 - **A factored polynomial keeps its explicit variable.** With `let k=7`,
   `let p=factor(k+1,k)` keeps `k+1` when you read `p`. After `k=10`,
   `evaluate(p)` gives 11. This applies to scalar polynomials with numeric
@@ -103,6 +109,17 @@
   `ce.iterationLimit` elements, or a `FlatMap`. With `f` the filter of `1..3000`
   by `k > 0`, `First(Append(f, 7))` was `NaN` and is now 1, and
   `At(Join(f, [7]), 3001)` was `NaN` and is now 7 (CE-4837).
+
+- **A temperature in `degF` or `degC` and the same temperature in kelvin give
+  equal results** in an operation with a decimal number: a product, a quotient,
+  a power, a negation, or a sum in kelvin (CE-4887). The last digit could differ:
+  `2 * quantity(35.25, degF)` was `549.911111111111111111 K` and is now
+  `549.91111111111111111 K`, twice the value that `UnitConvert` gives.
+  With `ce.precision = 15`, `2 * quantity(59.71, degC)` was
+  `665.7199999999999 K` and is now `665.72 K`. A structured compiled program
+  has the same correction for a sum. A sum that adds one reading in `degF` or
+  `degC` and subtracts another, such as `20.1 degC - 10 degC`, does not change,
+  and an operation with only exact values stays exact.
 
 - **The `epsil` command prints a function call that reads back as the same value
   when the program gives the name of the function a value** (CE-5057). After

@@ -30,6 +30,7 @@ import {
   canonicalUnit,
   canonicalUnitFromFactorMap,
   complexFromParts,
+  convertQuantity,
   convertWithExactMap,
   decodedUnit,
   partOf,
@@ -565,6 +566,13 @@ export function isTemperatureSum(
  * The magnitudes already carry their signs. Apply those signs to the
  * offsets too, and sum the offsets exactly before rounding once.
  *
+ * `inKelvin` is true when the terms are added in kelvin and no offset of a
+ * reading in `degC` or `degF` cancels another one. A sum of floats then
+ * converts each of these readings to kelvin before the addition, as
+ * `UnitConvert` does, and adds no offset, so that `1.5 K + q` is equal to the
+ * sum with the converted `q`. When the offsets cancel (`20.1 degC - 10 degC`),
+ * the rounding of the converted readings would show in the difference.
+ *
  * The result is `null` when a reading is subtracted from differences only,
  * and `undefined` when a unit has no exact conversion. The runtime of a
  * structured Epsil program uses the same map.
@@ -573,7 +581,12 @@ export function temperatureSumMap(
   unitExprs: ReadonlyArray<UnitExpression>,
   negated: ReadonlyArray<boolean>
 ):
-  | { unit: string; factors: [bigint, bigint][]; offset: [bigint, bigint] }
+  | {
+      unit: string;
+      factors: [bigint, bigint][];
+      offset: [bigint, bigint];
+      inKelvin: boolean;
+    }
   | null
   | undefined {
   const readings = unitExprs.filter((ue) => !isTemperatureInterval(ue));
@@ -615,7 +628,11 @@ export function temperatureSumMap(
     const g = gcd(n < 0n ? -n : n, d);
     offset = [n / g, d / g];
   }
-  return { unit: result, factors, offset };
+  const signs = negated.filter(
+    (_, i) => unitExprs[i] === 'degC' || unitExprs[i] === 'degF'
+  );
+  const inKelvin = target === 'K' && signs.every((x) => x === signs[0]);
+  return { unit: result, factors, offset, inKelvin };
 }
 
 /** The sum of `quantities`, some of them temperatures or differences, by
@@ -637,8 +654,29 @@ function temperatureSum(
       quantities[interval].op2
     );
   }
-  const { factors, offset } = map;
   const unit = ce.symbol(map.unit, { autoDeclare: false });
+  if (map.inKelvin && hasFloat(quantities)) {
+    // The magnitude of a subtracted reading is the negated number of degrees
+    const flip = (q: QuantityExpr, i: number) =>
+      negated[i] && isOffsetReading(q)
+        ? (quantityNegateDegrees(ce, q) as QuantityExpr)
+        : q;
+    const terms = quantities.map(flip);
+    if (!terms.some((q) => isSymbolicValue(nominalMagnitude(q)))) {
+      for (let i = 0; i < terms.length; i++) {
+        if (!isOffsetReading(terms[i])) continue;
+        const kelvin = floatInKelvin(ce, terms[i]);
+        if (kelvin === undefined) return undefined;
+        terms[i] = negated[i]
+          ? (quantityNegateDegrees(ce, kelvin) as QuantityExpr)
+          : kelvin;
+        map.factors[i] = [1n, 1n];
+      }
+      quantities = terms;
+      map.offset = [0n, 1n];
+    }
+  }
+  const { factors, offset } = map;
   const hasOffset = offset[0] !== 0n;
 
   if (usesExpressionArithmetic(quantities.map((q) => q.op1))) {
@@ -665,6 +703,30 @@ function temperatureSum(
   return ce._fn('Quantity', [asFloat(ce.number(total)), unit]);
 }
 
+/** The magnitude of `q`, without its error when it is a `Measurement`. */
+function nominalMagnitude(q: QuantityExpr): Expression {
+  return isMeasurement(q.op1) ? q.op1.op1 : q.op1;
+}
+
+/** True when one of `ops` is a float, or a quantity whose magnitude, without
+ * its error, is a float. */
+function hasFloat(ops: ReadonlyArray<Expression>): boolean {
+  return ops.some((x) =>
+    hasFloatOperand([isQuantity(x) ? nominalMagnitude(x) : x])
+  );
+}
+
+/** The reading `q` converted to a float in kelvin by the conversion of
+ * `UnitConvert`: both must round in the same way to be equal. */
+function floatInKelvin(
+  ce: ComputeEngine,
+  q: Expression | undefined
+): QuantityExpr | undefined {
+  const kelvin = ce.symbol('K', { autoDeclare: false });
+  const converted = convertQuantity(ce, q, kelvin, false);
+  return converted && isQuantity(converted) ? converted : undefined;
+}
+
 /**
  * The quantity `q` in kelvin when it is a temperature reading on a scale
  * with an offset (`degC`, `degF`), and `q` itself otherwise; `undefined`
@@ -682,10 +744,15 @@ function temperatureSum(
  * A product, a quotient, a negation and a power (except the power 1) convert
  * a reading, also when the other operand is a plain number: `2 * 100 degC` is
  * `746.3 K`, so that a weighted mean has one value on every scale.
+ *
+ * An exact reading stays exact, unless `isFloat` is true: an operand of the
+ * operation is a float (`hasFloat()`), and so is the result. The reading is then
+ * converted as `UnitConvert` converts it.
  */
 export function readingInKelvin(
   ce: ComputeEngine,
-  q: QuantityExpr
+  q: QuantityExpr,
+  isFloat = hasFloat([q])
 ): QuantityExpr | undefined {
   const symbol = unitSymbol(q);
   if (symbol === null || symbol === 'K') return q;
@@ -693,24 +760,15 @@ export function readingInKelvin(
   if (ue === null || !isTemperatureReading(ue)) return q;
   const map = exactUnitConversion(ue, 'K');
   if (map === null || map.piPower !== 0) return undefined;
-  const [kn, kd] = map.factor;
-  const [on, od] = map.offset;
-  if (on === 0n) return q;
+  if (map.offset[0] === 0n) return q;
+  if (isFloat && !isSymbolicValue(nominalMagnitude(q)))
+    return floatInKelvin(ce, q);
+  const scaled = scaleMagnitude(ce, q.op1, map.factor);
+  if (scaled === undefined) return undefined;
+  const mag = addMagnitudes(ce, [scaled, ce.number(map.offset)]);
+  if (mag === undefined) return undefined;
   const kelvin = ce.symbol('K', { autoDeclare: false });
-  if (usesExpressionArithmetic([q.op1])) {
-    const scaled = scaleMagnitude(ce, q.op1, map.factor);
-    if (scaled === undefined) return undefined;
-    const mag = addMagnitudes(ce, [scaled, ce.number([on, od])]);
-    if (mag === undefined) return undefined;
-    return ce._fn('Quantity', [mag, kelvin]) as QuantityExpr;
-  }
-  const value = q.op1.re;
-  if (value === undefined) return undefined;
-  const scaled = kn === kd ? value : (value * Number(kn)) / Number(kd);
-  return ce._fn('Quantity', [
-    asFloat(ce.number(scaled + Number(on) / Number(od))),
-    kelvin,
-  ]) as QuantityExpr;
+  return ce._fn('Quantity', [mag, kelvin]) as QuantityExpr;
 }
 
 /**
@@ -823,8 +881,9 @@ export function quantityMultiply(
       else scalars.push(...plain);
     }
   }
+  const isFloat = hasFloat(ops);
   for (let i = 0; i < quantities.length; i++) {
-    const q = readingInKelvin(ce, quantities[i]);
+    const q = readingInKelvin(ce, quantities[i], isFloat);
     if (q === undefined) return undefined;
     quantities[i] = q;
   }
@@ -942,8 +1001,9 @@ export function quantityDivide(
       den = divisor;
     }
   }
-  const n = isQuantity(num) ? readingInKelvin(ce, num) : num;
-  const d = isQuantity(den) ? readingInKelvin(ce, den) : den;
+  const isFloat = hasFloat([num, den]);
+  const n = isQuantity(num) ? readingInKelvin(ce, num, isFloat) : num;
+  const d = isQuantity(den) ? readingInKelvin(ce, den, isFloat) : den;
   if (n === undefined || d === undefined) return undefined;
   return degreeAsInterval(ce, divideQuantities(ce, n, d));
 }
@@ -1347,7 +1407,7 @@ export function quantityPower(
 ): Expression | undefined {
   if (!isQuantity(base)) return undefined;
   if (exp.re === 1 && exp.im === 0) return powerOfQuantity(ce, base, exp);
-  const kelvin = readingInKelvin(ce, base);
+  const kelvin = readingInKelvin(ce, base, hasFloat([base, exp]));
   if (kelvin === undefined) return undefined;
   return degreeAsInterval(ce, powerOfQuantity(ce, kelvin, exp));
 }
