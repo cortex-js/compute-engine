@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **An integral with a list bound and no closed form is a list of integrals.**
+  `\int_0^{[1,2]} x^x\,dx` was one integral with the bound `[1,2]` and is now
+  `[∫₀¹ xˣ dx, ∫₀² xˣ dx]`. `evaluate()` computes one exact integral for each
+  element, so it is slower for a long list; `N()` is not.
+
+- **With a list bound, a variable that holds a list is paired with the bound**, as a
+  constant, a parameter and a local are. With `q := [1, 2]`, the integral of `q·t`
+  from 0 to `[1, 2]` was `[1/2 * q, 2q]` and is now `[1/2, 4]`, as under `N()`.
+
+### Resolved Issues
+
+- **An integral with a list bound has the values of the integrals over its
+  elements** (CE-4921). Under `evaluate()`, the integral of `1/x^2` from -1 to
+  `[1, 2]` was `[-2, -3/2]` and is now `[+oo, +oo]`, and the integral of `ln(x)`
+  from 0 to `[1, 2]` was `[NaN, NaN]` and is now `[-1, -2 + 2ln(2)]`. The same
+  applies when a function pairs its own list with the bound.
+
 ## 0.238.0 _2026-12-26_
 
 ### Behavior Changes

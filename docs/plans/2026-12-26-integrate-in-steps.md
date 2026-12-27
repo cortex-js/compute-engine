@@ -1,6 +1,6 @@
 # The evaluation of an integral in named steps
 
-Status: stages 0 and 1 are done; stage 2 is next. Line numbers and measurements are for
+Status: stages 0, 1 and 3 are done; stage 2 is next. Line numbers and measurements are for
 `acc64062d8e44c1b30fd2ce5d03d2940be3415d1`.
 
 ## The problem
@@ -118,15 +118,19 @@ again, because the names have other definitions there.
 2. **The five steps that build a new integral.** Measure how often each one runs
    twice for one integral. Merge them only if that removes code: a step that
    changes the integrand can make an earlier one apply.
-3. **One integral for each element of a list bound**, in one step before the
-   methods. Remove the list code of the numeric method, of the `NaN` integrand
-   and of the symbolic method. Close CE-4921. Two points are open:
-   - A list value is the list of the values of single bounds, and these can hold a
-     condition that is not decided: the integral of `exp(-Z²/(2s²))` from `-∞` to
-     1 with `s := 0.577` is `If(0 < √(s⁻²), …)`, where a list bound gives numbers
-     today. Tycho's test 325 needs the numbers.
-   - When the lengths of an argument and of a bound differ, the value must stay
-     one error, and not a list of errors (two tests).
+3. **One integral for each element of a list bound** (done, CE-4921), in the step
+   `integralOfEachBound()`, before the methods. A matrix bound goes through the
+   same step, row by row. The list code of the numeric method, of the `NaN`
+   integrand and of the symbolic method is removed.
+   - The condition of an element (`If(0 < √(s⁻²), …)`) is decided with the values of
+     its symbols when it is true (`withDecidedElements()`). A condition that is
+     false stays: the closed form is not the one for these values.
+   - Lists of different lengths in the integrand are one error.
+   - A list that the integrand reads is paired with the bound before the integral
+     is computed (`integralsOverPairedLists()`), and not in the closed form.
+   - The exact value costs one integral for each element. The search for the
+     antiderivative is about a fifth of that time.
+   - A bound with more than 10,000 numbers is not split: CE-4975.
 4. **CE-4948**: the integral that is written back is a function of its own
    variable only. The change is in the helper of stage 1.
 5. **The file.** Move the evaluation of `Integrate` and the functions that only it

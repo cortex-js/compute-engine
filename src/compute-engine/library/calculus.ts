@@ -1639,6 +1639,15 @@ function holdsFreeSymbol(
   return found;
 }
 
+/** Whether `value` is the error for lists of different lengths. */
+function isDimensionError(value: Expression): boolean {
+  return (
+    isFunction(value, 'Error') &&
+    isString(value.op1) &&
+    value.op1.string === 'incompatible-dimensions'
+  );
+}
+
 /** The bounds of each of the `limits`, whose values are computed
  * (`prepareIntegralInputs()`), with a list written out. `undefined` for an
  * operand that is not a `Limits`. */
@@ -1655,13 +1664,22 @@ function listedBounds(
   );
 }
 
-/** The integral over two equal bounds `bound`: zero, for each element when the
- * bounds are lists. */
-function zeroOver(bound: Expression): Expression {
-  const ce = bound.engine;
-  return isFunction(bound, 'List')
-    ? ce.function('List', bound.ops.map(zeroOver))
-    : ce.Zero;
+/** The `limits` for the element `i` of the list bounds: `bounds` is their
+ * `listedBounds()`. A bound that is not a list stays as it is. */
+function limitsAtElement(
+  ce: ComputeEngine,
+  limits: ReadonlyArray<Expression>,
+  bounds: ReadonlyArray<ReadonlyArray<Expression> | undefined>,
+  i: number
+): Expression[] {
+  return limits.map((l, k) => {
+    const b = bounds[k];
+    if (!isFunction(l, 'Limits') || b === undefined) return l;
+    const [lo, hi] = b.map((x) =>
+      isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
+    );
+    return ce.function('Limits', [l.op1, lo, hi]);
+  });
 }
 
 /** The prepared operands `ops` of the integral `expression` with its bounds as
@@ -1858,9 +1876,16 @@ function singleNameOf(
  * binder of `body` or an enclosing integral would capture. The variable of a
  * definite integral in `body` is renamed instead: with `const c = [x, 1]`,
  * `∫₀¹ ∫₀⁵ (x − c)⁻² dx dy` has a pole for the second element.
+ *
+ * With `variables`, the variables of the program that hold a list are replaced
+ * too.
  */
-function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
-  const listOf = constantListReader(ce);
+function withConstantLists(
+  ce: ComputeEngine,
+  body: Expression,
+  variables = false
+): Expression {
+  const listOf = constantListReader(ce, variables);
   const visit = (
     s: Expression & { symbol: string },
     shadowed: ReadonlySet<string> | undefined
@@ -1902,14 +1927,18 @@ function withConstantLists(ce: ComputeEngine, body: Expression): Expression {
 
 /** The reader of the lists that the constants of the program hold: the list
  * that the constant `s` holds, or `undefined`. A list that is too long to be
- * written out (`isLongList()`) is a lazy collection. */
+ * written out (`isLongList()`) is a lazy collection. With `variables`, it reads
+ * the variables of the program too, but not a parameter or a local. */
 function constantListReader(
-  ce: ComputeEngine
+  ce: ComputeEngine,
+  variables = false
 ): (s: Expression & { symbol: string }) => Expression | undefined {
   const lists = new Map<object, Expression | undefined>();
   return (s) => {
     const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
-    if (def?.isConstant !== true) return undefined;
+    if (def === undefined) return undefined;
+    if (!def.isConstant && (!variables || readsActivationHalf(def)))
+      return undefined;
     // The value of a constant that is a number is not read, since a value
     // function would compute it. The type of a constant local of a function
     // is found without the arguments of the call: with `const d = k + 1`, it
@@ -2350,7 +2379,35 @@ function withSymbolicIntegrand(
   integrate: (prepared: readonly Expression[]) => Expression | undefined
 ): Expression | undefined {
   const value = symbolicIntegral(ops, numeric, expression, integrate);
-  return withWrittenBounds(value, ops, expression);
+  return withWrittenBounds(
+    value && isFunction(value, 'List') ? withDecidedElements(value) : value,
+    ops,
+    expression
+  );
+}
+
+/** The list `value` of integrals, with the condition of an element
+ * (`If(0 < √(s⁻²), …)`) decided with the values of its symbols, which are hidden
+ * while an integral is computed. An operator that maps over the list, as in
+ * `2·∫₀^{[1, 2]} f dx`, does not evaluate the elements again, as it does the
+ * value of one integral. A condition that is false stays, as it does in the
+ * value of one integral: the closed form is not the one for these values, and
+ * the integral can still have a value. */
+function withDecidedElements(
+  value: Expression & FunctionInterface
+): Expression {
+  const ops = value.ops.map((x) =>
+    isFunction(x, 'List')
+      ? withDecidedElements(x)
+      : isFunction(x, 'If') &&
+          isTransitivelyPure(x) &&
+          sym(x.op1.evaluate()) === 'True'
+        ? x.op2.evaluate()
+        : x
+  );
+  return ops.every((x, i) => x === value.ops[i])
+    ? value
+    : value.engine.function('List', ops);
 }
 
 /** The value of `withSymbolicIntegrand()`, with the prepared bounds. */
@@ -2509,7 +2566,13 @@ function symbolicIntegral(
         sym(l.op3) !== 'Nothing'
     )
   ) {
-    let written = withConstantLists(ce, body);
+    // With a list bound, a variable of the program that holds a list is read as a
+    // constant: with `q := [1, 2]`, the integral of `q·t` up to `[1, 2]` is
+    // `[1/2, 4]`. An element such as `2q` would be a list when it is read again.
+    const hasListBound = listedBounds(ce, limits).some((limit) =>
+      limit?.some((b) => isFunction(b, 'List'))
+    );
+    let written = withConstantLists(ce, body, hasListBound);
     // The lists of the parameters of the running call go in with a list of
     // the integrand, so that they are combined as in the formula: with
     // `const c = [7, 9]` and `f(k) = ∫₀² k·c·x dx`, `f([1, 2])` is
@@ -2547,46 +2610,52 @@ function symbolicIntegral(
       value && (withParameterLists(ce, value, undefined, options) ?? value)
     );
   }
-  const whole = ce.function('Integrate', [body, ...prepared]);
-  const error = listLengthError(ce, whole, total);
-  if (error) return error;
-  if (total === 0)
-    return withParameterLists(ce, whole, 0, options) ?? compute();
-  // The closed form over a longer list is a lazy collection, in which the
-  // elements cannot be paired, so a long list is integrated by slices.
-  const values: Expression[] = [];
-  for (let start = 0; start < total; start += MAX_SIZE_EAGER_COLLECTION) {
-    const length = Math.min(MAX_SIZE_EAGER_COLLECTION, total - start);
-    const limits = prepared.map((l) =>
-      isFunction(l, 'Limits')
-        ? ce.function('Limits', [
-            l.op1,
-            ...l.ops
-              .slice(1)
-              .map((b) =>
-                isFunction(b, 'List') && b.nops === total && length < total
-                  ? ce.function('List', b.ops.slice(start, start + length))
-                  : b
-              ),
-          ])
-        : l
-    );
-    // With no closed form, the value is a list of unevaluated integrals.
-    const result =
-      run([body, ...limits], names) ??
-      ce.function('Integrate', [body, ...limits]);
-    const paired = isFunction(result, 'Error')
-      ? undefined
-      : withParameterLists(ce, result, total, {
-          ...options,
-          slice: { start, length },
-        });
-    // Two list bounds of different lengths, or a name that would be captured.
-    if (paired === undefined) return compute();
-    if (!isFunction(paired, 'List')) return paired;
-    values.push(...paired.ops);
-  }
-  return ce.function('List', values);
+  const paired = integralsOverPairedLists(
+    ce,
+    body,
+    prepared,
+    expression,
+    false
+  );
+  if (paired !== undefined) return paired;
+  // An operator reads a whole list (`Sort(p)`): the lists are put in the closed
+  // form.
+  const value = compute();
+  return value && (withParameterLists(ce, value, total, options) ?? value);
+}
+
+/** One integral of `integrand` for each element of the list bounds of `limits`,
+ * in which a symbol of `integrand` that holds a list has its element of the same
+ * position. With a matrix, element `i` goes with row `i`, and the integral over
+ * the row pairs the two again. Lists of different lengths are an error.
+ * `undefined` when no bound is a list, or when the elements cannot be put in
+ * (`withParameterLists()`). */
+function integralsOverPairedLists(
+  ce: ComputeEngine,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>,
+  expression: Expression | undefined,
+  numericApproximation: boolean
+): Expression | undefined {
+  const bounds = listedBounds(ce, limits);
+  const count = lengthOfListBounds(ce, bounds);
+  if (count === undefined) return undefined;
+  if (typeof count === 'object') return count.error;
+  const integrals = Array.from({ length: count }, (_, i) =>
+    ce.function('Integrate', [
+      integrand,
+      ...limitsAtElement(ce, limits, bounds, i),
+    ])
+  );
+  const whole = ce.function('Integrate', [integrand, ...limits]);
+  return (
+    listLengthError(ce, whole, count) ??
+    withParameterLists(ce, ce.function('List', integrals), count, {
+      scope: expression?.localScope,
+      each: true,
+      compute: (e) => e.evaluate({ numericApproximation }),
+    })
+  );
 }
 
 /** Move an antiderivative out of its binder, applying it to the
@@ -7278,12 +7347,7 @@ function integrateListIntegrand(
       if (isFunction(value, 'Tuple'))
         return integrateTupleIntegrand(ce, value, limits, numericApproximation);
       // Two lists of different lengths in the integrand.
-      if (
-        isFunction(value, 'Error') &&
-        isString(value.op1) &&
-        value.op1.string === 'incompatible-dimensions'
-      )
-        return value;
+      if (isDimensionError(value)) return value;
       // The value of a long list expression is a lazy collection.
       elements = listElements(value);
       if (elements === undefined) return undefined;
@@ -7297,100 +7361,15 @@ function integrateListIntegrand(
         return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
 
     const results = elements.map((element, i) => {
-      const elementLimits = limits.map((l, k) => {
-        const b = bounds[k];
-        if (!isFunction(l, 'Limits') || b === undefined) return l;
-        const [lo, hi] = b.map((x) => (isFunction(x, 'List') ? x.ops[i] : x));
-        return ce.function('Limits', [l.op1, lo, hi]);
-      });
-      const integral = componentIntegral(ce, element, elementLimits);
+      const integral = componentIntegral(
+        ce,
+        element,
+        limitsAtElement(ce, limits, bounds, i)
+      );
       return numericApproximation ? integral.N() : integral.evaluate();
     });
     return ce.function('List', results);
   });
-}
-
-/** Whether `b` is a non-empty list whose elements are all lists. */
-function isListOfLists(ce: ComputeEngine, b: Expression): boolean {
-  const list = asWrittenList(ce, b);
-  return (
-    isFunction(list, 'List') &&
-    list.nops > 0 &&
-    list.ops.every((row) => isFunction(asWrittenList(ce, row), 'List'))
-  );
-}
-
-/**
- * The integral of a scalar integrand with a bound whose value is a list of
- * lists (a matrix): one integral for each row of the bound, so that each
- * number of the bound gives one integral, at the same position.
- * `∫₀^{[[1,2],[3,4]]} t dt` is `[[1/2, 2], [9/2, 8]]`. Without this, the
- * exact route put the whole matrix in the antiderivative `t²/2`, where the
- * power of a square matrix is the matrix power.
- *
- * The rows are paired with the elements of the other list bounds, as list
- * bounds are paired, and their numbers must agree, or the value is the
- * `incompatible-dimensions` error. Each row then goes through the route of a
- * list bound, or through this function again when it is a list of lists too.
- *
- * Return `undefined` when no bound is typed as a list of lists. When no value
- * of such a bound is a list of lists (a symbol declared `matrix` with no
- * value), the integral stays unevaluated (`null`).
- */
-function integrateNestedListBound(
-  ce: ComputeEngine,
-  integrand: Expression,
-  limits: ReadonlyArray<Expression>,
-  numericApproximation: boolean
-): Expression | null | undefined {
-  // The empty list is typed `list<never>`, a subtype of every list type: it
-  // stays a list bound.
-  const isNested = (b: Expression) =>
-    sym(b) !== 'Nothing' &&
-    isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
-    !isSubtype(b.type.type, EMPTY_LIST_TYPE);
-  if (
-    !limits.some(
-      (l) => isFunction(l, 'Limits') && (isNested(l.op2) || isNested(l.op3))
-    )
-  )
-    return undefined;
-
-  const bounds = listedBounds(ce, limits);
-  const values = bounds.flatMap((b) => b ?? []);
-  if (!values.some((b) => isListOfLists(ce, b))) return null;
-
-  let count: number | undefined;
-  for (const b of values) {
-    if (!isFunction(b, 'List')) continue;
-    if (count !== undefined && count !== b.nops)
-      return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
-    count = b.nops;
-  }
-
-  // The integrals are evaluated with the values of every integration variable
-  // hidden, and of each parameter of a function-literal integrand, as in
-  // `integrateListIntegrand()`.
-  return withValueShield(
-    ce,
-    integrationVariableNames([integrand, ...limits]),
-    () =>
-      ce.function(
-        'List',
-        Array.from({ length: count! }, (_, i) => {
-          const rowLimits = limits.map((l, k) => {
-            const b = bounds[k];
-            if (!isFunction(l, 'Limits') || b === undefined) return l;
-            const [lo, hi] = b.map((x) =>
-              isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
-            );
-            return ce.function('Limits', [l.op1, lo, hi]);
-          });
-          const integral = ce.function('Integrate', [integrand, ...rowLimits]);
-          return numericApproximation ? integral.N() : integral.evaluate();
-        })
-      )
-  );
 }
 
 /**
@@ -8044,16 +8023,7 @@ function integrateTupleIntegrand(
       return ce.error('incompatible-dimensions', `${count} vs ${b.nops}`);
   }
 
-  // The limits of the integral for element `i` of the list bounds.
-  const limitsAt = (i: number) =>
-    limits.map((l, k) => {
-      const b = bounds[k];
-      if (!isFunction(l, 'Limits') || b === undefined) return l;
-      const [lo, hi] = b.map((x) =>
-        isFunction(x, 'List') ? asWrittenList(ce, x.ops[i]) : x
-      );
-      return ce.function('Limits', [l.op1, lo, hi]);
-    });
+  const limitsAt = (i: number) => limitsAtElement(ce, limits, bounds, i);
 
   if (count === undefined)
     return ce.function('Tuple', value.ops.map(integrate(limitsAt(0))));
@@ -12033,38 +12003,82 @@ function integralWithNoValue(call: IntegralCall): IntegralAnswer {
   // alike, with or without bounds. `Integrate` is lazy, so the NaN-policy step
   // of evaluation does not run for it. The answer is `NaN`.
   if (!isNumber(body) || body.isNaN !== true) return undefined;
-  // A bound that is a list of lists (a matrix) gives one `NaN` for each of its
-  // numbers, at the same position: each row goes through the list bound below,
-  // which checks the lengths at each level.
-  const perRow = integrateNestedListBound(ce, integrand, limits, call.numeric);
-  if (perRow !== undefined) return perRow ?? 'unevaluated';
-  // A list bound gives one integral per element (see the `type` handler), so
-  // the answer is a list of the same length, and two list bounds of different
-  // lengths are an error, as for any other integrand.
-  const hasListBound = limits.some(
-    (l) =>
-      isSubtype(l.op2.type.type, 'list<any>') ||
-      isSubtype(l.op3.type.type, 'list<any>')
-  );
-  if (!hasListBound) return ce.NaN;
-  const count = lengthOfListBounds(ce, listedBounds(ce, limits));
+  const perBound = integralOfEachBound(call);
+  if (perBound !== undefined) return perBound;
   // A bound typed as a list whose value is not a list: no answer.
-  if (count === undefined) return 'unevaluated';
-  if (typeof count === 'object') return count.error;
-  return ce.function(
-    'List',
-    Array.from({ length: count }, () => ce.NaN)
+  return limits.some((l) =>
+    [l.op2, l.op3].some((b) => isSubtype(b.type.type, 'list<any>'))
+  )
+    ? 'unevaluated'
+    : ce.NaN;
+}
+
+/** One integral for each element of a list integrand, paired with the elements
+ * of a list bound, or for each element of a list bound. */
+function integralOfEachElement(call: IntegralCall): IntegralAnswer {
+  const { ce, integrand, limits, numeric } = call;
+  return (
+    integrateListIntegrand(ce, integrand, limits, numeric) ??
+    integralOfEachBound(call)
   );
 }
 
-/** One integral for each element of a list integrand, and for each number of a
- * bound that is a matrix. */
-function integralOfEachElement(call: IntegralCall): IntegralAnswer {
+/**
+ * The integral of a scalar integrand with a list bound: one integral for each
+ * element, `∫₀^{[1, 2]} x dx` is `[1/2, 2]`. The list bounds of all the limits
+ * are paired element by element, and their lengths must agree. Each integral is
+ * the integral over single bounds, so a list has the values that its elements
+ * have alone: a method would put the whole list in the antiderivative, where the
+ * tests for a pole do not see an element. An integral with no closed form gives
+ * a list of integrals.
+ *
+ * A row of a matrix is a list bound again: `∫₀^{[[1, 2], [3, 4]]} t dt` is
+ * `[[1/2, 2], [9/2, 8]]`. A bound typed as a matrix that has no value leaves the
+ * integral unevaluated: its square in an antiderivative is the matrix product.
+ */
+function integralOfEachBound(call: IntegralCall): IntegralAnswer {
   const { ce, integrand, limits, numeric } = call;
-  const perElement = integrateListIntegrand(ce, integrand, limits, numeric);
-  if (perElement !== undefined) return perElement;
-  const perRow = integrateNestedListBound(ce, integrand, limits, numeric);
-  return perRow === null ? 'unevaluated' : perRow;
+  const bounds = listedBounds(ce, limits);
+  const count = lengthOfListBounds(ce, bounds);
+  if (count === undefined)
+    return limits.some((l) =>
+      [l.op2, l.op3].some(
+        (b) =>
+          sym(b) !== 'Nothing' && isSubtype(b.type.type, LIST_OF_LISTS_TYPE)
+      )
+    )
+      ? 'unevaluated'
+      : undefined;
+  if (typeof count === 'object') return count.error;
+
+  // Under `evaluate()`, the caller of the steps pairs the lists of the running
+  // call (`symbolicIntegral()`).
+  const body = isFunction(integrand, 'Function') ? integrand.op1 : integrand;
+  const paired =
+    numeric && readsParameterList(ce, body)
+      ? integralsOverPairedLists(ce, integrand, limits, call.expression, true)
+      : undefined;
+  if (paired !== undefined) return paired;
+
+  // The steps run in this call, and not in an `Integrate` for each element: the
+  // value of a coefficient that holds a list (`q·t` with `q := [1, 2]` in a
+  // function body) is put in the whole result, where it is paired too.
+  let isMatrix = false;
+  const values = Array.from({ length: count }, (_, i) => {
+    const element = limitsAtElement(ce, limits, bounds, i);
+    isMatrix ||= element.some(
+      (l) => isFunction(l) && l.ops.some((b) => isFunction(b, 'List'))
+    );
+    const ops = [integrand, ...element];
+    return (
+      valueOfIntegral(new IntegralCall(ce, ops, numeric, call.expression)) ??
+      ce.function('Integrate', ops)
+    );
+  });
+  // Lists of different lengths in the integrand are one error, not one for each
+  // element. A matrix bound gives one for each row that does not match.
+  const error = isMatrix ? undefined : values.find(isDimensionError);
+  return error ?? ce.function('List', values);
 }
 
 /**
@@ -12077,16 +12091,11 @@ function integralOfEachElement(call: IntegralCall): IntegralAnswer {
  * decides a zero difference for bounds that are equal in value but not in form.
  */
 function integralOverEqualBounds(call: IntegralCall): IntegralAnswer {
-  const equal = call.limits.find(
+  return call.limits.some(
     (l) => sym(l.op2) !== 'Nothing' && l.op2.isSame(l.op3)
-  );
-  if (equal === undefined) return undefined;
-  // A list bound of any limit gives one integral for each element.
-  const bounds = listedBounds(call.ce, call.limits);
-  const count = lengthOfListBounds(call.ce, bounds);
-  if (typeof count === 'object') return count.error;
-  const list = bounds.flat().find((b) => b && isFunction(b, 'List'));
-  return zeroOver(list ?? equal.op2);
+  )
+    ? call.ce.Zero
+    : undefined;
 }
 
 /**
@@ -12208,9 +12217,7 @@ function integralByQuadrature(call: IntegralCall): IntegralAnswer {
   const f = integrandForQuadrature(call);
   if (f === undefined) return 'unevaluated';
 
-  const bounds = limits.map((l) =>
-    [l.op2, l.op3].map((b) => asWrittenList(ce, b.N()))
-  );
+  const bounds = limits.map((l) => [l.op2, l.op3].map((b) => b.N()));
   // A bound that is not a real number (`Limits(t, i, 0)`): the quadrature runs
   // over a real interval and would read the real part of the bound only
   // (`∫_i^0 t dt` was 0). The closed form of the exact route gives the value;
@@ -12219,11 +12226,6 @@ function integralByQuadrature(call: IntegralCall): IntegralAnswer {
     const exact = call.exactValue();
     return exact.has('Integrate') ? 'unevaluated' : exact.N();
   }
-
-  const count = lengthOfListBounds(ce, bounds);
-  if (typeof count === 'object') return count.error;
-  if (count !== undefined)
-    return quadratureForEachBound(call, f, bounds, count);
 
   // Multiple limits (`Integrate(f, Limits(x,…), Limits(y,…))`): iterated
   // quadrature over every limit. `quadratureOverLimit()` reads one limit only.
@@ -12311,66 +12313,6 @@ function integrandForQuadrature(call: IntegralCall): Expression | undefined {
   return value === lifted || transitiveUnknowns(value, variables).length > 0
     ? undefined
     : value;
-}
-
-/**
- * A LIST bound (`∫_{-∞}^{G} f(Z) dZ` with `G = [-1, 0, 1]`): one integral per
- * element. This covers a single limit and several limits: with several limits,
- * element `i` gives the complete multiple integral in which each list bound is
- * replaced by its element `i`. When more than one bound is a list, the lists
- * are paired element by element, and they must have the same length; if they do
- * not, the answer is the `incompatible-dimensions` error, as under
- * `evaluate()`. Without this the bound's `.re` read `NaN` and the integral
- * stayed inert under `.N()`, while the symbolic path (through `EvaluateAt`)
- * already answered a list. The `type` handler of `Integrate` reports
- * `list<number>` for the same shapes.
- */
-function quadratureForEachBound(
-  call: IntegralCall,
-  f: Expression,
-  bounds: ReadonlyArray<ReadonlyArray<Expression>>,
-  count: number
-): Expression {
-  const { ce, limits } = call;
-  type Bounds = ReadonlyArray<ReadonlyArray<Expression>>;
-  const integralOver = (values: Bounds) =>
-    ce.function('Integrate', [
-      f,
-      ...limits.map((l, k) => ce.function('Limits', [l.op1, ...values[k]])),
-    ]);
-  const elementOf = (values: Bounds, i: number): Bounds =>
-    values.map((limit) =>
-      limit.map((b) => (isFunction(b, 'List') ? b.ops[i] : b))
-    );
-  // A parameter of the running call that holds a list is paired with the list
-  // of the bound.
-  if (readsParameterList(ce, isFunction(f, 'Function') ? f.op1 : f)) {
-    const error = listLengthError(ce, integralOver(bounds), count);
-    if (error) return error;
-    // One integral for each element of the bounds, and for each entry of a row
-    // when a bound is a matrix.
-    const integrals = (values: Bounds): Expression => {
-      const lists = values.flat().filter((b) => isFunction(b, 'List'));
-      const size = lists[0]?.nops;
-      if (size === undefined || lists.some((b) => b.nops !== size))
-        return integralOver(values);
-      return ce.function(
-        'List',
-        Array.from({ length: size }, (_, i) => integrals(elementOf(values, i)))
-      );
-    };
-    const paired = withParameterLists(ce, integrals(bounds), count, {
-      scope: call.expression?.localScope,
-      compute: (e) => e.N(),
-    });
-    if (paired !== undefined) return paired;
-  }
-  return ce.function(
-    'List',
-    Array.from({ length: count }, (_, i) =>
-      integralOver(elementOf(bounds, i)).N()
-    )
-  );
 }
 
 /** The quadrature of `f` over the only limit of `call`, whose bounds have the
@@ -12696,7 +12638,7 @@ function integralKnownFromLimit(limit: DefiniteLimit): Expression | undefined {
   // integral unevaluated.
   const orientation = () =>
     decidedSign(ce.function('Subtract', [upper, lower]));
-  if (lower.isSame(upper) || orientation() === 0) return zeroOver(lower);
+  if (lower.isSame(upper) || orientation() === 0) return ce.Zero;
   // An infinite constant integrand — typically the value of a divergent inner
   // integral (`∫₀² ∫₀² (y − 1)⁻² dy dx`) — over an interval of nonzero length
   // is that infinity, negated for reversed bounds. The antiderivative `+∞·x`
@@ -15030,9 +14972,7 @@ volumes
       // to a single limit and to several limits alike: with several limits,
       // each element of the list gives one complete multiple integral, and
       // when more than one bound is a list, the lists are paired element by
-      // element. Both evaluate paths return a `List` for these shapes (the
-      // numeric path in `evaluate` below, the symbolic path through
-      // `EvaluateAt`). Type it as a list so the type agrees with the value.
+      // element (`integralOfEachBound()`). Type it as a list so the type agrees with the value.
       // The lengths of the lists are not known here: when two list bounds
       // have different lengths, `evaluate()` and `N()` give an
       // `incompatible-dimensions` error, although the type is still
@@ -15095,7 +15035,7 @@ volumes
           isSubtype(t, LIST_OF_ANY_TYPE)
         );
         // A bound that is a list of lists (a matrix) gives one integral for
-        // each of its numbers (`integrateNestedListBound`): a list of lists
+        // each of its numbers (`integralOfEachBound`): a list of lists
         // of integrals. A deeper nesting is typed as a list of any.
         // The empty list, typed `list<never>`, is a subtype of every list
         // type: it is a list bound.
