@@ -974,6 +974,10 @@ describe('A list whose elements change a variable', () => {
     tick + 'let r = filter(1..3, k => t(k) > 1) + 1\n(r, n)',
     tick + 'let r = takeWhile(1..3, k => t(k) < 3) + 1\n(r, n)',
     tick + 'let r = [t(k) for k in 1..3 if t(k) > 1] + 1\n(r, n)',
+    // So does an operator that reads the elements of a filter (CE-4873).
+    tick + 'let r = sort(filter(1..3, k => t(k) > 1))\n(r, n)',
+    tick + 'let r = unique(filter(1..3, k => t(k) > 1))\n(r, n)',
+    tick + 'let r = tally(filter(1..3, k => t(k) > 1))\n(r, n)',
     // Nothing else reads or changes the variable before the elements exist.
     tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
     tick + '[t(9), map(t, [1, 2])]',
@@ -1415,10 +1419,7 @@ test('a record, a variant and a function give a string for each character', () =
   };
   deposit(4);
   expect([account.owner, account.balance]).toEqual(['a', 5]);
-  expect(run(other + 'arrayFrom(["ab"[1], "b"])')).toEqual([
-    'a',
-    'b',
-  ]);
+  expect(run(other + 'arrayFrom(["ab"[1], "b"])')).toEqual(['a', 'b']);
 });
 
 // A join makes the program tell a character from a string everywhere.

@@ -86,6 +86,7 @@ import {
 import {
   incompleteWalkCount,
   skippedPrefixWalkCount,
+  takeBackIncompleteWalks,
   withPrefixWalks,
 } from './boxed-expression/incomplete-walks.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
@@ -624,17 +625,22 @@ export function impureComprehensionElementsAt(
 
 /**
  * The elements of `xs`, listed by one walk, or `undefined` when the walk
- * passes `engine.maxCollectionSize` elements, stops at the iteration limit,
- * or misses elements (`incomplete-walks.ts`).
+ * passes `cap` elements (`engine.maxCollectionSize` by default), stops at the
+ * iteration limit, or misses elements (`incomplete-walks.ts`). With `prefix`,
+ * at least 1, the walk ends after `prefix` elements.
  */
-export function listedByOneWalk(xs: Expression): Expression[] | undefined {
-  const cap = xs.engine.maxCollectionSize;
+export function listedByOneWalk(
+  xs: Expression,
+  prefix = Infinity,
+  cap = xs.engine.maxCollectionSize
+): Expression[] | undefined {
   const before = incompleteWalkCount();
   const elements: Expression[] = [];
   try {
     for (const x of xs.each()) {
       if (elements.length >= cap) return undefined;
       elements.push(x);
+      if (elements.length >= prefix) break;
     }
   } catch (e) {
     if (
@@ -1084,6 +1090,117 @@ export function impureCountIsReadByWalk(xs: Expression): boolean {
   return (
     countIsReadByWalk(xs) && !isTransitivelyPure(xs) && !walksAsynchronously(xs)
   );
+}
+
+/**
+ * The operand `xs` of an operator that reads the count (or the emptiness) of
+ * a finite indexed collection and also its elements, as a `List` made by one
+ * walk when each of these reads would apply a callback that is not pure
+ * ({@link impureCountIsReadByWalk}): a second walk could give elements that
+ * the first one refused. Otherwise `xs` itself.
+ *
+ * With `prefix`, only the first `prefix` elements are read, for an operator
+ * that needs no element after them: a list with fewer elements holds the whole
+ * collection.
+ *
+ * The answer is `undefined`, and the operator stays unevaluated, when the walk
+ * does not give every element: the predicate of a `Filter` is not decided for
+ * one of them, or there are more than {@link effectWalkLimit} elements.
+ */
+export function operandOfOneWalk(
+  xs: Expression,
+  prefix = Infinity
+): Expression | undefined {
+  if (
+    !impureCountIsReadByWalk(xs) ||
+    xs.isIndexedCollection !== true ||
+    !isWalkableFiniteCollection(xs)
+  )
+    return xs;
+  const elements = listedByOneWalk(xs, prefix, effectWalkLimit(xs.engine));
+  return elements && xs.engine.function('List', elements);
+}
+
+/** True when `xs` is a `Filter` whose source is a list, set or range literal. */
+function isFilterOfLiteral(xs: Expression): boolean {
+  if (!isFunction(xs, 'Filter')) return false;
+  const source = xs.op1;
+  return (
+    isFunction(source, 'List') ||
+    isFunction(source, 'Set') ||
+    isFunction(source, 'Range')
+  );
+}
+
+/**
+ * The collection `xs` in which a membership test (`Contains`, `Element`)
+ * searches `value`: the `List` of its elements (the `Set`, when `xs` is not
+ * indexed), read by one walk, when `xs` is a finite list or set whose walk
+ * applies a callback that is not pure
+ * ({@link impureCountIsReadByWalk}), and `xs` itself otherwise. The `contains`
+ * handler of `Filter` applies the predicate to the searched value only, so a
+ * predicate that counts its calls could refuse an element of the collection.
+ *
+ * When the walk stops early (more than {@link effectWalkLimit} elements), an
+ * element that it gave still decides that `value` is a member. The same holds
+ * when the walk missed an element, if `xs` is a `Filter` of a literal
+ * collection. In another view the missed element can change the others:
+ * `take(filter([x, 1], p), 1)` does not have the element 1 when `p(x)` is true.
+ * In every other case the answer is `undefined`: the membership is not decided,
+ * and the predicate is not applied again.
+ */
+export function membershipSource(
+  xs: Expression,
+  value: Expression
+): Expression | undefined {
+  if (
+    !impureCountIsReadByWalk(xs) ||
+    !(xs.isIndexedCollection || xs.type.matches('set<any>')) ||
+    !isWalkableFiniteCollection(xs)
+  )
+    return xs;
+  const limit = effectWalkLimit(xs.engine);
+  const walks = incompleteWalkCount();
+  const elements: Expression[] = [];
+  let isComplete = true;
+  try {
+    for (const x of xs.each()) {
+      if (elements.length >= limit) {
+        isComplete = false;
+        break;
+      }
+      elements.push(x);
+    }
+  } catch (e) {
+    if (
+      !(e instanceof CancellationError) ||
+      e.cause !== 'iteration-limit-exceeded'
+    )
+      throw e;
+    isComplete = false;
+  }
+  const listed = xs.engine.function(
+    xs.isIndexedCollection ? 'List' : 'Set',
+    elements
+  );
+  const missed = incompleteWalkCount() !== walks;
+  if (isComplete && !missed) return listed;
+  if (missed && !isFilterOfLiteral(xs)) return undefined;
+  if (listed.contains(value) !== true) return undefined;
+  // The elements that the walk missed do not change the answer.
+  takeBackIncompleteWalks(walks);
+  return listed;
+}
+
+/**
+ * The most elements that one walk lists of a collection whose count is not
+ * read because it applies a callback that is not pure. The count of a `Filter`
+ * is known up to `iterationLimit` elements, so the limit is that one when it is
+ * larger than `maxCollectionSize`: an operator that reads the count of a pure
+ * collection has an answer up to there.
+ */
+export function effectWalkLimit(ce: ComputeEngine): number {
+  return Math.max(ce.maxCollectionSize, ce.iterationLimit);
 }
 
 /**

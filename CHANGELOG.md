@@ -1195,6 +1195,20 @@
   again. It now recommends `x => f()(x)` in place of `f()`, or storing `f()` in a
   variable first to use one function for all the elements.
 
+- **`sort`, `unique`, `groupBy` and other functions of a filtered list whose
+  condition changes a variable read the list once** (CE-4873). With a function `t`
+  that adds 1 to a counter and gives the counter,
+  `sort(filter(1..3, k => t(k) > 1))` was `[1, 2, 3]`, with an element that the
+  condition refuses, and is now `[2, 3]`. The same applies to `unique`, `tally`,
+  `counts`, `ordering`, `chunk`, `chunkBy`, `partition` and `position` with a
+  function, `startsWith`, `endsWith`, `containsSequence`, `rangeOf`, `count` with a
+  value, `first`, `second`, `third`, `last`, `PointX`, `PointY`, `PointZ`, `norm`,
+  `dot`, `distance`, `shape`, `rank`, `reshape`, the matrix functions, `contains`,
+  `in`, `random`, `randomShuffle` and `randomSample`, and to a `takeWhile`, a `dropWhile`
+  or a view of one of them. Not fixed: `N` of the `filter` itself, `flatMap`,
+  `permutations` and the set operators such as `intersection` (CE-5365). Write
+  `listFrom(…)` around the `filter` there.
+
 - **Arithmetic or a function such as `abs` on a filtered list whose condition
   changes a variable computes each element once** (CE-4819). With a function `t`
   that adds 1 to a counter and gives the counter,

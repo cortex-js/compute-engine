@@ -591,6 +591,9 @@ import {
   countBeforeListing,
   isWalkableFiniteCollection,
   isWalkableWhenCounted,
+  effectWalkLimit,
+  impureCountIsReadByWalk,
+  listedByOneWalk,
   listElementType,
   mayCarryDimensions,
   shapedBroadcastResultType,
@@ -5422,6 +5425,19 @@ function analyzeRandomDomain(
   // a symbolic `a`) can know its count, but it has no element to choose: a
   // positional read or a walk of it gives nothing. It stays symbolic.
   if (domain.isEnumerableCollection === false) return { kind: 'symbolic' };
+
+  // The count and the element drawn are read from one walk when each walk
+  // applies a callback that is not pure (a `Filter` whose predicate changes a
+  // variable): the element could otherwise be one that the predicate refused
+  // when it was counted.
+  if (impureCountIsReadByWalk(domain) && domain.isFiniteCollection === true) {
+    const elements = listedByOneWalk(domain, Infinity, effectWalkLimit(ce));
+    if (elements === undefined) return { kind: 'symbolic' };
+    if (elements.length === 0)
+      return randomDomainError(ce, 'a non-empty collection', domain);
+    const xs = ce.function('List', elements);
+    return { kind: 'indexed', xs, n: elements.length };
+  }
 
   if (domain.isIndexedCollection) {
     const n = smallCount(domain);

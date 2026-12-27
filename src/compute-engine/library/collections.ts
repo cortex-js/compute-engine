@@ -178,6 +178,9 @@ import {
   isWalkedInOrder,
   countWalkEvaluatesElements,
   listedByOneWalk,
+  operandOfOneWalk,
+  membershipSource,
+  effectWalkLimit,
   uncountedCollectionCount,
   isInfiniteListing,
   markInfiniteListing,
@@ -2997,8 +3000,13 @@ function countOfValue(
 ): Expression | undefined {
   // Only a finite collection has a knowable count; anything else stays
   // symbolic, mirroring the 1-arg form.
-  if (xs.isEmptyCollection) return ce.Zero;
-  if (searchedValueStatus(what) === 'undecided') return undefined;
+  // The emptiness of a collection with an effect is read from the walk
+  // below: the test applies the predicate of a `Filter` one more time. There is
+  // no such walk for a value that is not decided.
+  const isUndecided = searchedValueStatus(what) === 'undecided';
+  if ((isUndecided || !impureCountIsReadByWalk(xs)) && xs.isEmptyCollection)
+    return ce.Zero;
+  if (isUndecided) return undefined;
   if (!isFiniteWhenCounted(xs)) return undefined;
   // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
   // finite yet has nothing to walk (see `isEnumerableSource`).
@@ -13727,6 +13735,21 @@ function pointListElementAt(
   return expr.engine.function('Tuple', coordinates);
 }
 
+/**
+ * The operand `xs` of `PointX`, `PointY` or `PointZ` (`position` 1, 2 or 3),
+ * read by one walk when it has an effect (`operandOfOneWalk()`). A collection
+ * whose element type is a number has no points, so the accessor reads the
+ * element at `position`, and the walk ends there.
+ */
+function pointAccessorSource(
+  xs: Expression,
+  position: number
+): Expression | undefined {
+  const element = collectionElementType(xs.type.type);
+  const holdsNumbers = element !== undefined && isSubtype(element, 'number');
+  return operandOfOneWalk(xs, holdsNumbers ? position : undefined);
+}
+
 // Evaluate a point-component accessor, broadcasting the coordinate over a list
 // of points. We inspect the actual elements (not the declared element type,
 // which is unreliable for a literal list of points) to decide whether to
@@ -13757,6 +13780,11 @@ function pointComponentAt(
   const t = xs.type.type;
   if (typeof t !== 'string' && t.kind === 'tuple')
     return componentAt(xs, position, ce, operator);
+
+  // The first element, the count and the elements are read below.
+  const source = pointAccessorSource(xs, position);
+  if (source === undefined) return undefined;
+  xs = source;
 
   // A finite collection: decide broadcast-vs-index WITHOUT materializing the
   // whole collection. A large lazy `Range` is finite, so enumerating every
@@ -17434,6 +17462,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       { engine: ce, numericApproximation, expression }
     ) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
+      const searched = membershipSource(operand, value);
+      if (searched === undefined) return undefined;
+      operand = searched;
       // The evaluated operand loses the wrappers that `canonical` strips, as
       // in `Length`.
       const source = (x: Expression) => peekMembershipPreserving(x) ?? x;
@@ -22719,8 +22750,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     inferOperandTypes: (_ops, r) => elementRequirementOfAccessor(r),
-    evaluate: ([xs, fallback], { engine: ce, expression }) =>
-      emptyDefault(xs, fallback) ?? componentAt(xs, 1, ce, 'First', expression),
+    evaluate: ([xs, fallback], { engine: ce, expression }) => {
+      const source = operandOfOneWalk(xs, 1);
+      return (
+        source &&
+        (emptyDefault(source, fallback) ??
+          componentAt(source, 1, ce, 'First', expression))
+      );
+    },
   },
 
   Second: {
@@ -22746,8 +22783,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     inferOperandTypes: (_ops, r) => elementRequirementOfAccessor(r),
-    evaluate: ([xs], { engine: ce, expression }) =>
-      componentAt(xs, 2, ce, 'Second', expression),
+    evaluate: ([xs], { engine: ce, expression }) => {
+      const source = operandOfOneWalk(xs, 2);
+      return source && componentAt(source, 2, ce, 'Second', expression);
+    },
   },
 
   Third: {
@@ -22773,8 +22812,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     inferOperandTypes: (_ops, r) => elementRequirementOfAccessor(r),
-    evaluate: ([xs], { engine: ce, expression }) =>
-      componentAt(xs, 3, ce, 'Third', expression),
+    evaluate: ([xs], { engine: ce, expression }) => {
+      const source = operandOfOneWalk(xs, 3);
+      return source && componentAt(source, 3, ce, 'Third', expression);
+    },
   },
 
   // Point-coordinate accessors (`.x`/`.y`/`.z`). On a single point they return
@@ -22912,11 +22953,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // The type was not decisive (a bare `tuple`, `list<tuple>`, `unknown`),
       // but the concrete value is 2-D: the WHOLE application errors — a
       // per-point marker inside a broadcast list is not wanted.
-      const arity = runtimePointArity(xs, rawAccessorOperand(expression));
+      const source = pointAccessorSource(xs, 3);
+      if (source === undefined) return undefined;
+      const arity = runtimePointArity(source, rawAccessorOperand(expression));
       if (arity !== undefined && arity < 3)
         return pointArityError(ce, 'PointZ', 3, arity);
       return pointComponentAt(
-        xs,
+        source,
         3,
         ce,
         'PointZ',
@@ -22953,8 +22996,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     inferOperandTypes: (_ops, r) => elementRequirementOfAccessor(r),
-    evaluate: ([xs, fallback], { engine: ce, expression }) =>
-      emptyDefault(xs, fallback) ?? componentAt(xs, -1, ce, 'Last', expression),
+    evaluate: ([xs, fallback], { engine: ce, expression }) => {
+      const source = operandOfOneWalk(xs);
+      return (
+        source &&
+        (emptyDefault(source, fallback) ??
+          componentAt(source, -1, ce, 'Last', expression))
+      );
+    },
   },
 
   Rest: {
@@ -25191,7 +25240,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           ]),
           [{ operator: 'RandomShuffle', index: 1 }]
         );
-      const count = xs.count;
+      const count = countBeforeEagerWalk(xs, undefined);
       if (count !== undefined && count > MAX_RANDOM_ELEMENT_COUNT)
         return tooBig(count.toString());
 
@@ -30548,6 +30597,28 @@ function setComprehensionContains(
 }
 
 /**
+ * The count of `xs`, for an eager operator that walks `xs` on `route` (see
+ * `CallbackRoute`) after it, or `undefined` when the count must not be read:
+ * - it is a walk that applies a callback that is not pure
+ *   (`impureCountIsReadByWalk()`), such as the predicate of a `Filter` that
+ *   changes a variable. The walk of the elements would apply it again, and
+ *   could give elements that the first walk refused:
+ *   `sort(filter(1..3, k => t(k) > 1))`, where `t` counts its calls, was
+ *   `[1, 2, 3]`;
+ * - on the asynchronous route, it applies an operator with only an
+ *   `evaluateAsync` handler (`facetsApplyAsyncOnlyOperator()`, a `Filter`),
+ *   which it would apply synchronously.
+ */
+function countBeforeEagerWalk(
+  xs: Expression,
+  route: CallbackRoute
+): number | bigint | undefined {
+  if (impureCountIsReadByWalk(xs)) return undefined;
+  if (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) return undefined;
+  return xs.count;
+}
+
+/**
  * A walk of the finite collection `xs` for an eager operator that keeps
  * every element, or a value for each element, in its result: `Tally`,
  * `Unique`, `GroupBy`, `ChunkBy`, `Chunk`, `Position`, the predicate form of
@@ -30572,7 +30643,7 @@ function eagerElementWalk(
   xs: Expression
 ): MeasuredWalk<Expression> | undefined {
   const cap = xs.engine.maxCollectionSize;
-  const count = xs.count;
+  const count = countBeforeEagerWalk(xs, undefined);
   if (xs.isLazyCollection !== true && typeof count !== 'bigint')
     return new MeasuredWalk(() => xs.each());
   if (typeof count === 'bigint' || (count !== undefined && count > cap))
@@ -30583,21 +30654,16 @@ function eagerElementWalk(
 /**
  * The walk of {@link eagerElementWalk} on `route` (see `CallbackRoute`), as
  * a `ReaderWalk`: on the asynchronous route a view is read with its
- * asynchronous walk. On that route the count of a source whose count
- * applies an operator with only an `evaluateAsync` handler
- * (`facetsApplyAsyncOnlyOperator()`, a `Filter`) is not read, since it would
- * apply that operator synchronously: the source is walked with the bound,
- * as a source with no count.
+ * asynchronous walk. A source whose count must not be read
+ * (`countBeforeEagerWalk()`) is walked with the bound, as a source with no
+ * count.
  */
 function eagerReaderWalk(
   xs: Expression,
   route: CallbackRoute
 ): ReaderWalk | undefined {
   const cap = xs.engine.maxCollectionSize;
-  const count =
-    route !== undefined && facetsApplyAsyncOnlyOperator(xs)
-      ? undefined
-      : xs.count;
+  const count = countBeforeEagerWalk(xs, route);
   if (xs.isLazyCollection !== true && typeof count !== 'bigint')
     return new ReaderWalk(xs, route);
   if (typeof count === 'bigint' || (count !== undefined && count > cap))
@@ -33865,13 +33931,15 @@ const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
  * the elements after it are not computed.
  *
  * On the asynchronous route (`route`, see `CallbackRoute`), the source is
- * read with its asynchronous walk (`ReaderWalk`), and the count of a source
- * whose count applies an operator with only an `evaluateAsync` handler
- * (`facetsApplyAsyncOnlyOperator()`, a `Filter`) is not read, since it
- * would apply that operator synchronously: the source is read as a source
- * with no count. When that walk does not give every element, the source is
- * `undefined` and the sort stays unevaluated: the source as it is would be
- * read with that operator applied synchronously.
+ * read with its asynchronous walk (`ReaderWalk`).
+ *
+ * A source whose count must not be read (`countBeforeEagerWalk()`: its count
+ * applies a callback that is not pure, or an operator with only an
+ * `evaluateAsync` handler) is read as a source with no count. When that walk
+ * does not give every element, the source is `undefined` and the sort stays
+ * unevaluated: a read of the source as it is would apply the callback again,
+ * or that operator synchronously. A source with an effect is read up to
+ * `effectWalkLimit()` elements.
  */
 function* sortSource(
   xs: Expression,
@@ -33882,12 +33950,17 @@ function* sortSource(
   unknown
 > {
   if (isString(xs) || xs.isLazyCollection !== true) return [xs, undefined];
-  // The count is read once: the count of a `Filter` applies its predicate.
-  const unread = route !== undefined && facetsApplyAsyncOnlyOperator(xs);
+  const hasEffect = impureCountIsReadByWalk(xs);
+  const unread =
+    hasEffect || (route !== undefined && facetsApplyAsyncOnlyOperator(xs));
   const count = unread ? undefined : xs.count;
   let walk: ReaderWalk | undefined;
   if (count === undefined)
-    walk = new ReaderWalk(xs, route, xs.engine.maxCollectionSize);
+    walk = new ReaderWalk(
+      xs,
+      route,
+      hasEffect ? effectWalkLimit(xs.engine) : xs.engine.maxCollectionSize
+    );
   else if (typeof count === 'number' && count <= MAX_ARRAY_LENGTH)
     walk = new ReaderWalk(xs, route);
   // A `bigint` or an infinite count, or one larger than an array can hold

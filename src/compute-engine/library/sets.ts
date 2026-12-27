@@ -76,6 +76,7 @@ import {
   MAX_SIZE_EAGER_COLLECTION,
   searchMayStillMatch,
   isWalkableFiniteCollection,
+  membershipSource,
   pushDistinct,
 } from '../collection-utils.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
@@ -2687,7 +2688,10 @@ function membershipOfOperands(
 ): Membership {
   const source = (collection: Expression): Expression =>
     orderIndependentSource(collection, peekMembershipPreserving);
-  const [value, collection] = ops;
+  const value = ops[0];
+  const collection = membershipSource(ops[1], value);
+  if (collection === undefined)
+    return { value, collection: ops[1], isExact: false, answer: undefined };
   const membership = searchExactly(
     value,
     collection,

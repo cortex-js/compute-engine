@@ -610,6 +610,7 @@ import {
   resolveShapedTypeAlias,
   unionHasGenuineScalarBranch,
   isWalkableFiniteCollection,
+  operandOfOneWalk,
   listedFlatMapView,
   listedFlatMapViewAsync,
   isInfiniteListing,
@@ -18022,6 +18023,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // A selection at each position whose elements cannot be read yet has
         // no value to reject: the application stays held.
         if (isElementwiseWhich(a) || isElementwiseWhich(b)) return undefined;
+        // An operand is read as a point, and then as a list of points.
+        const aSource = operandOfOneWalk(a);
+        const bSource = operandOfOneWalk(b);
+        if (!aSource || !bSource) return undefined;
+        a = aSource;
+        b = bSource;
         const pa = pointOperand(a);
         const pb = pointOperand(b);
         // Point-to-point: the scalar distance.

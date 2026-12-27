@@ -619,6 +619,18 @@ let kept = filter(1..3, k => bump(k) > 1) + 1
 // ➔ ([3, 4], 3)
 ```
 
+A function that needs the length and the elements of such a list, such as `sort`,
+`unique`, `groupBy`, `last` or `norm`, reads both from one computation of the
+elements:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let kept = sort(filter(1..3, k => bump(k) > 1))
+(kept, c)
+// ➔ ([2, 3], 3)
+```
+
 An operand that reads its elements from the call of a function (`map(f, g())`,
 `1..g()`) calls that function once, before its length is read:
 
