@@ -549,6 +549,17 @@ in `[v, v]` with `v: list<number>`: the product with a vector or a matrix, and
 the integer power, stay as written until `v` has a value
 (`hasRowsWithoutValue()`). `simplify()` does not read the value of a variable,
 so it keeps such a product also when `v` has a value.
+The same rule applies to a collection whose elements cannot be read before a
+symbol has a value, as a row or as a factor: `Take(v, 2)`, `Filter(v, f)`,
+`Range(1, n)` (`isCollectionWithoutElements()` in
+`boxed-expression/tensor-view.ts`). The length of `Take(v, 2)` is known, but a
+walk of it gives no element, so `isFiniteCollection` does not tell that it can be
+read. `[[5, 1], [2, 3]] * Take(v, 2)` stays as written, and so does
+`[5, 6] * Take(u, 2)` with `u: list`, whose elements may be rows. The product of
+two vectors, `[5, 6] * Take(v, 2)` with `v: list<number>`, is still a lazy `Map`
+over their elements. A `Filter` or a `TakeWhile` of a list with a value, whose
+condition reads a symbol with no value, is such a collection too: a walk of it
+stops at the first condition that is not decided.
 A parameter of a function literal that may receive a list (no declared type, or
 a type that admits a list) can be a number or a row also when a use in the body
 types it as a number: `[x, y] * [5, 6]` types `x` and `y` as numbers, and is a

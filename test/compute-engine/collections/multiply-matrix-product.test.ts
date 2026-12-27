@@ -2025,6 +2025,216 @@ describe('a matrix whose rows are variables (CE-4683)', () => {
   });
 });
 
+describe('a factor whose elements cannot be read yet (CE-4841)', () => {
+  const M: MathJsonExpression = ['List', ['List', 5, 1], ['List', 2, 3]];
+  const V: MathJsonExpression = ['List', 5, 6];
+  const V3: MathJsonExpression = ['List', 3, 4, 9];
+  const W3: MathJsonExpression = [
+    'List',
+    ['List', 1, 2],
+    ['List', 3, 4],
+    ['List', 7, 8],
+  ];
+  const T: MathJsonExpression = ['Take', 'v', 2];
+  const TT: MathJsonExpression = ['List', T, T];
+  const UNTIL_N: MathJsonExpression = [
+    'Function',
+    ['LessEqual', 'x', 'n'],
+    'x',
+  ];
+
+  it('the product evaluated before the list has a value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    const e = ce.box([
+      'Multiply',
+      ['List', ['List', 5, 1], ['List', 2, 3]],
+      ['Take', 'v', 2],
+    ]);
+    const early = e.evaluate();
+    ce.assign('v', ce.box(['List', 3, 4, 9]));
+    expect(e.evaluate().toString()).toBe('[19,18]');
+    expect(early.evaluate().toString()).toBe('[19,18]');
+  });
+
+  it('simplify() of the product of a matrix whose rows are such lists', () => {
+    const ce = new ComputeEngine();
+    ce.assign('v', ce.box(['List', 3, 4, 9]));
+    const e = ce.box([
+      'Multiply',
+      ['List', ['Take', 'v', 2], ['Take', 'v', 2]],
+      ['List', 5, 6],
+    ]);
+    expect(e.evaluate().toString()).toBe('[39,39]');
+    expect(e.simplify().evaluate().toString()).toBe('[39,39]');
+  });
+
+  /** An engine where `v`, `w`, `u`, `n` are declared, and a function that
+   * gives them, and the undeclared `q`, a value. */
+  function engine(): [ComputeEngine, () => void] {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    ce.declare('w', 'list<list<number>>');
+    ce.declare('u', 'list');
+    ce.declare('n', 'integer');
+    ce.declare('g', '(number) -> list<number>');
+    return [
+      ce,
+      () => {
+        ce.assign('v', ce.box(V3));
+        for (const name of ['w', 'u', 'q']) ce.assign(name, ce.box(W3));
+        ce.assign('n', 2);
+        ce.assign('g', ce.box(['Function', V3, 'x']));
+      },
+    ];
+  }
+
+  const CASES: [MathJsonExpression, string][] = [
+    [['Multiply', T, M], '[23,15]'],
+    [['Multiply', M, ['Take', ['Cycle', 'v'], 2]], '[19,18]'],
+    [['Multiply', M, ['Slice', 'v', 1, 2]], '[19,18]'],
+    [['Multiply', M, ['Reverse', T]], '[23,17]'],
+    [['Multiply', M, ['Take', ['Sort', 'v'], 2]], '[19,18]'],
+    [['Multiply', 2, M, T], '[38,36]'],
+    [['Multiply', M, M, T], '[113,92]'],
+    [['Add', ['Multiply', M, T], V], '[24,24]'],
+    [
+      ['Multiply', M, ['Take', 'v', 3]],
+      'Error("incompatible-dimensions", "2 vs 3")',
+    ],
+    // The length is not known either.
+    [['Multiply', M, ['Take', 'v', 'n']], '[19,18]'],
+    [['Multiply', M, ['Drop', 'v', 1]], '[29,35]'],
+    [['Multiply', M, ['Range', 1, 'n']], '[7,8]'],
+    [
+      ['Multiply', M, ['Filter', 'v', ['Function', ['Less', 'x', 5], 'x']]],
+      '[19,18]',
+    ],
+    // The list has a value, and the condition waits for a symbol.
+    [['Multiply', M, ['Filter', ['List', 1, 2, 3], UNTIL_N]], '[7,8]'],
+    [['Multiply', M, ['TakeWhile', ['List', 1, 2, 3], UNTIL_N]], '[7,8]'],
+    [
+      [
+        'Power',
+        ['List', ['Filter', ['List', 1, 2, 3], UNTIL_N], ['List', 1, 2]],
+        2,
+      ],
+      '[[3,6],[3,6]]',
+    ],
+    // A function declared without a body.
+    [['Multiply', M, ['Take', ['g', 1], 2]], '[19,18]'],
+    // Rows.
+    [['Multiply', TT, V], '[39,39]'],
+    [['Multiply', V, TT], '[33,44]'],
+    [['Multiply', TT, TT], '[[21,28],[21,28]]'],
+    [['Multiply', ['List', T, ['List', 1, 2]], V], '[39,17]'],
+    [['Multiply', ['List', ['List', 1, 2], T], V], '[17,39]'],
+    [['Multiply', ['Reverse', TT], V], '[39,39]'],
+    [['Power', TT, 2], '[[21,28],[21,28]]'],
+    [['Power', ['List', ['List', 1, 2], T], 2], '[[7,10],[15,22]]'],
+    [['Power', ['Reverse', TT], 2], '[[21,28],[21,28]]'],
+    // The elements are rows, or can be rows.
+    [['Multiply', ['Take', 'w', 2], V], '[17,39]'],
+    [['Multiply', M, ['Take', 'w', 2]], '[[8,14],[11,16]]'],
+    [['Multiply', ['Take', 'u', 2], V], '[17,39]'],
+    [['Multiply', ['Take', 'u', 2], ['Take', 'u', 2]], '[[7,10],[15,22]]'],
+    [['Multiply', ['Take', 'q', 2], V], '[17,39]'],
+    [['Power', ['Take', 'w', 2], 2], '[[7,10],[15,22]]'],
+    [['Power', ['Take', 'u', 2], 2], '[[7,10],[15,22]]'],
+    // Not a matrix, whatever the values: the product of each entry.
+    [['Multiply', ['List', T, 1], V], '[[15,20],6]'],
+    [['Multiply', V, T], '[15,24]'],
+    [['Power', TT, { num: '2.0' }], '[[9,16],[9,16]]'],
+  ];
+
+  it.each(CASES)('evaluated before the variables have values: %j', (x, y) => {
+    const [ce, assign] = engine();
+    const e = ce.box(x);
+    const early = [e.evaluate(), e.simplify(), e.N()];
+    assign();
+    expect(e.evaluate().toString()).toBe(y);
+    expect(e.simplify().evaluate().toString()).toBe(y);
+    for (const r of early) expect(r.evaluate().toString()).toBe(y);
+  });
+
+  it('evaluateAsync() keeps the product too', async () => {
+    const [ce, assign] = engine();
+    const early = await ce.box(['Multiply', M, T]).evaluateAsync();
+    const power = await ce.box(['Power', TT, 2]).evaluateAsync();
+    assign();
+    expect(early.evaluate().toString()).toBe('[19,18]');
+    expect(power.evaluate().toString()).toBe('[[21,28],[21,28]]');
+  });
+
+  it.each([
+    ['Take', 'v', 2],
+    ['Take', ['g', 1], 2],
+    ['Filter', V3, ['Function', ['Less', 'z', ['Add', 'n', 3]], 'z']],
+    ['TakeWhile', V3, ['Function', ['Less', 'z', ['Add', 'n', 3]], 'z']],
+  ])('the power kept as written has the values of its cells: %j', (...row) => {
+    const [ce, assign] = engine();
+    ce.assign('x', 5);
+    const early = ce
+      .box(['Power', ['List', row as MathJsonExpression, ['List', 'x', 1]], 2])
+      .evaluate();
+    ce.assign('x', 100);
+    assign();
+    expect(early.evaluate().toString()).toBe('[[29,16],[20,21]]');
+  });
+
+  it('evaluateAsync() of the power gives the value of an asynchronous cell', async () => {
+    const [ce, assign] = engine();
+    ce.declare('later', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => x,
+    });
+    const row = [
+      'TakeWhile',
+      V3,
+      ['Function', ['Less', 'z', ['Add', 'n', 3]], 'z'],
+    ];
+    const early = await ce
+      .box([
+        'Power',
+        ['List', row as MathJsonExpression, ['List', ['later', 5], 1]],
+        2,
+      ])
+      .evaluateAsync();
+    assign();
+    expect(early.evaluate().toString()).toBe('[[29,16],[20,21]]');
+  });
+
+  it('the power of a lazy collection of unknown elements reads no element', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('k', {
+      signature: '(number) -> any',
+      evaluate: ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    const e = ce.box([
+      'Power',
+      ['Map', ['Function', ['k', 'x'], 'x'], ['Range', 1, 20000]],
+      2,
+    ]);
+    expect(e.evaluate().operator).toBe('Map');
+    expect(calls).toBeLessThan(10);
+  });
+
+  it('a list that is not a matrix is multiplied entry by entry at once', () => {
+    const [ce] = engine();
+    const early = (x: MathJsonExpression) => ce.box(x).evaluate().toString();
+    expect(early(['Multiply', ['List', T, 1], V])).toBe(
+      '[Map((_) => 5 * _, Take(v, 2)),6]'
+    );
+    expect(early(['Multiply', V, T])).toBe(
+      'Map((_1, _2) => _1 * _2, [5,6], Take(v, 2))'
+    );
+  });
+});
+
 describe('a list of parameters that may be rows (CE-4681)', () => {
   const M: MathJsonExpression = ['List', ['List', 5, 1], ['List', 2, 3]];
   const XY: MathJsonExpression = ['List', 'x', 'y'];

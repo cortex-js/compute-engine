@@ -1218,6 +1218,16 @@
   The same applies to `[v, v] * [v, v]`, to `[v, v] * [5, 6]`, and to rows such
   as `2v` or `m[1]`.
 
+- **The product of a matrix and a part of a list that has no value yet stays as
+  written** (CE-4841). With `v: list<number>`, the value of
+  `[[5, 1], [2, 3]] * Take(v, 2)` multiplied each row by one element, and was
+  `[[15,3],[8,12]]` once `v` was `[3, 4, 9]`. It is now `[19,18]`, as when the
+  product is evaluated after the assignment. The same applies to `Slice`,
+  `Filter`, `Drop` and `Reverse` of `v`, to `Range(1, n)`, and to a matrix with
+  such rows: `[Take(v, 2), Take(v, 2)] * [5, 6]` was the error
+  `incompatible-dimensions` while `v` had no value, and also in `simplify()` when
+  it had one, and its square was the error `expected-square-matrix`.
+
 - **Two spellings of the same accented letter are equal in a structured Epsil
   program** (CE-4631), as in the interpreter. `"e\u{301}"` (the letter and an
   accent) and `"\u{e9}"` (one character) are the same string `"é"`. In a program

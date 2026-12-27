@@ -15,6 +15,8 @@ import {
   elementFloatMask,
   isMatrixProductOfValues,
   isTensorValue,
+  holdsCollectionWithoutElements,
+  isCollectionWithoutElements,
   isLazyCollectionOfUnknownElements,
   absentCellsAsNaN,
   isNumericVectorSource,
@@ -30,6 +32,7 @@ import {
   computeWithCallCells,
   hasCellsOfUnknownRank,
   hasRowsWithoutValue,
+  isMatrixProductWithoutElements,
   rankWaitsForSymbol,
 } from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
@@ -4088,6 +4091,12 @@ function mulImpl(
     if (mismatch) return mismatch;
   }
 
+  // A matrix product with a factor whose elements cannot be read yet
+  // (`M * Take(v, 2)`, `M * Range(1, n)`) stays as written: each branch below
+  // would pair the rows of the matrix with these elements.
+  if (!unresolvedFactor && isMatrixProductWithoutElements(xs))
+    return libraryFn(ce, 'Multiply', xs);
+
   // An unknown/infinite-length indexed collection (a `Cycle`, a `Filter`, a
   // symbolic-length `Range`) can't be materialized or eagerly zipped without
   // truncating — return the lazy `Map` form. Checked BEFORE the tensor and
@@ -4895,6 +4904,14 @@ export function mulNEvaluated(
     const mismatch = broadcastLengthMismatch(ce, xs);
     if (mismatch) return mismatch;
   }
+  // A matrix product that cannot be computed yet stays as written, with its
+  // factors rounded (see `mulImpl`).
+  if (!unresolvedFactor && isMatrixProductWithoutElements(xs))
+    return libraryFn(
+      ce,
+      'Multiply',
+      xs.map((x, i) => (numeric?.[i] ? x : x.N()))
+    );
   // Unknown/infinite-length indexed collection → lazy `Map` (see `mul`, which
   // documents why this precedes the tensor branch); the `N`-wrap threads
   // through so elements float on access.
@@ -5056,6 +5073,8 @@ export function mulNEvaluated(
       const mismatch = broadcastLengthMismatch(ce, xs);
       if (mismatch) return mismatch;
     }
+    if (!unresolvedFactor && isMatrixProductWithoutElements(xs))
+      return libraryFn(ce, 'Multiply', xs);
     if (!unresolvedFactor && xs.some(isUnknownLengthBroadcast))
       return lazyBroadcastMap(
         ce,
@@ -5744,11 +5763,16 @@ function mulTensors(
     // `[[x, 1], [2, 3]]` with `x` an untyped parameter is a matrix only if
     // `x` is a number: the product stays as written until `x` has a value.
     // So does `[x, y] * [5, 6]`, a matrix product if `x` and `y` are rows.
-    // So does the product of `[v, v]` with `v` a list that has no value here:
-    // the broadcast would multiply each row.
+    // So does the product of `[v, v]`, or of a matrix and `Take(v, 2)`, with
+    // `v` a list that has no value here: the broadcast would multiply each row.
     // Under `.N()`, its factors are rounded.
     if (
-      evaluated.some((x) => hasCellsOfUnknownRank(x) || hasRowsWithoutValue(x))
+      evaluated.some(
+        (x) =>
+          hasCellsOfUnknownRank(x) ||
+          hasRowsWithoutValue(x) ||
+          isCollectionWithoutElements(x)
+      )
     )
       return libraryFn(
         ce,
@@ -5781,7 +5805,9 @@ function mulTensors(
   // - a collection of vectors or matrices (`Scan(L, Add, 0)` with
   //   `L: list<matrix<number>>`), always. A tensor of rank 3 beside a matrix
   //   then leaves the product unevaluated. Over the limit of
-  //   `lazyCollectionAsList()` the product stays unevaluated.
+  //   `lazyCollectionAsList()` the product stays unevaluated, and so does it
+  //   when the elements cannot be read yet. But a list that is not a matrix,
+  //   whatever the value of a row (`[Take(v, 2), 1]`), is broadcast.
   // - a collection whose elements have no known type (`Map(Reverse, L)`,
   //   typed `list<unknown>`), only beside a matrix whose shape is known:
   //   two such collections keep the product of each entry, as compiled code
@@ -5792,7 +5818,15 @@ function mulTensors(
   for (const [i, x] of evaluated.entries()) {
     if (lazyRanks[i] !== undefined) {
       const list = lazyCollectionAsList(x);
-      if (list === undefined) return libraryFn(ce, 'Multiply', xs);
+      if (list === undefined) {
+        const isBroadcast =
+          isFunction(x, 'List') &&
+          lazyRanks[i] === 2 &&
+          holdsCollectionWithoutElements(x);
+        if (!isBroadcast) return libraryFn(ce, 'Multiply', xs);
+        operands.push(x);
+        continue;
+      }
       // The list can hold absent cells, read as `NaN` as above.
       operands.push(absentCellsAsNaN(ce, list));
     } else if (knownMatrix && isLazyCollectionOfUnknownElements(x)) {

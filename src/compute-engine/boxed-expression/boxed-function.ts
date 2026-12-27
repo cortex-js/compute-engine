@@ -439,13 +439,18 @@ import {
   callCellsShape,
   hasCellsOfUnknownRank,
   hasRowsWithoutValue,
+  isMatrixProductWithoutElements,
   mayBeRow,
   rankWaitsForSymbol,
 } from './call-cells.js';
 import {
   candidateShape,
   isCollectionOfNumericRows,
+  holdsCollectionWithoutElements,
+  isCollectionWithoutElements,
+  mayHoldListElements,
   isMatrixProductOfValues,
+  lazyCollectionRank,
   rankFromRowTypes,
   lazyMatrixAsList,
   listOfLazyRowsRank,
@@ -11648,7 +11653,9 @@ export class BoxedFunction
     // broadcast would multiply each entry.
     const hasTensors =
       this.ops!.some((x) => candidateShape(x) !== null) ||
-      (this.operator === 'Multiply' && isMatrixProductOfValues(this.ops!));
+      (this.operator === 'Multiply' &&
+        (isMatrixProductOfValues(this.ops!) ||
+          isMatrixProductWithoutElements(this.ops!)));
     // An operator whose handlers own evaluated-operand broadcasting defers
     // an unevaluated function operand to them (the veto described above).
     const hasRawOperand =
@@ -14817,6 +14824,22 @@ type PreparedAnswer = {
   evaluate: boolean | 'base';
 };
 
+/** The rows of the base `base` of a `Power` that stays as written, when one of
+ * them cannot be read yet (`isCollectionWithoutElements()`): that row is kept,
+ * and the caller evaluates the others. `undefined` for another base, which is
+ * evaluated whole. */
+function rowsToEvaluate(
+  base: Expression
+): ReadonlyArray<{ row: Expression; keep: boolean }> | undefined {
+  if (!isFunction(base, 'List') || base._numericStore !== undefined)
+    return undefined;
+  const rows = base.ops.map((row) => ({
+    row,
+    keep: isCollectionWithoutElements(row),
+  }));
+  return rows.some((x) => x.keep) ? rows : undefined;
+}
+
 /** The value of a `PreparedAnswer`. */
 function finishAnswer(
   { result, evaluate }: PreparedAnswer,
@@ -14824,10 +14847,18 @@ function finishAnswer(
 ): Expression {
   if (evaluate === true) return result.evaluate(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return libraryFn(result.engine, 'Power', [
-    result.op1.evaluate(operandOptions(options)),
-    result.op2,
-  ]);
+  const rows = rowsToEvaluate(result.op1);
+  const base =
+    rows === undefined
+      ? result.op1.evaluate(operandOptions(options))
+      : libraryFn(
+          result.engine,
+          'List',
+          rows.map(({ row, keep }) =>
+            keep ? row : row.evaluate(operandOptions(options))
+          )
+        );
+  return libraryFn(result.engine, 'Power', [base, result.op2]);
 }
 
 /** The value of a `PreparedAnswer`, evaluated asynchronously. */
@@ -14837,10 +14868,17 @@ async function finishAnswerAsync(
 ): Promise<Expression> {
   if (evaluate === true) return result.evaluateAsync(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return libraryFn(result.engine, 'Power', [
-    await result.op1.evaluateAsync(operandOptions(options)),
-    result.op2,
-  ]);
+  const rows = rowsToEvaluate(result.op1);
+  let base: Expression;
+  if (rows === undefined)
+    base = await result.op1.evaluateAsync(operandOptions(options));
+  else {
+    const ops: Expression[] = [];
+    for (const { row, keep } of rows)
+      ops.push(keep ? row : await row.evaluateAsync(operandOptions(options)));
+    base = libraryFn(result.engine, 'List', ops);
+  }
+  return libraryFn(result.engine, 'Power', [base, result.op2]);
 }
 
 /**
@@ -14903,7 +14941,12 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
   return (
     shape !== 'square' &&
     shape !== 'non-square' &&
-    listOfLazyRowsRank(base) === undefined &&
+    (listOfLazyRowsRank(base) === undefined ||
+      // `[Take(v, 2), [x, 1]]` with no value for `v`: the power stays as
+      // written, with the value of `x`.
+      base.ops.some(
+        (row) => !isFunction(row, 'List') && row.isEnumerableCollection !== true
+      )) &&
     typeMayHoldMatrix(base)
   );
 }
@@ -14913,10 +14956,20 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
  * and a cell whose value tells whether the list is a matrix
  * (`hasCellsOfUnknownRank()`), or a row that is a vector by its type and has no
  * value yet (`hasRowsWithoutValue()`). A list with an absent cell is excluded:
- * its power applies to each entry, whatever the value of the other cells. */
+ * its power applies to each entry, whatever the value of the other cells.
+ *
+ * Or whether `x` is a lazy collection of such rows, or of elements of unknown
+ * type, that cannot be read yet (`Take(w, 2)` with `w: list<list<number>>`). */
 function mayBecomeMatrix(x: Expression): boolean {
+  if (!isFunction(x, 'List')) {
+    const rank = lazyCollectionRank(x);
+    // Elements of unknown type are not walked: the walk would compute each
+    // element of a power that stays lazy.
+    return rank === undefined
+      ? mayHoldListElements(x) && isCollectionWithoutElements(x)
+      : rank === 2 && holdsCollectionWithoutElements(x);
+  }
   return (
-    isFunction(x, 'List') &&
     (x.ops.some((row) => isFunction(row, 'List')) || x.ops.every(mayBeRow)) &&
     !x.ops.some(
       (row) =>
@@ -15083,9 +15136,14 @@ function squareMatrixPower(
           (exponent.re !== 1 &&
             isMatrixPowerExponent(written ?? exponent, exponent)))
       )
+        // The caller evaluates the cells of a list that was not evaluated
+        // above (`[TakeWhile(L, f), [x, 1]]`).
         return {
           result: libraryFn(ce, 'Power', [value, exponent]),
-          evaluate: false,
+          evaluate:
+            isFunction(value, 'List') && !readsMatrixPowerBase(base)
+              ? 'base'
+              : false,
         };
       return elementWise();
     }
