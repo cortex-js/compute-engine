@@ -135,11 +135,18 @@ export function residue(
     if (quotient !== undefined) return quotient;
   }
 
-  const lau = laurentData(body, varName, point, ce, 4);
+  // The coefficient at x^-1 is reliable only when the window reaches it
+  // (`hi >= -1`). A window that ends below it is widened by the deficit; if
+  // it is still short, the fallbacks below run.
+  let lau = laurentData(body, varName, point, ce, 4);
+  if (lau && lau.v < 0 && lau.hi < -1)
+    lau = laurentData(body, varName, point, ce, 4 + (-1 - lau.hi));
   if (lau) {
     if (lau.v >= 0) return ce.Zero; // analytic or removable — residue 0
-    const c = lau.coeff(-1).evaluate();
-    if (c.isValid && c.isNaN !== true) return c;
+    if (lau.hi >= -1) {
+      const c = lau.coeff(-1).evaluate();
+      if (c.isValid && c.isNaN !== true) return c;
+    }
   }
 
   // A real-direction limit cannot establish a removable complex singularity:

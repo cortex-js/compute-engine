@@ -165,6 +165,12 @@
 
 ### Resolved Issues
 
+- **A residue whose Laurent expansion ends below `x^-1` is computed from a wider
+  expansion** (ce-1mj). `Residue((tan x - x) sin(x)^-2 x^-4, x, 0)` was `1/9` and
+  is now `11/45`; the sum `Residue((tan x - x) sin^-2 x x^-4 + 1/x, x, 0)` was
+  `10/9` and is now `56/45`. The coefficient at `x^-1` is read only when the
+  expansion reaches it.
+
 - **A second derivative and a Jacobian matrix in an `if` that is decided after the
   call have the value of the decided `if`** (CE-4797). With
   `function g(x, y) { let f = z => z * x * y; if q > 0 { D(D(f(1), x), y) } else { 0 } }`,
