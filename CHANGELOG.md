@@ -180,6 +180,11 @@
 
 ### Resolved Issues
 
+- **An integral with equal bounds in one limit and a list bound in another one
+  gives one zero for each element of the list.** `Integrate` of `1` with
+  `Limits(x, 0, 0)` and `Limits(y, 0, [1, 2])` was `0` and is now `[0, 0]`.
+  List bounds of different lengths are an error there too.
+
 - **The bounds of an integral are read in the same way by `evaluate()` and
   `N()`, for every integrand** (CE-4008, CE-4381). A bound is evaluated
   once, before the integral is computed.

@@ -1,6 +1,6 @@
 # The evaluation of an integral in named steps
 
-Status: not started. Line numbers and measurements are for
+Status: stages 0 and 1 are done; stage 2 is next. Line numbers and measurements are for
 `acc64062d8e44c1b30fd2ce5d03d2940be3415d1`.
 
 ## The problem
@@ -70,17 +70,18 @@ as `NIntegrate`.
 
 ## The design
 
-**A step is a function with a name.** It receives one record and returns one of
-three answers, which are not told apart today without reading the code:
+**A step is a function with a name.** It receives one record, the class
+`IntegralCall`, and returns one of three answers, which were not told apart
+before without reading the code:
 
 ```ts
-type Answer =
-  | { value: Expression } // the value of the integral
-  | 'unevaluated' // no method may try this integral
+type IntegralAnswer =
+  | Expression // the value of the integral
+  | 'unevaluated' // no later step may try this integral
   | undefined; // this step does not apply: try the next one
 ```
 
-`integrate()` becomes the list of the steps, in the order of today. The order is
+`integrate()` becomes the list of the steps, `INTEGRAL_STEPS`, in the order of today. The order is
 part of the behavior: a step can rely on what an earlier one refused.
 
 **The record holds what several steps read**: the engine, the operands, the
@@ -101,17 +102,19 @@ again, because the names have other definitions there.
 
 ## Stages
 
-0. **Tests.** Add a test for each statement that no test runs, or show that no
-   input reaches it and remove it: equal bounds found by the sign of their
-   difference (13425), the verdicts on a reduced integral (13626–13631), a
-   complex infinity (14088), an endpoint still `NaN` (14146), an error of the
-   provider (13719), the default variable (13374), a bound typed as a list whose
-   value is not one (12678), the error of a list argument with a list bound
-   (13056), and the guards of the numeric method for operands that are not limits.
-1. **The steps**, with no change of a value: the record, the answers, the helper,
-   then each part in its own function. The check is the full suite with no
-   changed snapshot, the comparison tables with no difference, and the time of an
-   integral.
+0. **Tests** (done). `integral-steps.test.ts` has an input for equal bounds found
+   by the sign of their difference, an endpoint still `NaN`, an error of the
+   provider, a bound typed as a list whose value is not one, and the error of a
+   list argument with a list bound. The default variable and the guards for
+   operands that are not limits are removed: `IntegralCall` writes each limit as a
+   `Limits`, and an operand that is not a limit is an error. The conversion is not
+   in `prepareIntegralInputs()`: there, the bound of an inner limit written as a
+   tuple loses the variable of the outer one (`NDSolve`, see also CE-5306). No input
+   was found for two statements, which stay because each one refuses a wrong
+   value: the verdict on a pole after a reduction (`definiteReduction()`), and a
+   complex infinity at an endpoint (`antiderivativeAtBounds()`).
+1. **The steps** (done), with no change of a value. The comparison tables have no
+   difference, and the time of an integral is the same.
 2. **The five steps that build a new integral.** Measure how often each one runs
    twice for one integral. Merge them only if that removes code: a step that
    changes the integrand can make an earlier one apply.
