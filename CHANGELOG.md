@@ -208,6 +208,18 @@
   fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
   list. To print every number in both, write `print(listFrom(q))`.
 
+- **A structured compiled program prints a variable that holds arithmetic or a
+  comparison on `append` or `join` of a long list as the interpreter does**
+  (CE-4865). With `let n = listFrom([(i, i) for i in 1..110])` and
+  `let q = append(n, (1, 2)) * 2`, `print(q)` wrote only the two ends in a program
+  compiled with `structured: true`, and now writes all 111 points. The same applies
+  to `join(n, n) * 2`, and to `append(xs, 1) > 2` and `append(xs, 1) % 7` with
+  `let xs = listFrom(1..110)`. The opposite difference is fixed for
+  `let q = xs > sort(xs)`: `print(q)` wrote every element, and now writes only the
+  two ends. `let q = append(n, (1, 2)) * 2 |> reverse` followed
+  by `print(q)` wrote only the two ends, and now does not compile: write
+  `print(listFrom(q))`.
+
 - **A structured compiled program prints a long list of numbers times a point as
   the interpreter does** (CE-4863). With `let xs = listFrom(1..110)`,
   `print(xs * (1, 2))` wrote only the two ends in a program compiled with

@@ -304,6 +304,27 @@ interpreter's value. A line is removed when the case declines or is fixed.
   element of the first list and the two ends of the second. The program prints
   every element of both when `v` is `ds`, and the two ends of both when `v` is a
   table. `append(v * 2, v[1]) / 2` and `map(w => w * 2, [v, v])` agree.
+- structured Epsil program (crafted): with a list `n` of more than 100 points and
+  `function f(v) { let q = append(v, (1, 2)) * 2; print(q) }`, the program
+  `f(n * 2); f(n)` prints every point two times, and the interpreter prints only
+  the two ends for `f(n)`. The opposite difference exists when the function copies
+  its parameter, as in `let u = v; let q = append(u, (1, 2)) * 2`. A parameter with
+  the type `list<tuple<number, number>>` has neither difference.
+- structured Epsil program (crafted): with `let xs = listFrom(1..110)` and
+  `let q = xs % (insert(xs, 1, 1) |> rest)`, `print(q)` prints every element, and
+  the interpreter prints only the two ends. `xs % rest(insert(xs, 1, 1))` agrees.
+- structured Epsil program (crafted): with a list `n` of more than 100 points and
+  `function f(w) { let q = append(n, w) + w; print(q) }`, `f((1, 1))` prints every
+  point, and the interpreter prints only the two ends. The same applies to
+  `append(n, (1, 2)) + append(n, (3, 4)) + w` when one call of the function gives a
+  point and another gives a list of points. `append(n, (1, 2)) + w` agrees, and so
+  does a parameter `w` with the type `tuple<number, number>` in `append(n, w) + w`.
+- structured Epsil program (plausible?): with `let xs = listFrom(1..110)` and
+  `function g() { xs * 2 }`, `let q = xs > g()` and `print(q)` print every element,
+  and the interpreter prints only the two ends. The same applies to
+  `append(xs, 1) > h(append(xs, 2))` with `function h(v) { v }`: the type of the
+  call does not tell that it gives a list. `xs > g()` agrees when `g` gives
+  `listFrom(xs * 2)`.
 - structured Epsil program (crafted): with `let m = tabulate(i => [i, i], 110)`,
   `print(map(v => v * (1, 2), [m, m]))` prints every row, and the interpreter
   prints only the two ends of each table. `[v * (1, 2) for v in [m, m]]` agrees.

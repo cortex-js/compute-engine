@@ -653,6 +653,100 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4865: the interpreter keeps a call of `append` or `join` as it is written
+// in the view of an operator, so an assignment lists a view that reads a name.
+test('a variable that holds an appended list times 2 prints every point', () => {
+  const items = Array.from({ length: 110 }, (_, i) => [i + 1, i + 1]);
+  const text = [...items, [1, 2]].map(([x, y]) => `(${2 * x}, ${2 * y})`);
+  const line = '[' + text.join(',') + ']';
+  expect(
+    printed(
+      'let n = listFrom([(i, i) for i in 1..110])\n' +
+        'let q = append(n, (1, 2)) * 2\nprint(q)\n42'
+    )
+  ).toEqual({ interpreted: [line], compiled: [line], value: 42 });
+});
+
+const fresh = 'listFrom([(i, i) for i in 1..110])';
+const typed = 'v: list<tuple<number, number>>';
+test.each([
+  // Every element: the call reads a variable.
+  ['let q = join(n, n) * 2\nprint(q)', false],
+  ['let q = join([(1, 2)], n) * 2\nprint(q)', false],
+  ['let q = append(append(n, (1, 2)), (3, 4)) * 2\nprint(q)', false],
+  ['let q = -append(n, (1, 2))\nprint(q)', false],
+  ['let q = append(n, (1, 2)) * 2 + (1, 1)\nprint(q)', false],
+  ['let q = append(sort(n), (1, 2)) * 2\nprint(q)', false],
+  [`let k = 3\nlet q = append(${fresh}, (k, 2)) * 2\nprint(q)`, false],
+  ['let q = append(xs, 1) > 2\nprint(q)', false],
+  ['let q = append(xs, 1) + (1..111)\nprint(q)', false],
+  ['let q = append(xs, 1) % 7\nprint(q)', false],
+  ['let q = append(xs, 1) % max(xs)\nprint(q)', false],
+  [
+    `function f(${typed}) { let q = append(v, (1, 2)) * 2\nprint(q) }\nf(n)`,
+    false,
+  ],
+  ['let q = append(xs, 1) == sort(append(xs, 1))\nprint(q)', false],
+  ['let q = append(xs, 1) > max(xs)\nprint(q)', false],
+  ['let q = xs > repeat(50, 110)\nprint(q)', false],
+  [
+    'function h(v) { v * 2 }\n' +
+      'function f(v) { let q = v > h(v)\nprint(q) }\nf(xs)',
+    false,
+  ],
+  [
+    'function cutoff(v) { let s = 0\nfor x in v { s += x }\ns / 110 }\n' +
+      'let q = xs > cutoff(xs)\nprint(q)',
+    false,
+  ],
+  // The parameter can hold a view of fractions, so it keeps its name.
+  [
+    'function f(v: list<number>) { let q = v + (1..110)^2\nprint(q) }\n' +
+      'f(floor(xs / 2))',
+    false,
+  ],
+  // The two ends: the call reads no variable, or no variable holds the view.
+  ['print(append(n, (1, 2)) * 2)', true],
+  [`let q = append(${fresh}, (1, 2)) * 2\nprint(q)`, true],
+  [`const c = ${fresh}\nlet q = append(c, (1, 2)) * 2\nprint(q)`, true],
+  ['let q = append(listFrom(1..110), 1) % 7\nprint(q)', true],
+  ['let q = sort(append(n, (1, 2))) * 2\nprint(q)', true],
+  // The two ends: the interpreter computes the call first.
+  ['let q = append(n, (1, 2)) + (1, 1)\nprint(q)', true],
+  ['let q = append(n, (1, 2)) + n[1]\nprint(q)', true],
+  ['let q = append(n, (1, 2)) * length(n)\nprint(q)', true],
+  ['function f(v) { let q = append(v, (1, 2)) * 2\nprint(q) }\nf(n)', true],
+  ['function f(v) { let q = append(v, v[1]) + v[1]\nprint(q) }\nf(n)', true],
+  ['function f(v) { let q = append(v, 1) % 7\nprint(q) }\nf(xs)', true],
+  ['function f(w) { let q = append(n, (1, 2)) + w\nprint(q) }\nf(n[1])', true],
+  ['function f(w) { let q = w + join(n, n)\nprint(q) }\nf((1, 1))', true],
+  ['let q = append(xs, random()) > 2\nprint(q)', true],
+  ['let q = append(xs, 0.5) + (1..111) + max(xs)\nprint(q)', true],
+  ['let q = append(xs, 0.5) + max(xs) + (1..111)\nprint(q)', true],
+  ['let q = append(xs, 0.5) * (1..111) * max(xs)\nprint(q)', true],
+  ['let q = append(xs, 1) > sort(append(xs, 1))\nprint(q)', true],
+  ['let q = append(xs, 1) <= listFrom(append(xs, 1))\nprint(q)', true],
+  ['let q = xs > sort(xs)\nprint(q)', true],
+  ['let q = not (append(xs, 1) > sort(append(xs, 1)))\nprint(q)', true],
+])('an operator on an appended list: %s', (source, isShort) => {
+  const { interpreted, compiled } = printed(
+    `let n = ${fresh}\nlet xs = listFrom(1..110)\n${source}\n42`
+  );
+  expect(interpreted).toHaveLength(1);
+  expect(interpreted[0].includes('...')).toBe(isShort);
+  expect(compiled).toEqual(interpreted);
+});
+
+test('an appended item with an effect leaves no name in the view', () => {
+  const { interpreted, compiled } = printed(
+    `let n = ${fresh}\nfunction ask() { print("adding")\n(1, 2) }\n` +
+      'let q = append(n, ask()) * 2\nprint(q)\n42'
+  );
+  expect(interpreted[0]).toBe('adding');
+  expect(interpreted[1]).toContain('...');
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4667: the interpreter computes each term of a sum that has a point, so a
 // term that is only a name gives a view with no name. An assignment keeps it.
 const pointLists =

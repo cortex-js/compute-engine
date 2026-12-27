@@ -228,6 +228,7 @@ const COMPARISONS = new Set(
   `Less LessEqual Greater GreaterEqual Equal NotEqual ApproxEqual
   NotApproxEqual Not And Or`.split(/\s+/)
 );
+const ORDERS = new Set(['Less', 'LessEqual', 'Greater', 'GreaterEqual']);
 const NUMBERS = new Set(['i', 'Pi', 'ExponentialE']);
 // These give integers for integers.
 const INTEGER_HEADS = new Set(
@@ -241,6 +242,7 @@ const KEEPS_NUMBERS = new Set([
   ...`Dedup ListFrom Sort Unique DeleteAt At Sum Product`.split(' '),
 ]);
 const REBUILDS = new Set(['Insert', 'DeleteAt', 'ReplaceAt']);
+const JOINS = new Set(['Append', 'Join']);
 const WINDOWS = new Set(['Partition', 'SlidingWindow', 'ChunkBy']);
 const ELEMENTS = new Set(
   `First Last Second Find MaxBy MinBy RandomChoice`.split(' ')
@@ -1442,10 +1444,37 @@ export function planPreviews({
       return isUnknown(type) ? [{ names: [n], test: 'list' }] : true;
     }
     const views = valueOf(n, env);
-    if (views?.length === 0) return false;
+    // The interpreter keeps a call of `append` or `join` as it is written, also
+    // when the call adds to a list and its value prints in full.
+    if (views?.length === 0) return isWrittenJoin(n) && readsVariable(n);
     if (!isLibrary(n)) return views?.[0].reads === true || readsVariable(n);
     if (mathHeads.has(head) && views?.[0].reads === false) return false;
-    return mapsCells(n, head) ? operandsKeepName(n, env) : readsVariable(n);
+    if (!mapsCells(n, head)) return readsVariable(n);
+    const args = operands(n);
+    const values = args.map((x) => valueOf(x, env));
+    return ordersComputedList(head, args, values)
+      ? anyOf(args.map((x) => valueKeepsName(x, env)))
+      : operandsKeepName(n, env);
+  }
+
+  /** Whether `n` is a call of `append` or `join` that an operator maps over
+   * as it is written. The interpreter computes the call first when it does not
+   * know that the operand is a list, as for a parameter with no type, and when
+   * the call has an effect. */
+  function isWrittenJoin(n: Node): boolean {
+    const node = boxed(n);
+    return (
+      JOINS.has(operator(n)) &&
+      isLibrary(n) &&
+      !!node &&
+      !isComputedCall(node) &&
+      !hasEffect(n, node)
+    );
+  }
+
+  /** Whether `n` is such a call, and gives a list that prints in full. */
+  function isJoinedList(n: Node, env: Environment): boolean {
+    return isWrittenJoin(n) && valueOf(n, env)?.length === 0;
   }
 
   function isUnknown(type: Type | undefined): boolean {
@@ -1655,7 +1684,16 @@ export function planPreviews({
    * operands, keeps the name of a variable. */
   function operandsKeepName(n: Node, env: Environment): LongOrigin['named'] {
     const terms = computedTerms(n, env);
-    if (terms === 'unknown') return anyKeepsName(operands(n), env);
+    if (terms === 'unknown') {
+      // The interpreter computes each term, so the list that `append` gives has
+      // no name.
+      const nodes = (isSum(n) ? termsOf(n) : factorsOf(n)).map((x) => x.node);
+      const others = nodes.filter((x) => !isJoinedList(x, env));
+      return anyKeepsName(
+        others.length < nodes.length ? others : operands(n),
+        env
+      );
+    }
     if (terms) return anyOf(terms.map((x) => termKeepsName(x, env)));
     if (isProduct(n))
       return anyKeepsName(
@@ -1663,7 +1701,12 @@ export function planPreviews({
         env
       );
     if (!isSum(n)) return anyKeepsName(operands(n), env);
-    const nodes = termsOf(n).map((x) => x.node);
+    let nodes = termsOf(n).map((x) => x.node);
+    // Only a point or a list of points can be added to a list of points. A
+    // parameter with no declared type, for which the engine can infer `number`,
+    // can hold a point, and the interpreter then computes each term.
+    if (nodes.some((x) => isUnknown(typeOf(x)) || isScalar(typeOf(x))))
+      nodes = nodes.filter((x) => !(holdsPoints(x) && isJoinedList(x, env)));
     const names = nodes.filter((x) => !operator(x) && readsVariable(x));
     // A name with no known type can hold a point.
     const kept = anyOf(names.map((x) => valueKeepsName(x, env)));
@@ -1691,7 +1734,8 @@ export function planPreviews({
     if (!operator(n)) return nameKeepsName(n, env);
     const views = valueOf(n, env);
     if (views?.length) return views[0].reads ?? keepsName(n, env);
-    if (isKnownValue(n, env)) return holdsPoints(n) && keepsName(n, env);
+    if (isKnownValue(n, env))
+      return !views && holdsPoints(n) && keepsName(n, env);
     // With no known type, the value of an arithmetic operator or of a call can
     // be a view of points.
     if (
@@ -1956,7 +2000,32 @@ export function planPreviews({
     if (!head || head === 'List' || isScalarValue(n)) return false;
     if (!isLibrary(n)) return true;
     if (isUnknown(typeOf(n))) return false;
-    return isFull(views) || mathHeads.has(head);
+    return (isFull(views) && !isWrittenJoin(n)) || mathHeads.has(head);
+  }
+
+  /** Whether the operator `head` is an order comparison with an operand that the
+   * interpreter must compute first, so that it computes each operand. This is so
+   * for `xs < sort(xs)`, but not for `xs == sort(xs)`, or for
+   * `xs < repeat(5, 110)`, which reads the elements of the call. A call of a
+   * function of the program can give a number, unless its type is a list. */
+  function ordersComputedList(
+    head: string,
+    args: readonly Node[],
+    values: readonly (Views | undefined)[]
+  ): boolean {
+    if (!ORDERS.has(head)) return false;
+    return args.some((x, i) => {
+      const form = boxed(x);
+      const type = typeOf(x);
+      const isKnown =
+        isLibrary(x) || (!!type && collectionElementType(type) !== undefined);
+      return (
+        !isArithmetic(x) &&
+        isKnown &&
+        (!form || isComputedCall(form)) &&
+        givesComputedList(x, values[i])
+      );
+    });
   }
 
   /** Whether `n` is one number that the program writes, such as `2 + 3i`. The
@@ -2269,9 +2338,10 @@ export function planPreviews({
     // them must be computed to give its list, as in `xs % (xs * 2)`. It then
     // computes each operand, and the view does not keep their names.
     const isComputed =
-      !isAtOnce &&
-      (args.some((x, i) => givesComputedList(x, values[i])) ||
-        args.every((x) => isScalarValue(x) || isArithmetic(x)));
+      (!isAtOnce &&
+        (args.some((x, i) => givesComputedList(x, values[i])) ||
+          args.every((x) => isScalarValue(x) || isArithmetic(x)))) ||
+      ordersComputedList(head, args, values);
     // `a * 2` keeps the name `a` only when `a` holds a view, and the result of
     // an operator on it keeps the same names.
     const found = operator(n) === head ? computedTerms(n, env) : undefined;
