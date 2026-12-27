@@ -34,6 +34,21 @@ test.each([
     'let b=[x,1]\nlet v=linearSolve([[1,1],[0,1]],b)\nreplaceAll(evaluate(v),Rule(x,4))',
     [3, 1],
   ],
+  ['let p=x*x/x\ncoefficientList(p,x)', [1, 0]],
+  ['let p=sin(x-x)+x\ncoefficientList(p,x)', [1, 0]],
+  ['let p=sin(x)-sin(x)+x^2\ncoefficientList(p,x)', [1, 0, 0]],
+  ['f(t)=t*t/t\nlet ps=[f(x),x+1]\ncoefficientList(ps[1],x)', [1, 0]],
+  ['let p=apart((x^2-1)/(x-1),x)\ncoefficientList(p,x)', [1, 1]],
+  [
+    'let p=x\nlet q=x^2\nlet r=linearSolve([[1,1],[0,1]],[p,q])\ncoefficientList(r[1],x)',
+    [-1, 1, 0],
+  ],
+  [
+    'let p=sin(x)\nlet q=x^2-4\n[solve(evaluate(q)==0,x),replaceAll(evaluate(p),Rule(x,1))]',
+    [[2, -2], Math.sin(1)],
+  ],
+  ['let p=exp(x)-exp(x)+x\nsolve(evaluate(p)==1,x)', [1]],
+  ['let p=exp(x)\nsolve(evaluate(p)==0,x)', []],
   ['let q=x+1\nsolve(evaluate(q)==0,x)', [-1]],
   ['let q=linearSolve([[1,i],[0,1]],[1,1])\nim(q[1])', -1],
   ['let p=polynomial([1,1],x)\nim(replaceAll(evaluate(p),Rule(x,2*i)))', 2],
@@ -76,12 +91,19 @@ test.each([
   'let a=(x,2)\na[-2]',
   'let r=[{a:x+1}]\nreplaceAll(evaluate(map(t=>t.a,r)),Rule(x,3))',
   'let r=[{a:x+1}]\nreplaceAll(evaluate([t.a for t in r]),Rule(x,3))',
-  'let p=sin(x)\nsolve(evaluate(p)==0,x)',
   'let p=x+y\nsolve(evaluate(p)==0,x)',
   'let p=x+1\nsolve(evaluate(p)==0,y)',
   'let a=[[x,0],[0,1]]\nlinearSolve(a,[1,2])',
 ])('declines open or unsupported storage and solving for %s', (source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test.each([
+  'let p=sin(x)\nsolve(evaluate(p)==0,x)',
+  'let p=exp(x)\nsolve(evaluate(p)==2,x)',
+])('never exports a parameterized root as a number for %s', (source) => {
+  const entry = compile(source).link();
+  expect(() => entry.run()).toThrow('Expected a numerical result.');
 });
 
 test.each([false, true])(
