@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.238.0 _2026-12-26_
+
 ### Behavior Changes
 
 - **A name in a bound of a double integral that holds a formula in the outer
