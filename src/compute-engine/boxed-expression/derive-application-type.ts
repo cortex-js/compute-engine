@@ -67,12 +67,12 @@ import {
   armAdmitsKindsByType,
   carrierKindTypeNames,
   carrierParamAt,
-  groupOneHookOf,
   handlesKindsByHooks,
   hasCarrierKindArm,
   isApplySite,
   kindCarrierOperands,
-  kindTypeNamesWithHook,
+  kindsAdmittedBy,
+  numericOperandRule,
   withKindCarriers,
 } from './kind-admission.js';
 import { residueResultType, typeWithoutShape } from './residue-class.js';
@@ -176,43 +176,6 @@ export interface BroadcastLiftHooks {
     operands: ReadonlyArray<OperandDescriptor>
   ) => Type | undefined;
 }
-/**
- * The operators whose library canonical form checks each operand with
- * `checkNumericArgs` (`canonicalNumericOperator()`, `canonical-numeric.ts`,
- * and the `canonical` handlers of `Subtract`, `Exp2`, `PlusMinus` and
- * `Conjugate`). `'residue'` marks an arithmetic operator of the value
- * kinds, which admits a value of a kind whose head declares the matching
- * hook (`groupOneHookOf()`, `kind-admission.ts`): a residue class, a `GF8`
- * element. `'carrier'` marks an operator whose parameters admit a real
- * number (`Exp`, `Ln`, `Log`): its canonical form admits a value of a kind
- * admitted as a number (`admittedAs: 'real'` or `'number'`,
- * `carrierKindTypeNames()`), as `checkNumericArgs` does with its `carrier`
- * option. `'carrier'` also marks `Conjugate`, whose canonical handler
- * passes `carrier: true`. `'carrier-power'` marks `Exp2`, whose canonical
- * handler passes `carrier: 'power'`: it admits a value of a kind admitted
- * as a number only when the heads of that kind also declare the `power`
- * hook (`Exp2(x)` is `2^x`). `'number'` admits no kind value.
- */
-const NUMERIC_OPERAND_CHECK: Readonly<
-  Record<string, 'residue' | 'carrier' | 'carrier-power' | 'number'>
-> = {
-  Add: 'residue',
-  Subtract: 'residue',
-  Multiply: 'residue',
-  Divide: 'residue',
-  Negate: 'residue',
-  Square: 'residue',
-  Sqrt: 'residue',
-  Power: 'residue',
-  Root: 'residue',
-  Exp: 'carrier',
-  Ln: 'carrier',
-  Log: 'carrier',
-  Exp2: 'carrier-power',
-  PlusMinus: 'number',
-  Conjugate: 'carrier',
-};
-
 /**
  * The heads of one operand whose library canonical form is a call of a
  * different head, and which have no `evaluate` handler, so a value of a kind
@@ -1026,28 +989,15 @@ export function deriveApplicationType(
   // `Add(s, n)` was typed `integer | string` here, and so was
   // `Map((a, b) ↦ a + b, ss, ys)` over lists of them, while every cell of
   // its value is an `incompatible-type` error (CE-452, CE-40.1).
-  const numericCheck = NUMERIC_OPERAND_CHECK[operator];
-  if (
-    numericCheck !== undefined &&
-    runsLibraryCanonicalForm(engine, operator, def) &&
-    operands.some((d) =>
-      numericOperandTypeRefused(
-        d.type,
-        numericCheck === 'residue'
-          ? kindTypeNamesWithHook(engine, groupOneHookOf(operator)!)
-          : numericCheck === 'carrier'
-            ? carrierKindTypeNames(engine)
-            : numericCheck === 'carrier-power'
-              ? {
-                  has: (name: string) =>
-                    carrierKindTypeNames(engine).has(name) &&
-                    kindTypeNamesWithHook(engine, 'power').has(name),
-                }
-              : undefined
-      )
-    )
-  )
-    return 'error';
+  // A user definition that replaces the operator checks its own signature.
+  const numericRule = runsLibraryCanonicalForm(engine, operator, def)
+    ? numericOperandRule(operator)
+    : undefined;
+  if (numericRule !== undefined) {
+    const kinds = kindsAdmittedBy(engine, numericRule);
+    if (operands.some((d) => numericOperandTypeRefused(d.type, kinds)))
+      return 'error';
+  }
   // The other operators check their operands against the declared
   // signature (`validateArguments`, `validate.ts`), which refuses an operand
   // whose type is provably disjoint from its parameter: `Sin(s)` with
@@ -1057,7 +1007,7 @@ export function deriveApplicationType(
   // operand at a position that strips `missing`, and an operand that could
   // be a collection or a tuple at an operator that broadcasts.
   if (
-    numericCheck === undefined &&
+    numericRule === undefined &&
     !def.lazy &&
     signatureRefusesOperandType(engine, def, operands)
   )

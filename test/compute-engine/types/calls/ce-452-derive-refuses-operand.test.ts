@@ -98,8 +98,8 @@ describe('A HELD PRODUCT WITH A BOOLEAN FACTOR (CE-40.1)', () => {
 });
 
 describe('A DERIVATION ADMITS A KIND VALUE THAT BOXING ADMITS', () => {
-  // `Conjugate` admits a value of a kind admitted as a number (its canonical
-  // handler passes `carrier: true`), and `Exp2` admits one whose kind has a
+  // `Conjugate` admits a value of a kind admitted as a number (the table
+  // `NUMERIC_OPERATORS`), and `Exp2` admits one whose kind has a
   // `power` hook (`Exp2(x)` is `Power(2, x)`). A measurement is both. The
   // derivation from the operand types refused it and answered `error`.
   test.each(['Conjugate', 'Exp2'])(

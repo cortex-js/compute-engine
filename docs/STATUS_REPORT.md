@@ -1,6 +1,6 @@
 # Internal Architecture Status
 
-Last updated: 2026-12-26.
+Last updated: 2026-12-27.
 
 This report records the internal and architectural history that remains useful
 after an implementation initiative is complete. It is not a user-facing
@@ -35,6 +35,18 @@ Storage preserves constructed syntax and captures active reads in deferred
 quotations. Numerical callbacks retain their stored-formula lookup.
 See the [operand model](OPERAND-EVALUATION-MODEL.md) and
 [scoping model](SCOPING-MODEL.md#quotation-storage).
+
+### The checks of the arguments of a call — complete
+
+In December 2026 the three loops of `validateArguments()`, for required, optional and
+repeated parameters, became one loop: 8,535 lines of `validate.ts` became 7,928. Then the
+arithmetic operators got one decision on the type of an operand
+(`numericOperandTypeRefused()`) and one table (`NUMERIC_OPERATORS`), in place of two
+copies of each. Two merges were not done. `checkNumericArgs()` cannot use
+`validateArguments()`: with their declared signatures, `Add` would admit a string and
+`Negate` would refuse a point, and each check takes 1 to 2 µs more. The phases of
+`validateArguments()` were not made separate functions, because that removes no code. The
+order of the checks is in [ARGUMENT-CHECKS.md](ARGUMENT-CHECKS.md).
 
 ### The evaluation of an integral in steps — complete
 

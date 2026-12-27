@@ -63,23 +63,92 @@ import {
 } from './value-kinds.js';
 
 //
-// Group 1: the arithmetic operators
+// The arithmetic operators
 //
 
 /** The hook that an arithmetic operator of group 1 needs from a kind. */
 export type GroupOneHook = 'add' | 'multiply' | 'negate' | 'divide' | 'power';
 
-const GROUP_ONE_HOOK: Readonly<Record<string, GroupOneHook>> = {
-  Add: 'add',
-  Subtract: 'add',
-  Multiply: 'multiply',
-  Negate: 'negate',
-  Divide: 'divide',
-  Power: 'power',
-  Sqrt: 'power',
-  Root: 'power',
-  Square: 'power',
-};
+/** The operands that an arithmetic operator admits beside numbers and
+ * collections of numbers. */
+interface NumericOperandRule {
+  /** The number of operands, when it is fixed. */
+  readonly count?: number;
+  /** The operands of a nested call of the same operator are lifted. */
+  readonly flatten?: true;
+  /** A point (a tuple) is an operand. */
+  readonly points?: true;
+  /** Group 1: a value of a kind whose head declares this hook is an operand (a
+   * residue class). */
+  readonly hook?: GroupOneHook;
+  /**
+   * Group 3: a value of a kind admitted as a number (`admittedAs: 'real'` or
+   * `'number'`, a measurement) is an operand, as at `Sin`. With `'power'`, only
+   * when a head of the kind declares the `power` hook: `Exp(x)` is rewritten to
+   * `Power(e, x)`, and `Power` refuses a value of a kind without that hook.
+   */
+  readonly carrier?: true | 'power';
+}
+
+/**
+ * The operators whose library canonical form checks its operands with
+ * `checkNumericArgs()` (`validate.ts`). The type of a call that is not boxed
+ * (`deriveApplicationType()`) follows the same rules.
+ *
+ * `PlusMinus` admits no value of a kind and no point.
+ */
+const NUMERIC_OPERATORS = {
+  Add: { flatten: true, points: true, hook: 'add' },
+  Subtract: { points: true, hook: 'add' },
+  Multiply: { flatten: true, points: true, hook: 'multiply' },
+  Divide: { points: true, hook: 'divide' },
+  Negate: { count: 1, points: true, hook: 'negate' },
+  Square: { count: 1, hook: 'power' },
+  Sqrt: { count: 1, hook: 'power' },
+  Power: { count: 2, hook: 'power' },
+  Root: { count: 2, hook: 'power' },
+  Exp: { count: 1, carrier: 'power' },
+  Exp2: { count: 1, carrier: 'power' },
+  // The base is optional: the canonical form checks the number of operands.
+  Ln: { carrier: true },
+  Log: { carrier: true },
+  Lb: { count: 1, carrier: true },
+  Log2: { count: 1, carrier: true },
+  Lg: { count: 1, carrier: true },
+  Log10: { count: 1, carrier: true },
+  Conjugate: { count: 1, carrier: true },
+  PlusMinus: { count: 2 },
+} as const satisfies Record<string, NumericOperandRule>;
+
+/** An operator whose operands are checked by `checkNumericArgs()`. */
+export type NumericOperator = keyof typeof NUMERIC_OPERATORS;
+
+const NUMERIC_OPERAND_RULES: ReadonlyMap<string, NumericOperandRule> = new Map(
+  Object.entries(NUMERIC_OPERATORS)
+);
+
+/** The rule for the operands of `operator`, or `undefined` when it is not one of
+ * the operators of the table. As for {@link groupOneHookOf}, the rule belongs to
+ * the library definition of the operator. */
+export function numericOperandRule(
+  operator: string
+): NumericOperandRule | undefined {
+  return NUMERIC_OPERAND_RULES.get(operator);
+}
+
+/** The kind types whose values are operands under `rule`, or `undefined` when it
+ * admits none. */
+export function kindsAdmittedBy(
+  ce: ComputeEngine,
+  rule: NumericOperandRule
+): KindTypeNames | undefined {
+  if (rule.hook !== undefined) return kindTypeNamesWithHook(ce, rule.hook);
+  if (rule.carrier === undefined) return undefined;
+  const carriers = carrierKindTypeNames(ce);
+  if (rule.carrier === true) return carriers;
+  const withHook = kindTypeNamesWithHook(ce, rule.carrier);
+  return { has: (name) => carriers.has(name) && withHook.has(name) };
+}
 
 /** The hook that the arithmetic operator `operator` needs from a kind for
  * a value of the kind to be an operand, or `undefined` when `operator` is
@@ -91,7 +160,9 @@ const GROUP_ONE_HOOK: Readonly<Record<string, GroupOneHook>> = {
 export function groupOneHookOf(
   operator: string | undefined
 ): GroupOneHook | undefined {
-  return operator === undefined ? undefined : GROUP_ONE_HOOK[operator];
+  return operator === undefined
+    ? undefined
+    : NUMERIC_OPERAND_RULES.get(operator)?.hook;
 }
 
 /**
@@ -530,7 +601,9 @@ const NEVER_APPLY_SITES = new Set([
   'ElementMin',
   'Sort',
   'Clamp',
-  ...Object.keys(GROUP_ONE_HOOK),
+  ...[...NUMERIC_OPERAND_RULES.keys()].filter(
+    (name) => groupOneHookOf(name) !== undefined
+  ),
 ]);
 
 /** True when the operator `def`, named `name`, handles a kind value

@@ -10738,7 +10738,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // A value of a kind admitted as a number whose kind has a `power`
         // hook (a measurement) is an operand, as at `Exp`: `Exp2(x)` is
         // `Power(2, x)`.
-        args = checkNumericArgs(engine, args, { count: 1, carrier: 'power' });
+        args = checkNumericArgs(engine, 'Exp2', args);
         // See the `Exp` guard above: `['Exp2', 11, 12]` used to canonicalize
         // to `Power(2, 11, Error(…))`.
         if (args.length !== 1 || !args.every((x) => x.isValid))
@@ -12961,13 +12961,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       sgn: ([x]) => lnSign(x),
       canonical: (ops, { engine }) => {
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Lb', ops);
         return engine._fn('Log', [x, engine.number(2), ...rest]);
       },
     },
@@ -12989,13 +12986,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // An extra operand stays after the base 10, so that it is not read
         // as the base.
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Lg', ops);
         return engine._fn(
           'Log',
           rest.length === 0 ? [x] : [x, engine.number(10), ...rest]
@@ -13019,13 +13013,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // An extra operand stays after the base 10, so that it is not read
         // as the base.
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Log10', ops);
         return engine._fn(
           'Log',
           rest.length === 0 ? [x] : [x, engine.number(10), ...rest]
@@ -13047,13 +13038,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       sgn: ([x]) => lnSign(x),
       canonical: (ops, { engine }) => {
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Log2', ops);
         return engine._fn('Log', [x, engine.number(2), ...rest]);
       },
     },
@@ -15007,7 +14995,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       },
       examples: ['PlusMinus(1, 0.1)'],
       canonical: (args, { engine: ce }) => {
-        args = checkNumericArgs(ce, args, 2);
+        args = checkNumericArgs(ce, 'PlusMinus', args);
         if (args.length === 0) return ce.error('missing');
         // `q` stays as written: `PlusMinus(p, q)` is the list
         // `[p - q, p + q]` for every `q`, so two signs in one formula pair
@@ -16688,7 +16676,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       examples: ['5 - 3 - x'],
       type: subtractTypeHandler,
       canonical: (args, { engine }) => {
-        args = checkNumericArgs(engine, args, { kindHook: 'add' });
+        args = checkNumericArgs(engine, 'Subtract', args);
         if (args.length === 0) return engine.error('missing');
         // Unary `Subtract(x)` folds to `x` through `canonicalAdd`, erasing
         // the operator before the arithmetic evaluate guard can examine the

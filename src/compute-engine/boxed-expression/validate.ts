@@ -91,7 +91,9 @@ import {
   carrierKindTypeNames,
   groupOneHookOf,
   kindTypeNamesWithHook,
-  type GroupOneHook,
+  kindsAdmittedBy,
+  numericOperandRule,
+  type NumericOperator,
 } from './kind-admission.js';
 import {
   diagnoseNoMatch,
@@ -2098,68 +2100,25 @@ function storedCellsRefused(op: Expression): boolean {
  *
  * We also assume that the function is threadable.
  *
+ * `operator` gives the number of operands and what is admitted beside numbers: a
+ * point, a value of a kind (the table `NUMERIC_OPERATORS`, `kind-admission.ts`).
+ *
  * The arguments are made canonical.
  *
  * Flattens sequence expressions.
  */
 export function checkNumericArgs(
   ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>,
-  options?:
-    | number
-    | {
-        count?: number;
-        flatten?: string;
-        kindHook?: GroupOneHook;
-        carrier?: boolean | GroupOneHook;
-      }
+  operator: NumericOperator,
+  ops: ReadonlyArray<Expression>
 ): ReadonlyArray<Expression> {
-  let count = typeof options === 'number' ? options : options?.count;
-  const flattenHead =
-    typeof options === 'number' ? undefined : options?.flatten;
-  // `kindHook`: the operator is one of the arithmetic operators of the value
-  // kinds (`Add`, `Subtract`, `Multiply`, `Divide`, `Negate`, `Power`,
-  // `Square`, `Sqrt`, `Root`), and a value of a kind whose head declares
-  // this hook is admitted as an operand (a residue class, a `GF8` element).
-  // `carrier`: the operator's parameters admit a real number (`Ln`, `Log`,
-  // `Exp`), so a value of a kind admitted as a number (`admittedAs: 'real'`
-  // or `'number'`) is admitted as an operand, as at `Sin`, and the
-  // evaluation gives it to the kind's `apply` hook (to its `power` hook for
-  // `Exp`, which is rewritten to `Power(e, x)`). A kind admitted as nothing
-  // (a residue class) is refused. The registry is read now, when the
-  // expression is boxed: an expression refused before the hook was
-  // registered is not checked again. `PlusMinus` checks its operands here
-  // with neither option and refuses a kind value.
-  // When `carrier` names a hook, a kind admitted as a number is admitted
-  // only when its heads also declare that hook. `Exp` and `Exp2` use
-  // `'power'`: they are rewritten to `Power(e, x)` and `Power(2, x)`, and
-  // `Power` refuses at evaluation a kind value whose kind has no `power`
-  // hook, so such a value is refused here, at boxing, as at `Sqrt` and
-  // `Square`.
-  const carrierOption =
-    typeof options === 'object' ? options?.carrier : undefined;
-  const admittedKinds: KindTypeNames | undefined =
-    typeof options === 'object' && options?.kindHook !== undefined
-      ? kindTypeNamesWithHook(ce, options.kindHook)
-      : carrierOption === true
-        ? carrierKindTypeNames(ce)
-        : typeof carrierOption === 'string'
-          ? {
-              has: (name: string) =>
-                carrierKindTypeNames(ce).has(name) &&
-                kindTypeNamesWithHook(ce, carrierOption).has(name),
-            }
-          : undefined;
-
-  // The point arithmetic: the operators that take a point (a tuple) as an
-  // operand (`Add`, `Subtract`, `Multiply`, `Divide`, `Negate`). Every other
-  // operator here refuses one.
-  const admitsPoints =
-    typeof options === 'object' &&
-    (options.kindHook === 'add' ||
-      options.kindHook === 'multiply' ||
-      options.kindHook === 'negate' ||
-      options.kindHook === 'divide');
+  const rule = numericOperandRule(operator)!;
+  let count = rule.count;
+  const flattenHead = rule.flatten ? operator : undefined;
+  // The kinds are read now, when the expression is boxed: an expression refused
+  // before a kind was registered is not checked again.
+  const admittedKinds = kindsAdmittedBy(ce, rule);
+  const admitsPoints = rule.points === true;
 
   // Ellipsis fold barrier: when a direct `ContinuationPlaceholder` operand is
   // present (a notational sum/product like `2 · 4 · … · 2n`), do not lift

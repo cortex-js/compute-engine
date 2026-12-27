@@ -1,9 +1,11 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../../src/compute-engine';
 import {
-  carrierKindTypeNames,
-  kindTypeNamesWithHook,
+  kindsAdmittedBy,
+  numericOperandRule,
 } from '../../../../src/compute-engine/boxed-expression/kind-admission';
+import { deriveApplicationType } from '../../../../src/compute-engine/boxed-expression/derive-application-type';
+import { describeType } from '../../../../src/compute-engine/boxed-expression/operand-descriptor';
 import { numericOperandTypeRefused } from '../../../../src/compute-engine/boxed-expression/validate';
 
 // Which operands an arithmetic operator refuses when it is boxed
@@ -15,7 +17,7 @@ import { numericOperandTypeRefused } from '../../../../src/compute-engine/boxed-
 const GROUPS = {
   point: ['Add', 'Subtract', 'Multiply', 'Divide', 'Negate'],
   power: ['Square', 'Sqrt', 'Power', 'Root'],
-  carrier: ['Ln', 'Log', 'Exp'],
+  carrier: ['Ln', 'Log', 'Exp', 'Exp2', 'Lb', 'Log2', 'Lg', 'Log10'],
 } as const;
 type Group = keyof typeof GROUPS;
 const ALL: Group[] = ['point', 'power', 'carrier'];
@@ -114,17 +116,13 @@ describe('the type rule agrees with the check of the operand', () => {
   test.each(TYPES)('%s', (type, refusedBy) => {
     const ce = newEngine();
     const t = ce.type(type).type;
-    const kinds = {
-      point: kindTypeNamesWithHook(ce, 'add'),
-      power: kindTypeNamesWithHook(ce, 'power'),
-      carrier: carrierKindTypeNames(ce),
-    };
     for (const group of ALL)
-      if (group === 'point' || !isPoint(type))
-        expect([group, numericOperandTypeRefused(t, kinds[group])]).toEqual([
-          group,
-          refusedBy.includes(group),
-        ]);
+      for (const op of GROUPS[group]) {
+        const rule = numericOperandRule(op)!;
+        if (rule.points !== true && isPoint(type)) continue;
+        const refused = numericOperandTypeRefused(t, kindsAdmittedBy(ce, rule));
+        expect([op, refused]).toEqual([op, refusedBy.includes(group)]);
+      }
   });
 });
 
@@ -232,4 +230,57 @@ describe('the operand of an arithmetic operator, by its expression', () => {
       expect([type, ce.expr(['Sqrt', 's']).errors.length]).toEqual([type, 0]);
     }
   });
+});
+
+describe('a kind that is admitted as a number and has no `power` hook', () => {
+  test('is refused by the operators that are rewritten to a power', () => {
+    const ce = new ComputeEngine();
+    ce.declareType('reading', 'value', { mint: false });
+    ce.declare('Reading', {
+      signature: '(real) -> reading',
+      arithmetic: { admittedAs: 'number', apply: () => undefined },
+    });
+    ce.declare('s', 'reading');
+    const t = ce.type('reading').type;
+    for (const [op, refused] of [
+      ['Ln', false],
+      ['Lb', false],
+      ['Exp', true],
+      ['Exp2', true],
+      ['Sqrt', true],
+      ['Add', true],
+    ] as const) {
+      expect([op, ce.expr(call(op, 's')).isValid]).toEqual([op, !refused]);
+      const kinds = kindsAdmittedBy(ce, numericOperandRule(op)!);
+      expect([op, numericOperandTypeRefused(t, kinds)]).toEqual([op, refused]);
+    }
+  });
+});
+
+describe('the type of a call that is not boxed', () => {
+  const derived = (ce: ComputeEngine, op: string, type: string) =>
+    ce
+      .type(deriveApplicationType(ce, op, [describeType(ce.type(type).type)])!)
+      .toString();
+
+  test.each(['Ln', 'Lb', 'Log2', 'Lg', 'Log10', 'Sqrt', 'Exp'])(
+    '`%s` refuses a nominal type',
+    (op) => {
+      expect(derived(newEngine(), op, 'Meters')).toBe('error');
+      expect(derived(newEngine(), op, 'real')).not.toBe('error');
+    }
+  );
+
+  test.each(['Ln', 'Lb', 'Log2', 'Lg', 'Log10', 'Sqrt', 'Negate'])(
+    'a definition that replaces `%s` checks its own signature',
+    (op) => {
+      const ce = newEngine();
+      ce.declare(op, {
+        signature: '(boolean) -> string',
+        evaluate: (_ops, { engine }) => engine.string('a'),
+      });
+      expect(derived(ce, op, 'boolean')).toBe('string');
+      expect(derived(ce, op, 'integer')).toBe('error');
+    }
+  );
 });

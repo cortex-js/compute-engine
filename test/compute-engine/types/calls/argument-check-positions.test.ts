@@ -9,7 +9,7 @@ import { parseType } from '../../../../src/common/type/parse';
 /**
  * `validateArguments()` decides whether an operand fits its parameter in the
  * same way at a required, an optional and a repeated parameter
- * (`docs/plans/2026-12-22-one-argument-check.md`). Each type and each operand
+ * (`docs/ARGUMENT-CHECKS.md`). Each type and each operand
  * are put at the three kinds of positions: the verdict, the error and the types
  * that the call gives to the symbols must be the same.
  */
