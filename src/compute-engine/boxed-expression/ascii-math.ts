@@ -1262,7 +1262,7 @@ function wrap(s: string, precedence = 0, target = -1): string {
  * first — escaping it last would corrupt the escapes already emitted — then
  * the double quote and the control characters that have a short spelling.
  */
-function escapeStringLiteral(s: string, epsil = false): string {
+export function escapeStringLiteral(s: string, epsil = false): string {
   const escaped = s
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')

@@ -1927,10 +1927,65 @@ test('groupBy() reads the characters of a string, not its code points', () => {
 
 test.each([
   'groupBy(["1", "b"], x => numberFrom(x))',
-  'groupBy(["1", "b"], x => [numberFrom(x)])',
   'counts(map(x => numberFrom(x), ["1", "b"]))',
 ])('an error is not the name of a group: %s', (call) => {
   const source = 'let g = ' + call + '\nprint(g)\n42';
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  const entry = compilation.program.link({ log: () => {} });
+  expect(() => entry.run()).toThrow(/not a numeral/);
+});
+
+test.each([
+  // The programs of CE-4843, as written there.
+  [
+    'print([numberFrom("bad"), 2])',
+    String.raw`[Error(ErrorCode("invalid-number", "bad"), "\"bad\""),2]`,
+  ],
+  ['print((RuntimeError("k"), 2))', '(Error("k"), 2)'],
+  ['print("{(RuntimeError("k"), 2)}")', '(Error("k"), 2)'],
+])('an error in a collection prints its operands: %s', (source, line) => {
+  expect(printed(source + '\n42')).toEqual({
+    interpreted: [line],
+    compiled: [line],
+    value: 42,
+  });
+});
+
+test.each([
+  'print({a: numberFrom("bad"), b: (1, RuntimeError("k"))})',
+  'print(map(s => numberFrom(s), ["1", "a\\"b", "a\\\\b", ""]))',
+  'print([numberFrom("12", 99), numberFrom("12", "x"), numberFrom("12", "")])',
+  'print([numberFrom("12", " 1 "), numberFrom("12", "-3"), numberFrom("1", -3)])',
+  'print([numberFrom("-12Zq", 10), numberFrom(" 9 ", 8), numberFrom("zz", "10")])',
+  'print([numberFrom("1-2", 10), numberFrom(" ", 8), numberFrom("+", 8)])',
+  'print([numberFrom("0x1f", 16), numberFrom("-0B1", 8), numberFrom("0b1", 12)])',
+  'print([numberFrom("ab"[1]), numberFrom("ab"[1], "8")])',
+  'print([RuntimeError(ErrorCode("bad-arg", 3, "x", [1, 2]))])',
+  'print(ErrorCode("bad-arg", 3), [ErrorCode("bad-arg")])',
+  'print(ErrorCode("bad-arg") is record)',
+  'print([numberFrom("a\\0\\u{7}b\\{"), "\\0\\u{7}\\t\\{"], {a: "\\0"})',
+  'print("x{[numberFrom("bad"), 2]}y")',
+  'print("{[[1, 2], 3]}{[RuntimeError("k"), 2]}")',
+  'print(groupBy(["1", "b"], x => [numberFrom(x)]))',
+])('an error prints as in the interpreter: %s', (source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted).toHaveLength(1);
+  expect(compiled).toEqual(interpreted);
+});
+
+test('an error code in the result holds a string for each character', () => {
+  const source = 'let c = "ab"[1]\n[c is character, ErrorCode("bad", c, [c])]';
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  expect(compilation.program.link({}).run()).toEqual([
+    true,
+    { code: 'bad', args: ['a', ['a']] },
+  ]);
+});
+
+test('the error in an element is the value of counts()', () => {
+  const source = 'print(counts([[1], [numberFrom("b")]]))\n42';
   const compilation = compileEpsil(source, { structured: true });
   if (compilation.kind !== 'compiled') throw Error(compilation.message);
   const entry = compilation.program.link({ log: () => {} });

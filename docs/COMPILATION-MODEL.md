@@ -287,8 +287,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `let q = xs * 1 % 7`, and for `let q = xs / 2 % 7`, where the elements of
   `xs / 2` are exact fractions, with `xs` a list of more than 100 integers:
   `print(q)` prints only the two ends, and the interpreter prints every element.
-- structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
-  `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
   `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
 - structured Epsil program (plausible?): `groupBy([1, 2], x => x / 4)` has the
@@ -299,9 +297,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   the group of the empty string `"NaN"`, and the interpreter names it
   `"Missing"`: a read out of range gives `NaN`. `x => first(x)` gives the
   interpreter's name.
-- structured Epsil program (crafted): `groupBy(["1", "b"], x => [numberFrom(x)])`
-  throws the error of `numberFrom("b")`, and the interpreter writes the error in
-  the text of the key.
+- structured Epsil program (crafted): `arrayFrom([numberFrom("bad"), 2], "any")`
+  is an array that holds the error, and the interpreter gives the error.
+- structured Epsil program (plausible?): `print(set("b", 2, "a"))` prints
+  `Set("b", 2, "a")`, and the interpreter puts the number first:
+  `Set(2, "b", "a")`.
 - structured Epsil program (crafted): `append("ab", numberFrom("bad"))` puts the
   error in the list, where the interpreter gives the error.
 - structured Epsil program (crafted): `print(append(append(s, "c"), "d"))` with a

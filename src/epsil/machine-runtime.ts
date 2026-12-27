@@ -32,7 +32,7 @@ import {
   orthogonalPolynomialComplex,
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
 import type { Origin } from './machine-previews.js';
-import { machineText } from './machine-text.js';
+import { errorCode, isErrorCode, machineText, quoted } from './machine-text.js';
 import { quantityText } from './machine-unit-text.js';
 import {
   type UnitExpression,
@@ -448,8 +448,6 @@ function text(x: unknown, inView = false, asKey = false): string {
   if (asKey) {
     const name = symbolName(x);
     if (name !== undefined) return name;
-    // An error inside a key has no text that names it.
-    if (x instanceof Error) throw x;
   }
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
@@ -458,6 +456,12 @@ function text(x: unknown, inView = false, asKey = false): string {
   if (x instanceof Quantity)
     return quantityText(text(x.value), x.unit, typeof x.value === 'number');
   if (x instanceof MachineCharacter) return x.value;
+  if (isError(x)) {
+    const operands = Array.isArray(x.cause) ? x.cause : [x.message];
+    return 'Error(' + operands.map(nested).join(', ') + ')';
+  }
+  if (isErrorCode(x))
+    return 'ErrorCode(' + [x.code, ...x.args].map(nested).join(', ') + ')';
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
     const magnitude = Math.abs(x.im);
@@ -486,9 +490,7 @@ function text(x: unknown, inView = false, asKey = false): string {
     if (!entries.length) return '{->}';
     return (
       '{' +
-      entries
-        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nested(v))
-        .join(', ') +
+      entries.map(([k, v]) => quoted(k) + ' -> ' + nested(v)).join(', ') +
       '}'
     );
   }
@@ -518,7 +520,7 @@ function keyText(x: unknown): string {
 
 function nestedText(x: unknown, inView: boolean, asKey = false): string {
   x = plain(x);
-  if (typeof x === 'string') return JSON.stringify(x);
+  if (typeof x === 'string') return quoted(x);
   if (asKey) {
     const name = symbolName(x);
     if (name !== undefined) return serializeSymbol(name);
@@ -659,6 +661,9 @@ function preview(
 }
 
 function concatenate(x: unknown, y: unknown): unknown {
+  // An element that is an error is the result for that element.
+  if (isError(x)) return x;
+  if (isError(y)) return y;
   if (list(x) || list(y)) return thread(concatenate, x, y);
   return joinText([text(x), text(y)]);
 }
@@ -1185,7 +1190,7 @@ export function machineRuntime(
     },
     NotElement: (x: unknown, xs: unknown[] | string) =>
       !member(elements(xs), x),
-    ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
+    ErrorCode: errorCode,
     Mean(...args: unknown[]) {
       if (args.length === 1 && args[0] instanceof MachineDistribution)
         return args[0].mean();
@@ -1289,7 +1294,10 @@ export function machineRuntime(
       if (missing(x)) throw new TypeError('Expected a present value.');
       return x;
     },
-    RuntimeError: (message: string) => new Error(message),
+    RuntimeError: (code: string | ReturnType<typeof errorCode>) =>
+      isErrorCode(code)
+        ? new Error(text(code), { cause: [code] })
+        : new Error(code),
     NumberFrom(s: string, base?: string | number) {
       try {
         return machineText.NumberFrom(s, base);
@@ -1552,6 +1560,7 @@ export function machineRuntime(
       typeof x === 'object' &&
       x !== null &&
       !(mutable in x) &&
+      !isErrorCode(x) &&
       (Object.getPrototypeOf(x) === null ||
         Object.getPrototypeOf(x) === Object.prototype),
     IsTrue: (x: unknown) => x === true,
@@ -1573,8 +1582,9 @@ export function machineRuntime(
       for (const item of typeof xs === 'string'
         ? machineText.Characters(xs)
         : xs) {
-        // An element that is an error is the value of the call.
-        if (item instanceof Error) return item;
+        // An error that is an element, or is in one, is the value of the call.
+        const error = errorIn(item);
+        if (error) return error;
         const key = keyText(item);
         counts[key] = (counts[key] ?? 0) + 1;
       }

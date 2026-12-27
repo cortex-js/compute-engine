@@ -165,6 +165,18 @@
 
 ### Resolved Issues
 
+- **A structured compiled program prints an error inside a list, a tuple or a
+  dictionary as the interpreter does** (CE-4843). `print((RuntimeError("k"), 2))`
+  was `({}, 2)` and is now `(Error("k"), 2)`, and `print([numberFrom("bad"), 2])`
+  was `[{},2]` and is now
+  `[Error(ErrorCode("invalid-number", "bad"), "\"bad\""),2]`. The same applies to
+  an `ErrorCode` value, which is no longer a `record`, and to an error in the key
+  of a group of `groupBy`, which threw. A list in an interpolated string keeps its
+  error as an element:
+  `print("x{[RuntimeError("k"), 2]}")` was `["x{}","x2"]` and is now
+  `[Error("k"),"x2"]`. Also, a control character of a string in a list prints as in
+  the interpreter: `print(["\0"])` was `["\u0000"]` and is now `["\0"]`.
+
 - **In a structured compiled program, `join` takes a character as one element, as
   the interpreter does** (CE-4853). `print(join("ab"[1], "c"))` wrote `ac` in a
   program compiled with `structured: true`, and now writes `["a","c"]`. Only
