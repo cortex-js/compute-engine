@@ -91,7 +91,11 @@ import {
   takeBackIncompleteWalks,
   withPrefixWalks,
 } from './boxed-expression/incomplete-walks.js';
-import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
+import {
+  isTransitivelyPure,
+  writesNoVariable,
+} from './boxed-expression/transitive-purity.js';
+import { elementMemoCanKeep } from './boxed-expression/collection-element-memo.js';
 import {
   appliesAsyncOnlyOperator,
   emptinessAppliesAsyncOnlyOperator,
@@ -6717,14 +6721,14 @@ export function lazyBroadcastOrigin(
  * wrapped in the marker or in `N` (idempotence: `x.N().N()` must not grow the
  * wrapping; a body in `N` is already numeric).
  *
- * An impure map supplies its own elements to the numeric reader, so that
+ * An impure map whose walk can be kept supplies its own elements, so that
  * readers of a completed sample share the original map's draws.
  *
  * The rewrap is **memoized per original instance**: repeated `.N()` calls on
  * one logical `Map` return the *same* rewrapped instance, so any per-instance
  * state keyed on the rewrapped `Map` (the auto-compile cache in
  * `library/map-auto-compile.ts`) survives across top-level drains. The rewrap
- * depends on whether the map is pure, which can change when a name
+ * depends on whether the reader needs the original sample, which can change when a name
  * is reassigned. A rewrap whose callback is the function literal a symbol
  * holds at this moment (see `boundLiteral` below) depends on the frame it was made
  * in, and is not memoized. The body `Map(h, [1, 2, 3])` of `f(h) := …` is one
@@ -6735,7 +6739,7 @@ export function lazyBroadcastOrigin(
  */
 const lazyMapNRewraps = new WeakMap<
   Expression,
-  { pure: boolean; value: Expression }
+  { shareSample: boolean; value: Expression }
 >();
 
 /** A literal collection with fewer elements is searched element by element:
@@ -6795,12 +6799,17 @@ export function lazyMapNumericApproximation(
   expr: Expression
 ): Expression | undefined {
   if (!isFunction(expr, 'Map')) return undefined;
-  const memo = lazyMapNRewraps.get(expr);
-  const pure = expr.isPure;
-  if (memo?.pure === pure) return memo.value;
   const fn = expr.op1;
   if (!isSymbol(fn) && !(isFunction(fn, 'Function') && fn.nops >= 1))
     return undefined;
+  // A callback that writes to an enclosing scope cannot share a stored
+  // walk. Keep the numeric marker on that callback so the compiler checks
+  // its effects. The write test can be conservative about unknown effects,
+  // so check the memo before giving up a sample (CE-5205).
+  const shareSample =
+    !expr.isPure && (writesNoVariable(fn) || elementMemoCanKeep(expr));
+  const memo = lazyMapNRewraps.get(expr);
+  if (memo?.shareSample === shareSample) return memo.value;
 
   // Wrap the body INSIDE the canonical `Block` wrapper: `Block` evaluates its
   // result without propagating the approximation flag, so `N(Block(sin(_)))`
@@ -6816,10 +6825,10 @@ export function lazyMapNumericApproximation(
 
   // Rebuilding an impure callback would give it a second element memo.
   // Read the original map first, then approximate each result (CE-5205).
-  if (!pure) {
+  if (shareSample) {
     const rounded = mapNumericElements(expr);
     if (rounded !== expr && readsOnlyGlobalBindings(ce, expr))
-      lazyMapNRewraps.set(expr, { pure, value: rounded });
+      lazyMapNRewraps.set(expr, { shareSample, value: rounded });
     return rounded;
   }
 
@@ -6993,7 +7002,7 @@ export function lazyMapNumericApproximation(
   // `Map(k ↦ Map(j ↦ k + j, [10, 20]), [1, 2])` under `.N()` gave
   // `[[11, 21], [11, 21]]`, not `[[11, 21], [12, 22]]`.
   if (boundLiteral === undefined && readsOnlyGlobalBindings(ce, expr))
-    lazyMapNRewraps.set(expr, { pure, value: rewrapped });
+    lazyMapNRewraps.set(expr, { shareSample, value: rewrapped });
   return rewrapped;
 }
 

@@ -818,14 +818,15 @@ describe('Map auto-compile', () => {
     // (`docs/RANDOMNESS-MODEL.md` §5: a fixed number of indices per operation,
     // whichever implementation serves it.)
 
-    /** Build a fresh `Map(x => body, Range(1,n))`, drain it inside a frame,
-     * and report the frame's trailing draw index alongside the values. */
+    /** Mark the callback itself for numeric compilation. On an unmarked
+     * impure Map, .N() now rounds the elements of the shared exact sample
+     * (CE-5205), so it would exercise only the rounding wrapper here. */
     function framedDrain(body: any, n: number, jit: 'auto' | 'off') {
       const engine = new ComputeEngine();
       engine.precision = 'machine';
       engine.jit = jit;
       const m = engine
-        .box(['Map', ['Function', body, 'x'], ['Range', 1, n]])
+        .box(['Map', ['Function', ['N', body], 'x'], ['Range', 1, n]])
         .evaluate();
       return withRandomSeedFrame(engine, 7, () => {
         const values = [...m.N().each()].map((x) => x.toString());
@@ -863,12 +864,42 @@ describe('Map auto-compile', () => {
       const body = ['List', ['Random'], ['Random']];
       _resetMapAutoCompileStats();
       const compiled = framedDrain(body, 5, 'auto');
-      expect(stats.elementFallbacks).toBeGreaterThanOrEqual(1);
+      expect(stats.elementFallbacks).toBe(1);
+      expect(stats.compiledHits).toBe(0);
 
       const interpreted = framedDrain(body, 5, 'off');
       expect(compiled.next).toBe(10); // 5 elements × 2 draws
       expect(compiled.next).toBe(interpreted.next);
       expect(compiled.values).toEqual(interpreted.values);
+    });
+
+    // CE-5205: on the original unmarked bodies the exact and numeric
+    // readers must share the same sample, even at machine precision.
+    test.each([true, false])('unmarked maps, numeric first = %s', (first) => {
+      for (const [body, n, draws] of [
+        [['Power', -1, ['Random']], 200, 200],
+        [['List', ['Random'], ['Random']], 5, 10],
+      ] as const) {
+        const read = (jit: 'auto' | 'off') => {
+          const engine = new ComputeEngine();
+          engine.precision = 'machine';
+          engine.jit = jit;
+          const map = engine
+            .box(['Map', ['Function', body, 'x'], ['Range', 1, n]])
+            .evaluate();
+          return withRandomSeedFrame(engine, 7, () => {
+            const values = (numeric: boolean) =>
+              [...(numeric ? map.N() : map).each()].map((x) => x.toString());
+            const sample = values(first);
+            expect(sample).toHaveLength(n);
+            expect(engine._randomFrame!.next).toBe(draws);
+            expect(values(!first)).toEqual(sample);
+            expect(engine._randomFrame!.next).toBe(draws);
+            return sample;
+          });
+        };
+        expect(read('auto')).toEqual(read('off'));
+      }
     });
   });
 

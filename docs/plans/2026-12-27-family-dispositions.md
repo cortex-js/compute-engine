@@ -24,6 +24,16 @@ gained 489 lines and lost 23. No snapshot files changed. Eleven issue
 records were removed for fixes and one for a board decision. The
 earlier console simplification is outside these counts.
 
+The combined run also exposed a difference between a sample and a
+callback that writes to the surrounding scope. The follow-up preserves
+numeric compilation checks on callbacks whose writes prevent storage.
+For a shared sample, the compiler may see only the rounding operation.
+With an explicit numeric callback, 200 failed real powers still use
+exactly 200 draws. With the original unmarked callback the numeric
+and exact readers agree in both orders with compilation on or off.
+Commit `36c898ee3` updates the older assertions for paired integrals,
+unresolved loops and a reciprocal of an undeclared LaTeX head.
+
 ## Names and evaluation order
 
 The [binding comparison](2026-12-26-binding-and-scoping.md) records the
