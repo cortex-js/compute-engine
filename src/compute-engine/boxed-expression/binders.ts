@@ -1,6 +1,7 @@
 import { carryImplicitLiteral } from './implicit-variable-rule.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
+  canonicalRequest,
   captureFormulaRequest,
   isFormulaHead,
   pendingFormula,
@@ -1535,8 +1536,13 @@ export function rewriteWithBinders(
           expr,
           i,
           op,
-          (request) => {
-            const next = rewrite(request, shadowed);
+          (request, bound = []) => {
+            const next = rewrite(
+              pendingFormula(expr) ? canonicalRequest(request, bound) : request,
+              bound.length === 0
+                ? shadowed
+                : new Set([...(shadowed ?? []), ...bound])
+            );
             return pendingFormula(expr)
               ? captureFormulaRequest(request, next)
               : next;

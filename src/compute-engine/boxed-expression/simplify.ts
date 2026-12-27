@@ -1290,7 +1290,7 @@ function simplifyBinderBodies(
   if (expr.ops.some((x) => isContinuationOperand(x))) return undefined;
 
   if (!expr.isCanonical && bindsReplacedConstant(expr)) return undefined;
-  if (solvesForConstant(expr)) return undefined;
+  if (solvesForConstant(expr) || pendingFormula(expr)) return undefined;
 
   const ce = expr.engine;
 

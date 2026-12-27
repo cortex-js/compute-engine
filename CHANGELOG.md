@@ -51,6 +51,20 @@
   Declare the symbol as a number to get `[5a,6a]`. A symbol that is not declared is
   still read as a number.
 
+- **A written `evaluate(...)` that reads a name bound inside the formula of a
+  calculus operator leaves the operator unevaluated.** The names are the index of a
+  `sum`, a `product` or a table, the variable of a `for` loop, the parameter of a
+  function in the formula, a local of a block, and a name that a `match` binds.
+  `D(sum(t*evaluate(x), (x, 1, 2)), t)` was 3 and now has no value; write `t*x`.
+  The same applies to a variable of the program whose value has such a name
+  (`evaluate(a)` with `a = x`), and, below such a binder, to `ReleaseHold(q)` and
+  `2*symbol(nm)`, which can give any name. An `evaluate(...)` that reads only the
+  arguments of the function is not changed: with
+  `function g(p) { D(sum(t*evaluate(p), (x, 1, 2)), t) }`, `g(x)` is `2x`. Several of
+  the cases that now have no value gave a wrong one:
+  `D(sum(t*evaluate(i), (i, 1, 2)), t)` was `2i` (CE-5119, CE-5121, CE-5123, CE-5125,
+  CE-5127, CE-5129, CE-5283).
+
 ### Resolved Issues
 
 - **`NLimit` at infinity uses the asymptotic expansion of the function** when it
