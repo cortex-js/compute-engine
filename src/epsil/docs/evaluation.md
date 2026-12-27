@@ -619,6 +619,17 @@ let kept = filter(1..3, k => bump(k) > 1) + 1
 // ➔ ([3, 4], 3)
 ```
 
+An operand that reads its elements from the call of a function (`map(f, g())`,
+`1..g()`) calls that function once, before its length is read:
+
+```epsil
+let c = 0
+function next() scope { c = c + 1; c }
+let r = (1..next() + 1) + 1
+(r, c)
+// ➔ ([2, 3], 1)
+```
+
 Each element of a comprehension is a computation of its own, also when it
 is a collection that reads no index:
 

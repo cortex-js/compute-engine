@@ -498,8 +498,8 @@
   `let q = [i for i in 1..f() + 1]` was the integers from 1 to 21 and is now
   `[1,2]`; `map(x => x, 1..f() + 1)` is `[1,2]` too. The same holds for a random
   bound and for `take(xs, f())` as the source. Not fixed: the range of a second
-  clause (CE-5149), `reverse` and `join` of such a range and `tabulate`
-  (CE-5151), and arithmetic or a comparison on it (CE-4871).
+  clause (CE-5149), and `reverse` and `join` of such a range and `tabulate`
+  (CE-5151).
 
 - **A limit or an integral in a list, and a calculus operator inside another one,
   no longer take a name in a function argument for their variable** (CE-4777).
@@ -1130,10 +1130,17 @@
   and is now `[12, 23]`. The same applies to `takeWhile`, `dropWhile`, `dedup`,
   a comprehension with a condition and a view of one of them, to an argument of a
   `broadcastable<T>` parameter, to `pointList`, and to a list of conditions in an
-  `if`. Two cases are not covered: a list over a source of more than
-  `maxCollectionSize` elements, and a `map` over the call of a function that
-  changes a variable, as in `map(x => x + 1, g()) + 1`. Write `listFrom(…)` around
-  the operand: `listFrom(map(x => x + 1, g())) + 1`.
+  `if`. A list over a source of more than `maxCollectionSize` elements is not
+  covered: write `listFrom(…)` around the operand.
+
+- **Arithmetic, a function such as `abs` or a comparison on a `map` over the call
+  of a function that changes a variable calls that function once** (CE-4871).
+  With a function `h` that adds 1 to a counter and gives `[1, 2]`,
+  `map(x => x + 1, h()) + 1` called `h` 27 times and now calls it once. The value
+  could be wrong too: with a function `f` that adds 1 to a counter and gives the
+  counter, `(1..f() + 1) + 1` was a list of 54 elements and is now `[2, 3]`, and
+  `(1..f() + 1) == [1, 2]` was `false` and is now `true`. `reverse` and `join` of
+  such a list still call the function more than once.
 
 - **The warning for a call of a type with no constructor recommends a
   declaration that is accepted** (CE-4713). After

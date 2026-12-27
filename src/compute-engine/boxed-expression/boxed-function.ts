@@ -21,6 +21,7 @@ import {
   type OperandRecord,
   recordOperands,
 } from './operand-record.js';
+import { storedValue } from './stored-value-hook.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
@@ -620,6 +621,7 @@ import {
   isBoundWithFailedCells,
   isCollectionHead,
   isErrorFramedByNode,
+  markErrorFramedByNode,
   isInvalidNonCollection,
   isIterableWithFailedCells,
   potentialErrorValue,
@@ -11209,22 +11211,36 @@ export class BoxedFunction
         ).evaluate(options);
 
       // 2/ Broadcast if applicable
-      const broadcasts = this._broadcastsOperands(def);
-      if (typeof broadcasts !== 'boolean') return broadcasts;
-      if (broadcasts) {
-        // Broadcast ruling (2026-07-24): operands lifted into every cell are
-        // evaluated ONCE. The rest of the step is in `_broadcastStep()`.
-        // An operand that is not a `value` (a `held` operand) is not
-        // evaluated (`operandRoles()`).
-        const roles = def.operandRoles(this._ops!);
-        const bops = evaluateBroadcastLiftsOnce(
+      // Broadcast ruling (2026-07-24): operands lifted into every cell are
+      // evaluated ONCE. The rest of the step is in `_broadcastStep()`.
+      // An operand that is not a `value` (a `held` operand) is not
+      // evaluated (`operandRoles()`).
+      const evaluatedOnce = (
+        views?: ReadonlySet<Expression>
+      ): ReadonlyArray<Expression> =>
+        evaluateBroadcastLiftsOnce(
           this._ops!,
           options,
           this.operator,
-          roles,
+          def.operandRoles(this._ops!),
           isBroadcastParticipant,
-          this._evaluatesExponentExactly(options)
+          // The test reads whether the exponent is finite.
+          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          views
         );
+      // A view over the call of a function with an effect is evaluated before
+      // any question about it (its finiteness, its count), because each one
+      // would call the function again.
+      const views = this._viewsOverImpureSource(def);
+      const settledOps = views && evaluatedOnce(views);
+      const settled = settledOps && this._withSettledViews(settledOps);
+      const broadcasts = (settled ?? this)._broadcastsOperands(def);
+      if (typeof broadcasts !== 'boolean') return broadcasts;
+      if (!broadcasts && settled !== undefined)
+        return this._framedBySettled(settled.evaluate(options));
+      if (broadcasts) {
+        const roles = def.operandRoles(this._ops!);
+        const bops = settledOps ?? evaluatedOnce();
         const step = this._broadcastStep(def, bops, roles, options);
         if (!('rows' in step)) return finishAnswer(step, options);
         return (
@@ -11622,6 +11638,48 @@ export class BoxedFunction
         materialization
       );
     };
+  }
+
+  /**
+   * The operands of this node that are lazy views over a source with an effect
+   * (`hasImpureHeldEagerSource()`: `Map(f, g())` where `g` assigns a variable,
+   * `Range(1, g())`), when this operator maps over its operands, or `undefined`
+   * when there is none. A user function is not concerned: its call evaluates
+   * its arguments. Evaluates nothing.
+   */
+  private _viewsOverImpureSource(
+    def: BoxedOperatorDefinition
+  ): ReadonlySet<Expression> | undefined {
+    // The operator is tested first: an operand of another operator can be one
+    // that its handler skips, and is not examined.
+    if (
+      this.isPure === true ||
+      !mapsSuppliedOperands(this, def, this._ops) ||
+      isUserFunctionDef(def) ||
+      SETTLED_VIEW_CALLS.has(this)
+    )
+      return undefined;
+    const roles = def.operandRoles(this._ops);
+    const views = this._ops.filter(
+      (x, i) => isValueRole(roles, i) && isViewOverImpureSource(x)
+    );
+    return views.length > 0 ? new Set(views) : undefined;
+  }
+
+  /** This application over `ops`, its operands with the views of
+   * `_viewsOverImpureSource()` evaluated. The views of the result are not
+   * evaluated again: the source of one that has no value yet stays a call. */
+  private _withSettledViews(ops: ReadonlyArray<Expression>): BoxedFunction {
+    const result = this._withSameBinding(ops, true) as BoxedFunction;
+    SETTLED_VIEW_CALLS.add(result);
+    return result;
+  }
+
+  /** `value`, the value of the application that `_withSettledViews()` made from
+   * this node. An error has the frame of this operator already. */
+  private _framedBySettled(value: Expression): Expression {
+    if (isFunction(value, 'Error')) markErrorFramedByNode(value, this);
+    return value;
   }
 
   /**
@@ -13027,25 +13085,42 @@ export class BoxedFunction
       }
 
       // 2/ Broadcast if applicable. The context of this evaluation is in place,
-      // except after the `await` of step 1d.
-      const broadcasts = awaited
-        ? this.engine.withEvaluationContext(options, () =>
-            this._broadcastsOperands(def)
-          )
-        : this._broadcastsOperands(def);
-      if (typeof broadcasts !== 'boolean') return broadcasts;
-      if (broadcasts) {
-        // The operands lifted into every cell are evaluated once, and an operand
-        // that is not a `value` is not evaluated, as on the sync route.
-        const roles = def.operandRoles(this._ops!);
-        const bops = await evaluateBroadcastLiftsOnceAsync(
+      // except after an `await`: that of step 1d, or that of the views.
+      const inStepContext = <T>(f: () => T): T =>
+        awaited ? this.engine.withEvaluationContext(options, f) : f();
+      // The operands lifted into every cell are evaluated once, and an operand
+      // that is not a `value` is not evaluated, as on the sync route.
+      const evaluatedOnce = (
+        views?: ReadonlySet<Expression>
+      ): Promise<ReadonlyArray<Expression>> =>
+        evaluateBroadcastLiftsOnceAsync(
           this._ops!,
           options,
           this.operator,
-          roles,
+          def.operandRoles(this._ops!),
           isBroadcastParticipant,
-          this._evaluatesExponentExactly(options)
+          // The test reads whether the exponent is finite.
+          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          views
         );
+      // The views over a source with an effect, as on the sync route.
+      const views = inStepContext(() => this._viewsOverImpureSource(def));
+      let settledOps: ReadonlyArray<Expression> | undefined;
+      let settled: BoxedFunction | undefined;
+      if (views !== undefined) {
+        settledOps = await inStepContext(() => evaluatedOnce(views));
+        awaited = true;
+        settled = this._withSettledViews(settledOps);
+      }
+      const broadcasts = inStepContext(() =>
+        (settled ?? this)._broadcastsOperands(def)
+      );
+      if (typeof broadcasts !== 'boolean') return broadcasts;
+      if (!broadcasts && settled !== undefined)
+        return this._framedBySettled(await settled.evaluateAsync(options));
+      if (broadcasts) {
+        const roles = def.operandRoles(this._ops!);
+        const bops = settledOps ?? (await evaluatedOnce());
         // The base of a matrix power that `squareMatrixPower()` reads
         // through its value (a symbol, a call) is evaluated here, with
         // `evaluateAsync()`, so that an entry with only an asynchronous
@@ -15373,6 +15448,11 @@ export function isSquareMatrixPower(
  *
  * With `exactExponent`, the second operand is the exponent of a `Power` that is
  * evaluated exactly (`evaluatesExponentExactly()`).
+ *
+ * `views` are the operands that are lazy views over a source with an effect
+ * (`_viewsOverImpureSource()`). Each one is evaluated at its turn, as a lift is,
+ * and its value supplies the cells. It is evaluated as the source of a lazy
+ * operator is (`heldSourceOptions()`), so that its elements stay exact.
  */
 function evaluateBroadcastLiftsOnce(
   ops: ReadonlyArray<Expression>,
@@ -15380,8 +15460,10 @@ function evaluateBroadcastLiftsOnce(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false
+  exactExponent = false,
+  views?: ReadonlySet<Expression>
 ): ReadonlyArray<Expression> {
+  suppliesCells = exceptViews(suppliesCells, views);
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   const early = earlyListValues(ops, roles, suppliesCells);
   // A lift is an operand: evaluated without `materialization`
@@ -15391,6 +15473,10 @@ function evaluateBroadcastLiftsOnce(
   let lifted: ReadonlyArray<Expression> = ops.map((op, i) => {
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
+      if (views?.has(op)) {
+        const value = op.evaluate(heldSourceOptions(op, options));
+        return viewValueAtTurn(value, ops, i, roles, suppliesCells);
+      }
       const value =
         exactExponent && i === 1
           ? exactIntegerOperand(op, options)
@@ -15425,6 +15511,39 @@ function evaluateBroadcastLiftsOnce(
   return isExactProductLift(options, operator)
     ? withExactLiteralOperands(lifted, ops)
     : lifted;
+}
+
+/** `suppliesCells`, with the answer `false` for each of `views`, whose
+ * finiteness is then not read. */
+function exceptViews(
+  suppliesCells: (op: Expression) => boolean,
+  views: ReadonlySet<Expression> | undefined
+): (op: Expression) => boolean {
+  if (views === undefined) return suppliesCells;
+  return (op) => !views.has(op) && suppliesCells(op);
+}
+
+/** The value `value` of the view `ops[i]` (`_viewsOverImpureSource()`), for the
+ * cells. The callback of a view runs when the cells are read. When an operand
+ * after it, or the condition of a restriction, is evaluated before that and can
+ * write a variable, the value is kept as an assignment keeps it, so that the
+ * callback runs at its turn. */
+function viewValueAtTurn(
+  value: Expression,
+  ops: ReadonlyArray<Expression>,
+  i: number,
+  roles: ReadonlyArray<string> | undefined,
+  suppliesCells: (op: Expression) => boolean
+): Expression {
+  const exact = withExactElements(value);
+  return ops.some(
+    (op, j) =>
+      j > i &&
+      canWrite(op) &&
+      (isRestriction(op) || (isValueRole(roles, j) && !suppliesCells(op)))
+  )
+    ? storedValue(value.engine, exact, exact)
+    : exact;
 }
 
 /** The lists of `ops` that `evaluateBroadcastLiftsOnce()` evaluates at their
@@ -15773,6 +15892,11 @@ function liftWholeRestrictionsAsync(
  * would evaluate each held condition once more.
  */
 const PLANNED_RESTRICTION_CALLS = new WeakSet<Expression>();
+
+/** The calls that `_withSettledViews()` built. Their views were evaluated. A
+ * view whose source has no value yet is then still a view over a call, and the
+ * evaluation of the call must not start again for it. */
+const SETTLED_VIEW_CALLS = new WeakSet<Expression>();
 
 /**
  * The operands of `expr` with each liftable restriction replaced by its
@@ -16190,8 +16314,10 @@ async function evaluateBroadcastLiftsOnceAsync(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false
+  exactExponent = false,
+  views?: ReadonlySet<Expression>
 ): Promise<ReadonlyArray<Expression>> {
+  suppliesCells = exceptViews(suppliesCells, views);
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   const ce = ops[0].engine;
   const early = earlyListValues(ops, roles, suppliesCells);
@@ -16201,6 +16327,12 @@ async function evaluateBroadcastLiftsOnceAsync(
   const evaluated = async (op: Expression, i: number): Promise<Expression> => {
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
+      if (views?.has(op)) {
+        const value = await op.evaluateAsync(heldSourceOptions(op, options));
+        return ce.withEvaluationContext(options, () =>
+          viewValueAtTurn(value, ops, i, roles, suppliesCells)
+        );
+      }
       if (readsExactForm) {
         op = await awaitAsyncOnlyExactly(op, operandOptions(options));
         written[i] = op;
@@ -26903,6 +27035,21 @@ function hasImpureHeldEagerSource(
     if (isFunction(op) && op.isLazyCollection === true) return isImpureView(op);
     return evaluatesImpureOperand(x, op, index);
   });
+}
+
+/** Whether `x` is a lazy view over a source with an effect
+ * (`hasImpureHeldEagerSource()`). The cached purity of `x` answers for most
+ * operands. A selection is not one: the test whether it is a collection can read
+ * the count of its branches. */
+function isViewOverImpureSource(x: Expression): boolean {
+  return (
+    isFunction(x) &&
+    x.operator !== 'If' &&
+    x.operator !== 'Which' &&
+    x.isPure !== true &&
+    x.isLazyCollection === true &&
+    hasImpureHeldEagerSource(x)
+  );
 }
 
 /**

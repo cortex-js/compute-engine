@@ -197,6 +197,10 @@ again. This holds for the source slots and for the collection of the first
 callback. Nor is a `Tabulate` with such a dimension: it is lazy, and its
 evaluation does not evaluate its dimensions (CE-5151).
 
+An operator that maps over its operands (`Add`, `Abs`, `Equal`) evaluates such
+a view once too, in operand order, before it reads whether the view is finite
+(`_viewsOverImpureSource()`): `Map(f, g()) + 1` calls `g` once.
+
 Under a numeric request, the source is evaluated exactly, and the request
 applies to what the operator computes from the elements, as for a list literal:
 with `l` the list of `√2`, `√3` and `√5`, `Map(w ↦ Floor(w * w), Sort(l)).N()`

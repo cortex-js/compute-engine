@@ -813,6 +813,140 @@ let b = [next(g) for k in 1..4] == [1, 3, 7, 15]
   });
 });
 
+// A view over the call of a function calls it again at each question about the
+// view (its finiteness, its length) and at each read of an element.
+describe('CE-4871: AN OPERAND THAT IS A VIEW OVER A CALL WITH AN EFFECT', () => {
+  const CALLS = `${COUNT}let g = () => filter(1..3, k => t(k) > 1)
+let h = () => do { n = n + 1
+[1, 2] }
+let c = 0
+function f() scope { c = c + 1; c }
+`;
+  const M = 'map(x => x + 1, h())';
+
+  /** The value of `expr`, and then the variable `counter`, on the two routes. */
+  async function check(expr: string, expected: string, counter: string) {
+    const ce = new ComputeEngine();
+    const sync = run(CALLS + expr, ce);
+    expect(`${sync} after ${ce.expr(counter).evaluate()}`).toBe(expected);
+    const later = new ComputeEngine();
+    const result = await executeEpsilAsync(later, CALLS + expr);
+    expect(`${result.value} after ${later.expr(counter).evaluate()}`).toBe(
+      expected
+    );
+  }
+
+  // The programs of the issue, as written.
+  test.each([
+    ['map(x => x + 1, g()) + 1', '[4,5] after 3', 'n'],
+    ['abs(map(x => x + 1, g()))', '[3,4] after 3', 'n'],
+    ['map(x => x + 1, g()) == 3', '[True,False] after 3', 'n'],
+    ['map(x => x + 1, h()) + 1', '[3,4] after 1', 'n'],
+    ['sum(map(x => x + 1, g()))', '7 after 3', 'n'],
+    ['(1..f() + 1) + 1', '[2,3] after 1', 'c'],
+    ['[i for i in 1..f() + 1] + 1', '[2,3] after 1', 'c'],
+    ['abs(1..f() + 1)', '[1,2] after 1', 'c'],
+    ['N(3^(1..f() + 1))', '[3,9] after 1', 'c'],
+    ['(1..f() + 1) == [1, 2]', 'True after 1', 'c'],
+  ])('%s', check);
+
+  test.each([
+    [`-${M}`, '[-2,-3] after 1'],
+    [`2 / ${M}`, '[1,2/3] after 1'],
+    [`${M}^2`, '[4,9] after 1'],
+    [`${M} + ${M}`, '[4,6] after 2'],
+    [`${M} + [10, 20]`, '[12,23] after 1'],
+    [`${M} + [1, 2, 3]`, 'Error("incompatible-dimensions", "2 vs 3") after 1'],
+    [`1 < ${M} < 3`, '[True,False] after 1'],
+    [`${M} == ${M}`, 'True after 2'],
+    [`not ${M} == 3`, '[True,False] after 1'],
+    [`(1, 2) * ${M}`, '[(2, 4),(3, 6)] after 1'],
+    [`pointList(${M}, 1)`, '[(2, 1),(3, 1)] after 1'],
+    [`${M} + y`, '[y + 2,y + 3] after 1'],
+    // The callback has an effect too.
+    ['map(t, h()) + 1', '[3,4] after 3'],
+    // The operands are read in their order.
+    [`n + ${M}`, '[2,3] after 1'],
+    [`[n, n] + ${M}`, '[2,3] after 1'],
+    [`map(k => k + n, [1, 2]) + ${M}`, '[3,5] after 1'],
+    // A later operand writes a variable that a callback reads.
+    ['map(k => k + n, h()) / t(0)', '[1,3/2] after 2'],
+    ['map(k => k + n, h()) + map(x => x, h())', '[3,5] after 2'],
+    ['map(x => x, g()) / t(0)', '[1/2,3/4] after 4'],
+    [
+      'map(k => k + n, h()) / (if [t(0) > 0, true] { [1, 1] })',
+      '[2,3] after 2',
+    ],
+    // Under `N`, the elements stay exact until the result.
+    [`N(${M} / 3)`, '[0.666666666666666666667,1] after 1'],
+    ['N(floor(map(x => 3 * (x / 3), h())))', '[1,2] after 1'],
+    [`N(2^${M})`, '[4,8] after 1'],
+    [`N(exp(map(x => 0 * x, h())))`, '[1,1] after 1'],
+    [`N(${M}^map(x => x, h()))`, '[2,9] after 2'],
+    // A value that is not a list.
+    [
+      'do { let v = () => do { n = n + 1; 5 }; abs(map(x => x + 1, v())) }',
+      'Error(ErrorCode("incompatible-type", "collection", "5"), 5) after 1',
+    ],
+  ])('%s', (expr, expected) => check(expr, expected, 'n'));
+
+  test('an error names its operand once', async () => {
+    const source = `${CALLS}let v = () => do { n = n + 1; 5 }
+true and map(x => x > 1, v())`;
+    const sync = executeEpsil(new ComputeEngine(), source).value;
+    const later = await executeEpsilAsync(new ComputeEngine(), source);
+    for (const value of [sync, later.value]) {
+      const text = JSON.stringify(value.json);
+      expect(text.match(/"'?And'?"/g)).toHaveLength(1);
+    }
+  });
+
+  test('an operand that the operator skips is not read', async () => {
+    const skipped = ['If', 'True', ['Range', 1, ['f']]];
+    const expr = ['Coalesce', 1, skipped] as MathJsonExpression;
+    for (const isAsync of [false, true]) {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('f', {
+        signature: '() -> integer',
+        pure: false,
+        evaluate: () => ce.number((calls += 1)),
+      });
+      const x = ce.expr(expr);
+      const value = isAsync ? await x.evaluateAsync() : x.evaluate();
+      expect([value.toString(), calls]).toEqual(['1', 0]);
+    }
+  });
+
+  // The evaluation of the view changes nothing, and must not start again.
+  test('a source with no value', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', { signature: '() -> list<number>', pure: false });
+    const inc = ['Function', ['Add', 'x', 1], 'x'];
+    const sum = ce.expr(['Add', ['Map', inc, ['u']], 1] as MathJsonExpression);
+    const held = 'Map((_) => _ + 1, Map((x) => x + 1, u()))';
+    expect(sum.evaluate().toString()).toBe(held);
+    expect((await sum.evaluateAsync()).toString()).toBe(held);
+  });
+
+  test('a source that only the asynchronous route evaluates', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('u', {
+      signature: '() -> list<number>',
+      pure: false,
+      evaluateAsync: async () => {
+        calls += 1;
+        return ce.expr(['List', 1, 2]);
+      },
+    });
+    const inc = ['Function', ['Add', 'x', 1], 'x'];
+    const sum = ce.expr(['Add', ['Map', inc, ['u']], 1] as MathJsonExpression);
+    expect((await sum.evaluateAsync()).toString()).toBe('[3,4]');
+    expect(calls).toBe(1);
+  });
+});
+
 // An element-wise application reads the length of its operands, then their
 // elements. Each read of a `filter` calls its function again.
 describe('CE-4819: AN ELEMENT-WISE APPLICATION OVER A FILTER WITH AN EFFECT', () => {
