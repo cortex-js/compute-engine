@@ -1004,12 +1004,15 @@ export function machineRuntime(
     const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
     named ||= views.some((v) => v?.named);
     if (origin === 'named') return longCells(result, named);
-    if (origin === 'mapped' || origin === 'numbers' || origin === 'parts') {
+    const isTested = origin === 'numbers' || origin === 'scaled';
+    if (origin === 'mapped' || isTested || origin === 'parts') {
       // `r[1] + 1` is a view when `r[1]` is a range.
       const onRange =
         origin !== 'parts' && args.some((x) => list(x) && ranges.has(x));
       const hasRows =
-        origin === 'numbers' && result.some((x) => list(x) || isTuple(x));
+        isTested &&
+        result.some((x) => list(x) || isTuple(x)) &&
+        !(origin === 'scaled' && args.every(lengths));
       if (onRange || hasRows || views.some((v) => v))
         if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
         else longCells(result, named);

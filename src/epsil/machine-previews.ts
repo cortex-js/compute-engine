@@ -46,6 +46,9 @@ type View = {
  * - `mapped`: the same, when an operand is such a view;
  * - `numbers`: the same, or when the elements of the result are lists or
  *   tuples, not numbers;
+ * - `scaled`: as `numbers`, for a product with a factor that is a call, as in
+ *   `v * length(v)`: the interpreter computes at once a number times a table
+ *   whose rows have equal lengths;
  * - `named`: as `cells`, and only the run time knows whether an operand is a
  *   view that keeps the name of a variable;
  * - `parts`: an operand is such a view, as in `append(insert(xs, 1, 2), 3)`;
@@ -59,6 +62,7 @@ export type Origin =
   | 'cells'
   | 'mapped'
   | 'numbers'
+  | 'scaled'
   | 'named'
   | 'parts'
   | 'rebuilt'
@@ -211,6 +215,7 @@ const COMPARISONS = new Set(
   `Less LessEqual Greater GreaterEqual Equal NotEqual ApproxEqual
   NotApproxEqual Not And Or`.split(/\s+/)
 );
+const NUMBERS = new Set(['i', 'Pi', 'ExponentialE']);
 const REBUILDS = new Set(['Insert', 'DeleteAt', 'ReplaceAt']);
 const WINDOWS = new Set(['Partition', 'SlidingWindow', 'ChunkBy']);
 const ELEMENTS = new Set(
@@ -346,6 +351,16 @@ export function planPreviews({
   /** The nodes that give a view with a name in one call and with no name in
    * another one. One `lazy` record cannot describe both. */
   const conflicts = new Set<Node>();
+  /** The operators whose elements the runtime reads, and that another call gives
+   * a view such as `reverse(xs)`. The runtime must record each of these views. */
+  const needsRecords = new Set<Node>();
+  /** Whether `cellsOf()` met one of them when the runtime records no view. */
+  let lacksRecord = false;
+  /** The operators that the plan of a value lets the runtime test. */
+  const tested = new Set<Node>();
+  /** The operators that the runtime cannot test, because the plan of a value
+   * failed with the test. They are taken for arithmetic on numbers. */
+  const untested = new Set<Node>();
   const readsOperand = new Set<Node>();
   const lists = new Map<Node, 'listed' | 'stored'>();
   /** The parameters whose arguments `nameKeepsName()` reads. */
@@ -1146,7 +1161,7 @@ export function planPreviews({
     if (!always && !x?.length && isFull(y)) {
       const type = typeOf(target);
       const element = type && collectionElementType(type);
-      if (element === undefined || isSubtype(element, 'number')) return FULL;
+      if (!isUnknown(element) && isSubtype(element!, 'number')) return FULL;
     }
     longOrigins.set(n, { origin: always ? 'cells' : 'added', named: false });
     return [{ reads: false, long: true }];
@@ -1318,18 +1333,22 @@ export function planPreviews({
     holds = false
   ): Views {
     const call = maker(n);
+    const known = longOrigins.get(call)?.origin;
+    // One call gives a view with no record, and another one a value to test.
+    if (
+      (origin === 'cells' && isTestedOrigin(known)) ||
+      (known === 'cells' && isTestedOrigin(origin))
+    ) {
+      needsRecords.add(call);
+      if (untested.has(call)) origin = 'cells';
+    }
     // One call of a function can give a view to an operator that another call
     // gives a list or a view. The runtime then reads the operand of each call.
     if (usesRecords && origin === 'mapped') readsOperand.add(call);
     else if (origin === 'cells' && readsOperand.has(call)) origin = 'mapped';
-    // The runtime has no record of a view such as `reverse(xs)`, which another
-    // call of the function gives to the operator.
-    else if (origin === 'numbers' && longOrigins.get(call)?.origin === 'cells')
-      origin = 'cells';
     // Another pass, or another call of the function, gives a list to the
     // operator. The runtime then also reads the operands.
-    else if (origin === 'cells' && longOrigins.get(call)?.origin === 'named')
-      origin = 'named';
+    else if (origin === 'cells' && known === 'named') origin = 'named';
     setOrigin(call, { origin, named });
     return [{ reads, long: true, holds }];
   }
@@ -1350,17 +1369,17 @@ export function planPreviews({
     return boxed(n)?.operatorDefinition?._mapsEveryOperand === true;
   }
 
-  /** Whether `n` is arithmetic that the canonical form of an outer operator
-   * merges with its own operands: `xs + xs^2` in `xs + xs^2 + 3`. The operands
-   * of such an operator have no expression that `boxed()` finds. */
-  function isMerged(n: Node): boolean {
+  /** The canonical form of the outer operator that merges the arithmetic `n`
+   * with its own operands: `xs + xs^2` in `xs + xs^2 + 3`. The operands of such
+   * an operator have no expression that `boxed()` finds. */
+  function mergedIn(n: Node): Expression | undefined {
     let node: Expression | undefined;
     for (let x: Node | undefined = n; x && !node; x = parents.get(x)) {
-      if (!mathHeads.has(operator(x)) || !isLibrary(x)) return false;
+      if (!mathHeads.has(operator(x)) || !isLibrary(x)) return;
       node = boxed(x);
-      if (node && x === n) return false;
+      if (node && x === n) return;
     }
-    return node !== undefined && mathHeads.has(node.operator);
+    return node && mathHeads.has(node.operator) ? node : undefined;
   }
 
   /** Whether the lazy result of an operator that maps over `n` keeps the name
@@ -1578,11 +1597,15 @@ export function planPreviews({
     return mayBroadcastAtOnce(node.operator, node.ops, isListBase);
   }
 
+  function isTestedOrigin(origin: Origin | undefined): boolean {
+    return origin === 'numbers' || origin === 'scaled';
+  }
+
   /** Whether only the run time knows if the value of an arithmetic operator is
    * a view or a list. */
   function isMapped(n: Node): boolean {
     const origin = longOrigins.get(maker(n))?.origin;
-    return origin === 'mapped' || origin === 'numbers';
+    return origin === 'mapped' || isTestedOrigin(origin);
   }
 
   function isArithmetic(n: Node): boolean {
@@ -1599,6 +1622,119 @@ export function planPreviews({
     return isFull(views) || mathHeads.has(head);
   }
 
+  /** Whether `n` is one number that the program writes, such as `2 + 3i`. The
+   * canonical form is one literal, so its operands have no type. */
+  function isWrittenNumber(n: Node): boolean {
+    if (machineValue(n) !== null) return true;
+    if (!isLibrary(n)) return false;
+    return operator(n)
+      ? mathHeads.has(operator(n)) && operands(n).every(isWrittenNumber)
+      : NUMBERS.has(symbol(n) ?? '');
+  }
+
+  /** Whether arithmetic that is not in canonical form gives its operand:
+   * `v * 1` or `v + 0`. */
+  function isNeutral(head: string, [a, b]: readonly Node[]): boolean {
+    if (b === undefined) return false;
+    if (head === 'Add') return [a, b].some((x) => machineValue(x) === 0);
+    if (head === 'Subtract') return machineValue(b) === 0;
+    if (head === 'Multiply') return [a, b].some((x) => machineValue(x) === 1);
+    return ['Divide', 'Power'].includes(head) && machineValue(b) === 1;
+  }
+
+  /** Whether `n` is a view for any source, such as `reverse(v)`. */
+  function isWrittenView(n: Node): boolean {
+    const head = operator(n);
+    return (PLAIN_VIEWS.has(head) || SOURCE_VIEWS.has(head)) && isLibrary(n);
+  }
+
+  /** Whether `n` is the source of a call that gives a view of any source. */
+  function isSourceOfView(n: Node): boolean {
+    let parent = parents.get(n);
+    if (!parent) return false;
+    if (operator(parent) === 'Pipe') {
+      const [input, stage] = operands(parent);
+      if (input !== n) return false;
+      parent = operator(stage) ? stage : parent;
+    } else if (operands(parent)[0] !== n) return false;
+    const head = operator(parent);
+    return (
+      isLibrary(parent) &&
+      (PLAIN_VIEWS.has(head) || SOURCE_VIEWS.has(head) || REBUILDS.has(head))
+    );
+  }
+
+  /** Whether `n` gives an element of `map`, `tabulate` or a comprehension. The
+   * interpreter computes the rows of `map(w => w * 2, [v, v])` and of
+   * `[v * k for k in 1..3]`, but not those of `[w * 2 for w in [v, v]]`. */
+  function givesElement(n: Node, args: readonly Node[]): boolean {
+    let child = n;
+    let parent = parents.get(n);
+    while (parent) {
+      // The arm of a `match` is between its value and the `match`.
+      const outer = parents.get(parent);
+      const node =
+        outer && operator(outer) === 'Match' && operands(outer)[0] !== parent
+          ? outer
+          : parent;
+      if (!isLibrary(node) || !branchesOf(node).includes(child)) break;
+      child = node;
+      parent = parents.get(node);
+    }
+    if (!parent || operands(parent)[0] !== child) return false;
+    if (operator(parent) === 'Comprehension')
+      return !args.some(
+        (x) => binding(x)?.form === 'loop' && !isScalar(typeOf(x))
+      );
+    const caller = operator(parent) === 'Function' && parents.get(parent);
+    return (
+      !!caller &&
+      isLibrary(caller) &&
+      ['Map', 'Tabulate'].includes(operator(caller))
+    );
+  }
+
+  /** Whether the operator `head` on the list `n` gives a view because `n` adds
+   * an item to arithmetic that the interpreter has not computed. This is so for
+   * `append(v * 2, 1) + 1`, and for `append(v * 2, v[1]) / 2`, where the item is
+   * an element of a list. Any other product, such as `append(v * 2, 1) * 2`,
+   * depends on `v`. So does a sum with an item that reads a whole list, such as
+   * `append(v * 2, sum(v)) + 1`, and a product with a factor to compute. */
+  function appendsToView(
+    n: Node,
+    head: string,
+    args: readonly Node[]
+  ): boolean {
+    if (operator(n) !== 'Append') return false;
+    const isSumOrMinus = ['Add', 'Subtract', 'Negate'].includes(head);
+    if (
+      !isSumOrMinus &&
+      args.some((x) => x !== n && operator(x) !== '' && !isWrittenNumber(x))
+    )
+      return false;
+    const [source, item] = operands(n);
+    if (
+      !isArithmetic(source) ||
+      operands(source).filter((x) => !isScalarValue(x)).length !== 1
+    )
+      return false;
+    const kind = isLibrary(item) ? operator(item) : '';
+    if (kind === 'At' || ELEMENTS.has(kind)) return true;
+    return (
+      isSumOrMinus && (kind === 'Length' || operands(item).every(isScalarValue))
+    );
+  }
+
+  /** Whether the canonical form `node` is a product with a factor that the
+   * interpreter must compute before it multiplies. */
+  function hasComputedFactor(node: Expression | undefined): boolean {
+    return (
+      node?.operator === 'Multiply' &&
+      isFunctionCall(node) &&
+      node.ops.some((x) => isFunctionCall(x))
+    );
+  }
+
   /** The value of an operator that maps over its list operands. */
   function cellsOf(
     n: Node,
@@ -1607,17 +1743,32 @@ export function planPreviews({
     env: Environment
   ): Views | undefined {
     // A function of scalars can compute a list, as `divisors(n)` does.
-    if (args.every((x) => isScalar(typeOf(x)))) return FULL;
-    const values = args.map((x) => valueOf(x, env) ?? recordedName(x));
+    if (args.every((x) => isScalar(typeOf(x)) || isWrittenNumber(x)))
+      return FULL;
+    const isUntested = untested.has(maker(n));
+    if (needsRecords.has(maker(n)) && !isUntested && !recordsViews) {
+      tested.add(maker(n));
+      lacksRecord = true;
+      return;
+    }
+    const values = args.map((x) =>
+      isWrittenNumber(x)
+        ? FULL
+        : (valueOf(x, env) ??
+          recordedName(x) ??
+          (recordsViews && isWrittenView(x) ? RECORDED : undefined))
+    );
     // The interpreter lists a view that has an effect. The result has the
     // length of each list operand.
     if (values.includes(SHORT) || args.some((x) => keepsEffect(x) === true))
       return FULL;
     let origin: Origin = 'cells';
     let isAtOnce = true;
+    let isTested = false;
     if (mathHeads.has(head)) {
       const node = boxed(n);
       const written = node?.operator === 'Pipe' ? pipes.stages.get(n) : node;
+      const merged = mergedIn(n);
       isAtOnce = isComputedAtOnce(head, written, args);
       // `xs + 0` and `1 * xs` have the canonical form `xs`. The operand and
       // the stage of `abs(xs) |> sqrt` have no expression of their own. The
@@ -1629,7 +1780,7 @@ export function planPreviews({
         (!node || node.operator === 'Pipe');
       if (
         !isPiped &&
-        !isMerged(n) &&
+        !merged &&
         (!values.every(isListOrLong) ||
           ((head === 'Add' || head === 'Multiply') &&
             values.some((v) => v?.[0]?.long))) &&
@@ -1643,31 +1794,81 @@ export function planPreviews({
       // but the result of an operator such as `Mod` is always a view.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
-      // Arithmetic on a list of points is a view. When the type of the list is
-      // not known, a point in the sum tells that it holds points.
+      // Arithmetic on a list of points or of rows is a view. The type of a
+      // merged operator is the one of the outer operator.
+      const cell =
+        merged && isUnknown(element) && !isLoose(n)
+          ? collectionElementType(merged.type.type)
+          : element;
       const hasNumbers =
-        element === undefined
-          ? !(isSum(n) && hasPoint(termsOf(n)))
-          : isScalar(element) && !isSubtype(element, 'tuple');
-      // With `v` of no known type, `v / mean(v)` is a `broadcastable<number>`:
-      // only the run time knows whether its elements are numbers or rows.
-      const isTested =
+        !isUnknown(cell) && isScalar(cell) && !isSubtype(cell!, 'tuple');
+      // With `v` of no known type, the type of `v * 2` is not known, and
+      // `v / mean(v)` is a `broadcastable<number>`: only the run time knows
+      // whether the elements are numbers or rows. A point in a sum tells that
+      // the list holds points.
+      const isScaled = hasComputedFactor(written ?? merged);
+      const isPoints = isSum(n) && hasPoint(termsOf(n));
+      const canHaveNumbers = hasNumbers || (element === undefined && !isPoints);
+      // `v * 1` is `v`, and has no expression of its own. The stage of a pipe
+      // has none either, and its operand is not in canonical form.
+      const outer = parents.get(n);
+      const isSame =
+        !merged &&
+        (outer && operator(outer) === 'Pipe'
+          ? operands(outer)[0] === n && isNeutral(head, args)
+          : operator(n) !== 'Pipe' && !(written && isFunctionCall(written)));
+      // No record tells that `scan(v, f)` is a view.
+      const lacksValue = args.some(
+        (x, i) => !values[i] && operator(x) !== '' && isLibrary(x)
+      );
+      const isBroadcast =
+        typeof type === 'object' && type.kind === 'broadcastable';
+      // The result of `reverse(v * 2)` is a view for a list and for a view.
+      const isInView = isSourceOfView(n);
+      isTested =
         !hasNumbers &&
-        typeof type === 'object' &&
-        type.kind === 'broadcastable';
-      if ((hasNumbers || isTested) && isAtOnce) {
-        if (values.some((v, i) => !v && isLoose(args[i]))) return;
+        !lacksValue &&
+        !isInView &&
+        !(element === undefined && givesElement(n, args)) &&
+        (isUnknown(element)
+          ? !isPoints && !isSame && !isUntested
+          : isScaled || isBroadcast);
+      if (lacksValue && !isUntested && needsRecords.has(maker(n))) {
+        tested.add(maker(n));
+        return;
+      }
+      if ((canHaveNumbers || isTested) && isAtOnce) {
+        // An operand with a known type can also need a record.
+        if (values.some((v, i) => !v && (lacksRecord || isLoose(args[i]))))
+          return;
         if (!isTested && !values.some((v) => v?.length || v === ITEM))
           return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
         // call such as `insert(1..100, 1, 0)` is a view of its own.
-        const isView = (x: Node) => longOrigins.has(maker(x)) && !isMapped(x);
+        const isView = (x: Node) => {
+          if (isWrittenView(x)) return true;
+          const known = longOrigins.get(maker(x))?.origin;
+          if (!known || isMapped(x)) return false;
+          return !isTested || known !== 'parts' || appendsToView(x, head, args);
+        };
+        if (isTested) {
+          tested.add(maker(n));
+          // The calls of the function around it do not agree on an operand.
+          if (
+            !isUntested &&
+            values.some((v) => !v || (v === RECORDED && !recordsViews))
+          ) {
+            needsRecords.add(maker(n));
+            lacksRecord = true;
+            return;
+          }
+        }
         if (
           values.every((v) => canHoldRange(v) || isListOrLong(v)) &&
           !args.some(isView)
         )
-          origin = isTested ? 'numbers' : 'mapped';
+          origin = !isTested ? 'mapped' : isScaled ? 'scaled' : 'numbers';
       }
     }
     // The interpreter maps over the operands as they are written, unless one of
@@ -1682,7 +1883,7 @@ export function planPreviews({
     const isUndecided = (x: Node, i: number) =>
       !!values[i]?.[0]?.long &&
       (longOrigins.get(maker(x))?.origin === 'named' ||
-        (isComputed && isMapped(x)));
+        (isComputed && (isMapped(x) || (operator(x) && !isLibrary(x)))));
     const hasUndecided = args.some(isUndecided);
     if (hasUndecided) origin = 'named';
     const keeps = isComputed ? valueKeepsName : keepsName;
@@ -1698,7 +1899,9 @@ export function planPreviews({
         : operator(n) === head
           ? operandsKeepName(n, env)
           : anyKeepsName(args, env));
-    const isKnown = named === true || (named === false && origin !== 'named');
+    // The value of an operator that the runtime tests can be a list.
+    const isKnown =
+      (named === true && !isTested) || (named === false && origin !== 'named');
     return longView(n, origin, isKnown ? named : undefined, named);
   }
 
@@ -1944,6 +2147,14 @@ export function planPreviews({
       for (const [i, x] of args.entries()) {
         if (isFunction(x)) continue;
         const views = valueOf(x, env);
+        // The names that a source reads do not matter for its list.
+        if (
+          !views &&
+          head === 'ListFrom' &&
+          operator(x) === 'Comprehension' &&
+          isFull(valueOf(operands(x)[0], env))
+        )
+          continue;
         // `insert(xs, 1, 1..3)` puts the range in the list.
         const isCell = REBUILDS.has(head) && i > 0;
         // An inserted view can keep its own preview inside the outer list.
@@ -2162,6 +2373,7 @@ export function planPreviews({
   function views(n: Node): Views | undefined {
     fuel = 5000;
     sourceFuel = 5000;
+    lacksRecord = false;
     const known = valueOf(n, EMPTY);
     return known || parameter(n) !== undefined ? known : recorded(n);
   }
@@ -2169,15 +2381,18 @@ export function planPreviews({
   /** The value of `n`, as far as the runtime can record it. */
   function recorded(n: Node): Views | undefined {
     usesRecords = true;
+    tested.clear();
     let known: Views | undefined;
     for (recordsViews of [false, true]) {
       fuel = 5000;
       sourceFuel = 5000;
       metPipe = false;
+      lacksRecord = false;
       known = valueOf(n, EMPTY);
-      if (known) break;
+      if (known && !lacksRecord) break;
     }
     usesRecords = recordsViews = false;
+    if (!known) for (const x of tested) untested.add(x);
     return known;
   }
 
@@ -2289,12 +2504,12 @@ export function planPreviews({
   let plan: ReturnType<typeof planPrints>;
   let found: number;
   do {
-    found = conflicts.size;
+    found = conflicts.size + needsRecords.size + untested.size;
     longOrigins.clear();
     readsOperand.clear();
     lists.clear();
     plan = planPrints();
-  } while (conflicts.size !== found);
+  } while (conflicts.size + needsRecords.size + untested.size !== found);
   return {
     arguments: plan.shown,
     marks: plan.marks,

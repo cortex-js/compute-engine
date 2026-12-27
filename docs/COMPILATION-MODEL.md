@@ -287,6 +287,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `let q = xs * 1 % 7`, and for `let q = xs / 2 % 7`, where the elements of
   `xs / 2` are exact fractions, with `xs` a list of more than 100 integers:
   `print(q)` prints only the two ends, and the interpreter prints every element.
+- structured Epsil program (crafted): with a list `ds` of more than 100 decimal
+  numbers and `function f(v) { let w = append(v * 2, 1); w * 2 }`,
+  `print(f(ds))` prints every element, and the interpreter prints only the two
+  ends. For `map(w => w * 2, [v, reverse(v)])`, the interpreter prints every
+  element of the first list and the two ends of the second. The program prints
+  every element of both when `v` is `ds`, and the two ends of both when `v` is a
+  table. `append(v * 2, v[1]) / 2` and `map(w => w * 2, [v, v])` agree.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
   `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
 - structured Epsil program (plausible?): `groupBy([1, 2], x => x / 4)` has the

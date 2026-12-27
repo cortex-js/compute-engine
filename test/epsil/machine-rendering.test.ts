@@ -941,6 +941,209 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4855: the type of `v * 2` does not say whether `v` holds numbers or rows.
+// The interpreter keeps the result for more than 100 rows as a view.
+const tableRows =
+  'let rows = listFrom([[k * 0.5, k * 0.25] for k in 1..110])\n';
+const tableEnds =
+  '[[1,0.5],[2,1],[3,1.5],[4,2],[5,2.5],...,' +
+  '[106,53],[107,53.5],[108,54],[109,54.5],[110,55]]';
+test('a function of a long table prints its first and last rows', () => {
+  const source = `let rows = listFrom([[k * 0.5, k * 0.25] for k in 1..110])
+function c(v) { v * 2 }
+print(c(rows))
+42`;
+  expect(printed(source)).toEqual({
+    interpreted: [tableEnds],
+    compiled: [tableEnds],
+    value: 42,
+  });
+});
+
+// A factor that the interpreter must compute makes it scale the table at once.
+test('a function that scales a long table by a call prints every row', () => {
+  const { interpreted, compiled } = printed(
+    tableRows + 'function c(v) { v * length([1, 2]) }\nprint(c(rows))\n42'
+  );
+  expect(JSON.parse(compiled[0])).toHaveLength(110);
+  expect(compiled).toEqual(interpreted);
+});
+
+test.each([
+  ['a quotient by a length', 'function f(v) { v / length(v) }\nprint(f(rows))'],
+  [
+    'a quotient by a length, of points',
+    'function f(v) { v / length(v) }\nprint(f(points))',
+  ],
+  [
+    'a second parameter',
+    'function f(v, w) { v - mean(w) }\nprint(f(rows, ds), f(ds, ds))',
+  ],
+  [
+    'rows, points, numbers and one number',
+    'function f(v) { v * 2 }\n' +
+      'print(f(rows), f(points), f(ds), f(3), f([[1, 2]]))',
+  ],
+  [
+    'other operators',
+    'function f(v) { print(-v, v + 1, abs(v), sqrt(v), 1 - v / 4) }\nf(rows)',
+  ],
+  [
+    'the declared type `list`',
+    'function f(v: list) { v * 2 }\nprint(f(rows), f(ds))',
+  ],
+  [
+    'an operator on the result',
+    'function f(v) { v * 2 }\nprint(f(f(rows)), f(rows) + 1, f(xs) + rows)',
+  ],
+  [
+    'an assignment',
+    'function f(v) { v * 2 }\nlet a = f(rows)\nprint(a)\na += 1\nprint(a)\n' +
+      'let b = f(ds)\nb += 1\nprint(b)',
+  ],
+  [
+    'a list in one call and a view in another',
+    'function f(v) { v + 1 }\nprint(f(ds), f(1..110), f(reverse(ds)))\n' +
+      'function g(v) { abs(v) + 1 }\nprint(g(1..110), g(ds), g(rows))',
+  ],
+  [
+    'the value of a function that a parameter holds',
+    'function app(f, x) { f(x) * 2 }\nprint(app(abs, ds))\n' +
+      'function twice(v, n) { if n == 0 { v } else { twice(v * 2, n - 1) } }\n' +
+      'print(twice(rows, 2), twice(ds, 2))',
+  ],
+  [
+    'a product with a computed factor',
+    'function f(v, k) { print(v * k[1], v * length(k), v * length(k) * 2,\n' +
+      'v * length(k) + 1, (v + 1) * length(k)) }\nf(rows, [2, 3])\n' +
+      'function g(v) { v.x * 2 }\nprint(g({x: rows}), g({x: points}))',
+  ],
+  [
+    'a product with a computed factor and a table of known type',
+    'print(rows * xs[2], rows * xs[2] * 3, 2 * listFrom(rows), rows * 3)\n' +
+      'print(reverse(rows) * xs[2], (rows + 1) * xs[2], points * xs[2])',
+  ],
+  [
+    'a computed factor, with a table in one call and a view in another',
+    'function f(v) { v * length(v) }\nprint(f(rows), f(reverse(rows)))\n' +
+      'function g(v) { print(v * length(v)) }\ng(rows)\ng(reverse(rows))\n' +
+      'function h(v) { v * abs(-2) }\nprint(h(rows), h(reverse(rows)))',
+  ],
+  [
+    'arithmetic that gives its operand',
+    'function f(v) { print(v * 1, v + 0, -(-v), v * 2 / 2) }\nf(rows)\n' +
+      'function g(v) { v * 1 }\nprint(g(points), g(rows) * 2)',
+  ],
+  [
+    'an operand that is always a view',
+    'function f(v) { scan(v, (a, b) => a + b) * 2 }\nprint(f(ds), f(rows))',
+  ],
+  [
+    'an operand that is a view in some calls',
+    'function f(v) { append(v, 1) * 2 }\n' +
+      'print(f(ds), f(reverse(ds)), f(f(ds)), f(1..110))',
+  ],
+  [
+    'a view of the result, in a variable',
+    'function f(v) { reverse(v * 2) }\nlet a = f(ds)\nlet b = f(reverse(ds))\n' +
+      'print(a, b)',
+  ],
+  [
+    'arithmetic on a view of a computed table',
+    'function f(v) { let w = reverse(v * 2)\n' +
+      'w * 2 }\n' +
+      'function g(v) { take(v * 2, 105) }\n' +
+      'print(f(rows), f(ds), g(ds) * 2, g(1..110) * 2)',
+  ],
+  [
+    'a computed factor times a view of a computed table',
+    'function f(v) { deleteAt(v * 2, 2) * length(v) }\n' +
+      'print(f(ds), f(reverse(ds)))',
+  ],
+  [
+    'arithmetic on a list with an item added',
+    'function f(v) { append(v * 2, v[1]) / 2 }\n' +
+      'function g(v) { append(v * 2, 1) * 2 }\n' +
+      'function h(v) { -append(v * length(v), 1) }\n' +
+      'print(f(ds), f(rows), g(ds), g(reverse(ds)), h(ds))',
+  ],
+  [
+    'a computed factor in one function and a number in another',
+    'function g(v) { v * length(v) }\n' + 'print(g(ds) * 2, g(1..110) * 2)',
+  ],
+  [
+    'a function literal that `map` calls',
+    'function f(v) { map(w => w * 2, [v, v]) }\n' + 'print(f(rows), f(ds))',
+  ],
+  [
+    'arithmetic that gives its operand before a pipe',
+    'function keep(x) { x }\n' +
+      'function f(v) { (v * 1) |> keep(_) }\n' +
+      'function g(v) { (v + 0) |> keep(_) }\n' +
+      'function h(v) { (v * 2) |> keep(_) }\n' +
+      'print(f(rows), g(rows), h(rows))',
+  ],
+  [
+    'a function literal with a block, a branch or a match',
+    'function f(v) { map(w => { w * 2 }, [v, v]) }\n' +
+      'function g(v) { map(w => if length(w) > 3 { w * 2 } else { w }, [v, v]) }\n' +
+      'function h(v) { map(w => match w { _ => w * 2 }, [v, v]) }\n' +
+      'print(f(rows), g(rows), h(rows))',
+  ],
+  [
+    'arithmetic in a comprehension',
+    'function f(v) { [v * k for k in 1..3] }\n' +
+      'function g(v) { [w * 2 for w in [v, v]] }\n' +
+      'function h(v) { tabulate(k => v * k, 3) }\n' +
+      'print(f(rows), g(rows), h(rows))',
+  ],
+  [
+    'a call that is printed and is the source of a view',
+    'function g(v) { v * length(v) }\n' +
+      'function f(v) { print(g(v))\n' +
+      'reverse(g(v)) * 2 }\n' +
+      'function h(v) { print(g(v))\n' +
+      '-filter(g(v), x => true) }\n' +
+      'print(f(ds), f(reverse(ds)))\n' +
+      'print(h(ds), h(reverse(ds)))',
+  ],
+  // The runtime cannot record each view of these. They compile as before.
+  [
+    'a record of the result and the operand',
+    'function f(v) { {a: v * 2, b: v} }\nprint(f(ds), f(reverse(ds)))',
+  ],
+  [
+    'a recursive call with a list and with a view',
+    'function f(v, n) { if n == 0 { v } else { f(v * length(v), n - 1) } }\n' +
+      'print(f(ds, 2), f(reverse(ds), 2))',
+  ],
+  [
+    'complex numbers that the program writes',
+    'function f(v) { v * (2 + 3i) }\nprint(f([1, 2]), [real((2 + 3i) * (1 - i))])',
+  ],
+  [
+    'rows of different lengths',
+    'let n = listFrom([listFrom(1..(i % 3 + 1)) for i in 1..110])\n' +
+      'function f(v) { v * length([1, 2]) }\nprint(f(n), n * xs[2])',
+  ],
+  [
+    '100 and 101 rows',
+    'function f(v) { v * 2 }\n' +
+      'print(f(rows[1..100] |> listFrom), f(rows[1..101] |> listFrom))',
+  ],
+])('a long table prints as in the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(
+    long +
+      'let ds = xs * 0.5\n' +
+      tableRows +
+      'let points = listFrom([(k * 0.5, k * 0.25) for k in 1..110])\n' +
+      source +
+      '\n42'
+  );
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
 // CE-4653: the interpreter computes no list at once for these operators, so
 // the result for more than 100 elements is always a view.
 test('the remainder and the sign of a long list print their two ends', () => {

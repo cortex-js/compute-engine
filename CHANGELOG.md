@@ -165,6 +165,19 @@
 
 ### Resolved Issues
 
+- **A structured compiled program prints arithmetic on a long table or a long list
+  of points as the interpreter does, when a function has a parameter with no type**
+  (CE-4855). With `rows` a list of 110 rows and `function c(v) { v * 2 }`,
+  `print(c(rows))` wrote every row in a program compiled with `structured: true`,
+  and now writes the first five rows, `...`, and the last five. The same applies
+  to `v / length(v)`, `v - mean(w)` and `-v`, and to `a += 1` when `a` holds the
+  value of such a function. The opposite difference is also fixed: a table times a
+  number that must be computed first, as in `print(rows * length(rows))`, wrote only
+  the two ends, and now writes every row. Not fixed: a function that another
+  function returns, as `f` in `let f = mk(2)` with
+  `function mk(m) { v => v * m }`, still prints every row. To print every row, write
+  `print(listFrom(c(rows)))`.
+
 - **The derivative of a function applied to each element of a matrix is taken
   element by element** (CE-5025). `D(sin([[t, 2t], [3t, 5t]]), t)` was
   `[[3cos(2t) + cos(t),2cos(t) + 5cos(2t)],[3cos(5t) + cos(3t),2cos(3t) + 5cos(5t)]]`,
