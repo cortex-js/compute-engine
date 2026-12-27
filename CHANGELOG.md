@@ -23,6 +23,10 @@
 
 ### Resolved Issues
 
+- **Division by infinity** preserves a missing factor and evaluates
+  potential poles before returning zero. For example, `tan(π/2)/∞`
+  now gives `NaN` (CE-5035, CE-5037).
+
 - **Numeric reads of a lazy map** reuse the original draws, even
   when one reader sums the list and another reads individual elements.
   Pure maps use the requested precision through `Take` and other maps

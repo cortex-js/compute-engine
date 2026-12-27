@@ -521,6 +521,32 @@ describe('MULTIPLY', () => {
     const oo = 'PositiveInfinity';
     const infinite: any = ['Multiply', 'x', oo];
 
+    test('CE-5035: evaluate a possible pole before reducing the quotient', () => {
+      const engine = new ComputeEngine();
+      engine.assign('f', engine.box(['Function', ['Divide', 1, 't'], 't']));
+      for (const numerator of [
+        ['Tan', ['Divide', 'Pi', 2]],
+        ['Multiply', 'x', ['Ln', 0]],
+        ['f', 0],
+      ] as const) {
+        const q = engine.box(['Divide', numerator, oo]);
+        expect(q.evaluate().isNaN).toBe(true);
+        expect(q.N().isNaN).toBe(true);
+      }
+      const finite = engine.box(['Divide', ['Tan', 1], oo]);
+      expect(finite.evaluate().isSame(0)).toBe(true);
+      expect(finite.N().isSame(0)).toBe(true);
+    });
+
+    test('CE-5037: a missing factor survives division by infinity', () => {
+      const q = c.box(['Divide', ['Multiply', 'x', 'Missing'], oo]);
+      expect(q.evaluate().isSame(c.Missing)).toBe(true);
+      const both = c.box(['Divide', ['Multiply', 'x', 'Missing', oo], oo]);
+      expect(both.evaluate().isSame(c.Missing)).toBe(true);
+      const list = c.box(['Divide', ['Multiply', ['List', 1, 2], 'Missing'], oo]);
+      expect(list.evaluate().toString()).toBe('["Missing","Missing"]');
+    });
+
     test.each<[string, any]>([
       ['(∞·x)/∞', ['Divide', infinite, oo]],
       ['(∞·x)/(2·∞)', ['Divide', infinite, ['Multiply', 2, oo]]],

@@ -10675,6 +10675,18 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const exact = numericApproximation
           ? operandsWithExactCoefficient(engine!, originals, [num, den])
           : undefined;
+        // Exact evaluation can leave a call such as tan(1) symbolic.
+        // A finite result type for a library call on literal numbers
+        // settles the quotient. A user declaration cannot prove this.
+        if (
+          den.isInfinity &&
+          isFunction(num) &&
+          isLibraryOperator(num) &&
+          num.isPure &&
+          num.ops.every((x) => isNumber(x)) &&
+          num.type.matches('complex')
+        )
+          return engine!.Zero;
         const res = exact ? exact[0].div(exact[1]) : num.div(den);
         if (numericApproximation && res.operator !== 'Divide') return res.N();
         // A quotient that stays a `Divide` can hold an exact factor that

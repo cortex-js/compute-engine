@@ -2412,6 +2412,13 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
   // A numerator that is infinite only by the value it holds blocks both
   // folds: the quotient is kept, and its evaluation reads the value.
   if (staticallyTrue(op2, (x) => x.isInfinity)) {
+    // An absent factor takes precedence over an infinite factor. A list
+    // still needs the broadcast below to supply its shape.
+    if (
+      isAbsentArithmeticOperand(op1) &&
+      !typeMayCarryQuotientShape(op1.type.type)
+    )
+      return ce.Missing;
     if (staticallyTrue(op1, (x) => x.isInfinity)) return ce.NaN;
     if (op1.isInfinity) return libraryFn(ce, 'Divide', [op1, op2]);
     // Same shape exemption as the a/0 rule above: [1,2]/∞ broadcasts to
@@ -2428,6 +2435,9 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
       return op1.unknowns.length === 0
         ? libraryFn(ce, 'Divide', [op1, op2])
         : ce.NaN;
+    // A constant such as tan(π/2) can still give infinity at evaluation.
+    if (mayEvaluateToNonFinite(op1))
+      return libraryFn(ce, 'Divide', [op1, op2]);
     // A float numerator gives the float `0` (`2.5/∞` is `0.0`): a float
     // operand makes a numeric result a float.
     return isNumber(op1) && !op1.isExact ? asFloat(ce.Zero) : ce.Zero;
