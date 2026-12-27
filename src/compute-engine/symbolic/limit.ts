@@ -25,7 +25,7 @@ import { implicitCompile } from '../implicit-compile.js';
 import {
   callsOnlyPureLibraryOperators,
   zeroVerdict,
-  laurentData,
+  leadingTermAbove,
   laurentDataNear,
 } from './series.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
@@ -4261,23 +4261,37 @@ function seriesGrowthCompare(
 ): number | undefined {
   const ratio = a.div(b).simplify();
   if (!ratio.has(x)) return constantSign(ratio) !== 0 ? 0 : undefined;
+  const t = leadingTermAtInfinity(ratio, x, ce);
+  if (t === undefined) return undefined;
+  if (t.p !== 0) return t.p < 0 ? 1 : -1;
+  return t.c.isFinite === true && t.c.is(0) === false ? 0 : undefined;
+}
+
+/**
+ * The leading term `c·x^(−p)` of `e` as x → +∞, from its series with `x = 1/u`
+ * at `u = 0`, or `undefined` when there is no such series.
+ */
+function leadingTermAtInfinity(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): { p: number; c: Expression } | undefined {
   const u = ['u', 'w', 's', 't', 'q', 'tau', 'xi', 'eta'].find(
-    (name) => name !== x && !ratio.has(name)
+    (name) => name !== x && !e.has(name)
   );
   if (u === undefined) return undefined;
   ce.pushScope();
   try {
     ce.declare(u, 'real');
-    const f = ratio.subs({
+    const f = reflectArctanAtInfinity(e, x, ce).subs({
       [x]: ce.function('Divide', [ce.One, ce.symbol(u)]),
     });
-    const L = laurentData(f, u, ce.Zero, ce, 3);
-    if (!L) return undefined;
-    if (L.v !== 0) return L.v < 0 ? 1 : -1;
-    const c = L.coeff(0).evaluate();
+    const t = leadingTermAbove(f, u, ce.Zero, ce);
+    if (t === undefined) return undefined;
+    const c = t.c.evaluate();
     if (!c.isValid || c.isNaN === true || c.has(u) || c.has(x))
       return undefined;
-    return c.isFinite === true && c.is(0) === false ? 0 : undefined;
+    return { p: t.p, c };
   } finally {
     ce.popScope();
   }
@@ -4457,7 +4471,11 @@ function growthLevel(
       return undefined;
     }
     if (base.has(x) && !expo.has(x)) {
-      if (expo.isNegative === true) return 0; // base^(−k) → 0
+      if (expo.isNegative === true) {
+        if ((growthLevel(base, x, ce, depth + 1) ?? 0) > 0) return 0;
+        const t = leadingTermAtInfinity(base, x, ce);
+        return t === undefined ? undefined : t.p > 0 ? 2 : 0;
+      }
       return growthLevel(base, x, ce, depth + 1); // (ln x)^k→1, (eˣ)^k→3
     }
     return undefined;
@@ -4589,7 +4607,11 @@ function tendsToInfinity(
     if (!expo.has(x)) {
       const bi = tendsToInfinity(base, x, ce);
       if (expo.isPositive === true) return bi;
-      if (expo.isNegative === true) return false;
+      if (expo.isNegative === true) {
+        if (bi === true) return false;
+        const t = leadingTermAtInfinity(base, x, ce);
+        if (t !== undefined) return t.p > 0;
+      }
     }
     if (!base.has(x)) {
       if (base.isGreater?.(ce.One) === true)
@@ -5173,26 +5195,13 @@ function constantTermAtInfinity(
   x: string,
   ce: ComputeEngine
 ): Expression | undefined {
-  const u = ['u', 'w', 's', 't', 'q', 'tau', 'xi', 'eta'].find(
-    (name) => name !== x && !e.has(name)
-  );
-  if (u === undefined) return undefined;
-  ce.pushScope();
-  try {
-    ce.declare(u, 'real');
-    const f = reflectArctanAtInfinity(e, x, ce).subs({
-      [x]: ce.function('Divide', [ce.One, ce.symbol(u)]),
-    });
-    const L = laurentData(f, u, ce.Zero, ce, 3);
-    if (!L || L.v < 0) return undefined;
-    if (L.v > 0) return ce.Zero;
-    const c = L.coeff(0).evaluate();
-    if (!c.isValid || c.isNaN === true || c.has(u) || c.has(x))
-      return undefined;
-    return c;
-  } finally {
-    ce.popScope();
-  }
+  const t = leadingTermAtInfinity(e, x, ce);
+  if (t === undefined) return undefined;
+  if (t.p > 0) return ce.Zero;
+  if (t.p === 0) return t.c;
+  const sign = constantSign(t.c);
+  if (sign === 0) return undefined;
+  return sign > 0 ? ce.PositiveInfinity : ce.NegativeInfinity;
 }
 
 /**
@@ -5207,7 +5216,7 @@ function reflectArctanAtInfinity(
   x: string,
   ce: ComputeEngine
 ): Expression {
-  if (!isFunction(e) || !e.has(x)) return e;
+  if (!isFunction(e) || !e.has(x) || !e.has('Arctan')) return e;
   // The variable of a binder is not the variable of the limit.
   if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
   const ops = e.ops.map((op) => reflectArctanAtInfinity(op, x, ce));
@@ -5216,7 +5225,8 @@ function reflectArctanAtInfinity(
     : ce.function(e.operator, ops);
   if (f.operator !== 'Arctan' || ops.length !== 1) return f;
   const v = o1(e);
-  if (!isRealWherever(v, x)) return f;
+  // `√x` is not real for every real `x`, but it is for large `x`.
+  if (!isRealWherever(v, x) && !eventuallyPositive(v, x, ce)) return f;
   const l = limitAtPosInf(v, x, ce, 0);
   if (l?.isInfinity !== true) return f;
   if (l.isPositive !== true && l.isNegative !== true) return f;
