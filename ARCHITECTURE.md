@@ -908,6 +908,9 @@ the recursion constraints are documented in
 
 ## Integration rules: Rubi and Fungrim
 
+The order in which `Integrate` tries its methods is in
+[docs/INTEGRATION-MODEL.md](docs/INTEGRATION-MODEL.md).
+
 Symbolic capabilities beyond the built-in tables come from two optional,
 separately-bundled plugins whose rule corpora live in `data/`:
 

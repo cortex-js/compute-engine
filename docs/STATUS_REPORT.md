@@ -36,6 +36,17 @@ quotations. Numerical callbacks retain their stored-formula lookup.
 See the [operand model](OPERAND-EVALUATION-MODEL.md) and
 [scoping model](SCOPING-MODEL.md#quotation-storage).
 
+### The evaluation of an integral in steps — complete
+
+In December 2026 the function that evaluated `Integrate` became a list of named steps
+(`INTEGRAL_STEPS`), and its code moved from `library/calculus.ts` (16,569 lines) to
+`library/integrate.ts` and two shared files. An integral with a list bound was
+computed in three ways, and one of them gave finite values for divergent integrals; it
+is now one integral for each element (CE-4921). A merge of the six steps that build a
+new integral was measured and not done: they answer 537 of 23,751 runs in the integral
+tests, they repeat 69 ms of 233 s, and the merge removes no code. The rules are in
+[INTEGRATION-MODEL.md](INTEGRATION-MODEL.md).
+
 ### The variable and the bounds of an integral — complete
 
 In December 2026 the canonical form of `Integrate` started to write the variable in
