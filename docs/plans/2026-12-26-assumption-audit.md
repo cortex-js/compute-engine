@@ -1,5 +1,8 @@
 # Which behaviors justify their implementation cost?
 
+The [follow-up decisions](2026-12-27-family-dispositions.md) cover
+the ten questions below and the observed costs of the trials.
+
 Decision brief for the Bug Review Board · 26 December 2026 · `2a695519c`
 
 **After the printing pilot, investigate one evaluation of a lazy collection

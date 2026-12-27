@@ -2,7 +2,13 @@
 
 26 December 2026 · Design investigation · No change to the language or implementation
 
-**Recommendation. Preserve the binding of a read when its lexical scope is
+**After the [bounded comparison](#bounded-comparison-on-662bd4823),
+keep the existing architecture.** Pursue a narrow repair at transfer and
+return. Both prototypes fixed the primary examples and broke a rule
+match. Earlier binding added machinery and missed three transfers.
+Neither patch is suitable for production.
+
+**Initial hypothesis. Preserve the binding of a read when its lexical scope is
 known, even when the enclosing operation still needs raw syntax.** Start
 with delayed transformer operands crossing a call. Reuse the engine's
 bound symbols, callable definitions and free-name homes. Keep ordinary
@@ -18,7 +24,7 @@ same raw sum give 13.** This experiment works today. It proves that this
 representation suffices for this case. It says nothing about whether all
 rewriters preserve it, or which reads a language construct should freeze.
 
-Authorize a comparison with a local repair first. Adopt the shared change
+Compare with a local repair first. Adopt the shared change
 only if it removes a source of guessing at both argument transfer and
 scope exit. Most of A2–A4 would still need separate work.
 
@@ -49,8 +55,7 @@ on the shared checkout. Concurrent edits included calculus, parameter
 lists, collections, tensor views, sets and Epsil previews. HEAD advanced
 to `232381758` with two plans only. These are working-tree observations,
 not a clean-commit certification. The [assumption audit](2026-12-26-assumption-audit.md#2-live-redeclaration-across-cells)
-is complementary. No engine prototype, throughput or retained-heap
-measurement is implied.
+is complementary. These initial observations predate the prototypes.
 
 ### Repeat the probes
 
@@ -513,6 +518,310 @@ Exclude that work from the operand trial.
    guesses as each form migrates. Over the next 100 first-parent commits
    distinguish recurrence of the same lost fact from unrelated discoveries.
 
-The decision now is whether to fund this bounded comparison. No language
-change is needed to conduct it. The separate choices above should be
-settled on their own examples before broadening the trial.
+## Bounded comparison on 662bd4823
+
+**Prefer a narrower return repair as the next candidate. Do not
+merge either trial patch.** Both reproduced the four primary expected
+answers on both evaluation routes. Both broke a rule match. The local
+version passed three additional transfers that early binding missed.
+Early binding removed none of the recovery machinery in
+the deletion ledger. The experiment changes the recommendation at the
+start of the investigation. Keep occurrence identity as a requirement,
+and establish it at a known transfer boundary where possible.
+
+I used three detached trees of the same commit with the main checkout's
+dependencies. The four issue files were open. The findings above are the
+original baseline. The measurements here supersede estimates for the two
+specific patches only. I ran source via Node 26.13.1 on Windows, synchronously
+and asynchronously with a fresh engine per program and route.
+
+### What was compared
+
+- **Local, 37 additions and 6 deletions in two files.** Pass
+  `activationCodeOf(scope)` to the existing return walk. Recover the
+  ending scope when the walk recognizes code there. In `makeLambda`,
+  snapshot an ordinary argument whose evaluated result is a library If,
+  before changing frames. Bind remaining raw reads there. Preserve
+  program variables as references. This trial uses the returned If as
+  evidence of origin, a shortcut that needs scrutiny for forwarded and
+  computed values. It does not change every call entry point.
+- **Early, 84 additions and 10 deletions in five files.** Extend
+  `bindHeldNames()` for selected transformer operands during boxing.
+  Its existing type-oriented walk already binds some symbols but stops
+  at lazy operations, including Add and Multiply. Visit those two library
+  heads, bind free leaves, bind a fresh raw copy of a value call head,
+  and keep formula variables separate. Use the existing Simplify handler
+  and trial canonical handlers for Expand and eight polynomial operators.
+  The latter bypass parts of normal validation. A raw head with
+  `_bind()` also challenges code that assumes a raw node is unbound.
+  Keep these shortcuts out of the production API.
+- **Shared costs included in both counts.** Expose raw formula bodies and
+  eligible ReplaceAll targets to the existing walks. Preserve the rule
+  construction boundary and protect polynomial variables in both
+  `writtenVariables()` and `parameterSubBinds()`. Four operators have a
+  third operand for the variable. Four more use the second. Both
+  patches duplicate position knowledge. The early
+  version also repeats it in the canonical handlers.
+
+The unformatted diffs add/remove 10/2 lines containing an `if` in
+local and 17/3 in early, including edited conditions. Neither version deleted a
+traversal, cache or operator list. The local patch itself uses bound leaves
+at transfer. The distinction tested was **when and where** to bind.
+
+### Results that distinguish the options
+
+The main driver collected 56 paired programs including controls. Both
+final variants gave identical first and later results to each other in
+that driver. In 24 programs the serialized observations differed from
+the baseline. This includes a regression. The
+separate controls below matter more than this agreement.
+
+| Check | Baseline | Local | Early |
+| --- | --- | --- | --- |
+| 5249 forwarding, stored argument, top-level caller and free name | `9x, 2x, 9x, 9x` | `7x, 7x, 2x, kx` | Same |
+| 5251 bare local, with outer m = 1, nested block, rule replacement, rule target | `mx, x, x, y+1, 84` | `7x, 7x, 7x, y+7, 28` | Same |
+| 5223 degree with outer cubic f and seven sibling operators in filing order | 3 and seven unresolved | `1` and `[7,0], x, 49x, 0, Set(1), 196, 7` | Same |
+| 5221 derivative, definite integral and limit | `2ax, a/2, 2a` | `14x, 7/2, 14` | Same |
+| Independent closure factory | `[4ax,4ax]` | `[20x,12x]` | Same |
+| 5249 with an extra forwarding call with k equal to 8 | `8x` | `7x` | `7x` |
+| Replace Simplify in 5249 by `Factor(k*(x+1))` | `9(x+1)` | `7(x+1)` | `9(x+1)` |
+| Replace it by `Hold(evaluate(k))` | `Hold(9)` | `Hold(7)` | `Hold(9)` |
+| Replace it by `ReplaceAll(x+y,Rule(x,k))` | `y+9` | `y+7` | `y+9` |
+
+For the last two rows the immediate guard gave the local answer on all
+three trees. Across 15 independent immediate versus delayed comparisons
+(`stress.cjs`), baseline differed in eight, local in zero, early in two.
+Plain Hold kept k, a sum and a lambda kept their own k, and a change to
+a after storing a branch did not change its result. Both trials kept
+the shared sum's 6, the mixed escape's `2x+3`, CE-4797's 1, the delayed
+derivative at 3 giving 27, and the two endless prefixes. The tick control
+gave cumulative counts 0, 1, 1 for a skipped quote, an escape inside
+quoted control flow and an inner quote. No claim about all quotations
+follows from these checks.
+
+**Counterexamples that changed the patches**
+
+1. Assign k = 4 after the top-level call of 5249, before u = 1. Renaming
+   the receiving parameter j gives `4x` on the baseline. The first local
+   patch froze 2 even with j. Preserving a `_programVariable` read made
+   both versions give `4x` with either spelling.
+2. `hold id(e) = e; function f(p) { id(Expand(p)) }; f(2)` must produce
+   `held-argument-reads-caller-local`. Unconditional early binding gave 2
+   and changed three other such controls. Restricting early preparation
+   using `evaluationInProgress()` restored all four errors but lost its
+   apparent fix of 5253. Both final trials retain the baseline sync/async
+   divergence in 5253. A phase test is another proxy for operand intent.
+3. With `function g(x) { let f = z => z*7; if u>0 { polynomialDegree(f(x),x) } else { 0 } } ↵ g(3)`,
+   early binding preserved f but both trials initially rewrote the
+   variable to 3. Sharing the exclusion with parameter substitution
+   recovered the immediate result 1. Binding the head alone was
+   insufficient.
+4. In 5221 use `simplify(D(a*evaluate(b)*x^2,x))` with b = 2. Skipping
+   bodies with requests gave `4ax` instead of `28x`. Allowing the
+   ordinary traversal into the raw formula fixed this pair. The earlier
+   broad change also affected CE-5255 during rule construction. Both
+   trials now exclude that path and leave 5255 at `14x`. Request
+   ownership, especially with computed names and nested formulas, needs
+   regression checks before using that traversal in production.
+
+
+**A failing negative control on both final patches.** Run
+`function g(k) { if u>0 { ReplaceAll(k+y,Rule(k,3)) } else { 0 } } ↵ g(7)`.
+With u already 1, all three give `y+3`. With u set to 1 afterwards, the
+baseline still gives `y+3`. Both trials give `y+7` on both routes. The
+first result explains why. The subject is already `7+y` but the pattern
+is still k. In contrast, `ReplaceAll(x^2+y,Rule(y,3))` in 5251 needs
+the 5 of the call for the **unmatched** x. Preserve what matching sees
+and carry the read for later use. Replacing every read with its current
+value destroys that distinction. Split subject handling out of the
+local repair. Retain this pair as a veto on a future implementation.
+
+### Evidence at the boundary
+
+I logged entry to `snapshotRunVariables()` in memory with object IDs
+per process for the context, current and closing scopes, code, definition,
+home and same-name lookup. I inspected the first child of the product inside the true arm of
+the If (zero-based path 1.0.0) without a second evaluation.
+
+- In 5249 the baseline never entered this walk with the If. Its result
+  already had 9 under Simplify. Local saw a raw k with no definition
+  or home and a successful caller lookup, and saved 7. Early saw a
+  definition and a home. The definition differed from the current lookup
+  at scope exit. It still saved 7.
+- In 5251 the baseline saw raw m, a successful lookup and the closing
+  scope, without code. Local also saw the code. Early had a definition
+  identical to the lookup and a home, without code. Both changed the
+  first arm from `Simplify(m*x)` to `7*x`, dropping the wrapper before
+  demand. Check that refolding separately before accepting either.
+- In the assignment variant with Expand, baseline and local had code
+  and raw k. Early received a bound k. All saved 7. This trace samples
+  one boundary. It does not verify every activation selected by subsequent
+  substitutions.
+
+The computed derivative site gave `14x`. Locally defined Simplify and
+PolynomialDegree both gave 8 immediately and after delay. Three concurrent
+calls of g on one engine with 7, 11, 13 and reverse-order async demand
+gave `[9x,9x,9x]` on baseline and `[13x,11x,7x]` in both trials.
+Demanding the same `Hold(Evaluate(Boom()))` twice called Boom twice,
+also when each demand threw. A subsequent addition gave 3 throughout.
+An attempted impure call under unresolved If produced a type error on
+all versions. It cannot establish effect safety there.
+
+### Work and retention
+
+Inspector call counts after three warmups. Each cell gives baseline /
+local / early. The first four rows include boxing and one call. The last
+boxes Simplify over twelve raw Add levels sharing both children at
+each level. The transfer uses h(j,e) to compare the same branch without
+a spelling collision.
+
+| Operation | lookupDefinition | _fn | snapshotRunVariables | readsUnboundNames | rewriteQuotedOperand |
+| --- | --- | --- | --- | --- | --- |
+| a+1 | 3/3/3 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 |
+| Transfer | 186/129/84 | 12/12/12 | 0/1/0 | 0/4/0 | 32/16/32 |
+| Return local | 48/171/126 | 3/17/17 | 3/3/3 | 4/5/4 | 16/16/16 |
+| Store twice | 219/219/150 | 13/13/13 | 4/4/4 | 8/8/8 | 32/32/32 |
+| Shared | 3/3/81 | 1/1/13 | 0/0/0 | 0/0/0 | 0/0/0 |
+
+Local exchanged one `bindingKeyedSubs` call for a snapshot at transfer
+and added one `functionNodesOf` call at local return. Early visited
+`bindRead` once on the shared graph but rebuilt a path of twelve nodes.
+These counters measure calls. They cannot count every allocation, visited
+edge or successful fallback. The baseline does less useful work on the
+broken local return.
+
+All three versions agreed on retention. Give 24 calls unrelated, distinct
+8,193-number payload lists. Keep the engine alive and count weak references
+to the list wrappers after four forced collections on successive turns,
+then again after clearing the results.
+
+| Kept | Alive with results | Alive after release |
+| --- | --- | --- |
+| Payload itself | 24 | 0 |
+| Scalar or unresolved If reading only n | 1 | 1 |
+| Map(t => t+n, Range(1,size)) after two reads | 24 | 1 |
+| Only the two numeric results from each view | 1 | 1 |
+
+Sizes 10,000, 1,000,000 and infinity agreed. **Whole views still retain
+unrelated inputs.** The one survivor also occurs for the scalar control.
+This test measures wrapper reachability, leaving the retaining path,
+heap size and reason for the last survivor open. In a separate impure
+identity callback probe, construction ran zero callbacks. Reading
+positions 1 and 2 ran 10,000 callbacks for size 10,000 and two for each
+larger source, on both routes throughout. Neither trial improves that
+existing eager work or adds length-dependent work in this probe.
+
+### Can the return repair stand alone?
+
+**Yes, for a subset of CE-5251.** In a fourth tree on 662bd4823 I removed
+the call, polynomial, rule and formula changes. Passing the original code
+alone left the bare m unresolved. Supply the closing scope when the
+existing walk recognizes a library Simplify or Expand in that code,
+outside an argument root and without a nearer scope. This takes six
+added lines and one deletion in function-utils.ts in the trial. The two
+operator names limit the experiment. They would be another maintenance
+cost if more such pairs accumulate.
+
+Only two of the 56 observations changed. The local with outer m and
+nested block now give `7x`. The separate bare local without outer m
+also gives `7x`. Its first arm is already `7*x`. The match above stays
+`y+3` immediately and after delay. The 15 stress cases match baseline,
+including its failures. The repair leaves 5249, both rule problems in
+5251, 5223 and 5221 open.
+
+A separate test illustrates why even this fix has a boundary. Set u and
+v to 1 after obtaining the expression. Compare with setting u before
+the call and v after it.
+
+```epsil
+let m = 1
+function g(k,p) { let m = k; If(u>0,Simplify(m*x+p),0) }
+g(7,If(v>0,Simplify(m*x),0))
+```
+
+Both baseline and narrow give `2x` after delay versus `8x` when u is
+known. Replacing the arm with just `Simplify(p)` gives x either way.
+The caller's m must survive alongside the local 7. A check for membership
+in the original code can fail after rewriting. This pair does not isolate
+which rewrite lost that membership. Avoid broadening the guard until
+that step is traced. In the same harness the narrow repair brings
+`Expand(m*(x+1))` and `Hold(evaluate(Simplify(m*x)))` into agreement
+with immediate demand. Plain Hold, nested lambda and Sum controls
+stay unchanged.
+
+### Timings
+
+Microseconds per operation, median (minimum–maximum) from eight batches
+after three warmup batches per row. One fresh Node process per variant,
+precision 21, under the shared lock. The narrow column uses the fourth
+tree. The first five operations include boxing. Deferred results are
+left undecided. I checked later demand separately for arguments
+10, 11, 12, 10. Only the baseline local return failed that check.
+
+| Operation and batch size | Baseline | Local | Early | Narrow |
+| --- | --- | --- | --- | --- |
+| a+1, 700 | 13 (12–15) | 12.5 (12–14) | 12.5 (12–19) | 12 (11–13) |
+| Transfer, 90 | 516.5 (461–576) | 600 (545–810) | 18 (14–23) | 472 (391–613) |
+| Return local, 100 | 191.5 (168–213) | 707 (650–808) | 859.5 (745–1091) | 653.5 (604–756) |
+| Store twice, 90 | 578 (529–639) | 608 (535–746) | 645.5 (587–746) | 799 (527–951) |
+| Recursion depth 4–6, 45 | 19 (16–31) | 16.5 (15–22) | 18.5 (15–24) | 17 (16–37) |
+| Shared, 100 | 2 (2–2) | 2 (2–2) | 12 (11–18) | 2 (2–2) |
+
+An initial single-process run interleaved four engines with balanced
+batch order but a fixed load order. The first engine had a plain-call
+advantage (12–17 versus 15–18 across the others). This did not repeat
+in isolated processes. Early's transfer advantage and shared-tree cost
+did repeat. The size of the transfer gain warrants profiling repeated
+calls and cache hits before attributing it to fewer lookups. The slower
+return accompanies actual replacement and refolding in all three trials.
+Narrow also takes 171 lookups and 17 calls to `_fn` there. The curves
+still drifted during measurement. These are short trials with rounded
+batch means, one process per variant and no estimate of variation across
+machines or sessions.
+
+### Validation and disposition
+
+Both broad patches passed 1,206 tests each across eight suites on
+662bd4823. These covered quotation replacement, CE-1330, formula reads
+in called bodies, lazy view scope, assignment of lazy collections,
+held functions, assigned polynomial symbols and async block closures.
+The independent matching failure survived them all.
+
+I checked the narrow change again with comments, formatting and 18
+additional sync/async cases in quotation-replacement.test.ts on
+8507a7d9f (including CE-5257). All 1,287 tests in those suites plus
+replace-all.test.ts passed. The separate held, shadowing, match and
+mixed-return probes agreed with the narrow tree. Native TypeScript
+checks and diff whitespace checks passed on all patched trees. No
+snapshots changed. Compilation, emissions, the core and full suites,
+and long-term recurrence were outside this experiment. No production
+or issue changes are part of the comparison.
+
+The timing workloads used these Epsil definitions. Box and evaluate
+each call with arguments starting at 10 and increasing by one per
+iteration, restarting each batch. For rec cycle through 4, 5, 6. For
+the sharing test start with raw z and build twelve raw Add nodes,
+each taking the preceding node twice. Box Simplify over that root
+on every iteration without demanding it. The temporary trees, patches
+and drivers were discarded. Repeating the comparison requires rebuilding
+the variants described above.
+
+```epsil
+function step(a) { a+1 }
+function h(j,e) { e }
+function g(k) { h(9,If(u>0,Simplify(k*x),0)) }
+function r(k) { let m=k; If(u>0,Simplify(m*x),0) }
+function w(k) { let r=If(u>0,Simplify(k*x),0); let s=r; s }
+function rec(n: integer) { if n<=0 { 0 } else { 1+rec(n-1) } }
+```
+
+**Decision.** Stop the broader migration. The strongest reason to
+reconsider is the cheap repeated transfer in the early trial and the
+ability to carry a read without changing the spelling needed for a
+match. This trial demonstrated only the former on that path. Neither
+design retired recovery logic. Review the small return repair separately,
+including early refolding, retention of caller names and the mixed case.
+Keep rule subjects separate from replacements and from ordinary formula
+operands. Reopen a structural trial when it can preserve a match and
+remove an existing recovery decision across two boundaries. No language
+change is required for this recommendation.

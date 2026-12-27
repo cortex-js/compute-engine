@@ -5,7 +5,8 @@ Decision for the Bug Review Board · 26 December 2026 · `232381758` ·
 
 **Keep draws at materialization. Give the numeric reader of an impure map
 the same source elements as the exact reader. Keep independent calls fresh.**
-Start with CE-5205. A general cache across a whole evaluation would work
+Commit `9300c6021` implements CE-5205 and CE-5195. The measurements below
+describe the preceding behavior. A general cache across a whole evaluation would work
 against CE-4883. Keep the handling of an undecided filter a separate
 decision. Neither decision needs to block the [console change](2026-12-26-collection-printing.md).
 
@@ -26,7 +27,7 @@ Evaluating the body of a sample generator again should.
 
 ## Two failures in opposite directions
 
-I ran the [CE-5205 program](../../issues/CE-5205.md) with a fresh engine
+I ran the [CE-5205 program](../../test/compute-engine/collections/ce-5205-numeric-map-draws.test.ts) with a fresh engine
 per row, JIT off and default precision. In the probe only, I supplied live
 draws 1/16, 2/16, … by replacing the engine instance's `_liveRandom`.
 Each callback contains exactly one draw. Let `L` be the host-assigned
@@ -113,7 +114,7 @@ while other sessions tested on this box.
   a way to preserve completed work without rerunning it. The CE-4873
   control (`ea0527b87`) with `t(k)` incrementing and returning `n` from
   zero, `sort(filter(1..3, k => t(k) > 1))`, returned [2,3] and `n = 3`.
-- **Precision of a pure source.** In [CE-5195](../../issues/CE-5195.md)
+- **Precision of a pure source.** In [CE-5195](../../test/compute-engine/collections/lazy-operator-eager-source.test.ts)
   the minimum test gave 1 exactly and 0 under `N` through `Take` or an
   identity `Map`. `Reverse` and an always-true `Filter` gave 1 in both.
   `Rest` removes the minimum and gave 0 in both. Reusing an exact sample

@@ -2,6 +2,9 @@
 
 26 December 2026 · Decision brief for the Bug Review Board · Snapshot `208da385c`
 
+See the [outcomes for all 17 groups](2026-12-27-family-dispositions.md)
+for the repairs, rejected trials and decisions after this snapshot.
+
 **Start with the seven cases in A1.** They give us a small experiment with a
 clear answer. Can we tell which names a delayed expression will read from
 the meaning of each operand and the scope where it was written? Three issues
@@ -180,7 +183,7 @@ and unresolved decisions. Do not implement in the investigation.
 ## Brief 2. What does printing observe? (F)
 
 Six commits in the window changed
-[machine-previews.ts](../../src/epsil/machine-previews.ts), including
+`machine-previews.ts` (since [removed](2026-12-26-collection-printing.md)), including
 CE-4855, CE-4857, CE-4861, CE-4863 and CE-4865. Five pool items cite
 CE-4861 alone. The interpreter can keep a lazy view and print its ends.
 The structured machine has an array for both a view and a full list.
@@ -289,10 +292,9 @@ requires the same repair.
   numerical divergence. Escalate to design only if those paths discard
   the same information.
 - **E2, implicit variables.** Compare which names are candidates in a
-  comprehension and a function. The [integral variables and bounds plan](2026-12-25-integral-variables-and-bounds.md)
-  already asks about writing inferred variables back and including
-  indefinite integrals. Keep those decisions with the user. Resolving a
-  variable once does not by itself settle the pole cases.
+  comprehension and a function. The rules for integral variables and
+  bounds have since moved to the [scoping model](../SCOPING-MODEL.md).
+  Resolving a variable once does not by itself settle the pole cases.
 - **G, simplification.** Four quotient cases cite CE-4571 (`b9f352ae0`).
   Compare the same operands through canonicalization, the arithmetic
   methods and simplification. Vary finite, infinite, missing, error and
