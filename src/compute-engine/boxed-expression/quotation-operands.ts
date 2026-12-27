@@ -6,7 +6,6 @@ import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
 import { isVariableRequest, quotationOperator } from './operand-evaluation.js';
 import {
   type FormulaHead,
-  formulaBoundNames,
   formulaNameRequest,
   formulaOrder,
   formulaSpecs,
@@ -150,12 +149,7 @@ export function* formulaReads(
   references: boolean
 ): Iterable<Expression> {
   const body = ops[start];
-  if (pending && body)
-    yield* activeReads(
-      [body],
-      0,
-      formulaBoundNames(head, start ? ops.slice(start) : ops)
-    );
+  if (pending && body) yield* activeReads([body], 0, true);
   if (
     pending &&
     isSymbol(body) &&
@@ -297,14 +291,14 @@ function replacementReads(
 function* activeReads(
   operands: readonly Expression[],
   start: number,
-  variables?: ReadonlySet<string>
+  inFormula = false
 ): Iterable<Expression> {
   for (let i = start; i < operands.length; i++) {
     const requests = quotationRequests(
       operands[i],
       'scan',
       undefined,
-      variables
+      inFormula
     );
     for (const request of requests) yield quotationArgument(request);
   }

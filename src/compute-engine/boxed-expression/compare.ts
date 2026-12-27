@@ -68,6 +68,11 @@ import {
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import { boundVariableBindings, sameBindingDef } from './binders.js';
+import {
+  declaredBinders,
+  ownIndexClauseAt,
+  type DeclaredBinders,
+} from './binding-sites.js';
 import { isTensorValue } from './tensor-view.js';
 import { mayBeMatrixPowerBase } from './matrix-operand.js';
 import { combineSameBasePowers } from './same-base-powers.js';
@@ -1097,7 +1102,7 @@ function sameOperandsOf(
   if (!walkActive) {
     walkActive = true;
     try {
-      return compareOperands(a, b, innerA, innerB, syntactic);
+      return compareOperands(a, b, boundA, boundB, innerA, innerB, syntactic);
     } finally {
       walkActive = false;
       walkVisits = 0;
@@ -1107,7 +1112,15 @@ function sameOperandsOf(
   walkVisits += 1;
   if (pairResults === undefined && walkVisits > MEMO_AFTER_VISITS)
     pairResults = new Map();
-  const result = compareOperands(a, b, innerA, innerB, syntactic);
+  const result = compareOperands(
+    a,
+    b,
+    boundA,
+    boundB,
+    innerA,
+    innerB,
+    syntactic
+  );
   if (
     pairResults !== undefined &&
     boundA === undefined &&
@@ -1126,6 +1139,8 @@ function sameOperandsOf(
 function compareOperands(
   a: Expression & { ops: ReadonlyArray<Expression> },
   b: Expression & { ops: ReadonlyArray<Expression> },
+  boundA: BinderMap | undefined,
+  boundB: BinderMap | undefined,
   innerA: BinderMap | undefined,
   innerB: BinderMap | undefined,
   syntactic: SameMode
@@ -1134,7 +1149,88 @@ function compareOperands(
   // as `Set(1, 2)`. `isUnorderedSet` is the test `hash` uses too.
   if (isUnorderedSet(a.operator, a.ops) && isUnorderedSet(b.operator, b.ops))
     return sameUnordered(a.ops, b.ops, innerA, innerB, syntactic);
-  return a.ops.every((op, i) => same(op, b.ops[i], innerA, innerB, syntactic));
+  // The body is in the scope of every index of the node, and most nodes bind
+  // no name that a binder around them binds.
+  if (!hidesOuterName(boundA, innerA) && !hidesOuterName(boundB, innerB))
+    return a.ops.every((x, i) => same(x, b.ops[i], innerA, innerB, syntactic));
+  // A clause is outside the scope of the index of a later clause, and its
+  // bounds are outside the scope of its own index. In `∫₀¹∫₀ˣ √x dx dx`, the
+  // bound `x` is the variable of the outer integral, so it is compared with
+  // what the binders around `a` and `b` bind.
+  const bindersA = declaredBinders(a, 'post');
+  const bindersB = declaredBinders(b, 'post');
+  return a.ops.every((x, i) => {
+    const y = b.ops[i];
+    // The point and the order of a `Series` are outside the scope of its
+    // variable.
+    const clauseA =
+      i >= (bindersA?.scopeEnd ?? Infinity)
+        ? boundA
+        : withOuterNames(innerA, boundA, laterNames(bindersA, i));
+    const clauseB =
+      i >= (bindersB?.scopeEnd ?? Infinity)
+        ? boundB
+        : withOuterNames(innerB, boundB, laterNames(bindersB, i));
+    const ownA = ownIndexClauseAt(a, i, bindersA);
+    const ownB = ownIndexClauseAt(b, i, bindersB);
+    if ((!ownA && !ownB) || !isFunction(x) || !isFunction(y))
+      return same(x, y, clauseA, clauseB, syntactic);
+    return (
+      x.operator === y.operator &&
+      x.nops === y.nops &&
+      (headsByName(syntactic) || sameCallHead(x, y, clauseA, clauseB)) &&
+      x.ops.every((op, j) =>
+        same(
+          op,
+          y.ops[j],
+          ownA?.outside(j)
+            ? withOuterNames(clauseA, boundA, ownA.names)
+            : clauseA,
+          ownB?.outside(j)
+            ? withOuterNames(clauseB, boundB, ownB.names)
+            : clauseB,
+          syntactic
+        )
+      )
+    );
+  });
+}
+
+/** Does a node bind a name that a binder around it binds? `outer` is what the
+ * binders around the node bind, and `inner` the same map with the names of the
+ * node (`extendBinders()`). */
+function hidesOuterName(
+  outer: BinderMap | undefined,
+  inner: BinderMap | undefined
+): boolean {
+  if (outer === undefined || outer === inner) return false;
+  for (const [name, def] of outer) if (inner?.get(name) !== def) return true;
+  return false;
+}
+
+/** The names of the node of `binders` that its operand `i` does not see: the
+ * indexes of the later clauses. */
+function laterNames(binders: DeclaredBinders | undefined, i: number): string[] {
+  if (binders === undefined || i < binders.firstClause) return [];
+  return [...binders.visibleFrom]
+    .filter(([, from]) => from > i)
+    .map(([name]) => name);
+}
+
+/** The map `inner` where each of the names `names` has its entry of `outer`. */
+function withOuterNames(
+  inner: BinderMap | undefined,
+  outer: BinderMap | undefined,
+  names: readonly string[]
+): BinderMap | undefined {
+  if (names.length === 0 || inner === undefined) return inner;
+  const result = new Map(inner);
+  for (const name of names) {
+    const entry = outer?.get(name);
+    if (entry === undefined) result.delete(name);
+    else result.set(name, entry);
+  }
+  return result;
 }
 
 /**

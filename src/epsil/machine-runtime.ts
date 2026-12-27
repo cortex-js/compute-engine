@@ -2,9 +2,7 @@ import { MachineSymbolic } from './machine-symbolic.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { serializeSymbol } from '../compute-engine/boxed-expression/ascii-math.js';
-import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
-import { MAX_SIZE_EAGER_COLLECTION } from '../compute-engine/collection-utils.js';
-import { MAX_REBUILD_VIEW_DEPTH } from '../compute-engine/library/collections.js';
+import { DISPLAY_MATERIALIZATION, PRINT_LIMIT } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
 import { machineRendering } from './machine-rendering.js';
 import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
@@ -31,8 +29,8 @@ import {
   orthogonalPolynomial,
   orthogonalPolynomialComplex,
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
-import type { Origin } from './machine-previews.js';
-import { machineText } from './machine-text.js';
+
+import { errorCode, isErrorCode, machineText, quoted } from './machine-text.js';
 import { quantityText } from './machine-unit-text.js';
 import {
   type UnitExpression,
@@ -441,15 +439,12 @@ function nominalText(
   );
 }
 
-/** The text of a value. `inView` tells that a lazy view holds the value.
- * `asKey` gives the text of a dictionary key (`keyText()`). */
-function text(x: unknown, inView = false, asKey = false): string {
-  const nested = (v: unknown) => nestedText(v, inView, asKey);
+/** Only console output abbreviates lists. Keep keys and string conversion separate. */
+function text(x: unknown, printing = false, asKey = false): string {
+  const nested = (v: unknown) => nestedText(v, printing, asKey);
   if (asKey) {
     const name = symbolName(x);
     if (name !== undefined) return name;
-    // An error inside a key has no text that names it.
-    if (x instanceof Error) throw x;
   }
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
@@ -458,6 +453,12 @@ function text(x: unknown, inView = false, asKey = false): string {
   if (x instanceof Quantity)
     return quantityText(text(x.value), x.unit, typeof x.value === 'number');
   if (x instanceof MachineCharacter) return x.value;
+  if (isError(x)) {
+    const operands = Array.isArray(x.cause) ? x.cause : [x.message];
+    return 'Error(' + operands.map(nested).join(', ') + ')';
+  }
+  if (isErrorCode(x))
+    return 'ErrorCode(' + [x.code, ...x.args].map(nested).join(', ') + ')';
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
     const magnitude = Math.abs(x.im);
@@ -470,6 +471,8 @@ function text(x: unknown, inView = false, asKey = false): string {
     return String(kind(x)) + '(' + x.map(nested).join(', ') + ')';
   if (isMutableArray(x)) return arrayText(x, nested);
   if (Array.isArray(x)) {
+    if (printing && list(x) && x.length > PRINT_LIMIT)
+      return '[' + x.slice(0, PRINT_LIMIT).map(nested).join(',') + ',...]';
     const values = x.map(nested);
     if (isSet(x)) return 'Set(' + values.join(', ') + ')';
     return isTuple(x)
@@ -486,9 +489,7 @@ function text(x: unknown, inView = false, asKey = false): string {
     if (!entries.length) return '{->}';
     return (
       '{' +
-      entries
-        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nested(v))
-        .join(', ') +
+      entries.map(([k, v]) => quoted(k) + ' -> ' + nested(v)).join(', ') +
       '}'
     );
   }
@@ -513,28 +514,30 @@ function symbolName(x: unknown): string | undefined {
  * not the Epsil text that `print` shows: a boolean is `True`, and most symbols
  * in a list or a tuple have quotes (`serializeSymbol()`). */
 function keyText(x: unknown): string {
-  return typeof x === 'string' ? x : preview(x, [], false, true);
+  if (typeof x === 'string') return x;
+  if (list(x) && ranges.has(x)) {
+    const [head, tail] = DISPLAY_MATERIALIZATION;
+    if (x.length > head + tail)
+      return '[' + x.slice(0, head).join(',') + ',...,' + x.slice(-tail).join(',') + ']';
+  }
+  return text(x, false, true);
 }
 
-function nestedText(x: unknown, inView: boolean, asKey = false): string {
+function nestedText(x: unknown, printing: boolean, asKey = false): string {
   x = plain(x);
-  if (typeof x === 'string') return JSON.stringify(x);
+  if (typeof x === 'string') return quoted(x);
   if (asKey) {
     const name = symbolName(x);
     if (name !== undefined) return serializeSymbol(name);
   }
   const bounds = Array.isArray(x) && ranges.get(x);
-  if (!bounds) return text(x, inView, asKey);
-  if (inView) return preview(x, [true]);
+  if (printing || !bounds) return text(x, printing, asKey);
   const [start, end, step] = bounds;
   if (step !== 1) return 'Range(' + bounds.map((v) => text(v)).join(', ') + ')';
   return text(start) + '..' + (end < 0 ? '(' + text(end) + ')' : text(end));
 }
 
-// The arrays that are ranges in the interpreter, with the two bounds and the
-// step that the program gives. The text of a list, a tuple or a record that
-// holds a range shows `1..11`. A lazy view computes the elements of a range
-// that it holds.
+// A range keeps its spelling inside a string or a dictionary key.
 const ranges = new WeakMap<unknown[], readonly number[]>();
 
 /** The array of a range, recorded as a range. */
@@ -546,119 +549,10 @@ function rangeOf(...args: number[]): unknown[] {
   return xs;
 }
 
-// The arrays that are lazy views in the interpreter because their source is
-// long, or because the operator always gives a view and another branch of the
-// program gives a list. `rebuilds` is the number of nested rebuilds (`insert`,
-// `deleteAt`, `replaceAt`) at the start of the view. A view that keeps the name
-// of a variable with a list is `named`: an assignment makes it a list.
-const longViews = new WeakMap<
-  unknown[],
-  { rebuilds: number; named: boolean }
->();
-
-/** Record that an array is a long view when an operator maps over more
- * elements than the interpreter computes at once. */
-function longCells(x: unknown, named: boolean): unknown {
-  if (list(x) && x.length > MAX_SIZE_EAGER_COLLECTION)
-    longViews.set(x, { rebuilds: 0, named });
-  return x;
-}
-
-/** Record that an array is a lazy view of any length. */
-function lazyView(x: unknown, named: boolean): unknown {
-  if (list(x)) longViews.set(x, { rebuilds: 0, named });
-  return x;
-}
-
-/** Whether a sum keeps the name of a variable that is one of its terms, when
- * the types of the terms `xs` are not known (`NameTest`). */
-function keepsName(test: 'view' | 'sum', ...xs: unknown[]): boolean {
-  if (test === 'sum' && !xs.some(isTuple)) return xs.some(list);
-  return xs.some((x) => list(x) && longViews.get(x)?.named);
-}
-
-/** The lengths of a list of numbers, or of rows of equal lengths, that the
- * interpreter holds in memory. A number has none. */
-function lengths(x: unknown): number[] | undefined {
-  if (typeof x === 'number' || x instanceof Complex) return [];
-  if (!list(x) || longViews.has(x) || ranges.has(x)) return;
-  const first = x.length ? lengths(x[0]) : [];
-  if (!first) return;
-  for (let i = 1; i < x.length; i++) {
-    const row = lengths(x[i]);
-    if (row?.length !== first.length || row.some((n, k) => n !== first[k]))
-      return;
-  }
-  return [x.length, ...first];
-}
-
-/** Whether the interpreter computes the sum of two values at once: a number
- * and a list of numbers, or two lists with the same lengths. */
-function addsAtOnce(x: unknown, y: unknown): boolean {
-  const [a, b] = [lengths(x), lengths(y)];
-  if (!a || !b) return false;
-  if (!a.length || !b.length) return a.length + b.length <= 1;
-  return a.length === b.length && a.every((n, i) => n === b[i]);
-}
-
-/** The array of a value that the interpreter keeps as a list. A copy, because
- * another name can hold the same array as a view. */
-function listed(x: unknown): unknown {
-  return list(x) && longViews.has(x) ? x.slice() : x;
-}
-
-/** The array that a variable holds after an assignment. */
-function stored(x: unknown): unknown {
-  return list(x) && longViews.get(x)?.named ? x.slice() : x;
-}
-
-// The nested views of a list that a function prints (`planPreviews()`). Only
-// the copy that the call passes has an entry. The entry is null when the program
-// does not know whether the list is a view.
-const viewLevels = new WeakMap<unknown[], readonly boolean[] | null>();
-
-function markViews(x: unknown, levels: readonly boolean[] | null): unknown {
-  if (!list(x) || (levels?.length === 0 && !viewLevels.has(x))) return x;
-  const copy = x.slice();
-  if (levels?.length !== 0) viewLevels.set(copy, levels);
-  const view = longViews.get(x);
-  if (view) longViews.set(copy, view);
-  const bounds = ranges.get(x);
-  if (bounds) ranges.set(copy, bounds);
-  return copy;
-}
-
-/** The text of a value whose outer lists are lazy views in the interpreter,
- * which shows the two ends of a long view. A level that is false is a view
- * only when `longViews` or `ranges` holds the array. With no levels, the list
- * can be a view, so the ranges that it holds show their elements. */
-function preview(
-  x: unknown,
-  levels: readonly boolean[] | null | undefined = Array.isArray(x)
-    ? viewLevels.get(x)
-    : [],
-  inView = levels === null,
-  asKey = false
-): string {
-  if (!list(x)) return text(x, inView, asKey);
-  const [always, ...inner] = levels ?? [];
-  const isLong = always === false && longViews.has(x);
-  if (!always && !isLong && !ranges.has(x)) return text(x, inView, asKey);
-  const [head, tail] = DISPLAY_MATERIALIZATION;
-  const cells = (xs: unknown[]) =>
-    xs.map((v) =>
-      inner.length && list(v)
-        ? preview(v, inner, true, asKey)
-        : nestedText(v, true, asKey)
-    );
-  const shown =
-    x.length > head + tail
-      ? [...cells(x.slice(0, head)), '...', ...cells(x.slice(-tail))]
-      : cells(x);
-  return '[' + shown.join(',') + ']';
-}
-
 function concatenate(x: unknown, y: unknown): unknown {
+  // An element that is an error is the result for that element.
+  if (isError(x)) return x;
+  if (isError(y)) return y;
   if (list(x) || list(y)) return thread(concatenate, x, y);
   return joinText([text(x), text(y)]);
 }
@@ -987,56 +881,12 @@ export function machineRuntime(
           );
     return typeof xs === 'string' ? rows.map(joinText) : rows;
   }
-  /** Call `fn`, and record that its result is a long view. */
-  function viewOf(
-    origin: Exclude<Origin, 'cells' | 'added' | 'lazy'>,
-    named: boolean,
-    fn: (...args: unknown[]) => unknown,
-    ...args: unknown[]
-  ) {
-    const result = fn(...args);
-    if (!list(result)) return result;
-    const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
-    named ||= views.some((v) => v?.named);
-    if (origin === 'named') return longCells(result, named);
-    if (origin === 'mapped' || origin === 'numbers' || origin === 'parts') {
-      // `r[1] + 1` is a view when `r[1]` is a range.
-      const onRange =
-        origin !== 'parts' && args.some((x) => list(x) && ranges.has(x));
-      const hasRows =
-        origin === 'numbers' && result.some((x) => list(x) || isTuple(x));
-      if (onRange || hasRows || views.some((v) => v))
-        if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
-        else longCells(result, named);
-      return result;
-    }
-    const [source, index] = args as [string | unknown[], unknown];
-    if (elements(source).length <= MAX_SIZE_EAGER_COLLECTION) return result;
-    // The interpreter computes a list when several positions change at once,
-    // and when the source already has the maximum number of nested rebuilds.
-    const rebuilds = origin === 'windows' ? 0 : (views[0]?.rebuilds ?? 0) + 1;
-    if (
-      origin === 'windows' ||
-      (typeof index === 'number' && rebuilds <= MAX_REBUILD_VIEW_DEPTH)
-    )
-      longViews.set(result, { rebuilds, named });
-    return result;
-  }
+
   const add = (x: unknown, y: unknown) =>
     isQuantity(x) && isQuantity(y)
       ? total([x, y], [false, false])
       : math.Add(x, y);
-  /** The value of `x` after `x += y`, recorded when it is a long view.
-   * `isView` tells that an operand is always a view. */
-  function addTo(isView: boolean, x: unknown, y: unknown) {
-    const result = add(x, y);
-    if (!list(result) || result.length <= MAX_SIZE_EAGER_COLLECTION)
-      return result;
-    // The assignment lists a view that keeps the name of a variable.
-    const isNamed = [x, y].some((v) => list(v) && longViews.get(v)?.named);
-    if (!isNamed && (isView || !addsAtOnce(x, y))) longCells(result, false);
-    return result;
-  }
+
   type ResidueTerms = [x: unknown, y: unknown, z: unknown, m: unknown];
   /** `(x * y + z) % m`, exact for integers when `m` is a power of 2. */
   function residue(...[x, y, z, m]: ResidueTerms): unknown {
@@ -1185,7 +1035,7 @@ export function machineRuntime(
     },
     NotElement: (x: unknown, xs: unknown[] | string) =>
       !member(elements(xs), x),
-    ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
+    ErrorCode: errorCode,
     Mean(...args: unknown[]) {
       if (args.length === 1 && args[0] instanceof MachineDistribution)
         return args[0].mean();
@@ -1289,7 +1139,10 @@ export function machineRuntime(
       if (missing(x)) throw new TypeError('Expected a present value.');
       return x;
     },
-    RuntimeError: (message: string) => new Error(message),
+    RuntimeError: (code: string | ReturnType<typeof errorCode>) =>
+      isErrorCode(code)
+        ? new Error(text(code), { cause: [code] })
+        : new Error(code),
     NumberFrom(s: string, base?: string | number) {
       try {
         return machineText.NumberFrom(s, base);
@@ -1311,16 +1164,7 @@ export function machineRuntime(
     firstError,
     noError,
     residue,
-    residueView(named: boolean, kept: boolean, ...terms: ResidueTerms) {
-      const result = residue(...terms);
-      const isView = (x: unknown) =>
-        list(x) && (longViews.has(x) || ranges.has(x));
-      const hasName = terms.some((x) => list(x) && longViews.get(x)?.named);
-      return longCells(
-        result,
-        named || hasName || (kept && terms.slice(0, 3).some(isView))
-      );
-    },
+
     items(x: unknown[]) {
       if (Array.isArray(x)) return x;
       if (typeof x === 'string') return characters(x);
@@ -1336,7 +1180,8 @@ export function machineRuntime(
         ? machineLists.Length(x)
         : Object.keys(x).length,
     At(root: unknown[], ...ix: number[]) {
-      const key = plain(ix[0]);
+      const first = plain(ix[0]);
+      const key: unknown = Array.isArray(first) ? first.map(plain) : first;
       if (typeof key === 'function' && 'descending' in key) return key(root);
       if (Array.isArray(root) && typeof key === 'string')
         return root.map((x) =>
@@ -1485,17 +1330,9 @@ export function machineRuntime(
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, add(old, rhs()));
     },
-    addTo,
-    longCells,
-    lazyView,
-    keepsName,
-    viewOf,
-    listed,
-    stored,
-    markViews,
-    preview,
+
     rangeOf,
-    line: (...args: unknown[]) => args.map((x) => preview(x, [])).join(' '),
+    line: (...args: unknown[]) => args.map((x) => text(x, true)).join(' '),
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
     // Apply a verified tree of scalar kernels. No boxed operations.
     substitute(x: unknown, ...args: number[]) {
@@ -1551,6 +1388,7 @@ export function machineRuntime(
       typeof x === 'object' &&
       x !== null &&
       !(mutable in x) &&
+      !isErrorCode(x) &&
       (Object.getPrototypeOf(x) === null ||
         Object.getPrototypeOf(x) === Object.prototype),
     IsTrue: (x: unknown) => x === true,
@@ -1572,8 +1410,9 @@ export function machineRuntime(
       for (const item of typeof xs === 'string'
         ? machineText.Characters(xs)
         : xs) {
-        // An element that is an error is the value of the call.
-        if (item instanceof Error) return item;
+        // An error that is an element, or is in one, is the value of the call.
+        const error = errorIn(item);
+        if (error) return error;
         const key = keyText(item);
         counts[key] = (counts[key] ?? 0) + 1;
       }

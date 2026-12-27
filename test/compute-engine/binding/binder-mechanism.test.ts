@@ -940,7 +940,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       ).toEqual([
         'Integrate',
         ['Function', ['Block', ['Multiply', 'x', 'y']], 'x'],
-        ['Limits', 'Nothing', 0, 1],
+        ['Limits', 'x', 0, 1],
       ]);
       expect(
         ce.box([
@@ -952,8 +952,8 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       ).toEqual([
         'Integrate',
         ['Function', ['Block', ['Multiply', 'x', 'y']], 'x', 'y'],
-        ['Limits', 'Nothing', 0, 1],
-        ['Limits', 'Nothing', 0, 2],
+        ['Limits', 'x', 0, 1],
+        ['Limits', 'y', 0, 2],
       ]);
     });
 

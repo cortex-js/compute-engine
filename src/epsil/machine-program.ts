@@ -13,7 +13,6 @@ import {
 import { integerLiteral } from './machine-kernels.js';
 import { parameterName, valueOperands } from './machine-errors.js';
 import { initializer } from './machine-facts.js';
-import type { NameTest, Origin } from './machine-previews.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
@@ -39,6 +38,7 @@ import {
   prepareSolverCall,
   type prepareMachineSolver,
 } from './machine-solver.js';
+import { plainResult } from './machine-lists.js';
 import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
@@ -108,11 +108,10 @@ export function lowerMachineProgram(
   const id = (node: Node) => symbol(node) || fail(node);
   // The text of an array shows the type of its cells, which the interpreter
   // reads from the static type of the call of `arrayFrom`.
-  const writesText =
-    plan.logSites.size > 0 ||
-    [...plan.calls.values()].some(({ name }) =>
-      ['String', 'Counts', 'GroupBy'].includes(name)
-    );
+  const needsRangeText = [...plan.calls.values()].some(({ name }) =>
+    ['String', 'Counts', 'GroupBy'].includes(name)
+  );
+  const writesText = plan.logSites.size > 0 || needsRangeText;
   const unknownCells = (node: Node) =>
     writesText &&
     fail(
@@ -128,10 +127,14 @@ export function lowerMachineProgram(
     formulas.rewrite &&
     rewriteEmitter(formulas.rewrite, plan.kernels, relations);
   if (rewrite && (host || names.length)) fail(statements[0]);
-  const core =
-    host || rewrite
-      ? undefined
-      : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
+  const core = host
+    ? undefined
+    : prepareCoreCalls(
+        plan.kernels,
+        engine,
+        materialized?.equations,
+        rewrite ? formulas.outputs : undefined
+      );
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
@@ -401,11 +404,7 @@ export function lowerMachineProgram(
       ? received.map((x) => guard(x, 'return ')).join('')
       : '';
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
-    const slice =
-      !rewrite &&
-      operator(value) === 'Block' &&
-      !words?.parents.has(value) &&
-      numericalSlice(engine, plan, value, local, host, selection);
+    const slice = operator(value) === 'Block' && numerical(value, local);
     const code = slice
       ? 'return ' + slice + ';'
       : operator(value) === 'Block'
@@ -425,24 +424,13 @@ export function lowerMachineProgram(
     return 'function ' + name + '(' + args.join(',') + '){' + scoped + '}';
   }
 
-  // A scalar relation can still have exact or symbolic operands in a
-  // quotation program. Only bypass Core for known machine operands.
-  function nativeRelation(n: Node) {
-    return (
-      sites.scalar.has(n) &&
-      (!rewrite ||
-        operands(n).every(
-          (x) => machineValue(x) !== null || plan.kernels.op(x) === 'Length'
-        ))
-    );
-  }
   function concreteTruth(x: Node) {
     const op = plan.kernels.op(x);
     return (
       op === 'IsTrue' ||
       op === 'IsMissing' ||
       op === 'IsError' ||
-      nativeRelation(x) ||
+      (formulas.rewrite?.comparison(x) ?? sites.scalar.has(x)) ||
       symbol(x) === 'True' ||
       symbol(x) === 'False'
     );
@@ -750,67 +738,17 @@ export function lowerMachineProgram(
       : plan.errors.tested(node).filter((x) => !isUnbounded(node, x, env));
     return tested.length
       ? testedCall(node, env, valueOperands(node), tested, () =>
-          viewed(node, env, selector)
+          value(node, env, selector)
         )
-      : viewed(node, env, selector);
+      : value(node, env, selector);
   }
 
-  function viewed(node: Node, env: Scope, selector: boolean): string {
-    let code = value(node, env, selector);
-    const view = plan.previews.origins.get(node);
-    if (view && recordsValue(view.origin)) {
-      const record = view.origin === 'lazy' ? 'R.lazyView(' : 'R.longCells(';
-      code = record + code + ',' + named(view.named, env) + ')';
-    }
-    const list = plan.previews.lists.get(node);
-    return list ? 'R.' + list + '(' + code + ')' : code;
-  }
-
-  /** Whether the value alone decides that it is a view. For the other origins,
-   * `R.viewOf` also reads the operands. */
-  function recordsValue(origin: Origin): boolean {
-    return origin === 'cells' || origin === 'lazy';
-  }
-
-  /** Whether a long view keeps the name of a variable that holds a list. */
-  function named(tests: boolean | readonly NameTest[], env: Scope): string {
-    if (typeof tests === 'boolean') return String(tests);
-    return tests
-      .map(({ names, test }) => {
-        const values = names.map((x) => expr(x, env)).join(',');
-        return test === 'list'
-          ? 'R.isList(' + values + ')'
-          : 'R.keepsName(' + quote(test) + ',' + values + ')';
-      })
-      .join('||');
+  function numerical(node: Node, env: Scope) {
+    if (operator(node) && !words?.parents.has(node))
+      return numericalSlice(engine, plan, node, env, host, selection);
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
-    if (rewrite && formulas.rewrite) {
-      const held = formulas.rewrite.syntax;
-      const [a] = operands(node);
-      if (plan.kernels.op(node) === 'Head' && held.has(plan.kernels.id(a)))
-        return env.get(plan.kernels.id(a)) + '.head()';
-      if (
-        operator(node) === 'List' &&
-        operands(node).length === 1 &&
-        plan.kernels.op(a) === 'Tail'
-      ) {
-        const [target] = operands(a);
-        if (held.has(plan.kernels.id(target)))
-          return env.get(plan.kernels.id(target)) + '.tail()';
-      }
-      if (symbol(node) && held.has(plan.kernels.id(node)))
-        return env.get(plan.kernels.id(node)) + '.read()';
-    }
-    const rewritten = nativeRelation(node)
-      ? undefined
-      : rewrite?.emit(node, (x) => expr(x, env), false, env);
-    if (rewritten !== undefined) {
-      if (operator(node))
-        selection?.record(node, 'injected-core', { name: operator(node) });
-      return rewritten;
-    }
     const operation = materialized?.operation(node);
     if (operation) {
       const provider = 'R.sym';
@@ -838,20 +776,6 @@ export function lowerMachineProgram(
           read(operation.rhs) +
           ')'
         );
-      if (operation.kind === 'rule' || operation.kind === 'replace') {
-        const args = operands(node);
-        if (operation.kind === 'rule' && operation.quoted)
-          return provider + '.pattern(' + JSON.stringify(node) + ')';
-        const first =
-          operator(args[0]) === 'Evaluate' ? operands(args[0])[0] : args[0];
-        const fn =
-          operation.kind === 'rule'
-            ? '.rule('
-            : '.replace(' + operation.closed + ',';
-        return (
-          provider + fn + [first, ...args.slice(1)].map(read).join(',') + ')'
-        );
-      }
       if (operation.kind === 'structure') {
         const args = operands(node);
         if (head === 'Same') {
@@ -902,15 +826,22 @@ export function lowerMachineProgram(
         ')';
       return operation.number ? 'R.sym.native(' + code + ')' : code;
     }
-    const vector = core?.vectors.get(node);
-    if (vector) {
+    const prepared = core?.values.get(node);
+    if (prepared !== undefined) {
       selection?.record(node, 'prepared-core');
-      return JSON.stringify(vector);
+      return typeof prepared === 'number'
+        ? String(prepared)
+        : JSON.stringify(prepared);
     }
-    const constant = core?.constants.get(node);
-    if (constant !== undefined) {
-      selection?.record(node, 'prepared-core');
-      return String(constant);
+    // In a syntax context try a slice before Core consumes its arithmetic.
+    if (rewrite) {
+      const local = rewrite.readHeld(node, env) ?? numerical(node, env);
+      if (local) return local;
+      const code = rewrite.emit(node, (x) => expr(x, env), false, env);
+      if (code !== undefined) {
+        if (operator(node)) selection?.record(node, 'injected-core');
+        return code;
+      }
     }
     const equation = core?.sites.get(node);
     if (equation) {
@@ -1004,11 +935,10 @@ export function lowerMachineProgram(
         ? 'R.strict(' + code + ')'
         : code;
     }
-    const slice =
-      !rewrite &&
-      !words?.parents.has(node) &&
-      numericalSlice(engine, plan, node, env, host, selection);
-    if (slice) return slice;
+    if (!rewrite) {
+      const slice = numerical(node, env);
+      if (slice) return slice;
+    }
     const args = operands(node);
     const [a, b, c] = args;
     const read = (n: Node) => expr(n, env);
@@ -1016,9 +946,7 @@ export function lowerMachineProgram(
       const derivative = analytic.pairs.get(x);
       if (derivative)
         return '[' + read(x) + ',derivatives[' + derivative.index + ']]';
-      const views = plan.previews.marks.get(x);
-      if (views !== undefined)
-        return 'R.markViews(' + read(x) + ',' + JSON.stringify(views) + ')';
+
       return operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
     };
     if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function') {
@@ -1052,9 +980,16 @@ export function lowerMachineProgram(
         return env.get(key(node, head)) + '(' + held.join(',') + ')';
       }
       const given = actual.map(argument).join(',');
-      return call(node, env, env.get(key(node, head))!, given);
+      return env.get(key(node, head))! + '(' + given + ')';
     }
     switch (head) {
+      case 'Range':
+        // A bounded stream consumer emits its own source. Reaching this
+        // branch means we would allocate the entire range before printing.
+        if (args.some((x) => Math.abs(machineValue(x) ?? 0) === Infinity))
+          return fail(node, 'Expected a finite range. Use take to select a prefix.');
+        if (needsRangeText) return 'R.rangeOf(' + args.map(read).join(',') + ')';
+        break;
       case 'Take':
       case 'TakeWhile':
       case 'First': {
@@ -1373,14 +1308,7 @@ export function lowerMachineProgram(
         const offset = low.offset === undefined ? '0' : read(low.offset);
         const modulus = low.width ? 2 ** low.width : read(b);
         const terms = [...factors, offset, modulus].join(',');
-        const view = plan.previews.origins.get(node);
-        if (!low.width && view?.origin === 'named') {
-          // The record of the first operand is not made. When a term is a view,
-          // the result keeps the names that this operand keeps.
-          const kept = plan.previews.origins.get(a)?.named ?? false;
-          const names = named(view.named, env) + ',' + named(kept, env);
-          return 'R.residueView(' + names + ',' + terms + ')';
-        }
+
         const reduced = 'R.residue(' + terms + ')';
         if (!low.width) return reduced;
         return (
@@ -1483,10 +1411,7 @@ export function lowerMachineProgram(
           selection?.record(node, 'helper', { helper: 'pipe', name: route });
           const stage = route === 'Sort' ? operands(b)[0] : b;
           const values = read(a) + ',' + read(stage);
-          const view = plan.previews.origins.get(node);
-          return view && !recordsValue(view.origin)
-            ? call(node, env, `(x,f)=>R.pipe(${quote(route)},x,f)`, values)
-            : 'R.pipe(' + quote(route) + ',' + values + ')';
+          return 'R.pipe(' + quote(route) + ',' + values + ')';
         }
         const cycle = plan.cycles.get(node);
         if (cycle) return 'R.cyclePrefix(' + cycle.map(read).join(',') + ')';
@@ -1563,7 +1488,7 @@ export function lowerMachineProgram(
             );
           const callee = env.get(key(b, operator(b)));
           const complete = () =>
-            call(node, env, callee!, all.map(argument).join(','));
+            callee! + '(' + all.map(argument).join(',') + ')';
           const tested = all.filter(
             (x) =>
               !computed.has(x) &&
@@ -1579,7 +1504,7 @@ export function lowerMachineProgram(
             (operator(x) === 'Spread' && symbol(operands(x)[0]) === '_')
         )
           ? expr(b, local)
-          : call(node, env, '(' + read(b) + ')', input);
+          : '(' + read(b) + ')(' + input + ')';
         return '((' + input + ')=>' + stage + ')(' + read(a) + ')';
       }
       case 'WithRandomSeed':
@@ -1593,22 +1518,7 @@ export function lowerMachineProgram(
             ? host.id(node, 'print')
             : (plan.logSites.get(node) ?? fail(node))) +
           ',R.line(' +
-          args
-            .map((x) => {
-              const views = plan.previews.arguments.get(x);
-              const value = read(x);
-              if (views === undefined) return value;
-              if (views === 'unknown')
-                return fail(
-                  x,
-                  'Cannot tell whether `print` shows every element of this ' +
-                    'list. Print `listFrom(…)` to show them all.'
-                );
-              const levels =
-                views === 'marked' ? '' : ',' + JSON.stringify(views);
-              return 'R.preview(' + value + levels + ')';
-            })
-            .join(',') +
+          args.map(read).join(',') +
           ')),null)'
         );
     }
@@ -1681,7 +1591,7 @@ export function lowerMachineProgram(
       // and ordered comparisons. Each operand is evaluated exactly once.
       return (
         '((r,l)=>' +
-        call(node, env, callee, 'l,r') +
+        callee + '(l,r)' +
         ')(' +
         read(b) +
         ',' +
@@ -1710,7 +1620,7 @@ export function lowerMachineProgram(
         '])'
       );
     }
-    return call(node, env, callee, args.map(argument).join(','));
+    return callee + '(' + args.map(argument).join(',') + ')';
   }
 
   const holdsTemperature = (unit: UnitExpression) =>
@@ -1836,7 +1746,7 @@ export function lowerMachineProgram(
       const order = args.map((_, i) => i);
       if (sites.evaluation.get(n) === 'reverse') order.reverse();
       for (const i of order) code[i] = visit(args[i], signs[i]);
-      return call(n, env, resolve(n, operator(n), env), code.join(','));
+      return resolve(n, operator(n), env) + '(' + code.join(',') + ')';
     }
     const code = visit(node, false);
     const names = terms.join(',');
@@ -1844,16 +1754,6 @@ export function lowerMachineProgram(
       ? `R.factors([${names}])`
       : `R.temperatures([${names}],${JSON.stringify(negated)})`;
     return `((${names})=>${together}??${code})(${values.join(',')})`;
-  }
-
-  /** A call that can record that its result is a range or a long lazy view in
-   * the interpreter (`planPreviews()`). */
-  function call(node: Node, env: Scope, callee: string, args: string): string {
-    if (plan.previews.recordsRange(node)) return 'R.rangeOf(' + args + ')';
-    const view = plan.previews.origins.get(node);
-    if (!view || recordsValue(view.origin)) return callee + '(' + args + ')';
-    const first = [quote(view.origin), named(view.named, env), callee];
-    return 'R.viewOf(' + first.join(',') + ',' + args + ')';
   }
 
   // An error value ends the body of a function. A statement of the program
@@ -2007,12 +1907,7 @@ export function lowerMachineProgram(
               `if(${cell})R.store(...${cell},${value});else ` +
               pattern(root, env, false) +
               '=' +
-              call(
-                target,
-                env,
-                'R.store',
-                [read(root), ...indices, value].join(',')
-              ) +
+              'R.store(' + [read(root), ...indices, value].join(',') + ')' +
               ';';
           };
           const write = resolve(a);
@@ -2082,7 +1977,7 @@ export function lowerMachineProgram(
             `${rhs}=${read(operands(b).at(-1)!)};`;
           const name = pattern(a, env, false);
           const list = [...names, rhs].join(',');
-          const changed = call(b, env, 'R.store', list);
+          const changed = 'R.store(' + list + ')';
           const write =
             `{if(${cell})R.store(...${cell},${rhs});else ${name}=${changed};` +
             (host?.writes && !mayFail ? written(name) + ';' : '') +
@@ -2131,7 +2026,7 @@ export function lowerMachineProgram(
           );
         }
         const rhs = store
-          ? call(b, env, 'R.store', operands(b).map(read).join(','))
+          ? 'R.store(' + operands(b).map(read).join(',') + ')'
           : read(b);
         if (mayFail) {
           const checked = fresh();
@@ -2163,11 +2058,7 @@ export function lowerMachineProgram(
           }
           const name = pattern(root, env, false);
           const update = (list: string, positions: string, rhs: string) => {
-            if (!plan.previews.origins.has(node))
-              return `${name}=R.increment(${list},[${positions}],${rhs});`;
-            const [xs, ix] = [fresh(), fresh()];
-            const callee = `(${xs},...${ix})=>R.increment(${xs},${ix},${rhs})`;
-            return `${name}=${call(node, env, callee, list + ',' + positions)};`;
+            return `${name}=R.increment(${list},[${positions}],${rhs});`;
           };
           const cells = indices.map(read).join(',');
           const added = `()=>${read(b)}`;
@@ -2184,8 +2075,7 @@ export function lowerMachineProgram(
         }
         helper(node, 'Add');
         const name = pattern(a, env, false);
-        const view = plan.previews.origins.get(node);
-        const callee = view ? `R.addTo(${view.origin === 'cells'},` : 'R.Add(';
+        const callee = 'R.Add(';
         return (
           prefix +
           written(name + '=' + callee + name + ',' + read(b) + ')') +
@@ -2354,7 +2244,9 @@ export function lowerMachineProgram(
   const code =
     prelude.join('\n') +
     '\n' +
-    (rewrite || symbolic ? 'return R.exit((()=>{' + body + '})());' : body);
+    (rewrite || symbolic || distinguishCharacters
+      ? 'return R.exit((()=>{' + body + '})());'
+      : body);
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
     ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
@@ -2387,7 +2279,10 @@ export function lowerMachineProgram(
       return {
         scalars,
         sym,
-        exit: (x: unknown) => (sym ? sym.exit(x) : x),
+        exit(x: unknown) {
+          const result = sym ? sym.exit(x) : x;
+          return distinguishCharacters ? plainResult(result) : result;
+        },
         equations: core?.calls,
         services,
         ...runtime,

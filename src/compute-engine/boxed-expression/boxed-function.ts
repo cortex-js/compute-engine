@@ -21,6 +21,7 @@ import {
   type OperandRecord,
   recordOperands,
 } from './operand-record.js';
+import { storedValue } from './stored-value-hook.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
@@ -282,6 +283,13 @@ import {
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
   lazyBroadcastMapIfNeeded,
+  approximatedElements,
+  givesExactElements,
+  hasCallback,
+  recordExactElements,
+  recordExactRead,
+  isViewWithoutCallback,
+  withExactElements,
   lazyMapNumericApproximation,
   zip,
   zipBroadcast,
@@ -432,13 +440,18 @@ import {
   callCellsShape,
   hasCellsOfUnknownRank,
   hasRowsWithoutValue,
+  isMatrixProductWithoutElements,
   mayBeRow,
   rankWaitsForSymbol,
 } from './call-cells.js';
 import {
   candidateShape,
   isCollectionOfNumericRows,
+  holdsCollectionWithoutElements,
+  isCollectionWithoutElements,
+  mayHoldListElements,
   isMatrixProductOfValues,
+  lazyCollectionRank,
   rankFromRowTypes,
   lazyMatrixAsList,
   listOfLazyRowsRank,
@@ -559,6 +572,8 @@ import {
   _BoxedExpression,
   blockOuterAssignTargets,
   DISPLAY_MATERIALIZATION,
+  isDisplayMaterialization,
+  PRINT_MATERIALIZATION,
   hasSymbolOrOperator,
 } from './abstract-boxed-expression.js';
 import { DEFAULT_COMPLEXITY, sortOperands } from './order.js';
@@ -608,6 +623,7 @@ import {
   isBoundWithFailedCells,
   isCollectionHead,
   isErrorFramedByNode,
+  markErrorFramedByNode,
   isInvalidNonCollection,
   isIterableWithFailedCells,
   potentialErrorValue,
@@ -650,6 +666,7 @@ import {
   mergeObjectDeps,
   objectDepsValid,
   objectReadCount,
+  takeBackObjectReads,
   engineHasObjects,
   stampObjectDepsAtEnd,
   type ObjectDeps,
@@ -11197,22 +11214,36 @@ export class BoxedFunction
         ).evaluate(options);
 
       // 2/ Broadcast if applicable
-      const broadcasts = this._broadcastsOperands(def);
-      if (typeof broadcasts !== 'boolean') return broadcasts;
-      if (broadcasts) {
-        // Broadcast ruling (2026-07-24): operands lifted into every cell are
-        // evaluated ONCE. The rest of the step is in `_broadcastStep()`.
-        // An operand that is not a `value` (a `held` operand) is not
-        // evaluated (`operandRoles()`).
-        const roles = def.operandRoles(this._ops!);
-        const bops = evaluateBroadcastLiftsOnce(
+      // Broadcast ruling (2026-07-24): operands lifted into every cell are
+      // evaluated ONCE. The rest of the step is in `_broadcastStep()`.
+      // An operand that is not a `value` (a `held` operand) is not
+      // evaluated (`operandRoles()`).
+      const evaluatedOnce = (
+        views?: ReadonlySet<Expression>
+      ): ReadonlyArray<Expression> =>
+        evaluateBroadcastLiftsOnce(
           this._ops!,
           options,
           this.operator,
-          roles,
+          def.operandRoles(this._ops!),
           isBroadcastParticipant,
-          this._evaluatesExponentExactly(options)
+          // The test reads whether the exponent is finite.
+          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          views
         );
+      // A view over the call of a function with an effect is evaluated before
+      // any question about it (its finiteness, its count), because each one
+      // would call the function again.
+      const views = this._viewsOverImpureSource(def);
+      const settledOps = views && evaluatedOnce(views);
+      const settled = settledOps && this._withSettledViews(settledOps);
+      const broadcasts = (settled ?? this)._broadcastsOperands(def);
+      if (typeof broadcasts !== 'boolean') return broadcasts;
+      if (!broadcasts && settled !== undefined)
+        return this._framedBySettled(settled.evaluate(options));
+      if (broadcasts) {
+        const roles = def.operandRoles(this._ops!);
+        const bops = settledOps ?? evaluatedOnce();
         const step = this._broadcastStep(def, bops, roles, options);
         if (!('rows' in step)) return finishAnswer(step, options);
         return (
@@ -11417,6 +11448,7 @@ export class BoxedFunction
         return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
+      if (numericApproximation) tail = withExactSelections(this, tail);
       if (record?.isNeeded)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
@@ -11612,6 +11644,48 @@ export class BoxedFunction
   }
 
   /**
+   * The operands of this node that are lazy views over a source with an effect
+   * (`hasImpureHeldEagerSource()`: `Map(f, g())` where `g` assigns a variable,
+   * `Range(1, g())`), when this operator maps over its operands, or `undefined`
+   * when there is none. A user function is not concerned: its call evaluates
+   * its arguments. Evaluates nothing.
+   */
+  private _viewsOverImpureSource(
+    def: BoxedOperatorDefinition
+  ): ReadonlySet<Expression> | undefined {
+    // The operator is tested first: an operand of another operator can be one
+    // that its handler skips, and is not examined.
+    if (
+      this.isPure === true ||
+      !mapsSuppliedOperands(this, def, this._ops) ||
+      isUserFunctionDef(def) ||
+      SETTLED_VIEW_CALLS.has(this)
+    )
+      return undefined;
+    const roles = def.operandRoles(this._ops);
+    const views = this._ops.filter(
+      (x, i) => isValueRole(roles, i) && isViewOverImpureSource(x)
+    );
+    return views.length > 0 ? new Set(views) : undefined;
+  }
+
+  /** This application over `ops`, its operands with the views of
+   * `_viewsOverImpureSource()` evaluated. The views of the result are not
+   * evaluated again: the source of one that has no value yet stays a call. */
+  private _withSettledViews(ops: ReadonlyArray<Expression>): BoxedFunction {
+    const result = this._withSameBinding(ops, true) as BoxedFunction;
+    SETTLED_VIEW_CALLS.add(result);
+    return result;
+  }
+
+  /** `value`, the value of the application that `_withSettledViews()` made from
+   * this node. An error has the frame of this operator already. */
+  private _framedBySettled(value: Expression): Expression {
+    if (isFunction(value, 'Error')) markErrorFramedByNode(value, this);
+    return value;
+  }
+
+  /**
    * Step 2 of the evaluation, before the operands are evaluated: true when this
    * operator maps over its operands as written, false when it does not, or the
    * error when the lengths of the operands do not agree.
@@ -11640,7 +11714,9 @@ export class BoxedFunction
     // broadcast would multiply each entry.
     const hasTensors =
       this.ops!.some((x) => candidateShape(x) !== null) ||
-      (this.operator === 'Multiply' && isMatrixProductOfValues(this.ops!));
+      (this.operator === 'Multiply' &&
+        (isMatrixProductOfValues(this.ops!) ||
+          isMatrixProductWithoutElements(this.ops!)));
     // An operator whose handlers own evaluated-operand broadcasting defers
     // an unevaluated function operand to them (the veto described above).
     const hasRawOperand =
@@ -12631,13 +12707,20 @@ export class BoxedFunction
     options: Partial<EvaluateOptions> | undefined
   ): Expression {
     const { def, tail } = call;
-    const result =
+    let result =
       evalResult ??
       this._declinedCall(
         def,
         tail,
         def.evaluate !== undefined,
         call.numericApproximation
+      );
+    if (call.numericApproximation)
+      result = this._approximatedRead(
+        def,
+        result,
+        tail,
+        evalResult === undefined
       );
 
     // 6a/ String preservation, re-checked on the RESULT. Step 2d could only
@@ -12743,9 +12826,55 @@ export class BoxedFunction
         );
   }
 
+  /**
+   * The value `result` of this node under a numeric request, when it comes
+   * from a lazy collection with exact elements (`givesExactElements()`).
+   *
+   * - Such a collection is replaced by the collection of the approximations
+   *   of its elements.
+   * - An element that an operator read from such an operand is approximated:
+   *   `Max(Filter([1/3, Sin(1)], p)).N()` is `0.841…`, not `Sin(1)`. The exact
+   *   element, or the exact elements of a list (`Sort(Filter(xs, p))`), are
+   *   recorded for a function that reads the value.
+   * - A result that is a call of the operator is symbolic: `Max(Sin(1), x)`.
+   *   An evaluation of it would come back here, so its operands are
+   *   approximated.
+   *
+   * `declined` is true when no handler gave `result` (`_declinedCall()`).
+   */
+  private _approximatedRead(
+    def: BoxedOperatorDefinition,
+    result: Expression,
+    tail: ReadonlyArray<Expression>,
+    declined: boolean
+  ): Expression {
+    if (result.isLazyCollection)
+      return givesExactElements(result) ? approximatedElements(result) : result;
+    if (
+      declined ||
+      !def._standardLibrary ||
+      def.lazy === true ||
+      !tail.some(givesExactElements)
+    )
+      return result;
+    if (!result.has(this._operator)) {
+      const value = result.N();
+      return result.isCollection
+        ? recordExactElements(value, result)
+        : recordExactRead(value, result);
+    }
+    if (!isFunction(result, this._operator)) return result;
+    return this._withSameBinding(
+      result.ops.map((x) =>
+        x.isLazyCollection || x.has(this._operator) ? x : x.N()
+      )
+    );
+  }
+
   /** Step 6c of the evaluation, the last one: the exact coordinates of an
-   * evaluated tuple are recorded, and a numeric evaluation at a known pole
-   * gives `ComplexInfinity` and not `NaN` (`applyPoleOverride()`).
+   * evaluated tuple are recorded, an element-wise application to a list with
+   * no value yet is kept, and a numeric evaluation at a known pole gives
+   * `ComplexInfinity` and not `NaN` (`applyPoleOverride()`).
    * `declined` is true when no handler gave `result` (`_declinedCall()`). */
   private _finishedResult(
     result: Expression,
@@ -12756,6 +12885,20 @@ export class BoxedFunction
   ): Expression {
     if (tupleSources)
       recordNumericTupleSources(result, tupleSources, tail, declined);
+    // The value of an element-wise operator over a list is a list. A handler
+    // that gives a number for every value of a list with no value yet
+    // (`Pochhammer(L, 0)` is `1` for a number `L`) would lose the length of
+    // that list, so the application stays until the list has a value. An
+    // impure application does not stay: `tail` holds the operands of a lazy
+    // operator as written, and their effects would run again.
+    if (
+      isNumber(result) &&
+      this.operatorDefinition?._mapsEveryOperand === true &&
+      isLibraryOperator(this) &&
+      holdsUnresolvedList(this.engine, tail) &&
+      this.isPure
+    )
+      return this._withSameBinding(tail);
     return numericApproximation
       ? applyPoleOverride(this.engine, this._operator, tail, result)
       : result;
@@ -12960,25 +13103,42 @@ export class BoxedFunction
       }
 
       // 2/ Broadcast if applicable. The context of this evaluation is in place,
-      // except after the `await` of step 1d.
-      const broadcasts = awaited
-        ? this.engine.withEvaluationContext(options, () =>
-            this._broadcastsOperands(def)
-          )
-        : this._broadcastsOperands(def);
-      if (typeof broadcasts !== 'boolean') return broadcasts;
-      if (broadcasts) {
-        // The operands lifted into every cell are evaluated once, and an operand
-        // that is not a `value` is not evaluated, as on the sync route.
-        const roles = def.operandRoles(this._ops!);
-        const bops = await evaluateBroadcastLiftsOnceAsync(
+      // except after an `await`: that of step 1d, or that of the views.
+      const inStepContext = <T>(f: () => T): T =>
+        awaited ? this.engine.withEvaluationContext(options, f) : f();
+      // The operands lifted into every cell are evaluated once, and an operand
+      // that is not a `value` is not evaluated, as on the sync route.
+      const evaluatedOnce = (
+        views?: ReadonlySet<Expression>
+      ): Promise<ReadonlyArray<Expression>> =>
+        evaluateBroadcastLiftsOnceAsync(
           this._ops!,
           options,
           this.operator,
-          roles,
+          def.operandRoles(this._ops!),
           isBroadcastParticipant,
-          this._evaluatesExponentExactly(options)
+          // The test reads whether the exponent is finite.
+          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          views
         );
+      // The views over a source with an effect, as on the sync route.
+      const views = inStepContext(() => this._viewsOverImpureSource(def));
+      let settledOps: ReadonlyArray<Expression> | undefined;
+      let settled: BoxedFunction | undefined;
+      if (views !== undefined) {
+        settledOps = await inStepContext(() => evaluatedOnce(views));
+        awaited = true;
+        settled = this._withSettledViews(settledOps);
+      }
+      const broadcasts = inStepContext(() =>
+        (settled ?? this)._broadcastsOperands(def)
+      );
+      if (typeof broadcasts !== 'boolean') return broadcasts;
+      if (!broadcasts && settled !== undefined)
+        return this._framedBySettled(await settled.evaluateAsync(options));
+      if (broadcasts) {
+        const roles = def.operandRoles(this._ops!);
+        const bops = settledOps ?? (await evaluatedOnce());
         // The base of a matrix power that `squareMatrixPower()` reads
         // through its value (a symbol, a call) is evaluated here, with
         // `evaluateAsync()`, so that an entry with only an asynchronous
@@ -13262,6 +13422,7 @@ export class BoxedFunction
         tail = this.engine.withEvaluationContext(options, () =>
           divisionSources.operands(tail)
         );
+      if (numericApproximation) tail = withExactSelections(this, tail);
 
       // The checks of the evaluated operands (steps 4-err to 4a), in the
       // context of this evaluation: they run after an `await`.
@@ -13933,13 +14094,20 @@ export class BoxedFunction
       // 6a/ String preservation, as on the synchronous route. Without step
       // 6b, the last step runs in the same slice.
       const { result, done } = inContext(() => {
-        const result =
+        let result =
           value ??
           this._declinedCall(
             def,
             tail,
             def.evaluate !== undefined || def.evaluateAsync !== undefined,
             numericApproximation
+          );
+        if (numericApproximation)
+          result = this._approximatedRead(
+            def,
+            result,
+            tail,
+            value === undefined
           );
         const preserved = evaluateStringPreservingResult(result);
         if (preserved !== result) return { result: preserved, done: true };
@@ -13969,6 +14137,32 @@ export class BoxedFunction
  * `this.evaluate()`: an override or a spy of the public method is entered
  * once per evaluation. */
 const evaluateInOperation = BoxedFunction.prototype.evaluate;
+
+/**
+ * True when an operand of `ops` is a list with no value yet
+ * (`isUnresolvedList()`).
+ *
+ * The test reads the types of the operands. After an `await`, such a read of
+ * the type of a parameter would stop the store of the walk that applies the
+ * callback (`asyncElementMemoRecordingWalk()`), and a view that draws random
+ * numbers would draw again. When there is no such list, the result of the
+ * evaluation stands and holds nothing that these reads gave, so they are not
+ * counted. They are counted in an engine with mutable objects, where a type can
+ * come from a field.
+ *
+ * The types stay in the caches of the operands. A later read of one of them in
+ * the same suspension is not counted either, as when the type was read before the
+ * walk began.
+ */
+function holdsUnresolvedList(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  const reads = objectReadCount();
+  if (ops.some(isUnresolvedList)) return true;
+  if (!engineHasObjects(ce)) takeBackObjectReads(reads);
+  return false;
+}
 
 /** Reuse the cell kernel for a scalar control. A collection at a
  * control position must never enter the zip, even after evaluation. */
@@ -14749,6 +14943,22 @@ type PreparedAnswer = {
   evaluate: boolean | 'base';
 };
 
+/** The rows of the base `base` of a `Power` that stays as written, when one of
+ * them cannot be read yet (`isCollectionWithoutElements()`): that row is kept,
+ * and the caller evaluates the others. `undefined` for another base, which is
+ * evaluated whole. */
+function rowsToEvaluate(
+  base: Expression
+): ReadonlyArray<{ row: Expression; keep: boolean }> | undefined {
+  if (!isFunction(base, 'List') || base._numericStore !== undefined)
+    return undefined;
+  const rows = base.ops.map((row) => ({
+    row,
+    keep: isCollectionWithoutElements(row),
+  }));
+  return rows.some((x) => x.keep) ? rows : undefined;
+}
+
 /** The value of a `PreparedAnswer`. */
 function finishAnswer(
   { result, evaluate }: PreparedAnswer,
@@ -14756,10 +14966,18 @@ function finishAnswer(
 ): Expression {
   if (evaluate === true) return result.evaluate(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return libraryFn(result.engine, 'Power', [
-    result.op1.evaluate(operandOptions(options)),
-    result.op2,
-  ]);
+  const rows = rowsToEvaluate(result.op1);
+  const base =
+    rows === undefined
+      ? result.op1.evaluate(operandOptions(options))
+      : libraryFn(
+          result.engine,
+          'List',
+          rows.map(({ row, keep }) =>
+            keep ? row : row.evaluate(operandOptions(options))
+          )
+        );
+  return libraryFn(result.engine, 'Power', [base, result.op2]);
 }
 
 /** The value of a `PreparedAnswer`, evaluated asynchronously. */
@@ -14769,10 +14987,17 @@ async function finishAnswerAsync(
 ): Promise<Expression> {
   if (evaluate === true) return result.evaluateAsync(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return libraryFn(result.engine, 'Power', [
-    await result.op1.evaluateAsync(operandOptions(options)),
-    result.op2,
-  ]);
+  const rows = rowsToEvaluate(result.op1);
+  let base: Expression;
+  if (rows === undefined)
+    base = await result.op1.evaluateAsync(operandOptions(options));
+  else {
+    const ops: Expression[] = [];
+    for (const { row, keep } of rows)
+      ops.push(keep ? row : await row.evaluateAsync(operandOptions(options)));
+    base = libraryFn(result.engine, 'List', ops);
+  }
+  return libraryFn(result.engine, 'Power', [base, result.op2]);
 }
 
 /**
@@ -14835,7 +15060,12 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
   return (
     shape !== 'square' &&
     shape !== 'non-square' &&
-    listOfLazyRowsRank(base) === undefined &&
+    (listOfLazyRowsRank(base) === undefined ||
+      // `[Take(v, 2), [x, 1]]` with no value for `v`: the power stays as
+      // written, with the value of `x`.
+      base.ops.some(
+        (row) => !isFunction(row, 'List') && row.isEnumerableCollection !== true
+      )) &&
     typeMayHoldMatrix(base)
   );
 }
@@ -14845,10 +15075,20 @@ function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
  * and a cell whose value tells whether the list is a matrix
  * (`hasCellsOfUnknownRank()`), or a row that is a vector by its type and has no
  * value yet (`hasRowsWithoutValue()`). A list with an absent cell is excluded:
- * its power applies to each entry, whatever the value of the other cells. */
+ * its power applies to each entry, whatever the value of the other cells.
+ *
+ * Or whether `x` is a lazy collection of such rows, or of elements of unknown
+ * type, that cannot be read yet (`Take(w, 2)` with `w: list<list<number>>`). */
 function mayBecomeMatrix(x: Expression): boolean {
+  if (!isFunction(x, 'List')) {
+    const rank = lazyCollectionRank(x);
+    // Elements of unknown type are not walked: the walk would compute each
+    // element of a power that stays lazy.
+    return rank === undefined
+      ? mayHoldListElements(x) && isCollectionWithoutElements(x)
+      : rank === 2 && holdsCollectionWithoutElements(x);
+  }
   return (
-    isFunction(x, 'List') &&
     (x.ops.some((row) => isFunction(row, 'List')) || x.ops.every(mayBeRow)) &&
     !x.ops.some(
       (row) =>
@@ -15015,9 +15255,14 @@ function squareMatrixPower(
           (exponent.re !== 1 &&
             isMatrixPowerExponent(written ?? exponent, exponent)))
       )
+        // The caller evaluates the cells of a list that was not evaluated
+        // above (`[TakeWhile(L, f), [x, 1]]`).
         return {
           result: libraryFn(ce, 'Power', [value, exponent]),
-          evaluate: false,
+          evaluate:
+            isFunction(value, 'List') && !readsMatrixPowerBase(base)
+              ? 'base'
+              : false,
         };
       return elementWise();
     }
@@ -15247,6 +15492,11 @@ export function isSquareMatrixPower(
  *
  * With `exactExponent`, the second operand is the exponent of a `Power` that is
  * evaluated exactly (`evaluatesExponentExactly()`).
+ *
+ * `views` are the operands that are lazy views over a source with an effect
+ * (`_viewsOverImpureSource()`). Each one is evaluated at its turn, as a lift is,
+ * and its value supplies the cells. It is evaluated as the source of a lazy
+ * operator is (`heldSourceOptions()`), so that its elements stay exact.
  */
 function evaluateBroadcastLiftsOnce(
   ops: ReadonlyArray<Expression>,
@@ -15254,8 +15504,10 @@ function evaluateBroadcastLiftsOnce(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false
+  exactExponent = false,
+  views?: ReadonlySet<Expression>
 ): ReadonlyArray<Expression> {
+  suppliesCells = exceptViews(suppliesCells, views);
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   const early = earlyListValues(ops, roles, suppliesCells);
   // A lift is an operand: evaluated without `materialization`
@@ -15265,11 +15517,15 @@ function evaluateBroadcastLiftsOnce(
   let lifted: ReadonlyArray<Expression> = ops.map((op, i) => {
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
+      if (views?.has(op)) {
+        const value = op.evaluate(heldSourceOptions(op, options));
+        return viewValueAtTurn(value, ops, i, roles, suppliesCells);
+      }
       const value =
         exactExponent && i === 1
           ? exactIntegerOperand(op, options)
           : (op.evaluate(operandOptions(options)) ?? op);
-      return normalizeLiftedAbsence(op, value, operator);
+      return normalizeLiftedAbsence(op, withExactElements(value), operator);
     }
     const x = withEvaluatedRestriction(
       op,
@@ -15299,6 +15555,39 @@ function evaluateBroadcastLiftsOnce(
   return isExactProductLift(options, operator)
     ? withExactLiteralOperands(lifted, ops)
     : lifted;
+}
+
+/** `suppliesCells`, with the answer `false` for each of `views`, whose
+ * finiteness is then not read. */
+function exceptViews(
+  suppliesCells: (op: Expression) => boolean,
+  views: ReadonlySet<Expression> | undefined
+): (op: Expression) => boolean {
+  if (views === undefined) return suppliesCells;
+  return (op) => !views.has(op) && suppliesCells(op);
+}
+
+/** The value `value` of the view `ops[i]` (`_viewsOverImpureSource()`), for the
+ * cells. The callback of a view runs when the cells are read. When an operand
+ * after it, or the condition of a restriction, is evaluated before that and can
+ * write a variable, the value is kept as an assignment keeps it, so that the
+ * callback runs at its turn. */
+function viewValueAtTurn(
+  value: Expression,
+  ops: ReadonlyArray<Expression>,
+  i: number,
+  roles: ReadonlyArray<string> | undefined,
+  suppliesCells: (op: Expression) => boolean
+): Expression {
+  const exact = withExactElements(value);
+  return ops.some(
+    (op, j) =>
+      j > i &&
+      canWrite(op) &&
+      (isRestriction(op) || (isValueRole(roles, j) && !suppliesCells(op)))
+  )
+    ? storedValue(value.engine, exact, exact)
+    : exact;
 }
 
 /** The lists of `ops` that `evaluateBroadcastLiftsOnce()` evaluates at their
@@ -15647,6 +15936,11 @@ function liftWholeRestrictionsAsync(
  * would evaluate each held condition once more.
  */
 const PLANNED_RESTRICTION_CALLS = new WeakSet<Expression>();
+
+/** The calls that `_withSettledViews()` built. Their views were evaluated. A
+ * view whose source has no value yet is then still a view over a call, and the
+ * evaluation of the call must not start again for it. */
+const SETTLED_VIEW_CALLS = new WeakSet<Expression>();
 
 /**
  * The operands of `expr` with each liftable restriction replaced by its
@@ -16064,8 +16358,10 @@ async function evaluateBroadcastLiftsOnceAsync(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false
+  exactExponent = false,
+  views?: ReadonlySet<Expression>
 ): Promise<ReadonlyArray<Expression>> {
+  suppliesCells = exceptViews(suppliesCells, views);
   if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   const ce = ops[0].engine;
   const early = earlyListValues(ops, roles, suppliesCells);
@@ -16075,6 +16371,12 @@ async function evaluateBroadcastLiftsOnceAsync(
   const evaluated = async (op: Expression, i: number): Promise<Expression> => {
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
+      if (views?.has(op)) {
+        const value = await op.evaluateAsync(heldSourceOptions(op, options));
+        return ce.withEvaluationContext(options, () =>
+          viewValueAtTurn(value, ops, i, roles, suppliesCells)
+        );
+      }
       if (readsExactForm) {
         op = await awaitAsyncOnlyExactly(op, operandOptions(options));
         written[i] = op;
@@ -16083,7 +16385,7 @@ async function evaluateBroadcastLiftsOnceAsync(
         exactExponent && i === 1
           ? await exactIntegerOperandAsync(op, options)
           : ((await op.evaluateAsync(operandOptions(options))) ?? op);
-      return normalizeLiftedAbsence(op, value, operator);
+      return normalizeLiftedAbsence(op, withExactElements(value), operator);
     }
     const condition = restrictionParts(op)?.condition;
     const x =
@@ -26581,7 +26883,8 @@ function isSelectedCollectionSource(x: Expression): boolean {
 export function isViewOverHeldEagerSource(
   x: Expression,
   depth = 0,
-  untypedOnly = false
+  untypedOnly = false,
+  numericMap = false
 ): boolean {
   if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
   // The scans cover every depth, so the nested calls do not repeat them.
@@ -26590,7 +26893,10 @@ export function isViewOverHeldEagerSource(
     (hasImpureHeldEagerSource(x) || pairsSourceOfUnknownPositions(x, 0))
   )
     return true;
-  const narrow = untypedOnly || x.isFiniteCollection !== undefined;
+  // Even a typed call of known length can have different floats under N.
+  // Let the map read the same floats through a view as through the call.
+  const narrow =
+    untypedOnly || (!numericMap && x.isFiniteCollection !== undefined);
   return x.ops.some(
     (op, index) =>
       (isHeldSourceOfView(x, op, index) &&
@@ -26600,7 +26906,7 @@ export function isViewOverHeldEagerSource(
           !isSelectedCollectionSource(op) &&
           !isLiteralWithSequenceElement(op)
         )) ||
-      isViewOverHeldEagerSource(op, depth + 1, narrow)
+      isViewOverHeldEagerSource(op, depth + 1, narrow, numericMap)
   );
 }
 
@@ -26779,6 +27085,21 @@ function hasImpureHeldEagerSource(
   });
 }
 
+/** Whether `x` is a lazy view over a source with an effect
+ * (`hasImpureHeldEagerSource()`). The cached purity of `x` answers for most
+ * operands. A selection is not one: the test whether it is a collection can read
+ * the count of its branches. */
+function isViewOverImpureSource(x: Expression): boolean {
+  return (
+    isFunction(x) &&
+    x.operator !== 'If' &&
+    x.operator !== 'Which' &&
+    x.isPure !== true &&
+    x.isLazyCollection === true &&
+    hasImpureHeldEagerSource(x)
+  );
+}
+
 /**
  * Whether the evaluation of the lazy view `view` evaluates `op`, its operand
  * `index`, and `op` is an application that is not pure, or a symbol whose
@@ -26871,7 +27192,7 @@ function readsWiderStringSource(expr: BoxedFunction): boolean {
 /**
  * Whether `options` are those of the display preview (`toString()`, the
  * `latex` getter, `toLatex()` without a `materialization` option) and `expr`
- * is a lazy view. The preview passes the exact `DISPLAY_MATERIALIZATION`
+ * is a lazy view. Each preview, including Print, passes its own
  * object, so an explicit `materialization: [5, 5]` is not the preview.
  */
 function isDisplayPreviewOf(
@@ -26879,7 +27200,7 @@ function isDisplayPreviewOf(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   return (
-    options?.materialization === DISPLAY_MATERIALIZATION &&
+    isDisplayMaterialization(options?.materialization) &&
     expr.isLazyCollection
   );
 }
@@ -26923,8 +27244,8 @@ type HeldEagerSource = {
  *   `Multiply`, `'evaluated-operands'`) is not included.
  *
  * The display preview (`toString()`, the `latex` getter and `toLatex()`
- * without a `materialization` option) evaluates a lazy view with the exact
- * `DISPLAY_MATERIALIZATION` object, and a lazy VIEW gets no sources there:
+ * without a `materialization` option) evaluates a lazy view with a shared
+ * display option, and a lazy VIEW gets no sources there:
  * printing a view must not evaluate its operands, so a view over a symbolic
  * carrier prints as written (`\mathrm{Join}(q)`). The preview evaluates
  * the elements of a view with the same options. An element that is not a
@@ -27003,7 +27324,14 @@ function heldEagerSources(
       const held =
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
-        isViewOverHeldEagerSource(x) ||
+        isViewOverHeldEagerSource(
+          x,
+          0,
+          false,
+          options?.numericApproximation === true &&
+            expr.operator === 'Map' &&
+            expr.isPure
+        ) ||
         // A `Map` with several sources refuses one whose value has no
         // positions: `Filter(h(1), p)` is evaluated to know it.
         (expr.operator === 'Map' &&
@@ -27420,6 +27748,9 @@ function heldSourceOptions(
  * When the callback of `expr` is evaluated with the request, the float
  * elements of an exact value are those of the evaluation of the source with
  * the request (`needsRequestedFloats()`, `withRequestedFloats()`).
+ *
+ * A selection evaluated with the request keeps its exact elements for `expr`
+ * (`withExactElements()`).
  */
 function heldSourceValue(
   expr: Expression,
@@ -27427,7 +27758,7 @@ function heldSourceValue(
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const request = heldSourceOptions(source, options);
-  const value = source.evaluate(request);
+  const value = withExactElements(source.evaluate(request));
   if (needsRequestedFloats(expr, source, value, request, options))
     return withRequestedFloats(value, source.evaluate(operandOptions(options)));
   return needsNumericSourceValue(value, request, options)
@@ -27447,7 +27778,7 @@ async function heldSourceValueAsync(
   const request = ce.withEvaluationContext(options, () =>
     heldSourceOptions(source, options)
   );
-  const value = await source.evaluateAsync(request);
+  const value = withExactElements(await source.evaluateAsync(request));
   if (
     ce.withEvaluationContext(options, () =>
       needsRequestedFloats(expr, source, value, request, options)
@@ -27470,11 +27801,11 @@ async function heldSourceValueAsync(
  * `request`, needs `withRequestedFloats()`: `request` was exact, and the
  * value has a float element all the same, because `source` reads a float.
  *
- * This applies to a `Map` that is not materialized, because its callback is
+ * This applies to a pure `Map` that is not materialized, because its callback is
  * evaluated with the request (`lazyMapNumericApproximation()`), and to an
  * operator with no callback (`Dedup`). The callback of `Filter`, `Reduce` or
  * a comprehension is evaluated exactly, and so are the elements of a
- * materialized `Map`: they must read the floats of the exact evaluation. The
+ * materialized or impure `Map`: they must read the floats of the exact evaluation. The
  * selection of a `Filter` has the floats of the request
  * (`filterWithRequestedFloats()`). A source with an effect is not evaluated
  * again.
@@ -27487,8 +27818,9 @@ function needsRequestedFloats(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   return (
-    (isLibraryOperator(expr, 'Map') ||
-      (isFunction(expr) && !hasCallback(expr))) &&
+    (isLibraryOperator(expr, 'Map')
+      ? expr.isPure
+      : isFunction(expr) && !hasCallback(expr)) &&
     hasOtherFloats(source, value, request, options)
   );
 }
@@ -27513,23 +27845,15 @@ function hasOtherFloats(
   );
 }
 
-/** Whether `expr` evaluates a body for its elements: an operand is a function,
- * or the operator has a scope (`Comprehension`). */
-function hasCallback(expr: Expression & FunctionInterface): boolean {
-  return (
-    expr.operatorDefinition?.scoped === true ||
-    expr.ops.some((x) => x.type.matches('function'))
-  );
-}
-
 /**
  * Whether `value` is a float, a literal with a float element, or a lazy view
- * over one. The elements of a lazy `Map` are not read: its callback computes
- * them.
+ * over one. For a lazy map, inspect the source without running the callback.
  */
 function holdsFloatElement(value: Expression): boolean {
   if (isNumber(value)) return !value.isExact;
   if (!isFunction(value)) return false;
+  if (isLibraryOperator(value, 'Map'))
+    return value.ops.slice(1).some(holdsFloatElement);
   if (value._numericStore !== undefined)
     return (
       value._numericStoreFloats ||
@@ -27541,12 +27865,6 @@ function holdsFloatElement(value: Expression): boolean {
       isViewWithoutCallback(value)) &&
     value.ops.some(holdsFloatElement)
   );
-}
-
-/** Whether `value` is a lazy view that only selects or moves the elements of
- * its operands, such as `Reverse(xs)`. */
-function isViewWithoutCallback(value: Expression & FunctionInterface): boolean {
-  return value.isLazyCollection && !hasCallback(value);
 }
 
 /**
@@ -27573,7 +27891,9 @@ function withRequestedFloats(
       areRoundingsOfOne(exact, requested)
       ? requested
       : exact;
-  // The value of a `Filter` with the request is the list of its elements.
+  requested = withExactElements(requested);
+  // The value of a `Filter` with the request is the list of its elements
+  // (`filterWithRequestedFloats()`).
   if (isLibraryOperator(exact, 'Filter') && isFunction(requested, 'List'))
     return requested;
   if (
@@ -27583,17 +27903,34 @@ function withRequestedFloats(
   )
     return exact;
   const isLiteral = LITERAL_COLLECTIONS.has(exact.operator);
-  if (!isLiteral && !isViewWithoutCallback(exact)) return exact;
+  const map = isLibraryOperator(exact, 'Map');
+  if (!isLiteral && !map && !isViewWithoutCallback(exact)) return exact;
   const elements = requested.ops;
   // The other operands of a view are parameters: the count of a `Take`
   const ops = exact.ops.map((x, i) =>
-    isLiteral || x.isCollection ? withRequestedFloats(x, elements[i]) : x
+    isLiteral || (x.isCollection && (!map || i > 0))
+      ? withRequestedFloats(x, elements[i])
+      : x
   );
   if (ops.every((x, i) => x === exact.ops[i])) return exact;
   const result = exact.engine.function(exact.operator, ops);
   // A view that a call returned reads the locals of that call.
   shareLazyViewRecord(exact, result);
   return result;
+}
+
+/** The evaluated operands `ops` of `expr` under a numeric request, with the
+ * exact elements of each lazy selection (`withExactElements()`): a function
+ * that `expr` applies reads them. An operand of a literal is a part of its
+ * value, and stays approximated. */
+function withExactSelections(
+  expr: Expression,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (LITERAL_OPERATORS.has(expr.operator)) return ops;
+  return ops.some((x) => withExactElements(x) !== x)
+    ? ops.map(withExactElements)
+    : ops;
 }
 
 /** Whether `expr` is a `Filter` to replace by the list of its elements
@@ -27636,7 +27973,8 @@ function listsFilter(
  * The list of the elements that the `Filter` `expr` selects from the list
  * `exact`, the exact value of its source, with the floats of `requested`, the
  * value of the source under the numeric request. The predicate is evaluated
- * exactly, so it reads the exact elements. `undefined` when the predicate is not
+ * exactly, so it reads the exact elements. The selected ones are approximated,
+ * and the exact ones recorded (`recordExactElements()`). `undefined` when the predicate is not
  * decided for an element, or when an element is not in the source: the error of
  * the predicate.
  */
@@ -27661,9 +27999,9 @@ function filterWithRequestedFloats(
   exact.ops.forEach((x, i) => {
     if (x === selected[result.length]) result.push(values[i]);
   });
-  return result.length === selected.length
-    ? ce.function('List', result)
-    : undefined;
+  if (result.length !== selected.length) return undefined;
+  const elements = ce.function('List', result);
+  return recordExactElements(elements.N(), elements);
 }
 
 /** Whether `x` and `y` can be two roundings of one number. The limit is wide,
@@ -31559,15 +31897,23 @@ function* materializationLoop(
   const full = option === true && isFinite === true;
   const materialization: number | readonly [number, number] = full
     ? expr.engine.maxCollectionSize
-    : typeof option === 'boolean'
+    : typeof option === 'boolean' || (option === PRINT_MATERIALIZATION && !isIndexed)
       ? DISPLAY_MATERIALIZATION
       : option;
 
   // Leave oversized indexed collections in their lazy form. Consumers
   // can detect the size via `.count` without risking OOM.
+  // A pure console prefix fits even when the entire list would not.
+  // Keep the cap for callbacks whose evaluation has observable effects.
   if (isIndexed && isFinite) {
     const count = countOf();
-    if (count !== undefined && count > expr.engine.maxCollectionSize)
+    if (
+      count !== undefined &&
+      count > expr.engine.maxCollectionSize &&
+      !(option === PRINT_MATERIALIZATION &&
+        expr.engine.maxCollectionSize >= PRINT_MATERIALIZATION[0] &&
+        expr.isPure)
+    )
       return expr;
   }
 

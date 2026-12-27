@@ -22,6 +22,10 @@
  * quote: fragments of diagnostic text (`"expected T, got U"`).
  */
 export const ERROR_EXPLANATIONS: Record<string, string> = {
+  'unresolved-loop-domain': `The collection of a \`for\` loop cannot be computed.
+
+For example, \`for i in 1..n { print(i) }\` needs a value for \`n\`. Give the bound a value before the loop. If a function supplies the collection, check that the call gives a collection for these arguments. An empty collection is valid and runs the body zero times.`,
+
   'spread-tuple': `A spread (\`...x\`) in a list literal or in \`set(…)\` was given a tuple. Tuples are units — a point, a pair — so they do not splice into a surrounding collection; the spread would silently do nothing, which is why it is rejected instead.
 
 To use a tuple's elements as list elements, convert explicitly: \`ListFrom(t)\` is the list of t's elements, so \`[...ListFrom(t), 3]\` splices them. (In a CALL argument list the rule is reversed: \`f(...t)\` spreads the elements of a tuple as arguments, and so does \`f(...xs)\` for a finite list \`xs\`.)`,

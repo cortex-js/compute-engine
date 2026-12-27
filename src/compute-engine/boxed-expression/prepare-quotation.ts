@@ -8,17 +8,20 @@ import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
 import { repeatsWithoutEffect } from './transitive-purity.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
-import type { Expression } from '../global-types.js';
+import type { Expression, FunctionInterface } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { isFreeName, isFunction, isString, isSymbol } from './type-guards.js';
-import { isVariableRequest, variableNames } from './operand-evaluation.js';
+import {
+  deferFormula,
+  isVariableRequest,
+  variableNames,
+} from './operand-evaluation.js';
 import {
   awaitedOperandOptions,
   holdsComputedName,
   isBoundOutsideActivations,
-  namesReadByCalledFunctions,
   valueDefinitionOfOccurrence,
   withDecidedJuxtapositions,
 } from './utils.js';
@@ -32,14 +35,13 @@ import {
   symbolOfNameCall,
 } from './computed-name.js';
 import {
-  prepareFormulaRequest,
-  requestIndexes,
+  namesBoundAroundRequests,
+  namesReadBy,
   formulaBinder,
   formulaBody,
-  formulaBoundNames,
-  insertedCopy,
-  insertedSyntax,
+  carryParameterFormula,
   parameterFormula,
+  requestedParameters,
   isComputedNameCall,
   isFunctionOfCaller,
   bindAndRestore,
@@ -52,6 +54,8 @@ import {
   holdsFormulaHead,
   infersVariable,
   isSolverHead,
+  readsBoundName,
+  withValuesInRequests,
   readsFormulaName,
   renameCapturingIndexes,
   formulaVariableNames,
@@ -64,12 +68,20 @@ import {
   quotationRequests,
 } from './quotation.js';
 
-type Requests<T> = Generator<
-  Expression | { formula: Expression },
-  T,
-  Expression
->;
+/** An expression to evaluate for the generator. `formula` is evaluated while
+ * the names are read as syntax, and `exact` is evaluated exactly, also under
+ * `N()`. */
+type Request = Expression | { formula: Expression } | { exact: Expression };
+type Requests<T> = Generator<Request, T, Expression>;
 type Prepared<T = Expression> = { value: T } | { error: Expression };
+
+/** The options of an exact evaluation, also under `N()`. The formula of a
+ * numeric solver, for example, keeps its exact coefficients: `N()` of `x^(1/3)`
+ * is another function of `x`. */
+const exactly = (options: EvaluateHandlerOptions): EvaluateHandlerOptions =>
+  options.numericApproximation
+    ? { ...options, numericApproximation: false }
+    : options;
 
 function prepare<T>(
   walk: Requests<T>,
@@ -81,7 +93,9 @@ function prepare<T>(
     const value =
       'formula' in request
         ? readingNames(options.engine, () => request.formula.evaluate(options))
-        : request.evaluate(options);
+        : 'exact' in request
+          ? request.exact.evaluate(exactly(options))
+          : request.evaluate(options);
     if (isFunction(value, 'Error')) return { error: value };
     step = walk.next(value);
   }
@@ -98,13 +112,19 @@ async function prepareAsync<T>(
   const pacer = new EventLoopPacer();
   while (!step.done) {
     const request = step.value;
-    const input = awaitedOperandOptions(options);
+    const input = awaitedOperandOptions(
+      'exact' in request ? exactly(options) : options
+    );
     if ('formula' in request)
       input._contextStack = nameReadingStack(
         options._contextStack ?? options.engine._evalContextStack
       );
     const value = await (
-      'formula' in request ? request.formula : request
+      'formula' in request
+        ? request.formula
+        : 'exact' in request
+          ? request.exact
+          : request
     ).evaluateAsync(input);
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
@@ -132,9 +152,13 @@ export function prepareQuotationAsync(
 }
 
 type Parts = Requests<readonly Expression[] | Expression>;
-/** `Parts`, or the operands on which the operator stays unevaluated. */
+/** `Parts`, or the operands on which the operator stays unevaluated, or the call
+ * that takes its place and has no value. */
 type BoundParts = Requests<
-  readonly Expression[] | Expression | { unevaluated: readonly Expression[] }
+  | readonly Expression[]
+  | Expression
+  | { unevaluated: readonly Expression[] }
+  | { refused: Expression }
 >;
 type PrepareBounds = (ops: readonly Expression[]) => BoundParts;
 
@@ -155,56 +179,56 @@ function requestOperand(call: Expression, raw: Expression): Expression {
   }
 }
 
-/** The values of requests that are in a formula, each with the names of it that
- * are names of the caller (`prepareFormulaRequest()`). */
-type InsertedValues = Map<Expression, ReadonlySet<string>>;
+type Apart = {
+  operand: Expression;
+  restore: (value: Expression) => Expression;
+};
 
-function localRequestValue(
+/** The operand `raw` of a request of `call` that is in another operator of the
+ * formula, with a temporary name for each of `variables`, the variables of the
+ * operators around that one, that has a value in the program. The inner operator reads
+ * the variable, not that value. `undefined` when the operand has an effect: a function could store the
+ * temporary name. */
+function apartFromVariables(
   call: Expression,
-  name: string
-): Expression | undefined {
-  const symbol = requestOperand(
-    call,
-    call.engine.symbol(name, { canonical: false })
-  );
-  if (!isSymbol(symbol) || isFreeName(symbol)) return undefined;
-  const def = symbol.valueDefinition;
-  if (!def) return undefined;
-  return (
-    parameterActivationValue(call.engine, symbol) ??
-    (readsActivation({ value: def }) ? symbol.value : undefined)
-  );
+  raw: Expression,
+  variables: ReadonlySet<string>
+): Apart | undefined {
+  const ce = call.engine;
+  const read = namesReadBy(raw);
+  const aliases: Record<string, Expression> = Object.create(null);
+  const names: Record<string, Expression> = Object.create(null);
+  for (const name of variables) {
+    const symbol = ce.symbol(name, { canonical: false });
+    if (!read.has(name) || requestOperand(call, symbol).value === undefined)
+      continue;
+    const alias = ce.temporaryName(name, read);
+    aliases[name] = ce.symbol(alias, { autoDeclare: false });
+    names[alias] = symbol;
+  }
+  if (Object.keys(names).length === 0)
+    return { operand: raw, restore: (value) => value };
+  if (!requestOperand(call, raw).isPure) return undefined;
+  return {
+    operand: raw.subs(aliases),
+    restore: (value) => value.subs(names),
+  };
 }
 
-/** Record in `inserted` the value `value` of `request`, whose names `callerNames`
- * are names of the caller. The result is the value to put in the formula: a
- * symbol is a copy, because the formula can hold the same symbol as a name of its
- * own. */
-function noteInserted(
-  request: Parameters<typeof prepareFormulaRequest>[0],
-  value: Expression,
-  callerNames: ReadonlySet<string>,
-  inserted: InsertedValues
-): Expression {
-  const syntax = insertedSyntax(request, value);
-  if (isSymbol(syntax)) {
-    if (!callerNames.has(syntax.symbol)) return value;
-    return insertedCopy(syntax, callerNames, inserted);
-  }
-  // A function is not a formula, and a quotation is syntax that the program can
-  // release later.
-  if (
-    !isFunction(syntax) ||
-    syntax.operator === 'Function' ||
-    syntax.operator === 'Hold'
-  )
-    return value;
-  const names = [...callerNames].filter((name) => syntax.has(name));
-  if (!names.length) return value;
-  // A program variable can supply the very same expression to another
-  // request. Only this occurrence belongs to the caller.
-  const copy = insertedCopy(syntax, new Set(names), inserted);
-  return syntax === value ? copy : value.engine._fn('Hold', [copy]);
+/** The value of `symbol`, a name of the formula of `call`, when it is a parameter or a
+ * local of the running function. */
+function localValue(
+  call: Expression,
+  symbol: Expression
+): Expression | undefined {
+  const name = requestOperand(call, symbol);
+  if (!isSymbol(name) || isFreeName(name)) return undefined;
+  const def = name.valueDefinition;
+  if (!def) return undefined;
+  return (
+    parameterActivationValue(call.engine, name) ??
+    (readsActivation({ value: def }) ? name.value : undefined)
+  );
 }
 
 /**
@@ -216,22 +240,17 @@ function noteInserted(
  * formula keeps (`subs()`, its MathJSON), so an `Evaluate(Symbol(nm))` that
  * the program writes in a formula gives the symbol too.
  *
- * `inserted` receives each value that is put below the root of the formula and
- * that has a name of the caller, for `renameCapturingIndexes()`. `ops` holds the
- * operands as written of `call`, when `body` is its formula.
+ * `apart` gives the operand of a request that is in an operator inside the formula of
+ * `call` (`apartFromVariables()`), and `undefined` for one that stays in the formula.
  */
 function* syntaxRequests(
   body: Expression,
   mode: 'construct' | 'store',
   call?: Expression,
   parameters?: Map<Expression, Expression>,
-  inserted?: InsertedValues,
-  ops?: readonly Expression[]
+  apart?: ReadonlyMap<Expression, Apart | undefined>
 ): Requests<Expression> {
-  const indexes = call && ops && requestIndexes(call.operator, ops);
-  const variables =
-    call && (ops ? formulaBoundNames(call.operator, ops) : new Set<string>());
-  const walk = quotationRequests(body, mode, undefined, variables);
+  const walk = quotationRequests(body, mode, undefined, call !== undefined);
   let step = walk.next();
   while (!step.done) {
     if (parameters && isParameterRequest(step.value)) {
@@ -242,25 +261,12 @@ function* syntaxRequests(
       continue;
     }
     const request = step.value;
-    const prepared =
-      call && inserted && indexes && request !== body
-        ? yield* prepareFormulaRequest(
-            request,
-            indexes,
-            (name) => localRequestValue(call, name),
-            (operand) =>
-              namesReadByCalledFunctions(requestOperand(call, operand)),
-            inserted,
-            (expr) => {
-              const resolved = requestOperand(call, expr);
-              const parts = isComputedNameCall(expr)
-                ? nameCallParts(resolved)
-                : undefined;
-              return parts?.length ? symbolOfNameCall(parts) : resolved;
-            }
-          )
-        : undefined;
-    const raw = prepared?.operand ?? quotationArgument(request);
+    const own = apart?.get(request);
+    if (!own && apart?.has(request)) {
+      step = walk.next(request);
+      continue;
+    }
+    const raw = own?.operand ?? quotationArgument(request);
     const operand = call ? requestOperand(call, raw) : raw.canonical;
     const parts =
       call && isComputedNameCall(raw) ? nameCallParts(operand) : undefined;
@@ -269,11 +275,7 @@ function* syntaxRequests(
       // that it calls. Keep those symbols throughout the request, while
       // ordinary operands still supply their values.
       const value = yield call ? { formula: operand } : operand;
-      step = walk.next(
-        inserted && prepared?.names.size
-          ? noteInserted(request, value, prepared.names, inserted)
-          : (prepared?.restore?.(value) ?? value)
-      );
+      step = walk.next(own ? own.restore(value) : value);
       continue;
     }
     // The name is read here, in the context where the request would be
@@ -341,13 +343,6 @@ function* specRequests(spec: Expression): Requests<Expression> {
     return spec;
   return spec.engine.function('List', items, { form: 'raw' });
 }
-
-/** A numeric solver computes floats, but its formula keeps its exact
- * coefficients: `N()` of `x^(1/3)` is another function of `x`. */
-const exactly = (options: EvaluateHandlerOptions): EvaluateHandlerOptions =>
-  options.numericApproximation
-    ? { ...options, numericApproximation: false }
-    : options;
 
 /** An expression in place of the operands is the error of a spec. */
 function solverOperands(
@@ -418,6 +413,27 @@ function* formulaParts(
   const template = call && parameterFormula(call);
   const bind = call && (template?.bind ?? formulaBinder(call));
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
+  const written = template?.raw ?? ops;
+  let around = namesBoundAroundRequests(call.operator, written);
+  const isLocal = (symbol: Expression) => !!localValue(call, symbol);
+  // The call, which holds the values that the variables have now.
+  const refused = () => {
+    const formula = withValuesInRequests(written[0], around, isLocal);
+    if (formula === written[0]) return { refused: call };
+    const operands = [formula, ...written.slice(1)];
+    if (!template)
+      return {
+        refused: deferFormula(
+          call.engine._fn(call.operator, operands, { scope: call.localScope }),
+          bind
+        ),
+      };
+    const result = bind(operands);
+    if (requestedParameters(operands).size > 0)
+      carryParameterFormula(call, result, operands);
+    return { refused: result };
+  };
+  if (readsBoundName(around, isLocal)) return refused();
   const paired = new Set<Expression>();
   const valueOfParameter = (symbol: Expression) => {
     const name = requestOperand(call, symbol);
@@ -442,24 +458,39 @@ function* formulaParts(
       : value;
   };
   // The operands `operands`, with another name for each index of the formula
-  // that would capture a name of the value of a parameter or of a request. A name
-  // of the formula that is its variable is not the parameter.
-  const inserted: InsertedValues = new Map();
+  // that would capture a name of the value of a parameter. A name of the formula
+  // that is its variable is not the parameter.
   const withFreeIndexes = (
-    operands: readonly Expression[]
-  ): readonly Expression[] => {
+    operands: readonly Expression[],
+    valueOf = valueOfParameter
+  ): readonly Expression[] | undefined => {
     const variables = formulaReadNames(call.operator, operands);
-    const opened = renameCapturingIndexes(
-      call.operator,
-      operands,
-      (symbol) =>
-        isSymbol(symbol) && variables.has(symbol.symbol)
-          ? undefined
-          : valueOfParameter(symbol),
-      inserted
+    const opened = renameCapturingIndexes(call.operator, operands, (symbol) =>
+      isSymbol(symbol) && variables.has(symbol.symbol)
+        ? undefined
+        : valueOf(symbol)
     );
+    if (opened === undefined) return undefined;
     return opened === operands[0] ? operands : [opened, ...operands.slice(1)];
   };
+  // A written `evaluate` runs before the formula, so the names of its value need
+  // free indexes before that.
+  let free = written;
+  if (around.size > 0) {
+    const opened = withFreeIndexes(written, (symbol) =>
+      localValue(call, symbol)
+    );
+    if (!opened) return refused();
+    free = opened;
+    if (free !== written)
+      around = namesBoundAroundRequests(call.operator, free);
+  }
+  const apart = new Map<Expression, Apart | undefined>();
+  for (const [request, { variables }] of around) {
+    if (variables.size === 0) continue;
+    const raw = quotationArgument(request as FormulaCall & FunctionInterface);
+    apart.set(request, apartFromVariables(call, raw, variables));
+  }
   if (template) {
     const variables = formulaReadNames(call.operator, template.raw);
     const insertLists =
@@ -502,30 +533,33 @@ function* formulaParts(
     // index too, so a new name for an index is a change also when no value is
     // put in here.
     insert ||=
+      free !== template.raw ||
       withFreeIndexes(template.raw) !== template.raw ||
       spliceNestedFormulas(call.operator, template.raw, valueOfParameter) !==
         template.raw[0];
     if (!insert) return bounds ? yield* bounds(ops) : ops;
-    ops = template.raw;
   }
+  // The formula as written, before an index gets another name.
+  const formula = written[0];
+  ops = free;
   const args = [...ops];
   // A formula reads a name only at the written root. An inserted name
   // and a compound that simplifies to a name are already formulas.
   const solver = isSolverHead(call.operator);
   const named = readsFormulaName(call.operator, ops);
   const parameters = new Map<Expression, Expression>();
-  if (!named)
+  if (!named) {
     args[0] = yield* syntaxRequests(
       ops[0],
       'construct',
       call,
       parameters,
-      inserted,
-      ops
+      apart
     );
+  }
   const finish = function* (): Requests<Expression> {
     const names = formulaReadNames(call.operator, args);
-    if (!named) args[0] = withFreeIndexes(args)[0];
+    if (!named) args[0] = withFreeIndexes(args)?.[0] ?? args[0];
     if (named && isSymbol(ops[0]) && !names.has(ops[0].symbol)) {
       const value = yield* storedFormula(call, ops[0]);
       // A list coefficient is paired with list arguments at the point
@@ -562,7 +596,7 @@ function* formulaParts(
         args[0],
         'construct',
         (request) => parameters.get(request) ?? request,
-        formulaBoundNames(call.operator, args)
+        true
       ).next().value as Expression;
     }
     args[0] = spliceNestedFormulas(
@@ -571,11 +605,11 @@ function* formulaParts(
       valueOfParameter,
       lists.insert || infersVariable(call.operator, args)
     );
-    const isChanged = args[0] !== ops[0];
+    const isChanged = args[0] !== formula;
     if (isChanged)
       args[0] = withValuesOfSharedNames(call.operator, args, valueOfName);
     const bindArgs = isChanged
-      ? bindAndRestore(bind, restoreOfNestedFormulas(ops[0]))
+      ? bindAndRestore(bind, restoreOfNestedFormulas(formula))
       : bind;
     // The variable was explicit before insertion. A stored list or
     // tuple need not mention it, so the positional Limit overload could
@@ -712,13 +746,17 @@ function unevaluatedOn(
  * The value of the formula operator `expression` when the formula of its
  * prepared operands `args` holds a `Symbol` call that computes its name
  * (`holdsComputedName()`): the operator stays unevaluated, on the prepared
- * operands when they differ from `ops`, so that a bound or a point is not
- * evaluated again. `null` when the formula holds no such call.
+ * operands when they differ from `ops` (`kept()`), so that a bound or a point
+ * with an effect is not evaluated again. `null` when the formula holds no such call.
  */
 function opaqueFormula(
   args: readonly Expression[],
   ops: readonly Expression[],
-  expression: Expression | undefined
+  expression: Expression | undefined,
+  kept: (
+    args: readonly Expression[],
+    expression: Expression | undefined
+  ) => readonly Expression[]
 ): Expression | undefined | null {
   const head = expression?.operator ?? '';
   if (
@@ -726,7 +764,7 @@ function opaqueFormula(
     !holdsComputedName(args[0], formulaVariableNames(head, args))
   )
     return null;
-  return unevaluatedOn(args, ops, expression);
+  return unevaluatedOn(kept(args, expression), ops, expression);
 }
 
 /**
@@ -1045,13 +1083,23 @@ function optionsAroundFrame(options: EvaluateHandlerOptions) {
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
-  policy?: { exactInputs: boolean }
+  policy?: {
+    exactInputs?: boolean;
+    /** The operands of the operator when it is left unevaluated on the prepared
+     * operands `args`. */
+    unevaluatedOperands?: (
+      args: readonly Expression[],
+      expression: Expression | undefined
+    ) => readonly Expression[];
+  }
 ) {
   // A limit at an algebraic pole needs the exact point even under N().
   const inputs = (options: EvaluateHandlerOptions) =>
-    policy?.exactInputs && options.numericApproximation
-      ? { ...options, numericApproximation: false }
-      : options;
+    policy?.exactInputs ? exactly(options) : options;
+  const kept = (
+    args: readonly Expression[],
+    expression: Expression | undefined
+  ) => policy?.unevaluatedOperands?.(args, expression) ?? args;
   const run = {
     evaluate: (
       ops: readonly Expression[],
@@ -1063,6 +1111,8 @@ export function formulaEvaluation(
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
+        if ('refused' in args)
+          return args.refused === options.expression ? undefined : args.refused;
         if ('unevaluated' in args)
           return unevaluatedOn(args.unevaluated, ops, options.expression);
         if ('engine' in args) {
@@ -1086,8 +1136,12 @@ export function formulaEvaluation(
         if (spread)
           return 'evaluate' in spread
             ? aroundFrame(options, () => spread.evaluate.evaluate(options))
-            : unevaluatedOn(args, ops, options.expression);
-        const opaque = opaqueFormula(args, ops, options.expression);
+            : unevaluatedOn(
+                kept(args, options.expression),
+                ops,
+                options.expression
+              );
+        const opaque = opaqueFormula(args, ops, options.expression, kept);
         return opaque !== null ? opaque : evaluate(args, options);
       }),
     evaluateAsync: (
@@ -1102,6 +1156,8 @@ export function formulaEvaluation(
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
+        if ('refused' in args)
+          return args.refused === options.expression ? undefined : args.refused;
         if ('unevaluated' in args) {
           const { unevaluated } = args;
           return context(() =>
@@ -1131,10 +1187,14 @@ export function formulaEvaluation(
           return context(() =>
             'evaluate' in spread
               ? spread.evaluate.evaluateAsync(optionsAroundFrame(options))
-              : unevaluatedOn(args, ops, options.expression)
+              : unevaluatedOn(
+                  kept(args, options.expression),
+                  ops,
+                  options.expression
+                )
           );
         return context(() => {
-          const opaque = opaqueFormula(args, ops, options.expression);
+          const opaque = opaqueFormula(args, ops, options.expression, kept);
           return opaque !== null ? opaque : evaluate(args, options);
         });
       }),

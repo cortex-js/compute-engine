@@ -661,7 +661,9 @@ matching).
 
 The durable details for polymorphism, declarations, overloads, protocols,
 objects, provenance, and first-class type values are in
-[`docs/TYPE-SYSTEM.md`](./docs/TYPE-SYSTEM.md). Open proposals remain in
+[`docs/TYPE-SYSTEM.md`](./docs/TYPE-SYSTEM.md). The order in which the arguments of a
+call are checked is in [`docs/ARGUMENT-CHECKS.md`](./docs/ARGUMENT-CHECKS.md). Open
+proposals remain in
 `docs/TYPE_SYSTEM_ROADMAP.md` or an active plan.
 
 ## LaTeX syntax
@@ -908,6 +910,9 @@ the recursion constraints are documented in
 
 ## Integration rules: Rubi and Fungrim
 
+The order in which `Integrate` tries its methods is in
+[docs/INTEGRATION-MODEL.md](docs/INTEGRATION-MODEL.md).
+
 Symbolic capabilities beyond the built-in tables come from two optional,
 separately-bundled plugins whose rule corpora live in `data/`:
 
@@ -995,6 +1000,11 @@ operand exactly first, as Mathematica does, was too slow (an exact
 method of some operators (`Integrate` found the antiderivative instead of
 integrating numerically). An approximation whose error is larger than that band
 is not detected.
+
+`Evaluate` stops the numeric request: under `.N()`, its operand is evaluated
+exactly and only the value is approximated. So `N(Evaluate(x))` is
+`x.evaluate().N()`, and it is not simplified to `N(x)`. The compiler reads it as
+`N(x)`, because compiled code computes with machine numbers.
 
 An operand at a parameter whose declared type is `integer` (in every arm of the
 signature) is evaluated exactly under `.N()`, once, before the handler reads it

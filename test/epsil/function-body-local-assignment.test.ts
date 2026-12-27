@@ -926,7 +926,8 @@ describe('A USE OF A LOCAL BEFORE ITS DECLARATION IS A STATIC ERROR', () => {
     // A function statement of the top level gives its name its value from
     // the start of the program.
     ['let u = h(1)\nfunction h(x) { x }\nu', 1],
-    ['let s = 0\nfor i in tt { s = i }', 'Nothing'],
+    // The free name is valid syntax. The domain fails at run time (CE-5087).
+    ['let s = 0\nfor i in tt { s = i }', ['Error', "'unresolved-loop-domain'"]],
     ['let s = 0\nfor i in 1..5 { s = i }', 'Nothing'],
   ])('valid: %j', (source, value) => {
     const r = executeEpsil(new ComputeEngine(), source);

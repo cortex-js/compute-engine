@@ -73,7 +73,6 @@ test.each([
   'simplify(p,x>0)',
   'replaceAll(evaluate(p),Rule(y,1))',
   'replaceAll(evaluate(p),Rule(x,print(1)))',
-  'replaceAll(evaluate(p),Rule(x,x))',
   'simplify(p)',
 ])('declines unsupported or escaping use %s', (use) => {
   const source = 'let p=polynomial([1,2],x)\n' + use;
@@ -246,3 +245,126 @@ let ps=expand([(p^64)^2,y])
 replaceAll(evaluate(ps[2]*p),Rule(x,1),Rule(y,2))`);
   expect(program.link().run()).toBe(2);
 });
+
+test.each([
+  [
+    'let h=Hold(x)\nlet p=x^2+2*x+1\n[replaceAll(evaluate(p),Rule(x,k)) for k in 1..4]',
+    [4, 9, 16, 25],
+  ],
+  [
+    'let h=Hold(y)\nreplaceAll(evaluate(x^2+2*y),[Rule(y,2),Rule(x,3)])',
+    13,
+  ],
+  [
+    'let h=Hold(x)\nlet p=x^2+1\nfunction f(k:real){replaceAll(evaluate(p),Rule(x,k))}\nf(2)',
+    5,
+  ],
+] as const)('compiles a numerical point alongside quotations for %s', (source, expected) => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics).toHaveLength(0);
+  expect(result.value.json).toEqual(
+    typeof expected === 'number' ? expected : ['List', ...expected]
+  );
+  const program = compile(source);
+  expect(program.selection?.entries).toContainEqual(
+    expect.objectContaining({ name: 'ReplaceAll', route: 'slice' })
+  );
+  const entry = program.link();
+  expect(entry.run()).toEqual(expected);
+  expect(entry.run()).toEqual(expected);
+});
+
+test('one expression supports both stored rules and numerical points', () => {
+  const program = compile(
+    'let p=x^2+1\nlet r=Rule(x,2)\n' +
+      '[replaceAll(evaluate(p),r),replaceAll(evaluate(p),Rule(x,4)),head(p)===Add]'
+  );
+  const routes = program.selection?.entries
+    .filter((x) => x.name === 'ReplaceAll')
+    .map((x) => x.route);
+  expect(routes).toEqual(['injected-core', 'slice']);
+  expect(program.link().run()).toEqual([5, 17, true]);
+});
+
+test('an exact rule value stays available for structural inspection', () => {
+  const program = compile(
+    'let h=Hold(x)\nlet q=replaceAll(evaluate(x+1),Rule(x,1/3))\n' +
+      '[head(q)===Rational,q]'
+  );
+  expect(program.link().run()).toEqual([true, 4 / 3]);
+});
+
+test.each([
+  'let a=replaceAll(evaluate(y+1),Rule(y,3))',
+  'let r=Rule(y,3)\nlet a=replaceAll(evaluate(y+1),r)',
+])('prepares an independent integral alongside %s', (prefix) => {
+  const source = prefix + '\n[a,integrate(x^2,(x,0,3))]';
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const ref = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(ref.diagnostics).toEqual([]);
+  expect(ref.value.json).toEqual(['List', 4, 9]);
+  const program = compile(source);
+  expect(program.selection?.entries).toContainEqual(
+    expect.objectContaining({ name: 'Integrate', route: 'prepared-core' })
+  );
+  const entry = program.link();
+  expect(entry.run()).toEqual([4, 9]);
+  expect(entry.run()).toEqual([4, 9]);
+});
+
+test('only the returned samples approximate the shared formula', () => {
+  const source = `let r=Rule(y,3)
+let a=replaceAll(evaluate(y+1),r)
+let p=sin(x/250)
+let b=replaceAll(evaluate(p),Rule(x,1))
+[a,head(b)===Sin,continuedFraction(pi,4),
+ [replaceAll(evaluate(p),Rule(x,k)) for k in 1..250]]`;
+  const program = compile(source);
+  expect(program.selection?.entries
+    .filter((x) => x.name === 'ReplaceAll')
+    .map((x) => x.route)).toEqual(['injected-core', 'injected-core', 'slice']);
+  const entry = program.link();
+  for (let run = 0; run < 2; run++) {
+    const [a, exact, prefix, samples] = entry.run() as unknown[];
+    expect([a, exact, prefix]).toEqual([4, true, [3, 7, 15, 1]]);
+    expect(samples).toHaveLength(250);
+    (samples as number[]).forEach((x, i) =>
+      expect(x).toBeCloseTo(Math.sin((i + 1) / 250), 14)
+    );
+  }
+});
+
+test.each([
+  ['let r=Rule(y,3)\nreplaceAll(evaluate(cos(x/3)),Rule(x,1))', Math.cos(1 / 3)],
+  ['let q=Hold(y)\nreplaceAll(evaluate(floor(x/100*100)),Rule(x,29))', 29],
+  ['let q=Hold(y)\n[head(t)===Rational for t in [replaceAll(evaluate(x/3),Rule(x,1))]]', [true]],
+] as const)('respects the use of a point in %s', (source, expected) => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const ref = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(ref.diagnostics).toEqual([]);
+  expect(ref.value.N().json).toEqual(typeof expected === 'number' ? expected : ['List', 'True']);
+  expect(compile(source).link().run()).toEqual(expected);
+});
+
+test('a prepared number cannot replace a stored exact integral', () => {
+  const source = 'let q=Hold(y)\nlet a=integrate(x,(x,0,1))\nhead(a)===Rational';
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test.each(['[sin(a),sin(a)]', '[sin(a) for k in 1..2]'])(
+  'approximates both whole and elementwise formula results in %s',
+  (result) => {
+    const source = 'let p=x^2\nlet a=integrate(evaluate(p),(x,0,1))\n' + result;
+    const expected = [Math.sin(1 / 3), Math.sin(1 / 3)];
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    const ref = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(ref.diagnostics).toEqual([]);
+    expect(ref.value.N().json).toEqual(['List', ...expected]);
+    expect(compile(source).link().run()).toEqual(expected);
+  }
+);

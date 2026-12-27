@@ -1,5 +1,4 @@
 import type { PointLayouts } from './machine-point.js';
-import type { symbolicRules } from './machine-symbolic-rules.js';
 import type { Expression } from '../compute-engine.js';
 import {
   symbolicService,
@@ -13,9 +12,16 @@ import {
   symbol,
   stringValue,
 } from '../math-json/utils.js';
+import { symbolicArithmetic, symbolicUnary } from './machine-math.js';
 import { initializer } from './machine-facts.js';
 import { type KernelFacts } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
+
+export function symbolicOperation(engine: Expression['engine'], head: string) {
+  const binding = engine.lookupDefinition(head);
+  if (binding && 'operator' in binding && binding.operator)
+    return symbolicService(binding.operator);
+}
 
 // Follow free coordinates through lexical bindings and direct calls.
 // A call reached through a formal can also have numerical callers. Its
@@ -26,15 +32,12 @@ export function symbolicPlan(
   prepared: ReadonlySet<Node>,
   replacements: ReadonlyMap<Node, Node[]>,
   signatures: ReadonlyMap<Node, number[]>,
-  live: ReturnType<typeof symbolicRules>,
   layouts: PointLayouts
 ) {
   const { id, op, parents, bindings, immutable, references } = facts;
   function service(node: Node) {
     if (!operator(node) || !facts.library(node)) return;
-    const binding = engine.lookupDefinition(operator(node));
-    if (binding && 'operator' in binding && binding.operator)
-      return symbolicService(binding.operator);
+    return symbolicOperation(engine, operator(node));
   }
   function literal(n: Node) {
     if (op(n) === 'Negate' && operands(n).length === 1) {
@@ -57,8 +60,7 @@ export function symbolicPlan(
     Node,
     { input: Node; variable: number; rhs: Node }
   >();
-  const residual = new Set<Node>();
-  let structural = live.calls.size > 0;
+  let structural = false;
   for (const node of references.keys()) {
     const args = operands(node);
     const mode = service(node);
@@ -136,30 +138,25 @@ export function symbolicPlan(
     throw new UnsupportedProgram(x, 'Cannot prove a closed symbolic use.');
   };
 
-  // A dependency can widen from scalar to vector, or lose evidence
-  // that a coefficient consumer will see a polynomial.
+  // Track where a value travels and which cell carries it. Core sees
+  // the actual operand when extracting coefficients or solving an equation.
   function trace(variable: number) {
     // Keep a path to the symbolic cell. A read of a sibling field
     // carries no dependency, even when the record is itself in a list.
     type Flow = {
       vector: boolean;
-      general: boolean;
       member?: { tag: string; key: string | number; value: Flow };
     };
     function wrap(value: Flow, tag: string, key: string | number): Flow {
-      return {
-        vector: tag === 'List',
-        general: value.general,
-        member: { tag, key, value },
-      };
+      return { vector: tag === 'List', member: { tag, key, value } };
     }
     function item(flow: Flow): Flow {
-      return flow.member?.value ?? { vector: false, general: flow.general };
+      return flow.member?.value ?? { vector: false };
     }
     function collection(flow: Flow): Flow {
       return flow.member || flow.vector
         ? wrap(flow, 'List', 0)
-        : { vector: true, general: flow.general };
+        : { vector: true };
     }
     type Frame = {
       mapped?: number;
@@ -216,13 +213,8 @@ export function symbolicPlan(
     }
     for (const x of facts.matched(variable)) {
       const parent = parents.get(x);
-      if (parent && op(parent) === 'Rule' && operands(parent)[0] === x) {
-        if (live.consumers.has(parent)) {
-          variables.add(x);
-          needed = true;
-        }
+      if (parent && op(parent) === 'Rule' && operands(parent)[0] === x)
         continue;
-      }
       if (parent && equations.has(parent) && operands(parent)[1] === x)
         continue;
       let p: Node | undefined = x;
@@ -230,18 +222,15 @@ export function symbolicPlan(
       if (p) continue;
       if (!symbol(x) || bindings[variable].name === 'i') reject(x);
       variables.add(x);
-      follow(x, { vector: false, general: false });
+      follow(x, { vector: false });
     }
     while (pending.length) {
-      const [x, next, context] = pending.pop()!;
+      const [x, flow, context] = pending.pop()!;
       if (--budget < 0) reject(x);
       frame = context;
-      const flow = next;
-      const { vector, general, member } = flow;
+      const { vector, member } = flow;
       const prior = frame.seen.get(x) ?? new Set<string>();
-      const path = member
-        ? JSON.stringify(flow)
-        : String(+vector + 2 * +general);
+      const path = member ? JSON.stringify(flow) : String(vector);
       if (prior.has(path)) continue;
       // A loop can keep nesting a value. Stop when the dependency
       // path keeps growing instead of converging on a storage shape.
@@ -302,8 +291,7 @@ export function symbolicPlan(
         transform = true;
         if (head !== 'Expand' && head !== 'Simplify') needed = true;
         if (mode === 'coefficients') {
-          if (vector || general)
-            throw new UnsupportedProgram(p, 'Expected a scalar polynomial.');
+          if (vector) reject(p);
           if (
             args.length !== 2 ||
             coordinate(id(args[1])) !== coordinate(variable)
@@ -319,7 +307,7 @@ export function symbolicPlan(
         if (mode === 'linear') {
           if (args.length !== 2 || !vector) reject(p);
           operations.add(p);
-          follow(p, { vector: true, general: true });
+          follow(p, { vector: true });
           continue;
         }
         if (typeof mode === 'object') {
@@ -347,7 +335,6 @@ export function symbolicPlan(
                       op(a) === 'List' ||
                       op(a) === 'Range'
                   ))),
-            general: mode.result === 'general',
           });
           continue;
         }
@@ -359,17 +346,7 @@ export function symbolicPlan(
         follow(p, flow);
         continue;
       }
-      let nonPolynomial = false;
       switch (head) {
-        case 'Rule': {
-          const uses = live.consumers.get(p) ?? reject(p);
-          needed = true;
-          for (const use of uses) {
-            residual.add(use);
-            follow(use, flow);
-          }
-          continue;
-        }
         case 'Evaluate': {
           const call = parents.get(p) ?? reject(p);
           if (member && !vector) reject(p);
@@ -380,25 +357,6 @@ export function symbolicPlan(
               reject(solver);
             needed = true;
             operations.add(solver);
-            continue;
-          }
-          if (live.consumers.has(call)) {
-            needed = true;
-            continue;
-          }
-          const pairs = live.calls.get(call);
-          if (pairs) {
-            needed = true;
-            const matches = (pair: Node) =>
-              live.key(pair, frame.call) === coordinate(variable);
-            if (
-              !(live.alternatives.has(call)
-                ? pairs.every(matches)
-                : pairs.some(matches))
-            ) {
-              residual.add(call);
-              follow(call, flow);
-            }
             continue;
           }
           const contract = service(call);
@@ -526,8 +484,8 @@ export function symbolicPlan(
             const list = parents.get(p) ?? reject(p);
             if (op(list) !== 'List' || operands(list).length !== 1) reject(p);
             leaves.add(p);
-            follow(list, { vector: true, general });
-          } else follow(p, { vector: false, general: true });
+            follow(list, { vector: true });
+          } else follow(p, { vector: false });
           continue;
         case 'Same':
           if (args.length !== 2) reject(p);
@@ -537,7 +495,7 @@ export function symbolicPlan(
         case 'Apply':
           if (op(args[0]) !== 'Head') reject(p);
           operations.add(p);
-          follow(p, { vector: false, general: true });
+          follow(p, { vector: false });
           continue;
         case 'First':
         case 'Last':
@@ -638,10 +596,6 @@ export function symbolicPlan(
           follow(p, item(flow));
           continue;
         }
-        case 'Sin':
-        case 'Cos':
-        case 'Exp':
-        case 'Erf':
         case 'Negate':
         case 'Sum':
         case 'Product':
@@ -653,7 +607,6 @@ export function symbolicPlan(
           const n = literal(args[1]);
           const reciprocal = head === 'Power' && n !== null && n < 0;
           if (reciprocal || (head === 'Divide' && args[1] === x)) {
-            nonPolynomial = true;
             // A direct coordinate divisor stays with the scalar domain
             // proof. A compound denominator needs Core evaluation.
             if (reciprocal || id(x) !== variable) needed = true;
@@ -810,7 +763,7 @@ export function symbolicPlan(
           continue;
         }
         default:
-          reject(p);
+          if (!symbolicUnary.has(head) || args.length !== 1) reject(p);
       }
       if (!facts.library(p) || member) reject(p);
       operations.add(p);
@@ -819,24 +772,9 @@ export function symbolicPlan(
         (arg) =>
           facts.collection(arg) || op(arg) === 'Range' || op(arg) === 'List'
       );
-      follow(p, {
-        vector: !reduced && (vector || broadcast),
-        general:
-          general ||
-          nonPolynomial ||
-          ['Sin', 'Cos', 'Exp', 'Erf'].includes(head),
-      });
+      follow(p, { vector: !reduced && (vector || broadcast) });
     }
 
-    // A periodic solution family cannot cross the numeric root boundary.
-    // Conservatively keep a coordinate with transcendental uses out of it.
-    if (
-      [...operations].some((n) => equations.has(n)) &&
-      [...operations].some((n) =>
-        ['Sin', 'Cos', 'Erf', 'Exp', 'Apply'].includes(operator(n))
-      )
-    )
-      reject([...operations].find((n) => equations.has(n))!);
     return {
       vectors,
       leaves,
@@ -861,10 +799,7 @@ export function symbolicPlan(
       // The IR has its own proofs for binders, identities and tables.
     }
   }
-  if (!coordinates.size) {
-    if (live.calls.size) reject(live.calls.keys().next().value!);
-    return;
-  }
+  if (!coordinates.size) return;
   // Iteration visits newly added dependencies too. A rule is one
   // operation, even when its variables arrive along separate paths.
   for (const variable of coordinates.keys()) {
@@ -932,13 +867,9 @@ export function symbolicPlan(
   // x * x / x is not a polynomial here, but it is after assignment.
   const held = new Set<Node>();
   function hold(x: Node) {
-    if (
-      !sites.has(x) ||
-      !['Add', 'Subtract', 'Multiply', 'Power', 'Negate', 'Divide'].includes(
-        op(x) as string
-      )
-    )
-      return;
+    if (!sites.has(x)) return;
+    const head = operator(x);
+    if (!symbolicArithmetic.has(head) && !symbolicUnary.has(head)) return;
     held.add(x);
     operands(x).forEach(hold);
   }
@@ -961,10 +892,6 @@ export function symbolicPlan(
         return { id: coordinate(id(node)), kind: 'variable' } as const;
       const eq = equations.get(node);
       if (eq && sites.has(node)) return { kind: 'equation', ...eq } as const;
-      if (live.calls.has(node))
-        return { kind: 'replace', closed: !residual.has(node) } as const;
-      if (live.consumers.has(node))
-        return { kind: 'rule', quoted: live.quoted.has(node) } as const;
       const rule = substitutions.get(node);
       if (rule) return { ...rule, kind: 'substitute' } as const;
       if (

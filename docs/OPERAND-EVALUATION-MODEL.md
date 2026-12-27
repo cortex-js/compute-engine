@@ -38,7 +38,7 @@ interpretation gives a useful answer.
 | The operator needs | Default behavior | Example |
 | --- | --- | --- |
 | A value | Evaluate the operand when demanded. A symbolic result is still a value. | An addend |
-| A canonical expression | Prepare escapes, then canonicalize without evaluating the target. | The target of `ReplaceAll` |
+| A canonical expression | Prepare escapes, then canonicalize without evaluating the target. | A compound target of `ReplaceAll` |
 | A mathematical variable | Use the identifier as written and bind it in the documented scope. | The variable in `D(x^2, x)` |
 | A pattern | Preserve pattern structure and the scope of captures. | The left side of a rewrite rule |
 | A unit specification | Interpret the entire specification in the unit vocabulary. | The target in `unitConvert(q, m/s)` |
@@ -64,6 +64,15 @@ effects and mutable identity. A user-defined `repeat` may do something
 different. If the optimization does not apply, take the ordinary path
 without repeating work that has observable effects.
 
+For example, a numeric request through a pure `Take` or identity `Map`
+must let a search and the minimum it searches for use the same precision
+(CE-5195). A [memoized random sample](RANDOMNESS-MODEL.md#one-instance-one-draw-set-element-memo)
+has an additional constraint. Round the elements of that instance so an
+exact read and a numeric read in either order consume the same draws
+(CE-5205). Check the element count and the draw count through the view.
+If a write to the enclosing scope prevents memoization, preserve the
+callback's numeric evaluation and check the writes in order.
+
 ### Binding and canonicalization
 
 Canonicalization can fold exact arithmetic. It need not preserve the text
@@ -77,6 +86,32 @@ remain literal in the quoted formula. `D(Evaluate(a)*x^2, x)` gives
 `6x` because the caller supplies the value of `a` before `D` binds `x`.
 Bounds are value positions and can read outer assignments of the same
 name. See the [scoping model](SCOPING-MODEL.md).
+
+### Delayed operands
+
+When an expression crosses a call or leaves a block, keep two facts
+about each occurrence. Its position determines what the operator does
+with it. Its [origin](SCOPING-MODEL.md#a-delayed-result-can-contain-names-from-two-calls)
+determines which binding to use if a read is required. A raw operand
+can still contain reads. Even a shared symbol object can occur as the
+index, a read of the index and an outer bound in `Sum(x, Limits(x, 1, x))`.
+With outer `x = 3` the result is 6.
+
+Check the following pair with the branch selected both before and after
+the call returns.
+
+- In a function called with `k = 7`, `ReplaceAll(k+y, Rule(k, 3))`
+  must give `y+3`. Substituting 7 into the target before matching loses
+  the match. The pattern keeps its spelling.
+- With outer `x = 9` and parameter `x = 5`, `ReplaceAll(x^2+y, Rule(y, 3))`
+  must give 28. The unmatched `x` still needs its binding after the
+  replacement. The delayed case currently gives 84 (CE-5251).
+
+Prepare the target, pattern and replacement at their own times as
+[specified below](#scope-of-the-decisions). Preserving a read must not
+run a skipped arm, change quoted data or lose an active `Evaluate` escape.
+Compare the [failed binding trials](plans/2026-12-26-binding-and-scoping.md#results-that-distinguish-the-options)
+before widening a scope walk.
 
 ### Explicit evaluation and quotation
 
@@ -169,7 +204,12 @@ quotation constructs the inner one and calls `tick` once.
 ### Scope of the decisions
 
 - **Replacement (CE-3160).** Prepare the target first, then the rule
-  providers in order. In `g(Evaluate(f(x)))` the call to `f` runs before
+  providers in order. A whole name supplies its value as in `Evaluate(name)`.
+  An unbound name supplies the symbol. Decide this on the written input,
+  before splicing syntax or folding a compound expression. With `k = 7`
+  and `r = Rule(k,3)`, `ReplaceAll(k,r)` gives 7. Both `ReplaceAll(k+0,r)`
+  and `ReplaceAll(ReleaseHold(Hold(k)),r)` give 3. A known rule stage
+  follows the same convention. In `g(Evaluate(f(x)))` the call to `f` runs before
   matching. The same walk prepares a pattern when its rule is constructed.
   Reusing the rule preserves that pattern. Named wildcards bind the
   replacement, which waits for a match. Match canonical expressions.

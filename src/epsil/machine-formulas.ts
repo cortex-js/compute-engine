@@ -1,5 +1,4 @@
 import type { rewritePlan } from './machine-rewrite.js';
-import { symbolicRules } from './machine-symbolic-rules.js';
 import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
 import { recurrencePlans } from './machine-recurrences.js';
@@ -43,21 +42,33 @@ import {
   type IndexedRules,
 } from './machine-rule-lists.js';
 import { planIntegrals } from './machine-integrals.js';
-import { closedScalarCode } from './machine-math.js';
+import {
+  closedScalarCode,
+  symbolicArithmetic,
+  symbolicUnary,
+} from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
-// A closed polynomial is a tree of scalar IR functions. The symbols are
+const unary = new Set([...symbolicUnary, 'Ln', 'Sqrt']);
+const formulaHeads = new Set([
+  ...symbolicArithmetic,
+  ...unary,
+  'List',
+  'At',
+  'Integrate',
+]);
+
+// A closed formula is a tree of scalar IR functions. The symbols are
 // binding ids, in rule order. No boxed value survives preparation.
 type Formula = Expression | Formula[];
 export type Slice = number | { kernel: number } | Slice[];
 
 export function planFormulas(
-  candidates: Node[],
   statements: Node[],
   facts: KernelFacts,
   layouts: PointLayouts,
   engine: Expression['engine'],
-  rewrite: ReturnType<typeof rewritePlan>
+  { points: candidates, rewrite }: ReturnType<typeof rewritePlan>
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
@@ -72,8 +83,19 @@ export function planFormulas(
   const recurrences = recurrencePlans(statements, facts);
   for (const [node, code] of recurrences.kernels)
     slices.set(node, { kernel: kernels.push(code) - 1 });
+  // A formula can emit a whole result or individual returned cells.
+  // A comprehension source, guard or binding can still have exact uses.
+  const outputs = new Set<Node>();
+  function output(n: Node) {
+    outputs.add(n);
+    const head = facts.op(n);
+    if (head === 'List' || head === 'Tuple') operands(n).forEach(output);
+    else if (head === 'Comprehension') output(operands(n)[0]);
+  }
+  output(statements.at(-1)!);
   const result = {
-    rewrite,
+    outputs,
+    rewrite: rewrite && { ...rewrite, points: candidates },
     materialized: undefined as ReturnType<typeof symbolicPlan>,
     recurrences,
     slices,
@@ -85,30 +107,19 @@ export function planFormulas(
     prepared,
     captures,
   };
-  if (result.rewrite) return result;
+  // A whole-model plan can erase formulas and replace their bindings with
+  // kernels. When syntax is observable, numericalSlice samples each point
+  // independently and leaves all bindings intact.
+  if (rewrite) return result;
   const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
   const variables: number[] = [];
-  const live = symbolicRules(facts);
   const signatures = new Map<Node, number[]>();
-  for (const n of candidates) {
-    if (op(n) !== 'ReplaceAll' || recurrences.points.has(n)) continue;
-    const [target, rules, ...more] = operands(n);
-    if (
-      (more.length > 0 && op(rules) === 'List') ||
-      !target ||
-      operands(target).length !== 1 ||
-      op(target) !== 'Evaluate' ||
-      !rules
-    )
-      throw new UnsupportedProgram(n);
-    // Inline views can still be lazy when Core applies a rule. A stored
-    // collection has already evaluated the callback in its lexical scope.
-    const subject = op(operands(target)[0]);
-    if (subject === 'Map' || subject === 'Comprehension')
-      throw new UnsupportedProgram(target);
-    if (!more.length && op(rules) === 'Comprehension') {
+  for (const [n, pairs] of candidates) {
+    if (recurrences.points.has(n)) continue;
+    const [target, rules] = operands(n);
+    if (op(rules) === 'Comprehension') {
       const input = operands(target)[0];
       const plan = indexedRules(n, input, rules, facts, records);
       indexed.set(n, plan);
@@ -123,16 +134,9 @@ export function planFormulas(
       replacements.set(n, [input]);
       continue;
     }
-    const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
-    if (live.register(n, pairs)) continue;
     const names = pairs.map((pair) => {
       const [name] = operands(pair);
-      if (
-        op(pair) !== 'Rule' ||
-        operands(pair).length !== 2 ||
-        !symbol(name) ||
-        bindings[id(name)]?.kind !== 'unresolved'
-      )
+      if (bindings[id(name)]?.kind !== 'unresolved')
         throw new UnsupportedProgram(pair);
       return id(name);
     });
@@ -145,7 +149,6 @@ export function planFormulas(
       ...pairs.map((p) => operands(p)[1]),
     ]);
   }
-  live.verify();
   records.verify();
   const ruleVariables = new Set(variables);
   // Definite integrals can close a table without any ReplaceAll.
@@ -224,7 +227,6 @@ export function planFormulas(
     new Set([...derivatives.values()].map(({ other }) => other)),
     replacements,
     signatures,
-    live,
     layouts
   );
   result.materialized = materialized;
@@ -549,19 +551,16 @@ export function planFormulas(
         d = differentiate(d, name)?.simplify() ?? reject(n);
       return d;
     }
-    if (
-      (head === 'Sin' ||
-        head === 'Cos' ||
-        head === 'Exp' ||
-        head === 'Sqrt' ||
-        head === 'Erf' ||
-        head === 'Ln') &&
-      args.length === 1
-    ) {
+    if (typeof head === 'string' && unary.has(head) && args.length === 1) {
       if (!facts.library(n)) return reject(n);
-      const x = scalar(read(a), a);
-      if ((head === 'Ln' || head === 'Sqrt') && !formal && !positive(x))
-        return reject(a);
+      const value = read(a);
+      if (symbolicUnary.has(head)) {
+        const call = (x: Formula): Formula =>
+          Array.isArray(x) ? mapFormula(x, call) : ce.function(head, [x]);
+        return call(value);
+      }
+      const x = scalar(value, a);
+      if (!formal && !positive(x)) return reject(a);
       return ce.function(head, [x]);
     }
     if (
@@ -711,10 +710,7 @@ export function planFormulas(
       }
       return lower(body, local, depth + 1);
     }
-    if (
-      typeof head !== 'string' ||
-      !['Add', 'Subtract', 'Multiply', 'Power', 'Negate'].includes(head)
-    )
+    if (typeof head !== 'string' || !symbolicArithmetic.has(head))
       return reject(n);
     function apply(x: Formula, y?: Formula): Formula {
       if (Array.isArray(x) && Array.isArray(y)) {
@@ -753,6 +749,10 @@ export function planFormulas(
       if (tuples.has(x)) return reject(n);
       return x.map((v) => emit(v, n, slots, coefficients));
     }
+    // Only a final result may approximate a closed expression. Print
+    // and structural uses inside the program still need its exact form.
+    if (outputs.has(n) && !isNumber(x) && !x.freeVariables.length)
+      x = x.N();
     if (isNumber(x) && x.im === 0 && Number.isFinite(x.re)) return x.re;
     // Keep argument expressions in source order, even when successive
     // substitutions permute the same variables. A missing rule would
@@ -880,23 +880,8 @@ export function planFormulas(
       modelFunctions.has(id(n)) ||
       (depends(n) &&
         ((!!operator(n) && functions.has(id(n)) && immutable(n)) ||
-          [
-            'List',
-            'JacobianMatrix',
-            'At',
-            'Comprehension',
-            'Integrate',
-            'Ln',
-            'Sqrt',
-            'Erf',
-            'Add',
-            'Subtract',
-            'Multiply',
-            'Power',
-            'Negate',
-            'Divide',
-            'D',
-          ].includes(operator(n))))
+          formulaHeads.has(operator(n)) ||
+          ['JacobianMatrix', 'Comprehension', 'D'].includes(operator(n))))
     );
   }
   const scalars = new Set<Node>();
@@ -964,6 +949,7 @@ export function planFormulas(
       literal.add(id(name));
       values.set(id(name), lower(init));
     } else if (
+      (symbol(init) && values.has(id(init)) && !literal.has(id(init))) ||
       formulaRoot(init) ||
       (op(init) === 'Simplify' &&
         operands(init).length === 1 &&
@@ -1126,24 +1112,8 @@ export function planFormulas(
       !slices.has(p) &&
       (modelFunctions.has(id(p)) ||
         (functions.has(id(p)) && inside(p, (q) => op(q) === 'Simplify')) ||
-        [
-          'List',
-          'Divide',
-          'Add',
-          'Subtract',
-          'Multiply',
-          'Power',
-          'Negate',
-          'At',
-          'Simplify',
-          'Expand',
-          'Exp',
-          'Ln',
-          'Sqrt',
-          'Erf',
-          'Dot',
-          'Integrate',
-        ].includes(String(op(p))))
+        formulaHeads.has(String(op(p))) ||
+        ['Simplify', 'Expand', 'Dot'].includes(String(op(p))))
     ) {
       root = p;
       p = parents.get(root);

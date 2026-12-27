@@ -648,6 +648,14 @@ when it ends, so the read made during the walk and every later read agree.
 The consumer of the suspended walk saw the elements of its own walk: that is
 the one read that can differ.
 
+**Numeric reads of a sample (CE-5205).** Within one route, the numeric
+reader of a map with memoized draws takes the original elements and
+rounds each result. A fresh numeric copy of the callback would draw a
+second sample. For a two-element sample L, the sum and the two indexed
+reads must account for the same two draws in either order. Loop fusion
+must preserve this read of the original map. The same limits on which
+walks the memo keeps apply.
+
 **One draw set on each route, not across the routes (CE-111.4).** A view
 whose function can apply an operator that has only an `evaluateAsync`
 handler is read on the asynchronous route with that operator awaited

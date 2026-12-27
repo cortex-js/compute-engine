@@ -248,7 +248,7 @@ export type SymbolicService =
   | Readonly<{
       arity: 2 | 3;
       coordinate?: 1 | 2;
-      result: 'scalar' | 'number' | 'list' | 'general';
+      result: 'scalar' | 'number' | 'list';
       eliminatesCoordinate?: true;
       threadable?: true;
       boundedOrder?: true;

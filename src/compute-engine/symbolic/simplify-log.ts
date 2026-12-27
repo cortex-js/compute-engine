@@ -12,6 +12,7 @@ import {
   logarithmAtExceptionalPoint,
 } from '../boxed-expression/logarithm.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { keepsCollections } from '../collection-utils.js';
 import { isLibraryConstant } from '../library-shadowing.js';
 
 /** Whether `logBase` is Euler's number — `Log(x, e)` is `Ln(x)`. */
@@ -449,6 +450,10 @@ function combineRationalLogarithms(
 export function simplifyLog(x: Expression): RuleStep | undefined {
   const r = simplifyLogCore(x);
   if (r === undefined) return r;
+  // Some rules remove an operand: `log_c(c)` is 1 and `ln(2x) - ln(x)` is
+  // `ln(2)`. For a list operand the value is a list of the same length, which
+  // a result without that list does not give.
+  if (!keepsCollections(r.value, x)) return undefined;
   const b = r.because;
   if (
     b === 'ln' ||

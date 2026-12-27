@@ -610,6 +610,7 @@ import {
   resolveShapedTypeAlias,
   unionHasGenuineScalarBranch,
   isWalkableFiniteCollection,
+  operandOfOneWalk,
   listedFlatMapView,
   listedFlatMapViewAsync,
   isInfiniteListing,
@@ -617,6 +618,7 @@ import {
   isScalarLiftHead,
   SCALAR_LIFT_DESCENT,
   isTupleOrTupleUnionShapedType,
+  withExactElements,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
 import { complexParts } from './complex-parts.js';
@@ -636,6 +638,7 @@ import {
 import {
   isLibraryConstant,
   isLibraryOperator,
+  libraryFn,
   shadowsLibraryName,
 } from '../library-shadowing.js';
 import {
@@ -9886,7 +9889,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               evaluated.push(x.evaluate());
               continue;
             }
-            const value = x.evaluate({ numericApproximation: true });
+            // The cells of a selection (`Filter`) are computed from its exact
+            // elements, so that each one is rounded once.
+            const value = withExactElements(
+              x.evaluate({ numericApproximation: true })
+            );
             if (recordReadOnceForm(again, ops, i, value, notNumber))
               again![i] = x.evaluate();
             evaluated.push(value);
@@ -10668,6 +10675,18 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         const exact = numericApproximation
           ? operandsWithExactCoefficient(engine!, originals, [num, den])
           : undefined;
+        // Exact evaluation can leave a call such as tan(1) symbolic.
+        // A finite result type for a library call on literal numbers
+        // settles the quotient. A user declaration cannot prove this.
+        if (
+          den.isInfinity &&
+          isFunction(num) &&
+          isLibraryOperator(num) &&
+          num.isPure &&
+          num.ops.every((x) => isNumber(x)) &&
+          num.type.matches('complex')
+        )
+          return engine!.Zero;
         const res = exact ? exact[0].div(exact[1]) : num.div(den);
         if (numericApproximation && res.operator !== 'Divide') return res.N();
         // A quotient that stays a `Divide` can hold an exact factor that
@@ -10738,7 +10757,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // A value of a kind admitted as a number whose kind has a `power`
         // hook (a measurement) is an operand, as at `Exp`: `Exp2(x)` is
         // `Power(2, x)`.
-        args = checkNumericArgs(engine, args, { count: 1, carrier: 'power' });
+        args = checkNumericArgs(engine, 'Exp2', args);
         // See the `Exp` guard above: `['Exp2', 11, 12]` used to canonicalize
         // to `Power(2, 11, Error(…))`.
         if (args.length !== 1 || !args.every((x) => x.isValid))
@@ -12961,13 +12980,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       sgn: ([x]) => lnSign(x),
       canonical: (ops, { engine }) => {
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Lb', ops);
         return engine._fn('Log', [x, engine.number(2), ...rest]);
       },
     },
@@ -12989,13 +13005,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // An extra operand stays after the base 10, so that it is not read
         // as the base.
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Lg', ops);
         return engine._fn(
           'Log',
           rest.length === 0 ? [x] : [x, engine.number(10), ...rest]
@@ -13019,13 +13032,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // An extra operand stays after the base 10, so that it is not read
         // as the base.
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Log10', ops);
         return engine._fn(
           'Log',
           rest.length === 0 ? [x] : [x, engine.number(10), ...rest]
@@ -13047,13 +13057,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       sgn: ([x]) => lnSign(x),
       canonical: (ops, { engine }) => {
         // The operand is checked as the canonical form of `Log` checks it
-        // (`carrier: true`): the `Log` call below is not canonicalized
+        // (`NUMERIC_OPERATORS`): the `Log` call below is not canonicalized
         // again, so with only an arity check a string, a residue class or
         // a quantity was admitted, where `Log` refuses it.
-        const [x, ...rest] = checkNumericArgs(engine, ops, {
-          count: 1,
-          carrier: true,
-        });
+        const [x, ...rest] = checkNumericArgs(engine, 'Log2', ops);
         return engine._fn('Log', [x, engine.number(2), ...rest]);
       },
     },
@@ -14656,7 +14663,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               );
               continue;
             }
-            const value = x.evaluate({ numericApproximation: true });
+            // The cells of a selection (`Filter`) are computed from its exact
+            // elements, so that each one is rounded once.
+            const value = withExactElements(
+              x.evaluate({ numericApproximation: true })
+            );
             if (recordReadOnceForm(again, ops, i, value, notNumber))
               again![i] = x.evaluate();
             evaluated.push(value);
@@ -15007,7 +15018,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       },
       examples: ['PlusMinus(1, 0.1)'],
       canonical: (args, { engine: ce }) => {
-        args = checkNumericArgs(ce, args, 2);
+        args = checkNumericArgs(ce, 'PlusMinus', args);
         if (args.length === 0) return ce.error('missing');
         // `q` stays as written: `PlusMinus(p, q)` is the list
         // `[p - q, p + q]` for every `q`, so two signs in one formula pair
@@ -16688,7 +16699,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       examples: ['5 - 3 - x'],
       type: subtractTypeHandler,
       canonical: (args, { engine }) => {
-        args = checkNumericArgs(engine, args, { kindHook: 'add' });
+        args = checkNumericArgs(engine, 'Subtract', args);
         if (args.length === 0) return engine.error('missing');
         // Unary `Subtract(x)` folds to `x` through `canonicalAdd`, erasing
         // the operator before the arithmetic evaluate guard can examine the
@@ -18013,6 +18024,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // A selection at each position whose elements cannot be read yet has
         // no value to reject: the application stays held.
         if (isElementwiseWhich(a) || isElementwiseWhich(b)) return undefined;
+        // An operand is read as a point, and then as a list of points.
+        const aSource = operandOfOneWalk(a);
+        const bSource = operandOfOneWalk(b);
+        if (!aSource || !bSource) return undefined;
+        a = aSource;
+        b = bSource;
         const pa = pointOperand(a);
         const pb = pointOperand(b);
         // Point-to-point: the scalar distance.
@@ -22116,7 +22133,7 @@ async function evaluateOperandsAsync(
   });
   try {
     for (const [i, x] of ops.entries()) {
-      const value = await x.evaluateAsync(
+      const evaluated = await x.evaluateAsync(
         numericApproximation
           ? {
               numericApproximation: true,
@@ -22132,6 +22149,9 @@ async function evaluateOperandsAsync(
               _precisionWindow,
             }
       );
+      const value = numericApproximation
+        ? withExactElements(evaluated)
+        : evaluated;
       values.push(value);
       if (
         again !== undefined &&
@@ -22668,7 +22688,17 @@ function mulEvaluatedOperands(
       const r = mulFactoredArray(
         exactOperands(ops, evaluated, numericApproximation, again)
       );
-      return numericApproximation ? r.N() : r;
+      if (!numericApproximation) return r;
+      // A product that waits for the value of a factor (`a * [m, 1]` with
+      // `a: any` and `m` a residue class) is still a product. Its numeric
+      // evaluation is this one, so only its factors are evaluated.
+      return isFunction(r, 'Multiply')
+        ? libraryFn(
+            engine!,
+            'Multiply',
+            r.ops.map((x) => x.N())
+          )
+        : r.N();
     }
     return kindEvaluatedOperands('Multiply', again ?? ops, evaluated, {
       numericApproximation,

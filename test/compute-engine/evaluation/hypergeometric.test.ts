@@ -1,11 +1,44 @@
 import { BigDecimal } from '../../../src/big-decimal';
 import { Complex } from 'complex.js';
 import { ComputeEngine } from '../../../src/compute-engine';
+import type { MathJsonExpression } from '../../../src/math-json';
 import { expectApprox } from '../fixtures/special-functions';
 
 const ce = new ComputeEngine();
 
 describe('GAUSS HYPERGEOMETRIC ₂F₁', () => {
+  // The value is complex on the cut z > 1, except for a polynomial, and can
+  // be infinite at z = 1 when c − a − b ≤ 0 (CE-4895).
+  test.each<
+    [MathJsonExpression, MathJsonExpression, number, number | string, string]
+  >([
+    [0.5, 1.3, 0.7, 'real', 'complex | infinity'],
+    [0.5, 1.3, 0.7, 'real<1<..>', 'complex | infinity'],
+    [0.5, 1.3, 0.7, 'real<..<1>', 'real'],
+    [0.5, 1.3, 0.7, 'real<..1>', 'infinity | real'],
+    [0.5, 1.3, 2.7, 'real<..1>', 'real'],
+    [-2, 1.3, 0.7, 'real', 'real'],
+    [1.3, -2, 0.7, 'real', 'real'],
+    [0.5, 1.3, 0.7, 1.5, 'complex | infinity'],
+    [2, 1, 2, 1, 'infinity | real'],
+    [1, 2, 4, 1, 'real'],
+    // c − a − b is 0, and 5.6e-17 in doubles
+    [['Rational', 7, 10], ['Rational', 3, 10], 1, 1, 'infinity | real'],
+    [['Rational', 3, 10], ['Rational', 7, 10], 1, 1, 'infinity | real'],
+    [0.5, 1.3, 0.7, 'complex', 'number'],
+  ])('type of ₂F₁(%j, %j; %d; z) with z: %s', (a, b, c, z, expected) => {
+    const engine = new ComputeEngine();
+    if (typeof z === 'string') engine.declare('z', z);
+    const f = engine.expr([
+      'Hypergeometric2F1',
+      a,
+      b,
+      c,
+      typeof z === 'string' ? 'z' : z,
+    ]);
+    expect(f.type.toString()).toBe(expected);
+  });
+
   test('₂F₁(a,b;c;0) = 1 exactly', () => {
     expect(ce.expr(['Hypergeometric2F1', 0.3, 1.7, 2.1, 0]).evaluate().re).toBe(
       1
@@ -45,11 +78,7 @@ describe('GAUSS HYPERGEOMETRIC ₂F₁', () => {
   });
 
   test('terminating polynomial: ₂F₁(−3,2;0.5;7) = −3297.4', () => {
-    expectApprox(
-      ce.expr(['Hypergeometric2F1', -3, 2, 0.5, 7]),
-      -3297.4,
-      1e-12
-    );
+    expectApprox(ce.expr(['Hypergeometric2F1', -3, 2, 0.5, 7]), -3297.4, 1e-12);
   });
 
   test('Gauss summation at z = 1: ₂F₁(1,2;4;1) = Γ(4)Γ(1)/(Γ(3)Γ(2)) = 3', () => {
@@ -58,7 +87,9 @@ describe('GAUSS HYPERGEOMETRIC ₂F₁', () => {
 
   test('complex z inside the unit disk: ₂F₁(1,1;2;0.3+0.4i)', () => {
     // −ln(1−z)/z at z = 0.3+0.4i = 1.0891035324499092 + 0.2783490042218641i
-    const r = ce.expr(['Hypergeometric2F1', 1, 1, 2, ['Complex', 0.3, 0.4]]).N();
+    const r = ce
+      .expr(['Hypergeometric2F1', 1, 1, 2, ['Complex', 0.3, 0.4]])
+      .N();
     expect(Math.abs(r.re - 1.0891035324499092)).toBeLessThan(1e-12);
     expect(Math.abs(r.im - 0.2783490042218641)).toBeLessThan(1e-12);
   });
@@ -263,10 +294,22 @@ describe('GAUSS HYPERGEOMETRIC ₂F₁: INTEGER b − a AND c − a − b (#354)
   );
 
   test.each([
-    [100.5, 0.0858749613406527306517834350307, 0.00707182476338193371150804148488],
-    [120.5, 0.0784083516209218764488857793666, 0.00646238007877289241124550052964],
-    [140.5, 0.0726022824337347833939003136116, 0.00598742935344498575993891140021],
-    [400.5, 0.0429754730037853791965055523483, 0.00355236248461086637471617281097],
+    [
+      100.5, 0.0858749613406527306517834350307,
+      0.00707182476338193371150804148488,
+    ],
+    [
+      120.5, 0.0784083516209218764488857793666,
+      0.00646238007877289241124550052964,
+    ],
+    [
+      140.5, 0.0726022824337347833939003136116,
+      0.00598742935344498575993891140021,
+    ],
+    [
+      400.5, 0.0429754730037853791965055523483,
+      0.00355236248461086637471617281097,
+    ],
   ])('b − a = b − ½: ₂F₁(½, %d; 3; −3 + 0.5i)', (b, re, im) =>
     checkRel([0.5, b, 3, ['Complex', -3, 0.5]], re, im, 1e-12)
   );
@@ -278,7 +321,6 @@ describe('GAUSS HYPERGEOMETRIC ₂F₁: INTEGER b − a AND c − a − b (#354)
       1.11717091723909966297484925864,
       0.593188641608016245115252512551
     ));
-
 });
 
 describe('HYPERGEOMETRIC 2F1 CANCELLATION IN THE CONNECTION FORMULAS', () => {
@@ -369,9 +411,9 @@ test('a real ₂F₁ expression reaches the high-precision lane', () => {
 describe('APPELL F₁', () => {
   // Reference values from mpmath 1.4.1 appellf1 (mp.dps = 25)
   test('F₁(a; b₁, b₂; c; 0, 0) = 1 exactly', () => {
-    expect(
-      ce.expr(['AppellF1', 0.5, 0.3, 0.7, 1.5, 0, 0]).evaluate().re
-    ).toBe(1);
+    expect(ce.expr(['AppellF1', 0.5, 0.3, 0.7, 1.5, 0, 0]).evaluate().re).toBe(
+      1
+    );
   });
 
   test('generic arguments in the unit bidisk', () => {
@@ -436,25 +478,25 @@ describe('hypergeometric precision and real argument transformations', () => {
 
   test('₁F₁(1;2;2) = (e²−1)/2 to 50 digits', () => {
     // (e^2-1)/2 = 3.1945280494653251136152137302875039065901577852759
-    expect(
-      bigCe.expr(['Hypergeometric1F1', 1, 2, 2]).N().toString()
-    ).toMatch(/^3\.194528049465325113615213730287503906590157785275/);
+    expect(bigCe.expr(['Hypergeometric1F1', 1, 2, 2]).N().toString()).toMatch(
+      /^3\.194528049465325113615213730287503906590157785275/
+    );
   });
 
   test('NU-P1-2: 2F1 integer c−a−b, z near 1 (was NaN → symbolic)', () => {
     // Direct series now covers z ∈ (0.95, 1) at full working precision.
-    expect(bigCe.expr(['Hypergeometric2F1', 1, 1, 2, 0.99]).N().toString()).toMatch(
-      /^4\.6516870565536276444807908175/
-    );
-    expect(bigCe.expr(['Hypergeometric2F1', 1, 2, 3, 0.97]).N().toString()).toMatch(
-      /^5\.3917693640556524107572274895/
-    );
+    expect(
+      bigCe.expr(['Hypergeometric2F1', 1, 1, 2, 0.99]).N().toString()
+    ).toMatch(/^4\.6516870565536276444807908175/);
+    expect(
+      bigCe.expr(['Hypergeometric2F1', 1, 2, 3, 0.97]).N().toString()
+    ).toMatch(/^5\.3917693640556524107572274895/);
   });
 
   test('NU-P1-2: 2F1 Pfaff image z ≲ −19 (was NaN → symbolic)', () => {
-    expect(bigCe.expr(['Hypergeometric2F1', 1, 1, 2, -40]).N().toString()).toMatch(
-      /^0\.0928393016676076950966690843259/
-    );
+    expect(
+      bigCe.expr(['Hypergeometric2F1', 1, 1, 2, -40]).N().toString()
+    ).toMatch(/^0\.0928393016676076950966690843259/);
   });
 });
 
@@ -462,16 +504,28 @@ describe('Generalized hypergeometric series', () => {
   test('complex ₃F₃ preserves exact arguments and evaluates both parts at requested precision', () => {
     const engine = new ComputeEngine({ precision: 36 });
     const f = engine.expr([
-      'HypergeometricPFQ', ['List', 1, 1, 1], ['List', 2, 2, 2], 'ImaginaryUnit',
+      'HypergeometricPFQ',
+      ['List', 1, 1, 1],
+      ['List', 2, 2, 2],
+      'ImaginaryUnit',
     ]);
     expect(f.evaluate().isSame(f)).toBe(true);
     const value = f.N();
-    expect(value.bignumRe?.toString()).toBe('0.981810799391358088712795914159007303');
-    expect(value.bignumIm?.toString()).toBe('0.122434028796737838763955505519835242');
+    expect(value.bignumRe?.toString()).toBe(
+      '0.981810799391358088712795914159007303'
+    );
+    expect(value.bignumIm?.toString()).toBe(
+      '0.122434028796737838763955505519835242'
+    );
   });
 
   test('the dilogarithm series stays exact until approximated', () => {
-    const f = ce.expr(['HypergeometricPFQ', ['List', 1, 1, 1], ['List', 2, 2], ['Rational', 1, 2]]);
+    const f = ce.expr([
+      'HypergeometricPFQ',
+      ['List', 1, 1, 1],
+      ['List', 2, 2],
+      ['Rational', 1, 2],
+    ]);
     expect(f.evaluate().isSame(f)).toBe(true);
     expectApprox(f, Math.PI ** 2 / 6 - Math.log(2) ** 2, 1e-14);
     expect(ce.parse(f.latex).isSame(f)).toBe(true);
@@ -479,26 +533,79 @@ describe('Generalized hypergeometric series', () => {
   });
 
   test('zero argument, empty lists and termination outside the disk', () => {
-    expect(ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 2], 0]).evaluate().json).toBe(1);
-    expectApprox(ce.expr(['HypergeometricPFQ', ['List'], ['List'], 1]), Math.E, 1e-14);
-    expectApprox(ce.expr(['HypergeometricPFQ', ['List', -2], ['List'], 3]), 4, 1e-14);
+    expect(
+      ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 2], 0]).evaluate()
+        .json
+    ).toBe(1);
+    expectApprox(
+      ce.expr(['HypergeometricPFQ', ['List'], ['List'], 1]),
+      Math.E,
+      1e-14
+    );
+    expectApprox(
+      ce.expr(['HypergeometricPFQ', ['List', -2], ['List'], 3]),
+      4,
+      1e-14
+    );
   });
 
   test('the derivative shifts the parameters and differentiates the argument', () => {
-    const derivative = ce.expr(['D', ['HypergeometricPFQ',
-      ['List', 1, 1, 1], ['List', 2, 2], ['Multiply', 2, 'x']], 'x']);
-    expect(derivative.evaluate().isSame(ce.expr(['Multiply', ['Rational', 1, 2],
-      ['HypergeometricPFQ', ['List', 2, 2, 2], ['List', 3, 3], ['Multiply', 2, 'x']]]))).toBe(true);
+    const derivative = ce.expr([
+      'D',
+      [
+        'HypergeometricPFQ',
+        ['List', 1, 1, 1],
+        ['List', 2, 2],
+        ['Multiply', 2, 'x'],
+      ],
+      'x',
+    ]);
+    expect(
+      derivative
+        .evaluate()
+        .isSame(
+          ce.expr([
+            'Multiply',
+            ['Rational', 1, 2],
+            [
+              'HypergeometricPFQ',
+              ['List', 2, 2, 2],
+              ['List', 3, 3],
+              ['Multiply', 2, 'x'],
+            ],
+          ])
+        )
+    ).toBe(true);
   });
 
   test('unsupported series stay symbolic, invalid parameter shapes are rejected', () => {
-    for (const [a, b] of [['ImaginaryUnit', 1], [1, 'ImaginaryUnit']])
-      expect(ce.expr(['HypergeometricPFQ', ['List', a], ['List', b], 'ImaginaryUnit'])
-        .N().operator).toBe('HypergeometricPFQ');
+    for (const [a, b] of [
+      ['ImaginaryUnit', 1],
+      [1, 'ImaginaryUnit'],
+    ])
+      expect(
+        ce
+          .expr([
+            'HypergeometricPFQ',
+            ['List', a],
+            ['List', b],
+            'ImaginaryUnit',
+          ])
+          .N().operator
+      ).toBe('HypergeometricPFQ');
     for (const arg of [1, 2, ['Complex', 0, 1], 'x'])
-      expect(ce.expr(['HypergeometricPFQ', ['List', 1, 1], ['List', 2], arg]).N().operator).toBe('HypergeometricPFQ');
-    expect(ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 0], 0.5]).N().operator).toBe('HypergeometricPFQ');
-    expect(ce.expr(['HypergeometricPFQ', 1, ['List', 1], 1]).isValid).toBe(false);
-    expect(ce.expr(['HypergeometricPFQ', ['List', 'True'], ['List', 1], 1]).isValid).toBe(false);
+      expect(
+        ce.expr(['HypergeometricPFQ', ['List', 1, 1], ['List', 2], arg]).N()
+          .operator
+      ).toBe('HypergeometricPFQ');
+    expect(
+      ce.expr(['HypergeometricPFQ', ['List', 1], ['List', 0], 0.5]).N().operator
+    ).toBe('HypergeometricPFQ');
+    expect(ce.expr(['HypergeometricPFQ', 1, ['List', 1], 1]).isValid).toBe(
+      false
+    );
+    expect(
+      ce.expr(['HypergeometricPFQ', ['List', 'True'], ['List', 1], 1]).isValid
+    ).toBe(false);
   });
 });

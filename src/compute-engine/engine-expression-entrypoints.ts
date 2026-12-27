@@ -287,8 +287,19 @@ export function createSymbolExpression(
         let s: Scope | null = autoScope;
         s !== null && s !== boundary && existingBare === undefined;
         s = s.parent
-      )
+      ) {
         existingBare = s.bindings.get(name);
+        // The variable of an operator around the reference, not the parameter:
+        // recorded as the binding of the parameter, it would be both, and the
+        // evaluation of `f(u) = series(integrate(q(t*u), t), u)` would hide the
+        // value of the `u` of the call.
+        if (existingBare !== undefined && s.binderNames?.has(name) === true)
+          return narrowedOccurrence(
+            engine,
+            new BoxedSymbol(engine, name, { metadata, def: existingBare }),
+            existingBare
+          );
+      }
     } else existingBare = autoScope.bindings.get(name);
     // A bare parameter for which the caller supplied an INFERRED type (a
     // fold's accumulator, see `canonicalFoldCombiner` in

@@ -349,6 +349,20 @@ sets `reviewed` (`set <id> reviewed today`). The board compares items against
 each other, not against the table alone: the budget is fixed, and the question
 is which issues we can afford to fix.
 
+At each review, compare open clusters with fixes since the previous review.
+Fixed issues usually leave the pool, so check the commit history too. Look
+for repeated repairs to the same user-visible rule, growing exceptions and
+fixes that expose neighboring failures. Check the examples before counting a
+recurrence. Shared files or a high issue count alone tell little about cause.
+
+Group proposals about the same rule into one
+[assumption review](../AGENTS.md#assumption-review). The board can reaffirm
+the rule, request a comparison or approve a simpler rule. Use the existing
+issue's `## Decision` section when applicable and put lasting contract changes
+in the relevant model. Retire the proposal once decided. Keep independent
+fixes moving and use `needs-decision` only for an issue whose resolution
+depends on the answer. No separate backlog is needed.
+
 The review ends with the scope of the next release: the board sets
 `release: <version>` on the items it picks, within the size budget it accepts.
 Then the board runs `node scripts/issues.mjs close --all`, which removes every
@@ -356,11 +370,44 @@ Then the board runs `node scripts/issues.mjs close --all`, which removes every
 
 **Agents take work** from `node scripts/issues.mjs backlog`: first the items of
 the current release, then the pool by priority, size (S before L) and age. P4
-items are not in the list. An agent marks the item with
+items are not in the list, and neither are the items of the pool with a
+`crafted` witness. An agent fixes such an item only when the fix removes more
+source code than it adds, or when the board gives the item a release: each
+other fix adds a handler for a case that no real program reaches. The fix can
+be a simpler rule that declines the case. A `crafted` defect that a change
+introduces is still fixed in that change. An agent marks the item with
 `issues.mjs start <id> <owner>` before it starts (the command refuses a P4, an
 item with `needs-review`, and any item while a confirmed P0 is open), and
 deletes the file (or sets `fixed` for a Tycho issue) in the commit that fixes
 it.
+
+### Architecture reviews and the batch runner
+
+The issue file controls eligibility. `node scripts/issues.mjs board` lists
+the questions and `node scripts/issues.mjs backlog --json` supplies a fresh
+queue. A plan, a related issue or an entry in an old queue cannot claim
+an item. The worker runs `start` against the current file even when the
+runner used a saved queue. An unflagged `investigate` item can still be
+selected for investigation.
+
+When a comparison changes how an issue should be fixed, link the relevant
+section from the issue. Include the example that rules out the tempting
+fix and the control that must keep working. For example, see the
+[family comparisons](plans/2026-12-27-family-dispositions.md). Keep
+independent issues eligible even when they touch the same function.
+
+- Use `needs-decision` when the answer depends on a choice of behavior.
+- Use `needs-design` when implementation depends on board approval of a
+  design. State what the design must preserve and link the proposal in
+  `docs/plans/` when available. A shared proposal can have separately
+  reviewable parts.
+
+Apply the [witness rule](#priority) before referring an issue. A
+crafted example can test a design without raising a board question.
+Give each affected issue its own `ask`. After approving a design, the
+board records the choice, sets the approved issues to `open` and clears
+their `ask`. The web app's **Record decision** action reopens only
+`needs-decision` automatically. Refresh the queue after review.
 
 ## Releases
 

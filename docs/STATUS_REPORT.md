@@ -1,6 +1,6 @@
 # Internal Architecture Status
 
-Last updated: 2026-12-24.
+Last updated: 2026-12-27.
 
 This report records the internal and architectural history that remains useful
 after an implementation initiative is complete. It is not a user-facing
@@ -35,6 +35,43 @@ Storage preserves constructed syntax and captures active reads in deferred
 quotations. Numerical callbacks retain their stored-formula lookup.
 See the [operand model](OPERAND-EVALUATION-MODEL.md) and
 [scoping model](SCOPING-MODEL.md#quotation-storage).
+
+### The checks of the arguments of a call — complete
+
+In December 2026 the three loops of `validateArguments()`, for required, optional and
+repeated parameters, became one loop: 8,535 lines of `validate.ts` became 7,928. Then the
+arithmetic operators got one decision on the type of an operand
+(`numericOperandTypeRefused()`) and one table (`NUMERIC_OPERATORS`), in place of two
+copies of each. Two merges were not done. `checkNumericArgs()` cannot use
+`validateArguments()`: with their declared signatures, `Add` would admit a string and
+`Negate` would refuse a point, and each check takes 1 to 2 µs more. The phases of
+`validateArguments()` were not made separate functions, because that removes no code. The
+order of the checks is in [ARGUMENT-CHECKS.md](ARGUMENT-CHECKS.md).
+
+### The evaluation of an integral in steps — complete
+
+In December 2026 the function that evaluated `Integrate` became a list of named steps
+(`INTEGRAL_STEPS`), and its code moved from `library/calculus.ts` (16,569 lines) to
+`library/integrate.ts` and two shared files. An integral with a list bound was
+computed in three ways, and one of them gave finite values for divergent integrals; it
+is now one integral for each element (CE-4921). A merge of the six steps that build a
+new integral was measured and not done: they answer 537 of 23,751 runs in the integral
+tests, they repeat 69 ms of 233 s, and the merge removes no code. The rules are in
+[INTEGRATION-MODEL.md](INTEGRATION-MODEL.md).
+
+### The variable and the bounds of an integral — complete
+
+In December 2026 the canonical form of `Integrate` started to write the variable in
+each limit, and the bounds started to be evaluated once, before a method of
+integration is chosen. Before, each reader of an integral written without its
+variable found the variable again, and ten places evaluated a bound, with different
+rules about the names that they hid (CE-4008, CE-4091, CE-4381, CE-4383, CE-4802).
+Keeping `Nothing` in the MathJSON and the name inside only was considered and not
+done: each reader of the MathJSON would still need the rule. `Integrate(f)` with no
+limit, `NIntegrate`, `Limit`, `NLimit`, `ND`, `D` and `Series` keep their own rule
+for a variable that is not written. The rules are in
+[SCOPING-MODEL.md](SCOPING-MODEL.md), and `integral-variables-and-bounds.test.ts`
+has the table of integrands, limits and bounds.
 
 ### One check of the effects that a function states — complete
 

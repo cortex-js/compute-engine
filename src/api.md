@@ -6445,6 +6445,10 @@ Leave it off an operator that calls its function operand when it is
 evaluated (`Reduce`, `Sort`), and off an operator with no function
 operand.
 
+It is not the same fact as `ViewFacts.callback`. A comprehension applies
+its body when it is read, but its value is a table, which a module can
+export (`epsil/modules.ts`): it states `callback` and not this flag.
+
 Default: `false`
 
 </MemberCard>
@@ -18918,6 +18922,10 @@ polynomialCoefficients(variable?): readonly Expression[] | undefined
 Return the coefficients of this expression as a polynomial in `variable`,
 in descending order of degree. Returns `undefined` if the expression is
 not a polynomial in the given variable.
+
+The first coefficient is not 0, also when the leading terms cancel: the
+coefficients of `(x+1)^2 - x^2` are `[2, 1]`. The zero polynomial has the
+coefficients `[0]`.
 
 If `variable` is omitted, auto-detects when the expression has exactly
 one unknown. Returns `undefined` if there are zero or multiple unknowns.

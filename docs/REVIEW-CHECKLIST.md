@@ -33,6 +33,14 @@ of compiled code", allows is not a finding. In a second review round, which
 reads only the delta of the round-1 fixes, report only regressions that those
 fixes caused.
 
+## Assumption review
+
+If the diff adds another exception, duplicates a decision or reconstructs
+discarded information, what observable behavior requires it? When the cost
+looks disproportionate, flag the tradeoff and a simpler rule separately from
+defect findings for the author to raise with the user. Stay within the review
+scope above. See [Assumption review](../AGENTS.md#assumption-review).
+
 ## Automated trap scan
 
 Run this once on the changed files under `src/`. It is a read-only search, not a

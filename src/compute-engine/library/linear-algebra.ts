@@ -61,6 +61,7 @@ import {
   isValuelessCollectionTyped,
   isWalkableFiniteCollection,
   mayHoldAPointLater,
+  operandOfOneWalk,
   pointCollectionElementType,
   tupleComponents,
 } from '../collection-utils.js';
@@ -255,6 +256,9 @@ function shapeOfOperand(
 ): number[] | undefined {
   if (seen.has(xs)) return undefined;
   const next = new Set(seen).add(xs);
+  const source = operandOfOneWalk(xs);
+  if (source === undefined) return undefined;
+  xs = source;
   const shape = xs.shape;
   if (shape.length === 0 && isValuelessCollectionTyped(xs)) return undefined;
   // A symbol with no value whose type is not decided (a free `q`, typed
@@ -576,7 +580,9 @@ function rangeRowsAsMatrix(
   param: Type
 ): Expression | undefined {
   const operand = xs;
-  xs = listedLazyOperand(ce, xs);
+  const source = listedLazyOperand(ce, xs);
+  if (source === undefined) return undefined;
+  xs = source;
   const budget = {
     remaining:
       MAX_LAZY_SHAPE_ELEMENTS - (xs === operand ? 0 : (smallCount(xs) ?? 0)),
@@ -605,14 +611,24 @@ function rangeRowsAsMatrix(
  * collection with no positions (a set), or a larger collection. Each of
  * these leaves the operator as it was before: the handler reads the operand
  * as it is.
+ *
+ * A collection with an effect that each read of its count makes again (a
+ * `Filter` whose predicate changes a variable) is listed by one walk
+ * (`operandOfOneWalk()`), whatever its length. The answer is `undefined` when
+ * that walk cannot list it: the operator then stays unevaluated.
  */
-function listedLazyOperand(ce: ComputeEngine, xs: Expression): Expression {
+function listedLazyOperand(
+  ce: ComputeEngine,
+  xs: Expression
+): Expression | undefined {
   if (
     isFunction(xs, 'List') ||
     !xs.isLazyCollection ||
     xs.isIndexedCollection !== true
   )
     return xs;
+  const source = operandOfOneWalk(xs);
+  if (source !== xs) return source;
   const count = smallCount(xs);
   if (
     count === undefined ||
@@ -645,6 +661,7 @@ function listedLazyMatrix(
   xs: Expression
 ): Expression | undefined {
   const listed = listedLazyOperand(ce, xs);
+  if (listed === undefined) return undefined;
   if (listed === xs) {
     if (
       !isFunction(xs, 'List') &&
@@ -6862,7 +6879,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         { engine: ce, numericApproximation, expression }
       ): Expression | undefined => {
         // A `Range` row is a row of its integers (`listedLazyRows`).
-        const x = listedLazyRows(ce, ops[0]);
+        const source = operandOfOneWalk(ops[0]);
+        const x = source && listedLazyRows(ce, source);
         if (x === undefined) return undefined;
         const normTypeExpr = ops.length > 1 ? ops[1] : undefined;
 

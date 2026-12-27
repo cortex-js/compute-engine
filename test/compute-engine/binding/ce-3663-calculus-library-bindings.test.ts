@@ -244,7 +244,7 @@ describe('CE-3663: the symbolic calculus code reads the library operators', () =
 //
 // The integrand calls a user function whose body calls a user function with
 // the name of a library operator. The integral is the integral of the body
-// (CE-3879, `callsShadowingBody()` in `library/calculus.ts`).
+// (CE-3879, `callsShadowingBody()` in `library/calculus-formulas.ts`).
 //
 
 describe('CE-3879: an integrand that reaches a user Add through a user function', () => {

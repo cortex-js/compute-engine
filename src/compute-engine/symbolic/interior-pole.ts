@@ -116,7 +116,10 @@ const POLE_PHASE_TOLERANCE = 1e-6;
  */
 function finiteRealValue(expr: Expression | undefined): number | null {
   if (expr === undefined) return null;
-  const n = expr.N();
+  return finiteRealLiteral(expr.N());
+}
+
+function finiteRealLiteral(n: Expression): number | null {
   if (!isNumber(n) || !n.isNumberLiteral) return null;
   if (n.isComplex) return null;
   return Number.isFinite(n.re) ? n.re : null;
@@ -474,17 +477,24 @@ function poleSites(
     return true;
   };
 
-  // A divisor contributes its ZEROS. A divisor that is not a polynomial
-  // contributes the zeros of each factor of a product, and of the base of a
-  // positive power: `t·ln²t` is zero at `t = 0` and at `t = 1`.
+  // Locate zeros before expanding products and powers. A numeric root of
+  // 2(t − 1)^4 can miss the pole even though the linear factor gives it exactly.
   const addDenominatorSites = (d: Expression): void => {
     if (budget-- <= 0) return;
-    if (addPolynomialRoots(d)) return;
-    if (!isFunction(d)) return;
-    if (d.operator === 'Multiply') {
+    if (isFunction(d, 'Multiply')) {
       for (const factor of d.ops) addDenominatorSites(factor);
       return;
     }
+    if (
+      isFunction(d, 'Power') &&
+      isNumber(d.op2) &&
+      d.op2.isNumberLiteral &&
+      d.op2.re > 0
+    ) {
+      addDenominatorSites(d.op1);
+      return;
+    }
+    if (addPolynomialRoots(d) || !isFunction(d)) return;
     // The zeros of `−u`, `√u`, `|u|` and `u/v` are zeros of `u`: `|x|^(−1.5)`
     // is unbounded at `x = 0`.
     if (
@@ -494,12 +504,6 @@ function poleSites(
       d.operator === 'Divide'
     ) {
       addDenominatorSites(d.op1);
-      return;
-    }
-    if (d.operator === 'Power') {
-      const exponent = d.op2;
-      if (isNumber(exponent) && exponent.isNumberLiteral && exponent.re > 0)
-        addDenominatorSites(d.op1);
       return;
     }
     // A logarithm of a linear argument `c₁·t + c₀` is zero where the argument
@@ -1535,7 +1539,7 @@ function isUntypedFree(
     const occurrence = occurrenceOf(expr, name);
     // A symbol bound to a definition that the current scope does not hold
     // stands for a declared symbol of the program (`apartFromVariables()`,
-    // `library/calculus.ts`).
+    // `library/calculus-formulas.ts`).
     if (occurrence?.valueDefinition?.inferredType === false) return false;
     const type = occurrence?.type;
     if (type === undefined || type.isUnknown) return true;
@@ -1816,8 +1820,10 @@ export function symbolicPoleMayBeInside(
   let unlocated = false;
 
   // The bounds as numbers, when they are finite real numbers.
-  const lo = finiteRealValue(lower);
-  const hi = finiteRealValue(upper);
+  const lowerValue = lower.N();
+  const upperValue = upper.N();
+  const lo = finiteRealLiteral(lowerValue);
+  const hi = finiteRealLiteral(upperValue);
 
   const hasFree = (e: Expression): boolean =>
     e.unknowns.some((name) => name !== variable);
@@ -2008,11 +2014,10 @@ export function symbolicPoleMayBeInside(
 
   // The sites at a NUMBER (see the description above). A bound is "free"
   // when it is not a number and depends on a symbol with no value.
-  const isFreeBound = (b: Expression) =>
-    finiteRealValue(b) === null &&
-    b.isInfinity !== true &&
-    b.unknowns.length > 0;
-  const freeBound = isFreeBound(lower) || isFreeBound(upper);
+  // A parameter can have a value that still contains a free name.
+  const isFreeBound = (b: Expression, value: number | null) =>
+    value === null && b.isInfinity !== true && b.unknowns.length > 0;
+  const freeBound = isFreeBound(lowerValue, lo) || isFreeBound(upperValue, hi);
   const freeNames = integrand.unknowns.filter((name) => name !== variable);
   const numericBounds =
     lo !== null && hi !== null && Number.isFinite(lo) && Number.isFinite(hi);
@@ -2107,7 +2112,7 @@ export function symbolicPoleMayBeInside(
  * depend on the variable, and is not proven positive (`realSign`): the
  * integrand may then be unbounded at the zero, and the fundamental theorem
  * of calculus does not apply across it (see `integrateAtSymbolicExponentZeros`,
- * `library/calculus.ts`, which splits the integral there).
+ * `library/integrate.ts`, which splits the integral there).
  *
  * Only a base that is a polynomial in the variable with numeric coefficients
  * contributes its real roots; another base contributes nothing. The root of

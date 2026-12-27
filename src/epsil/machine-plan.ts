@@ -4,7 +4,7 @@ import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { kernelFacts, type KernelShape } from './machine-kernels.js';
 import { machineErrors } from './machine-errors.js';
-import { initializer, machineFacts } from './machine-facts.js';
+import { initializer, isRewrittenAs, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -20,7 +20,7 @@ import { standardListProviders } from '../compute-engine/compilation/javascript-
 import type { ScalarCatalog } from './machine-catalog.js';
 import { planPipes } from './machine-pipes.js';
 import { machineEffects } from './machine-effects.js';
-import { planPreviews } from './machine-previews.js';
+import { effectInputs } from './machine-effect-inputs.js';
 import { checkViewEffects } from './machine-view-effects.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
@@ -97,6 +97,9 @@ type Sites = {
   projections: Set<Node>;
   frameReads: Set<Node>;
   checked: Map<Node, Expression>;
+  /** The canonical form of a call when it has another operator: the sum of a
+   * subtraction, and the product of a quotient such as `xs * 3 / 2`. */
+  rewritten: Map<Node, Expression>;
   scalar: Set<Node>;
   chains: Map<Node, { reverse: boolean; broadcast: boolean; eager: boolean }>;
   chainScalars: Set<Node>;
@@ -251,6 +254,13 @@ function checkOperation(
     )
       return checkOperation(node.op1, statement, sites, raw);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
+    else if (
+      raw &&
+      isRewrittenAs(operator(raw), node.operator) &&
+      isLibraryOperator(node) &&
+      !sites.rewritten.has(raw)
+    )
+      sites.rewritten.set(raw, node);
     // A negated equality with pure middle terms canonicalizes to And. With
     // scalar leaves there is no intervening effect or hidden call.
     if (
@@ -606,6 +616,7 @@ export function verifyMachinePlan(
     projections: new Set(),
     frameReads: new Set(),
     checked: new Map(),
+    rewritten: new Map(),
     scalar: new Set(),
     chains: new Map(),
     chainScalars: new Set(),
@@ -634,7 +645,7 @@ export function verifyMachinePlan(
   const uses: [Node, number][] = [];
   const propositions = new Set<number>();
   let symbolic = false;
-  const replacements: Node[] = [];
+  let hasReplacement = false;
   const syntax = new Map<Node, Node>();
   const fanout = new Map<Node, [Node, Node][]>();
   const selectors = new Set<Node>();
@@ -752,12 +763,11 @@ export function verifyMachinePlan(
       )
         standard.set(n, name);
     }
-    if (head === 'ReplaceAll') replacements.push(n);
+    if (head === 'ReplaceAll') hasReplacement = true;
     // Keep just the sites that can observe syntax, with their lexical
     // owners. Check direct held calls after collecting all references.
     if (
-      ['Hold', 'IsSame', 'Assume', 'ReplaceAll', 'FixedPoint'].includes(head) ||
-      (head === 'Rule' && operands(n).length === 3) ||
+      ['Hold', 'IsSame', 'Assume', 'ReplaceAll', 'FixedPoint', 'Rule'].includes(head) ||
       (head === 'DefineFunction' && operands(n).length > 2) ||
       (head === 'Declare' && stringValue(operands(n)[1])?.includes('->'))
     )
@@ -866,6 +876,11 @@ export function verifyMachinePlan(
       key(n, operation) === operation
     )
       symbolic = true;
+    // A join takes a character as one element and splices a string. The type
+    // of an operand does not tell them apart: the type of a parameter with no
+    // written type comes from the body of its function.
+    if (operation === 'Join' && key(n, operation) === operation)
+      distinguishCharacters = true;
     if (
       ['ForAll', 'Exists', 'ExistsUnique', 'NotForAll', 'NotExists'].includes(
         head
@@ -887,7 +902,7 @@ export function verifyMachinePlan(
   // parallel expression is outside the lexical scope of WithRandomSeed.
   if (parallel && seeded)
     fail(parallel, 'Parallel random frames are unavailable.');
-  const needsShapes = hasSolver || replacements.length > 0;
+  const needsShapes = hasSolver || hasReplacement;
   const declarations = new Map<number, KernelShape>();
   function collectionAnnotation(annotation: string) {
     // A method's Self or a local type parameter may only resolve inside
@@ -1400,16 +1415,14 @@ export function verifyMachinePlan(
       return undefined;
     }
   }
-  const previews = planPreviews({
+  const inputs = effectInputs({
     facts,
     bindings,
     pipes,
     checked: sites.checked,
+    rewritten: sites.rewritten,
     origins: sites.origins,
     layouts,
-    methods,
-    writtenType,
-    prints: logSites.keys(),
   });
   const errors = machineErrors(statements, facts, bindings, layouts);
   checkViewEffects({
@@ -1418,7 +1431,7 @@ export function verifyMachinePlan(
     bindings,
     layouts,
     pipes,
-    received: previews.received,
+    received: inputs.received,
     errors,
     effects: machineEffects({
       facts,
@@ -1426,8 +1439,8 @@ export function verifyMachinePlan(
       layouts,
       methods,
       getters,
-      received: previews.received,
-      isScalar: previews.isScalar,
+      received: inputs.received,
+      isScalar: inputs.isScalar,
       writtenType,
       seeded,
     }),
@@ -1443,19 +1456,23 @@ export function verifyMachinePlan(
     kernels,
     analytic: planDerivatives(kernels, layouts),
     formulas: planFormulas(
-      replacements,
       statements,
       kernels,
       layouts,
       program.engine,
-      rewritePlan(syntax, statements.at(-1)!, kernels)
+      rewritePlan(
+        syntax,
+        statements.at(-1)!,
+        kernels,
+        sites.scalar,
+        program.engine
+      )
     ),
     layouts,
     erased,
     predicates,
     distinguishCharacters,
     logSites,
-    previews,
     propositions,
     symbolic: symbolic || propositions.size > 0,
     rationals,

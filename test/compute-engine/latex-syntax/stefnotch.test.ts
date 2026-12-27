@@ -13,7 +13,7 @@ describe('STEFNOTCH #9', () => {
         ["Function", ["Multiply", 3, "x"], "x"],
         [
           "Limits",
-          "Nothing",
+          "x",
           ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]],
           ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]]
         ]

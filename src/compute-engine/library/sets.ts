@@ -71,11 +71,13 @@ import {
   shapeIncludedIn,
   typeSaturatedShape,
   typeSaturatedSubsetOf,
+  isListValued,
   isTextAtom,
   isValuelessCollectionTyped,
   MAX_SIZE_EAGER_COLLECTION,
   searchMayStillMatch,
   isWalkableFiniteCollection,
+  membershipSource,
   pushDistinct,
 } from '../collection-utils.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
@@ -2283,7 +2285,10 @@ function union(
   // such an operand unwrapped, so the finiteness gate below keeps the whole
   // `Union` symbolic until the value arrives.
   let xs = ops.map((op) =>
-    op.isCollection || op.type.matches('collection<any>')
+    op.isCollection ||
+    op.type.matches('collection<any>') ||
+    // `x * [5, 6]` with `x: any` is a list, whatever its type is.
+    isListValued(op)
       ? op
       : ce.function('Set', [op])
   );
@@ -2687,7 +2692,10 @@ function membershipOfOperands(
 ): Membership {
   const source = (collection: Expression): Expression =>
     orderIndependentSource(collection, peekMembershipPreserving);
-  const [value, collection] = ops;
+  const value = ops[0];
+  const collection = membershipSource(ops[1], value);
+  if (collection === undefined)
+    return { value, collection: ops[1], isExact: false, answer: undefined };
   const membership = searchExactly(
     value,
     collection,

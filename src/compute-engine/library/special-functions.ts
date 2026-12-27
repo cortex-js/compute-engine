@@ -3,11 +3,14 @@ import { factsOf } from '../../common/type/facts.js';
 import { Complex } from 'complex.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
+import { parseType } from '../../common/type/parse.js';
+import type { Type } from '../../common/type/types.js';
 import {
   SIGNED_INFINITY_TYPE,
   EXTENDED_REAL_TYPE,
 } from '../../common/type/primitive.js';
 import type {
+  OperandDescriptor,
   OperatorDefinition,
   SymbolDefinitions,
   Expression,
@@ -47,6 +50,10 @@ import {
   broadcastOperandType,
   numericTypeHandler as numericTypeHandlerOnTypes,
   boundedInverseTrigType as boundedInverseTrigTypeOnTypes,
+  provablyLess,
+  provablyLessEqual,
+  COMPLEX_OR_INFINITY_TYPE,
+  COMPLEX_OR_SIGNED_INFINITY_TYPE,
   operandLiteralValue,
   iv,
   type RealDomain,
@@ -232,6 +239,34 @@ const ELLIPTIC_E_DOMAIN: RealDomain = {
   poles: [],
   poleType: 'number',
 };
+
+const REAL_OR_INFINITY_TYPE = parseType('real | infinity');
+
+/**
+ * The type of `₂F₁(a, b; c; z)`. For real operands, the value is real for
+ * z < 1 and complex on the cut z > 1. When `a` or `b` is an integer ≤ 0, the
+ * series ends: it is a polynomial in z, real for every real z. At z = 1 the
+ * value is finite when `c − a − b > 0`, and can be infinite otherwise
+ * (`₂F₁(2, 1; 2; 1)` is `~oo`).
+ */
+function hypergeometric2F1Type(ops: ReadonlyArray<OperandDescriptor>): Type {
+  const t = numericTypeHandlerOnTypes(ops);
+  if (ops.length !== 4 || !isSubtype(t, 'real')) return t;
+  const [a, b, c, z] = ops;
+  if (
+    [a, b].some((x) => isSubtype(x.type, 'integer') && provablyLessEqual(x, 0))
+  )
+    return 'real';
+  if (provablyLess(z, 1)) return 'real';
+  if (!provablyLessEqual(z, 1)) return COMPLEX_OR_INFINITY_TYPE;
+  const [va, vb, vc] = [a, b, c].map(operandLiteralValue);
+  if (va === undefined || vb === undefined || vc === undefined)
+    return REAL_OR_INFINITY_TYPE;
+  // The margin is above the rounding error of the doubles: `1 − 0.7 − 0.3` is
+  // 5.6e-17, and the exact value is 0.
+  const margin = 1e-14 * (Math.abs(va) + Math.abs(vb) + Math.abs(vc));
+  return vc - va - vb > margin ? 'real' : REAL_OR_INFINITY_TYPE;
+}
 
 /**
  * `F(φ|0) = E(φ|0) = φ` (DLMF 19.6.1: the integrands are 1), for every φ
@@ -989,7 +1024,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       nanBehavior: 'propagate',
       type: (ops, context) =>
         BoxedType.forResult(
-          numericTypeHandlerOnTypes(ops),
+          hypergeometric2F1Type(ops),
           context.engine._typeResolver
         ),
       evaluate: guardDigitsN((ops, { numericApproximation, engine }) => {
@@ -1882,25 +1917,29 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // `real` denotes the finite reals and would exclude both. A finite
       // complex argument → finite complex value.
       //
-      // NaN is on neither line, so it has to be excluded before the extended
-      // real claim. A NaN LITERAL is refuted as an extended real by its own
-      // type and leaves through the complex arm; a NaN held behind a wider
-      // declaration is caught by the fact pair below — no finiteness and no
-      // sign — which also catches `~oo` held the same way, where `number` is
-      // right as well (`Ei(~oo)` is NaN).
+      // An argument that can be real or complex (`ln(r)` of a real `r`) has
+      // a value of either kind, and the complex kernel gives `~oo` when the
+      // value is too large for a double. A type that admits NaN or `~oo`,
+      // where the value is NaN, gives `number`.
       type: ([x], context) => {
         if (!x)
           return BoxedType.forResult('number', context.engine._typeResolver);
-        const extendedReal = typeFact(x.type, EXTENDED_REAL_TYPE);
+        const t = broadcastOperandType(x);
+        const extendedReal = typeFact(t, EXTENDED_REAL_TYPE);
         if (extendedReal === false)
           return BoxedType.forResult(
             x.facts.finite === true ? 'complex' : 'number',
             context.engine._typeResolver
           );
-        if (x.facts.finite === false && x.facts.sgn === 'unsigned')
-          return BoxedType.forResult('number', context.engine._typeResolver);
+        if (extendedReal === true)
+          return BoxedType.forResult(
+            EXTENDED_REAL_TYPE,
+            context.engine._typeResolver
+          );
         return BoxedType.forResult(
-          EXTENDED_REAL_TYPE,
+          isSubtype(t, COMPLEX_OR_SIGNED_INFINITY_TYPE)
+            ? COMPLEX_OR_INFINITY_TYPE
+            : 'number',
           context.engine._typeResolver
         );
       },

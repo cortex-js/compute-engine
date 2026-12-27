@@ -914,11 +914,8 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
         if (ops.length === 1 && f !== undefined && f.type.matches('function'))
           return pointwiseConjugate(ce, f);
         // A value of a kind admitted as a number (a measurement) is an
-        // operand, as at a ground `number` parameter (`carrier: true`).
-        return ce._fn(
-          'Conjugate',
-          checkNumericArgs(ce, ops, { count: 1, carrier: true })
-        );
+        // operand, as at a ground `number` parameter.
+        return ce._fn('Conjugate', checkNumericArgs(ce, 'Conjugate', ops));
       },
       sgn: ([z]) => z.sgn,
       evaluate: (ops, { engine: ce }) => {

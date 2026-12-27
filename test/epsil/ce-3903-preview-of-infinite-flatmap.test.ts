@@ -22,6 +22,10 @@ function run(source: string): { printed: string[]; value: string } {
   return { printed, value: epsilValueText(value) };
 }
 
+function prefix(cell: (i: number) => number | string, count = 100) {
+  return '[' + Array.from({ length: count }, (_, i) => cell(i)).join(',') + ',...]';
+}
+
 const INFINITE = ['Range', 1, { num: '+Infinity' }];
 
 describe('CE-3903: PREVIEW OF A FLATMAP OVER AN INFINITE SOURCE', () => {
@@ -30,7 +34,7 @@ describe('CE-3903: PREVIEW OF A FLATMAP OVER AN INFINITE SOURCE', () => {
       run('print(flatMap(1..oo, k => [take(filter(1..oo, x => x > 2000), 3)]))')
     ).toEqual({
       printed: [
-        '[[2001,2002,2003],[2001,2002,2003],[2001,2002,2003],[2001,2002,2003],[2001,2002,2003],...]',
+        '[' + Array(100).fill('[2001,2002,2003]').join(',') + ',...]',
       ],
       value: 'nothing',
     });
@@ -44,22 +48,23 @@ describe('CE-3903: PREVIEW OF A FLATMAP OVER AN INFINITE SOURCE', () => {
     ).toEqual(['[[2001,2002,2003],[2001,2002,2003]]']);
   });
 
+  const increasing = (i: number) => i + 1;
   test.each([
-    ['flatMap(1..oo, k => [k, -k])', '[1,-1,2,-2,3,...]'],
-    ['flatMap(1..oo, k => k)', '[1,2,3,4,5,...]'],
-    ['flatMap(1..oo, k => 1..oo)', '[1,2,3,4,5,...]'],
-    ['map(x => x + 1, flatMap(1..oo, k => [k, k]))', '[2,2,3,3,4,...]'],
-    ['drop(flatMap(1..oo, k => [k]), 1)', '[2,3,4,5,6,...]'],
-  ])('%s', (source, expected) => {
-    expect(run(`print(${source})`).printed).toEqual([expected]);
-    // The value of the last line is shown with the same preview.
-    expect(run(source).value).toBe(expected);
+    ['flatMap(1..oo, k => [k, -k])', (i: number) => (i % 2 ? -1 : 1) * (1 + Math.floor(i / 2))],
+    ['flatMap(1..oo, k => k)', increasing],
+    ['flatMap(1..oo, k => 1..oo)', increasing],
+    ['map(x => x + 1, flatMap(1..oo, k => [k, k]))', (i: number) => 2 + Math.floor(i / 2)],
+    ['drop(flatMap(1..oo, k => [k]), 1)', (i: number) => i + 2],
+  ] as const)('%s', (source, cell) => {
+    expect(run(`print(${source})`).printed).toEqual([prefix(cell)]);
+    // A bare result keeps the shorter CLI preview.
+    expect(run(source).value).toBe(prefix(cell, 5));
   });
 
   test('a run of empty results shorter than the bound', () => {
     expect(
       run('print(flatMap(1..oo, k => if k > 900 { [k] } else { [] }))').printed
-    ).toEqual(['[901,902,903,904,905,...]']);
+    ).toEqual([prefix((i) => 901 + i)]);
   });
 
   test.each([
@@ -110,7 +115,7 @@ describe('CE-3903: PREVIEW OF A FLATMAP OVER AN INFINITE SOURCE', () => {
       run('print(flatMap(1..oo, k => chunkBy(1..oo, x => 1)))').printed
     ).toEqual(['FlatMap(1..oo, (k) => ChunkBy(1..oo, (x) => 1))']);
     expect(run('print(chunkBy(1..oo, x => floor(x / 2)))').printed).toEqual([
-      '[[1],[2,3],[4,5],[6,7],[8,9],...]',
+      prefix((i) => i === 0 ? '[1]' : '[' + 2 * i + ',' + (2 * i + 1) + ']'),
     ]);
   });
 
@@ -121,7 +126,7 @@ describe('CE-3903: PREVIEW OF A FLATMAP OVER AN INFINITE SOURCE', () => {
     ]);
     expect(
       run(`print(join(flatMap(1..3000, ${sparse}), 1..oo))`).printed
-    ).toEqual(['[2001,2002,2003,2004,2005,...]']);
+    ).toEqual([prefix((i) => 2001 + i)]);
     // On an engine with an iteration limit too.
     expect(
       new ComputeEngine()

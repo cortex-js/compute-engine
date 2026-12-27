@@ -56,9 +56,20 @@ describe('Print', () => {
     expect(logged).toEqual(['true false nothing missing [true,nothing] True']);
   });
 
-  test('a lazy collection prints the preview of `toString()`', () => {
+  test('console output and ordinary text have separate limits', () => {
     ce.box(['Print', ['Range', 1, 30]]).evaluate();
-    expect(logged).toEqual(['[1,2,3,4,5,...,26,27,28,29,30]']);
+    expect(logged).toEqual([
+      '[' + Array.from({ length: 30 }, (_, i) => i + 1).join(',') + ']',
+    ]);
+    expect(ce.box(['Range', 1, 30]).toString()).toBe('[1,2,3,4,5,...,26,27,28,29,30]');
+  });
+
+  test('an error retains the syntax of its context', () => {
+    ce.box([
+      'Print',
+      ['List', ['Error', { str: 'bad' }, ['Range', 1, 3, 1]]],
+    ]).evaluate();
+    expect(logged).toEqual(['[Error("bad", 1..3)]']);
   });
 
   test('no operands prints an empty line', () => {

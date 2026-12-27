@@ -8,9 +8,9 @@ import {
   parameterFormula,
   isParameterRead,
   requestedParameters,
-  formulaBoundNames,
   formulaReadNames,
   formulaVariableNames,
+  canonicalRequestOperand,
   captureFormulaRequest,
   formulaSpecs,
   isFormulaClause,
@@ -247,6 +247,7 @@ import {
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
 import {
+  withExactRead,
   acceptsAbsentOrNaNValueAt,
   hasComponentArm,
   pointArity,
@@ -5973,8 +5974,7 @@ export function snapshotRunVariables(
       )
     );
     const state = stateAt(e);
-    if (state !== 'held' && (state !== 'evaluated' || !isDerivative(e)))
-      return undefined;
+    if (state === 'unknown') return undefined;
     try {
       return calculusAtArgument(points, e, ops, subs, capturing, e, true);
     } catch (error) {
@@ -6446,10 +6446,13 @@ export function snapshotRunVariables(
         );
         return result === bound ? value : result;
       };
-      const snapshotRequest = (request: Expression) => {
+      const snapshotRequest = (
+        request: Expression,
+        bound?: readonly string[]
+      ) => {
         if (pendingFormula(e) && isFunction(request)) {
-          const arg = quotationArgument(request);
-          const value = snapshotValue(arg);
+          const arg = canonicalRequestOperand(request, bound ?? []);
+          const value = snapshotValue(arg, bound);
           if (value === arg) return request;
           return captureFormulaRequest(
             request,
@@ -6459,11 +6462,10 @@ export function snapshotRunVariables(
               {
                 form: 'raw',
               }
-            ),
-            arg.canonical
+            )
           );
         }
-        return snapshotValue(request);
+        return snapshotValue(request, bound);
       };
       const quoted = rewriteQuotedOperand(
         e,
@@ -7698,6 +7700,103 @@ function calculusNodeIn(
 }
 
 /**
+ * `value`, the value of the calculus operator whose scope is `own`, with each
+ * `D`, `Series`, `Integrate` and `JacobianMatrix` left in it taken at the value
+ * that its variable has around the operator.
+ *
+ * With `f(t) = integrate(2q(t), t)`, the evaluation makes the `Integrate(q(t), t)`
+ * of `2·Integrate(q(t), t)` in the scope of the operator, which binds `t`. The value
+ * is outside that scope: the `t` around the new node is the parameter of `f`. So
+ * the node is moved to the scope around the operator, and `f(5)` is
+ * `2·EvaluateAt(t ↦ Integrate(q(t), t), 5)`.
+ *
+ * It is taken at the value here, not at the end of the call: before the end of
+ * the call, a caller's integral with the same spelling would cancel it in a
+ * subtraction, and a sum over `t` would add equal terms. A variable of the
+ * program that is not local to a call, a block or an iteration stays a symbol, as
+ * in a closed form.
+ */
+export function calculusNodesAtValues(
+  value: Expression,
+  own: Scope
+): Expression {
+  const ce = value.engine;
+  let scope: Scope | null | undefined = ce.context.lexicalScope;
+  while (scope && scope !== own && scopeActivationTemplate(scope) !== own)
+    scope = scope.parent;
+  // The scope as written: a node that the caller passed is evaluated again in the
+  // call that reads it, and its variable is not a parameter of that call.
+  const around = own.parent;
+  if (!scope || !around) return value;
+  const isInside = (node: Expression): boolean => {
+    let s = node.localScope?.parent;
+    while (s && s !== scope && s !== own) s = s.parent;
+    return s != null;
+  };
+  const points = new Map<Expression, DerivativePoint>();
+  return rewriteWithBinders(
+    value,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node, shadowed) => {
+      if (!isFunction(node) || !isCalculusNodeWithVariable(node))
+        return undefined;
+      const moved = isInside(node) ? calculusNodeIn(node, around) : node;
+      const subs = valuesAround(ce, moved, shadowed);
+      if (isFunction(moved) && subs.length > 0)
+        try {
+          const point = calculusAtArgument(
+            points,
+            moved,
+            moved.ops,
+            subs,
+            shadowed
+          );
+          if (point !== undefined) return point;
+        } catch (e) {
+          if (!(e instanceof UnavoidableCapture)) throw e;
+        }
+      return moved === node ? undefined : moved;
+    }
+  );
+}
+
+/** The value of each variable of the calculus node `node` that is a parameter, an
+ * index or a local of a block around it, in the activation that is running. */
+function valuesAround(
+  ce: ComputeEngine,
+  node: Expression,
+  shadowed: ReadonlySet<string> | undefined
+): ParameterSub[] {
+  const subs: ParameterSub[] = [];
+  for (const { name, def } of pointVariables(node)) {
+    if (shadowed?.has(name)) continue;
+    const isLocal = def._blockLocal === true && !def._programVariable;
+    if (!isLocal && !isFunctionLiteralParameter(def) && !isBinderVariable(def))
+      continue;
+    const binding = bindingInContext(ce, name, def);
+    if (binding === undefined || !('value' in binding)) continue;
+    if (!sameBindingDef(binding.value, def) || valueIsHidden(binding.value))
+      continue;
+    const value = binding.value.storedValue;
+    if (value !== undefined) subs.push([def, name, value, false]);
+  }
+  return subs;
+}
+
+/** The value of each variable of the calculus node `node`, by name
+ * (`valuesAround()`). */
+export function calculusPointValues(node: Expression): [string, Expression][] {
+  return valuesAround(node.engine, node, undefined).map(([, name, value]) => [
+    name,
+    value,
+  ]);
+}
+
+/**
  * True when the name `name` around the calculus node `app` denotes the parameter
  * `binding` (`sameBindingDef`): the first definition of `name` in the
  * scopes that enclose the scope of `app` (its parent and their parents).
@@ -7738,6 +7837,14 @@ function argumentVariables(
     return new Set(implicitVariableCandidatesAsWritten(formula));
   return resultVariableNames(e);
 }
+
+/** The operators whose value can be a function of a variable that they bind. */
+export const OPERATORS_WITH_POINT = [
+  'D',
+  'Series',
+  'Integrate',
+  'JacobianMatrix',
+];
 
 /** True for a canonical derivative, series, indefinite integral or Jacobian matrix
  * with a variable. */
@@ -8671,12 +8778,17 @@ function latexOfWrittenArguments(
  * `h = (g, k) ↦ If(k = 0, g, h(x ↦ x + k, k − 1))`, the deepest call put its
  * `0` in place of the `k` of the closure that the call with `k = 1` made,
  * and `h(x ↦ x, 3)(100)` gave `100`, not `101`.
+ *
+ * With `areCallVariables`, `subs` are the variables that a call with `bind`
+ * parameters binds. Each calculus node left in `expr` in such a variable is then
+ * taken at its value: the evaluation of the node had no value for it.
  */
 function bindingKeyedSubs(
   expr: Expression,
   subs: ReadonlyArray<ParameterSub>,
   kept?: ReadonlySet<Expression>,
-  leavingCall = false
+  leavingCall = false,
+  areCallVariables = false
 ): Expression {
   if (isConstructedQuotation(expr)) return expr;
   const substituted = subs.filter((sub) => {
@@ -8804,7 +8916,10 @@ function bindingKeyedSubs(
   // parameters that are its variables. `written` is the node before every rename.
   const isReadAtParameters = (app: Expression, written: Expression) => {
     const state = stateOf(written);
-    return state === 'held' || (state === 'evaluated' && isDerivative(app));
+    return (
+      state === 'held' ||
+      (state === 'evaluated' && (areCallVariables || isDerivative(app)))
+    );
   };
   const visitCall = (
     app: Expression,
@@ -8865,8 +8980,8 @@ function bindingKeyedSubs(
 }
 
 /**
- * `value` with each occurrence of the variables `variables` replaced by its
- * value, also in a function value and in a lazy collection, or `value` itself
+ * `value` with each occurrence of `variables`, variables of a call with `bind`
+ * parameters, replaced by its value, also in a function value and in a lazy collection, or `value` itself
  * when a binder of it that cannot be renamed would capture a name of a value.
  */
 export function withVariableValues(
@@ -8881,7 +8996,10 @@ export function withVariableValues(
   try {
     return bindingKeyedSubs(
       value,
-      variables.map((v) => [v.definition, v.name, v.value, false])
+      variables.map((v) => [v.definition, v.name, v.value, false]),
+      undefined,
+      false,
+      true
     );
   } catch (e) {
     if (!(e instanceof UnavoidableCapture)) throw e;
@@ -10607,7 +10725,7 @@ type PointValuesOf = (
  *
  * `callValueAt`, when given, gives the function value that the rewrite puts
  * in place of the operator of a call that no binder shadows
- * (`callOfFunctionParameter()`, `library/calculus.ts`), or `undefined` when
+ * (`callOfFunctionParameter()`, `library/calculus-formulas.ts`), or `undefined` when
  * it keeps the call. A free name of that value captures too: in
  * `w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)` applied to `t ↦ t·y`, the index
  * `y` is renamed, and the `y` of the value stays the `y` of the caller.
@@ -11055,19 +11173,17 @@ export function keepWrittenFormulas(
         for (const name of freeNamesOf(value)) if (shadowed.has(name)) return;
     const variables = formulaReadNames(head, formula.raw);
     const written = atReplacedVariables(head, formula.raw, values);
-    const opened = [
-      renameCapturingIndexes(
-        head,
-        written,
-        (sym) =>
-          isSymbol(sym) && !variables.has(sym.symbol)
-            ? values.get(sym.symbol)
-            : undefined,
-        undefined,
-        shadowed
-      ),
-      ...written.slice(1),
-    ];
+    const renamed = renameCapturingIndexes(
+      head,
+      written,
+      (sym) =>
+        isSymbol(sym) && !variables.has(sym.symbol)
+          ? values.get(sym.symbol)
+          : undefined,
+      shadowed
+    );
+    if (!renamed) return;
+    const opened = [renamed, ...written.slice(1)];
     const originals = new Map<string, Expression & { symbol: string }>();
     for (const [name, captured] of capturedInFormula(head, opened, values)) {
       const value = withTemporaryNames(values.get(name)!, captured, originals, [
@@ -11257,7 +11373,9 @@ function closeFormula(
   };
   // The formula of the operands `raw`, with another name for each index that
   // would capture a name of a value put below it.
-  const withFreeIndexes = (raw: readonly Expression[]): Expression => {
+  const withFreeIndexes = (
+    raw: readonly Expression[]
+  ): Expression | undefined => {
     const own = formulaReadNames(head, raw);
     return renameCapturingIndexes(
       head,
@@ -11266,7 +11384,6 @@ function closeFormula(
         isSymbol(param) && own.has(param.symbol)
           ? undefined
           : nestedValue(param),
-      undefined,
       shadowed
     );
   };
@@ -11275,6 +11392,7 @@ function closeFormula(
     const variables = formulaReadNames(head, template.raw);
     let changed = false;
     const opened = withFreeIndexes(template.raw);
+    if (!opened) return 'captured';
     const insert = (request: Expression & FunctionInterface): Expression => {
       const param = quotationArgument(request);
       if (!isSymbol(param) || shadowed?.has(param.symbol)) return request;
@@ -11285,12 +11403,8 @@ function closeFormula(
       changed = true;
       return value;
     };
-    const body = quotationRequests(
-      opened,
-      'construct',
-      insert,
-      variables
-    ).next().value as Expression;
+    const body = quotationRequests(opened, 'construct', insert, true).next()
+      .value as Expression;
     const rest = template.raw.slice(1);
     const spliced = spliceNestedFormulas(head, [body, ...rest], nestedValue);
     if (changed || spliced !== body) {
@@ -11309,6 +11423,7 @@ function closeFormula(
   if (bind) {
     const rest = node.ops.slice(1);
     const opened = withFreeIndexes(node.ops);
+    if (!opened) return 'captured';
     const spliced = spliceNestedFormulas(head, [opened, ...rest], nestedValue);
     if (spliced !== node.op1) {
       const copy = deferFormula(
@@ -11381,12 +11496,8 @@ function closeFormula(
     // The name supplies the formula, as a request does.
     formula = keepRequest(formula);
   } else if (bind) {
-    formula = quotationRequests(
-      formula,
-      'construct',
-      keepRequest,
-      formulaBoundNames(head, node.ops)
-    ).next().value as Expression;
+    formula = quotationRequests(formula, 'construct', keepRequest, true).next()
+      .value as Expression;
     formula = rewriteWithBinders(
       formula,
       (sym) => sym,
@@ -15592,12 +15703,18 @@ function bindHeldOperands(
         : undefined;
     // An escape computes its argument in the caller's scope. Bind that
     // argument now, leaving both the escape and its surrounding syntax intact.
-    const bindRequest = (request: Expression) => {
+    const bindRequest = (
+      request: Expression,
+      names: readonly string[] = []
+    ) => {
       if (!isFunction(request)) return request;
       const offset = request.operator === 'Apply' ? 1 : 0;
       if (request.nops !== offset + 1) return request;
       const argument = request.ops[offset];
-      const bound = bind(argument, at);
+      const bound = bind(
+        argument,
+        names.length === 0 ? at : new Set([...at, ...names])
+      );
       if (argument === bound) return request;
       return ce.function(
         request.operator,
@@ -17044,6 +17161,7 @@ function makeLambda(
     options?: ApplyOptions,
     iterationStatements?: ReadonlyArray<Expression>
   ): Expression | PreparedBody | undefined => {
+    if (options?.numericApproximation === true) args = args.map(withExactRead);
     args = withDefaults(args);
     // A parameter type or a return type that does not resolve where the call
     // is made either (a misspelled name) makes the call an error, also for a

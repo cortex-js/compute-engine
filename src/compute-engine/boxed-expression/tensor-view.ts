@@ -30,9 +30,12 @@ import { Complex } from 'complex.js';
 
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
+import { mapsElementsOf } from './maps-elements.js';
 import {
+  type AliasDescent,
   collectionElementType,
   resolveTypeAlias,
+  unfoldAliasOnDescent,
 } from '../../common/type/utils.js';
 import type { Type } from '../../common/type/types.js';
 import {
@@ -150,27 +153,112 @@ export function candidateShape(x: Expression): number[] | null {
 const MAX_COLLECTION_AS_LIST = 100_000;
 
 /**
+ * Whether `x` is a collection that is not a list literal and whose elements
+ * cannot be read before a symbol has a value: `Take(v, 2)`, `Filter(v, f)` or
+ * `Range(1, n)`, with `v` and `n` that have no value here.
+ *
+ * `Take(v, 2)` is a finite collection all the same, because the count bounds
+ * its length, and a walk of it gives no element. A reader that takes the walk
+ * for the elements then reads an empty list. A collection that is known to be
+ * endless or empty is not concerned.
+ *
+ * The elements of `Filter([1, 2, 3], x |-> x <= a)`, with `a` that has no value,
+ * cannot be read either: a walk stops at the first condition that is not
+ * decided, and the count is not known. The count is read only when `x` has a
+ * symbol with no value, because it applies the condition to each element, at
+ * each call of this function. A view of an endless list, whose length is not
+ * known, is not concerned: its elements are read one at a time.
+ *
+ * When the form of `x` does not tell (`Take(g(1), 2)` with `g` a function
+ * declared without a body), this reads the first element. `x` is a value. An
+ * element with an effect is not read here, because the caller reads it again.
+ */
+export function isCollectionWithoutElements(x: Expression): boolean {
+  if (isFunction(x, 'List') || x.isIndexedCollection !== true) return false;
+  if (x.isFiniteCollection === false) return false;
+  const enumerable = x.isEnumerableCollection;
+  if (enumerable === true)
+    return (
+      x.isFiniteCollection === true &&
+      x.unknowns.length > 0 &&
+      x.isPure &&
+      x.count === undefined
+    );
+  if (enumerable === undefined) {
+    if (!x.isPure) return false;
+    for (const _ of x.each()) return false;
+  }
+  // The emptiness of a `Filter` applies its condition. When that has an effect,
+  // it is left to the reader of the elements.
+  return !x.isPure || x.isEmptyCollection !== true;
+}
+
+/**
+ * Whether `x` is, or holds at any depth, a collection whose elements cannot be
+ * read yet (`isCollectionWithoutElements()`): `[Take(v, 2), [1, 2]]`,
+ * `Reverse([Take(v, 2), [1, 2]])`. This iterates over a lazy collection of at
+ * most 100 000 elements. `x` is a value.
+ */
+export function holdsCollectionWithoutElements(x: Expression): boolean {
+  if (isFunction(x, 'List'))
+    // The numbers of a list with a store are not read: each would be boxed.
+    return (
+      x._numericStore === undefined &&
+      x.ops.some(holdsCollectionWithoutElements)
+    );
+  if (isFunction(x, 'Tuple') || isString(x)) return false;
+  if (x.isIndexedCollection !== true) return false;
+  if (isCollectionWithoutElements(x)) return true;
+  if (x.isFiniteCollection !== true) return false;
+  if (isSubtype(x.type.type, INDEXED_COLLECTION_OF_NUMBER)) return false;
+  if (x.count === undefined || x.count > MAX_COLLECTION_AS_LIST) return false;
+  for (const e of x.each()) if (holdsCollectionWithoutElements(e)) return true;
+  return false;
+}
+
+/** Whether the elements of the collection `x`, which is not a list literal, can
+ * be lists: its type says so, or does not give the type of its elements
+ * (`Take(u, 2)` with `u: list`, or with `u` not declared). */
+export function mayHoldListElements(x: Expression): boolean {
+  const elt = collectionElementType(x.type.type);
+  return elt === undefined || mayHoldList(elt);
+}
+
+/** Whether `x` is a finite collection, or one whose length is not known
+ * because its elements cannot be read yet (`isCollectionWithoutElements()`):
+ * it can be finite once they can. */
+function mayBeFiniteCollection(x: Expression): boolean {
+  const finite = x.isFiniteCollection;
+  return (
+    finite === true ||
+    (finite === undefined && x.isEnumerableCollection !== true)
+  );
+}
+
+/**
  * Is `x` a finite indexed collection of numbers that is not a list literal:
  * a `Range`, or a `Filter`, `Take` or `Reverse` view? In a product with a
  * matrix, such a collection is a vector, as the `List` of the same elements
  * is (`M·Range(1, 2)` is `M·[1, 2]`, the matrix-vector product). This reads
- * the type only and does not iterate.
+ * the type only and does not iterate. A collection whose elements cannot be
+ * read yet counts too (`mayBeFiniteCollection()`).
  */
 export function isNumericVectorSource(x: Expression): boolean {
   if (isTensorValue(x) || isFunction(x, 'List')) return false;
-  if (x.isIndexedCollection !== true || x.isFiniteCollection !== true)
-    return false;
+  if (x.isIndexedCollection !== true || !mayBeFiniteCollection(x)) return false;
   const t = x.type.type;
   if (!isSubtype(t, INDEXED_COLLECTION_OF_NUMBER)) return false;
   return !isSubtype(t, 'string') && !isSubtype(t, 'tuple');
 }
 
 /** The vector (a `List` literal) with the elements of `x` when
- * `isNumericVectorSource(x)` and it has at most 100 000 elements;
+ * `isNumericVectorSource(x)`, its elements can be read
+ * (`isCollectionWithoutElements()`) and it has at most 100 000 elements;
  * `undefined` otherwise. This iterates over `x`: call it only once a matrix
  * kernel is chosen. */
 export function numericCollectionAsList(x: Expression): Expression | undefined {
-  if (!isNumericVectorSource(x)) return undefined;
+  if (!isNumericVectorSource(x) || isCollectionWithoutElements(x))
+    return undefined;
   const elements: Expression[] = [];
   for (const e of x.each()) {
     if (elements.length >= MAX_COLLECTION_AS_LIST) return undefined;
@@ -191,7 +279,7 @@ export function numericCollectionAsList(x: Expression): Expression | undefined {
  */
 export function lazyCollectionRank(x: Expression): number | undefined {
   if (isTensorValue(x) || isFunction(x, 'List')) return undefined;
-  if (x.isIndexedCollection !== true || x.isFiniteCollection !== true)
+  if (x.isIndexedCollection !== true || !mayBeFiniteCollection(x))
     return undefined;
   const t = x.type.type;
   if (isSubtype(t, 'string') || isSubtype(t, 'tuple')) return undefined;
@@ -227,7 +315,7 @@ export function listOfLazyRowsRank(x: Expression): number | undefined {
   // A list with such a row is not a tensor value: its type has no
   // dimensions, because the row can be a list (`cellListType()`). So the
   // type of `x`, which reads every row, is not read here.
-  if (row.isIndexedCollection !== true || row.isFiniteCollection !== true)
+  if (row.isIndexedCollection !== true || !mayBeFiniteCollection(row))
     return undefined;
   if (isNumericVectorSource(row)) return 2;
   // A row of numbers that may be absent (`Reverse([1, Missing])`), whose
@@ -248,8 +336,7 @@ export function listOfLazyRowsRank(x: Expression): number | undefined {
  */
 export function isLazyCollectionOfUnknownElements(x: Expression): boolean {
   if (isTensorValue(x) || isFunction(x, 'List')) return false;
-  if (x.isIndexedCollection !== true || x.isFiniteCollection !== true)
-    return false;
+  if (x.isIndexedCollection !== true || !mayBeFiniteCollection(x)) return false;
   const t = x.type.type;
   if (isSubtype(t, 'string') || isSubtype(t, 'tuple')) return false;
   const elt = collectionElementType(t);
@@ -289,28 +376,42 @@ export function lazyMatrixAsList(x: Expression): Expression | undefined {
 
 /** Whether a value of type `t` can be a number: `t` is not known, holds the
  * numbers (`any`, `value`), or is a union with a number arm, whatever its
- * other arms are. */
-export function mayHoldNumber(t: Type): boolean {
-  const r = resolveTypeAlias(t);
+ * other arms are. An alias that names itself adds nothing to its other arms
+ * (`unfoldAliasOnDescent()`). */
+export function mayHoldNumber(
+  t: Type,
+  seen: AliasDescent = undefined
+): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
   if (r === 'never' || r === 'error') return false;
   if (r === 'unknown' || isSubtype(r, 'number') || isSubtype('number', r))
     return true;
   if (typeof r === 'string') return false;
-  if (r.kind === 'broadcastable') return mayHoldNumber(r.elements);
-  return r.kind === 'union' && r.types.some(mayHoldNumber);
+  if (r.kind === 'broadcastable')
+    return mayHoldNumber(r.elements, unfolded.seen);
+  return (
+    r.kind === 'union' &&
+    r.types.some((arm) => mayHoldNumber(arm, unfolded.seen))
+  );
 }
 
 /** Whether a value of type `t` can be a list: `t` is a list, is not known, or
- * is a union with a list arm. */
-export function mayHoldList(t: Type): boolean {
-  const r = resolveTypeAlias(t);
+ * is a union with a list arm. An alias that names itself is read as in
+ * `mayHoldNumber()`. */
+export function mayHoldList(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
   if (r === 'never' || r === 'error') return false;
   if (r === 'unknown' || isSubtype(r, 'list') || isSubtype('list<number>', r))
     return true;
   if (typeof r === 'string') return false;
   return (
     r.kind === 'broadcastable' ||
-    (r.kind === 'union' && r.types.some(mayHoldList))
+    (r.kind === 'union' &&
+      r.types.some((arm) => mayHoldList(arm, unfolded.seen)))
   );
 }
 
@@ -340,8 +441,7 @@ export function readsPossibleList(x: Expression): boolean {
     if (!isLibraryOperator(e)) return false;
     seen ??= new Set();
     seen.add(e);
-    if (e.operatorDefinition?._mapsEveryOperand === true)
-      return e.ops.some(visit);
+    if (e.ops.some((op, i) => mapsElementsOf(e, i) && visit(op))) return true;
     switch (e.operator) {
       case 'If':
         return e.ops.slice(1).some(visit);
@@ -456,7 +556,8 @@ function numericListRank(t: Type, depth = 0): number | undefined {
  * `lazyCollectionRank()` or of unknown elements
  * (`isLazyCollectionOfUnknownElements()`), or a `List` literal with such
  * rows (`listOfLazyRowsRank()`), when it has at most 100 000 elements at all
- * its levels; `undefined` otherwise. An element that is itself a lazy
+ * its levels, which can all be read (`isCollectionWithoutElements()`);
+ * `undefined` otherwise. An element that is itself a lazy
  * collection (the `Reverse` rows of `Map(L, Reverse)`) is converted too, at
  * any depth, so the result is a nested `List` that is a tensor value as the
  * same list literal is. This iterates over `x`: call it only once a tensor
@@ -492,8 +593,9 @@ export function lazyCollectionAsList(x: Expression): Expression | undefined {
     if (isFunction(c, 'Tuple') || isString(c)) return c;
     // A cell: a number, or anything that is not a finite indexed
     // collection, is kept as it is.
-    if (c.isIndexedCollection !== true || c.isFiniteCollection !== true)
-      return c;
+    if (c.isIndexedCollection !== true) return c;
+    if (isCollectionWithoutElements(c)) return undefined;
+    if (c.isFiniteCollection !== true) return c;
     const elements: Expression[] = [];
     for (const e of c.each()) {
       budget -= 1;

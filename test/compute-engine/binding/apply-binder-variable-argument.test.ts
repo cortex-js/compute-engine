@@ -1256,6 +1256,19 @@ describe('THE BOUNDS ARE EVALUATED ONCE', () => {
   });
 });
 
+test('CE-4090: EvaluateAt across cells prefers unknowns to assigned names', () => {
+  const ce = new ComputeEngine();
+  const cell = (s: string) => executeEpsil(ce, s).value.toString();
+  expect(cell('let n = 7\nevaluateAt(n^2 + 1, 3)')).toBe('10');
+  expect(cell('evaluateAt(n^2 + 1, 3)')).toBe('10');
+  expect(cell('evaluateAt(n^2 + 1, 1, 3)')).toBe('8');
+  cell('let c = 5');
+  expect(cell('evaluateAt(c + 1, 3)')).toBe('4');
+  expect(cell('evaluateAt(c + x, 3)')).toBe('8');
+  expect(cell('evaluateAt(n*c, (2,3))')).toBe('6');
+  expect(cell('evaluateAt(t => c + 1, 3)')).toBe('6');
+});
+
 // CE-3788: a variable that holds an expression is read as the expression
 // written in place, not as the name of a function.
 describe('EVALUATEAT OF A VARIABLE THAT HOLDS AN EXPRESSION', () => {

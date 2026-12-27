@@ -94,11 +94,14 @@ function copyRoots(roots: readonly Root[]) {
 export function prepareCoreCalls(
   facts: KernelFacts,
   engine: () => ComputeEngine,
-  materialized?: ReadonlySet<Node>
+  materialized?: ReadonlySet<Node>,
+  outputs?: ReadonlySet<Node>
 ) {
   const { bindings, id, op, parents, references } = facts;
-  const constants = new Map<Node, number>();
-  const vectors = new Map<Node, number[] | ReturnType<typeof prepareSystem>>();
+  const values = new Map<
+    Node,
+    number | number[] | ReturnType<typeof prepareSystem>
+  >();
   const sites = new Map<Node, { slot: number; inputs?: Node[] }>();
   const bound = new Set<Node>();
   const calls: ((services: EquationServices, ...args: number[]) => Root[])[] =
@@ -129,10 +132,12 @@ export function prepareCoreCalls(
       }
     });
   }
-  for (const n of references.keys()) {
+  // When exact values are observable, prepare only closed calls that
+  // deliver a result directly. Never enter a quotation to find calls.
+  for (const n of outputs ?? references.keys()) {
     const head = op(n);
     if (head === 'NDSolve' && facts.library(n)) {
-      vectors.set(n, prepareSystem(n, facts));
+      values.set(n, prepareSystem(n, facts));
       continue;
     }
     if (head === 'ContinuedFraction' && facts.library(n)) {
@@ -165,7 +170,7 @@ export function prepareCoreCalls(
           isFunction(answer, 'List') &&
           answer.ops.every((v) => isNumber(v) && Number.isSafeInteger(v.re))
         )
-          vectors.set(
+          values.set(
             n,
             answer.ops.map((v) => v.re)
           );
@@ -210,7 +215,7 @@ export function prepareCoreCalls(
       if (value !== undefined) {
         const answer = engine().box(['IntegerDigits', value]).evaluate();
         if (isFunction(answer, 'List') && answer.ops.every(isNumber))
-          vectors.set(
+          values.set(
             n,
             answer.ops.map((v) => v.re)
           );
@@ -220,7 +225,7 @@ export function prepareCoreCalls(
     if (head === 'Integrate' && facts.library(n)) {
       const result = closedIntegral(n, facts);
       if (result) {
-        constants.set(n, result.value);
+        values.set(n, result.value);
         for (const x of result.locals) bound.add(x);
       }
       continue;
@@ -232,12 +237,14 @@ export function prepareCoreCalls(
         const constant = engine().symbol(name);
         if (constant.isConstant && constant.type.matches('real')) {
           const value = constant.N().re;
-          if (Number.isFinite(value)) constants.set(n, value);
+          if (Number.isFinite(value)) values.set(n, value);
         }
       }
     }
     if (head !== 'Solve' && head !== 'NSolve') continue;
-    if (materialized?.has(n)) continue;
+    // Equation services can take live inputs. A real annotation alone
+    // does not rule out an exact value in a lexical slot.
+    if (outputs || materialized?.has(n)) continue;
     const [eq, variable] = operands(n);
     // Systems and domain specifications have their own contracts.
     if (!eq || !variable || !symbol(variable) || op(eq) !== 'Equal') continue;
@@ -403,7 +410,7 @@ export function prepareCoreCalls(
     const i = id(n);
     if (facts.matched(i).every((x) => bound.has(x))) dummies.add(i);
   }
-  return { constants, vectors, sites, dummies, calls, required };
+  return { values, sites, dummies, calls, required };
 }
 
 function realInput(n: Node, facts: KernelFacts) {

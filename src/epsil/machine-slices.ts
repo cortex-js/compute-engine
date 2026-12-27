@@ -11,7 +11,7 @@ import type { HostPlan } from './machine-host.js';
 import type { machineSelection } from './machine-selection.js';
 import type { verifyMachinePlan } from './machine-plan.js';
 import { finiteLiteral, simpleInitializer } from './machine-kernels.js';
-import { scalarCode } from './machine-math.js';
+import { scalarCode, symbolicUnary } from './machine-math.js';
 
 type Plan = ReturnType<typeof verifyMachinePlan>;
 const unary = new Set(['Negate', 'Abs', 'Sin', 'Cos', 'Floor', 'Ceil', 'N']);
@@ -28,8 +28,11 @@ export function numericalSlice(
   host?: HostPlan,
   selection?: ReturnType<typeof machineSelection>
 ): string | undefined {
+  const rewrite = plan.formulas.rewrite;
   const head = operator(root);
-  if (head !== 'Block' && !unary.has(head) && !binary.has(head)) return;
+  const point = rewrite?.points.get(root);
+  if (!point && head !== 'Block' && !unary.has(head) && !binary.has(head))
+    return;
   // An observed write must stay at the assignment. A pure slice with
   // fixed trip counts can charge each loop once, in statement order.
   if (head === 'Block' && host?.writes) return;
@@ -53,33 +56,79 @@ export function numericalSlice(
     return name(index);
   };
 
-  // Keep the tree raw until IR lowering. Canonicalizing the arithmetic
-  // here can cancel a quotient before either operand has been rounded.
-  function value(n: Node): Node {
+  // Numerical blocks need raw arithmetic. A point substitutes into an
+  // evaluated formula, so Core canonicalizes that formula first.
+  function value(n: Node, approximate = false): Node {
     const op = operator(n);
     if (!op) {
       const literal = finiteLiteral(n);
       if (literal !== undefined) return literal;
       const i = binding(n);
+      if (point) return inputs.has(name(i)) ? name(i) : refuse();
       if (locals.has(i)) return local(n);
       const b = plan.bindings[i];
-      if (!plan.kernels.scalarInput(i)) refuse();
+      if (!plan.kernels.scalarInput(i) || (rewrite && !rewrite.native(n)))
+        refuse();
       inputs.set(name(i), env.get(plan.key(n, b.name)) ?? refuse());
       return name(i);
     }
     const args = operands(n);
+    if (point && !plan.kernels.library(n)) refuse();
+    const power = point && op === 'Power';
     if (
       env.has(plan.key(n, op)) ||
       !(
-        (unary.has(op) && args.length === 1) ||
-        (binary.has(op) && args.length === 2)
+        ((unary.has(op) || (approximate && symbolicUnary.has(op))) &&
+          args.length === 1) ||
+        ((binary.has(op) || power) && args.length === 2)
       )
     )
       refuse();
+    if (power) {
+      const exponent = finiteLiteral(args[1]) ?? refuse();
+      if (!Number.isSafeInteger(exponent) || exponent < 1 || exponent > 64)
+        refuse();
+    }
     pending?.push(n);
+    if (rewrite) {
+      if (op === 'N' || (!approximate && symbolicUnary.has(op))) refuse();
+      // A variable denominator may cancel before substitution.
+      if (op === 'Divide' && !(approximate && finiteLiteral(args[1])))
+        refuse();
+      // Rounding can make even the last bit observable.
+      if (op === 'Floor' || op === 'Ceil') approximate = false;
+    }
     if (op === 'N') return value(args[0]);
     operations++;
-    return [op, ...args.map(value)];
+    return [op, ...args.map((x) => value(x, approximate))];
+  }
+
+  // Read only passive machine points. Keep the original formula available
+  // to every other consumer, even a structural use of the same binding.
+  function sample(pairs: readonly Node[]): Node {
+    const facts = plan.kernels;
+    for (const pair of pairs) {
+      if (facts.op(pair) !== 'Rule') refuse();
+      const [key, rhs] = operands(pair);
+      const i = binding(key);
+      if (plan.bindings[i].kind !== 'unresolved' || inputs.has(name(i)))
+        refuse();
+      const literal = finiteLiteral(rhs);
+      if (literal !== undefined) inputs.set(name(i), String(literal));
+      else {
+        const index = binding(rhs);
+        if (!symbol(rhs) || !rewrite?.native(rhs)) refuse();
+        inputs.set(name(i), env.get(index) ?? refuse());
+      }
+    }
+    let target = operands(operands(root)[0])[0];
+    if (symbol(target) && facts.immutable(target)) {
+      const def = facts.definition(binding(target));
+      if (def && operator(def) === 'Declare')
+        target = simpleInitializer(def) ?? refuse();
+    }
+    pending?.push(root);
+    return value(target, plan.formulas.outputs.has(root));
   }
 
   function condition(n: Node): Node {
@@ -93,7 +142,7 @@ export function numericalSlice(
       !['Less', 'Greater', 'LessEqual', 'GreaterEqual'].includes(op)
     )
       refuse();
-    return [op, ...args.map(value)];
+    return [op, ...args.map((x) => value(x))];
   }
 
   function update(n: Node): Node {
@@ -184,15 +233,16 @@ export function numericalSlice(
             ...nodes.slice(0, -1).map(step),
             value(nodes.at(-1) ?? refuse()),
           ]
-        : value(root);
+        : point
+          ? sample(point)
+          : value(root);
     if (passes * operations > 65536) return;
-    if (operations < 2 || (!inputs.size && !locals.size)) return;
+    if (operations < (point ? 1 : 2) || (!inputs.size && !locals.size)) return;
     const ce = engine();
     function box(n: Node): Expression {
       const op = operator(n);
-      return op
-        ? ce.function(op, operands(n).map(box), { form: 'raw' })
-        : ce.box(n);
+      if (!op) return ce.box(n);
+      return ce.function(op, operands(n).map(box), point ? {} : { form: 'raw' });
     }
     ce.pushScope();
     try {

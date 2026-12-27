@@ -84,7 +84,10 @@ import {
   expectsCharacterNotString,
   inferNumericArgs,
 } from '../boxed-expression/validate.js';
-import { isLibraryDefinition } from '../boxed-expression/implicit-variable-rule.js';
+import {
+  implicitVariableCandidates,
+  isLibraryDefinition,
+} from '../boxed-expression/implicit-variable-rule.js';
 import {
   collectTuplePattern,
   tuplePatternCellRoots,
@@ -591,11 +594,16 @@ import {
   countBeforeListing,
   isWalkableFiniteCollection,
   isWalkableWhenCounted,
+  effectWalkLimit,
+  impureCountIsReadByWalk,
+  listedByOneWalk,
   listElementType,
   mayCarryDimensions,
   shapedBroadcastResultType,
   typeCouldBeCollection,
   withApproximatedInferredParams,
+  withExactElements,
+  withoutExactRead,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
@@ -914,12 +922,29 @@ function isConstantLiteral(f: Expression): boolean {
   return fixed === 0 && !variadic;
 }
 
+/** Prefer unknowns. If a previous cell assigned all the names, the
+ * formula can still supply a variable, as it does for Limit (CE-4090). */
+function evaluateAtLiteral(expr: Expression): Expression | undefined {
+  const fn = canonicalFunctionLiteral(expr);
+  if (
+    !isFunction(fn, 'Function') ||
+    fn.nops !== 1 ||
+    !isFunction(expr) ||
+    expr.operator === 'Function'
+  )
+    return fn;
+  const names = implicitVariableCandidates(expr);
+  if (names.length === 0) return fn;
+  return canonicalFunctionLiteral(expr, {
+    params: names.map((name) => expr.engine.box(name, { form: 'raw' })),
+  });
+}
+
 /**
  * The function that `EvaluateAt` applies when its first operand `expr` is
  * written as an expression, not as a function literal, with `pointCount`
  * operands after it (one point, or two bounds), and a point of
- * `coordinates` coordinates (`1` for two bounds). `undefined` when `expr`
- * is not a function.
+ * `coordinates` coordinates (`1` for two bounds).
  *
  * The literal made from an expression has all its free variables as
  * parameters. When there are more of them than the coordinates of the
@@ -931,17 +956,15 @@ function isConstantLiteral(f: Expression): boolean {
  * `\left.\left(F\right)\right|_{t=a}^{b}` to name the variable. A point that
  * is a `Tuple` gives one coordinate per parameter: `(x·y)|_{(1, 2)}` is `2`.
  *
- * `fn` is the literal with all the free variables as parameters, when the
- * caller has it already.
+ * `fn` is the literal with the parameters chosen by `evaluateAtLiteral()`.
  */
 function evaluateAtCallee(
   ce: ComputeEngine,
   expr: Expression,
   pointCount: number,
   coordinates: number,
-  fn: Expression | undefined = canonicalFunctionLiteral(expr)
-): Expression | undefined {
-  if (!fn) return undefined;
+  fn: Expression
+): Expression {
   if (
     (pointCount === 1 || pointCount === 2) &&
     !isFunction(expr, 'Function') &&
@@ -1132,9 +1155,9 @@ function delimitedOperands(
  * more than one character (`"zz"`, `"Nothing"`); in this text, where a string
  * has no quotes, the quotes would make it read as a string. A string inside a
  * collection keeps its quotes (`["a", zz]`). */
-function valueText(x: Expression): string {
+function valueText(x: Expression, printing = false): string {
   if (isString(x) || isCharacter(x)) return x.string;
-  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true });
+  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true }, printing);
 }
 
 /**
@@ -1566,17 +1589,17 @@ function knownRuleStage(
   );
 }
 
-// ReplaceAll owns quotation, effects and traversal. Only a name or a
-// preceding pipe requests a value before matching.
+// A preceding pipe supplies its result. ReplaceAll handles a whole name
+// the same way in direct calls and in a rule stage.
 function ruleStageCall(
   ce: ComputeEngine,
   input: Expression,
   provider: Expression
 ): Expression {
   const target =
-    isSymbol(input) || isFunction(input, 'Pipe')
+    isFunction(input, 'Pipe')
       ? libraryFunction<Expression>(ce, 'Evaluate', [input])
-      : input;
+      : replacementTarget(input);
   return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
@@ -5420,6 +5443,19 @@ function analyzeRandomDomain(
   // a symbolic `a`) can know its count, but it has no element to choose: a
   // positional read or a walk of it gives nothing. It stays symbolic.
   if (domain.isEnumerableCollection === false) return { kind: 'symbolic' };
+
+  // The count and the element drawn are read from one walk when each walk
+  // applies a callback that is not pure (a `Filter` whose predicate changes a
+  // variable): the element could otherwise be one that the predicate refused
+  // when it was counted.
+  if (impureCountIsReadByWalk(domain) && domain.isFiniteCollection === true) {
+    const elements = listedByOneWalk(domain, Infinity, effectWalkLimit(ce));
+    if (elements === undefined) return { kind: 'symbolic' };
+    if (elements.length === 0)
+      return randomDomainError(ce, 'a non-empty collection', domain);
+    const xs = ce.function('List', elements);
+    return { kind: 'indexed', xs, n: elements.length };
+  }
 
   if (domain.isIndexedCollection) {
     const n = smallCount(domain);
@@ -13448,11 +13484,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         return ce._fn('Evaluate', xs);
       },
-      evaluate: ([x], options) => x.evaluate(options),
+      // Under a numeric request, the operand is still evaluated exactly, and
+      // only its value is approximated: `N(Evaluate(Floor(3x)))` rounds no
+      // operand of `Floor`.
+      evaluate: ([x], options) => {
+        if (options.numericApproximation !== true) return x.evaluate(options);
+        return x.evaluate({ ...options, numericApproximation: false }).N();
+      },
       // The asynchronous twin: the operand is evaluated with `evaluateAsync`,
       // so that a long operand yields to the event loop and honours the abort
       // signal (GitHub issue #392).
-      evaluateAsync: (
+      evaluateAsync: async (
         [x],
         {
           numericApproximation,
@@ -13461,14 +13503,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         }
-      ) =>
-        x.evaluateAsync({
-          numericApproximation,
+      ) => {
+        const opts = {
           signal,
           _effects: effects,
           _contextStack,
           _precisionWindow,
-        }),
+        };
+        const value = await x.evaluateAsync(opts);
+        if (numericApproximation !== true) return value;
+        // The approximation runs in the precision window of the request, for
+        // the digits of `N(Evaluate(Pi), 30)`.
+        return numericValueAsync(value, opts);
+      },
     },
 
     // Evaluate an expression at a specific point, potentially symbolically
@@ -13480,7 +13527,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         '(f: function, lower: expression, upper: expression?) -> unknown',
       parameters: {
         f: {
-          description: 'The function, or an expression of its free variables.',
+          description:
+            'The function or formula. A formula uses its unknowns first. ' +
+            'When all names have values, eligible names can still be variables.',
           sample: 'x => x^2',
         },
         lower: {
@@ -13513,7 +13562,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return null;
-        const all = canonicalFunctionLiteral(ops[0]);
+        const all = evaluateAtLiteral(ops[0]);
         if (!all) return null;
         // The bracket `F |_a^b` or `F |_a` of an expression, not of a
         // function literal, with several free variables
@@ -13535,7 +13584,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           isFunction(point, 'Tuple') ? point.nops : 1,
           all
         );
-        if (!fn) return null;
         return ce._fn('EvaluateAt', [fn, ...points]);
       },
       // EvaluateAt(F, a, b) = F(b) - F(a); it is how a definite integral applies
@@ -13572,17 +13620,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           !isSymbol(callee) &&
           !isFunction(callee, 'Function')
         ) {
-          const all = canonicalFunctionLiteral(callee);
+          const all = evaluateAtLiteral(callee);
           if (isFunction(all, 'Function')) {
             if (upper === undefined) pointValue = lower.evaluate();
-            fn =
-              evaluateAtCallee(
-                ce,
-                callee,
-                ops.length - 1,
-                isFunction(pointValue, 'Tuple') ? pointValue.nops : 1,
-                all
-              ) ?? all;
+            fn = evaluateAtCallee(
+              ce,
+              callee,
+              ops.length - 1,
+              isFunction(pointValue, 'Tuple') ? pointValue.nops : 1,
+              all
+            );
           }
         }
         // The callee is applied as `Apply` applies it: a named callee (a user
@@ -14527,7 +14574,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'matrix factor keeps the order of its factors, so it is replaced whole',
         'only.',
         '',
-        'Match the target as written, then evaluate the result. With',
+        'A single name supplies its value. Match a compound target as',
+        'written, then evaluate the result. With',
         '`let k = [h^2, 3h]`, `ReplaceAll(k[2], Rule(h, 2))` gives `3h`.',
         'Use `ReplaceAll(Evaluate(k[2]), Rule(h, 2))` to match the value',
         'of the element and get `6`. Inside the target and the pattern,',
@@ -14535,8 +14583,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'before matching. A variable or computation can supply',
         'a rule or a finite collection of rules.',
       ],
-      // Hold the arguments: the target must not evaluate before substitution,
-      // and the rules carry raw `To`/`Rule` forms.
+      // Preserve the distinction between k and k+0 until preparation.
       lazy: true,
       keywords: ['substitute', 'substitution'],
       // The rule parameter names its type so that a piped target takes the
@@ -14567,13 +14614,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, options) => {
         if (ops.length < 2) return undefined;
-        const target = prepareQuotation(ops[0], options);
+        const target = prepareQuotation(replacementTarget(ops[0]), options);
         if ('error' in target) return target.error;
         return runOperandSteps(replaceAllSteps(target.value, ops.slice(1)));
       },
       evaluateAsync: async (ops, options) => {
         if (ops.length < 2) return undefined;
-        const target = await prepareQuotationAsync(ops[0], options);
+        const target = await prepareQuotationAsync(
+          replacementTarget(ops[0]),
+          options
+        );
         if ('error' in target) return target.error;
         return options.engine.withEvaluationContext(options, () =>
           runOperandStepsAsync(
@@ -14707,11 +14757,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // way.)
         const xs = ops.map((op) => op.canonical);
 
-        // An inner `Evaluate` is subsumed by `N` (`x.N()` already evaluates),
-        // for either arity: keep the OUTER `N` — collapsing to the `Evaluate`
-        // node would drop the numericization.
-        if (isFunction(xs[0], 'Evaluate') && xs[0].nops === 1)
-          xs[0] = xs[0].op1;
+        // An inner `Evaluate` is kept: its operand is evaluated exactly, and
+        // `N` approximates the value.
 
         // Collapse nested `N(N(x))` for the single-arg form. (Not for
         // `N(N(x), p)`: the inner `N` computes at the engine's precision, the
@@ -17230,6 +17277,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'a symbol written as its name, without quotes, and the booleans ' +
         'and the absence markers written `true`, `false`, `nothing` and ' +
         '`missing`, also inside a collection. ' +
+        'Each list or range shows at most its first 100 elements, ' +
+        'followed by `...` if more remain. ' +
         'Evaluates to `Nothing`. On a host without a console, prints ' +
         'nothing. When the host denies console access, evaluates to a ' +
         '`capability-denied` error.',
@@ -17256,7 +17305,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           numericApproximation === true,
           true
         );
-        console_.log(values.map(valueText).join(' '));
+        console_.log(values.map((x) => valueText(x, true)).join(' '));
         // The result does not depend on the elements of the operands: a text
         // form whose walk missed elements (`Take([m for m in 1..oo if h(m)], 3)`
         // with `h` that has no definition) is written as the call, and the
@@ -17539,7 +17588,8 @@ function inexactResult(
   source?: Expression
 ): Expression {
   if (isNumber(value)) {
-    if (!value.isExact || value.isFinite !== true) return value;
+    if (!value.isExact || value.isFinite !== true)
+      return withoutExactRead(value);
     const re = value.bignumRe ?? value.re;
     const im = value.im;
     return ce.number(
@@ -17564,8 +17614,9 @@ function inexactResult(
     });
     return changed
       ? ce.function(value.operator, ops)
-      : withoutExactNumericTuple(value);
+      : withoutExactNumericTuple(withoutExactElements(value));
   }
+  if (isFunction(value, 'Set')) return withoutExactElements(value);
   if (value.isLazyCollection && value.isIndexedCollection)
     return lazyInexactElements(
       ce,
@@ -17574,6 +17625,17 @@ function inexactResult(
       digits
     );
   return value;
+}
+
+/** The literal `value`, a value of `N`, without the exact elements that are
+ * recorded for a function that reads it in one evaluation
+ * (`recordExactElements()`): the elements of a value of `N` are floats. */
+function withoutExactElements(
+  value: Expression & FunctionInterface
+): Expression {
+  return withExactElements(value) === value
+    ? value
+    : value.engine.function(value.operator, value.ops);
 }
 
 /**
@@ -17611,6 +17673,7 @@ function lazyInexactElements(
   count: number | undefined,
   digits: number | Expression | undefined
 ): Expression {
+  xs = withExactElements(xs);
   const goal =
     digits === undefined
       ? []
@@ -18904,6 +18967,14 @@ function* readRule(x: Expression): OperandSteps<Expression> {
   return value;
 }
 
+/** Read a written name exactly as an explicit insertion. Decide before
+ * canonicalization or splicing, either of which could produce a name. */
+function replacementTarget(input: Expression): Expression {
+  return isSymbol(input)
+    ? libraryFunction<Expression>(input.engine, 'Evaluate', [input])
+    : input;
+}
+
 /** Gather providers in order, then match once and evaluate the result.
  * The target has already been prepared in the caller's scope. */
 function* replaceAllSteps(
@@ -18984,7 +19055,10 @@ function* replaceAllSteps(
 }
 
 /** The options of `replace()` for the whole expression of a `ReplaceAll`. */
-const REPLACE_PART: InternalReplaceOptions = { once: true };
+const REPLACE_PART: InternalReplaceOptions = {
+  once: true,
+  renameCapturingBinders: true,
+};
 
 /** The options of `replace()` for the operands of `expr`, where `options` are
  * those of `expr`. The replacement of an operand of a lazy operator is left as
@@ -19539,6 +19613,24 @@ function asyncWindowNeedsReference(
   return global < MACHINE_FLOAT_DIGITS || mayReadFixedFloat(source);
 }
 
+/** `source.N()` as an asynchronous evaluation with `options`. A symbol has a
+ * route of its own: its `N()` resolves the names of its value. */
+function numericValueAsync(
+  source: Expression,
+  options: Parameters<Expression['evaluateAsync']>[0]
+): Promise<Expression> {
+  const numericOptions = { ...options, numericApproximation: true };
+  return isSymbol(source)
+    ? (
+        source as typeof source & {
+          _NAsync(
+            options: Parameters<Expression['evaluateAsync']>[0]
+          ): Promise<Expression>;
+        }
+      )._NAsync(numericOptions)
+    : source.evaluateAsync(numericOptions);
+}
+
 /**
  * The asynchronous twin of `evaluateN()`: the operand is evaluated with
  * `evaluateAsync({ numericApproximation: true })`, so that a long operand
@@ -19625,15 +19717,7 @@ async function evaluateNAsync(
       _effects: effects,
       _precisionWindow: window,
     };
-    return isSymbol(source)
-      ? (
-          source as typeof source & {
-            _NAsync(
-              options: Parameters<Expression['evaluateAsync']>[0]
-            ): Promise<Expression>;
-          }
-        )._NAsync(numericOptions)
-      : source.evaluateAsync(numericOptions);
+    return numericValueAsync(source, numericOptions);
   };
   // The exact value of `source`, computed inside `window` (the synchronous
   // route evaluates it inside its window too).

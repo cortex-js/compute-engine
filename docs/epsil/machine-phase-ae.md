@@ -26,7 +26,7 @@ value with Core before storing it. This supports extracting multivariate
 coefficients without exposing private handles to numerical code. It
 does not solve the general problem of storing symbolic records in circuits.
 
-[Stored rules](../../src/epsil/machine-symbolic-rules.ts) travel through
+Stored rules (now handled by the [quotation emitter](../../src/epsil/machine-rewrite.ts)) travel through
 immutable names, lists and direct calls. The planner checks all uses,
 including uses outside a substitution. Core constructs and applies the
 rules. A residual expression can feed another operation.

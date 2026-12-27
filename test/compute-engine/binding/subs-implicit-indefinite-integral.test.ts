@@ -24,7 +24,7 @@ describe('SUBS OF THE VARIABLE OF AN INDEFINITE LIMIT THAT NAMES NO VARIABLE', (
     expect(e.json).toEqual([
       'Integrate',
       ['Function', ['Block', ['Multiply', 'y', 'z']], 'y'],
-      NONE,
+      ['Limits', 'y', 'Nothing', 'Nothing'],
     ]);
     expect(e.freeVariables).toEqual(['y', 'z']);
     const s = e.subs({ y: 'b' });

@@ -7,7 +7,8 @@ import {
   isNumber,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
-import { fixedListIntegrals, trigProductOf } from '../../library/calculus.js';
+import { fixedListIntegrals } from '../../library/calculus.js';
+import { trigProductOf } from '../../library/integrand-quadrature.js';
 import {
   trigPlanFits,
   trigSumOfPlan,
@@ -473,7 +474,7 @@ export function calculusLowering(
   };
 
   /** JavaScript: the integrand `body` of the variable `name` of `e` as
-   *  `P(t)·g(t)` (`trigProductOf`, library/calculus.ts), with `P` a
+   *  `P(t)·g(t)` (`trigProductOf`, library/integrand-quadrature.ts), with `P` a
    *  product of sines and cosines of linear arguments, when a bound is a
    *  literal infinity (over `(−∞, ∞)`, each half), the engine reads angles in
    *  radians, and each coefficient, frequency and phase of `P` is pure and

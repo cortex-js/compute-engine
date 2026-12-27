@@ -232,9 +232,12 @@ import {
   isErrorTypedWithoutErrorValue,
 } from '../boxed-expression/error-typed-operand.js';
 import {
+  failedWalkErrorSince,
   incompleteWalkCount,
+  missedElementsSince,
   noteFailedWalk,
   noteIncompleteWalk,
+  withUndecidedElements,
 } from '../boxed-expression/incomplete-walks.js';
 import { admissionOf } from '../boxed-expression/value-membership.js';
 import {
@@ -8771,11 +8774,11 @@ interface LoopState {
  */
 function* parallelPassValues(
   ce: ComputeEngine,
-  values: Iterable<Expression>
+  collection: Expression
 ): Generator<Expression> {
   const enclosing = ce._randomFrame;
   const elements: Expression[] = [];
-  for (const value of values) {
+  for (const value of collection.each()) {
     elements.push(value);
     if (elements.length > ce.iterationLimit)
       throw new CancellationError({ cause: 'iteration-limit-exceeded' });
@@ -8900,12 +8903,11 @@ function* runLoop(
   awaitBody?: (body: Expression) => PromiseLike<Expression>
 ): Generator<Expression> {
   body ??= ce.Nothing;
-  // A parallel loop with an empty body still walks its domain and consumes
-  // its index of the random frame (`parallelPassValues()`), as the compiled
-  // code does, so the draws after the loop are the same.
-  if (sym(body) === 'Nothing' && parallel !== true) return ce.Nothing;
-
+  // A bare Nothing body has no work after the first successful binding.
+  // A parallel loop still consumes its random frame and visits every pass.
+  const noWork = sym(body) === 'Nothing' && parallel !== true;
   if (elements.length === 0) {
+    if (noWork) return ce.Nothing;
     // Bare infinite imperative loop.
     // The guard of a `while` is marked while this loop runs, and only then.
     // The `finally` runs when the loop ends, returns or throws, and when the
@@ -8972,7 +8974,8 @@ function* runLoop(
       state.value = result;
       return;
     }
-    // Any other result (including Continue) simply continues.
+    if (noWork) state.stopped = true;
+    // Any other body continues, including one that gave Continue.
   });
 
   // A domain that evaluates to an error value (a local read before it has a
@@ -10642,6 +10645,53 @@ function countUndecided(
   state.undecided = 0;
 }
 
+/**
+ * Measure one synchronous pull at a time. The body can itself read a
+ * collection or suspend between pulls. As in a listing, a Filter omits an
+ * undecided element with a warning. A gap in the walk stops the loop before
+ * the element after the gap can reach the body.
+ */
+function* checkedLoopValues(
+  ce: ComputeEngine,
+  state: LoopState,
+  values: Generator<Expression>
+): Generator<Expression> {
+  try {
+    while (true) {
+      const step = withUndecidedElements(() => {
+        const before = incompleteWalkCount();
+        const next = values.next();
+        if (!missedElementsSince(before)) return next;
+        state.stopped = true;
+        state.domainError =
+          (failedWalkErrorSince(before) as Expression | undefined) ??
+          ce.error('unresolved-loop-domain');
+        return undefined;
+      });
+      if (!step || step.done) return;
+      yield step.value;
+    }
+  } finally {
+    values.return(undefined);
+  }
+}
+
+function unresolvedDomain(
+  ce: ComputeEngine,
+  state: LoopState,
+  index: number
+): void {
+  if (state.loop === true) {
+    // Stop here so a later value of an outer index cannot run the body.
+    state.domainError = ce.error('unresolved-loop-domain');
+    state.stopped = true;
+    return;
+  }
+  state.unresolvedDomain = true;
+  if (state.domainWalk === 'first') state.stopped = true;
+  else if (index > 0) countUndecided(ce, state, index - 1);
+}
+
 function* runNested(
   body: Expression,
   elements: ReadonlyArray<Expression>,
@@ -10735,10 +10785,10 @@ function* runNested(
     return;
   }
   if (!collection?.isCollection) {
-    // Not a collection — nothing to iterate.
-    state.unresolvedDomain = true;
-    if (state.domainWalk === 'first') state.stopped = true;
-    else if (index > 0) countUndecided(ce, state, index - 1);
+    // An explicit absence such as Missing still runs zero iterations.
+    if (state.loop === true && collection && isAbsentScalarSymbol(collection))
+      return;
+    unresolvedDomain(ce, state, index);
     return;
   }
   (state.domains ??= [])[index] = collection;
@@ -10773,11 +10823,14 @@ function* runNested(
     index > 0 ? earlierIndexValues(ce, elements.slice(0, index)) : undefined;
   const earlierNames = earlierValues ? Object.keys(earlierValues) : [];
   const loopScope = ce.context.lexicalScope;
-  for (const element of passes
-    ? parallelPassValues(ce, collection.each())
+  const values = passes
+    ? parallelPassValues(ce, collection)
     : state.loop === true
       ? loopValues(ce, collection)
-      : collection.each()) {
+      : undefined;
+  for (const element of values && state.loop
+    ? checkedLoopValues(ce, state, values)
+    : values ?? collection.each()) {
     walked = true;
     let value = element;
     if (earlierValues !== undefined && element.has(earlierNames)) {
@@ -10872,6 +10925,10 @@ function* runNested(
     if (state.countsEmpty === true && state.count === before)
       countIteration(ce, state, false);
   }
+  if (state.stopped || walked) return;
+  // A loop has checked each pull. A complete walk of an enumerable domain
+  // proves emptiness even if it has no count, as for Rest of a TakeWhile.
+  if (state.loop === true && collection.isEnumerableCollection === true) return;
   // A walk that gives no element proves that the domain is empty only when
   // the domain is known to be empty (a count of 0, an empty literal). Other
   // domains with no element are not resolved: `Range(1, n)` with `n` unknown
@@ -10885,7 +10942,6 @@ function* runNested(
   // and a callback that changes a variable runs a second time
   // (`[i for i in filter(1..3, keep)]` with `keep` that counts its calls).
   if (
-    !walked &&
     !(
       isLazyCallbackView(collection) &&
       collection.isEnumerableCollection === true &&
@@ -10894,8 +10950,6 @@ function* runNested(
     collection.isEmptyCollection !== true &&
     collection.count !== 0
   ) {
-    state.unresolvedDomain = true;
-    if (state.domainWalk === 'first') state.stopped = true;
-    else if (index > 0) countUndecided(ce, state, index - 1);
+    unresolvedDomain(ce, state, index);
   }
 }

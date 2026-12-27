@@ -16,11 +16,12 @@ import type {
  *   substitution throws `SUBS_CAPTURE`, and `subsIfCaptureFree()` gives
  *   `undefined`;
  * - `'insert'`: the binder is never renamed, and the replacement is inserted
- *   as it is. A rule replacement and a rule condition are instantiated in
+ *   as it is. A library rule replacement and a rule condition are instantiated in
  *   this mode (`subsWithCapture()`, called by `rules.ts` and by the
  *   Fungrim rules and guards of `fungrim/loader.ts`): a rule rewrites
  *   structure, so a bound name that the replacement of a rule writes binds
- *   the names of the values of the wildcards, as the rule says.
+ *   the names of the values of the wildcards, as the rule says. A
+ *   replacement in `ReplaceAll` uses the default mode instead.
  *
  * `subsIfCaptureFree()` and `subsWithCapture()` set the mode for the
  * duration of one call, and the substitution walk of that call reads it. The

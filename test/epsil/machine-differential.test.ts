@@ -62,6 +62,7 @@ describe('Structured execution against the interpreter', () => {
   // Compare only final quotients with exact intermediates. Rounding before
   // a branch is observable and has separate binary64 expectations.
   test.each([
+    'print("before")\nlet n=0\nfunction tick() scope {n+=1\nn}\nhold ignore(x)=42\nignore(tick())\nn',
     ...['<', '<=', '>', '>='].map((op) => '1 ' + op + ' 2 ' + op + ' 1'),
     '1 != 2 != 2',
     'function classify(x){if x is string {1} else {2}}\n[classify("a"),classify("ab"[1])]',
@@ -358,7 +359,6 @@ describe('Unsupported semantics decline before entry', () => {
     'let n=0\nfunction tick(x) scope {n+=x\nx}\ntick(3)+tick(1)+tick(2)',
     'let n=0\nfunction tick(x) scope {n+=x\nx}\n(tick(3)+0)+tick(1)',
     'function bad() {RuntimeError("bad")}\nbad()\n1',
-    'let n=0\nfunction tick() scope {n+=1\nn}\nhold ignore(x)=42\nignore(tick())\nn',
     '[[1,2],[3,4]]*[1,2]',
     '[[1,2],[3,4]]^2',
     'if [true,false] {1} else {2}',
@@ -974,6 +974,10 @@ describe('A list whose elements change a variable', () => {
     tick + 'let r = filter(1..3, k => t(k) > 1) + 1\n(r, n)',
     tick + 'let r = takeWhile(1..3, k => t(k) < 3) + 1\n(r, n)',
     tick + 'let r = [t(k) for k in 1..3 if t(k) > 1] + 1\n(r, n)',
+    // So does an operator that reads the elements of a filter (CE-4873).
+    tick + 'let r = sort(filter(1..3, k => t(k) > 1))\n(r, n)',
+    tick + 'let r = unique(filter(1..3, k => t(k) > 1))\n(r, n)',
+    tick + 'let r = tally(filter(1..3, k => t(k) > 1))\n(r, n)',
     // Nothing else reads or changes the variable before the elements exist.
     tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
     tick + '[t(9), map(t, [1, 2])]',
@@ -1337,3 +1341,93 @@ test.each([
   'print(append("abcdefghijkl", "c"))\nlet s = "abcdefghijkl"\nlet t = append(s, "c")\ns = "zz"\nprint(t)\nlength(t)',
   'print(join("abcdefghijkl", ["c"]))\n[join("ab", ["c"]), join(["c"], "ab"), join(append("ab", "c"), "de"), join("ab", "c")]',
 ])('a string and an element, or a list, give a list: %s', compare);
+
+// A character is one element of a join, and only strings join into a string.
+test.each([
+  'print(join("ab"[1], "c"))\nprint(join("ab"[1], "ab"[2]))\n42',
+  '[join("ab"[1], "c"), join("ab"[1]), join(rest("abc"), "ab"[1]), join("ab", "c")]',
+  'join("ab"[1], "ab"[2]) == ["a", "b"]',
+  'let c = "ab"[1]\nprint(join(c, "abcdefghijkl"))\njoin(c, "x")',
+  'for c in "ab" { print(join(c, "x")) }\n[join(c, "x") for c in "ab"]',
+  'print("ab"[1] |> join(_, "x"))\nmap(c => join(c, "x"), "ab")',
+  'print(reduce(characters("abc"), join))\nprint(join(...characters("ab")))\n1',
+  // The type of a parameter with no written type is the one of a collection.
+  'function f(c) { join(c, "x") }\n[f("ab"[1]), f("ab"), f(["ab"])]',
+  'function f(c: character) { join(c, "x") }\nf("ab"[1])',
+  'let xs = ["ab"[1], "cd"]\n[join(xs[1], xs[2]), join(xs[2], xs[2])]',
+  'function join(a, b) { 7 }\njoin("ab"[1], "c")',
+])('a character is one element of a join: %s', compare);
+
+test('a result holds a string for each character, and keeps its shape', () => {
+  compare('let c = "ab"[1]\n[(c, 1), [c, [c]], c, c is character]');
+  const compiled = compileEpsil(
+    'let c = "ab"[1]\nlet l = join(c, "x")\n{k: c, l: l, m: l, s: set(c)}',
+    { structured: true }
+  );
+  if (compiled.kind !== 'compiled') throw Error(compiled.message);
+  const result = compiled.program.link().run() as Record<string, unknown[]>;
+  expect({ ...result, s: [...result.s] }).toEqual({
+    k: 'a',
+    l: ['a', 'x'],
+    m: ['a', 'x'],
+    s: ['a'],
+  });
+  expect('_set' in result.s).toBe(true);
+});
+
+test('a record, a variant and a function give a string for each character', () => {
+  const run = (source: string) => {
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    return compiled.program.link().run();
+  };
+  const other = 'let z = join([1], [2])\n';
+  expect({
+    ...(run(
+      other + 'type P = record{c: any, n: integer}\nP("ab"[1], 1)'
+    ) as object),
+  }).toEqual({ c: 'a', n: 1 });
+  expect({
+    ...(run(
+      other + 'type Q = object{c: any, n: integer}\nQ(c: "ab"[1], n: 1)'
+    ) as object),
+  }).toEqual({ c: 'a', n: 1 });
+  const variant = run(
+    other + 'type V = one(c: any) | two(c: any)\none("ab"[1])'
+  ) as unknown[] & { c: unknown };
+  expect([variant[0], variant.c]).toEqual(['a', 'a']);
+  const fn = run(other + 'x => ["ab"[1], x]') as (x: number) => unknown;
+  expect(fn(3)).toEqual(['a', 3]);
+  // A result does not change the values that the function reads.
+  const pick = run(
+    'let xs = characters("ab")\nn => if n == 1 { xs } else { join(xs[1], "c") }'
+  ) as (n: number) => unknown;
+  expect([pick(2), pick(1), pick(2)]).toEqual([
+    ['a', 'c'],
+    ['a', 'b'],
+    ['a', 'c'],
+  ]);
+  // An object that can change is the one that the function changes.
+  const { account, deposit } = run(
+    other +
+      'type A = object{owner: any, balance: number}\n' +
+      'let a = A(owner: "ab"[1], balance: 1)\n' +
+      '{account: a, deposit: x => do { a.balance = a.balance + x; 0 }}'
+  ) as {
+    account: { owner: unknown; balance: number };
+    deposit: (x: number) => unknown;
+  };
+  deposit(4);
+  expect([account.owner, account.balance]).toEqual(['a', 5]);
+  expect(run(other + 'arrayFrom(["ab"[1], "b"])')).toEqual(['a', 'b']);
+});
+
+// A join makes the program tell a character from a string everywhere.
+test.each([
+  '[numberFrom(join("1", "01"), "28"[1])]',
+  'let z = join([1], [2])\nstringReplace("banana", regExp("a"), "xy"[1])',
+  'let z = join([1], [2])\n[kroneckerDelta("ab"[1], "a"), kroneckerDelta("ab"[1], "b")]',
+  'let z = join([1], [2])\nlistFrom("ab"[1])',
+  'let z = join([1], [2])\nlet rows = [{x: 1, y: 2}]\nlet r = rows[characters("xy")]\n[r[1].x, r[1].y]',
+  'let z = join([1], [2])\ntype B = tuple<length: integer, w: integer>\nB(2, 1).length',
+])('a character is accepted where a string is, beside a join: %s', compare);

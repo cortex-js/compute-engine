@@ -17,7 +17,7 @@ import { adaptiveQuadrature } from '../../../../src/compute-engine/numerics/gaus
 // budget (more than 30,000 evaluations). The result did not converge, and
 // the caller then sampled the integrand 1e7 times for the Monte-Carlo
 // fallback, which gave `NaN` again. That was the time on both routes: the
-// interpreter (`integrateRealPart`, `library/calculus.ts`) and the compiled
+// interpreter (`integrateRealPart`, `library/integrand-quadrature.ts`) and the compiled
 // `_SYS.integrate` (`compilation/javascript-runtime.ts`).
 //
 // Fix: when a bisected panel and its two children each have a majority of

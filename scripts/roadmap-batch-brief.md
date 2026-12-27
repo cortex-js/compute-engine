@@ -97,9 +97,21 @@ is still going without the lock competes with the next holder.
    the item has `needs-review`, or a confirmed P0 is open), stop and report
    `taken` with its message. Then read `issues/{{ID}}.md`: the witness, the
    cause, the options, and the `## Decision` section when the board decided
-   one; follow that decision.
-2. Reproduce the witness with `npx tsx scripts/probe.ts` (its header lists
-   the options). If it no longer reproduces at the current HEAD, delete
+   one. Follow that decision.
+
+   For both kinds of work, check the linked model, related issues and the
+   relevant comparison in `docs/plans/2026-12-27-family-dispositions.md`.
+   Its inventory is a snapshot. Use the current issue states and decisions.
+   Identify the case that must change and a nearby case that must keep
+   working. Run both, including any counterexample to an earlier repair.
+   If a fix adds another exception or reconstructs discarded information,
+   apply the assumption review in `AGENTS.md`. Compare a local repair,
+   a structural change and a simpler user rule. Report the tradeoff.
+   Keep independent work moving under the existing contract. If a repair
+   depends on a board answer, follow "Waiting for the board" below.
+   An `investigate` item still ends with `needs-review`.
+2. Reproduce every witness with `npx tsx scripts/probe.ts` (its header lists
+   the options). Only if all now give their expected values at HEAD, delete
    `issues/{{ID}}.md` (or, for `source: tycho`, set `state: fixed` and
    `fixed-in: <full HEAD hash>` with `issues.mjs set`), commit only that
    change and a known-limitations line in `docs/COMPILATION-MODEL.md` if the
@@ -192,13 +204,15 @@ is still going without the lock competes with the next holder.
    it. Then run
    in the main tree the targeted tests again and `npm run test:core`, and
    `npm run check:deps` when imports changed. Run each witness of the issue
-   once more there, exactly as written. When one does not give the expected
-   value (an error in place of a wrong value is not the expected value), the
-   issue stays, also when the change is an improvement that you commit: do not
-   delete it and do not move the rest to a new issue, because a new issue gets
-   a new priority and the closed one reads as fixed. Write in its body what the
-   commit fixed and what remains, run `issues.mjs set {{ID}} state open`, say
-   in the `CHANGELOG.md` item which case is not fixed, and report
+   once more there, exactly as written, and repeat the paired controls.
+   Keep the issue if a witness still fails, including when a wrong value
+   becomes an error. Even when you commit an improvement, do not move
+   the rest to a new issue, because a new issue gets a new priority and
+   the closed one reads as fixed. Write in its body what the
+   commit fixed and what remains. Say in `CHANGELOG.md` which case is
+   still open. If the remainder needs the board, set the question and
+   state as in "Waiting for the board". Otherwise run
+   `node scripts/issues.mjs set {{ID}} state open` and report
    `{{ID}} reopened`. One exception: a witness program that has another cause
    than the others can become an issue of its own, with the priority of
    {{ID}} or a higher one, and the `Witness:` line of the report names it. When
@@ -249,21 +263,39 @@ An `investigate` item ends with the options for the board, not with a fix
    counter of a new one), as step 9 says, with the message
    `{{ID}}: investigation`, and report `investigated`.
 
+## Waiting for the board
+
+For an open item, follow "Architecture reviews and the batch runner" in
+`docs/ISSUE_TRACKING.md`. Check the witness first. A `crafted` example
+alone never goes to the board. Use `needs-decision` when no option is clearly
+sound or the fix would change a documented contract. Use `needs-design`
+when implementation requires the board to approve a design. In the issue,
+give the alternatives, an example, your recommendation and the controls
+that rule out an unsafe fix. Link the relevant design if there is one.
+
+Run `node scripts/issues.mjs set {{ID}} ask "<one sentence with the recommendation>"`,
+then `node scripts/issues.mjs set {{ID}} state <state>` with the chosen state.
+Run `node scripts/issues.mjs lint` and leave the item in that state.
+Report the state and question. Do not commit a change that depends on
+the answer.
+
+- For a question alone, commit only the issue as in step 9 and report
+  `waits for user`.
+- For the partial fix in step 8, include the updated issue in the fix
+  commit and finish steps 9 and 10. Report `committed <full hash>` even
+  with a question pending, because that result schedules the suite.
+
+## Other findings and interruptions
+
 A crafted interpreter defect also needs an issue, because the exception
 for crafted witnesses applies only to compiled-code differences.
 A defect that you find in older code that your change does not touch is an
 issue file in `issues/` of the MAIN tree, not of your worktree, written as
-`docs/ISSUE_TRACKING.md` ("Who does what") says, and you continue. When the fix
-needs a user decision (no option is clearly sound, or a documented contract
-changes), write the options with an example for each and your recommendation
-in the body of `issues/{{ID}}.md`, run `issues.mjs set {{ID}} state
-needs-decision` and `set {{ID}} ask "<one sentence: what the board must
-choose>"`, commit nothing else, and stop: a code change committed with the
-question can be made wrong or not necessary by the decision, and the board
-reads only the issue. When you stop before the work is
-done, run `issues.mjs set {{ID}} state open`, add a `## State of the work`
-section to the body that says what remains and where the worktree is, and
-leave the worktree in place.
+`docs/ISSUE_TRACKING.md` ("Who does what") says, and you continue.
+If an interruption leaves your item `in-progress`, restore the state
+you read in step 1 with `node scripts/issues.mjs set {{ID}} state <state>`,
+and add a `## State of the work` section to the body that says what
+remains. If you made a worktree, record its path and leave it in place.
 
 ## The report
 
@@ -274,11 +306,11 @@ Technical English:
 Result: committed <full hash> | investigated | not reproduced | taken | waits for user | stopped
 Item: {{ID}}
 Summary: <two to four sentences: the cause and the fix, or why you stopped>
-Witness: <for each witness as written: the value before, the value that the issue expects, the value now in the main tree>
+Witness: <for each witness and paired control, the value before, expected and now in the main tree>
 Checks run: <each command and its result>
 Checks not run: <each one and why>
 Review: <dual | one reviewer | own reading>, <rounds>, <findings fixed>
-Issues: {{ID}} <deleted | fixed | reopened | needs-decision | needs-review>; added: <new issue files or none>
+Issues: {{ID}} <deleted | fixed | reopened | needs-decision | needs-design | needs-review>; added: <new issue files or none>
 Open: <what remains, or none>
 Worktree: <removed | path left in place>
 git status --short: <its output in the main tree>

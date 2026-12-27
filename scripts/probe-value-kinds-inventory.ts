@@ -307,7 +307,7 @@ const SITE_RULES: SiteRule[] = [
   // Other evaluation sites
   R('boxed-expression/boxed-function\\.ts', 'BoxedFunction\\._measurementNominal', '`re`, `im`, `bignumRe`, `bignumIm` of a measurement read its nominal', 'removed: a kind value answers `NaN`/`undefined` to the numeric queries (4.3); see "Decisions needed"'),
   R('library/collections\\.ts', 'withExactFoldFallback|withExactFoldFallbackAsync|machineStep', 'a fold under `.N()` keeps a measurement; a measurement is not machine-foldable', 'generic: a kind value (by the registry) is kept and not machine-folded; not a hook'),
-  R('library/calculus\\.ts', 'measurementFromParts', 'numeric integration returns its result as a `Measurement`', 'stays: constructs a value, not kind behavior', false),
+  R('library/integrate\\.ts', 'measurementFromParts', 'numeric integration returns its result as a `Measurement`', 'stays: constructs a value, not kind behavior', false),
   R('library/library\\.ts', 'constantQuantity|STANDARD_LIBRARIES\\..*', 'the physical constants are built as quantities', 'stays: constructs values', false),
   R('library/trigonometry\\.ts', '<import>', 'imports of the measurement helpers', 'removed with the branches'),
   R('library/trigonometry\\.ts', 'TRIGONOMETRY_LIBRARY\\.(Arctan|Arctan2)\\.evaluate', 'measurement branches of `Arctan`, `Arctan2`', '`apply` at `Arctan`, `Arctan2`'),

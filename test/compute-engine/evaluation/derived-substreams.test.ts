@@ -290,7 +290,7 @@ describe('Integrate / NIntegrate derive a sub-stream', () => {
     // take a sample count. The integrand is `√(−1−x)·e^(e^(e^(10+x)))`: the
     // triple exponential overflows to +∞, so each sample has no value: the
     // strict kernel gives NaN, and the complex kernel that the integrand
-    // takes at a NaN sample (`withComplexAtNaN()` in `library/calculus.ts`)
+    // takes at a NaN sample (`withComplexAtNaN()` in `library/integrand-quadrature.ts`)
     // gives a NaN real part, so the sample stays NaN. The quadrature then has
     // no finite estimate, so the Monte-Carlo fallback runs. The samples are
     // not complex numbers, so only the real pass runs, and it stops at the

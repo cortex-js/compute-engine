@@ -4,7 +4,7 @@ import { compile } from '../../../../src/compute-engine/compilation/compile-expr
 //
 // `NIntegrate(f, a, b)` runs the same methods in the same order as a
 // single-limit `Integrate(…).N()`: the quadrature first, Monte Carlo only as
-// the fallback (`integrateRealPart()`, `library/calculus.ts`). So the
+// the fallback (`integrateRealPart()`, `library/integrand-quadrature.ts`). So the
 // compile-time constant fold prices it like a single-limit `Integrate`
 // (`foldCostEstimate`, `FOLD_QUADRATURE_EVALS`). Before, the estimate
 // declined every `NIntegrate`, which has no structural lowering, so a

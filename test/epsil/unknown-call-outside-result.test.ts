@@ -65,12 +65,20 @@ function unresolved() { rnage(1) }
 
   test('the source of a for loop', () => {
     expect(run('for i in range(1, 3) { i }')).toEqual({
-      value: 'Nothing',
+      value: ['Error', "'unresolved-loop-domain'"],
       diagnostics: [['unknown-function', 'range', 'Range']],
     });
     expect(run('let s = 0; for i in rnage(1, 3) { s = s + i }; s')).toEqual({
       value: 0,
-      diagnostics: [['unknown-function', 'rnage', 'Range']],
+      diagnostics: [
+        [
+          'runtime-error',
+          'cannot compute the collection of the `for` loop',
+          '',
+          'unresolved-loop-domain',
+        ],
+        ['unknown-function', 'rnage', 'Range'],
+      ],
     });
   });
 
@@ -288,7 +296,7 @@ n
   test('the asynchronous driver reports the same warning', async () => {
     const ce = new ComputeEngine();
     const result = await executeEpsilAsync(ce, 'for i in rnage(1, 3) { i }');
-    expect(result.value.json).toBe('Nothing');
+    expect(result.value.json).toEqual(['Error', "'unresolved-loop-domain'"]);
     expect(
       result.diagnostics.map((d) =>
         (Array.isArray(d.message) ? d.message : [d.message]).map(String)

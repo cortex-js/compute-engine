@@ -17,6 +17,12 @@ that have more to say than their message already does; they are the same text
 `epsil doc <code>` prints. In Visual Studio Code, clicking a
 diagnostic's code opens its section on this page.
 
+## `unresolved-loop-domain`
+
+The collection of a `for` loop cannot be computed.
+
+For example, `for i in 1..n { print(i) }` needs a value for `n`. Give the bound a value before the loop. If a function supplies the collection, check that the call gives a collection for these arguments. An empty collection is valid and runs the body zero times.
+
 ## `spread-tuple`
 
 A spread (`...x`) in a list literal or in `set(…)` was given a tuple. Tuples are units — a point, a pair — so they do not splice into a surrounding collection; the spread would silently do nothing, which is why it is rejected instead.
@@ -882,6 +888,16 @@ The parameters or the result of a protocol function are not the ones that the pr
 A `readonly` property of a protocol was given a value, by an assignment (`p.name = "Ada"`) or by a `set` function in an implementation block.
 
 When the property must be assigned, declare it `readwrite` in the protocol, and give a `get` and a `set` function in the block. Only an object type can conform to a protocol with a `readwrite` property. Otherwise, remove the assignment or the `set` function.
+
+## `type-not-callable`
+
+The name of a type was called as a function, and the type has no constructor. A `record` type declares none, because its fields have names and no order, and neither does a generic `type alias`, or a `type alias` of a tuple with named fields.
+
+For a type declared with `type`, declare a constructor function after the type. Its body gives the record: after `type R = record{v: list<integer>}`, write `function R(v: list<integer>) { {v: v} }`. Then `R([1, 2])` and `R({v: [1, 2]})` both give a value of the type. Write the types of the parameters: a function with one parameter that also accepts the record itself is refused. When the only field has the type `any` or a type variable, give the parameter a narrower type (after `type Box<T> = record{v: T}`, `function Box(v: number) { {v: v} }`). An annotation does not help here, because `type` makes a distinct type: `const p: R = {v: [1, 2]}` is an `incompatible-type` error.
+
+When a plain record must be accepted, declare the type with `type alias R = record{v: list<integer>}`. An alias is another name for the same type, so write it as an annotation, `const p: R = {v: [1, 2]}`, and not as a call. A generic alias takes its type arguments: `const p: Pair<integer> = (1, 2)`.
+
+A plain tuple is not a value of an alias of a tuple with named fields. Declare that type with `type`: after `type Point = tuple<x: number, y: number>`, `Point(1, 2)` is a value of the type.
 
 ## `protocol-property-not-callable`
 

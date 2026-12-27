@@ -316,6 +316,50 @@ export function plain(x: unknown) {
   return typeof x === 'object' && x instanceof MachineCharacter ? x.value : x;
 }
 
+/** The result `x` of a program, with a string in place of each character. The
+ * collections and the records are copies that keep their marks, because a
+ * function in the result can still read the values of the program. An object or
+ * an array that can change is not copied: such a function can change it. The
+ * function gives its results in the same form. */
+export function plainResult(x: unknown): unknown {
+  const copies = new Map<object, object>();
+  const pending: [object, object][] = [];
+  function convert(value: unknown): unknown {
+    if (value instanceof MachineCharacter) return value.value;
+    if (typeof value === 'function')
+      return new Proxy(value, {
+        apply: (fn, self, args) => plainResult(Reflect.apply(fn, self, args)),
+      });
+    if (typeof value !== 'object' || value === null) return value;
+    const prototype = Object.getPrototypeOf(value);
+    const isArray = Array.isArray(value);
+    if (!isArray && prototype !== null && prototype !== Object.prototype)
+      return value;
+    let copy = copies.get(value);
+    if (!copy) {
+      if (mutable in value || isMutableArray(value)) copy = value;
+      else copy = isArray ? [] : (Object.create(prototype) as object);
+      copies.set(value, copy);
+      pending.push([value, copy]);
+    }
+    return copy;
+  }
+  const result = convert(x);
+  for (let item = pending.pop(); item; item = pending.pop()) {
+    const [from, to] = item;
+    if (list(from)) {
+      for (const value of from) (to as unknown[]).push(convert(value));
+      continue;
+    }
+    for (const key of Reflect.ownKeys(from)) {
+      const field = Object.getOwnPropertyDescriptor(from, key)!;
+      field.value = convert(field.value);
+      Object.defineProperty(to, key, field);
+    }
+  }
+  return result;
+}
+
 export function characterElements(x: unknown) {
   const items = elements(x);
   return typeof x === 'string'
@@ -578,7 +622,8 @@ function collections(elements: (value: unknown) => unknown[]) {
       b.length = n;
       return null;
     },
-    ListFrom: (xs: Sequence) => elements(xs).slice(),
+    ListFrom: (xs: Sequence | MachineCharacter) =>
+      xs instanceof MachineCharacter ? [xs] : elements(xs).slice(),
     IsEmpty: (xs: Sequence) => elements(xs).length === 0,
     Length: (xs: Sequence) => elements(xs).length,
     First(xs: Sequence, fallback?: unknown) {

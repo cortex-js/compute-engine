@@ -208,6 +208,21 @@ Corollary rules for the strict regime:
   `Sin([1,2,3]) + [1,2]` is. The pairing constructors are unaffected —
   `PointList` and `Zip` still pair up to the shorter input.
 
+### Nested calculus points
+
+When a derivative or indefinite integral takes its variable at a list
+of points, nested point applications participating in the same broadcast
+use the same position (CE-5363). For
+`g(t,b) = D(integrate(t^2*b^2,t),b)`, the call `g([1,2],[3,4])`
+gives the two scalar results `[g(1,3),g(2,4)]`, or `[2,64/3]`.
+Check the lengths before solving the formula. Two empty inputs give
+`[]` and lengths two and three give `incompatible-dimensions`.
+
+An integral left unevaluated keeps its own point in each pair. An
+access such as `p[1]` still reads the whole list. See the
+[point application rule](SCOPING-MODEL.md#lazy-view-context-lifetime)
+and [parameter list tests](../test/compute-engine/calculus/parameter-lists.test.ts).
+
 ## Why this split
 
 - **Failure-mode asymmetry.** In the lifted case a mismatch almost always
@@ -524,6 +539,16 @@ however the factors are written: literals, symbols that hold matrices, or
 computed factors. A vector or a plain list times a vector or a plain list is
 the product of each entry. A number times a matrix scales each entry.
 `HadamardProduct` is the product of each entry of two matrices.
+
+When generating a product, check what it must mean after substitution.
+For a matrix `W`, the derivative of `sin(t*W)` with respect to `t` has
+entries `W[i,j]*cos(t*W[i,j])`. An ordinary product of two matrices
+would mix entries. Inspecting the current value alone cannot justify
+that rewrite for a derivative stored before `W` is assigned. The
+[comparison for CE-5321](plans/2026-12-26-shape-specialization.md#a-derivative-needs-a-cellwise-product)
+leaves the representation for unresolved rank open. The rule for
+written multiplication remains in force.
+
 A value of type `list<list<number>>` is a matrix only when its rows have one
 length. When they do not, the product with a vector pairs each row with one
 number: `[[1, 2], [3]] · [1, 2]` is `[[1, 2], [6]]`. So the static type of the
@@ -549,6 +574,17 @@ in `[v, v]` with `v: list<number>`: the product with a vector or a matrix, and
 the integer power, stay as written until `v` has a value
 (`hasRowsWithoutValue()`). `simplify()` does not read the value of a variable,
 so it keeps such a product also when `v` has a value.
+The same rule applies to a collection whose elements cannot be read before a
+symbol has a value, as a row or as a factor: `Take(v, 2)`, `Filter(v, f)`,
+`Range(1, n)` (`isCollectionWithoutElements()` in
+`boxed-expression/tensor-view.ts`). The length of `Take(v, 2)` is known, but a
+walk of it gives no element, so `isFiniteCollection` does not tell that it can be
+read. `[[5, 1], [2, 3]] * Take(v, 2)` stays as written, and so does
+`[5, 6] * Take(u, 2)` with `u: list`, whose elements may be rows. The product of
+two vectors, `[5, 6] * Take(v, 2)` with `v: list<number>`, is still a lazy `Map`
+over their elements. A `Filter` or a `TakeWhile` of a list with a value, whose
+condition reads a symbol with no value, is such a collection too: a walk of it
+stops at the first condition that is not decided.
 A parameter of a function literal that may receive a list (no declared type, or
 a type that admits a list) can be a number or a row also when a use in the body
 types it as a number: `[x, y] * [5, 6]` types `x` and `y` as numbers, and is a
@@ -563,6 +599,12 @@ of `If` or `Which`, and a row `m[1]`, `first(m)` or `last(m)`. A product or a
 power that waits keeps its shape when its coefficient is 0: `P - P` is `0 * P`,
 not the number 0. Its integer power is not distributed: `([x, y] * [5, 6])^2` is
 not `[x, y]^2 * [5, 6]^2` when `x` and `y` are rows.
+A product of such a parameter and a collection or a point waits in the same way
+(`hasPossibleListCofactor()` in `boxed-expression/arithmetic-mul-div.ts`):
+`x * [5, 6]` is `[5x, 6x]` only when `x` is a number, and is the product of the
+matching elements when `x` is a list. So `simplify()` of `x => x * [5, 6]` keeps
+the product, also for `x * (5, 6)` and `x * (1..2)`, and so does `evaluate()` for
+a symbol declared `any` with no value.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers
@@ -572,6 +614,12 @@ Two behaviors that differ on purpose, and that a reader may not expect:
 
 - `Divide(p, q)` of two matrices stays the quotient of each entry, while
   `p·q^-1` is the matrix product with the inverse of `q`.
+- At boxing, the reciprocal of an undeclared call of unknown type follows
+  the same rule as an undeclared symbol. `g(x)^(-1)` becomes `1/g(x)`.
+  If the host later assigns a matrix function, this quotient still divides
+  each entry. Declare the result before boxing to preserve the inverse.
+  A declaration such as `(any) -> any` suffices. The call still keeps
+  its position in a product with a matrix.
 - `Exp` of a matrix, and a power of a matrix with an exponent that is not an
   integer, apply to each entry: `Exp([[0, 1], [1, 0]])` is `[[1, e], [e, 1]]`,
   not the matrix exponential, and `[[4, 9], [16, 25]]^{1/2}` is `[[2, 3], [4,

@@ -24,6 +24,7 @@ import {
 import {
   lazyBroadcastOrigin,
   lazyOperatorBroadcastFrame,
+  withExactElements,
 } from '../collection-utils.js';
 import {
   lazyViewActivationOf,
@@ -195,7 +196,13 @@ export function lowerMapSpine(expr: Expression): LoweredSpine | undefined {
   // `Map(x ↦ 2x, Map(f ↦ f + 1, L))` that a call returns stays one loop.
   const activation = lazyViewActivationOf(expr);
   for (;;) {
-    if (level.arity !== 1 || single) {
+    // A numeric reader must get the original map's memoized elements.
+    // Fusing its source would run the callback again (CE-5205).
+    if (
+      level.arity !== 1 ||
+      single ||
+      withExactElements(level.expr) !== level.expr
+    ) {
       bases = [...level.sources];
       break;
     }

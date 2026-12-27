@@ -4,6 +4,31 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 const ce = new ComputeEngine();
 const evalStr = (e: any) => ce.box(e).evaluate().toString();
 
+describe('Free names in a wildcard match (CE-5257)', () => {
+  test.each([
+    ['sin(t)', 'map(t => t + _x, [1])', '[t + 1]'],
+    ['sin(t)', 'map(s => s + _x, [1])', '[t + 1]'],
+    ['sin(t)', '(t => t + _x)(1)', 't + 1'],
+    ['1 + sin(t)', '(t => t + _x)(1)', 't + 2'],
+    ['sin(t)', 'D(_x^2, _x)', '2t'],
+  ])('%s with %s', (target, rhs, expected) => {
+    const source = `replaceAll(${target}, Rule(sin(_x), ${rhs}))`;
+    expect(executeEpsil(new ComputeEngine(), source).value?.toString()).toBe(
+      expected
+    );
+  });
+
+  test('structural rules can still introduce a binder', () => {
+    const result = ce.box(['Sin', 't']).replace([
+      {
+        match: ['Sin', '_x'],
+        replace: ['Map', ['Function', ['Add', 't', '_x'], 't'], ['List', 1]],
+      },
+    ]);
+    expect(result?.evaluate().toString()).toBe('[2]');
+  });
+});
+
 describe('ReplaceAll with a compound left side', () => {
   test('a compound part inside a list', () => {
     expect(
@@ -356,8 +381,9 @@ describe('ReplaceAll with an operand held in a variable', () => {
     expect(value('function h(a) { a }; replaceAll(h, Rule(h, k))')).toBe('k');
   });
 
-  test('a variable that holds a number is matched by name', () => {
-    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('5');
+  test('a variable that holds a number supplies that number', () => {
+    expect(value('let x = 2; replaceAll(x, Rule(x, 5))')).toBe('2');
+    expect(value('let x = 2; replaceAll(x, Rule(2, 5))')).toBe('5');
     expect(value('let x = 2; replaceAll(Evaluate(x), Rule(x, 5))')).toBe('2');
   });
 });

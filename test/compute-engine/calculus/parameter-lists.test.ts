@@ -189,13 +189,24 @@ describe('A function defined as a definite integral or a limit pairs its lists (
   });
 
   test('an integral with no closed form is a list of integrals', () => {
+    const body = integral(['Power', 't', ['Multiply', 'p', 't']]);
+    expect(value(body, [X, P]).toString()).toBe(
+      '[int_(0)^(1)(t^(10t) dt),int_(0)^(2)(t^(100t) dt)]'
+    );
+  });
+
+  test('the closed form of an element can need its coefficient', () => {
+    // The sign of `p` selects the closed form.
     const body = integral([
       'Exp',
       ['Negate', ['Multiply', 'p', ['Power', 't', 2]]],
     ]);
-    expect(value(body, [X, P]).toString()).toBe(
-      '[int_(0)^(1)(e^(-10t^2) dt),int_(0)^(2)(e^(-100t^2) dt)]'
-    );
+    const list = value(body, [X, P]);
+    expect(list.has('Integrate')).toBe(false);
+    const [first, second] = [...list.each()].map((x) => x.N().re);
+    // √(π/p)/2 · erf(x√p)
+    expect(first).toBeCloseTo(0.2802473905066427, 10);
+    expect(second).toBeCloseTo(0.08862269254527581, 10);
   });
 
   test('a list longer than the limit of an eager broadcast', () => {
@@ -649,6 +660,26 @@ describe('CE-4755: a limit or an integral in another formula pairs its lists', (
   };
   const DLIMIT = 'function d(p, x) { D(limit(p*t*j, t, x), j) }';
   const DINTEGRAL = 'function e(p, x) { D(integrate(p*t*j, (t, 0, x)), j) }';
+
+  test.each([
+    ['D(integrate(t^2*b^2,t),b)', '[2,64/3]'],
+    ['D(D(t^2*b^2,t),b)', '[12,32]'],
+    ['integrate(integrate(t*b,t),b)', '[9/4,16]'],
+  ])('CE-5363: nested points in %s', (body, expected) => {
+    const f = `function g(t,b) { ${body} }`;
+    expect(run(f, 'g([1,2],[3,4])').toString()).toBe(expected);
+    expect(run(f, 'g([1,2],[3,4,5])').toString()).toContain(
+      'incompatible-dimensions'
+    );
+    expect(run(f, 'g([],[])').toString()).toBe('[]');
+  });
+
+  test('CE-5363: an unsolved integral keeps the point of its own pair', () => {
+    const f = 'function g(t,b) { D(integrate(q(t)*b^2,t),b) }';
+    expect(run(f, 'g([1,2],[3,4])').toString()).toBe(
+      run(f, '[g(1,3),g(2,4)]').toString()
+    );
+  });
 
   test('the witnesses', () => {
     expect(run(DLIMIT, 'd([1, 2], [3, 4])').toString()).toBe('[3,8]');

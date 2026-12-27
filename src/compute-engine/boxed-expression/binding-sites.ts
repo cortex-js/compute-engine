@@ -1318,7 +1318,7 @@ export function implicitFormulaVariables(
  * `ND` and `NIntegrate` (`implicitLimitVariable()`), and the first
  * candidates of the integrand of an `Integrate` whose limits name no
  * variable, one for each limit, as the canonical form chooses them
- * (`implicitLiteralParameters()`, `library/calculus.ts`). The variable of an
+ * (`implicitLiteralParameters()`, `library/integrate.ts`). The variable of an
  * indefinite limit is in the list, although the node does not bind it
  * (`implicitIntegralVariables()`). An `Integrate` with fewer candidates than
  * limits, and a user definition of `Integrate`, give `undefined`.
@@ -1353,7 +1353,7 @@ function implicitFormulaChoice(expr: Expression):
       implicit.names.length < implicit.limits.length
     )
       return undefined;
-    // `fromFormula` holds only when every limit is read (`limitParts()`):
+    // `fromFormula` holds only when every limit is read (`integralLimitParts()`):
     // the filter only narrows the type.
     const limits = implicit.limits.filter((l) => l !== undefined);
     return { names: implicit.names.slice(0, limits.length), limits };
@@ -1543,17 +1543,17 @@ function isConstantSymbol(x: Expression & { symbol: string }): boolean {
  * bind without naming them (`Limits(Nothing, a, b)`, from `\int_a^b f` with
  * no `dx`). `undefined` when there is none.
  *
- * The rule is that of `implicitIntegrationVariable()`
- * (`integration-variables.ts`, which this leaf module cannot import): the
- * limits that name no variable take, in order, the parameters of the
- * function literal of the integrand that no named limit uses. A bare-symbol
- * integrand is the variable of the first such limit, unless it is not a
- * candidate (`isImplicitVariableCandidate()`): a function name, a constant
- * such as `Pi`, a library symbol, or a symbol that cannot hold a number.
- * These variables are bound in the
- * integrand only: in `Integrate(Function(x·y, x), Limits(Nothing, 0, 1))`,
- * `x` is bound and `y` is free, as in the form with `Limits(x, 0, 1)`. The
- * variable of an indefinite limit (`Limits(Nothing, Nothing, Nothing)`) is
+ * The canonical form writes these variables in the limits
+ * (`nameIntegralLimits()`), except the one of an integrand that is a single
+ * name. This reads the rule for the forms that are not canonical: the limits
+ * that name no variable take, in order, the parameters of the function literal
+ * of the integrand that no named limit uses. A bare-symbol integrand is the
+ * variable of the first such limit, unless it is not a candidate
+ * (`isImplicitVariableCandidate()`): a function name, a constant such as `Pi`,
+ * a library symbol, or a symbol that cannot hold a number. These variables are
+ * bound in the integrand only: in `Integrate(Function(x·y, x), Limits(Nothing,
+ * 0, 1))`, `x` is bound and `y` is free, as in the form with `Limits(x, 0, 1)`.
+ * The variable of an indefinite limit (`Limits(Nothing, Nothing, Nothing)`) is
  * not bound (`indefiniteIntegralVariables`).
  *
  * A non-canonical `Integrate` whose integrand is neither a function literal
@@ -1589,6 +1589,116 @@ function isAbsent(x: Expression | undefined): boolean {
   return x === undefined || isSymbol(x, 'Nothing');
 }
 
+/** The index and the bounds of a limit of an integral. */
+type IntegralLimitParts = {
+  index?: Expression;
+  lower?: Expression;
+  upper?: Expression;
+};
+
+/**
+ * The index and the bounds of the limit `l` of an integral, as
+ * `canonicalLimits()` (`library/utils.ts`) reads them. A canonical limit is
+ * `Limits(index, lower, upper)`. A non-canonical `Integrate` holds its limits
+ * as written: `Limits(0, 1)` (no index), `Limits(x)` (no bound), the
+ * `Tuple(index, lower, upper)` of the LaTeX parser (`\int_0^1 xy` parsed with
+ * `form: 'raw'`), a parenthesized tuple, or `Range(0, 1)`. `undefined` for
+ * another spelling of a limit (a flat `x, 0, 1`), which is not read here.
+ */
+function integralLimitParts(l: Expression): IntegralLimitParts | undefined {
+  if (isFunction(l, 'Range')) return { lower: l.op1, upper: l.op2 };
+  const ops =
+    parenthesizedTupleOperands(l) ??
+    (isFunction(l) &&
+    ['Limits', 'Tuple', 'Triple', 'Pair', 'Single', 'Hold'].includes(l.operator)
+      ? l.ops
+      : undefined);
+  if (ops === undefined || ops.length === 0 || ops.length > 3) return undefined;
+  const indexOf = (x: Expression): Expression =>
+    isFunction(x, 'Hold') && x.op1 !== undefined ? x.op1 : x;
+  const [a, b, c] = ops;
+  if (ops.length === 1) return { index: indexOf(a) };
+  if (ops.length === 3) return { index: indexOf(a), lower: b, upper: c };
+  if (isSymbol(a) || isFunction(a, 'Hold'))
+    return { index: indexOf(a), upper: b };
+  return { lower: a, upper: b };
+}
+
+/**
+ * The operands `ops` of an `Integrate` call, before they are made canonical,
+ * where each limit that names no variable names the parameter of the function
+ * literal `ops[0]` that it takes (`implicitIntegralNames()`):
+ * `Integrate(Function(x·y, x, y), Limits(Nothing, 0, 1), Limits(y, 0, x))`
+ * gives `Limits(x, 0, 1)`. The scope of the integral then binds each variable
+ * as it binds a written one, also in the bounds.
+ *
+ * The operands are returned as they are when the integrand is not a function
+ * literal (its variables are chosen from its canonical body, in the `canonical`
+ * handler of `Integrate`), when a parameter is not a name, and when an operand
+ * is not a limit. A limit with no parameter left stays as written.
+ */
+export function nameIntegralLimits(
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  let f: Expression | undefined = ops[0];
+  while (isFunction(f, 'Delimiter')) f = f.op1;
+  if (!isFunction(f, 'Function')) return ops;
+  if (f.ops.slice(1).some((p) => functionLiteralParameterName(p) === ''))
+    return ops;
+  // The flat spelling `x, 0, 1` is one limit of several operands.
+  const limits: IntegralLimitParts[] = [];
+  const written: ReadonlyArray<Expression>[] = [];
+  for (let i = 1; i < ops.length; i += written.at(-1)!.length) {
+    const op = ops[i];
+    if (isSymbol(op)) {
+      const span = flatLimitsSpan(ops, i);
+      const [lower, upper] =
+        span === 3 ? [ops[i + 1], ops[i + 2]] : [undefined, ops[i + 1]];
+      limits.push(span === 1 ? { index: op } : { index: op, lower, upper });
+      written.push(ops.slice(i, i + span));
+      continue;
+    }
+    const parts = integralLimitParts(op);
+    if (parts === undefined) return ops;
+    limits.push(parts);
+    written.push([op]);
+  }
+  if (!limits.some((l) => isAbsent(l.index))) return ops;
+  const ce = f.engine;
+  const symbol = (name: string) => ce.symbol(name, { canonical: false });
+  const names = parametersNoLimitNames(f, limits);
+  return [
+    ops[0],
+    ...limits.flatMap((l, i) => {
+      const name = isAbsent(l.index) ? names.shift() : undefined;
+      if (name === undefined) return written[i];
+      return ce._fn(
+        'Limits',
+        [
+          symbol(name),
+          l.lower ?? symbol('Nothing'),
+          l.upper ?? symbol('Nothing'),
+        ],
+        { canonical: written[i].every((op) => op.isCanonical) }
+      );
+    }),
+  ];
+}
+
+/** The names of the parameters of the function literal `f` that none of the
+ * limits `limits` names, in order: the limits that name no variable take them. */
+function parametersNoLimitNames(
+  f: Expression & { ops: ReadonlyArray<Expression> },
+  limits: ReadonlyArray<IntegralLimitParts | undefined>
+): string[] {
+  const named = new Set<string>();
+  for (const l of limits) if (isSymbol(l?.index)) named.add(l.index.symbol);
+  return f.ops
+    .slice(1)
+    .map((p) => functionLiteralParameterName(p))
+    .filter((name) => name !== '' && !named.has(name));
+}
+
 /**
  * The names that the limits of the `Integrate` node `expr` that name no
  * variable take, in order, with the parts of each limit, as
@@ -1614,51 +1724,14 @@ function implicitIntegralNames(
   const f = expr.ops[0];
   if (f === undefined || expr.nops < 2) return undefined;
   const absent = isAbsent;
-  // The index and the bounds of a limit, as `canonicalLimits()`
-  // (`library/utils.ts`) reads them. A canonical limit is
-  // `Limits(index, lower, upper)`. A non-canonical `Integrate` holds its
-  // limits as written: `Limits(0, 1)` (no index), `Limits(x)` (no bound),
-  // the `Tuple(index, lower, upper)` of the LaTeX parser (`\int_0^1 xy`
-  // parsed with `form: 'raw'`), a parenthesized tuple, or `Range(0, 1)`.
-  // `undefined` for another spelling of a limit (a flat `x, 0, 1`), which is
-  // not read here.
-  const limitParts = (
-    l: Expression
-  ):
-    | { index?: Expression; lower?: Expression; upper?: Expression }
-    | undefined => {
-    if (isFunction(l, 'Range')) return { lower: l.op1, upper: l.op2 };
-    const ops =
-      parenthesizedTupleOperands(l) ??
-      (isFunction(l) &&
-      ['Limits', 'Tuple', 'Triple', 'Pair', 'Single', 'Hold'].includes(
-        l.operator
-      )
-        ? l.ops
-        : undefined);
-    if (ops === undefined || ops.length === 0 || ops.length > 3)
-      return undefined;
-    const indexOf = (x: Expression): Expression =>
-      isFunction(x, 'Hold') && x.op1 !== undefined ? x.op1 : x;
-    const [a, b, c] = ops;
-    if (ops.length === 1) return { index: indexOf(a) };
-    if (ops.length === 3) return { index: indexOf(a), lower: b, upper: c };
-    if (isSymbol(a) || isFunction(a, 'Hold'))
-      return { index: indexOf(a), upper: b };
-    return { lower: a, upper: b };
-  };
-  const limits = expr.ops.slice(1).map(limitParts);
+  const limits = expr.ops.slice(1).map(integralLimitParts);
   const named = new Set<string>();
   for (const l of limits) {
     const index = l?.index;
     if (isSymbol(index) && !absent(index)) named.add(index.symbol);
   }
   let names: string[];
-  if (isFunction(f, 'Function'))
-    names = f.ops
-      .slice(1)
-      .map((p) => functionLiteralParameterName(p))
-      .filter((name) => name !== '' && !named.has(name));
+  if (isFunction(f, 'Function')) names = parametersNoLimitNames(f, limits);
   else if (isSymbol(f) && !named.has(f.symbol)) {
     // A single name supplies the formula. The variable is chosen only
     // after that read, so subs() can replace the name up to that point.
@@ -1679,7 +1752,7 @@ function implicitIntegralNames(
     // (`Integrate(x·y, Limits(Nothing, 0, 1))`), not as a function literal.
     // When no limit names a variable, the canonical form makes the literal
     // from the candidates of the integrand in sorted order, one for each
-    // limit (`implicitLiteralParameters()` in `library/calculus.ts`). The
+    // limit (`implicitLiteralParameters()` in `library/integrate.ts`). The
     // same candidates are bound here, so that `subs()` and the free
     // variables of the non-canonical form agree with those of the canonical
     // form: `subs({x: 3})` keeps the `x` of `x·y`. A body with a free
@@ -1752,8 +1825,8 @@ export function indefiniteIntegralVariables(
  * Such a limit has the variable that the evaluation integrates in: the
  * limits that name no variable take, in order, the parameters of the
  * function literal of the integrand that no named limit uses
- * (`implicitIntegralNames()`, the rule of `implicitIntegrationVariable()`
- * in `integration-variables.ts`). In
+ * (`implicitIntegralNames()`). The canonical form names it
+ * (`nameIntegralLimits()`), so this reads the other forms. In
  * `Integrate(Function(y·z, y), Limits(Nothing, Nothing, Nothing))`, the
  * variable is `y`, so `subs({y: b})` gives the antiderivative at `b`, as
  * for `Integrate(y·z, y)`.

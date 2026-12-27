@@ -1,3 +1,4 @@
+import { symbolicArithmetic, symbolicUnary } from './machine-math.js';
 import { expressionService } from './machine-rewrite-service.js';
 import { totalDegree } from '../compute-engine/boxed-expression/polynomial-degree.js';
 import {
@@ -15,7 +16,7 @@ import {
   isSymbol,
   type Expression,
 } from '../compute-engine.js';
-import { list, thread } from './machine-lists.js';
+import { list, plain, thread } from './machine-lists.js';
 
 type Operation = (...args: unknown[]) => unknown;
 
@@ -74,6 +75,7 @@ export function symbolicProvider(
   }
 
   function box(x: unknown): Expression {
+    x = plain(x);
     if (x === undefined) return ce.Missing;
     if (x === null) return ce.Nothing;
     if (typeof x === 'boolean') return x ? ce.True : ce.False;
@@ -257,23 +259,51 @@ export function symbolicProvider(
   // Only a result crosses this boundary. A local can carry an open
   // formula through any number of calls and collections before then.
   function exit(x: unknown) {
-    if (!x || typeof x !== 'object') return x;
-    if (values.owns(x)) {
-      const v = values.unwrap(x);
-      if (isNumber(v) && v.im === 0) return v.re;
-      throw new TypeError('Open symbolic result.');
+    if (x === null || (typeof x !== 'object' && typeof x !== 'function'))
+      return x;
+    const seen = new Map<object, unknown>();
+    function visit(v: unknown): unknown {
+      if (syntax && typeof v === 'function')
+        throw new TypeError('Open symbolic result.');
+      // Native errors keep internal state that property copies lose.
+      if (!v || typeof v !== 'object' || v instanceof Error) return v;
+      if (seen.has(v)) return seen.get(v);
+      if (values.owns(v)) {
+        const value = values.unwrap(v);
+        const result = isNumber(value) ? value : value.N();
+        if (!isNumber(result)) throw new TypeError('Open symbolic result.');
+        const out = number(result);
+        seen.set(v, out);
+        return out;
+      }
+      // Preserve aliases and cycles. A named tuple stores each value at
+      // both an index and an immutable, non-enumerable field.
+      const out = Array.isArray(v)
+        ? new Array(v.length)
+        : Object.create(Object.getPrototypeOf(v));
+      seen.set(v, out);
+      if (list(v) && Object.isExtensible(v)) {
+        v.forEach((item, i) => {
+          out[i] = visit(item);
+        });
+      } else {
+        for (const key of Reflect.ownKeys(v)) {
+          const field = Object.getOwnPropertyDescriptor(v, key)!;
+          if ('value' in field) field.value = visit(field.value);
+          Object.defineProperty(out, key, field);
+        }
+        if (!Object.isExtensible(v)) Object.preventExtensions(out);
+      }
+      return out;
     }
-    const seen = new Set<object>();
-    function check(v: unknown) {
-      if (!v || typeof v !== 'object' || seen.has(v)) return;
-      if (values.owns(v)) throw new TypeError('Open symbolic result.');
-      seen.add(v);
-      Object.values(v).forEach(check);
-    }
-    check(x);
-    return x;
+    return visit(x);
   }
-  const expressions = expressionService(ce, box, handle);
+  const expressions = expressionService(
+    ce,
+    box,
+    (v) => handle(v, 1),
+    (v) => handle(v, bounded(totalDegree(v)))
+  );
   function name(k: string) {
     return handle(ce.symbol(k), 0);
   }
@@ -302,19 +332,9 @@ export function symbolicProvider(
     const fn = box(head);
     if (
       !isSymbol(fn) ||
-      ![
-        'Add',
-        'Multiply',
-        'Power',
-        'Divide',
-        'Sin',
-        'Cos',
-        'Exp',
-        'Erf',
-        'Ln',
-        'Subtract',
-        'Negate',
-      ].includes(fn.symbol)
+      (!symbolicArithmetic.has(fn.symbol) &&
+        !symbolicUnary.has(fn.symbol) &&
+        fn.symbol !== 'Ln')
     )
       throw new TypeError('Expected a symbolic arithmetic head.');
     if (syntax) return expressions.run(fn.symbol, ...args);
@@ -348,34 +368,11 @@ export function symbolicProvider(
     return roots.ops.map((x) => number(x.N()));
   }
 
-  function rule(key: unknown, value: unknown) {
-    return handle(
-      ce.function('Rule', [box(key), box(value)]).evaluate(),
-      boundOf(value)
-    );
-  }
-  function pattern(data: Parameters<typeof ce.box>[0]) {
-    return handle(ce.box(data, { form: 'raw' }).evaluate(), 1);
-  }
-  function replace(closed: boolean, target: unknown, ...rules: unknown[]) {
-    const args = rules.flat().map(box);
-    const answer = ce.function('ReplaceAll', [box(target), ...args]).evaluate();
-    const convert = (v: Expression) =>
-      closed
-        ? number(v.N())
-        : result(v, bounded(Math.max(boundOf(target), totalDegree(v))), true);
-    return isFunction(answer, 'List')
-      ? answer.ops.map(convert)
-      : convert(answer);
-  }
   return {
     ...expressions,
     exit,
     variables,
     solve,
-    rule,
-    pattern,
-    replace,
     apply,
     substitute,
     name,

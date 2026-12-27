@@ -13,8 +13,8 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
-  openWaitingRequests,
   requestComputedNames,
+  withoutTableIterators,
   readsFormulaName,
   isUnboundPendingScope,
 } from './quotation.js';
@@ -227,6 +227,7 @@ import {
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
+  nameIntegralLimits,
   ownIndexClause,
   isScalarBinderDefinition,
   recordScalarBinderNames,
@@ -5237,7 +5238,13 @@ function makeCanonicalFunctionCore(
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
   const head = opDef.lazy && isFormulaHead(name) ? name : undefined;
-  let formula = head && noteHeldConstants(ce, boxRawOperands(ce, ops));
+  // An integral that waits for its formula is stored with these operands, so
+  // its limits name their variables here too.
+  let formula =
+    head &&
+    noteHeldConstants(ce, [
+      ...withNamedLimits(ce, head, boxRawOperands(ce, ops)),
+    ]);
   const slotIsVariable = formula !== undefined && bindsSlot(name, formula);
   // `inSlotFormula`: a formula below this one binds the slots (`bindsSlot()`).
   const isParameter = (
@@ -5267,7 +5274,7 @@ function makeCanonicalFunctionCore(
     return isFunctionLiteralParameter(op.valueDefinition ?? local);
   };
   if (head && formula) {
-    const opened = openWaitingRequests(head, formula);
+    const opened = withoutTableIterators(formula);
     if (opened !== formula) ops = formula = opened;
   }
   const raw =
@@ -6566,6 +6573,19 @@ function keepsLibraryProduct(
   );
 }
 
+/** The raw operands `xs` of the call `name(...xs)`, where each limit of an
+ * `Integrate` names its variable (`nameIntegralLimits()`). The operands of
+ * another operator, or of a user definition of `Integrate`, are returned as
+ * they are. */
+function withNamedLimits(
+  ce: ComputeEngine,
+  name: MathJsonSymbol,
+  xs: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (name !== 'Integrate' || shadowsLibraryName(ce, name)) return xs;
+  return nameIntegralLimits(xs);
+}
+
 /**
  * Canonicalize a **binder**: an operator whose `operands` handler gives a
  * `bound` or a `clause` role, read as the binding sites `sites`
@@ -6606,8 +6626,13 @@ function canonicalizeBinder(
   scope: Scope,
   opDef: BoxedOperatorDefinition,
   sites: BindingSiteSelector,
-  xs = boxRawOperands(ce, ops)
+  xs: ReadonlyArray<Expression> = boxRawOperands(ce, ops)
 ): Expression {
+  // Each variable of an integral is written in its limit before the operands
+  // are bound, so that the scope of the integral binds it in the bounds.
+  const named = withNamedLimits(ce, name, xs);
+  if (named !== xs) ops = xs = named;
+
   const preSites = sites(xs, 'pre');
 
   let result: Expression;

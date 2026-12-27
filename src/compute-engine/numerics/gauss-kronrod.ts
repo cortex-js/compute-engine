@@ -2980,7 +2980,7 @@ function measuredValueError(
  * (the inner tolerance is relative, and its error has the same sign at
  * neighboring nodes) looks smooth, and the error of the outer quadrature
  * does not contain it. The added term estimates the integral of the error of
- * the integrand, as `nIntegrateMultiple` (`library/calculus.ts`) does for
+ * the integrand, as `nIntegrateMultiple` (`library/integrate.ts`) does for
  * each level of an iterated integral.
  *
  * The error of a value `v` of the integrand is not known from the errors

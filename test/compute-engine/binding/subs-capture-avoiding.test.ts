@@ -432,7 +432,7 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
               'y',
             ],
             ['Limits', 'y', 0, 1],
-            ['Limits', 'Nothing', 'Nothing', 'Nothing'],
+            ['Limits', 'x_1', 'Nothing', 'Nothing'],
           ],
         ],
       ],

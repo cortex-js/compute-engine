@@ -44,9 +44,41 @@ describe.each(['sync', 'async'])('Quotation in replacement (%s)', (mode) => {
       const ce = new ComputeEngine();
       ce.assign('x', 3);
       const call = ce.box(['ReplaceAll', 'x', [head, ['To', 'x', 2]]]);
-      expect((await evaluate(call)).json).toBe(2);
+      expect((await evaluate(call)).json).toBe(3);
+      const literal = ce.box([
+        'ReplaceAll',
+        ['ReleaseHold', ['Hold', 'x']],
+        [head, ['To', 'x', 2]],
+      ]);
+      expect((await evaluate(literal)).json).toBe(2);
     }
   );
+
+  test('a whole held parameter runs once on demand and never in a skipped branch', async () => {
+    const program = `let n=0
+function tick() scope { n=n+1; x^2 }
+hold f(p) = replaceAll(p, Rule(x,3))
+hold skip(p) = if False { replaceAll(p, Rule(x,3)) } else { 0 }`;
+    expect(await epsil(program + '\n(f(tick()),n)')).toEqual(['Tuple', 9, 1]);
+    expect(await epsil(program + '\n(skip(tick()),n)')).toEqual(['Tuple', 0, 0]);
+  });
+
+  test('a failed target read stops before the rules', async () => {
+    expect(await epsil('let x\nreplaceAll(x, Rule(x,3))')).toEqual([
+      'Error',
+      ['ErrorCode', "'read-before-initialization'", "'x'"],
+    ]);
+  });
+
+  test('a delayed name supplies its argument even under a shadowing declaration', async () => {
+    const ce = new ComputeEngine();
+    const run = mode === 'async' ? executeEpsilAsync : executeEpsil;
+    const result = await run(ce, `let k=9
+function f(k) { If(t>0,replaceAll(k, Rule(x,3)),0) }
+f(x^2)`);
+    ce.assign('t', 1);
+    expect((await evaluate(result.value!)).json).toBe(9);
+  });
 
   test('a target is prepared before folding and before the patterns', async () => {
     const { ce, calls } = recorder();
@@ -108,8 +140,8 @@ describe.each(['sync', 'async'])('Quotation in replacement (%s)', (mode) => {
     ]);
     expect(await epsil('map(s=>replaceAll(s,Rule(s,3)),[1,2])')).toEqual([
       'List',
-      3,
-      3,
+      1,
+      2,
     ]);
   });
 

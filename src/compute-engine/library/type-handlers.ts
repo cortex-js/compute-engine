@@ -101,7 +101,7 @@ import {
  * — and the bare name `complex` cannot carry the pole because it denotes
  * the finite complex numbers alone. Parsed once at module load.
  */
-const COMPLEX_OR_SIGNED_INFINITY_TYPE = parseType('complex | +oo | -oo');
+export const COMPLEX_OR_SIGNED_INFINITY_TYPE = parseType('complex | +oo | -oo');
 const COMPLEX_OR_INFINITY_OR_NAN_TYPE = parseType('complex | infinity | nan');
 
 /**
@@ -1609,7 +1609,7 @@ function extendedExtremumType(
 
 /** The numeric values other than NaN: the finite complex numbers and the
  * infinities. */
-const COMPLEX_OR_INFINITY_TYPE: Type = Object.freeze({
+export const COMPLEX_OR_INFINITY_TYPE: Type = Object.freeze({
   kind: 'union',
   types: ['complex', 'infinity'],
 }) as Type;

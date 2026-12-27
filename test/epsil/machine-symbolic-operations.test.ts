@@ -10,6 +10,14 @@ function compile(source: string, experimentalWords = false) {
 }
 
 test.each([
+  ['let r=Rule(x,2)\nr=Rule(x,3)\nreplaceAll(evaluate(x),r)', 3],
+  ['let r=Rule(x,2)\nreplaceAll(evaluate(legendreP(2,x)),r)', 5.5],
+  ['let r=Rule(x,2)\nreplaceAll(evaluate(polynomial([1,2],x)),r)', 4],
+  ['let r=Rule(x,2)\nreplaceAll(evaluate(erf(x)),r)', 0.9953222650189527],
+  [
+    'let r=Rule(x,2)\nlet q=Rule(x,3)\n[replaceAll(evaluate(x+1),t) for t in [r,q]]',
+    [3, 4],
+  ],
   ['let p=legendreP([1,2],x)\nisTrue(p==[x,legendreP(2,x)])', true],
   [
     'let p=legendreP(2,[x,x+1])\nisTrue(p==[legendreP(2,x),legendreP(2,x+1)])',
@@ -74,11 +82,17 @@ test.each([
 test.each([
   'let e=x+y\n[tail(e)]',
   'let r=Rule(x,print(2))\nreplaceAll(evaluate(x),r)',
-  'let r=Rule(x,2)\n[replaceAll(evaluate(x),r),r]',
-  'let r=Rule(x,y+1)\nreplaceAll(evaluate(x),r)',
-  'let r=Rule(x,2)\nr=Rule(x,3)\nreplaceAll(evaluate(x),r)',
 ])('declines unsafe or unclosed uses of %s', (source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+test.each([
+  'let r=Rule(x,2)\n[replaceAll(evaluate(x),r),r]',
+  'let r=Rule(x,y+1)\nreplaceAll(evaluate(x),r)',
+  'let p=polynomial([1,2],x)\nreplaceAll(evaluate(p),Rule(x,x))',
+])('keeps a residual expression or rule private for %s', (source) => {
+  const entry = compile(source).link();
+  expect(() => entry.run()).toThrow('Open symbolic result.');
 });
 
 test.each([false, true])(
@@ -106,3 +120,18 @@ test.each([false, true])(
     }
   }
 );
+
+test('bounds residual expressions from stored rules before reuse', () => {
+  const entry = compile(
+    'let r=Rule(x,y^8)\nlet p=replaceAll(evaluate(x^32),r)\n' +
+      'replaceAll(evaluate(p),Rule(y,1))'
+  ).link();
+  expect(() => entry.run()).toThrow('Symbolic expansion bound exceeds 128.');
+});
+
+test('declines a visible function result before running earlier effects', () => {
+  const source =
+    'print("before")\nlet r=Rule(x,2)\nlet a=replaceAll(evaluate(x+1),r)\n' +
+    'function f(t:real){t+1}\n[a,f]';
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
