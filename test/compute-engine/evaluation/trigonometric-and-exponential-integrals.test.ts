@@ -41,10 +41,16 @@ describe('SINE & COSINE INTEGRALS (Si, Ci)', () => {
 
   test('d/dx Si(x) = sin(x)/x, d/dx Ci(x) = cos(x)/x', () => {
     expect(
-      ce.expr(['D', ['SinIntegral', 'x'], 'x']).evaluate().toString()
+      ce
+        .expr(['D', ['SinIntegral', 'x'], 'x'])
+        .evaluate()
+        .toString()
     ).toEqual('sin(x) / x');
     expect(
-      ce.expr(['D', ['CosIntegral', 'x'], 'x']).evaluate().toString()
+      ce
+        .expr(['D', ['CosIntegral', 'x'], 'x'])
+        .evaluate()
+        .toString()
     ).toEqual('cos(x) / x');
   });
 });
@@ -69,12 +75,12 @@ describe('EXPONENTIAL & LOGARITHMIC INTEGRALS (Ei, li)', () => {
 
   test('Ei(0) = −∞, Ei(+∞) = +∞, Ei(−∞) = 0', () => {
     expect(ce.expr(['ExpIntegralEi', 0]).evaluate().re).toBe(-Infinity);
-    expect(
-      ce.expr(['ExpIntegralEi', ce.PositiveInfinity]).evaluate().re
-    ).toBe(Infinity);
-    expect(
-      ce.expr(['ExpIntegralEi', ce.NegativeInfinity]).evaluate().re
-    ).toBe(0);
+    expect(ce.expr(['ExpIntegralEi', ce.PositiveInfinity]).evaluate().re).toBe(
+      Infinity
+    );
+    expect(ce.expr(['ExpIntegralEi', ce.NegativeInfinity]).evaluate().re).toBe(
+      0
+    );
   });
 
   // Exactness contract: a transcendental of an exact argument stays symbolic
@@ -105,10 +111,16 @@ describe('EXPONENTIAL & LOGARITHMIC INTEGRALS (Ei, li)', () => {
 
   test('d/dx Ei(x) = e^x/x, d/dx li(x) = 1/ln x', () => {
     expect(
-      ce.expr(['D', ['ExpIntegralEi', 'x'], 'x']).evaluate().toString()
+      ce
+        .expr(['D', ['ExpIntegralEi', 'x'], 'x'])
+        .evaluate()
+        .toString()
     ).toEqual('e^x / x');
     expect(
-      ce.expr(['D', ['LogIntegral', 'x'], 'x']).evaluate().toString()
+      ce
+        .expr(['D', ['LogIntegral', 'x'], 'x'])
+        .evaluate()
+        .toString()
     ).toEqual('1 / ln(x)');
   });
 });
@@ -120,12 +132,7 @@ describe('EXPONENTIAL & LOGARITHMIC INTEGRALS (Ei, li)', () => {
 // ~1e-10 in the large-|z| asymptotic region — see numeric-complex.ts).
 describe('COMPLEX-ARGUMENT Ei, Si, Ci', () => {
   // Assert a complex .N() result within an absolute+relative tolerance.
-  const expectComplex = (
-    expr: any,
-    re: number,
-    im: number,
-    tol = 1e-11
-  ) => {
+  const expectComplex = (expr: any, re: number, im: number, tol = 1e-11) => {
     const v = expr.N();
     const scale = Math.hypot(re, im) * tol + tol;
     expect(Math.abs(v.re - re)).toBeLessThan(scale);
@@ -135,95 +142,198 @@ describe('COMPLEX-ARGUMENT Ei, Si, Ci', () => {
 
   // --- Reference values pinned from the task (mpmath, 20 digits) ---
   test('Ei(2+3i) = −0.361551944599640 + 5.270548435813695i', () =>
-    expectComplex(ce.expr(['ExpIntegralEi', z(2, 3)]),
-      -0.36155194459964029541, 5.270548435813694627));
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(2, 3)]),
+      -0.36155194459964029541,
+      5.270548435813694627
+    ));
 
   test('Ei(−1+i) = −0.000281624451981 + 2.962268118550434i', () =>
-    expectComplex(ce.expr(['ExpIntegralEi', z(-1, 1)]),
-      -0.00028162445198141832551, 2.9622681185504342983));
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(-1, 1)]),
+      -0.00028162445198141832551,
+      2.9622681185504342983
+    ));
 
   test('Si(2+3i) = 4.547513889562289 + 1.399196580646055i', () =>
-    expectComplex(ce.expr(['SinIntegral', z(2, 3)]),
-      4.5475138895622892199, 1.3991965806460547895));
+    expectComplex(
+      ce.expr(['SinIntegral', z(2, 3)]),
+      4.5475138895622892199,
+      1.3991965806460547895
+    ));
 
   test('Ci(2+3i) = 1.408292501520850 − 2.983617742029605i', () =>
-    expectComplex(ce.expr(['CosIntegral', z(2, 3)]),
-      1.4082925015208495188, -2.9836177420296050931));
+    expectComplex(
+      ce.expr(['CosIntegral', z(2, 3)]),
+      1.4082925015208495188,
+      -2.9836177420296050931
+    ));
 
   // --- Four quadrants (moderate |z|) ---
   test('Ei/Si/Ci at 5−4i (fourth quadrant)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(5, -4)]),
-      -25.859146300916343214, -2.0659670718537599856);
-    expectComplex(ce.expr(['SinIntegral', z(5, -4)]),
-      -1.7404102535672612819, 3.1604160641549284249);
-    expectComplex(ce.expr(['CosIntegral', z(5, -4)]),
-      -3.1627164950516224925, -3.3124076201488326073);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(5, -4)]),
+      -25.859146300916343214,
+      -2.0659670718537599856
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(5, -4)]),
+      -1.7404102535672612819,
+      3.1604160641549284249
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(5, -4)]),
+      -3.1627164950516224925,
+      -3.3124076201488326073
+    );
   });
 
   test('Ei/Si/Ci at −5+4i (second quadrant)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(-5, 4)]),
-      0.0001035016551439969064, 3.1425282146397831621);
-    expectComplex(ce.expr(['SinIntegral', z(-5, 4)]),
-      1.7404102535672612819, -3.1604160641549284249);
-    expectComplex(ce.expr(['CosIntegral', z(-5, 4)]),
-      -3.1627164950516224925, -0.17081496655903936887);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(-5, 4)]),
+      0.0001035016551439969064,
+      3.1425282146397831621
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(-5, 4)]),
+      1.7404102535672612819,
+      -3.1604160641549284249
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(-5, 4)]),
+      -3.1627164950516224925,
+      -0.17081496655903936887
+    );
   });
 
   test('Ei/Si/Ci at −0.1−0.2i (third quadrant, small |z|)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(-0.1, -0.2)]),
-      -1.027547308779188102, -2.2243571819434269873);
-    expectComplex(ce.expr(['SinIntegral', z(-0.1, -0.2)]),
-      -0.10061179436187763154, -0.20011047698957614353);
-    expectComplex(ce.expr(['CosIntegral', z(-0.1, -0.2)]),
-      -0.91315779064180127647, -2.0444689459704626664);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(-0.1, -0.2)]),
+      -1.027547308779188102,
+      -2.2243571819434269873
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(-0.1, -0.2)]),
+      -0.10061179436187763154,
+      -0.20011047698957614353
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(-0.1, -0.2)]),
+      -0.91315779064180127647,
+      -2.0444689459704626664
+    );
   });
 
   // --- Both imaginary half-axes (branch-cut / signed-zero sensitive) ---
   test('Ei/Si/Ci on the upper imaginary axis (3i)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(0, 3)]),
-      0.11962978600800032763, 3.4194488547943648756);
-    expectComplex(ce.expr(['SinIntegral', z(0, 3)]),
-      0.0, 4.9734404758598067977);
-    expectComplex(ce.expr(['CosIntegral', z(0, 3)]),
-      4.9603920947656097603, 1.5707963267948966192);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(0, 3)]),
+      0.11962978600800032763,
+      3.4194488547943648756
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(0, 3)]),
+      0.0,
+      4.9734404758598067977
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(0, 3)]),
+      4.9603920947656097603,
+      1.5707963267948966192
+    );
   });
 
   test('Ei/Si/Ci on the lower imaginary axis (−3i)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(0, -3)]),
-      0.11962978600800032763, -3.4194488547943648756);
-    expectComplex(ce.expr(['SinIntegral', z(0, -3)]),
-      0.0, -4.9734404758598067977);
-    expectComplex(ce.expr(['CosIntegral', z(0, -3)]),
-      4.9603920947656097603, -1.5707963267948966192);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(0, -3)]),
+      0.11962978600800032763,
+      -3.4194488547943648756
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(0, -3)]),
+      0.0,
+      -4.9734404758598067977
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(0, -3)]),
+      4.9603920947656097603,
+      -1.5707963267948966192
+    );
   });
 
   // --- Large |z| asymptotic region (the incomplete-Γ kernel's harder band) ---
   test('Ei/Si/Ci at −30+40i (large |z|, asymptotic branch)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(-30, 40)]),
-      1.8442670872039556112e-15, 3.1415926535897933699, 1e-9);
-    expectComplex(ce.expr(['SinIntegral', z(-30, 40)]),
-      2097913261506350.3259, -1149478706763855.1113, 1e-9);
-    expectComplex(ce.expr(['CosIntegral', z(-30, 40)]),
-      -1149478706763855.1113, -2097913261506348.7551, 1e-9);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(-30, 40)]),
+      1.8442670872039556112e-15,
+      3.1415926535897933699,
+      1e-9
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(-30, 40)]),
+      2097913261506350.3259,
+      -1149478706763855.1113,
+      1e-9
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(-30, 40)]),
+      -1149478706763855.1113,
+      -2097913261506348.7551,
+      1e-9
+    );
   });
 
   test('Ei/Si/Ci at 50+10i (large |z|)', () => {
-    expectComplex(ce.expr(['ExpIntegralEi', z(50, 10)]),
-      -96553591638824579850.0, -37865406213393255819.0, 1e-9);
-    expectComplex(ce.expr(['SinIntegral', z(50, 10)]),
-      -214.30061584511994363, -18.939440913649358639, 1e-9);
-    expectComplex(ce.expr(['CosIntegral', z(50, 10)]),
-      -18.939441324476748194, 215.87141138636322563, 1e-9);
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(50, 10)]),
+      -96553591638824579850.0,
+      -37865406213393255819.0,
+      1e-9
+    );
+    expectComplex(
+      ce.expr(['SinIntegral', z(50, 10)]),
+      -214.30061584511994363,
+      -18.939440913649358639,
+      1e-9
+    );
+    expectComplex(
+      ce.expr(['CosIntegral', z(50, 10)]),
+      -18.939441324476748194,
+      215.87141138636322563,
+      1e-9
+    );
   });
 
   // --- Exactness contract: a Gaussian-integer argument stays symbolic under
   // evaluate(), numericizes under N(). ---
   test('Ei(2+3i) stays symbolic under evaluate(), numericizes under N()', () => {
-    expect(ce.expr(['ExpIntegralEi', z(2, 3)]).evaluate().toString()).toEqual(
-      'ExpIntegralEi((2 + 3i))'
+    expect(
+      ce
+        .expr(['ExpIntegralEi', z(2, 3)])
+        .evaluate()
+        .toString()
+    ).toEqual('ExpIntegralEi((2 + 3i))');
+    expectComplex(
+      ce.expr(['ExpIntegralEi', z(2, 3)]),
+      -0.36155194459964029541,
+      5.270548435813694627
     );
-    expectComplex(ce.expr(['ExpIntegralEi', z(2, 3)]),
-      -0.36155194459964029541, 5.270548435813694627);
+  });
+
+  // Ei is real only for a real argument (CE-4895)
+  test.each([
+    ['real', 'real | signed_infinity'],
+    ['real | signed_infinity', 'real | signed_infinity'],
+    ['broadcastable<real>', 'broadcastable<real | signed_infinity>'],
+    ['complex', 'complex | infinity'],
+    ['complex | signed_infinity', 'complex | infinity'],
+    ['complex | infinity', 'number'],
+    ['real | nan', 'number'],
+    ['number', 'number'],
+  ])('type of Ei(x) with x: %s', (type, expected) => {
+    const engine = new ComputeEngine();
+    engine.declare('x', type);
+    expect(engine.expr(['ExpIntegralEi', 'x']).type.toString()).toBe(expected);
   });
 
   // --- Regression: the real-argument path is untouched ---
@@ -261,12 +371,12 @@ describe('HYPERBOLIC SINE & COSINE INTEGRALS (Shi, Chi)', () => {
 
   test('Shi(0) = 0, Shi(±∞) = ±∞', () => {
     expect(ce.expr(['SinhIntegral', 0]).N().re).toBe(0);
-    expect(
-      ce.expr(['SinhIntegral', ce.PositiveInfinity]).evaluate().re
-    ).toBe(Infinity);
-    expect(
-      ce.expr(['SinhIntegral', ce.NegativeInfinity]).evaluate().re
-    ).toBe(-Infinity);
+    expect(ce.expr(['SinhIntegral', ce.PositiveInfinity]).evaluate().re).toBe(
+      Infinity
+    );
+    expect(ce.expr(['SinhIntegral', ce.NegativeInfinity]).evaluate().re).toBe(
+      -Infinity
+    );
   });
 
   test('Chi(1) ≈ 0.8378669409802082', () =>
@@ -280,9 +390,9 @@ describe('HYPERBOLIC SINE & COSINE INTEGRALS (Shi, Chi)', () => {
 
   test('Chi(0) = −∞, Chi(∞) = ∞', () => {
     expect(ce.expr(['CoshIntegral', 0]).evaluate().re).toBe(-Infinity);
-    expect(
-      ce.expr(['CoshIntegral', ce.PositiveInfinity]).evaluate().re
-    ).toBe(Infinity);
+    expect(ce.expr(['CoshIntegral', ce.PositiveInfinity]).evaluate().re).toBe(
+      Infinity
+    );
   });
 
   test('Chi(−2) is the principal value Chi(2) + iπ', () => {
@@ -295,20 +405,21 @@ describe('HYPERBOLIC SINE & COSINE INTEGRALS (Shi, Chi)', () => {
 
   test('d/dx Shi(x) = sinh(x)/x, d/dx Chi(x) = cosh(x)/x', () => {
     expect(
-      ce.expr(['D', ['SinhIntegral', 'x'], 'x']).evaluate().toString()
+      ce
+        .expr(['D', ['SinhIntegral', 'x'], 'x'])
+        .evaluate()
+        .toString()
     ).toEqual('sinh(x) / x');
     expect(
-      ce.expr(['D', ['CoshIntegral', 'x'], 'x']).evaluate().toString()
+      ce
+        .expr(['D', ['CoshIntegral', 'x'], 'x'])
+        .evaluate()
+        .toString()
     ).toEqual('cosh(x) / x');
   });
 
   // --- Complex arguments (reuse the Si/Ci complex kernels) ---
-  const expectComplex = (
-    expr: any,
-    re: number,
-    im: number,
-    tol = 1e-11
-  ) => {
+  const expectComplex = (expr: any, re: number, im: number, tol = 1e-11) => {
     const v = expr.N();
     const scale = Math.hypot(re, im) * tol + tol;
     expect(Math.abs(v.re - re)).toBeLessThan(scale);
@@ -317,54 +428,98 @@ describe('HYPERBOLIC SINE & COSINE INTEGRALS (Shi, Chi)', () => {
   const z = (re: number, im: number): any => ['Complex', re, im];
 
   test('Shi/Chi at 2+3i (first quadrant)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(2, 3)]),
-      -0.19318907627191982917, 2.6454325553623696248);
-    expectComplex(ce.expr(['CoshIntegral', z(2, 3)]),
-      -0.16836286832772046624, 2.6251158804513250022);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(2, 3)]),
+      -0.19318907627191982917,
+      2.6454325553623696248
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(2, 3)]),
+      -0.16836286832772046624,
+      2.6251158804513250022
+    );
   });
 
   test('Shi/Chi at 5−4i (fourth quadrant)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(5, -4)]),
-      -12.929624901285743606, -1.0334513164518749546);
-    expectComplex(ce.expr(['CoshIntegral', z(5, -4)]),
-      -12.929521399630599609, -1.032515755401885031);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(5, -4)]),
+      -12.929624901285743606,
+      -1.0334513164518749546
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(5, -4)]),
+      -12.929521399630599609,
+      -1.032515755401885031
+    );
   });
 
   test('Shi/Chi at −5+4i (second quadrant)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(-5, 4)]),
-      12.929624901285743606, 1.0334513164518749546);
-    expectComplex(ce.expr(['CoshIntegral', z(-5, 4)]),
-      -12.929521399630599609, 2.1090768981879082075);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(-5, 4)]),
+      12.929624901285743606,
+      1.0334513164518749546
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(-5, 4)]),
+      -12.929521399630599609,
+      2.1090768981879082075
+    );
   });
 
   test('Shi/Chi at −0.1−0.2i (third quadrant, small |z|)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(-0.1, -0.2)]),
-      -0.099389572304054796745, -0.19988825634331751975);
-    expectComplex(ce.expr(['CoshIntegral', z(-0.1, -0.2)]),
-      -0.92815773647513330525, -2.0244689256001094676);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(-0.1, -0.2)]),
+      -0.099389572304054796745,
+      -0.19988825634331751975
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(-0.1, -0.2)]),
+      -0.92815773647513330525,
+      -2.0244689256001094676
+    );
   });
 
   // Branch-cut / signed-zero sensitive: on the imaginary axis iz lands on the
   // real axis, so Chi's +iπ upper-branch restoration is exercised here.
   test('Shi/Chi on the upper imaginary axis (3i)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(0, 3)]),
-      0.0, 1.8486525279994682564);
-    expectComplex(ce.expr(['CoshIntegral', z(0, 3)]),
-      0.11962978600800032763, 1.5707963267948966192);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(0, 3)]),
+      0.0,
+      1.8486525279994682564
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(0, 3)]),
+      0.11962978600800032763,
+      1.5707963267948966192
+    );
   });
 
   test('Shi/Chi on the lower imaginary axis (−3i)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(0, -3)]),
-      0.0, -1.8486525279994682564);
-    expectComplex(ce.expr(['CoshIntegral', z(0, -3)]),
-      0.11962978600800032763, -1.5707963267948966192);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(0, -3)]),
+      0.0,
+      -1.8486525279994682564
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(0, -3)]),
+      0.11962978600800032763,
+      -1.5707963267948966192
+    );
   });
 
   test('Shi/Chi at 50+10i (large |z|)', () => {
-    expectComplex(ce.expr(['SinhIntegral', z(50, 10)]),
-      -48276795819412289925.0, -18932703106696627910.0, 1e-9);
-    expectComplex(ce.expr(['CoshIntegral', z(50, 10)]),
-      -48276795819412289925.0, -18932703106696627910.0, 1e-9);
+    expectComplex(
+      ce.expr(['SinhIntegral', z(50, 10)]),
+      -48276795819412289925.0,
+      -18932703106696627910.0,
+      1e-9
+    );
+    expectComplex(
+      ce.expr(['CoshIntegral', z(50, 10)]),
+      -48276795819412289925.0,
+      -18932703106696627910.0,
+      1e-9
+    );
   });
 
   // Exactness contract: a Gaussian-integer argument stays symbolic under

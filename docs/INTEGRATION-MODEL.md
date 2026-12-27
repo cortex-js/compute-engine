@@ -68,5 +68,7 @@ tests for a pole and for the value at a bound read one bound, not a list.
 - In the list, the condition of an element (`If(0 < s, …)`) is decided with the
   current values when it is true (`withDecidedElements()`). A false condition stays:
   the closed form is not the one for these values.
-- The exact value costs one integral for each element.
-- A bound with more than 10,000 elements is not split (CE-4975).
+- The exact value costs one integral for each element. A bound with more than 100
+  elements gives a lazy list, whose elements are computed when they are read
+  (`integrateLongLists()`), except when one closed form is correct for every element
+  (`hasOneClosedForm()`) or a parameter holds a list to pair with the bound.

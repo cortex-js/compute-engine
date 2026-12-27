@@ -429,8 +429,8 @@ CE-5101 (a list or a record of functions as the whole operand), CE-5103 (a funct
 literal in a written list or tuple), CE-5105 (a member call), CE-5107 (a function of
 the caller in a returned list, or called by its name), CE-5115 (a list argument
 in a series of a list, a condition times a number, an integral of a condition, or a
-block with a local), CE-4911
-(a `table` with an iterator), CE-4909 (a limit of a literal that calls a function of
+block with a local), CE-5347
+(a pipe into a `table` that has only its iterators), CE-4909 (a limit of a literal that calls a function of
 its block), CE-4917 (a list argument times a written list), CE-4919 (a limit or
 an integral at a list, in a written list or a called function inside another
 operator), CE-4415 (a `limit` of a literal in a numerical operand), CE-5111
@@ -1996,6 +1996,24 @@ For any other value, the node is taken at that value: `D(x, t)` with `t` that ho
 is written (`atPoint()`, `function-utils.ts`), so it reads the parameters and the
 locals around the node, and the formula that `x` receives later is read in the `t`
 of the literal. The end of a call does the same with a parameter.
+
+A node that has no closed form is taken at the value of its variable when it is
+evaluated, where a closed form gets that value (`calculusNodesAtValues()`,
+`function-utils.ts`): with `f(t) = integrate(q(t), t)`, `f(5)` is
+`EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The end of the call would be too late: with
+`f(t, y) = y - integrate(q(t), t)`, `f(5, integrate(q(t), t))` would be 0, because
+the integral of the caller has the same spelling. The variable is a parameter, an
+index or a local of a block in the scope where the node is written, so the node
+that the caller gives for `y` is not taken at 5. A variable of the program stays a
+symbol, as it does in a closed form.
+
+When the variable holds a list, the value is the list of the values at each element,
+paired with the elements of the other lists that the formula reads
+(`openValueForEachElement()`, `library/calculus.ts`). A formula that writes a list
+keeps the whole list as its point. In a function with a `bind`
+parameter, the variable is the one of the call, and the end of the call takes the
+node at the value that this variable has for the caller (`leavingBindScope()`,
+`multi-clause.ts`).
 
 ## Temporary names
 

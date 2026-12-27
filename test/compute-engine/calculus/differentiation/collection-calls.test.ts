@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
 
 describe('List reductions', () => {
   /**
@@ -494,6 +495,149 @@ describe('Broadcasting over lists', () => {
       expect(dHost(host, ['Abs', ['List', 'x', x2]])).toBe('D(|[x,x^2]|, x)');
       expect(dHost(host, ['Abs', ['Tuple', 'x', 2]])).toBe(
         'Real(Conjugate(x)) / sqrt(|x|^2 + 4)'
+      );
+    });
+  });
+});
+
+describe('CE-5025: a function applied to each element of a matrix', () => {
+  /**
+   * The product `f′(g)·g′` of the chain rule is taken element by element. The
+   * `Multiply` of two matrices is the matrix product, and `g^2` in a formula
+   * such as `1/(1 + g^2)` is the matrix power.
+   */
+
+  const run = (source: string): string =>
+    String(executeEpsil(new ComputeEngine(), source).value);
+
+  test.each([
+    ['sin([[t, 2t], [3t, 5t]])', '[[sin(t),sin(2t)],[sin(3t),sin(5t)]]'],
+    [
+      'D(sin([[t, 2t], [3t, 5t]]), t)',
+      '[[cos(t),2cos(2t)],[3cos(3t),5cos(5t)]]',
+    ],
+    ['D(ln([[t, 2t], [3t, 5t]]), t)', '[[1 / t,1 / t],[1 / t,1 / t]]'],
+    ['D(sin([[t], [2t]]), t)', '[[cos(t)],[2cos(2t)]]'],
+    ['D(sin([[t, 2t]]), t)', '[[cos(t),2cos(2t)]]'],
+    ['D(sin([t, 2t]), t)', '[cos(t),2cos(2t)]'],
+    // The matrix is the value of a sum, a product or a call.
+    ['D(sin(t*[[1, 2]] + 1), t)', '[[cos(t + 1),2cos(2t + 1)]]'],
+    ['g(x) = [[x, 2x]]; D(sin(g(t)), t)', '[[cos(t),2cos(2t)]]'],
+    [
+      'h(x: broadcastable<number>) = x^2 + 1; D(h(t*[[1, 2], [3, 5]]), t)',
+      '[[2t,8t],[18t,50t]]',
+    ],
+    // The function is called for each cell, also inside another function.
+    [
+      'h(x: broadcastable<number>) = x^2; D(sin(h([[t, 2t], [3t, 5t]])), t)',
+      '[[2t * cos(t^2),8t * cos(4t^2)],[18t * cos(9t^2),50t * cos(25t^2)]]',
+    ],
+    ['D(sin([[t, 2], [3]]), t)', '[[cos(t),0],[0]]'],
+    ['D(D(sin([[t, 2t]]), t), t)', '[[-sin(t),-4sin(2t)]]'],
+    ['D(sin([[1, 2], [3, 4]]), t)', '[[0,0],[0,0]]'],
+    // Rows are paired with the elements of a list, as in the quotient.
+    ['D([t, t^2] / [[t, 2t], [3t, 5t]], t)', '[[0,0],[1/3,1/5]]'],
+    // These products are matrix products.
+    ['D([[t, 2t], [3t, 5t]]^2, t)', '[[14t,24t],[36t,62t]]'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a Matrix literal of LaTeX', () => {
+    const ce = new ComputeEngine();
+    const d = ce.parse(
+      '\\frac{d}{dt}\\sin(\\begin{pmatrix}t&2t\\\\3t&5t\\end{pmatrix})'
+    );
+    expect(d.evaluate().toString()).toBe(
+      '[[cos(t),2cos(2t)],[3cos(3t),5cos(5t)]]'
+    );
+  });
+
+  const m = 'let m = [[1, 2], [3, 5]]; ';
+
+  test('a variable that holds a matrix stays a name', () => {
+    expect(run(m + 'D(sin(t*m), t)')).toBe('HadamardProduct(cos(m * t), m)');
+    expect(run(m + 'D(exp(t*m), t)')).toBe('HadamardProduct(e^(m * t), m)');
+    expect(run(m + 'D(ln(sin(t*m)), t)')).toBe(
+      'HadamardProduct(1 / sin(m * t), HadamardProduct(cos(m * t), m))'
+    );
+    expect(run(m + 'let d = D(sin(t*m), t); let t = 0; d')).toBe(
+      '[[1,2],[3,5]]'
+    );
+  });
+
+  test('the steps of the explanation have the product cell by cell', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let A = [[1, 2], [3, 5]]');
+    for (const f of ['\\sin(tA)', '\\exp(tA)']) {
+      const steps = ce.parse(f).explain('D', { variable: 't' }).steps;
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps)
+        expect(step.value.toString()).toMatch(/^HadamardProduct\(/);
+    }
+    // The derivative of the sine stays unevaluated: it has no step.
+    executeEpsil(ce, 'let q = [[1, 2], [3]]');
+    const declined = ce.parse('\\sin(tq)+t').explain('D', { variable: 't' });
+    for (const step of declined.steps)
+      expect(step.value.toString()).toContain('D(sin(q * t), t)');
+  });
+
+  test('a variable that holds rows of different lengths stays a D', () => {
+    // `HadamardProduct` takes only a matrix.
+    expect(run('let q = [[1, 2], [3]]; D(sin(t*q), t)')).toBe(
+      'D(sin(q * t), t)'
+    );
+  });
+
+  test('a formula with a power or a product of such a matrix stays a D', () => {
+    expect(run(m + 'D(arctan(t*m), t)')).toBe('D(arctan(m * t), t)');
+    expect(run(m + 'D(BesselJ(2, t*m), t)')).toBe('D(BesselJ(2, m * t), t)');
+    expect(run(m + 'D(t / m, t)')).toBe('D(t / m, t)');
+    expect(run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(h(t*m), t)')).toBe(
+      'D(h(m * t), t)'
+    );
+    expect(
+      run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(sin(h(t*m)), t)')
+    ).toBe('D(sin(h(m * t)), t)');
+  });
+
+  test('a call that does not depend on the variable is a constant', () => {
+    expect(run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(t*h(m), t)')).toBe(
+      'h(m)'
+    );
+  });
+
+  test('the derivative of each cell equals a central difference', () => {
+    const ce = new ComputeEngine();
+    const at = (source: string): number[] =>
+      executeEpsil(ce, source)
+        .value!.N()
+        .ops!.flatMap((row) => row.ops!.map((cell) => cell.re));
+    const M = '[[t/9, 2t/9], [3t/9, 5t/9]]';
+    const calls = [
+      `arctan(${M})`,
+      `arcsin(${M})`,
+      `tanh(${M})`,
+      `sqrt(${M})`,
+      `Root(${M}, 3)`,
+      `2^${M}`,
+      `${M}^t`,
+      `1/${M}`,
+      `${M}/[[t, 1], [t, t^2]]`,
+      `Log(${M}, 3)`,
+      `BesselJ(2, ${M})`,
+      `Gamma(2.5, ${M})`,
+      `LambertW(${M})`,
+      `sin(cos(${M}))`,
+    ];
+    calls.forEach((call, i) => {
+      executeEpsil(ce, `f${i}(t) = ${call}; d${i}(t) = D(${call}, t)`);
+      const derivative = at(`d${i}(1.1)`);
+      const above = at(`f${i}(1.1001)`);
+      const below = at(`f${i}(1.0999)`);
+      expect(derivative.length).toBe(4);
+      derivative.forEach((x, k) =>
+        expect(x).toBeCloseTo((above[k] - below[k]) / 2e-4, 5)
       );
     });
   });

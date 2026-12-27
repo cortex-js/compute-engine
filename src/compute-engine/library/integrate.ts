@@ -10,7 +10,10 @@ import type {
   Scope,
 } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
-import { functionResult } from '../../common/type/utils.js';
+import {
+  collectionElementType,
+  functionResult,
+} from '../../common/type/utils.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import {
@@ -81,7 +84,10 @@ import {
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
 import { blockValue } from '../symbolic/derivative.js';
-import { typeCouldBeCollection } from '../collection-utils.js';
+import {
+  MAX_SIZE_EAGER_COLLECTION,
+  typeCouldBeCollection,
+} from '../collection-utils.js';
 import {
   antiderivative,
   unstableClosedForms,
@@ -612,8 +618,18 @@ function withWrittenBounds(
 }
 
 /** `value` with each list in it written out, when it is not too long: the
- * elements of a lazy list (`Map(g, Range(1, 3))`) are computed here. */
+ * elements of a lazy list (`Map(g, Range(1, 3))`) are computed here. A list of
+ * more than `MAX_SIZE_EAGER_COLLECTION` elements stays lazy, because the
+ * integral over it is a lazy list too (`integrateLongLists()`), unless it has an
+ * effect, which must run once. */
 function withListsWrittenOut(ce: ComputeEngine, value: Expression): Expression {
+  if (
+    !isFunction(value, 'List') &&
+    isListBound(value) &&
+    (value.count ?? 0) > MAX_SIZE_EAGER_COLLECTION &&
+    isTransitivelyPure(value)
+  )
+    return value;
   const list = asWrittenList(ce, value);
   if (!isFunction(list, 'List')) return value;
   const rows = list.ops.map((x) => withListsWrittenOut(ce, x));
@@ -686,6 +702,65 @@ function withConstantLists(
   );
 }
 
+/** True when `b`, a bound or its value, is typed as a list. A tuple is a
+ * point. */
+function isListBound(b: Expression): boolean {
+  return (
+    sym(b) !== 'Nothing' &&
+    !isFunction(b, 'Tuple') &&
+    (b.isIndexedCollection || isSubtype(b.type.type, LIST_OF_ANY_TYPE))
+  );
+}
+
+/** True when the value `b` of a bound is not infinite, and, when it is a list,
+ * no element of it is known to be infinite. A lazy list, whose elements are not
+ * computed here, is finite when the type of its elements says so. */
+function isFiniteBoundValue(b: Expression): boolean {
+  if (!isListBound(b)) return b.isInfinity !== true;
+  const elementType = collectionElementType(b.type.type);
+  if (elementType && isSubtype(elementType, 'finite_number')) return true;
+  return isFunction(b, 'List') && b.ops.every(isFiniteBoundValue);
+}
+
+/**
+ * True when one closed form of the integral of `integrand` is correct for every
+ * element of the lists in `bounds`, the values of the bounds: the integrand has
+ * no singular point, and no element is infinite. The closed form for the whole
+ * list is then used, and it is not computed again for each element. A bound that
+ * reads the variable of another limit must have no singular point either: it is
+ * in the integrand of that limit.
+ *
+ * The other bound of a single integral can be infinite when the antiderivative
+ * has a finite value there, as `e^(−x²)` does. The antiderivative of `x·eˣ` has
+ * none at `−∞`: the integral is then a limit, which is taken for each element.
+ */
+function hasOneClosedForm(
+  integrand: Expression,
+  variables: ReadonlySet<string>,
+  bounds: ReadonlyArray<Expression>
+): boolean {
+  if (![integrand, ...bounds].every((e) => isFiniteEverywhere(e, variables)))
+    return false;
+  const [open, ...others] = bounds.filter((b) => !isFiniteBoundValue(b));
+  if (open === undefined) return true;
+  if (others.length > 0 || bounds.length !== 2 || isListBound(open))
+    return false;
+  const [variable] = variables;
+  const ce = integrand.engine;
+  const at = withValueShield(ce, variables, () =>
+    ce
+      .function('Apply', [
+        ce.function('Function', [
+          antiderivative(integrand, variable),
+          ce.symbol(variable),
+        ]),
+        open,
+      ])
+      .evaluate()
+  );
+  return at.isValid && at.isNaN !== true && at.isInfinity !== true;
+}
+
 /**
  * The definite integral of an integrand that maps over a list that is too long
  * to be written out (`isLongList()`): the lazy list of the integrals of its
@@ -694,9 +769,16 @@ function withConstantLists(
  * integrand has a pole between the bounds for some of the elements only. An
  * element is integrated when it is read, by the route of a scalar integrand.
  *
- * Return `undefined` when the integrand maps over no such list, or when one
- * closed form is correct for every element (`factorsOfVariables()`). Return
- * `null` when the integral cannot be split: it stays unevaluated.
+ * A bound that is a long list has a lazy list of integrals too. In an exact
+ * evaluation, so has a bound that is a list of more than
+ * `MAX_SIZE_EAGER_COLLECTION` elements, as the other operations on such a list
+ * do. A list of a parameter of the running call is paired with it by
+ * `withSymbolicIntegrand()` when both are short enough to be written out.
+ *
+ * Return `undefined` when the integral has no such list, or when one closed
+ * form is correct for every element (`factorsOfVariables()`,
+ * `hasOneClosedForm()`). Return `null` when the integral cannot be split: it
+ * stays unevaluated.
  */
 function integrateLongLists(
   ce: ComputeEngine,
@@ -717,16 +799,28 @@ function integrateLongLists(
   const formula = liftIntegrand(integrand).canonical;
   const variables = new Set(integrationVariableNames(ops));
   const constantList = constantListReader(ce);
-  const split = (e: Expression, points: ReadonlyArray<Expression>) =>
-    splitLongLists(ce, e, points, variables, constantList);
+  const split = (
+    e: Expression,
+    points: ReadonlyArray<Expression>,
+    splitAtPoints = false
+  ) => splitLongLists(ce, e, points, variables, constantList, splitAtPoints);
   const valueOf = (e: Expression) =>
     numericApproximation ? e.N() : e.evaluate();
 
   const isWritten = isFunction(formula, 'List') || isFunction(formula, 'Tuple');
+  const holdsNoLongList = isWritten
+    ? formula.ops.every((e) => split(e, []) === undefined)
+    : split(formula, []) === undefined;
+  const isShortList = (b: Expression) =>
+    isFunction(b, 'List') && b.nops <= MAX_SIZE_EAGER_COLLECTION;
   if (
-    isWritten
-      ? formula.ops.every((e) => split(e, []) === undefined)
-      : split(formula, []) === undefined
+    holdsNoLongList &&
+    (isWritten ||
+      !limits.some(
+        (l) =>
+          isFunction(l) &&
+          l.ops.slice(1).some((b) => isListBound(b) && !isShortList(b))
+      ))
   )
     return undefined;
 
@@ -748,8 +842,47 @@ function integrateLongLists(
     );
   }
 
-  const parts = split(formula, bounds);
-  if (!parts) return parts;
+  const hasLongBound = bounds.some(isLongList);
+  if (holdsNoLongList) {
+    const isLazy =
+      hasLongBound ||
+      (!numericApproximation &&
+        !readsParameterList(ce, formula) &&
+        bounds.some(
+          (b) =>
+            !isSubtype(b.type.type, LIST_OF_LISTS_TYPE) &&
+            isListBound(b) &&
+            (b.count ?? 0) > MAX_SIZE_EAGER_COLLECTION
+        ));
+    const asOneClosedForm =
+      isLazy && hasOneClosedForm(formula, variables, bounds);
+    // The quadrature cannot sample the whole list.
+    if (asOneClosedForm && hasLongBound && numericApproximation) {
+      const exact = ce.function('Integrate', [integrand, ...limits]).evaluate();
+      if (!exact.has('Integrate')) return exact.N();
+    }
+    if (!isLazy || asOneClosedForm) return undefined;
+  }
+
+  const parts = split(formula, bounds, holdsNoLongList);
+  if (!parts) {
+    if (!holdsNoLongList) return parts;
+    // The lengths are compared here, before the elements of a lazy list are
+    // computed.
+    const counts = [...limits]
+      .reverse()
+      .flatMap((l) =>
+        (l as Expression & FunctionInterface).ops
+          .slice(1)
+          .flatMap((b) => (isListBound(b) ? (b.count ?? []) : []))
+      );
+    const other = counts.find((n) => n !== counts[0]);
+    if (other !== undefined)
+      return ce.error('incompatible-dimensions', `${counts[0]} vs ${other}`);
+    // A list that can be written out has one integral for each element
+    // (`integralOfEachBound()`).
+    return parts === null && hasLongBound ? null : undefined;
+  }
   const { element, lists, points } = parts;
   // The closed form of an integrand that holds an integral is not used: the
   // inner integral would be a lazy list in it.

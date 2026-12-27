@@ -385,6 +385,25 @@ describe('THE ELEMENT MEMO OF THE ASYNCHRONOUS WALK', () => {
     expect(counter.calls).toBe(4);
   });
 
+  // A read of the type of the parameter `u` after the `await`, to test for a
+  // list with no value, does not stop the store.
+  test.each([
+    ['AsyncPure(u + a)', ['AsyncPure', ['Add', 'u', 'a']]],
+    ['Sin(AsyncPure(u + a))', ['Sin', ['AsyncPure', ['Add', 'u', 'a']]]],
+    ['u * AsyncPure(u)', ['Multiply', 'u', ['AsyncPure', 'u']]],
+    // One element is infinite.
+    ['1 / (AsyncPure(u) - 7)', ['Divide', 1, ['Add', ['AsyncPure', 'u'], -7]]],
+  ])('the draws of a callback with %s are kept', async (_, term) => {
+    const ce = engine();
+    ce.assign('a', 1);
+    ce.assign(
+      'v',
+      ce.box(['Map', fn(['Add', ['Random'], term]), ['List', 1, 2]] as never)
+    );
+    const first = await read(ce, ['At', 'v', 1]);
+    expect(await read(ce, ['At', 'v', 1])).toBe(first);
+  });
+
   // A write to a dependency while the first read by position waits for an
   // operator prevents the store, but records no refusal: the next read by
   // position walks again, and its walk is kept.

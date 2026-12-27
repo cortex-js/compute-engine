@@ -1,4 +1,5 @@
 import { plain, list } from './machine-lists.js';
+import { escapeStringLiteral } from '../compute-engine/boxed-expression/ascii-math.js';
 import { TEXT_HELPERS as text } from '../compute-engine/compilation/text-runtime.js';
 import { digitsOf } from '../compute-engine/numerics/integer-functions.js';
 import { SMALL_INTEGER } from '../compute-engine/numerics/numeric.js';
@@ -21,6 +22,60 @@ class Pattern {
   matches(subject: string) {
     return subject.matchAll(new RegExp(this.source, this.flags + 'g'));
   }
+}
+
+/** The text of a string inside another value, as the interpreter writes it. */
+export function quoted(s: string): string {
+  return `"${escapeStringLiteral(s)}"`;
+}
+
+type ErrorCode = { code: string; args: unknown[] };
+const errorCodeMark = Symbol('ErrorCode');
+
+/** The value of `ErrorCode(code, …args)`: a plain object, so that the result
+ * of a program gets a string for each character in it. The mark tells it from
+ * a dictionary. */
+export function errorCode(code: string, ...args: unknown[]): ErrorCode {
+  return Object.defineProperty({ code, args }, errorCodeMark, { value: true });
+}
+
+export function isErrorCode(x: unknown): x is ErrorCode {
+  return typeof x === 'object' && x !== null && errorCodeMark in x;
+}
+
+/** The base of `NumberFrom` as a number: `NaN` for a string that is not
+ * entirely digits. */
+function radixOf(base: string | number): number {
+  if (typeof base === 'string' && !/^[0-9]+$/.test(base.trim())) return NaN;
+  return Number(base);
+}
+
+/** The operands of the error that the interpreter gives for the call
+ * `NumberFrom(s, base)`, which has no value. */
+function numberErrorOperands(s: string, base?: string | number): unknown[] {
+  const operands = (code: string, detail: string, where: string) => [
+    errorCode(code, detail),
+    where,
+  ];
+  const invalid = operands('invalid-number', s, quoted(s));
+  if (base === undefined) return invalid;
+  const radix = radixOf(base);
+  if (!Number.isInteger(radix) || radix < 2 || radix > 36) {
+    const written = typeof base === 'string' ? quoted(base) : `${base}`;
+    return operands(
+      'unexpected-base',
+      Number.isNaN(radix) ? written : `${radix}`,
+      written
+    );
+  }
+  const numeral = text.trimText(s, undefined, true, true);
+  const isDigit = (c: string) => Number.parseInt(c, 36) < radix;
+  if (!/^[+-]?[0-9a-z]+$/i.test(numeral)) return invalid;
+  const prefix = /^[+-]?0([xb])/i.exec(numeral);
+  if (prefix && !isDigit(prefix[1])) return invalid;
+  const digits = numeral.replace(/^[+-]/, '');
+  const rest = digits.slice([...digits].findIndex((c) => !isDigit(c)));
+  return operands('unexpected-digit', rest[0], rest);
 }
 
 function capture(value: string | undefined) {
@@ -133,6 +188,7 @@ export const machineText = {
     count?: number
   ) {
     s = conditionText(s);
+    const to = plain(by) as typeof by;
     if (!(target instanceof Pattern))
       return text.srep(s, conditionText(target), conditionText(by), count);
     if (
@@ -147,7 +203,7 @@ export const machineText = {
     for (const m of target.matches(s)) {
       out.push(
         s.slice(from, m.index),
-        conditionText(typeof by === 'string' ? by : by(record(m)))
+        conditionText(typeof to === 'string' ? to : to(record(m)))
       );
       from = m.index + m[0].length;
       if (++done === count) break;
@@ -235,13 +291,17 @@ export const machineText = {
       true,
       true
     ),
+  /** The error of a call with no value has as its `cause` the operands of the
+   * error of the interpreter, which its text shows. */
   NumberFrom(s: string, base?: string | number) {
     const value = conditionText(s);
-    if (base === undefined) return text.tnumfrom(value);
-    if (typeof base === 'string') {
-      if (!/^[0-9]+$/.test(base.trim())) throw new RangeError('Invalid base.');
-      base = Number(base);
+    base = plain(base) as typeof base;
+    try {
+      if (base === undefined) return text.tnumfrom(value);
+      return text.tnumfromb(value, radixOf(base));
+    } catch (e) {
+      if (e instanceof RangeError) e.cause = numberErrorOperands(value, base);
+      throw e;
     }
-    return text.tnumfromb(value, base);
   },
 };

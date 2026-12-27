@@ -12,7 +12,11 @@ import { collectionElementType, functionResult } from '../common/type/utils.js';
 import type { Type } from '../common/type/types.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
-import { initializer, type MachineFacts } from './machine-facts.js';
+import {
+  initializer,
+  isRewrittenAs,
+  type MachineFacts,
+} from './machine-facts.js';
 
 /**
  * - `whole`: one call with the piped value;
@@ -51,19 +55,87 @@ export function planPipes(
   /** The canonical form of each call that a pipe holds: its piped value, the
    * written arguments of its stage, and the calls in them. The canonical form
    * of the pipe holds them as they are written, with no type and, when they
-   * read a variable, no origin. */
+   * read a variable, no origin. The form of a subtracted product can have the
+   * other sign: `-2 * xs` for `2 * xs` in `rs - 2 * xs`. Read its type and its
+   * operators, never its value. */
   const held = new Map<Node, Expression>();
   /** The canonical form of the stage of a pipe, when the stage is a call. */
   const stages = new Map<Node, Expression>();
   /** The calls of `held` that are pipes, by canonical form. */
   const heldPipes = new Map<Expression, Node>();
+  function isFormOf(source: string, canonical: string): boolean {
+    return source === canonical || isRewrittenAs(source, canonical);
+  }
+
   function hold(n: Node, x: Expression): void {
-    if (!isFunction(x) || !x.isCanonical || x.operator !== operator(n)) return;
+    if (!isFunction(x) || !x.isCanonical) return;
+    if (!isFormOf(operator(n), x.operator)) return;
     // The type of `abs(_)` takes the piped value for one number.
-    if (readsPipedValue(n)) return;
+    if (held.get(n) === x || readsPipedValue(n)) return;
     held.set(n, x);
-    if (operator(n) === 'Pipe') heldPipes.set(x, n);
-    else holdOperands(operands(n), x.ops);
+    if (operator(n) === 'Pipe') {
+      heldPipes.set(x, n);
+      return;
+    }
+    if (x.operator === operator(n)) holdOperands(operands(n), x.ops);
+    if (x.operator === 'Add' || x.operator === 'Multiply')
+      holdTerms(operands(n), x.operator, x.ops);
+  }
+
+  /** Hold the operands `args` of a sum or a product, and those of the inner sums
+   * that its canonical form merges. The terms of this form can have another
+   * order and a minus sign, so the names and the numbers in a term tell which
+   * operand it is. */
+  function holdTerms(
+    args: readonly Node[],
+    head: 'Add' | 'Multiply',
+    terms: readonly Expression[]
+  ): void {
+    const written = new Set<Node>();
+    const collect = (arg: Node): void => {
+      if (isFormOf(operator(arg), head)) operands(arg).forEach(collect);
+      else written.add(arg);
+    };
+    args.forEach(collect);
+    const termsOf = new Map<Node, Expression[]>();
+    for (const x of terms) {
+      const found = new Set<Node | undefined>();
+      findOperands(x, written, found);
+      const [arg] = found;
+      if (found.size !== 1 || arg === undefined) continue;
+      const known = termsOf.get(arg);
+      if (known) known.push(x);
+      else termsOf.set(arg, [x]);
+    }
+    for (const [arg, found] of termsOf) {
+      const [x] = found;
+      const isNegated = isFunction(x, 'Negate');
+      if (found.length === 1 && isNegated === (operator(arg) === 'Negate'))
+        hold(arg, x);
+      // The minus sign goes to each term of an inner sum: `-(a - b) - 1`.
+      else if (operator(arg) === 'Negate')
+        holdTerms(operands(arg), head, found);
+      else if (found.length === 1 && isNegated) hold(arg, x.op1);
+    }
+  }
+
+  /** Add to `found` each operand of `written` that holds a name or a number of
+   * `x`, and undefined for one that no operand holds. */
+  function findOperands(
+    x: Expression,
+    written: ReadonlySet<Node>,
+    found: Set<Node | undefined>
+  ): void {
+    if (isFunction(x)) {
+      for (const y of x.ops) findOperands(y, written, found);
+      return;
+    }
+    let node = origin(x);
+    // A constant such as `pi`, or a number that is computed, has no origin.
+    if (node === undefined) return;
+    while (node !== undefined && !written.has(node))
+      node = facts.parents.get(node);
+    found.add(node);
   }
 
   /** Hold the operands of a call, unless its canonical form has other operands
@@ -74,7 +146,7 @@ export function planPipes(
   ): void {
     if (args.length !== ops.length) return;
     const heads = args.map(operator);
-    if (ops.some((x, i) => heads[i] && x.operator !== heads[i])) return;
+    if (ops.some((x, i) => heads[i] && !isFormOf(heads[i], x.operator))) return;
     for (const [i, x] of ops.entries())
       if (heads.indexOf(heads[i]) === heads.lastIndexOf(heads[i]))
         hold(args[i], x);

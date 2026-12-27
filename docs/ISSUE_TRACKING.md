@@ -349,6 +349,20 @@ sets `reviewed` (`set <id> reviewed today`). The board compares items against
 each other, not against the table alone: the budget is fixed, and the question
 is which issues we can afford to fix.
 
+At each review, compare open clusters with fixes since the previous review.
+Fixed issues usually leave the pool, so check the commit history too. Look
+for repeated repairs to the same user-visible rule, growing exceptions and
+fixes that expose neighboring failures. Check the examples before counting a
+recurrence. Shared files or a high issue count alone tell little about cause.
+
+Group proposals about the same rule into one
+[assumption review](../AGENTS.md#assumption-review). The board can reaffirm
+the rule, request a comparison or approve a simpler rule. Use the existing
+issue's `## Decision` section when applicable and put lasting contract changes
+in the relevant model. Retire the proposal once decided. Keep independent
+fixes moving and use `needs-decision` only for an issue whose resolution
+depends on the answer. No separate backlog is needed.
+
 The review ends with the scope of the next release: the board sets
 `release: <version>` on the items it picks, within the size budget it accepts.
 Then the board runs `node scripts/issues.mjs close --all`, which removes every

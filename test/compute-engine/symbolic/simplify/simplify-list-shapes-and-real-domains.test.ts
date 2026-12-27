@@ -147,6 +147,158 @@ describe('A zero times or over a list with no value yet is a list', () => {
   });
 });
 
+describe('An identity that removes a list operand (CE-5073)', () => {
+  const squared = (f: string, x: MathJsonExpression): MathJsonExpression => [
+    'Square',
+    [f, x],
+  ];
+  const cells = (ce: ComputeEngine, x: unknown): number[] =>
+    [...(x as ReturnType<ComputeEngine['box']>).each()].map((c) => c.re);
+
+  test('sin(v)² + cos(v)² with the value of v assigned first', () => {
+    const ce = new ComputeEngine();
+    ce.assign('v', ce.box(['List', 1, 2, 3]));
+    const e = ce.box([
+      'Add',
+      ['Square', ['Sin', 'v']],
+      ['Square', ['Cos', 'v']],
+    ]);
+    expect(e.N().toString()).toBe('[1,1,1]');
+    expect(e.simplify().N().toString()).toBe('[1,1,1]');
+  });
+
+  // Each case is simplified with no value for `L`, and then has the value of
+  // the original at `L = [2, 3, 4]`.
+  const cases: [string, MathJsonExpression][] = [
+    ['sin² + cos²', ['Add', squared('Sin', 'L'), squared('Cos', 'L')]],
+    [
+      'sin² + cos² of L + 1, in a longer sum',
+      [
+        'Add',
+        squared('Sin', ['Add', 'L', 1]),
+        squared('Cos', ['Add', 'L', 1]),
+        5,
+      ],
+    ],
+    [
+      '5sin² + 5cos²',
+      [
+        'Add',
+        ['Multiply', 5, squared('Sin', 'L')],
+        ['Multiply', 5, squared('Cos', 'L')],
+      ],
+    ],
+    [
+      '-sin² - cos²',
+      ['Subtract', ['Negate', squared('Sin', 'L')], squared('Cos', 'L')],
+    ],
+    ['cosh² - sinh²', ['Subtract', squared('Cosh', 'L'), squared('Sinh', 'L')]],
+    ['tan·cot', ['Multiply', ['Tan', 'L'], ['Cot', 'L']]],
+    ['cot·tan', ['Multiply', ['Cot', 'L'], ['Tan', 'L']]],
+    ['sec² - tan²', ['Subtract', squared('Sec', 'L'), squared('Tan', 'L')]],
+    ['csc² - cot²', ['Subtract', squared('Csc', 'L'), squared('Cot', 'L')]],
+    ['C(L, 0)', ['Binomial', 'L', 0]],
+    ['C(L, L)', ['Binomial', 'L', 'L']],
+    ['log_L(L)', ['Log', 'L', 'L']],
+    ['ln(2L) - ln(L)', ['Subtract', ['Ln', ['Multiply', 2, 'L']], ['Ln', 'L']]],
+    [
+      'the square root of sin² + cos²',
+      ['Sqrt', ['Add', squared('Sin', 'L'), squared('Cos', 'L')]],
+    ],
+  ];
+  describe.each(['default', 'fu'] as const)('strategy %s', (strategy) => {
+    test.each(cases)('%s', (_, json) => {
+      const ce = engineWithList();
+      const expr = ce.box(json);
+      const simplified = expr.simplify({ strategy });
+      ce.assign('L', ce.box(['List', 2, 3, 4]));
+      const expected = cells(ce, expr.N());
+      const actual = cells(ce, simplified.N());
+      expect(expected).toHaveLength(3);
+      expect(actual).toHaveLength(3);
+      actual.forEach((x, i) => expect(x).toBeCloseTo(expected[i], 10));
+    });
+  });
+
+  test('a list of another length does not replace the removed list', () => {
+    const ce = engineWithList();
+    ce.declare('K', 'list<real>');
+    for (const json of [
+      ['Add', squared('Sin', 'L'), squared('Cos', 'L'), 'K'],
+      ['Add', ['Ln', ['Multiply', 2, 'L']], ['Negate', ['Ln', 'L']], 'K'],
+      ['Divide', ['Log', 'L', 'K'], ['Ln', 'L']],
+      ['Add', squared('Sin', 'L'), squared('Cos', 'L'), ['Rest', 'L']],
+      ['Divide', ['Ln', ['Rest', 'L']], ['Log', ['Rest', 'L'], 'L']],
+      [
+        'Add',
+        ['Ln', ['Multiply', 2, 'L']],
+        ['Negate', ['Ln', 'L']],
+        ['Multiply', 'K', ['Length', 'L']],
+      ],
+    ] as MathJsonExpression[]) {
+      const expr = ce.box(json);
+      expect(expr.simplify().isSame(expr)).toBe(true);
+    }
+  });
+
+  test('an operator that gives a list for each element is not removed', () => {
+    const ce = new ComputeEngine();
+    ce.declare('n', 'list<integer>');
+    const factors: MathJsonExpression = ['PrimeFactors', 'n'];
+    const expr = ce.box(['Divide', ['Ln', factors], ['Log', factors, 'n']]);
+    expect(expr.simplify().has('PrimeFactors')).toBe(true);
+  });
+
+  test('a scalar read from a list is a scalar operand', () => {
+    const ce = engineWithList();
+    const first: MathJsonExpression = ['At', 'L', 1];
+    expect(
+      ce
+        .box([
+          'Add',
+          ['Ln', ['Multiply', 2, first]],
+          ['Negate', ['Ln', first]],
+          'L',
+        ])
+        .simplify()
+        .isSame(ce.box(['Add', 'L', ['Ln', 2]]))
+    ).toBe(true);
+    expect(
+      ce.box(['Add', squared('Sin', first), squared('Cos', first)]).simplify()
+        .json
+    ).toBe(1);
+  });
+
+  test('an identity whose result keeps the list still applies', () => {
+    const ce = engineWithList();
+    expect(
+      ce
+        .box([
+          'Add',
+          ['Power', ['Cos', 'L'], 3],
+          ['Multiply', ['Cos', 'L'], squared('Sin', 'L')],
+        ])
+        .simplify().json
+    ).toEqual(['Cos', 'L']);
+    expect(
+      ce.box(['Subtract', 1, squared('Sin', 'L')]).simplify().json
+    ).toEqual(['Power', ['Cos', 'L'], 2]);
+    expect(
+      ce.box(['Add', squared('Sin', 'L'), squared('Cos', 'L'), 'L']).simplify()
+        .json
+    ).toEqual(['Add', 'L', 1]);
+  });
+
+  test('a type that only may hold a list still gives 1', () => {
+    const ce = new ComputeEngine();
+    ce.declare('S', 'number | list<number>');
+    for (const x of ['S', ['f', 'y'], 'y'] as MathJsonExpression[])
+      expect(
+        ce.box(['Add', squared('Sin', x), squared('Cos', x)]).simplify().json
+      ).toBe(1);
+  });
+});
+
 describe('The absolute value of an inverse function that is not always real', () => {
   // Each value is outside the real domain of the function, where `f(|x|)` is
   // complex and `|f(x)|` is real.
@@ -272,6 +424,24 @@ describe('A power of a function that is not real for a negative variable (CE-461
     expect(ce.box(cubeRoot(['Ln', 'x'])).simplify().json).toEqual(['Ln', 'x']);
   });
 
+  describe('a special function of a real variable that has complex values (CE-4895)', () => {
+    test.each<[MathJsonExpression, number, number, number]>([
+      [['Hypergeometric2F1', 0.5, 1.3, 0.7, 'r'], 1.5, 0.899437, 1.081031],
+      [['ExpIntegralEi', ['Ln', 'r']], -3, 3.51346, -1.971677],
+    ])('the cube root of the cube of %j stays', (x, r, re, im) => {
+      const ce = new ComputeEngine();
+      ce.declare('r', 'real');
+      const root = ce.box(['Root', ['Power', ce.box(x), 3], 3]);
+      const simplified = root.simplify();
+      expect(simplified.json).toEqual(cubeRoot(x));
+      ce.assign('r', r);
+      for (const value of [root.N(), simplified.N()]) {
+        expect(value.re).toBeCloseTo(re, 5);
+        expect(value.im).toBeCloseTo(im, 5);
+      }
+    });
+  });
+
   describe('a declared type that admits an infinity or NaN (CE-4815)', () => {
     const engineWith = (name: string, type: string) => {
       const ce = new ComputeEngine();
@@ -313,6 +483,8 @@ describe('A power of a function that is not real for a negative variable (CE-461
       ['Gamma', 0.5, 't'],
       ['EllipticK', 't'],
       ['PolyLog', 2, 't'],
+      ['Hypergeometric2F1', 0.5, 1.3, 0.7, 't'],
+      ['ExpIntegralEi', ['Ln', 't']],
       ['Power', 't', 0.5],
     ];
     test.each(
@@ -354,6 +526,10 @@ describe('A power of a function that is not real for a negative variable (CE-461
       [['GammaRegularized', 2, 't'], 'real'],
       [['HurwitzZeta', 2, 't'], 'real'],
       [['PolyLog', -1, 't'], 'real | nan'],
+      [['Hypergeometric2F1', -2, 1.3, 0.7, 't'], 'real'],
+      [['Hypergeometric2F1', 0.5, 1.3, 0.7, 't'], 'real<..1>'],
+      [['ExpIntegralEi', 't'], 'real'],
+      [['ExpIntegralEi', ['Ln', 't']], 'real<0..>'],
       // Real for every real number
       [['Gamma', 't'], 'real | nan'],
       [['Arctan', 't'], 'real | nan'],

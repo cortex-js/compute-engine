@@ -21,6 +21,7 @@ import {
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
+import { isListValued, keepsCollections } from '../collection-utils.js';
 
 // ============================================================================
 // Helper Functions
@@ -1899,7 +1900,8 @@ export function TR22i(expr: Expression): Expression | undefined {
   const p0 = extractPower2(ops[0]);
   const p1 = extractPower2(ops[1]);
 
-  if (p0 && p1 && p0.arg.isSame(p1.arg)) {
+  // Not for a list: the difference is a list of ones, not a number.
+  if (p0 && p1 && p0.arg.isSame(p1.arg) && !isListValued(p0.arg)) {
     // cot^2(x) - csc^2(x) = -1
     if (
       (p0.func === 'Cot' && !p0.neg && p1.func === 'Csc' && p1.neg) ||
@@ -2208,36 +2210,41 @@ export function applyTRmorrie(expr: Expression): Expression {
 // ============================================================================
 
 /**
- * Extract sin^2 or cos^2 term info from an expression
+ * Extract sin^2 or cos^2 term info from an expression: `coef·sin^2(arg)` or
+ * `coef·cos^2(arg)`, where `coef` is a real number. The result is null when the
+ * term has another factor, such as `z` in `z·sin^2(x)`.
  */
-function extractSquaredTrig(
-  op: Expression
-): { func: 'Sin' | 'Cos'; arg: Expression; coef: number } | null {
+function extractSquaredTrig(op: Expression): {
+  func: 'Sin' | 'Cos';
+  arg: Expression;
+  coef: Expression;
+} | null {
+  const ce = op.engine;
   // Direct Power(Sin/Cos, 2)
   if (isFunction(op, 'Power') && op.op2?.isSame(2)) {
     const base = op.op1;
     if (isFunction(base, 'Sin') && base.op1) {
-      return { func: 'Sin', arg: base.op1, coef: 1 };
+      return { func: 'Sin', arg: base.op1, coef: ce.One };
     }
     if (isFunction(base, 'Cos') && base.op1) {
-      return { func: 'Cos', arg: base.op1, coef: 1 };
+      return { func: 'Cos', arg: base.op1, coef: ce.One };
     }
   }
 
   // Multiply(coef, Power(Sin/Cos, 2))
   if (isFunction(op, 'Multiply')) {
-    let coef = 1;
+    let coef: Expression = ce.One;
     let trigPower: Expression | undefined;
 
     for (const factor of op.ops) {
       if (isFunction(factor, 'Power') && factor.op2?.isSame(2)) {
         const base = factor.op1;
-        if (base?.operator === 'Sin' || base?.operator === 'Cos') {
-          trigPower = factor;
-        }
-      } else if (typeof factor.re === 'number' && factor.im === 0) {
-        coef *= factor.re;
-      }
+        if (base?.operator !== 'Sin' && base?.operator !== 'Cos') return null;
+        if (trigPower) return null;
+        trigPower = factor;
+      } else if (isNumber(factor) && factor.im === 0) {
+        coef = coef.mul(factor);
+      } else return null;
     }
 
     if (isFunction(trigPower)) {
@@ -2267,11 +2274,11 @@ export function TRpythagorean(expr: Expression): Expression | undefined {
   const trigTerms: {
     func: 'Sin' | 'Cos';
     arg: Expression;
-    coef: number;
+    coef: Expression;
     index: number;
   }[] = [];
   const otherTerms: { expr: Expression; index: number }[] = [];
-  const constantTerms: { value: number; index: number }[] = [];
+  const constantTerms: { value: Expression; index: number }[] = [];
 
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
@@ -2280,7 +2287,7 @@ export function TRpythagorean(expr: Expression): Expression | undefined {
     if (extracted) {
       trigTerms.push({ ...extracted, index: i });
     } else if (typeof op.re === 'number' && isNumber(op) && !op.isComplex) {
-      constantTerms.push({ value: op.re, index: i });
+      constantTerms.push({ value: op, index: i });
     } else {
       otherTerms.push({ expr: op, index: i });
     }
@@ -2299,22 +2306,19 @@ export function TRpythagorean(expr: Expression): Expression | undefined {
           (a.func === 'Cos' && b.func === 'Sin'))
       ) {
         // Same coefficient: c*sin^2 + c*cos^2 = c
-        if (Math.abs(a.coef - b.coef) < 1e-10) {
-          const coef = a.coef;
+        if (a.coef.isSame(b.coef)) {
           const usedIndices = new Set([a.index, b.index]);
 
           // Build remaining terms
           const remaining = ops.filter((_, k) => !usedIndices.has(k));
 
-          if (remaining.length === 0) {
-            return ce.number(coef);
-          }
-
-          // Add the constant coef to the remaining terms
-          if (coef === 1) {
-            return ce._fn('Add', [ce.One, ...remaining]);
-          }
-          return ce._fn('Add', [ce.number(coef), ...remaining]);
+          const value =
+            remaining.length === 0
+              ? a.coef
+              : ce._fn('Add', [a.coef, ...remaining]);
+          // Not for a list, whose value is a list with the element `coef`.
+          if (!keepsCollections(value, expr)) continue;
+          return value;
         }
       }
     }
@@ -2322,13 +2326,13 @@ export function TRpythagorean(expr: Expression): Expression | undefined {
 
   // Pattern 2: c - c*sin^2(x) = c*cos^2(x) or c - c*cos^2(x) = c*sin^2(x)
   for (const trig of trigTerms) {
-    if (trig.coef < 0) {
+    if (trig.coef.re < 0) {
       // We have -|coef|*sin^2(x) or -|coef|*cos^2(x)
-      const absCoef = Math.abs(trig.coef);
+      const absCoef = trig.coef.neg();
 
       // Look for a matching constant term
       for (const constant of constantTerms) {
-        if (Math.abs(constant.value - absCoef) < 1e-10) {
+        if (constant.value.isSame(absCoef)) {
           // Found c + (-c)*sin^2(x) = c*cos^2(x) pattern
           const usedIndices = new Set([trig.index, constant.index]);
           const remaining = ops.filter((_, k) => !usedIndices.has(k));

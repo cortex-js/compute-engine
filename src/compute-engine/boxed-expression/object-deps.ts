@@ -231,6 +231,16 @@ export function objectReadCount(): number {
 }
 
 /**
+ * Set the count of field reads back to `count`, a value of
+ * {@link objectReadCount} sampled earlier in the same synchronous step: the
+ * reads made since then are not counted. The caller states why no value that a
+ * cache keeps depends on them. An open collector still has them.
+ */
+export function takeBackObjectReads(count: number): void {
+  _objectReads = count;
+}
+
+/**
  * Has any object been constructed in this process at all?
  *
  * The payload rule ("a cache payload that transitively contains an object is

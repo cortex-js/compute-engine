@@ -813,6 +813,140 @@ let b = [next(g) for k in 1..4] == [1, 3, 7, 15]
   });
 });
 
+// A view over the call of a function calls it again at each question about the
+// view (its finiteness, its length) and at each read of an element.
+describe('CE-4871: AN OPERAND THAT IS A VIEW OVER A CALL WITH AN EFFECT', () => {
+  const CALLS = `${COUNT}let g = () => filter(1..3, k => t(k) > 1)
+let h = () => do { n = n + 1
+[1, 2] }
+let c = 0
+function f() scope { c = c + 1; c }
+`;
+  const M = 'map(x => x + 1, h())';
+
+  /** The value of `expr`, and then the variable `counter`, on the two routes. */
+  async function check(expr: string, expected: string, counter: string) {
+    const ce = new ComputeEngine();
+    const sync = run(CALLS + expr, ce);
+    expect(`${sync} after ${ce.expr(counter).evaluate()}`).toBe(expected);
+    const later = new ComputeEngine();
+    const result = await executeEpsilAsync(later, CALLS + expr);
+    expect(`${result.value} after ${later.expr(counter).evaluate()}`).toBe(
+      expected
+    );
+  }
+
+  // The programs of the issue, as written.
+  test.each([
+    ['map(x => x + 1, g()) + 1', '[4,5] after 3', 'n'],
+    ['abs(map(x => x + 1, g()))', '[3,4] after 3', 'n'],
+    ['map(x => x + 1, g()) == 3', '[True,False] after 3', 'n'],
+    ['map(x => x + 1, h()) + 1', '[3,4] after 1', 'n'],
+    ['sum(map(x => x + 1, g()))', '7 after 3', 'n'],
+    ['(1..f() + 1) + 1', '[2,3] after 1', 'c'],
+    ['[i for i in 1..f() + 1] + 1', '[2,3] after 1', 'c'],
+    ['abs(1..f() + 1)', '[1,2] after 1', 'c'],
+    ['N(3^(1..f() + 1))', '[3,9] after 1', 'c'],
+    ['(1..f() + 1) == [1, 2]', 'True after 1', 'c'],
+  ])('%s', check);
+
+  test.each([
+    [`-${M}`, '[-2,-3] after 1'],
+    [`2 / ${M}`, '[1,2/3] after 1'],
+    [`${M}^2`, '[4,9] after 1'],
+    [`${M} + ${M}`, '[4,6] after 2'],
+    [`${M} + [10, 20]`, '[12,23] after 1'],
+    [`${M} + [1, 2, 3]`, 'Error("incompatible-dimensions", "2 vs 3") after 1'],
+    [`1 < ${M} < 3`, '[True,False] after 1'],
+    [`${M} == ${M}`, 'True after 2'],
+    [`not ${M} == 3`, '[True,False] after 1'],
+    [`(1, 2) * ${M}`, '[(2, 4),(3, 6)] after 1'],
+    [`pointList(${M}, 1)`, '[(2, 1),(3, 1)] after 1'],
+    [`${M} + y`, '[y + 2,y + 3] after 1'],
+    // The callback has an effect too.
+    ['map(t, h()) + 1', '[3,4] after 3'],
+    // The operands are read in their order.
+    [`n + ${M}`, '[2,3] after 1'],
+    [`[n, n] + ${M}`, '[2,3] after 1'],
+    [`map(k => k + n, [1, 2]) + ${M}`, '[3,5] after 1'],
+    // A later operand writes a variable that a callback reads.
+    ['map(k => k + n, h()) / t(0)', '[1,3/2] after 2'],
+    ['map(k => k + n, h()) + map(x => x, h())', '[3,5] after 2'],
+    ['map(x => x, g()) / t(0)', '[1/2,3/4] after 4'],
+    [
+      'map(k => k + n, h()) / (if [t(0) > 0, true] { [1, 1] })',
+      '[2,3] after 2',
+    ],
+    // Under `N`, the elements stay exact until the result.
+    [`N(${M} / 3)`, '[0.666666666666666666667,1] after 1'],
+    ['N(floor(map(x => 3 * (x / 3), h())))', '[1,2] after 1'],
+    [`N(2^${M})`, '[4,8] after 1'],
+    [`N(exp(map(x => 0 * x, h())))`, '[1,1] after 1'],
+    [`N(${M}^map(x => x, h()))`, '[2,9] after 2'],
+    // A value that is not a list.
+    [
+      'do { let v = () => do { n = n + 1; 5 }; abs(map(x => x + 1, v())) }',
+      'Error(ErrorCode("incompatible-type", "collection", "5"), 5) after 1',
+    ],
+  ])('%s', (expr, expected) => check(expr, expected, 'n'));
+
+  test('an error names its operand once', async () => {
+    const source = `${CALLS}let v = () => do { n = n + 1; 5 }
+true and map(x => x > 1, v())`;
+    const sync = executeEpsil(new ComputeEngine(), source).value;
+    const later = await executeEpsilAsync(new ComputeEngine(), source);
+    for (const value of [sync, later.value]) {
+      const text = JSON.stringify(value.json);
+      expect(text.match(/"'?And'?"/g)).toHaveLength(1);
+    }
+  });
+
+  test('an operand that the operator skips is not read', async () => {
+    const skipped = ['If', 'True', ['Range', 1, ['f']]];
+    const expr = ['Coalesce', 1, skipped] as MathJsonExpression;
+    for (const isAsync of [false, true]) {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('f', {
+        signature: '() -> integer',
+        pure: false,
+        evaluate: () => ce.number((calls += 1)),
+      });
+      const x = ce.expr(expr);
+      const value = isAsync ? await x.evaluateAsync() : x.evaluate();
+      expect([value.toString(), calls]).toEqual(['1', 0]);
+    }
+  });
+
+  // The evaluation of the view changes nothing, and must not start again.
+  test('a source with no value', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', { signature: '() -> list<number>', pure: false });
+    const inc = ['Function', ['Add', 'x', 1], 'x'];
+    const sum = ce.expr(['Add', ['Map', inc, ['u']], 1] as MathJsonExpression);
+    const held = 'Map((_) => _ + 1, Map((x) => x + 1, u()))';
+    expect(sum.evaluate().toString()).toBe(held);
+    expect((await sum.evaluateAsync()).toString()).toBe(held);
+  });
+
+  test('a source that only the asynchronous route evaluates', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('u', {
+      signature: '() -> list<number>',
+      pure: false,
+      evaluateAsync: async () => {
+        calls += 1;
+        return ce.expr(['List', 1, 2]);
+      },
+    });
+    const inc = ['Function', ['Add', 'x', 1], 'x'];
+    const sum = ce.expr(['Add', ['Map', inc, ['u']], 1] as MathJsonExpression);
+    expect((await sum.evaluateAsync()).toString()).toBe('[3,4]');
+    expect(calls).toBe(1);
+  });
+});
+
 // An element-wise application reads the length of its operands, then their
 // elements. Each read of a `filter` calls its function again.
 describe('CE-4819: AN ELEMENT-WISE APPLICATION OVER A FILTER WITH AN EFFECT', () => {
@@ -912,5 +1046,261 @@ describe('CE-4819: AN ELEMENT-WISE APPLICATION OVER A FILTER WITH AN EFFECT', ()
     );
     expect(ce.expr(['Add', 'ys', 1]).evaluate().toString()).toBe('[3,4]');
     expect(ce.expr('n').evaluate().toString()).toBe('3');
+  });
+});
+
+// An operator that reads the count of its operand, then its elements, calls the
+// condition of a `filter` again, and gave elements that the condition refused.
+describe('CE-4873: AN OPERATOR THAT READS A FILTER WITH AN EFFECT', () => {
+  const F = 'filter(1..3, k => t(k) > 1)';
+
+  // The programs of the issue, as written, then the counter.
+  test.each([
+    [`sort(${F})`, '[2,3]'],
+    [`unique(${F})`, '[2,3]'],
+    [`chunk(${F}, 1)`, '[[2,3]]'],
+    [`tally(${F})`, '([2,3], [1,1])'],
+    [`ordering(${F})`, '[1,2]'],
+    [`groupBy(${F}, k => k)`, '{"2" -> [2], "3" -> [3]}'],
+    [`chunkBy(${F}, k => k)`, '[[2],[3]]'],
+    [`norm(${F})`, 'sqrt(13)'],
+    [`last(${F})`, '3'],
+  ])('%s', async (expr, expected) => {
+    const ce = new ComputeEngine();
+    expect(run(COUNT + expr, ce)).toBe(expected);
+    expect(ce.expr('n').evaluate().toString()).toBe('3');
+    const later = new ComputeEngine();
+    const result = await executeEpsilAsync(later, COUNT + expr);
+    expect(result.value.toString()).toBe(expected);
+    expect(later.expr('n').evaluate().toString()).toBe('3');
+  });
+
+  test.each([
+    // Two walks of 3 calls. The second one refuses no element.
+    [`dot(${F}, ${F})`, '(Error("incompatible-dimensions", "2 vs 3"), 6)'],
+    [`dot(${F}, [1, 1])`, '(5, 3)'],
+    [`distance(${F}, [2, 3])`, '(0, 3)'],
+    [`sort(${F}, k => -k)`, '([3,2], 3)'],
+    [`sort(${F}, (a, b) => a > b)`, '([3,2], 3)'],
+    [`unique(${F}, (a, b) => a == b)`, '([2,3], 3)'],
+    [`counts(${F})`, '({"2" -> 1, "3" -> 1}, 3)'],
+    [`position(${F}, k => k > 2)`, '([2], 3)'],
+    [`partition(${F}, k => k > 2)`, '([[3],[2]], 3)'],
+    [`startsWith(${F}, [2])`, '(True, 3)'],
+    [`endsWith(${F}, [3])`, '(True, 3)'],
+    [`containsSequence(${F}, [2, 3])`, '(True, 3)'],
+    [`listFrom(rangeOf(${F}, [3]))`, '([2], 3)'],
+    [`count(${F}, 1)`, '(0, 3)'],
+    [`reshape(${F}, (2, 1))`, '([[2],[3]], 3)'],
+    [`shape(filter([[1, 2], [3, 4]], k => t(k) > 1))`, '((1, 2), 2)'],
+    [`PointX(filter([(1, 2), (3, 4)], p => t(p) > 1))`, '([3], 2)'],
+    [`PointZ(filter([(1, 2, 3), (4, 5, 6)], p => t(p) > 1))`, '([6], 2)'],
+    [`PointZ(${F})`, '(NaN, 3)'],
+    [`contains(${F}, 3)`, '(True, 3)'],
+    [`contains(${F}, 1)`, '(False, 3)'],
+    ['contains(filter(setFrom([1, 2, 3]), k => t(k) > 1), 3)', '(True, 3)'],
+    [`3 in ${F}`, '(True, 3)'],
+    [`3 not in ${F}`, '(False, 3)'],
+    ['3 in filter(setFrom([1, 2, 3]), k => t(k) > 1)', '(True, 3)'],
+    // The value that is searched has no value, and the list has no element.
+    ['count(filter(1..3, k => t(k) > 3), if c { 2 })', '(0, 3)'],
+    // The walk stops at the element that is read.
+    [`PointX(${F})`, '(2, 2)'],
+    [`first(${F})`, '(2, 2)'],
+    [`first(${F}, 7)`, '(2, 2)'],
+    [`second(${F})`, '(3, 3)'],
+    [`third(${F})`, '(NaN, 3)'],
+    [`last(${F}, 7)`, '(3, 3)'],
+    // No element.
+    ['sort(filter(1..3, k => t(k) > 3))', '([], 3)'],
+    ['norm(filter(1..3, k => t(k) > 3))', '(0, 3)'],
+    ['first(filter(1..3, k => t(k) > 3))', '(NaN, 3)'],
+    ['last(filter(1..3, k => t(k) > 3), 7)', '(7, 3)'],
+    // The other collections whose length is read by a walk.
+    ['sort(takeWhile(1..3, k => t(k) < 3))', '([1,2], 3)'],
+    [`last(map(k => 10 * k, ${F}))`, '(30, 3)'],
+    // Under `N`.
+    [
+      'N(norm(filter([1/3, 2/3], k => t(k) > 1)))',
+      '(0.666666666666666666667, 2)',
+    ],
+    ['N(sort(filter([1/2, 3/2], k => t(k) > 1)))', '([1.5], 2)'],
+  ])('%s', async (expr, expected) => {
+    expect(await value(`let r = ${expr}\n(r, n)`)).toBe(expected);
+  });
+
+  // An element is drawn from the elements that were counted.
+  test.each(['1..3', 'setFrom([1, 2, 3])'])(
+    'a random element of a filter of %s',
+    (source) => {
+      for (let seed = 1; seed <= 8; seed++)
+        expect(
+          run(`${COUNT}let r = withRandomSeed(${seed}, random(filter(${source}, k => t(k) > 2)))
+(r, n)`)
+        ).toBe('(3, 3)');
+    }
+  );
+
+  test('a list longer than `maxCollectionSize`', () => {
+    const program = (expr: string) => {
+      const ce = new ComputeEngine();
+      ce.maxCollectionSize = 10;
+      return run(`${COUNT}let r = ${expr}\n(r, n)`, ce);
+    };
+    const long = 'filter(1..40, k => t(k) > 1)';
+    expect(program(`last(${long})`)).toBe('(40, 40)');
+    expect(program(`shape(${long})`)).toBe('((39), 40)');
+    expect(program(`length(sort(${long}))`)).toBe('(39, 40)');
+  });
+
+  test('the elements of a filter, in a random order', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const drawn = (expr: string) =>
+        run(`${COUNT}let r = withRandomSeed(${seed}, ${expr})\n(sort(r), n)`);
+      expect(drawn(`randomShuffle(${F})`)).toBe('([2,3], 3)');
+      expect(drawn(`randomSample(${F}, 2)`)).toBe('([2,3], 3)');
+    }
+  });
+
+  test('an element after a condition that is not decided', () => {
+    const U = 'filter([1, x], k => do { t(k); k > 0 })';
+    expect(run(`${COUNT}first(${U})`)).toBe('1');
+    expect(run(`${COUNT}contains(${U}, 1)`)).toBe('True');
+    expect(run(`${COUNT}1 in ${U}`)).toBe('True');
+    // The condition accepts 1 at its first call only: it is not called again.
+    const once = 'filter([1, x], k => k + t(k) < 3)';
+    for (const test of [`contains(${once}, 1)`, `1 in ${once}`])
+      expect(run(`${COUNT}let r = ${test}\n(r, n)`)).toBe('(True, 2)');
+    // No element of the walk is 7, and `x` could be.
+    const ce = new ComputeEngine();
+    expect(run(`${COUNT}contains(${once}, 7)`, ce)).toMatch(/^Contains\(/);
+    expect(ce.expr('n').evaluate().toString()).toBe('2');
+  });
+
+  test('a membership that a value of `x` can change is not decided', () => {
+    // `x` could be 1 or 2, also after the test is evaluated.
+    const kept = 'filter(setFrom([1, 2, 3]), k => do { t(k); k < 3 })';
+    expect(run(`${COUNT}contains(${kept}, x)`)).toMatch(/^Contains\(/);
+    expect(run(`${COUNT}contains(${kept}, 2)`)).toBe('True');
+    // When `x` is positive, the first element is `x` and not 1.
+    const first = 'take(filter([x, 1], k => do { t(k); k > 0 }), 1)';
+    expect(run(`${COUNT}contains(${first}, 1)`)).toMatch(/^Contains\(/);
+    expect(run(`${COUNT}1 in ${first}`)).not.toMatch(/^(True|False)$/);
+    expect(run(`${COUNT}1 not in ${first}`)).not.toMatch(/^(True|False)$/);
+  });
+
+  // An exact number and the nearest machine number are two values.
+  test('a partial walk is searched as the list is', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 50;
+    const elements = 'filter([14/15, x], k => do { t(k); k > 0 })';
+    expect(
+      run(`${COUNT}contains(${elements}, 0.93333333333333335)`, ce)
+    ).toMatch(/^Contains\(/);
+    expect(run(`contains(${elements}, 14/15)`, ce)).toBe('True');
+  });
+
+  // The condition is not decided for an element: the operator stays
+  // unevaluated, as over a filter with no effect.
+  test.each([
+    ['sort(U)'],
+    ['unique(U)'],
+    ['chunk(U, 1)'],
+    ['tally(U)'],
+    ['ordering(U)'],
+    ['groupBy(U, k => k)'],
+    ['norm(U)'],
+    ['last(U)'],
+    ['first(U)'],
+    ['dot(U, [1, 1])'],
+    ['shape(U)'],
+    ['random(U)'],
+  ])('not decided: %s', async (expr) => {
+    const operator = (p: string) => executeEpsil(new ComputeEngine(), p).value;
+    const impure = operator(
+      COUNT + expr.replace('U', 'filter([x, 1], k => do { t(k); k > 0 })')
+    );
+    const pure = operator(expr.replace('U', 'filter([x, 1], k => k > 0)'));
+    expect(impure.operator).toBe(pure.operator);
+    expect(isFunction(impure) && impure.op1.operator).toBe('Filter');
+  });
+
+  test('a filter that the host assigned', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+    ce.assign(
+      'ys',
+      ce.expr(['Filter', ['Range', 1, 3], keep] as MathJsonExpression)
+    );
+    expect(ce.expr(['Sort', 'ys']).evaluate().toString()).toBe('[2,3]');
+    expect(ce.expr('n').evaluate().toString()).toBe('3');
+  });
+
+  test.each([
+    // A set of points
+    [['Set', ['Tuple', 1, 2], ['Tuple', 3, 4], ['Tuple', 5, 6]], '[3,5]', 3],
+    // A list with no point: the read stops at the first accepted element
+    [['List', "'a'", "'b'", "'c'", "'d'"], '"b"', 2],
+  ] as [MathJsonExpression, string, number][])(
+    'PointX of a filter of %j',
+    (source, value, calls) => {
+      const ce = new ComputeEngine();
+      run(COUNT, ce);
+      const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+      const e = ce.expr([
+        'PointX',
+        ['Filter', source, keep],
+      ] as MathJsonExpression);
+      expect(e.evaluate().toString()).toBe(value);
+      expect(ce.expr('n').evaluate().valueOf()).toBe(calls);
+    }
+  );
+
+  test.each([
+    'reverse(1..3)',
+    'linspace(1, 3, 3)',
+    'filter(1..3, k => t(k) > 0)',
+  ])('a symbol with no value in a filter of %s is not decided', (source) => {
+    const e = executeEpsil(
+      new ComputeEngine(),
+      `${COUNT}contains(filter(${source}, k => t(k) > 0), x)`
+    ).value;
+    expect(e.operator).toBe('Contains');
+  });
+
+  test('a symbol that holds a string is not in a filter of a range', () => {
+    const ce = new ComputeEngine();
+    ce.declare('w', 'string');
+    expect(run(`${COUNT}contains(filter(1..3, k => t(k) > 0), w)`, ce)).toBe(
+      'False'
+    );
+  });
+
+  test('a symbol with no value in a filter of a range is not decided', () => {
+    const ce = new ComputeEngine();
+    const e = executeEpsil(
+      ce,
+      `${COUNT}contains(filter(1..3, k => do { t(k); k > 1 }), x)`
+    ).value;
+    expect(e.operator).toBe('Contains');
+    ce.assign('x', 2);
+    expect(e.evaluate().toString()).toBe('True');
+  });
+
+  test('a view with no known length does not run the condition early', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    ce.declare('m', 'integer');
+    const keep = ['Function', ['Greater', ['t', 'k'], 0], 'k'];
+    const e = ce.expr([
+      'Multiply',
+      ['List', ['List', 1, 2], ['List', 3, 4]],
+      ['Take', ['Filter', ['List', 1, 2], keep], 'm'],
+    ] as MathJsonExpression);
+    const early = e.evaluate();
+    expect(ce.expr('n').evaluate().valueOf()).toBe(0);
+    ce.assign('m', 2);
+    expect(early.evaluate().toString()).toBe('[5,11]');
   });
 });

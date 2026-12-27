@@ -255,6 +255,12 @@ it once into a `let` when that matters. See
 
 ### Asking for a value explicitly
 
+For `evaluateAt`, a formula uses unknown names first. If all its names
+already have values, the point can still replace a variable. For example,
+after running `let c = 5` in another cell, `evaluateAt(c + 1, 3)` gives 4.
+To keep `c` fixed, name the parameter explicitly. Then
+`evaluateAt(t => c + 1, 3)` gives 6.
+
 Some library functions take an expression or a name in a particular
 position. Use `evaluate` to supply a value in that position.
 For example, `replaceAll` matches the target before evaluating the result.
@@ -269,6 +275,15 @@ let k = [h^2, 3h]
 A parameter follows the same rule as a variable. In a function with
 parameter `e`, write `replaceAll(evaluate(e), Rule(x, 3))` to match inside
 the argument. A bare `e` matches the name itself.
+
+A wildcard carries the free names of the part it matched. In the
+following rule, the parameter of `map` supplies 1. The `t` matched by
+`_x` stays free.
+
+```epsil
+replaceAll(sin(t), Rule(sin(_x), map(t => t + _x, [1])))
+// ➔ [t + 1]
+```
 
 For structural replacement, hold the target. The rule can match inside
 the wrapper, which keeps the result unevaluated.
@@ -617,6 +632,29 @@ function bump(x) scope { c = c + 1; c }
 let kept = filter(1..3, k => bump(k) > 1) + 1
 (kept, c)
 // ➔ ([3, 4], 3)
+```
+
+A function that needs the length and the elements of such a list, such as `sort`,
+`unique`, `groupBy`, `last` or `norm`, reads both from one computation of the
+elements:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let kept = sort(filter(1..3, k => bump(k) > 1))
+(kept, c)
+// ➔ ([2, 3], 3)
+```
+
+An operand that reads its elements from the call of a function (`map(f, g())`,
+`1..g()`) calls that function once, before its length is read:
+
+```epsil
+let c = 0
+function next() scope { c = c + 1; c }
+let r = (1..next() + 1) + 1
+(r, c)
+// ➔ ([2, 3], 1)
 ```
 
 Each element of a comprehension is a computation of its own, also when it
@@ -1045,15 +1083,21 @@ program*, `RuntimeError` is a failure *produced by running it*.
 `print` writes its operands to the host console — the terminal for the
 command-line tools, the developer console in a browser — separated by
 spaces and followed by a newline. Strings print their content, without the
-quotes; every other value prints its ordinary textual form, with the booleans
-and the absence markers written `true`, `false`, `nothing` and `missing`. It
-evaluates to `nothing`:
+quotes. Booleans and absence markers appear as `true`, `false`, `nothing` and
+`missing`. The result of `print` is `nothing`.
 
 ```epsil
 let x = 6
 print("x is", x * 7)
 // prints: x is 42
 ```
+
+For each list, `print` shows up to 100 elements in order and adds `...` if
+there are more. This includes ranges and lists inside other values.
+`print([1..2, 1..3])` writes `[[1,2],[1,2,3]]`. A range and the list made
+from it with `listFrom` print alike. The limit applies to display only.
+For example, a callback that updates a counter for all 110 elements still
+runs 110 times. To use the whole list, return it as the program's value.
 
 `input` reads one line of text and evaluates to it as a string, without the
 trailing newline. An optional operand is a prompt, displayed before
@@ -1158,13 +1202,15 @@ runs an Epsil program, and it stays removed for everything that engine
 evaluates afterwards, so that a lazy collection the program returns can be
 read in full.
 
-The printed value of a lazy collection shows only its first elements, and that
-reading keeps a bound: it stops after 1024 elements in a row that a `filter`
+The command line previews a lazy result separately from `print`. Both
+previews keep a bound on a search through an infinite source. The search stops after 1024 elements in a row that a `filter`
 of an infinite collection rejects or that a set made from one drops as
 duplicates. A collection whose first elements it does not find prints as
 written. The value of `filter(1..oo, x => x < 5)` has 4 elements, and the
 reading looks for a fifth one, so it prints as `Filter(1..oo, (x) => x < 5)`;
-`filter(1..oo, x => x < 7)` prints as `[1,2,3,4,5,...]`.
+`filter(1..oo, x => x < 7)` as a final value shows `[1,2,3,4,5,...]`.
+An explicit `print(filter(1..oo, x => x < 7))` seeks a seventh element
+and shows the call when it reaches the search bound.
 
 The reading of a collection that is known to be finite, such as a
 `take(…, n)`, has no bound, and neither has a loop:

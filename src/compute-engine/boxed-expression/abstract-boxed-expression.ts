@@ -339,6 +339,16 @@ export const DISPLAY_MATERIALIZATION: readonly [number, number] = Object.freeze(
   [5, 5] as const
 );
 
+/** Console output uses a prefix, independently of evaluation thresholds. */
+export const PRINT_LIMIT = 100;
+export const PRINT_MATERIALIZATION: readonly [number, number] = Object.freeze(
+  [PRINT_LIMIT, 0] as const
+);
+
+export function isDisplayMaterialization(option: unknown): boolean {
+  return option === DISPLAY_MATERIALIZATION || option === PRINT_MATERIALIZATION;
+}
+
 /**
  * The textual form of `expr`, the text of `toString()`, written by
  * `toAsciiMath` with `options`. A lazy collection shows the preview of
@@ -348,7 +358,8 @@ export const DISPLAY_MATERIALIZATION: readonly [number, number] = Object.freeze(
  */
 export function textualForm(
   expr: Expression,
-  options?: Partial<AsciiMathOptions>
+  options?: Partial<AsciiMathOptions>,
+  printing = false
 ): string {
   try {
     // If this is a lazy collection, we need to force evaluation.
@@ -356,13 +367,27 @@ export function textualForm(
     // not depend on what the name currently holds (Tycho item 100).
     if (expr.isLazyCollection && !isSymbol(expr)) {
       const materialized = expr.evaluate({
-        materialization: DISPLAY_MATERIALIZATION,
+        materialization: printing ? PRINT_MATERIALIZATION : DISPLAY_MATERIALIZATION,
       });
-      if (!materialized.isLazyCollection)
-        return toAsciiMath(materialized, options);
+      if (!materialized.isLazyCollection) expr = materialized;
     }
 
-    return toAsciiMath(expr, options);
+    if (!printing || expr.isLazyCollection) return toAsciiMath(expr, options);
+
+    // Evaluation already attempted to list nested views under one shared
+    // budget. Never restart a deferred walk here. A range is a value that
+    // the listing deliberately preserves, so it still needs its prefix.
+    const item = (x: Expression) =>
+      x.isLazyCollection && !isFunction(x, 'Range')
+        ? toAsciiMath(x, options)
+        : textualForm(x, options, true);
+    if (isFunction(expr, 'List') && expr.nops > PRINT_LIMIT) {
+      const shown: string[] = [];
+      for (let i = 0; i < PRINT_LIMIT; i++)
+        shown.push(item(expr._numericStore ? expr.at(i + 1)! : expr.ops[i]));
+      return '[' + shown.join(',') + ',...]';
+    }
+    return toAsciiMath(expr, options, 0, item);
   } catch (e) {
     // Because `toString()` can be called by the debugger, we want to
     // be extra robust.

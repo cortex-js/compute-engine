@@ -141,6 +141,39 @@ export function mapsOperand(
   );
 }
 
+/** The entries of the value of `e`, when a mapped operand of `e` is a written
+ * list: `1·Max(p)` and `2·Max(p)` for `[1, 2]·Max(p)`. `undefined` when `e` has
+ * no such list, or has two of different lengths. */
+function mappedEntries(
+  ce: ComputeEngine,
+  e: Expression
+): Expression[] | undefined {
+  let count: number | undefined;
+  let sameLength = true;
+  const find = (x: Expression): void => {
+    if (!isFunction(x)) return;
+    if (x.operator === 'List') {
+      count ??= x.nops;
+      if (x.nops !== count) sameLength = false;
+      return;
+    }
+    x.ops.forEach((op, i) => {
+      if (mapsOperand(x, i)) find(op);
+    });
+  };
+  find(e);
+  if (count === undefined || !sameLength) return undefined;
+  const entry = (x: Expression, k: number): Expression => {
+    if (!isFunction(x)) return x;
+    if (x.operator === 'List') return x.ops[k];
+    const ops = x.ops.map((op, i) => (mapsOperand(x, i) ? entry(op, k) : op));
+    return ops.every((op, i) => op === x.ops[i])
+      ? x
+      : rebuildWithBinding(ce, x, ops);
+  };
+  return Array.from({ length: count }, (_, k) => entry(e, k));
+}
+
 /** The names shadowed in the operands of `e`.
  *
  * The scope of the block that is the body of a function literal holds each
@@ -255,6 +288,65 @@ export function readsParameterList(
   return visit(formula, NO_NAMES, false) && reads;
 }
 
+/** The operators that do not read a list as a whole: those that hold a formula and
+ * name its variable in another operand, and those that write their operands as
+ * elements. */
+const FORMULA_OPERATORS = new Set([
+  'List',
+  'Tuple',
+  'Function',
+  'Limits',
+  'D',
+  'Series',
+  'Integrate',
+  'Limit',
+  'Block',
+  'JacobianMatrix',
+]);
+
+/** True when a library operator of `formula` reads a whole list at a variable of
+ * `names`: `Mean(t)`, `Norm(t)`, `t[1]`, `Max(t^2)`. The value of the formula at
+ * the list is then not the list of its values at the elements. A function with no
+ * definition, or of the program, is not known to read a whole list. */
+export function readsListWhole(
+  formula: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  if (!isFunction(formula)) return false;
+  // `t |> mean` reads as `mean(t)`.
+  if (isFunction(formula, 'Pipe') && isLibraryOperator(formula)) {
+    let input = formula.op1;
+    for (const stage of formula.ops.slice(1)) {
+      if (!isSymbol(stage)) break;
+      input = formula.engine.function(stage.symbol, [input]);
+      if (readsListWhole(input, names)) return true;
+    }
+  }
+  const isKnown =
+    isLibraryOperator(formula) &&
+    !FORMULA_OPERATORS.has(formula.operator) &&
+    formula.operator !== 'Apply' &&
+    formula.operator !== 'Pipe' &&
+    formula.operator !== 'Derivative';
+  return formula.ops.some(
+    (op, i) =>
+      (isKnown &&
+        !mapsOperand(formula, i) &&
+        // An index selects an element: `[4, 5, 6][t]`.
+        !(formula.operator === 'At' && i > 0) &&
+        op.symbols.some((name) => names.has(name))) ||
+      readsListWhole(op, names)
+  );
+}
+
+/** True when the value of `e` is a list or a tuple that `e` writes. The list in
+ * `[1, 2][i]` is not such a list: `At` reads it whole. */
+export function writesList(e: Expression): boolean {
+  if (!isFunction(e)) return false;
+  if (e.operator === 'List' || e.operator === 'Tuple') return true;
+  return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op));
+}
+
 /** The elements of `e`, a written list of values or another written collection
  * that has no free name, such as `Range(1, 3)`. */
 function writtenElements(e: Expression): ReadonlyArray<Expression> | undefined {
@@ -277,7 +369,9 @@ export type SplitFormula = {
  * Split `formula` when it maps over a list that is too long to be written out
  * (`isLongList()`): `1/(x - (1..20000))^2` is `1/(x - k)^2` for each `k` of
  * `1..20000`. `points` are the values of the points or the bounds of the
- * operator: a list in them is paired with the lists of the formula.
+ * operator: a list in them is paired with the lists of the formula. With
+ * `splitAtPoints`, a formula that maps over no long list is split too when a
+ * point is a list.
  *
  * The lists are those that the formula writes, those of the parameters of the
  * running call, and those that `constantList` gives for a symbol. The names
@@ -293,7 +387,8 @@ export function splitLongLists(
   formula: Expression,
   points: ReadonlyArray<Expression>,
   variables: ReadonlySet<string>,
-  constantList: (s: Expression & { symbol: string }) => Expression | undefined
+  constantList: (s: Expression & { symbol: string }) => Expression | undefined,
+  splitAtPoints = false
 ): (SplitFormula & { points: ReadonlyArray<Expression> }) | null | undefined {
   const isList = (e: Expression | undefined): e is Expression =>
     e !== undefined &&
@@ -455,9 +550,12 @@ export function splitLongLists(
   };
 
   const element = visit(formula, variables);
-  if (!holdsLongList) return undefined;
+  if (!holdsLongList && !(splitAtPoints && points.some(isList)))
+    return undefined;
   if (cannotSplit) return null;
   const pointElements = points.map((p) => (isList(p) ? nameOf(p) : p));
+  // The list of a point can hold a variable: `y·(1..20000)`.
+  if (cannotSplit) return null;
   const count = lists[0].list.count;
   if (lists.some(({ list }) => list.count !== count)) return undefined;
   return { element, lists, points: pointElements };
@@ -502,12 +600,19 @@ function pointsOf(e: Expression & FunctionInterface): readonly Expression[] {
  * written list holds a variable of a nested operator: `[t, 2t]` is the value of
  * the formula at one point, not a list of coefficients, and the limit of it at a
  * list of points is a matrix.
+ *
+ * `listVariables` are the variables of `call` that hold a list in the running
+ * call: the formula reads that list too. With `t` and `b` at `[1, 2]` and `[3, 4]`,
+ * `D(∫₀ᵇ t²·s ds, t)` is `[9, 32]`.
+ * `nestedPoints` records the points supplied by variables of nested
+ * operators and gives the length of the first new list, if any.
  */
 export function nestedListLength(
   ce: ComputeEngine,
-  call: Expression & FunctionInterface
+  call: Expression & FunctionInterface,
+  listVariables: ReadonlySet<string>,
+  nestedPoints: (node: Expression) => number | undefined
 ): number | undefined {
-  if (!call.op1.has(['Limit', 'Series', 'Integrate'])) return undefined;
   let count: number | undefined;
   let reads = false;
   const own = shadowedIn(call, NO_NAMES);
@@ -520,7 +625,10 @@ export function nestedListLength(
     maps: boolean
   ): boolean => {
     if (isSymbol(e)) {
-      if (shadowed.has(e.symbol)) return true;
+      if (shadowed.has(e.symbol)) {
+        if (!atPoint && listVariables.has(e.symbol)) reads = true;
+        return true;
+      }
       const value = parameterValue(ce, e);
       const elements =
         value === undefined ? globalListElements(ce, e) : listElements(value);
@@ -535,6 +643,17 @@ export function nestedListLength(
     if (visited.has(e)) return true;
     visited.add(e);
     const inner = shadowedIn(e, shadowed);
+    if (
+      e !== call &&
+      maps &&
+      !written &&
+      !atPoint &&
+      (e.operator === 'D' || e.operator === 'Integrate') &&
+      isLibraryOperator(e)
+    ) {
+      const length = nestedPoints(e);
+      count ??= length;
+    }
     const points = e === call ? [] : pointsOf(e);
     for (const point of points) {
       if (!maps || count !== undefined || !isTransitivelyPure(point)) continue;
@@ -829,6 +948,18 @@ export function withParameterLists(
     if (own === undefined) return value;
     // With `each`, the list can also be the value of a formula that is a list.
     if (rows || options.each) return undefined;
+    // The element `[1, 2]·p[1]` of a closed form is a row. Its entries are
+    // computed one by one, as those of `[1·p[1], 2·p[1]]` are.
+    const entries = mappedEntries(ce, element);
+    if (entries !== undefined) {
+      const values: Expression[] = [];
+      for (const entry of entries) {
+        const v = valueOf(entry, undefined, i);
+        if (v === undefined) return undefined;
+        values.push(v);
+      }
+      return ce.function('List', values);
+    }
     if (own.length === count) return own[i];
     mismatch = own.length;
     return value;

@@ -646,8 +646,9 @@ What the decision does NOT change:
   such an input before the run. An input
   declared with a `missing` arm (`L: list<real> | missing`) is not left out
   when the caller passes `undefined` for it: it holds the absent value,
-  which `IsMissing` and `Coalesce` discharge. The interpreter rule for a
-  `Loop` over such an input (it runs zero times today) is ROADMAP CE-660.
+  which `IsMissing` and `Coalesce` discharge. In the interpreter, a `Loop`
+  or `ParallelLoop` over an unassigned collection symbol gives
+  `unresolved-loop-domain`. An explicit `Missing` runs zero iterations.
 - **A `partial` operand** on `interval-js` (undefined over part of the cell
   only) gives at most `'maybe'`: where it is undefined the comparison is
   false, so it cannot hold over the whole cell. Before 2026-10-20 the

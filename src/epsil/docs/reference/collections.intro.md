@@ -456,8 +456,10 @@ The end is searched up to a limit (see
 [the materialization cap](#the-materialization-cap)). When the predicate holds
 for every element up to it, the call stays unevaluated.
 
-When a lazy collection is printed, only its first elements are computed. An
-ellipsis shows that more elements follow:
+The console operation `print` shows up to 100 elements per list, including
+ranges and nested lists. An ellipsis means more elements follow. When a
+program returns an infinite collection, the command line shows a shorter
+preview of its first elements.
 
 ```epsil
 map(x => x^2, 1..oo)

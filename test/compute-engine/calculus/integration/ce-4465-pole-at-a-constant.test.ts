@@ -10,6 +10,33 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const run = (source: string) => executeEpsil(new ComputeEngine(), source).value;
 
+describe('A pole inside a definite integral', () => {
+  test.each([
+    ['1/(x - 1)^2', 0, 5, '+oo'],
+    ['1/x', 1, -1, 'NaN'],
+  ] as const)('CE-5315: an unknown bound passed to %s', (body, lo, hi, answer) => {
+    const f = `f(b) = Integrate(${body}, Limits(x, ${lo}, b))\n`;
+    const result = run(f + 'f(c)');
+    expect(result.operator).toBe('Integrate');
+    expect(result.subs({ c: hi }).evaluate().toString()).toBe(answer);
+    expect(run(f + `f(${hi})`).toString()).toBe(answer);
+  });
+
+  test.each([
+    [2, 4, '+oo'],
+    [2, 6, '+oo'],
+    [3, 3, 'NaN'],
+    [-2, 4, '-oo'],
+  ] as const)('CE-5317: denominator %s times a power of order %s', (c, n, answer) => {
+    const value = run(`Integrate(1/(${c}*(y-1)^${n}), Limits(y,0,2))`);
+    expect(value.toString()).toBe(answer);
+  });
+
+  test('CE-5317: the repeated root lies outside the interval', () => {
+    expect(run('Integrate(1/(2*(y-1)^4), Limits(y,2,3))').toString()).toBe('7/48');
+  });
+});
+
 const POLES: [value: string, integral: string, expected: string][] = [
   // The witnesses of CE-4465, as written.
   ['7/2', 'Integrate(1/(x - c)^2, Limits(x, 3, 5))', '+oo'],
@@ -362,6 +389,228 @@ describe('CE-4465: A POLE WHOSE POSITION IS A CONSTANT OF THE PROGRAM', () => {
     ] as any);
     expect(e.evaluate().N().re).toBeCloseTo(2 * (1 / 6 - 1 / 11), 12);
     ce.popScope();
+  });
+});
+
+/**
+ * A bound that is a list: each element has an integral of its own, which checks
+ * its own poles.
+ */
+describe('CE-4975: A LIST OF BOUNDS WITH A POLE BEFORE SOME OF THEM', () => {
+  const integral = (bounds: string) => `Integrate(1/(x - 1)^2, ${bounds})`;
+
+  test.each([
+    // The witnesses, as written.
+    ['Integrate(1/(x - 1)^2, Limits(x, 0, [1/2, 5]))', '[1,+oo]'],
+    ['Integrate(1/(x - 1)^2, Limits(x, 0, 1..10001))[5]', '+oo'],
+    // Lists on each side of the lengths where the list becomes a lazy one.
+    [integral('Limits(x, 0, 1..4)'), '[+oo,+oo,+oo,+oo]'],
+    [`${integral('Limits(x, 0, 1..101)')}[5]`, '+oo'],
+    [`${integral('Limits(x, 0, (1..200)/400)')}[100]`, '1/3'],
+    // A pole at a bound, reversed bounds, two lists, an infinite bound.
+    [integral('Limits(x, 0, [1, 1/2])'), '[+oo,1]'],
+    [integral('Limits(x, [1/2, 5], 0)'), '[-1,-oo]'],
+    [integral('Limits(x, [0, 2], [1/2, 5])'), '[1,3/4]'],
+    [integral('Limits(x, 0, [1/2, +oo])'), '[1,+oo]'],
+    [integral('Limits(x, 0, [])'), '[]'],
+    // A pole where the function changes sign, and a removable singularity.
+    ['Integrate(1/(x - 1), Limits(x, 0, [1/2, 5]))', '[ln(1/2),NaN]'],
+    ['Integrate(Ln(x), Limits(x, 0, [1, 2]))', '[-1,-2 + 2ln(2)]'],
+    // The witnesses of CE-4921.
+    ['Integrate(Ln(2*x), Limits(x, 0, [1, 2]))', '[-1 + ln(2),-2 + 4ln(2)]'],
+    ['Integrate(1/x^2, Limits(x, -1, [1, 2]))', '[+oo,+oo]'],
+    ['Integrate(1/x, Limits(x, [-1, 1], 2))', '[NaN,ln(2)]'],
+    // A matrix, and several limits.
+    [integral('Limits(x, 0, [[1/2, 5], [3, 1/4]])'), '[[1,+oo],[+oo,1/3]]'],
+    [integral('Limits(x, 0, [1/2, 5]), Limits(y, 0, [1, 2])'), '[1,+oo]'],
+    [integral('Limits(y, 0, 1), Limits(x, 0, [1/2, 5])'), '[1,+oo]'],
+    [`${integral('Limits(y, 0, 1), Limits(x, 0, 1..10001)')}[5]`, '+oo'],
+    // The pole is in a bound of the inner integral.
+    [
+      'Integrate(1, Limits(x, 0, [1/2, 5]), Limits(y, 0, 1/(x - 1)^2))',
+      '[1,+oo]',
+    ],
+    // A lower bound that is infinite.
+    ['Integrate(x*Exp(x), Limits(x, -oo, [0, 1]))', '[-1,0]'],
+    [
+      'Integrate(x^n, Limits(x, 1, [2, 3]))',
+      '[If(n != -1, -1 / (n + 1) + 2^(n + 1) / (n + 1)),If(n != -1, -1 / (n + 1) + 3^(n + 1) / (n + 1))]',
+    ],
+    // The bound is a name, and the variable has a value in the program.
+    [`let b = [1/2, 5]\n${integral('Limits(x, 0, b)')}`, '[1,+oo]'],
+    [`let x = 7\n${integral('Limits(x, 0, 1..10001)')}[5]`, '+oo'],
+    // The list is an argument of a function.
+    [`f(b) = ${integral('Limits(x, 0, b)')}\nf([1/2, 5])`, '[1,+oo]'],
+    [`f(b) = ${integral('Limits(x, 0, b)')}\nf(1..10001)[5]`, '+oo'],
+    [
+      'f(b, p) = Integrate(p/(x - 1)^2, Limits(x, 0, b))\nf([1/2, 5], [1, -2])',
+      '[1,-oo]',
+    ],
+    // The type of the bound does not say that it is a list.
+    [`f(b) = ${integral('Limits(x, 0, 2b)')}\nf([1/4, 5])`, '[1,+oo]'],
+    [`f(b) = ${integral('Limits(x, 0, b + 1)')}\nf([-1/2, 5])`, '[1,+oo]'],
+    [`f(b) = ${integral('Limits(x, 0, 2b)')}\nf(1..101)[5]`, '+oo'],
+    [`f(b) = ${integral('Limits(x, 0, 2b)')}\nf(1..10001)[5]`, '+oo'],
+    [`(b => ${integral('Limits(x, 0, 2b)')})([1/4, 5])`, '[1,+oo]'],
+    [
+      `g(b) = 2b\nf(b) = ${integral('Limits(x, 0, g(b))')}\nf([1/4, 5])`,
+      '[1,+oo]',
+    ],
+    [
+      `function f(b) {\n  const d = 2b\n  ${integral('Limits(x, 0, d + 0)')}\n}\nf([1/4, 5])`,
+      '[1,+oo]',
+    ],
+    // One bound that is not known, also as an argument.
+    [
+      `f(b) = ${integral('Limits(x, 0, b)')}\nf([c, 5])`,
+      '[int_(0)^(c)((x - 1)^(-2) dx),+oo]',
+    ],
+    [integral('Limits(x, 0, [b, 5])'), '[int_(0)^(b)((x - 1)^(-2) dx),+oo]'],
+    [
+      integral('Limits(x, 0, [1, 2]), Limits(y, 0, [1, 2, 3])'),
+      'Error("incompatible-dimensions", "3 vs 2")',
+    ],
+    [
+      integral('Limits(x, 1..10001, 2..10003)'),
+      'Error("incompatible-dimensions", "10001 vs 10002")',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source).toString()).toBe(expected);
+  });
+
+  test('the numeric value of the integral at a long range', () => {
+    expect(run(`N(${integral('Limits(x, 0, 1..10001)')})[5]`).toString()).toBe(
+      '+oo'
+    );
+    expect(run('N(Integrate(x^2, Limits(x, 0, 1..10001)))[5]').re).toBeCloseTo(
+      125 / 3,
+      10
+    );
+  });
+
+  test('an integrand with no pole keeps one closed form for the list', () => {
+    expect(run('Integrate(x^2, Limits(x, 0, [1, 2]))').toString()).toBe(
+      '[1/3,8/3]'
+    );
+    // Not an integral for each element of the range.
+    const e = run('Integrate(x^2, Limits(x, 0, 1..10001))');
+    expect(e.has('Integrate')).toBe(false);
+    expect(run('Integrate(x^2, Limits(x, 0, 1..10001))[5]').toString()).toBe(
+      '125/3'
+    );
+  });
+
+  test('an integral with no closed form is a list of integrals', () => {
+    const open = 'Integrate(Sqrt(x^2 + 1)/x, Limits(x, 1, ';
+    for (const bounds of ['[2, 3]', '2..200']) {
+      const value = run(`${open}${bounds}))`);
+      expect(value.isIndexedCollection).toBe(true);
+      expect(value.at(2)!.evaluate().toString()).toBe(
+        run(`${open}3))`).toString()
+      );
+    }
+    // An interval that has a value without a closed form, first or last.
+    const e = 'Integrate(Cos(x)/(x^2 + 1), Limits(x, 0, [1, +oo]))';
+    expect(run(`${e}[2]`).toString()).toBe('pi / (2e)');
+    expect(run(`${e.replace('1, +oo', '+oo, 1')}[1]`).toString()).toBe(
+      'pi / (2e)'
+    );
+    expect(
+      run('Integrate(Sqrt(x^2 + 1)/x, Limits(x, 1, [2, 1]))[2]').toString()
+    ).toBe('0');
+  });
+
+  test('a symmetric interval has a value at each position of the list', () => {
+    for (const [bounds, k] of [
+      ['[0, 1]', 2],
+      ['[1, 0]', 1],
+    ])
+      expect(
+        run(
+          `Integrate(Sin(x)/(1 + x^2), Limits(x, -1, ${bounds}))[${k}]`
+        ).toString()
+      ).toBe('0');
+  });
+
+  test('the effect of a bound runs once', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('draw', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.box(['Rational', 1, 2]);
+      },
+    });
+    for (const body of [
+      ['Power', 'x', 2],
+      ['Power', ['Subtract', 'x', 1], -2],
+    ])
+      for (const bound of [
+        ['List', ['draw'], 5],
+        ['Multiply', ['draw'], ['Range', 1, 200]],
+      ]) {
+        calls = 0;
+        const e = ['Integrate', body, ['Limits', 'x', 0, bound]] as any;
+        expect(ce.box(e).evaluate().operator).not.toBe('Integrate');
+        expect(calls).toBe(1);
+      }
+    // An integral that stays in the list holds the value of the bound.
+    const open = [
+      'Divide',
+      ['Sqrt', ['Add', ['Square', 'x'], 1]],
+      ['Add', 'x', 1],
+    ];
+    for (const bound of [
+      ['List', ['draw'], 5],
+      ['Multiply', ['draw'], ['Range', 1, 200]],
+    ]) {
+      calls = 0;
+      const e = ['Integrate', open, ['Limits', 'x', 0, bound]] as any;
+      const value = ce.box(e).evaluate();
+      expect(value.isIndexedCollection).toBe(true);
+      expect(value.has('Integrate')).toBe(true);
+      expect(value.has('draw')).toBe(false);
+      expect(calls).toBe(1);
+    }
+    // Lists of different lengths.
+    calls = 0;
+    const pole = ['Power', ['Subtract', 'x', 1], -2];
+    const lower = ['Multiply', ['draw'], ['Range', 1, 101]];
+    const limits = ['Limits', 'x', lower, ['Range', 1, 102]];
+    expect(ce.box(['Integrate', pole, limits] as any).evaluate().operator).toBe(
+      'Error'
+    );
+    expect(calls).toBe(1);
+  });
+
+  test('one element of the value does not compute the other bounds', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('bound', {
+      signature: '(number) -> number',
+      evaluate: ([k]) => {
+        calls += 1;
+        return k;
+      },
+    });
+    const list = ['Map', ['Function', ['bound', 'k'], 'k'], ['Range', 1, 5000]];
+    const pole = ['Power', ['Subtract', 'x', 1], -2];
+    const e = ce.box(['Integrate', pole, ['Limits', 'x', 0, list]] as any);
+    expect(
+      ce
+        .box(['At', e, 5] as any)
+        .evaluate()
+        .toString()
+    ).toBe('+oo');
+    expect(calls).toBeLessThan(100);
+    // Nor does the error for lists of different lengths.
+    calls = 0;
+    const limits = ['Limits', 'x', list, ['Range', 1, 5001]];
+    const error = ce.box(['Integrate', pole, limits] as any).evaluate();
+    expect(error.operator).toBe('Error');
+    expect(calls).toBeLessThan(100);
   });
 });
 

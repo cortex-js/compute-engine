@@ -17,6 +17,12 @@ that have more to say than their message already does; they are the same text
 `epsil doc <code>` prints. In Visual Studio Code, clicking a
 diagnostic's code opens its section on this page.
 
+## `unresolved-loop-domain`
+
+The collection of a `for` loop cannot be computed.
+
+For example, `for i in 1..n { print(i) }` needs a value for `n`. Give the bound a value before the loop. If a function supplies the collection, check that the call gives a collection for these arguments. An empty collection is valid and runs the body zero times.
+
 ## `spread-tuple`
 
 A spread (`...x`) in a list literal or in `set(…)` was given a tuple. Tuples are units — a point, a pair — so they do not splice into a surrounding collection; the spread would silently do nothing, which is why it is rejected instead.

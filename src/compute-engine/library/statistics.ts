@@ -54,6 +54,7 @@ import { failedCellError } from '../boxed-expression/error-value.js';
 import {
   isFiniteWhenCounted,
   isWalkableWhenCounted,
+  operandOfOneWalk,
   canEnumerateFiniteSource,
   groundEnumerationOperand,
   typeCouldBeCollection,
@@ -2236,6 +2237,10 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: ([xs, kOp], { engine: ce }) => {
         if (!xs.isIndexedCollection) return undefined;
+        // The count and the elements drawn are read from one walk.
+        const source = operandOfOneWalk(xs);
+        if (source === undefined) return undefined;
+        xs = source;
         const n = smallCount(xs);
         if (n === undefined) return undefined;
         if (!Number.isFinite(n))

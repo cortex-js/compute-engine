@@ -8,6 +8,9 @@ import { resolveTypeAlias } from '../../common/type/utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { withCallableBinding } from './binders.js';
 import {
+  isCollectionWithoutElements,
+  isMatrixProductOfValues,
+  mayHoldListElements,
   mayBeRowOfNumbers,
   mayHoldList,
   mayHoldNumber,
@@ -159,7 +162,9 @@ export function rankWaitsForSymbol(x: Expression): boolean {
 /**
  * Whether the `List` literal `x` has a row, at any depth, that is a list by
  * its type and has no value yet: `[v, v]` with `v` declared `list<number>`, or
- * with the value of `v` hidden by `simplify()`.
+ * with the value of `v` hidden by `simplify()`. `Take(v, 2)` is such a row too:
+ * its length is known, and its elements are not
+ * (`isCollectionWithoutElements()`).
  *
  * Such a list is a matrix when its rows have one length. Its product with a
  * vector or a matrix is then the matrix product, and not the product of each
@@ -184,9 +189,46 @@ export function hasRowsWithoutValue(x: Expression): boolean {
     (row) =>
       !isFunction(row, 'List') &&
       !mayHoldNumber(row.type.type) &&
-      (isSymbol(row) || row.isFiniteCollection === undefined)
+      (isSymbol(row) ||
+        row.isFiniteCollection === undefined ||
+        isCollectionWithoutElements(row))
   );
   return (waits && mayBeRegular(x.ops)) || x.ops.some(hasRowsWithoutValue);
+}
+
+/**
+ * Whether the product of the factors `xs` is a product of tensors
+ * (`isMatrixProductOfValues()`) that cannot be computed yet, because the
+ * elements of a factor, or of a row of a factor, cannot be read: `M * Take(v, 2)`
+ * or `M * Range(1, n)`, with `v` and `n` that have no value here. The broadcast
+ * would pair the rows of `M` with the elements of `v`, also once `v` has a
+ * value, so such a product stays as written.
+ *
+ * So does the product of a vector and `Take(u, 2)` with `u: list`: it is a matrix
+ * product when the elements of `u` are rows. The elements of two collections
+ * that are not lists are paired.
+ */
+export function isMatrixProductWithoutElements(
+  xs: ReadonlyArray<Expression>
+): boolean {
+  // A product of numbers is the usual case, and has no such factor.
+  let collections = 0;
+  for (const x of xs) if (x.isIndexedCollection === true) collections += 1;
+  if (collections < 2) return false;
+  const values = xs.map((x) => (isSymbol(x) ? (x.value ?? x) : x));
+  // The types are read first: `isCollectionWithoutElements()` can evaluate an
+  // element.
+  if (isMatrixProductOfValues(values))
+    return values.some(
+      (x) => isCollectionWithoutElements(x) || hasRowsWithoutValue(x)
+    );
+  return values.some(
+    (x) =>
+      !isFunction(x, 'List') &&
+      x.isIndexedCollection === true &&
+      mayHoldListElements(x) &&
+      isCollectionWithoutElements(x)
+  );
 }
 
 /** Whether the `List` literal `x` is a matrix or not according to the value of

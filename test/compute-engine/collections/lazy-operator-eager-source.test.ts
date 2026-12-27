@@ -21,8 +21,13 @@
 
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import {
+  executeEpsil,
+  executeEpsilAsync,
+} from '../../../src/epsil/execute-epsil';
 
+import { compile } from '../../../src/compile';
+import { expectTypeBetween } from '../../utils';
 const SRC = ['At', 't', 1];
 
 function engine(): ComputeEngine {
@@ -896,6 +901,29 @@ describe('A SLICE IN A FUNCTION BODY READS THE CURRENT ARGUMENT', () => {
 });
 
 describe('CE-4177: A NUMERIC REQUEST READS THE EXACT ELEMENTS OF THE SOURCE', () => {
+  test('CE-5195: the minimum and its search read the same floats through a view', async () => {
+    const ce = new ComputeEngine();
+    const cell = (k: number) =>
+      ['Square', ['Subtract', 'y', ['Divide',
+        ['Add', k, ['Mod', ['Multiply', 10000, ['Sin', k]], 1]], 4]]] as const;
+    ce.box([
+      'DefineFunction', 'd',
+      ['Function', ['List', ...[2, 3, 5, 6].map(cell)], 'y'],
+    ]).evaluate();
+    const d = ce.box(['d', -0.8]);
+    const f = ce.box(['Function', ['Which', ['Equal', 'w', ['Min', d]], 1, 'True', 0], 'w']);
+    for (const source of [
+      d,
+      ce.box(['Take', d, 3]),
+      ce.box(['Map', ['Function', 'q', 'q'], d]),
+    ]) {
+      const found = ce.box(['Max', ['Map', f, source]]);
+      expect(found.evaluate().json).toBe(1);
+      expect(found.N().json).toBe(1);
+      expect((await found.evaluateAsync({ numericApproximation: true })).json).toBe(1);
+    }
+  });
+
   const ROOTS = ['List', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]];
   const SQUARE = ['Function', ['Floor', ['Multiply', 'w', 'w']], 'w'];
   const value = (source: string): string =>
@@ -1247,5 +1275,266 @@ function orbit2(k, z) {
 }
 N(count(map(z => floor(10z), ${source})))`)
       ).toMatch(/^(40|1)(\.0)?$/);
+  });
+});
+
+describe('CE-5299: A NUMERIC REQUEST APPROXIMATES THE ELEMENT READ FROM A SELECTION', () => {
+  const NUMERIC = { numericApproximation: true };
+  const BELOW_5 = ['Function', ['Less', 'w', 5], 'w'];
+  const IS_3 = [
+    'Function',
+    ['Equal', ['Floor', ['Multiply', 'w', 'w']], 3],
+    'w',
+  ];
+  const ROOTS = ['List', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]];
+  const SIN_1 = /^0\.8414/;
+  // The lazy collections that select elements of `source`.
+  const selections = (source: unknown): unknown[] => [
+    ['Filter', source, BELOW_5],
+    ['TakeWhile', source, BELOW_5],
+    ['DropWhile', source, ['Function', ['Greater', 'w', 5], 'w']],
+    ['Comprehension', 'x', ['Element', 'x', source]],
+    ['Take', ['Filter', source, BELOW_5], 9],
+  ];
+  const engine = (): ComputeEngine => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `let h = x => [1/3, sin(x)]
+let r = x => [sqrt(2), sqrt(x), sqrt(5)]`
+    );
+    return ce;
+  };
+
+  test('the program of the issue', async () => {
+    const program = `let h = x => [1/3, sin(x)]
+N(max(filter(h(1), w => w < 5)))`;
+    expect(String(executeEpsil(new ComputeEngine(), program).value)).toMatch(
+      SIN_1
+    );
+    expect(
+      String((await executeEpsilAsync(new ComputeEngine(), program)).value)
+    ).toMatch(SIN_1);
+  });
+
+  test('the largest and the last element', async () => {
+    const ce = engine();
+    for (const source of [
+      ['h', 1],
+      ['Sort', ['List', ['Rational', 1, 3], ['Sin', 1]]],
+      ['List', ['Rational', 1, 3], ['Sin', 1]],
+      // A float beside the exact elements
+      ['Sort', ['List', ['Rational', 1, 3], 0.7, ['Sin', 1]]],
+    ])
+      for (const selection of selections(source))
+        for (const read of [
+          ['Max', selection],
+          ['Last', selection],
+          ['At', selection, -1],
+          ['Last', ['Sort', selection]],
+        ]) {
+          const expr = ce.box(read as any);
+          expect(String(expr.N())).toMatch(SIN_1);
+          expect(String(await expr.evaluateAsync(NUMERIC))).toMatch(SIN_1);
+          expect(String(ce.box(['N', read] as any).evaluate())).toMatch(SIN_1);
+        }
+  });
+
+  test('the elements of the selection', async () => {
+    const ce = engine();
+    for (const selection of selections(['h', 1])) {
+      const expr = ce.box(selection as any);
+      for (const value of [expr.N(), await expr.evaluateAsync(NUMERIC)]) {
+        const elements = [...value.each()].map(String);
+        expect(elements).toHaveLength(2);
+        expect(elements[0]).toMatch(/^0\.3333/);
+        expect(elements[1]).toMatch(SIN_1);
+      }
+    }
+  });
+
+  test('a function still reads the exact elements', async () => {
+    const ce = engine();
+    const floor = ['Function', ['Floor', ['Multiply', 'w', 'w']], 'w'];
+    const all = { ...NUMERIC, materialization: true };
+    for (const source of [ROOTS, ['r', 3]])
+      for (const selection of selections(source)) {
+        expect(String(ce.box(['Find', selection, IS_3] as any).N())).toMatch(
+          /^1\.732/
+        );
+        const count = ce.box(['CountIf', selection, IS_3] as any);
+        expect(count.N().json).toBe(1);
+        expect((await count.evaluateAsync(NUMERIC)).json).toBe(1);
+        // A `Map` over `Take` of a call is not evaluated (`Take(r(3), 9)`).
+        if ((selection as string[])[0] === 'Take' && source !== ROOTS) continue;
+        const map = ce.box(['Map', floor, selection] as any);
+        expect(map.evaluate(all).json).toEqual(['List', 2, 3, 5]);
+        expect([...map.N().each()].map((x) => x.re)).toEqual([2, 3, 5]);
+        const n = ce.box(['N', ['Map', floor, selection]] as any).evaluate();
+        expect([...n.each()].map((x) => x.re)).toEqual([2, 3, 5]);
+      }
+    // A computed list with a float, whose selection is listed
+    const mixed = ['Sort', ['List', 0.5, ['Sqrt', 3]]];
+    expect(
+      ce.box(['Map', floor, ['Filter', mixed, BELOW_5]] as any).evaluate(all)
+        .json
+    ).toEqual(['List', 0, 3]);
+  });
+
+  test('a function over a list made from a selection reads the exact elements', async () => {
+    const ce = engine();
+    const floor = ['Function', ['Floor', ['Multiply', 'w', 'w']], 'w'];
+    const mixed = ['Filter', ['Sort', ['List', 0.5, ['Sqrt', 3]]], BELOW_5];
+    for (const selection of [...selections(ROOTS), mixed])
+      for (const list of [
+        selection,
+        ['Sort', selection],
+        ['Unique', selection],
+        ['ListFrom', selection],
+        ['SetFrom', selection],
+        ['Reverse', ['Sort', selection]],
+      ]) {
+        const count = ce.box(['CountIf', list, IS_3] as any);
+        expect(count.N().json).toBe(1);
+        expect((await count.evaluateAsync(NUMERIC)).json).toBe(1);
+        const map = ce.box(['Map', floor, list] as any);
+        expect([...map.N().each()].map((x) => x.re)).toContain(3);
+        for (const n of [
+          ['N', map],
+          ['N', map, 30],
+        ])
+          expect(
+            [
+              ...ce
+                .box(n as any)
+                .evaluate()
+                .each(),
+            ].map((x) => x.re)
+          ).toContain(3);
+        expect(String(ce.box(['Max', list] as any).N())).toMatch(/^[12]\.\d/);
+      }
+  });
+
+  test('`N` of a function over a selection is a finite list', () => {
+    const value = (source: string): string =>
+      String(executeEpsil(engine(), source).value);
+    expect(
+      value('N(map(w => floor(w * w), filter(r(3), w => w < 5)), 30)')
+    ).toBe('[2,3,5]');
+    // A function that reads a part of an element
+    expect(
+      value(
+        'N(map(v => floor(v[1] * v[1]), filter([[1/3, 1], [sqrt(3), 2]], w => true)))'
+      )
+    ).toBe('[0,3]');
+    // Two sources, with the digits of `N`
+    expect(
+      value(
+        'N(map((a, b) => floor(a * a) + b, filter(r(3), w => w < 5), [1, 2, 3]), 30)'
+      )
+    ).toBe('[3,5,8]');
+    // A function applied to one element
+    expect(
+      value('let f = w => floor(w * w)\nN(f(filter(r(3), w => w < 5)[2]))')
+    ).toMatch(/^3(\.0)?$/);
+    // The value of an inner `N` holds floats.
+    const floats = ['N', ['SetFrom', ['Filter', ROOTS, BELOW_5]]];
+    expect(
+      engine()
+        .box(['CountIf', floats, IS_3] as any)
+        .N().json
+    ).toBe(0);
+  });
+
+  test('a product rounds each element once', async () => {
+    const ce = engine();
+    const product = ce.box(['Multiply', 3, ['Filter', ['h', 1], BELOW_5]]);
+    expect(product.N().at(1)?.re).toBe(1);
+    expect((await product.evaluateAsync(NUMERIC)).at(1)?.re).toBe(1);
+  });
+
+  test('the type of the elements, and the compilation of a stored value', () => {
+    const ce = engine();
+    const value = ce.box(['Filter', ['h', 1], BELOW_5] as any).N();
+    expectTypeBetween(value, { atMost: 'list<real>' });
+    ce.assign('a', value);
+    const compiled = compile(ce.box(['Multiply', ['At', 'a', 1], 'x']));
+    expect(compiled.success).toBe(true);
+    expect(compiled.run?.({ x: 3 })).toBeCloseTo(1);
+    const interval = compile(ce.box(['Multiply', ['At', 'a', 1], 3]), {
+      to: 'interval-js',
+    });
+    expect(interval.success).toBe(true);
+    // `N` keeps the type of the elements.
+    const n = ce.box(['N', ['Filter', ['h', 1], BELOW_5]] as any).evaluate();
+    expectTypeBetween(n, { atMost: 'list<real>' });
+  });
+
+  test('the digits of `N(x, p)`', () => {
+    const ce = engine();
+    const same = ['Function', 'q', 'q'];
+    for (const [x, digits] of [
+      [['Sin', 1], '0.84147098480789650665250232163'],
+      [['Sin', 1.5], '0.997494986604054430941723371141'],
+    ]) {
+      const selection = ['Filter', ['List', x], BELOW_5];
+      for (const e of [selection, ['Map', same, selection]])
+        expect(
+          String(
+            [
+              ...ce
+                .box(['N', e, 30] as any)
+                .evaluate()
+                .each(),
+            ][0]
+          )
+        ).toBe(digits);
+    }
+  });
+
+  test('a selection that is not decided stays as written', () => {
+    const ce = engine();
+    const below = ['Function', ['Less', 'w', 'z'], 'w'];
+    for (const undecided of [
+      ['Filter', 'xs', BELOW_5],
+      ['Filter', ['h', 1], below],
+    ])
+      expect(ce.box(undecided as any).N().operator).toBe('Filter');
+    // The operand that is a number is approximated.
+    expect(
+      String(ce.box(['Max', selections(['h', 1])[0], 'z'] as any).N())
+    ).toMatch(/^max\(0\.8414\d*, "?z"?\)$/);
+  });
+
+  // The exact element is recorded for the value that is read. A record on a
+  // constant of the engine would replace it in later, unrelated calls.
+  test('the element read is not a shared constant', () => {
+    const ce = engine();
+    ce.precision = 'machine';
+    const all = ['Function', 'True', 'w'];
+    const last = (x: unknown) =>
+      ce.box(['Last', ['Filter', ['List', ['Sqrt', 2], x], all]] as any).N();
+    const infinite = last(['Power', 10, 800]);
+    expect(infinite.isInfinity).toBe(true);
+    expect(infinite).not.toBe(ce.PositiveInfinity);
+    expect(last('Pi').isSame(ce.box('Pi').N())).toBe(true);
+    expect(last('Pi')).not.toBe(ce.box('Pi').N());
+  });
+
+  test('a quotient by an element whose float is 0 keeps its sign', async () => {
+    const small = ['Exp', ['Negate', ['Power', 10, 20]]];
+    for (const x of [small, ['Negate', small]]) {
+      const read = ['Max', ['Filter', ['List', x, -1], BELOW_5]];
+      const quotient = engine().box(['Divide', 1, read] as any);
+      const expected = x === small ? 'PositiveInfinity' : 'NegativeInfinity';
+      expect(quotient.N().json).toBe(expected);
+      expect((await quotient.evaluateAsync(NUMERIC)).json).toBe(expected);
+    }
+  });
+
+  test('integers stay exact', () => {
+    const ce = engine();
+    const value = ce.box(['Max', ['Filter', ['Range', 1, 4], BELOW_5]] as any);
+    expect(value.N().json).toBe(4);
   });
 });

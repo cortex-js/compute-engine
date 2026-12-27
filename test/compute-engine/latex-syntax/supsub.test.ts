@@ -189,11 +189,10 @@ describe('SUPSUB', () => {
   test('Accents', () => {
     expect(ce.parse('\\vec{x}')).toMatchInlineSnapshot(`["OverVector", "x"]`);
     expect(ce.parse('\\vec{AB}').json).toEqual(['OverVector', 'A', 'B']);
-    expect(ce.parse('\\vec{AB}^{-1}').json).toEqual([
-      'Power',
-      ['OverVector', 'A', 'B'],
-      -1,
-    ]);
+    // OverVector has no declared result. The quotient preserves both labels.
+    const reciprocal = ce.parse('\\vec{AB}^{-1}');
+    expect(reciprocal.json).toEqual(['Divide', 1, ['OverVector', 'A', 'B']]);
+    expect(ce.parse(reciprocal.latex).json).toEqual(reciprocal.json);
     expect(ce.parse('\\overrightarrow{AB}').json).toEqual([
       'OverRightArrow',
       'A',

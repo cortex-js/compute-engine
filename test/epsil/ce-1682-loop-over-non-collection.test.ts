@@ -1,6 +1,9 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { checkEpsil } from '../../src/epsil/check-epsil';
-import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { checkEpsil } from '../../src/epsil/check-epsil.js';
+import {
+  executeEpsil,
+  executeEpsilAsync,
+} from '../../src/epsil/execute-epsil.js';
 
 //
 // CE-1682: the domain of a `for` loop or a comprehension that cannot be a
@@ -119,22 +122,6 @@ describe('CE-1682: the run of a loop over a value that is not a collection', () 
     ]);
   });
 
-  test('a loop over an unknown name or a range with an unknown bound runs no iteration', () => {
-    const ce = engine();
-    expect(
-      ce
-        .box(['Loop', ['Print', 'i'], ['Element', 'i', ['Range', 1, 'm']]])
-        .evaluate()
-        .toString()
-    ).toBe('"Nothing"');
-    expect(
-      ce
-        .box(['Loop', ['Print', 'i'], ['Element', 'i', 'u']])
-        .evaluate()
-        .toString()
-    ).toBe('"Nothing"');
-  });
-
   test('the canonical form does not read the value of a symbol that is reassigned later', () => {
     const ce = engine();
     ce.declare('s', 'integer');
@@ -194,5 +181,108 @@ describe('CE-1682: the run of a loop over a value that is not a collection', () 
       ])
       .evaluate();
     expect(value.operator).toBe('Error');
+  });
+});
+
+describe('CE-5087: a loop whose collection cannot be computed', () => {
+  const error = 'Error("unresolved-loop-domain")';
+  const diagnostic =
+    'runtime-error | cannot compute the collection of the `for` loop |  | unresolved-loop-domain';
+
+  test.each([
+    'u',
+    '1..m',
+    'linspace(x, 1, 3)',
+    'rest(1..m)',
+    'solve(cos(x) + x^5 == exp(x), x)',
+    'sort([x, 2])',
+    'takeWhile([x, 7], t => t > 4)',
+    'foo(2)',
+    '[i for i in 1..m]',
+  ])('%s stops the block before the body or the following statement', (xs) => {
+    expect(
+      run(`let n = 0
+do {
+  for a in ${xs} { n += 1 }
+  n += 10
+}
+n`)
+    ).toEqual({ value: '0', diagnostics: [diagnostic] });
+  });
+
+  test('an empty body still needs a collection', () => {
+    expect(run('for i in 1..n {}').value).toBe(error);
+    const ce = engine();
+    const loop = (end: string | number) =>
+      ce.box(['Loop', 'Nothing', ['Element', 'i', ['Range', 1, end]]]);
+    expect(loop('n').evaluate().toString()).toBe(error);
+    expect(loop(2000).evaluate().toString()).toBe('"Nothing"');
+  });
+
+  test('a failed inner domain stops the outer walk', () => {
+    const ce = engine();
+    const result = ce.box([
+      'Loop',
+      ['Break', 7],
+      ['Element', 'i', ['List', 'm', 2]],
+      ['Element', 'j', ['Range', 1, 'i']],
+    ]);
+    expect(result.evaluate().toString()).toBe(error);
+  });
+
+  test('a parallel loop checks the entire source before the first pass', () => {
+    expect(
+      run(`let n = 0
+parallel for a in takeWhile([1, x, 2], t => t > 0) { n += 1 }
+n`)
+    ).toEqual({ value: '0', diagnostics: [diagnostic] });
+  });
+
+  test('a lazy source stops at the first gap and a break skips the tail', () => {
+    const source = 'let n = 0\nfor a in takeWhile([1, x, 2], t => t > 0)';
+    expect(run(source + ' { n += 1 }\nn')).toEqual({
+      value: '1',
+      diagnostics: [diagnostic],
+    });
+    expect(run(source + ' { n += 1; break }\nn')).toEqual({
+      value: '1',
+      diagnostics: [],
+    });
+  });
+
+  test('a filter skips an undecided element with its usual warning', () => {
+    const result = run(
+      'let n = 0\nfor a in filter([1, x, 2], t => t > 0) { n += 1 }\nn'
+    );
+    expect(result).toEqual({
+      value: '2',
+      diagnostics: ['undecided-predicate | filter | x | 0 < x | 0'],
+    });
+  });
+
+  test('an empty filter visits its source only once', () => {
+    expect(
+      run(`let n = 0
+function keep(k) scope { n += 1; false }
+for a in filter(1..3, keep) { n += 10 }
+n`)
+    ).toEqual({ value: '3', diagnostics: [] });
+  });
+
+  test.each([
+    '[]',
+    'takeWhile(1..oo, t => t < 1)',
+    'rest(takeWhile(1..oo, t => t < 2))',
+    'drop(takeWhile(1..oo, t => t < 3), 5)',
+    'differences(takeWhile(1..oo, t => t < 2))',
+    'take(1..k, 0)',
+  ])('an empty %s finishes normally', (xs) => {
+    const result = run(`let n = 0\ndo { for a in ${xs} { n += 1 }; n += 2 }\nn`);
+    expect(result).toEqual({ value: '2', diagnostics: [] });
+  });
+
+  test('an asynchronous run reports the failed statement', async () => {
+    const result = await executeEpsilAsync(engine(), 'for i in 1..n { i }\n2');
+    expect(messages(result.diagnostics)).toEqual([diagnostic]);
   });
 });

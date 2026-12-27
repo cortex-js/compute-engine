@@ -549,6 +549,17 @@ in `[v, v]` with `v: list<number>`: the product with a vector or a matrix, and
 the integer power, stay as written until `v` has a value
 (`hasRowsWithoutValue()`). `simplify()` does not read the value of a variable,
 so it keeps such a product also when `v` has a value.
+The same rule applies to a collection whose elements cannot be read before a
+symbol has a value, as a row or as a factor: `Take(v, 2)`, `Filter(v, f)`,
+`Range(1, n)` (`isCollectionWithoutElements()` in
+`boxed-expression/tensor-view.ts`). The length of `Take(v, 2)` is known, but a
+walk of it gives no element, so `isFiniteCollection` does not tell that it can be
+read. `[[5, 1], [2, 3]] * Take(v, 2)` stays as written, and so does
+`[5, 6] * Take(u, 2)` with `u: list`, whose elements may be rows. The product of
+two vectors, `[5, 6] * Take(v, 2)` with `v: list<number>`, is still a lazy `Map`
+over their elements. A `Filter` or a `TakeWhile` of a list with a value, whose
+condition reads a symbol with no value, is such a collection too: a walk of it
+stops at the first condition that is not decided.
 A parameter of a function literal that may receive a list (no declared type, or
 a type that admits a list) can be a number or a row also when a use in the body
 types it as a number: `[x, y] * [5, 6]` types `x` and `y` as numbers, and is a
@@ -563,6 +574,12 @@ of `If` or `Which`, and a row `m[1]`, `first(m)` or `last(m)`. A product or a
 power that waits keeps its shape when its coefficient is 0: `P - P` is `0 * P`,
 not the number 0. Its integer power is not distributed: `([x, y] * [5, 6])^2` is
 not `[x, y]^2 * [5, 6]^2` when `x` and `y` are rows.
+A product of such a parameter and a collection or a point waits in the same way
+(`hasPossibleListCofactor()` in `boxed-expression/arithmetic-mul-div.ts`):
+`x * [5, 6]` is `[5x, 6x]` only when `x` is a number, and is the product of the
+matching elements when `x` is a list. So `simplify()` of `x => x * [5, 6]` keeps
+the product, also for `x * (5, 6)` and `x * (1..2)`, and so does `evaluate()` for
+a symbol declared `any` with no value.
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers
@@ -572,6 +589,12 @@ Two behaviors that differ on purpose, and that a reader may not expect:
 
 - `Divide(p, q)` of two matrices stays the quotient of each entry, while
   `p·q^-1` is the matrix product with the inverse of `q`.
+- At boxing, the reciprocal of an undeclared call of unknown type follows
+  the same rule as an undeclared symbol. `g(x)^(-1)` becomes `1/g(x)`.
+  If the host later assigns a matrix function, this quotient still divides
+  each entry. Declare the result before boxing to preserve the inverse.
+  A declaration such as `(any) -> any` suffices. The call still keeps
+  its position in a product with a matrix.
 - `Exp` of a matrix, and a power of a matrix with an exponent that is not an
   integer, apply to each entry: `Exp([[0, 1], [1, 0]])` is `[[1, e], [e, 1]]`,
   not the matrix exponential, and `[[4, 9], [16, 25]]^{1/2}` is `[[2, 3], [4,

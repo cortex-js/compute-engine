@@ -4,7 +4,7 @@ import { isFunction } from '../boxed-expression/type-guards.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { mulFactoredArray } from '../boxed-expression/arithmetic-mul-div.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
-import { isCollectionShaped } from '../collection-utils.js';
+import { isListValued } from '../collection-utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { EVEN_TRIG, ODD_INVERSE_TRIG, ODD_TRIG } from './simplify-trig.js';
 import {
@@ -143,7 +143,7 @@ export function simplifyOddEvenSum(x: Expression): RuleStep | undefined {
     t.factors.flatMap((f, k) => (isParityCall(f) ? [k] : []))
   );
   if (calls.filter((c) => c.length > 0).length < 2) return undefined;
-  if (x.ops.some(isCollectionShaped)) return undefined;
+  if (x.ops.some(isListValued)) return undefined;
 
   // The pairs are quadratic in the number of terms, and this loop does not
   // return to the per-node deadline check of `simplifyExpression()`, so it

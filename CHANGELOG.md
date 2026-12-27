@@ -5,16 +5,308 @@
 - **An integral with a list bound and no closed form is a list of integrals.**
   `\int_0^{[1,2]} x^x\,dx` was one integral with the bound `[1,2]` and is now
   `[∫₀¹ xˣ dx, ∫₀² xˣ dx]`. `evaluate()` computes one exact integral for each
-  element, so it is slower for a long list; `N()` is not.
+  element. A list of more than 100 numbers gives a lazy list, whose elements are
+  computed when they are read.
 
 - **With a list bound, a variable that holds a list is paired with the bound**, as a
   constant, a parameter and a local are. With `q := [1, 2]`, the integral of `q·t`
   from 0 to `[1, 2]` was `[1/2 * q, 2q]` and is now `[1/2, 4]`, as under `N()`.
 
+- **A `for` loop stops with `unresolved-loop-domain`** when the
+  interpreter cannot compute its collection. An empty collection still
+  runs zero iterations. A sequential loop keeps the effects of iterations
+  completed before a failure (CE-5087).
+
+- **`evaluateAt` uses the same point across notebook cells.** After
+  `let n = 7`, evaluating `n^2 + 1` at 3 now gives 10 in the next
+  cell too. Unknown names still take precedence over assigned names.
+  Use an explicit function to keep a coefficient fixed (CE-4090).
+
+- **The reciprocal of an undeclared call** with unknown result type is
+  now a quotient. For example, `a(t)^(-1)` and `1/a(t)` agree in a
+  symbolic product. Declare a possible matrix result before boxing to
+  keep the matrix inverse (CE-3944).
+
+- **`ReplaceAll` keeps free names in wildcard matches.** A callback
+  parameter in a replacement no longer captures a name in the matched
+  expression. Structural library rules retain their binding behavior
+  (CE-5257).
+
+- **`print` shows the first 100 elements of each list**, followed by
+  `...` if more follow. Ranges, lazy views and lists made with `listFrom`
+  now print alike, including ranges inside other lists. Short views used
+  to lose their middle above ten elements, and materialized lists printed
+  in full. Return the value to access all its data. This changes console
+  text only. It preserves the evaluation of effects and the display of the
+  program's final value. The structured compiler no longer needs to infer
+  whether a list was a view (CE-5325, CE-5329, CE-5339, CE-5341, CE-5343,
+  CE-5345, CE-5351, CE-5353, CE-5371, CE-5377).
+
+- **The product of a symbol declared `any` and a list stays as written until the
+  symbol has a value** (CE-5069), because the value can be a number or a list.
+  With `a: any` and no value, `a * [5, 6]` was `[5a,6a]` and is now
+  `a * [5,6]`, so its value is `[35,6]`, not `[[35,5],[42,6]]`, after
+  `a = [7, 1]`. An operation of this product and another list, such as
+  `a * [5, 6] + [1, 1]` or `round(a * [5, 6]) + [1, 1]`, waits for the value too.
+  Declare the symbol as a number to get `[5a,6a]`. A symbol that is not declared is
+  still read as a number.
+
 ### Resolved Issues
 
+- **Definite integrals** keep a symbolic bound when its value could
+  cross a pole. Scaled repeated factors now reveal interior poles before
+  numerical root finding can miss them (CE-5315, CE-5317).
+
+- **Nested derivatives and indefinite integrals** pair list arguments
+  by position, including when an integral remains symbolic. Unequal
+  lengths give a dimension error (CE-5363).
+
+- **Division by infinity** preserves a missing factor and evaluates
+  potential poles before returning zero. For example, `tan(π/2)/∞`
+  now gives `NaN` (CE-5035, CE-5037).
+
+- **Numeric reads of a lazy map** reuse the original draws, even
+  when one reader sums the list and another reads individual elements.
+  Pure maps use the requested precision through `Take` and other maps
+  just as they do for the direct source (CE-5195, CE-5205).
+
+- **An element-wise function that has one value for every number waits for the
+  length of a list that has no value yet** (CE-5069). With `L: list<number>`,
+  `Pochhammer(L, 0)`, `Binomial(L, 0)` and `(2L)^0` evaluated to `1`, also after
+  `L = [3, 4]`. They now stay as written until `L` has a value, and are then
+  `[1,1]`. Not fixed: `simplify()` of `(t * L)^0` is still `1` (CE-5367).
+
+- **`simplify()` of a function that multiplies its parameter by a list keeps the
+  product as written** (CE-5069). The parameter can receive a list or a matrix.
+  With `f` equal to `x => x * [5, 6]`, `simplify()` of `f([7, 1])` had the value
+  `[[35,5],[42,6]]`; the value is now `[35,6]`, as with `evaluate()`. The same
+  applies to a range and to a point: `simplify()` of `x => x * (5, 6)` keeps the
+  product. Declare the parameter as a number, `(x: number) => x * [5, 6]`, to get
+  `[5x,6x]`.
+
+- **An equation with a call of a function that has no definition is no longer
+  said to have no solution** (CE-5051). When `g` is not declared, the value of
+  `g(2)` is not known. `Solve(x + g(2) == 9, x)` was `[]` and now stays
+  unevaluated, as `Solve(x + g(a) == 9, x)` does, and
+  `ce.parse('x + g(2) = 9').solve('x')` was `[]` and is now `null`.
+  `Solve(sqrt(x) == g(2), x)` was `[]` and is now `[If(0 <= g(2), g(2)^2)]`.
+  Over a finite domain, `Solve(x > g(2), Element(x, 1..5))` was `[]` and now
+  stays unevaluated, also for a `g` that is declared but gives no value.
+
+- **An integral with no closed form that a function computes keeps the value of
+  its variable** (CE-4991), and so does a series. With
+  `function f(t) { integrate(q(t), t) }`, where `q` is not defined, `f(5)` was
+  `int(q(t) dt)` and is now `((t) => int(q(t) dt))|_(5)`; `f(3) - f(2)` was 0. The
+  same applies to a local variable and to the index of a list or a sum. After
+  `function g(r) { let i = 2; integrate([1, r^2][i], r) }`, `g(7)` was `1/3 * r^3`
+  and is now `343/3`. A derivative with no closed form that is an argument of a
+  function is no longer taken at a parameter with the name of its variable: with
+  `function h(t, y) { y }`, `h(5, D(abs(q(t)), t))` is `D(|q(t)|, t)`.
+  For a list, each element of the result has its own point: `f([1, 2])[1]` is
+  `f(1)`. A formula that needs the whole list, such as `q(t) + mean(t)`,
+  keeps the list as its point. The derivative of a stored integral at a point is 0:
+  after
+  `function k(t) { let y = integrate(q(t), t); D(y, t) }`, `k(5)` was `q(5)` and is
+  now `0`, as for an integral with a closed form.
+
+- **A sum, a product or a quantifier over a set written with a condition reads the
+  elements of the set** (CE-5081). It read the two parts of the notation as two
+  elements. `\sum_{k\in\{x^2\mid x\in\{1,2,3\}\}} 1` was `2` and is now `3`, and the
+  sum of `k` over the same set was an `incompatible-type` error and is now `14`. A set
+  that cannot be listed, such as `\{x\mid x>0\}`, one with random elements, or one
+  whose domain has more than 1000 values leaves the operator unevaluated.
+
+- **A structured compiled program prints a variable that holds a long list plus a
+  computed range as the interpreter does** (CE-4857). With
+  `let xs = listFrom(1..110)` and `let q = xs + (1..110)^2`, `print(q)` wrote all
+  110 numbers in a program compiled with `structured: true`, and now writes
+  `[2,6,12,20,30,...,11342,11556,11772,11990,12210]`. The same applies to other
+  sums and products with a term that must be computed first, such as
+  `xs * ((1..110) + 1)`, `xs + (1..110) + max(xs)`, `sign(1..110) + xs`, and
+  `rs - xs` with `let rs = 1..110`. The opposite difference is also fixed: with
+  `let q = xs + 1 + (1..110)` or `let q = 2 * xs * (1..110)`, `print(q)` wrote only
+  the two ends, and now writes every number. Not fixed: a sum with a list of
+  fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
+  list. To print every number in both, write `print(listFrom(q))`.
+
+- **A compiled function that a variable holds prints a long list of points plus a
+  point as the interpreter does** (CE-4869). With
+  `let n = listFrom([(i, i) for i in 1..110])` and
+  `let g = z => { let w = z + (1, 2); print(w) }`, `g(n)` wrote every point in a
+  program compiled with `structured: true`, and now writes the first and the last
+  five points. The same applies to another name of a function (`let h = f`), to a
+  function that changes its parameter, and to a function that passes `z * 2` to
+  itself or to another function. `let f = xs => print(xs)` followed by `f(1..11)`
+  did not compile, and now does. The opposite difference is fixed for points that
+  read a loop index or a parameter, and for a callback whose parameter has the name
+  of a local variable around it: with `let q = [(i, j) for i in 1..110]` in
+  `for j in 1..3 { … }`, `print(q)` wrote only the two ends, and now writes every
+  point. `let q = map((x: integer) => x + 1, 1..110)`, with a type on the
+  parameter, wrote every number, and now writes the two ends. Not fixed: a
+  function in a record, a list or a tuple, a function that is passed to another
+  function, a variable that is assigned a second function, and some calls that
+  pass `reverse(z)`, `append(z, …)`, `map(…, z)` or an `if` in place of `z * 2`,
+  still write every point.
+
+- **A structured compiled program prints a variable that holds arithmetic or a
+  comparison on `append` or `join` of a long list as the interpreter does**
+  (CE-4865). With `let n = listFrom([(i, i) for i in 1..110])` and
+  `let q = append(n, (1, 2)) * 2`, `print(q)` wrote only the two ends in a program
+  compiled with `structured: true`, and now writes all 111 points. The same applies
+  to `join(n, n) * 2`, and to `append(xs, 1) > 2` and `append(xs, 1) % 7` with
+  `let xs = listFrom(1..110)`. The opposite difference is fixed for
+  `let q = xs > sort(xs)`: `print(q)` wrote every element, and now writes only the
+  two ends. `let q = append(n, (1, 2)) * 2 |> reverse` followed
+  by `print(q)` wrote only the two ends, and now does not compile: write
+  `print(listFrom(q))`.
+
+- **A structured compiled program prints a long list of numbers times a point as
+  the interpreter does** (CE-4863). With `let xs = listFrom(1..110)`,
+  `print(xs * (1, 2))` wrote only the two ends in a program compiled with
+  `structured: true`, and now writes all 110 points. The same applies to
+  `(xs + 1) * (1, 2)`, to `2 * xs * (1, 2)`, and to a long table times a point. The
+  opposite difference is fixed for `let q = rs * p` and `let q = -(xs * p)`, with
+  `let rs = 1..110` and `let p = (1, 2)`: `print(q)` wrote every point, and now
+  writes only the two ends.
+  `let q = -rs * 3` followed by `print(q)` did not compile, and now compiles.
+  Not fixed: in a function that receives the point in a parameter with no type,
+  `v * a * 2` and `let q = v * a` can still print another part of the list. To print
+  every point, write `print(listFrom(f(xs, p)))`.
+
+- **A structured compiled program prints a long list minus a value, or a product
+  divided by an integer, as the interpreter does** (CE-4861).
+  `let q = (1..110) - 1` followed by `print(q)` did not compile with
+  `structured: true`, and now writes `[0,1,2,3,4,...,105,106,107,108,109]`. The
+  same applies to `let q = xs - (1..110)` with `let xs = listFrom(1..110)`, and to
+  `(1..110) - 1 |> reverse`. With `let q = xs * (1..110)^2 / 2`, `print(q)` wrote
+  all 110 numbers, and now writes only the two ends. The opposite difference is
+  fixed for `let q = xs |> join(_, (1..110) + 1)`: `print(q)` wrote only the two
+  ends, and now writes every number.
+
+- **`simplify()` keeps the list when an identity removes a list operand**
+  (CE-5073). With `v` equal to `[1, 2, 3]`, or declared `list<number>` with no
+  value, `sin(v)^2 + cos(v)^2` simplified to the number `1`; it now stays as
+  written, and its value is `[1, 1, 1]`. The same applies to
+  `cosh(v)^2 - sinh(v)^2`, `tan(v) * cot(v)`, `Binomial(v, 0)`,
+  `Binomial(v, v)`, `log(v, v)` and `ln(2v) - ln(v)`, and to the option
+  `strategy: 'fu'`. An identity whose result keeps the list still applies:
+  `1 - sin(v)^2` is `cos(v)^2`.
+
+- **`simplify({ strategy: 'fu' })` keeps a symbolic factor of `sin(x)^2` and
+  `cos(x)^2`** (CE-5073). `z * sin(x)^2 + z * cos(x)^2` gave `1` and now gives
+  `z`; `2p * sin(x)^2 + 2q * cos(x)^2` gave `2` and now stays as written. An exact
+  coefficient stays exact: `sin(x)^2 / 3 + cos(x)^2 / 3` gave `0.3333333333333333`
+  and now gives `1/3`.
+
+- **A structured compiled program prints arithmetic on a long table or a long list
+  of points as the interpreter does, when a function has a parameter with no type**
+  (CE-4855). With `rows` a list of 110 rows and `function c(v) { v * 2 }`,
+  `print(c(rows))` wrote every row in a program compiled with `structured: true`,
+  and now writes the first five rows, `...`, and the last five. The same applies
+  to `v / length(v)`, `v - mean(w)` and `-v`, and to `a += 1` when `a` holds the
+  value of such a function. The opposite difference is also fixed: a table times a
+  number that must be computed first, as in `print(rows * length(rows))`, wrote only
+  the two ends, and now writes every row. Not fixed: a function that another
+  function returns, as `f` in `let f = mk(2)` with
+  `function mk(m) { v => v * m }`, still prints every row. To print every row, write
+  `print(listFrom(c(rows)))`.
+
+- **The derivative of a function applied to each element of a matrix is taken
+  element by element** (CE-5025). `D(sin([[t, 2t], [3t, 5t]]), t)` was
+  `[[3cos(2t) + cos(t),2cos(t) + 5cos(2t)],[3cos(5t) + cos(3t),2cos(3t) + 5cos(5t)]]`,
+  a matrix product, and is now `[[cos(t),2cos(2t)],[3cos(3t),5cos(5t)]]`.
+  `D(sin([[t], [2t]]), t)` was an `incompatible-dimensions` error and is now
+  `[[cos(t)],[2cos(2t)]]`. The same applies to the other functions that map over a
+  matrix, and to a quotient by a matrix. When a variable `m` holds the matrix,
+  `D(sin(t*m), t)` is `HadamardProduct(cos(m * t), m)`, and a derivative that needs
+  a power of `m` for each element, such as `D(arctan(t*m), t)`, stays unevaluated.
+  Not fixed: a matrix in a variable or a parameter whose type does not say that it
+  is a matrix (`broadcastable<number>`, or no type) still gives the matrix product.
+
+- **A structured compiled program prints an error inside a list, a tuple or a
+  dictionary as the interpreter does** (CE-4843). `print((RuntimeError("k"), 2))`
+  was `({}, 2)` and is now `(Error("k"), 2)`, and `print([numberFrom("bad"), 2])`
+  was `[{},2]` and is now
+  `[Error(ErrorCode("invalid-number", "bad"), "\"bad\""),2]`. The same applies to
+  an `ErrorCode` value, which is no longer a `record`, and to an error in the key
+  of a group of `groupBy`, which threw. A list in an interpolated string keeps its
+  error as an element:
+  `print("x{[RuntimeError("k"), 2]}")` was `["x{}","x2"]` and is now
+  `[Error("k"),"x2"]`. Also, a control character of a string in a list prints as in
+  the interpreter: `print(["\0"])` was `["\u0000"]` and is now `["\0"]`.
+
+- **In a structured compiled program, `join` takes a character as one element, as
+  the interpreter does** (CE-4853). `print(join("ab"[1], "c"))` wrote `ac` in a
+  program compiled with `structured: true`, and now writes `["a","c"]`. Only
+  strings join into a string: `join("ab", "c")` is still `"abc"`. The same applies
+  to `join` in a pipe, in `reduce`, and in a function whose parameter has no type.
+  Also, the result of a structured program that tests a type holds a string for
+  each character: `let c = "ab"[1]` and `[c, c is character]` gave an internal
+  object in place of `"a"`.
+
+- **`N()` of an element read from a filtered list or a comprehension is a decimal**
+  (CE-5299, CE-5217). `N(max(filter([1/3, sin(1)], w => w < 5)))` was `sin(1)` and
+  is now `0.8414…`, and `N([x for x in [1/3, sin(1)]][-1])` too. The same applies
+  to the other functions that read an element, such as `last` and `find`, to
+  `TakeWhile` and `DropWhile`, and to the elements of the list that the `.N()`
+  method gives. The predicate still reads the exact elements.
+
+- **A calculus operator and `solve` read the argument of the function around them
+  in a `table` with an iterator** (CE-4911). With
+  `function g(p) { limit(sum(table(k*p, (k, 1, 3))), t, 2) }`, `g(t)` was `6t` and
+  is now 12, as with `t` written in place of `p`. The iterator does not capture a
+  name of the argument: `g(k*t)` was `6k * t` and is now `12k`. The same applies to
+  the other forms of an iterator, such as `k in 1..3` and `(k, 3)`, and to a
+  derivative: with `function d(p) { D(sum(table(k*p, (k, 3))), t) }`, `d(t)` was 0
+  and is now 6.
+
+- **`sort`, `unique`, `groupBy` and other functions of a filtered list whose
+  condition changes a variable read the list once** (CE-4873). With a function `t`
+  that adds 1 to a counter and gives the counter,
+  `sort(filter(1..3, k => t(k) > 1))` was `[1, 2, 3]`, with an element that the
+  condition refuses, and is now `[2, 3]`. The same applies to `unique`, `tally`,
+  `counts`, `ordering`, `chunk`, `chunkBy`, `partition` and `position` with a
+  function, `startsWith`, `endsWith`, `containsSequence`, `rangeOf`, `count` with a
+  value, `first`, `second`, `third`, `last`, `PointX`, `PointY`, `PointZ`, `norm`,
+  `dot`, `distance`, `shape`, `rank`, `reshape`, the matrix functions, `contains`,
+  `in`, `random`, `randomShuffle` and `randomSample`, and to a `takeWhile`, a `dropWhile`
+  or a view of one of them. Not fixed: `N` of the `filter` itself, `flatMap`,
+  `permutations` and the set operators such as `intersection` (CE-5365). Write
+  `listFrom(…)` around the `filter` there.
+
+- **Arithmetic, a function such as `abs` or a comparison on a `map` over the call
+  of a function that changes a variable calls that function once** (CE-4871).
+  With a function `h` that adds 1 to a counter and gives `[1, 2]`,
+  `map(x => x + 1, h()) + 1` called `h` 27 times and now calls it once. The value
+  could be wrong too: with a function `f` that adds 1 to a counter and gives the
+  counter, `(1..f() + 1) + 1` was a list of 54 elements and is now `[2, 3]`, and
+  `(1..f() + 1) == [1, 2]` was `false` and is now `true`. `reverse` and `join` of
+  such a list still call the function more than once.
+
+- **The product of a matrix and a part of a list that has no value yet stays as
+  written** (CE-4841). With `v: list<number>`, the value of
+  `[[5, 1], [2, 3]] * Take(v, 2)` multiplied each row by one element, and was
+  `[[15,3],[8,12]]` once `v` was `[3, 4, 9]`. It is now `[19,18]`, as when the
+  product is evaluated after the assignment. The same applies to `Slice`,
+  `Filter`, `Drop` and `Reverse` of `v`, to `Range(1, n)`, and to a matrix with
+  such rows: `[Take(v, 2), Take(v, 2)] * [5, 6]` was the error
+  `incompatible-dimensions` while `v` had no value, and also in `simplify()` when
+  it had one, and its square was the error `expected-square-matrix`.
+
+- **The type of `Hypergeometric2F1` and `ExpIntegralEi` admits a complex value
+  where the function has one** (CE-4895), so `simplify()` no longer changes the value
+  of a root of a power of them. With `r` declared `real`,
+  `Hypergeometric2F1(0.5, 1.3, 0.7, r)` had the type `real`, but its value is complex
+  for `r > 1`; the type is now `complex | infinity`. It is still `real` for a last
+  argument declared less than 1, and for a polynomial, such as
+  `Hypergeometric2F1(-2, 1.3, 0.7, r)`. The type of `ExpIntegralEi(ln(r))` was
+  `real | signed_infinity` and is now `complex | infinity`. The cube root of
+  the cube of each of the two simplified to the function itself, and now stays as
+  written: with `r = -3`, the value of `root(ExpIntegralEi(ln(r))^3, 3)` once
+  simplified was `-0.049 + 4.029i` and is now `3.513 - 1.972i`.
+
 - **An integral with a list bound has the values of the integrals over its
-  elements** (CE-4921). Under `evaluate()`, the integral of `1/x^2` from -1 to
+  elements** (CE-4921, CE-4975). Under `evaluate()`, the integral of `1/x^2` from -1 to
   `[1, 2]` was `[-2, -3/2]` and is now `[+oo, +oo]`, and the integral of `ln(x)`
   from 0 to `[1, 2]` was `[NaN, NaN]` and is now `[-1, -2 + 2ln(2)]`. The same
   applies when a function pairs its own list with the bound.

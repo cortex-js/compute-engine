@@ -32,6 +32,7 @@ import {
   TR13,
   TR22,
   TRmorrie,
+  TRpythagorean,
   applyTR1,
   applyTR2,
   applyTR5,
@@ -404,6 +405,51 @@ describe('Integration - simplify({ strategy: "fu" })', () => {
     const result = expr.simplify({ strategy: 'fu' });
     expect(result.isSame(ce.parse('\\cos(2x)'))).toBe(true);
     expect(expr.simplify().isSame(expr)).toBe(true);
+  });
+});
+
+describe('A squared sine or cosine with a factor that is not a number', () => {
+  const term = (f: string, ...factors: string[]): any => [
+    'Multiply',
+    ...factors,
+    ['Square', [f, 'x']],
+  ];
+
+  test('z·sin² + z·cos² is z', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Add', term('Sin', 'z'), term('Cos', 'z')]);
+    expect(expr.simplify({ strategy: 'fu' }).json).toBe('z');
+  });
+
+  test('an exact coefficient stays exact', () => {
+    const third = (f: string): any => ['Divide', ['Square', [f, 'x']], 3];
+    const sum = ce.box(['Add', third('Sin'), third('Cos')]);
+    expect(fuSimplify(sum).json).toEqual(['Rational', 1, 3]);
+    const difference = ce.box(['Subtract', ['Rational', 1, 3], third('Sin')]);
+    expect(fuSimplify(difference).isSame(ce.box(third('Cos')))).toBe(true);
+  });
+
+  test('two coefficients that differ by less than 1e-10 are not merged', () => {
+    const near: any = ['Rational', 100000000001, 100000000000];
+    for (const json of [
+      [
+        'Add',
+        ['Square', ['Sin', 'x']],
+        ['Multiply', near, ['Square', ['Cos', 'x']]],
+      ],
+      ['Subtract', 1, ['Multiply', near, ['Square', ['Cos', 'x']]]],
+    ] as any[])
+      expect(TRpythagorean(ce.box(json))).toBeUndefined();
+  });
+
+  test('p·sin² + q·cos² stays', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(['Add', term('Sin', 'p'), term('Cos', 'q')]);
+    const value = expr.simplify({ strategy: 'fu' });
+    expect(value.subs({ p: 2, q: 5, x: 1 }).N().re).toBeCloseTo(
+      expr.subs({ p: 2, q: 5, x: 1 }).N().re,
+      10
+    );
   });
 });
 

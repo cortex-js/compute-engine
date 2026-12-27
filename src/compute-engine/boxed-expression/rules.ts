@@ -1084,6 +1084,8 @@ function canonicalMatchLosesWildcards(match: Expression): boolean {
  * (`InternalMatchOptions`, `match.ts`). The antiderivative rule scan sets it.
  */
 export type InternalReplaceOptions = Partial<ReplaceOptions> & {
+  /** A wildcard of ReplaceAll keeps the free names of the matched part. */
+  renameCapturingBinders?: boolean;
   refuseRepeatedDraws?: boolean;
   calculus?: boolean;
   /** Where the subject is, `undefined` when it stands alone. See
@@ -1518,14 +1520,13 @@ export function applyRule(
   // propagate.
   let result: Expression | RuleStep | null | undefined;
   try {
-    result =
-      typeof replace === 'function'
-        ? replace(expr, sub)
-        : // @todo: 'expr.subs()' to eventually also assume a 'form' option
-          // : replace.subs(sub, { form: dynamicForm ? undefined : formValue });
-          subsWithCapture(replace, sub, {
-            canonical: getFormType() === 'canonical',
-          });
+    if (typeof replace === 'function') result = replace(expr, sub);
+    else {
+      const form = { canonical: getFormType() === 'canonical' };
+      result = options?.renameCapturingBinders
+        ? replace.subs(sub, form)
+        : subsWithCapture(replace, sub, form);
+    }
   } catch (e) {
     if (e instanceof CancellationError) throw e;
     console.error(

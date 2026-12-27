@@ -16,7 +16,7 @@ import {
   isSymbol,
   type Expression,
 } from '../compute-engine.js';
-import { list, thread } from './machine-lists.js';
+import { list, plain, thread } from './machine-lists.js';
 
 type Operation = (...args: unknown[]) => unknown;
 
@@ -75,6 +75,7 @@ export function symbolicProvider(
   }
 
   function box(x: unknown): Expression {
+    x = plain(x);
     if (x === undefined) return ce.Missing;
     if (x === null) return ce.Nothing;
     if (typeof x === 'boolean') return x ? ce.True : ce.False;

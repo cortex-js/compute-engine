@@ -10,6 +10,7 @@ import {
   errorIn,
   joinText,
   noError,
+  plain,
   tuple,
 } from './machine-lists.js';
 
@@ -116,7 +117,7 @@ export function machineSets(equal: (a: unknown, b: unknown) => boolean) {
       return Number(result);
     },
     Subfactorial: REAL_FUNCTIONS.subfactorial,
-    KroneckerDelta: (x: number, y: number) => Number(x === y),
+    KroneckerDelta: (x: unknown, y: unknown) => Number(plain(x) === plain(y)),
     prime: REAL_FUNCTIONS.isprime,
   };
 }

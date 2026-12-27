@@ -82,13 +82,19 @@ import {
   withVisibleValues,
 } from '../boxed-expression/hidden-values.js';
 import { inScopeContext } from '../boxed-expression/lazy-view-context.js';
-import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import {
+  isTransitivelyPure,
+  repeatsWithoutEffect,
+} from '../boxed-expression/transitive-purity.js';
 import {
   renamedApartFromCalls,
   functionWithReachableNames,
   isApplicableDef,
   renameBinderCapturingValues,
   valueBinderNames,
+  calculusNodesAtValues,
+  calculusPointValues,
+  OPERATORS_WITH_POINT,
 } from '../function-utils.js';
 import {
   expandHiddenReads,
@@ -107,6 +113,8 @@ import {
   nestedListLength,
   rebuildWithBinding,
   withParameterLists,
+  readsListWhole,
+  writesList,
 } from './parameter-lists.js';
 import { implicitIntegrationVariable } from '../boxed-expression/integration-variables.js';
 import {
@@ -629,10 +637,14 @@ function namesOfValuesIn(
  *
  * A variable of the result that holds a list in the running call is hidden while
  * an element is computed. It then takes its own element.
+ *
+ * `length` is the length of the lists when the caller has checked that the
+ * operator is computed for each element (`openValueForEachElement()`).
  */
 function valueForEachElement(
   ops: readonly Expression[],
-  options: EvaluateHandlerOptions
+  options: EvaluateHandlerOptions,
+  length?: number
 ): Expression | undefined {
   const { engine: ce, expression, numericApproximation } = options;
   if (!isFunction(expression) || !ops[0]) return undefined;
@@ -640,24 +652,66 @@ function valueForEachElement(
     ? expression
     : ce._fn(expression.operator, [...ops], { scope: expression.localScope });
   if (!isFunction(call)) return undefined;
-  const count = nestedListLength(ce, call);
-  if (count === undefined || !isTransitivelyPure(call)) return undefined;
-  const points = new Map<string, ReadonlyArray<Expression>>();
-  for (const name of pointVariableNames(expression) ?? []) {
-    const def = binderBindingOf(ce, name, expression.localScope?.parent);
-    const elements = isFunctionLiteralParameter(def)
-      ? listElements(def?.value)
-      : undefined;
-    if (elements === undefined) continue;
+  // The lists are read only for a formula with a nested operator.
+  if (
+    length === undefined &&
+    !call.op1.has(['D', 'Limit', 'Series', 'Integrate'])
+  )
+    return undefined;
+  const points = listsAtVariables(expression);
+  const outer = new Set(points.keys());
+  // A nested derivative or indefinite integral can have its own point.
+  // Shield it with the outer points until the formula is computed, then
+  // apply the same index to all of them, including an unsolved integral.
+  let canPair = true;
+  const nestedPoints = (node: Expression): number | undefined => {
+    let size: number | undefined;
+    for (const [name, value] of calculusPointValues(node)) {
+      if (points.has(name)) continue;
+      if (!value.isIndexedCollection || isFunction(value, 'Tuple')) continue;
+      const elements = isTransitivelyPure(value)
+        ? listElements(value)
+        : undefined;
+      if (!elements) {
+        canPair = false;
+        continue;
+      }
+      points.set(name, elements);
+      size ??= elements.length;
+    }
+    return size;
+  };
+  const count = length ?? nestedListLength(ce, call, outer, nestedPoints);
+  if (count === undefined || !canPair) return undefined;
+  if (points.size > outer.size) {
+    if (
+      !repeatsWithoutEffect([call], new Set()) ||
+      readsListWhole(call.op1, new Set(points.keys()))
+    )
+      return undefined;
+    for (const elements of points.values())
+      if (
+        elements.some((x) => x.isIndexedCollection && !isFunction(x, 'Tuple'))
+      )
+        return undefined;
+  } else if (length === undefined && !isTransitivelyPure(call))
+    return undefined;
+  for (const elements of points.values())
     if (elements.length !== count)
       return ce.error(
         'incompatible-dimensions',
         `${elements.length} vs ${count}`
       );
-    points.set(name, elements);
-  }
   const scope = ce.context.lexicalScope;
   const around = (expression.localScope && scope.parent) ?? scope;
+  // A formula with no list of its own is the same node for each element: its value
+  // in the variable is computed once.
+  const values = new Map<Expression, Expression>();
+  const openValue = (element: Expression): Expression => {
+    let value = values.get(element);
+    if (value === undefined) values.set(element, (value = element.evaluate()));
+    return value;
+  };
   let index = 0;
   return withParameterLists(ce, call, count, {
     scope: expression.localScope,
@@ -673,11 +727,120 @@ function valueForEachElement(
         const at: Record<string, Expression> = Object.create(null);
         for (const [name, elements] of points) at[name] = elements[i];
         return withValueShield(ce, points.keys(), () =>
-          element.evaluate().subs(at).evaluate({ numericApproximation })
+          openValue(element).subs(at).evaluate({ numericApproximation })
         );
       });
     },
   });
+}
+
+/** The elements of the list that each variable of the calculus operator
+ * `expression` holds in the running call. */
+function listsAtVariables(
+  expression: Expression
+): Map<string, ReadonlyArray<Expression>> {
+  const lists = new Map<string, ReadonlyArray<Expression>>();
+  for (const [name, value] of calculusPointValues(expression)) {
+    const elements = listElements(value);
+    if (elements !== undefined) lists.set(name, elements);
+  }
+  return lists;
+}
+
+/** The names of the variables of the calculus operator `node` that hold a list in
+ * the running call. The elements are not read: that can have an effect. */
+function namesOfListVariables(node: Expression): string[] {
+  return calculusPointValues(node)
+    .filter(
+      ([, value]) =>
+        value.isIndexedCollection === true && !isFunction(value, 'Tuple')
+    )
+    .map(([name]) => name);
+}
+
+/** True when a calculus operator in `formula` has a variable, not one of `names`,
+ * that holds a list in the running call: the inner integral of
+ * `integrate(integrate(t*s, t), s)` with lists at `t` and `s`. Its value for an
+ * element of `s` would be the list of its values for all the elements of `t`. */
+function holdsListAtInnerVariable(
+  formula: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  if (!isFunction(formula)) return false;
+  return (
+    namesOfListVariables(formula).some((name) => !names.has(name)) ||
+    formula.ops.some((op) => holdsListAtInnerVariable(op, names))
+  );
+}
+
+/** True when the value of `formula` at the lists of its variables `names` is not
+ * the list of its values at the elements: in `D(q(t) + mean(t), t)`, the mean is not
+ * the one of an element. The operator then keeps the whole lists as its point. */
+function needsWholeLists(
+  formula: Expression,
+  names: ReadonlySet<string>
+): boolean {
+  return (
+    readsListWhole(formula, names) || holdsListAtInnerVariable(formula, names)
+  );
+}
+
+/** True when `value`, the value of `expression` at whole lists, is a list with an
+ * operator left in its elements that needs these lists whole. Each element holds
+ * that operator at the whole list, so its later value would add a level:
+ * `integrate(q(t) + t + mean(t), t)` once `q` has a definition. An operator at no
+ * list, as `integrate(exp(u^3), u, 0, 1)`, is a number in each element. */
+function isSplitTooEarly(value: Expression, expression: Expression): boolean {
+  if (!isFunction(expression) || !expression.localScope) return false;
+  if (!value.isIndexedCollection || !value.has(OPERATORS_WITH_POINT))
+    return false;
+  const names = new Set(namesOfListVariables(expression));
+  const isAtList = (e: Expression): boolean =>
+    isFunction(e) &&
+    ([...(pointVariableNames(e) ?? [])].some((name) => names.has(name)) ||
+      e.ops.some(isAtList));
+  return (
+    names.size > 0 && isAtList(value) && needsWholeLists(expression.op1, names)
+  );
+}
+
+/**
+ * The value of the calculus operator on the operands `ops` at each element of the
+ * lists that its variables hold in the running call, when `value`, its value for
+ * the whole lists (`undefined` when it has none), holds an operator with no closed
+ * form. `undefined` otherwise, for a matrix, for a formula that writes a list, and
+ * when an evaluation can have an effect. It is `undefined` also when the formula
+ * needs a whole list (`needsWholeLists()`).
+ *
+ * With `f(t) = integrate(q(t) + t, t)`, the `t^2/2` of the value is a list for
+ * `f([1, 2])`, and the operator left in the value has one point for each element
+ * of it: 1 in the first and 2 in the second.
+ */
+function openValueForEachElement(
+  value: Expression | undefined,
+  ops: readonly Expression[],
+  options: EvaluateHandlerOptions
+): Expression | undefined {
+  const { expression } = options;
+  if (!isFunction(expression) || !expression.localScope) return undefined;
+  if (value !== undefined && !value.has(OPERATORS_WITH_POINT)) return undefined;
+  // The value of `[q(t), t]` is the list of the values of `q(t)` and of `t`.
+  if (writesList(expression.op1)) return undefined;
+  // Asked before the elements are read.
+  if (
+    needsWholeLists(expression.op1, new Set(namesOfListVariables(expression)))
+  )
+    return undefined;
+  const lists = listsAtVariables(expression);
+  const [first] = lists.values();
+  if (first === undefined) return undefined;
+  // The power of a matrix is not the one of its elements.
+  for (const elements of lists.values())
+    if (elements.some((x) => x.isIndexedCollection && !isFunction(x, 'Tuple')))
+      return undefined;
+  // The operator is evaluated again for each element.
+  if (!repeatsWithoutEffect([expression, ...ops], new Set())) return undefined;
+  return valueForEachElement(ops, options, first.length);
 }
 
 /** `formulaEvaluation()` for an operator that binds the variable of its
@@ -701,9 +864,32 @@ export function calculusEvaluation(
       const value =
         valueForEachElement(ops, options) ??
         withLibraryBindings(options.engine, ops, () => separate(ops, options));
-      return value !== undefined && holdsHiddenLibraryDerivative(value)
-        ? undefined
-        : value;
+      const { expression } = options;
+      const elements = openValueForEachElement(value, ops, options);
+      if (elements !== undefined) return elements;
+      if (
+        value !== undefined &&
+        value !== expression &&
+        !holdsHiddenLibraryDerivative(value) &&
+        !(expression !== undefined && isSplitTooEarly(value, expression))
+      )
+        // Done after the handler, which hides the values of the names of the
+        // formula while it runs.
+        return expression?.localScope === undefined
+          ? value
+          : calculusNodesAtValues(value, expression.localScope);
+      // With no value, the node stays as it is written, at the value of its
+      // variable. It is this node: another node, made in the current scope, would
+      // take the variable of a derivative that the caller passed for a parameter of
+      // the running call. A node that holds an error declines: the error is then
+      // its value (`D(If(x), x)`).
+      if (
+        expression?.localScope === undefined ||
+        !expression.isValid ||
+        pointVariableNames(expression) === undefined
+      )
+        return undefined;
+      return calculusNodesAtValues(expression, expression.localScope);
     },
     ...rest
   );

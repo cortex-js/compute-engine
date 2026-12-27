@@ -279,6 +279,9 @@ describe('the derivative of a lazy caller-library operator', () => {
     );
     // `If(x)` is `If(x, Error("missing"))`, and the error is the value.
     expect(ce.box(['D', ['If', 'x'], 'x']).evaluate().operator).toBe('Error');
+    expect(ce.box(['Series', ['If', 'x'], 'x']).evaluate().operator).toBe(
+      'Error'
+    );
   });
 
   test('of Block', () => {
