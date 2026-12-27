@@ -11,7 +11,7 @@ import type { HostPlan } from './machine-host.js';
 import type { machineSelection } from './machine-selection.js';
 import type { verifyMachinePlan } from './machine-plan.js';
 import { finiteLiteral, simpleInitializer } from './machine-kernels.js';
-import { scalarCode } from './machine-math.js';
+import { scalarCode, symbolicUnary } from './machine-math.js';
 
 type Plan = ReturnType<typeof verifyMachinePlan>;
 const unary = new Set(['Negate', 'Abs', 'Sin', 'Cos', 'Floor', 'Ceil', 'N']);
@@ -56,9 +56,9 @@ export function numericalSlice(
     return name(index);
   };
 
-  // Keep the tree raw until IR lowering. Canonicalizing the arithmetic
-  // here can cancel a quotient before either operand has been rounded.
-  function value(n: Node): Node {
+  // Numerical blocks need raw arithmetic. A point substitutes into an
+  // evaluated formula, so Core canonicalizes that formula first.
+  function value(n: Node, approximate = false): Node {
     const op = operator(n);
     if (!op) {
       const literal = finiteLiteral(n);
@@ -78,7 +78,8 @@ export function numericalSlice(
     if (
       env.has(plan.key(n, op)) ||
       !(
-        (unary.has(op) && args.length === 1) ||
+        ((unary.has(op) || (approximate && symbolicUnary.has(op))) &&
+          args.length === 1) ||
         ((binary.has(op) || power) && args.length === 2)
       )
     )
@@ -89,12 +90,17 @@ export function numericalSlice(
         refuse();
     }
     pending?.push(n);
-    // Keep exact quotients and transcendental results available for
-    // structural observation. N on such a value must also go through Core.
-    if (rewrite && ['Divide', 'Sin', 'Cos', 'N'].includes(op)) refuse();
+    if (rewrite) {
+      if (op === 'N' || (!approximate && symbolicUnary.has(op))) refuse();
+      // A variable denominator may cancel before substitution.
+      if (op === 'Divide' && !(approximate && finiteLiteral(args[1])))
+        refuse();
+      // Rounding can make even the last bit observable.
+      if (op === 'Floor' || op === 'Ceil') approximate = false;
+    }
     if (op === 'N') return value(args[0]);
     operations++;
-    return [op, ...args.map(value)];
+    return [op, ...args.map((x) => value(x, approximate))];
   }
 
   // Read only passive machine points. Keep the original formula available
@@ -122,7 +128,7 @@ export function numericalSlice(
         target = simpleInitializer(def) ?? refuse();
     }
     pending?.push(root);
-    return value(target);
+    return value(target, plan.formulas.outputs.has(root));
   }
 
   function condition(n: Node): Node {
@@ -136,7 +142,7 @@ export function numericalSlice(
       !['Less', 'Greater', 'LessEqual', 'GreaterEqual'].includes(op)
     )
       refuse();
-    return [op, ...args.map(value)];
+    return [op, ...args.map((x) => value(x))];
   }
 
   function update(n: Node): Node {
@@ -235,9 +241,8 @@ export function numericalSlice(
     const ce = engine();
     function box(n: Node): Expression {
       const op = operator(n);
-      return op
-        ? ce.function(op, operands(n).map(box), { form: 'raw' })
-        : ce.box(n);
+      if (!op) return ce.box(n);
+      return ce.function(op, operands(n).map(box), point ? {} : { form: 'raw' });
     }
     ce.pushScope();
     try {

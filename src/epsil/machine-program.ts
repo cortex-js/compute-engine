@@ -128,10 +128,14 @@ export function lowerMachineProgram(
     formulas.rewrite &&
     rewriteEmitter(formulas.rewrite, plan.kernels, relations);
   if (rewrite && (host || names.length)) fail(statements[0]);
-  const core =
-    host || rewrite
-      ? undefined
-      : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
+  const core = host
+    ? undefined
+    : prepareCoreCalls(
+        plan.kernels,
+        engine,
+        materialized?.equations,
+        rewrite ? formulas.outputs : undefined
+      );
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
@@ -776,17 +780,6 @@ export function lowerMachineProgram(
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
-    // Try a slice before Core consumes its arithmetic. Ordinary programs
-    // give prepared kernels and word operations first choice below.
-    if (rewrite) {
-      const local = rewrite.readHeld(node, env) ?? numerical(node, env);
-      if (local) return local;
-      const code = rewrite.emit(node, (x) => expr(x, env), false, env);
-      if (code !== undefined) {
-        if (operator(node)) selection?.record(node, 'injected-core');
-        return code;
-      }
-    }
     const operation = materialized?.operation(node);
     if (operation) {
       const provider = 'R.sym';
@@ -864,15 +857,22 @@ export function lowerMachineProgram(
         ')';
       return operation.number ? 'R.sym.native(' + code + ')' : code;
     }
-    const vector = core?.vectors.get(node);
-    if (vector) {
+    const prepared = core?.values.get(node);
+    if (prepared !== undefined) {
       selection?.record(node, 'prepared-core');
-      return JSON.stringify(vector);
+      return typeof prepared === 'number'
+        ? String(prepared)
+        : JSON.stringify(prepared);
     }
-    const constant = core?.constants.get(node);
-    if (constant !== undefined) {
-      selection?.record(node, 'prepared-core');
-      return String(constant);
+    // In a syntax context try a slice before Core consumes its arithmetic.
+    if (rewrite) {
+      const local = rewrite.readHeld(node, env) ?? numerical(node, env);
+      if (local) return local;
+      const code = rewrite.emit(node, (x) => expr(x, env), false, env);
+      if (code !== undefined) {
+        if (operator(node)) selection?.record(node, 'injected-core');
+        return code;
+      }
     }
     const equation = core?.sites.get(node);
     if (equation) {
