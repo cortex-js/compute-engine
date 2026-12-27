@@ -8,9 +8,9 @@ import {
   parameterFormula,
   isParameterRead,
   requestedParameters,
-  formulaBoundNames,
   formulaReadNames,
   formulaVariableNames,
+  canonicalRequestOperand,
   captureFormulaRequest,
   formulaSpecs,
   isFormulaClause,
@@ -6446,10 +6446,13 @@ export function snapshotRunVariables(
         );
         return result === bound ? value : result;
       };
-      const snapshotRequest = (request: Expression) => {
+      const snapshotRequest = (
+        request: Expression,
+        bound?: readonly string[]
+      ) => {
         if (pendingFormula(e) && isFunction(request)) {
-          const arg = quotationArgument(request);
-          const value = snapshotValue(arg);
+          const arg = canonicalRequestOperand(request, bound ?? []);
+          const value = snapshotValue(arg, bound);
           if (value === arg) return request;
           return captureFormulaRequest(
             request,
@@ -6459,11 +6462,10 @@ export function snapshotRunVariables(
               {
                 form: 'raw',
               }
-            ),
-            arg.canonical
+            )
           );
         }
-        return snapshotValue(request);
+        return snapshotValue(request, bound);
       };
       const quoted = rewriteQuotedOperand(
         e,
@@ -11171,19 +11173,17 @@ export function keepWrittenFormulas(
         for (const name of freeNamesOf(value)) if (shadowed.has(name)) return;
     const variables = formulaReadNames(head, formula.raw);
     const written = atReplacedVariables(head, formula.raw, values);
-    const opened = [
-      renameCapturingIndexes(
-        head,
-        written,
-        (sym) =>
-          isSymbol(sym) && !variables.has(sym.symbol)
-            ? values.get(sym.symbol)
-            : undefined,
-        undefined,
-        shadowed
-      ),
-      ...written.slice(1),
-    ];
+    const renamed = renameCapturingIndexes(
+      head,
+      written,
+      (sym) =>
+        isSymbol(sym) && !variables.has(sym.symbol)
+          ? values.get(sym.symbol)
+          : undefined,
+      shadowed
+    );
+    if (!renamed) return;
+    const opened = [renamed, ...written.slice(1)];
     const originals = new Map<string, Expression & { symbol: string }>();
     for (const [name, captured] of capturedInFormula(head, opened, values)) {
       const value = withTemporaryNames(values.get(name)!, captured, originals, [
@@ -11373,7 +11373,9 @@ function closeFormula(
   };
   // The formula of the operands `raw`, with another name for each index that
   // would capture a name of a value put below it.
-  const withFreeIndexes = (raw: readonly Expression[]): Expression => {
+  const withFreeIndexes = (
+    raw: readonly Expression[]
+  ): Expression | undefined => {
     const own = formulaReadNames(head, raw);
     return renameCapturingIndexes(
       head,
@@ -11382,7 +11384,6 @@ function closeFormula(
         isSymbol(param) && own.has(param.symbol)
           ? undefined
           : nestedValue(param),
-      undefined,
       shadowed
     );
   };
@@ -11391,6 +11392,7 @@ function closeFormula(
     const variables = formulaReadNames(head, template.raw);
     let changed = false;
     const opened = withFreeIndexes(template.raw);
+    if (!opened) return 'captured';
     const insert = (request: Expression & FunctionInterface): Expression => {
       const param = quotationArgument(request);
       if (!isSymbol(param) || shadowed?.has(param.symbol)) return request;
@@ -11401,12 +11403,8 @@ function closeFormula(
       changed = true;
       return value;
     };
-    const body = quotationRequests(
-      opened,
-      'construct',
-      insert,
-      variables
-    ).next().value as Expression;
+    const body = quotationRequests(opened, 'construct', insert, true).next()
+      .value as Expression;
     const rest = template.raw.slice(1);
     const spliced = spliceNestedFormulas(head, [body, ...rest], nestedValue);
     if (changed || spliced !== body) {
@@ -11425,6 +11423,7 @@ function closeFormula(
   if (bind) {
     const rest = node.ops.slice(1);
     const opened = withFreeIndexes(node.ops);
+    if (!opened) return 'captured';
     const spliced = spliceNestedFormulas(head, [opened, ...rest], nestedValue);
     if (spliced !== node.op1) {
       const copy = deferFormula(
@@ -11497,12 +11496,8 @@ function closeFormula(
     // The name supplies the formula, as a request does.
     formula = keepRequest(formula);
   } else if (bind) {
-    formula = quotationRequests(
-      formula,
-      'construct',
-      keepRequest,
-      formulaBoundNames(head, node.ops)
-    ).next().value as Expression;
+    formula = quotationRequests(formula, 'construct', keepRequest, true).next()
+      .value as Expression;
     formula = rewriteWithBinders(
       formula,
       (sym) => sym,
@@ -15708,12 +15703,18 @@ function bindHeldOperands(
         : undefined;
     // An escape computes its argument in the caller's scope. Bind that
     // argument now, leaving both the escape and its surrounding syntax intact.
-    const bindRequest = (request: Expression) => {
+    const bindRequest = (
+      request: Expression,
+      names: readonly string[] = []
+    ) => {
       if (!isFunction(request)) return request;
       const offset = request.operator === 'Apply' ? 1 : 0;
       if (request.nops !== offset + 1) return request;
       const argument = request.ops[offset];
-      const bound = bind(argument, at);
+      const bound = bind(
+        argument,
+        names.length === 0 ? at : new Set([...at, ...names])
+      );
       if (argument === bound) return request;
       return ce.function(
         request.operator,

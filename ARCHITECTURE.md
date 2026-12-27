@@ -1001,6 +1001,11 @@ method of some operators (`Integrate` found the antiderivative instead of
 integrating numerically). An approximation whose error is larger than that band
 is not detected.
 
+`Evaluate` stops the numeric request: under `.N()`, its operand is evaluated
+exactly and only the value is approximated. So `N(Evaluate(x))` is
+`x.evaluate().N()`, and it is not simplified to `N(x)`. The compiler reads it as
+`N(x)`, because compiled code computes with machine numbers.
+
 An operand at a parameter whose declared type is `integer` (in every arm of the
 signature) is evaluated exactly under `.N()`, once, before the handler reads it
 (`integerParameterPositions()` and `exactIntegerOperand()` in

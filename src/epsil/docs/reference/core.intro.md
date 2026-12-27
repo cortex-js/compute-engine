@@ -263,6 +263,14 @@ N(pi, 20)
 // ➔ 3.1415926535897932385
 ```
 
+`N(expr)` can round intermediate values. `N(evaluate(expr))` computes the exact
+value first, and rounds only the result:
+
+```epsil
+N(evaluate(floor(3 * (1/3))) + 1/2)
+// ➔ 1.5
+```
+
 `simplify` changes an expression to a simpler form, and `solve` finds the
 values of an unknown that make an equation true:
 

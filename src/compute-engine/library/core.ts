@@ -13484,11 +13484,17 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         return ce._fn('Evaluate', xs);
       },
-      evaluate: ([x], options) => x.evaluate(options),
+      // Under a numeric request, the operand is still evaluated exactly, and
+      // only its value is approximated: `N(Evaluate(Floor(3x)))` rounds no
+      // operand of `Floor`.
+      evaluate: ([x], options) => {
+        if (options.numericApproximation !== true) return x.evaluate(options);
+        return x.evaluate({ ...options, numericApproximation: false }).N();
+      },
       // The asynchronous twin: the operand is evaluated with `evaluateAsync`,
       // so that a long operand yields to the event loop and honours the abort
       // signal (GitHub issue #392).
-      evaluateAsync: (
+      evaluateAsync: async (
         [x],
         {
           numericApproximation,
@@ -13497,14 +13503,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         }
-      ) =>
-        x.evaluateAsync({
-          numericApproximation,
+      ) => {
+        const opts = {
           signal,
           _effects: effects,
           _contextStack,
           _precisionWindow,
-        }),
+        };
+        const value = await x.evaluateAsync(opts);
+        if (numericApproximation !== true) return value;
+        // The approximation runs in the precision window of the request, for
+        // the digits of `N(Evaluate(Pi), 30)`.
+        return numericValueAsync(value, opts);
+      },
     },
 
     // Evaluate an expression at a specific point, potentially symbolically
@@ -14746,11 +14757,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // way.)
         const xs = ops.map((op) => op.canonical);
 
-        // An inner `Evaluate` is subsumed by `N` (`x.N()` already evaluates),
-        // for either arity: keep the OUTER `N` — collapsing to the `Evaluate`
-        // node would drop the numericization.
-        if (isFunction(xs[0], 'Evaluate') && xs[0].nops === 1)
-          xs[0] = xs[0].op1;
+        // An inner `Evaluate` is kept: its operand is evaluated exactly, and
+        // `N` approximates the value.
 
         // Collapse nested `N(N(x))` for the single-arg form. (Not for
         // `N(N(x), p)`: the inner `N` computes at the engine's precision, the
@@ -19605,6 +19613,24 @@ function asyncWindowNeedsReference(
   return global < MACHINE_FLOAT_DIGITS || mayReadFixedFloat(source);
 }
 
+/** `source.N()` as an asynchronous evaluation with `options`. A symbol has a
+ * route of its own: its `N()` resolves the names of its value. */
+function numericValueAsync(
+  source: Expression,
+  options: Parameters<Expression['evaluateAsync']>[0]
+): Promise<Expression> {
+  const numericOptions = { ...options, numericApproximation: true };
+  return isSymbol(source)
+    ? (
+        source as typeof source & {
+          _NAsync(
+            options: Parameters<Expression['evaluateAsync']>[0]
+          ): Promise<Expression>;
+        }
+      )._NAsync(numericOptions)
+    : source.evaluateAsync(numericOptions);
+}
+
 /**
  * The asynchronous twin of `evaluateN()`: the operand is evaluated with
  * `evaluateAsync({ numericApproximation: true })`, so that a long operand
@@ -19691,15 +19717,7 @@ async function evaluateNAsync(
       _effects: effects,
       _precisionWindow: window,
     };
-    return isSymbol(source)
-      ? (
-          source as typeof source & {
-            _NAsync(
-              options: Parameters<Expression['evaluateAsync']>[0]
-            ): Promise<Expression>;
-          }
-        )._NAsync(numericOptions)
-      : source.evaluateAsync(numericOptions);
+    return numericValueAsync(source, numericOptions);
   };
   // The exact value of `source`, computed inside `window` (the synchronous
   // route evaluates it inside its window too).

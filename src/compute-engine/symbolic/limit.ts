@@ -100,7 +100,8 @@ const oo = (e: Expression): ReadonlyArray<Expression> =>
  *  - constant (body free of the variable);
  *  - finite point: direct substitution (continuous case), then algebraic
  *    cancellation, then L'Hôpital for 0/0 and ∞/∞ (reuses `differentiate`);
- *  - infinite point: a "leading-order" rewrite that replaces every sum with its
+ *  - infinite point: the asymptotic expansion (`limitByExpansionAtInfinity()`),
+ *    then a "leading-order" rewrite that replaces every sum with its
  *    asymptotically-dominant term(s) (a Gruntz-lite — `3ˣ+5ˣ → 5ˣ`,
  *    `sin x+ln x → ln x`), then a structural evaluation of the simplified form
  *    (polynomial/rational growth, exp/ln, products, `f^g` via `exp(g·ln f)`,
@@ -232,18 +233,15 @@ function symbolicLimitUncached(
       const r = rationalLimitAtInfinity(b, x, ce);
       return r?.isInfinity ? ce.ComplexInfinity : r;
     }
-    // For opposing exponentials, expand their logarithms together before
-    // growth comparison differentiates the same quotient repeatedly.
-    if (
-      point.isInfinity &&
-      (b.operator === 'Divide' || b.operator === 'Multiply') &&
-      b.has('ExponentialE') &&
-      b.getSubexpressions('Power').some((p) => o1(p).has(x) && o2(p).has(x))
-    ) {
-      const expanded = limitByExpansionAtInfinity(b, x, point, ce);
-      if (expanded !== undefined) return expanded;
-    }
-    let r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
+    // At infinity, the expansion comes first: it computes the terms that decide
+    // the limit, also when the largest ones cancel, and it is faster than the
+    // comparisons of growth. The strategies of `limitDispatch()` are for the
+    // functions outside its scale, and for a coefficient whose zero or sign it
+    // does not prove (a sum of decimal numbers that cancel).
+    const limitOf = (b: Expression): Expression | undefined =>
+      limitByExpansionAtInfinity(b, x, point, ce) ??
+      limitDispatch(b, x, point, dir ?? 0, ce, 0);
+    let r = limitOf(b);
     // The strategies do not know the growth of an orthogonal polynomial, so
     // at infinity a call of a literal degree is written out when they give no
     // answer. At a finite point it is not: the polynomial of a high degree
@@ -255,10 +253,9 @@ function symbolicLimitUncached(
       );
       if (expanded !== b) {
         b = expanded;
-        r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
+        r = limitOf(b);
       }
     }
-    r ??= limitByExpansionAtInfinity(b, x, point, ce);
     if (r === undefined) return limitAtSymbolicPoint(b, x, point, dir, ce);
     if (r.isNaN === true) return undefined;
     // A limit in terms of a parameter is the GENERIC answer: `1/a` for
@@ -280,9 +277,8 @@ function symbolicLimitUncached(
 
 /**
  * The limit at an infinite point from the asymptotic expansion of `body`
- * (`limitFromAsymptoticExpansion()`). The other strategies come first: they
- * compare the growth of the terms, and this one computes the terms that remain
- * when the largest ones cancel.
+ * (`limitFromAsymptoticExpansion()`), which computes the terms that remain when
+ * the largest ones cancel.
  *
  * As in `parametricRationalLimitAtPosInf()`, a body with parameters needs
  * `allowGenericParameters`: a coefficient with a parameter is read as not 0,
