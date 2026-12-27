@@ -1,5 +1,9 @@
 import { factsOf } from '../common/type/facts.js';
-import { isLibraryOperator, libraryFn } from './library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFn,
+  libraryFunction,
+} from './library-shadowing.js';
 import {
   isAssignedParameter,
   isOpenIterationVariable,
@@ -6756,6 +6760,158 @@ export function lazyMapNumericApproximation(
   if (boundLiteral === undefined && readsOnlyGlobalBindings(ce, expr))
     lazyMapNRewraps.set(expr, rewrapped);
   return rewrapped;
+}
+
+/** Whether `expr` evaluates a body for its elements: an operand is a function,
+ * or the operator has a scope (`Comprehension`). */
+export function hasCallback(expr: Expression & FunctionInterface): boolean {
+  return (
+    expr.operatorDefinition?.scoped === true ||
+    expr.ops.some((x) => x.type.matches('function'))
+  );
+}
+
+/** Whether `value` is a lazy view that only selects or moves the elements of
+ * its operands, such as `Reverse(xs)`. */
+export function isViewWithoutCallback(
+  value: Expression & FunctionInterface
+): boolean {
+  return value.isLazyCollection && !hasCallback(value);
+}
+
+/** The lazy operators whose elements are computed exactly when they are read,
+ * also under a numeric request: a predicate must read the exact element, and
+ * the statements of a comprehension run exactly. */
+const EXACT_ELEMENT_OPERATORS: ReadonlySet<string> = new Set([
+  'Comprehension',
+  'DropWhile',
+  'Filter',
+  'ParallelComprehension',
+  'TakeWhile',
+]);
+
+/**
+ * Whether the lazy collection `xs` gives exact elements after an evaluation
+ * under a numeric request: a `Filter` or a comprehension, or a view over one
+ * (`Reverse(Filter(xs, p))`), or the exact list that `withExactElements()`
+ * gives. False when each element is its own approximation (an integer, a
+ * string, a boolean).
+ */
+export function givesExactElements(xs: Expression): boolean {
+  if (EXACT_COLLECTIONS.has(xs)) return true;
+  if (!isFunction(xs) || !xs.isLazyCollection || !isLibraryOperator(xs))
+    return false;
+  if (!EXACT_ELEMENT_OPERATORS.has(xs.operator))
+    return isViewWithoutCallback(xs) && xs.ops.some(givesExactElements);
+  const element = collectionElementType(xs.type.type);
+  return (
+    element === undefined ||
+    element === 'never' ||
+    !(
+      isSubtype(element, 'integer') ||
+      isSubtype(element, 'string') ||
+      isSubtype(element, 'boolean')
+    )
+  );
+}
+
+/** The collection of the exact elements, for each value recorded with
+ * `recordExactElements()`. */
+const EXACT_ELEMENTS = new WeakMap<Expression, Expression>();
+
+/** The collections that are not lazy among the values of `EXACT_ELEMENTS`. */
+const EXACT_COLLECTIONS = new WeakSet<Expression>();
+
+/** Record that `approximated` holds the approximations of the elements of
+ * `exact` (`Sort(Filter(xs, p))` under a numeric request), and return it. */
+export function recordExactElements(
+  approximated: Expression,
+  exact: Expression
+): Expression {
+  if (approximated === exact) return exact;
+  EXACT_ELEMENTS.set(approximated, exact);
+  if (!exact.isLazyCollection) EXACT_COLLECTIONS.add(exact);
+  return approximated;
+}
+
+/**
+ * The lazy collection of the numeric approximations of the elements of `xs`,
+ * a collection for which `givesExactElements()` is true. It is the value of
+ * `xs` under a numeric request: `Map(_1 ↦ NumericApproximation(_1), xs)`.
+ *
+ * An operator that has this value as an operand reads `xs` in its place
+ * (`withExactElements()`), because its function must get the exact elements.
+ *
+ * `xs` itself when it has no elements to read yet (a source or a predicate that
+ * reads a symbol with no value), or when it has keys, which a `Map` does not
+ * keep.
+ */
+export function approximatedElements(xs: Expression): Expression {
+  if (
+    xs.isEnumerableCollection === false ||
+    xs.type.matches('dictionary') ||
+    (isFunction(xs) &&
+      xs.ops.some((x) => x.type.matches('function') && x.unknowns.length > 0))
+  )
+    return xs;
+  const ce = xs.engine;
+  const symbols = new Set(xs.symbols);
+  let k = 1;
+  while (symbols.has(`_${k}`)) k += 1;
+  const param = ce.symbol(`_${k}`, { canonical: false });
+  // The literal is not canonical: `Map` gives its parameter the type of the
+  // elements of `xs`.
+  const fn = ce._fn(
+    'Function',
+    [ce._fn('NumericApproximation', [param], { canonical: false }), param],
+    { canonical: false }
+  );
+  const result = libraryFunction(ce, 'Map', [fn, xs]);
+  return isFunction(result, 'Map') && result.isValid
+    ? recordExactElements(result, xs)
+    : xs;
+}
+
+/** The exact element, for each number that an operator read from a selection
+ * and approximated. */
+const EXACT_READS = new WeakMap<Expression, Expression>();
+
+/** The number `value`, the approximation of `exact`, an element read from a
+ * selection (`Last(Filter(xs, p))` under a numeric request), with `exact`
+ * recorded for it. The result is a new object: `value` can be shared (the
+ * infinity of the engine, the float that `Pi` keeps), and a record on it would
+ * apply to every other use of that object. */
+export function recordExactRead(
+  value: Expression,
+  exact: Expression
+): Expression {
+  if (value === exact || !isNumber(value)) return value;
+  // With metadata, `number()` does not give a shared constant.
+  const read = value.engine.number(value.numericValue, { metadata: {} });
+  EXACT_READS.set(read, exact);
+  return read;
+}
+
+/** The argument `arg` of a function that is applied under a numeric request:
+ * the exact element, or the collection of the exact elements, when it is
+ * recorded, and `arg` otherwise. The request applies to the value of the
+ * function, which can jump (`x ↦ Floor(x^2)`). */
+export function withExactRead(arg: Expression): Expression {
+  return EXACT_READS.get(arg) ?? withExactElements(arg);
+}
+
+/** The number `value` without the exact element that is recorded for it: a
+ * value of the operator `N` is a float. */
+export function withoutExactRead(value: Expression): Expression {
+  return EXACT_READS.has(value) && isNumber(value)
+    ? value.engine.number(value.numericValue)
+    : value;
+}
+
+/** The collection of the exact elements of `xs`, when they are recorded
+ * (`recordExactElements()`), and `xs` otherwise. */
+export function withExactElements(xs: Expression): Expression {
+  return EXACT_ELEMENTS.get(xs) ?? xs;
 }
 
 /**

@@ -282,6 +282,13 @@ import {
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
   lazyBroadcastMapIfNeeded,
+  approximatedElements,
+  givesExactElements,
+  hasCallback,
+  recordExactElements,
+  recordExactRead,
+  isViewWithoutCallback,
+  withExactElements,
   lazyMapNumericApproximation,
   zip,
   zipBroadcast,
@@ -11417,6 +11424,7 @@ export class BoxedFunction
         return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
+      if (numericApproximation) tail = withExactSelections(this, tail);
       if (record?.isNeeded)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
@@ -12631,13 +12639,20 @@ export class BoxedFunction
     options: Partial<EvaluateOptions> | undefined
   ): Expression {
     const { def, tail } = call;
-    const result =
+    let result =
       evalResult ??
       this._declinedCall(
         def,
         tail,
         def.evaluate !== undefined,
         call.numericApproximation
+      );
+    if (call.numericApproximation)
+      result = this._approximatedRead(
+        def,
+        result,
+        tail,
+        evalResult === undefined
       );
 
     // 6a/ String preservation, re-checked on the RESULT. Step 2d could only
@@ -12741,6 +12756,51 @@ export class BoxedFunction
             this.engine.function(this._operator, tail)
           )
         );
+  }
+
+  /**
+   * The value `result` of this node under a numeric request, when it comes
+   * from a lazy collection with exact elements (`givesExactElements()`).
+   *
+   * - Such a collection is replaced by the collection of the approximations
+   *   of its elements.
+   * - An element that an operator read from such an operand is approximated:
+   *   `Max(Filter([1/3, Sin(1)], p)).N()` is `0.841…`, not `Sin(1)`. The exact
+   *   element, or the exact elements of a list (`Sort(Filter(xs, p))`), are
+   *   recorded for a function that reads the value.
+   * - A result that is a call of the operator is symbolic: `Max(Sin(1), x)`.
+   *   An evaluation of it would come back here, so its operands are
+   *   approximated.
+   *
+   * `declined` is true when no handler gave `result` (`_declinedCall()`).
+   */
+  private _approximatedRead(
+    def: BoxedOperatorDefinition,
+    result: Expression,
+    tail: ReadonlyArray<Expression>,
+    declined: boolean
+  ): Expression {
+    if (result.isLazyCollection)
+      return givesExactElements(result) ? approximatedElements(result) : result;
+    if (
+      declined ||
+      !def._standardLibrary ||
+      def.lazy === true ||
+      !tail.some(givesExactElements)
+    )
+      return result;
+    if (!result.has(this._operator)) {
+      const value = result.N();
+      return result.isCollection
+        ? recordExactElements(value, result)
+        : recordExactRead(value, result);
+    }
+    if (!isFunction(result, this._operator)) return result;
+    return this._withSameBinding(
+      result.ops.map((x) =>
+        x.isLazyCollection || x.has(this._operator) ? x : x.N()
+      )
+    );
   }
 
   /** Step 6c of the evaluation, the last one: the exact coordinates of an
@@ -13262,6 +13322,7 @@ export class BoxedFunction
         tail = this.engine.withEvaluationContext(options, () =>
           divisionSources.operands(tail)
         );
+      if (numericApproximation) tail = withExactSelections(this, tail);
 
       // The checks of the evaluated operands (steps 4-err to 4a), in the
       // context of this evaluation: they run after an `await`.
@@ -13933,13 +13994,20 @@ export class BoxedFunction
       // 6a/ String preservation, as on the synchronous route. Without step
       // 6b, the last step runs in the same slice.
       const { result, done } = inContext(() => {
-        const result =
+        let result =
           value ??
           this._declinedCall(
             def,
             tail,
             def.evaluate !== undefined || def.evaluateAsync !== undefined,
             numericApproximation
+          );
+        if (numericApproximation)
+          result = this._approximatedRead(
+            def,
+            result,
+            tail,
+            value === undefined
           );
         const preserved = evaluateStringPreservingResult(result);
         if (preserved !== result) return { result: preserved, done: true };
@@ -15269,7 +15337,7 @@ function evaluateBroadcastLiftsOnce(
         exactExponent && i === 1
           ? exactIntegerOperand(op, options)
           : (op.evaluate(operandOptions(options)) ?? op);
-      return normalizeLiftedAbsence(op, value, operator);
+      return normalizeLiftedAbsence(op, withExactElements(value), operator);
     }
     const x = withEvaluatedRestriction(
       op,
@@ -16083,7 +16151,7 @@ async function evaluateBroadcastLiftsOnceAsync(
         exactExponent && i === 1
           ? await exactIntegerOperandAsync(op, options)
           : ((await op.evaluateAsync(operandOptions(options))) ?? op);
-      return normalizeLiftedAbsence(op, value, operator);
+      return normalizeLiftedAbsence(op, withExactElements(value), operator);
     }
     const condition = restrictionParts(op)?.condition;
     const x =
@@ -27420,6 +27488,9 @@ function heldSourceOptions(
  * When the callback of `expr` is evaluated with the request, the float
  * elements of an exact value are those of the evaluation of the source with
  * the request (`needsRequestedFloats()`, `withRequestedFloats()`).
+ *
+ * A selection evaluated with the request keeps its exact elements for `expr`
+ * (`withExactElements()`).
  */
 function heldSourceValue(
   expr: Expression,
@@ -27427,7 +27498,7 @@ function heldSourceValue(
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const request = heldSourceOptions(source, options);
-  const value = source.evaluate(request);
+  const value = withExactElements(source.evaluate(request));
   if (needsRequestedFloats(expr, source, value, request, options))
     return withRequestedFloats(value, source.evaluate(operandOptions(options)));
   return needsNumericSourceValue(value, request, options)
@@ -27447,7 +27518,7 @@ async function heldSourceValueAsync(
   const request = ce.withEvaluationContext(options, () =>
     heldSourceOptions(source, options)
   );
-  const value = await source.evaluateAsync(request);
+  const value = withExactElements(await source.evaluateAsync(request));
   if (
     ce.withEvaluationContext(options, () =>
       needsRequestedFloats(expr, source, value, request, options)
@@ -27513,15 +27584,6 @@ function hasOtherFloats(
   );
 }
 
-/** Whether `expr` evaluates a body for its elements: an operand is a function,
- * or the operator has a scope (`Comprehension`). */
-function hasCallback(expr: Expression & FunctionInterface): boolean {
-  return (
-    expr.operatorDefinition?.scoped === true ||
-    expr.ops.some((x) => x.type.matches('function'))
-  );
-}
-
 /**
  * Whether `value` is a float, a literal with a float element, or a lazy view
  * over one. The elements of a lazy `Map` are not read: its callback computes
@@ -27541,12 +27603,6 @@ function holdsFloatElement(value: Expression): boolean {
       isViewWithoutCallback(value)) &&
     value.ops.some(holdsFloatElement)
   );
-}
-
-/** Whether `value` is a lazy view that only selects or moves the elements of
- * its operands, such as `Reverse(xs)`. */
-function isViewWithoutCallback(value: Expression & FunctionInterface): boolean {
-  return value.isLazyCollection && !hasCallback(value);
 }
 
 /**
@@ -27573,7 +27629,9 @@ function withRequestedFloats(
       areRoundingsOfOne(exact, requested)
       ? requested
       : exact;
-  // The value of a `Filter` with the request is the list of its elements.
+  requested = withExactElements(requested);
+  // The value of a `Filter` with the request is the list of its elements
+  // (`filterWithRequestedFloats()`).
   if (isLibraryOperator(exact, 'Filter') && isFunction(requested, 'List'))
     return requested;
   if (
@@ -27594,6 +27652,20 @@ function withRequestedFloats(
   // A view that a call returned reads the locals of that call.
   shareLazyViewRecord(exact, result);
   return result;
+}
+
+/** The evaluated operands `ops` of `expr` under a numeric request, with the
+ * exact elements of each lazy selection (`withExactElements()`): a function
+ * that `expr` applies reads them. An operand of a literal is a part of its
+ * value, and stays approximated. */
+function withExactSelections(
+  expr: Expression,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (LITERAL_OPERATORS.has(expr.operator)) return ops;
+  return ops.some((x) => withExactElements(x) !== x)
+    ? ops.map(withExactElements)
+    : ops;
 }
 
 /** Whether `expr` is a `Filter` to replace by the list of its elements
@@ -27636,7 +27708,8 @@ function listsFilter(
  * The list of the elements that the `Filter` `expr` selects from the list
  * `exact`, the exact value of its source, with the floats of `requested`, the
  * value of the source under the numeric request. The predicate is evaluated
- * exactly, so it reads the exact elements. `undefined` when the predicate is not
+ * exactly, so it reads the exact elements. The selected ones are approximated,
+ * and the exact ones recorded (`recordExactElements()`). `undefined` when the predicate is not
  * decided for an element, or when an element is not in the source: the error of
  * the predicate.
  */
@@ -27661,9 +27734,9 @@ function filterWithRequestedFloats(
   exact.ops.forEach((x, i) => {
     if (x === selected[result.length]) result.push(values[i]);
   });
-  return result.length === selected.length
-    ? ce.function('List', result)
-    : undefined;
+  if (result.length !== selected.length) return undefined;
+  const elements = ce.function('List', result);
+  return recordExactElements(elements.N(), elements);
 }
 
 /** Whether `x` and `y` can be two roundings of one number. The limit is wide,

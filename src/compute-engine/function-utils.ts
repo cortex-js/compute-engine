@@ -247,6 +247,7 @@ import {
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
 import {
+  withExactRead,
   acceptsAbsentOrNaNValueAt,
   hasComponentArm,
   pointArity,
@@ -17044,6 +17045,7 @@ function makeLambda(
     options?: ApplyOptions,
     iterationStatements?: ReadonlyArray<Expression>
   ): Expression | PreparedBody | undefined => {
+    if (options?.numericApproximation === true) args = args.map(withExactRead);
     args = withDefaults(args);
     // A parameter type or a return type that does not resolve where the call
     // is made either (a misspelled name) makes the call an error, also for a

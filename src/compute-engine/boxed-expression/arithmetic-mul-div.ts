@@ -91,6 +91,7 @@ import {
   isCollectionShaped,
   isTupleShapedType,
   MAX_SIZE_EAGER_COLLECTION,
+  withExactRead,
 } from '../collection-utils.js';
 import { NumericValue } from '../numeric-value/types.js';
 import {
@@ -4520,6 +4521,13 @@ export function divisionOperandSources() {
       }
     },
     operands(values: ReadonlyArray<Expression>): ReadonlyArray<Expression> {
+      // The float of an element read from a selection can underflow to 0 or
+      // overflow. The exact element has the sign that the quotient needs.
+      values = values.map((x) =>
+        isNumber(x) && (x.isSame(0) || x.isFinite === false)
+          ? withExactRead(x)
+          : x
+      );
       return point === undefined
         ? exactScalarDivisionOperands(values, scalars)
         : exactPointDivisionOperands(values, point, divisor);

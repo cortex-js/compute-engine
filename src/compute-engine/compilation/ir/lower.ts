@@ -5158,6 +5158,11 @@ function lowerOnce(
       // `lower-match.ts`.
       case 'N':
         return matches.numeric(e, want);
+      // The marker of a stored `Filter(xs, p).N()`: its operand is the element.
+      // A double, or its interval, stands for the approximation of an element.
+      case 'NumericApproximation':
+        if (e.nops !== 1 || !isSymbol(e.op1)) break;
+        return value(e.op1, want);
       case 'MatchesType':
         return matches.matchesType(e);
       // `lower-records.ts`.

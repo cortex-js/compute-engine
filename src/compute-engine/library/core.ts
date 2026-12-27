@@ -596,6 +596,8 @@ import {
   shapedBroadcastResultType,
   typeCouldBeCollection,
   withApproximatedInferredParams,
+  withExactElements,
+  withoutExactRead,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
@@ -17539,7 +17541,8 @@ function inexactResult(
   source?: Expression
 ): Expression {
   if (isNumber(value)) {
-    if (!value.isExact || value.isFinite !== true) return value;
+    if (!value.isExact || value.isFinite !== true)
+      return withoutExactRead(value);
     const re = value.bignumRe ?? value.re;
     const im = value.im;
     return ce.number(
@@ -17564,8 +17567,9 @@ function inexactResult(
     });
     return changed
       ? ce.function(value.operator, ops)
-      : withoutExactNumericTuple(value);
+      : withoutExactNumericTuple(withoutExactElements(value));
   }
+  if (isFunction(value, 'Set')) return withoutExactElements(value);
   if (value.isLazyCollection && value.isIndexedCollection)
     return lazyInexactElements(
       ce,
@@ -17574,6 +17578,17 @@ function inexactResult(
       digits
     );
   return value;
+}
+
+/** The literal `value`, a value of `N`, without the exact elements that are
+ * recorded for a function that reads it in one evaluation
+ * (`recordExactElements()`): the elements of a value of `N` are floats. */
+function withoutExactElements(
+  value: Expression & FunctionInterface
+): Expression {
+  return withExactElements(value) === value
+    ? value
+    : value.engine.function(value.operator, value.ops);
 }
 
 /**
@@ -17611,6 +17626,7 @@ function lazyInexactElements(
   count: number | undefined,
   digits: number | Expression | undefined
 ): Expression {
+  xs = withExactElements(xs);
   const goal =
     digits === undefined
       ? []

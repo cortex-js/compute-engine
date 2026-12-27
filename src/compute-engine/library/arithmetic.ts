@@ -617,6 +617,7 @@ import {
   isScalarLiftHead,
   SCALAR_LIFT_DESCENT,
   isTupleOrTupleUnionShapedType,
+  withExactElements,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
 import { complexParts } from './complex-parts.js';
@@ -9886,7 +9887,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               evaluated.push(x.evaluate());
               continue;
             }
-            const value = x.evaluate({ numericApproximation: true });
+            // The cells of a selection (`Filter`) are computed from its exact
+            // elements, so that each one is rounded once.
+            const value = withExactElements(
+              x.evaluate({ numericApproximation: true })
+            );
             if (recordReadOnceForm(again, ops, i, value, notNumber))
               again![i] = x.evaluate();
             evaluated.push(value);
@@ -14656,7 +14661,11 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               );
               continue;
             }
-            const value = x.evaluate({ numericApproximation: true });
+            // The cells of a selection (`Filter`) are computed from its exact
+            // elements, so that each one is rounded once.
+            const value = withExactElements(
+              x.evaluate({ numericApproximation: true })
+            );
             if (recordReadOnceForm(again, ops, i, value, notNumber))
               again![i] = x.evaluate();
             evaluated.push(value);
@@ -22116,7 +22125,7 @@ async function evaluateOperandsAsync(
   });
   try {
     for (const [i, x] of ops.entries()) {
-      const value = await x.evaluateAsync(
+      const evaluated = await x.evaluateAsync(
         numericApproximation
           ? {
               numericApproximation: true,
@@ -22132,6 +22141,9 @@ async function evaluateOperandsAsync(
               _precisionWindow,
             }
       );
+      const value = numericApproximation
+        ? withExactElements(evaluated)
+        : evaluated;
       values.push(value);
       if (
         again !== undefined &&

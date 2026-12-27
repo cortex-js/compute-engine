@@ -395,6 +395,13 @@
   (CE-5173), because its exact elements can be very large. So is a list computed
   by an operator of your own that is declared with `pure: false`.
 
+- **`N()` of an element read from a filtered list or a comprehension is a decimal**
+  (CE-5299, CE-5217). `N(max(filter([1/3, sin(1)], w => w < 5)))` was `sin(1)` and
+  is now `0.8414…`, and `N([x for x in [1/3, sin(1)]][-1])` too. The same applies
+  to the other functions that read an element, such as `last` and `find`, to
+  `TakeWhile` and `DropWhile`, and to the elements of the list that the `.N()`
+  method gives. The predicate still reads the exact elements.
+
 - **Under `.N()`, a comparison is no longer decided by a difference that comes
   only from rounding** (CE-4174). After `assume(x > 0)`,
   `0 < 2x/3 - x/3 - x/3` was `True` and is now `False`, as with `evaluate()`.
