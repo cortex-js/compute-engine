@@ -18,6 +18,7 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
+import { integerLiteral } from './machine-kernels.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { listParameters } from './machine-list-parameters.js';
 import { mathHeads } from './machine-math.js';
@@ -135,6 +136,12 @@ type Argument = {
   replaced?: boolean;
 };
 
+/** The numbers of a value, when all of them are integers or all are doubles. */
+type NumberKind = 'integer' | 'double';
+
+/** A term of a sum, or a factor of a product. */
+type Term = { node: Node; negated: boolean };
+
 type Environment = ReadonlyMap<number, Argument>;
 const EMPTY: Environment = new Map();
 
@@ -216,6 +223,17 @@ const COMPARISONS = new Set(
   NotApproxEqual Not And Or`.split(/\s+/)
 );
 const NUMBERS = new Set(['i', 'Pi', 'ExponentialE']);
+// These give integers for integers.
+const INTEGER_HEADS = new Set(
+  `Add Subtract Multiply Negate Abs Square Floor Ceil Round Truncate Sign Mod
+  Max Min`.split(/\s+/)
+);
+const ROUNDS = new Set(['Floor', 'Ceil', 'Round', 'Truncate', 'Sign']);
+// The result has only numbers of the first operand, or their sum or product.
+const KEEPS_NUMBERS = new Set([
+  ...PLAIN_VIEWS,
+  ...`Dedup ListFrom Sort Unique DeleteAt At Sum Product`.split(' '),
+]);
 const REBUILDS = new Set(['Insert', 'DeleteAt', 'ReplaceAt']);
 const WINDOWS = new Set(['Partition', 'SlidingWindow', 'ChunkBy']);
 const ELEMENTS = new Set(
@@ -363,6 +381,12 @@ export function planPreviews({
   const untested = new Set<Node>();
   const readsOperand = new Set<Node>();
   const lists = new Map<Node, 'listed' | 'stored'>();
+  /** The results of `numberKind()`, and of `kindOfName()` by the index of the
+   * name. Without them, the work doubles for each `let b = a + a` in a chain. */
+  const numberKinds = new Map<Node | number, NumberKind | undefined>();
+  /** The calls and the parameters that `isKnownValue()` is reading, also for
+   * another query: the value of a recursive call can start one. */
+  const checking = new Set<Node | number>();
   /** The parameters whose arguments `nameKeepsName()` reads. */
   const followed = new Set<number>();
   /** The parameters that can receive a view with no record at run time. */
@@ -1412,10 +1436,7 @@ export function planPreviews({
   /** The terms of a sum, as the canonical form of the sum holds them: it
    * merges the inner sums, and a subtraction changes the sign of each term of
    * its second operand. A minus sign before a sum keeps the sum. */
-  function termsOf(
-    n: Node,
-    negated = false
-  ): readonly { node: Node; negated: boolean }[] {
+  function termsOf(n: Node, negated = false): readonly Term[] {
     const [a, b] = operands(n);
     if (isLibrary(n))
       switch (operator(n)) {
@@ -1435,6 +1456,59 @@ export function planPreviews({
     return isLibrary(n) && ['Add', 'Subtract'].includes(operator(n));
   }
 
+  /** The factors of a product, as its canonical form holds them: it merges the
+   * inner products, and moves the signs and the written divisors to one
+   * number. */
+  function factorsOf(n: Node): readonly Term[] {
+    const [a, b] = operands(n);
+    if (isLibrary(n))
+      switch (operator(n)) {
+        case 'Multiply':
+          return operands(n).flatMap(factorsOf);
+        case 'Negate':
+          return factorsOf(a);
+        case 'Divide':
+          if (isWrittenNumber(b)) return factorsOf(a);
+      }
+    return [{ node: n, negated: false }];
+  }
+
+  /** Whether the canonical form `x` of a term is a call that must be computed
+   * before the sum or the product around it: `xs^2` or `max(xs)`, but not a
+   * name, a number, a list literal or a generator such as `1..110`. */
+  function isComputedCall(x: Expression): boolean {
+    return (
+      isFunctionCall(x) &&
+      !(x.operatorDefinition?.collection && x.isIndexedCollection)
+    );
+  }
+
+  /** Whether a term of the sum or the product `n` is a computed call. */
+  function hasComputedCall(n: Node, terms: readonly Term[]): boolean {
+    const node = boxed(n);
+    if (
+      node &&
+      isFunctionCall(node) &&
+      ['Add', 'Multiply'].includes(node.operator)
+    )
+      return node.ops.some(isComputedCall);
+    // A subtraction has no expression of its own (`boxed()`).
+    return terms.some(({ node, negated }) => {
+      if (isWrittenNumber(node)) return false;
+      const x = boxed(node);
+      return negated || (x ? isComputedCall(x) : operator(node) !== '');
+    });
+  }
+
+  /** `valueKeepsName()` for a term with a minus sign. The interpreter computes
+   * the negation of a list of integers or of doubles at once. The negation of
+   * any other list or generator is a view that keeps its names. */
+  function negationKeepsName(n: Node, env: Environment): LongOrigin['named'] {
+    const x = boxed(n);
+    if (operator(n) && (!x || isComputedCall(x))) return valueKeepsName(n, env);
+    return numberKind(n) && isFull(valueOf(n, env)) ? false : keepsName(n, env);
+  }
+
   /** Whether a term of a sum is a point. */
   function hasPoint(terms: readonly { node: Node }[]): boolean {
     return terms.some(({ node }) => {
@@ -1444,22 +1518,132 @@ export function planPreviews({
     });
   }
 
+  function isProduct(n: Node): boolean {
+    return isLibrary(n) && operator(n) === 'Multiply';
+  }
+
+  /** Whether the analysis knows if a value keeps a name: the value is a view
+   * with known names, or a list that the interpreter computes at once. It does
+   * not know this for a list of fractions such as `xs / 2`, or for a value that
+   * is computed from one. The answer needs each call and each parameter in
+   * `seen` one time only, because all of them must be known. */
+  function isKnownValue(
+    n: Node,
+    env: Environment,
+    seen = new Set<Node | number>()
+  ): boolean {
+    if (isScalarValue(n) || holdsPoints(n)) return true;
+    const views = valueOf(n, env);
+    const isView = !!views?.length && views[0].reads !== undefined;
+    if (!isView && !(numberKind(n) && (views || isNeutralCall(n))))
+      return false;
+    if (isArithmetic(n))
+      return operands(n).every((x) => isKnownValue(x, env, seen));
+    if (!operator(n) || isLibrary(n)) return true;
+    return readsOnce(
+      n,
+      seen,
+      () => !!resultsOf(n)?.every((x) => isKnownValue(x, EMPTY, seen))
+    );
+  }
+
+  /** `isKnownValue()` for a name. An assignment lists a view that keeps a name,
+   * but a parameter can receive one, such as `xs / 2`. */
+  function isKnownName(n: Node, seen: Set<Node | number>): boolean {
+    const index = references.get(n);
+    if (index === undefined || bindings[index].form !== 'parameter')
+      return true;
+    return readsOnce(index, seen, () =>
+      (received(index) ?? []).every(({ node }) =>
+        operator(node)
+          ? isKnownValue(node, EMPTY, seen)
+          : isKnownName(node, seen)
+      )
+    );
+  }
+
+  /** The result of `isKnown`, or true when `x` is read already. */
+  function readsOnce(
+    x: Node | number,
+    seen: Set<Node | number>,
+    isKnown: () => boolean
+  ): boolean {
+    if (seen.has(x) || checking.has(x)) return true;
+    seen.add(x);
+    checking.add(x);
+    const result = isKnown();
+    checking.delete(x);
+    return result;
+  }
+
+  /** The expressions that give the value of a call of a function of the
+   * program. Undefined when a function is not known. */
+  function resultsOf(call: Node): readonly Node[] | undefined {
+    const functions = functionsCalled(call, EMPTY);
+    if (!functions?.every((x) => operator(x.node) === 'Function')) return;
+    const leaves = (n: Node): readonly Node[] => {
+      const branches = branchesOf(n);
+      return branches.length ? branches.flatMap(leaves) : [n];
+    };
+    return functions.flatMap((x) => leaves(operands(x.node)[0]));
+  }
+
+  /** Whether a value is a list of points. The interpreter never computes
+   * arithmetic on it at once. */
+  function holdsPoints(n: Node): boolean {
+    const type = typeOf(n);
+    const element = type && collectionElementType(type);
+    return !isUnknown(element) && isSubtype(element!, 'tuple');
+  }
+
+  function isNeutralCall(n: Node): boolean {
+    return isArithmetic(n) && isNeutral(operator(n), operands(n));
+  }
+
+  /** The terms of a sum or a product `n`, when the interpreter replaces each
+   * one with its value: a sum or a product that has a computed call, and a sum
+   * that has a point. A term that is only a name is then a list with no name.
+   * The interpreter maps over any other operands as they are written. The
+   * result is `'unknown'` when a value is not known (`isKnownValue()`). */
+  function computedTerms(
+    n: Node,
+    env: Environment
+  ): readonly Term[] | 'unknown' | undefined {
+    if (!isSum(n) && !isProduct(n)) return;
+    const terms = isSum(n) ? termsOf(n) : factorsOf(n);
+    if (isSum(n) && hasPoint(terms)) return terms;
+    if (!hasComputedCall(n, terms)) return;
+    const seen = new Set<Node | number>();
+    return terms.every(({ node, negated }) =>
+      operator(node) || negated
+        ? isKnownValue(node, env, seen)
+        : isKnownName(node, seen)
+    )
+      ? terms
+      : 'unknown';
+  }
+
+  /** Whether the value of one of the `computedTerms()` keeps a name. */
+  function termKeepsName(x: Term, env: Environment): LongOrigin['named'] {
+    return x.negated
+      ? negationKeepsName(x.node, env)
+      : valueKeepsName(x.node, env);
+  }
+
   /** Whether the lazy result of the operator `n`, which maps over its
-   * operands, keeps the name of a variable. The interpreter maps over the
-   * operands as they are written, but it computes each term of a sum that has a
-   * point: a term that is only a name is then a list with no name. */
+   * operands, keeps the name of a variable. */
   function operandsKeepName(n: Node, env: Environment): LongOrigin['named'] {
-    if (!isSum(n)) return anyKeepsName(operands(n), env);
-    const terms = termsOf(n);
-    const names = terms
-      .filter((x) => !x.negated && !operator(x.node) && readsVariable(x.node))
-      .map((x) => x.node);
-    if (hasPoint(terms))
-      return anyOf(
-        terms.map(({ node, negated }) =>
-          negated ? keepsName(node, env) : valueKeepsName(node, env)
-        )
+    const terms = computedTerms(n, env);
+    if (terms === 'unknown') return anyKeepsName(operands(n), env);
+    if (terms) return anyOf(terms.map((x) => termKeepsName(x, env)));
+    if (isProduct(n))
+      return anyKeepsName(
+        factorsOf(n).map((x) => x.node),
+        env
       );
+    if (!isSum(n)) return anyKeepsName(operands(n), env);
+    const nodes = termsOf(n).map((x) => x.node);
+    const names = nodes.filter((x) => !operator(x) && readsVariable(x));
     // A name with no known type can hold a point.
     const kept = anyOf(names.map((x) => valueKeepsName(x, env)));
     const isRecorded =
@@ -1471,11 +1655,11 @@ export function planPreviews({
     )
       return anyOf([
         [{ names, test: 'sum' }],
-        ...terms
-          .filter((x) => !names.includes(x.node))
-          .map((x) => keepsName(x.node, env)),
+        ...nodes
+          .filter((x) => !names.includes(x))
+          .map((x) => keepsName(x, env)),
       ]);
-    return anyKeepsName(operands(n), env);
+    return anyKeepsName(nodes, env);
   }
 
   /** Whether the value of a term keeps the name of a variable. An assignment
@@ -1486,6 +1670,7 @@ export function planPreviews({
     if (!operator(n)) return nameKeepsName(n, env);
     const views = valueOf(n, env);
     if (views?.length) return views[0].reads ?? keepsName(n, env);
+    if (isKnownValue(n, env)) return holdsPoints(n) && keepsName(n, env);
     // With no known type, the value of an arithmetic operator or of a call can
     // be a view of points.
     if (
@@ -1494,6 +1679,129 @@ export function planPreviews({
     )
       return views ? false : keepsName(n, env);
     return isLibrary(n) ? operandsKeepName(n, env) : readsVariable(n);
+  }
+
+  /** Whether all the numbers of a value are integers, or all are doubles, so
+   * that the interpreter computes arithmetic on a list of them at once.
+   * Undefined for exact fractions, roots and constants such as `pi`, for a mix,
+   * and when it is not known. */
+  function numberKind(n: Node): NumberKind | undefined {
+    n = pipes.pipedValue(n);
+    if (numberKinds.has(n)) return numberKinds.get(n);
+    numberKinds.set(n, undefined);
+    const result = findNumberKind(n);
+    numberKinds.set(n, result);
+    return result;
+  }
+
+  function commonKind(items: readonly Node[]): NumberKind | undefined {
+    const kinds = items.map(numberKind);
+    return kinds.every((x) => x === kinds[0]) ? kinds[0] : undefined;
+  }
+
+  function findNumberKind(n: Node): NumberKind | undefined {
+    if (machineValue(n) !== null)
+      return integerLiteral(n) ? 'integer' : 'double';
+    // A list of points or of rows holds no numbers.
+    const type = typeOf(n);
+    const element = type && collectionElementType(type);
+    if (!isUnknown(element) && !isSubtype(element!, 'number')) return;
+    const head = operator(n);
+    const args = operands(n);
+    if (ROUNDS.has(head) && isLibrary(n)) return 'integer';
+    if (!head) {
+      if (isWrittenNumber(n)) return;
+      const values = valuesOfName(n);
+      return values ? kindOfName(references.get(n)!, values) : kindOfType(n);
+    }
+    if (!isLibrary(n)) {
+      const results = resultsOf(n);
+      return results && commonKind(results);
+    }
+    const branches = branchesOf(n);
+    if (branches.length) return commonKind(branches);
+    if (head === 'Map' || head === 'Comprehension') {
+      const body =
+        operator(args[0]) === 'Function' ? operands(args[0])[0] : args[0];
+      return operator(body) ? numberKind(body) : undefined;
+    }
+    if (KEEPS_NUMBERS.has(head)) return commonKind(args.slice(0, 1));
+    if (
+      ['List', 'Append', 'Join', 'Max', 'Min', 'First', 'Last'].includes(head)
+    )
+      return commonKind(args);
+    if (!isArithmetic(n) && head !== 'Mean') return kindOfType(n);
+    const kinds = args.map(numberKind);
+    if (kinds.includes(undefined)) return;
+    if (kinds.includes('double')) return 'double';
+    const isInteger =
+      INTEGER_HEADS.has(head) ||
+      isNeutral(head, args) ||
+      (head === 'Power' && (machineValue(args[1]) ?? -1) >= 0);
+    return isInteger ? 'integer' : undefined;
+  }
+
+  /** The kind of a name with these values. A later value can read the name, as
+   * `a = a * 2` does. Its kind is then the one of the first value, when each
+   * later value has this kind too. */
+  function kindOfName(
+    index: number,
+    [first, ...rest]: readonly Node[]
+  ): NumberKind | undefined {
+    if (numberKinds.has(index)) return numberKinds.get(index);
+    numberKinds.set(index, undefined);
+    const kind = first && numberKind(first);
+    if (!kind) return;
+    numberKinds.set(index, kind);
+    const count = numberKinds.size;
+    if (rest.every((x) => numberKind(x) === kind)) return kind;
+    // The results found since then can depend on this kind. They stay not
+    // known, because a new search for each one can double at each name.
+    for (const x of [...numberKinds.keys()].slice(count))
+      numberKinds.set(x, undefined);
+    numberKinds.set(index, undefined);
+    return;
+  }
+
+  function kindOfType(n: Node): NumberKind | undefined {
+    const type = typeOf(n);
+    if (isUnknown(type) || type === 'never') return;
+    const element = collectionElementType(type!) ?? type!;
+    return isSubtype(element, 'integer') ? 'integer' : undefined;
+  }
+
+  /** Each expression that gives a value, or its elements, to a name. Undefined
+   * when one is not known. */
+  function valuesOfName(n: Node): readonly Node[] | undefined {
+    const index = references.get(n);
+    if (index === undefined) return;
+    const { form } = bindings[index];
+    const targets = facts.matched(index);
+    if (form === 'parameter') {
+      const given = received(index);
+      if (given) return given.map((x) => x.node);
+      // The parameter of a function that `map` calls.
+      const fn = targets
+        .map((x) => parents.get(x))
+        .find((x) => x !== undefined && operator(x) === 'Function');
+      const call = fn && parents.get(fn);
+      if (!call || operator(call) !== 'Map' || !isLibrary(call)) return;
+      return operands(call).filter((x) => x !== fn);
+    }
+    if (form !== 'variable' && form !== 'loop') return;
+    const values: Node[] = [];
+    let writes = 0;
+    for (const target of targets) {
+      const parent = parents.get(target);
+      if (!parent || operands(parent)[0] !== target) continue;
+      const head = operator(parent);
+      const value =
+        head === 'Declare' ? initializer(parent) : operands(parent)[1];
+      if (head === 'Assign' || head === 'AddTo') writes++;
+      else if (head !== 'Declare' && head !== 'Element') continue;
+      if (value !== undefined) values.push(value);
+    }
+    return writes === facts.writeCount(index) ? values : undefined;
   }
 
   /** `valueKeepsName()` for a name. */
@@ -1880,29 +2188,40 @@ export function planPreviews({
         args.every((x) => isScalarValue(x) || isArithmetic(x)));
     // `a * 2` keeps the name `a` only when `a` holds a view, and the result of
     // an operator on it keeps the same names.
-    const isUndecided = (x: Node, i: number) =>
-      !!values[i]?.[0]?.long &&
+    const found = operator(n) === head ? computedTerms(n, env) : undefined;
+    const terms = found === 'unknown' ? undefined : found;
+    const valueOfTerm = (x: Node) =>
+      args.includes(x) ? values[args.indexOf(x)] : valueOf(x, env);
+    const isUndecided = (x: Node) =>
+      !!valueOfTerm(x)?.[0]?.long &&
       (longOrigins.get(maker(x))?.origin === 'named' ||
-        (isComputed && (isMapped(x) || (operator(x) && !isLibrary(x)))));
-    const hasUndecided = args.some(isUndecided);
-    if (hasUndecided) origin = 'named';
+        ((isComputed || !!terms) &&
+          (isMapped(x) || (operator(x) !== '' && !isLibrary(x)))));
+    const hasUndecided = (terms?.map((x) => x.node) ?? args).some(isUndecided);
+    // The runtime reads the names of the operands for each other origin.
+    if (hasUndecided && origin === 'cells') origin = 'named';
     const keeps = isComputed ? valueKeepsName : keepsName;
-    const named =
-      isResultOfFunction(n) ||
-      (isComputed || hasUndecided
-        ? anyOf(
-            args.map(
-              (x, i) =>
-                !isFull(values[i]) && !isUndecided(x, i) && keeps(x, env)
-            )
-          )
-        : operator(n) === head
+    let named: LongOrigin['named'];
+    if (isResultOfFunction(n)) named = true;
+    else if (terms)
+      named = anyOf(
+        terms.map((x) => !isUndecided(x.node) && termKeepsName(x, env))
+      );
+    else if (isComputed || hasUndecided)
+      named = anyOf(
+        args.map(
+          (x, i) => !isFull(values[i]) && !isUndecided(x) && keeps(x, env)
+        )
+      );
+    else
+      named =
+        operator(n) === head
           ? operandsKeepName(n, env)
-          : anyKeepsName(args, env));
+          : anyKeepsName(args, env);
     // The value of an operator that the runtime tests can be a list.
     const isKnown =
-      (named === true && !isTested) || (named === false && origin !== 'named');
-    return longView(n, origin, isKnown ? named : undefined, named);
+      (named === true && !isTested) || (named === false && !hasUndecided);
+    return longView(n, origin, isKnown ? named === true : undefined, named);
   }
 
   /** Whether an effect of a view happens when its elements are read, not

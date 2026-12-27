@@ -1256,6 +1256,162 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4857: the interpreter replaces each term of a sum or a product with its
+// value when one of them is a computed call, and the view then has no name.
+test('a variable that holds a list plus a computed range prints its two ends', () => {
+  const text = '[2,6,12,20,30,...,11342,11556,11772,11990,12210]';
+  expect(
+    printed(`let xs = listFrom(1..110)
+let q = xs + (1..110)^2
+print(q)
+42`)
+  ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
+});
+
+test.each<[string, boolean]>([
+  ['xs * ((1..110) + 1)', true],
+  ['xs + abs(1..110) + 1', true],
+  ['xs + (1..110) + max(xs)', true],
+  ['xs^2 + rs', true],
+  ['xs * rs * length(xs)', true],
+  ['-xs + rs', true],
+  ['sign(1..110) + xs', true],
+  ['twice(xs) + xs + rs', true],
+  ['sign(xs * 2) * xs', true],
+  ['sqrt(ds) + rs', true],
+  ['xs + reverse(1..110) + k^2', true],
+  ['2 * (xs + (1..110)^2) + xs', true],
+  ['xs / 1 + (1..110)^2', true],
+  ['reverse(xs + (1..110)^2)', true],
+  // Each term is a name, a number or a generator.
+  ['xs + 1 + (1..110)', false],
+  ['xs + xs + (1..110)', false],
+  ['2 * xs * (1..110)', false],
+  ['(1..110) * -xs * 2', false],
+  ['xs + rs + 2 * 3', false],
+  ['xs + reverse(1..110) + k', false],
+  // The value of a computed term keeps a name.
+  ['xs + rs^2', false],
+  ['xs - rs^2', false],
+  ['xs + twice(rs)', false],
+  ['xs + map(x => x + 1, xs) + k^2', false],
+  // The interpreter keeps the fractions of `xs / 2` in a view with names.
+  ['floor(xs / 2) + rs', false],
+])('a variable that holds the sum or the product %s', (expression, isView) => {
+  const { interpreted, compiled } = printed(
+    long +
+      'let ds = xs * 0.5\nlet rs = 1..110\nlet k = 3\n' +
+      `function twice(v) { v * 2 }\nlet q = ${expression}\nprint(q)\n42`
+  );
+  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(compiled).toEqual(interpreted);
+});
+
+// Whether the interpreter computes a term at once depends on its numbers. It
+// keeps a list of fractions, or of integers and doubles, in a view with names.
+test.each<[string, string, boolean]>([
+  ['let a = xs / 2', 'floor(a) + rs', false],
+  ['let a = xs * 0.5', 'floor(a) + rs', true],
+  ['let a = floor(xs / 2)', 'a * 2 + rs', true],
+  ['let h = 1 / 3', 'floor(xs * h) + rs', false],
+  ['let h = 0.5', 'xs * h + rs', true],
+  ['let a = map(x => x / 2, xs)', 'floor(a) + rs', false],
+  ['let a = map(x => x * 0.5, xs)', 'a * 2 + rs', true],
+  ['function f(v) { v / 2 }', 'floor(f(xs)) + rs', false],
+  ['function f(v) { v * 2 }', 'f(xs) + rs', true],
+  ['function f(v) { listFrom(floor(v / 2)) }', 'f(xs) + rs', true],
+  ['let k = 2', 'floor(xs / k) * 2 + rs', false],
+  ['let k = 2', 'xs / 2.0 + rs', true],
+  ['let k = 2', '1 - xs + rs', true],
+  ['let k = 2', 'rs - xs', true],
+  ['let k = 2', 'floor(xs * 1/3) + rs', false],
+  ['let h = 100 / 2', 'xs * h + (1..110)', true],
+  ['let f = x => floor(x / 2)', 'f(xs) * 2 + rs', false],
+  [
+    'let a = map(x => if x > 5 { x * 0.5 } else { x }, xs)',
+    'a * 2 + rs',
+    false,
+  ],
+])('exact numbers and doubles in a sum: %s, %s', (setup, sum, isView) => {
+  const { interpreted, compiled } = printed(
+    long + `let rs = 1..110\n${setup}\nlet q = ${sum}\nprint(q)\n42`
+  );
+  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(compiled).toEqual(interpreted);
+});
+
+test('a chain of sums of one variable is analyzed in a short time', () => {
+  let source = 'let a0 = 1\n';
+  for (let i = 1; i <= 40; i++) source += `let a${i} = a${i - 1} + a${i - 1}\n`;
+  const { interpreted, compiled } = printed(
+    long + source + 'let q = xs * a40 + (1..110)\nprint(q)\n42'
+  );
+  expect(compiled).toEqual(interpreted);
+});
+
+test('a chain of variables with several kinds of numbers is analyzed in a short time', () => {
+  let source = 'let a0 = 1\nlet b0 = 1\na0 = 0.5\nb0 = 0.5\n';
+  for (let i = 1; i <= 30; i++) {
+    const sum = `a${i - 1} + b${i - 1}`;
+    source += `let a${i} = 1\nlet b${i} = 1\na${i} = ${sum}\nb${i} = ${sum}\n`;
+  }
+  const start = performance.now();
+  const compilation = compileEpsil(
+    long + source + 'let q = xs * a30 + (1..110)\nprint(q)\n42',
+    { structured: true }
+  );
+  expect(compilation.kind).toBe('compiled');
+  expect(performance.now() - start).toBeLessThan(20_000);
+});
+
+test('a chain of functions that pass a parameter two times is analyzed in a short time', () => {
+  let source =
+    'function f0(v: list<number>) { let w = v + (1..110)^2\nprint(w) }\n';
+  for (let i = 1; i <= 24; i++)
+    source += `function f${i}(v: list<number>) { f${i - 1}(v)\nf${i - 1}(v) }\n`;
+  const start = performance.now();
+  const compilation = compileEpsil(long + source + 'f24(xs)\n42', {
+    structured: true,
+  });
+  expect(compilation.kind).toBe('compiled');
+  expect(performance.now() - start).toBeLessThan(20_000);
+});
+
+test.each([
+  [
+    'a parameter that receives fractions',
+    'function f(v) { let w = v + (1..110)^2\nprint(length(w))\n' +
+      'let q = floor(v) + (1..110)^2\nprint(q) }\nf(xs / 2)',
+    [false, false],
+  ],
+  [
+    'a parameter',
+    'function f(v: list<number>) { let w = v + (1..110)^2\nprint(w) }\n' +
+      'f(xs)\nf(1..110)\nf(reverse(xs))\nf(xs * 2)',
+    [true, true, true, true],
+  ],
+  [
+    'a view that a loop computes again',
+    'let a = xs % 7\nfor i in 1..4 { a = sign(a - 3) * a + a^2\nprint(a) }',
+    [true, false, true, false],
+  ],
+  [
+    'a loop that adds a range',
+    'let a = xs * 0.5\nfor i in 1..3 { a = a * 2 + (1..110)^2\nprint(a) }',
+    [true, false, true],
+  ],
+  [
+    'two lists of points',
+    'let n = listFrom([(i, i) for i in 1..110])\nlet m = n + n\n' +
+      'let q = (n + (1, 2)) * 2 + m\nprint(q)\nlet p = n * 2 + m\nprint(p)',
+    [true, false],
+  ],
+])('the terms of a sum with a computed call: %s', (_name, source, isView) => {
+  const { interpreted, compiled } = printed(long + source + '\n42');
+  expect(interpreted.map((x) => x.includes('...'))).toEqual(isView);
+  expect(compiled).toEqual(interpreted);
+});
+
 // `a * 2` is computed when `a` holds a list, and keeps the name `a` when `a`
 // holds a view. The assignment then lists the result, so the text alternates.
 test.each([

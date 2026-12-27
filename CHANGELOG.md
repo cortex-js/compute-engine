@@ -165,6 +165,20 @@
 
 ### Resolved Issues
 
+- **A structured compiled program prints a variable that holds a long list plus a
+  computed range as the interpreter does** (CE-4857). With
+  `let xs = listFrom(1..110)` and `let q = xs + (1..110)^2`, `print(q)` wrote all
+  110 numbers in a program compiled with `structured: true`, and now writes
+  `[2,6,12,20,30,...,11342,11556,11772,11990,12210]`. The same applies to other
+  sums and products with a term that must be computed first, such as
+  `xs * ((1..110) + 1)`, `xs + (1..110) + max(xs)`, `sign(1..110) + xs`, and
+  `rs - xs` with `let rs = 1..110`. The opposite difference is also fixed: with
+  `let q = xs + 1 + (1..110)` or `let q = 2 * xs * (1..110)`, `print(q)` wrote only
+  the two ends, and now writes every number. Not fixed: a product divided by an
+  integer, as in `let q = xs * (1..110)^2 / 2` (CE-4861), and a sum with a list of
+  fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
+  list. To print every number in both, write `print(listFrom(q))`.
+
 - **A structured compiled program prints arithmetic on a long table or a long list
   of points as the interpreter does, when a function has a parameter with no type**
   (CE-4855). With `rows` a list of 110 rows and `function c(v) { v * 2 }`,
