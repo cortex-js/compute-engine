@@ -6,20 +6,20 @@ function run(source: string): string | undefined {
 }
 
 describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
-  test('the target stays held at the root and inside a product or sum', () => {
+  test('an access stays held, a whole name supplies its value', () => {
     const setup = 'let k = [h^2, 3h]\nlet e = k[2]\n';
     const targets = ['k[2]', 'k[1] + k[2]', 'e', '2 * e'];
     const replace = (x: string) => 'replaceAll(' + x + ', Rule(h, 2))';
     expect(run(setup + '[' + targets.map(replace).join(',') + ']')).toBe(
-      '[3h,h^2 + 3h,3h,6h]'
+      '[3h,h^2 + 3h,6,6h]'
     );
     expect(run(setup + '[' + targets.map(x => replace('Evaluate(' + x + ')')).join(',') + ']')).toBe('[6,10,6,12]');
   });
 
-  test('a parameter stays literal in a target and a pattern', () => {
+  test('a parameter supplies a whole target and stays literal in a pattern', () => {
     expect(
       run('function f(v) { (replaceAll(v, Rule(x, 3)), replaceAll(evaluate(v), Rule(x, 3)), replaceAll(v, Rule(v, 7)), replaceAll(v+1, Rule(x, 3))) }\nf(x^2)')
-    ).toBe('(x^2, 9, 7, x^2 + 1)');
+    ).toBe('(9, 9, x^2, x^2 + 1)');
     expect(
       run('function f(v) { (replaceAll(x, Rule(v, 3)), replaceAll(x, Rule(evaluate(v), 3))) }\nf(x)')
     ).toBe('(x, 3)');

@@ -421,6 +421,7 @@ export function rewriteEmitter(
     }
     if (h === 'ReplaceAll') {
       const rules = args.slice(1).map(read);
+      if (symbol(a)) return run(h, read(a), ...rules);
       if (op(a) === 'Evaluate' && !view(operands(a)[0]))
         return run(h, data(a), ...rules);
       return resolve(h, data(a), ...rules);

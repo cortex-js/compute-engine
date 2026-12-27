@@ -38,7 +38,7 @@ interpretation gives a useful answer.
 | The operator needs | Default behavior | Example |
 | --- | --- | --- |
 | A value | Evaluate the operand when demanded. A symbolic result is still a value. | An addend |
-| A canonical expression | Prepare escapes, then canonicalize without evaluating the target. | The target of `ReplaceAll` |
+| A canonical expression | Prepare escapes, then canonicalize without evaluating the target. | A compound target of `ReplaceAll` |
 | A mathematical variable | Use the identifier as written and bind it in the documented scope. | The variable in `D(x^2, x)` |
 | A pattern | Preserve pattern structure and the scope of captures. | The left side of a rewrite rule |
 | A unit specification | Interpret the entire specification in the unit vocabulary. | The target in `unitConvert(q, m/s)` |
@@ -204,7 +204,12 @@ quotation constructs the inner one and calls `tick` once.
 ### Scope of the decisions
 
 - **Replacement (CE-3160).** Prepare the target first, then the rule
-  providers in order. In `g(Evaluate(f(x)))` the call to `f` runs before
+  providers in order. A whole name supplies its value as in `Evaluate(name)`.
+  An unbound name supplies the symbol. Decide this on the written input,
+  before splicing syntax or folding a compound expression. With `k = 7`
+  and `r = Rule(k,3)`, `ReplaceAll(k,r)` gives 7. Both `ReplaceAll(k+0,r)`
+  and `ReplaceAll(ReleaseHold(Hold(k)),r)` give 3. A known rule stage
+  follows the same convention. In `g(Evaluate(f(x)))` the call to `f` runs before
   matching. The same walk prepares a pattern when its rule is constructed.
   Reusing the rule preserves that pattern. Named wildcards bind the
   replacement, which waits for a match. Match canonical expressions.

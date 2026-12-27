@@ -1,6 +1,12 @@
 # Mathematical expressions as values
 
-27 December 2026 · Proposed language design and implementation plan
+27 December 2026 · Language design and implementation trial
+
+**Implementation status.** The [trial](#implementation-results) adopted
+the whole-name input rule for direct replacement and known rule stages.
+Both result representations failed the rollback criteria below. The
+remaining changes to results, storage and explicit opening are proposals.
+The examples marked “today” record the baseline before the trial.
 
 **Store the answer, and run a computation only where the program asks
 to run it.** A mathematical expression can be a finished answer even
@@ -526,8 +532,91 @@ about how to store mathematical answers need not change that lookup.
    outputs and declines. Roll back a family on capture, wrong numeric
    results, accidental execution or retention.
 
-No production prototype, timing or heap measurement of this design was
-made. The first implementation decision is whether **one mathematical
-value can pass through both assignment and ordinary algebra without
-another binding or evaluation pass**. That result should decide whether
-to expand the trial.
+## Implementation results
+
+Trials started at `a743d7f58`. The whole-name change is independent of
+the result representation. With `let k=7` and `let r=Rule(k,3)`, both a
+direct call and a known rule stage match against 7 for k, and against k
+for k+0. The choice precedes canonicalization. A literal pattern keeps k.
+`replaceAll(ReleaseHold(Hold(k)),r)` gives 3. The machine compiler reads
+the operand before matching and drops its former lookup on a miss.
+
+The four combinations below use `Rule(k,3)` for the name and
+`Rule(y,3)` for the sum. Results are for direct calls.
+
+| Input | Result | k | k+y |
+| --- | --- | --- | --- |
+| Written | Evaluated | 3 | 10 |
+| Whole name by value | Evaluated (retained) | 7 | 10 |
+| Written | Mathematical data (predicted from the separate steps) | 3 | k+3 |
+| Whole name by value | Mathematical data | 7 | k+3 |
+
+### Why the result changes were rolled back
+
+- **Formal leaves alone.** An unmatched zero-argument `Bump()` has
+  no leaf to protect it. Reading the result ran the call. A separate
+  result node prevented this and allowed explicit opening.
+- **Completion during storage.** The two opening examples worked, but
+  routing the same derivative through `function f() { D(x^2,x) }`
+  and storing `f()` produced 10 with x = 5. A list and the expression
+  `D(x^2,x)+1` had the same problem. Storage cannot infer completion
+  from the outer source operator.
+- **Completion in the calculus producer.** Closing the result of D
+  before returning fixed the function, list and arithmetic cases.
+  It also lost r in the CE-4357 comprehension in
+  `ce-4194-locals-in-a-returned-formula.test.ts` (8s instead of 8rs).
+  The CE-4761 open list case retained 0W+2x after W acquired a shape.
+  Compiling a derivative could also lose the input type. Reconstituting
+  source for each mathematical consumer restored a stored integral of
+  x² over [0,1] from 0 to 1/3, but requires recognizing the same
+  occurrence again.
+- **Completion in replacement alone.** With the derivative change
+  removed, run the following on the distinct-root prototype.
+
+```epsil
+let k=7
+let p=replaceAll(k+1, Rule(y,3))
+let q=factor(p^2-1)
+[q,evaluate(q)]
+```
+
+The prototype gave [63,63]. A correct first answer still has k, for
+example k(k+2). Expansion and addition preserved k. The factoring
+code builds expressions from symbol names and MathJSON in multiple
+places. The private distinction does not survive that interface.
+Repairing each consumer by inferring the role of k afterwards would
+violate the removal criterion. No changes to templates, ordinary
+arithmetic, calculus, evaluation, serialization or compiler input
+types from these experiments remain.
+
+The optimization application provided another independent check.
+`Rule(evaluate(vars[i]), p[i])` in the trial left a symbolic access
+in the interpreter while compiled code substituted a number. An
+explicit request around p[i], closing that request over its lexical
+inputs, and requiring it in the indexed-rule compiler restored
+agreement on the coefficient test. That change depends on the
+template decision and was rolled back with it.
+
+### Cost and limits of the measurements
+
+Short separate-process samples on the shared machine gave about 11–14
+microseconds per numeric step before and 11–13 during the trial.
+Opening a stored derivative took about 32–46 microseconds versus 9–11
+for the baseline read and evaluation. These operations do different
+work. The separate-root rewrite trial recorded zero operand getter
+visits on 1,000 ordinary reads. The returned root had no local scope
+and its letter had neither a home scope nor a definition. This is a
+direct reference check, not a heap retention proof. Demanding two
+elements of an effect-counting map called its callback twice at a
+million and infinity, and 10,000 times at 10,000 in both the numeric
+control and the formula trial. The correctness failures stopped
+expansion before a full allocation and retention study.
+
+**Decision.** Keep explicit quotation for inert results. With k = 7,
+`replaceAll(Hold(k+y),Rule(y,3))` gives `Hold(k+3)` and releasing it
+gives 10. This does not supply ordinary algebra on inert results.
+Before another migration, demonstrate a way for mathematical helpers
+to build a factor from the original variable and domain, and for a
+producer to distinguish a completed coordinate from a pending read.
+Require the factoring, local coefficient and open shape controls
+before broadening the producer set.
