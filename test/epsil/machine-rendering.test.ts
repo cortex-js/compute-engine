@@ -85,10 +85,223 @@ function printed(source: string) {
   return { interpreted, compiled, value };
 }
 
-// The interpreter keeps the result of a generator as a lazy view, and the
-// text of a view with more than ten elements shows its two ends (CE-4064).
-test('a long comprehension prints its two ends', () => {
-  const text = ['[1,2,3,4,5,...,7,8,9,10,11]'];
+// Compute expected console text independently of either formatter.
+function prefix(cell: (i: number) => string | number | boolean) {
+  return '[' + Array.from({ length: 100 }, (_, i) => cell(i + 1)).join(',') + ',...]';
+}
+
+test('the empty list has no placeholder', () => {
+  expect(printed('print([])\n42')).toEqual({
+    interpreted: ['[]'],
+    compiled: ['[]'],
+    value: 42,
+  });
+});
+
+test.each([1, 10, 11, 99, 100, 101, 10000])('print shows at most 100 of %i elements', (n) => {
+  const line = n > 100
+    ? prefix((i) => i)
+    : '[' + Array.from({ length: n }, (_, i) => i + 1).join(',') + ']';
+  const lines = [line, line];
+  expect(printed(`print(1..${n})\nprint(listFrom(1..${n}))\n42`)).toEqual({
+    interpreted: lines,
+    compiled: lines,
+    value: 42,
+  });
+});
+
+test('a pure prefix can be smaller than the materialization cap', () => {
+  const lines = [prefix((i) => i)];
+  expect(printed('print(1..10001)\n42')).toEqual({
+    interpreted: lines,
+    compiled: lines,
+    value: 42,
+  });
+});
+
+test('a guarded preview keeps the call and does not force effects', () => {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const lines: string[] = [];
+  ce.effects = {
+    console: {
+      log: (line) => void lines.push(line),
+      readLine: () => undefined,
+    },
+  };
+  const source =
+    'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n' +
+    'print(map(t, 1..10001))\nprint(map(t, 1..oo))\nprint(n)\n' +
+    'print(filter(1..oo, x => x < 7))\n42';
+  executeEpsil(ce, source, { mode: 'interpret' });
+  expect(lines).toEqual([
+    'Map(t, 1..10001)',
+    'Map(t, 1..oo)',
+    '0',
+    'Filter(1..oo, (x) => x < 7)',
+  ]);
+  expect(compileEpsil(source, { structured: true }).kind).not.toBe('compiled');
+});
+
+test('each nested list gets its own prefix', () => {
+  const row = prefix((i) => i);
+  const lines = [`[[1,2],${row}]`, `(${row}, [1,2])`, `{"foo" -> ${row}}`];
+  const source = 'print([1..2,1..101])\nprint((1..101,1..2))\nprint({foo:1..101})\n42';
+  expect(printed(source)).toEqual({ interpreted: lines, compiled: lines, value: 42 });
+});
+
+test.each([
+  'print(arrayFrom([listFrom(1..101)], "any"))',
+  'type R = record{v: list<number>}\nprint(R(listFrom(1..101)))',
+  'print([RuntimeError(ErrorCode("bad-arg", listFrom(1..101)))])',
+  'type R = record{v: list<number>}\nprint(R(1..101))',
+])('nested list values use the console limit in %s', (source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted[0]).toContain(prefix((i) => i));
+  expect(compiled).toEqual(interpreted);
+});
+
+test('display leaves the effects of the whole map intact', () => {
+  const result = printed(
+    'let n = 0\nfunction t(k) scope { n = n + 1\nn }\nprint(map(t, 1..110))\nprint(n)\nn'
+  );
+  const lines = [prefix((i) => i), '110'];
+  expect(result).toEqual({ interpreted: lines, compiled: lines, value: 110 });
+});
+
+test('keys that differ beyond the prefix stay distinct', () => {
+  const lines = ['2'];
+  const source =
+    'print(length(keys(counts([listFrom(1..101),append(listFrom(1..100),102)]))))\n42';
+  expect(printed(source)).toEqual({
+    interpreted: lines,
+    compiled: lines,
+    value: 42,
+  });
+});
+
+test('a dictionary key retains its ordinary range spelling', () => {
+  const lines = ['{"[1,2,3,4,5,...,7,8,9,10,11]" -> [1,2]}'];
+  expect(printed('print(groupBy([1,2], x => 1..11))\n42')).toEqual({
+    interpreted: lines,
+    compiled: lines,
+    value: 42,
+  });
+});
+
+test.each(['[1..oo]', 'filter(1..oo, x => x < 7)'])(
+  'an unbounded source declines before preceding output for %s',
+  (expr) => {
+    const result = compileEpsil(`print(1)\nprint(${expr})\n42`, { structured: true });
+    expect(result.kind).not.toBe('compiled');
+  }
+);
+
+test('a bounded consumer of an endless range compiles', () => {
+  const lines = ['[1,2,3]'];
+  expect(printed('print(take(1..oo,3))\n42')).toEqual({
+    interpreted: lines,
+    compiled: lines,
+    value: 42,
+  });
+});
+
+test.each([
+  [5325, `function mk(m) { v => v * m }
+let f = mk(2)
+print(f(listFrom([[k, 1] for k in 1..110])))
+42`],
+  [5329, `let m = listFrom([[k, k + 1] for k in 1..2])
+let r = listFrom([[k, 1] for k in 1..110])
+print(r * m)
+42`],
+  [5329, `let xs = listFrom(1..110) * 0.5
+let k = 2
+print(xs * k / 100)
+42`],
+  [5339, `let xs = listFrom(1..110)
+let rs = 1..110
+let q = xs^2 / rs
+print(q)
+42`],
+  [5341, `let q = listFrom(1..110)
+q = (1..110) - q
+print(q)
+42`],
+  [5343, `function f(v) { let q = reverse(v) + 1
+print(q) }
+f(listFrom(1..110))
+42`],
+  [5345, `let xs = listFrom(1..110)
+print(append(xs, 1) + 1)
+42`],
+  [5351, `let k = 3
+let xs = listFrom(1..110)
+let q = xs + (if k > 2 { reverse(xs) } else { xs })
+print(q)
+42`],
+  [5353, `let xs = listFrom(1..110)
+let p = (1, 2)
+function f(v, a) { v * a * 2 }
+print(f(xs, p))
+42`],
+  [5371, `let n = listFrom([(i, i) for i in 1..110])
+let r = { go: z => { let w = z + (1, 2)
+print(w) } }
+r.go(n)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+let q = -tw(1..110)
+print(q)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+let q = abs(tw(1..110))
+print(q)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+let q = floor(tw(1..110))
+print(q)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+let q = tw(0..200) / 2.0
+print(q)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+function f(v) { let q = map(x => x^2, v + xs)
+print(q) }
+f(xs)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+function f(v) { let q = map(x => x^2, v * xs)
+print(q) }
+f(xs)
+42`],
+  [5377, `let xs = listFrom(1..110)
+function tw(v) { v * 2 }
+function f(v) { let q = reverse(v * tw(v))
+print(q) }
+f(1..110)
+42`],
+  [5377, `let k = 3
+let rows = listFrom([[i * 0.5, i * 0.25] for i in 1..110])
+function f(v) { [v * k for k in 1..3] }
+print(f(rows))
+42`],
+] as const)('CE-%i prints computed lists consistently in %s', (_, source) => {
+  const { interpreted, compiled, value } = printed(source);
+  expect(interpreted).toHaveLength(1);
+  expect(compiled).toEqual(interpreted);
+  expect(value).toBe(42);
+});
+
+test('a comprehension of eleven elements prints in full', () => {
+  const text = ['[1,2,3,4,5,6,7,8,9,10,11]'];
   expect(printed('print([i for i in 1..11])\n42')).toEqual({
     interpreted: text,
     compiled: text,
@@ -98,7 +311,7 @@ test('a long comprehension prints its two ends', () => {
 
 const literal = '[1,2,3,4,5,6,7,8,9,10,11]';
 test.each([
-  // A list, or a view of at most ten elements, prints in full.
+  // A short list prints in full however it was produced.
   ['a literal', `print(${literal})`],
   ['a view of ten elements', 'print([i for i in 1..10])'],
   ['an eager function', 'print(sort(1..11), (1..11) + 1, listFrom(1..11))'],
@@ -196,9 +409,17 @@ test.each([
 
 // The interpreter keeps these results as views when they come from more than
 // 100 elements (CE-4295).
+test('a comparison prints a scalar and a short slice prints in full', () => {
+  const source = 'let xs = listFrom(1..110)\nlet rs = 1..110\n' +
+    'let q = append(xs, 1) == sort(append(xs, 1))\nprint(q)\n' +
+    'let r = take(rs - 1, 50)\nprint(r)\n42';
+  const lines = ['false', JSON.stringify(Array.from({ length: 50 }, (_, i) => i))];
+  expect(printed(source)).toEqual({ interpreted: lines, compiled: lines, value: 42 });
+});
+
 const long = 'let xs = listFrom(1..110)\n';
-const ends = '[1,5,2,3,4,...,106,107,108,109,110]';
-test('a list computed from a long list prints its two ends', () => {
+const ends = prefix((i) => (i === 1 ? 1 : i === 2 ? 5 : i - 1));
+test('a list computed from a long list prints its prefix', () => {
   expect(printed(long + 'print(insert(xs, 2, 5))\n42')).toEqual({
     interpreted: [ends],
     compiled: [ends],
@@ -363,8 +584,8 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
-test('a list increased by a view prints its two ends (CE-4525)', () => {
-  const sum = '[6,12,18,24,30,...,636,642,648,654,660]';
+test('a list increased by a view prints its prefix (CE-4525)', () => {
+  const sum = prefix((i) => 6 * i);
   expect(
     printed(
       'let total = zeros(110)\nfor i in 1..3 { total += (1..110) * i }\n' +
@@ -376,7 +597,7 @@ test('a list increased by a view prints its two ends (CE-4525)', () => {
 // The right side is computed from a local variable, so each store lists the
 // sum, as an assignment `t = t + r * 2` does.
 const multiples = (k: number) =>
-  '[' + Array.from({ length: 110 }, (_, i) => (i + 1) * k).join(',') + ']';
+  prefix((i) => i * k);
 test.each([
   [
     'a local of the body of a loop',
@@ -433,7 +654,7 @@ f(1..110)
     [2, 3],
   ],
 ])(
-  'a list increased by a value computed from a local prints every element (CE-4665): %s',
+  'a list increased by a value computed from a local prints its prefix (CE-4665): %s',
   (_name, source, factors) => {
     const lines = factors.map(multiples);
     expect(printed(source)).toEqual({
@@ -580,18 +801,18 @@ test.each([
 test.each([
   [
     'let ys = 1..110\nprint(ys + ys^2 + 3)',
-    '[5,9,15,23,33,...,11345,11559,11775,11993,12213]',
+    prefix((i) => i + i ** 2 + 3),
   ],
   [
     'let ys = 1..110\nprint(ys^2 + 3 * ys - 1)',
-    '[3,9,17,27,39,...,11553,11769,11987,12207,12429]',
+    prefix((i) => i ** 2 + 3 * i - 1),
   ],
   [
     'function f(ys: list<number>) { ys^2 + ys + 1 }\nprint(f(1..110))',
-    '[3,7,13,21,31,...,11343,11557,11773,11991,12211]',
+    prefix((i) => i ** 2 + i + 1),
   ],
 ])(
-  'a sum of three terms of a range prints its two ends: %s',
+  'a sum of three terms of a range prints its prefix: %s',
   (source, text) => {
     expect(printed(source + '\n42')).toEqual({
       interpreted: [text],
@@ -655,10 +876,8 @@ test.each([
 
 // CE-4865: the interpreter keeps a call of `append` or `join` as it is written
 // in the view of an operator, so an assignment lists a view that reads a name.
-test('a variable that holds an appended list times 2 prints every point', () => {
-  const items = Array.from({ length: 110 }, (_, i) => [i + 1, i + 1]);
-  const text = [...items, [1, 2]].map(([x, y]) => `(${2 * x}, ${2 * y})`);
-  const line = '[' + text.join(',') + ']';
+test('a variable that holds an appended list times 2 prints a prefix of points', () => {
+  const line = prefix((i) => '(' + 2 * i + ', ' + 2 * i + ')');
   expect(
     printed(
       'let n = listFrom([(i, i) for i in 1..110])\n' +
@@ -670,70 +889,56 @@ test('a variable that holds an appended list times 2 prints every point', () => 
 const fresh = 'listFrom([(i, i) for i in 1..110])';
 const typed = 'v: list<tuple<number, number>>';
 test.each([
-  // Every element: the call reads a variable.
-  ['let q = join(n, n) * 2\nprint(q)', false],
-  ['let q = join([(1, 2)], n) * 2\nprint(q)', false],
-  ['let q = append(append(n, (1, 2)), (3, 4)) * 2\nprint(q)', false],
-  ['let q = -append(n, (1, 2))\nprint(q)', false],
-  ['let q = append(n, (1, 2)) * 2 + (1, 1)\nprint(q)', false],
-  ['let q = append(sort(n), (1, 2)) * 2\nprint(q)', false],
-  [`let k = 3\nlet q = append(${fresh}, (k, 2)) * 2\nprint(q)`, false],
-  ['let q = append(xs, 1) > 2\nprint(q)', false],
-  ['let q = append(xs, 1) + (1..111)\nprint(q)', false],
-  ['let q = append(xs, 1) % 7\nprint(q)', false],
-  ['let q = append(xs, 1) % max(xs)\nprint(q)', false],
-  [
-    `function f(${typed}) { let q = append(v, (1, 2)) * 2\nprint(q) }\nf(n)`,
-    false,
-  ],
-  ['let q = append(xs, 1) == sort(append(xs, 1))\nprint(q)', false],
-  ['let q = append(xs, 1) > max(xs)\nprint(q)', false],
-  ['let q = xs > repeat(50, 110)\nprint(q)', false],
+  'let q = join(n, n) * 2\nprint(q)',
+  'let q = join([(1, 2)], n) * 2\nprint(q)',
+  'let q = append(append(n, (1, 2)), (3, 4)) * 2\nprint(q)',
+  'let q = -append(n, (1, 2))\nprint(q)',
+  'let q = append(n, (1, 2)) * 2 + (1, 1)\nprint(q)',
+  'let q = append(sort(n), (1, 2)) * 2\nprint(q)',
+  `let k = 3\nlet q = append(${fresh}, (k, 2)) * 2\nprint(q)`,
+  'let q = append(xs, 1) > 2\nprint(q)',
+  'let q = append(xs, 1) + (1..111)\nprint(q)',
+  'let q = append(xs, 1) % 7\nprint(q)',
+  'let q = append(xs, 1) % max(xs)\nprint(q)',
+  `function f(${typed}) { let q = append(v, (1, 2)) * 2\nprint(q) }\nf(n)`,
+  'let q = append(xs, 1) > max(xs)\nprint(q)',
+  'let q = xs > repeat(50, 110)\nprint(q)',
   [
     'function h(v) { v * 2 }\n' +
-      'function f(v) { let q = v > h(v)\nprint(q) }\nf(xs)',
-    false,
-  ],
+      'function f(v) { let q = v > h(v)\nprint(q) }\nf(xs)'],
   [
     'function cutoff(v) { let s = 0\nfor x in v { s += x }\ns / 110 }\n' +
-      'let q = xs > cutoff(xs)\nprint(q)',
-    false,
-  ],
-  // The parameter can hold a view of fractions, so it keeps its name.
+      'let q = xs > cutoff(xs)\nprint(q)'],
   [
     'function f(v: list<number>) { let q = v + (1..110)^2\nprint(q) }\n' +
-      'f(floor(xs / 2))',
-    false,
-  ],
-  // The two ends: the call reads no variable, or no variable holds the view.
-  ['print(append(n, (1, 2)) * 2)', true],
-  [`let q = append(${fresh}, (1, 2)) * 2\nprint(q)`, true],
-  [`const c = ${fresh}\nlet q = append(c, (1, 2)) * 2\nprint(q)`, true],
-  ['let q = append(listFrom(1..110), 1) % 7\nprint(q)', true],
-  ['let q = sort(append(n, (1, 2))) * 2\nprint(q)', true],
-  // The two ends: the interpreter computes the call first.
-  ['let q = append(n, (1, 2)) + (1, 1)\nprint(q)', true],
-  ['let q = append(n, (1, 2)) + n[1]\nprint(q)', true],
-  ['let q = append(n, (1, 2)) * length(n)\nprint(q)', true],
-  ['function f(v) { let q = append(v, (1, 2)) * 2\nprint(q) }\nf(n)', true],
-  ['function f(v) { let q = append(v, v[1]) + v[1]\nprint(q) }\nf(n)', true],
-  ['function f(v) { let q = append(v, 1) % 7\nprint(q) }\nf(xs)', true],
-  ['function f(w) { let q = append(n, (1, 2)) + w\nprint(q) }\nf(n[1])', true],
-  ['function f(w) { let q = w + join(n, n)\nprint(q) }\nf((1, 1))', true],
-  ['let q = append(xs, random()) > 2\nprint(q)', true],
-  ['let q = append(xs, 0.5) + (1..111) + max(xs)\nprint(q)', true],
-  ['let q = append(xs, 0.5) + max(xs) + (1..111)\nprint(q)', true],
-  ['let q = append(xs, 0.5) * (1..111) * max(xs)\nprint(q)', true],
-  ['let q = append(xs, 1) > sort(append(xs, 1))\nprint(q)', true],
-  ['let q = append(xs, 1) <= listFrom(append(xs, 1))\nprint(q)', true],
-  ['let q = xs > sort(xs)\nprint(q)', true],
-  ['let q = not (append(xs, 1) > sort(append(xs, 1)))\nprint(q)', true],
-])('an operator on an appended list: %s', (source, isShort) => {
+      'f(floor(xs / 2))'],
+  'print(append(n, (1, 2)) * 2)',
+  `let q = append(${fresh}, (1, 2)) * 2\nprint(q)`,
+  `const c = ${fresh}\nlet q = append(c, (1, 2)) * 2\nprint(q)`,
+  'let q = append(listFrom(1..110), 1) % 7\nprint(q)',
+  'let q = sort(append(n, (1, 2))) * 2\nprint(q)',
+  'let q = append(n, (1, 2)) + (1, 1)\nprint(q)',
+  'let q = append(n, (1, 2)) + n[1]\nprint(q)',
+  'let q = append(n, (1, 2)) * length(n)\nprint(q)',
+  'function f(v) { let q = append(v, (1, 2)) * 2\nprint(q) }\nf(n)',
+  'function f(v) { let q = append(v, v[1]) + v[1]\nprint(q) }\nf(n)',
+  'function f(v) { let q = append(v, 1) % 7\nprint(q) }\nf(xs)',
+  'function f(w) { let q = append(n, (1, 2)) + w\nprint(q) }\nf(n[1])',
+  'function f(w) { let q = w + join(n, n)\nprint(q) }\nf((1, 1))',
+  'let q = append(xs, random()) > 2\nprint(q)',
+  'let q = append(xs, 0.5) + (1..111) + max(xs)\nprint(q)',
+  'let q = append(xs, 0.5) + max(xs) + (1..111)\nprint(q)',
+  'let q = append(xs, 0.5) * (1..111) * max(xs)\nprint(q)',
+  'let q = append(xs, 1) > sort(append(xs, 1))\nprint(q)',
+  'let q = append(xs, 1) <= listFrom(append(xs, 1))\nprint(q)',
+  'let q = xs > sort(xs)\nprint(q)',
+  'let q = not (append(xs, 1) > sort(append(xs, 1)))\nprint(q)',
+])('an operator on an appended list: %s', (source) => {
   const { interpreted, compiled } = printed(
     `let n = ${fresh}\nlet xs = listFrom(1..110)\n${source}\n42`
   );
   expect(interpreted).toHaveLength(1);
-  expect(interpreted[0].includes('...')).toBe(isShort);
+  expect(interpreted[0]).toMatch(/,\.\.\.\]$/);
   expect(compiled).toEqual(interpreted);
 });
 
@@ -752,10 +957,8 @@ test('an appended item with an effect leaves no name in the view', () => {
 const pointLists =
   'let n = listFrom([(i, i) for i in 1..110])\n' +
   'let m = listFrom([(i, 2 * i) for i in 1..110])\nlet p = (1, 2)\n';
-test('a variable that holds points plus one point prints its two ends', () => {
-  const text =
-    '[(2, 3),(3, 4),(4, 5),(5, 6),(6, 7),...,' +
-    '(107, 108),(108, 109),(109, 110),(110, 111),(111, 112)]';
+test('a variable that holds points plus one point prints its prefix', () => {
+  const text = prefix((i) => '(' + (i + 1) + ', ' + (i + 2) + ')');
   expect(
     printed(
       'let n = listFrom([(i, i) for i in 1..110])\nlet q = n + (1, 2)\n' +
@@ -765,10 +968,8 @@ test('a variable that holds points plus one point prints its two ends', () => {
 });
 
 // CE-4869: the plan follows the calls of a function that a variable holds.
-test('a function that a variable holds prints points plus one point by the ends', () => {
-  const text =
-    '[(2, 3),(3, 4),(4, 5),(5, 6),(6, 7),...,' +
-    '(107, 108),(108, 109),(109, 110),(110, 111),(111, 112)]';
+test('a function that a variable holds prints points plus one point by prefix', () => {
+  const text = prefix((i) => '(' + (i + 1) + ', ' + (i + 2) + ')');
   expect(
     printed(
       'let n = listFrom([(i, i) for i in 1..110])\n' +
@@ -777,8 +978,8 @@ test('a function that a variable holds prints points plus one point by the ends'
   ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
 });
 
-// Whether each line shows only the two ends of its list.
-test.each<[string, boolean[]]>([
+// Check the number of calls as well as their output.
+test.each<[string, number]>([
   ...[
     '(1, 2) + n',
     'n + p * 2',
@@ -791,8 +992,7 @@ test.each<[string, boolean[]]>([
     'insert(n, 1, p) + p',
     '-(-n) + p',
     '(if length(n) > 2 { n } else { m }) + p',
-  ].map((x): [string, boolean[]] => ['let q = ' + x + '\nprint(q)', [true]]),
-  // The value of another term can keep the name.
+  ].map((x): [string, number] => ['let q = ' + x + '\nprint(q)', 1]),
   ...[
     'n * 2',
     'n + m',
@@ -801,112 +1001,102 @@ test.each<[string, boolean[]]>([
     'n - m + p',
     'map(x => x * 2, n) + p',
     '(n * 2 + p) * 2',
-  ].map((x): [string, boolean[]] => ['let q = ' + x + '\nprint(q)', [false]]),
+  ].map((x): [string, number] => ['let q = ' + x + '\nprint(q)', 1]),
   ...['m + p', '(1, 2) + m', 'm + p * 2', '2 * (m + p)', '-(m + p)'].map(
-    (x): [string, boolean[]] => ['let t = n\nt += ' + x + '\nprint(t)', [true]]
+    (x): [string, number] => ['let t = n\nt += ' + x + '\nprint(t)', 1]
   ),
-  ['let t = n\nt += m * 2 + p\nprint(t)', [false]],
-  ['let t = n\nfor i in 1..3 { t = t + p }\nprint(t)', [true]],
-  // The argument can keep a name.
+  ['let t = n\nt += m * 2 + p\nprint(t)', 1],
+  ['let t = n\nfor i in 1..3 { t = t + p }\nprint(t)', 1],
   [
     'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(n * 2)\nf(reverse(n))',
-    [true, false, true],
+    3,
   ],
-  ['function f(z) { let w = z * 2 + p\nprint(w) }\nf(n)', [false]],
-  ['function g(z) { z * 2 }\nlet w = g(n) + p\nprint(w)', [false]],
-  // The runtime has no record of these views, unless a call passes them.
+  ['function f(z) { let w = z * 2 + p\nprint(w) }\nf(n)', 1],
+  ['function g(z) { z * 2 }\nlet w = g(n) + p\nprint(w)', 1],
   [
     'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(reverse(n * 2))\nf(map(x => x * 2, n))',
-    [true, false, false],
+    3,
   ],
   [
     'function f(z) { let w = z + p\nprint(w) }\nf(map(x => x * 2, n))\nf(n * 2)',
-    [false, false],
+    2,
   ],
   [
     'function f(z) { let w = z + p\nprint(w) }\nf(n)\nf(n |> map(x => x * 2))',
-    [true, false],
+    2,
   ],
   [
     'function g(y) { y * 2 }\nfunction f(z) { let w = z + p\nprint(w) }\nf(g(n))',
-    [false],
+    1,
   ],
   [
     'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z, d - 1) } }\n' +
       'f(n, 1)\nf(n * 2, 1)',
-    [true, true, false, false],
+    4,
   ],
-  // A recursive call can pass a sum that reads the parameter.
   [
     'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z + p, d - 1) } }\n' +
       'f(n, 1)\nf(n * 2, 1)\nf(map(x => x * 2, n), 1)',
-    [true, true, false, false, false, false],
+    6,
   ],
-  // A variable holds the function (CE-4869).
-  ['let g = z => { let w = z + p\nprint(w) }\ng(n * 2)', [false]],
-  ['function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n * 2)', [false]],
+  ['let g = z => { let w = z + p\nprint(w) }\ng(n * 2)', 1],
+  ['function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n * 2)', 1],
   [
     'let g = z => { let w = z + p\nprint(w) }\ng(n)\ng(n * 2)\ng(reverse(n))',
-    [true, false, true],
+    3,
   ],
   [
     'const g = z => { let w = z + p\nprint(w) }\nlet h = g\nh(n)\ng(n * 2)',
-    [true, false],
+    2,
   ],
   [
     'function f(z) { let w = z + p\nprint(w) }\nlet h = f\nh(n)\nf(n * 2)',
-    [true, false],
+    2,
   ],
   [
     'let g = z => print(z)\ng(n)\ng(n * 2)\ng(reverse(n))\ng(1..11)',
-    [false, true, true, true],
+    4,
   ],
   [
     'let g = (z, d) => { let w = z + p\nprint(w)\nif d > 0 { g(z, d - 1) } }\n' +
       'g(n, 1)\ng(n * 2, 1)',
-    [true, true, false, false],
+    4,
   ],
-  // The calls of the function are not known.
-  ['let r = { go: z => { let w = z + p\nprint(w) } }\nr.go(n * 2)', [false]],
-  // The function changes its parameter. An assignment lists a view that keeps a
-  // name.
+  ['let r = { go: z => { let w = z + p\nprint(w) } }\nr.go(n * 2)', 1],
   [
     'function f(z) { let w = z + p\nprint(w)\nz = 1 }\nf(n)\nf(n * 2)',
-    [true, false],
+    2,
   ],
-  ['function f(z) { z = z * 2\nlet w = z + p\nprint(w) }\nf(n * 2)', [true]],
+  ['function f(z) { z = z * 2\nlet w = z + p\nprint(w) }\nf(n * 2)', 1],
   [
     'function f(z) { for i in 1..2 { let w = z + p\nprint(w)\n' +
       'z = map(x => x * 2, z) } }\nf(n)\nf(n * 2)',
-    [true, true, false, true],
+    4,
   ],
-  // A call replaces the local names of its arguments with their values, which
-  // can keep a name of the program.
   [
     'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z * 2, d - 1) } }\n' +
       'f(n, 1)\nf(n * 2, 1)',
-    [true, true, false, false],
+    4,
   ],
   [
     'function f(z, d) { let w = z + p\nprint(w)\nif d > 0 { f(z + n, d - 1) } }\n' +
       'f(n, 1)',
-    [true, false],
+    2,
   ],
   [
     'function f(z) { let w = z + p\nprint(w) }\nfunction g(q) { let u = q\n' +
       'f(q * 2)\nf(-(u + p))\nf(n * 2) }\ng(n)\ng(n * 2)',
-    [true, true, false, false, true, false],
+    6,
   ],
   [
     'function f(z) { let w = z + p\nprint(w) }\nfor q in [n, m] { f(q * 2) }',
-    [true, true],
+    2,
   ],
   [
     'function f(z) { z }\nfunction g(q) { let w = f(q * 2) + p\nprint(w) }\n' +
       'g(n)\ng(n * 2)',
-    [true, false],
+    2,
   ],
-  // A tuple in the value of a comprehension reads the names around it.
   ...[
     'for j in 1..2 { let q = [(i, j) for i in 1..110]\nprint(q) }',
     'for j in 1..2 { let q = reverse([(i, j) for i in 1..110])\nprint(q) }',
@@ -915,45 +1105,39 @@ test.each<[string, boolean[]]>([
     'function f(z) { let w = z + p\nprint(w)\nz = 1 }\n' +
       'for j in 1..2 { f([(i, j) for i in 1..110]) }',
     'function f(k) { let q = map(x => (x, k), 1..110)\nprint(q) }\nf(3)\nf(4)',
-  ].map((x): [string, boolean[]] => [x, [false, false]]),
-  ['let q = [(a, b) for (a, b) in [(i, i) for i in 1..110]]\nprint(q)', [true]],
-  ['let q = map((x: integer) => (x, x), 1..110)\nprint(q)', [true]],
+  ].map((x): [string, number] => [x, 2]),
+  ['let q = [(a, b) for (a, b) in [(i, i) for i in 1..110]]\nprint(q)', 1],
+  ['let q = map((x: integer) => (x, x), 1..110)\nprint(q)', 1],
   [
     'for j in 1..2 { let q = map((x: integer) => (x, j), 1..110)\nprint(q) }',
-    [false, false],
+    2,
   ],
-  // The interpreter compares names: the parameter of the callback has the name
-  // of a variable around it.
-  ...['x', '(x: integer)'].flatMap((x): [string, boolean[]][] => {
+  ...['x', '(x: integer)'].flatMap((x): [string, number][] => {
     const print = `let q = map(${x} => x + 1, 1..110)\nprint(q)`;
     return [
-      [`function f() { let x = 3\n${print}\nx }\nf()`, [false]],
-      [`function f(x) { ${print} }\nf(3)`, [false]],
-      [`for x in 1..2 { ${print} }`, [false, false]],
-      [`function f() { const x = 3\n${print}\nx }\nf()`, [true]],
-      [`function f() { if true { let x = 3\nx }\n${print} }\nf()`, [true]],
+      [`function f() { let x = 3\n${print}\nx }\nf()`, 1],
+      [`function f(x) { ${print} }\nf(3)`, 1],
+      [`for x in 1..2 { ${print} }`, 2],
+      [`function f() { const x = 3\n${print}\nx }\nf()`, 1],
+      [`function f() { if true { let x = 3\nx }\n${print} }\nf()`, 1],
     ];
   }),
-  // The argument can be a point.
   [
     'function f(z: list<tuple<number, number>>, v: any) { let w = z + v\n' +
       'print(w) }\nf(n, p)\nf(n, m)',
-    [true, false],
+    2,
   ],
-])('points plus a point print as in the interpreter: %s', (source, isShort) => {
+])('points plus a point print as in the interpreter: %s', (source, count) => {
   const { interpreted, compiled } = printed(pointLists + source + '\n42');
-  expect(interpreted.map((x) => x.includes('...'))).toEqual(isShort);
+  expect(interpreted).toHaveLength(count);
   expect(compiled).toEqual(interpreted);
 });
 
 // CE-4863: the interpreter computes the product of a point and a list of
 // numbers at once, as the product of numbers. The product with a range, a
 // minus sign or a divisor that is a variable is a view.
-const allPoints =
-  '[' +
-  Array.from({ length: 110 }, (_, i) => `(${i + 1}, ${2 * i + 2})`).join() +
-  ']';
-test('a long list times a point prints every point', () => {
+const allPoints = prefix((i) => '(' + i + ', ' + 2 * i + ')');
+test('a long list times a point prints a prefix of points', () => {
   expect(printed('let xs = listFrom(1..110)\nprint(xs * (1, 2))\n42')).toEqual({
     interpreted: [allPoints],
     compiled: [allPoints],
@@ -961,93 +1145,87 @@ test('a long list times a point prints every point', () => {
   });
 });
 
-test.each<[string, boolean[]]>([
-  ['print((xs * 0.5) * (1, 2))', [false]],
-  ['print((xs + 1) * (1, 2))', [false]],
-  ['let q = xs * (1, 2) + (1, 1)\nprint(q)', [true]],
-  ['print((1..110) * (1, 2))', [true]],
-  ['print(listFrom(xs * (1, 2)))', [false]],
+test.each<[string, number]>([
+  ['print((xs * 0.5) * (1, 2))', 1],
+  ['print((xs + 1) * (1, 2))', 1],
+  ['let q = xs * (1, 2) + (1, 1)\nprint(q)', 1],
+  ['print((1..110) * (1, 2))', 1],
+  ['print(listFrom(xs * (1, 2)))', 1],
   ...['p * xs', '2 * xs * p', 'xs * k * p', 'xs * xs * p', '-2 * xs * p'].map(
-    (x): [string, boolean[]] => [
+    (x): [string, number] => [
       `print(${x})\nlet q = ${x}\nprint(q)`,
-      [false, false],
+      2,
     ]
   ),
-  // The form of these is not a product, or a factor is a view.
   ...['-(xs * p)', '-xs * p', 'xs * 6 * p / k', 'reverse(xs) * p * 2'].map(
-    (x): [string, boolean[]] => [
+    (x): [string, number] => [
       `print(${x})\nlet q = ${x}\nprint(q)`,
-      [true, true],
+      2,
     ]
   ),
-  // The interpreter computes each factor, so the view keeps no name.
   ...['rs * p', '-(rs * p)', '2 * rs * p', 'p - rs * p', 'p - xs * p'].map(
-    (x): [string, boolean[]] => [`let q = ${x}\nprint(q)`, [true]]
+    (x): [string, number] => [`let q = ${x}\nprint(q)`, 1]
   ),
-  ['let q = (rs + 1) * p\nprint(q)', [false]],
-  ['print(xs |> _ * p)\nprint(rs |> _ * p)', [true, true]],
-  // A product of numbers can also have the form of a negation.
-  ...['-rs * k', 'rs * -1'].map((x): [string, boolean[]] => [
+  ['let q = (rs + 1) * p\nprint(q)', 1],
+  ['print(xs |> _ * p)\nprint(rs |> _ * p)', 2],
+  ...['-rs * k', 'rs * -1'].map((x): [string, number] => [
     `print(${x})\nlet q = ${x}\nprint(q)`,
-    [true, false],
+    2,
   ]),
-  // The types of the operands are not known.
-  ['function f(v) { v * p }\nprint(f(xs))\nprint(f(rs))', [false, true]],
-  ['function f(v) { -v * p }\nprint(f(xs))', [true]],
+  ['function f(v) { v * p }\nprint(f(xs))\nprint(f(rs))', 2],
+  ['function f(v) { -v * p }\nprint(f(xs))', 1],
   [
     'function f(v, a) { v * a }\nprint(f(xs, p))\nprint(f(n, 2))',
-    [false, true],
+    2,
   ],
-  ['function f(v, a) { 2 * v * a }\nprint(f(xs, p))', [false]],
-  ['function f(v, a) { -v * a }\nprint(f(xs, p))', [true]],
+  ['function f(v, a) { 2 * v * a }\nprint(f(xs, p))', 1],
+  ['function f(v, a) { -v * a }\nprint(f(xs, p))', 1],
   [
     'function f(v) { v * p * 2 }\nprint(f(xs))\nprint(f(rs))\nprint(f(reverse(xs)))',
-    [false, true, true],
+    3,
   ],
-  // The interpreter computes at once a point times a table whose rows have
-  // equal lengths, but no table of matrices.
   [
     'let r = listFrom([[i, 1] for i in 1..110])\nprint(r * p)\n' +
       'print(r * p * 2)\nprint(-r * p)\nprint(r * k)\n' +
       'function f(v) { v * p }\nprint(f(r))',
-    [false, false, true, true, false],
+    5,
   ],
   [
     'let r = listFrom([listFrom(1..i) for i in 1..110])\nprint(r * p)\n' +
       'function f(v) { v * p }\nprint(f(r))',
-    [true, true],
+    2,
   ],
   [
     'let r = listFrom([[] for i in 1..110])\nprint(r * p)\n' +
       'function f(v) { v * p }\nprint(f(r))',
-    [true, true],
+    2,
   ],
   [
     'let g = listFrom([[[i, i], [i, i]] for i in 1..110])\nprint(g * p)\n' +
       'function f(v, a) { v * a }\nprint(f(g, p))',
-    [true, true],
+    2,
   ],
 ])(
   'a list times a point prints as in the interpreter: %s',
-  (source, isShort) => {
+  (source, count) => {
     const { interpreted, compiled } = printed(
       'let xs = listFrom(1..110)\nlet rs = 1..110\nlet k = 3\n' +
         'let n = listFrom([(i, i) for i in 1..110])\nlet p = (1, 2)\n' +
         source +
         '\n42'
     );
-    expect(interpreted.map((x) => x.includes('...'))).toEqual(isShort);
+    expect(interpreted).toHaveLength(count);
     expect(compiled).toEqual(interpreted);
   }
 );
 
 // CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
 test('a parameter with no type maps over the long list it receives', () => {
-  const compared = '[false,false,false,true,true,...,true,true,true,true,true]';
+  const compared = prefix((i) => i > 3);
   expect(
     printed('function f(ys) { ys > 3 }\nprint(f(listFrom(1..110)))\n42')
   ).toEqual({ interpreted: [compared], compiled: [compared], value: 42 });
-  const sums = '[2,3,4,5,6,...,107,108,109,110,111]';
+  const sums = prefix((i) => i + 1);
   expect(
     printed('function show(ys) { print(ys + 1) }\nshow(1..110)\n42')
   ).toEqual({ interpreted: [sums], compiled: [sums], value: 42 });
@@ -1168,24 +1346,25 @@ test.each([
 // CE-4655: `v / mean(v)` is a `broadcastable<number>`. The interpreter computes
 // a list of numbers at once, and keeps a long list of rows as a view.
 test.each(['v - mean(v)', 'v / mean(v)', 'let m = mean(v)\nv - m'])(
-  'a function shows every number of a long list less its mean: %s',
+  'a function returns every number and prints the prefix: %s',
   (body) => {
     const source = `let xs = listFrom(1..110)
 function c(v) { ${body} }
 print(c(xs * 0.5))
-42`;
+c(xs * 0.5)`;
     const { interpreted, compiled, value } = printed(source);
-    const shown = JSON.parse(compiled[0]);
+    expect(compiled[0]).toMatch(/,\.\.\.\]$/);
+    const shown = value as number[];
     expect(shown).toHaveLength(110);
     if (body.includes('/')) {
       expect(shown[0]).toBeCloseTo(0.5 / 27.75, 12);
       expect(shown[109]).toBeCloseTo(55 / 27.75, 12);
     } else {
       expect(compiled[0].startsWith('[-27.25,-26.75,')).toBe(true);
-      expect(compiled[0].endsWith(',26.75,27.25]')).toBe(true);
+      expect(shown[109]).toBe(27.25);
     }
     expect(compiled).toEqual(interpreted);
-    expect(value).toBe(42);
+
   }
 );
 
@@ -1236,10 +1415,8 @@ test.each([
 // The interpreter keeps the result for more than 100 rows as a view.
 const tableRows =
   'let rows = listFrom([[k * 0.5, k * 0.25] for k in 1..110])\n';
-const tableEnds =
-  '[[1,0.5],[2,1],[3,1.5],[4,2],[5,2.5],...,' +
-  '[106,53],[107,53.5],[108,54],[109,54.5],[110,55]]';
-test('a function of a long table prints its first and last rows', () => {
+const tableEnds = prefix((i) => '[' + i + ',' + i / 2 + ']');
+test('a function of a long table prints its first 100 rows', () => {
   const source = `let rows = listFrom([[k * 0.5, k * 0.25] for k in 1..110])
 function c(v) { v * 2 }
 print(c(rows))
@@ -1252,11 +1429,12 @@ print(c(rows))
 });
 
 // A factor that the interpreter must compute makes it scale the table at once.
-test('a function that scales a long table by a call prints every row', () => {
-  const { interpreted, compiled } = printed(
-    tableRows + 'function c(v) { v * length([1, 2]) }\nprint(c(rows))\n42'
+test('a function that scales a long table by a call prints a prefix of rows', () => {
+  const { interpreted, compiled, value } = printed(
+    tableRows + 'function c(v) { v * length([1, 2]) }\nprint(c(rows))\nc(rows)'
   );
-  expect(JSON.parse(compiled[0])).toHaveLength(110);
+  expect(value).toHaveLength(110);
+  expect(compiled).toEqual([tableEnds]);
   expect(compiled).toEqual(interpreted);
 });
 
@@ -1437,17 +1615,17 @@ test.each([
 
 // CE-4653: the interpreter computes no list at once for these operators, so
 // the result for more than 100 elements is always a view.
-test('the remainder and the sign of a long list print their two ends', () => {
+test('the remainder and the sign of a long list print their prefixes', () => {
   const source = `let xs = listFrom(1..110)
 print(xs % 7)
 42`;
-  const ends = '[1,2,3,4,5,...,1,2,3,4,5]';
+  const ends = prefix((i) => i % 7);
   expect(printed(source)).toEqual({
     interpreted: [ends],
     compiled: [ends],
     value: 42,
   });
-  const signs = '[1,1,1,1,1,...,1,1,1,1,1]';
+  const signs = prefix(() => 1);
   expect(printed(source.replace('xs % 7', 'sign(xs)'))).toEqual({
     interpreted: [signs],
     compiled: [signs],
@@ -1496,58 +1674,58 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
-// Some digits of these differ. Both show the two ends, or every number.
+// Some digits differ. Check the cutoff on both routes.
 test.each([
-  ['2^gs', true],
-  ['pi^gs', true],
-  ['ds^(1/3)', true],
-  ['ds^pi', true],
-  ['power(ds)', true],
-  ['log(ds, 3)', true],
-  ['log(ds, e)', true],
-  ['log(3, ds)', true],
-  ['b^gs', true],
-  ['ds |> log(_, 3)', true],
-  ['ds |> log(_, 2)', false],
-  ['log(ds, 2)', false],
-  ['log(ds, 10)', false],
-  ['e^gs', false],
-])('a power or a logarithm shows its two ends: %s', (expression, isView) => {
+  '2^gs',
+  'pi^gs',
+  'ds^(1/3)',
+  'ds^pi',
+  'power(ds)',
+  'log(ds, 3)',
+  'log(ds, e)',
+  'log(3, ds)',
+  'b^gs',
+  'ds |> log(_, 3)',
+  'ds |> log(_, 2)',
+  'log(ds, 2)',
+  'log(ds, 10)',
+  'e^gs',
+])('a power or a logarithm shows a prefix: %s', (expression) => {
   const { interpreted, compiled } = printed(
     long +
       'let ds = xs * 0.5\nlet gs = xs / 1000.5\nlet b = 2.5\n' +
       'function power(v) { v^pi }\n' +
       `print(${expression})\n42`
   );
-  expect(interpreted[0].includes('...')).toBe(isView);
-  expect(compiled[0].includes('...')).toBe(isView);
+  expect(interpreted[0]).toMatch(/,\.\.\.\]$/);
+  expect(compiled[0]).toMatch(/,\.\.\.\]$/);
 });
 
 // An assignment lists a view that keeps the name of a variable. An operand
 // that must be computed makes the interpreter compute each operand first.
 test.each([
-  ['xs % 7', false],
-  ['xs % ds', false],
-  ['sign(xs) % (xs * 2)', false],
-  ['reverse(xs) % 7', false],
-  ['xs * 0.5 % 7', true],
-  ['xs % (xs * 2)', true],
-  ['xs % sort(xs)', true],
-  ['xs % sign(1..110)', true],
-  ['xs % twice(xs)', true],
-  ['(xs % (xs * 2)) + 1', true],
-  ['map(x => x + 1, xs % (xs * 2))', true],
-])('a variable that holds %s', (expression, isView) => {
+  'xs % 7',
+  'xs % ds',
+  'sign(xs) % (xs * 2)',
+  'reverse(xs) % 7',
+  'xs * 0.5 % 7',
+  'xs % (xs * 2)',
+  'xs % sort(xs)',
+  'xs % sign(1..110)',
+  'xs % twice(xs)',
+  '(xs % (xs * 2)) + 1',
+  'map(x => x + 1, xs % (xs * 2))',
+])('a variable that holds %s', (expression) => {
   const { interpreted, compiled } = printed(
     long +
       'let ds = xs * 0.5\nfunction twice(v) { v * 2 }\n' +
       `let a = ${expression}\nprint(a)\n42`
   );
-  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(interpreted[0]).toMatch(/,\.\.\.\]$/);
   expect(compiled).toEqual(interpreted);
 });
 
-test('a view with the name of a local that a tuple declares is complete', () => {
+test('a list using a tuple local prints the same prefix', () => {
   const { interpreted, compiled } = printed(`function h() {
   let (i, j) = (1, 2)
   let q = [i for i in 1..110]
@@ -1555,14 +1733,14 @@ test('a view with the name of a local that a tuple declares is complete', () => 
 }
 h()
 42`);
-  expect(interpreted[0]).not.toContain('...');
+  expect(interpreted).toEqual([prefix((i) => i)]);
   expect(compiled).toEqual(interpreted);
 });
 
 // CE-4857: the interpreter replaces each term of a sum or a product with its
 // value when one of them is a computed call, and the view then has no name.
-test('a variable that holds a list plus a computed range prints its two ends', () => {
-  const text = '[2,6,12,20,30,...,11342,11556,11772,11990,12210]';
+test('a variable that holds a list plus a computed range prints its prefix', () => {
+  const text = prefix((i) => i + i ** 2);
   expect(
     printed(`let xs = listFrom(1..110)
 let q = xs + (1..110)^2
@@ -1571,80 +1749,73 @@ print(q)
   ).toEqual({ interpreted: [text], compiled: [text], value: 42 });
 });
 
-test.each<[string, boolean]>([
-  ['xs * ((1..110) + 1)', true],
-  ['xs + abs(1..110) + 1', true],
-  ['xs + (1..110) + max(xs)', true],
-  ['xs^2 + rs', true],
-  ['xs * rs * length(xs)', true],
-  ['-xs + rs', true],
-  ['sign(1..110) + xs', true],
-  ['twice(xs) + xs + rs', true],
-  ['sign(xs * 2) * xs', true],
-  ['sqrt(ds) + rs', true],
-  ['xs + reverse(1..110) + k^2', true],
-  ['2 * (xs + (1..110)^2) + xs', true],
-  ['xs / 1 + (1..110)^2', true],
-  ['reverse(xs + (1..110)^2)', true],
-  // Each term is a name, a number or a generator.
-  ['xs + 1 + (1..110)', false],
-  ['xs + xs + (1..110)', false],
-  ['2 * xs * (1..110)', false],
-  ['(1..110) * -xs * 2', false],
-  ['xs + rs + 2 * 3', false],
-  ['xs + reverse(1..110) + k', false],
-  // The value of a computed term keeps a name.
-  ['xs + rs^2', false],
-  ['xs - rs^2', false],
-  ['xs + twice(rs)', false],
-  ['xs + map(x => x + 1, xs) + k^2', false],
-  // The interpreter keeps the fractions of `xs / 2` in a view with names.
-  ['floor(xs / 2) + rs', false],
-  // A divisor that is an integer joins the number of the product. A quotient by a
-  // decimal stays a view with a name.
-  ['rs / 1 * xs^2', true],
-  ['rs / 2.0 * xs^2', false],
-  ['rs / 2.5 * max(xs)', false],
-])('a variable that holds the sum or the product %s', (expression, isView) => {
+test.each([
+  'xs * ((1..110) + 1)',
+  'xs + abs(1..110) + 1',
+  'xs + (1..110) + max(xs)',
+  'xs^2 + rs',
+  'xs * rs * length(xs)',
+  '-xs + rs',
+  'sign(1..110) + xs',
+  'twice(xs) + xs + rs',
+  'sign(xs * 2) * xs',
+  'sqrt(ds) + rs',
+  'xs + reverse(1..110) + k^2',
+  '2 * (xs + (1..110)^2) + xs',
+  'xs / 1 + (1..110)^2',
+  'reverse(xs + (1..110)^2)',
+  'xs + 1 + (1..110)',
+  'xs + xs + (1..110)',
+  '2 * xs * (1..110)',
+  '(1..110) * -xs * 2',
+  'xs + rs + 2 * 3',
+  'xs + reverse(1..110) + k',
+  'xs + rs^2',
+  'xs - rs^2',
+  'xs + twice(rs)',
+  'xs + map(x => x + 1, xs) + k^2',
+  'floor(xs / 2) + rs',
+  'rs / 1 * xs^2',
+  'rs / 2.0 * xs^2',
+  'rs / 2.5 * max(xs)',
+])('a variable that holds the sum or the product %s', (expression) => {
   const { interpreted, compiled } = printed(
     long +
       'let ds = xs * 0.5\nlet rs = 1..110\nlet k = 3\n' +
       `function twice(v) { v * 2 }\nlet q = ${expression}\nprint(q)\n42`
   );
-  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(interpreted[0]).toMatch(/,\.\.\.\]$/);
   expect(compiled).toEqual(interpreted);
 });
 
 // Whether the interpreter computes a term at once depends on its numbers. It
 // keeps a list of fractions, or of integers and doubles, in a view with names.
-test.each<[string, string, boolean]>([
-  ['let a = xs / 2', 'floor(a) + rs', false],
-  ['let a = xs * 0.5', 'floor(a) + rs', true],
-  ['let a = floor(xs / 2)', 'a * 2 + rs', true],
-  ['let h = 1 / 3', 'floor(xs * h) + rs', false],
-  ['let h = 0.5', 'xs * h + rs', true],
-  ['let a = map(x => x / 2, xs)', 'floor(a) + rs', false],
-  ['let a = map(x => x * 0.5, xs)', 'a * 2 + rs', true],
-  ['function f(v) { v / 2 }', 'floor(f(xs)) + rs', false],
-  ['function f(v) { v * 2 }', 'f(xs) + rs', true],
-  ['function f(v) { listFrom(floor(v / 2)) }', 'f(xs) + rs', true],
-  ['let k = 2', 'floor(xs / k) * 2 + rs', false],
-  ['let k = 2', 'xs / 2.0 + rs', true],
-  ['let k = 2', '1 - xs + rs', true],
-  ['let k = 2', 'rs - xs', true],
-  ['let k = 2', 'floor(xs * 1/3) + rs', false],
-  ['let h = 100 / 2', 'xs * h + (1..110)', true],
-  ['let f = x => floor(x / 2)', 'f(xs) * 2 + rs', false],
+test.each<[string, string]>([
+  ['let a = xs / 2', 'floor(a) + rs'],
+  ['let a = xs * 0.5', 'floor(a) + rs'],
+  ['let a = floor(xs / 2)', 'a * 2 + rs'],
+  ['let h = 1 / 3', 'floor(xs * h) + rs'],
+  ['let h = 0.5', 'xs * h + rs'],
+  ['let a = map(x => x / 2, xs)', 'floor(a) + rs'],
+  ['let a = map(x => x * 0.5, xs)', 'a * 2 + rs'],
+  ['function f(v) { v / 2 }', 'floor(f(xs)) + rs'],
+  ['function f(v) { v * 2 }', 'f(xs) + rs'],
+  ['function f(v) { listFrom(floor(v / 2)) }', 'f(xs) + rs'],
+  ['let k = 2', 'floor(xs / k) * 2 + rs'],
+  ['let k = 2', 'xs / 2.0 + rs'],
+  ['let k = 2', '1 - xs + rs'],
+  ['let k = 2', 'rs - xs'],
+  ['let k = 2', 'floor(xs * 1/3) + rs'],
+  ['let h = 100 / 2', 'xs * h + (1..110)'],
+  ['let f = x => floor(x / 2)', 'f(xs) * 2 + rs'],
   [
     'let a = map(x => if x > 5 { x * 0.5 } else { x }, xs)',
-    'a * 2 + rs',
-    false,
-  ],
-])('exact numbers and doubles in a sum: %s, %s', (setup, sum, isView) => {
+    'a * 2 + rs'],
+])('exact numbers and doubles in a sum: %s, %s', (setup, sum) => {
   const { interpreted, compiled } = printed(
     long + `let rs = 1..110\n${setup}\nlet q = ${sum}\nprint(q)\n42`
   );
-  expect(interpreted[0].includes('...')).toBe(isView);
+  expect(interpreted[0]).toMatch(/,\.\.\.\]$/);
   expect(compiled).toEqual(interpreted);
 });
 
@@ -1690,33 +1861,33 @@ test.each([
     'a parameter that receives fractions',
     'function f(v) { let w = v + (1..110)^2\nprint(length(w))\n' +
       'let q = floor(v) + (1..110)^2\nprint(q) }\nf(xs / 2)',
-    [false, false],
+    2,
   ],
   [
     'a parameter',
     'function f(v: list<number>) { let w = v + (1..110)^2\nprint(w) }\n' +
       'f(xs)\nf(1..110)\nf(reverse(xs))\nf(xs * 2)',
-    [true, true, true, true],
+    4,
   ],
   [
     'a view that a loop computes again',
     'let a = xs % 7\nfor i in 1..4 { a = sign(a - 3) * a + a^2\nprint(a) }',
-    [true, false, true, false],
+    4,
   ],
   [
     'a loop that adds a range',
     'let a = xs * 0.5\nfor i in 1..3 { a = a * 2 + (1..110)^2\nprint(a) }',
-    [true, false, true],
+    3,
   ],
   [
     'two lists of points',
     'let n = listFrom([(i, i) for i in 1..110])\nlet m = n + n\n' +
       'let q = (n + (1, 2)) * 2 + m\nprint(q)\nlet p = n * 2 + m\nprint(p)',
-    [true, false],
+    2,
   ],
-])('the terms of a sum with a computed call: %s', (_name, source, isView) => {
+])('the terms of a sum with a computed call: %s', (_name, source, count) => {
   const { interpreted, compiled } = printed(long + source + '\n42');
-  expect(interpreted.map((x) => x.includes('...'))).toEqual(isView);
+  expect(interpreted).toHaveLength(count);
   expect(compiled).toEqual(interpreted);
 });
 
@@ -1728,25 +1899,23 @@ test.each([
 let q = n - (1, 2)
 print(q)
 42`,
-    '[(0, -1),(1, 0),(2, 1),(3, 2),(4, 3),...,' +
-      '(105, 104),(106, 105),(107, 106),(108, 107),(109, 108)]',
+    prefix((i) => '(' + (i - 1) + ', ' + (i - 2) + ')'),
   ],
   [
     `let n = listFrom([(i, i) for i in 1..110])
 let q = 2 * (n - (1, 2))
 print(q)
 42`,
-    '[(0, -2),(2, 0),(4, 2),(6, 4),(8, 6),...,' +
-      '(210, 208),(212, 210),(214, 212),(216, 214),(218, 216)]',
+    prefix((i) => '(' + (2 * i - 2) + ', ' + (2 * i - 4) + ')'),
   ],
   [
     `let q = (1..110) - 1
 print(q)
 42`,
-    '[0,1,2,3,4,...,105,106,107,108,109]',
+    prefix((i) => i - 1),
   ],
 ])(
-  'a variable that holds a subtraction prints its two ends: %#',
+  'a variable that holds a subtraction prints its prefix: %#',
   (source, text) => {
     expect(printed(source)).toEqual({
       interpreted: [text],
@@ -1756,7 +1925,7 @@ print(q)
   }
 );
 
-test('a variable that holds a product divided by an integer prints its two ends', () => {
+test('a variable that holds a product divided by an integer prints its prefix', () => {
   // The interpreter keeps the fractions, and the program has doubles.
   expect(
     printed(`let xs = listFrom(1..110)
@@ -1764,64 +1933,56 @@ let q = xs * (1..110)^2 / 2
 print(q)
 42`)
   ).toEqual({
-    interpreted: [
-      '[1/2,4,27/2,32,125/2,...,595508,1225043/2,629856,1295029/2,665500]',
-    ],
-    compiled: [
-      '[0.5,4,13.5,32,62.5,...,595508,612521.5,629856,647514.5,665500]',
-    ],
+    interpreted: [prefix((i) => i % 2 ? i ** 3 + '/2' : i ** 3 / 2)],
+    compiled: [prefix((i) => i ** 3 / 2)],
     value: 42,
   });
 });
 
-test.each<[string, boolean]>([
-  ['xs - (1..110)', true],
-  ['xs - (rs + 1)', false],
-  ['xs - rs * xs', false],
-  ['rs - rs^2', false],
-  ['reverse(xs) - 1', false],
-  ['reverse(rs - 1)', false],
-  ['append(rs, 1) - 1', false],
-  ['[i for i in 1..110] - 1', true],
-  ['take(rs - 1, 50)', false],
-  ['ms - 1', false],
-  ['ds * rs / 2', false],
-  ['ds * rs^2 / 2', false],
-  ['rs * (rs - 1) / 2', false],
-  ['rs * 4 / 2', false],
-  // The value of a pipe has the same canonical form.
-  ['(rs - 1) |> reverse', false],
-  ['(xs - (1..110)) |> reverse', true],
-  ['(xs - reverse(xs)) |> reverse', false],
-  ['(reverse(xs) - xs) |> reverse', true],
-  ['(-xs^2 - rs) |> reverse', false],
-  ['(ms - 1) |> reverse', false],
-  ['(rs - (1..110)^2) |> abs', true],
-  // The canonical form merges the inner sum or product of a piped value.
-  ['(xs - reverse(xs) - 1) |> reverse', false],
-  ['(xs - (reverse(xs) - 1)) |> reverse', false],
-  ['(rs - max(xs) - 1) |> reverse', true],
-  ['(rs + max(xs) + 1) |> reverse', true],
-  ['(rs * max(xs) / 2.0) |> reverse', true],
-  ['(xs + (-(a + b)) - 1) |> reverse', true],
-  ['(-(xs - reverse(xs)) - 1) |> reverse', false],
-  ['(xs - -reverse(xs) - 1) |> reverse', false],
-  ['(-(rs - max(xs)) - 1) |> reverse', true],
-  // A stage with `_` keeps the names in its written arguments.
-  ['xs |> join(_, rs + max(xs))', false],
-  ['xs |> join(_, rs + max(xs) + 1)', false],
-  ['rs |> zip(_, (1..110) - 1)', false],
-  ['rs |> zip(_, xs * 2)', true],
+test.each([
+  'xs - (1..110)',
+  'xs - (rs + 1)',
+  'xs - rs * xs',
+  'rs - rs^2',
+  'reverse(xs) - 1',
+  'reverse(rs - 1)',
+  'append(rs, 1) - 1',
+  '[i for i in 1..110] - 1',
+  'ms - 1',
+  'ds * rs / 2',
+  'ds * rs^2 / 2',
+  'rs * (rs - 1) / 2',
+  'rs * 4 / 2',
+  '(rs - 1) |> reverse',
+  '(xs - (1..110)) |> reverse',
+  '(xs - reverse(xs)) |> reverse',
+  '(reverse(xs) - xs) |> reverse',
+  '(-xs^2 - rs) |> reverse',
+  '(ms - 1) |> reverse',
+  '(rs - (1..110)^2) |> abs',
+  '(xs - reverse(xs) - 1) |> reverse',
+  '(xs - (reverse(xs) - 1)) |> reverse',
+  '(rs - max(xs) - 1) |> reverse',
+  '(rs + max(xs) + 1) |> reverse',
+  '(rs * max(xs) / 2.0) |> reverse',
+  '(xs + (-(a + b)) - 1) |> reverse',
+  '(-(xs - reverse(xs)) - 1) |> reverse',
+  '(xs - -reverse(xs) - 1) |> reverse',
+  '(-(rs - max(xs)) - 1) |> reverse',
+  'xs |> join(_, rs + max(xs))',
+  'xs |> join(_, rs + max(xs) + 1)',
+  'rs |> zip(_, (1..110) - 1)',
+  'rs |> zip(_, xs * 2)',
 ])(
   'a variable that holds the subtraction or the quotient %s',
-  (expression, isView) => {
+  (expression) => {
     const { interpreted, compiled } = printed(
       long +
         'let ds = xs * 0.5\nlet rs = 1..110\nlet a = 2\nlet b = 5\n' +
         'let ms = listFrom([[i, i + 1] for i in 1..110])\n' +
         `let q = ${expression}\nprint(q)\nprint(${expression})\n42`
     );
-    expect(interpreted[0].includes('...')).toBe(isView);
+    expect(interpreted[0]).toMatch(/,\.\.\.\]$/);
     expect(compiled).toEqual(interpreted);
   }
 );
@@ -1850,12 +2011,7 @@ test.each([
     expect(result.compiled).toEqual(result.interpreted);
   }
   const { interpreted, compiled } = printed(long + loop('xs'));
-  expect(interpreted.map((x) => x.includes('...'))).toEqual([
-    true,
-    false,
-    true,
-    false,
-  ]);
+  expect(interpreted.every((x) => x.endsWith(',...]'))).toBe(true);
   expect(compiled).toEqual(interpreted);
   const short = printed(loop('[1, 2, 3]'));
   expect(short.compiled).toEqual(short.interpreted);
@@ -1888,16 +2044,14 @@ ${calls}
   }
 );
 
-// The text of a list, a tuple or a record writes a range that it holds as
-// `1..11` (CE-4297).
-test('a function prints the ranges of its argument as ranges', () => {
+test('a function expands ranges inside a list', () => {
   const source = `function show(xs) { print(xs) }
 let z = 1..11
 show([z, z])
 42`;
   expect(printed(source)).toEqual({
-    interpreted: ['[1..11,1..11]'],
-    compiled: ['[1..11,1..11]'],
+    interpreted: ['[' + literal + ',' + literal + ']'],
+    compiled: ['[' + literal + ',' + literal + ']'],
     value: 42,
   });
 });
@@ -1989,8 +2143,8 @@ test.each([
 });
 
 // CE-4545: the function comes from a value, not from a name.
-test('a function in a record gives a view that prints its two ends', () => {
-  const ends = '[11,10,9,8,7,...,5,4,3,2,1]';
+test('a function in a record gives a view that prints its prefix', () => {
+  const ends = '[11,10,9,8,7,6,5,4,3,2,1]';
   expect(
     printed(`let g = {f: n => reverse(1..n)}
 function show(xs) { print(xs) }
@@ -2001,8 +2155,8 @@ show(g.f(11))
     printed(show + 'function app(f, x) { f(x) }\nshow(app(reverse, 1..11))\n42')
   ).toEqual({ interpreted: [ends], compiled: [ends], value: 42 });
   expect(printed(show + 'let r = {f: n => [1..n]}\nshow(r.f(3))\n42')).toEqual({
-    interpreted: ['[1..3]'],
-    compiled: ['[1..3]'],
+    interpreted: ['[[1,2,3]]'],
+    compiled: ['[[1,2,3]]'],
     value: 42,
   });
 });
@@ -2138,29 +2292,29 @@ test.each([
     'a pipe with `_`',
     `function ls(xs) { map(k => k + 1, xs) }
 show(reverse([1,2,3,4,5,6,7,8,9,10,11]) |> ls(_))`,
-    '[12,11,10,9,8,...,6,5,4,3,2]',
+    '[12,11,10,9,8,7,6,5,4,3,2]',
   ],
   [
     'a recursive call',
     `function rep(xs, n) { if n == 0 { xs } else { rep(reverse(xs), n - 1) } }
 show(rep([1,2,3,4,5,6,7,8,9,10,11], 1))`,
-    '[11,10,9,8,7,...,5,4,3,2,1]',
+    '[11,10,9,8,7,6,5,4,3,2,1]',
   ],
   [
     'the stored result of a returned function',
     `function mk(m) { n => map(k => k + m, 1..n) }
 let y = mk(3)(12)
 show(y)`,
-    '[4,5,6,7,8,...,11,12,13,14,15]',
+    '[4,5,6,7,8,9,10,11,12,13,14,15]',
   ],
   [
     'a function of the library',
     `function app(f, x) { f(x) }
 show(app(abs, 1..110))`,
-    '[1,2,3,4,5,...,106,107,108,109,110]',
+    prefix((i) => i),
   ],
 ])(
-  'a function prints the two ends of a list from %s',
+  'a function prints the prefix of a list from %s',
   (_name, source, text) => {
     expect(
       printed('function show(xs) { print(xs) }\n' + source + '\n42')
@@ -2347,8 +2501,6 @@ test.each([
   long + 'let a = replaceAt(xs, 2, insert(xs, 1, 5))\nprint(a)',
   // The element can be a range, and then the result is a view.
   'let r = [1..12, 1..3]\nfunction g(i) { append(r[i], 4) }\nprint(g(1))',
-  // The program cannot compute the elements.
-  'print([1..oo])',
   // The calls of a function value are not known.
   'let r = { go: xs => print(xs) }\nr.go(1..11)',
   // Only the value tells whether the pipe gives a list.
@@ -2359,13 +2511,9 @@ test.each([
   'function f(x) { 7 }\nfunction g(v) { if true { v |> f } else { 1 } }\nprint(g(1..11))',
   // An effect in the elements of the function result lists the view.
   'function roll(n) { [floor(random()) for i in 1..n] }\nprint(reverse(roll(12)))',
-])('an undetermined list declines before an effect: %s', (source) => {
-  expect(
-    compileEpsil('print(1)\n' + source, { structured: true })
-  ).toMatchObject({
-    kind: 'declined',
-    message: expect.stringContaining('Cannot tell whether `print` shows'),
-  });
+])('a list needs no static display prediction: %s', (source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(compiled).toEqual(interpreted);
 });
 
 // CE-4299

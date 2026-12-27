@@ -681,7 +681,9 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a dependent clause (CE-
     ['print(listFrom(take([m for k in 1..oo, m in [k, 2k]], 3)))', '[1,2,2]'],
     ['print(take([m for k in 1..3, m in k..oo], 3))', '[1,2,3]'],
     ['print(take([m for k in 1..oo, m in [k] if m > 2], 3))', '[3,4,5]'],
-    ['print([m for k in 1..oo, m in [k]])', '[1,2,3,4,5,...]'],
+    ['print([m for k in 1..oo, m in [k]])',
+      '[' + Array.from({ length: 100 }, (_, i) => i + 1).join(',') + ',...]',
+    ],
   ])('%s', (source, expected) => {
     expect(printed(source)).toBe(expected);
   });

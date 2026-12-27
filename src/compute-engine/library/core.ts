@@ -1137,9 +1137,9 @@ function delimitedOperands(
  * more than one character (`"zz"`, `"Nothing"`); in this text, where a string
  * has no quotes, the quotes would make it read as a string. A string inside a
  * collection keeps its quotes (`["a", zz]`). */
-function valueText(x: Expression): string {
+function valueText(x: Expression, printing = false): string {
   if (isString(x) || isCharacter(x)) return x.string;
-  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true });
+  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true }, printing);
 }
 
 /**
@@ -17248,6 +17248,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'a symbol written as its name, without quotes, and the booleans ' +
         'and the absence markers written `true`, `false`, `nothing` and ' +
         '`missing`, also inside a collection. ' +
+        'Each list or range shows at most its first 100 elements, ' +
+        'followed by `...` if more remain. ' +
         'Evaluates to `Nothing`. On a host without a console, prints ' +
         'nothing. When the host denies console access, evaluates to a ' +
         '`capability-denied` error.',
@@ -17274,7 +17276,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           numericApproximation === true,
           true
         );
-        console_.log(values.map(valueText).join(' '));
+        console_.log(values.map((x) => valueText(x, true)).join(' '));
         // The result does not depend on the elements of the operands: a text
         // form whose walk missed elements (`Take([m for m in 1..oo if h(m)], 3)`
         // with `h` that has no definition) is written as the call, and the

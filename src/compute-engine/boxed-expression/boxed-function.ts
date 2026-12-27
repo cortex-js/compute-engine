@@ -572,6 +572,8 @@ import {
   _BoxedExpression,
   blockOuterAssignTargets,
   DISPLAY_MATERIALIZATION,
+  isDisplayMaterialization,
+  PRINT_MATERIALIZATION,
   hasSymbolOrOperator,
 } from './abstract-boxed-expression.js';
 import { DEFAULT_COMPLEXITY, sortOperands } from './order.js';
@@ -27186,7 +27188,7 @@ function readsWiderStringSource(expr: BoxedFunction): boolean {
 /**
  * Whether `options` are those of the display preview (`toString()`, the
  * `latex` getter, `toLatex()` without a `materialization` option) and `expr`
- * is a lazy view. The preview passes the exact `DISPLAY_MATERIALIZATION`
+ * is a lazy view. Each preview, including Print, passes its own
  * object, so an explicit `materialization: [5, 5]` is not the preview.
  */
 function isDisplayPreviewOf(
@@ -27194,7 +27196,7 @@ function isDisplayPreviewOf(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   return (
-    options?.materialization === DISPLAY_MATERIALIZATION &&
+    isDisplayMaterialization(options?.materialization) &&
     expr.isLazyCollection
   );
 }
@@ -27238,8 +27240,8 @@ type HeldEagerSource = {
  *   `Multiply`, `'evaluated-operands'`) is not included.
  *
  * The display preview (`toString()`, the `latex` getter and `toLatex()`
- * without a `materialization` option) evaluates a lazy view with the exact
- * `DISPLAY_MATERIALIZATION` object, and a lazy VIEW gets no sources there:
+ * without a `materialization` option) evaluates a lazy view with a shared
+ * display option, and a lazy VIEW gets no sources there:
  * printing a view must not evaluate its operands, so a view over a symbolic
  * carrier prints as written (`\mathrm{Join}(q)`). The preview evaluates
  * the elements of a view with the same options. An element that is not a
@@ -31879,15 +31881,23 @@ function* materializationLoop(
   const full = option === true && isFinite === true;
   const materialization: number | readonly [number, number] = full
     ? expr.engine.maxCollectionSize
-    : typeof option === 'boolean'
+    : typeof option === 'boolean' || (option === PRINT_MATERIALIZATION && !isIndexed)
       ? DISPLAY_MATERIALIZATION
       : option;
 
   // Leave oversized indexed collections in their lazy form. Consumers
   // can detect the size via `.count` without risking OOM.
+  // A pure console prefix fits even when the entire list would not.
+  // Keep the cap for callbacks whose evaluation has observable effects.
   if (isIndexed && isFinite) {
     const count = countOf();
-    if (count !== undefined && count > expr.engine.maxCollectionSize)
+    if (
+      count !== undefined &&
+      count > expr.engine.maxCollectionSize &&
+      !(option === PRINT_MATERIALIZATION &&
+        expr.engine.maxCollectionSize >= PRINT_MATERIALIZATION[0] &&
+        expr.isPure)
+    )
       return expr;
   }
 

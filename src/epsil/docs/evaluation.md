@@ -1068,15 +1068,21 @@ program*, `RuntimeError` is a failure *produced by running it*.
 `print` writes its operands to the host console — the terminal for the
 command-line tools, the developer console in a browser — separated by
 spaces and followed by a newline. Strings print their content, without the
-quotes; every other value prints its ordinary textual form, with the booleans
-and the absence markers written `true`, `false`, `nothing` and `missing`. It
-evaluates to `nothing`:
+quotes. Booleans and absence markers appear as `true`, `false`, `nothing` and
+`missing`. The result of `print` is `nothing`.
 
 ```epsil
 let x = 6
 print("x is", x * 7)
 // prints: x is 42
 ```
+
+For each list, `print` shows up to 100 elements in order and adds `...` if
+there are more. This includes ranges and lists inside other values.
+`print([1..2, 1..3])` writes `[[1,2],[1,2,3]]`. A range and the list made
+from it with `listFrom` print alike. The limit applies to display only.
+For example, a callback that updates a counter for all 110 elements still
+runs 110 times. To use the whole list, return it as the program's value.
 
 `input` reads one line of text and evaluates to it as a string, without the
 trailing newline. An optional operand is a prompt, displayed before
@@ -1181,13 +1187,15 @@ runs an Epsil program, and it stays removed for everything that engine
 evaluates afterwards, so that a lazy collection the program returns can be
 read in full.
 
-The printed value of a lazy collection shows only its first elements, and that
-reading keeps a bound: it stops after 1024 elements in a row that a `filter`
+The command line previews a lazy result separately from `print`. Both
+previews keep a bound on a search through an infinite source. The search stops after 1024 elements in a row that a `filter`
 of an infinite collection rejects or that a set made from one drops as
 duplicates. A collection whose first elements it does not find prints as
 written. The value of `filter(1..oo, x => x < 5)` has 4 elements, and the
 reading looks for a fifth one, so it prints as `Filter(1..oo, (x) => x < 5)`;
-`filter(1..oo, x => x < 7)` prints as `[1,2,3,4,5,...]`.
+`filter(1..oo, x => x < 7)` as a final value shows `[1,2,3,4,5,...]`.
+An explicit `print(filter(1..oo, x => x < 7))` seeks a seventh element
+and shows the call when it reaches the search bound.
 
 The reading of a collection that is known to be finite, such as a
 `take(…, n)`, has no bound, and neither has a loop:

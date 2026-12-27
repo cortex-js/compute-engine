@@ -7,7 +7,43 @@ how they were built.** Apply it recursively to list values, including ranges
 and rows. Keep evaluation, effects and export separate. This would remove
 the reason for nine open display defects and an estimated 2,200–2,700 lines
 of compiler planning. It would also break some uses of printed output as
-data. No behavior or issue status has changed.
+data. This was the proposal at the time of the review.
+
+## Approved implementation and measurements
+
+The user approved the console rule on 26 December. The analysis below
+describes the earlier tree. The implementation replaces a 3,110-line
+preview planner with 262 lines of effect analysis. Across production
+TypeScript the net reduction is 3,055 lines against `ad092d929`.
+Nested ranges display as lists. A different nested view left unevaluated
+by the shared listing budget or by a guard stays written as a call. Display
+does not start that walk again. An error retains the syntax of its context.
+
+I compared structured JavaScript from that revision with the change using
+`node --expose-gc --import tsx .claude/print-compare.mjs` (temporary probe,
+Node 26.13.1, Windows x64, machine precision, box load 0.0 at both ends).
+Each source ends with a newline and `42`. Compile and link once per version,
+capture log lines in memory and check the result and complete text against
+the expected sequence before timing. Alternate which version runs first.
+Collect garbage before each batch. Exclude three warmup batches, then take
+the median of eleven batches of twenty calls each.
+
+| Source | Body characters before / after | Output characters | Microseconds per call |
+| --- | ---: | ---: | ---: |
+| `length(listFrom(1..10000))` | 52 / 52 | 0 / 0 | 236 / 234 |
+| `print(listFrom(1..10000))` | 65 / 65 | 48895 / 297 | 2205 / 256 |
+| `print(1..10000)` | 74 / 55 | 41 / 297 | 234 / 244 |
+| `print(filter(1..10000,x=>x%100==0))` | 131 / 113 | 51 / 493 | 318 / 433 |
+
+The compiled producer still allocates the input array. The console maps
+at most 100 cells per list. The sparse filter now shows all 100 matches.
+The heap deltas included garbage collection during batches and cannot
+establish allocation savings. These are local replay measurements, with
+no terminal I/O, compilation or interpreter time included.
+
+The nine cases below and CE-5377 agreed on the prefix. Across 24 additional
+variants, four displayed exact fractions as machine decimals. All 600
+numeric components of those four agreed after conversion to binary64.
 
 ## What the user would see
 
@@ -25,7 +61,7 @@ The original split in `3f3e28f37` (#380) separated a request to materialize a
 finite collection from a display preview. The [display constant](../../src/compute-engine/boxed-expression/abstract-boxed-expression.ts#L330)
 also serves general expression text and LaTeX. Avoiding expensive enumeration
 is a sound motivation. I found no separate user decision requiring console
-output to reveal the evaluation strategy. The [structured program](../../src/epsil/machine-previews.ts)
+output to reveal the evaluation strategy. The structured program at `2a695519c`
 began predicting it in `2480fc370` (CE-4064).
 
 | Choice | What the user gains | Cost or counterexample |
@@ -180,7 +216,7 @@ for display. It changes no arithmetic, assignment, call or branch semantics.
 ## How much code could go away?
 
 From the parent of `2219a893a` to this snapshot, six commits touching
-[machine-previews.ts](../../src/epsil/machine-previews.ts) grew it from
+`machine-previews.ts` grew it from
 2,307 to 3,105 lines. The [rendering tests](../../test/epsil/machine-rendering.test.ts)
 grew from 2,047 to 2,803 lines over that interval. Across all history
 `git log 2a695519c -- src/epsil/machine-previews.ts` has 25 commits.

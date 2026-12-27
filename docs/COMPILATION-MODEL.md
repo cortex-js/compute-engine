@@ -252,89 +252,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (crafted): a sum of two units of the same scale has
   the unit of the first term: `print(1 kg*m/s^2 + 1 N)` prints `2 kg⋅m/s^2`, and
   the interpreter, which orders the terms, prints `2 N`.
-- structured Epsil program (plausible): with `let xs = listFrom(1..110)`,
-  `print(xs - mean(xs))` prints all 110 elements, and the interpreter prints
-  only the ends, because an element of the result is an exact fraction or root
-  and the program holds doubles. The same applies to `xs / 3`, `sin(xs)` and
-  `sqrt(xs)`, to `sin(xs) * (1, 2)`, and to `v / mean(v)` in a function that
-  receives `xs`.
-  `print(listFrom(xs - mean(xs)))` prints every element in both.
-- structured Epsil program (crafted): with `let xs = listFrom(1..110)`,
-  `print(xs * (0.5 + 1i) / 2)`, a list of complex numbers divided by an integer,
-  prints every element, and the interpreter prints only the two ends. The same
-  applies to `abs(zs)`, with `zs` a list of more than 100 complex numbers.
-- structured Epsil program (crafted): with a list `xs` of more than 100 decimal
-  numbers, `print(log(xs, b))` with `let b = 3`, and `print(xs^b)` with
-  `let b = 1/3`, print every element, and the interpreter prints only the two
-  ends: the program does not know the value of `b`. The same applies to
-  `function f(v, k) { v^k }` that receives two lists. The opposite difference
-  exists for `print(b^xs)` with `let b = e`. `print(log(xs, 3))` and
-  `print(e^xs)` agree.
-- structured Epsil program (crafted): with `function show(xs) { print(xs) }`,
-  `show` prints every element of a list, and the interpreter prints only the two
-  ends, for the result of a function `app(f, x) { f(x) }` that the program calls
-  both with `abs` and with a function of its own; of `app(abs, app(abs, 1..110))`;
-  of `12 |> mk(3)` with `function mk(m) { n => map(k => k + m, 1..n) }`; and of
-  `let y = mk(3)(12)` when `mk` assigns `m`. The opposite difference exists for
-  `let y = 1..110 |> abs(_) |> abs`. `show(listFrom(…))` prints every element in
-  both.
-- structured Epsil program (crafted): with
-  `let y = 11..14 |> map(n => map(k => k + 1, map(k => k + 2, 1..14)))` and
-  `let z = y[2]`, `print(z)` prints every element, and the interpreter prints
-  only the two ends. The rows do not use the parameter `n`.
-- structured Epsil program (crafted): with `function f(z) { let a = z * 1; print(a) }`,
-  `f(1..110)` prints every element, and the interpreter, where `z * 1` is `z`,
-  prints only the two ends. The opposite difference exists for
-  `let q = xs * 1 % 7`, and for `let q = xs / 2 % 7`, where the elements of
-  `xs / 2` are exact fractions, with `xs` a list of more than 100 integers:
-  `print(q)` prints only the two ends, and the interpreter prints every element.
-  With `let r = 1..110`, `let q = r - 0` and `let q = r / 1` have the first
-  difference.
-- structured Epsil program (plausible?): with `let xs = listFrom(1..110)` and
-  `let q = xs / 3 + (1..110)`, `print(q)` prints only the two ends, and the
-  interpreter, which keeps the exact fractions of `xs / 3` in a view that reads
-  `xs`, prints every element. The same applies to `sqrt(xs) + (1..110)`. The
-  opposite difference exists for `let q = xs^2 / 2 + rs` with `let rs = 1..110`,
-  and for `let q = rs - pi`.
-  `print(listFrom(q))` prints every element in both.
-- structured Epsil program (crafted): with a list `ds` of more than 100 decimal
-  numbers and `function f(v) { let w = append(v * 2, 1); w * 2 }`,
-  `print(f(ds))` prints every element, and the interpreter prints only the two
-  ends. For `map(w => w * 2, [v, reverse(v)])`, the interpreter prints every
-  element of the first list and the two ends of the second. The program prints
-  every element of both when `v` is `ds`, and the two ends of both when `v` is a
-  table. `append(v * 2, v[1]) / 2` and `map(w => w * 2, [v, v])` agree.
-- structured Epsil program (crafted): with a list `n` of more than 100 points and
-  `function f(v) { let q = append(v, (1, 2)) * 2; print(q) }`, the program
-  `f(n * 2); f(n)` prints every point two times, and the interpreter prints only
-  the two ends for `f(n)`. The opposite difference exists when the function copies
-  its parameter, as in `let u = v; let q = append(u, (1, 2)) * 2`. A parameter with
-  the type `list<tuple<number, number>>` has neither difference.
-- structured Epsil program (crafted): with `let xs = listFrom(1..110)` and
-  `let q = xs % (insert(xs, 1, 1) |> rest)`, `print(q)` prints every element, and
-  the interpreter prints only the two ends. `xs % rest(insert(xs, 1, 1))` agrees.
-- structured Epsil program (crafted): with a list `n` of more than 100 points and
-  `function f(w) { let q = append(n, w) + w; print(q) }`, `f((1, 1))` prints every
-  point, and the interpreter prints only the two ends. The same applies to
-  `append(n, (1, 2)) + append(n, (3, 4)) + w` when one call of the function gives a
-  point and another gives a list of points. `append(n, (1, 2)) + w` agrees, and so
-  does a parameter `w` with the type `tuple<number, number>` in `append(n, w) + w`.
-- structured Epsil program (plausible?): with `let xs = listFrom(1..110)` and
-  `function g() { xs * 2 }`, `let q = xs > g()` and `print(q)` print every element,
-  and the interpreter prints only the two ends. The same applies to
-  `append(xs, 1) > h(append(xs, 2))` with `function h(v) { v }`: the type of the
-  call does not tell that it gives a list. `xs > g()` agrees when `g` gives
-  `listFrom(xs * 2)`.
-- structured Epsil program (plausible?): with a list `n` of more than 100 points,
-  `function f(z, d) { let w = z + (1, 2); print(w); if d > 0 { f(map(x => x * 2, z), d - 1) } }`
-  and `f(n, 1)` print every point two times, and the interpreter prints only the
-  two ends. The same applies to `f(reverse(q) * 2)`, `f(append(q * 2, (1, 2)))` and
-  `f(if length(q) > 2 { q * 2 } else { n * 2 })` in a function `g(q)` that is called
-  with `n`, to `f(reverse(q))` when the program calls `g(n)` and `g(n * 2)`, and,
-  for these two calls, to `f(q * 2)` after `q = q * 2`. `f(z * 2, d - 1)` agrees.
-- structured Epsil program (crafted): with `let m = tabulate(i => [i, i], 110)`,
-  `print(map(v => v * (1, 2), [m, m]))` prints every row, and the interpreter
-  prints only the two ends of each table. `[v * (1, 2) for v in [m, m]]` agrees.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
   `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
 - structured Epsil program (plausible?): `groupBy([1, 2], x => x / 4)` has the
@@ -352,11 +269,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `Set(2, "b", "a")`.
 - structured Epsil program (crafted): `append("ab", numberFrom("bad"))` puts the
   error in the list, where the interpreter gives the error.
-- structured Epsil program (crafted): `print(append(append(s, "c"), "d"))` with a
-  string `s` of 12 letters prints every element, and the interpreter prints the
-  first five, `...` and the last five. The same applies to
-  `join(join(s, ["c"]), ["d"])`, and to `append(s, "c")` in a function whose
-  parameter `s` has no type. The value is the same.
 - structured Epsil program (crafted): a program that gives as its result an
   object that holds a character, and a function that reads the character: the
   function reads a string after the program ends. With
@@ -2636,6 +2548,14 @@ interpreter's effects and evaluation count. Unsupported heads,
 representations, guards, or numeric lanes decline with a structured
 diagnostic. They never emit code that gives a wrong finite value or a wrong
 shape for a program with inputs of their declared types.
+
+For console output, `Print` shows the first 100 positions of each list
+and adds `...` when there are more (user decision 2026-12-26). This applies
+to nested lists and ranges whether the interpreter stores a view or a list.
+The structured program formats its arrays directly. The prefix does not
+limit evaluation, change dictionary keys or shorten the returned value.
+An explicit infinite range requiring an array declines before execution.
+A bounded stream consumer such as `take(1..oo, 3)` can still compile.
 
 A structured Epsil program computes the elements of a `map`, a `filter` or a
 comprehension at once. The interpreter computes them when they are read: after

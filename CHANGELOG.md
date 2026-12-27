@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **`print` shows the first 100 elements of each list**, followed by
+  `...` if more follow. Ranges, lazy views and lists made with `listFrom`
+  now print alike, including ranges inside other lists. Short views used
+  to lose their middle above ten elements, and materialized lists printed
+  in full. Return the value to access all its data. This changes console
+  text only. It preserves the evaluation of effects and the display of the
+  program's final value. The structured compiler no longer needs to infer
+  whether a list was a view (CE-5325, CE-5329, CE-5339, CE-5341, CE-5343,
+  CE-5345, CE-5351, CE-5353, CE-5371, CE-5377).
+
 - **The product of a symbol declared `any` and a list stays as written until the
   symbol has a value** (CE-5069), because the value can be a number or a list.
   With `a: any` and no value, `a * [5, 6]` was `[5a,6a]` and is now

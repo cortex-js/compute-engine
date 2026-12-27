@@ -20,7 +20,7 @@ import { standardListProviders } from '../compute-engine/compilation/javascript-
 import type { ScalarCatalog } from './machine-catalog.js';
 import { planPipes } from './machine-pipes.js';
 import { machineEffects } from './machine-effects.js';
-import { planPreviews } from './machine-previews.js';
+import { effectInputs } from './machine-effect-inputs.js';
 import { checkViewEffects } from './machine-view-effects.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
@@ -1416,7 +1416,7 @@ export function verifyMachinePlan(
       return undefined;
     }
   }
-  const previews = planPreviews({
+  const inputs = effectInputs({
     facts,
     bindings,
     pipes,
@@ -1424,9 +1424,6 @@ export function verifyMachinePlan(
     rewritten: sites.rewritten,
     origins: sites.origins,
     layouts,
-    methods,
-    writtenType,
-    prints: logSites.keys(),
   });
   const errors = machineErrors(statements, facts, bindings, layouts);
   checkViewEffects({
@@ -1435,7 +1432,7 @@ export function verifyMachinePlan(
     bindings,
     layouts,
     pipes,
-    received: previews.received,
+    received: inputs.received,
     errors,
     effects: machineEffects({
       facts,
@@ -1443,8 +1440,8 @@ export function verifyMachinePlan(
       layouts,
       methods,
       getters,
-      received: previews.received,
-      isScalar: previews.isScalar,
+      received: inputs.received,
+      isScalar: inputs.isScalar,
       writtenType,
       seeded,
     }),
@@ -1472,7 +1469,6 @@ export function verifyMachinePlan(
     predicates,
     distinguishCharacters,
     logSites,
-    previews,
     propositions,
     symbolic: symbolic || propositions.size > 0,
     rationals,

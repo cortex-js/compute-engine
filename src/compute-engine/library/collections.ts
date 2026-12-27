@@ -277,7 +277,7 @@ import {
   admissionOf,
   valueHasType,
 } from '../boxed-expression/value-membership.js';
-import { DISPLAY_MATERIALIZATION } from '../boxed-expression/abstract-boxed-expression.js';
+import { isDisplayMaterialization } from '../boxed-expression/abstract-boxed-expression.js';
 import {
   errorValue,
   failedCellError,
@@ -25718,7 +25718,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // walk cannot run that operator, and the materialization of the view
     // evaluates its elements asynchronously.
     evaluate: ([source], { engine, materialization, numericApproximation }) => {
-      if (materialization === DISPLAY_MATERIALIZATION) return undefined;
+      if (isDisplayMaterialization(materialization)) return undefined;
       // The source is evaluated with the numeric request of this evaluation,
       // as the asynchronous twin does (`awaitedOperandOptions()`): under
       // `.N()`, `Dedup([1/2, 0.5])` compares `0.5` with `0.5`.
@@ -25736,7 +25736,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         : engine._fn('Dedup', [xs]);
     },
     evaluateAsync: async ([source], options) => {
-      if (options.materialization === DISPLAY_MATERIALIZATION) return undefined;
+      if (isDisplayMaterialization(options.materialization)) return undefined;
       const value = isDedupValueSource(source)
         ? source
         : await source.evaluateAsync(awaitedOperandOptions(options));

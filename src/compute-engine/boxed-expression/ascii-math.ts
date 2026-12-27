@@ -1,4 +1,5 @@
 import { writtenName } from '../../common/program-names.js';
+import { isTagConstructor } from './definition-guards.js';
 import { pendingFormula } from './operand-evaluation.js';
 import type {
   Expression,
@@ -1303,7 +1304,8 @@ export function serializeSymbol(
 export function toAsciiMath(
   expr: Expression,
   options: Partial<AsciiMathOptions> = {},
-  precedence = 0
+  precedence = 0,
+  printItem?: (x: Expression) => string
 ): string {
   if (expr === undefined) return '[undefined]';
   if (expr === null) return '[null]';
@@ -1327,8 +1329,17 @@ export function toAsciiMath(
     return serializeSymbol(expr.symbol, options);
   }
 
-  const serialize: AsciiMathSerializer = (expr, precedence = 0) =>
-    toAsciiMath(expr, options, precedence);
+  // Only walk values. A range in a held formula is part of its syntax.
+  const container = printItem && holdsPrintedValues(expr);
+  const serialize: AsciiMathSerializer = (x, p = 0) => {
+    if (printItem) {
+      if (container) return printItem(x);
+      // The context of an error is syntax. Only its code holds values.
+      if (isFunction(expr, 'Error') && x === expr.op1 && isFunction(x, 'ErrorCode'))
+        return printItem(x);
+    }
+    return toAsciiMath(x, options, p);
+  };
 
   //
   // A string ?
@@ -1513,6 +1524,26 @@ export function toAsciiMath(
   }
 
   return JSON.stringify(expr.json);
+}
+
+/** The children of these containers are values, even when they are lazy. */
+function holdsPrintedValues(expr: Expression): boolean {
+  if (isObject(expr) || isMutableArray(expr) || isDictionary(expr)) return true;
+  if (!isFunction(expr)) return false;
+  switch (expr.operator) {
+    case 'List':
+    case 'Tuple':
+    case 'Pair':
+    case 'Triple':
+    case 'Single':
+    case 'Set':
+    case 'ErrorCode':
+      return true;
+  }
+  if (isTagConstructor(expr.operatorDefinition)) return true;
+  // A record declaration has a type but does not mint an operator.
+  const body = expr.engine._typeRegistry[expr.operator]?.def;
+  return !expr.operatorDefinition && typeof body === 'object' && body.kind === 'record';
 }
 
 function joinMul(lhs: string, rhs: string) {
