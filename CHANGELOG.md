@@ -499,6 +499,11 @@
 
 ### Resolved Issues
 
+- **`solve` returns every complex root of `x^n = c` with its imaginary part.**
+  `simplify` dropped the imaginary part of an exact complex radical coefficient
+  such as `(√2 + i√2)·2^(3/4)`. With `x^4 = -8`, the solutions were not roots; with
+  `x^8 = 8` and `x^12 = -32`, a root was missing or wrong.
+
 - **An integral with equal bounds in one limit and a list bound in another one
   gives one zero for each element of the list.** `Integrate` of `1` with
   `Limits(x, 0, 0)` and `Limits(y, 0, [1, 2])` was `0` and is now `[0, 0]`.
