@@ -844,7 +844,6 @@ when that suffices. A change in one row need not fix the other rows.
 | Argument transfer and return (CE-5249, CE-5251) | Preserve each read before mixing caller and body syntax. Trace the [mixed return](#can-the-return-repair-stand-alone) before widening the return walk. Keep program reads live, preserve the local 7 and postpone evaluation of the arm. A rule target must still match before an unmatched name reads its value. |
 | Held calls (CE-5253) | Trace the first asynchronous demand and compare it with forcing the synchronous result. Give a permitted read the caller's binding at that boundary. Keep the error for a prohibited read of a caller local. Eager binding lost that error. |
 | Rule construction (CE-5255) | Preserve the rule creator's free reads and callable heads while leaving the written variable, pattern and match slots intact. Compare a closed replacement with one that needs a wildcard. Evaluating the replacement at construction would run code even on a failed match. |
-| A callback that writes (CE-5259) | Keep the creator's writable binding until the callback runs. Supply the matched part separately. Compare a write with a free name that could be captured by the callback. A snapshot can supply a number but cannot identify a destination. Check sequence wildcards and callback arity before introducing a function over the match. |
 
 For changes to shared walks, retain the [paired rule targets](../OPERAND-EVALUATION-MODEL.md#delayed-operands),
 the delayed derivative giving 27 and the [quotation and activation controls](#independent-checks-reserved-before-choosing-the-design).
@@ -852,3 +851,6 @@ Run the relevant comparisons immediately and after delay on both routes.
 Distinguish a pre-existing miss in a different row from a regression.
 For example, the named function and renaming problems in CE-5185 and
 CE-5301 can be addressed independently under the existing call rules.
+Use CE-5259 as a control for writes. A snapshot can supply a number but
+cannot identify a destination. This crafted case stays in individual
+triage under the [witness rule](../ISSUE_TRACKING.md#priority).

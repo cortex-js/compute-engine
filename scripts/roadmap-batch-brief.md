@@ -266,7 +266,8 @@ An `investigate` item ends with the options for the board, not with a fix
 ## Waiting for the board
 
 For an open item, follow "Architecture reviews and the batch runner" in
-`docs/ISSUE_TRACKING.md`. Use `needs-decision` when no option is clearly
+`docs/ISSUE_TRACKING.md`. Check the witness first. A `crafted` example
+alone never goes to the board. Use `needs-decision` when no option is clearly
 sound or the fix would change a documented contract. Use `needs-design`
 when implementation requires the board to approve a design. In the issue,
 give the alternatives, an example, your recommendation and the controls

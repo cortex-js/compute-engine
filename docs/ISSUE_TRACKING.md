@@ -397,6 +397,8 @@ independent issues eligible even when they touch the same function.
   `docs/plans/` when available. A shared proposal can have separately
   reviewable parts.
 
+Apply the [witness rule](#priority) before referring an issue. A
+crafted example can test a design without raising a board question.
 Give each affected issue its own `ask`. After approving a design, the
 board records the choice, sets the approved issues to `open` and clears
 their `ask`. The web app's **Record decision** action reopens only
