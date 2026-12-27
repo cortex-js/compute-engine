@@ -42,10 +42,23 @@ import {
   type IndexedRules,
 } from './machine-rule-lists.js';
 import { planIntegrals } from './machine-integrals.js';
-import { closedScalarCode } from './machine-math.js';
+import {
+  closedScalarCode,
+  symbolicArithmetic,
+  symbolicUnary,
+} from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
-// A closed polynomial is a tree of scalar IR functions. The symbols are
+const unary = new Set([...symbolicUnary, 'Ln', 'Sqrt']);
+const formulaHeads = new Set([
+  ...symbolicArithmetic,
+  ...unary,
+  'List',
+  'At',
+  'Integrate',
+]);
+
+// A closed formula is a tree of scalar IR functions. The symbols are
 // binding ids, in rule order. No boxed value survives preparation.
 type Formula = Expression | Formula[];
 export type Slice = number | { kernel: number } | Slice[];
@@ -527,19 +540,16 @@ export function planFormulas(
         d = differentiate(d, name)?.simplify() ?? reject(n);
       return d;
     }
-    if (
-      (head === 'Sin' ||
-        head === 'Cos' ||
-        head === 'Exp' ||
-        head === 'Sqrt' ||
-        head === 'Erf' ||
-        head === 'Ln') &&
-      args.length === 1
-    ) {
+    if (typeof head === 'string' && unary.has(head) && args.length === 1) {
       if (!facts.library(n)) return reject(n);
-      const x = scalar(read(a), a);
-      if ((head === 'Ln' || head === 'Sqrt') && !formal && !positive(x))
-        return reject(a);
+      const value = read(a);
+      if (symbolicUnary.has(head)) {
+        const call = (x: Formula): Formula =>
+          Array.isArray(x) ? mapFormula(x, call) : ce.function(head, [x]);
+        return call(value);
+      }
+      const x = scalar(value, a);
+      if (!formal && !positive(x)) return reject(a);
       return ce.function(head, [x]);
     }
     if (
@@ -689,10 +699,7 @@ export function planFormulas(
       }
       return lower(body, local, depth + 1);
     }
-    if (
-      typeof head !== 'string' ||
-      !['Add', 'Subtract', 'Multiply', 'Power', 'Negate'].includes(head)
-    )
+    if (typeof head !== 'string' || !symbolicArithmetic.has(head))
       return reject(n);
     function apply(x: Formula, y?: Formula): Formula {
       if (Array.isArray(x) && Array.isArray(y)) {
@@ -731,6 +738,10 @@ export function planFormulas(
       if (tuples.has(x)) return reject(n);
       return x.map((v) => emit(v, n, slots, coefficients));
     }
+    // Only a final result may approximate a closed expression. Print
+    // and structural uses inside the program still need its exact form.
+    if (n === statements.at(-1) && !isNumber(x) && !x.freeVariables.length)
+      x = x.N();
     if (isNumber(x) && x.im === 0 && Number.isFinite(x.re)) return x.re;
     // Keep argument expressions in source order, even when successive
     // substitutions permute the same variables. A missing rule would
@@ -858,23 +869,8 @@ export function planFormulas(
       modelFunctions.has(id(n)) ||
       (depends(n) &&
         ((!!operator(n) && functions.has(id(n)) && immutable(n)) ||
-          [
-            'List',
-            'JacobianMatrix',
-            'At',
-            'Comprehension',
-            'Integrate',
-            'Ln',
-            'Sqrt',
-            'Erf',
-            'Add',
-            'Subtract',
-            'Multiply',
-            'Power',
-            'Negate',
-            'Divide',
-            'D',
-          ].includes(operator(n))))
+          formulaHeads.has(operator(n)) ||
+          ['JacobianMatrix', 'Comprehension', 'D'].includes(operator(n))))
     );
   }
   const scalars = new Set<Node>();
@@ -942,6 +938,7 @@ export function planFormulas(
       literal.add(id(name));
       values.set(id(name), lower(init));
     } else if (
+      (symbol(init) && values.has(id(init)) && !literal.has(id(init))) ||
       formulaRoot(init) ||
       (op(init) === 'Simplify' &&
         operands(init).length === 1 &&
@@ -1104,24 +1101,8 @@ export function planFormulas(
       !slices.has(p) &&
       (modelFunctions.has(id(p)) ||
         (functions.has(id(p)) && inside(p, (q) => op(q) === 'Simplify')) ||
-        [
-          'List',
-          'Divide',
-          'Add',
-          'Subtract',
-          'Multiply',
-          'Power',
-          'Negate',
-          'At',
-          'Simplify',
-          'Expand',
-          'Exp',
-          'Ln',
-          'Sqrt',
-          'Erf',
-          'Dot',
-          'Integrate',
-        ].includes(String(op(p))))
+        formulaHeads.has(String(op(p))) ||
+        ['Simplify', 'Expand', 'Dot'].includes(String(op(p))))
     ) {
       root = p;
       p = parents.get(root);

@@ -152,6 +152,18 @@ export function scalarArities(head: string): readonly number[] {
 
 export const mathHeads = new Set([...UNARY, ...BINARY]);
 
+// These unary calls accept every real point. Closed formulas can
+// also use Ln and Sqrt after the planner proves their domains.
+export const symbolicUnary = new Set(['Sin', 'Cos', 'Exp', 'Erf']);
+export const symbolicArithmetic = new Set([
+  'Add',
+  'Subtract',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Negate',
+]);
+
 // Generated symbolic models may refer only to their declared scalar
 // arguments. A formula can have a smaller parameter set than its module.
 // Raw numerical blocks instead check lexical locals as they are lowered.

@@ -12,6 +12,7 @@ import {
   symbol,
   stringValue,
 } from '../math-json/utils.js';
+import { symbolicArithmetic, symbolicUnary } from './machine-math.js';
 import { initializer } from './machine-facts.js';
 import { type KernelFacts } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -606,10 +607,6 @@ export function symbolicPlan(
           follow(p, item(flow));
           continue;
         }
-        case 'Sin':
-        case 'Cos':
-        case 'Exp':
-        case 'Erf':
         case 'Negate':
         case 'Sum':
         case 'Product':
@@ -778,7 +775,7 @@ export function symbolicPlan(
           continue;
         }
         default:
-          reject(p);
+          if (!symbolicUnary.has(head) || args.length !== 1) reject(p);
       }
       if (!facts.library(p) || member) reject(p);
       operations.add(p);
@@ -789,22 +786,17 @@ export function symbolicPlan(
       );
       follow(p, {
         vector: !reduced && (vector || broadcast),
-        general:
-          general ||
-          nonPolynomial ||
-          ['Sin', 'Cos', 'Exp', 'Erf'].includes(head),
+        general: general || nonPolynomial || symbolicUnary.has(head),
       });
     }
 
     // A periodic solution family cannot cross the numeric root boundary.
     // Conservatively keep a coordinate with transcendental uses out of it.
-    if (
-      [...operations].some((n) => equations.has(n)) &&
-      [...operations].some((n) =>
-        ['Sin', 'Cos', 'Erf', 'Exp', 'Apply'].includes(operator(n))
-      )
-    )
-      reject([...operations].find((n) => equations.has(n))!);
+    const equation = [...operations].find((n) => equations.has(n));
+    if (equation)
+      for (const n of operations)
+        if (symbolicUnary.has(operator(n)) || operator(n) === 'Apply')
+          reject(equation);
     return {
       vectors,
       leaves,
@@ -897,13 +889,7 @@ export function symbolicPlan(
   // x * x / x is not a polynomial here, but it is after assignment.
   const held = new Set<Node>();
   function hold(x: Node) {
-    if (
-      !sites.has(x) ||
-      !['Add', 'Subtract', 'Multiply', 'Power', 'Negate', 'Divide'].includes(
-        op(x) as string
-      )
-    )
-      return;
+    if (!sites.has(x) || !symbolicArithmetic.has(String(op(x)))) return;
     held.add(x);
     operands(x).forEach(hold);
   }

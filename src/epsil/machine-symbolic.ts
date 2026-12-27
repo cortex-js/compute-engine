@@ -1,3 +1,4 @@
+import { symbolicArithmetic, symbolicUnary } from './machine-math.js';
 import { expressionService } from './machine-rewrite-service.js';
 import { totalDegree } from '../compute-engine/boxed-expression/polynomial-degree.js';
 import {
@@ -330,19 +331,9 @@ export function symbolicProvider(
     const fn = box(head);
     if (
       !isSymbol(fn) ||
-      ![
-        'Add',
-        'Multiply',
-        'Power',
-        'Divide',
-        'Sin',
-        'Cos',
-        'Exp',
-        'Erf',
-        'Ln',
-        'Subtract',
-        'Negate',
-      ].includes(fn.symbol)
+      (!symbolicArithmetic.has(fn.symbol) &&
+        !symbolicUnary.has(fn.symbol) &&
+        fn.symbol !== 'Ln')
     )
       throw new TypeError('Expected a symbolic arithmetic head.');
     if (syntax) return expressions.run(fn.symbol, ...args);
