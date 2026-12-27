@@ -167,3 +167,56 @@ test('a bound that is an integral of a polynomial of high degree', () => {
     .evaluate();
   expect(value.operator).not.toBe('Integrate');
 });
+
+// CE-4948: the inner integral that is written back was a function of the
+// variables of all the limits, and the numeric method declines a parameter that
+// no limit names.
+describe('the integral that is written back is a function of its own variable', () => {
+  const yy = ['Power', 'y', 'y'];
+  const real = (name: string) => ['Typed', name, { str: 'real' }];
+  test.each([
+    ['two parameters', ['Function', yy, 'x', 'y'], 'x', 0.380396],
+    [
+      'parameters in the other order',
+      ['Function', yy, 'y', 'x'],
+      'x',
+      0.380396,
+    ],
+    ['typed parameters', ['Function', yy, real('x'), real('y')], 'x', 0.380396],
+    ['a formula', yy, 'x', 0.380396],
+    ['constant bounds', ['Function', yy, 'x', 'y'], 1, 0.783431],
+    [
+      'an integrand with both variables',
+      ['Function', ['Multiply', 'x', yy], 'x', 'y'],
+      1,
+      0.391715,
+    ],
+  ])('%s', (_, integrand, upper, expected) => {
+    for (const x of [undefined, 5]) {
+      const ce = new ComputeEngine();
+      if (x !== undefined) ce.assign('x', x);
+      const value = ce
+        .expr([
+          'Integrate',
+          integrand,
+          ['Limits', 'x', 0, 1],
+          ['Limits', 'y', 0, upper],
+        ] as any)
+        .evaluate();
+      expect(value.operator).toBe('Integrate');
+      expect(value.N().re).toBeCloseTo(expected as number, 4);
+    }
+  });
+});
+
+test('a parameter that no limit names stays a parameter of the integral', () => {
+  const ce = new ComputeEngine();
+  ce.assign('q', 5);
+  const expr = ce.expr([
+    'Integrate',
+    ['Function', ['Power', ['Add', 'x', 'q'], 'x'], 'x', 'q'],
+    ['Limits', 'x', 0, 1],
+  ]);
+  expect(expr.N().operator).toBe('Integrate');
+  expect(expr.evaluate().N().operator).toBe('Integrate');
+});

@@ -1,6 +1,6 @@
 # The evaluation of an integral in named steps
 
-Status: stages 0, 1, 3 and 5 are done; stage 2 is next. Line numbers and measurements are for
+Status: stages 0 to 5 are done; stage 6 is next. Line numbers and measurements are for
 `acc64062d8e44c1b30fd2ce5d03d2940be3415d1`.
 
 ## The problem
@@ -115,9 +115,12 @@ again, because the names have other definitions there.
    complex infinity at an endpoint (`antiderivativeAtBounds()`).
 1. **The steps** (done), with no change of a value. The comparison tables have no
    difference, and the time of an integral is the same.
-2. **The five steps that build a new integral.** Measure how often each one runs
-   twice for one integral. Merge them only if that removes code: a step that
-   changes the integrand can make an earlier one apply.
+2. **The steps that build a new integral** (measured, not merged). There are six,
+   with the one for a call that has the name of a library function. In 284 test
+   files on integrals they answer 537 of 23,751 runs, and one of them follows
+   another 5 times. The steps repeated before a new integral take 69 ms of 233 s.
+   Five of the six are one call of `valueWith()`, so a merge removes no code.
+   `integralWithInlinedCalls()` cannot use it: with `k := 2` and `g := t ↦ 2k·x`, `∫₀¹ Σₖ g(k) dx` over 3 terms would be `3k`, not 6.
 3. **One integral for each element of a list bound** (done, CE-4921), in the step
    `integralOfEachBound()`, before the methods. A matrix bound goes through the
    same step, row by row. The list code of the numeric method, of the `NaN`
@@ -131,8 +134,8 @@ again, because the names have other definitions there.
    - The exact value costs one integral for each element. The search for the
      antiderivative is about a fifth of that time.
    - A bound with more than 10,000 numbers is not split: CE-4975.
-4. **CE-4948**: the integral that is written back is a function of its own
-   variable only. The change is in the helper of stage 1.
+4. **CE-4948** (done): the integral that is written back is a function of its own
+   variable only (`inVariable()`, in the helper of stage 1).
 5. **The files** (done). `library/integrate.ts` has the evaluation of `Integrate`
    and the functions that only it uses. The shared functions are in two files that
    do not use each other: `library/calculus-formulas.ts` (variables, formulas,

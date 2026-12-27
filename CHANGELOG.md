@@ -19,6 +19,12 @@
   from 0 to `[1, 2]` was `[NaN, NaN]` and is now `[-1, -2 + 2ln(2)]`. The same
   applies when a function pairs its own list with the bound.
 
+- **The result of a double integral with no exact value has a numeric value**
+  (CE-4948). `\int_0^1\int_0^x y^y\,dy\,dx`, written as one `Integrate` with two
+  limits, has the value 0.380396 under `N()`, but `N()` of the result of
+  `evaluate()` left it unevaluated. Some of these integrals now have an exact value:
+  the integral of `Boole(y^2 < 1)` for `y` from -2 to 2 and all real `x` is `+oo`.
+
 ## 0.238.0 _2026-12-26_
 
 ### Behavior Changes

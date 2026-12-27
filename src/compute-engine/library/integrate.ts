@@ -4946,6 +4946,29 @@ function unevaluatedIntegral(
   ]);
 }
 
+/** The function literal `integrand` with `variable` as its only parameter, when
+ * the limits name all its parameters (`names`). The integrals over the other
+ * limits bind the other parameters, and the numeric method declines a parameter
+ * that no limit names. A literal that has such a parameter keeps it: without it,
+ * the name would read a value of the caller. */
+function inVariable(
+  integrand: Expression,
+  variable: string,
+  names: ReadonlyArray<string>
+): Expression {
+  if (!isFunction(integrand, 'Function') || integrand.nops <= 2)
+    return integrand;
+  const parameters = integrand.ops.slice(1);
+  const nameOf = functionLiteralParameterName;
+  if (!parameters.every((p) => names.includes(nameOf(p) ?? '')))
+    return integrand;
+  const parameter = parameters.find((p) => nameOf(p) === variable);
+  const body = liftIntegrand(integrand);
+  return parameter === undefined || body.operator === 'Function'
+    ? integrand
+    : integrand.engine.function('Function', [body, parameter]);
+}
+
 /** The common length of the lists in `bounds`, the bounds of each limit, or
  * `undefined` when none is a list. Lists of different lengths are an error. The
  * lengths are compared from the last limit to the first, the lower bound before
@@ -5105,6 +5128,8 @@ function integralWithInlinedCalls(call: IntegralCall): IntegralAnswer {
   if (numeric && readsNamesOfTwoBindings(inlined, names)) return 'unevaluated';
   // Use the original formula's shield. A free name introduced by an inlined
   // function still reads the function's own binding.
+  // `valueWith()` does not do this: with `k := 2` and `g := t ↦ 2k·x`,
+  // `∫₀¹ Σₖ g(k) dx` over 3 terms would be `3k` and not 6.
   const expanded = ce.function('Integrate', [inlined, ...call.limits]);
   // Quadrature uses the expanded call itself for exact probes.
   const value =
@@ -5679,8 +5704,8 @@ function integralByAntiderivative(call: IntegralCall): IntegralAnswer {
 /** What the steps for one definite limit read. */
 type DefiniteLimit = {
   readonly ce: ComputeEngine;
-  /** The integrand as the limit before gave it: the integral that is written
-   * back keeps it. */
+  /** The integrand of the integral that is written back: the one that the limit
+   * before gave, as a function of `variable` (`inVariable()`). */
   readonly written: Expression;
   /** The integrand out of its function literal, with its inner integrals
    * evaluated. */
@@ -5737,7 +5762,7 @@ function integrateOverLimit(
 
   const limit: DefiniteLimit = {
     ce,
-    written,
+    written: inVariable(written, variable, call.limitNames),
     integrand,
     variable,
     lower,
@@ -5757,7 +5782,7 @@ function integrateOverLimit(
       definiteAntiderivative(limit),
       unstableBefore
     ) ??
-    unevaluatedIntegral(written, variable, lower, upper)
+    unevaluatedIntegral(limit.written, variable, lower, upper)
   );
 }
 

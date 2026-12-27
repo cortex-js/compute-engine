@@ -398,14 +398,6 @@ describe('INTEGRATE OF A BOOLE REGION: WHAT STAYS UNEVALUATED', () => {
       ),
     ],
     [
-      'an unbounded x with a condition in y alone',
-      integral2(
-        boole(['Less', sq('y'), 1]),
-        limits('x', MINUS, PLUS),
-        limits('y', -2, 2)
-      ),
-    ],
-    [
       'a critical polynomial with an irreducible factor of degree above 2',
       integral2(
         boole([
@@ -590,4 +582,15 @@ describe('INTEGRATE OF A BOOLE REGION: NEARLY EQUAL CUTS, IDENTITIES, ARCSIN', (
       10
     );
   });
+});
+
+test('an unbounded x with a condition in y alone is infinite', () => {
+  // The integral of the inner value 2 over the real line, as for the two nested
+  // integrals.
+  const region = integral2(
+    boole(['Less', sq('y'), 1]),
+    limits('x', MINUS, PLUS),
+    limits('y', -2, 2)
+  );
+  expect(exact(region).toString()).toBe('+oo');
 });
