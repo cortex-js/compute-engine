@@ -10,6 +10,33 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const run = (source: string) => executeEpsil(new ComputeEngine(), source).value;
 
+describe('A pole inside a definite integral', () => {
+  test.each([
+    ['1/(x - 1)^2', 0, 5, '+oo'],
+    ['1/x', 1, -1, 'NaN'],
+  ] as const)('CE-5315: an unknown bound passed to %s', (body, lo, hi, answer) => {
+    const f = `f(b) = Integrate(${body}, Limits(x, ${lo}, b))\n`;
+    const result = run(f + 'f(c)');
+    expect(result.operator).toBe('Integrate');
+    expect(result.subs({ c: hi }).evaluate().toString()).toBe(answer);
+    expect(run(f + `f(${hi})`).toString()).toBe(answer);
+  });
+
+  test.each([
+    [2, 4, '+oo'],
+    [2, 6, '+oo'],
+    [3, 3, 'NaN'],
+    [-2, 4, '-oo'],
+  ] as const)('CE-5317: denominator %s times a power of order %s', (c, n, answer) => {
+    const value = run(`Integrate(1/(${c}*(y-1)^${n}), Limits(y,0,2))`);
+    expect(value.toString()).toBe(answer);
+  });
+
+  test('CE-5317: the repeated root lies outside the interval', () => {
+    expect(run('Integrate(1/(2*(y-1)^4), Limits(y,2,3))').toString()).toBe('7/48');
+  });
+});
+
 const POLES: [value: string, integral: string, expected: string][] = [
   // The witnesses of CE-4465, as written.
   ['7/2', 'Integrate(1/(x - c)^2, Limits(x, 3, 5))', '+oo'],

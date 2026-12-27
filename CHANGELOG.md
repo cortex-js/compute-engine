@@ -33,6 +33,10 @@
 
 ### Resolved Issues
 
+- **Definite integrals** keep a symbolic bound when its value could
+  cross a pole. Scaled repeated factors now reveal interior poles before
+  numerical root finding can miss them (CE-5315, CE-5317).
+
 - **Nested derivatives and indefinite integrals** pair list arguments
   by position, including when an integral remains symbolic. Unequal
   lengths give a dimension error (CE-5363).
