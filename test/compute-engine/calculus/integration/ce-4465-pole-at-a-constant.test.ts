@@ -389,6 +389,10 @@ describe('CE-4975: A LIST OF BOUNDS WITH A POLE BEFORE SOME OF THEM', () => {
     // A pole where the function changes sign, and a removable singularity.
     ['Integrate(1/(x - 1), Limits(x, 0, [1/2, 5]))', '[ln(1/2),NaN]'],
     ['Integrate(Ln(x), Limits(x, 0, [1, 2]))', '[-1,-2 + 2ln(2)]'],
+    // The witnesses of CE-4921.
+    ['Integrate(Ln(2*x), Limits(x, 0, [1, 2]))', '[-1 + ln(2),-2 + 4ln(2)]'],
+    ['Integrate(1/x^2, Limits(x, -1, [1, 2]))', '[+oo,+oo]'],
+    ['Integrate(1/x, Limits(x, [-1, 1], 2))', '[NaN,ln(2)]'],
     // A matrix, and several limits.
     [integral('Limits(x, 0, [[1/2, 5], [3, 1/4]])'), '[[1,+oo],[+oo,1/3]]'],
     [integral('Limits(x, 0, [1/2, 5]), Limits(y, 0, [1, 2])'), '[1,+oo]'],

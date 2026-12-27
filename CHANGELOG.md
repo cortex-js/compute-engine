@@ -259,7 +259,7 @@
   simplified was `-0.049 + 4.029i` and is now `3.513 - 1.972i`.
 
 - **A definite integral up to each number of a list has the value of the
-  integral up to that number** (CE-4975), also when the function is infinite
+  integral up to that number** (CE-4975, CE-4921), also when the function is infinite
   inside or at the end of the interval. `Integrate(1/(x - 1)^2, Limits(x, 0, [1/2, 5]))`
   was `[1,-5/4]` and is now `[1,+oo]`, and `Integrate(Ln(x), Limits(x, 0, [1, 2]))`
   was `[NaN,NaN]` and is now `[-1,-2 + 2ln(2)]`. A list or a range of more than

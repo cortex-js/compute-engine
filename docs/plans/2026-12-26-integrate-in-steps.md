@@ -1,6 +1,6 @@
 # The evaluation of an integral in named steps
 
-Status: stages 0 and 1 are done; stage 2 is next. Line numbers and measurements are for
+Status: stages 0 and 1 are done, and stage 3 in part; stage 2 is next. Line numbers and measurements are for
 `acc64062d8e44c1b30fd2ce5d03d2940be3415d1`.
 
 ## The problem
@@ -34,14 +34,16 @@ one. The same work is also written several times:
 and for a bound where the antiderivative has no value do not read a list. Under
 `evaluate()`:
 
-| Integral              | Value today    | Value for each bound alone |
+| Integral              | Value then     | Value for each bound alone |
 | --------------------- | -------------- | -------------------------- |
 | `1/x²`, −1 to `[1,2]` | `[-2, -3/2]`   | `+∞`, `+∞`                 |
 | `1/x`, `[-1,1]` to 2  | `[ln 2, ln 2]` | `NaN`, `ln 2`              |
 | `ln x`, 0 to `[1,2]`  | `[NaN, NaN]`   | `-1`, `-2 + 2 ln 2`        |
 
 `N()` is right in the three cases. The first two are finite values of divergent
-integrals. This is CE-4921.
+integrals. This was CE-4921. It is fixed: the symbolic method now computes one
+integral for each element of a list bound (`integrateListBounds()`), except where
+one closed form is correct for every element (`hasOneClosedForm()`).
 
 ## What was measured
 
@@ -119,8 +121,13 @@ again, because the names have other definitions there.
    twice for one integral. Merge them only if that removes code: a step that
    changes the integrand can make an earlier one apply.
 3. **One integral for each element of a list bound**, in one step before the
-   methods. Remove the list code of the numeric method, of the `NaN` integrand
-   and of the symbolic method. Close CE-4921. Two points are open:
+   methods. Done for `evaluate()`: `integralOfEachElement()` calls
+   `integrateListBounds()`, which fixed CE-4921. To do: use the same step under
+   `N()`, and remove the list code of the numeric method
+   (`quadratureForEachBound()`), of the `NaN` integrand and of
+   `integralOverEqualBounds()`. An integral that keeps one closed form for the
+   whole list (`hasOneClosedForm()`), and one with no closed form, are not split
+   today. Two points are open if they are:
    - A list value is the list of the values of single bounds, and these can hold a
      condition that is not decided: the integral of `exp(-Z²/(2s²))` from `-∞` to
      1 with `s := 0.577` is `If(0 < √(s⁻²), …)`, where a list bound gives numbers
