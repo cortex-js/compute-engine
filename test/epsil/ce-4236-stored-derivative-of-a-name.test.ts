@@ -996,6 +996,6 @@ print(F([1, 2], [100, 10]))`)
       printed(`function k(t, s) { integrate(integrate(t*s, t), s) }
 print(k([1, 2], [10, 20]))
 print(k(2, 20))`)
-    ).toEqual(['((s) => int([1/2 * s,2s] ds))|_([10,20])', '400']);
+    ).toEqual(['[25,400]', '400']);
   });
 });
