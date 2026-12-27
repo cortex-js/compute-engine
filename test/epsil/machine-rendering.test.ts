@@ -750,6 +750,101 @@ test.each<[string, boolean[]]>([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4863: the interpreter computes the product of a point and a list of
+// numbers at once, as the product of numbers. The product with a range, a
+// minus sign or a divisor that is a variable is a view.
+const allPoints =
+  '[' +
+  Array.from({ length: 110 }, (_, i) => `(${i + 1}, ${2 * i + 2})`).join() +
+  ']';
+test('a long list times a point prints every point', () => {
+  expect(printed('let xs = listFrom(1..110)\nprint(xs * (1, 2))\n42')).toEqual({
+    interpreted: [allPoints],
+    compiled: [allPoints],
+    value: 42,
+  });
+});
+
+test.each<[string, boolean[]]>([
+  ['print((xs * 0.5) * (1, 2))', [false]],
+  ['print((xs + 1) * (1, 2))', [false]],
+  ['let q = xs * (1, 2) + (1, 1)\nprint(q)', [true]],
+  ['print((1..110) * (1, 2))', [true]],
+  ['print(listFrom(xs * (1, 2)))', [false]],
+  ...['p * xs', '2 * xs * p', 'xs * k * p', 'xs * xs * p', '-2 * xs * p'].map(
+    (x): [string, boolean[]] => [
+      `print(${x})\nlet q = ${x}\nprint(q)`,
+      [false, false],
+    ]
+  ),
+  // The form of these is not a product, or a factor is a view.
+  ...['-(xs * p)', '-xs * p', 'xs * 6 * p / k', 'reverse(xs) * p * 2'].map(
+    (x): [string, boolean[]] => [
+      `print(${x})\nlet q = ${x}\nprint(q)`,
+      [true, true],
+    ]
+  ),
+  // The interpreter computes each factor, so the view keeps no name.
+  ...['rs * p', '-(rs * p)', '2 * rs * p', 'p - rs * p', 'p - xs * p'].map(
+    (x): [string, boolean[]] => [`let q = ${x}\nprint(q)`, [true]]
+  ),
+  ['let q = (rs + 1) * p\nprint(q)', [false]],
+  ['print(xs |> _ * p)\nprint(rs |> _ * p)', [true, true]],
+  // A product of numbers can also have the form of a negation.
+  ...['-rs * k', 'rs * -1'].map((x): [string, boolean[]] => [
+    `print(${x})\nlet q = ${x}\nprint(q)`,
+    [true, false],
+  ]),
+  // The types of the operands are not known.
+  ['function f(v) { v * p }\nprint(f(xs))\nprint(f(rs))', [false, true]],
+  ['function f(v) { -v * p }\nprint(f(xs))', [true]],
+  [
+    'function f(v, a) { v * a }\nprint(f(xs, p))\nprint(f(n, 2))',
+    [false, true],
+  ],
+  ['function f(v, a) { 2 * v * a }\nprint(f(xs, p))', [false]],
+  ['function f(v, a) { -v * a }\nprint(f(xs, p))', [true]],
+  [
+    'function f(v) { v * p * 2 }\nprint(f(xs))\nprint(f(rs))\nprint(f(reverse(xs)))',
+    [false, true, true],
+  ],
+  // The interpreter computes at once a point times a table whose rows have
+  // equal lengths, but no table of matrices.
+  [
+    'let r = listFrom([[i, 1] for i in 1..110])\nprint(r * p)\n' +
+      'print(r * p * 2)\nprint(-r * p)\nprint(r * k)\n' +
+      'function f(v) { v * p }\nprint(f(r))',
+    [false, false, true, true, false],
+  ],
+  [
+    'let r = listFrom([listFrom(1..i) for i in 1..110])\nprint(r * p)\n' +
+      'function f(v) { v * p }\nprint(f(r))',
+    [true, true],
+  ],
+  [
+    'let r = listFrom([[] for i in 1..110])\nprint(r * p)\n' +
+      'function f(v) { v * p }\nprint(f(r))',
+    [true, true],
+  ],
+  [
+    'let g = listFrom([[[i, i], [i, i]] for i in 1..110])\nprint(g * p)\n' +
+      'function f(v, a) { v * a }\nprint(f(g, p))',
+    [true, true],
+  ],
+])(
+  'a list times a point prints as in the interpreter: %s',
+  (source, isShort) => {
+    const { interpreted, compiled } = printed(
+      'let xs = listFrom(1..110)\nlet rs = 1..110\nlet k = 3\n' +
+        'let n = listFrom([(i, i) for i in 1..110])\nlet p = (1, 2)\n' +
+        source +
+        '\n42'
+    );
+    expect(interpreted.map((x) => x.includes('...'))).toEqual(isShort);
+    expect(compiled).toEqual(interpreted);
+  }
+);
+
 // CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
 test('a parameter with no type maps over the long list it receives', () => {
   const compared = '[false,false,false,true,true,...,true,true,true,true,true]';

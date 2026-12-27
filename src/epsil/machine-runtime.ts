@@ -579,15 +579,27 @@ function keepsName(test: 'view' | 'sum', ...xs: unknown[]): boolean {
   return xs.some((x) => list(x) && longViews.get(x)?.named);
 }
 
+/** Whether the interpreter computes at once a product with a point that has the
+ * factor `x`: a number, a list of numbers or a table. With `withPoints`, `x` can
+ * be the product of the point and other factors, which has a point in place of
+ * each number. */
+function scalesPoint(x: unknown, withPoints: boolean): boolean {
+  const size = lengths(x, withPoints);
+  // A list of empty rows is not a table.
+  return size !== undefined && size.length <= 2 && size[1] !== 0;
+}
+
 /** The lengths of a list of numbers, or of rows of equal lengths, that the
- * interpreter holds in memory. A number has none. */
-function lengths(x: unknown): number[] | undefined {
+ * interpreter holds in memory. A number has none, and neither has a point when
+ * `withPoints` is true. */
+function lengths(x: unknown, withPoints = false): number[] | undefined {
   if (typeof x === 'number' || x instanceof Complex) return [];
+  if (withPoints && isTuple(x)) return [];
   if (!list(x) || longViews.has(x) || ranges.has(x)) return;
-  const first = x.length ? lengths(x[0]) : [];
+  const first = x.length ? lengths(x[0], withPoints) : [];
   if (!first) return;
   for (let i = 1; i < x.length; i++) {
-    const row = lengths(x[i]);
+    const row = lengths(x[i], withPoints);
     if (row?.length !== first.length || row.some((n, k) => n !== first[k]))
       return;
   }
@@ -1004,15 +1016,23 @@ export function machineRuntime(
     const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
     named ||= views.some((v) => v?.named);
     if (origin === 'named') return longCells(result, named);
-    const isTested = origin === 'numbers' || origin === 'scaled';
-    if (origin === 'mapped' || isTested || origin === 'parts') {
+    const isProduct = origin === 'product' || origin === 'scaled';
+    const isTested = origin === 'numbers' || isProduct;
+    if (['mapped', 'point', 'parts'].includes(origin) || isTested) {
       // `r[1] + 1` is a view when `r[1]` is a range.
       const onRange =
         origin !== 'parts' && args.some((x) => list(x) && ranges.has(x));
       const hasRows =
-        isTested &&
-        result.some((x) => list(x) || isTuple(x)) &&
-        !(origin === 'scaled' && args.every(lengths));
+        origin === 'point'
+          ? !args.every((x) => scalesPoint(x, true))
+          : isTested &&
+            result.some((x) => list(x) || isTuple(x)) &&
+            !(origin === 'scaled' && args.every((x) => lengths(x))) &&
+            !(
+              isProduct &&
+              args.some(isTuple) &&
+              args.every((x) => isTuple(x) || scalesPoint(x, false))
+            );
       if (onRange || hasRows || views.some((v) => v))
         if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
         else longCells(result, named);

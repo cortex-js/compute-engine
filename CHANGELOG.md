@@ -185,6 +185,19 @@
   fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
   list. To print every number in both, write `print(listFrom(q))`.
 
+- **A structured compiled program prints a long list of numbers times a point as
+  the interpreter does** (CE-4863). With `let xs = listFrom(1..110)`,
+  `print(xs * (1, 2))` wrote only the two ends in a program compiled with
+  `structured: true`, and now writes all 110 points. The same applies to
+  `(xs + 1) * (1, 2)`, to `2 * xs * (1, 2)`, and to a long table times a point. The
+  opposite difference is fixed for `let q = rs * p` and `let q = -(xs * p)`, with
+  `let rs = 1..110` and `let p = (1, 2)`: `print(q)` wrote every point, and now
+  writes only the two ends.
+  `let q = -rs * 3` followed by `print(q)` did not compile, and now compiles.
+  Not fixed: in a function that receives the point in a parameter with no type,
+  `v * a * 2` and `let q = v * a` can still print another part of the list. To print
+  every point, write `print(listFrom(f(xs, p)))`.
+
 - **A structured compiled program prints a long list minus a value, or a product
   divided by an integer, as the interpreter does** (CE-4861).
   `let q = (1..110) - 1` followed by `print(q)` did not compile with

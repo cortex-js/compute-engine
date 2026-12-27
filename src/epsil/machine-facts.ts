@@ -3,12 +3,14 @@ import { operands, operator, symbol } from '../math-json/utils.js';
 import type { EpsilProgramSites } from './program-sites.js';
 
 /** Whether the canonical form of a call of the operator `source` can be a call
- * of `canonical` with the same value: the sum of a subtraction, or the product
- * of a quotient such as `xs * 3 / 2`. */
+ * of `canonical` with the same value: the sum of a subtraction, the product of
+ * a quotient such as `xs * 3 / 2`, or the negation of a product such as
+ * `-xs * p`. */
 export function isRewrittenAs(source: string, canonical: string): boolean {
   return (
     (source === 'Subtract' && canonical === 'Add') ||
-    (source === 'Divide' && canonical === 'Multiply')
+    (source === 'Divide' && canonical === 'Multiply') ||
+    (source === 'Multiply' && canonical === 'Negate')
   );
 }
 

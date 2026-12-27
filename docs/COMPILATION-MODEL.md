@@ -256,7 +256,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `print(xs - mean(xs))` prints all 110 elements, and the interpreter prints
   only the ends, because an element of the result is an exact fraction or root
   and the program holds doubles. The same applies to `xs / 3`, `sin(xs)` and
-  `sqrt(xs)`, and to `v / mean(v)` in a function that receives `xs`.
+  `sqrt(xs)`, to `sin(xs) * (1, 2)`, and to `v / mean(v)` in a function that
+  receives `xs`.
   `print(listFrom(xs - mean(xs)))` prints every element in both.
 - structured Epsil program (crafted): with `let xs = listFrom(1..110)`,
   `print(xs * (0.5 + 1i) / 2)`, a list of complex numbers divided by an integer,
@@ -303,6 +304,9 @@ interpreter's value. A line is removed when the case declines or is fixed.
   element of the first list and the two ends of the second. The program prints
   every element of both when `v` is `ds`, and the two ends of both when `v` is a
   table. `append(v * 2, v[1]) / 2` and `map(w => w * 2, [v, v])` agree.
+- structured Epsil program (crafted): with `let m = tabulate(i => [i, i], 110)`,
+  `print(map(v => v * (1, 2), [m, m]))` prints every row, and the interpreter
+  prints only the two ends of each table. `[v * (1, 2) for v in [m, m]]` agrees.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
   `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
 - structured Epsil program (plausible?): `groupBy([1, 2], x => x / 4)` has the

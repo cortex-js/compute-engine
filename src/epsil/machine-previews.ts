@@ -45,9 +45,13 @@ type View = {
 /** How the runtime decides that the value of a call is a `long` view:
  * - `cells`: the operator maps over a list, and the result is long;
  * - `mapped`: the same, when an operand is such a view;
- * - `numbers`: the same, or when the elements of the result are lists or
+ * - `point`: the same, or when a factor of a product with a point is not a list
+ *   of numbers or a table whose rows have equal lengths;
+ * - `numbers`: as `mapped`, or when the elements of the result are lists or
  *   tuples, not numbers;
- * - `scaled`: as `numbers`, for a product with a factor that is a call, as in
+ * - `product`: as `numbers`, for a product: the interpreter computes at once a
+ *   point times a list of numbers;
+ * - `scaled`: as `product`, for a product with a factor that is a call, as in
  *   `v * length(v)`: the interpreter computes at once a number times a table
  *   whose rows have equal lengths;
  * - `named`: as `cells`, and only the run time knows whether an operand is a
@@ -62,7 +66,9 @@ type View = {
 export type Origin =
   | 'cells'
   | 'mapped'
+  | 'point'
   | 'numbers'
+  | 'product'
   | 'scaled'
   | 'named'
   | 'parts'
@@ -1522,13 +1528,13 @@ export function planPreviews({
     return numberKind(n) && isFull(valueOf(n, env)) ? false : keepsName(n, env);
   }
 
+  function isPoint(type: Type | undefined): boolean {
+    return !isUnknown(type) && type !== 'never' && isSubtype(type!, 'tuple');
+  }
+
   /** Whether a term of a sum is a point. */
   function hasPoint(terms: readonly { node: Node }[]): boolean {
-    return terms.some(({ node }) => {
-      const type = typeOf(node);
-      if (type === undefined || type === 'never') return false;
-      return !isUnknown(type) && isSubtype(type, 'tuple');
-    });
+    return terms.some(({ node }) => isPoint(typeOf(node)));
   }
 
   function isProduct(n: Node): boolean {
@@ -1614,8 +1620,8 @@ export function planPreviews({
   }
 
   /** The terms of a sum or a product `n`, when the interpreter replaces each
-   * one with its value: a sum or a product that has a computed call, and a sum
-   * that has a point. A term that is only a name is then a list with no name.
+   * one with its value: a sum or a product that has a computed call or a point.
+   * A term that is only a name is then a list with no name.
    * The interpreter maps over any other operands as they are written. The
    * result is `'unknown'` when a value is not known (`isKnownValue()`). */
   function computedTerms(
@@ -1624,7 +1630,9 @@ export function planPreviews({
   ): readonly Term[] | 'unknown' | undefined {
     if (!isSum(n) && !isProduct(n)) return;
     const terms = isSum(n) ? termsOf(n) : factorsOf(n);
-    if (isSum(n) && hasPoint(terms)) return terms;
+    // The form of a product that is subtracted has the minus sign.
+    if (isSum(n) ? hasPoint(terms) : holdsScaledPoint(boxed(n) ?? mergedIn(n)))
+      return terms;
     if (!hasComputedCall(n, terms)) return;
     const seen = new Set<Node | number>();
     return terms.every(({ node, negated }) =>
@@ -1919,7 +1927,7 @@ export function planPreviews({
   }
 
   function isTestedOrigin(origin: Origin | undefined): boolean {
-    return origin === 'numbers' || origin === 'scaled';
+    return ['point', 'numbers', 'product', 'scaled'].includes(origin ?? '');
   }
 
   /** Whether only the run time knows if the value of an arithmetic operator is
@@ -2064,6 +2072,41 @@ export function planPreviews({
     );
   }
 
+  /** Whether the canonical form `form` is a product with a point as a factor,
+   * such as `xs * (1, 2)` or `2 * xs * p`. The interpreter computes it at once
+   * when its other factors are numbers, and lists of numbers or tables in
+   * memory. `-(xs * p)` and `xs * p / k` have another operator, and are views. */
+  function scalesPoint(form: Expression | undefined): boolean {
+    return (
+      form?.operator === 'Multiply' &&
+      isFunctionCall(form) &&
+      form.ops.some((x) => isPoint(x.type.type))
+    );
+  }
+
+  /** Whether each factor of a product is known to be a number, a point or a
+   * list of numbers, not a table. */
+  function hasFlatFactors(args: readonly Node[]): boolean {
+    return args.flatMap(factorsOf).every(({ node }) => {
+      if (isWrittenNumber(node)) return true;
+      const type = typeOf(node);
+      const element = type && collectionElementType(type);
+      return isScalar(type) || (!isPoint(element) && isScalar(element));
+    });
+  }
+
+  /** Whether the arithmetic that the canonical form `form` merges is a product
+   * with a point (`scalesPoint()`): `xs * p` in `-(xs * p)`, in `xs * p / k`, or
+   * in `p - xs * p`. */
+  function holdsScaledPoint(form: Expression | undefined): boolean {
+    if (!form || !isFunctionCall(form)) return false;
+    if (['Negate', 'Divide'].includes(form.operator))
+      return holdsScaledPoint(form.op1);
+    if (form.operator === 'Add')
+      return form.ops.every((x) => isPoint(x.type.type) || holdsScaledPoint(x));
+    return scalesPoint(form);
+  }
+
   /** The value of an operator that maps over its list operands. */
   function cellsOf(
     n: Node,
@@ -2123,20 +2166,30 @@ export function planPreviews({
       // but the result of an operator such as `Mod` is always a view.
       const type = typeOf(n);
       const element = type && collectionElementType(type);
-      // Arithmetic on a list of points or of rows is a view. The type of a
-      // merged operator is the one of the outer operator.
+      // Arithmetic on a list of points or of rows is a view, but the product of
+      // a point and a list of numbers is computed as one of numbers. The type
+      // of a merged operator is the one of the outer operator.
       const cell =
         merged && isUnknown(element) && !isLoose(n)
           ? collectionElementType(merged.type.type)
           : element;
+      const isScaledPoint = written
+        ? scalesPoint(written)
+        : holdsScaledPoint(merged);
+      // Only the run time knows whether another factor is a table of rows with
+      // equal lengths.
+      const isTable = isScaledPoint && !hasFlatFactors(args);
       const hasNumbers =
-        !isUnknown(cell) && isScalar(cell) && !isSubtype(cell!, 'tuple');
+        isScaledPoint ||
+        (!isUnknown(cell) && isScalar(cell) && !isSubtype(cell!, 'tuple'));
       // With `v` of no known type, the type of `v * 2` is not known, and
       // `v / mean(v)` is a `broadcastable<number>`: only the run time knows
-      // whether the elements are numbers or rows. A point in a sum tells that
-      // the list holds points.
+      // whether the elements are numbers or rows. A point in a sum, or in a
+      // product with a minus sign, tells that the list holds points.
       const isScaled = hasComputedFactor(written ?? merged);
-      const isPoints = isSum(n) && hasPoint(termsOf(n));
+      const isPoints =
+        (isSum(n) && hasPoint(termsOf(n))) ||
+        (!!written && !scalesPoint(written) && holdsScaledPoint(written));
       const canHaveNumbers = hasNumbers || (element === undefined && !isPoints);
       // `v * 1` is `v`, and has no expression of its own. The stage of a pipe
       // has none either, and its operand is not in canonical form.
@@ -2155,13 +2208,13 @@ export function planPreviews({
       // The result of `reverse(v * 2)` is a view for a list and for a view.
       const isInView = isSourceOfView(n);
       isTested =
-        !hasNumbers &&
+        (isTable || !hasNumbers) &&
         !lacksValue &&
         !isInView &&
         !(element === undefined && givesElement(n, args)) &&
         (isUnknown(element)
           ? !isPoints && !isSame && !isUntested
-          : isScaled || isBroadcast);
+          : isTable || isScaled || isBroadcast);
       if (lacksValue && !isUntested && needsRecords.has(maker(n))) {
         tested.add(maker(n));
         return;
@@ -2170,7 +2223,11 @@ export function planPreviews({
         // An operand with a known type can also need a record.
         if (values.some((v, i) => !v && (lacksRecord || isLoose(args[i]))))
           return;
-        if (!isTested && !values.some((v) => v?.length || v === ITEM))
+        if (
+          !isTested &&
+          !isTable &&
+          !values.some((v) => v?.length || v === ITEM)
+        )
           return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
@@ -2197,7 +2254,15 @@ export function planPreviews({
           values.every((v) => canHoldRange(v) || isListOrLong(v)) &&
           !args.some(isView)
         )
-          origin = !isTested ? 'mapped' : isScaled ? 'scaled' : 'numbers';
+          origin = isTable
+            ? 'point'
+            : !isTested
+              ? 'mapped'
+              : isScaled
+                ? 'scaled'
+                : (written ?? merged)?.operator === 'Multiply'
+                  ? 'product'
+                  : 'numbers';
       }
     }
     // The interpreter maps over the operands as they are written, unless one of
