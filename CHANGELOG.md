@@ -92,6 +92,12 @@
   spread `[...(n - (1, 2)), ...n]` was a `spread-tuple` error and gives the same
   list. When the value is one point, it is still one element.
 
+- **The sign change, the difference and the quotient of a point that a variable
+  holds no longer report a type error** in an Epsil program (CE-4867). With
+  `let p = (1, 2)`, `print(-p)` printed `(-1, -2)` and then reported "expected
+  `complex | infinity`, got `tuple<integer, integer>`", and so did `(3, 4) - p`
+  and `p / 2`. The values do not change. `5 / p` is still an error.
+
 - **An element of a list made with `Append` or `Join` is found when the length
   of the source is not known**, as for a filter that keeps more than
   `ce.iterationLimit` elements, or a `FlatMap`. With `f` the filter of `1..3000`

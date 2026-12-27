@@ -10,6 +10,7 @@ import {
   MAX_SIZE_EAGER_COLLECTION,
   isTuple,
   isTupleShapedType,
+  isListCoordinateTupleType,
   isTupleWithListCoordinate,
   typeCouldBeCollection,
   typeCouldBeNumericCollection,
@@ -6456,6 +6457,35 @@ function kindOperandAdmitted(
 }
 
 /**
+ * Whether the operand `op` at the position `idx` is a point that the library
+ * operator takes: `-p`, `p - q`, `p / 2`. The signature of the operator names
+ * numbers only, and `checkNumericArgs()` admits the point on the canonical
+ * route by the same table (`numericOperandRule()`, `points`).
+ *
+ * A tuple with a component that is not a number, or that is a list, is not a
+ * point, and a point is not a divisor (`isPointArithmeticError()`). A list
+ * inside a nested tuple is not looked for: as on the canonical route, the
+ * evaluation gives the error at that component.
+ */
+function pointOperandAdmitted(
+  ce: ComputeEngine,
+  op: Expression,
+  idx: number,
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  const name = internals?.operatorName;
+  const t = op.type.type;
+  if (name === undefined || !isTupleShapedType(t)) return false;
+  if (numericOperandRule(name)?.points !== true) return false;
+  if (name === 'Divide' && idx > 0) return false;
+  return (
+    isLibraryKindOperator(ce, name, internals?.operatorDefinition) &&
+    typeCouldBeNumericTuple(t) &&
+    !isListCoordinateTupleType(t)
+  );
+}
+
+/**
  * True when `op` is the one operand of the library `Abs` and is a symbol
  * whose type is inferred from its value, a set or a string. `|n|` is then
  * the count of the value of `n` when it is evaluated: boxing does not write
@@ -7155,6 +7185,14 @@ export function validateArguments(
         internals
       )
     ) {
+      result.push(op);
+      deferredIdx.add(result.length - 1);
+      continue;
+    }
+    // A point at an operator of the point arithmetic — see
+    // `pointOperandAdmitted`. Deferred: a point is not evidence of the scalar
+    // type of the parameter.
+    if (pointOperandAdmitted(ce, op, idx, internals)) {
       result.push(op);
       deferredIdx.add(result.length - 1);
       continue;

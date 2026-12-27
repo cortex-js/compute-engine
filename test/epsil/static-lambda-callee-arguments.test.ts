@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { compileEpsil } from '../../src/epsil/compile-program';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import {
   describeError,
@@ -360,5 +361,45 @@ describe('A LIBRARY OPERATOR CALLED WITH A BINDING THAT HOLDS A VALUE', () => {
   test('a list of strings at the probability is still reported', () => {
     const r = run('let a = [1, 2, 3, 4]\nquantile(a, ["x"])');
     expect(r.diagnostics.map((d) => d.code)).toEqual(['incompatible-type']);
+  });
+
+  // The signature of `Negate` and `Divide` names numbers only; a point is an
+  // operand by the rule of the arithmetic operators (CE-4867).
+  test.each([
+    ['let p = (1, 2)\nprint(-p)', '(-1, -2)'],
+    ['let p = (1, 2)\nprint((3, 4) - p)', '(2, 2)'],
+    ['let p = (1, 2)\nprint([(3, 4), (5, 6)] - p)', '[(2, 2),(4, 4)]'],
+    ['let p: tuple<number, number> = (1, 2)\nprint(-p)', '(-1, -2)'],
+    ['let p = (1, 2)\nprint(-1 * p)', '(-1, -2)'],
+    ['let p = (1, 2)\nprint(p / -1)', '(-1, -2)'],
+    ['let p = (1, 2)\nlet k = 2\nprint(p / k)', '(1/2, 1)'],
+    ['let p: value = (1, 2)\nprint(-p)', '(-1, -2)'],
+  ])('a point: %s is not reported', (source, printed) => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(run(source).diagnostics).toEqual([]);
+      expect(log.mock.calls.map((args) => args.join(' '))).toEqual([printed]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('a program that changes the sign of a point compiles', () => {
+    const compiled = compileEpsil('let p = (1, 2)\n(-p)[1]');
+    if (compiled.kind !== 'compiled') throw new Error(compiled.message);
+    expect(compiled.program.link().run()).toBe(-1);
+  });
+
+  // The declared type `value` admits the point at boxing, so only the value
+  // of the binding shows the error.
+  test.each([
+    ['a divisor', 'let p: value = (1, 2)\n5 / p'],
+    ['a power', 'let p: value = (1, 2)\np^2'],
+    ['a string coordinate', 'let p: value = ("a", 2)\n-p'],
+    ['a list coordinate', 'let p: value = ([1, 2], 3)\n-p'],
+    ['a string', 'let p: value = "a"\n-p'],
+  ])('a point: %s is still reported', (_label, source) => {
+    const errors = run(source).diagnostics;
+    expect(errors.map((d) => d.code)).toEqual(['incompatible-type']);
   });
 });
