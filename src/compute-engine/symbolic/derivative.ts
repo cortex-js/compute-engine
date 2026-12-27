@@ -4175,6 +4175,288 @@ const MERGES_FACTORS: ReadonlySet<string> = new Set([
   'Power',
 ]);
 
+/** The operators that `isElementwiseMatrixCall()` does not read: `Add`,
+ * `Negate`, `Multiply` and the powers of a matrix have rules that are correct
+ * for a matrix, and `Abs` of a row is not known to be the list of the absolute
+ * values. */
+const NOT_ELEMENTWISE: ReadonlySet<string> = new Set([
+  'Abs',
+  'Add',
+  'Negate',
+  'Subtract',
+  'Multiply',
+]);
+
+/** Whether the value of `x` is known to be a matrix, or a list of lists. An
+ * operand whose type only admits a matrix (`broadcastable<number>`, `list`,
+ * `unknown`) is `false`. */
+function isMatrixValued(x: Expression): boolean {
+  if (isFunction(x, 'Matrix') || x.type.facts.matrix === true) return true;
+  // The type of a product cell by cell is `matrix | vector` when the type of
+  // an operand is `list<list<number>>`.
+  if (isFunction(x, 'HadamardProduct')) return x.ops.some(isMatrixValued);
+  if (isFunction(x, 'List') && x.nops === 0) return false;
+  return x.type.matches(LIST_OF_LISTS);
+}
+
+const LIST_OF_LISTS = parseType('list<list>');
+
+/**
+ * Whether `expr` is a call of a library operator that applies the operator
+ * to each cell of a matrix operand: `Sin(M)`, `BesselJ(2, M)`, `2^M`, `1/M`.
+ *
+ * The rules that build the derivative of such a call multiply `f′(g)` by
+ * `g′`, and some formulas hold a power of `g` (`1/(1 + g²)`). For a matrix
+ * `g`, these are matrix products and matrix powers, not the products cell
+ * by cell that the derivative needs.
+ *
+ * A quotient of a matrix by a number is `false`: the quotient rule then has
+ * only products of a matrix and a number. A power of a matrix is `true` only
+ * for an exponent that is a list, or that depends on the variable: a
+ * constant exponent has a rule of its own.
+ */
+function isElementwiseMatrixCall(
+  expr: Expression & FunctionInterface,
+  v: string
+): boolean {
+  const op = expr.operator;
+  if (NOT_ELEMENTWISE.has(op) || !expr.ops.some(isMatrixValued)) return false;
+  if (op === 'Divide' || op === 'Power') {
+    if (canBeCollection(expr.op2.type.type)) return true;
+    return op === 'Power' && dependsOnVariable(expr.op2, v);
+  }
+  const def = expr.operatorDefinition;
+  if (def === undefined || def.isUserFunctionDefinition) return false;
+  if (def._mapsEveryOperand === true) return expr.type.matches('list');
+  const slots = broadcastableParamSlots(def);
+  return expr.ops.some((x, i) => isMatrixValued(x) && slots?.at(i).mappable);
+}
+
+/**
+ * The matrix `arg`, an operand of a call that is differentiated with respect
+ * to `v`, as a `List` of lists: the body of a user function, and the value of
+ * a sum or a product of literal matrices (`t·[[1, 2], [3, 5]]`).
+ * `undefined` when the cells are not known. A name that has a value stays a
+ * name in a derivative, so an operand that reads one is not evaluated.
+ */
+function matrixWrittenOut(
+  arg: Expression,
+  v: string,
+  depth = 4
+): (Expression & FunctionInterface) | undefined {
+  if (isFunction(arg, 'List')) return arg;
+  if (isFunction(arg, 'Matrix'))
+    return isFunction(arg.op1, 'List') ? arg.op1 : undefined;
+  if (depth === 0 || !isFunction(arg) || !isMatrixValued(arg)) return undefined;
+  const ce = arg.engine;
+  const opSym = withCallableBinding(arg, () => ce.symbol(arg.operator));
+  if (isUserFunction(opSym)) {
+    if (isRecursiveUserFunction(opSym)) return undefined;
+    // A function with a `broadcastable<T>` parameter is called for each cell:
+    // its body does not hold the whole matrix.
+    const slotAt = mappedSlots(opSym);
+    const maps = (x: Expression, i: number): boolean =>
+      slotAt?.(i) !== undefined && canBeCollection(x.type.type);
+    if (arg.ops.some(maps)) {
+      if (arg.ops.some((x, i) => maps(x, i) && slotAt!(i) !== 'cells'))
+        return undefined;
+      const written = arg.ops.map((x, i) =>
+        maps(x, i) ? matrixWrittenOut(x, v, depth - 1) : x
+      );
+      if (!written.every((x): x is Expression => x !== undefined))
+        return undefined;
+      const mapped = arg.ops.flatMap((x, i) => (maps(x, i) ? [i] : []));
+      const cells = callOnEachCell(
+        mapped.map((i) => written[i]),
+        (xs) => {
+          const args = [...written];
+          mapped.forEach((i, k) => (args[i] = xs[k]));
+          return withCallableBinding(arg, () =>
+            ce.function(arg.operator, args)
+          );
+        }
+      );
+      return cells !== undefined && isFunction(cells, 'List')
+        ? cells
+        : undefined;
+    }
+    const body = withCallableBinding(arg, () =>
+      userFunctionBody(opSym, arg.ops)
+    );
+    if (body === undefined || containsSame(body, arg)) return undefined;
+    return matrixWrittenOut(body, v, depth - 1);
+  }
+  const bound = collectBinderNames(arg);
+  const readsValue = arg.symbols.some((name) => {
+    if (name === v || bound.has(name)) return false;
+    const s = ce.symbol(name);
+    return !isLibraryConstant(s, name) && s.value !== undefined;
+  });
+  if (readsValue || !isTransitivelyPure(arg)) return undefined;
+  const value = withValueShield(ce, [v], () => arg.evaluate());
+  noteStateReads(symbolDependencies(arg, value));
+  return isFunction(value, 'List') ? value : undefined;
+}
+
+/** The calls `call(a₁, a₂, …)` on the cells of the operands `ops`, in lists of
+ * the shape of the matrix operands. An operand that is not a list is repeated
+ * for each cell, as the evaluation does. `undefined` when two lists have
+ * different lengths, or when an operand that is another collection (the name
+ * of a list) would have to be paired with a list. */
+function callOnEachCell(
+  ops: ReadonlyArray<Expression>,
+  call: (ops: Expression[]) => Expression
+): Expression | undefined {
+  const lists = ops.filter((x) => isFunction(x, 'List'));
+  if (lists.length === 0) return call([...ops]);
+  const length = lists[0].nops;
+  if (lists.some((x) => x.nops !== length)) return undefined;
+  if (ops.some((x) => !isFunction(x, 'List') && canBeCollection(x.type.type)))
+    return undefined;
+  const elements: Expression[] = [];
+  for (let k = 0; k < length; k++) {
+    const element = callOnEachCell(
+      ops.map((x) => (isFunction(x, 'List') ? x.ops[k] : x)),
+      call
+    );
+    if (element === undefined) return undefined;
+    elements.push(element);
+  }
+  return ops[0].engine.function('List', elements);
+}
+
+/**
+ * The derivative of `expr`, a call for which `isElementwiseMatrixCall()` is
+ * true, as the matrix of the derivatives of the calls on the cells:
+ * `D(sin([[t, 2t]]), t)` is `[[cos(t), 2cos(2t)]]`.
+ *
+ * Returns `null` when the caller can continue with its other rules: the call
+ * does not depend on `v`, or its cells are not known and the chain rule gives
+ * a product that `chainRuleProduct()` can write. Returns `undefined` (the
+ * derivative stays unevaluated) for every other call whose cells are not known.
+ */
+function differentiateElementwiseMatrixCall(
+  expr: Expression & FunctionInterface,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined | null {
+  if (!dependsOnVariable(expr, v)) return null;
+  const ce = expr.engine;
+  const ops = expr.ops.map((x) =>
+    isMatrixValued(x) ? matrixWrittenOut(x, v) : x
+  );
+  if (ops.every((x): x is Expression => x !== undefined)) {
+    const cells = callOnEachCell(ops, (xs) =>
+      libraryFunction(ce, expr.operator, xs)
+    );
+    if (cells === undefined) return undefined;
+    recordD(trace, expr, v, 'derivative.rewrite', () => dPlaceholder(cells, v));
+    return differentiate(cells, v, depth + 1, trace);
+  }
+  if (expr.operator === 'Power')
+    return canBeCollection(expr.op1.type.type) || dependsOnVariable(expr.op1, v)
+      ? undefined
+      : null;
+  return expr.nops === 1 &&
+    derivativeTableEntry(ce, expr.operator) !== undefined
+    ? null
+    : undefined;
+}
+
+/**
+ * The product `f′(g)·g′` of the chain rule, for an `f` that applies to each
+ * cell when `g` is a matrix: the product is then taken cell by cell.
+ * `undefined` when it cannot be written: `g′` or its shape is not known, or
+ * the formula `outer` of `f′(g)` holds a product of matrices or a power of a
+ * matrix, which is not taken cell by cell (`1/(1 + g²)`).
+ */
+function chainRuleProduct(
+  outer: Expression,
+  g: Expression,
+  gPrime: Expression
+): Expression | undefined {
+  if (!isMatrixValued(g) || gPrime.isSame(0)) return outer.mul(gPrime);
+  // The matrix of zeros is the derivative of a matrix that is constant.
+  if (isMatrixValued(gPrime) && isZeroValue(gPrime)) return gPrime;
+  if (holdsMatrixProduct(outer)) return undefined;
+  if (!canBeCollection(gPrime.type.type)) return outer.mul(gPrime);
+  if (!isMatrixValued(outer) || !isMatrixValued(gPrime)) return undefined;
+  if (containsOperator(gPrime, 'D') || holdsRaggedList(g)) return undefined;
+  const product = libraryFunction(g.engine, 'HadamardProduct', [outer, gPrime]);
+  return product.isValid ? product : undefined;
+}
+
+/** Whether `expr` holds a list of lists of different lengths, written out or as
+ * the value of a name: `HadamardProduct` takes only a matrix. The type of a
+ * variable does not tell the two apart (`list<list<number>>`). */
+function holdsRaggedList(expr: Expression): boolean {
+  if (expr.type.facts.matrix === true) return false;
+  if (isSymbol(expr)) {
+    if (!isMatrixValued(expr)) return false;
+    // The evaluation of `D` hides the value of the name, and the dependencies
+    // of the derivative do not record it.
+    noteHiddenValueRead();
+    noteStateReads(undefined);
+    const value = inFormulaCaller(() => expr.value);
+    return value !== undefined && !isSymbol(value) && holdsRaggedList(value);
+  }
+  if (!isFunction(expr)) return false;
+  if (isFunction(expr, 'List')) {
+    const rows = expr.ops.filter((x) => isFunction(x, 'List'));
+    if (
+      rows.length > 0 &&
+      (rows.length !== expr.nops || rows.some((x) => x.nops !== rows[0].nops))
+    )
+      return true;
+  }
+  return expr.ops.some(holdsRaggedList);
+}
+
+/** Write the step `recorded` of `trace`, the chain rule of `product`, with
+ * the product cell by cell when `product` is one (`chainRuleProduct()`). With no
+ * product, the steps from `recorded` on are not steps of the result: remove
+ * them. */
+function recordElementwiseProduct(
+  trace: DerivativeTrace | undefined,
+  recorded: number,
+  product: Expression | undefined,
+  outer: Expression,
+  g: Expression,
+  v: string
+): void {
+  if (!trace?.[recorded] || !isMatrixValued(g)) return;
+  if (product === undefined) {
+    trace.length = recorded;
+    return;
+  }
+  if (!isFunction(product, 'HadamardProduct')) return;
+  trace[recorded] = {
+    ...trace[recorded],
+    template: libraryFunction(g.engine, 'HadamardProduct', [
+      outer,
+      dPlaceholder(g, v),
+    ]),
+  };
+}
+
+/** Whether `expr` holds a product of two matrices, or a power of a matrix that
+ * is not known to be taken cell by cell. */
+function holdsMatrixProduct(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  const op = expr.operator;
+  if (op === 'Inverse' || op === 'MatrixPower') return true;
+  if (op === 'Multiply' && expr.ops.filter(isMatrixValued).length > 1)
+    return true;
+  if (
+    (op === 'Power' || op === 'Square') &&
+    isMatrixValued(expr.op1) &&
+    !(op === 'Power' && isNumber(expr.op2) && expr.op2.isInteger === false)
+  )
+    return true;
+  return expr.ops.some(holdsMatrixProduct);
+}
+
 /** The differentiation rules themselves. Always reached through
  * `differentiate()`, which applies the depth and size guards. */
 function differentiateNode(
@@ -4310,6 +4592,11 @@ function differentiateNode(
     !dependsOnVariable(expr, v)
   )
     return ce.Zero;
+
+  if (isElementwiseMatrixCall(expr, v)) {
+    const cells = differentiateElementwiseMatrixCall(expr, v, depth, trace);
+    if (cells !== null) return cells;
+  }
 
   if (expr.operator === 'Negate') {
     recordD(trace, expr, v, 'derivative.constant-multiple', () =>
@@ -5194,6 +5481,7 @@ function differentiateNode(
       // Only exponent depends on v: d/dx a^g(x) = a^g(x) * ln(a) * g'(x)
       // Use libraryFn(ce, 'Ln',...) instead of base.ln() to keep ln symbolic
       // (base.ln() evaluates to a numeric value).
+      const recorded = trace?.length ?? 0;
       recordD(trace, expr, v, 'derivative.exponential-rule', () =>
         // For base e, ln(e) = 1 — show the textbook (eᵘ)′ = eᵘ·u′
         isLibraryConstant(base, 'ExponentialE')
@@ -5213,7 +5501,10 @@ function differentiateNode(
       const lnBase = isLibraryConstant(base, 'ExponentialE')
         ? ce.One
         : libraryFn(ce, 'Ln', [base]);
-      return simplifyDerivative(expr.mul(lnBase).mul(gPrime));
+      const outer = expr.mul(lnBase);
+      const product = chainRuleProduct(outer, exponent, gPrime);
+      recordElementwiseProduct(trace, recorded, product, outer, exponent, v);
+      return product && simplifyDerivative(product);
     }
 
     // Both depend on v: d/dx f(x)^g(x) = f(x)^g(x) * (g'(x) * ln(f(x)) + g(x) * f'(x) / f(x))
@@ -5814,6 +6105,7 @@ function differentiateNode(
     expr.operator
   );
   // A bare `f(x)` is a table lookup; a composite `f(g(x))` is the chain rule.
+  const recorded = trace?.length ?? 0;
   recordD(
     trace,
     expr,
@@ -5826,7 +6118,9 @@ function differentiateNode(
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-  return simplifyDerivative(derivFormula.mul(gPrime));
+  const product = chainRuleProduct(derivFormula, g, gPrime);
+  recordElementwiseProduct(trace, recorded, product, derivFormula, g, v);
+  return product && simplifyDerivative(product);
 }
 
 /**
@@ -7435,11 +7729,25 @@ function differentiateMappedCall(
   depth: number,
   trace: DerivativeTrace | undefined
 ): Expression | undefined | null {
-  const args = expr.ops;
-  if (!args.some((arg) => isFunction(arg, 'List'))) return null;
+  let args = expr.ops;
+  const hasMatrix = args.some(isMatrixValued) && dependsOnVariable(expr, v);
+  if (!hasMatrix && !args.some((arg) => isFunction(arg, 'List'))) return null;
   if (!expr.type.matches('list')) return null;
   const slotAt = mappedSlots(opSym);
   if (slotAt === undefined) return null;
+  // A matrix that is not a `List` literal is written out: the rules of the
+  // caller multiply `f′(g)` by `g′` as matrices, and differentiate the body
+  // of `f` with the whole matrix in place of its parameter.
+  if (hasMatrix) {
+    const written = args.map((arg, i) =>
+      slotAt(i) !== undefined && isMatrixValued(arg)
+        ? matrixWrittenOut(arg, v)
+        : arg
+    );
+    if (!written.every((x): x is Expression => x !== undefined))
+      return undefined;
+    args = written;
+  }
 
   let length: number | undefined;
   for (const [i, arg] of args.entries()) {

@@ -165,6 +165,18 @@
 
 ### Resolved Issues
 
+- **The derivative of a function applied to each element of a matrix is taken
+  element by element** (CE-5025). `D(sin([[t, 2t], [3t, 5t]]), t)` was
+  `[[3cos(2t) + cos(t),2cos(t) + 5cos(2t)],[3cos(5t) + cos(3t),2cos(3t) + 5cos(5t)]]`,
+  a matrix product, and is now `[[cos(t),2cos(2t)],[3cos(3t),5cos(5t)]]`.
+  `D(sin([[t], [2t]]), t)` was an `incompatible-dimensions` error and is now
+  `[[cos(t)],[2cos(2t)]]`. The same applies to the other functions that map over a
+  matrix, and to a quotient by a matrix. When a variable `m` holds the matrix,
+  `D(sin(t*m), t)` is `HadamardProduct(cos(m * t), m)`, and a derivative that needs
+  a power of `m` for each element, such as `D(arctan(t*m), t)`, stays unevaluated.
+  Not fixed: a matrix in a variable or a parameter whose type does not say that it
+  is a matrix (`broadcastable<number>`, or no type) still gives the matrix product.
+
 - **A structured compiled program prints an error inside a list, a tuple or a
   dictionary as the interpreter does** (CE-4843). `print((RuntimeError("k"), 2))`
   was `({}, 2)` and is now `(Error("k"), 2)`, and `print([numberFrom("bad"), 2])`

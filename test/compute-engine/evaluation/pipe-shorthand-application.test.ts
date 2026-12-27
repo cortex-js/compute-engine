@@ -259,7 +259,10 @@ describe('A slot that is called as a function (CE-4543)', () => {
     // The form of a derivative does not depend on the slot.
     ['D(sqrt(exp(x)), x)', '1/2 * e^(1/2 * x)'],
     ['D(arctan(u(x)), x)', 'Apply(Derivative(u, 1), x) / (u(x)^2 + 1)'],
-    ['D(log([[x], [2x]]), x)', '1 / (ln(10) * [[x],[2x]]) * [[1],[2]]'],
+    [
+      'D(log([[x], [2x]]), x)',
+      '[[1 / (x * ln(10))],[1 / (x * ln(10))]]',
+    ],
     // A value that is not a function is an error, as for `f => f(2)`.
     [
       '4 |> _(2)',
