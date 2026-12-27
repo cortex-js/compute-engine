@@ -1535,7 +1535,7 @@ function isUntypedFree(
     const occurrence = occurrenceOf(expr, name);
     // A symbol bound to a definition that the current scope does not hold
     // stands for a declared symbol of the program (`apartFromVariables()`,
-    // `library/calculus.ts`).
+    // `library/calculus-formulas.ts`).
     if (occurrence?.valueDefinition?.inferredType === false) return false;
     const type = occurrence?.type;
     if (type === undefined || type.isUnknown) return true;
@@ -2107,7 +2107,7 @@ export function symbolicPoleMayBeInside(
  * depend on the variable, and is not proven positive (`realSign`): the
  * integrand may then be unbounded at the zero, and the fundamental theorem
  * of calculus does not apply across it (see `integrateAtSymbolicExponentZeros`,
- * `library/calculus.ts`, which splits the integral there).
+ * `library/integrate.ts`, which splits the integral there).
  *
  * Only a base that is a polynomial in the variable with numeric coefficients
  * contributes its real roots; another base contributes nothing. The root of

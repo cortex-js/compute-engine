@@ -832,7 +832,7 @@ Implementation: `nonRealKind()`, `undecidedOrderedRelation()`,
 (`library/relational-operator.ts`), called by `decideLess`,
 `decideLessEqual`, `decideEqual` and the adjacent-pair deciders of a chain
 (`CHAIN_PAIR_IS_FALSE`). The conditions built over a real part:
-`guardRealPart()` (`library/calculus.ts`) and the logarithm roots in
+`guardRealPart()` (`library/integrate.ts`) and the logarithm roots in
 `boxed-expression/solve.ts`. Pinned in
 `test/compute-engine/condition-nan-undecided.test.ts` ("Tycho row 413
 (a)").

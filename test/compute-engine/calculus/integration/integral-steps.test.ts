@@ -2,7 +2,7 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../../src/compute-engine';
 
 // Inputs for the steps of `Integrate` that no other test reaches
-// (`INTEGRAL_STEPS` in `library/calculus.ts`).
+// (`INTEGRAL_STEPS` in `library/integrate.ts`).
 
 const integral = (
   body: MathJsonExpression,

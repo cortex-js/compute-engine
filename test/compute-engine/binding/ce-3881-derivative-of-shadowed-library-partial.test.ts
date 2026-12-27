@@ -6,7 +6,7 @@ import { ComputeEngine } from '../../../src/compute-engine.js';
 // name in the current scope, so after a program defines its own `Zeta`, a
 // derivative that holds such a partial is not returned: the `D` stays as
 // written (CE-3881, `holdsHiddenLibraryDerivative()` in
-// `library/calculus.ts`).
+// `library/calculus-formulas.ts`).
 //
 
 describe('CE-3881: a derivative does not hold a partial of a shadowed library operator', () => {

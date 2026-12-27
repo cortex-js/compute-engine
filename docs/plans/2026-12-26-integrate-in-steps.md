@@ -1,6 +1,6 @@
 # The evaluation of an integral in named steps
 
-Status: stages 0, 1 and 3 are done; stage 2 is next. Line numbers and measurements are for
+Status: stages 0, 1, 3 and 5 are done; stage 2 is next. Line numbers and measurements are for
 `acc64062d8e44c1b30fd2ce5d03d2940be3415d1`.
 
 ## The problem
@@ -133,9 +133,12 @@ again, because the names have other definitions there.
    - A bound with more than 10,000 numbers is not split: CE-4975.
 4. **CE-4948**: the integral that is written back is a function of its own
    variable only. The change is in the helper of stage 1.
-5. **The file.** Move the evaluation of `Integrate` and the functions that only it
-   uses to `library/integrate.ts`, and the shared ones to a third file, so that
-   there is no import cycle (`npm run check:deps`).
+5. **The files** (done). `library/integrate.ts` has the evaluation of `Integrate`
+   and the functions that only it uses. The shared functions are in two files that
+   do not use each other: `library/calculus-formulas.ts` (variables, formulas,
+   lists and calls of an operand) and `library/integrand-quadrature.ts` (the
+   quadrature of one integrand). The definition of the operator stays in the table
+   of `calculus.ts`. `calculus.ts` imports `integrate.ts`, never the reverse.
 6. Move the rules to the model documents, add the entry in
    `docs/STATUS_REPORT.md`, and delete this plan.
 

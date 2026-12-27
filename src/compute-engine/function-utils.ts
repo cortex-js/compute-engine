@@ -10607,7 +10607,7 @@ type PointValuesOf = (
  *
  * `callValueAt`, when given, gives the function value that the rewrite puts
  * in place of the operator of a call that no binder shadows
- * (`callOfFunctionParameter()`, `library/calculus.ts`), or `undefined` when
+ * (`callOfFunctionParameter()`, `library/calculus-formulas.ts`), or `undefined` when
  * it keeps the call. A free name of that value captures too: in
  * `w ↦ D(Sum(w(x), Limits(y, 1, 2)), x)` applied to `t ↦ t·y`, the index
  * `y` is renamed, and the `y` of the value stays the `y` of the caller.

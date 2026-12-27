@@ -1318,7 +1318,7 @@ export function implicitFormulaVariables(
  * `ND` and `NIntegrate` (`implicitLimitVariable()`), and the first
  * candidates of the integrand of an `Integrate` whose limits name no
  * variable, one for each limit, as the canonical form chooses them
- * (`implicitLiteralParameters()`, `library/calculus.ts`). The variable of an
+ * (`implicitLiteralParameters()`, `library/integrate.ts`). The variable of an
  * indefinite limit is in the list, although the node does not bind it
  * (`implicitIntegralVariables()`). An `Integrate` with fewer candidates than
  * limits, and a user definition of `Integrate`, give `undefined`.
@@ -1752,7 +1752,7 @@ function implicitIntegralNames(
     // (`Integrate(x·y, Limits(Nothing, 0, 1))`), not as a function literal.
     // When no limit names a variable, the canonical form makes the literal
     // from the candidates of the integrand in sorted order, one for each
-    // limit (`implicitLiteralParameters()` in `library/calculus.ts`). The
+    // limit (`implicitLiteralParameters()` in `library/integrate.ts`). The
     // same candidates are bound here, so that `subs()` and the free
     // variables of the non-canonical form agree with those of the canonical
     // form: `subs({x: 3})` keeps the `x` of `x·y`. A body with a free

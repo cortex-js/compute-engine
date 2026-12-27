@@ -399,7 +399,7 @@ test('the Mehler–Dirichlet integral has a finite error that covers the true er
   // The quadrature does not converge here (its error is about `1.2e-7`),
   // so the engine reports at least the standard error of the Monte-Carlo
   // estimate it replaces, `|estimate|/√10⁷ ≈ 7e-4` (`integrateRealPart`,
-  // `library/calculus.ts`). Only a finite error that covers the true error
+  // `library/integrand-quadrature.ts`). Only a finite error that covers the true error
   // is checked.
   expect(Number.isFinite(error)).toBe(true);
   expect(Math.abs(value - Math.PI / Math.SQRT2)).toBeLessThanOrEqual(error);

@@ -21,7 +21,7 @@ import { compile } from '../../../../src/compute-engine/compilation/compile-expr
 //
 // The value of the antiderivative at an infinite bound is then
 // `Erf((−∞)·√(s⁻²))`, a limit that depends on the parameter. The endpoint
-// leak table of `Integrate` (`classifyEndpointLeak`, `library/calculus.ts`)
+// leak table of `Integrate` (`classifyEndpointLeak`, `library/integrate.ts`)
 // resolves it to `−1` under the guard `√(s⁻²) > 0`, the way
 // `∫₀^∞ e^{−cx} dx` is `1/c {0 < c}`, so the definite integral is a guarded
 // closed form and the compiled function calls `erf`.

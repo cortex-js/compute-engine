@@ -1022,7 +1022,7 @@ export const SYS_HELPERS = {
       const f = budgetedIntegrand(realFn(fn));
       // A semi-infinite interval: a conditionally convergent oscillatory
       // integrand (`∫₀^∞ sin x/√x`) is integrated lobe by lobe, as in the
-      // interpreter (`integrateRealPart`, library/calculus.ts). The adaptive
+      // interpreter (`integrateRealPart`, library/integrand-quadrature.ts). The adaptive
       // quadrature gave `NaN` for `∫₀^∞ sin x/√x dx` and `2.5237` for
       // `∫₀^∞ sin x/x^1.5 dx = √(2π) = 2.5066`. The routine returns `null` for
       // an integrand that is not oscillatory or does not converge.
@@ -1039,7 +1039,7 @@ export const SYS_HELPERS = {
         // The lobes give no value, and the integrand is a product of sines
         // and cosines and an envelope: each frequency is integrated on its
         // own, as in the interpreter (`integrateRealPart`,
-        // library/calculus.ts). `∫₀^∞ sin t·cos(√2·t)/t dt = 0` was `NaN`:
+        // library/integrand-quadrature.ts). `∫₀^∞ sin t·cos(√2·t)/t dt = 0` was `NaN`:
         // its lobes have no period. On `(−∞, hi]`, `t ↦ f(−t)` negates each
         // frequency.
         if ((osc === null || Number.isNaN(osc.estimate)) && product) {
@@ -1068,7 +1068,7 @@ export const SYS_HELPERS = {
       }
       // `singularEndpoints`: a slowly integrable singularity at a bound is
       // resolved by extrapolating the endpoint shells, as in the interpreter
-      // (`integrateRealPart`, library/calculus.ts).
+      // (`integrateRealPart`, library/integrand-quadrature.ts).
       const r = quadratureWithTailPeaks(f, a, b, {
         initialPanels,
         singularEndpoints: true,
@@ -1076,7 +1076,7 @@ export const SYS_HELPERS = {
       // `(−∞, ∞)`, when the quadrature did not converge: an integrand that
       // oscillates on both tails is integrated on `(−∞, 0]` and `[0, ∞)` by
       // its lobes, as in the interpreter (`integrateRealPart`,
-      // library/calculus.ts). Not after a divergence that the quadrature
+      // library/integrand-quadrature.ts). Not after a divergence that the quadrature
       // diagnosed. A half whose lobes have no value (`NaN`) gives `NaN`: the
       // integrand must not be sampled.
       if (
@@ -1108,7 +1108,7 @@ export const SYS_HELPERS = {
       // launder the divergence into a plausible-looking number. On an
       // infinite tail with an integrand of one sign, the divergence has a
       // sign (`divergentTailSign`), as in the interpreter
-      // (`integrateRealPart`, library/calculus.ts): `∫₀^∞ x dx` is `+∞`.
+      // (`integrateRealPart`, library/integrand-quadrature.ts): `∫₀^∞ x dx` is `+∞`.
       if (r.divergent) {
         // The quadrature could not tell a divergence from a convergence
         // (`undecided`): the tail gives no sign, as in the interpreter.
@@ -1144,7 +1144,7 @@ export const SYS_HELPERS = {
       if (r.converged || r.extrapolated === true) return r.estimate;
       // An infinite interval and an integrand that oscillates but does not
       // change sign: its lobes are taken between its local minima, as in the
-      // interpreter (`integrateRealPart`, library/calculus.ts).
+      // interpreter (`integrateRealPart`, library/integrand-quadrature.ts).
       if (!Number.isFinite(a) || !Number.isFinite(b)) {
         const estimate = lobesBetweenMinima(f, a, b, r);
         if (nestedEvalsLeft < 0) return NaN;
@@ -1152,7 +1152,7 @@ export const SYS_HELPERS = {
       }
       // Next to a singular corner that the quadrature could not resolve
       // (`singularCorner`), the unconverged estimate is returned, as the
-      // interpreter does (`integrateRealPart`, library/calculus.ts): Monte
+      // interpreter does (`integrateRealPart`, library/integrand-quadrature.ts): Monte
       // Carlo is less accurate there (see `QuadratureResult`,
       // numerics/endpoint-quadrature.ts).
       if (r.singularCorner === true || quadratureBeatsMonteCarlo(r, 10e6))

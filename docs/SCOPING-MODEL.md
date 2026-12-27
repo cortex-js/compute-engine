@@ -240,7 +240,7 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   (j, 0, t))` is `1/2*t_1*t^2`. The operator stays unevaluated when the parameter
   cannot be renamed. In the value of the operator, the parameter is a free name that
   denotes nothing around the operator (`hiddenParameters()`,
-  `library/calculus.ts`): with `g(t) = D(t => t*j, j)`, `g(5)` is `t`, and it is `t`
+  `library/calculus-formulas.ts`): with `g(t) = D(t => t*j, j)`, `g(5)` is `t`, and it is `t`
   too with a local, an index or a variable `t` that has a value.
 - The variable of the operator can have the name of another parameter. The
   formula is still read in it, and a value that is a function of the variable is
@@ -278,7 +278,7 @@ written, whose variable is the parameter that gets a value, is taken at that val
 variable: with `g(p) = (u => [limit(D(u^2*k*t*p, u), t, 2) for k in 1..2])(5)`,
 `g(t)` is `[40, 80]` and `g(t*u)` is `[300, 600]`. During the call, the variable of
 an operator gets another name when a function that a parameter holds reads its name,
-also in an operator inside another one (`renamedApartFromCallees()`, `library/calculus.ts`): with
+also in an operator inside another one (`renamedApartFromCallees()`, `library/calculus-formulas.ts`): with
 `g(f) = limit(D(u*f(3), u), t, 2)`, `g(z => u*z)` is `3u`. An unknown of a solver gets
 another name in the same way (`solverApartFromCallees()`, `function-utils.ts`): with
 `g(f) = solve(f(x) == 3, x)`, `g(z => z + x)` is `[3 - x]`. The body of a function that
@@ -856,7 +856,7 @@ gives `4k`, and its `N()` reads the value and gives 20. A constant that holds
 a list is written out in a definite integral, because each element can have
 poles of its own. A symbol of the list stays the one of the program: the
 variable of the integral is renamed when it has that name
-(`renamedApartFromLists()`, `library/calculus.ts`). With `const c = [x, 1]`,
+(`renamedApartFromLists()`, `library/calculus-formulas.ts`). With `const c = [x, 1]`,
 `Integrate(c*x, Limits(x, 0, 2))` gives `[2x, 2]`. `N()` does the same for a
 variable that holds a list, and for a name that holds a tuple.
 A variable bound by the operation itself takes precedence. With
@@ -933,7 +933,7 @@ The replacement alone gives no value where the closed form for a general index
 divides by zero: `sin(k*r)/k` is not the integral of `cos(k*r)` for `k = 0`. When
 the closed form of an `Integrate` has no finite value for the values of the
 indices, the locals and the program constants that it reads
-(`lacksValueAtConstants()`, `library/calculus.ts`), the integral is computed again
+(`lacksValueAtConstants()`, `library/integrate.ts`), the integral is computed again
 with these values in the integrand, so `[integrate(cos(k*r), r) for k in 0..1]` is
 `[r, sin(r)]`. In every other case a coefficient is a symbol during the
 integration. A variable of the program stays a symbol in the result, and so does a
@@ -1283,7 +1283,7 @@ The forms that are not canonical keep their limits as written, and
 
 The bounds of an integral are evaluated once, in the scope where they are
 written, before a method of integration is chosen (`prepareIntegralInputs()` in
-`library/calculus.ts`). A name that the integral binds is the variable of an
+`library/integrate.ts`). A name that the integral binds is the variable of an
 enclosing limit and stays a symbol. Any other name is read in the caller, also
 when it is spelled as a variable: with `x := 5`, the integral of `[1, 2x]` from 0
 to `x` is `[5, 25]`. A method of integration reads the values and evaluates no
@@ -1311,14 +1311,14 @@ elements has the values of the bounds.
 A parameter can have the name of a constant
 (`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). In the scope of the
 integral, `i` is the variable (`canonicalIntegralLimits()` in
-`library/calculus.ts`). Outside that scope, `i` is the imaginary unit.
+`library/integrate.ts`). Outside that scope, `i` is the imaginary unit.
 
 The value of `D`, of `Series` and of an indefinite `Integrate` is an expression
 in the variable, in the scope of the caller. When that scope reads the name as a
 constant that boxing replaces by its value (`holdUntil: 'never'`: `i`, `e`), no
 expression of the caller can hold the variable: `i^2` is `-1` there. The
 operator then stays unevaluated (`rebindVariablesOfResult()` in
-`library/calculus.ts`): `Integrate(2i, i)` and `D(i^3, i)` are their own values.
+`library/calculus-formulas.ts`): `Integrate(2i, i)` and `D(i^3, i)` are their own values.
 A value that does not hold the variable is computed (`D(2i, i)` is `2`), and so
 is a value in a scope that binds the name: `(i ↦ D(i^3, i))(2)` is `12`. A call
 of a function with a `bind` parameter follows the same rule
@@ -2059,7 +2059,7 @@ configures the engine.
   unevaluated (CE-3881): `Derivative` reads its operator by name when it is
   evaluated, after the handler returns. `Integrate` and `Series` run the same
   test, in the wrapper that the four handlers share (`calculusEvaluation()`,
-  `calculus.ts`). With a user `Zeta` and `Gamma`, the derivative of a
+  `calculus-formulas.ts`). With a user `Zeta` and `Gamma`, the derivative of a
   `Zeta(x)` made before the definitions stays unevaluated, and that of a
   `Gamma(x)` made before them is `Gamma(x)·Digamma(x)`, with the library
   `Gamma`. The rules of `D` also build their results with `libraryFunction()`,
