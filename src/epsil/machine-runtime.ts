@@ -1250,6 +1250,8 @@ export function machineRuntime(
     UnitConvert: (x: Quantity, u: UnitExpression) => x.as(u),
     factors,
     Multiply: (...args: unknown[]) => args.reduce(multiply),
+    ParameterProduct: (x: unknown, y: unknown) =>
+      factors([x, y]) ?? math.ParameterProduct(x, y),
     Power(x: unknown, y: number) {
       if (y === 1 && isQuantity(x)) return x;
       x = kelvin(x);

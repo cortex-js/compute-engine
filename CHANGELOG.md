@@ -203,6 +203,18 @@
   random elements, or one whose domain has more than 1000 values leaves the
   operator unevaluated.
 
+- **A compiled function multiplies matrices that it receives through parameters
+  with no declared type** (CE-5327). With `function c(v, w) { v * w }`,
+  `c([[1, 2], [3, 4]], [[1, 2], [3, 4]])` stopped with a JavaScript `TypeError`
+  in a program compiled with `structured: true`, and now gives
+  `[[7,10],[15,22]]`, as the interpreter does. The same applies to a matrix
+  times a vector and to `reduce(ms, (a, b) => a * b, 1)`. Not fixed:
+  `w * v`, whose factors the interpreter sorts, still stops with the error, or
+  multiplies in the written order when the program also multiplies matrices of
+  known type. Declare the type of every factor (`v: matrix, w: matrix`).
+  `-(v * w)` and `product(ms)` still stop with the error too. For the second,
+  write `reduce(ms, (a, b) => a * b, 1)`.
+
 - **A structured compiled program prints a variable that holds a long list plus
   a computed range as the interpreter does** (CE-4857). With
   `let xs = listFrom(1..110)` and `let q = xs + (1..110)^2`, `print(q)` wrote

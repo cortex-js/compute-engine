@@ -2250,10 +2250,19 @@ export function lowerMachineProgram(
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
     ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
+  // Preparing the matrix kernels takes about half as long as compiling a short
+  // program. Most parameters receive numbers, so wait for the first matrix.
+  let matrixProduct = kernels.MatrixMultiply;
   if (required.size)
     Object.assign(
       math,
-      machineMath(engine(), kernels.MatrixMultiply, required)
+      machineMath(engine(), kernels.MatrixMultiply, required, (a, b) => {
+        matrixProduct ??= machineTensors(
+          engine,
+          new Set(['MatrixMultiply'])
+        ).MatrixMultiply;
+        return matrixProduct(a, b);
+      })
     );
   const ops = link(math, runtime, kernels);
   const nativeLogic = machineLogic(undefined, runtime.condition);

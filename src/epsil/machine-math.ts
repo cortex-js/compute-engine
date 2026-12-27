@@ -208,11 +208,14 @@ export function scalarCode(expr: Expression, vars: Record<string, string>) {
 }
 
 /** Prepare scalar kernels on a fresh machine engine before user declarations.
- * Only the generated functions and numerical runtime survive preparation. */
+ * Only the generated functions and numerical runtime survive preparation.
+ * `parameterProduct` is the matrix product of `ParameterProduct`, the product
+ * of parameters that can receive matrices. */
 export function machineMath(
   ce: ComputeEngine,
   matrixProduct?: MatrixProduct,
-  required?: ReadonlySet<string>
+  required?: ReadonlySet<string>,
+  parameterProduct?: MatrixProduct
 ): Record<string, Operation> {
   const sys = createSysRuntime();
   const result: Record<string, Operation> = Object.create(null);
@@ -251,6 +254,8 @@ export function machineMath(
           `return ${code};`
         );
         const apply = broadcast(head, scalar, matrixProduct);
+        if (head === 'Multiply')
+          result.ParameterProduct = broadcast(head, scalar, parameterProduct);
         const unary = result[head];
         result[head] = (...args) => {
           if (args.length === arity) return apply(args[0], args[1]);
