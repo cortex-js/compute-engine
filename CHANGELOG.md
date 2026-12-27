@@ -537,6 +537,11 @@
   semicolon that the source does not have** (CE-4802). `\int_0^1\int_0^1 xy` was
   written `\int_{0}^{1}\!\int_{0}^{1}\!\left(xy;\right)`.
 
+- **`simplify` of an odd root of a negative radicand with no visible sign no longer
+  loops or throws.** `Multiply(-1/2 + sqrt(3)/2 i, Negate(Power(Negate(Sin(10pi/9)), 1/3)))`
+  now simplifies and keeps its value. `Root(sin 4, 3)` stays as written; `Root(-2, 3)`
+  and `Root(-sin 1, 3)` still extract the sign.
+
 - **A second derivative and a Jacobian matrix in an `if` that is decided after the
   call have the value of the decided `if`** (CE-4797). With
   `function g(x, y) { let f = z => z * x * y; if q > 0 { D(D(f(1), x), y) } else { 0 } }`,

@@ -308,6 +308,18 @@ function sqrtRadicand(t: Expression): Expression | null {
 }
 
 /**
+ * The number of minus signs in an expression: one per `Negate` node and one
+ * per negative number literal, summed over the operands.
+ */
+function minusSigns(e: Expression): number {
+  if (isNumber(e)) return e.isNegative === true ? 1 : 0;
+  if (isFunction(e, 'Negate')) return 1 + minusSigns(e.op1);
+  let n = 0;
+  for (const op of isFunction(e) ? e.ops : []) n += minusSigns(op);
+  return n;
+}
+
+/**
  * Rationalize a quotient with a two-term radical denominator:
  *   num / (p + q)  →  num·(p − q) / (p² − q²)
  *
@@ -770,8 +782,15 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       }
     }
 
-    // Sign extraction for odd roots: root(-a, n) -> -root(a, n) when n is odd
-    if (rootIndex.isOdd === true && arg.isNegative === true) {
+    // Sign extraction for odd roots: root(-a, n) -> -root(a, n) when n is odd.
+    // Only when the negation removes at least as many minus signs as it adds
+    // (`root(-sin 4, 3)` extracts, `root(sin 4, 3)` has no sign to extract):
+    // otherwise arithmetic pulls the Negate back out and the rules loop.
+    if (
+      rootIndex.isOdd === true &&
+      arg.isNegative === true &&
+      minusSigns(arg.neg()) <= minusSigns(arg)
+    ) {
       // Cost-gate exempt (mathematically preferred normalization): the
       // `purpose: 'transform'` tag replaces the former `root(-` label match in
       // simplify.ts.
