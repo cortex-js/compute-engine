@@ -14849,6 +14849,78 @@ function appendCells(expr: Expression, route: CallbackRoute): ElementSteps {
 }
 
 /**
+ * Walk `source` from its start to the 1-based position `index`, on `route` (see
+ * `CallbackRoute`): the element there, or the number of elements of `source`
+ * when the walk ends before it.
+ *
+ * The answer is `undefined` when the walk stops at the iteration limit or
+ * misses an element. The position is then not known, which is not a proof that
+ * it is absent (`noteIncompleteWalk()`). The walk ends at the first missed
+ * element, so that the reader of a `Join` does not apply the callbacks of a
+ * later operand. The count of incomplete walks is read around each synchronous
+ * step only (`incomplete-walks.ts`).
+ */
+function* walkToPosition(
+  source: Expression,
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | number | undefined, unknown> {
+  let missed = false;
+  const step = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    const result = fn();
+    if (incompleteWalkCount() !== before) missed = true;
+    return result;
+  };
+  let walk: ElementSteps | undefined;
+  try {
+    walk = step(() => eachSteps(source, route));
+    for (let count = 0; ; count++) {
+      const r = yield* pullElement(walk, step);
+      if (missed) return undefined;
+      if (r.done) {
+        walk = undefined;
+        return count;
+      }
+      if (count + 1 === index) return r.value;
+    }
+  } catch (e) {
+    // A walk that threw is already closed.
+    walk = undefined;
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    ) {
+      noteIncompleteWalk();
+      return undefined;
+    }
+    throw e;
+  } finally {
+    walk?.return?.(undefined);
+  }
+}
+
+/**
+ * `walkToPosition()` for a `source` whose count is not known. A source that
+ * cannot be enumerated (`Range(1, n)`) walks as an empty one, so it is not
+ * walked. As in `distinctAt()`, a position past `ce.maxCollectionSize` is not
+ * known: the walk to it could be endless.
+ */
+function* walkUncountedSource(
+  source: Expression,
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | number | undefined, unknown> {
+  if (!Number.isInteger(index) || index < 1) return undefined;
+  if (source.isEnumerableCollection !== true) return undefined;
+  if (index > source.engine.maxCollectionSize) {
+    noteIncompleteWalk();
+    return undefined;
+  }
+  return yield* walkToPosition(source, index, route);
+}
+
+/**
  * The element of the `Append` `expr` at the 1-based position `index` (a negative
  * index counts from the end) on `route` (see `CallbackRoute`): the `at` handler
  * on the synchronous route, and the `atSteps` handler on the asynchronous route,
@@ -14860,9 +14932,10 @@ function* appendAtSteps(
   route: CallbackRoute
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-  // The count of the `count` handler.
-  const count = countOfSource(expr.op1);
-  if (count === undefined) return undefined;
+  // The count of the `count` handler. A `bigint` count is larger than every
+  // position that `index` can hold, so the element is in the source.
+  const exact = viewSourceCount(expr.op1);
+  let count = typeof exact === 'bigint' ? Infinity : exact;
   // A set-kind result is indexed through the DEDUPLICATED enumeration
   // and a keyed one through the MERGED entries, so that `at`, `each` and
   // `count` agree; the positional arithmetic below counts repeats and
@@ -14870,8 +14943,18 @@ function* appendAtSteps(
   // finite source, and only a negative index needs it (see `distinctAt`).
   if (producesMergedView(expr))
     return distinctAt(expr, index, () =>
-      Number.isFinite(count) ? count + expr.nops - 1 : undefined
+      count !== undefined && Number.isFinite(count)
+        ? count + expr.nops - 1
+        : undefined
     );
+  // The count of a `Filter` with many elements or of a `FlatMap` is not known,
+  // but its elements can be walked: `First(Append(Filter(Range(1, 3000), p),
+  // 7))` was `NaN`. A walk that ends before the position gives the count.
+  if (count === undefined) {
+    const found = yield* walkUncountedSource(expr.op1, index, route);
+    if (typeof found !== 'number') return found;
+    count = found;
+  }
   // An infinite source never ends, so a positive index is always an
   // index into the source, and the appended values have no position.
   // A negative index counts from an end that does not exist, so it has
@@ -14984,7 +15067,14 @@ function* joinAtSteps(
         !Number.isSafeInteger(exact))
         ? Infinity
         : exact;
-    if (count === undefined) return undefined;
+    // An operand whose count is not known is walked, as the source of an
+    // `Append` is (`appendAtSteps()`).
+    if (count === undefined) {
+      const found = yield* walkUncountedSource(op, index, route);
+      if (typeof found !== 'number') return found;
+      index -= found;
+      continue;
+    }
     if (index <= count) {
       if (single(op)) return op;
       if (op.isIndexedCollection)
@@ -15008,31 +15098,8 @@ function* joinAtSteps(
       // such an operand by position through the operand's iterator, in
       // the order `each()` and the `iterator` handler above enumerate it.
       // The walk stops at the element asked for.
-      if (route === undefined) {
-        let i = 0;
-        for (const x of op.each()) {
-          i += 1;
-          if (i === index) return x;
-        }
-        return undefined;
-      }
-      const walk = eachSteps(op, route);
-      let ended = false;
-      try {
-        for (let i = 1; ; i++) {
-          const r = yield* pullElement(walk);
-          if (r.done) {
-            ended = true;
-            return undefined;
-          }
-          if (i === index) return r.value;
-        }
-      } catch (e) {
-        ended = true;
-        throw e;
-      } finally {
-        if (!ended) walk.return?.(undefined);
-      }
+      const found = yield* walkToPosition(op, index, route);
+      return typeof found === 'number' ? undefined : found;
     }
     index -= count;
   }

@@ -92,6 +92,12 @@
   spread `[...(n - (1, 2)), ...n]` was a `spread-tuple` error and gives the same
   list. When the value is one point, it is still one element.
 
+- **An element of a list made with `Append` or `Join` is found when the length
+  of the source is not known**, as for a filter that keeps more than
+  `ce.iterationLimit` elements, or a `FlatMap`. With `f` the filter of `1..3000`
+  by `k > 0`, `First(Append(f, 7))` was `NaN` and is now 1, and
+  `At(Join(f, [7]), 3001)` was `NaN` and is now 7 (CE-4837).
+
 - **The `epsil` command prints a function call that reads back as the same value
   when the program gives the name of the function a value** (CE-5057). After
   `let max = 3`, `Max(x, y)` was printed `max(x, y)`, which is an error in the
