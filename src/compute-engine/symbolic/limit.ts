@@ -144,9 +144,11 @@ export function symbolicLimit(
   // not multiply the cost.
   const savedCache = growthCache;
   const savedDiffs = growthDiffs;
+  const savedFailures = growthFailures;
   const ownsBudget = growthBudget === undefined;
   growthCache = new Map();
   growthDiffs = new Map();
+  growthFailures = new Map();
   if (ownsBudget) growthBudget = { left: MAX_GROWTH_COMPARISONS };
   const ownsLHopitalBudget = lHopitalStepsLeft === undefined;
   if (ownsLHopitalBudget) lHopitalStepsLeft = MAX_LHOPITAL_STEPS;
@@ -158,6 +160,7 @@ export function symbolicLimit(
     allowGenericParameters = savedGeneric;
     growthCache = savedCache;
     growthDiffs = savedDiffs;
+    growthFailures = savedFailures;
     if (ownsBudget) growthBudget = undefined;
     if (ownsLHopitalBudget) lHopitalStepsLeft = undefined;
   }
@@ -3942,7 +3945,16 @@ function leadingOrder(
   const op = e.operator;
 
   if (op === 'Add') {
-    const terms = oo(e).map((t) => leadingOrder(t, x, ce, depth + 1));
+    const operands = oo(e);
+    const terms = operands.map((t) => leadingOrder(t, x, ce, depth + 1));
+    // No term changed, and a term is dropped only when a dominant term is
+    // unbounded: the growth comparison below can then only return `e`.
+    // Skipping it saves a nested limit per sum.
+    if (
+      terms.every((t, i) => t.isSame(operands[i])) &&
+      !terms.some((t) => tendsToInfinity(t, x, ce) === true)
+    )
+      return e;
     const dom = dominantTerms(terms, x, ce);
     // Each rewritten term is the original term times `1 + o(1)`. A sum of
     // such terms keeps the leading order of the original sum only when the
@@ -4091,13 +4103,22 @@ const GROWTH_LIMIT_DEPTH = 7;
 let growthCache: Map<string, number | undefined> | undefined;
 
 /**
+ * The comparisons that gave no result, keyed as `growthCache`, with the
+ * `growthNesting` at which they failed. A comparison that failed with this
+ * much recursion room fails again with the same or less room, so it is not
+ * computed again; a shallower caller still tries it.
+ */
+let growthFailures: Map<string, number> | undefined;
+
+/**
  * The log differences `ln|a| − ln|b|` that `logMagnitudeCompareUncached()`
  * built during one `symbolicLimit()` call, with the keys of `growthCache`.
- * A comparison that gives no result in a nested limit is not kept in
- * `growthCache`, so the same pair is compared again. The difference is
- * then the same expression object, and the compiled probes of the
- * difference and of its terms are read from the probe cache, which is keyed
- * by the object (`compiledProbe()`). A new difference for each comparison
+ * A comparison that gives no result in a nested limit is kept in
+ * `growthFailures`, not `growthCache`, so the same pair is not compared again
+ * with the same nesting. The difference is then the same expression object,
+ * and the compiled probes of the difference and of its terms are read from the
+ * probe cache, which is keyed by the object (`compiledProbe()`). A new
+ * difference for each comparison
  * compiled the same probes again (51 compilations for the limit of
  * `ln(ln x)/ln x`).
  */
@@ -4140,11 +4161,23 @@ function logMagnitudeCompare(
       ? undefined
       : `${x}\u0000${JSON.stringify(a.json)}\u0000${JSON.stringify(b.json)}`;
   if (key !== undefined && growthCache!.has(key)) return growthCache!.get(key);
+  if (
+    key !== undefined &&
+    (growthFailures!.get(key) ?? Infinity) <= growthNesting
+  ) {
+    // A remembered failure still costs a comparison, so that the search does
+    // not run further than it did without the memory.
+    if (growthBudget !== undefined && growthBudget.left > 0)
+      growthBudget.left -= 1;
+    return undefined;
+  }
   if (growthBudget !== undefined) {
     if (growthBudget.left <= 0) return undefined;
     growthBudget.left -= 1;
   }
   const result = logMagnitudeCompareUncached(a, b, x, ce, key);
+  if (key !== undefined && result === undefined)
+    growthFailures!.set(key, growthNesting);
   // A result found past the nesting limit, or after the budget ran out, can
   // be `undefined` only because of that limit; it is not kept, so that a
   // call with less nesting tries again.
