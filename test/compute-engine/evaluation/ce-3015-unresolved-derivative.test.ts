@@ -12,9 +12,15 @@ function run(call: string) {
 }
 
 describe('an unresolved derivative at the argument of a call', () => {
-  test.each(['2', 'x', '1/3', '[2,3]'])('keeps the point %s', (arg) => {
+  const at = (point: string) => `((t) => D(D(y * t^3), t))|_(${point})`;
+  test.each([
+    ['2', at('2')],
+    ['x', at('x')],
+    ['1/3', at('1/3')],
+    ['[2,3]', `[${at('2')},${at('3')}]`],
+  ])('keeps the point %s', (arg, expected) => {
     const value = run(`g(${arg})`);
-    expect(String(value)).toBe(`((t) => D(D(y * t^3), t))|_(${arg})`);
+    expect(String(value)).toBe(expected);
     let result = value;
     for (let i = 0; i < 3; i++) {
       result = result.N().evaluate();

@@ -46,7 +46,11 @@ import type {
   Scope,
 } from './global-types.js';
 
-import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isSymbol,
+} from './boxed-expression/type-guards.js';
 import { _BoxedOperatorDefinition } from './boxed-expression/boxed-operator-definition.js';
 import { signatureMapsEveryPositionToCells } from './boxed-expression/callback-broadcast-admission.js';
 import {
@@ -91,6 +95,7 @@ import {
   apply,
   exactArgumentSources,
   lookup,
+  OPERATORS_WITH_POINT,
   recordsWrittenArguments,
   withVariableValues,
   type ApplyOptions,
@@ -1829,6 +1834,20 @@ function holdsOtherVariable(
   return found;
 }
 
+/** True when `value` holds a function that is not the formula of a calculus
+ * operator or the function that `EvaluateAt` applies. */
+function holdsFunctionValue(value: Expression): boolean {
+  if (isDictionary(value)) return value.values.some(holdsFunctionValue);
+  if (!isFunction(value)) return false;
+  if (value.operator === 'Function') return true;
+  if (
+    value.operator === 'EvaluateAt' ||
+    OPERATORS_WITH_POINT.includes(value.operator)
+  )
+    return false;
+  return value.ops.some(holdsFunctionValue);
+}
+
 /** Record the variables that the call `call` binds before its body runs
  * (`beginCallVariables()`). Must run in the frame of the call. */
 function enterBindScope(
@@ -1892,13 +1911,18 @@ function leavingBindScope(
     value: Expression;
   }[] = [];
   const meanings = new Map<object, Expression>();
+  // An operator with no closed form left in the value has its point at the value
+  // of an index or of a local too. A function reads a local when it is applied.
+  const isAtLocals =
+    value.has(OPERATORS_WITH_POINT) && !holdsFunctionValue(value);
   for (const variable of callVariables(
     ce,
     activation,
     call.localScope.bindings
   )) {
     const { name, definition, assigned, held, outer } = variable;
-    const value = assigned ?? held;
+    const local = isAtLocals && !isSymbol(outer, name) ? outer : undefined;
+    const value = assigned ?? held ?? local;
     if (value !== undefined) parameters.push({ name, definition, value });
     meanings.set(definition, assigned ?? outer);
   }

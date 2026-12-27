@@ -679,3 +679,256 @@ print(f(5t^4, 2))`)
     ).toEqual(['160', '20(t + 1)^3', '20t^3', '160']);
   });
 });
+
+describe('CE-4991: an integral, a series or a derivative with no closed form that a call computes', () => {
+  const at = (formula: string, point: string, v = 't') =>
+    `((${v}) => int(${formula} d${v}))|_(${point})`;
+  const seriesAt = (point: string) =>
+    `((t) => Series(|t|, t, 0, 3))|_(${point})`;
+
+  test('the witness', () => {
+    expect(
+      printed(`function f(x, t) { integrate(x, t) }
+print(f(q(t), 5))
+function g(c) { let t = c; let L = map(j => integrate(j*q(t), t), 1..3); t = 9; L[2] }
+print(g(5))`)
+    ).toEqual([at('q(t)', '5'), `2${at('q(t)', '5')}`]);
+  });
+
+  test('the witness with a closed form, and with an endless list', () => {
+    expect(
+      printed(`function f(x, t) { integrate(x, t) }
+print(f(t^2, 5))
+function g(c) { let t = c; let L = map(j => integrate(j*q(t), t), 1..oo); t = 9; L[2] }
+print(g(5))`)
+    ).toEqual(['125/3', `2${at('q(t)', '5')}`]);
+  });
+
+  test('the witness with a series that is the operand of a derivative', () => {
+    const value =
+      '((u) => D(((t) => Series(t^2 * u^2, t, 0, 3))|_(5), u))|_(2)';
+    expect(
+      printed(`function f(t, u) { D(series(t^2*u^2, t, 0, 3), u) }
+print(f(5, 2))
+function h(t, u) { x => D(series(x, t, 0, 3), u) }
+print(h(5, 2)(t^2*u^2))`)
+    ).toEqual([value, value]);
+  });
+
+  test('the witness with an element of a list', () => {
+    expect(
+      printed(`function f(r) { let i = 2; integrate([1, r^2][i], r) }
+print(f(7))`)
+    ).toEqual(['343/3']);
+  });
+
+  test.each([
+    ['integrate(q(t), t)', at('q(t)', '5')],
+    ['2*integrate(q(t), t) + t', `2${at('q(t)', '5')} + 5`],
+    ['integrate(q(t) + t, t)', `${at('q(t)', '5')} + 25/2`],
+    ['series(abs(t), t, 0, 3)', seriesAt('5')],
+    ['do { let y = integrate(q(t), t); t = 9; y }', at('q(t)', '5')],
+    ['do { t = 9; integrate(q(t), t) }', at('q(t)', '9')],
+    ['integrate(integrate(q(t), t), t)', at('int(q(t) dt)', '5')],
+    ['D(integrate(q(t), t)*t, t)', `${at('q(t)', '5')} + 5q(5)`],
+    ['sum(integrate(q(t)*k, t), (k, 1, 3))', `6${at('q(t)', '5')}`],
+  ])('a parameter: %s', (body, value) => {
+    expect(
+      printed(`function f(t) { ${body} }
+print(f(5))`)
+    ).toEqual([value]);
+  });
+
+  test('two calls do not cancel', () => {
+    expect(
+      printed(`function f(t) { integrate(q(t), t) }
+print(f(3) - f(2))
+print(f(s))
+print(f(t))`)
+    ).toEqual([
+      `-${at('q(t)', '2')} + ${at('q(t)', '3')}`,
+      at('q(t)', 's'),
+      'int(q(t) dt)',
+    ]);
+  });
+
+  test('two variables', () => {
+    expect(
+      printed(`function f(t, s) { integrate(integrate(q(t*s), t), s) }
+print(f(5, 6))
+function g(t, s) { integrate(q(t, s), t, s) }
+print(g(5, 6))`)
+    ).toEqual([
+      at(at('q(s * t)', '5'), '6', 's'),
+      at(at('q(t, s)', '6', 's'), '5'),
+    ]);
+  });
+
+  test('an index', () => {
+    expect(
+      printed(`print([integrate(q(t), t) for t in 1..2][2])
+print(map(t => integrate(q(t), t), 1..2)[2])
+print(sum(integrate(q(t), t), (t, 1, 2)))
+function f(n) { [integrate(q(t)*n, t) for t in 1..n] }
+print(f(2)[1])
+print([D(abs(q(t)), t) for t in 1..2])
+function g() { let r = 0; for t in 1..2 { r = r + integrate(q(t), t) }; r }
+print(g())`)
+    ).toEqual([
+      at('q(t)', '2'),
+      at('q(t)', '2'),
+      `${at('q(t)', '1')} + ${at('q(t)', '2')}`,
+      `2${at('q(t)', '1')}`,
+      '[((t) => D(|q(t)|, t))|_(1),((t) => D(|q(t)|, t))|_(2)]',
+      `${at('q(t)', '1')} + ${at('q(t)', '2')}`,
+    ]);
+  });
+
+  test('a variable of the program is a symbol, as in a closed form', () => {
+    expect(
+      printed(`let t = 4
+print(integrate(t, t))
+print(integrate(q(t), t))
+let r = integrate(q(t), t)
+t = 5
+print(r)`)
+    ).toEqual(['1/2 * t^2', 'int(q(t) dt)', at('q(t)', '4')]);
+  });
+
+  // The `t` of a node of the caller is not the parameter `t` of the function
+  // that receives the node.
+  test('a node of the caller is not taken at the parameter', () => {
+    expect(
+      printed(`function f(t, y) { y }
+print(f(5, integrate(q(t), t)))
+print(f(5, series(abs(t), t, 0, 3)))
+print(f(5, D(abs(q(t)), t)))
+function g(t, y) { let u = y; u + t }
+print(g(5, integrate(q(t), t)))
+print(g(5, series(abs(t), t, 0, 3)))
+print(g(5, D(abs(q(t)), t)))
+function h(t, y) { y - integrate(q(t), t) }
+print(h(5, integrate(q(t), t)))
+function k(t, y) { if t == 0 { y } else { k(t - 1, integrate(q(t), t)) } }
+print(k(1, 0))
+function m() { integrate(q(t), t) }
+function n(t) { m() }
+print(n(5))`)
+    ).toEqual([
+      'int(q(t) dt)',
+      'Series(|t|, t, 0, 3)',
+      'D(|q(t)|, t)',
+      'int(q(t) dt) + 5',
+      'Series(|t|, t, 0, 3) + 5',
+      'D(|q(t)|, t) + 5',
+      `int(q(t) dt) - ${at('q(t)', '5')}`,
+      at('q(t)', '1'),
+      'int(q(t) dt)',
+    ]);
+  });
+
+  // The other variable of the series is not the parameter of the function.
+  test('an operator inside a series in another variable', () => {
+    expect(
+      printed(`function f(t) { series(integrate(q(t*u), t), u, 0, 3) }
+print(f(5))
+function g(t) { series(sin(u)*integrate(q(t), t), u, 0, 3) }
+print(g(5))
+function h(t, u) { series(integrate(q(t*u), t), u, 0, 3) }
+print(h(5, 2))`)
+    ).toMatchInlineSnapshot(`
+      [
+        "Series(((t) => int(q(t * u) dt))|_(5), u, 0, 3)",
+        "u * ((t) => int(q(t) dt))|_(5) - 1/6 * ((t) => int(q(t) dt))|_(5) * u^3 + BigO(u^5)",
+        "((u) => Series(((t) => int(q(t * u) dt))|_(5), u, 0, 3))|_(2)",
+      ]
+    `);
+  });
+
+  test('the derivative of a stored operator at a point', () => {
+    expect(
+      printed(`function f(t) { let y = integrate(q(t), t); D(y, u) }
+print(f(5))
+function g(t, u) { let y = integrate(q(t), t); D(y, u) }
+print(g(5, 6))
+function h(t) { D(abs(q(t)), t) }
+let a = h(5)
+print(D(a, u))
+let b = h(s)
+print(D(b, s))`)
+    ).toEqual(['0', '0', '0', 'D(((t) => D(|q(t)|, t))|_(s), s)']);
+  });
+
+  test('the variable of a function with a bind parameter', () => {
+    expect(
+      printed(`function f(hold e, bind v) { integrate(e, v) }
+function g(hold e, bind v) { series(e, v, 0, 2) }
+function k(t) { f(q(t), t) }
+print(k(5))
+print(k(5) - k(4))
+function m(t) { g(abs(t), t) }
+print(m(5))
+function n(t, y) { f(q(t), t) - y }
+print(n(5, integrate(q(t), t)))
+let l = [f(q(t), t) for t in 1..2]
+print(l[2])
+function r() { let t = 3; f(q(t), t) }
+print(r())
+print(f(q(t), t))`)
+    ).toEqual([
+      at('q(t)', '5'),
+      `-${at('q(t)', '4')} + ${at('q(t)', '5')}`,
+      '((t) => Series(|t|, t, 0, 2))|_(5)',
+      `-int(q(t) dt) + ${at('q(t)', '5')}`,
+      at('q(t)', '2'),
+      at('q(t)', '3'),
+      'int(q(t) dt)',
+    ]);
+  });
+
+  test('a list gives a point for each element', () => {
+    expect(
+      printed(`function f(t) { integrate(q(t) + t, t) }
+print(f([1, 2]))
+print(f(1..2))
+print(f([1, 2])[1])
+function g(t) { series(abs(t), t, 0, 3) }
+print(g([1, 2]))
+function h(t) { D(abs(q(t)) + t^2, t) }
+print(h([1, 2]))
+function k(t, p) { integrate(q(t) + p*t, t) }
+print(k([1, 2], [10, 20]))
+function m(c) { let t = c; integrate(q(t) + t, t) }
+print(m([1, 2]))
+function n(t) { integrate([q(t), t], t) }
+print(n([1, 2]))
+function o(t) { let i = 2; integrate(q(t) + [1, 2][i]*t, t) }
+print(o([1, 2]))`)
+    ).toEqual([
+      `[${at('q(t)', '1')} + 1/2,${at('q(t)', '2')} + 2]`,
+      `[${at('q(t)', '1')} + 1/2,${at('q(t)', '2')} + 2]`,
+      `${at('q(t)', '1')} + 1/2`,
+      '[((t) => Series(|t|, t, 0, 3))|_(1),((t) => Series(|t|, t, 0, 3))|_(2)]',
+      '[((t) => D(|q(t)|, t))|_(1) + 2,((t) => D(|q(t)|, t))|_(2) + 4]',
+      `[${at('q(t)', '1')} + 5,${at('q(t)', '2')} + 40]`,
+      `[${at('q(t)', '1')} + 1/2,${at('q(t)', '2')} + 2]`,
+      `[${at('q(t)', '[1,2]')},[1/2,2]]`,
+      `[${at('q(t)', '1')} + 1,${at('q(t)', '2')} + 4]`,
+    ]);
+  });
+
+  test('the list of the variable is paired with the list of a bound', () => {
+    expect(
+      printed(`function f(t, b) { D(integrate(t^2*s, (s, 0, b)), t) }
+print(f([1, 2], [3, 4]))
+function g(t, b) { D(integrate(t^2*s, (s, 0, b)) + t^2, t) }
+print(g([1, 2], [3, 4]))
+function h(t, b) { D(integrate(t^2*s, (s, b, 10)), t) }
+print(h([1, 2], [3, 4]))
+function k(t, b) { let z = t; let r = D(integrate(t^3*s, (s, 0, b)), t); r + z }
+print(k([1, 2], [3, 4]))
+function m(t, b) { D(t^2*limit(s, s, b), t) }
+print(m([1, 2], [3, 4]))`)
+    ).toEqual(['[9,32]', '[11,36]', '[91,168]', '[29/2,98]', '[6,16]']);
+  });
+});

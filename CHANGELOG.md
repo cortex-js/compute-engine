@@ -165,6 +165,20 @@
 
 ### Resolved Issues
 
+- **An integral with no closed form that a function computes keeps the value of
+  its variable** (CE-4991), and so does a series. With
+  `function f(t) { integrate(q(t), t) }`, where `q` is not defined, `f(5)` was
+  `int(q(t) dt)` and is now `((t) => int(q(t) dt))|_(5)`; `f(3) - f(2)` was 0. The
+  same applies to a local variable and to the index of a list or a sum. After
+  `function g(r) { let i = 2; integrate([1, r^2][i], r) }`, `g(7)` was `1/3 * r^3`
+  and is now `343/3`. A derivative with no closed form that is an argument of a
+  function is no longer taken at a parameter with the name of its variable: with
+  `function h(t, y) { y }`, `h(5, D(abs(q(t)), t))` is `D(|q(t)|, t)`.
+  For a list, each element of the result has its own point: `f([1, 2])[1]` is
+  `f(1)`. The derivative of a stored integral at a point is 0: after
+  `function k(t) { let y = integrate(q(t), t); D(y, t) }`, `k(5)` was `q(5)` and is
+  now `0`, as for an integral with a closed form.
+
 - **A sum, a product or a quantifier over a set written with a condition reads the
   elements of the set** (CE-5081). It read the two parts of the notation as two
   elements. `\sum_{k\in\{x^2\mid x\in\{1,2,3\}\}} 1` was `2` and is now `3`, and the

@@ -1953,6 +1953,24 @@ is written (`atPoint()`, `function-utils.ts`), so it reads the parameters and th
 locals around the node, and the formula that `x` receives later is read in the `t`
 of the literal. The end of a call does the same with a parameter.
 
+A node that has no closed form is taken at the value of its variable when it is
+evaluated, where a closed form gets that value (`calculusNodesAtValues()`,
+`function-utils.ts`): with `f(t) = integrate(q(t), t)`, `f(5)` is
+`EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The end of the call would be too late: with
+`f(t, y) = y - integrate(q(t), t)`, `f(5, integrate(q(t), t))` would be 0, because
+the integral of the caller has the same spelling. The variable is a parameter, an
+index or a local of a block in the scope where the node is written, so the node
+that the caller gives for `y` is not taken at 5. A variable of the program stays a
+symbol, as it does in a closed form.
+
+When the variable holds a list, the value is the list of the values at each element,
+paired with the elements of the other lists that the formula reads
+(`openValueForEachElement()`, `library/calculus.ts`). A formula that writes a list
+keeps the whole list as its point. In a function with a `bind`
+parameter, the variable is the one of the call, and the end of the call takes the
+node at the value that this variable has for the caller (`leavingBindScope()`,
+`multi-clause.ts`).
+
 ## Temporary names
 
 `ce.temporaryName(hint, ...avoid)` returns `<hint>_tmp<n>`, with `n` the

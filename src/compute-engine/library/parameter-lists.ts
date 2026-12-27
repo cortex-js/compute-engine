@@ -273,6 +273,14 @@ export function readsParameterList(
   return visit(formula, NO_NAMES, false) && reads;
 }
 
+/** True when the value of `e` is a list or a tuple that `e` writes. The list in
+ * `[1, 2][i]` is not such a list: `At` reads it whole. */
+export function writesList(e: Expression): boolean {
+  if (!isFunction(e)) return false;
+  if (e.operator === 'List' || e.operator === 'Tuple') return true;
+  return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op));
+}
+
 /** The elements of `e`, a written list of values or another written collection
  * that has no free name, such as `Range(1, 3)`. */
 function writtenElements(e: Expression): ReadonlyArray<Expression> | undefined {
@@ -526,10 +534,15 @@ function pointsOf(e: Expression & FunctionInterface): readonly Expression[] {
  * written list holds a variable of a nested operator: `[t, 2t]` is the value of
  * the formula at one point, not a list of coefficients, and the limit of it at a
  * list of points is a matrix.
+ *
+ * `listVariables` are the variables of `call` that hold a list in the running
+ * call: the formula reads that list too. With `t` and `b` at `[1, 2]` and `[3, 4]`,
+ * `D(∫₀ᵇ t²·s ds, t)` is `[9, 32]`.
  */
 export function nestedListLength(
   ce: ComputeEngine,
-  call: Expression & FunctionInterface
+  call: Expression & FunctionInterface,
+  listVariables: ReadonlySet<string> = NO_NAMES
 ): number | undefined {
   if (!call.op1.has(['Limit', 'Series', 'Integrate'])) return undefined;
   let count: number | undefined;
@@ -544,7 +557,10 @@ export function nestedListLength(
     maps: boolean
   ): boolean => {
     if (isSymbol(e)) {
-      if (shadowed.has(e.symbol)) return true;
+      if (shadowed.has(e.symbol)) {
+        if (!atPoint && listVariables.has(e.symbol)) reads = true;
+        return true;
+      }
       const value = parameterValue(ce, e);
       const elements =
         value === undefined ? globalListElements(ce, e) : listElements(value);
