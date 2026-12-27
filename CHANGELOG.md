@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **A `for` loop stops with `unresolved-loop-domain`** when the
+  interpreter cannot compute its collection. An empty collection still
+  runs zero iterations. A sequential loop keeps the effects of iterations
+  completed before a failure (CE-5087).
+
 - **`evaluateAt` uses the same point across notebook cells.** After
   `let n = 7`, evaluating `n^2 + 1` at 3 now gives 10 in the next
   cell too. Unknown names still take precedence over assigned names.

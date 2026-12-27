@@ -7545,6 +7545,9 @@ export function describeError(error: MathJsonExpression): string {
 
   let detail: string;
   switch (code) {
+    case 'unresolved-loop-domain':
+      detail = 'cannot compute the collection of the `for` loop';
+      break;
     case 'expected-function':
       // Payload: [name, type]. With a site, the site quote names the symbol,
       // so the detail carries only the TYPE -- "expected a function, got

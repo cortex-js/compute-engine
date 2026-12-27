@@ -1681,6 +1681,12 @@ check ("expected `collection`, got `number`"): write `for i in 1..n`. A
 domain whose type does not show it (a variable of type `any` that holds `5`)
 ends the loop with the same error at run time, reported as a runtime error.
 
+An empty collection runs the body zero times. If the interpreter cannot
+compute the collection, the loop stops with `unresolved-loop-domain`.
+For example, `for i in 1..n { print(i) }` needs a value for `n`. If a
+lazy collection fails partway through a loop, the effects of earlier
+iterations remain. A `break` before the failure ends the loop normally.
+
 The loop variable is a binding of the loop. An assignment to it in the body
 changes it for the rest of that iteration only: the next iteration binds it
 to the next element. Such an assignment does not write a variable outside
