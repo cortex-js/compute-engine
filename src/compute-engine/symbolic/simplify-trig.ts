@@ -5,6 +5,7 @@ import type {
 } from '../global-types.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
+import { isCollectionShaped, keepsCollections } from '../collection-utils.js';
 import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
 import {
   crossCompositionValue,
@@ -29,6 +30,11 @@ import { isLibraryConstant } from '../library-shadowing.js';
  * - Product-to-sum identities
  * - Pythagorean identities
  * - Inverse trig with infinity
+ *
+ * A rule that removes the argument of a function, such as
+ * `sin²(x) + cos²(x) -> 1`, does not apply when the argument is a list and the
+ * result does not keep it (`keepsCollections()`): the value of the expression
+ * is a list.
  *
  * IMPORTANT: Do not call .simplify() on results to avoid infinite recursion.
  */
@@ -741,7 +747,11 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
         const argA = a.op1;
         const argB = b.op1;
         // Not for an argument that draws: two independent values.
-        if (argA?.isSame(argB) && isMergeable(argA)) {
+        if (
+          argA?.isSame(argB) &&
+          isMergeable(argA) &&
+          !isCollectionShaped(argA)
+        ) {
           return { value: ce.One, because: 'tan(x)*cot(x) -> 1' };
         }
       }
@@ -751,7 +761,11 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
         const argA = a.op1;
         const argB = b.op1;
         // Not for an argument that draws: two independent values.
-        if (argA?.isSame(argB) && isMergeable(argA)) {
+        if (
+          argA?.isSame(argB) &&
+          isMergeable(argA) &&
+          !isCollectionShaped(argA)
+        ) {
           return { value: ce.One, because: 'cot(x)*tan(x) -> 1' };
         }
       }
@@ -865,7 +879,8 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
         // Two arguments that draw (`Random()`) are two independent values:
         // `sin²(Random()) + cos²(Random())` is not `1`.
         if (!isMergeable(ti.arg)) continue;
-        return combinePair(i, j, ce.One, 'sin²(x) + cos²(x) -> 1');
+        const step = combinePair(i, j, ce.One, 'sin²(x) + cos²(x) -> 1');
+        if (keepsCollections(step.value, x)) return step;
       }
     }
 
@@ -908,7 +923,8 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
           !isMergeable(ti.coeff)
         )
           continue;
-        return combinePair(i, j, ti.coeff, 'a*sin²(x) + a*cos²(x) -> a');
+        const step = combinePair(i, j, ti.coeff, 'a*sin²(x) + a*cos²(x) -> a');
+        if (keepsCollections(step.value, x)) return step;
       }
     }
 
@@ -985,8 +1001,9 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
               isMergeable(vi.arg) &&
               isMergeable(vi.rest)
           );
-          if (match)
-            return combinePair(i, j, vi.rest, 'g*sin²(x) + g*cos²(x) -> g');
+          if (!match) continue;
+          const step = combinePair(i, j, vi.rest, 'g*sin²(x) + g*cos²(x) -> g');
+          if (keepsCollections(step.value, x)) return step;
         }
       }
     }
@@ -1242,7 +1259,8 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
             (aBase.operator === 'Cos' && bBase.operator === 'Sin')) &&
           aBase.op1?.isSame(bBase.op1) &&
           // Not for an argument that draws: two independent values.
-          isMergeable(aBase.op1)
+          isMergeable(aBase.op1) &&
+          !isCollectionShaped(aBase.op1)
         ) {
           return { value: ce.NegativeOne, because: '-sin²(x) - cos²(x) -> -1' };
         }

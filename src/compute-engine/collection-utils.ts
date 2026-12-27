@@ -15,6 +15,7 @@ import {
   broadcastShapedResultType,
   cellTypeMayCarryDimensions,
   collectionElementType,
+  functionResult,
   typeElementCount,
   resolveTypeForCompilation as resolveType,
   resolveTypeAlias,
@@ -5216,6 +5217,42 @@ export function isCollectionShaped(x: Expression): boolean {
  */
 export function isUnresolvedList(x: Expression): boolean {
   return isCollectionShaped(x) && isUnresolvedCollectionOperand(x);
+}
+
+/**
+ * True when a simplification rule can replace `original` by `result`, as far
+ * as the lists of `original` are concerned. The value of an element-wise
+ * expression has one element for each element of the lists it is computed
+ * from, so the result must be computed from the same lists: `cos(L)` can
+ * replace `cos(L)³ + cos(L)·sin(L)²`, and the number 1 cannot replace
+ * `sin(L)² + cos(L)²`, whose value is a list of ones.
+ *
+ * As for `isUnresolvedList()`, a type that only may hold a collection does not
+ * count: `sin(f(x))² + cos(f(x))²` with `f` undeclared is 1.
+ */
+export function keepsCollections(
+  result: Expression,
+  original: Expression
+): boolean {
+  if (!isCollectionShaped(original)) return true;
+  const kept = elementSources(result);
+  return elementSources(original).every((x) => kept.some((y) => y.isSame(x)));
+}
+
+/** The collections that the elements of `x` are computed from: `L` for
+ * `2sin(L) + 1`, and `Rest(L)` for `Rest(L) + Length(L)`. The operands of an
+ * operator that is not element-wise are not searched, because its value does
+ * not have one element for each element of them. Neither are those of an
+ * operator that gives a list for each element: `PrimeFactors(L)` is a list of
+ * lists. */
+function elementSources(x: Expression): Expression[] {
+  if (!isCollectionShaped(x)) return [];
+  const def = x.operatorDefinition;
+  if (!isFunction(x) || def?._mapsEveryOperand !== true) return [x];
+  const cell = functionResult(def.signature.type);
+  if (cell !== undefined && isSubtype(cell, COLLECTION_SHAPE_TYPE)) return [x];
+  const sources = x.ops.flatMap(elementSources);
+  return sources.length > 0 ? sources : [x];
 }
 
 /**

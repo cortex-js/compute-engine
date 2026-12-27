@@ -1,6 +1,7 @@
 import type { Expression, RuleStep } from '../global-types.js';
 import { isFunction } from '../boxed-expression/type-guards.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { keepsCollections } from '../collection-utils.js';
 import {
   imaginaryArgumentValue,
   inverseCompositionValue,
@@ -100,10 +101,11 @@ export function simplifyHyperbolic(x: Expression): RuleStep | undefined {
           : undefined;
         if (!sinh || !sinh.isSame(cosh)) continue;
         const rest = x.ops.filter((_, k) => k !== i && k !== j);
-        return {
-          value: rest.length === 0 ? ce.One : ce._fn('Add', [ce.One, ...rest]),
-          because: 'cosh²(x) - sinh²(x) -> 1',
-        };
+        const value =
+          rest.length === 0 ? ce.One : ce._fn('Add', [ce.One, ...rest]);
+        // Not for a list, whose value is a list of ones.
+        if (!keepsCollections(value, x)) continue;
+        return { value, because: 'cosh²(x) - sinh²(x) -> 1' };
       }
     }
   }

@@ -211,7 +211,11 @@ wide undefined region: `y + 0·f(t)` is `y` for every `t`. A host that needs the
 An operand that is a collection by its type is not a scalar: `0·L`, `0/L` and
 `L − L` with `L: list<real>` are lists of zeros of the length of `L`, and
 `0·L + 1` is a list of ones. They stay as a product or a quotient until `L` has
-a value. A type that only may hold a collection still folds to `0`:
+a value. In the same way, an identity that removes its operand does not apply
+to a collection: `sin(L)² + cos(L)²`, `tan(L)·cot(L)`, `C(L, 0)` and
+`ln(2L) − ln(L)` stay, and `cos(L)³ + cos(L)·sin(L)²` is `cos(L)`, because that
+result keeps `L` (`keepsCollections()` in `collection-utils.ts`).
+A type that only may hold a collection still folds to `0`:
 `sin(f(x)) − sin(f(x))` with `f` undeclared is `0`, and so is `0·S` with `S`
 declared `list<real> | real`.
 

@@ -179,6 +179,21 @@
   fractions, as in `let q = xs / 3 + (1..110)`, can still print another part of the
   list. To print every number in both, write `print(listFrom(q))`.
 
+- **`simplify()` keeps the list when an identity removes a list operand**
+  (CE-5073). With `v` equal to `[1, 2, 3]`, or declared `list<number>` with no
+  value, `sin(v)^2 + cos(v)^2` simplified to the number `1`; it now stays as
+  written, and its value is `[1, 1, 1]`. The same applies to
+  `cosh(v)^2 - sinh(v)^2`, `tan(v) * cot(v)`, `Binomial(v, 0)`,
+  `Binomial(v, v)`, `log(v, v)` and `ln(2v) - ln(v)`, and to the option
+  `strategy: 'fu'`. An identity whose result keeps the list still applies:
+  `1 - sin(v)^2` is `cos(v)^2`.
+
+- **`simplify({ strategy: 'fu' })` keeps a symbolic factor of `sin(x)^2` and
+  `cos(x)^2`** (CE-5073). `z * sin(x)^2 + z * cos(x)^2` gave `1` and now gives
+  `z`; `2p * sin(x)^2 + 2q * cos(x)^2` gave `2` and now stays as written. An exact
+  coefficient stays exact: `sin(x)^2 / 3 + cos(x)^2 / 3` gave `0.3333333333333333`
+  and now gives `1/3`.
+
 - **A structured compiled program prints arithmetic on a long table or a long list
   of points as the interpreter does, when a function has a parameter with no type**
   (CE-4855). With `rows` a list of 110 rows and `function c(v) { v * 2 }`,
