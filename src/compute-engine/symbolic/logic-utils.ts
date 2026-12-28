@@ -115,7 +115,8 @@ function flattenSame(
   if (!args.some((x) => x.operator === operator)) return args;
   const result: Expression[] = [];
   for (const x of args) {
-    if (x.operator === operator && isFunction(x))
+    // A function of the user with this name is another operator.
+    if (isFunction(x) && isLibraryOperator(x, operator))
       result.push(...flattenSame(x.ops, operator));
     else result.push(x);
   }
@@ -490,78 +491,37 @@ export function evaluateXor(
   return ce._fn('Xor', oddTrue ? [ce.True, ...reduced] : reduced);
 }
 
+/** `Nand` is the negation of `And`. */
 export function evaluateNand(
   args: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine }
 ): Expression | undefined {
-  // N-ary NAND is the negation of AND
-  // NAND(a, b, c, ...) = NOT(AND(a, b, c, ...))
-  if (args.length === 0) return ce.False; // NOT(True) = False
-  args = absentAsFalse(args, ce);
-
-  // If any argument is False, AND is False, so NAND is True
-  for (const arg of args) {
-    if (sym(arg) === 'False') return ce.True;
-  }
-
-  // Check if all are True
-  let allTrue = true;
-  for (const arg of args) {
-    if (sym(arg) !== 'True') {
-      allTrue = false;
-      break;
-    }
-  }
-
-  if (allTrue) return ce.False; // NOT(True) = False
-
-  // `True` operands and repeated operands do not change a conjunction: when
-  // one distinct operand is left, `Nand(True, A)` and `Nand(A, A)` are `¬A`.
-  const distinct: Expression[] = [];
-  for (const arg of args) {
-    if (sym(arg) === 'True') continue;
-    if (!distinct.some((x) => x.isSame(arg))) distinct.push(arg);
-  }
-  if (distinct.length === 1) return ce.function('Not', [distinct[0]]);
-
-  return undefined;
+  if (args.length === 0) return ce.False;
+  return negatedConnective('And', args, evaluateAnd(args, { engine: ce }));
 }
 
+/** `Nor` is the negation of `Or`. */
 export function evaluateNor(
   args: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine }
 ): Expression | undefined {
-  // N-ary NOR is the negation of OR
-  // NOR(a, b, c, ...) = NOT(OR(a, b, c, ...))
-  if (args.length === 0) return ce.True; // NOT(False) = True
-  args = absentAsFalse(args, ce);
+  if (args.length === 0) return ce.True;
+  return negatedConnective('Or', args, evaluateOr(args, { engine: ce }));
+}
 
-  // If any argument is True, OR is True, so NOR is False
-  for (const arg of args) {
-    if (sym(arg) === 'True') return ce.False;
-  }
-
-  // Check if all are False
-  let allFalse = true;
-  for (const arg of args) {
-    if (sym(arg) !== 'False') {
-      allFalse = false;
-      break;
-    }
-  }
-
-  if (allFalse) return ce.True; // NOT(False) = True
-
-  // `False` operands and repeated operands do not change a disjunction: when
-  // one distinct operand is left, `Nor(False, A)` and `Nor(A, A)` are `¬A`.
-  const distinct: Expression[] = [];
-  for (const arg of args) {
-    if (sym(arg) === 'False') continue;
-    if (!distinct.some((x) => x.isSame(arg))) distinct.push(arg);
-  }
-  if (distinct.length === 1) return ce.function('Not', [distinct[0]]);
-
-  return undefined;
+/** The negation of `value`, the value of the connective `name` of `args`, or
+ * `undefined` when `value` is still that connective: `Nand(a, b)` is kept. */
+function negatedConnective(
+  name: 'And' | 'Or',
+  args: ReadonlyArray<Expression>,
+  value: Expression | undefined
+): Expression | undefined {
+  if (value === undefined) return undefined;
+  const ce = value.engine;
+  if (sym(value) === 'True') return ce.False;
+  if (sym(value) === 'False') return ce.True;
+  if (args.length > 1 && isLibraryOperator(value, name)) return undefined;
+  return ce.function('Not', [value]);
 }
 
 /**

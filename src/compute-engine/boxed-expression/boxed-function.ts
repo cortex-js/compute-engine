@@ -11774,7 +11774,13 @@ export class BoxedFunction
     const numericApproximation = options?.numericApproximation ?? false;
     const liftError = this._liftedOperandError(bops);
     if (liftError !== undefined) return { result: liftError, evaluate: false };
-    if (comparesWithNothing(def, bops))
+    // The values can show that `==` compares two whole lists where the operands
+    // as written do not: `X + 1 == Y`, with `X` a parameter with no type.
+    if (
+      comparesWithNothing(def, bops) ||
+      (def.broadcastExemptions.includes('whole-collection-compare') &&
+        skipBroadcastForVectorOps(def, false, bops))
+    )
       return { result: this._withSameBinding(bops), evaluate: true };
     // A comparison lists an operand with an effect, as its handler does for two
     // collections. The cells are read by position, and each such read of a

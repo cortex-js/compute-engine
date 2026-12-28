@@ -57,6 +57,23 @@
   a replacement no longer captures a name in the matched expression. Structural
   library rules retain their binding behavior (CE-5257).
 
+- **A condition has the value that it has outside of the `if`.** An undecided
+  condition keeps only the operands that are not decided: `if 1 < 2 && x < 2 …`
+  is now `If(x < 2, …)`, and was `If(True && x < 2, …)`. The error of an operand
+  of a condition names each operator around it, and the right condition of a
+  `Which` (CE-4323). Conditions are faster. A function that calls itself in its
+  condition, as in `if n > 0 && f(n-1) > 0 …`, reaches the recursion limit after
+  fewer calls (199 where it was 255, in one measurement).
+
+- **The value of an operand of `&&` and `||` settles whether the result is a
+  list**, as in a condition. With `v = [3]`, `v == [1, 2] && g()` no longer
+  calls `g()`. With `h(k) = k > 1` and `v` a parameter with no type that holds
+  `[1, 2, 3]`, `h(v) && 1 > 2` is `[False, False, False]`, and was `False`.
+
+- **`==` and `!=` compare two whole lists also when one is computed from a
+  parameter with no type.** With `f(X, Y) = (X + 1 == Y)`, `f([1, 2], [2, 9])`
+  was `[True, False]` and is now `False`, as with `X: list<number>`.
+
 - **`print` shows the first 100 elements of each list**, followed by `...` if
   more follow. Ranges, lazy views and lists made with `listFrom` now print
   alike, including ranges inside other lists. Short views used to lose their
