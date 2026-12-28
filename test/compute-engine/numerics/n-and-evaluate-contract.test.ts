@@ -1,7 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
-import { parseEpsil } from '../../../src/epsil';
+import { executeEpsil, parseEpsil } from '../../../src/epsil';
 import { resolveLibraryNames } from '../../../src/epsil/resolve-library-names';
 import {
   exampleSource,
@@ -339,6 +339,43 @@ describe('N(x) computes numerically', () => {
     expect(v.isExact).toBe(false);
     expect(v.re).toBeGreaterThanOrEqual(0);
     expect(v.re).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('N(x) of a comprehension over a parameter has a value', () => {
+  const ROWS = '[(1, 1/3), (2, 1/7), (1, 1/2)]';
+  const CASES: [name: string, body: string, value: string][] = [
+    [
+      'the sum of each group',
+      '[sum([t[2] for t in m if t[1] == r]) for r in 1..2]',
+      '[5/6,1/7]',
+    ],
+    [
+      'a matrix of sums',
+      '[[sum([t[2] for t in m if t[1] == r and r == c]) for c in 1..2] for r in 1..2]',
+      '[[5/6,0],[0,1/7]]',
+    ],
+    [
+      'the numerator of each sum: its function reads the exact elements',
+      '[numerator(sum([t[2] for t in m if t[1] == r])) for r in 1..2]',
+      '[5,1]',
+    ],
+  ];
+  const make = (body: string) => () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, `function f(m) { ${body} }\nlet rows = ${ROWS}`);
+    return ce;
+  };
+
+  test.each(CASES)('%s', async (_name, body, value) => {
+    const call: Json = ['f', 'rows'];
+    expect(make(body)().box(call).evaluate().toString()).toBe(value);
+    const rounded = make(body)().box(call).evaluate().N().toString();
+    for (const routes of [NUMERIC_ROUTES, ROUNDED_ROUTES])
+      for (const [name, text] of Object.entries(
+        await byRoute(routes, make(body), call)
+      ))
+        expect([name, text]).toEqual([name, rounded]);
   });
 });
 

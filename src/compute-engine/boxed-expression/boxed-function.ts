@@ -278,6 +278,7 @@ import {
   approximatedElements,
   givesExactElements,
   hasCallback,
+  withoutRounding,
   lazyMapNumericApproximation,
   zip,
   zipBroadcast,
@@ -27872,14 +27873,19 @@ function needsNumericSourceValue(
 }
 
 /** The value of `source`, a collection operand that the lazy operator `expr`
- * holds, evaluated with `heldSourceOptions()`. */
+ * holds, evaluated with `heldSourceOptions()`.
+ *
+ * The value of a selection under a numeric request is a map that rounds its
+ * elements (`approximatedElements()`). `expr` reads the selection itself: its
+ * function needs the exact elements, and the evaluation of `expr` over the map
+ * would evaluate the selection, get a new map, and not end. */
 function heldSourceValue(
   expr: Expression,
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const request = heldSourceOptions(expr, source, options);
-  const value = source.evaluate(request);
+  const value = withoutRounding(source.evaluate(request));
   return needsNumericSourceValue(value, request, options)
     ? value.evaluate(operandOptions(options))
     : value;
@@ -27897,7 +27903,7 @@ async function heldSourceValueAsync(
   const request = ce.withEvaluationContext(options, () =>
     heldSourceOptions(expr, source, options)
   );
-  const value = await source.evaluateAsync(request);
+  const value = withoutRounding(await source.evaluateAsync(request));
   return ce.withEvaluationContext(options, () =>
     needsNumericSourceValue(value, request, options)
   )

@@ -7101,6 +7101,12 @@ export function onlyRoundsElements(xs: Expression): boolean {
   return ROUNDING_MAPS.has(xs);
 }
 
+/** The collection of the exact elements of `xs`: the source of a map that only
+ * rounds them (`onlyRoundsElements()`), and `xs` otherwise. */
+export function withoutRounding(xs: Expression): Expression {
+  return isFunction(xs) && onlyRoundsElements(xs) ? xs.ops[1] : xs;
+}
+
 /**
  * True when each name that the `Map` expression `expr` reads (a symbol, or
  * the function of a call, such as `h` in `Map(j ↦ h(j), xs)` for a

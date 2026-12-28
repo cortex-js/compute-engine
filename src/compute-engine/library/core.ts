@@ -587,7 +587,6 @@ import {
 } from '../../common/type/effects.js';
 import {
   givesExactElements,
-  onlyRoundsElements,
   canEnumerateOperand,
   isEnumerableSource,
   isPointListReading,
@@ -608,6 +607,7 @@ import {
   shapedBroadcastResultType,
   typeCouldBeCollection,
   withApproximatedInferredParams,
+  withoutRounding,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
@@ -17651,7 +17651,7 @@ function lazyInexactElements(
   digits: number | Expression | undefined
 ): Expression {
   // `N` rounds the elements itself, with its own digits.
-  if (isFunction(xs) && onlyRoundsElements(xs)) xs = xs.ops[1];
+  xs = withoutRounding(xs);
   const goal =
     digits === undefined
       ? []
