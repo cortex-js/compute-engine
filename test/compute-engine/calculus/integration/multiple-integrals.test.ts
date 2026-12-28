@@ -152,8 +152,136 @@ describe('INTEGRATE: a nested integral agrees with the multi-limit form', () => 
       ).toBe('+oo');
     }
     // An interval of unknown length: no value can be given.
-    expect(
-      integral('PositiveInfinity', 0, 'a').evaluate().operator
-    ).toBe('Integrate');
+    expect(integral('PositiveInfinity', 0, 'a').evaluate().operator).toBe(
+      'Integrate'
+    );
+  });
+});
+
+describe('INTEGRATE: N() of a divergent integral over several limits', () => {
+  const infinite = (variable: string, from: number): unknown[] => [
+    'Limits',
+    variable,
+    from,
+    'PositiveInfinity',
+  ];
+  const y02 = ['Limits', 'y', 0, 2];
+  const unit = (variable: string) => ['Limits', variable, 0, 1];
+  const integral = (ce: ComputeEngine, body: unknown, ...limits: unknown[]) =>
+    ce.expr(['Integrate', ['Function', body, 'x', 'y'], ...limits] as any);
+
+  // The witness of CE-5308, as written there.
+  test('CE-5308: the integral of y over an unbounded strip', () => {
+    const ce = new ComputeEngine();
+    const e = ce.expr([
+      'Integrate',
+      ['Function', 'y', 'x', 'y'],
+      ['Limits', 'x', 0, 'PositiveInfinity'],
+      ['Limits', 'y', 0, 2],
+    ]);
+    expect(e.N().toString()).toBe('+oo');
+    expect(e.evaluate().toString()).toBe('+oo');
+  });
+
+  test.each<[string, unknown, unknown[][], string]>([
+    ['1', 1, [infinite('x', 0), y02], '+oo'],
+    ['x', 'x', [infinite('x', 0), y02], '+oo'],
+    ['y/x', ['Divide', 'y', 'x'], [infinite('x', 1), y02], '+oo'],
+    ['-y', ['Negate', 'y'], [infinite('x', 0), y02], '-oo'],
+    ['y, infinite range inside', 'y', [y02, infinite('x', 0)], '+oo'],
+    [
+      'y, reversed infinite range',
+      'y',
+      [['Limits', 'x', 'PositiveInfinity', 0], y02],
+      '-oo',
+    ],
+    [
+      'y, reversed finite range',
+      'y',
+      [infinite('x', 0), ['Limits', 'y', 2, 0]],
+      '-oo',
+    ],
+    ['x - 1', ['Subtract', 'x', 1], [infinite('x', 0), y02], '+oo'],
+    [
+      '1, dependent bound',
+      1,
+      [infinite('x', 0), ['Limits', 'y', 0, 'x']],
+      '+oo',
+    ],
+    // The samples of the integrand overflow on the tail.
+    ['y e^x', ['Multiply', 'y', ['Exp', 'x']], [infinite('x', 0), y02], '+oo'],
+    // CE-5411: the sign of the pole at 0 depends on the other variable.
+    ['y/x at a pole', ['Divide', 'y', 'x'], [unit('x'), unit('y')], '+oo'],
+    ['1/x at a pole', ['Divide', 1, 'x'], [unit('x'), unit('y')], '+oo'],
+  ])('CE-5308: %s', (_name, body, limits, expected) => {
+    const e = integral(new ComputeEngine(), body, ...limits);
+    expect(e.N().toString()).toBe(expected);
+  });
+
+  test('CE-5308: an infinite inner range with an overflow', () => {
+    // Each inner integral overflows. A Monte-Carlo estimate at each outer node
+    // took minutes.
+    const e = integral(
+      new ComputeEngine(),
+      ['Multiply', 'y', ['Exp', 'x']],
+      y02,
+      infinite('x', 0)
+    );
+    expect(e.N().toString()).toBe('+oo');
+  });
+
+  test('CE-5308: the integrand reads an assigned coefficient', () => {
+    const ce = new ComputeEngine();
+    ce.assign('b', 3);
+    const e = integral(ce, ['Multiply', 'b', 'y'], infinite('x', 0), y02);
+    expect(e.N().toString()).toBe('+oo');
+    ce.assign('b', -3);
+    expect(e.N().toString()).toBe('-oo');
+  });
+
+  test('CE-5308: an inner integral that is −∞ and +∞ gives no value', () => {
+    const ce = new ComputeEngine();
+    const half = ['Subtract', 'y', ['Rational', 1, 2]];
+    const third = ['Subtract', 'y', ['Rational', 1, 3]];
+    const n = (body: unknown, ...limits: unknown[]) =>
+      integral(ce, body, ...limits)
+        .N()
+        .toString();
+    expect(n(half, y02, infinite('x', 0))).toBe('NaN');
+    expect(n(['Sin', 'y'], ['Limits', 'y', 0, 4], infinite('x', 0))).toBe(
+      'NaN'
+    );
+    expect(n(['Divide', third, 'x'], unit('y'), unit('x'))).toBe('NaN');
+    // In the other order, each inner integral is finite and positive.
+    expect(n(half, infinite('x', 0), y02)).toBe('+oo');
+  });
+
+  test('CE-5308: a rounded bound does not give a sign to an inner 0', () => {
+    // ∫₀^√2 (3y² − 2) dy = 0
+    const body = [
+      'Multiply',
+      ['Exp', 'x'],
+      ['Subtract', ['Multiply', 3, ['Square', 'y']], 2],
+    ];
+    const e = integral(new ComputeEngine(), body, infinite('x', 0), [
+      'Limits',
+      'y',
+      0,
+      ['Sqrt', 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('0');
+    expect(e.N().toString()).toBe('NaN');
+  });
+
+  test('an integral with no infinite value is not given one', () => {
+    const ce = new ComputeEngine();
+    const n = (body: unknown) => {
+      const r = integral(ce, body, infinite('x', 0), y02).N();
+      return r.operator === 'Measurement' ? (r as any).op1.re : r.re;
+    };
+    expect(n(['Multiply', 'y', ['Exp', ['Negate', 'x']]])).toBeCloseTo(2, 8);
+    expect(n(['Subtract', 'y', 1])).toBeCloseTo(0, 8);
+    expect(n(['Multiply', 'x', ['Subtract', 'y', 1]])).toBeNaN();
+    expect(n(['Sin', 'x'])).toBeNaN();
   });
 });

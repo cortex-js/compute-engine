@@ -101,6 +101,15 @@
 
 ### Resolved Issues
 
+- **The numerical value of a divergent integral with several limits is its
+  infinity, not `NaN`**, when one of the ranges is unbounded or the sign of a pole
+  depends on another variable (CE-5308). `N()` of the integral of `y` over
+  `0 < x < +oo`, `0 < y < 2` was `NaN` and is now `+oo`, as under `evaluate()`. So
+  is the integral of `y/x` over the unit square. The integral of `y·e^x`, with the
+  unbounded range of `x` as the inner one, no longer runs for minutes. An integral
+  whose divergence has no closed form is still `NaN`, and so is one whose
+  integrand changes sign on an inner range that diverges.
+
 - **The derivative of a call of a function with a `bind` parameter is the
   derivative of the value of the call** (CE-5305). With
   `function times(e, hold f, bind v) { e * D(f, v) }`, `times(3, k^2*x, k)` is

@@ -75,6 +75,7 @@ import {
   canonicalFunctionLiteralArguments,
   renameBinderCapturingValues,
 } from '../function-utils.js';
+import { tailReachesInfinity } from '../numerics/divergent-tail.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
 import { rationalize } from '../numerics/rationals.js';
 import { throwIfCallerCancellation } from '../../common/interruptible.js';
@@ -208,6 +209,7 @@ import {
 } from './calculus-formulas.js';
 import {
   numericIntegrandParts,
+  exactDivergenceOverLimits,
   exactDivergenceValue,
   withLogSpaceFallback,
   poleVerdictValue,
@@ -4524,6 +4526,56 @@ function nIntegrateMultiple(
   // Whether a level did not converge and kept its quadrature result or fell
   // back to Monte Carlo (see `integrateDim`).
   let unconverged = false;
+  // Whether the integrand had an infinite value, and whether the quadrature of
+  // a level over an infinite range was then not a number (see `integrateDim`).
+  let infiniteSample = false;
+  let overflow = false;
+  // The value of the exact route for a divergence or an overflow with no sign,
+  // on an infinite range (`∫₀^∞ ∫₀² y dy dx`) or at a pole whose sign depends
+  // on another variable (`∫₀¹ ∫₀¹ y/x dy dx`), as for one limit
+  // (`quadratureOverLimit`). `undefined` when it gives none. It gets the values
+  // of the assigned symbols, since it keeps their names (`+∞·b`). A bound is
+  // passed as written, since a rounded bound can hide that an inner integral is
+  // 0 (`∫₀^√2 (3y² − 2) dy`), except when it must not be evaluated again
+  // (`Random()`) or has the name of a variable (see `mkBound`). The sign of the
+  // inner integrals on the tail (`divergentTailSign`) is not used: an inner
+  // integral that is 0 (`∫₀² x·(y − 1) dy`) is a rounding error that grows with
+  // `x`.
+  let exactValue: Expression | undefined | null = null;
+  // The common sign of the inner levels that diverge, `undefined` when none
+  // does. It is `0` when two of them have different signs, or when one is not
+  // known because the integrand of the level changes sign. The integral can
+  // then have no value, while the exact route gives an infinity:
+  // `∫₀² ∫₀^∞ (y − ½) dx dy` is `−∞` for `y < ½` and `+∞` for `y > ½`.
+  let innerSign: 1 | -1 | 0 | undefined;
+  // The direction of the ranges from the second level to each level. A range
+  // whose bound reads an outer variable can change direction with it.
+  const directions: number[] = [];
+  const exactDivergence = (): Expression | undefined => {
+    if (innerSign === 0) return undefined;
+    if (exactValue === null)
+      exactValue = integrand.sawImaginary()
+        ? undefined
+        : exactDivergenceOverLimits(
+            ce,
+            isFunction(fnExpr, 'Function')
+              ? ce.function('Function', [body, ...fnExpr.ops.slice(1)])
+              : body,
+            limits.map((l, d) => {
+              if (!isFunction(l)) return l;
+              const [lower, upper] = [l.op2, l.op3].map((b, i) => {
+                const value = evaluatedBounds?.[d]?.[i];
+                return value !== undefined &&
+                  isNumber(value) &&
+                  (b.has(vars) || !isTransitivelyPure(b))
+                  ? value
+                  : b;
+              });
+              return ce.function('Limits', [ce.symbol(vars[d]), lower, upper]);
+            })
+          );
+    return exactValue;
+  };
   // When the grid scan found a pole (`dependentPoles`), the first pass ends
   // in `NaN` as soon as a level diverges or does not converge, unless the
   // check for a pole at a bound gives a value (see the end of this
@@ -4556,11 +4608,22 @@ function nIntegrateMultiple(
     let innerAbsSum = 0;
     let innerPositive = false;
     let innerNegative = false;
+    // Whether the integrand had an infinite value at the innermost level.
+    let infiniteHere = false;
     const g = (t: number): number => {
       argv[slots[dim]] = t;
       outerVals[dim] = t;
-      if (dim === last)
-        return sampling > 0 ? integrand.uncached(jsf)(...argv) : jsf(...argv);
+      if (dim === last) {
+        const v =
+          sampling > 0 ? integrand.uncached(jsf)(...argv) : jsf(...argv);
+        if (v === Infinity || v === -Infinity) {
+          infiniteSample = true;
+          infiniteHere = true;
+        }
+        if (v > 0) innerPositive = true;
+        if (v < 0) innerNegative = true;
+        return v;
+      }
       const r = integrateDim(dim + 1);
       if (Number.isFinite(r.error) && Number.isFinite(r.estimate)) {
         innerErrSum += r.error;
@@ -4597,6 +4660,15 @@ function nIntegrateMultiple(
     // one it is vacuous (∞ · any inner bound), and would report ±∞ on an
     // otherwise good answer, so such a level propagates nothing extra.
     const span = Math.abs(upper - lower);
+    directions[dim] =
+      dim === 0 ? 1 : directions[dim - 1] * Math.sign(upper - lower);
+    const innerDiverges = () => {
+      if (dim === 0) return;
+      let sign: 1 | -1 | 0 = 0;
+      if (innerPositive !== innerNegative)
+        sign = innerPositive === directions[dim] > 0 ? 1 : -1;
+      innerSign = innerSign === undefined || innerSign === sign ? sign : 0;
+    };
     const inflate = (r: {
       estimate: number;
       error: number;
@@ -4652,9 +4724,30 @@ function nIntegrateMultiple(
     if (gk.divergent) {
       if (gk.oscillates !== true) {
         divergent = true;
+        innerDiverges();
         levelFailed();
       }
       return { estimate: NaN, error: NaN };
+    }
+    // The integrand overflows on an infinite range, as `y·eˣ` does on `x > 0`.
+    // When the innermost integrand is infinite on the tail, a finite
+    // Monte-Carlo mean would be random (see `integrateRealPart`), and it would
+    // be computed again at each outer node. The outermost level asks the exact
+    // route before it samples the inner integrals, for the same reason.
+    if (
+      (dim === last ? infiniteHere : infiniteSample) &&
+      !Number.isFinite(gk.estimate) &&
+      !Number.isFinite(span)
+    ) {
+      overflow = true;
+      innerDiverges();
+      if (
+        (dim === last && tailReachesInfinity(g, lower, upper)) ||
+        (dim === 0 && firstPass && exactDivergence() !== undefined)
+      ) {
+        levelFailed();
+        return { estimate: NaN, error: NaN };
+      }
     }
     // The integrand of this level is `NaN` on a set that is not some isolated
     // points: the level has no value, and sampling it would also give `NaN`
@@ -4710,7 +4803,12 @@ function nIntegrateMultiple(
   // A level did not converge or diverged, and one point of the grid of
   // `dependentPoleScan` has a proven pole: the integral may diverge, and the
   // quadrature result is not a value for it.
-  if ((divergent || unconverged) && dependentPoles !== undefined) return ce.NaN;
+  if ((divergent || overflow || unconverged) && dependentPoles !== undefined)
+    return ce.NaN;
+  if ((divergent || overflow) && Number.isNaN(r.estimate)) {
+    const exact = exactDivergence();
+    if (exact !== undefined) return exact;
+  }
   if (Number.isNaN(r.estimate) && !integrand.sawNumeric())
     return integrand.sawOnlyUndefinedValues() ? ce.NaN : undefined;
   if (!integrand.sawImaginary()) return measurementFromParts(ce, r);

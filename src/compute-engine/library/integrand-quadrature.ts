@@ -216,8 +216,8 @@ export function numericIntegrandParts(
 }
 
 /** The integrals for which `exactDivergenceValue` is running the exact
- * route, by engine: a key made of the hashes of the integrand and of the two
- * bounds. The exact route cannot ask it again for the same integral (through
+ * route, by engine: a key made of the hashes of the integrand and of the
+ * limits. The exact route cannot ask it again for the same integral (through
  * a `.N()` of the integral inside the symbolic route), and another integral,
  * evaluated meanwhile by an integration provider, is not blocked. */
 const exactDivergenceChecks = new WeakMap<object, Set<string>>();
@@ -249,22 +249,29 @@ export function exactDivergenceValue(
   if (!isFunction(fn, 'Function') || fn.nops !== 2) return undefined;
   const parameter = fn.ops[1];
   if (!isSymbol(parameter)) return undefined;
+  return exactDivergenceOverLimits(ce, fn, [
+    ce.function('Limits', [parameter, lower, upper]),
+  ]);
+}
+
+/** `exactDivergenceValue` for the integral of `integrand` over one or more
+ * `limits` (`Limits` expressions, the outer one first). */
+export function exactDivergenceOverLimits(
+  ce: ComputeEngine,
+  integrand: Expression,
+  limits: ReadonlyArray<Expression>
+): Expression | undefined {
   let active = exactDivergenceChecks.get(ce);
   if (active === undefined) {
     active = new Set();
     exactDivergenceChecks.set(ce, active);
   }
-  const key = `${fn.hash} ${lower.hash} ${upper.hash}`;
+  const key = [integrand, ...limits].map((x) => x.hash).join(' ');
   if (active.has(key)) return undefined;
   active.add(key);
   let value: Expression;
   try {
-    value = ce
-      .function('Integrate', [
-        fn,
-        ce.function('Limits', [parameter, lower, upper]),
-      ])
-      .evaluate();
+    value = ce.function('Integrate', [integrand, ...limits]).evaluate();
   } finally {
     active.delete(key);
   }
