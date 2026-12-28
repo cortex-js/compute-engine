@@ -105,6 +105,7 @@ import {
   isTupleShapedType,
 } from '../collection-utils.js';
 import { freshSymbolName } from '../symbolic/solver-utils.js';
+import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
 import {
   asWrittenList,
   isLongList,
@@ -164,6 +165,79 @@ export function rebindVariablesOfResult(
     if (variables.includes(name)) isReplaced = true;
   });
   return isReplaced ? undefined : rebound;
+}
+
+/**
+ * Whether the evaluation of `expr` computes an `NIntegrate` or an `NLimit`
+ * whose function reads a name that has no value. Such a call gives `NaN`
+ * (`docs/SCOPING-MODEL.md`, "The arguments of a call").
+ *
+ * These calls do not count, because their evaluation gives no `NaN`: a call
+ * with a bound or a point that has no value stays unevaluated, and so does the
+ * operand of a `D`. A name that `expr` binds around the call (the index of a
+ * `Sum`) gets its value in the evaluation: it is not in the `unknowns` of the
+ * node that binds it, so it is removed from the free names `enclosing` there.
+ */
+function holdsNumericalCallWithNoValue(
+  expr: Expression,
+  enclosing?: ReadonlyArray<string>
+): boolean {
+  if (!isFunction(expr) || !expr.has(['NIntegrate', 'NLimit'])) return false;
+  if (isLibraryOperator(expr, 'D')) return false;
+  const free = enclosing
+    ? expr.unknowns.filter((name) => enclosing.includes(name))
+    : expr.unknowns;
+  const readsFree = (e: Expression) =>
+    e.unknowns.some((name) => free.includes(name));
+  if (
+    (isLibraryOperator(expr, 'NIntegrate') ||
+      isLibraryOperator(expr, 'NLimit')) &&
+    !expr.ops.slice(1).some(readsFree)
+  ) {
+    if (readsFree(expr.op1)) return true;
+    // The names that the body of a called function or a stored formula reads.
+    const own = expr.op1.unknowns;
+    const literal = resolveDerivativeFunctionLiteral(expr.op1) ?? expr.op1;
+    for (const name of namesReadByFunction(literal))
+      if (
+        !own.includes(name) &&
+        (expr.engine.lookupDefinition(name) === undefined ||
+          expr.engine.symbol(name).unknowns.length > 0)
+      )
+        return true;
+  }
+  return expr.ops.some((op) => holdsNumericalCallWithNoValue(op, free));
+}
+
+/**
+ * The evaluation of an open expression, such as the derivative
+ * `x·D(F, x) + F` of `x·F` with `F = NIntegrate(t ↦ t·x², 0, 1)`. A part that
+ * would be `NaN` only because a name has no value yet
+ * (`holdsNumericalCallWithNoValue()`) stays as it is written. The elements of
+ * a list or a tuple and the terms of a sum are separate parts.
+ */
+export function evaluateOpenExpression(
+  expr: Expression,
+  options?: { numericApproximation?: boolean }
+): Expression {
+  if (!holdsNumericalCallWithNoValue(expr)) return expr.evaluate(options);
+  if (!isFunction(expr)) return expr;
+  const ce = expr.engine;
+  if (isLibraryOperator(expr, 'List') || isLibraryOperator(expr, 'Tuple'))
+    return ce.function(
+      expr.operator,
+      expr.ops.map((op) => evaluateOpenExpression(op, options))
+    );
+  if (isLibraryOperator(expr, 'Add')) {
+    const isOpen = (op: Expression) => holdsNumericalCallWithNoValue(op);
+    const settled = expr.ops.filter((op) => !isOpen(op));
+    if (settled.length > 0)
+      return ce.function('Add', [
+        ...expr.ops.filter(isOpen),
+        ce.function('Add', settled).evaluate(options),
+      ]);
+  }
+  return expr;
 }
 
 /**
@@ -263,7 +337,7 @@ export function rebindEscapingBinderResult(
   // `Series(sin x, x, 0, 3)` at `0.5` is `0.479… + BigO(0.03125)`.
   return inlined !== rebound && safeToFold
     ? withValueShield(ce, captured, () =>
-        inlined.evaluate({ numericApproximation })
+        evaluateOpenExpression(inlined, { numericApproximation })
       )
     : inlined;
 }

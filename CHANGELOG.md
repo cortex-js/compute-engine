@@ -101,6 +101,14 @@
 
 ### Resolved Issues
 
+- **The derivative of a product with a numeric integral or limit that reads a name
+  with no value is a formula, not `NaN`** (CE-5297). With `F` for
+  `NIntegrate(t => t*x^2, 0, 1)`, `D(F*x, x)` was `NaN` and is now
+  `x * D(F, x) + F`. The same applies to `NLimit`, to a power or a function of the
+  integral, and to the elements of a written list. `F` alone is still `NaN` when
+  `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
+  it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
+
 - **Under `.N()`, a search in a list of fractions gives its value, not a type
   error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
   `incompatible-type` error and is now `1`. The same is true for `Position`,

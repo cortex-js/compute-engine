@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil';
 
 const ce = new ComputeEngine();
 
@@ -16,10 +17,17 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL', () => {
   });
 
   test('the same integral built by each route', () => {
-    const integral = ['Integrate', ['Multiply', 'x', 'y'], ['Limits', 'x', 0, 1]];
+    const integral = [
+      'Integrate',
+      ['Multiply', 'x', 'y'],
+      ['Limits', 'x', 0, 1],
+    ];
     expect(ce.box(['D', integral, 'y']).evaluate().toString()).toBe('1/2');
     expect(
-      ce.function('D', [ce.box(integral), ce.symbol('y')]).evaluate().toString()
+      ce
+        .function('D', [ce.box(integral), ce.symbol('y')])
+        .evaluate()
+        .toString()
     ).toBe('1/2');
   });
 
@@ -44,9 +52,7 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL', () => {
     expect(result.toString()).toBe('int_(0)^(1)(x^3 * e^(y * x^3) dx)');
     // The central difference of the integral at y = 0.5.
     const at = (y: number) =>
-      ce
-        .parse(`\\int_0^1 e^{x^3 \\cdot ${y}}\\,dx`)
-        .N().re;
+      ce.parse(`\\int_0^1 e^{x^3 \\cdot ${y}}\\,dx`).N().re;
     const h = 1e-4;
     expect(result.subs({ y: 0.5 }).N().re).toBeCloseTo(
       (at(0.5 + h) - at(0.5 - h)) / (2 * h),
@@ -91,9 +97,7 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe(
-      'int_(0)^(1)(int_(0)^(1)(x^3 * z^3 * e^(y * x^3 * z^3) dz) dx)'
-    ));
+    ).toBe('int_(0)^(1)(int_(0)^(1)(x^3 * z^3 * e^(y * x^3 * z^3) dz) dx)'));
 
   test('a singularity that does not move with the variable', () =>
     expect(derivative('\\frac{d}{dy}\\int_0^2 e^{x^3}\\ln(y)\\,dx')).toBe(
@@ -163,7 +167,10 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL', () => {
       'y',
     ]);
     const derivativeAt3 = () =>
-      engine.box(['Apply', ['Derivative', f], 3]).evaluate().toString();
+      engine
+        .box(['Apply', ['Derivative', f], 3])
+        .evaluate()
+        .toString();
     expect(derivativeAt3()).toBe('1');
     engine.assign('a', 4);
     expect(derivativeAt3()).toBe('2');
@@ -199,9 +206,9 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
   // ⌊2 + y⌋ − ⌊y⌋ = 2. Under the integral sign, the derivative of the step
   // is 0 between its jumps, and would give 0.
   test('an integrand with a step in the variable', () => {
-    expect(derivative('\\frac{d}{dy}\\int_0^2 \\lfloor x+y \\rfloor\\,dx')).toBe(
-      'D(int_(0)^(2)(floor(x + y) dx), y)'
-    );
+    expect(
+      derivative('\\frac{d}{dy}\\int_0^2 \\lfloor x+y \\rfloor\\,dx')
+    ).toBe('D(int_(0)^(2)(floor(x + y) dx), y)');
     expect(
       ce
         .box([
@@ -221,9 +228,9 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
   // integral of the derivative of the integrand, −sign(x − y)/|x − y|,
   // diverges for 0 < y < 2.
   test('an integrand with a singularity that moves with the variable', () =>
-    expect(
-      derivative('\\frac{d}{dy}\\int_0^2 e^{x^3}\\ln|x-y|\\,dx')
-    ).toBe('D(int_(0)^(2)(ln(|x - y|) * e^(x^3) dx), y)'));
+    expect(derivative('\\frac{d}{dy}\\int_0^2 e^{x^3}\\ln|x-y|\\,dx')).toBe(
+      'D(int_(0)^(2)(ln(|x - y|) * e^(x^3) dx), y)'
+    ));
 
   test('a bound that depends on the variable, over two variables', () =>
     expect(
@@ -349,7 +356,7 @@ describe('THE DERIVATIVE OF A DEFINITE INTEGRAL THAT STAYS UNEVALUATED', () => {
     ));
 });
 
-describe("Indefinite integrals", () => {
+describe('Indefinite integrals', () => {
   const ce = new ComputeEngine();
 
   const derivative = (latex: string) => ce.parse(latex).evaluate().toString();
@@ -395,7 +402,11 @@ describe("Indefinite integrals", () => {
         ce
           .box([
             'Apply',
-            ['Function', ['D', ['Integrate', ['Power', 'x', 2], 'x'], 'x'], 'x'],
+            [
+              'Function',
+              ['D', ['Integrate', ['Power', 'x', 2], 'x'], 'x'],
+              'x',
+            ],
             3,
           ])
           .evaluate()
@@ -437,7 +448,9 @@ describe("Indefinite integrals", () => {
       ]);
       expect(theorem.result.toString()).toBe('x^2');
 
-      const underSign = ce.parse('\\frac{d}{dy}\\int e^{x^2 y}\\,dx').explain('D');
+      const underSign = ce
+        .parse('\\frac{d}{dy}\\int e^{x^2 y}\\,dx')
+        .explain('D');
       expect(underSign.steps[0].id).toBe('derivative.under-integral-sign');
       expect(underSign.result.toString()).toBe('int(x^2 * e^(y * x^2) dx)');
     });
@@ -491,5 +504,117 @@ describe("Indefinite integrals", () => {
           ])
           .evaluate().operator
       ).toBe('D'));
+  });
+});
+
+// `NIntegrate` and `NLimit` of a function that reads a name with no value are
+// `NaN`. A derivative that holds one is a formula, so it keeps the call.
+describe('CE-5297: the derivative of a formula with a numeric integral or limit', () => {
+  const run = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value!.toString();
+  const F = 'NIntegrate((t) => t * x^2, 0, 1)';
+
+  test.each([
+    // The witness.
+    ['D(nIntegrate(t => t*x^2, 0, 1)*x, x)', `x * D(${F}, x) + ${F}`],
+    ['D(nIntegrate(t => t*x^2, 0, 1)^2, x)', `2${F} * D(${F}, x)`],
+    [
+      'D([nIntegrate(t => t*x^2, 0, 1)*x, x^3], x)',
+      `[x * D(${F}, x) + ${F},3x^2]`,
+    ],
+    [
+      'D(if x > 0 { nIntegrate(t => t*x^2, 0, 1)*x } else { x^2 }, x)',
+      `If(0 < x, x * D(${F}, x) + ${F}, 2x)`,
+    ],
+    [
+      'D(nLimit(t => t*x^2, 1)*x, x)',
+      'x * D(NLimit((t) => t * x^2, 1), x) + NLimit((t) => t * x^2, 1)',
+    ],
+  ])('%s', (source, expected) => expect(run(source)).toBe(expected));
+
+  test('a coefficient, with a value or not, stays in the formula', () => {
+    const G = 'NIntegrate((t) => t * y, 0, 1)';
+    const source = 'D(nIntegrate(t => t*y, 0, 1)*x, x)';
+    expect(run(source)).toBe(`x * D(${G}, x) + ${G}`);
+    expect(run(`let y = 3\n${source}`)).toBe(`x * D(${G}, x) + ${G}`);
+  });
+
+  test('the variable is read by a function that the integrand calls', () => {
+    const h = 'function h(t) { t*x^2 }\n';
+    expect(run(`${h}D(nIntegrate(h, 0, 1)*x, x)`)).toBe(
+      'x * D(NIntegrate(h, 0, 1), x) + NIntegrate(h, 0, 1)'
+    );
+    expect(run(`${h}D(nIntegrate(t => h(t), 0, 1)*x, x)`)).toBe(
+      'x * D(NIntegrate((t) => h(t), 0, 1), x) + NIntegrate((t) => h(t), 0, 1)'
+    );
+  });
+
+  test('in a function, the integral is computed when the variable has a value', () => {
+    const f = 'function f(x) { D(nIntegrate(t => t*x^2, 0, 1)*x, x) }\n';
+    expect(run(`${f}f(2)`)).toBe(`2((x) => D(${F}, x))|_(2) + 2`);
+    expect(run(`${f}f(y)`)).toBe(
+      `y * ((x) => D(${F}, x))|_(y) + NIntegrate((t) => t * y^2, 0, 1)`
+    );
+  });
+
+  test('the other elements of a list and terms of a sum are computed', () => {
+    const G = 'x * D(NIntegrate((t) => t, 0, 1), x)';
+    expect(
+      run(
+        'D([nIntegrate(t => t*x^2, 0, 1)*x, nIntegrate(t => t, 0, 1)*x, sin(π/6)*x, nIntegrate(t => NaN*t, 0, 1)*x], x)'
+      )
+    ).toBe(`[x * D(${F}, x) + ${F},${G} + 0.5,1/2,NaN]`);
+    expect(
+      run(
+        'D(nIntegrate(t => t*x^2, 0, 1)*x + nIntegrate(t => t, 0, 1)*x + abs(-3)*x, x)'
+      )
+    ).toMatch(/ \+ 3\.5$/);
+  });
+
+  test('the index of a sum has a value, also in a bound', () => {
+    expect(run('D(sum(nIntegrate(t => t*x^2, 0, k)*x, (k, 1, 3)), x)')).toBe(
+      'sum_(k=1)^(3)(x * D(NIntegrate((t) => t * x^2, 0, k), x) + NIntegrate((t) => t * x^2, 0, k))'
+    );
+    // The `k` outside the sum is another name.
+    expect(run('D(k*x*sum(nIntegrate(t => t*k, 0, 1), (k, 1, 3)), x)')).toBe(
+      '3k'
+    );
+  });
+
+  test.each([
+    ['if t in RealNumbers { t } else { 2t }'],
+    ['if t > 2 { Missing } else { t }'],
+    ['if t > 2 { Nothing } else { t }'],
+    ['let b = false; if b { 2t } else { t }'],
+  ])('a constant has a value: %s', (body) =>
+    expect(run(`function h(t) { ${body} }\nD(nIntegrate(h, 0, 1)*x, x)`)).toBe(
+      'x * D(NIntegrate(h, 0, 1), x) + 0.5'
+    )
+  );
+
+  test('a piecewise integrand with a default arm is computed', () => {
+    const ce = new ComputeEngine();
+    const fn = ['Which', ['Greater', 't', 0.5], 't', 'True', 1];
+    const d = ce.box([
+      'D',
+      ['Multiply', 'x', ['NIntegrate', ['Function', fn, 't'], 0, 1]],
+      'x',
+    ] as never);
+    expect(d.evaluate().toString()).toMatch(/ \+ 0\.875$/);
+  });
+
+  test('an integral that has a value, or a bound with none, is as before', () => {
+    expect(run('D(nIntegrate(t => t, 0, 1)*x, x)')).toBe(
+      'x * D(NIntegrate((t) => t, 0, 1), x) + 0.5'
+    );
+    // The index of the sum has a value in each term.
+    expect(run('D(sum(nIntegrate(t => t*k, 0, 1)*x, (k, 1, 3)), x)')).toMatch(
+      / \+ 3$/
+    );
+    expect(
+      run('function f(x) { D(nIntegrate(t => t^2, 0, x)*x, x) }\nf(2)')
+    ).toMatch(/\|_\(2\) \+ 2\.6666666666666665$/);
+    expect(run('D(nIntegrate(t => NaN*t, 0, 1)*x, x)')).toBe('NaN');
+    expect(run('D(integrate(t*x^2, (t, 0, 1))*x, x)')).toBe('3/2 * x^2');
   });
 });

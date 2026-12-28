@@ -275,6 +275,7 @@ import {
 import '../symbolic/explain-derivative.js';
 import {
   LIST_OF_ANY_TYPE,
+  evaluateOpenExpression,
   rebindEscapingBinderResult,
   calculusEvaluation,
   holdsHiddenLibraryDerivative,
@@ -1685,7 +1686,9 @@ function bareFunctionSystem(
  * operator answers with.
  *
  * The fold is a plain `evaluate()`, skipped when the result carries a symbolic
- * transcendental (`ln(2)`) so the exactness contract keeps that symbolic.
+ * transcendental (`ln(2)`) so the exactness contract keeps that symbolic. A
+ * numeric integral or limit that has no value yet stays as it is written
+ * (`evaluateOpenExpression()`), because its evaluation gives `NaN`.
  *
  * A piecewise result is folded ARM BY ARM instead. `Which` and `If` are
  * selectors: a condition that cannot be decided (the usual case for a
@@ -1711,7 +1714,9 @@ function foldDerivativeResult(f: Expression): Expression {
         )
       );
   }
-  return hasSymbolicTranscendental(f) || !f.isPure ? f : f.evaluate();
+  return hasSymbolicTranscendental(f) || !f.isPure
+    ? f
+    : evaluateOpenExpression(f);
 }
 
 /**
