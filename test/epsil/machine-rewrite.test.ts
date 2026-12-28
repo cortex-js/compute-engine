@@ -15,6 +15,8 @@ test.each([
   'function f(x: real) { x<1 }\nlet h=Hold(1/3)\nisTrue(f(ReleaseHold(h)))',
   'function f(x: real) { (x+1)/3 }\nlet h=Hold(y)\nlet v=f(1)\nhead(v)===Rational',
   'let h=Hold(y)\n1<2',
+  'let h=Hold(y)\nlet k=7\nlet p=factor(k+1,k)\nk=10\nevaluate(p)==11',
+  'let h=Hold(y)\nlet p=factor(x+1,x)\nevaluate(p)==x+1',
   'isTrue(p or not p)',
   'isTrue(map(isTautology,[true,false])==[true,false])',
   'let quoted=Hold(p or not p)\nisTautology(ReleaseHold(quoted))',

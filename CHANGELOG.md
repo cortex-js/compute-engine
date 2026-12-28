@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **A factored polynomial keeps its explicit variable.** With `let k=7`,
+  `let p=factor(k+1,k)` keeps `k+1` when you read `p`. After `k=10`,
+  `evaluate(p)` gives 11. This applies to scalar polynomials with numeric
+  coefficients and no field generator. Ordinary `factor(k+1)` still reads k.
+
 - **`N(evaluate(x))` computes `x` exactly, then rounds the result.** It was the
   same as `N(x)`, which can round intermediate values. With
   `k(xs: list<number>) = sum(floor(3*xs))`, `N(evaluate(k([1/3, 2/3, 1])))` was
@@ -94,6 +99,16 @@
   mapped. Other results can change in their last digits, which are now more
   accurate: `N(f(7/3))` for a function that lists powers (CE-5169, CE-5209,
   CE-5211, CE-5213, CE-5219, CE-5269, CE-5277, CE-5384).
+- **The `epsil` command prints a function call that reads back as the same value
+  when the program gives the name of the function a value** (CE-5057). After
+  `let max = 3`, `Max(x, y)` was printed `max(x, y)`, which is an error in the
+  next input of the REPL; it is now `Max(x, y)`. After `let sqrt = 3`,
+  `8^(1/2)` was printed `2sqrt(2)` and is now `2Sqrt(2)`. When the program also
+  gives `Max` a value, the text is `std::max(x, y)`. In the same way, a
+  parameter with the name of a library function is no longer printed in quotes:
+  `Max => Max + 1` was `("Max") => "Max" + 1` and is now `(Max) => Max + 1`. A
+  program that does not use these names prints `max(x, y)` as before, and
+  `toString()` does not change.
 
 - **`NLimit` at infinity uses the asymptotic expansion of the function** when it
   has one, and samples otherwise. For a function that settles or grows slowly,

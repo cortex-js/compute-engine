@@ -1,3 +1,4 @@
+import { openPolynomial } from '../boxed-expression/polynomial-value.js';
 import {
   registerResultStorage,
   registerSymbolicServices,
@@ -13459,6 +13460,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Evaluate: {
       description: [
         'Evaluate an expression.',
+        'In scalar polynomial arithmetic, resolve the mathematical letters of a factorization in the current scope. Each request opens one layer.',
         'Inside `Hold` or `IsSame`, insert the value at that position. For example, `IsSame(Evaluate(1 + 1), 2)` is True.',
       ],
       lazy: true,
@@ -13471,23 +13473,22 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         BoxedType.forResult(x.type, context.engine._typeResolver),
       canonical: (ops, { engine: ce }) => {
         const xs = checkArity(ce, ops, 1);
-        // Redundant nesting: evaluating an `Evaluate` or `N` node is exactly
-        // that node's own evaluation, so keep the INNER node (the mirror of
-        // `N`'s collapse, where the outer `N` carries the numericization).
-        if (xs.length === 1) {
-          const h = xs[0].operator;
-          if (h === 'Evaluate' || h === 'N') return xs[0];
-        }
+        // Nested requests can open successive mathematical values.
         return ce._fn('Evaluate', xs);
       },
       // Under a numeric request, the operand is still evaluated exactly, and
       // only its value is approximated: `N(Evaluate(Floor(3x)))` rounds no
       // operand of `Floor`.
       evaluate: ([x], options) => {
+        // The numeric frame stays suspended while the opened polynomial is
+        // evaluated: that evaluation is exact too.
+        const exact = { ...options, numericApproximation: false };
         const resume = suspendNumericFrame(options.engine.context.lexicalScope);
         let value: Expression;
         try {
-          value = x.evaluate({ ...options, numericApproximation: false });
+          const operand = x.evaluate(exact);
+          const opened = openPolynomial(operand);
+          value = opened === operand ? operand : opened.evaluate(exact);
         } finally {
           resume();
         }
@@ -13517,7 +13518,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const resume = suspendNumericFrame(stack.at(-1)?.lexicalScope);
         let value: Expression;
         try {
-          value = await x.evaluateAsync(opts);
+          const operand = await x.evaluateAsync(opts);
+          const opened = engine.withEvaluationContext(opts, () =>
+            openPolynomial(operand)
+          );
+          value =
+            opened === operand ? operand : await opened.evaluateAsync(opts);
         } finally {
           resume();
         }

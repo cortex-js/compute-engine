@@ -171,6 +171,15 @@ Those would require separate decisions about scope, checking and effects.
 
 ### Preserving a symbolic result
 
+A factored scalar polynomial can carry [mathematical letters](SCOPING-MODEL.md#mathematical-letters-in-scalar-polynomials).
+Ordinary reads and `N` preserve them. `Evaluate` evaluates the operand
+exactly, then resolves the letters in the requesting scope through library
+addition, multiplication, negation, powers and division. This walk stops
+at other operators, including quotations and collections. A letter may
+itself resolve to another polynomial. Each explicit request opens one
+layer, so nested requests and `Evaluate(N(p))` must survive canonicalization.
+The host method `p.evaluate()` alone is an ordinary read.
+
 With `a = 3` and `x = 5`, the position of each request determines what
 survives assignment and function return.
 

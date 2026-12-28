@@ -13,6 +13,7 @@ import type {
   Sign,
 } from '../global-types.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
+import { isMathematicalLetter } from '../mathematical-scope.js';
 import type { NumericValue } from '../numeric-value/types.js';
 import {
   ExactNumericValue,
@@ -1318,6 +1319,7 @@ export function typeFromSymbolTypes(
  */
 export function factsAreAbout(expr: Expression): boolean {
   if (!isSymbol(expr)) return true;
+  if (isMathematicalLetter(expr)) return false;
   const ce = expr.engine;
   if (!hasAssumptions(ce)) return true;
   const defs = getFactIndex(ce).definitionsByName.get(expr.symbol);

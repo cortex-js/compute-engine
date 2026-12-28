@@ -325,6 +325,63 @@ describe('Epsil CLI value text where the program binds the name of a constant', 
   });
 });
 
+// CE-5057: the text of a call has the short name of a library function only
+// where the program gives that name no other meaning.
+describe('Epsil CLI value text where the program binds the name of a function', () => {
+  test.each([
+    ['let max = 3; Max(x, y)', 'Max(x, y)'],
+    ['let ln = 2; D(2^x, x)', 'Ln(2) * 2^x'],
+    ['let sqrt = 3; 8^(1/2)', '2Sqrt(2)'],
+    ['sin => sin * Sin(x)', '(sin) => sin * Sin(x)'],
+    ['function max(a, b) { a + b }; Max(x, y)', 'Max(x, y)'],
+    ['let max: integer; Max(x, y)', 'Max(x, y)'],
+    ['let sin = 2; [{a: Sin(x)}, Sin(x)^2]', '[{"a": Sin(x)},Sin(x)^2]'],
+    // Each text that has a square root
+    ['let sqrt = 3; x^(1/2)', 'Sqrt(x)'],
+    ['let sqrt = 3; x^(-1/2)', '1 / Sqrt(x)'],
+    ['let sqrt = 3; 1 + Sqrt(-3)/2', '1 + Sqrt(3)/2 * i'],
+    ['let sqrt = 3; let i = 2; Sqrt(-3)/2', 'complex(0, Sqrt(3)/2)'],
+    ['let sqrt = 3; 3 * Sqrt(2)^x', '3Sqrt(2)^x'],
+    ['let sqrt = 3; Quantity(2, Sqrt(Hz))', 'quantity(2, Sqrt(Hz))'],
+    ['let sqrt = 3; ["sqrt(2)", Sqrt(2)]', '["sqrt(2)",Sqrt(2)]'],
+    // The other calls that the text has
+    ['let root = 3; Quantity(2, Root(Hz, 3))', 'quantity(2, Root(Hz, 3))'],
+    ['let quantity = 3; Quantity(1/3, m)', 'Quantity(1/3, m)'],
+    ['let arrayFrom = 3; ArrayFrom([1, 2], "any")', 'ArrayFrom([1, 2], "any")'],
+    // The program binds the MathJSON name too, or only the MathJSON name
+    ['let max = 3; let Max = 4; std::max(x, y)', 'std::max(x, y)'],
+    ['let sqrt = 3; let Sqrt = 4; x * 8^(1/2)', '2std::sqrt(2) * x'],
+    ['let Max = 4; std::max(x, y)', 'max(x, y)'],
+    [
+      'let QuotientRing = 3; std::QuotientRing(integers, 3)',
+      'quotientRing(integers, 3)',
+    ],
+    // A parameter with a MathJSON name
+    ['Max => Max + 1', '(Max) => Max + 1'],
+    [
+      '(sqrt, Sqrt) => sqrt * Sqrt * 8^(1/2)',
+      '(sqrt, Sqrt) => 2std::sqrt(2) * Sqrt * sqrt',
+    ],
+    // `lub` is not a name of Epsil for `Lub`
+    ['Hold(Lub(x, y))', 'Hold(Lub(x, y))'],
+    // The program does not bind the short name
+    ['Max(x, y)', 'max(x, y)'],
+    ['8^(1/2)', '2sqrt(2)'],
+    ['let k = 2; D(2^x, x)', 'ln(2) * 2^x'],
+    ['for max in 1..3 { max }; Max(x, y)', 'max(x, y)'],
+    ['function Foo(a) { a }; Hold(Foo(x))', 'Hold(Foo(x))'],
+  ])('%s', (source, expected) => {
+    const session = makeEpsilSession(0);
+    const { value } = session.evaluate(source);
+    const printed = epsilValueText(value);
+    expect(printed).toBe(expected);
+    // The next input of the same session reads the text as the value.
+    const again = session.evaluate(printed);
+    expect(again.diagnostics).toEqual([]);
+    expect(again.value.json).toEqual(value.json);
+  });
+});
+
 describe('Epsil CLI value text of a symbol named after an object member', () => {
   test.each(['constructor', 'toString', 'valueOf'])('%s', (name) => {
     const session = makeEpsilSession(0);

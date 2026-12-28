@@ -59,7 +59,8 @@ describe('Factor over an explicit number field', () => {
 
   test('omitting the field retains rational factoring', () => {
     const f: MathJsonExpression = ['Add', square, -2];
-    expect(ce.box(['Factor', f, 'x']).evaluate().isSame(ce.box(f))).toBe(true);
+    const result = ce.box(['Factor', f, 'x']).evaluate();
+    expect(ce.rebind(result).isSame(ce.box(f))).toBe(true);
   });
 
   test('parses the ordinary LaTeX Factor call with a field argument', () => {

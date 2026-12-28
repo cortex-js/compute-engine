@@ -839,7 +839,8 @@ let rationalCases = [
   ("factor 1", factor(x^4 - 5x^2 + 4), (x - 2) * (x - 1) * (x + 1) * (x + 2)),
   (
     "factor 2",
-    factor(x^6 - 1, x),
+    // Compare both expressions in the scope of the same x.
+    evaluate(factor(x^6 - 1, x)),
     (x - 1) * (x + 1) * (x^2 - x + 1) * (x^2 + x + 1),
   ),
   ("expand", expand((x + 2)^3 * (x - 1)), x^4 + 5x^3 + 6x^2 - 4x - 8),
