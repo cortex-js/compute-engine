@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **`NDSolve` and `NDSolveFunction` stay unevaluated when a block in the
+  equation assigns a name that is not declared**, as the block alone is an error
+  (CE-5306). `ndSolve(D(y(t), t) == (do {q = y(t); 2q}), y, (t, 0, 1), 1, 1)`
+  ended at 7.389. Declare the name: `do {let q = y(t); 2q}` gives that value.
+
 - **A sum of decimal readings in `degC` or `degF` converts each reading to
   kelvin, then adds**, so that it is equal to the sum of the converted readings.
   The offsets were added exactly, so the last digits of a long sum can change:
@@ -87,6 +92,15 @@
   CE-5125, CE-5127, CE-5129, CE-5283).
 
 ### Resolved Issues
+
+- **`NDSolve` and `NDSolveFunction` give the right solution when the equation
+  holds a double integral whose outer variable also has a value in the program**
+  (CE-5306). With `ce.assign('s', 5)`, the solution at 1 of `y'(t) = ∫₀¹ ∫₀ˢ s·u
+  du ds`, `y(0) = 1`, was 7.25 and is now 1.125: the bound `s` of the inner
+  integral was read as 5. An equation with a loop, a comprehension or a function
+  literal around the unknown function now also has a solution:
+  `ndSolve(D(y(t), t) == [i * y(t) for i in 1..3][2], y, (t, 0, 1), 1, 1)`
+  stayed unevaluated and now ends at 7.389.
 
 - **In a function, `join` adds each point of a computed list of points**
   (CE-5379). With `let n = listFrom([(i, i) for i in 1..3])` and

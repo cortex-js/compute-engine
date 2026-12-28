@@ -1,4 +1,8 @@
-import type { Expression, IComputeEngine } from './global-types.js';
+import type {
+  Expression,
+  FunctionInterface,
+  IComputeEngine,
+} from './global-types.js';
 import { checkDeadline } from '../common/interruptible.js';
 import { applicable } from './function-utils.js';
 import { implicitCompile } from './implicit-compile.js';
@@ -194,6 +198,27 @@ function dependentNames(dependent: Expression): string[] | undefined {
   return new Set(result).size === result.length ? result : undefined;
 }
 
+/**
+ * The call `expr` with the operands `ops`, not canonical: the function literal
+ * of `rhsFunction()` makes the whole right-hand side canonical. A node marked
+ * canonical here would keep its operands as they are written, and a binder
+ * would not bind its variable: with `s := 5`, the bound `s` of the inner limit
+ * in `Integrate(s*u, Limits(s, 0, 1), Limits(u, 0, s))` would be 5.
+ */
+function withWrittenOperands(
+  expr: Expression & FunctionInterface,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  if (ops.every((op, i) => op === expr.ops[i])) return expr;
+  return expr.engine._fn(expr.operator, ops, { canonical: false });
+}
+
+/** The state variable `name`, not bound: the function literal of
+ * `rhsFunction()` binds it as a parameter. */
+function stateSymbol(ce: IComputeEngine, name: string): Expression {
+  return ce.symbol(name, { canonical: false });
+}
+
 function substituteDependentCall(
   expr: Expression,
   dependentName: string,
@@ -201,10 +226,10 @@ function substituteDependentCall(
   stateName: string
 ): Expression {
   if (isDependentFunction(expr, dependentName, independentName))
-    return expr.engine.symbol(stateName);
+    return stateSymbol(expr.engine, stateName);
   if (!isFunction(expr)) return expr;
-  return expr.engine._fn(
-    expr.operator,
+  return withWrittenOperands(
+    expr,
     expr.ops.map((op) =>
       substituteDependentCall(op, dependentName, independentName, stateName)
     )
@@ -219,12 +244,12 @@ function substituteSystemDependentCalls(
 ): Expression {
   for (let i = 0; i < dependentNames.length; i++) {
     if (isDependentFunction(expr, dependentNames[i], independentName))
-      return expr.engine.symbol(stateNames[i]);
+      return stateSymbol(expr.engine, stateNames[i]);
   }
 
   if (!isFunction(expr)) return expr;
-  return expr.engine._fn(
-    expr.operator,
+  return withWrittenOperands(
+    expr,
     expr.ops.map((op) =>
       substituteSystemDependentCalls(
         op,
@@ -243,7 +268,7 @@ function substituteDependentState(
   stateNames: readonly string[]
 ): Expression {
   if (isDependentFunction(expr, dependentName, independentName))
-    return expr.engine.symbol(stateNames[0]);
+    return stateSymbol(expr.engine, stateNames[0]);
 
   const order = derivativeOrderOfDependent(
     expr,
@@ -251,30 +276,15 @@ function substituteDependentState(
     independentName
   );
   if (order !== undefined && order < stateNames.length)
-    return expr.engine.symbol(stateNames[order]);
+    return stateSymbol(expr.engine, stateNames[order]);
 
   if (!isFunction(expr)) return expr;
-  return expr.engine._fn(
-    expr.operator,
+  return withWrittenOperands(
+    expr,
     expr.ops.map((op) =>
       substituteDependentState(op, dependentName, independentName, stateNames)
     )
   );
-}
-
-/**
- * `expr` with a canonical call in place of each call that is not canonical.
- * The substitution of the state names builds a call with `_fn()`, and a call
- * of a function with no definition (`y(0)`) built this way is not canonical.
- * The interpreter requires canonical operands.
- */
-function canonicalCalls(expr: Expression): Expression {
-  if (!isFunction(expr)) return expr;
-  const ops = expr.ops.map(canonicalCalls);
-  if (!expr.isCanonical) return expr.engine.function(expr.operator, ops);
-  return ops.every((op, i) => op === expr.ops[i])
-    ? expr
-    : expr.engine._fn(expr.operator, ops);
 }
 
 /**
@@ -315,9 +325,7 @@ function rhsFunction(
     };
   }
 
-  const apply = applicable(
-    ce.function('Function', [canonicalCalls(rhs), ...params])
-  );
+  const apply = applicable(literal);
   return (x, state) => {
     // The solver checks the deadline once every 64 steps, which is too rare
     // for an interpreted right-hand side.

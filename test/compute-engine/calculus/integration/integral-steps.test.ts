@@ -123,11 +123,19 @@ describe('equal bounds of a limit next to a list bound of another one', () => {
   });
 });
 
-// `NDSolve` evaluates the integral with its limits as they are written.
+// `NDSolve` makes the integral canonical, so each spelling of the limits binds
+// the same variables.
 describe('a double integral in the equation of NDSolve', () => {
   const first: MathJsonExpression = ['Tuple', 's', 0, 1];
   const second: MathJsonExpression = ['Tuple', 'u', 0, 's'];
   test.each<[string, MathJsonExpression[]]>([
+    [
+      'two Limits',
+      [
+        ['Limits', 's', 0, 1],
+        ['Limits', 'u', 0, 's'],
+      ],
+    ],
     ['two tuples', [first, second]],
     ['a Limits and a tuple', [['Limits', 's', 0, 1], second]],
     ['names and bounds', ['s', 0, 1, 'u', 0, 's']],
