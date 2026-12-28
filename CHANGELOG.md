@@ -101,6 +101,19 @@
 
 ### Resolved Issues
 
+- **An element of a reversed, joined or shortened list stays unevaluated when the
+  elements of the list are not known** (CE-5061). After
+  `ce.assign('xs', ce.box(['List', 3, 4]))`, the derivative of
+  `t * Reverse(xs)[2]` was `NaN` and is now `Reverse(xs)[2]`, whose value is 3.
+  The same applies to `Integrate`, `Series`, `Solve` and `HoldValues`, and to an
+  element of `[...xs]`, `Rest`, `Most`, `Drop`, `RotateLeft`, `RotateRight`,
+  `Append`, `Join`, `Cycle` and `Zip`. With `v` declared `vector<2>` and not
+  assigned, `Reverse(v)[1]` was `NaN` and now stays unevaluated until `v` has a
+  value, and so does `Reverse(v)[[True]]`, which was `[]`. A position outside the
+  length, such as `Reverse(v)[3]`, is still `NaN`. An element of an infinite list
+  made from a range with no first element, such as `Rest(Range(-oo, -1))[1]`, was
+  `NaN` and now stays unevaluated.
+
 - **A limit no longer shows a product with 0 when another variable of the
   formula has a value** (CE-5055). After `let w = 3`, `limit(w*t, t, 0)` was
   `0w` and is now `0`, as it is when `w` has no value, and

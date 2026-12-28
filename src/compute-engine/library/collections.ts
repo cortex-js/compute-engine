@@ -12644,19 +12644,21 @@ function missIsNotAProof(walksBefore: number): boolean {
  *   collection;
  * - the collection is known to be empty;
  * - the collection's length is a known finite number: the handler then knows
- *   its own extent, so its miss is authoritative. A finite collection whose
- *   elements cannot be computed (`Linspace(a, 1, 3)` with a symbolic `a`) is
- *   the exception: its handler misses inside its range too, so only an index
- *   outside the length decides the miss;
+ *   its own extent, so its miss is authoritative. A collection whose
+ *   elements cannot be computed (`Linspace(a, 1, 3)` with a symbolic `a`,
+ *   `Reverse(xs)` with `xs: vector<2>` and no value) is the exception: its
+ *   handler misses inside its range too, so only an index outside the length
+ *   decides the miss;
  * - the length is infinite and the index is negative: an infinite collection
  *   has no last element, so no position counted from the end exists
- *   (`Last(Range(1, ∞))`); or the length is infinite and the collection
- *   produces no elements at all (`Range(-∞, -1)`, whose infinite lower bound
- *   is an extent marker, not a first element: its `iterator` declines, so it
- *   is not enumerable). A positive index into an ENUMERABLE collection of
- *   infinite length is not decided by a miss: its `at` handler can decline a
- *   position it cannot compute (a handler that gives up past some index)
- *   while the position exists (issue #449);
+ *   (`Last(Range(1, ∞))`); or the collection is a `Range` that produces no
+ *   elements at all (`Range(-∞, -1)`, whose infinite lower bound is an extent
+ *   marker, not a first element: its `iterator` declines, so it is not
+ *   enumerable). A positive index into any other collection of infinite
+ *   length is not decided by a miss: its `at` handler can decline a position
+ *   it cannot compute (a handler that gives up past some index, a view of a
+ *   list whose elements are not known) while the position exists (issue
+ *   #449);
  * - the length is not known but the collection is both FINITE and
  *   enumerable: the handler walked all the elements and ran out, so the
  *   position does not exist.
@@ -12700,24 +12702,29 @@ function isProvablyOutOfRange(xs: Expression, index: number): boolean {
   // `number` index, and `at()` cannot use it to resolve a negative index. A
   // miss is then not a proof.
   if (typeof count === 'bigint') return false;
-  // A finite collection whose elements cannot be computed
-  // (`Linspace(a, 1, 3)` with a symbolic `a`) knows its length, but its
-  // handler misses at every position, inside the range too. Only a position
-  // outside the length is a proof.
+  // A collection whose elements cannot be computed can know its length: a
+  // `Linspace(a, 1, 3)` with a symbolic `a`, or a view of a symbol whose
+  // type gives the length and whose value is not known (`Reverse(xs)` with
+  // `xs: vector<2>` and no value, or with a hidden value,
+  // `withValueShield()`). Its handler misses at every position, inside the
+  // range too. Only a position outside the length is a proof.
   if (
     count !== undefined &&
     Number.isFinite(count) &&
-    xs.isFiniteCollection === true &&
     !isWalkableFiniteCollection(xs)
   )
     return index > count || index < -count;
   // An infinite count decides a negative index (no last element) and a
-  // positive index into a collection that produces no elements. A positive
-  // index into an enumerable collection of infinite count is not decided:
-  // the `at` handler can decline a position it cannot compute while the
-  // position exists, so the read stays unevaluated (issue #449).
+  // positive index into a `Range` that has no first element. A positive
+  // index into another collection of infinite count is not decided: the
+  // `at` handler can decline a position it cannot compute while the position
+  // exists (issue #449), and a view can have a source whose elements are not
+  // known (`Cycle(Reverse(xs))` with `xs: vector<2>` and no value).
   if (count === Infinity)
-    return index < 0 || xs.isEnumerableCollection === false;
+    return (
+      index < 0 ||
+      (isFunction(xs, 'Range') && xs.isEnumerableCollection === false)
+    );
   // A finite count with a miss from `at()` is a proof.
   if (count !== undefined && Number.isFinite(count)) return true;
   // Without a count, `at()` does not read a negative index at all (it needs
@@ -22327,6 +22334,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               for (let i = 0; i < n; i++) {
                 if (sym(indices[i]) !== 'True') continue;
                 const v = at(expr, i + 1);
+                // An element that is not known now is not dropped: the read
+                // stays unevaluated, as a gather does below.
+                if (v === undefined && !isProvablyOutOfRange(expr, i + 1))
+                  return undefined;
                 if (v !== undefined) picked.push(v);
               }
             } else {
