@@ -22,6 +22,18 @@
   `NaN`; it was 0. In a function of several statements, `Inverse` and
   `PseudoInverse` can take a regular matrix that is within `10^-30` of a
   singular one as singular; `N(evaluate(…))` does not.
+- **`expr.mul(0)` gives the same result as `expr.mul(ce.Zero)`.** For a function
+  expression, `mul(0)` was always the number `0`. It is now `[0, 0]` for
+  `[2, 1]`, `(0, 0)` for `(1, 2)`, `NaN` for `ln(∞·x)`, the error for an error,
+  and the product `0·cos(w)` when the variable `w` has a value. For a variable
+  that holds a list, `L.mul(0)` uses the list it holds now, as `L.mul(2)` does.
+- **`simplify()` of 0 times a point is a point of zeros**: `0·(1, 2)` gives
+  `(0, 0)`. It was not simplified, and `Expand` of it gave an
+  `incompatible-type` error.
+- **0 times a symbol that is infinite by its type is `NaN`.** After
+  `ce.declare('x', 'infinity')`, `0·x` evaluated to `0`, while `0·2·x` was
+  `NaN`. The same holds for a symbol declared `nan`.
+
 - **`ReplaceAll` reads a whole name before matching**, as a rule stage does.
   With `let e = x^2`, `replaceAll(e, Rule(x, 3))` gives 9. To match the name
   itself, write `replaceAll(ReleaseHold(Hold(e)), Rule(e, 3))`. Compound targets

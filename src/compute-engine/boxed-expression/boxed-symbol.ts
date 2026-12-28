@@ -19,7 +19,6 @@ import {
   isLibraryConstant,
   isQualifiedName,
   libraryFn,
-  libraryFunction,
   markQualifiedName,
   moduleQualifier,
 } from '../library-shadowing.js';
@@ -88,8 +87,6 @@ import {
 import { contractTupleOfNarrow } from './index-read-tuple.js';
 import {
   collectionTypeBesideAbsence,
-  isTupleShapedType,
-  isUnresolvedList,
   staticShapeOfType,
   typeCouldBeNumericCollection,
 } from '../collection-utils.js';
@@ -116,7 +113,6 @@ import {
   isValueDef,
   updateDef,
   defIsCallableShaped,
-  zeroProductReadsVariable,
 } from './utils.js';
 import { pow } from './arithmetic-power.js';
 import { add } from './arithmetic-add.js';
@@ -902,9 +898,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
   mul(rhs: NumericValue | number | Expression): Expression {
     // An absent symbol times a number is `Missing`, for the reason given in
-    // `add()`: the `· 0` and `· -1` fastpaths below would return `0` or
-    // `-Missing`. An expression operand goes to `mul()`, which reads the
-    // absent factor.
+    // `add()`: the `· -1` fastpath below would return `-Missing`. An
+    // expression operand goes to `mul()`, which reads the absent factor.
     if (
       (typeof rhs === 'number' || rhs instanceof NumericValue) &&
       isAbsentSymbol(this)
@@ -913,34 +908,6 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (rhs === 1) return this;
     if (rhs === -1) return this.neg();
 
-    // `x·0 = 0` only when `x` is finite. A constant with an infinite (or
-    // NaN) value gives `∞·0 = NaN`. Free symbols (infinity unknown) keep the
-    // conventional `·0 → 0`. A variable with an assigned value is not folded:
-    // the product would keep the value the variable holds now after a later
-    // reassignment (`w := NaN`, then `w := 4`), so it stays the product
-    // `0·w` and `evaluate()` reads the value the variable holds then. This
-    // guard covers the number-zero spelling of the call (`w.mul(0)`, a
-    // machine `0` or a zero `NumericValue`); `w.mul(ce.Zero)` takes the
-    // `mul()` function of `arithmetic-mul-div.ts`, which applies the same
-    // rule.
-    const isZeroRhs = rhs === 0 || (rhs instanceof NumericValue && rhs.isZero);
-    if (isZeroRhs) {
-      // A list with no value yet (`L: list<real>`) keeps the product too: it
-      // is a list of zeros of the length of `L`. So does a tuple or a
-      // quantity, whose product with 0 is not the number 0.
-      if (
-        zeroProductReadsVariable(this) ||
-        isUnresolvedList(this) ||
-        isTupleShapedType(this.type.type) ||
-        this.type.matches('quantity')
-      )
-        return libraryFunction(this.engine, 'Multiply', [
-          this.engine.Zero,
-          this,
-        ]);
-      if (this.isNaN || this.isInfinity === true) return this.engine.NaN;
-      return this.engine.Zero;
-    }
     if (rhs instanceof NumericValue) {
       if (rhs.isOne) return this;
       if (rhs.isNegativeOne) return this.neg();

@@ -188,7 +188,8 @@ function holdsFactor(
  * because it holds an infinite number literal or a quotient by the number 0:
  * `∞·x` is infinite, or `NaN` when `x` is 0, and so are `ln(∞·x)`, `∛(∞·x)`,
  * `∞·x + 1`, `sinh(∞·x)` and `x/0`. A product of 0 and such a factor is `NaN`.
- * Only number literals are read, not the values of symbols.
+ * A symbol counts when its type or its constant value is infinite or `NaN`.
+ * The value of a variable is not read, because it can change.
  *
  * The answer is `false` where the value can be finite: a divisor
  * (`1/(∞·x)`), the base of a logarithm, an exponent, a negative power or
@@ -199,6 +200,10 @@ export function isNeverFinite(
   visited: Set<Expression> = new Set()
 ): boolean {
   if (isNumber(x)) return x.isFinite === false || x.isNaN === true;
+  if (isSymbol(x))
+    return (
+      (x.isInfinity === true || x.isNaN === true) && !hasAssignedVariable(x)
+    );
   if (!isFunction(x) || !isLibraryOperator(x)) return false;
   // A subexpression that several operands share is read once: the search ends
   // at the first `true`, so one that was read before gave `false`.

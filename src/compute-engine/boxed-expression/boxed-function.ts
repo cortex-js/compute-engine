@@ -4047,6 +4047,10 @@ export class BoxedFunction
         if (!r.isSame(1)) rest.push(r);
       }
       if (rest.length === 0) return [coef, ce.One];
+      // `0·(1, 2)` is a point of zeros. With the coefficient 0, a caller
+      // reads it as the number 0.
+      if (coef.isZero && rest.some((x) => isTupleShapedType(x.type.type)))
+        return [ce._numericValue(1), expr];
       if (rest.length === 1) return [coef, rest[0]];
       return [coef, canonicalMultiply(ce, rest)];
     }
@@ -5434,19 +5438,10 @@ export class BoxedFunction
           ? this.engine.number(rhs)
           : this.engine.expr(rhs)
       );
-    // A list with no value yet (`L + 1` with `L: list<real>`) gives a list of
-    // zeros of its length: `mul()` keeps the product.
-    if (
-      (rhs === 0 || (rhs instanceof NumericValue && rhs.isZero)) &&
-      isUnresolvedList(this)
-    )
-      return mul(this, this.engine.Zero);
-    if (rhs === 0) return this.engine.Zero;
     if (rhs === 1) return this;
     if (rhs === -1) return this.neg();
 
     if (rhs instanceof NumericValue) {
-      if (rhs.isZero) return this.engine.Zero;
       if (rhs.isOne) return this;
       if (rhs.isNegativeOne) return this.neg();
     }

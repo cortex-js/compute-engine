@@ -64,7 +64,11 @@ import {
   simplifyFactorial2,
   simplifyFactorialAdd,
 } from './simplify-factorial.js';
-import { isCollectionShaped, isListValued } from '../collection-utils.js';
+import {
+  isCollectionShaped,
+  isListValued,
+  isTupleShapedType,
+} from '../collection-utils.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
 import {
   hasCollectionShape,
@@ -419,6 +423,8 @@ export const SIMPLIFY_RULES: Rule[] = [
 
     // Only return if cancellation actually changed something
     if (result.isSame(x)) return undefined;
+    // `(0·T)/x` with `T` a point is a point of zeros, not the scalar `0`.
+    if (result.isSame(0) && isTupleShapedType(x.type.type)) return undefined;
 
     return { value: result, because: 'cancel common polynomial factors' };
   },

@@ -69,6 +69,84 @@ describe('ZERO TIMES A VARIABLE WITH AN ASSIGNED VALUE', () => {
     expect(local.box(['Multiply', 0, 2, 'u']).toString()).toBe('0u');
   });
 
+  test('mul(0) is mul(ce.Zero) for each kind of factor', () => {
+    const local = new ComputeEngine();
+    local.declare('L', 'list<real>');
+    local.declare('T', 'tuple<real, real>');
+    local.assign('w', 4);
+    const infinite = ['Multiply', 'x', 'PositiveInfinity'];
+    for (const [factor, expected] of [
+      [['Sin', 'x'], 0],
+      [
+        ['Cos', 'w'],
+        ['Multiply', 0, ['Cos', 'w']],
+      ],
+      [['Ln', infinite], 'NaN'],
+      [
+        ['List', 2, 1],
+        ['List', 0, 0],
+      ],
+      [
+        ['Tuple', 1, 2],
+        ['Tuple', 0, 0],
+      ],
+      ['L', ['Multiply', 0, 'L']],
+      ['T', ['Multiply', 0, 'T']],
+      [
+        ['Error', "'bad'"],
+        ['Error', "'bad'"],
+      ],
+    ] as any[]) {
+      const x = local.box(factor);
+      expect(x.mul(0).json).toEqual(expected);
+      expect(x.mul(local.Zero).json).toEqual(expected);
+      expect(x.mul(local._numericValue(0)).json).toEqual(expected);
+    }
+  });
+
+  test('a symbol that is infinite by its type or its constant value', () => {
+    const local = new ComputeEngine();
+    local.declare('i', 'infinity');
+    local.declare('n', 'nan');
+    local.declare('c', { isConstant: true, value: Infinity, type: 'number' });
+    for (const name of ['i', 'n', 'c'])
+      for (const x of [local.symbol(name), local.box(['Ln', name])]) {
+        expect(x.mul(0).isNaN).toBe(true);
+        expect(x.mul(local.Zero).isNaN).toBe(true);
+      }
+  });
+
+  test('simplify() does not make a point of zeros the number 0', () => {
+    const local = new ComputeEngine();
+    local.declare('T', 'tuple<real, real>');
+    local.assign('P', local.box(['Tuple', 1, 2]));
+    for (const [latex, value] of [
+      ['0\\cdot\\frac{(1,2)+(3,4)}{2}', '(0, 0)'],
+      ['0\\cdot\\frac{P+(3,4)}{x}', '(0, 0)'],
+      ['\\frac{0P}{x}', '(0, 0)'],
+    ])
+      expect(local.parse(latex).simplify().evaluate().toString()).toBe(value);
+    for (const latex of ['\\frac{0T}{x}', '0\\cdot\\frac{T(x+1)}{x}']) {
+      expect(local.parse(latex).simplify().isSame(0)).toBe(false);
+      expect(local.parse(latex).evaluate().isSame(0)).toBe(false);
+    }
+    // A common factor beside a point is still cancelled
+    expect(local.parse('\\frac{(x^2-1)T}{x-1}').simplify().toString()).toBe(
+      'T * x + T'
+    );
+  });
+
+  test('a point times 0 is a point of zeros, not an incompatible type', () => {
+    const local = new ComputeEngine();
+    const p = ['Multiply', 0, 'x', ['Tuple', 1, 2]] as any;
+    expect(local.box(p).simplify().json).toEqual(['Tuple', 0, 0]);
+    expect(local.box(['Expand', p]).evaluate().evaluate().json).toEqual([
+      'Tuple',
+      0,
+      0,
+    ]);
+  });
+
   test('a float factor is kept beside the held variable', () => {
     // With `u := ∞`, `0 · 2.5 · u` is `NaN` (a float meets the
     // indeterminate form), not `NaN`.

@@ -1564,11 +1564,14 @@ export class Product {
     return xs;
   }
 
-  asExpression(
-    options: { numericApproximation: boolean } = { numericApproximation: false }
-  ): Expression {
+  /**
+   * The product when its coefficient is 0, infinite or `NaN`; `undefined` for
+   * another coefficient. A `NaN` coefficient gives `NaN` whatever the terms are.
+   */
+  private withSpecialCoefficient(
+    mode: 'numeric' | 'expression'
+  ): Expression | undefined {
     const ce = this.engine;
-
     const coef = this.coefficient;
     if (coef.isNaN) return ce.NaN;
     if (coef.isZero) {
@@ -1587,7 +1590,7 @@ export class Product {
       // the real error.
       const error = this.terms.find((t) => t.term.operator === 'Error');
       if (error !== undefined) return error.term;
-      const pending = this.zeroTimesUnresolvedPoint();
+      const pending = this.zeroTimesPoint();
       if (pending !== undefined) return pending;
       const nonNumeric = this.terms.find((t) =>
         t.term.type.isDisjointFrom(PRODUCT_OPERAND_TYPE)
@@ -1614,9 +1617,7 @@ export class Product {
       // indeterminate form `0 · ∞ = NaN`; an unknown sign must stay symbolic
       // (do NOT collapse `x · ∞` to `∞`, which is wrong for `x < 0` or `x = 0`).
       this.coefficient = ce._numericValue(1);
-      const grouped = this.groupedByDegrees({
-        mode: options.numericApproximation ? 'numeric' : 'expression',
-      });
+      const grouped = this.groupedByDegrees({ mode });
       this.coefficient = coef;
       if (grouped === null) return ce.NaN;
       const rest = termsAsExpression(ce, this._matrixContext, grouped);
@@ -1628,6 +1629,19 @@ export class Product {
           : ce.PositiveInfinity;
       return libraryFn(ce, 'Multiply', [infinity, rest]);
     }
+    return undefined;
+  }
+
+  asExpression(
+    options: { numericApproximation: boolean } = { numericApproximation: false }
+  ): Expression {
+    const ce = this.engine;
+
+    const coef = this.coefficient;
+    const special = this.withSpecialCoefficient(
+      options.numericApproximation ? 'numeric' : 'expression'
+    );
+    if (special !== undefined) return special;
 
     // If the coef is -1, temporarily set it to 1 (only an exact -1: a float
     // -1 is kept as a coefficient, as any other float coefficient is)
@@ -1727,22 +1741,17 @@ export class Product {
 
   /**
    * The product with a zero coefficient, kept as written, when a term is a
-   * point and another term has no value yet and can hold a list or a point
-   * (`hasUnresolvedTupleCofactor()`); `undefined` otherwise. With `X: any`,
-   * `0·(1, 2)·X` is `(0, 0)` once `X := 3` and the
-   * `no-product-between-points` error once `X := (3, 4)`. The point is not
-   * a number, so the zero coefficient made the `incompatible-type` error
-   * below, which stayed after the assignment. A point must have the
-   * exponent 1: a power of a point is not a product of this kind. Another
+   * point; `undefined` otherwise. Its value is a point of zeros, and an error
+   * when another term is a point too: with `X: any`, `0·(1, 2)·X` is `(0, 0)`
+   * once `X := 3`, and the `no-product-between-points` error once
+   * `X := (3, 4)`. A power of a point is not a product of this kind. Another
    * term keeps its exponent (`0·(1, 2)·X·t²`).
    */
-  private zeroTimesUnresolvedPoint(): Expression | undefined {
-    const pointTerms = this.terms.filter((t) => isTuple(t.term));
-    if (
-      pointTerms.length === 0 ||
-      pointTerms.some((t) => !isOne(t.exponent)) ||
-      !hasUnresolvedTupleCofactor(this.terms.map((t) => t.term))
-    )
+  private zeroTimesPoint(): Expression | undefined {
+    const points = this.terms.filter((t) =>
+      isTupleShapedType(t.term.type.type)
+    );
+    if (points.length === 0 || points.some((t) => !isOne(t.exponent)))
       return undefined;
     const ce = this.engine;
     const coef = this.coefficient;
@@ -1762,46 +1771,8 @@ export class Product {
   asNumeratorDenominator(): [Expression, Expression] {
     const ce = this.engine;
     const coef = this.coefficient;
-    // A NaN coefficient absorbs the whole product, as in `asExpression()`.
-    // `mul()` stops accumulating once it sees a NaN operand but leaves the
-    // terms pushed BEFORE it in place, so without this guard a product such
-    // as `(x + 1) · NaN` came back as an inert `NaN * (x + 1)` — which does
-    // not even report `isNaN`, since an unevaluated function node cannot.
-    if (coef.isNaN) return [ce.NaN, ce.One];
-    if (coef.isZero)
-      return [
-        this.zeroTimesUnresolvedPoint() ??
-          this.zeroTimesLists() ??
-          this.zeroTimesErrorsAtInfinity() ??
-          (this.terms.some(isNonFiniteTerm)
-            ? ce.NaN
-            : coef.isExact
-              ? ce.Zero
-              : ce.number(coef)),
-        ce.One,
-      ];
-    if (coef.isPositiveInfinity || coef.isNegativeInfinity) {
-      const infinity = coef.isPositiveInfinity
-        ? ce.PositiveInfinity
-        : ce.NegativeInfinity;
-      if (this.terms.length === 0) return [infinity, ce.One];
-      // `∞ · (remaining factors)`: the sign of the result follows the sign of
-      // the remaining factors' product; a provably-zero factor is the
-      // indeterminate `0 · ∞ = NaN`; an unknown sign stays symbolic (`∞ · x`).
-      this.coefficient = ce._numericValue(1);
-      const grouped = this.groupedByDegrees({ mode: 'expression' });
-      this.coefficient = coef;
-      if (grouped === null) return [ce.NaN, ce.NaN];
-      const rest = termsAsExpression(ce, this._matrixContext, grouped);
-      if (isLiteral(rest, 0)) return [ce.NaN, ce.NaN];
-      if (rest.isPositive === true) return [infinity, ce.One];
-      if (rest.isNegative === true)
-        return [
-          coef.isPositiveInfinity ? ce.NegativeInfinity : ce.PositiveInfinity,
-          ce.One,
-        ];
-      return [libraryFn(ce, 'Multiply', [infinity, rest]), ce.One];
-    }
+    const special = this.withSpecialCoefficient('expression');
+    if (special !== undefined) return [special, ce.One];
 
     // If the coef is -1, temporarily set it to 1 (only an exact -1: a float
     // -1 is kept as a coefficient, as any other float coefficient is)
@@ -4246,8 +4217,7 @@ function mulImpl(
   // value is not folded to `0`: the product must keep the value the variable
   // holds when it is evaluated, not the value it holds now. With `w := NaN`,
   // `0·w` evaluates to `NaN`, and after `w := 4` it evaluates to `0`. This is
-  // the rule of `BoxedSymbol.mul(0)` (`boxed-symbol.ts`) and of a canonical
-  // `Multiply(0, w)`, so `w.mul(0)`, `w.mul(ce.Zero)` and `ce.Zero.mul(w)`
+  // the rule of a canonical `Multiply(0, w)` too, so `w.mul(0)`, `w.mul(ce.Zero)` and `ce.Zero.mul(w)`
   // give the same product. The other factors are dropped, as the fold drops
   // them: a free symbol or a finite number times `0` is `0`. The fold below
   // handles three cases instead: a `NaN` or an infinite literal factor (the
