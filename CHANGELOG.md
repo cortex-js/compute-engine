@@ -230,6 +230,13 @@
 
 ### Resolved Issues
 
+- **The derivative of `f(x)` has every term when a function literal in the body of
+  `f` reads the parameter `x`.** With
+  `function f(x) { sum(map(t => t*x^2, [1,2]))+x }`, `D(f(x), x)` was `1` and is now
+  `6x + 1`, as `D(f(u), u)` is `6u + 1`. A derivative of a call with `nIntegrate` or
+  `nd` in the body no longer has a name `x_1` that the program does not have
+  (CE-5439).
+
 - **The derivative of a call of a function that prints or draws a random number is
   no longer 0 when the body of the function reads the variable.** With
   `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0`. It now stays

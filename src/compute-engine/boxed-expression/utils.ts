@@ -2248,19 +2248,26 @@ export function freeSymbolNames(
 }
 
 /** Every name bound by a binder anywhere within `expr` (its own bound names
- * plus those of every descendant), used to keep lambda inlining capture-safe. */
+ * plus those of every descendant), used to keep lambda inlining capture-safe.
+ * `bindsNames` gives the names that a node binds from those of its scope, as the
+ * hook of `rewriteWithBinders()` does. */
 export function collectBinderNames(
   expr: Expression,
   acc: Set<string> = new Set(),
-  seen: Set<Expression> = new Set()
+  seen: Set<Expression> = new Set(),
+  bindsNames?: (
+    node: Expression,
+    names: readonly string[]
+  ) => readonly string[]
 ): Set<string> {
   // A node reached through several operands is walked once, and a numeric store
   // holds only numbers.
   if (!isFunction(expr) || seen.has(expr)) return acc;
   if (expr._numericStore !== undefined) return acc;
   seen.add(expr);
-  for (const n of boundVariableNames(expr)) acc.add(n);
-  for (const op of expr.ops) collectBinderNames(op, acc, seen);
+  const names = boundVariableNames(expr);
+  for (const n of bindsNames?.(expr, names) ?? names) acc.add(n);
+  for (const op of expr.ops) collectBinderNames(op, acc, seen, bindsNames);
   return acc;
 }
 
