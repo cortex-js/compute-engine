@@ -15246,7 +15246,7 @@ function squareMatrixPower(
       evaluate: false,
     };
   }
-  // The written exponent decides, not its value: see `isSquareMatrixPower`.
+  // The written exponent decides, not its value: see `integerExponentOf`.
   if (!isMatrixPowerExponent(written ?? exponent, exponent))
     return elementWise();
   if (shape === 'square')
@@ -15323,6 +15323,14 @@ function evaluatesExponentExactly(
  * not a literal and whose type is `integer`, `false` for any other number
  * literal (a float, even `2.0`, and a non-integer), and `undefined` for an
  * expression whose type is not `integer`, which only its value decides.
+ *
+ * A float exponent is never a matrix power, as it is never a polynomial degree:
+ * `[[1, 2], [3, 4]]^{2.0}` is `[[1, 4], [9, 16]]`, the square of each entry, and
+ * `M^2` is the matrix power `[[7, 10], [15, 22]]` (user decision).
+ *
+ * The rule reads the exponent as written, so that `evaluate()`, `.N()` and
+ * compiled code give the same power: `M^{Floor(5/2)}`, and `M^n` with
+ * `n: integer`, are matrix powers, also when `.N()` makes their value a float.
  */
 function integerExponentOf(exponent: Expression): boolean | undefined {
   if (isNumber(exponent)) return isExactIntegerLiteral(exponent);
@@ -15355,66 +15363,10 @@ function matrixShapeOf(
 /**
  * Whether `x` is a number literal with an exact integer value. A float with
  * an integer value (`2.0`) is not one: a float exponent of a matrix is an
- * element-wise power (`isSquareMatrixPower`).
+ * element-wise power (`integerExponentOf`).
  */
 function isExactIntegerLiteral(x: Expression): boolean {
   return isNumber(x) && x.isExact && x.isInteger === true;
-}
-
-/**
- * Whether `Power(base, exponent)` is the matrix power `MatrixPower(base,
- * exponent)` or the element-wise power, decided from the type of the base
- * and from the exponent. The evaluation of a `Power` (`squareMatrixPower()`)
- * and the compilation of a `Power` (`compilation/ir/`) both use this
- * function, so that compiled
- * code computes the same power as `evaluate()`.
- *
- * - `true`: a matrix power. The base type is a matrix (its entries are
- *   numbers) of rank 2 with two known extents that are equal, and the
- *   exponent is an integer: an EXACT integer number literal, or an
- *   expression that is not a literal and whose type is an integer.
- * - `false`: an element-wise power. The base type is not a matrix (a vector,
- *   a ragged list, a list of entries that are not numbers, a scalar, or the
- *   empty type `never`), or it is a matrix with two known extents that are
- *   not equal, or the exponent is a number literal that is not an exact
- *   integer.
- * - `undefined`: the type does not tell. The base type is a matrix with an
- *   extent that is not known, or the exponent is not a literal and its type
- *   is not an integer. Only the value at run time can decide.
- *
- * A float exponent is never a matrix power, even when its value is an
- * integer, as a float exponent is never a polynomial degree: a float is not
- * an integer. So `[[1, 2], [3, 4]]^{2.0}` is `[[1, 4], [9, 16]]`, the square
- * of each entry, as `M^{2.5}` is the power of each entry, and `M^2` is the
- * matrix power `[[7, 10], [15, 22]]` (user decision). Canonicalization
- * applies the same rule (`canonicalPower()` in `arithmetic-power.ts`).
- *
- * The rule reads the exponent as WRITTEN, never its value, so that every
- * route gives the same power (`integerExponentOf`):
- * - an exact integer literal is a matrix power;
- * - any other number literal, a float such as `2.0` included, is an
- *   element-wise power;
- * - an expression that is not a literal and whose type is `integer` is a
- *   matrix power, whatever value it evaluates to: `M^{n + 1.0}` with
- *   `n: integer`, `M^{Floor(5/2)}`, and `M^n` with `n` holding `2.0` are
- *   matrix powers under `evaluate()`, under `.N()` (which makes their value
- *   a float) and in compiled code;
- * - for an expression whose type is not `integer`, this function answers
- *   `undefined` and compilation declines. The evaluation then decides from
- *   the exact value of the exponent: under `.N()` the exponent is evaluated
- *   exactly, once, and that value is approximated afterwards, so that
- *   `evaluate()` and `.N()` agree and a side effect of the exponent runs
- *   once (`isMatrixPowerExponent`, `evaluatesExponentExactly`).
- */
-export function isSquareMatrixPower(
-  baseType: BoxedType,
-  exponent: Expression
-): boolean | undefined {
-  const shape = matrixShapeOf(baseType);
-  if (shape === 'none' || shape === 'non-square') return false;
-  const integer = integerExponentOf(exponent);
-  if (integer === false) return false;
-  return shape === 'square' && integer === true ? true : undefined;
 }
 
 /**
@@ -22791,15 +22743,6 @@ export function isUnresolvedMappableOperand(x: Expression): boolean {
     isUnresolvedCollectionOperand(x) &&
     couldMatch(x.type.type, INDEXED_COLLECTION_SHAPE_TYPE)
   );
-}
-
-/** Is `t` a declared parameter type that makes a tuple argument map over its
- * components: a number type (`real`, `integer`, `number`, ...) or `boolean`,
- * other than the empty types. A `string` is not one: a string is a
- * collection of characters, not a scalar. */
-export function isDeclaredScalarType(t: Type | undefined): boolean {
-  if (t === undefined || t === 'never' || t === 'nothing') return false;
-  return isSubtype(t, 'number') || isSubtype(t, 'boolean');
 }
 
 /**

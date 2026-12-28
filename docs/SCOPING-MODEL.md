@@ -1434,8 +1434,7 @@ unit. The literal of `evaluate` is bound at the declaration, and one of
   `6t·y` or `D(D(Evaluate(y)*t^3), t)` for `18t`.
 
 Symbolic `D`, `Integrate`, `Limit` and `Series` use `implicitVariableCandidatesAsWritten()`
-on the prepared operand. Other forms use `implicitVariableCandidates()`
-and `defaultImplicitVariable()`.
+on the prepared operand. Other forms use `implicitVariableCandidates()`.
 
 A form that writes its variable binds it also when the node is not canonical.
 A `Limit` that is a raw or structural node, or held content, writes its

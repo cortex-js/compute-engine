@@ -828,10 +828,9 @@ which is sound but not the `'false'` of the interpreter; a `singular` result
 does not record the cell, so the comparison cannot tell a point cell from a
 wider one.
 
-Implementation: `nonRealKind()`, `undecidedOrderedRelation()`,
-`trueOrderedRelation()` and `unorderedChainPair()`
-(`library/relational-operator.ts`), called by `decideLess`,
-`decideLessEqual`, `decideEqual` and the adjacent-pair deciders of a chain
+Implementation: `nonRealKind()`, `undecidedOrderedRelation()` and
+`unorderedChainPair()` (`library/relational-operator.ts`), called by
+`decideOrdered`, `decideEqual` and the adjacent-pair deciders of a chain
 (`CHAIN_PAIR_IS_FALSE`). The conditions built over a real part:
 `guardRealPart()` (`library/integrate.ts`) and the logarithm roots in
 `boxed-expression/solve.ts`. Pinned in

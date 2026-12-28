@@ -6761,7 +6761,7 @@ describe('BARE `_` IS THE IDENTITY FUNCTION SHORTHAND (regression)', () => {
 
   test('Sort(xs, _) sorts by the identity KEY (a unary function is a key)', () => {
     // A unary function in `Sort`'s second slot is a key extractor, not a
-    // comparator (the `sortedIndices` convention), so the identity key is a
+    // comparator (the `sortedIndicesWalk` convention), so the identity key is a
     // plain sort — a clean meaning, not garbage.
     expect(engine.box(['Sort', xs, '_']).evaluate().toString()).toBe('[1,2,3]');
     expect(engine.box(['Ordering', xs, '_']).evaluate().toString()).toBe(

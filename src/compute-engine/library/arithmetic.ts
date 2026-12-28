@@ -616,6 +616,7 @@ import {
   SCALAR_LIFT_DESCENT,
   isTupleOrTupleUnionShapedType,
   withExactElements,
+  typeIsLinearAlgebraCollection,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
 import { complexParts } from './complex-parts.js';
@@ -3632,28 +3633,7 @@ function nonZeroLiteral(d: OperandDescriptor): boolean | undefined {
  * is at that predicate and is not repeated.
  * ------------------------------------------------------------------------ */
 
-/** Twin of `isLinearAlgebraCollection`: is this the kind of collection —
- * a list, a generic collection, an indexed collection or an index span —
- * that participates in linear-algebra arithmetic? Numeric tuples are
- * deliberately excluded; they are scaled component-wise instead. */
-function isLinearAlgebraCollectionType(t0: Type): boolean {
-  const t = resolveTypeAlias(t0);
-  if (
-    t === 'list' ||
-    t === 'collection' ||
-    t === 'indexed_collection' ||
-    t === 'range'
-  )
-    return true;
-  return (
-    typeof t !== 'string' &&
-    (t.kind === 'list' ||
-      t.kind === 'collection' ||
-      t.kind === 'indexed_collection')
-  );
-}
-
-/** Twin of `isFixedShapeCollection`: a dimensioned list — a `vector<n>`, a
+/** Is `t0` a dimensioned list — a `vector<n>`, a
  * `matrix`, a higher-rank tensor. A tensor of unknown rank (`dimensions` is
  * `null`) has no fixed shape: it broadcasts like an abstract collection
  * (`dimensionlessIndexedElementType`). */
@@ -5528,7 +5508,7 @@ function addTypeOnTypes(
     if (
       others.every(
         (x) =>
-          !isLinearAlgebraCollectionType(x.type) &&
+          !typeIsLinearAlgebraCollection(x.type) &&
           !isBroadcastCollectionTypeOf(x.type)
       )
     )
@@ -5542,7 +5522,7 @@ function addTypeOnTypes(
   }
   // Collection-typed operands widen to the collection type. Handled before
   // the NaN/finiteness early-returns for the same reason as the tuple branch.
-  if (args.some((x) => isLinearAlgebraCollectionType(x.type))) {
+  if (args.some((x) => typeIsLinearAlgebraCollection(x.type))) {
     const isBroadcastShaped = (x: OperandDescriptor) =>
       isFixedShapeCollectionType(x.type) || isBroadcastCollectionTypeOf(x.type);
     const shaped = args.filter(isBroadcastShaped);
@@ -13954,7 +13934,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           ops.some(
             (x) =>
               isTensorOperand(x) ||
-              isLinearAlgebraCollectionType(x.type) ||
+              typeIsLinearAlgebraCollection(x.type) ||
               isBroadcastCollectionTypeOf(x.type)
           )
         ) {
@@ -13994,7 +13974,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           if (
             others.every(
               (x) =>
-                !isLinearAlgebraCollectionType(x.type) &&
+                !typeIsLinearAlgebraCollection(x.type) &&
                 !isBroadcastCollectionTypeOf(x.type)
             )
           ) {
@@ -14036,13 +14016,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // before, arm by arm.
         const unionTensors = ops.filter((x) => isUnionOfTensorTypes(x.type));
         const definiteCollections = ops.filter((x) =>
-          isLinearAlgebraCollectionType(x.type)
+          typeIsLinearAlgebraCollection(x.type)
         );
         const collectionOps =
           definiteCollections.length > 0 || unionTensors.length >= 2
             ? ops.filter(
                 (x) =>
-                  isLinearAlgebraCollectionType(x.type) ||
+                  typeIsLinearAlgebraCollection(x.type) ||
                   unionTensors.includes(x) ||
                   isBroadcastCollectionTypeOf(x.type)
               )
@@ -14060,7 +14040,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // `number` (`scalarFactorCellType`): with `a := [1, 2, 3]`, the
           // product `a·x` is `[0.5, 1, 1.5]` when `x` is `0.5`.
           const others = ops.filter(
-            (x) => !isLinearAlgebraCollectionType(x.type)
+            (x) => !typeIsLinearAlgebraCollection(x.type)
           );
           const scalarTypes = scalarFactorCellTypes(others, engine);
           if (scalarTypes !== undefined)

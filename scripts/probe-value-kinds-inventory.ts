@@ -292,7 +292,7 @@ const SITE_RULES: SiteRule[] = [
   R('library/type-handlers\\.ts', 'measurementType', 'the type of a `Measurement` call: the type of its nominal', 'removed: the head is typed `measurement` (section 6)'),
 
   // relational-operator.ts
-  R('library/relational-operator\\.ts', 'quantityCompare|CHAIN_PAIR_IS_FALSE\\..*|decideEqual|decideNotEqual|decideLess|decideLessEqual|RELOP_LIBRARY\\.IdenticallyEqual\\.evaluate', 'the relational operators order two quantities, or a quantity and a number', '`compare` and `eq` of the quantity kind (4.4)'),
+  R('library/relational-operator\\.ts', 'quantityCompare|CHAIN_PAIR_IS_FALSE\\..*|decideEqual|decideNotEqual|decideOrdered|orderedPair|RELOP_LIBRARY\\.IdenticallyEqual\\.evaluate', 'the relational operators order two quantities, or a quantity and a number', '`compare` and `eq` of the quantity kind (4.4)'),
   R('library/relational-operator\\.ts', 'evaluateChainOperands(\\.ops|\\.stop)?|evaluateChainOperandsAsync', 'the relational operators replace each measurement operand by its nominal', '`compare` of the measurement kind (by nominal)'),
   R('library/relational-operator\\.ts', 'exactPairAtNearTie|exactQuantityPair|exactQuantityNumberPair|exactQuantityOf', 'near a tie under `.N()`, the exact magnitudes of two quantities decide', '`compare` of the quantity kind, reading `KindOperand.exact()`'),
   R('library/relational-operator\\.ts', 'nonRealKind', 'decides whether a value is a pole or non-real, reading the nominal of a numericized measurement', '`compare` (a kind value is not a non-real number; the kind decides)'),

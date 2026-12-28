@@ -335,7 +335,7 @@ describe('CALLBACK ARITY — a supply count that depends on the call', () => {
 
 describe('CALLBACK ARITY — the MODE-SELECTOR operators accept either arity', () => {
   // `Sort`/`Ordering` read a unary callback as a sort KEY and a binary one as
-  // a COMPARATOR (see `sortedIndices`); `Iterate` applies a unary function to
+  // a COMPARATOR (see `sortedIndicesWalk`); `Iterate` applies a unary function to
   // the accumulator alone and a binary one to `(index, accumulator)` (see
   // `iterateArgs`). Both arities are by design, so only a callback matching
   // NEITHER is an error.

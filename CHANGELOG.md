@@ -74,6 +74,15 @@
   parameter with no type.** With `f(X, Y) = (X + 1 == Y)`, `f([1, 2], [2, 9])`
   was `[True, False]` and is now `False`, as with `X: list<number>`.
 
+- **A quantity or an enclosure compared with a constant that is not real is
+  `False`**, as with the number `i` and under `N()`: `Quantity(1, m) < ln(-1)`
+  stayed unevaluated. A chain stops there: `f()` is not called in
+  `Quantity(1, m) < i < f()`.
+
+- **`q <= q` stays unevaluated when the value of `q` may be absent**, as for a
+  number: with `q = Quantity(xs[i], m)` and `i` with no value, it was `True`, and
+  it is `False` for an `i` outside of `xs`.
+
 - **`print` shows the first 100 elements of each list**, followed by `...` if
   more follow. Ranges, lazy views and lists made with `listFrom` now print
   alike, including ranges inside other lists. Short views used to lose their

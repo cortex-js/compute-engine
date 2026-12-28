@@ -4606,7 +4606,7 @@ describe('MatrixPower', () => {
       ).toBe('[[37,68],[153,292]]');
     });
 
-    // The written exponent decides, not its value (`isSquareMatrixPower`):
+    // The written exponent decides, not its value (`integerExponentOf`):
     // an exponent typed `integer` is a matrix power on every route, even
     // when `.N()` makes its value a float.
     it('reads an exponent typed integer as a matrix power on every route', async () => {

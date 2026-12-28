@@ -3306,7 +3306,7 @@ const ACCUMULATOR_SUPPLY: CallbackSupply = {
 };
 
 /** `Sort`/`Ordering` use the callback's arity as a MODE SELECTOR: a unary
- * sort key, or a binary comparator (see `sortedIndices`). Either fits; only a
+ * sort key, or a binary comparator (see `sortedIndicesWalk`). Either fits; only a
  * callback matching neither is an error. */
 const SORT_SUPPLY: ReadonlyArray<CallbackSupply> = [
   { count: 1, describes: 'a sort key for one element' },
@@ -5008,7 +5008,7 @@ function zipElement(
  * `Too many arguments …` out of the collection handlers, escaping to the host
  * on every route (`.at()`, `each()`, `Take`, materialization). A
  * statically-unknown arity keeps the two-argument form, so nothing existing
- * changes meaning — the same convention `sortedIndices` uses to tell a
+ * changes meaning — the same convention `sortedIndicesWalk` uses to tell a
  * `Sort` key from a `Sort` comparator.
  *
  * `Iterate` holds a symbol that names its function (CE-1461), so `fn` can be
@@ -29459,55 +29459,6 @@ export function rangeLast(
   return lower + step * (count - 1);
 }
 
-/**
- * An index range is of the form:
- * - an index, as an integer
- * - a tuple of the form [from, to]
- * - a tuple of the form [from, to, step]. `step` must be a positive number.
- *   If invalid, or absent, 1 is assumed.
- * - a ["List"] of indexes
- *
- * Negative indexes indicate position relative to the last element: -1 is
- * the last element, -2 the one before that, etc...
- *
- */
-function _indexRangeArg(
-  op: Expression | undefined,
-  l: number
-): [lower: number, upper: number, step: number] {
-  if (!op) return [0, 0, 0];
-  let n = op.re;
-
-  if (isFinite(n)) {
-    n = Math.round(n);
-    if (n < 0) {
-      if (l === undefined) return [0, 0, 0];
-      n = l + n + 1;
-    }
-    return [n, n, 1];
-  }
-
-  // We may have a Tuple...
-  const h = op.operator;
-  if (!h || typeof h !== 'string' || !/^(Single|Pair|Triple|Tuple|)$/.test(h))
-    return [0, 0, 0];
-  // A symbolic tuple entry has no concrete numeric value: invalid as an
-  // index range (range() no longer coerces it to 1).
-  if (hasSymbolicRangeBounds(op)) return [0, 0, 0];
-  let [lower, upper, step] = range(op);
-
-  if ((lower < 0 || upper < 0) && l === undefined) return [0, 0, 0];
-
-  if (lower < 0) lower = l! + lower + 1;
-  if (upper < 0) upper = l! + upper + 1;
-
-  step = Math.abs(Math.round(step));
-  if (step === 0) return [0, 0, 0];
-  if (lower > upper) step = -step;
-
-  return [lower, upper, step];
-}
-
 function canonicalList(
   ops: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine; scope: Scope | undefined }
@@ -33911,10 +33862,6 @@ function defaultCollectionEq(a: Expression, b: Expression) {
   return undefined;
 }
 
-export function fromRange(start: number, end: number): number[] {
-  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
-}
-
 /** The largest length of a JavaScript array. */
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
@@ -33997,18 +33944,9 @@ function* sortSource(
   return [unread ? undefined : xs, undefined];
 }
 
-export function sortedIndices(
-  expr: Expression,
-  fn: Expression | undefined = undefined
-): number[] | undefined {
-  // On the synchronous route nothing is yielded (see `applyCallback`), so
-  // the walk runs to its end in one step.
-  const indices = runUnyielding(sortedIndicesWalk(expr, fn, undefined));
-  return Array.isArray(indices) ? indices : undefined;
-}
-
 /**
- * The walk of `sortedIndices`, shared by the synchronous and asynchronous
+ * The 1-based positions of the elements of `expr` in order, or `undefined` when
+ * the order cannot be decided. The walk is shared by the synchronous and asynchronous
  * handlers of `Sort` and `Ordering`, which differ only in how the key
  * function or the comparator is applied (`route`, see `CallbackRoute`).
  *
@@ -35339,7 +35277,7 @@ function* orderingWalk(
   const failed = failedCell ?? firstFailedElementError(source);
   if (failed !== undefined && failed !== 'incomplete') return failed;
   const indices = yield* sortedIndicesWalk(source, fn, route);
-  // `sortedIndices` returns `undefined` when the order cannot be decided —
+  // `sortedIndicesWalk` returns `undefined` when the order cannot be decided —
   // a key that cannot be computed, or a pair of keys that compare neither
   // equal nor less in either direction (a symbolic key; a NaN key sorts
   // last, see `nanLastOrder`; a list key has no order and gives an error,

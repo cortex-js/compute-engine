@@ -601,8 +601,8 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
   // A float exponent is not an integer, even when its value is one:
   // `M^{2.0}` is the element-wise power of the entries, as `M^{2.5}` is,
   // and only an exact integer gives the matrix power (user decision; the
-  // evaluation and the compilation of a `Power` read the same rule from
-  // `isSquareMatrixPower()`, `boxed-function.ts`).
+  // evaluation of a `Power` reads the same rule from `integerExponentOf()`,
+  // `boxed-function.ts`).
   if (isExactInteger(b) && isMatrixTyped(a)) {
     const n = b.re;
     if (n === 1) return a;
