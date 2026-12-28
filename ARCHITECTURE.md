@@ -1058,26 +1058,20 @@ are rounded one by one; a large integer stays exact. `Evaluate` suspends this
 while its operand is computed. A `Sum` in a statement before the last one adds
 exact terms, as it does for an integer argument.
 
-When a later operand can write a variable (`Mod(x, (x := 7; 1))`), the operands
-are recorded as they are evaluated (`recordOperands()`,
-`boxed-expression/operand-record.ts`): just before the evaluation of an operand,
-the value of each variable that it reads takes the place of the variable. The
-handler gets the recorded operands as `expression`, so the test of the third
-condition passes. A lazy operator that evaluates its operands itself (`Less`,
-`If`) keeps its own record. No exact evaluation is made to record an operand.
-When the operand that writes gives a list, `exactScalarOperands()` gives the
-cells the exact value of a scalar operand.
+When a later operand can write a variable (`Mod(x, (x := 7; 1))`), no operand up
+to that one is evaluated again (`recordOperands()`,
+`boxed-expression/operand-record.ts`). The handler gets as `expression` the call
+with the value of each of these operands in its place: the value that a variable
+holds, which can be exact, or the approximated value of any other operand that
+reads a variable. A lazy operator that evaluates its operands itself (`Less`,
+`If`) does the same.
 
-An operand that calls a user function or a scoped operator (`Sum`) can read more
-than its arguments, and a later operand can assign the function itself. So what
-the operand reads is recorded after its evaluation (`snapshotMemoDeps()`), and
-each later operand that writes a variable is followed by a test that nothing
-changed. The handler can then evaluate the operand again. When something changed
-(the body reads the assigned variable, or the function was assigned), or when
-what the operand reads is not known, the value that it gave takes its place, so
-the handler uses the approximation and never the new value. An operand with an
-operator that reads syntax (`IsSame`) keeps its variables, and the same test
-applies.
+`.N()` does not evaluate exactly in two places where it could: a search
+(`Element`, `Contains`, `IndexOf`, `Count`) compares the approximated value with
+the elements, and a comparison with a list compares each element with the
+approximated value of a computed operand. For `x`, the call
+`Element(1 + 10^(-30), Set(1))`, `N(x)` is `True` and `N(Evaluate(x))` is
+`False`.
 
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21

@@ -199,6 +199,7 @@ import {
   hasNoPositionsByValue,
   pairsUnindexedSource,
   undecidedRunLimit,
+  withApproximatedInferredParams,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -502,7 +503,6 @@ import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
-import { searchExactly } from './exact-search.js';
 import { everyOperand, HELD_ROLE, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
 import { RING_CONSTANTS } from '../latex-syntax/utils.js';
@@ -3064,12 +3064,6 @@ function indexOfValue(
   });
   if (seen.failed !== undefined) return seen.failed;
   return index === undefined ? undefined : ce.number(index);
-}
-
-/** True when the result of `Count(xs, v)` or `IndexOf(xs, v)` says that the
- * value was found: it is not 0. */
-function isCounted(result: Expression): boolean {
-  return !result.isSame(0);
 }
 
 /**
@@ -17470,32 +17464,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       );
       return ce._fn('Contains', adjusted ?? stripped);
     },
-    evaluate: (
-      [operand, value],
-      { engine: ce, numericApproximation, expression }
-    ) => {
+    evaluate: ([operand, value], { engine: ce }) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
       const searched = membershipSource(operand, value);
       if (searched === undefined) return undefined;
-      operand = searched;
       // The evaluated operand loses the wrappers that `canonical` strips, as
       // in `Length`.
-      const source = (x: Expression) => peekMembershipPreserving(x) ?? x;
+      const xs = peekMembershipPreserving(searched) ?? searched;
       // Three-valued: an indeterminate membership (e.g. a bounded walk that
       // hits its iteration limit) stays inert rather than collapsing to False.
-      const search = searchExactly(
-        value,
-        operand,
-        { numericApproximation, expression, count: 2, positions: [1, 0] },
-        (x, xs) => source(xs).contains(x),
-        (isMember) => isMember
-      );
-      const found = search.answer;
-      const xs = source(search.collection);
-      // The approximated operands could decide it wrongly in a later
-      // evaluation.
-      if (found === undefined && xs.isValid && search.isExact)
-        return ce._fn('Contains', [search.collection, search.value]);
+      const found = xs.contains(value);
       // An undecided search stays undecided, unless a failed cell of an
       // invalid collection is what leaves it undecided. A valid lazy view
       // whose own `contains` handler declines stays undecided too, also
@@ -17695,7 +17673,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return ce._fn('Count', adjusted ?? stripped);
     },
     evaluate: (ops, options) => {
-      const { engine, numericApproximation, expression } = options;
+      const { engine } = options;
       const [operand, what, levels] = ops;
       // The count of the elements and the count of a value do not depend on
       // the order of the elements, so a `Sort` that could not order them
@@ -17716,21 +17694,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const wrongKind = nonCollectionSizeOperandError(engine, xs, 'Count');
       if (wrongKind !== undefined) return wrongKind;
 
-      const call = {
-        numericApproximation,
-        expression,
-        count: ops.length,
-        positions: [1, 0] as const,
-      };
       if (levels !== undefined)
-        return searchExactly(
+        return countAtLevels(
+          engine,
+          orderIndependentSource(operand),
           what,
-          operand,
-          call,
-          (x, xs) =>
-            countAtLevels(engine, orderIndependentSource(xs), x, levels),
-          isCounted
-        ).answer;
+          levels
+        );
 
       // A lazy emptiness query can run the predicate. Read structural
       // emptiness here and let the counting walk determine the other cases.
@@ -17837,13 +17807,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return n === undefined ? undefined : engine.number(n);
       }
 
-      return searchExactly(
-        what,
-        operand,
-        call,
-        (x, xs) => countOfValue(engine, orderIndependentSource(xs), x),
-        isCounted
-      ).answer;
+      return countOfValue(engine, orderIndependentSource(operand), what);
     },
     // Emptiness is read from pure sources only — never `isEmptyCollection`:
     // that facet dispatches per-operator collection handlers which may
@@ -24311,18 +24275,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         sample: '20',
       },
     },
-    evaluate: (
-      [xs, value],
-      { engine: ce, numericApproximation, expression }
-    ) => {
+    evaluate: ([xs, value], { engine: ce }) => {
       if (searchedValueStatus(value) === 'undecided') return undefined;
-      return searchExactly(
-        value,
-        xs,
-        { numericApproximation, expression, count: 2, positions: [1, 0] },
-        (x, source) => indexOfValue(ce, source, x),
-        isCounted
-      ).answer;
+      return indexOfValue(ce, xs, value);
     },
   },
 
@@ -33345,7 +33300,12 @@ function* filterContainsSteps(
   if (inSource !== true) return inSource === false ? false : undefined;
   // See the `iterator` handler.
   if (predicateUnboundInView(expr)) return undefined;
-  const f = applicable(expr.op2);
+  // The float of a fraction of the source (`1/3` under `.N()`) is not of the type
+  // `rational` that inference gave to the parameter.
+  const isFloat = isNumber(target) && !target.isExact;
+  const f = applicable(
+    isFloat ? withApproximatedInferredParams(expr.engine, expr.op2) : expr.op2
+  );
   const applied = yield* applyCallback(f, [target], route);
   // Mirror the iterator's verdicts on the predicate result, so a query
   // and a walk of the same `Filter` never disagree.

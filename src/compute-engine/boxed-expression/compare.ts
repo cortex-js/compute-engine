@@ -96,7 +96,6 @@ import {
 } from './kind-compare.js';
 import { engineHasKindValues } from './value-kinds.js';
 import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
-import { replacesVariables } from './recorded-calls.js';
 import { isMergeable } from './effects-of.js';
 import { isSameValue, sameBoundTypeTexts } from './same-value.js';
 import { collectionKindUnknown, producesSet } from './listed-element.js';
@@ -3563,7 +3562,6 @@ const MAX_EXTRA_DIGITS = 100;
  */
 export function isExactConstantExpression(x: Expression): boolean {
   if (!isFunction(x) && !isSymbol(x)) return false;
-  if (replacesVariables(x)) return false;
   if (x.isPure !== true || x.unknowns.length > 0) return false;
   return hasOnlyConstantLeaves(x, true);
 }
@@ -3578,7 +3576,6 @@ export function isExactConstantExpression(x: Expression): boolean {
  */
 export function isConstantExpression(x: Expression): boolean {
   if (!isFunction(x) && !isSymbol(x)) return false;
-  if (replacesVariables(x)) return false;
   if (x.isPure !== true || x.unknowns.length > 0) return false;
   return hasOnlyConstantLeaves(x, false);
 }

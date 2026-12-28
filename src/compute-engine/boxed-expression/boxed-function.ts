@@ -6,10 +6,8 @@ import { exactSourceOf, typeWithFacts } from './constraint-subject.js';
 import {
   exactOperandSource,
   exactOperandUnderN,
-  exactScalarOperands,
   readsSameAgainTest,
 } from './exact-operand.js';
-import { hasExactSource } from './exact-argument-source.js';
 import {
   canWrite,
   EarlyListValues,
@@ -6597,7 +6595,7 @@ export class BoxedFunction
   /**
    * This application over the operands of `record`, for a handler that reads
    * an operand again. It has the type of this application: a value in place of
-   * a variable has a narrower type, and a handler tests its result against the
+   * an operand has a narrower type, and a handler tests its result against the
    * type of the call.
    */
   private _withRecordedOperands(record: OperandRecord): Expression {
@@ -11427,7 +11425,6 @@ export class BoxedFunction
           handlerExpression = this._withSameBinding([exact, this.ops[1]]);
           return value;
         }
-        record?.before(index);
         divisionSources?.capture(x, index);
         const exact = tupleSources && tupleCoordinateSource(x);
         // A value that the finiteness read of this evaluation computed
@@ -11440,7 +11437,7 @@ export class BoxedFunction
             : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
         if (exact !== undefined && isNumber(value) && value.isSame(exact.N()))
           tupleSources![index] = { exact, value };
-        record?.after(index, value);
+        record?.record(index, value);
         return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
@@ -11975,8 +11972,7 @@ export class BoxedFunction
       // lift goes in the cells as written. An impure one keeps its value,
       // because a cell would evaluate it again. A synchronous read of a cell
       // cannot evaluate an operator with only an `evaluateAsync` handler: a
-      // lift that holds one goes in the cells as the number that records its
-      // exact form (`awaitAsyncOnlyExactly()`), or as its exact value, or keeps
+      // lift that holds one goes in the cells as its exact value, or keeps
       // its value when the exact one still holds such an operator.
       if (
         isExactComparisonLift(options, this.operator) &&
@@ -11985,7 +11981,6 @@ export class BoxedFunction
         tail = tail.map((x, i) => {
           if (isBroadcastableCollection(x)) return x;
           if (!hasAsyncOnlyApplication(original[i], true)) return original[i];
-          if (isNumber(x) && hasExactSource(x)) return x;
           const exact = original[i].evaluate();
           return hasAsyncOnlyApplication(exact, true) ? x : exact;
         });
@@ -12015,16 +12010,6 @@ export class BoxedFunction
     // semantics.
     const mismatch = broadcastLengthMismatch(this.engine, tail);
     if (mismatch) return { result: mismatch, evaluate: false };
-
-    // Under `.N()`, a jump operator beside a list that an operand with an
-    // effect gave
-    if (numericApproximation && JUMP_BROADCAST_OPERATORS.has(this.operator)) {
-      const exact = exactScalarOperands(written.ops, tail);
-      if (exact !== undefined) {
-        if ('cells' in exact) return { rows: exact.cells.values() };
-        tail = exact.operands;
-      }
-    }
 
     // Hybrid laziness: past the eager threshold — and for a materialized
     // infinite (`Cycle`) or uncountable-finite (`Filter`) source, gated by
@@ -13388,10 +13373,6 @@ export class BoxedFunction
             handlerExpression = this._withSameBinding([exact, this.ops[1]]);
             return value;
           }
-          if (record !== undefined)
-            this.engine.withEvaluationContext(options, () =>
-              record.before(index)
-            );
           if (divisionSources !== undefined)
             this.engine.withEvaluationContext(options, () =>
               divisionSources.capture(x, index)
@@ -13414,7 +13395,7 @@ export class BoxedFunction
             });
           if (record !== undefined)
             this.engine.withEvaluationContext(options, () =>
-              record.after(index, value)
+              record.record(index, value)
             );
           return value;
         },
@@ -13632,21 +13613,6 @@ export class BoxedFunction
           );
         }
         if (listed !== undefined) tail = listed;
-        // A search under `.N()` reads the operands of the expression again
-        // (`searchExactly()`), synchronously: it must find the lists.
-        if (compared !== undefined && compared !== null && isMembership(this)) {
-          const reread = await rereadMembershipOperands(
-            this,
-            written.ops,
-            held,
-            compared,
-            options
-          );
-          if (reread === null) return this;
-          handlerExpression = this.engine.withEvaluationContext(options, () =>
-            this._withSameBinding(reread)
-          );
-        }
       }
       // Each finite lazy operand of a tagged value is listed, as on the
       // synchronous route. This step runs after an `await`, so the context of
@@ -16940,10 +16906,8 @@ const BARE_FUNCTION_CALLBACK_SLOTS: Readonly<
  * `threadConditional`.
  *
  * `threadConditional` applies `op` to these values, and that application does
- * not hold the operands as written. A comparison under `.N()` reads them where
- * the floats cannot decide it, so each number records the expression that it
- * comes from (`exactComparisonOperands()`): with `x` just below 25, the float
- * of `If(True, x)` is `25`, and `If(True, x) < 25` is `True`.
+ * not hold the operands as written. A comparison under `.N()` reads exactly the
+ * numbers written in it (`exactComparisonOperands()`).
  */
 function evaluatedLazyTail(
   op: string,
@@ -16957,9 +16921,8 @@ function evaluatedLazyTail(
   // The operands as they read before a later one assigns a variable
   const record = recordOperands(written, true);
   const values = mapToValues(ce, written, (x, i) => {
-    record?.before(i);
     const value = x.evaluate(operandOptions(options));
-    record?.after(i, value);
+    record?.record(i, value);
     return value;
   });
   return exactComparisonOperands(values, record?.operands ?? written);
@@ -21598,11 +21561,10 @@ async function applyFunctionLiteralAsync(
     });
     try {
       for (const [i, x] of expr.ops.entries()) {
-        engine.withEvaluationContext(carried, () => record?.before(i));
         const v = exactAt?.(i)
           ? await exactParameterOperandAsync(x, carried)
           : await x.evaluateAsync(operandOptions(carried));
-        engine.withEvaluationContext(carried, () => record?.after(i, v));
+        engine.withEvaluationContext(carried, () => record?.record(i, v));
         ops.push(v);
       }
     } finally {
@@ -22192,11 +22154,10 @@ function applyFunctionLiteralWith(
     const record = recordOperands(expr.ops, options?.numericApproximation);
     const exactAt = exactArgumentPositions(def, options);
     ops = mapToValues(expr.engine, expr.ops, (x, i) => {
-      record?.before(i);
       const v = exactAt?.(i)
         ? exactParameterOperand(x, options)
         : x.evaluate(operandOptions(options));
-      record?.after(i, v);
+      record?.record(i, v);
       return v;
     });
     if (record !== undefined) written = record.operands;
@@ -30948,61 +30909,6 @@ function isDecidedByIdentity(
 /** Whether `expr` searches its second operand for its first one. */
 function isMembership(expr: Expression): boolean {
   return expr.operator === 'Element' || expr.operator === 'NotElement';
-}
-
-/**
- * The operands that `searchExactly()` can read again for the membership test
- * `expr`: the operands as `written`, except for the ones that were `listed` in
- * place of a view of `held`. The elements of a list computed under `.N()` are
- * floats, and two exact numbers can have one float. So when an element is near
- * the searched value, the operands are evaluated again without `.N()`, and the
- * list holds the exact elements. An operand that is not pure is not
- * evaluated again: the approximated operands are then kept. `null` when the
- * exact elements cannot be listed: a match of the floats is not an answer.
- */
-async function rereadMembershipOperands(
-  expr: BoxedFunction,
-  written: ReadonlyArray<Expression>,
-  held: ReadonlyArray<Expression>,
-  listed: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> | undefined
-): Promise<ReadonlyArray<Expression> | null> {
-  const ce = expr.engine;
-  const inContext = <T>(f: () => T): T => ce.withEvaluationContext(options, f);
-  const withWritten = (ops: ReadonlyArray<Expression>) =>
-    ops.map((x, i) => (listed[i] === held[i] ? written[i] : x));
-  if (options?.numericApproximation !== true) return withWritten(listed);
-  const [value, collection] = listed;
-  if (
-    !inContext(
-      () =>
-        isFunction(collection) &&
-        collection.ops.some((x) => isSameValue(x, value) || isNear(x, value))
-    )
-  )
-    return withWritten(listed);
-  if (!inContext(() => written.every((x) => isTransitivelyPure(x))))
-    return listed;
-  const exactOptions = { ...options, numericApproximation: false };
-  const values: Expression[] = [];
-  for (const x of written) values.push(await x.evaluateAsync(exactOptions));
-  const exact = await inContext(() =>
-    listedComparedOperands(expr, values, exactOptions)
-  );
-  return exact === null ? null : withWritten(exact ?? values);
-}
-
-/** Whether the numbers `a` and `b` are too near each other for their floats to
- * tell them apart. */
-function isNear(a: Expression, b: Expression): boolean {
-  if (!isNumber(a) || !isNumber(b)) return false;
-  // The parts are doubles, also at a higher precision.
-  const tolerance =
-    Math.max(nearJumpTolerance(a.engine), 1e-14) *
-    Math.max(1, Math.abs(a.re), Math.abs(a.im));
-  return (
-    Math.abs(a.re - b.re) <= tolerance && Math.abs(a.im - b.im) <= tolerance
-  );
 }
 
 /**

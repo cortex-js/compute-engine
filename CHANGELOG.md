@@ -22,6 +22,19 @@
   `NaN`; it was 0. In a function of several statements, `Inverse` and
   `PseudoInverse` can take a regular matrix that is within `10^-30` of a
   singular one as singular; `N(evaluate(…))` does not.
+- **`N()` of a search or of a comparison with a list compares rounded values.**
+  `N(1 + 10^-30 in {1, 2})` was `False` and is now `True`, and
+  `N([1] < 1 + 10^-30)` was `[True]` and is now `[False]`. The same applies to
+  `Contains`, `IndexOf` and `Count`, to a comparison with a value that an `If`
+  selects, and to an operand that calls a function or computes with a variable
+  when a later operand assigns a variable. `N(evaluate(…))` compares the exact
+  values. A comparison of two numbers, `N(1 < 1 + 10^-30)`, is still exact.
+- **`N()` does not compute an operand exactly when a later operand assigns a
+  variable that it reads.** With `x = 1`, `N(gcd(x*2^100, do { x = 9; 6 }))` was 2
+  and is now `NaN`; `lcm` and the remainder of an integer with more digits than
+  the precision are affected too, and `mod` beside a list that such an operand
+  gives. At machine precision, a quotient whose numerator is above the range of
+  a double is infinite. `N(evaluate(…))` is exact.
 - **`N()` gives numbers for the result of an exact rewrite.** `N(solve(x^2 == 2,
   x))` was `[sqrt(2), -sqrt(2)]` and is now `[1.414…, -1.414…]`. The same applies
   to `simplify`, `expand`, `expandAll`, `factor`, `together`, `distribute`,

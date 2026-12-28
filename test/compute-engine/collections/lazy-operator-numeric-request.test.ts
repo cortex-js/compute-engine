@@ -2,7 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 // Under `.N()`, a parameter of a user function is bound to the float of the
 // argument, and the activation records the written argument
-// (`exact-argument-source.ts`): a function that jumps (`Floor`, a
+// (`exactArgumentSources()`): a function that jumps (`Floor`, a
 // comparison) evaluated with the numeric request reads the exact argument
 // again when the float is near the jump. A `lazy` operator in the body
 // (`If`, `Which`, `Pipe`, the quantifiers) holds its operands and

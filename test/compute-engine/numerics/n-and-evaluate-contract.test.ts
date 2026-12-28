@@ -171,6 +171,51 @@ describe('3. N(x) computes numerically, and may round intermediate values', () =
     expect(['0', '1']).toContain(v.nAsync);
   });
 
+  // A `Filter` keeps the exact elements, and the searched value is a float.
+  const LESS_5: Json = fn(['Less', 'k', 5], 'k');
+  const SELECTED: Json = ['Filter', ['List', R(1, 3), 2], LESS_5];
+  test.each([
+    [['Element', R(1, 3), SELECTED], 'True'],
+    [['NotElement', R(1, 3), SELECTED], 'False'],
+    [['Contains', SELECTED, R(1, 3)], 'True'],
+    [['Element', R(1, 3), ['Reverse', SELECTED]], 'True'],
+    [['Element', R(1, 3), ['Filter', ['Set', R(1, 3), 2], LESS_5]], 'True'],
+    [['Element', R(20, 3), ['Filter', ['List', R(20, 3)], LESS_5]], 'False'],
+    [['If', ['Element', R(1, 3), SELECTED], 1, 2], '1'],
+    [['IndexOf', SELECTED, R(1, 3)], '1'],
+    [['Count', SELECTED, R(1, 3)], '1'],
+  ] as [Json, string][])(
+    'a fraction is found in a filtered collection: %j',
+    async (expr, expected) => {
+      const v = await values(() => engine(), expr);
+      expect([v.evaluate, v.n, v.nAsync]).toEqual(Array(3).fill(expected));
+    }
+  );
+
+  // `1 + 10⁻³⁰` is 1 at 21 digits.
+  const NEAR_1: Json = ['Add', 1, ['Power', 10, -30]];
+  test.each([
+    [['Element', NEAR_1, ['Set', 1, 2]], 'False'],
+    [['NotElement', NEAR_1, ['List', 1, 2]], 'True'],
+    [['Contains', ['List', 1, 2], NEAR_1], 'False'],
+    [['IndexOf', ['List', 2, 1], NEAR_1], '0'],
+    [['Count', ['List', 1, 1], NEAR_1], '0'],
+    [['Less', ['List', 1], NEAR_1], '[True]'],
+    [['Equal', ['List', 1], NEAR_1], '[False]'],
+    [['Same', NEAR_1, 1], 'False'],
+    [['Ordering', ['List', NEAR_1, 1]], '[2,1]'],
+  ] as [Json, string][])(
+    'N(Evaluate(x)) compares the exact values: %j',
+    async (expr, exact) => {
+      const v = await values(() => engine(), expr);
+      expect([v.evaluate, v.evaluateThenN, v.nOfEvaluate]).toEqual([
+        exact,
+        exact,
+        exact,
+      ]);
+    }
+  );
+
   test.each([
     ['Simplify', ['Simplify', ['Add', ['Sqrt', 2], ['Sqrt', 3]]], '3.146'],
     ['Expand', ['Expand', ['Power', ['Add', 1, ['Sqrt', 2]], 2]], '5.828'],
@@ -382,6 +427,35 @@ describe('5. N(x) does not change what evaluate() gives later', () => {
 });
 
 describe('6. an effect runs once', () => {
+  // The operand is not evaluated again after the later operand assigned what it
+  // reads: `x` is 3, then 99.
+  test.each([
+    [['Power', 'x', 2], '9'],
+    [['Mod', ['Multiply', 'x', 7], 5], '1'],
+    [['Less', ['f', 'x'], 50], 'True'],
+    [['Equal', ['List', ['f', 'x']], ['List', 3]], 'True'],
+    [['IndexOf', ['List', 7, ['f', 'x']], 3], '2'],
+    [['Element', ['f', 'x'], ['Set', 3]], 'True'],
+  ] as [[string, Json, Json], string][])(
+    'a later operand assigns what an earlier one reads: %j',
+    async ([operator, first, last], expected) => {
+      const v = await values(
+        () => engine(21, { x: 3, f: fn('p', 'p') }),
+        [
+          operator,
+          first,
+          [
+            'Block',
+            ['Assign', 'x', 99],
+            ['Assign', 'f', fn(['Add', 'p', 50], 'p')],
+            last,
+          ],
+        ]
+      );
+      expect([v.evaluate, v.n, v.nAsync]).toEqual(Array(3).fill(expected));
+    }
+  );
+
   test.each([
     ['N()', (x) => x.N()],
     ['evaluate()', (x) => x.evaluate()],

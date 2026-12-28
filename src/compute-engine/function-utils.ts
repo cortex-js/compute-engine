@@ -3761,20 +3761,14 @@ function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
  * (`isCheapWrittenArgument`), and it is transitively pure. Each symbol in it is
  * a constant, or holds an exact real number or an expression that reads no
  * variable. The result is within the bounds of `exactSizeWithin()`.
- *
- * With `userCalls`, `expr` can also call functions of the program. Only the
- * variables in the arguments of such a call are replaced: the body can read a
- * variable, and the function can be assigned, so the caller must test that
- * neither changed before it reads the result.
  */
 export function exactSourceOfComputed(
   ce: ComputeEngine,
-  expr: Expression,
-  { userCalls = false }: { userCalls?: boolean } = {}
+  expr: Expression
 ): Expression | undefined {
   if (
     isFunction(expr) || isDictionary(expr)
-      ? !isCheapWrittenArgument(expr, userCalls)
+      ? !isCheapWrittenArgument(expr)
       : !isSymbol(expr)
   )
     return undefined;
@@ -3865,25 +3859,14 @@ function hasFloat(x: Expression): boolean {
  * binds the approximation. The same test tells whether the body of a
  * literal is short enough to evaluate synchronously on the asynchronous
  * route.
- *
- * With `userCalls`, a call of a function of the program is accepted too, for a
- * caller that does not approximate `source` a second time.
  */
-function isCheapWrittenArgument(
-  source: Expression,
-  userCalls = false
-): boolean {
-  const isCheap = (x: Expression) => isCheapWrittenArgument(x, userCalls);
-  if (isDictionary(source)) return source.values.every(isCheap);
+function isCheapWrittenArgument(source: Expression): boolean {
+  if (isDictionary(source)) return source.values.every(isCheapWrittenArgument);
   if (!isFunction(source)) return true;
   if (source.isScoped) return false;
   const def = source.operatorDefinition;
-  const isUserCall =
-    def === undefined
-      ? source.valueDefinition !== undefined
-      : def.isUserFunctionDefinition;
-  if (isUserCall ? !userCalls : def === undefined) return false;
-  return source.ops.every(isCheap);
+  if (def === undefined || def.isUserFunctionDefinition) return false;
+  return source.ops.every(isCheapWrittenArgument);
 }
 
 /**

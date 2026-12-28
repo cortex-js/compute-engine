@@ -8,8 +8,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 // value, a one-step definition, `Apply`), and `f((25! − 1)/24!).N()` for
 // `f := x ↦ Floor(x)` was 25. The parameter is still bound to the
 // approximation, and the activation records the written argument when it
-// is pure and ground (`exact-argument-source.ts`, `exactArgumentSources` in
-// `function-utils.ts`); the handler of the jump re-reads it exactly only
+// is pure and ground (`exactArgumentSources` in `function-utils.ts`); the handler of the jump re-reads it exactly only
 // when the float is near the jump (`exactRealValueOf`). Nothing is
 // evaluated twice, and nothing is evaluated exactly far from a jump.
 
@@ -342,7 +341,8 @@ describe('a jump in a body that iterates under .N()', () => {
   });
 
   // The recorded argument stands for the parameter only while the parameter
-  // holds the value it was bound to (`exact-argument-source.ts`).
+  // holds the value it was bound to (`exactArgumentSources` in
+  // `function-utils.ts`).
   test('a parameter that the body assigns', () => {
     const ce = new ComputeEngine();
     const lower = ['Assign', 'x', ['Subtract', 'x', 10]];
@@ -687,13 +687,13 @@ describe('a jump in a body that iterates under .N()', () => {
 // evaluated all the arguments. An argument that is not pure can assign a
 // variable that another argument reads, so each argument is recorded at its
 // turn, with the value that its variables have then (`recordOperands()`, and
-// `exactArgumentSources` in `function-utils.ts`). `Floor(3·(x/3))` is 1: with
-// the float of `1/3` at the working precision it would be 0, and with `x/3`
-// read again after the second argument assigned 5 to `x` it would be 5.
+// `exactArgumentSources` in `function-utils.ts`). `Floor(3·(x/2))` is 1: with
+// `x/2` read again after the second argument assigned 5 to `x` it would be 7.
 describe('an argument that assigns a variable that another argument reads', () => {
   const assigns = ['Block', ['Assign', 'x', 5], 1];
   const floor3 = ['Floor', ['Multiply', 3, 'y']];
   const third = ['Divide', 'x', 3];
+  const half = ['Divide', 'x', 2];
 
   const engine = (): ComputeEngine => {
     const ce = new ComputeEngine();
@@ -719,10 +719,10 @@ describe('an argument that assigns a variable that another argument reads', () =
   };
 
   test.each([
-    ['a literal held as a value', ['g', third, assigns]],
-    ['a declared function', ['k', third, assigns]],
-    ['Apply', ['Apply', 'g', third, assigns]],
-    ['a body with an early Return', ['r', third, assigns]],
+    ['a literal held as a value', ['g', half, assigns]],
+    ['a declared function', ['k', half, assigns]],
+    ['Apply', ['Apply', 'g', half, assigns]],
+    ['a body with an early Return', ['r', half, assigns]],
   ])('%s', (_, call) => {
     const ce = engine();
     expect(

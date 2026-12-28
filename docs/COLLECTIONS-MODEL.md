@@ -213,7 +213,7 @@ a value from its own previous value (a loop, a sum, a recursive function, a term
 of a sequence, the power of a matrix, `Iterate`, `Scan`, `Reduce`, `Fold`,
 `FixedPoint`) is evaluated with the request only, because an exact rational can
 double in size at each step (`canFeedBack()`); a function that jumps then reads
-floats (CE-5173).
+floats, and `N(Evaluate(…))` gives it the exact elements.
 
 A source that reads a float has float elements in its exact value too, and their
 last digits can differ from those of its evaluation with the request. A callback

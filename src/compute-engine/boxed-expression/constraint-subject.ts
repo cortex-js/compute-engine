@@ -48,11 +48,6 @@ import { ExpressionMap } from './expression-map.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { isActivatedDefinition } from './ambient-chain.js';
 import { isTransitivelyPure } from './transitive-purity.js';
-import {
-  exactValueOfNumber,
-  hasExactSource,
-  sourceOfNumber,
-} from './exact-argument-source.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
 /**
@@ -182,20 +177,14 @@ export function isExactRealLiteral(x: Expression): boolean {
  * A parameter of a user function holds the exact value of its argument when this
  * value costs little (`exactBoundArguments()`, `function-utils.ts`), and is
  * read as any variable. Otherwise it holds a float, and there is no exact value.
- *
- * A literal that a broadcast computed under `.N()` records the expression that
- * it comes from (`numberWithExactSource()`): the exact value is the value of
- * that expression.
  */
 export function exactRealValueOf(
   original: Expression | undefined
 ): Expression | undefined {
   if (original === undefined) return undefined;
-  if (isNumber(original) && !hasExactSource(original))
+  if (isNumber(original))
     return isExactRealLiteral(original) ? original : undefined;
-  const value = isNumber(original)
-    ? exactValueOfNumber(original)
-    : exactSourceOf(original)?.evaluate();
+  const value = exactSourceOf(original)?.evaluate();
   return value !== undefined && isExactRealLiteral(value) ? value : undefined;
 }
 
@@ -226,19 +215,14 @@ export function exactSourceOf(written: Expression): Expression | undefined {
  *
  * A number, a symbol that holds an exact number, and an expression of the type
  * `integer` are not rounded to another number. Any other expression can be, and
- * so can a number that records such an expression, or a symbol that holds one.
+ * so can a symbol that holds one.
  *
  * Reading the type of an application can be slow, so a caller tests first that
  * the value is near a jump.
  */
 export function mayBeRounded(written: Expression, value: Expression): boolean {
   if (!isExactRealLiteral(value)) return false;
-  if (isNumber(written)) {
-    const source = hasExactSource(written)
-      ? sourceOfNumber(written)
-      : undefined;
-    return source !== undefined && mayBeRounded(source, value);
-  }
+  if (isNumber(written)) return false;
   if (isSymbol(written)) {
     const ce = written.engine;
     const def = ce.lookupDefinition(written.symbol);
