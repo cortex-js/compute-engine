@@ -1009,10 +1009,21 @@ exactly and only the value is approximated. So `N(Evaluate(x))` is
 `x.evaluate().N()`, and it is not simplified to `N(x)`. The compiler reads it as
 `N(x)`, because compiled code computes with machine numbers.
 
-An operand at a parameter whose declared type is `integer` (in every arm of the
-signature) is evaluated exactly under `.N()`, once, before the handler reads it
-(`integerParameterPositions()` and `exactIntegerOperand()` in
-`boxed-expression/boxed-function.ts`). Without this, the float of a large
+A handler that rewrites its operand exactly (`Simplify`, `Expand`, `Factor`,
+`Solve`, `ReplaceAll`) gives the approximation of its result under `.N()`
+(`numericResult()` in `boxed-expression/utils.ts`).
+
+`test/compute-engine/numerics/n-and-evaluate-contract.test.ts` tests each
+sentence of this contract, and compares `N(x)`, `N(Evaluate(x))` and
+`x.evaluate().N()` for the documented examples of every library operator. A test
+must not ask for one exact value where `.N()` may round: it uses
+`N(Evaluate(x))`.
+
+An operand at a parameter whose declared type is `integer` or `rational` (in
+every arm of the signature) is evaluated exactly under `.N()`, once, before the
+handler reads it (`exactParameterPositions()` and `exactParameterOperand()` in
+`boxed-expression/boxed-function.ts`). Without this, `FactorInteger(12/35).N()`
+gets a float, which is not a `rational`, and the float of a large
 integer is rounded to the working precision first: `DigitSum(2^1000).N()` gave
 84, where the digit sum is 1366. An operator with a wider parameter type (`GCD`,
 `LCM`, `IsPrime`, `IsEven`) is not covered by this rule; its handler reads the

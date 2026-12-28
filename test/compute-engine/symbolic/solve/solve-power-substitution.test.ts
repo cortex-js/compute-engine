@@ -53,7 +53,9 @@ describe('Solve a polynomial in u = x^a, a symbolic exponent (#684)', () => {
     test(`${eq}: evaluate() and .N() give the same roots`, () => {
       const evaluated = solveExpr(eq, engine).evaluate();
       expect(evaluated.toString()).toBe(`[${expected.join(',')}]`);
-      expect(solveExpr(eq, engine).N().toString()).toBe(evaluated.toString());
+      expect(solveExpr(eq, engine).N().toString()).toBe(
+        evaluated.N().toString()
+      );
     });
   }
 

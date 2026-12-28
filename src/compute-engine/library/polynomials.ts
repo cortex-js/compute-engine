@@ -50,6 +50,7 @@ import {
   namesReadByCalledFunctions,
   reduceTransformerOperand,
   resolveToList,
+  withNumericResult,
   withValueShield,
 } from '../boxed-expression/utils.js';
 import {
@@ -436,13 +437,13 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       // An absent operand is refused, as the driver refuses it at a `value`
       // parameter of an operator that evaluates its operands
       // (`absentTransformerOperandError()`).
-      evaluate: ([x]) => {
+      evaluate: withNumericResult(([x]) => {
         const target = reduceTransformerOperand(x.canonical);
         return (
           absentTransformerOperandError('Expand', 1, target) ??
           evaluateTensorProduct(expand(target))
         );
-      },
+      }),
     },
 
     ExpandAll: {
@@ -459,13 +460,13 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value)-> value',
-      evaluate: ([x]) => {
+      evaluate: withNumericResult(([x]) => {
         const target = reduceTransformerOperand(x.canonical);
         return (
           absentTransformerOperandError('ExpandAll', 1, target) ??
           evaluateTensorProduct(expandAll(target))
         );
-      },
+      }),
     },
 
     PiecewiseExpand: {
@@ -485,13 +486,13 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value) -> value',
-      evaluate: ([x]) => {
+      evaluate: withNumericResult(([x]) => {
         const target = reduceTransformerOperand(x.canonical);
         return (
           absentTransformerOperandError('PiecewiseExpand', 1, target) ??
           piecewiseExpand(target)
         );
-      },
+      }),
     },
 
     AlgebraicGenerator: {
@@ -563,7 +564,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(expr: value, variable: symbol?, generator: value?) -> value',
-      evaluate: ([x, varExpr, generator], { expression }) => {
+      evaluate: withNumericResult(([x, varExpr, generator], { expression }) => {
         if (!x) return x;
 
         // Explicit-field factoring reads the original exact expression.
@@ -629,7 +630,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           absentTransformerOperandError('Factor', 1, target) ??
           evaluateTensorProduct(factorInMathScope(target, undefined, factorExpression))
         );
-      },
+      }),
     },
 
     Together: {
@@ -646,7 +647,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value)-> value',
-      evaluate: ([x]) => {
+      evaluate: withNumericResult(([x]) => {
         const target = reduceTransformerOperand(x.canonical);
         // An INVALID target has no rational form to combine: `togetherReduced`
         // reads the embedded `Error` node as a missing operand and returns
@@ -660,7 +661,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // with nothing to combine (`a + a`) is collected here, as
         // `evaluate()` of `Add` does: `Together(a + a)` is `2a`.
         return collectLikeTerms(togetherReduced(target));
-      },
+      }),
     },
 
     Distribute: {
@@ -678,7 +679,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       inspectsErrors: true, // see `Expand`
       signature: '(value)-> value',
-      evaluate: ([x]) => {
+      evaluate: withNumericResult(([x]) => {
         if (!x) return x;
         const target = reduceTransformerOperand(x.canonical);
         // An absent operand is refused (see `Expand`).
@@ -686,7 +687,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           absentTransformerOperandError('Distribute', 1, target) ??
           evaluateTensorProduct(distribute(target))
         );
-      },
+      }),
     },
 
     PolynomialDegree: {
@@ -743,7 +744,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(polynomial: value, variable: symbol?) -> list<value>',
-      evaluate: ([poly, varExpr]) => {
+      evaluate: withNumericResult(([poly, varExpr]) => {
         if (!poly) return undefined;
         const resolved = polynomialOperands('CoefficientList', varExpr, poly);
         if (!resolved) return undefined;
@@ -753,7 +754,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const coeffs = reducedPolynomialCoefficients(target, variable);
         if (!coeffs) return undefined;
         return poly.engine.expr(['List', ...coeffs.reverse()]);
-      },
+      }),
     },
 
     PolynomialQuotient: {
@@ -779,7 +780,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       signature:
         '(dividend: value, divisor: value, variable: symbol?) -> value',
-      evaluate: ([dividend, divisor, varExpr]) => {
+      evaluate: withNumericResult(([dividend, divisor, varExpr]) => {
         if (!dividend || !divisor) return undefined;
         const resolved = polynomialOperands(
           'PolynomialQuotient',
@@ -793,7 +794,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const { variable } = resolved;
         const result = polynomialDivide(left, right, variable);
         return result?.[0];
-      },
+      }),
     },
 
     PolynomialRemainder: {
@@ -819,7 +820,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       signature:
         '(dividend: value, divisor: value, variable: symbol?) -> value',
-      evaluate: ([dividend, divisor, varExpr]) => {
+      evaluate: withNumericResult(([dividend, divisor, varExpr]) => {
         if (!dividend || !divisor) return undefined;
         const resolved = polynomialOperands(
           'PolynomialRemainder',
@@ -833,7 +834,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const { variable } = resolved;
         const result = polynomialDivide(left, right, variable);
         return result?.[1];
-      },
+      }),
     },
 
     PolynomialGCD: {
@@ -852,7 +853,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(a: value, b: value, variable: symbol?) -> value',
-      evaluate: ([a, b, varExpr]) => {
+      evaluate: withNumericResult(([a, b, varExpr]) => {
         if (!a || !b) return undefined;
         const resolved = polynomialOperands('PolynomialGCD', varExpr, a, b);
         if (!resolved) return undefined;
@@ -871,7 +872,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         return withValueShield(a.engine, [variable], () =>
           polynomialGCDWithParameters(left, right, variable)
         );
-      },
+      }),
     },
 
     Resultant: {
@@ -893,7 +894,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(a: value, b: value, variable: symbol?) -> value',
-      evaluate: ([a, b, varExpr]) => {
+      evaluate: withNumericResult(([a, b, varExpr]) => {
         if (!a || !b) return undefined;
         const resolved = polynomialOperands('Resultant', varExpr, a, b);
         if (!resolved) return undefined;
@@ -901,7 +902,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const [left, right] = resolved.targets;
         const { variable } = resolved;
         return polynomialResultant(left, right, variable);
-      },
+      }),
     },
 
     GroebnerBasis: {
@@ -935,7 +936,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       lazy: true,
       signature:
         '(polynomials: value, variables: value, options: value?) -> list',
-      evaluate: ([polysExpr, varsExpr, optionsExpr]) => {
+      evaluate: withNumericResult(([polysExpr, varsExpr, optionsExpr]) => {
         if (!polysExpr || !varsExpr) return undefined;
         const ce = polysExpr.engine;
         // An absent list is refused, as `Expand` refuses it, also when the
@@ -1028,7 +1029,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
             return unevaluated(list);
           throw e;
         }
-      },
+      }),
     },
 
     Cancel: {
@@ -1048,7 +1049,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(expr: value, variable: symbol?) -> value',
-      evaluate: ([expr, varExpr]) => {
+      evaluate: withNumericResult(([expr, varExpr]) => {
         if (!expr) return undefined;
         const {
           resolved,
@@ -1081,7 +1082,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         return withValueShield(expr.engine, [variable], () =>
           collectLikeTerms(cancelCommonFactors(target, variable))
         );
-      },
+      }),
     },
 
     PartialFraction: {
@@ -1105,8 +1106,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(expr: value, variable: symbol?) -> value',
-      evaluate: ([expr, varExpr]) =>
-        evaluatePartialFraction('PartialFraction', expr, varExpr),
+      evaluate: withNumericResult(([expr, varExpr]) =>
+        evaluatePartialFraction('PartialFraction', expr, varExpr)
+      ),
     },
 
     Apart: {
@@ -1126,8 +1128,9 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(expr: value, variable: symbol?) -> value',
-      evaluate: ([expr, varExpr]) =>
-        evaluatePartialFraction('Apart', expr, varExpr),
+      evaluate: withNumericResult(([expr, varExpr]) =>
+        evaluatePartialFraction('Apart', expr, varExpr)
+      ),
     },
 
     PolynomialRoots: {
@@ -1151,7 +1154,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(polynomial: value, variable: symbol?) -> set<value>',
-      evaluate: ([poly, varExpr]) => {
+      evaluate: withNumericResult(([poly, varExpr]) => {
         if (!poly) return undefined;
         const resolved = polynomialOperands('PolynomialRoots', varExpr, poly);
         if (!resolved) return undefined;
@@ -1161,7 +1164,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const roots = target.polynomialRoots(variable);
         if (!roots || roots.length === 0) return undefined;
         return poly.engine.expr(['Set', ...roots.map((r) => r.json)]);
-      },
+      }),
     },
 
     Discriminant: {
@@ -1184,7 +1187,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(polynomial: value, variable: symbol?) -> value',
-      evaluate: ([poly, varExpr]) => {
+      evaluate: withNumericResult(([poly, varExpr]) => {
         if (!poly) return undefined;
         const resolved = polynomialOperands('Discriminant', varExpr, poly);
         if (!resolved) return undefined;
@@ -1246,7 +1249,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         }
 
         return undefined;
-      },
+      }),
     },
 
     Polynomial: {
@@ -1266,7 +1269,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       },
       lazy: true,
       signature: '(coefficients: list<value>, variable: symbol) -> value',
-      evaluate: ([coeffList, varExpr]) => {
+      evaluate: withNumericResult(([coeffList, varExpr]) => {
         if (!coeffList || !varExpr) return undefined;
         if (isForcedOperand(varExpr)) {
           varExpr = computedSymbol(varExpr);
@@ -1290,7 +1293,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // Input is descending order, fromCoefficients expects ascending
         const ascending = [...coeffs].reverse();
         return fromCoefficients(ascending, variable);
-      },
+      }),
     },
   },
   {

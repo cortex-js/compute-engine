@@ -3,7 +3,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 /**
  * Under `.N()`, an operand at an `integer`-typed parameter is evaluated
  * exactly, so an integer operation reads the integer it stands for
- * (`exactIntegerOperand()` in `boxed-expression/boxed-function.ts`). The
+ * (`exactParameterOperand()` in `boxed-expression/boxed-function.ts`). The
  * float of a large integer is rounded to the working precision before the
  * handler reads it as an integer (`toBigint` on a rounded big decimal):
  * `DigitSum(2^1000).N()` was 84 where the digit sum is 1366.

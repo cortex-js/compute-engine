@@ -11218,7 +11218,11 @@ export class BoxedFunction
           def.operandRoles(this._ops!),
           isBroadcastParticipant,
           // The test reads whether the exponent is finite.
-          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          exactLiftPositions(
+            def,
+            options,
+            !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options)
+          ),
           views
         );
       // A view over the call of a function with an effect is evaluated before
@@ -11306,7 +11310,9 @@ export class BoxedFunction
           this._ops!,
           options,
           this.operator,
-          def.operandRoles(this._ops!)
+          def.operandRoles(this._ops!),
+          isBroadcastParticipant,
+          exactLiftPositions(def, options)
         );
         const liftError = this._liftedOperandError(declaredOps);
         if (liftError !== undefined) return liftError;
@@ -11385,22 +11391,22 @@ export class BoxedFunction
       // Without `materialization`: that option describes the result, and a
       // lazy operand must reach the handler in its lazy form
       // (`operandOptions`).
-      // Under `.N()`, an operand at an `integer`-typed parameter is evaluated
-      // EXACTLY (`exactIntegerOperand()`): the handler reads such an operand
-      // as an integer, and the float of a large one is rounded to the
+      // Under `.N()`, an operand at an `integer` or `rational` parameter is
+      // evaluated EXACTLY (`exactParameterOperand()`): the handler reads an
+      // operand at an `integer` parameter as an integer, and the float of a large one is rounded to the
       // working precision before it is read, so `DigitSum(2^1000).N()` gave
       // 84 where the digit sum is 1366.
       // The exponent of a `Power` whose value decides between the matrix
       // power and the element-wise power is evaluated exactly too
       // (`evaluatesExponentExactly()`).
       const exactExponent = this._evaluatesExponentExactly(options);
-      const exactIntegerAt = numericApproximation
-        ? integerParameterPositions(def)
+      const exactAt = numericApproximation
+        ? exactOperandPositions(this, def)
         : undefined;
       const operandValue = (x: Expression, index: number): Expression =>
-        (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+        (exactAt !== undefined && exactAt(index)) ||
         (exactExponent && index === 1)
-          ? exactIntegerOperand(x, options)
+          ? exactParameterOperand(x, options)
           : x.evaluate(operandOptions(options));
       const divisionSources =
         numericApproximation && isLibraryOperator(this, 'Divide')
@@ -11428,7 +11434,7 @@ export class BoxedFunction
         // for the operand (`_isMemoizableLazyCollection()`); such a read
         // happens under a plain `evaluate()` only.
         const value =
-          (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+          (exactAt !== undefined && exactAt(index)) ||
           (exactExponent && index === 1)
             ? operandValue(x, index)
             : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
@@ -11467,7 +11473,8 @@ export class BoxedFunction
               options,
               this.operator,
               def.operandRoles(tail),
-              isBroadcastableCollection
+              isBroadcastableCollection,
+              exactLiftPositions(def, options)
             )
           : tail;
         const mapped = this._evaluatedBroadcastStep(
@@ -13111,7 +13118,11 @@ export class BoxedFunction
           def.operandRoles(this._ops!),
           isBroadcastParticipant,
           // The test reads whether the exponent is finite.
-          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          exactLiftPositions(
+            def,
+            options,
+            !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options)
+          ),
           views
         );
       // The views over a source with an effect, as on the sync route.
@@ -13215,7 +13226,9 @@ export class BoxedFunction
           this._ops!,
           options,
           this.operator,
-          def.operandRoles(this._ops!)
+          def.operandRoles(this._ops!),
+          isBroadcastParticipant,
+          exactLiftPositions(def, options)
         );
         const liftError = this._liftedOperandError(declaredOps);
         if (liftError !== undefined) return liftError;
@@ -13327,13 +13340,13 @@ export class BoxedFunction
 
       // Resolve all the operand promises. Without `materialization`, as on
       // the sync route's step 4 (`operandOptions`).
-      // An operand at an `integer`-typed parameter is evaluated exactly
-      // under `.N()`, as on the sync route's step 4 (`exactIntegerOperand()`).
+      // An operand at an `integer` or `rational` parameter is evaluated exactly
+      // under `.N()`, as on the sync route's step 4 (`exactParameterOperand()`).
       // The exponent of a `Power` is evaluated exactly when its value decides
       // the matrix power, as on the sync route's step 4.
       const exactExponent = this._evaluatesExponentExactly(options);
-      const exactIntegerAt = numericApproximation
-        ? integerParameterPositions(def)
+      const exactAt = numericApproximation
+        ? exactOperandPositions(this, def)
         : undefined;
       // A value that the finiteness read of this evaluation computed for the
       // operand is used as on the sync route. The read evaluated the operand
@@ -13389,9 +13402,9 @@ export class BoxedFunction
               tupleCoordinateSource(x)
             );
           const value =
-            (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+            (exactAt !== undefined && exactAt(index)) ||
             (exactExponent && index === 1)
-              ? await exactIntegerOperandAsync(x, options)
+              ? await exactParameterOperandAsync(x, options)
               : (readValue(x) ??
                 (await x.evaluateAsync(operandOptions(options))));
           if (exact !== undefined && isNumber(value))
@@ -13463,7 +13476,8 @@ export class BoxedFunction
           options,
           this.operator,
           def.operandRoles(tail),
-          isBroadcastableCollection
+          isBroadcastableCollection,
+          exactLiftPositions(def, options)
         ).then((bops) =>
           this.engine.withEvaluationContext(options, () => mapOver(bops))
         );
@@ -15287,7 +15301,7 @@ function isMatrixPowerExponent(
 
 /**
  * Whether the evaluation of `expr`, a `Power`, under the options `options`
- * evaluates the exponent exactly (`exactIntegerOperand()`): an exact integer
+ * evaluates the exponent exactly (`exactParameterOperand()`): an exact integer
  * value is kept as it is, and any other value is then approximated, from
  * that one result. This applies under a numeric approximation when only the
  * value of the exponent can decide between the matrix power and the
@@ -15395,8 +15409,8 @@ function isExactIntegerLiteral(x: Expression): boolean {
  * `suppliesCells` tells which operands supply cells. Step 4b also takes the
  * cells of an infinite collection, so it gives `isBroadcastableCollection`.
  *
- * With `exactExponent`, the second operand is the exponent of a `Power` that is
- * evaluated exactly (`evaluatesExponentExactly()`).
+ * `exactAt` tells which positions are evaluated exactly
+ * (`exactLiftPositions()`).
  *
  * `views` are the operands that are lazy views over a source with an effect
  * (`_viewsOverImpureSource()`). Each one is evaluated at its turn, as a lift is,
@@ -15409,7 +15423,7 @@ function evaluateBroadcastLiftsOnce(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false,
+  exactAt?: (index: number) => boolean,
   views?: ReadonlySet<Expression>
 ): ReadonlyArray<Expression> {
   suppliesCells = exceptViews(suppliesCells, views);
@@ -15427,8 +15441,8 @@ function evaluateBroadcastLiftsOnce(
         return viewValueAtTurn(value, ops, i, roles, suppliesCells);
       }
       const value =
-        exactExponent && i === 1
-          ? exactIntegerOperand(op, options)
+        exactAt?.(i) === true
+          ? exactParameterOperand(op, options)
           : (op.evaluate(operandOptions(options)) ?? op);
       return normalizeLiftedAbsence(op, withExactElements(value), operator);
     }
@@ -16263,7 +16277,7 @@ async function evaluateBroadcastLiftsOnceAsync(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false,
+  exactAt?: (index: number) => boolean,
   views?: ReadonlySet<Expression>
 ): Promise<ReadonlyArray<Expression>> {
   suppliesCells = exceptViews(suppliesCells, views);
@@ -16287,8 +16301,8 @@ async function evaluateBroadcastLiftsOnceAsync(
         written[i] = op;
       }
       const value =
-        exactExponent && i === 1
-          ? await exactIntegerOperandAsync(op, options)
+        exactAt?.(i) === true
+          ? await exactParameterOperandAsync(op, options)
           : ((await op.evaluateAsync(operandOptions(options))) ?? op);
       return normalizeLiftedAbsence(op, withExactElements(value), operator);
     }
@@ -21575,6 +21589,7 @@ async function applyFunctionLiteralAsync(
     operatorCallee(engine, value) === undefined
   ) {
     ops = [];
+    const exactAt = exactArgumentPositions(def, carried);
     record = engine.withEvaluationContext(carried, () =>
       recordOperands(expr.ops, carried.numericApproximation)
     );
@@ -21584,7 +21599,9 @@ async function applyFunctionLiteralAsync(
     try {
       for (const [i, x] of expr.ops.entries()) {
         engine.withEvaluationContext(carried, () => record?.before(i));
-        const v = await x.evaluateAsync(operandOptions(carried));
+        const v = exactAt?.(i)
+          ? await exactParameterOperandAsync(x, carried)
+          : await x.evaluateAsync(operandOptions(carried));
         engine.withEvaluationContext(carried, () => record?.after(i, v));
         ops.push(v);
       }
@@ -22173,9 +22190,12 @@ function applyFunctionLiteralWith(
   let ops = evaluatedOps;
   if (ops === undefined) {
     const record = recordOperands(expr.ops, options?.numericApproximation);
+    const exactAt = exactArgumentPositions(def, options);
     ops = mapToValues(expr.engine, expr.ops, (x, i) => {
       record?.before(i);
-      const v = x.evaluate(operandOptions(options));
+      const v = exactAt?.(i)
+        ? exactParameterOperand(x, options)
+        : x.evaluate(operandOptions(options));
       record?.after(i, v);
       return v;
     });
@@ -28489,33 +28509,33 @@ function exactOperandOptions(
 
 /** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS` is: the
  * positions are a pure function of the declared signature. `null` records
- * "no `integer` parameter", the common answer. */
-const INTEGER_PARAMETER_POSITIONS = new WeakMap<
+ * "no such parameter", the common answer. */
+const EXACT_PARAMETER_POSITIONS = new WeakMap<
   object,
   ((index: number) => boolean) | null
 >();
 
 /**
- * The test "is the parameter at this position declared `integer` (or a
- * subtype) in EVERY arm of the signature of `def`", or `undefined` when no
- * position is. A position past the required and optional parameters reads
+ * The test "is the parameter at this position declared `rational` (or a
+ * subtype, such as `integer`) in EVERY arm of the signature `sig`", or
+ * `undefined` when no position is. A position past the required and optional parameters reads
  * the variadic parameter. A signature with no parameter types (the bare
  * `function` type, an inferred lambda with unknown parameters) has no such
  * position. The position `-1`, which `holdMap()` gives to an operand lifted
- * out of a nested application of an associative operator, is never an
- * integer position.
+ * out of a nested application of an associative operator, is never such a
+ * position.
  *
  * Under `.N()`, the operands at these positions are evaluated exactly
- * (`exactIntegerOperand()`): the handler reads them as integers, and a
+ * (`exactParameterOperand()`): the handler reads them as integers, and a
  * float that was rounded to the working precision does not hold the
- * integer it stands for.
+ * integer it stands for. A float is not a `rational` either:
+ * `FactorInteger(12/35).N()` was a type error.
  */
-function integerParameterPositions(
-  def: BoxedOperatorDefinition
+function exactParameterPositions(
+  sig: Type | undefined
 ): ((index: number) => boolean) | undefined {
-  const sig = def.signature?.type;
   if (sig === undefined || typeof sig === 'string') return undefined;
-  const memo = INTEGER_PARAMETER_POSITIONS.get(sig);
+  const memo = EXACT_PARAMETER_POSITIONS.get(sig);
   if (memo !== undefined) return memo ?? undefined;
   const arms = signatureArms(sig);
   const typeAt = (arm: FunctionSignature, i: number): Type | undefined => {
@@ -28525,12 +28545,14 @@ function integerParameterPositions(
     if (i < required + optional) return arm.optArgs![i - required].type;
     return arm.variadicArg?.type;
   };
-  const isIntegerAt = (i: number): boolean =>
+  const isExactAt = (i: number): boolean =>
     arms !== undefined &&
     arms.length > 0 &&
     arms.every((arm) => {
       const t = typeAt(arm, i);
-      return t !== undefined && isSubtype(elementOfBroadcastable(t), 'integer');
+      return (
+        t !== undefined && isSubtype(elementOfBroadcastable(t), 'rational')
+      );
     });
   // The longest positional list of the arms bounds the positions to test;
   // a variadic parameter extends the last position to every later one.
@@ -28544,7 +28566,7 @@ function integerParameterPositions(
     )
   );
   const positions: boolean[] = [];
-  for (let i = 0; i < width; i++) positions.push(isIntegerAt(i));
+  for (let i = 0; i < width; i++) positions.push(isExactAt(i));
   const variadic =
     arms !== undefined &&
     arms.length > 0 &&
@@ -28558,12 +28580,62 @@ function integerParameterPositions(
             ? positions[index]
             : variadic
     : null;
-  INTEGER_PARAMETER_POSITIONS.set(sig, result);
+  EXACT_PARAMETER_POSITIONS.set(sig, result);
   return result ?? undefined;
 }
 
 /**
- * Under `.N()`, the value of the operand `x` at an `integer`-typed
+ * The positions of the operands of `call`, a call of `def`, that are evaluated
+ * exactly under `.N()`. The arguments of an `Apply` or an `ApplyWhole` (the
+ * element of a map) are at the parameters of the function applied, one position
+ * later.
+ */
+function exactOperandPositions(
+  call: BoxedFunction,
+  def: BoxedOperatorDefinition
+): ((index: number) => boolean) | undefined {
+  if (
+    !isLibraryOperator(call, 'ApplyWhole') &&
+    !isLibraryOperator(call, 'Apply')
+  )
+    return exactParameterPositions(def.signature?.type);
+  const applied = exactParameterPositions(call.ops[0]?.type.type);
+  return applied && ((index) => index > 0 && applied(index - 1));
+}
+
+/**
+ * The positions of the arguments of a call of the function literal that `def`
+ * holds that are evaluated exactly under the numeric request of `options`:
+ * those of the signature that the author declared on the name.
+ */
+function exactArgumentPositions(
+  def: BoxedValueDefinition,
+  options: Partial<EvaluateOptions> | undefined
+): ((index: number) => boolean) | undefined {
+  if (options?.numericApproximation !== true || def.inferredType)
+    return undefined;
+  return exactParameterPositions(def.type?.type);
+}
+
+/**
+ * The positions of the operands of a call of `def` that are evaluated exactly
+ * when they are lifted into every cell of a broadcast, or `undefined` when
+ * there is none: those of `exactParameterPositions()` and, with
+ * `exactExponent`, the exponent of a `Power` (`_evaluatesExponentExactly()`).
+ */
+function exactLiftPositions(
+  def: BoxedOperatorDefinition,
+  options: Partial<EvaluateOptions> | undefined,
+  exactExponent = false
+): ((index: number) => boolean) | undefined {
+  if (options?.numericApproximation !== true) return undefined;
+  const declared = exactParameterPositions(def.signature?.type);
+  if (!exactExponent) return declared;
+  return (index) => index === 1 || declared?.(index) === true;
+}
+
+/**
+ * Under `.N()`, the value of the operand `x` at an `integer` or `rational`
  * parameter. The operand is evaluated ONCE, exactly. When the result is a
  * number literal, or a `List` or `Tuple` literal whose elements are all
  * number literals, it is returned as it is. Otherwise the numeric
@@ -28579,14 +28651,15 @@ function integerParameterPositions(
  * an integer parameter reads each element as an integer. A result that
  * stays symbolic (an unknown, an exact constant the handler cannot read) is
  * approximated numerically, so that an operator with a numeric fallback
- * keeps its answer.
+ * keeps its answer. At a `rational` parameter, the float of `12/35` is not of
+ * the declared type.
  *
  * The numeric approximation is computed from the exact RESULT, not from the
  * written operand: evaluating the operand a second time would repeat its
  * effects (an assignment in a `Block`, a `Print`, a user operator with side
  * effects) and would cost a second evaluation.
  */
-function exactIntegerOperand(
+function exactParameterOperand(
   x: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
@@ -28594,16 +28667,16 @@ function exactIntegerOperand(
     ...(operandOptions(options) ?? {}),
     numericApproximation: false,
   });
-  if (isExactIntegerOperandValue(exact)) return exact;
+  if (isExactParameterValue(exact)) return exact;
   return exact.evaluate({
     ...(operandOptions(options) ?? {}),
     numericApproximation: true,
   });
 }
 
-/** The asynchronous twin of `exactIntegerOperand()`: one exact evaluation,
+/** The asynchronous twin of `exactParameterOperand()`: one exact evaluation,
  * then the numeric approximation of its result when it is not kept. */
-async function exactIntegerOperandAsync(
+async function exactParameterOperandAsync(
   x: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
@@ -28617,7 +28690,7 @@ async function exactIntegerOperandAsync(
     numericApproximation: false,
     _effects: nested._effects,
   });
-  if (isExactIntegerOperandValue(exact)) return exact;
+  if (isExactParameterValue(exact)) return exact;
   return await exact.evaluateAsync({
     ...nested,
     numericApproximation: true,
@@ -28630,7 +28703,7 @@ async function exactIntegerOperandAsync(
  * value. The approximation is computed from the exact value, not from the
  * written operand, so that a call with an effect that gives a value runs
  * once. A call that the exact evaluation leaves unevaluated is tried again
- * by the approximation, as in `exactIntegerOperand()`.
+ * by the approximation, as in `exactParameterOperand()`.
  */
 function exactThenNumericOperand(
   x: Expression,
@@ -28648,7 +28721,7 @@ async function exactThenNumericOperandAsync(
   options: Partial<EvaluateOptions> | undefined
 ): Promise<{ exact: Expression; value: Expression }> {
   // `_effects` is named again for the source-text audit, as in
-  // `exactIntegerOperandAsync()`.
+  // `exactParameterOperandAsync()`.
   const nested = operandOptions(options) ?? {};
   const exact = await x.evaluateAsync({
     ...nested,
@@ -28663,10 +28736,10 @@ async function exactThenNumericOperandAsync(
   return { exact, value };
 }
 
-/** True when `x`, the exact value of an operand at an `integer`-typed
- * parameter, is passed to the handler as it is: a number literal, or a
+/** True when `x`, the exact value of an operand at an `integer` or
+ * `rational` parameter, is passed to the handler as it is: a number literal, or a
  * `List` or `Tuple` literal whose elements are all number literals. */
-function isExactIntegerOperandValue(x: Expression): boolean {
+function isExactParameterValue(x: Expression): boolean {
   if (isNumber(x)) return true;
   return (
     (isFunction(x, 'List') || isFunction(x, 'Tuple')) &&

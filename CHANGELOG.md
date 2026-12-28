@@ -22,6 +22,12 @@
   `NaN`; it was 0. In a function of several statements, `Inverse` and
   `PseudoInverse` can take a regular matrix that is within `10^-30` of a
   singular one as singular; `N(evaluate(…))` does not.
+- **`N()` gives numbers for the result of an exact rewrite.** `N(solve(x^2 == 2,
+  x))` was `[sqrt(2), -sqrt(2)]` and is now `[1.414…, -1.414…]`. The same applies
+  to `simplify`, `expand`, `expandAll`, `factor`, `together`, `distribute`,
+  `cancel`, `apart`, `partialFraction`, `piecewiseExpand`, `replaceAll`,
+  `polynomialRoots`, `discriminant`, `resultant`, `coefficientList`,
+  `polynomialQuotient`, `polynomialRemainder`, `polynomialGCD` and `polynomial`.
 - **`expr.mul(0)` gives the same result as `expr.mul(ce.Zero)`.** For a function
   expression, `mul(0)` was always the number `0`. It is now `[0, 0]` for
   `[2, 1]`, `(0, 0)` for `(1, 2)`, `NaN` for `ln(∞·x)`, the error for an error,
@@ -129,6 +135,11 @@
   CE-5125, CE-5127, CE-5129, CE-5283).
 
 ### Resolved Issues
+
+- **`N()` of `factorInteger` and `isSquareFree` with a fraction** gives the value.
+  `N(factorInteger(12/35))` was a type error. The same applies to a function whose
+  declared type has a `rational` parameter, such as `f: (rational) -> number`, and
+  to a `broadcastable<rational>` parameter applied to a list.
 
 - **A function applied to fractions under `N()`** no longer rounds them before
   `floor`, a comparison or a filter. With

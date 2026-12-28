@@ -478,6 +478,9 @@ import {
   formulaSymbols,
   withDecidedJuxtapositions,
   withBodiesReadingUnknowns,
+  needsNumericResult,
+  numericResult,
+  withNumericResult,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -14094,7 +14097,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return ce._fn('Simplify', [expr, ...ops.slice(1)]);
         return ce._fn('Simplify', ops);
       },
-      evaluate: (ops, { engine: ce }) => {
+      evaluate: withNumericResult((ops, { engine: ce }) => {
         const raw = ops[0];
         if (raw === undefined) return undefined;
         // The `Simplify` operator evaluates its argument first, then applies
@@ -14106,7 +14109,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // operand arrives UNBOUND, so `.canonical` first — `.evaluate()` on an
         // unbound expression does not resolve its operator definition.
         return simplifyUnder(ce, raw.canonical.evaluate(), ops[1]);
-      },
+      }),
       // The operand is evaluated with `evaluateAsync`; the simplification
       // that follows is synchronous, in this evaluation's context.
       evaluateAsync: async (ops, options) => {
@@ -14115,13 +14118,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const x = await raw.canonical.evaluateAsync(
           awaitedOperandOptions(options, { numericApproximation: false })
         );
-        return runWithEvaluationEffects(
+        const value = runWithEvaluationEffects(
           options.engine,
           options.effects,
           () => simplifyUnder(options.engine, x, ops[1]),
           options._contextStack,
           options._precisionWindow
         );
+        return numericResultAsync(value, options);
       },
     },
 
@@ -14426,8 +14430,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
       ...formulaEvaluation(
-        (ops, { engine, expression }) =>
-          solvePrepared(engine, ops, false, expression?.localScope),
+        (ops, options) =>
+          numericResult(
+            solvePrepared(
+              options.engine,
+              ops,
+              false,
+              options.expression?.localScope
+            ),
+            options
+          ),
         undefined,
         { exactInputs: true }
       ),
@@ -14632,7 +14644,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length < 2) return undefined;
         const target = prepareQuotation(replacementTarget(ops[0]), options);
         if ('error' in target) return target.error;
-        return runOperandSteps(replaceAllSteps(target.value, ops.slice(1)));
+        return numericResult(
+          runOperandSteps(replaceAllSteps(target.value, ops.slice(1))),
+          options
+        );
       },
       evaluateAsync: async (ops, options) => {
         if (ops.length < 2) return undefined;
@@ -14641,12 +14656,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           options
         );
         if ('error' in target) return target.error;
-        return options.engine.withEvaluationContext(options, () =>
+        const value = await options.engine.withEvaluationContext(options, () =>
           runOperandStepsAsync(
             replaceAllSteps(target.value, ops.slice(1)),
             options
           )
         );
+        return numericResultAsync(value, options);
       },
     },
 
@@ -19645,6 +19661,16 @@ function numericValueAsync(
         }
       )._NAsync(numericOptions)
     : source.evaluateAsync(numericOptions);
+}
+
+/** The asynchronous twin of `numericResult()`. */
+async function numericResultAsync(
+  result: Expression | undefined,
+  options: EvaluateHandlerOptions
+): Promise<Expression | undefined> {
+  return needsNumericResult(result, options)
+    ? numericValueAsync(result, awaitedOperandOptions(options))
+    : result;
 }
 
 /**

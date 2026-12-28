@@ -14,6 +14,7 @@ import {
   bignumPreferred,
   boxBignumResult,
   reduceTransformerOperand,
+  withNumericResult,
 } from '../boxed-expression/utils.js';
 import {
   asFloat,
@@ -2208,15 +2209,14 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
             1
           )
         ),
-      evaluate: ([x], { numericApproximation }) => {
+      evaluate: withNumericResult(([x]) => {
         if (!x) return x;
         const target = reduceTransformerOperand(x.canonical);
         // An absent operand is refused, as `Expand` refuses it.
         const refused = absentTransformerOperandError('TrigExpand', 1, target);
         if (refused) return refused;
-        const r = trigExpand(target);
-        return numericApproximation ? r.N() : r;
-      },
+        return trigExpand(target);
+      }),
     },
 
     TrigToExp: {
@@ -2249,15 +2249,14 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
             1
           )
         ),
-      evaluate: ([x], { numericApproximation }) => {
+      evaluate: withNumericResult(([x]) => {
         if (!x) return x;
         const target = reduceTransformerOperand(x.canonical);
         // An absent operand is refused, as `Expand` refuses it.
         const refused = absentTransformerOperandError('TrigToExp', 1, target);
         if (refused) return refused;
-        const r = trigToExp(target);
-        return numericApproximation ? r.N() : r;
-      },
+        return trigToExp(target);
+      }),
     },
 
     TrigReduce: {
@@ -2291,15 +2290,14 @@ export const TRIGONOMETRY_LIBRARY: SymbolDefinitions[] = [
             1
           )
         ),
-      evaluate: ([x], { numericApproximation }) => {
+      evaluate: withNumericResult(([x]) => {
         if (!x) return x;
         const target = reduceTransformerOperand(x.canonical);
         // An absent operand is refused, as `Expand` refuses it.
         const refused = absentTransformerOperandError('TrigReduce', 1, target);
         if (refused) return refused;
-        const r = trigReduce(target);
-        return numericApproximation ? r.N() : r;
-      },
+        return trigReduce(target);
+      }),
     },
   },
 ];
