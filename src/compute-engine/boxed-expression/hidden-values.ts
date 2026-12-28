@@ -14,13 +14,17 @@ type Shield = {
   equation: boolean;
   /** The program asks for the names to stay symbols (`HoldValues`). */
   held: boolean;
+  /** The values are hidden after the end of their call too
+   * (`isHiddenAfterCall()`). */
+  ended: boolean;
 };
 const hidden: Shield[] = [];
 
 /** What a shield hides the values for: the coefficients of a formula, the
- * coefficients of an equation, which is a formula that is solved, or the names
- * that a `HoldValues` of the program holds. */
-export type ShieldMode = 'formula' | 'equation' | 'held';
+ * coefficients of an equation, which is a formula that is solved, the names
+ * that a `HoldValues` of the program holds, or the variables that a function
+ * reads in the activation of a call that has ended. */
+export type ShieldMode = 'formula' | 'equation' | 'held' | 'ended';
 
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
@@ -40,6 +44,15 @@ export function valueIsHidden(def: object): boolean {
 export function isHiddenCoefficient(def: object): boolean {
   if (hidden.length === 0) return false;
   return hidden.some((shield) => shield.equation && shield.defs.includes(def));
+}
+
+/** True when the value of `def` is hidden also in the activation of a call that
+ * has ended. The calls of a function share the definitions of its variables, so
+ * another shield hides the value in a running call only: a function that another
+ * call made keeps its own value. */
+export function isHiddenAfterCall(def: object): boolean {
+  if (hidden.length === 0) return false;
+  return hidden.some((shield) => shield.ended && shield.defs.includes(def));
 }
 
 /** The record of the innermost call of `withHiddenValues()`, `undefined`
@@ -74,6 +87,7 @@ export function withHiddenValues<T>(
     formula: mode === 'formula' || mode === 'equation',
     equation: mode === 'equation',
     held: mode === 'held',
+    ended: mode === 'ended',
   });
   try {
     return fn();

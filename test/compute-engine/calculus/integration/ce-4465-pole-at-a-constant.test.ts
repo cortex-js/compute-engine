@@ -14,26 +14,34 @@ describe('A pole inside a definite integral', () => {
   test.each([
     ['1/(x - 1)^2', 0, 5, '+oo'],
     ['1/x', 1, -1, 'NaN'],
-  ] as const)('CE-5315: an unknown bound passed to %s', (body, lo, hi, answer) => {
-    const f = `f(b) = Integrate(${body}, Limits(x, ${lo}, b))\n`;
-    const result = run(f + 'f(c)');
-    expect(result.operator).toBe('Integrate');
-    expect(result.subs({ c: hi }).evaluate().toString()).toBe(answer);
-    expect(run(f + `f(${hi})`).toString()).toBe(answer);
-  });
+  ] as const)(
+    'CE-5315: an unknown bound passed to %s',
+    (body, lo, hi, answer) => {
+      const f = `f(b) = Integrate(${body}, Limits(x, ${lo}, b))\n`;
+      const result = run(f + 'f(c)');
+      expect(result.operator).toBe('Integrate');
+      expect(result.subs({ c: hi }).evaluate().toString()).toBe(answer);
+      expect(run(f + `f(${hi})`).toString()).toBe(answer);
+    }
+  );
 
   test.each([
     [2, 4, '+oo'],
     [2, 6, '+oo'],
     [3, 3, 'NaN'],
     [-2, 4, '-oo'],
-  ] as const)('CE-5317: denominator %s times a power of order %s', (c, n, answer) => {
-    const value = run(`Integrate(1/(${c}*(y-1)^${n}), Limits(y,0,2))`);
-    expect(value.toString()).toBe(answer);
-  });
+  ] as const)(
+    'CE-5317: denominator %s times a power of order %s',
+    (c, n, answer) => {
+      const value = run(`Integrate(1/(${c}*(y-1)^${n}), Limits(y,0,2))`);
+      expect(value.toString()).toBe(answer);
+    }
+  );
 
   test('CE-5317: the repeated root lies outside the interval', () => {
-    expect(run('Integrate(1/(2*(y-1)^4), Limits(y,2,3))').toString()).toBe('7/48');
+    expect(run('Integrate(1/(2*(y-1)^4), Limits(y,2,3))').toString()).toBe(
+      '7/48'
+    );
   });
 });
 
@@ -898,6 +906,82 @@ describe('CE-4627: A CLOSED FORM WITH NO VALUE AT A CONSTANT OF THE PROGRAM', ()
   ])('const c = %s; %s', (value, integral, expected) => {
     expect(run(`const c = ${value}\n${integral}`).toString()).toBe(expected);
     expect(written(value, integral)).toBe(expected);
+  });
+
+  test.each([
+    // The witnesses of CE-4881, as written.
+    ['const c = 2\nN(Integrate(1/(x - 1)^c, Limits(x, 1, 2)))', '+oo'],
+    ['const c = -1\nN(Integrate(x^c, Limits(x, 0, 1)))', '+oo'],
+    ['const c = -1\nIntegrate(x^c, Limits(x, 0, 1))', '+oo'],
+    // A constant that reads another constant.
+    [
+      'const d = -2\nconst c = d + 1\nN(Integrate(x^c, Limits(x, 0, 1)))',
+      '+oo',
+    ],
+    // The integrand is a call.
+    ['const c = -1\nf(x) = x^c\nN(Integrate(f(x), Limits(x, 0, 1)))', '+oo'],
+    // A variable is not a constant: the integral keeps its name and condition.
+    ['let c = -1\nN(Integrate(x^c, Limits(x, 0, 1)))', '+oo'],
+    [
+      'let c = -1\nIntegrate(x^c, Limits(x, 0, 1))',
+      'If(0 < c + 1, 1 / (c + 1))',
+    ],
+  ])('CE-4881: %s', (source, expected) => {
+    expect(run(source).toString()).toBe(expected);
+  });
+
+  test.each([
+    ['-1', 'Integrate(x^c, Limits(x, 1, 0))', '-oo'],
+    ['-1', 'Integrate(x^c, Limits(x, -1, 1))', 'NaN'],
+    ['-1', 'Integrate(x^c, Limits(x, 0, +oo))', '+oo'],
+    ['-1', 'Integrate(x^c, Limits(x, 0, [1, 2]))', '[+oo,+oo]'],
+    ['[-1, -2]', 'Integrate(x^c, Limits(x, 0, 1))', '[+oo,+oo]'],
+    ['-1', 'Integrate(x^c, Limits(x, 0, 1), Limits(y, 0, 1))', '+oo'],
+  ])(
+    'CE-4881: with and without N, const c = %s; %s',
+    (value, integral, expected) => {
+      for (const e of [integral, `N(${integral})`]) {
+        expect(run(`const c = ${value}\n${e}`).toString()).toBe(expected);
+        expect(written(value, e)).toBe(expected);
+      }
+    }
+  );
+
+  test('CE-4881: an integral with a closed form only for the value of the constant', () => {
+    for (const [value, integral, expected] of [
+      ['1', 'Integrate(Sin(x)/x^c, Limits(x, 0, +oo))', '1/2 * pi'],
+      ['1', 'Integrate(x^c*Exp(x), x)', 'x * e^x - e^x'],
+      // The integral with no closed form is a part of the result.
+      ['1', 'Integrate(2*x^c*Exp(x), x)', '2x * e^x - 2e^x'],
+      ['1', 'Integrate(x + x^c*Exp(x), x)', '1/2 * x^2 + x * e^x - e^x'],
+    ]) {
+      expect(run(`const c = ${value}\n${integral}`).toString()).toBe(expected);
+      expect(written(value, integral)).toBe(expected);
+    }
+    // An element with a closed form keeps the name.
+    for (const [open, separator, close] of ['[,]', ['(', ', ', ')']])
+      expect(
+        run(
+          `const c = 1\nIntegrate(${open}2*x^c*Exp(x), c*x${close}, x)`
+        ).toString()
+      ).toBe(`${open}2x * e^x - 2e^x${separator}1/2 * c * x^2${close}`);
+    // With no closed form for the value either, the name stays.
+    const open = run(
+      'const c = -1\nIntegrate(x^c*Exp(Sin(x)), Limits(x, 1, 2))'
+    );
+    expect(open.operator).toBe('Integrate');
+    expect(open.symbols).toContain('c');
+  });
+
+  test('CE-4881: an integral inside the search keeps the name of the constant', () => {
+    // The search computes other integrals with no closed form of their own. The
+    // value of the constant in one of them gave `cos(r)^(1 + k) - k·…`.
+    expect(run('const k = 3\nIntegrate(Cos(r)^k*Sin(r), r)').toString()).toBe(
+      '-(cos(r)^(1 + k)) / (1 + k)'
+    );
+    expect(
+      run('const k = 3\nIntegrate(Sin(r)^k*Cos(r), Limits(r, 0, 1))').toString()
+    ).toBe('sin(1)^(1 + k) / (1 + k)');
   });
 
   test('a constant that another constant or a local constant gives', () => {

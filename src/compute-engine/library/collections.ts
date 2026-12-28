@@ -111,6 +111,7 @@ import {
   isUntypedAtCollectionSlot,
   isMappedNumberApplication,
   mapsOverUntypedOperand,
+  mapsPointOverUntypedOperand,
   canonicalValueOperand,
   isOptimumFunctionOperand,
   inferOptimumDomain,
@@ -443,6 +444,7 @@ import {
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
   collectionKindUnknown,
+  collectionOfOneWalk,
   hasConstantTimeCount,
   hasLazyEffect,
   holdsAsyncOnlyOperator,
@@ -5634,7 +5636,7 @@ export function eagerSourceElements(xs: Expression): Expression[] | undefined {
  * A source whose count is read by a walk that the element memo may not
  * keep (`impureCountIsReadByWalk()`, a `Filter` whose predicate changes a
  * variable) is listed by one walk, whatever its length, within
- * `maxCollectionSize` elements: a read of its count and then a walk applied
+ * `effectWalkLimit()` elements: a read of its count and then a walk applied
  * the predicate twice for each element.
  *
  * A larger source with a count is also read when it is a chain of
@@ -5658,14 +5660,14 @@ function eagerElementsOf(xs: Expression): Expression[] | undefined {
   // keep (`impureCountIsReadByWalk()`) is listed by one walk: a read of its
   // count and then a walk applied its callback twice for each element
   // (`insert(filter(1..3, keep), 1, 9)` called `keep` 6 times). The list is
-  // kept whatever its length, within `maxCollectionSize` elements: a view
+  // kept whatever its length, within `effectWalkLimit()` elements: a view
   // left lazy over such a source walks it again when it is read, and a loop
   // that writes it at each turn (`L = replaceAt(L, k, v)`) would wrap one
   // more view at each turn.
   if (impureCountIsReadByWalk(xs)) {
     if (xs.isFiniteCollection !== true || xs.isEnumerableCollection !== true)
       return undefined;
-    return listedByOneWalk(xs);
+    return listedByOneWalk(xs, Infinity, effectWalkLimit(xs.engine));
   }
   const size = xs.count;
   if (size === undefined) return listFiniteUncountedCollection(xs);
@@ -5679,6 +5681,25 @@ function eagerElementsOf(xs: Expression): Expression[] | undefined {
     elementsOfWritesOverList(xs, chain.source) ??
     (Array.from(xs.each()) as Expression[])
   );
+}
+
+/**
+ * The answer of `Insert`, `DeleteAt` or `ReplaceAt` (`operator`) over `xs`,
+ * whose elements `all` were listed, when the operands `rest` select no
+ * position: `undefined`, so that the call stays as it is. When `xs` has an
+ * effect that a second walk repeats, the answer is the same call over the
+ * elements: `deleteAt(filter(1..3, k => t(k) > 9), 1)` stored the elements of
+ * a second walk, which the condition accepted because `t` counts its calls.
+ */
+function callOverElements(
+  ce: ComputeEngine,
+  operator: string,
+  xs: Expression,
+  all: ReadonlyArray<Expression>,
+  rest: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!impureCountIsReadByWalk(xs)) return undefined;
+  return libraryFn(ce, operator, [libraryFn(ce, 'List', all), ...rest]);
 }
 
 /**
@@ -9042,18 +9063,6 @@ function isAtomicJoinOperandD(d: OperandDescriptor): boolean {
 }
 
 /**
- * Descriptor twin of {@link mayBeListOfPointsJoinOperand}. A descriptor with
- * no structure (one made from a type alone) is not read as such an operand.
- */
-function mayBeListOfPointsJoinOperandD(d: OperandDescriptor): boolean {
-  const s = d.structureOf?.();
-  if (s === undefined || s.kind === 'symbol' || s.kind === 'tuple')
-    return false;
-  if (s.kind === 'application' && s.head === 'Tuple') return false;
-  return hasUnsettledTupleCoordinate(d.type);
-}
-
-/**
  * The element type of the list a list literal with a spread produces
  * (`ListJoin`), or `undefined` when an operand's type does not say what its
  * elements are. A tuple operand is one element (it does not splice), and any
@@ -9217,10 +9226,18 @@ function joinResultTypeD(ops: ReadonlyArray<OperandDescriptor>): Type {
 
 /** The number of elements that the operand `op` adds to a `Join`, when its
  * type states it: 1 for a tuple (`isAtomicJoinOperandD`), and the length of
- * a list of one axis with a known length. `undefined` otherwise. */
+ * a list of one axis with a known length. `undefined` otherwise.
+ *
+ * A computed operand or a local typed as a tuple states no count: the
+ * canonical form wraps it in a one-element list, unless its value may be a
+ * list (`wrapScalarJoinOperand`). */
 function joinOperandCountD(op: OperandDescriptor): number | undefined {
-  if (isAtomicJoinOperandD(op))
-    return mayBeListOfPointsJoinOperandD(op) ? undefined : 1;
+  if (isAtomicJoinOperandD(op)) {
+    const s = op.structureOf?.();
+    return s?.kind === 'application' || (s?.kind === 'symbol' && s.local)
+      ? undefined
+      : 1;
+  }
   const t = resolveTypeAlias(op.type);
   if (typeof t === 'string' || t.kind !== 'list') return undefined;
   const dims = t.dimensions;
@@ -12620,19 +12637,21 @@ function missIsNotAProof(walksBefore: number): boolean {
  *   collection;
  * - the collection is known to be empty;
  * - the collection's length is a known finite number: the handler then knows
- *   its own extent, so its miss is authoritative. A finite collection whose
- *   elements cannot be computed (`Linspace(a, 1, 3)` with a symbolic `a`) is
- *   the exception: its handler misses inside its range too, so only an index
- *   outside the length decides the miss;
+ *   its own extent, so its miss is authoritative. A collection whose
+ *   elements cannot be computed (`Linspace(a, 1, 3)` with a symbolic `a`,
+ *   `Reverse(xs)` with `xs: vector<2>` and no value) is the exception: its
+ *   handler misses inside its range too, so only an index outside the length
+ *   decides the miss;
  * - the length is infinite and the index is negative: an infinite collection
  *   has no last element, so no position counted from the end exists
- *   (`Last(Range(1, ∞))`); or the length is infinite and the collection
- *   produces no elements at all (`Range(-∞, -1)`, whose infinite lower bound
- *   is an extent marker, not a first element: its `iterator` declines, so it
- *   is not enumerable). A positive index into an ENUMERABLE collection of
- *   infinite length is not decided by a miss: its `at` handler can decline a
- *   position it cannot compute (a handler that gives up past some index)
- *   while the position exists (issue #449);
+ *   (`Last(Range(1, ∞))`); or the collection is a `Range` that produces no
+ *   elements at all (`Range(-∞, -1)`, whose infinite lower bound is an extent
+ *   marker, not a first element: its `iterator` declines, so it is not
+ *   enumerable). A positive index into any other collection of infinite
+ *   length is not decided by a miss: its `at` handler can decline a position
+ *   it cannot compute (a handler that gives up past some index, a view of a
+ *   list whose elements are not known) while the position exists (issue
+ *   #449);
  * - the length is not known but the collection is both FINITE and
  *   enumerable: the handler walked all the elements and ran out, so the
  *   position does not exist.
@@ -12676,24 +12695,29 @@ function isProvablyOutOfRange(xs: Expression, index: number): boolean {
   // `number` index, and `at()` cannot use it to resolve a negative index. A
   // miss is then not a proof.
   if (typeof count === 'bigint') return false;
-  // A finite collection whose elements cannot be computed
-  // (`Linspace(a, 1, 3)` with a symbolic `a`) knows its length, but its
-  // handler misses at every position, inside the range too. Only a position
-  // outside the length is a proof.
+  // A collection whose elements cannot be computed can know its length: a
+  // `Linspace(a, 1, 3)` with a symbolic `a`, or a view of a symbol whose
+  // type gives the length and whose value is not known (`Reverse(xs)` with
+  // `xs: vector<2>` and no value, or with a hidden value,
+  // `withValueShield()`). Its handler misses at every position, inside the
+  // range too. Only a position outside the length is a proof.
   if (
     count !== undefined &&
     Number.isFinite(count) &&
-    xs.isFiniteCollection === true &&
     !isWalkableFiniteCollection(xs)
   )
     return index > count || index < -count;
   // An infinite count decides a negative index (no last element) and a
-  // positive index into a collection that produces no elements. A positive
-  // index into an enumerable collection of infinite count is not decided:
-  // the `at` handler can decline a position it cannot compute while the
-  // position exists, so the read stays unevaluated (issue #449).
+  // positive index into a `Range` that has no first element. A positive
+  // index into another collection of infinite count is not decided: the
+  // `at` handler can decline a position it cannot compute while the position
+  // exists (issue #449), and a view can have a source whose elements are not
+  // known (`Cycle(Reverse(xs))` with `xs: vector<2>` and no value).
   if (count === Infinity)
-    return index < 0 || xs.isEnumerableCollection === false;
+    return (
+      index < 0 ||
+      (isFunction(xs, 'Range') && xs.isEnumerableCollection === false)
+    );
   // A finite count with a miss from `at()` is a proof.
   if (count !== undefined && Number.isFinite(count)) return true;
   // Without a count, `at()` does not read a negative index at all (it needs
@@ -13733,7 +13757,7 @@ function pointListElementAt(
  * read by one walk when it has an effect (`operandOfOneWalk()`). A collection
  * whose elements are numbers, strings or booleans has no points, so the accessor
  * reads the element at `position`, and the walk ends there. The points of a set
- * are read by one walk too.
+ * and the entries of a dictionary are read by one walk too.
  */
 function pointAccessorSource(
   xs: Expression,
@@ -13745,16 +13769,10 @@ function pointAccessorSource(
     (isSubtype(element, 'number') ||
       isSubtype(element, 'string') ||
       isSubtype(element, 'boolean'));
-  if (
-    xs.isIndexedCollection !== true &&
-    impureCountIsReadByWalk(xs) &&
-    xs.type.matches('set<any>') &&
-    isWalkableFiniteCollection(xs)
-  ) {
-    const elements = listedByOneWalk(xs, Infinity, effectWalkLimit(xs.engine));
-    return elements && xs.engine.function('Set', elements);
-  }
-  return operandOfOneWalk(xs, holdsNoPoint ? position : undefined);
+  if (!impureCountIsReadByWalk(xs)) return xs;
+  return holdsNoPoint && xs.isIndexedCollection === true
+    ? operandOfOneWalk(xs, position)
+    : collectionOfOneWalk(xs);
 }
 
 // Evaluate a point-component accessor, broadcasting the coordinate over a list
@@ -14854,6 +14872,78 @@ function appendCells(expr: Expression, route: CallbackRoute): ElementSteps {
 }
 
 /**
+ * Walk `source` from its start to the 1-based position `index`, on `route` (see
+ * `CallbackRoute`): the element there, or the number of elements of `source`
+ * when the walk ends before it.
+ *
+ * The answer is `undefined` when the walk stops at the iteration limit or
+ * misses an element. The position is then not known, which is not a proof that
+ * it is absent (`noteIncompleteWalk()`). The walk ends at the first missed
+ * element, so that the reader of a `Join` does not apply the callbacks of a
+ * later operand. The count of incomplete walks is read around each synchronous
+ * step only (`incomplete-walks.ts`).
+ */
+function* walkToPosition(
+  source: Expression,
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | number | undefined, unknown> {
+  let missed = false;
+  const step = <T>(fn: () => T): T => {
+    const before = incompleteWalkCount();
+    const result = fn();
+    if (incompleteWalkCount() !== before) missed = true;
+    return result;
+  };
+  let walk: ElementSteps | undefined;
+  try {
+    walk = step(() => eachSteps(source, route));
+    for (let count = 0; ; count++) {
+      const r = yield* pullElement(walk, step);
+      if (missed) return undefined;
+      if (r.done) {
+        walk = undefined;
+        return count;
+      }
+      if (count + 1 === index) return r.value;
+    }
+  } catch (e) {
+    // A walk that threw is already closed.
+    walk = undefined;
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    ) {
+      noteIncompleteWalk();
+      return undefined;
+    }
+    throw e;
+  } finally {
+    walk?.return?.(undefined);
+  }
+}
+
+/**
+ * `walkToPosition()` for a `source` whose count is not known. A source that
+ * cannot be enumerated (`Range(1, n)`) walks as an empty one, so it is not
+ * walked. As in `distinctAt()`, a position past `ce.maxCollectionSize` is not
+ * known: the walk to it could be endless.
+ */
+function* walkUncountedSource(
+  source: Expression,
+  index: number,
+  route: CallbackRoute
+): Generator<PromiseLike<unknown>, Expression | number | undefined, unknown> {
+  if (!Number.isInteger(index) || index < 1) return undefined;
+  if (source.isEnumerableCollection !== true) return undefined;
+  if (index > source.engine.maxCollectionSize) {
+    noteIncompleteWalk();
+    return undefined;
+  }
+  return yield* walkToPosition(source, index, route);
+}
+
+/**
  * The element of the `Append` `expr` at the 1-based position `index` (a negative
  * index counts from the end) on `route` (see `CallbackRoute`): the `at` handler
  * on the synchronous route, and the `atSteps` handler on the asynchronous route,
@@ -14865,9 +14955,10 @@ function* appendAtSteps(
   route: CallbackRoute
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-  // The count of the `count` handler.
-  const count = countOfSource(expr.op1);
-  if (count === undefined) return undefined;
+  // The count of the `count` handler. A `bigint` count is larger than every
+  // position that `index` can hold, so the element is in the source.
+  const exact = viewSourceCount(expr.op1);
+  let count = typeof exact === 'bigint' ? Infinity : exact;
   // A set-kind result is indexed through the DEDUPLICATED enumeration
   // and a keyed one through the MERGED entries, so that `at`, `each` and
   // `count` agree; the positional arithmetic below counts repeats and
@@ -14875,8 +14966,18 @@ function* appendAtSteps(
   // finite source, and only a negative index needs it (see `distinctAt`).
   if (producesMergedView(expr))
     return distinctAt(expr, index, () =>
-      Number.isFinite(count) ? count + expr.nops - 1 : undefined
+      count !== undefined && Number.isFinite(count)
+        ? count + expr.nops - 1
+        : undefined
     );
+  // The count of a `Filter` with many elements or of a `FlatMap` is not known,
+  // but its elements can be walked: `First(Append(Filter(Range(1, 3000), p),
+  // 7))` was `NaN`. A walk that ends before the position gives the count.
+  if (count === undefined) {
+    const found = yield* walkUncountedSource(expr.op1, index, route);
+    if (typeof found !== 'number') return found;
+    count = found;
+  }
   // An infinite source never ends, so a positive index is always an
   // index into the source, and the appended values have no position.
   // A negative index counts from an end that does not exist, so it has
@@ -14989,7 +15090,14 @@ function* joinAtSteps(
         !Number.isSafeInteger(exact))
         ? Infinity
         : exact;
-    if (count === undefined) return undefined;
+    // An operand whose count is not known is walked, as the source of an
+    // `Append` is (`appendAtSteps()`).
+    if (count === undefined) {
+      const found = yield* walkUncountedSource(op, index, route);
+      if (typeof found !== 'number') return found;
+      index -= found;
+      continue;
+    }
     if (index <= count) {
       if (single(op)) return op;
       if (op.isIndexedCollection)
@@ -15013,31 +15121,8 @@ function* joinAtSteps(
       // such an operand by position through the operand's iterator, in
       // the order `each()` and the `iterator` handler above enumerate it.
       // The walk stops at the element asked for.
-      if (route === undefined) {
-        let i = 0;
-        for (const x of op.each()) {
-          i += 1;
-          if (i === index) return x;
-        }
-        return undefined;
-      }
-      const walk = eachSteps(op, route);
-      let ended = false;
-      try {
-        for (let i = 1; ; i++) {
-          const r = yield* pullElement(walk);
-          if (r.done) {
-            ended = true;
-            return undefined;
-          }
-          if (i === index) return r.value;
-        }
-      } catch (e) {
-        ended = true;
-        throw e;
-      } finally {
-        if (!ended) walk.return?.(undefined);
-      }
+      const found = yield* walkToPosition(op, index, route);
+      return typeof found === 'number' ? undefined : found;
     }
     index -= count;
   }
@@ -19895,10 +19980,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
       elementMemo: true,
+      // The emptiness of a source with an effect is not read: that read walks
+      // the source, and the walk of the elements would then walk it again.
       count: (expr) =>
-        isFunction(expr) && expr.op1.isEmptyCollection === true ? 0 : undefined,
+        isFunction(expr) &&
+        !impureCountIsReadByWalk(expr.op1) &&
+        expr.op1.isEmptyCollection === true
+          ? 0
+          : undefined,
       isEmpty: (expr) =>
-        isFunction(expr) && expr.op1.isEmptyCollection === true
+        isFunction(expr) &&
+        !impureCountIsReadByWalk(expr.op1) &&
+        expr.op1.isEmptyCollection === true
           ? true
           : undefined,
       // A finite source is NECESSARY but not SUFFICIENT: the flattened stream
@@ -22213,6 +22306,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               for (let i = 0; i < n; i++) {
                 if (sym(indices[i]) !== 'True') continue;
                 const v = at(expr, i + 1);
+                // An element that is not known now is not dropped: the read
+                // stays unevaluated, as a gather does below.
+                if (v === undefined && !isProvablyOutOfRange(expr, i + 1))
+                  return undefined;
                 if (v !== undefined) picked.push(v);
               }
             } else {
@@ -23542,16 +23639,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const all = eagerElementsOf(xs);
       if (all === undefined) return undefined;
       const index = toInteger(idx);
-      if (index === null || index === 0) return undefined;
+      const declined = () =>
+        callOverElements(ce, 'Insert', xs, all, [idx, value]);
+      if (index === null || index === 0) return declined();
       const n = all.length;
       // Convert the 1-based `index` (negative counts from the end, with -1
       // appending) to a 0-based gap position in 0..n.
       let gap: number;
       if (index > 0) {
-        if (index > n + 1) return undefined;
+        if (index > n + 1) return declined();
         gap = index - 1;
       } else {
-        if (index < -(n + 1)) return undefined;
+        if (index < -(n + 1)) return declined();
         gap = n + 1 + index;
       }
       return listAfterWrite(
@@ -23731,18 +23830,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const all = eagerElementsOf(xs);
       if (all === undefined) return undefined;
       const index = toInteger(idx);
-      if (index === null) return undefined;
       const n = all.length;
       // Convert the 1-based `index` (negative counts from the end) to a 0-based
       // position in 0..n-1.
-      let i0: number;
-      if (index > 0) {
-        if (index > n) return undefined;
-        i0 = index - 1;
-      } else if (index < 0) {
-        if (index < -n) return undefined;
-        i0 = n + index;
-      } else return undefined;
+      const position = positionOfIndex(index, n);
+      if (position === undefined)
+        return callOverElements(ce, 'DeleteAt', xs, all, [idx]);
+      const i0 = position - 1;
       return listAfterWrite(
         ce,
         xs,
@@ -26772,7 +26866,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         elements,
       })),
     collection: {
-      view: { reads: 'position' },
+      view: { reads: 'from-count' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       // Cycling a non-empty collection is infinite; cycling an empty one is
@@ -26787,8 +26881,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (!isFunction(expr)) return undefined;
         return expr.op1.isEmptyCollection;
       },
+      // Not read by a walk with an effect: the walk of the elements would then
+      // call the condition of a `Filter` again.
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
+        if (impureCountIsReadByWalk(expr.op1)) return undefined;
         return expr.op1.isEmptyCollection;
       },
       contains: (expr, target) => {
@@ -27918,6 +28015,7 @@ function evaluateReplaceAtPath(
   // the row and then the write each walked it again
   // (`replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` called `keep` 5
   // times).
+  const source = xs;
   let n = impureCountIsReadByWalk(xs) ? undefined : xs.count;
   if (n === undefined) {
     const all = eagerElementsOf(xs);
@@ -27925,15 +28023,19 @@ function evaluateReplaceAtPath(
     xs = ce.function('List', listedStoredValues(ce, all, numericApproximation));
     n = all.length;
   }
+  const declined = () =>
+    source === xs || !isFunction(xs)
+      ? undefined
+      : callOverElements(ce, 'ReplaceAt', source, xs.ops, ops.slice(1));
   const g = positionOfIndex(toInteger(ops[1]), n);
-  if (g === undefined) return undefined;
+  if (g === undefined) return declined();
   const element = xs.at(g);
-  if (element === undefined || element.type.isUnknown) return undefined;
+  if (element === undefined || element.type.isUnknown) return declined();
   const stored = ce
     .function('ReplaceAt', [element, ...ops.slice(2)])
     .evaluate({ numericApproximation });
   if (!stored.isValid) return stored;
-  if (isInertReplaceAt(stored)) return undefined;
+  if (isInertReplaceAt(stored)) return declined();
   return ce
     .function('ReplaceAt', [xs, ops[1], stored])
     .evaluate({ numericApproximation });
@@ -29507,7 +29609,8 @@ function canonicalList(
         segments.push(x);
       } else if (
         isFunction(x, 'Tuple') ||
-        isTupleOrTupleUnionShapedType(x.type.type)
+        (isTupleOrTupleUnionShapedType(x.type.type) &&
+          !mayBeListOfPointsJoinOperand(x))
       ) {
         // Tuples do not spread. The error is an ELEMENT, so the list
         // freezes with the error cell in place (error-propagation §6a.2).
@@ -29607,7 +29710,8 @@ function canonicalSet(
         segments.push(x);
       } else if (
         isFunction(x, 'Tuple') ||
-        isTupleOrTupleUnionShapedType(x.type.type)
+        (isTupleOrTupleUnionShapedType(x.type.type) &&
+          !mayBeListOfPointsJoinOperand(x))
       )
         run.push(engine.error(['spread-tuple'], x.toString()));
       else if (isProvablyScalarJoinOperand(x)) run.push(x);
@@ -31029,10 +31133,13 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
 
 /**
  * True when the `Join` operand `op` is typed as a tuple, but its value may be
- * a list of points: `op` is computed (not a `Tuple` literal and not a
- * symbol), and a coordinate of a tuple arm of its type is `unknown` or of
- * the open form of an operator that maps over an operand of type `unknown`
- * (`openDepthScalarArms`).
+ * a list of points. Two cases:
+ * - `op` is computed from an operand with no type yet, such as
+ *   `n - (1, 2)` (`mapsPointOverUntypedOperand`);
+ * - `op` is computed (not a `Tuple` literal and not a symbol), and a
+ *   coordinate of a tuple arm of its type is `unknown` or of the open form of
+ *   an operator that maps over an operand of type `unknown`
+ *   (`openDepthScalarArms`).
  *
  * A `PointList` reads such a coordinate as one number, so
  * `PointList(PointX(p), -5, PointY(p))` with `p` not declared is typed
@@ -31044,9 +31151,11 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
  * list.
  *
  * A `Tuple` literal is a tuple whatever its operands are, and a symbol is
- * typed by its declaration, so neither is read here.
+ * typed by its declaration, so neither is read here, except a local that
+ * carries a value of the first case.
  */
 function mayBeListOfPointsJoinOperand(op: Expression): boolean {
+  if (mapsPointOverUntypedOperand(op)) return true;
   if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
   return hasUnsettledTupleCoordinate(op.type.type);
 }
@@ -34874,7 +34983,10 @@ function* chunkByWalk(
     const size = xs.count;
     if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
       return undefined;
-  }
+  } else if ((listingCountUpperBound(xs) ?? 0) > ce.maxCollectionSize)
+    // The walk below could stop at its bound, and the walk of the view would
+    // then call the callbacks of the source again.
+    return undefined;
   const f = overWrittenElements(applicable(fn), written);
   if (!f) return undefined;
 
@@ -34997,11 +35109,14 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // callback that applies an operator with only an `evaluateAsync` handler
   // (a `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would
   // apply that callback synchronously. A run of such a source is limited to
-  // `ce.maxCollectionSize` elements.
+  // `ce.maxCollectionSize` elements. The count of a source with an effect
+  // (`impureCountIsReadByWalk()`) is not read either: the walk of the elements
+  // would call the condition of a `Filter` again.
   const runLimit =
     route !== undefined && facetsApplyAsyncOnlyOperator(expr.op1)
       ? ce.maxCollectionSize
-      : typeof expr.op1.count === 'bigint' ||
+      : (!impureCountIsReadByWalk(expr.op1) &&
+            typeof expr.op1.count === 'bigint') ||
           (ce._boundsWalk && expr.op1.isFiniteCollection !== true)
         ? ce.maxCollectionSize
         : Infinity;
@@ -36333,7 +36448,9 @@ function* windowAtSteps(
  * ends before that gives the count: `TakeWhile(Permutations(Range(1, 25)),
  * x ↦ False)` has the count 0. A `limit` stops the walk after that many
  * elements too (the walk of a `TakeWhile` over an infinite source). Over any
- * other source the walk goes to its end, as before.
+ * other source the walk goes to its end, as before. The count of a source with
+ * an effect (`impureCountIsReadByWalk()`) is not read: it would call the
+ * condition of a `Filter` once more for each element.
  *
  * The count is not known either when the walk misses elements (see
  * `MeasuredWalk`): the iterator of `ChunkBy` stops at a run that is too long
@@ -36345,7 +36462,9 @@ function countByWalk(
   limit?: number
 ): number | undefined {
   limit ??=
-    typeof source.count === 'bigint' ? expr.engine.maxCollectionSize : Infinity;
+    !impureCountIsReadByWalk(source) && typeof source.count === 'bigint'
+      ? expr.engine.maxCollectionSize
+      : Infinity;
   const walk = new MeasuredWalk(() => expr.each(), limit);
   let n = 0;
   try {
@@ -37758,17 +37877,10 @@ function* replaceAtSteps(
     const joined = writesOverRangeAsJoin(xs);
     return joined && ce.function('ReplaceAt', [joined, idx, value]);
   }
-  const index = toInteger(idx);
-  if (index === null) return undefined;
-  const n = all.length;
-  let i0: number;
-  if (index > 0) {
-    if (index > n) return undefined;
-    i0 = index - 1;
-  } else if (index < 0) {
-    if (index < -n) return undefined;
-    i0 = n + index;
-  } else return undefined;
+  const position = positionOfIndex(toInteger(idx), all.length);
+  if (position === undefined)
+    return callOverElements(ce, 'ReplaceAt', xs, all, [idx, value]);
+  const i0 = position - 1;
   const out = [...all];
   out[i0] = value;
   return listAfterWrite(ce, xs, out, i0, numericApproximation);

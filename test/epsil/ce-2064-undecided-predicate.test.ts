@@ -138,6 +138,10 @@ describe('CE-2064: undecided predicate warning', () => {
     ['filter(drop([1, y, 5], 1), t => t > 0)', '[5]'],
     ['filter(flatMap([y, 5], x => [x, x]), t => t > 0)', '[5,5]'],
     ['f(a) = [a, y]\nfilter(f(5), t => t > 0)', '[5]'],
+    // A product with a `filter` is a view of it. A view over the product is
+    // evaluated once and its value is listed (CE-5029).
+    ['take(2 * filter([y, 5, 3, 4], t => t > 0), 2)', '[10,6]'],
+    ['map(u => u, take(filter([y, 5, 3, 4], t => t > 0) * 2, 2))', '[10,6]'],
   ])('the element is not listed: %s', (source, expected) => {
     expect(run(source).value).toBe(expected);
   });
@@ -152,7 +156,6 @@ describe('CE-2064: undecided predicate warning', () => {
     ['[9, ...unique(F)]', 'ListJoin([9], Unique(F))'],
     ['zip([1, 2], sort(F))', 'Zip([1,2], Sort(F))'],
     ['take(2 * sort(F), 2)', 'Take(2Sort(F), 2)'],
-    ['map(u => u, take(F * 2, 2))', 'Map((u) => u, Take(2F, 2))'],
     ['take(cycle(F), 3)', 'Take(Cycle(F), 3)'],
     [
       'take([u for u in sort(F)], 2)',
@@ -202,22 +205,15 @@ describe('CE-2064: undecided predicate warning', () => {
     expect(calls('y')).toBe('([[5,3]], 3)');
   });
 
-  test('a filter whose source cannot be read is not listed', () => {
-    // `most(sort(unique(…)))` of a list that a user function computes gives no
-    // element before it is evaluated, so the walk misses elements, with or
-    // without an undecided test.
-    for (const limit of ['0', 'y'])
-      expect(
-        run(
-          'function f(n) { n }\n' +
-            `filter(most(sort(unique(map(f, [3, 1, 2])))), t => t > ${limit})`
-        ).value
-      ).not.toBe('[]');
-    // With no user function, the source is read as the list `[1, 2]` is
-    // (CE-3419).
-    const source = 'most(sort(unique([3, 1, 2])))';
-    expect(run(`filter(${source}, t => t > 0)`).value).toBe('[1,2]');
-    const undecided = run(`filter(${source}, t => t > y)`);
+  // The source is read as the list `[1, 2]` is (CE-3419), also when a user
+  // function computes its elements: the source is evaluated before the walk
+  // (CE-5029).
+  test.each([
+    ['', 'most(sort(unique([3, 1, 2])))'],
+    ['function f(n) { n }\n', 'most(sort(unique(map(f, [3, 1, 2]))))'],
+  ])('a filter over a nested view: %s%s', (prelude, source) => {
+    expect(run(`${prelude}filter(${source}, t => t > 0)`).value).toBe('[1,2]');
+    const undecided = run(`${prelude}filter(${source}, t => t > y)`);
     expect(undecided.value).toBe('[]');
     expect(undecided.warnings).toEqual(
       run('filter([1, 2], t => t > y)').warnings

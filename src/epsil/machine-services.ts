@@ -193,6 +193,8 @@ type Context = {
   scalar?: ReturnType<ScalarCatalog['planner']>;
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
   checked: ReadonlyMap<Node, Expression>;
+  /** The products of parameters that can receive matrices. */
+  matrixProducts?: ReadonlySet<Node>;
   integerExponent: (x: Node) => boolean;
   listProviders?: ListProviders;
   kernels?: KernelFacts;
@@ -431,7 +433,11 @@ export function planServices(
     const implementation =
       scalar?.implementation ??
       alternative?.id ??
-      (delegated ? 'core.' + name : name);
+      (delegated
+        ? 'core.' + name
+        : context.matrixProducts?.has(node)
+          ? 'ParameterProduct'
+          : name);
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
       : contract?.activation

@@ -105,11 +105,43 @@ type Sites = {
   chainScalars: Set<Node>;
   evaluation: Map<Node, 'forward' | 'reverse'>;
   products: Set<Node>;
+  /** Products that boxing does not reorder, with their factors that are not
+   * numbers. */
+  ordered: Map<Node, Node[]>;
   origins: Map<readonly number[], Node>;
 };
 
 function origin(x: Expression, sites: Sites) {
   return x.sourceOffsets && sites.origins.get(x.sourceOffsets);
+}
+
+/** Record the product `raw`, and the products that are its first factor, when
+ * `boxed` has the factors in the order of the source. Boxing sorts the factors
+ * that have no declared type, but a product of matrices depends on the order. */
+function recordOrder(
+  raw: Node,
+  boxed: readonly Expression[],
+  sites: Sites
+): void {
+  const products: Node[] = [];
+  const written: Node[] = [];
+  let first = raw;
+  while (operator(first) === 'Multiply' && operands(first).length === 2) {
+    products.push(first);
+    written.unshift(operands(first)[1]);
+    first = operands(first)[0];
+  }
+  written.unshift(first);
+  // A number commutes with every factor.
+  const factors = written.filter((n) => machineValue(n) === null);
+  const origins = boxed
+    .filter((x) => !isNumber(x))
+    .map((x) => origin(x, sites));
+  if (
+    factors.length === origins.length &&
+    factors.every((n, i) => n === origins[i])
+  )
+    for (const n of products) sites.ordered.set(n, factors);
 }
 
 // Boxing interns constants and can put a sign on a subtrahend without
@@ -443,7 +475,7 @@ function checkOperation(
               'Cannot identify a dynamic matrix product.'
             );
           sites.products.add(raw);
-        }
+        } else if (raw && node.isCanonical) recordOrder(raw, node.ops, sites);
         break;
     }
   }
@@ -622,6 +654,7 @@ export function verifyMachinePlan(
     chainScalars: new Set(),
     evaluation: new Map(),
     products: new Set(),
+    ordered: new Map(),
     origins: new Map(),
   };
   const occurrences = new Map(resolution.sites.map((s) => [s.start, s]));
@@ -1383,7 +1416,29 @@ export function verifyMachinePlan(
       calls: new Map(),
       message: 'Expected a scalar comparison operand.',
     });
+  // The interpreter gives all the parameters of a function their values at
+  // once. A factor that has its value before another one, such as a parameter
+  // that a callback captures, can move when the product is boxed again.
+  function ofOneFunction(factors: readonly Node[]): boolean {
+    const [first, ...rest] = factors.map(
+      (n) => symbol(n) && bindings[references.get(n) ?? -1]
+    );
+    return (
+      !!first &&
+      [first, ...rest].every(
+        (b) =>
+          b &&
+          b.form === 'parameter' &&
+          !b.mutable &&
+          b.owner === first.owner
+      )
+    );
+  }
+  const matrixProducts = new Set<Node>();
+  for (const [n, factors] of sites.ordered)
+    if (ofOneFunction(factors)) matrixProducts.add(n);
   const calls = planServices([tree, ...parents.keys()], {
+    matrixProducts,
     engine: program.engine,
     scalar,
     listProviders,

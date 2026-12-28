@@ -78,7 +78,6 @@ import { endedCallVariable } from '../boxed-expression/ambient-chain.js';
 import {
   inFormulaCaller,
   isEnclosingCoefficient,
-  valueIsHidden,
   withVisibleValues,
 } from '../boxed-expression/hidden-values.js';
 import { inScopeContext } from '../boxed-expression/lazy-view-context.js';
@@ -106,6 +105,7 @@ import {
   isTupleShapedType,
 } from '../collection-utils.js';
 import { freshSymbolName } from '../symbolic/solver-utils.js';
+import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
 import {
   asWrittenList,
   isLongList,
@@ -165,6 +165,79 @@ export function rebindVariablesOfResult(
     if (variables.includes(name)) isReplaced = true;
   });
   return isReplaced ? undefined : rebound;
+}
+
+/**
+ * Whether the evaluation of `expr` computes an `NIntegrate` or an `NLimit`
+ * whose function reads a name that has no value. Such a call gives `NaN`
+ * (`docs/SCOPING-MODEL.md`, "The arguments of a call").
+ *
+ * These calls do not count, because their evaluation gives no `NaN`: a call
+ * with a bound or a point that has no value stays unevaluated, and so does the
+ * operand of a `D`. A name that `expr` binds around the call (the index of a
+ * `Sum`) gets its value in the evaluation: it is not in the `unknowns` of the
+ * node that binds it, so it is removed from the free names `enclosing` there.
+ */
+function holdsNumericalCallWithNoValue(
+  expr: Expression,
+  enclosing?: ReadonlyArray<string>
+): boolean {
+  if (!isFunction(expr) || !expr.has(['NIntegrate', 'NLimit'])) return false;
+  if (isLibraryOperator(expr, 'D')) return false;
+  const free = enclosing
+    ? expr.unknowns.filter((name) => enclosing.includes(name))
+    : expr.unknowns;
+  const readsFree = (e: Expression) =>
+    e.unknowns.some((name) => free.includes(name));
+  if (
+    (isLibraryOperator(expr, 'NIntegrate') ||
+      isLibraryOperator(expr, 'NLimit')) &&
+    !expr.ops.slice(1).some(readsFree)
+  ) {
+    if (readsFree(expr.op1)) return true;
+    // The names that the body of a called function or a stored formula reads.
+    const own = expr.op1.unknowns;
+    const literal = resolveDerivativeFunctionLiteral(expr.op1) ?? expr.op1;
+    for (const name of namesReadByFunction(literal))
+      if (
+        !own.includes(name) &&
+        (expr.engine.lookupDefinition(name) === undefined ||
+          expr.engine.symbol(name).unknowns.length > 0)
+      )
+        return true;
+  }
+  return expr.ops.some((op) => holdsNumericalCallWithNoValue(op, free));
+}
+
+/**
+ * The evaluation of an open expression, such as the derivative
+ * `x·D(F, x) + F` of `x·F` with `F = NIntegrate(t ↦ t·x², 0, 1)`. A part that
+ * would be `NaN` only because a name has no value yet
+ * (`holdsNumericalCallWithNoValue()`) stays as it is written. The elements of
+ * a list or a tuple and the terms of a sum are separate parts.
+ */
+export function evaluateOpenExpression(
+  expr: Expression,
+  options?: { numericApproximation?: boolean }
+): Expression {
+  if (!holdsNumericalCallWithNoValue(expr)) return expr.evaluate(options);
+  if (!isFunction(expr)) return expr;
+  const ce = expr.engine;
+  if (isLibraryOperator(expr, 'List') || isLibraryOperator(expr, 'Tuple'))
+    return ce.function(
+      expr.operator,
+      expr.ops.map((op) => evaluateOpenExpression(op, options))
+    );
+  if (isLibraryOperator(expr, 'Add')) {
+    const isOpen = (op: Expression) => holdsNumericalCallWithNoValue(op);
+    const settled = expr.ops.filter((op) => !isOpen(op));
+    if (settled.length > 0)
+      return ce.function('Add', [
+        ...expr.ops.filter(isOpen),
+        ce.function('Add', settled).evaluate(options),
+      ]);
+  }
+  return expr;
 }
 
 /**
@@ -264,7 +337,7 @@ export function rebindEscapingBinderResult(
   // `Series(sin x, x, 0, 3)` at `0.5` is `0.479… + BigO(0.03125)`.
   return inlined !== rebound && safeToFold
     ? withValueShield(ce, captured, () =>
-        inlined.evaluate({ numericApproximation })
+        evaluateOpenExpression(inlined, { numericApproximation })
       )
     : inlined;
 }
@@ -1758,16 +1831,17 @@ export function enclosingRanges(
  * integrand reads the value of `q`, so the quadrature integrates the function
  * with the pole: the check must examine the same function. This is a numeric
  * evaluation, so reading the assigned values is correct here. A symbol with
- * no value, and a constant whose value `N()` reads (`Pi`, `ExponentialE`),
- * are left as they are.
+ * no value, and a constant of the library (`Pi`, `ExponentialE`), are left as
+ * they are.
  *
- * The exact route hides the values of the coefficients, so that the closed
- * form keeps their names (`withSymbolicIntegrand()`). `N()` then has no value
- * for a constant of the program, and the pole of `(x − c)⁻²` with
- * `const c = 7/2` was not found. The value of a constant does not change, so
- * a hidden constant is replaced by its value, and the check gives the answer
- * for the integrand written with the number. A variable with a hidden value
- * stays a symbol.
+ * A constant of the program is replaced by its value, also when the value is
+ * hidden: the exact route hides the values of the coefficients, so that the
+ * closed form keeps their names (`withSymbolicIntegrand()`). The value of a
+ * constant does not change, so the check gives the answer for the integrand
+ * written with the number. The value of a visible constant is also necessary:
+ * the search for poles reads an exponent only when it is a number, so it does
+ * not find the pole of `x^c` with `const c = -1`. A variable with a hidden
+ * value stays a symbol.
  *
  * A symbol of a value that has the name of an integration variable is another
  * variable (`apartFromVariables()`). The argument of a parameter is different:
@@ -1788,6 +1862,7 @@ export function withAssignedValues(
   let found = false;
   const isWholeFormula = singleNameOf(body) !== undefined;
   const apart = apartFromVariables(ce, body, variables);
+  const system = ce.contextStack[0]?.lexicalScope;
   for (const name of body.symbols) {
     if (variables.includes(name)) continue;
     const def = ce.lookupDefinition(name);
@@ -1806,12 +1881,11 @@ export function withAssignedValues(
       }
     }
     if (onlyCaptured) continue;
-    // The samples of the checks read the value of a constant that is visible.
-    if (isConstant && !valueIsHidden(def.value)) continue;
+    if (isConstant && def === system?.bindings.get(name)) continue;
     let value = isConstant ? def.value.storedValue : def.value.value;
     if (value === undefined || value === null) continue;
     if (isConstant) {
-      // The value of a constant can read another hidden constant, in the
+      // The value of a constant can read another constant, hidden or not, in the
       // scope of its declaration: it is evaluated with the coefficients
       // visible. A value with an effect (a stored `Random()`) is not read:
       // the check would run the effect at each sample.

@@ -44,6 +44,10 @@ Write a temporary file (a probe, a copy of a test) only in `/tmp`, never in
 another repo, because the rule that protects the uncommitted work of that repo
 allows only reads and test runs there, and never in the main tree, because a
 file there enters the test runs and commits of the other sessions.
+Put your temporary files and those of your reviewers in a new directory that
+`mktemp -d` makes, delete only that directory, and give each reviewer the same
+rule, because all sessions share `/tmp` and a deleted file of another session
+cannot be recovered.
 
 Edit source and test files with the Edit tool, or with a script that checks the
 number of matches of each replacement and writes nothing when the number is not

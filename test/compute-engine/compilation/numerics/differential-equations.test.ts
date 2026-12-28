@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
 import { engine } from '../../../utils';
+import type { MathJsonExpression } from '../../../../src/compute-engine';
 
 function dsolve(equation: unknown, dependent = 'y', independent = 'x') {
   return engine.expr(['DSolve', equation, dependent, independent]).evaluate();
@@ -2257,6 +2258,96 @@ describe('NDSolveFunction (interpolating-function result surface)', () => {
   });
 });
 
+describe('NDSolve with a double integral in the right-hand side (CE-5306)', () => {
+  const double = (outer: string, upper: MathJsonExpression) =>
+    [
+      'Integrate',
+      ['Multiply', outer, 'u'],
+      ['Limits', outer, 0, upper],
+      ['Limits', 'u', 0, outer],
+    ] as MathJsonExpression;
+  const derivative: MathJsonExpression = ['D', ['y', 't'], 't'];
+
+  test('the witness: the outer variable has a value in the program', () => {
+    const ce = new ComputeEngine();
+    ce.assign('s', 5);
+    const rate: MathJsonExpression = [
+      'Integrate',
+      ['Multiply', 's', 'u'],
+      ['Limits', 's', 0, 1],
+      ['Limits', 'u', 0, 's'],
+    ];
+    expect(ce.box(rate).evaluate().json).toEqual(['Rational', 1, 8]);
+    const solution = ce
+      .box([
+        'NDSolve',
+        ['Equal', ['D', ['y', 't'], 't'], rate],
+        'y',
+        ['Tuple', 't', 0, 1],
+        1,
+        1,
+      ])
+      .evaluate();
+    // A value of the solution is a float, also at the start of the interval.
+    expect(ce.box(['At', solution, 1]).evaluate().json).toEqual([
+      'List',
+      0,
+      { num: '1.0' },
+    ]);
+    expect(ce.box(['At', solution, 2, 1]).evaluate().re).toBe(1);
+    expect(ce.box(['At', solution, 2, 2]).evaluate().re).toBeCloseTo(1.125, 9);
+  });
+
+  // The upper bound of the outer limit is outside the scope of its variable:
+  // it reads the value of the program, 5.
+  test.each<[string, MathJsonExpression, number]>([
+    ['the name of the independent variable', double('t', 1), 1 + 1 / 8],
+    ['its own name in its upper bound', double('s', 's'), 1 + 5 ** 4 / 8],
+  ])('the outer variable has %s', (_, rate, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign('s', 5);
+    const f = ce
+      .box([
+        'NDSolveFunction',
+        ['Equal', derivative, rate],
+        'y',
+        ['Tuple', 't', 0, 1],
+        1,
+      ])
+      .evaluate();
+    expect(ce.function('Apply', [f, 1]).N().re).toBeCloseTo(expected, 9);
+  });
+
+  test('a system and a second-order equation', () => {
+    const ce = new ComputeEngine();
+    ce.assign('s', 5);
+    const rate = double('s', 1);
+    const last = (args: MathJsonExpression[]) =>
+      ce
+        .box(['At', ['NDSolve', ...args, 1], 2, 2] as MathJsonExpression)
+        .evaluate();
+    const system = last([
+      [
+        'List',
+        ['Equal', derivative, rate],
+        ['Equal', ['D', ['z', 't'], 't'], ['y', 't']],
+      ],
+      ['List', 'y', 'z'],
+      ['Tuple', 't', 0, 1],
+      ['List', 1, 0],
+    ]);
+    expect(ce.box(['At', system, 1]).evaluate().re).toBeCloseTo(1.125, 9);
+    expect(ce.box(['At', system, 2]).evaluate().re).toBeCloseTo(1.0625, 9);
+    const second = last([
+      ['Equal', ['D', ['y', 't'], 't', 't'], rate],
+      'y',
+      ['Tuple', 't', 0, 1],
+      ['List', 1, 0],
+    ]);
+    expect(second.re).toBeCloseTo(1.0625, 9);
+  });
+});
+
 describe('NDSolve with a right-hand side that the interpreter evaluates (CE-3226)', () => {
   function run(source: string, jit: 'auto' | 'off', prepare?: Prepare) {
     const ce = new ComputeEngine();
@@ -2322,6 +2413,33 @@ describe('NDSolve with a right-hand side that the interpreter evaluates (CE-3226
       'off'
     );
     expect(value.re).toBeCloseTo(Math.exp(-0.75), 9);
+  });
+
+  test.each<[string, string, number]>([
+    [
+      'a local and a loop',
+      'do {let q = 0; for i in 1..3 { q = q + i * y(t) }; q}',
+      Math.exp(6),
+    ],
+    ['a comprehension', '[i * y(t) for i in 1..3][2]', Math.exp(2)],
+    ['a function literal', 'y(t) |> (x => 2x)', Math.exp(2)],
+  ])('%s around the unknown function (CE-5306)', (_, rhs, expected) => {
+    for (const jit of ['auto', 'off'] as const) {
+      const value = run(
+        `ndSolve(D(y(t), t) == (${rhs}), y, (t, 0, 1), 1, 1)`,
+        jit
+      );
+      const [x0, y0, x1, y1] = numbers(value);
+      expect([x0, y0, x1]).toEqual([0, 1, 1]);
+      expect(y1 / expected).toBeCloseTo(1, 9);
+    }
+  });
+
+  test('a block that assigns a name with no declaration has no solution', () => {
+    const solve = (block: string) =>
+      run(`ndSolve(D(y(t), t) == (do {${block}}), y, (t, 0, 1), 1, 1)`, 'auto');
+    expect(solve('q = y(t); 2q').operator).toBe('NDSolve');
+    expectCloseTo(numbers(solve('let q = y(t); 2q')), [0, 1, 1, Math.exp(2)]);
   });
 
   test('the solver does not read a value of the independent variable', () => {

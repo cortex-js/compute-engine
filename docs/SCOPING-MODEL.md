@@ -270,6 +270,11 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   value in its formula when the value has a free name that is its variable
   (`isFunctionOfCaller()`, `boxed-expression/quotation.ts`): with
   `f(p) = limit(p[1](3)*x, x, 2)`, `f([t => t*x])` is `6x`.
+- A name that the body of a local function writes is not a name of the caller: with
+  `g(y) = { let m = z => z*x*y; D(m(1), x) }`, `g(8)` is 8. When the value of the
+  call holds the operator (an `if` that is not decided), the function takes the place
+  of `m`, and only the names of the functions of the caller that it reads
+  (`callerNamesOf()`, `function-utils.ts`) rename the variable.
 
 **When the substitution runs.** During the call, a parameter reads its value
 from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
@@ -933,7 +938,11 @@ whose value is hidden is `0`, as for a name with no value
 (`zeroProductReadsVariable()`, `boxed-expression/utils.ts`), so the list is
 `[0, cos(r)]` also when `r` has a value. The code that takes a limit keeps the
 product (`withZeroProductsKept()`), because it shows that the limit is 0 for a
-generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. A
+generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. In the
+closed form of a `Limit`, the product is then replaced with 0 when its value is
+a finite number (`foldFiniteZeroProducts()`, `library/calculus.ts`): the limit
+of `w*t` at 0 is `0` with `w = 3`, and the limit of `t*ln(k)` stays `0ln(k)`
+with `k = 0`. A
 branch of an `If` or a `Which` with a condition that is not decided is evaluated
 again too (`foldBranches()`), so the derivative of `if r > 0 {k*sin(r)} else
 {k*r}` with `k = 0` is `If(0 < r, 0, 0)`. A branch that a program wrote as a
@@ -1046,7 +1055,16 @@ integral of `x + x`. The scope of the body of `f`, and of each block in it, can
 hold the binding of `c`, but does not bind it (`namesReadIn()`,
 `function-utils.ts`, and `ownBoundNames()`, `boxed-expression/utils.ts`). `D`
 uses the value of the called function when its body has several statements
-(`withEvaluatedCalls()`, `symbolic/derivative.ts`).
+(`withEvaluatedCalls()`, `symbolic/derivative.ts`), and when the function calls
+itself (`recursiveCallValue()`): with
+`p(n) = if n <= 0 { 1 } else { x * p(n - 1) }`, `D(p(3), x)` is `3x²`. The
+derivative stays unevaluated when the recursion does not end, as in `D(p(k), x)`.
+
+The bare name of a function in `D(f, x)`, `Integrate(f, (x, 0, 1))` and
+`Series(f, x)` is the formula `f(x)`, with one argument for each variable, also
+when `f` is a parameter or a local (`callOfFormulaName()`, `quotation.ts`). The
+function is not put in place of the name: a function literal written there is the
+formula itself, so `D(z ↦ 5z, x)` is 0. `Limit(f, 2)` takes the function.
 
 A name can be a coefficient of the formula and be read by a called body too. The
 one that is written in the formula stays a name, and the body reads the value:

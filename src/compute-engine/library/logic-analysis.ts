@@ -15,6 +15,10 @@ import { appliesAsyncOnlyOperator } from '../boxed-expression/async-only-descend
 import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
 import { isLiteralWithSequenceElement } from '../boxed-expression/listed-element.js';
 import {
+  mayHoldRestrictionInValue,
+  wholeRestriction,
+} from '../boxed-expression/conditional-value.js';
+import {
   isPairList,
   readDomainsByElements,
 } from '../boxed-expression/element-domains.js';
@@ -34,6 +38,9 @@ import {
  * - `status: 'non-enumerable'` - Domain exists but cannot be enumerated (e.g., infinite set, unknown symbol,
  *   a condition that is neither `True` nor `False` at a value: reason `'undecided-condition'`,
  *   an `Interval` read as a set of real numbers: reason `'real-interval'`,
+ *   the index of a `Sum` or a `Product` over an absent collection: reason
+ *   `'absent-domain'`, or over a collection under a condition that is not
+ *   decided: reason `'undecided-domain'`,
  *   or a set-builder with an operator that has only an `evaluateAsync`
  *   handler: reason `'async-only-operator'`)
  * - `status: 'error'` - Invalid Element expression (missing variable, malformed domain)
@@ -264,6 +271,25 @@ export function extractFiniteDomainWithReason(
       return { status: 'success', variable, values: filteredValues };
     }
     return { status: 'success', variable, values };
+  };
+
+  // The index of a `Sum` or a `Product` (the only caller with both defaults)
+  // does not read the elements of a collection that is absent, or that can
+  // become absent: they are `NaN` where the condition fails, and the value is
+  // `Missing`. The test comes before the elements are read, so that the filter
+  // condition, which can have an effect, is not evaluated for nothing.
+  const unsettledDomain = (
+    value: Expression
+  ): ExtractDomainResult | undefined => {
+    if (!evaluateCalls || intervals !== 'integers') return undefined;
+    const reason = isSymbol(value, 'Missing')
+      ? 'absent-domain'
+      : wholeRestriction(value)
+        ? 'undecided-domain'
+        : undefined;
+    return reason === undefined
+      ? undefined
+      : { status: 'non-enumerable', variable, domain, reason };
   };
 
   if (evaluateCalls && intervals === 'reals' && readsIntegersOfInterval(domain))
@@ -507,6 +533,13 @@ export function extractFiniteDomainWithReason(
     }
     // Check if the symbol has a value that's a finite set
     const domainValue = domain.value;
+    // The condition of a held restriction can be decided since the assignment.
+    const unsettled = unsettledDomain(
+      evaluateCalls && domain.isPure && mayHoldRestrictionInValue(domain)
+        ? domain.evaluate()
+        : (domainValue ?? domain)
+    );
+    if (unsettled !== undefined) return unsettled;
     if (
       domainValue &&
       domainValue.operator === 'Set' &&
@@ -574,7 +607,10 @@ export function extractFiniteDomainWithReason(
     !domain.type.matches('number') &&
     !domain.type.matches('boolean')
   ) {
-    const values = finiteCollectionElements(domain.evaluate());
+    const value = domain.evaluate();
+    const unsettled = unsettledDomain(value);
+    if (unsettled !== undefined) return unsettled;
+    const values = finiteCollectionElements(value);
     if (values === 'too-large')
       return {
         status: 'non-enumerable',

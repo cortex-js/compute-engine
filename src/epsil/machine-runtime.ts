@@ -707,11 +707,20 @@ function total(terms: Quantity[], negated: boolean[]) {
     if (isTemperatureSum(units, signs)) {
       const map = temperatureSumMap(units, signs);
       if (!map) throw new TypeError('Incompatible units.');
+      // The interpreter adds the offsets of exact magnitudes exactly
+      const isRounded =
+        map.inKelvin && !values.every((x) => Number.isInteger(x));
       const sum = values.reduce((acc, x, i) => {
+        if (isRounded && (units[i] === 'degC' || units[i] === 'degF')) {
+          const { value } = terms[i].as('K');
+          return acc + (negated[i] ? -value : value);
+        }
         const [n, d] = map.factors[i];
         return acc + (n === d ? x : (x * Number(n)) / Number(d));
       }, 0);
-      const offset = Number(map.offset[0]) / Number(map.offset[1]);
+      const offset = isRounded
+        ? 0
+        : Number(map.offset[0]) / Number(map.offset[1]);
       return new Quantity(sum + offset, map.unit);
     }
   }
@@ -1241,6 +1250,8 @@ export function machineRuntime(
     UnitConvert: (x: Quantity, u: UnitExpression) => x.as(u),
     factors,
     Multiply: (...args: unknown[]) => args.reduce(multiply),
+    ParameterProduct: (x: unknown, y: unknown) =>
+      factors([x, y]) ?? math.ParameterProduct(x, y),
     Power(x: unknown, y: number) {
       if (y === 1 && isQuantity(x)) return x;
       x = kelvin(x);

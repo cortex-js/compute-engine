@@ -600,6 +600,7 @@ import {
   lazyBroadcastMapIfNeeded,
   zipBroadcast,
   countBeforeListing,
+  operandOfOneWalk,
   isWalkableFiniteCollection,
   isWalkableWhenCounted,
   effectWalkLimit,
@@ -16632,8 +16633,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // `StringFrom(128287, "default")` is still `"128287"`. A format
         // operand that is not a string also keeps the printed form.
         // (User decision of 2026-09-22.)
-        if (format === undefined && isUnicodeScalarSource(value))
-          fmt = 'unicode-scalars';
+        if (format === undefined) {
+          // The test reads the elements, and the conversion reads them again.
+          const walks = incompleteWalkCount();
+          const source = operandOfOneWalk(value);
+          if (source === undefined) takeBackIncompleteWalks(walks);
+          else value = source;
+          if (isUnicodeScalarSource(value)) fmt = 'unicode-scalars';
+        }
 
         if (fmt === 'default') {
           // A TYPE VALUE converts to its canonical text — the inverse of
@@ -17654,7 +17661,9 @@ function inexactResult(
     return lazyInexactElements(
       ce,
       source?.isLazyCollection && source.isIndexedCollection ? source : value,
-      smallCount(value),
+      // A count that a walk with an effect reads is not read here: the
+      // elements are then given by one walk, not by position.
+      impureCountIsReadByWalk(value) ? undefined : smallCount(value),
       digits
     );
   return value;

@@ -9,6 +9,10 @@
  */
 
 import { ComputeEngine } from '../../../src/compute-engine';
+import { compile } from '../../../src/compile';
+import type { CompilationResult } from '../../../src/compute-engine/compilation/types';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { parseEpsil } from '../../../src/epsil/parse-epsil';
 
 const P = ['PointList', ['PointX', 'p'], -5, ['PointY', 'p']];
 const POINTS = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
@@ -193,5 +197,183 @@ describe('an operand whose shape can change', () => {
     const e = ce.box(['Join', ['At', 'P', 1], ['List', 3]]);
     expect(e.json).toEqual(['List', ['At', 'P', 1], 3]);
     expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);
+  });
+});
+
+// CE-5379: `n - (1, 2)` with `n` untyped when the join is boxed is typed as
+// one point, and its value is a list of points when `n` holds one.
+describe('a point computed from an operand with no type yet', () => {
+  const run = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+  const N = 'let n = listFrom([(i, i) for i in 1..3])\n';
+  const SIX = '[(0, -1),(1, 0),(2, 1),(1, 1),(2, 2),(3, 3)]';
+
+  test('the witness: a list computed before the function', () => {
+    expect(
+      run(`let n = listFrom([(i, i) for i in 1..3])
+function f(v) { join(n - (1, 2), n) }
+f(3)`)
+    ).toBe(SIX);
+  });
+
+  test.each([
+    ['a spread', '[...(n - (1, 2)), ...n]'],
+    ['a local', 'let p = n - (1, 2); join(p, n)'],
+    ['a branch', 'join(if v > 0 { n - (1, 2) } else { (0, 0) }, n)'],
+    ['nested arithmetic', 'join(-((1, 2) - n), n)'],
+  ])('%s', (_, body) => {
+    expect(run(`${N}function f(v) { ${body} }\nf(3)`)).toBe(SIX);
+  });
+
+  test('a call of a user function', () => {
+    expect(
+      run(
+        `${N}function g(u) { u - (1, 2) }\nfunction f(v) { join(g(n), n) }\nf(3)`
+      )
+    ).toBe(SIX);
+  });
+
+  test.each([
+    ['nested calls', 'function g(u) { u - (1, 1) }', 'g(g(n)) + (1, 0)'],
+    [
+      'a second parameter with a type',
+      'function g(u, k: integer) { u - (k, 2) }',
+      'g(n, 1)',
+    ],
+    [
+      'a recursive function',
+      'function g(u, k) { if k <= 0 { u - (1, 2) } else { g(u - (0, 0), k - 1) } }',
+      'g(n, 2)',
+    ],
+  ])('a call of a user function: %s', (_, g, call) => {
+    expect(run(`${N}${g}\nfunction f(v) { join(${call}, n) }\nf(3)`)).toBe(SIX);
+    expect(run(`${N}${g}\nfunction f(v) { [...(${call}), ...n] }\nf(3)`)).toBe(
+      SIX
+    );
+  });
+
+  test('the elements of a set', () => {
+    expect(run(`${N}function f(v) { set(...(n - (1, 2)), ...n) }\nf(3)`)).toBe(
+      'Set((0, -1), (1, 0), (1, 1), (2, 1), (2, 2), (3, 3))'
+    );
+  });
+
+  test('a local that holds a multiple of a list', () => {
+    expect(run(`${N}function f(v) { let s = 2n; join(s, n) }\nf(3)`)).toBe(
+      '[(2, 2),(4, 4),(6, 6),(1, 1),(2, 2),(3, 3)]'
+    );
+  });
+
+  test('a parameter: a list is spliced, a point is one element', () => {
+    const f = 'function f(v) { join(v - (1, 2), [(0, 0)]) }\n';
+    expect(run(`${f}f([(1, 1), (2, 2)])`)).toBe('[(0, -1),(1, 0),(0, 0)]');
+    expect(run(`${f}f((1, 1))`)).toBe('[(0, -1),(0, 0)]');
+  });
+
+  test('control: the spread of a call that gives one point is an error', () => {
+    for (const g of [
+      'function g(x) { (1, 2) }',
+      'function g(x) -> tuple<integer, integer> { (1, 2) }',
+    ]) {
+      const { value } = executeEpsil(
+        new ComputeEngine(),
+        `${g}\nfunction f(v) { [...g(v), 3] }\nf(3)`
+      );
+      expect(value.operator).toBe('f');
+    }
+  });
+
+  test('the type of a join over a local states no count', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function f(v) { let p = v - (1, 2); join(p, [(0, 0)]) }');
+    expect(String(ce.box('f').type)).not.toContain('^');
+  });
+
+  test('control: the spread of a tuple literal is an error', () => {
+    const e = new ComputeEngine().box([
+      'List',
+      ['Spread', ['Tuple', 's', 2]],
+      3,
+    ]);
+    expect(e.isValid).toBe(false);
+  });
+
+  test('a value assigned after the boxing', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Join', ['Multiply', 'a', ['Tuple', 1, 2]], ['List', 0]]);
+    // The type states no count: `a` can hold a list.
+    expect(String(e.type)).not.toContain('^');
+    expect(e.subs({ a: 3 }).evaluate().json).toEqual([
+      'List',
+      ['Tuple', 3, 6],
+      0,
+    ]);
+    ce.assign('a', ce.box(['List', 3, 4]));
+    expect(e.evaluate().json).toEqual([
+      'List',
+      ['Tuple', 3, 6],
+      ['Tuple', 4, 8],
+      0,
+    ]);
+  });
+
+  describe('compiled', () => {
+    const compiled = (source: string): unknown => {
+      const ce = new ComputeEngine();
+      const [ast] = parseEpsil(source);
+      return compile<'javascript'>(ce.box(ast!), {
+        to: 'javascript',
+        fallback: false,
+        constantFold: false,
+      }).run({});
+    };
+
+    test('a multiple of a point is one element, of a list its points', () => {
+      const f = 'function f(s) { Join([(0, 0)], s * (1, 2)) }\n';
+      expect(compiled(`${f}f(3)`)).toEqual([
+        [0, 0],
+        [3, 6],
+      ]);
+      expect(compiled(`${f}f([3, 4])`)).toEqual([
+        [0, 0],
+        [3, 6],
+        [4, 8],
+      ]);
+    });
+
+    test('a local that holds a multiple of a name', () => {
+      for (const to of ['javascript', 'glsl'] as const) {
+        const ce = new ComputeEngine();
+        const [ast] = parseEpsil('let s = 2r; Max(Join([1], s))');
+        const r = compile(ce.box(ast!), { to, fallback: false });
+        expect(r.success).toBe(true);
+        if (to === 'javascript')
+          expect((r as CompilationResult<'javascript'>).run({ r: 3 })).toBe(6);
+      }
+    });
+
+    test('a list literal of two types beside a computed list', () => {
+      const ce = new ComputeEngine();
+      ce.declare('V', 'list<real^40>');
+      ce.declare('a', 'real');
+      const [ast] = parseEpsil('[...[a, [2, 3]], ...(2V)]');
+      expect(
+        compile(ce.box(ast!), { to: 'javascript', fallback: false }).success
+      ).toBe(true);
+    });
+
+    test('a join of a constant length is written out', () => {
+      const e = [
+        'Join',
+        ['Multiply', 'r', ['Tuple', 1, 2]],
+        ['List', ['Tuple', 0, 0]],
+      ];
+      const code = (to: 'javascript' | 'glsl') =>
+        compile(new ComputeEngine().box(e), { to, fallback: false }).code;
+      expect(code('javascript')).toBe('[[_.r, (_.r * 2)], [0, 0]]');
+      expect(code('glsl')).toContain(
+        'return vec2[2]((r * v3), vec2(0.0, 0.0));'
+      );
+    });
   });
 });

@@ -956,3 +956,151 @@ describe('CE-4038: an element read that stops at the iteration limit', () => {
     expect(ce.box(['First', none, 0] as any).evaluate().json).toBe(0);
   });
 });
+
+describe('CE-4837: an element of Append or Join over a source with no count', () => {
+  const over = (last: unknown, predicate: unknown) => [
+    'Filter',
+    ['Range', 1, last],
+    ['Function', predicate, 'k'],
+  ];
+  // More elements than `ce.iterationLimit`: the count is not known.
+  const long = over(3000, ['Greater', 'k', 0]);
+
+  // Each read, with its value.
+  const reads: [unknown, unknown][] = [
+    [
+      [
+        'First',
+        [
+          'Append',
+          [
+            'Filter',
+            ['Range', 1, 3000],
+            ['Function', ['Greater', 'k', 0], 'k'],
+          ],
+          7,
+        ],
+      ],
+      1,
+    ],
+    [['First', ['Join', long, ['List', 7]]], 1],
+    [['At', ['Append', long, 7], 2], 2],
+    [
+      ['At', ['Append', long, 7], ['List', 1, 3001]],
+      ['List', 1, 7],
+    ],
+    // The added elements follow the last element of the source, and the walk
+    // that ends before the position proves that it is absent.
+    [['At', ['Append', long, 7, 8], 3002], 8],
+    [['At', ['Append', long, 7, 8], 3003], 'NaN'],
+    [['At', ['Join', long, ['List', 7]], 3001], 7],
+    [['At', ['Join', long, ['List', 7]], 3002], 'NaN'],
+    [['At', ['Join', ['List', 7], long, ['List', 8]], 2], 1],
+    [['At', ['Join', long, doubled, ['List', 8]], 3007], 8],
+    [['First', ['Append', doubled, 9]], 1],
+    [['At', ['Append', doubled, 9], 7], 9],
+    // A source that is not known to be finite.
+    [
+      ['First', ['Append', over('PositiveInfinity', ['Greater', 'k', 0]), 7]],
+      1,
+    ],
+    // A source whose count is a `bigint` is read by position, with no walk.
+    [
+      [
+        'Length',
+        ['At', ['Append', ['Permutations', ['Range', 1, 25]], 7], 1e12],
+      ],
+      25,
+    ],
+  ];
+
+  // The position of the added element, or the element of the source, is not
+  // known: the walk stops at the iteration limit, the predicate is undecided,
+  // or the source cannot be enumerated.
+  const unknown = [
+    over(3000, ['Greater', 'k', 2990]),
+    over(9, ['Greater', 'k', 'n']),
+    ['Range', 1, 'n'],
+  ].flatMap((source) => [
+    ['First', ['Append', source, 7]],
+    ['First', ['Join', source, ['List', 7]]],
+  ]);
+
+  test('the value of the read', () => {
+    const ce = new ComputeEngine();
+    for (const [read, expected] of reads)
+      expect([read, ce.box(read as any).evaluate().json]).toEqual([
+        read,
+        expected,
+      ]);
+  });
+
+  test('the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    for (const [read, expected] of reads) {
+      const value = await ce.box(read as any).evaluateAsync();
+      expect([read, value.json]).toEqual([read, expected]);
+    }
+    for (const read of unknown) {
+      const value = await ce.box(read as any).evaluateAsync();
+      expect([read, value.operator]).toEqual([read, 'First']);
+    }
+  });
+
+  test('an awaited predicate is read with the asynchronous walk', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('SlowPositive', {
+      signature: '(number) -> boolean',
+      evaluateAsync: async ([x]) => ce.symbol(x.re > 0 ? 'True' : 'False'),
+    });
+    const slow = over(5, ['SlowPositive', 'k']);
+    for (const [read, expected] of [
+      [['First', ['Append', slow, 7]], 1],
+      [['At', ['Append', slow, 7], 6], 7],
+      [['At', ['Join', slow, ['List', 7]], 6], 7],
+    ]) {
+      const value = await ce.box(read as any).evaluateAsync();
+      expect([read, value.json]).toEqual([read, expected]);
+    }
+  });
+
+  test('a missed element ends the read before the next operand', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Counted', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    const join = [
+      'Join',
+      over(9, ['Greater', 'k', 'n']),
+      [
+        'FlatMap',
+        ['List', 1, 2],
+        ['Function', ['List', ['Counted', 'x']], 'x'],
+      ],
+    ];
+    expect(ce.box(join as any).at(1)).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  test('a position past maxCollectionSize is not walked to', () => {
+    const ce = new ComputeEngine();
+    const huge = ['Append', ['Permutations', ['Range', 1, 25]], 7];
+    const read = ['At', ['Join', huge, ['List', 8]], 1e12];
+    expect(ce.box(read as any).evaluate().operator).toBe('At');
+  });
+
+  test('a read that is not known stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    for (const read of unknown)
+      expect([read, ce.box(read as any).evaluate().operator]).toEqual([
+        read,
+        'First',
+      ]);
+  });
+});

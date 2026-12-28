@@ -2602,6 +2602,17 @@ example,
 `print(map(t, 1..k))` when the program changes `k`. To run the callback
 for every element, write `print(listFrom(map(t, 1..k)))`.
 
+In a structured Epsil program, a parameter with no declared type can receive a
+matrix. The interpreter sorts the factors with no declared type when it boxes
+the product (`docs/BROADCAST-MODEL.md`), and the program multiplies in the
+order of the source. So a product chooses the matrix product at run time only
+when all its factors are numbers or parameters of one function, and boxing
+keeps their order (`recordOrder()`, `src/epsil/machine-plan.ts`). `v * w` gives
+the product of two matrices. `w * v` throws for them, unless the program also
+has a product of factors that are matrices by their types: then it gives the
+product in the order of the source (CE-5393). Declare the type of
+every factor.
+
 In a structured Epsil program, a statement whose value is an error ends the
 body of its function, as in the interpreter: the compiled function returns the
 error, and an assignment stores nothing. As in the interpreter, a failed

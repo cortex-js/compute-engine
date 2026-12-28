@@ -2,6 +2,25 @@
 
 ### Behavior Changes
 
+- **A sum or a product whose index runs over a list under a condition stays
+  unevaluated until the condition is decided** (CE-5017). With `L` assigned
+  `If(x > 0, [1, 2])` and `x` not assigned, `Sum(k, Element(k, L))` was
+  `If(0 < x, 3)`, which is `NaN` when `x > 0` is false. It is `3` after `x := 1`
+  and `Missing` after `x := -1`. With an index over `Missing`, a sum or a product
+  is `Missing`, where it stayed unevaluated, and so are `GCD(Missing, 4)` and
+  `LCM(Missing, 4)`.
+
+- **`NDSolve` and `NDSolveFunction` stay unevaluated when a block in the
+  equation assigns a name that is not declared**, as the block alone is an error
+  (CE-5306). `ndSolve(D(y(t), t) == (do {q = y(t); 2q}), y, (t, 0, 1), 1, 1)`
+  ended at 7.389. Declare the name: `do {let q = y(t); 2q}` gives that value.
+
+- **A sum of decimal readings in `degC` or `degF` converts each reading to
+  kelvin, then adds**, so that it is equal to the sum of the converted readings.
+  The offsets were added exactly, so the last digits of a long sum can change:
+  with `ce.precision = 15`, the sum of the 250 readings 1.5 °C, 3 °C, … 375 °C
+  was `115350 K` and is now `115349.99999999965 K` (CE-4887).
+
 - **A factored polynomial keeps its explicit variable.** With `let k=7`,
   `let p=factor(k+1,k)` keeps `k+1` when you read `p`. After `k=10`,
   `evaluate(p)` gives 11. This applies to scalar polynomials with numeric
@@ -170,6 +189,175 @@
   declared type has a `rational` parameter, such as `f: (rational) -> number`, and
   to a `broadcastable<rational>` parameter applied to a list.
 
+- **The derivative of a product with a numeric integral or limit that reads a name
+  with no value is a formula, not `NaN`** (CE-5297). With `F` for
+  `NIntegrate(t => t*x^2, 0, 1)`, `D(F*x, x)` was `NaN` and is now
+  `x * D(F, x) + F`. The same applies to `NLimit`, to a power or a function of the
+  integral, and to the elements of a written list. `F` alone is still `NaN` when
+  `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
+  it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
+
+- **Under `.N()`, a search in a written list of fractions gives its value, not a
+  type error.** `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
+  `incompatible-type` error and is now `1`. The same is true for `Position`,
+  `Find`, `IndexWhere`, `Partition` and `GroupBy`, for a variable that holds the
+  list, and for `Range(1, 2)/3`. A set, a `Map` and a list that a function
+  computes still give the error (CE-5163): write `N(Evaluate(...))`.
+  `Filter` and `Map` also use the exact elements of a list that a function with an
+  annotated parameter computes.
+
+- **The Jacobian matrix of a call whose value is a list has one row for each
+  function** (CE-5291). With
+  `function f(z) { let k = z * x; [k * y, z + x] }`,
+  `jacobianMatrix(f(1), [x, y])` was `[[y,1],[x,0]]`, the transpose, and is now
+  `[[y,x],[1,0]]`, as when the body has one statement. The same applies to
+  `2 * f(1)` and to an `if` between two lists. The matrix stays unevaluated when
+  the derivatives do not give its rows, for example for a function whose value
+  is a list of lists.
+
+- **The derivative of a call of a recursive function that reads the variable in
+  its body is the derivative of the value of the call** (CE-5289). With
+  `function p(n) { if n <= 0 { 1 } else { x * p(n - 1) } }`, `D(p(3), x)` was 0
+  and is now `3x^2`. The same applies to `jacobianMatrix` and to a recursive
+  function that is local to another function. When the recursion does not end, the
+  derivative stays unevaluated: `D(p(k), x)` was 0, and `D(p(x), x)` was
+  `p'(x)`, which left out the `x` of the body.
+
+- **An element of a reversed, joined or shortened list stays unevaluated when the
+  elements of the list are not known** (CE-5061). After
+  `ce.assign('xs', ce.box(['List', 3, 4]))`, the derivative of
+  `t * Reverse(xs)[2]` was `NaN` and is now `Reverse(xs)[2]`, whose value is 3.
+  The same applies to `Integrate`, `Series`, `Solve` and `HoldValues`, and to an
+  element of `[...xs]`, `Rest`, `Most`, `Drop`, `RotateLeft`, `RotateRight`,
+  `Append`, `Join`, `Cycle` and `Zip`. With `v` declared `vector<2>` and not
+  assigned, `Reverse(v)[1]` was `NaN` and now stays unevaluated until `v` has a
+  value, and so does `Reverse(v)[[True]]`, which was `[]`. A position outside the
+  length, such as `Reverse(v)[3]`, is still `NaN`. An element of an infinite list
+  made from a range with no first element, such as `Rest(Range(-oo, -1))[1]`, was
+  `NaN` and now stays unevaluated.
+
+- **A limit no longer shows a product with 0 when another variable of the
+  formula has a value** (CE-5055). After `let w = 3`, `limit(w*t, t, 0)` was
+  `0w` and is now `0`, as it is when `w` has no value, and
+  `limit(cos(w*t), t, 0)` was `cos(0w)` and is now `1`. The product stays when
+  its value is not a finite number: after `let k = 0`, `limit(t*ln(k), t, 0)` is
+  still `0ln(k)`, because `ln(0)` is infinite. Not fixed: after `let k = 0`,
+  `limit(t*ln(k) + 1, t, 0)` is `1`, although the formula has no value.
+
+- **The value of an operator over a nested call holds the value of the call, so
+  printing it no longer calls the function again** (CE-5029). With `h` declared
+  `() -> list` and giving `[3, 1, 2]`, `["Dedup", ["Rest", ["h"]]]` evaluated to
+  itself, and each print called `h`; it now evaluates to
+  `["Dedup", ["Rest", ["List", 3, 1, 2]]]`, with one call of `h`. The same applies
+  to `Map`, `Filter`, `Scan`, `TakeWhile` and `DropWhile`, and to a comprehension
+  such as `[i + 1 for i in Rest(h())]`. It applies to arithmetic and comparisons
+  over such a call that gives more than 100 elements, such as `2 * Rest(h())`.
+  Before its evaluation, such an expression prints as written, with no call:
+  `Dedup(Rest(h()))` printed as `[1,2]`. A comprehension still calls `h` for each element when the call is in its body or
+  in a later clause. With `h` declared `() -> any`,
+  `map(x => x + 1, Rest(If(True, h(), [4, 5])))` stayed unevaluated and is now
+  `[2,3]`. When the call gives a value that is not a list, such as `5`, the
+  comprehension is now an `incompatible-type` error, as `Rest(5)` is, and it
+  stayed unevaluated. When it gives a string, `Dedup(Rest(h()))` is now a string,
+  as for a string written there, and not a list of characters. A comparison with
+  a call that repeats with no end, `Cycle(h()) < 2`, is now the list of the
+  comparisons.
+
+- **The maximum of a list under a condition, the sum of a function call that gives
+  such a list, and a sum whose index runs over one are `Missing` when the condition
+  becomes false** (CE-5017). With `L` assigned `If(x > 0, [1, 2])` and `x` not
+  assigned, `Max(L)` evaluated to `Max(If(0 < x, 1), If(0 < x, 2))`, which is `NaN`
+  after `x := -1`; it is now `Max(If(0 < x, [1, 2]))`, which is `Missing` there.
+  With `f(t) = If(t > 0, [1, 2])`, `Sum(f(x))` was `If(0 < x, 3)` and is now
+  `If(0 < x, 3, Missing)`. `Min`, `Supremum`, `Infimum`, `GCD`, `LCM` and `Product`
+  are corrected in the same way.
+
+- **A recursive function with a `bind` parameter gives its value when it passes
+  on the variable, or an expression in it, such as a derivative** (CE-4961).
+  With
+  `function h(hold e, bind v, p, n) { if n > 0 { h(e, v, D(e, v), n - 1) } else { p } }`,
+  `h(w^2, w, 0, 2)` stayed unevaluated and is now `2w`, as `h(w^2, w, 0, 1)`.
+  The same applies to a recursive call that passes a function that reads the
+  variable, such as `() => v`. The call still stays unevaluated when an argument
+  that is not held has another name with no value and the value grows at each
+  level.
+
+- **An integral that has no closed form with the name of a constant is computed
+  with the value of the constant** (CE-4881). With `const c = -1`,
+  `Integrate(x^c, Limits(x, 0, 1))` stayed unevaluated and its numeric value was
+  `NaN`. Both are now `+oo`, as with the number `-1`. With `const c = 1`,
+  `Integrate(Sin(x)/x^c, Limits(x, 0, +oo))` stayed unevaluated and is now
+  `1/2 * pi`. An integral that has no closed form for the value either keeps the
+  name of the constant.
+
+- **The derivative, the limit, the integral or the equation of a local
+  function's value is right in an `if` that is decided after the call**, also
+  when the body of the function names the variable (CE-5301). With
+  `function g(y) { let m = z => z*x*y; if q > 0 { D(m(1), x) } else { 0 } }`,
+  `g(8)` was 0 once `q` was 1, and is now 8. With `limit(m(1), x, 2)` in place
+  of the derivative, it was `8x` and is now 16. The same applies to an integral
+  that has no exact value: with `let g = t => t + x` in a block,
+  `integrate(max(g(x), sin(x*w)), (x, 0, 1))` is now 1 for `w = 1` and `x = 5`,
+  as with a function of the program, and was 5.5. Some cases are still wrong,
+  for example a local function that names the variable and also calls a function
+  given as an argument that names it, as in `m = z => f(z)*x` with
+  `g(t => t + x)` (CE-5225), `map(x => D(m(1), x) + m(1), [1, 2])`, where a call
+  is outside the derivative (CE-5405), and a derivative in `expand` or in a stage
+  of a pipe (CE-5407).
+
+- **The name of a function in `D(f, x)`, `integrate(f, (x, 0, 1))` and
+  `Series(f, x)` is the formula `f(x)`, also when a parameter holds the
+  function** (CE-5185). With `function g(f) { D(f, x) }`, `g(z => 5*z)` was 0
+  and is now 5. The derivative of a local function in an `if` that is decided
+  after the call was also 0. With `let f = z => 5*z`, `integrate(f, (x, 0, 1))`
+  was an `incompatible-type` error and is now `5/2`, `Series(f, x)` was `f`, and
+  `D(f, [x, 2])` was not computed. A function literal written in the operator
+  does not change: `D(z => 5*z, x)` is 0. When the function has more parameters
+  than the operator has variables, the derivative stays as written, as
+  `D(f(x), x)` does.
+
+- **`NDSolve` and `NDSolveFunction` give the right solution when the equation
+  holds a double integral whose outer variable also has a value in the program**
+  (CE-5306). With `ce.assign('s', 5)`, the solution at 1 of `y'(t) = ∫₀¹ ∫₀ˢ s·u
+  du ds`, `y(0) = 1`, was 7.25 and is now 1.125: the bound `s` of the inner
+  integral was read as 5. An equation with a loop, a comprehension or a function
+  literal around the unknown function now also has a solution:
+  `ndSolve(D(y(t), t) == [i * y(t) for i in 1..3][2], y, (t, 0, 1), 1, 1)`
+  stayed unevaluated and now ends at 7.389.
+
+- **In a function, `join` adds each point of a computed list of points**
+  (CE-5379). With `let n = listFrom([(i, i) for i in 1..3])` and
+  `function f(v) { join(n - (1, 2), n) }`, `f(3)` was
+  `[[(0,-1),(1,0),(2,1)],(1,1),(2,2),(3,3)]` and is now
+  `[(0,-1),(1,0),(2,1),(1,1),(2,2),(3,3)]`. The same applies to a parameter
+  with no declared type, to a local such as `let p = n - (1, 2)` or
+  `let s = 2n`, and to the call of a function that returns such a value. The
+  spread `[...(n - (1, 2)), ...n]` was a `spread-tuple` error and gives the same
+  list. When the value is one point, it is still one element.
+
+- **The sign change, the difference and the quotient of a point that a variable
+  holds no longer report a type error** in an Epsil program (CE-4867). With
+  `let p = (1, 2)`, `print(-p)` printed `(-1, -2)` and then reported "expected
+  `complex | infinity`, got `tuple<integer, integer>`", and so did `(3, 4) - p`
+  and `p / 2`. The values do not change. `5 / p` is still an error.
+
+- **An element of a list made with `Append` or `Join` is found when the length
+  of the source is not known**, as for a filter that keeps more than
+  `ce.iterationLimit` elements, or a `FlatMap`. With `f` the filter of `1..3000`
+  by `k > 0`, `First(Append(f, 7))` was `NaN` and is now 1, and
+  `At(Join(f, [7]), 3001)` was `NaN` and is now 7 (CE-4837).
+
+- **A temperature in `degF` or `degC` and the same temperature in kelvin give
+  equal results** in an operation with a decimal number: a product, a quotient,
+  a power, a negation, or a sum in kelvin (CE-4887). The last digit could differ:
+  `2 * quantity(35.25, degF)` was `549.911111111111111111 K` and is now
+  `549.91111111111111111 K`, twice the value that `UnitConvert` gives.
+  With `ce.precision = 15`, `2 * quantity(59.71, degC)` was
+  `665.7199999999999 K` and is now `665.72 K`. A structured compiled program
+  has the same correction for a sum. A sum that adds one reading in `degF` or
+  `degC` and subtracts another, such as `20.1 degC - 10 degC`, does not change,
+  and an operation with only exact values stays exact.
+
 - **A function applied to fractions under `N()`** no longer rounds them before
   `floor`, a comparison or a filter. With
   `f(xs: list<number>) = sum(floor(3*xs))`, `N(f([1/3, 2/3, 1]))` was 5 and is
@@ -258,6 +446,18 @@
   now `14`. A set that cannot be listed, such as `\{x\mid x>0\}`, one with
   random elements, or one whose domain has more than 1000 values leaves the
   operator unevaluated.
+
+- **A compiled function multiplies matrices that it receives through parameters
+  with no declared type** (CE-5327). With `function c(v, w) { v * w }`,
+  `c([[1, 2], [3, 4]], [[1, 2], [3, 4]])` stopped with a JavaScript `TypeError`
+  in a program compiled with `structured: true`, and now gives
+  `[[7,10],[15,22]]`, as the interpreter does. The same applies to a matrix
+  times a vector and to `reduce(ms, (a, b) => a * b, 1)`. Not fixed:
+  `w * v`, whose factors the interpreter sorts, still stops with the error, or
+  multiplies in the written order when the program also multiplies matrices of
+  known type. Declare the type of every factor (`v: matrix, w: matrix`).
+  `-(v * w)` and `product(ms)` still stop with the error too. For the second,
+  write `reduce(ms, (a, b) => a * b, 1)`.
 
 - **A structured compiled program prints a variable that holds a long list plus
   a computed range as the interpreter does** (CE-4857). With
@@ -415,9 +615,22 @@
   with a value, `first`, `second`, `third`, `last`, `PointX`, `PointY`,
   `PointZ`, `norm`, `dot`, `distance`, `shape`, `rank`, `reshape`, the matrix
   functions, `contains`, `in`, `random`, `randomShuffle` and `randomSample`, and
-  to a `takeWhile`, a `dropWhile` or a view of one of them. Not fixed: `N` of
-  the `filter` itself, `flatMap`, `permutations` and the set operators such as
-  `intersection` (CE-5365). Write `listFrom(…)` around the `filter` there.
+  to a `takeWhile`, a `dropWhile` or a view of one of them.
+
+- **`flatMap`, `permutations`, `N` and the set operators of a filtered list
+  whose condition changes a variable use only the elements that the condition
+  accepts** (CE-5365). With a function `t` that adds 1 to a counter and gives
+  the counter, and `F` for `filter(1..3, k => t(k) > 1)`,
+  `flatMap(F, k => [k, k])` was `[1, 1, 2, 2, 3, 3]` and is now `[2, 2, 3, 3]`,
+  `N(F)` was `[1, 2]` and is now `[2, 3]`, and `union(F, [9])` had the element 1.
+  The same applies to `permutations`, `cycle`, `intersection`, `SetMinus`,
+  `SymmetricDifference`, the subset and superset relations, `PlusMinus`,
+  `StringFrom`, `PointX` and `PointY` of a filtered dictionary, and `chunkBy` of
+  a list with more than `maxCollectionSize` elements. `insert`, `deleteAt` and
+  `replaceAt` at a position that the filtered list does not have now stay
+  unevaluated over the elements of the list: `deleteAt(F, 7)` is
+  `DeleteAt([2, 3], 7)`. The `materialization` option of `evaluate()` reads such
+  a list once too, for a preview and for the elements of a `zip`.
 
 - **Arithmetic, a function such as `abs` or a comparison on a `map` over the
   call of a function that changes a variable calls that function once**

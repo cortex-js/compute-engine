@@ -1619,7 +1619,12 @@ collection contracts. In particular:
   of one (`j(n, F) = if n = 0 then F else j(n - 1, F)`: `j(2, x^3)` is `x^3`),
   because such a value does not grow from level to level. An argument of a `hold`
   parameter is compared as written, so with `hold j`, `j(2, x + x)` stays as
-  written: its value `2x` is not a part of `x + x`. A recursive call with a free
+  written: its value `2x` is not a part of `x + x`. The held arguments of a
+  function with a `bind` parameter are not tested (a name that only they hold
+  declines no call), and in a recursion of that function, the variable that a
+  call passes at the `bind` parameter is not a free symbol in this test: with
+  `hold h(e, bind v, p, n) = if n > 0 then h(e, v, D(e, v), n - 1) else p`,
+  `h(w^2, w, 0, 2)` is `2w`. A recursive call with a free
   symbol that reaches the recursion limit declines too, also when the limit is
   reached by other work in its body. In a mutual recursion, the
   outermost application of the cycle declines. A recursion that declines has run

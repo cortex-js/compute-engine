@@ -64,6 +64,8 @@ import {
 import { boxStoreElement } from '../boxed-expression/machine-number.js';
 import { isViewOverHeldEagerSource } from '../boxed-expression/boxed-function.js';
 import {
+  collectionOfOneWalk,
+  hasLazyEffect,
   isLiteralWithSequenceElement,
   listedBroadcastOperands,
 } from '../boxed-expression/listed-element.js';
@@ -267,7 +269,7 @@ import {
   NON_ENUMERABLE_DOMAIN,
   NON_ENUMERABLE_BOUNDS,
   UnindexedBody,
-  RefusedBody,
+  DecidedReduction,
   bigOpBoundsError,
   classifyBigopDomain,
   hasOneSidedLimits,
@@ -567,9 +569,8 @@ import {
 import { isSymbolicInteger } from '../boxed-expression/operand-facts.js';
 import {
   isElementwiseWhich,
-  isListCondition,
   isRestriction,
-  restrictionParts,
+  wholeRestriction,
 } from '../boxed-expression/conditional-value.js';
 import {
   cmp,
@@ -607,6 +608,7 @@ import {
   isShapedNumericType,
   resolveShapedTypeAlias,
   unionHasGenuineScalarBranch,
+  impureCountIsReadByWalk,
   isWalkableFiniteCollection,
   operandOfOneWalk,
   listedFlatMapView,
@@ -643,6 +645,7 @@ import {
   MeasuredWalk,
   failedWalkErrorSince,
   incompleteWalkCount,
+  takeBackIncompleteWalks,
 } from '../boxed-expression/incomplete-walks.js';
 import { registerBigOpClosedForm } from '../symbolic/big-op-closed-form.js';
 
@@ -9049,7 +9052,8 @@ function withAbsentableOperandResolvedAsync(
  * `NaN`), where the sum of an absent collection is `Missing`. A list of
  * conditions restricts each cell, not the collection, so it is not lifted.
  *
- * The result is `undefined` when `operand` is not a restriction, and otherwise
+ * The result is `undefined` when `operand` is not a restriction and is not a
+ * name that holds one (`holdsRestriction`), and otherwise
  * the value of the reduction (`value`), or the operand to continue with
  * (`operand`) when its condition is decided.
  *
@@ -9062,7 +9066,7 @@ function restrictedReduction(
   operand: Expression,
   numericApproximation: boolean | undefined
 ): RestrictedReduction | undefined {
-  if (!isRestriction(operand)) return undefined;
+  if (!holdsRestriction(operand)) return undefined;
   const value = operand.evaluate();
   const held = wholeRestriction(value);
   if (held === undefined) return decidedRestriction(operator, operand, value);
@@ -9078,6 +9082,18 @@ function restrictedReduction(
   };
 }
 
+/**
+ * Whether `operand` is a restriction, or a symbol whose value is one. The
+ * type of a symbol does not answer: a local declared `unknown` can be
+ * inferred as a number from its use in the `Sum`, and hold a restricted list.
+ */
+function holdsRestriction(operand: Expression): boolean {
+  return (
+    isRestriction(operand) ||
+    (isSymbol(operand) && isRestriction(operand.value))
+  );
+}
+
 type RestrictedReduction = { value: Expression } | { operand: Expression };
 
 /**
@@ -9091,20 +9107,26 @@ function decidedRestriction(
   operand: Expression,
   value: Expression
 ): RestrictedReduction {
-  if (operand.isPure && !hasAsyncOnlyApplication(operand)) return { operand };
   if (isAbsentScalarSymbol(value)) return { value: operand.engine.Missing };
+  if (operand.isPure && !hasAsyncOnlyApplication(operand)) return { operand };
   const refusal = errorValue(value, { operator, index: 1 });
   return refusal !== undefined ? { value: refusal } : { operand: value };
 }
 
-/** The parts of `x` when it is a collection restricted as a whole. */
-function wholeRestriction(
-  x: Expression
-): { value: Expression; condition: Expression } | undefined {
-  const parts = restrictionParts(x);
-  return parts?.value.isCollection && !isListCondition(parts.condition)
-    ? parts
-    : undefined;
+/**
+ * The value of `Sum(body)` or `Product(body)` (no indexing set) for the
+ * evaluated `body` of an `UnindexedBody`: the reduction under the condition
+ * when `body` is a restricted collection (`restrictedReduction`), and the
+ * operator over `body` otherwise.
+ */
+function unindexedReduction(
+  operator: 'Sum' | 'Product',
+  body: Expression,
+  reduced: RestrictedReduction | undefined
+): Expression {
+  return reduced !== undefined && 'value' in reduced
+    ? reduced.value
+    : body.engine._fn(operator, [body]);
 }
 
 /**
@@ -9117,7 +9139,7 @@ function restrictedReductionAsync(
   operand: Expression,
   options: EvaluateHandlerOptions
 ): Promise<RestrictedReduction> | undefined {
-  if (!isRestriction(operand)) return undefined;
+  if (!holdsRestriction(operand)) return undefined;
   const ce = operand.engine;
   const exact = awaitedOperandOptions(options, { numericApproximation: false });
   return (async () => {
@@ -9596,7 +9618,7 @@ function evaluateGamma(
  * `undefined` when the call has bounds, or its operand is neither: a type
  * inferred from a value (`p := (1, 2)`) can change with the next assignment,
  * so an operand whose type depends on an inferred type is refused when the
- * call is evaluated (`heldTupleReduction`, and `RefusedBody` in
+ * call is evaluated (`heldTupleReduction`, and `DecidedReduction` in
  * `reduceBigOp`).
  */
 function bareTupleReduction(
@@ -14968,13 +14990,28 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // The branches are built by `Subtract` and `Add`, not by `x.add()`:
       // the operators keep an exact value (`-1 \pm \sqrt{5}` is
       // `[-1 - √5, -1 + √5]`) and map over a list operand.
-      evaluate: ([x, y], { engine, numericApproximation }) =>
-        engine.function('List', [
+      evaluate: (ops, { engine, numericApproximation }) => {
+        // Both branches read a collection operand: one with an effect is
+        // listed first, so that they read the same elements.
+        // An element that a `Filter` cannot decide is left out, as in one
+        // branch alone, so the value is kept.
+        const walks = incompleteWalkCount();
+        // Two operands with an effect are read in step, as in `Add`, unless a
+        // walk gives their count.
+        const isOnlyEffect = ops.filter(hasLazyEffect).length === 1;
+        const [x, y] = listedBroadcastOperands(ops).map((op) =>
+          isOnlyEffect || impureCountIsReadByWalk(op)
+            ? (collectionOfOneWalk(op) ?? op)
+            : op
+        );
+        takeBackIncompleteWalks(walks);
+        return engine.function('List', [
           engine
             .function('Subtract', [x, y])
             .evaluate({ numericApproximation }),
           engine.function('Add', [x, y]).evaluate({ numericApproximation }),
-        ]),
+        ]);
+      },
     },
 
     Power: {
@@ -18210,6 +18247,19 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const refusal = errorValue(first, { operator: 'Sum', index: 1 });
           if (refusal !== undefined) return refusal;
         }
+        // The value read above can be a restriction too (`Rest(f(x))` with
+        // `f(t) = If(t > 0, [1, 2])`), so this step comes after it.
+        if (rest.length === 0 && first !== undefined) {
+          const restricted = restrictedReduction(
+            'Sum',
+            first,
+            numericApproximation
+          );
+          if (restricted !== undefined) {
+            if ('value' in restricted) return restricted.value;
+            first = restricted.operand;
+          }
+        }
         // Arity-1 collection-reducer form: Sum(L).
         if (rest.length === 0 && first?.isCollection) {
           // Non-finite collections stay symbolic — infinite iteration would
@@ -18329,6 +18379,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           );
           const refusal = errorValue(first, { operator: 'Sum', index: 1 });
           if (refusal !== undefined) return refusal;
+        }
+        // As in the synchronous handler, after the value of a view is read.
+        const pendingReduction =
+          rest.length === 0 && first !== undefined
+            ? restrictedReductionAsync('Sum', first, options)
+            : undefined;
+        if (pendingReduction !== undefined) {
+          const reduced = await pendingReduction;
+          if ('value' in reduced) return reduced.value;
+          first = reduced.operand;
         }
         // Arity-1 collection-reducer form: Sum(L). A literal collection
         // whose elements hold an asynchronous-only application is evaluated
@@ -19159,6 +19219,10 @@ type ReducedOperand = BigOpAnswer | { operand: Expression };
  * absent collection is `Missing`, as `Sum(Missing)` is (an operator over
  * `Missing`, `docs/ERROR-MODEL.md`, "`Missing` is a result only", rule 3), and
  * the caller folds a present collection.
+ *
+ * A collection under a condition is reduced here for a `Product` only
+ * (`restrictedReduction()`). The handler of `Sum` reads the value of a view
+ * first, and that value can be a restriction too.
  */
 function reducedOperand(
   kind: 'Sum' | 'Product',
@@ -19171,6 +19235,7 @@ function reducedOperand(
   if (ops.length !== 1) return { operand };
   const refusal = heldTupleReduction(operand);
   if (refusal !== undefined) return { value: refusal };
+  if (kind === 'Sum') return { operand };
   return (
     restrictedReduction(kind, operand, options.numericApproximation) ?? {
       operand,
@@ -19196,6 +19261,7 @@ function reducedOperandAsync(
     if (ops.length !== 1) return { operand };
     const refusal = heldTupleReduction(operand);
     if (refusal !== undefined) return { value: refusal };
+    if (kind === 'Sum') return { operand };
     return restrictedReductionAsync(kind, operand, options) ?? { operand };
   };
   const pending = withAbsentableOperandResolvedAsync(ops, (x) =>
@@ -19406,7 +19472,9 @@ class BigOpTerms<T> {
     return this.fold.add(acc, term);
   }
 
-  /** The value of the operator for the result of `reduceBigOp()`. */
+  /** The value of the operator for the result of `reduceBigOp()`. The caller
+   * handles an `UnindexedBody` (`unindexedReduction()`), whose reduction is
+   * awaited on the asynchronous route. */
   value(
     result:
       | T
@@ -19414,18 +19482,13 @@ class BigOpTerms<T> {
       | undefined
       | typeof NON_ENUMERABLE_DOMAIN
       | typeof NON_ENUMERABLE_BOUNDS
-      | UnindexedBody
-      | RefusedBody,
+      | DecidedReduction,
     bounds: ReadonlyArray<Expression>
   ): BigOpAnswer | { folded: Expression } {
     const { engine: ce, expression } = this.options;
     if (this.captureUnsafe) return { value: undefined };
     if (result === NON_ENUMERABLE_DOMAIN) return { value: undefined };
-    // No index and a free variable: the operator over the evaluated body.
-    if (result instanceof UnindexedBody)
-      return { value: ce._fn(this.kind, [result.value]) };
-    // A body whose value is a tuple: see `RefusedBody`.
-    if (result instanceof RefusedBody) return { value: result.error };
+    if (result instanceof DecidedReduction) return { value: result.value };
     // Bounds we cannot walk: surface an error rather than truncate.
     if (result === NON_ENUMERABLE_BOUNDS)
       return { value: bigOpBoundsError(ce, bounds) };
@@ -19471,7 +19534,7 @@ function evaluateBigOp<T>(
 
   const terms = new BigOpTerms(kind, fold, options);
   const endRecord = recordPendingValues(ce, fold.waiting);
-  let result: Parameters<typeof terms.value>[0];
+  let result: Parameters<typeof terms.value>[0] | UnindexedBody;
   try {
     result = run(
       reduceBigOp(
@@ -19487,6 +19550,13 @@ function evaluateBigOp<T>(
   } finally {
     endRecord?.();
   }
+  // No index and a free variable: the operator over the evaluated body.
+  if (result instanceof UnindexedBody)
+    return unindexedReduction(
+      kind,
+      result.value,
+      restrictedReduction(kind, result.value, numeric)
+    );
   const value = terms.value(result, bounds);
   if ('value' in value) return value.value;
   // A term above the largest double is ±∞ at machine precision, and `∞ · 0` is
@@ -19560,7 +19630,7 @@ async function evaluateBigOpAsync<T>(
   const endRecord = recordPendingValues(ce, fold.waiting, {
     stack: _contextStack,
   });
-  let result: Parameters<typeof terms.value>[0];
+  let result: Parameters<typeof terms.value>[0] | UnindexedBody;
   try {
     result = await runAsync(
       // `runAsync` suspends this evaluation between time slices: every step
@@ -19580,6 +19650,12 @@ async function evaluateBigOpAsync<T>(
   } finally {
     endRecord?.();
   }
+  if (result instanceof UnindexedBody)
+    return unindexedReduction(
+      kind,
+      result.value,
+      await restrictedReductionAsync(kind, result.value, options)
+    );
   const value = terms.value(result, bounds);
   if ('value' in value) return value.value;
   if (!numeric) return value.folded;
@@ -20081,6 +20157,10 @@ function processMinMaxItem(
   if (isAbsentSymbol(item)) return [ce.Missing, []];
   if (isAbsentValue(item)) return [ce.NaN, []];
 
+  // A collection under a condition that is not decided stays in the result as
+  // a whole: its extremum is `Missing` where the condition fails.
+  if (wholeRestriction(item)) return [undefined, [item]];
+
   // A tuple is a value, not a collection: an extremum refuses it at any
   // depth (`Max([(1, 2)])`), with the error that `evaluateMinMax` gives for a
   // tuple operand.
@@ -20280,6 +20360,7 @@ function processMinMaxItem(
         }
         if (val.isNaN) {
           sawNaN = true;
+          rest.push(...others);
           continue;
         }
         result = foldExtremumValue(val, result, rest, upper);
@@ -20287,7 +20368,7 @@ function processMinMaxItem(
       rest.push(...others);
     }
     if (sawMissing) return [ce.Missing, []];
-    if (sawNaN) return [ce.NaN, []];
+    if (sawNaN) return [ce.NaN, rest.filter((x) => wholeRestriction(x))];
     if (enumerationDeclinedAfterWalk(item, walked)) return [undefined, [item]];
     return [result, rest];
   }
@@ -20943,6 +21024,7 @@ function* minMaxSteps(
       }
       if (val.isNaN) {
         sawNaN = true;
+        rest.push(...others);
         continue;
       }
       result = foldExtremumValue(val, result, rest, upper);
@@ -20950,7 +21032,12 @@ function* minMaxSteps(
     rest.push(...others);
   }
   if (sawMissing) return ce.Missing;
-  if (sawNaN) return ce.NaN;
+  if (sawNaN) {
+    // `Missing` outranks `NaN`, so a `NaN` beside a collection that can become
+    // absent does not decide the result.
+    const held = rest.filter((x) => wholeRestriction(x));
+    return held.length === 0 ? ce.NaN : ce._fn(mode, [ce.NaN, ...held]);
+  }
 
   if (rest.length > 0)
     return ce.expr(result ? [mode, result, ...rest] : [mode, ...rest]);
@@ -21221,7 +21308,7 @@ function evaluateGcdLcm(
   // is what it produced before strings became collections
   // (`docs/STRING_ROADMAP.md`, design constraint 5).
   const expandable = (x: Expression): boolean =>
-    x.isCollection === true && !isTextAtom(x);
+    x.isCollection === true && !isTextAtom(x) && !wholeRestriction(x);
   if (ops.some(expandable)) {
     let ok = true;
     let current: Expression[] = [...ops];
@@ -21260,7 +21347,15 @@ function evaluateGcdLcm(
   // question, which `docs/ERROR-MODEL.md` §1 forbids. GCD/LCM take a numeric
   // carrier and answer a number, which is the condition for the derived
   // `propagate` NaN policy of §4.
-  if (ops.some((x) => x.isNaN === true)) return ce.NaN;
+  //
+  // An absent operand or element outranks it (`docs/ERROR-MODEL.md`, "`Missing`
+  // is a result only"), so a `NaN` beside a collection that can become absent
+  // does not decide the result.
+  if (ops.some(isAbsentSymbol)) return ce.Missing;
+  if (ops.some((x) => x.isNaN === true)) {
+    const held = ops.filter((x) => wholeRestriction(x));
+    return held.length === 0 ? ce.NaN : ce._fn(mode, [ce.NaN, ...held]);
+  }
 
   // Exactness contract: an inexact (float) argument numericizes, like
   // `cos(5.1) → 0.377`. GCD/LCM of non-integer reals fold via the tolerant

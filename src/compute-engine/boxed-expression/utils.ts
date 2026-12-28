@@ -4380,7 +4380,7 @@ export function withValueShield<T>(
     const def = assignedBindingOutsideBinders(
       ce,
       name,
-      mode === 'held' ? undefined : mode
+      mode === 'held' || mode === 'ended' ? undefined : mode
     );
     if (def !== undefined && 'value' in def) found.add(def.value);
   }

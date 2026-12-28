@@ -430,11 +430,16 @@ export function listLowering(
   };
 
   /** The list of `length` elements whose element at the index `k` is
-   *  `f(k)`. */
-  const built = (site: Expression, length: V, f: (k: V) => V): V => {
-    // A short list of a constant length is the list of its elements.
+   *  `f(k)`. A list of a constant length of at most `most` is the list of its
+   *  elements. */
+  const built = (
+    site: Expression,
+    length: V,
+    f: (k: V) => V,
+    most = cx.unrollBuilds
+  ): V => {
     const n = cx.constant(length);
-    if (n !== undefined && n >= 1 && n <= cx.unrollBuilds && isFunction(site))
+    if (n !== undefined && n >= 1 && n <= most && isFunction(site))
       return cx.list(
         site,
         Array.from({ length: n }, (_, j) => f(integer(j)))
@@ -2638,6 +2643,11 @@ export function listLowering(
     const rows = rowsJoin(e);
     if (rows !== undefined) return rows;
     let spliced = false;
+    // `Join(r (1, 2), [(0, 0)])` is a list literal that the canonical form did
+    // not fold, because `r` had no type: it is written out as one. Every other
+    // join is a build, which `At` reads in place.
+    let single = false;
+    let literal = true;
     const parts = e.ops.flatMap((x): readonly (Source | V)[] => {
       if (!isTupleOrTupleUnionShapedType(x.type.type)) {
         const s = source(cx.listOperand(x), true, false, expected);
@@ -2650,10 +2660,19 @@ export function listLowering(
             ? cx.knownElements.get(s)
             : undefined;
         spliced ||= elements !== undefined;
+        if (typeof s === 'number' && elements === undefined) single = true;
+        else literal &&= elements === undefined && literalList(cx, x);
         return elements ?? [s];
       }
       const v = cx.value(x)!;
+      // The value of `n - (1, 2)`, typed as one point when the join was boxed
+      // with `n` untyped, is a list of points when `n` is one.
+      if ((cx.tuples.get(v) ?? 0) > 0) {
+        literal = false;
+        return [listSource(v)];
+      }
       if (cx.tuples.get(v) !== 0) decline(x, 'a tuple that is not one point');
+      single = true;
       return [v];
     });
     // A part whose element is a row of a run-time length (`chunks()`): the
@@ -2669,12 +2688,21 @@ export function listLowering(
         e,
         '`ListJoin` of a string (the interpreter spreads its characters)'
       );
-    return joined(e, parts, spliced);
+    return joined(e, parts, spliced, single && literal);
   };
 
   /** Concatenate the lists and single elements in operand order. With `sum`,
-   *  elements of two types (an integer and a list) make a list of sums. */
-  const joined = (e: Fn, parts: readonly (Source | V)[], sum = false): V => {
+   *  elements of two types (an integer and a list) make a list of sums. With
+   *  `literal`, a short join of a constant length is the list of its
+   *  elements. */
+  const joined = (
+    e: Fn,
+    parts: readonly (Source | V)[],
+    sum = false,
+    literal = false
+  ): V => {
+    const sumOf = (head: 'Add' | 'Subtract', x: V, y: V): V =>
+      literal ? int(e, head, x, y) : cx.apply(e, head, [x, y]);
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
     const ends: V[] = [];
@@ -2682,32 +2710,41 @@ export function listLowering(
       ends.push(
         ends.length === 0
           ? length(x)
-          : cx.apply(e, 'Add', [ends[ends.length - 1], length(x)])
+          : sumOf('Add', ends[ends.length - 1], length(x))
       );
     const at = (k: V, j: number): V => {
       const x = parts[j];
       const read = () =>
         typeof x === 'number'
           ? x
-          : x.at(j === 0 ? k : cx.apply(e, 'Subtract', [k, ends[j - 1]]));
+          : x.at(j === 0 ? k : sumOf('Subtract', k, ends[j - 1]));
       if (j === parts.length - 1) return read();
+      // The list is written out: the part that holds the element is known.
+      const [index, end] = [cx.constant(k), cx.constant(ends[j])];
+      if (literal && index !== undefined && end !== undefined)
+        return index < end ? read() : at(k, j + 1);
       const inside = cx.apply(e, 'Less', [k, ends[j]]);
       return cx.branch(e, inside, read, () => at(k, j + 1), true, sum)!;
     };
-    return built(e, ends[ends.length - 1], (k) => at(k, 0));
+    return built(
+      e,
+      ends[ends.length - 1],
+      (k) => at(k, 0),
+      literal ? SCALARIZE_LIMIT : undefined
+    );
   };
 
   /** `Join(L1, …, Ln)` of lists: the list of `ListJoin`, which declines
-   *  lists of two lanes and a tuple (that `Join` appends as one element). A
-   *  scalar operand is a `List` of it after canonicalization. Of a set the
+   *  lists of two lanes. A tuple is one element for both. A scalar operand is
+   *  a `List` of it after canonicalization. Of a set the
    *  interpreter's `Join` is a set, and of strings a string: an operand
    *  whose static type is not a list declines. */
   const joinLists = (e: Fn, expected?: Expected): V => {
     // The carried accumulator of a fold can be typed `indexed_collection<…>`
     // (read at a run-time index, `At(acc, k)`, or inside a typed let), so a
     // `Drop` of it is `list | string`. Its binding carries a flat list: the
-    // accumulator, or a slice of it, is a list operand. A tuple is not: the
-    // interpreter's `Join` keeps a tuple as one element
+    // accumulator, or a slice of it, is a list operand. A binding that is a
+    // tuple is not: the interpreter's `Join` keeps a tuple as one element
     // (`Join(Tuple(1, 2), List(3))` is `[(1, 2), 3]`).
     const carried = (name: string): boolean => {
       const binding = bindingOf(name);
@@ -2724,16 +2761,18 @@ export function listLowering(
         (x.type.matches('indexed_collection<number>') ||
           x.type.type === 'unknown')) ||
       (isFunction(x) && SLICES.has(x.operator) && listy(x.ops[0])) ||
-      mapped(x);
+      mapped(x) ||
+      isTupleOrTupleUnionShapedType(x.type.type);
     // A mapping operator typed `number` that the canonical form did not wrap
-    // (`2a` with `a` untyped when the join was boxed, CE-2195): its value is
-    // a list when `a` is bound to one. `join()` reads the shape of its
-    // lowered value: a list is spliced, a scalar is one element, a tuple
-    // declines.
+    // (`2a` with `a` untyped when the join was boxed, CE-2195), or a local
+    // that holds its value: the value is a list when `a` is bound to one.
+    // `join()` reads the shape of its lowered value: a list is spliced, a
+    // scalar is one element, a tuple declines.
     const mapped = (x: Expression): boolean =>
-      isFunction(x) &&
-      x.operatorDefinition?._mapsEveryOperand === true &&
-      x.type.matches('number');
+      x.type.matches('number') &&
+      (isSymbol(x)
+        ? x.valueDefinition?._mappedNumberInitializer !== undefined
+        : isFunction(x) && x.operatorDefinition?._mapsEveryOperand === true);
     if (e.nops === 0 || !e.ops.every(listy))
       decline(e, '`Join` of other than lists');
     return join(e, expected);

@@ -40,7 +40,9 @@ describe('JacobianMatrix', () => {
     const ce = new ComputeEngine();
     expect(
       ce
-        .function('Determinant', [J(ce, L(ce, 'x^2 y', 'x+z'), S(ce, 'x', 'z'))])
+        .function('Determinant', [
+          J(ce, L(ce, 'x^2 y', 'x+z'), S(ce, 'x', 'z')),
+        ])
         .evaluate()
         .toString()
     ).toBe('2x * y');
@@ -68,10 +70,14 @@ describe('JacobianMatrix', () => {
   test('static type follows the operand shape', () => {
     const ce = new ComputeEngine();
     expect(
-      ce.function('JacobianMatrix', [L(ce, 'x^2'), S(ce, 'x')]).type.matches('matrix')
+      ce
+        .function('JacobianMatrix', [L(ce, 'x^2'), S(ce, 'x')])
+        .type.matches('matrix')
     ).toBe(true);
     expect(
-      ce.function('JacobianMatrix', [ce.parse('x^2'), S(ce, 'x')]).type.matches('list<number>')
+      ce
+        .function('JacobianMatrix', [ce.parse('x^2'), S(ce, 'x')])
+        .type.matches('list<number>')
     ).toBe(true);
   });
 
@@ -89,11 +95,19 @@ describe('JacobianMatrix', () => {
 
   // Runtime gates: the static type cannot refute these, so the handler must.
   test.each([
-    ['a nested collection operand', (ce: ComputeEngine) =>
-      J(ce, ce.box(['List', ['List', 'a', 'b']] as any), S(ce, 'x'))],
-    ['a non-symbol variable', (ce: ComputeEngine) =>
-      J(ce, ce.parse('x^2'), ce.box(['List', 3] as any))],
-    ['no free variables to infer', (ce: ComputeEngine) => J(ce, ce.parse('42'))],
+    [
+      'a nested collection operand',
+      (ce: ComputeEngine) =>
+        J(ce, ce.box(['List', ['List', 'a', 'b']] as any), S(ce, 'x')),
+    ],
+    [
+      'a non-symbol variable',
+      (ce: ComputeEngine) => J(ce, ce.parse('x^2'), ce.box(['List', 3] as any)),
+    ],
+    [
+      'no free variables to infer',
+      (ce: ComputeEngine) => J(ce, ce.parse('42')),
+    ],
   ])('declines %s', (_label, build) => {
     const ce = new ComputeEngine();
     expect(build(ce).operator).toBe('JacobianMatrix');
@@ -133,38 +147,51 @@ describe('JacobianMatrix', () => {
 describe('JacobianMatrix: system detection is semantic', () => {
   const expected = '[[2x * y,x^2],[1,1]]';
 
-  test.each(['D', 'jacobianMatrix'])('%s runs only an explicitly requested coefficient', (op) => {
-    const setup = 'let n = 0; function count() scope { n = n+1; 2 }; ';
-    for (const [coefficient, calls] of [['count()', 0], ['evaluate(count())', 1]]) {
-      const program = setup + `let r = ${op}(${coefficient}*x, x); n`;
-      const result = executeEpsil(new ComputeEngine(), program);
-      expect(result.diagnostics).toEqual([]);
-      expect(result.value?.json).toBe(calls);
+  test.each(['D', 'jacobianMatrix'])(
+    '%s runs only an explicitly requested coefficient',
+    (op) => {
+      const setup = 'let n = 0; function count() scope { n = n+1; 2 }; ';
+      for (const [coefficient, calls] of [
+        ['count()', 0],
+        ['evaluate(count())', 1],
+      ]) {
+        const program = setup + `let r = ${op}(${coefficient}*x, x); n`;
+        const result = executeEpsil(new ComputeEngine(), program);
+        expect(result.diagnostics).toEqual([]);
+        expect(result.value?.json).toBe(calls);
+      }
     }
-  });
+  );
 
   test('a request supplies all rows once, before the columns', () => {
-    const result = executeEpsil(new ComputeEngine(), [
-      'let n = 0',
-      'function rows() scope { n = n+1; [x*y,x+y] }',
-      'function cols() scope { n = n*2; [y,x] }',
-      'let r = jacobianMatrix(evaluate(rows()), evaluate(cols()))',
-      '(n,r)',
-    ].join('\n'));
+    const result = executeEpsil(
+      new ComputeEngine(),
+      [
+        'let n = 0',
+        'function rows() scope { n = n+1; [x*y,x+y] }',
+        'function cols() scope { n = n*2; [y,x] }',
+        'let r = jacobianMatrix(evaluate(rows()), evaluate(cols()))',
+        '(n,r)',
+      ].join('\n')
+    );
     expect(result.diagnostics).toEqual([]);
     expect(result.value?.toString()).toBe('(2, [[x,y],[1,1]])');
   });
 
   test('a parameter supplies a system', () => {
-    const result = executeEpsil(new ComputeEngine(),
-      'function f(g) { jacobianMatrix(g, [x,y]) }; f([x*y,x+y])');
+    const result = executeEpsil(
+      new ComputeEngine(),
+      'function f(g) { jacobianMatrix(g, [x,y]) }; f([x*y,x+y])'
+    );
     expect(result.value?.toString()).toBe('[[y,x],[1,1]]');
   });
 
   test('a pipe supplies the system value with or without a slot', () => {
     for (const stage of ['jacobianMatrix', 'jacobianMatrix(_, [x,y])']) {
-      const result = executeEpsil(new ComputeEngine(),
-        'let g = [x*y,x+y]; g |> ' + stage);
+      const result = executeEpsil(
+        new ComputeEngine(),
+        'let g = [x*y,x+y]; g |> ' + stage
+      );
       expect(result.value?.toString()).toBe('[[y,x],[1,1]]');
     }
   });
@@ -174,21 +201,25 @@ describe('JacobianMatrix: system detection is semantic', () => {
     ce.assign('a', 5);
     const literal = ce.box(['JacobianMatrix', ['Multiply', 'a', 'x']]);
     expect(literal.evaluate().toString()).toBe('[x,a]');
-    const parsed = ce.parse('\\operatorname{JacobianMatrix}(\\operatorname{Evaluate}(a)x,x)');
+    const parsed = ce.parse(
+      '\\operatorname{JacobianMatrix}(\\operatorname{Evaluate}(a)x,x)'
+    );
     expect((await parsed.evaluateAsync()).toString()).toBe('[5]');
   });
 
   test('a syntactic list literal', () => {
     const ce = new ComputeEngine();
-    expect(J(ce, L(ce, 'x^2 y', 'x + y'), S(ce, 'x', 'y')).toString()).toBe(expected);
+    expect(J(ce, L(ce, 'x^2 y', 'x + y'), S(ce, 'x', 'y')).toString()).toBe(
+      expected
+    );
   });
 
   test('a user-defined function returning a list', () => {
     const ce = new ComputeEngine();
     ce.assign('G', ce.parse('(u, v) \\mapsto \\lbrack u^2 v, u + v\\rbrack'));
-    expect(
-      J(ce, ce.box(['G', 'x', 'y']), S(ce, 'x', 'y')).toString()
-    ).toBe(expected);
+    expect(J(ce, ce.box(['G', 'x', 'y']), S(ce, 'x', 'y')).toString()).toBe(
+      expected
+    );
   });
 
   test('a prepared row cannot read a stored formula again', () => {
@@ -197,14 +228,16 @@ describe('JacobianMatrix: system detection is semantic', () => {
     const xs = S(ce, 'x');
     expect(J(ce, ce.symbol('a'), xs).toString()).toBe('[2x]');
     expect(J(ce, ce.box(['List', 'a', 'x']), xs).toString()).toBe('[[0],[1]]');
-    expect(ce.box(['JacobianMatrix', ['Add', 'a', 0], xs]).evaluate().json)
-      .toEqual(['List', 0]);
+    expect(
+      ce.box(['JacobianMatrix', ['Add', 'a', 0], xs]).evaluate().json
+    ).toEqual(['List', 0]);
   });
 
   test('a stored list supplies rows only when read as a value', () => {
     const ce = new ComputeEngine();
     ce.declare('q', 'list<real>');
-    const jac = (name: string) => ce.box(['JacobianMatrix', 'q', ['List', name]]);
+    const jac = (name: string) =>
+      ce.box(['JacobianMatrix', 'q', ['List', name]]);
     expect(jac('x').type.toString()).toBe('vector');
     expect(jac('x').evaluate().toString()).toBe('[0]');
     ce.assign('q', ce.box(['List', 1, 2]));
@@ -218,7 +251,9 @@ describe('JacobianMatrix: system detection is semantic', () => {
     const ce = new ComputeEngine();
     ce.assign('g', L(ce, 'x^2 y', 'x + y'));
     expect(J(ce, ce.symbol('g'), S(ce, 'x', 'y')).toString()).toBe(expected);
-    expect(J(ce, ce.box(['Evaluate', 'g']), S(ce, 'x', 'y')).toString()).toBe(expected);
+    expect(J(ce, ce.box(['Evaluate', 'g']), S(ce, 'x', 'y')).toString()).toBe(
+      expected
+    );
   });
 
   // The `g` of the body of `F` is the global list, not the parameter `g` of
@@ -226,7 +261,11 @@ describe('JacobianMatrix: system detection is semantic', () => {
   test('a function that returns a symbol bound to a list, in a function with a parameter of that name', () => {
     const ce = new ComputeEngine();
     const run = (json: any) => ce.box(json).evaluate();
-    run(['Assign', 'g', ['List', ['Multiply', 'x', 'x', 'y'], ['Add', 'x', 'y']]]);
+    run([
+      'Assign',
+      'g',
+      ['List', ['Multiply', 'x', 'x', 'y'], ['Add', 'x', 'y']],
+    ]);
     run(['Assign', 'F', ['Function', 'g', 't']]);
     run([
       'Assign',
@@ -243,10 +282,17 @@ describe('JacobianMatrix: system detection is semantic', () => {
     run([
       'Assign',
       'h',
-      ['Function', ['JacobianMatrix', ['Evaluate', 'g'], ['List', 'x', 'y']], 'g'],
+      [
+        'Function',
+        ['JacobianMatrix', ['Evaluate', 'g'], ['List', 'x', 'y']],
+        'g',
+      ],
     ]);
     expect(
-      run(['h', ['List', ['Multiply', 'x', 'x', 'y'], ['Add', 'x', 'y']]]).toString()
+      run([
+        'h',
+        ['List', ['Multiply', 'x', 'x', 'y'], ['Add', 'x', 'y']],
+      ]).toString()
     ).toBe(expected);
   });
 
@@ -258,11 +304,14 @@ describe('JacobianMatrix: system detection is semantic', () => {
   test('the static type of a function-call system is a matrix', () => {
     const ce = new ComputeEngine();
     ce.assign('G', ce.parse('(u, v) \\mapsto \\lbrack u^2 v, u + v\\rbrack'));
-    const jm = ce.function('JacobianMatrix', [ce.box(['G', 'x', 'y']), S(ce, 'x', 'y')]);
+    const jm = ce.function('JacobianMatrix', [
+      ce.box(['G', 'x', 'y']),
+      S(ce, 'x', 'y'),
+    ]);
     expect(jm.type.matches('matrix')).toBe(true);
-    expect(
-      ce.function('Determinant', [jm]).evaluate().toString()
-    ).toBe('-x^2 + 2x * y');
+    expect(ce.function('Determinant', [jm]).evaluate().toString()).toBe(
+      '-x^2 + 2x * y'
+    );
   });
 
   test('all three routes agree (not transposed)', () => {
@@ -279,12 +328,20 @@ describe('JacobianMatrix: system detection is semantic', () => {
 // free-variable inference could not preserve).
 describe('JacobianMatrix of a bare function', () => {
   const vecF = (ce: ComputeEngine) =>
-    ce.assign('F', ce.parse('(x, y, z) \\mapsto \\lbrack (1 + x y)^3 z, y + z, 2 x\\rbrack'));
+    ce.assign(
+      'F',
+      ce.parse('(x, y, z) \\mapsto \\lbrack (1 + x y)^3 z, y + z, 2 x\\rbrack')
+    );
 
   test('differentiates the body w.r.t. the parameters', () => {
     const ce = new ComputeEngine();
     vecF(ce);
-    expect(ce.function('JacobianMatrix', [ce.symbol('F')]).evaluate().toString()).toBe(
+    expect(
+      ce
+        .function('JacobianMatrix', [ce.symbol('F')])
+        .evaluate()
+        .toString()
+    ).toBe(
       '[[3y * z * (x * y + 1)^2,3x * z * (x * y + 1)^2,(x * y + 1)^3],[0,1,1],[2,0,0]]'
     );
   });
@@ -294,7 +351,10 @@ describe('JacobianMatrix of a bare function', () => {
     vecF(ce);
     const bare = ce.function('JacobianMatrix', [ce.symbol('F')]).evaluate();
     const applied = ce
-      .function('JacobianMatrix', [ce.box(['F', 'x', 'y', 'z']), S(ce, 'x', 'y', 'z')])
+      .function('JacobianMatrix', [
+        ce.box(['F', 'x', 'y', 'z']),
+        S(ce, 'x', 'y', 'z'),
+      ])
       .evaluate();
     expect(bare.isSame(applied)).toBe(true);
   });
@@ -304,24 +364,33 @@ describe('JacobianMatrix of a bare function', () => {
   test('columns follow parameter order', () => {
     const ce = new ComputeEngine();
     ce.assign('G', ce.parse('(z, y, x) \\mapsto \\lbrack z, y^2, x^3\\rbrack'));
-    expect(ce.function('JacobianMatrix', [ce.symbol('G')]).evaluate().toString()).toBe(
-      '[[1,0,0],[0,2y,0],[0,0,3x^2]]'
-    );
+    expect(
+      ce
+        .function('JacobianMatrix', [ce.symbol('G')])
+        .evaluate()
+        .toString()
+    ).toBe('[[1,0,0],[0,2y,0],[0,0,3x^2]]');
   });
 
   test('a scalar-valued bare function is the gradient', () => {
     const ce = new ComputeEngine();
     ce.assign('h', ce.parse('(a, b) \\mapsto a^2 b'));
-    expect(ce.function('JacobianMatrix', [ce.symbol('h')]).evaluate().toString()).toBe(
-      '[2a * b,a^2]'
-    );
+    expect(
+      ce
+        .function('JacobianMatrix', [ce.symbol('h')])
+        .evaluate()
+        .toString()
+    ).toBe('[2a * b,a^2]');
   });
 
   test('explicit variables rename the parameters', () => {
     const ce = new ComputeEngine();
     ce.assign('F', ce.parse('(x, y, z) \\mapsto \\lbrack x^2 y, z\\rbrack'));
     expect(
-      ce.function('JacobianMatrix', [ce.symbol('F'), S(ce, 'a', 'b', 'c')]).evaluate().toString()
+      ce
+        .function('JacobianMatrix', [ce.symbol('F'), S(ce, 'a', 'b', 'c')])
+        .evaluate()
+        .toString()
     ).toBe('[[2a * b,a^2,0],[0,0,1]]');
   });
 
@@ -342,16 +411,17 @@ describe('JacobianMatrix of a bare function', () => {
     const ce = new ComputeEngine();
     ce.assign('F', ce.parse('(x) \\mapsto \\sum_{k=1}^{3} x k'));
     expect(
-      ce
-        .function('JacobianMatrix', [ce.symbol('F'), S(ce, 'k')])
-        .evaluate().operator
+      ce.function('JacobianMatrix', [ce.symbol('F'), S(ce, 'k')]).evaluate()
+        .operator
     ).toBe('JacobianMatrix');
   });
 
   test('the static type of a bare vector function is a matrix', () => {
     const ce = new ComputeEngine();
     vecF(ce);
-    expect(ce.function('JacobianMatrix', [ce.symbol('F')]).type.matches('matrix')).toBe(true);
+    expect(
+      ce.function('JacobianMatrix', [ce.symbol('F')]).type.matches('matrix')
+    ).toBe(true);
   });
 
   // A symbol bound to a function value (`let g = F`) resolves through the value
@@ -399,7 +469,9 @@ describe('JacobianMatrix of a bare function', () => {
     // `.evaluate()` computes the determinant (the method runs no handler); the
     // trailing `.simplify()` folds it to the constant -2.
     const det = ce
-      .function('Determinant', [ce.function('JacobianMatrix', [ce.symbol('F')])])
+      .function('Determinant', [
+        ce.function('JacobianMatrix', [ce.symbol('F')]),
+      ])
       .evaluate()
       .simplify();
     expect(det.isSame(-2)).toBe(true);
@@ -421,7 +493,10 @@ describe('JacobianMatrix of a list of bare functions', () => {
     const ce = new ComputeEngine();
     ab(ce);
     expect(
-      ce.box(['JacobianMatrix', ['List', 'a', 'b']]).evaluate().toString()
+      ce
+        .box(['JacobianMatrix', ['List', 'a', 'b']])
+        .evaluate()
+        .toString()
     ).toBe('[[2x * y,x^2],[1,1]]');
   });
 
@@ -429,9 +504,7 @@ describe('JacobianMatrix of a list of bare functions', () => {
     const ce = new ComputeEngine();
     ab(ce);
     const viaBox = ce.box(['JacobianMatrix', ['List', 'a', 'b']]).evaluate();
-    const viaFn = ce
-      .function('JacobianMatrix', [S(ce, 'a', 'b')])
-      .evaluate();
+    const viaFn = ce.function('JacobianMatrix', [S(ce, 'a', 'b')]).evaluate();
     expect(viaBox.isSame(viaFn)).toBe(true);
   });
 
@@ -491,7 +564,10 @@ describe('JacobianMatrix of a list of bare functions', () => {
     const ce = new ComputeEngine();
     ab(ce);
     expect(
-      ce.box(['JacobianMatrix', ['List', 'a']]).evaluate().toString()
+      ce
+        .box(['JacobianMatrix', ['List', 'a']])
+        .evaluate()
+        .toString()
     ).toBe('[[2x * y,x^2]]');
   });
 
@@ -528,9 +604,21 @@ describe('JacobianMatrix protects the differentiation variables', () => {
   test('a value-bound diff variable stays symbolic in the derivative', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    ce.assign('g', ce.box(['Hold', ['List', ['Multiply', ['Square', 'x'], 'y'], ['Add', 'x', 'y']]]));
+    ce.assign(
+      'g',
+      ce.box([
+        'Hold',
+        ['List', ['Multiply', ['Square', 'x'], 'y'], ['Add', 'x', 'y']],
+      ])
+    );
     expect(
-      ce.function('JacobianMatrix', [ce.box(['ReleaseHold', 'g']), S(ce, 'x', 'y')]).evaluate().toString()
+      ce
+        .function('JacobianMatrix', [
+          ce.box(['ReleaseHold', 'g']),
+          S(ce, 'x', 'y'),
+        ])
+        .evaluate()
+        .toString()
     ).toBe('[[2x * y,x^2],[1,1]]');
   });
 });
@@ -642,10 +730,7 @@ describe('CE-4797: a Jacobian matrix in an if that is decided after the call', (
     ],
   ])('a derivative of a matrix: %s', (expr, value) => {
     expect(
-      values(
-        `function g(x, y) { if q > 0 { ${expr} } else { 0 } }`,
-        'g(7, 8)'
-      )
+      values(`function g(x, y) { if q > 0 { ${expr} } else { 0 } }`, 'g(7, 8)')
     ).toEqual([value, value]);
     // The value stays the same when it is evaluated again.
     const { value: result } = executeEpsil(
@@ -684,5 +769,126 @@ describe('CE-4797: a Jacobian matrix in an if that is decided after the call', (
       `function g(x) { let y = 8; let r = ${matrix}; x = 1; r }`,
     ])
       expect(values(g, 'g(7)')).toEqual(['[[8,7],[1,0]]', '[[8,7],[1,0]]']);
+  });
+});
+
+describe('CE-5291: a system that is the value of a call', () => {
+  const run = (source: string, ce = new ComputeEngine()): string =>
+    executeEpsil(ce, source).value!.toString();
+  const f = 'function f(z) { let k = z * x; [k * y, z + x] }';
+
+  test('the witness: one row for each function', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'function f(z) { let k = z * x; [k * y, z + x] }\njacobianMatrix(f(1), [x, y])'
+    );
+    expect(value!.toString()).toBe('[[y,x],[1,0]]');
+  });
+
+  test.each([
+    ['jacobianMatrix(f(1), [x, y, w])', '[[y,x,0],[1,0,0]]'],
+    ['jacobianMatrix(f(1), [x])', '[[y],[1]]'],
+    ['jacobianMatrix(2 * f(1), [x, y])', '[[2y,2x],[2,0]]'],
+    ['jacobianMatrix(f(1)[1], [x, y])', '[y,x]'],
+    ['let a = 5\nlet m = jacobianMatrix(f(a), [x, y])\nm[2]', '[1,0]'],
+  ])('%s', (source, value) => {
+    expect(run(`${f}\n${source}`)).toBe(value);
+  });
+
+  test.each([
+    ['f(1)', '1', '[[y,x],[1,0]]'],
+    ['f(1)', '-1', '[0,0]'],
+    ['2 * f(1)', '1', '[[2y,2x],[2,0]]'],
+    ['2 * f(1)', '-1', '[0,0]'],
+    ['-f(1)', '1', '[[-y,-x],[-1,0]]'],
+  ])('a list or a number: %s with q = %s', (system, q, value) => {
+    const f =
+      'function f(z) { let k = z * x; if q > 0 { [k * y, z + x] } else { 0 } }';
+    const matrix = `jacobianMatrix(${system}, [x, y])`;
+    expect(run(`let q = ${q}\n${f}\n${matrix}`)).toBe(value);
+    expect(run(`${f}\nlet r = ${matrix}\nlet q = ${q}\nr`)).toBe(value);
+  });
+
+  test('a scalar that reads an undecided list has a gradient', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'let q = 1\nfunction g(x, y) { jacobianMatrix(x * norm(if q > 0 { [x, y] } else { [y, x] }), [x, y]) }\ng(7, 8)'
+    );
+    expect(value!.operator).toBe('List');
+  });
+
+  test('a coefficient with a value stays a symbol when a condition selects a branch', () => {
+    const f = 'jacobianMatrix(if q > 0 { [a * x, x^2] } else { a * x }, [x])';
+    expect(run(`let a = 3\nlet q = -1\n${f}`)).toBe('[a]');
+    expect(run(`let a = 3\nlet q = 1\n${f}`)).toBe('[[a],[2x]]');
+    expect(run(`let q = 1\nfunction g(a, x) { ${f} }\ng(3, 5)`)).toBe(
+      '[[3],[10]]'
+    );
+  });
+
+  test('a variable with a value stays a symbol when a condition selects a list', () => {
+    expect(
+      run(
+        'let q = 1\nlet x = 5\nlet y = 3\njacobianMatrix(if q > 0 { [x^2 * y, x] } else { [y, 2x] }, [x, y])'
+      )
+    ).toBe('[[2x * y,x^2],[1,0]]');
+  });
+
+  test('the variables are parameters with no type', () => {
+    expect(
+      run(
+        'function g(x, y) { let f = z => { let k = z * x; k^2 * y }; jacobianMatrix(f(1), [x, y]) }\ng(7, 8)'
+      )
+    ).toBe('[112,49]');
+    expect(
+      run('function g(x, y) { jacobianMatrix(x^2 * y, [x, y]) }\ng(7, 8)')
+    ).toBe('[112,49]');
+  });
+
+  test('a scalar function of several statements gives its gradient', () => {
+    expect(
+      run(
+        'function s(z) { let k = z * x; k * y + x }\njacobianMatrix(s(3), [x, y])'
+      )
+    ).toBe('[3y + 1,3x]');
+  });
+
+  test.each([
+    `${f}\nfunction g(x, y) { if q > 0 { jacobianMatrix(f(1), [x, y]) } else { 0 } }`,
+    'function g(x, y) { let f = z => { let k = z * x; [k * y, z + x] }; if q > 0 { jacobianMatrix(f(1), [x, y]) } else { 0 } }',
+    'function g(x, y) { let f = z => { let k = z * x; [k * y, z + x] }; jacobianMatrix(f(1), [x, y]) }',
+    'function g(x, y) { let f = z => { let k = z * x; if q > 0 { [k * y, z + x] } else { [k, y] } }; jacobianMatrix(f(1), [x, y]) }',
+    'function g(x, y) { let f = z => if q > 0 { [z * x * y, z + x] } else { [x, y] }; jacobianMatrix(f(1), [x, y]) }',
+  ])('decided before and after the call: %s', (functions) => {
+    // The first program reads the variables of the program, the others the
+    // parameters of `g`.
+    const value = functions.startsWith(f) ? '[[y,x],[1,0]]' : '[[8,7],[1,0]]';
+    expect(run(`let q = 1\n${functions}\ng(7, 8)`)).toBe(value);
+    const ce = new ComputeEngine();
+    const after = executeEpsil(ce, `${functions}\ng(7, 8)`).value!;
+    ce.assign('q', 1);
+    expect(after.evaluate().toString()).toBe(value);
+  });
+
+  test('an undecided condition between lists of different lengths stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      'function f(z) { let k = z * x; if q > 0 { [k * y, z + x] } else { [k] } }\njacobianMatrix(f(1), [x, y])'
+    );
+    expect(value!.operator).toBe('JacobianMatrix');
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe('[[y,x],[1,0]]');
+    ce.assign('q', -1);
+    expect(value!.evaluate().toString()).toBe('[[1,0]]');
+  });
+
+  test.each([
+    'function f(z) { let k = z * x; [[k, y], [x, y]] }\njacobianMatrix(f(1), [x, y])',
+    `${f}\njacobianMatrix([f(1), x], [x, y])`,
+  ])('a function whose value is not a list of scalars: %s', (source) => {
+    expect(executeEpsil(new ComputeEngine(), source).value!.operator).toBe(
+      'JacobianMatrix'
+    );
   });
 });

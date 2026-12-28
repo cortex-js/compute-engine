@@ -165,6 +165,7 @@ describe('THE FACTS OF THE LAZY VIEWS', () => {
 
   test('the views that read their source by position', () => {
     expect(where((v) => v.reads === 'from-count')).toEqual([
+      'Cycle',
       'DeleteAt',
       'Insert',
       'Most',
@@ -180,7 +181,6 @@ describe('THE FACTS OF THE LAZY VIEWS', () => {
     ]);
     expect(where((v) => v.reads === 'position')).toEqual([
       'Combinations',
-      'Cycle',
       'Differences',
       'Drop',
       'Partition',

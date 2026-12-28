@@ -3273,6 +3273,98 @@ describe('hold: a held argument that calls a hold function', () => {
   });
 });
 
+// CE-4961: the variable that a call passes at a `bind` parameter is not a free
+// symbol for the test of a symbolic recursion, in the arguments of a recursive
+// call or in its value.
+describe('hold: a recursive call that passes on the variable of a bind parameter', () => {
+  const DERIVATIVE = `function h(hold e, bind v, p, n) { if n > 0 { h(e, v, D(e, v), n - 1) } else { p } }
+`;
+  const CLOSURE = `function h(hold e, bind v, f, n) {
+  let k = () => v
+  if n > 0 { h(e, v, k, n - 1) } else { D(e, v) }
+}
+`;
+
+  /** The text of the value of `source`, which is the same on the asynchronous
+   * route. */
+  async function text(source: string): Promise<string> {
+    const value = String(executeEpsil(new ComputeEngine(), source).value);
+    const result = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(String(result.value)).toBe(value);
+    return value;
+  }
+
+  // The programs of the issue, as written.
+  test.each([
+    `${DERIVATIVE}print(h(w^2, w, 0, 2))`,
+    `${CLOSURE}print(h(w^2, w, () => 0, 1))`,
+  ])('the witness: %s', (source) => {
+    const { ce, run } = fresh();
+    const output: string[] = [];
+    ce.effects = {
+      console: { log: (line) => void output.push(line), readLine: () => '' },
+    };
+    expect(run(source).diagnostics).toEqual([]);
+    expect(output).toEqual(['2w']);
+  });
+
+  test.each([
+    [`${DERIVATIVE}h(w^2, w, 0, 5)`, '2w'],
+    // The value is an argument of the inner call, with another name in it.
+    [`${DERIVATIVE}h(a*w^2, w, a, 3)`, '2a * w'],
+    [`${CLOSURE}h(a*w^2, w, () => a, 3)`, '2a * w'],
+    // The variable is a parameter of a running function.
+    [
+      `${DERIVATIVE}function g(x) { h(x^2, x, 0, 2) }\n(g(t), g(3), g(t^2))`,
+      '(2t, 6, 2t^2)',
+    ],
+    [`${DERIVATIVE}map(x => h(x^2, x, 0, 2), [1, 2, 3])`, '[2,4,6]'],
+    // The variable is the one of another call.
+    [
+      `${DERIVATIVE}function o(hold e, bind u) { h(e, u, 0, 2) }\no(w^2, w)`,
+      '2w',
+    ],
+    [`${DERIVATIVE}let r = h(w^2, w, 0, 2); w = 5; r`, '2w'],
+    // Each level differentiates the value of the level before.
+    [
+      'function d(hold e, bind v, p, n) { if n > 0 { d(e, v, D(p, v), n - 1) } else { p } }\nd(w^4, w, w^4, 3)',
+      '24w',
+    ],
+    // A name that only the held formula holds is not tested, as when the call
+    // passes 1 in place of the variable.
+    [
+      'function s(hold e, bind v, p, n) { if n > 0 { e * s(e, v, p, n - 1) } else { p } }\n(s(z, w, 1, 3), s(z, w, w, 3))',
+      '(z^3, w * z^3)',
+    ],
+    // The value holds the variable only, next to another name in an argument.
+    [
+      'function d(hold e, bind v, q, n) { if n > 0 { d(e, v, q, n - 1) } else { D(e, v) } }\nd(w^2, w, z, 2)',
+      '2w',
+    ],
+    [
+      `function ev(hold e, bind v, p, n) { if n > 0 { od(e, v, D(e, v), n - 1) } else { p } }
+function od(hold e, bind v, p, n) { if n > 0 { ev(e, v, p, n - 1) } else { 0 } }
+ev(w^2, w, 0, 4)`,
+      '2w',
+    ],
+  ])('%s', async (source, expected) => {
+    expect(await text(source)).toBe(expected);
+  });
+
+  test.each([
+    [
+      'a value that grows with a name of the caller',
+      'function s(hold e, bind v, q, n) { if n > 0 { q + s(e, v, q, n - 1) } else { q } }\ns(w^2, w, z, 2)',
+    ],
+    [
+      'a recursion with no end',
+      'function s(hold e, bind v, p, n) { s(e, v, v, n + 1) }\ns(w^2, w, 0, 1)',
+    ],
+  ])('%s still declines', async (_, source) => {
+    expect(await text(source)).toMatch(/^Apply\(/);
+  });
+});
+
 // CE-2521: a caller local below a node that is not canonical (the operand of
 // `Expand`, of another lazy operator of the library) would stay a name in the
 // callee. The call is an error that names the local, in a single call and in

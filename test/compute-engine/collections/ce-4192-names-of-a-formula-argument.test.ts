@@ -3520,7 +3520,8 @@ describe('CE-4749: the parameter of the literal has the name of a parameter arou
     ['function g(t) { let r = D(t => t*j, j); r*t }\ng(5)', '5t'],
     ['function g(t) { [D(t => t*j, j), t] }\ng(5)', '[t,5]'],
     ['function g(t) { s => D(t => t*j, j)*s*t }\ng(5)(3)', '15t'],
-    ['function g(p, t) { D(p, j) }\ng(t => t*j, 5)', 't'],
+    // The name of the function is the formula `p(j)`, not the literal.
+    ['function g(p, t) { D(p, j) }\ng(t => t*j, 5)', 'j'],
     ['function g(t) { t = 7; D(t => t*j, j) }\ng(5)', 't'],
     ['function g(t) { D(((t, b)) => t*b*j, j) }\ng(5)', 'b * t'],
     // An index, and a variable that is read again later.

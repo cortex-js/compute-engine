@@ -72,7 +72,20 @@ describe('CE-3519: a tuple with a filter whose test is undecided', () => {
     ).toBe('(1, Take(FlatMap([1,2], (x) => Join([x], v)), 3))');
   });
 
-  test('a walk that fails over an error domain gives the error', () => {
+  // The call in the first clause is evaluated before the walk (CE-5029), so
+  // its error is the component. A call in a later clause is evaluated by the
+  // walk, which fails.
+  test.each([
+    ['first', [['Element', 'x', ['h']]], '(1, Error("boom"))'],
+    [
+      'second',
+      [
+        ['Element', 'i', ['List', 1, 2]],
+        ['Element', 'x', ['h']],
+      ],
+      'Error("boom")',
+    ],
+  ])('an error domain in the %s clause', (_name, clauses, expected) => {
     const ce = new ComputeEngine();
     ce.declare('h', {
       signature: '() -> list<integer>',
@@ -81,13 +94,13 @@ describe('CE-3519: a tuple with a filter whose test is undecided', () => {
     const failing = [
       'Map',
       ['Function', ['Add', 'x', 1], 'x'],
-      ['Comprehension', ['Multiply', 2, 'x'], ['Element', 'x', ['h']]],
+      ['Comprehension', ['Multiply', 2, 'x'], ...clauses],
     ];
     expect(
       ce
         .box(['Tuple', 1, failing] as never)
         .evaluate()
         .toString()
-    ).toBe('Error("boom")');
+    ).toBe(expected);
   });
 });

@@ -1691,7 +1691,7 @@ export function viewCanListSource(expr: Expression): boolean {
  * For the materialization of a view that reads its source by a position
  * computed from the count of the source (`ViewFacts.reads`:
  * `Reverse`, `Most`, `RotateLeft`, `RotateRight`, `Insert`, `DeleteAt`,
- * `ReplaceAt`), over a finite indexed source with no count: the same view
+ * `ReplaceAt`, `Cycle`), over a finite indexed source with no count: the same view
  * over the LIST of the elements of the source, listed once by
  * `listFiniteUncountedCollection()`. So
  * `Reverse(FlatMap([1, 2, 3], x ↦ [x, x]))` materializes as
@@ -1709,7 +1709,15 @@ export function viewOverListedSource(
 ): Expression | null | undefined {
   if (!viewCanListSource(expr) || !isFunction(expr)) return undefined;
   const listed = isReadByOneWalk(expr.op1)
-    ? listedByOneWalk(expr.op1)
+    ? listedByOneWalk(
+        expr.op1,
+        Infinity,
+        // The view over a source with an effect that is not listed would walk
+        // it again.
+        impureCountIsReadByWalk(expr.op1)
+          ? effectWalkLimit(expr.engine)
+          : undefined
+      )
     : listFiniteUncountedCollection(expr.op1);
   if (listed === undefined) return null;
   const ce = expr.engine;

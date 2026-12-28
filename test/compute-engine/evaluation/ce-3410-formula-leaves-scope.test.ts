@@ -19,13 +19,16 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
       `hold function id(e) { e }\nfunction f(a) { id(${I('a')}) }\nf(x)`,
       0.5,
     ],
-  ])('%s: only ordinary arguments supply x before the integral binds it', (_, src, n) => {
-    const { ce, value } = run(src);
-    expect(value.has(['a', 'k', 'm', 'p'])).toBe(false);
-    ce.assign('x', 5);
-    ce.assign('w', 1);
-    expect(value.N().re).toBeCloseTo(n, 8);
-  });
+  ])(
+    '%s: only ordinary arguments supply x before the integral binds it',
+    (_, src, n) => {
+      const { ce, value } = run(src);
+      expect(value.has(['a', 'k', 'm', 'p'])).toBe(false);
+      ce.assign('x', 5);
+      ce.assign('w', 1);
+      expect(value.N().re).toBeCloseTo(n, 8);
+    }
+  );
 
   test.each([
     ['an index', '[if u > 0 { D(m*x^2, x) } else {0} for m in [x]][1]', 50],
@@ -58,7 +61,6 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
   });
 
   test.each([
-    ['a local', `do { let g = t => t + x; ${I('g(x)')} }`, 5.5],
     ['an index', `[${I('g(x)')} for g in [t => t + x]][1]`, 5.5],
     [
       'an index in a branch',
@@ -82,6 +84,14 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
     ce.assign('x', 5);
     ce.assign('w', 1);
     expect(result.N().re).toBeCloseTo(n, 8);
+  });
+
+  // As when the integral is computed at once: the integral of `x + x` is 1.
+  test('the x that a local function writes is the variable', () => {
+    const { ce, value } = run(`do { let g = t => t + x; ${I('g(x)')} }`);
+    ce.assign('x', 5);
+    ce.assign('w', 1);
+    expect(value.N().re).toBeCloseTo(1, 8);
   });
 
   test.each([

@@ -13,6 +13,7 @@ import {
   hasQuotationRequests,
   holdsFunction,
   isFormulaClause,
+  callOfFormulaName,
   isFormulaHead,
   isSolverHead,
   pendingFormula,
@@ -161,7 +162,14 @@ import {
   type ObjectDeps,
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
-import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  inFormulaCaller,
+  withZeroProductsKept,
+} from '../boxed-expression/hidden-values.js';
+import {
+  callsOrIterates,
+  foldReplacedValue,
+} from '../boxed-expression/replaced-formula.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 import {
@@ -192,6 +200,7 @@ import {
   derivativeKeyUseCount,
   hiddenValueReadCount,
   noteHiddenValueRead,
+  withRecursiveCallValues,
   isDifferentiating,
   isEngineAuthoredDefinition,
   literalBodyOverHoles,
@@ -266,6 +275,7 @@ import {
 import '../symbolic/explain-derivative.js';
 import {
   LIST_OF_ANY_TYPE,
+  evaluateOpenExpression,
   rebindEscapingBinderResult,
   calculusEvaluation,
   holdsHiddenLibraryDerivative,
@@ -352,15 +362,20 @@ const NESTED_FORMULA_HEADS: string[] = [
  * The formula `formula` of a derivative in the variables `names` with the bodies of
  * the local functions that it applies inside an operator that is evaluated before
  * the differentiation written in place (`withAppliedBodiesReadingVariables()`): that
- * operator would read `names` in the activation of the function. `undefined` when
- * such a body cannot be written in place. The differentiation reads the other bodies.
+ * operator would read `names` in the activation of the function. An application of
+ * a function that calls itself is replaced by its value. `undefined` when such a body
+ * cannot be written in place. The differentiation reads the other bodies.
  */
 function withLocalBodiesInNestedFormulas(
   formula: Expression,
   names: ReadonlyArray<string>
 ): Expression | undefined {
   if (!formula.has(NESTED_FORMULA_HEADS)) return formula;
-  return withAppliedBodiesReadingVariables(formula, names, true);
+  return withAppliedBodiesReadingVariables(
+    withRecursiveCallValues(formula, names),
+    names,
+    true
+  );
 }
 
 /**
@@ -1395,6 +1410,97 @@ const JACOBIAN_LIST_SHAPE_TYPE: Type = Object.freeze({
   elements: 'any',
 }) as Type;
 
+function isListType(t: Type): boolean {
+  return t !== 'never' && isSubtype(t, JACOBIAN_LIST_SHAPE_TYPE);
+}
+
+/**
+ * Is the derivative `d` a list, or can it be one when a condition is decided?
+ *
+ * A union type with a list arm is not enough: `x * y` has one when `x` is a
+ * parameter with no type, and it is a scalar formula. An operand that can be a
+ * list, such as a branch of an `If` or a `D` that was not computed, is what
+ * gives a list. The operands of a formula that is a scalar, such as a norm, are
+ * not read.
+ */
+function canBeListValue(d: Expression): boolean {
+  const t = d.type.type;
+  if (isListType(t)) return true;
+  if (!isFunction(d) || typeof t === 'string' || t.kind !== 'union')
+    return false;
+  if (!t.types.some(isListType)) return false;
+  return d.operator === 'D' || d.ops.some(canBeListValue);
+}
+
+/** The names that the condition of an `If` or of a `Which` in `d` reads. */
+function conditionNames(d: Expression): string[] {
+  return [...d.getSubexpressions('If'), ...d.getSubexpressions('Which')]
+    .flatMap((e) => {
+      if (!isFunction(e)) return [];
+      return e.operator === 'If'
+        ? [e.op1]
+        : e.ops.filter((_, i) => i % 2 === 0);
+    })
+    .flatMap((condition) => condition.symbols);
+}
+
+/**
+ * The rows of the Jacobian matrix of `f`, a formula that is not a written
+ * list, from its derivatives, one for each variable of `names`:
+ * - one row of scalars, the gradient, when `f` is a scalar function;
+ * - one row for each function when the value of `f` is a list, for example a
+ *   call of a function with several statements. Each derivative is then a
+ *   list, a column of the matrix.
+ *
+ * `undefined` when `f` can be a list and its derivatives do not give the
+ * rows: a condition that is not decided between lists of different
+ * lengths, a derivative with no closed form, or a function whose value is a
+ * list of lists.
+ */
+function jacobianRowsOfFormula(
+  f: Expression,
+  names: string[],
+  derivatives: ReadonlyArray<Expression>
+): { isSystem: boolean; rows: ReadonlyArray<Expression>[] } | undefined {
+  const isList = isFunction(f) && isListType(f.type.type);
+  if (!isList && !derivatives.some(canBeListValue))
+    return { isSystem: false, rows: [derivatives] };
+
+  // `D` does not decide the condition of an `If`. The value of a list of
+  // derivatives does, and it gives a list of `If` cells for a condition that
+  // stays undecided when the branches have the same length. The variables and
+  // the coefficients stay symbols, as in a derivative, except a coefficient
+  // that a condition reads.
+  if (derivatives.some((d) => !isFunction(d, 'List'))) {
+    const ce = f.engine;
+    const decided = new Set(derivatives.flatMap(conditionNames));
+    const coefficients = derivatives
+      .flatMap((d) => d.symbols)
+      .filter((name) => !decided.has(name));
+    const value = withValueShield(ce, [...names, ...coefficients], () =>
+      ce.function('List', derivatives).evaluate()
+    );
+    if (!isFunction(value, 'List')) return undefined;
+    derivatives = value.ops;
+    // The condition selected a branch that is a scalar.
+    if (!isList && !derivatives.some(canBeListValue))
+      return { isSystem: false, rows: [derivatives] };
+  }
+
+  const columns: ReadonlyArray<Expression>[] = [];
+  for (const d of derivatives) {
+    if (!isFunction(d, 'List') || d.nops === 0) return undefined;
+    if (d.ops.some(canBeListValue)) return undefined;
+    columns.push(d.ops);
+  }
+  if (columns.some((column) => column.length !== columns[0].length))
+    return undefined;
+  return {
+    isSystem: true,
+    rows: columns[0].map((_, i) => columns.map((column) => column[i])),
+  };
+}
+
 /**
  * The type a SYMBOL operand's held value has, or `undefined` when the
  * operand is not a symbol, holds nothing, or holds another symbol.
@@ -1580,7 +1686,9 @@ function bareFunctionSystem(
  * operator answers with.
  *
  * The fold is a plain `evaluate()`, skipped when the result carries a symbolic
- * transcendental (`ln(2)`) so the exactness contract keeps that symbolic.
+ * transcendental (`ln(2)`) so the exactness contract keeps that symbolic. A
+ * numeric integral or limit that has no value yet stays as it is written
+ * (`evaluateOpenExpression()`), because its evaluation gives `NaN`.
  *
  * A piecewise result is folded ARM BY ARM instead. `Which` and `If` are
  * selectors: a condition that cannot be decided (the usual case for a
@@ -1606,7 +1714,9 @@ function foldDerivativeResult(f: Expression): Expression {
         )
       );
   }
-  return hasSymbolicTranscendental(f) || !f.isPure ? f : f.evaluate();
+  return hasSymbolicTranscendental(f) || !f.isPure
+    ? f
+    : evaluateOpenExpression(f);
 }
 
 /**
@@ -3135,6 +3245,71 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
 }
 
 /**
+ * The closed form `limit` of a limit, with 0 in place of each product of 0
+ * whose value is a finite number, and with the parts that hold such a product
+ * evaluated again: `cos(0w)` is 1.
+ *
+ * `symbolicLimit()` keeps the product of 0 and a coefficient that has a value
+ * (`withZeroProductsKept()`), because the coefficient can be infinite at that
+ * value. The values are visible here, so the product decides: `0w` is 0 when
+ * `w` is 3, and `0ln(k)` stays when `k` is 0. The other coefficients stay
+ * symbols, and the other products of 0 are kept.
+ *
+ * Each part is evaluated after its operands, so that `cos(0w)` is 1 also next to
+ * an integral with no closed form, where `foldReplacedValue()` does not evaluate
+ * the whole. A part that calls a function or iterates is left to the last call of
+ * `foldReplacedValue()`, which knows the branches of the `If` around it. A
+ * quotation is kept as it is.
+ */
+function foldFiniteZeroProducts(limit: Expression): Expression {
+  const folded = rewriteWithBinders(
+    limit,
+    (symbol) => symbol,
+    undefined,
+    false,
+    undefined,
+    (app, ops, shadowed) => {
+      if (!isFunction(app)) return undefined;
+      // An index has no value here: a term of the sum of `0ln(j)` has none
+      // at `j = 0`.
+      if (shadowed && app.symbols.some((name) => shadowed.has(name)))
+        return undefined;
+      if (
+        isLibraryOperator(app, 'Multiply') &&
+        app.ops.some((op) => isNumber(op) && op.isSame(0))
+      ) {
+        // The exact value, not `N()`: `tan(k)` is infinite when `k` is `π/2`,
+        // and its approximation is a large finite number.
+        const value = app.evaluate();
+        if (isNumber(value) && value.isFinite === true) return value;
+      }
+      // The walk itself rebuilds a node that has a scope, and one that is held.
+      if (
+        app.localScope ||
+        !app.isCanonical ||
+        ops.every((op, i) => op === app.ops[i]) ||
+        callsOrIterates(app)
+      )
+        return undefined;
+      return withZeroProductsKept(() =>
+        foldReplacedValue(
+          app,
+          withCallableBinding(app, () => app.engine.function(app.operator, ops))
+        )
+      );
+    },
+    undefined,
+    undefined,
+    {
+      keep: (node) =>
+        isLibraryOperator(node, 'Hold') || isLibraryOperator(node, 'Quote'),
+    }
+  );
+  if (folded === limit) return limit;
+  return withZeroProductsKept(() => foldReplacedValue(limit, folded));
+}
+
+/**
  * The numeric limit of the function literal `f` at the point `x`, by
  * Richardson extrapolation, as a float. `undefined` when the point has no
  * numeric value; `NaN` when the samples do not converge.
@@ -4278,8 +4453,9 @@ volumes
         // e.g., ['D', 'f', 'x'] → ['D', ['f', 'x'], 'x']
         if (isFunctionSymbol && isSymbol(ops[0])) {
           const vars = ops.slice(1);
-          const fCall = ce.function(ops[0].symbol, vars);
-          return ce._fn('D', [fCall, ...vars], { scope });
+          const fCall =
+            callOfFormulaName('D', ops) ?? ce.function(ops[0].symbol, vars);
+          return ce._fn('D', [fCall.canonical, ...vars], { scope });
         }
 
         // If the first argument is already a function call (e.g., f'(x)
@@ -4604,8 +4780,9 @@ volumes
       description: [
         'JacobianMatrix(fs, variables): the matrix of partial derivatives',
         '∂fᵢ/∂xⱼ, one row per function and one column per variable.',
-        '`fs` is a list of expressions. A single (non-list) expression is the',
-        'gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
+        '`fs` is a list of expressions, or an expression whose value is a',
+        'list. Any other expression is the gradient case: the result is the',
+        'flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
         '`variables` is a list of symbols and may be omitted, in which case the',
         'free variables of `fs` are used, in lexicographic order.',
         'A single name supplies its stored system. Use `ReleaseHold(h)`',
@@ -4779,8 +4956,9 @@ volumes
           if (isFunction(reduced, 'List')) target = reduced;
         }
 
-        // A `List` operand is a system of functions; anything else is a single
-        // scalar function (the gradient case).
+        // A `List` operand is a system of functions. Anything else is a
+        // single formula: a scalar function (the gradient case), or a call
+        // whose value is a list (`jacobianRowsOfFormula()`).
         const isSystem = isFunction(target, 'List');
         let fs = isFunction(target, 'List') ? [...target.ops] : [target];
         if (fs.length === 0) return undefined;
@@ -4852,11 +5030,27 @@ volumes
             return ce.function('D', [body, v]).evaluate();
           });
 
-        if (!isSystem) return ce.function('List', row(fs[0]));
-        return ce.function(
-          'List',
-          fs.map((f) => ce.function('List', row(f)))
-        );
+        const matrix = (rows: ReadonlyArray<Expression>[]): Expression =>
+          ce.function(
+            'List',
+            rows.map((r) => ce.function('List', r))
+          );
+
+        const results = fs.map((f) => jacobianRowsOfFormula(f, names, row(f)));
+        if (!isSystem) {
+          const result = results[0];
+          if (result === undefined) return undefined;
+          return result.isSystem
+            ? matrix(result.rows)
+            : ce.function('List', result.rows[0]);
+        }
+        // Each element of a system is one row, so it is a scalar function.
+        const rows: ReadonlyArray<Expression>[] = [];
+        for (const result of results) {
+          if (result === undefined || result.isSystem) return undefined;
+          rows.push(result.rows[0]);
+        }
+        return matrix(rows);
       }),
     },
 
@@ -5274,6 +5468,11 @@ volumes
         // In a formula a bare N or D can denote the integration variable.
         if (isSymbol(integrand))
           integrand = devolveValueElements(ce, [integrand])[0];
+
+        // The name of a function is the formula `f(x)`, as in `D(f, x)`.
+        if (isSymbol(integrand) && integrand.canonical.type.matches('function'))
+          integrand =
+            callOfFormulaName('Integrate', [integrand, ...vars]) ?? integrand;
 
         let f =
           integrandWithOuterSlots(ce, integrand, vars) ??
@@ -5959,10 +6158,12 @@ volumes
           const limitAt = (x: Expression): Expression | undefined => {
             if (valued === undefined) {
               const generic = definitions.size === 0;
-              return limitOf(operand, x, numericApproximation, generic);
+              const limit = limitOf(operand, x, numericApproximation, generic);
+              return limit && foldFiniteZeroProducts(limit);
             }
             const closedForm = limitOf(operand, x, false, false);
-            if (closedForm !== undefined) return closedForm;
+            if (closedForm !== undefined)
+              return foldFiniteZeroProducts(closedForm);
             return limitOf(valued, x, numericApproximation, true);
           };
           const limitOf = (
@@ -6317,9 +6518,14 @@ volumes
         },
       ],
       canonical: (ops, { engine: ce, scope }) => {
-        const f = ops[0]?.canonical;
-        if (!f) return null;
         const x = ops[1];
+        // The name of a function is the formula `f(x)`, as in `D(f, x)`.
+        const formula =
+          isSymbol(ops[0]) && ops[0].canonical.type.matches('function')
+            ? callOfFormulaName('Series', ops)
+            : undefined;
+        const f = (formula ?? ops[0])?.canonical;
+        if (!f) return null;
         // The expansion variable may be omitted (`Series(expr)`, e.g. from
         // `expr |> Series`): default to the expression's single symbol, or
         // to `x` when there are several and one of them is `x`. A symbol

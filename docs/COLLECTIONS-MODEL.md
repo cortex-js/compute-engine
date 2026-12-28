@@ -188,18 +188,22 @@ to `[3, 1, 2]`, and `ArgMax(At(t, 1))` evaluates to `1`. The rule applies to:
   member (`integer | list<integer>`) is evaluated first too, also in a nested
   view (`Reverse(Rest(q(1)))`).
 
-A source that is a view is evaluated once too when the view evaluates an
-operand that is not pure, at any depth: `Range(1, f())`, `Take(xs, f())`. Each
-facet of such a view (its finiteness, its count, its walk) evaluates `f()`
-again. This holds for the source slots and for the collection of the first
+A source that is a view over such an operand, at any depth, is evaluated once
+too (`isViewOverHeldEagerSource()`): `Dedup(Rest(h()))` is evaluated over
+`Rest([3, 1, 2])`, and a view with no end, such as `Cycle(h())`, stays lazy over
+`[3, 1, 2]`. So is a view that evaluates an operand that is not pure:
+`Range(1, f())`, `Take(xs, f())`. Each facet of such a view (its finiteness, its
+count, its walk) evaluates `f()` again. This holds for the source slots and for the collection of the first
 `Element` clause. A view whose only effect is in its callback
 (`Map(f, Range(1, 3))`) is not such a source: its evaluation applies no
 callback. Nor is a `Tabulate` with such a dimension: it is lazy, and its
 evaluation does not evaluate its dimensions (CE-5151).
 
-An operator that maps over its operands (`Add`, `Abs`, `Equal`) evaluates such
-a view once too, in operand order, before it reads whether the view is finite
-(`_viewsOverImpureSource()`): `Map(f, g()) + 1` calls `g` once.
+An operator that maps over its operands (`Add`, `Abs`, `Equal`) evaluates a view
+over a source that is not a collection value yet once too, whether or not it has
+an effect, in operand order, before it reads whether the view is finite
+(`_viewsOverHeldSource()`): `Map(f, g()) + 1` calls `g` once. When the result
+is a view (more than 100 elements), it holds the value of the source.
 
 Under a numeric request, a source that a function reads is evaluated exactly
 (`heldSourceOptions()`), because the function can need the exact elements:
@@ -246,16 +250,16 @@ its value prints after an evaluation. At a source slot, the operand can have any
 type: with `h` declared `() -> any`, `Join(h(), [4])` prints as written. At
 another slot, only an operand typed as a collection counts: `Range(1, f(2))`
 with `f(2)` typed `any` prints its elements. The source of a nested view counts
-too (`Reverse(Rest(h()))`), except where the evaluation keeps the call in its
-value, because the preview is how that value prints. This is the case of a view
-nested in a lazy operator when its source is typed as a collection
-(`Dedup(Rest(h()))` with `h` declared `() -> list`), of an operand of a lazy
-operator that is not a source (the initial value of `Scan`), and of every call in
-a comprehension other than one that is itself the collection of the first clause.
-The implementation is
+too (`Reverse(Rest(h()))`, `Dedup(Rest(h()))`): the evaluation evaluates it once
+and keeps its value, so `Dedup(Rest(h()))` evaluates to a view over `[3, 1, 2]`,
+and a print of that value does not call `h`. A call that the evaluation keeps in
+its value does not count, because the preview is how that value prints. This is
+the case of an operand of a lazy operator that is not a source (the initial value
+of `Scan`), and of a call in a comprehension that is not in the collection of the
+first clause. The implementation is
 `heldEagerSources()`, `materializesAfterOperands()`,
-`previewHoldsEagerOperand()` and `hasUnsettledPreviewSource()` in
-`boxed-expression/boxed-function.ts`.
+`previewHoldsEagerOperand()`, `isViewOverHeldEagerSource()` and
+`settlesHeldSource()` in `boxed-expression/boxed-function.ts`.
 
 A cell of a mutable array, a field of an object and an argument of an evaluated
 call of a type with no constructor (`R(…)` after `type R = record{…}`) hold the

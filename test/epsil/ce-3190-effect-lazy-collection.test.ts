@@ -1304,3 +1304,304 @@ describe('CE-4873: AN OPERATOR THAT READS A FILTER WITH AN EFFECT', () => {
     expect(early.evaluate().toString()).toBe('[5,11]');
   });
 });
+
+// A view over a `filter`, a set operator, `N` and an operator with no answer
+// also read the condition again for the count, the emptiness and the elements.
+describe('CE-5365: A VIEW OR A SET OPERATOR OVER A FILTER WITH AN EFFECT', () => {
+  const F = 'filter(1..3, k => t(k) > 1)';
+  const G = 'filter(1..3, k => t(k) > 9)';
+  const P = 'filter(1..3, k => k > 1)';
+  const S = 'filter(setFrom([1, 2, 3]), k => t(k) > 1)';
+
+  // The witnesses of the issue, as written.
+  test.each([
+    [`flatMap(${F}, k => [k, k])`, '([2,2,3,3], 3)'],
+    [`permutations(${F})`, '([[2,3],[3,2]], 3)'],
+    [`union(${F}, [9])`, '(Set(2, 3, 9), 3)'],
+    [`intersection(${F}, ${F})`, '(Set(2, 3), 6)'],
+    [`N(${F})`, '([2,3], 3)'],
+    [`intersection(${F}, [2, 3, 4])`, '(Set(2, 3), 3)'],
+    [`deleteAt(${G}, 1)`, '(DeleteAt([], 1), 3)'],
+    [`replaceAt(${G}, 1, 9)`, '(ReplaceAt([], 1, 9), 3)'],
+    [`combinations(${F}, 1)`, '([[2],[3]], 3)'],
+    [`PlusMinus(${F}, 1)`, '([[1,2],[3,4]], 3)'],
+    // The same calls over a condition with no effect.
+    [`flatMap(${P}, k => [k, k])`, '([2,2,3,3], 0)'],
+    [`permutations(${P})`, '([[2,3],[3,2]], 0)'],
+    [`union(${P}, [9])`, '(Set(2, 3, 9), 0)'],
+    [`intersection(${P}, ${P})`, '(Set(2, 3), 0)'],
+    [`N(${P})`, '([2,3], 0)'],
+    [`PlusMinus(${P}, 1)`, '([[1,2],[3,4]], 0)'],
+  ])('%s', async (expr, expected) => {
+    expect(await value(`let r = ${expr}\n(r, n)`)).toBe(expected);
+  });
+
+  test.each([
+    // `N` of a view of the filter, and at a given precision
+    [`N(map(k => k / 2, ${F}))`, '([1,1.5], 3)'],
+    [`N(take(${F}, 1))`, '([2], 2)'],
+    ['N(takeWhile(1..3, k => t(k) < 3))', '([1,2], 3)'],
+    ['N(dropWhile(1..3, k => t(k) < 2))', '([2,3], 2)'],
+    [
+      'N(filter([1/3, 2/3, 4/3], k => t(k) > 1), 30)',
+      '([0.666666666666666666666666666667,1.33333333333333333333333333333], 3)',
+    ],
+    // A view of `flatMap`, `permutations` and `cycle`
+    [`length(flatMap(${F}, k => [k, k]))`, '(4, 3)'],
+    [`reverse(flatMap(${F}, k => [k, k]))`, '([3,3,2,2], 3)'],
+    [`first(permutations(${F}))`, '([2,3], 3)'],
+    [`permutations(${S})`, '([[2,3],[3,2]], 3)'],
+    [`first(cycle(${F}))`, '(2, 3)'],
+    [`cycle(${F})[4]`, '(3, 3)'],
+    // No element
+    [`flatMap(${G}, k => [k, k])`, '([], 3)'],
+    [`permutations(${G})`, '([[]], 3)'],
+    [`cycle(${G})`, '([], 3)'],
+    [`union(${G}, [9])`, '(Set(9), 3)'],
+    [`N(${G})`, '([], 3)'],
+    // The other set operators and relations
+    [`SetMinus(${S}, 2)`, '(Set(3), 3)'],
+    [`SymmetricDifference(${S}, setFrom([2, 7]))`, '(Set(3, 7), 3)'],
+    [`SubsetEqual(${F}, [2, 3])`, '(True, 3)'],
+    [`SupersetEqual(${F}, [2, 3])`, '(True, 3)'],
+    [`NotSubset(${F}, [2, 3, 4])`, '(False, 3)'],
+    [`NotSuperset([1, 2, 3], ${F})`, '(False, 3)'],
+    [`NotSupersetEqual(${F}, [2, 3])`, '(False, 3)'],
+    // A position that the list does not have
+    [`insert(${F}, 9, 1)`, '(Insert([2,3], 9, 1), 3)'],
+    [`deleteAt(${F}, 7)`, '(DeleteAt([2,3], 7), 3)'],
+    [`replaceAt(${F}, 7, 1)`, '(ReplaceAt([2,3], 7, 1), 3)'],
+    // A string
+    ['permutations(filter("abc", k => t(k) > 1))', '(["bc","cb"], 3)'],
+    ['StringFrom(filter([64, 65, 66], k => t(k) > 1))', '("AB", 3)'],
+    ['StringFrom(filter([-1, -2, -3], k => t(k) > 1))', '("[-2,-3]", 3)'],
+    // The second position does not exist.
+    [
+      'replaceAt(filter([[1, 2], [3, 4]], k => t(k) > 1), 1, 5, 9)',
+      '(ReplaceAt([[3,4]], 1, 5, 9), 2)',
+    ],
+  ])('%s', async (expr, expected) => {
+    expect(await value(`let r = ${expr}\n(r, n)`)).toBe(expected);
+  });
+
+  test.each([
+    ['PointX(D)', '(["b","c"], 3)'],
+    ['PointY(D)', '([2,3], 3)'],
+  ])('a filtered dictionary: %s', async (expr, expected) => {
+    const program = expr.replace('D', 'filter(d, e => t(e) > 1)');
+    expect(
+      await value(`let d = {a: 1, b: 2, c: 3}\nlet r = ${program}\n(r, n)`)
+    ).toBe(expected);
+  });
+
+  test('a list longer than `maxCollectionSize`', () => {
+    const program = (expr: string) => {
+      const ce = new ComputeEngine();
+      ce.maxCollectionSize = 10;
+      return run(`${COUNT}let r = ${expr}\n(r, n)`, ce);
+    };
+    const long = 'filter(1..12, k => t(k) > 1)';
+    const runs = '[[2],[3],[4],[5],[6],[7],[8],[9],[10],[11],[12]]';
+    expect(program(`chunkBy(${long}, k => k)`)).toBe(`(${runs}, 12)`);
+    expect(program(`length(chunkBy(${long}, k => k))`)).toBe('(11, 12)');
+    expect(
+      program('length(chunkBy(filter(1..40, k => t(k) > 1), k => k))')
+    ).toBe('(39, 40)');
+    expect(program(`permutations(${long}, 1)`)).toBe(`(${runs}, 12)`);
+    expect(program(`N(${long})`)).toBe('([2,3,4,5,6,7,8,9,10,11,12], 12)');
+    expect(program(`cycle(${long})[3]`)).toBe('(4, 12)');
+    expect(program(`take(cycle(${long}), 3)`)).toBe('([2,3,4], 12)');
+    expect(program(`deleteAt(${long}, 2)`)).toBe(
+      '([2,4,5,6,7,8,9,10,11,12], 12)'
+    );
+    expect(program(`insert(${long}, 1, 0)`)).toBe(
+      '([0,2,3,4,5,6,7,8,9,10,11,12], 12)'
+    );
+    // The filter keeps two elements of a long list.
+    expect(program('PlusMinus(filter(1..12, k => t(k) > 10), 1)')).toBe(
+      '([[10,11],[12,13]], 12)'
+    );
+    const keys = [...'abcdefghijkl'].map((c, i) => `${c}: ${i + 1}`).join(', ');
+    const kept = `filter({${keys}}, e => t(e) > 10)`;
+    expect(program(`PointX(${kept})`)).toBe('(["k","l"], 12)');
+    expect(program(`union(${kept}, [99])`)).toBe(
+      '(Set(99, ("l", 12), ("k", 11)), 12)'
+    );
+  });
+
+  // The condition is not decided for `x`: the answer has the form that it has
+  // with no effect.
+  test.each([
+    'union(U, [9])',
+    'intersection(U, [1, 2])',
+    'SetMinus(setFrom([1, 2]), U)',
+    'Subset(U, [1, 2])',
+    'SubsetEqual([1], U)',
+    'permutations(U)',
+    'combinations(U, 1)',
+    'flatMap(U, k => [k, k])',
+    'cycle(U)',
+    'N(U)',
+  ])('not decided: %s', (expr) => {
+    const form = (filter: string) =>
+      executeEpsil(new ComputeEngine(), COUNT + expr.replace('U', filter)).value
+        .operator;
+    expect(form('filter([1, x, 3], k => do { t(k); k > 0 })')).toBe(
+      form('filter([1, x, 3], k => k > 0)')
+    );
+  });
+
+  // `N` and `PlusMinus` leave the element out.
+  test('not decided: the values', () => {
+    const U = 'filter([1, x, 3], k => do { t(k); k > 0 })';
+    expect(run(`${COUNT}let r = N(${U})\n(r, n)`)).toBe('([1,3], 3)');
+    expect(run(`${COUNT}PlusMinus(${U}, 1)`)).toBe('[[0,2],[2,4]]');
+    expect(run(`${COUNT}SubsetEqual([1], ${U})`)).toBe('True');
+    expect(
+      run(`${COUNT}StringFrom(filter([65, x, 66], k => do { t(k); k > 0 }))`)
+    ).toMatch(/^StringFrom\(/);
+  });
+
+  // As with a condition that has no effect
+  test('a failed element beside a condition that is not decided', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    const keep = ['Block', ['t', 'k'], ['Greater', 'k', 0]];
+    const filter = ['Filter', ['List', 1, 'x', 3], ['Function', keep, 'k']];
+    ce.assign('u', ce.expr(filter as MathJsonExpression));
+    for (const operator of ['Union', 'Intersection', 'SetMinus']) {
+      const failed = ['List', 1, ['Error', "'boom'"]];
+      const e = ce.expr([operator, failed, 'u'] as MathJsonExpression);
+      expect(e.evaluate().operator).toBe('Error');
+    }
+  });
+
+  // A `Zip` and a `Map` end with their shortest list.
+  test.each([
+    ['Zip', [], '[(2, 7),(3, 8)]', 4],
+    ['Map', [['Function', ['Add', 'a', 'b'], 'a', 'b']], '[9,11]', 4],
+  ] as [string, MathJsonExpression[], string, number][])(
+    '%s of an infinite filter for a host',
+    (operator, first, expected, calls) => {
+      for (const last of ['PositiveInfinity', 30]) {
+        const ce = new ComputeEngine();
+        if (last === 30) ce.maxCollectionSize = 10;
+        run(COUNT, ce);
+        const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+        const e = ce.expr([
+          operator,
+          ...first,
+          ['Filter', ['Range', 1, last], keep],
+          ['List', 7, 8],
+        ] as MathJsonExpression);
+        expect(e.evaluate({ materialization: true }).toString()).toBe(expected);
+        expect(ce.expr('n').evaluate().valueOf()).toBe(calls);
+      }
+    }
+  );
+
+  test('the lists of a `Zip` are read in step for a host', () => {
+    const zip = (first: number, last: number) => {
+      const ce = new ComputeEngine();
+      run(COUNT, ce);
+      const kept = (end: number, limit: number) => [
+        'Filter',
+        ['Range', 1, end],
+        ['Function', ['Greater', ['t', 'k'], limit], 'k'],
+      ];
+      const e = ce.expr([
+        'Zip',
+        kept(3, first),
+        kept(100, last),
+      ] as MathJsonExpression);
+      const value = e.evaluate({ materialization: true }).toString();
+      return `${value}, ${ce.expr('n').evaluate()}`;
+    };
+    // The first list has no element: the second one is not read.
+    expect(zip(9, 0)).toBe('[], 3');
+    expect(zip(0, 0)).toBe('[(1, 1),(2, 2),(3, 3)], 6');
+  });
+
+  test('a comprehension over a filter for a host', () => {
+    for (const materialization of [true, 5] as const) {
+      const ce = new ComputeEngine();
+      run(COUNT, ce);
+      const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+      const e = ce.expr([
+        'Comprehension',
+        ['Multiply', 10, 'j'],
+        ['Element', 'j', ['Filter', ['Range', 1, 3], keep]],
+      ] as MathJsonExpression);
+      expect(e.evaluate({ materialization }).toString()).toBe('[20,30]');
+      expect(ce.expr('n').evaluate().valueOf()).toBe(3);
+    }
+  });
+
+  test('a `Zip` awaits a list with an asynchronous function', async () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    ce.declare('Later', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => ce.number(x.re * 10),
+    });
+    const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+    const e = ce.expr([
+      'Zip',
+      ['Filter', ['Range', 1, 3], keep],
+      ['Map', ['Function', ['String', ['Later', 'y']], 'y'], ['List', 7, 8]],
+    ] as MathJsonExpression);
+    const value = await e.evaluateAsync({ materialization: true });
+    expect(value.toString()).toMatch(/"70".*"80"/);
+  });
+
+  test('the last elements of a preview for a host', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+    const e = ce.expr(['Filter', ['Range', 1, 5], keep] as MathJsonExpression);
+    expect(e.evaluate({ materialization: [1, 1] }).toString()).toBe(
+      '[2,...,5]'
+    );
+    expect(ce.expr('n').evaluate().valueOf()).toBe(5);
+  });
+
+  // The operands of `PlusMinus` that have a known length are read in step.
+  test('`PlusMinus` of a `map` with an effect', () => {
+    const ce = new ComputeEngine();
+    run(COUNT, ce);
+    const xs = ['Map', 't', ['List', 1, 2]];
+    const e = ce.expr(['PlusMinus', xs, 1] as MathJsonExpression);
+    expect(e.evaluate().toString()).toBe('[[0,1],[2,3]]');
+    expect(ce.expr('n').evaluate().valueOf()).toBe(2);
+  });
+
+  // A host lists a view with `materialization`: every element, or a preview.
+  test.each([
+    ['FlatMap', [['Function', ['List', 'k', 'k'], 'k']], '[2,2,3,3]'],
+    ['Permutations', [], '[[2,3],[3,2]]'],
+    ['Zip', [['List', 7, 8]], '[(2, 7),(3, 8)]'],
+    ['Differences', [], '[1]'],
+    ['Scan', [['Function', ['Add', 'a', 'b'], 'a', 'b']], '[2,5]'],
+    ['Cycle', [], '[2,3,2,3,2,...]'],
+    ['Take', [2], '[2,3]'],
+    ['Reverse', [], '[3,2]'],
+    ['Join', [['List', 9]], '[2,3,9]'],
+    ['Append', [9], '[2,3,9]'],
+  ] as [string, MathJsonExpression[], string][])(
+    'the elements of %s for a host',
+    (operator, rest, expected) => {
+      for (const materialization of [true, 5, [5, 5]] as const) {
+        const ce = new ComputeEngine();
+        run(COUNT, ce);
+        const keep = ['Function', ['Greater', ['t', 'k'], 1], 'k'];
+        const e = ce.expr([
+          operator,
+          ['Filter', ['Range', 1, 3], keep],
+          ...rest,
+        ] as MathJsonExpression);
+        expect(e.evaluate({ materialization }).toString()).toBe(expected);
+        expect(ce.expr('n').evaluate().valueOf()).toBe(3);
+      }
+    }
+  );
+});

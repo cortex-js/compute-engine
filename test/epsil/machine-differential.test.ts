@@ -511,6 +511,68 @@ countIf([1, 5, 7], p)`,
   );
 });
 
+// The type of a parameter with no declaration does not show a matrix (CE-5327).
+describe('a product of parameters that receive matrices', () => {
+  const product = 'function c(v, w) { v * w }\n';
+  const m = '[[1, 2], [3, 4]]';
+  const n = '[[0, 1], [5, 0]]';
+
+  test.each([
+    [`print(c(${m}, ${m}))`, '[[7,10],[15,22]]'],
+    [`print(c(${m}, [1, 2]))`, '[5,11]'],
+    [`print(c([1, 2], ${m}))`, '[7,10]'],
+    [
+      'print(c([[1, 2, 3], [4, 5, 6]], [[1, 2], [3, 4], [5, 6]]))',
+      '[[22,28],[49,64]]',
+    ],
+    ['print(c([1, 2], [3, 4]))', '[3,8]'],
+    [`print(c(2, ${m}))`, '[[2,4],[6,8]]'],
+  ])('%s', (statement, line) => {
+    const source = product + statement + '\n42';
+    expect(interpret(source).lines).toEqual([line]);
+    compare(source);
+  });
+
+  test.each([
+    `function f(v) { v * v }\nf(${m})`,
+    `function f(v, w, x) { v * w * x }\nf([1, 2], ${m}, [1, 2])`,
+    `function f(v, w) { 1 + 2 * v * w }\nf(${m}, ${n})`,
+    `function f(v: any, w: any) { w * v }\nf(${m}, ${n})`,
+    `function f(v) { reduce(v, (a, b) => a * b, 1) }\nf([${m}, ${n}])`,
+    `function f(v, w) { map(y => v * w, [1, 2]) }\nf(${m}, ${n})`,
+    'function f(v, w) { w * v }\n[f([1, 2], [3, 4]), f(2, 3)]',
+    'function f(v, w) { (w * v + 1) % 8 }\n[f([1, 2], [3, 4]), [f(2, 3)]]',
+  ])('gives the value of the interpreter for %s', compare);
+
+  // The interpreter multiplies these factors in another order or grouping, so
+  // the matrix product of the source order would be another matrix.
+  test.each([
+    `function f(v, w) { w * v }\nf(${m}, ${n})`,
+    `function f(v, w) { v * w * v }\nf(${m}, ${n})`,
+    `function f(v, w, t) { 2 * ((w * v) / t) }\nf(${m}, ${n}, 2)`,
+    `function f(v, w, x) { v * (w * x) }\nf([1, 2], [1, 2], ${m})`,
+    `function f(v) { reduce(v, (acc, m) => m * acc, 1) }\nf([${m}, ${n}])`,
+    `function f(v, w) { map(y => v * y, [w]) }\nf(${m}, ${n})`,
+    `let m = ${m}\nfunction f(v) { v * m }\nf(${n})`,
+  ])('refuses matrices for %s', (source) => {
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    expect(() => compiled.program.link().run()).toThrow(
+      'Expected a matrix product.'
+    );
+  });
+
+  test('refuses factors with different inner dimensions', () => {
+    const compiled = compileEpsil(product + `c(${m}, [[1, 2, 3]])`, {
+      structured: true,
+    });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    expect(() => compiled.program.link().run()).toThrow(
+      'incompatible-dimensions'
+    );
+  });
+});
+
 describe('integer matrix powers', () => {
   test.each([
     'let a=[[1,1],[1,0]]\n[matrixPower(a,k) for k in 0..7]',
@@ -978,6 +1040,8 @@ describe('A list whose elements change a variable', () => {
     tick + 'let r = sort(filter(1..3, k => t(k) > 1))\n(r, n)',
     tick + 'let r = unique(filter(1..3, k => t(k) > 1))\n(r, n)',
     tick + 'let r = tally(filter(1..3, k => t(k) > 1))\n(r, n)',
+    // So does `flatMap` over a filter (CE-5365).
+    tick + 'let r = flatMap(filter(1..3, k => t(k) > 1), k => [k, k])\n(r, n)',
     // Nothing else reads or changes the variable before the elements exist.
     tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
     tick + '[t(9), map(t, [1, 2])]',

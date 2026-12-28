@@ -131,7 +131,8 @@ the call once there, with `let q = r(rest(l), x)`, and use `q` twice.
 
 A recursion that passes such a symbol on, and only counts down a number, is not
 written out when its value grows at each level: the call stays as written. Give
-the symbol a value, or use a loop.
+the symbol a value, or use a loop. In a recursion of a function with a `bind`
+parameter, the variable that the call passes there is not such a symbol.
 
 ```epsil
 function power(x, n) { if n == 0 { 1 } else { x * power(x, n - 1) } }

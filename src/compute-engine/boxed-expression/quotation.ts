@@ -1806,6 +1806,77 @@ export function formulaBody(
   return formulaLiteral(head, ops)?.body ?? ops[0];
 }
 
+/** True when `head` reads the bare name `f` of a function as the formula
+ * `f(x)`, and not as the function: `D(f, x)`, but not `Limit(f, 2)`. */
+export function callsFormulaName(head: string): boolean {
+  return head === 'D' || head === 'Integrate' || head === 'Series';
+}
+
+/**
+ * The formula `f(x)` that the name `f` of a function gives in `D(f, x)`,
+ * `Integrate(f, (x, 0, 1))` and `Series(f, x)`, as a raw call. The caller tests
+ * that the name holds a function. A function literal in place of the name is not
+ * the same formula: `D(z => 5*z, x)` is 0.
+ *
+ * A variable that is computed later, as in `D(f, evaluate(v))`, is computed in
+ * the call too: `f(evaluate(v))`. `valueOf` gives the value of a parameter or a
+ * local, so that `D(f, x, evaluate(v))` with `x` for `v` is a derivative of
+ * `f(x)`. A variable with an order of 0 is an argument only when there is no
+ * other: `D(f, [x, 0])` is `f(x)`, and `D` drops the `y` of `D(f, x, [y, 0])`.
+ *
+ * `undefined` when `head` is another operator (`callsFormulaName()`), when it
+ * names no variable, when the variable is the name `f` itself, and when the name
+ * of a computed variable is not known.
+ */
+export function callOfFormulaName(
+  head: string,
+  ops: readonly Expression[],
+  valueOf?: (symbol: Expression & { symbol: string }) => Expression | undefined
+): Expression | undefined {
+  const name = ops[0];
+  if (!callsFormulaName(head) || !isSymbol(name)) return undefined;
+  const ce = name.engine;
+  const args: Expression[] = [];
+  // One argument for each variable: `D(f, x, x)` is the second derivative of
+  // `f(x)`.
+  const seen = new Set(['Nothing']);
+  // The name of a computed variable: `x` for `evaluate(v)` when `v` holds `x`.
+  const nameOf = (request: Expression): string | undefined => {
+    const variable = quotationArgument(request as Call);
+    const value = isFunction(variable, 'Hold')
+      ? variable.op1
+      : isSymbol(variable)
+        ? valueOf?.(variable)
+        : undefined;
+    return isSymbol(value) ? value.symbol : undefined;
+  };
+  const specs = [...formulaSpecs(head, ops)];
+  const differentiated = specs.filter((i) => {
+    let order = head === 'D' ? formulaOrder(ops[i]) : undefined;
+    if (order && isForcedOperand(order))
+      order = quotationArgument(order as Call);
+    if (isSymbol(order)) order = valueOf?.(order);
+    return !(isNumber(order) && order.isSame(0));
+  });
+  for (const i of differentiated.length > 0 ? differentiated : specs) {
+    const request = formulaNameRequest(head, ops[i]);
+    const computed = request && nameOf(request);
+    if (request && computed === undefined) return undefined;
+    const variables =
+      computed !== undefined
+        ? [computed]
+        : formulaVariableNames(head, [name, ops[i]]);
+    for (const variable of variables) {
+      if (variable === name.symbol) return undefined;
+      if (seen.has(variable)) continue;
+      seen.add(variable);
+      args.push(request ?? ce.symbol(variable, { canonical: false }));
+    }
+  }
+  if (args.length === 0) return undefined;
+  return ce.function(name.symbol, args, { form: 'raw' });
+}
+
 /** The variables in which the operator `head` reads its formula: those that it
  * names (`formulaVariableNames()`), or the parameter of a function literal
  * written as the formula. */
@@ -2075,7 +2146,7 @@ export function holdsFunction(value: Expression): boolean {
 
 /** The values that the lists, the tuples and the dictionaries of `value` hold, at
  * any depth, or `value` itself when it is not one of these. */
-function heldValues(value: Expression): readonly Expression[] {
+export function heldValues(value: Expression): readonly Expression[] {
   const result: Expression[] = [];
   const seen = new Set<Expression>();
   const pending = [value];
@@ -3327,8 +3398,23 @@ export function spliceNestedFormulas(
         if (isList || inLiteral || value.has([...outer])) reads = true;
         return value;
       };
+      // The outer operator reads the call `f(x)`, and keeps the names of the
+      // function `f` apart from its variables.
+      const called =
+        isSymbol(raw[0]) &&
+        !all.has(raw[0].symbol) &&
+        !hidden.has(raw[0].symbol) &&
+        valueOf(raw[0])?.type.matches('function')
+          ? callOfFormulaName(head, raw, (symbol) =>
+              context.outer.has(symbol.symbol) ||
+              context.hidden.has(symbol.symbol)
+                ? undefined
+                : valueOf(symbol)
+            )
+          : undefined;
+      if (called) reads = true;
       const body = readsFormulaName(head, raw)
-        ? (read(raw[0]) ?? raw[0])
+        ? (called ?? read(raw[0]) ?? raw[0])
         : (quotationRequests(
             raw[0],
             'construct',

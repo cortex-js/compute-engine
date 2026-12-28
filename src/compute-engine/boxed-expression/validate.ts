@@ -10,6 +10,7 @@ import {
   MAX_SIZE_EAGER_COLLECTION,
   isTuple,
   isTupleShapedType,
+  isListCoordinateTupleType,
   isTupleWithListCoordinate,
   typeCouldBeCollection,
   typeCouldBeNumericCollection,
@@ -34,6 +35,7 @@ import {
   functionLiteralBody,
   functionLiteralDeclaredSignature,
   functionLiteralParameterType,
+  isFunctionLiteralParameter,
   optionalParameterTarget,
   restParameterSignatureTail,
   signatureArgumentsOfSlots,
@@ -1265,7 +1267,8 @@ export function isUntypedAtCollectionSlot(
  * at a slot that requires a collection (`slot`) or where `Join` wraps one
  * value in a list. The argument check admits such an operand
  * provisionally, and the evaluation decides from the value (CE-2195). A
- * free name that only such operators typed (`z` after `2z`) is one too.
+ * free name that only such operators typed (`z` after `2z`) is one too, and
+ * so is a local with no declared type whose initializer is one.
  *
  * Such an operator gives a list for a list, never a set, so the slot must
  * accept a list of numbers. A slot with a matrix arm (`hasMatrixArm()`)
@@ -1275,18 +1278,112 @@ export function isUntypedAtCollectionSlot(
  */
 export function mapsOverUntypedOperand(
   expr: Expression,
-  slot: Type = 'collection'
+  slot: Type = 'collection',
+  seen: Set<Expression> = new Set()
 ): boolean {
   if (!typeCouldBeNumericCollection(slot)) return false;
   if (!isSubtype(LIST_OF_INTEGERS, slot) || hasMatrixArm(slot)) return false;
   if (isMappedNumberFreeName(expr)) return true;
+  if (isSymbol(expr)) {
+    // `seen` as in `carriesMappedNumber()`.
+    const initializer = expr.valueDefinition?._mappedNumberInitializer;
+    if (initializer === undefined || seen.has(initializer)) return false;
+    seen.add(initializer);
+    return mapsOverUntypedOperand(initializer, slot, seen);
+  }
   if (!isFunction(expr) || !expr.isValid) return false;
   if (expr.operatorDefinition?._mapsEveryOperand !== true) return false;
   const t = expr.type.type;
   if (t === 'never' || !isSubtype(t, 'number')) return false;
   return expr.ops.some(
-    (x) => isUntypedAtCollectionSlot(x, slot) || mapsOverUntypedOperand(x, slot)
+    (x) =>
+      isUntypedAtCollectionSlot(x, slot) ||
+      mapsOverUntypedOperand(x, slot, seen)
   );
+}
+
+/**
+ * True when `expr` is typed as a tuple, but its value can be a list of points
+ * because it is computed from an operand with no type yet: `n - (1, 2)` with
+ * `n` untyped is typed as one point, and its value is a list of points when
+ * `n` holds one. The twin of `mapsOverUntypedOperand()` for a point.
+ *
+ * The computation is an operator that maps over a collection, or a call of a
+ * user function with no declared result whose body is one. An `If`, a `Which`, a
+ * `Block` and a local with no declared type carry the value of such a
+ * computation. A `Tuple` literal is one point whatever its operands are.
+ */
+export function mapsPointOverUntypedOperand(expr: Expression): boolean {
+  return (
+    isTupleOrTupleUnionShapedType(expr.type.type) &&
+    carriesUntypedPoint(expr, new Map())
+  );
+}
+
+/** True when `expr` has no type yet, or is a number only by the scalar reading
+ * of a name with no declared type, directly or through operators that map over
+ * a collection. The parameter of a function that is already boxed is typed
+ * `number` by its uses: `u` in the body `u - (1, 2)`. */
+function mapsUntypedNumber(expr: Expression): boolean {
+  if (isUntypedAtCollectionSlot(expr) || mapsOverUntypedOperand(expr))
+    return true;
+  if (isMappedNumberApplication(expr)) return true;
+  if (isSymbol(expr)) {
+    const def = expr.valueDefinition;
+    return (
+      def?.inferredType === true &&
+      isFunctionLiteralParameter(def) &&
+      isSubtype(expr.type.type, 'number')
+    );
+  }
+  return (
+    isFunction(expr) &&
+    expr.operatorDefinition?._mapsEveryOperand === true &&
+    isSubtype(expr.type.type, 'number') &&
+    expr.ops.some(mapsUntypedNumber)
+  );
+}
+
+/** `mapsPointOverUntypedOperand()`. `known` holds the answer for each
+ * initializer of a local and each function body already read, and `false` for
+ * one that is being read: it can name its own local or function. */
+function carriesUntypedPoint(
+  expr: Expression,
+  known: Map<Expression, boolean>
+): boolean {
+  if (!expr.isValid) return false;
+  const carries = (x: Expression): boolean => carriesUntypedPoint(x, known);
+  const read = (x: Expression | undefined): boolean => {
+    if (x === undefined) return false;
+    let answer = known.get(x);
+    if (answer === undefined) {
+      known.set(x, false);
+      answer = carries(x);
+      known.set(x, answer);
+    }
+    return answer;
+  };
+  if (isSymbol(expr))
+    return read(expr.valueDefinition?._mappedNumberInitializer);
+  if (!isFunction(expr)) return false;
+  switch (expr.operator) {
+    case 'If':
+      return expr.ops.slice(1).some(carries);
+    case 'Which':
+      return expr.ops.some((x, i) => i % 2 === 1 && carries(x));
+    case 'Block':
+      return expr.ops.length > 0 && carries(expr.ops[expr.ops.length - 1]);
+  }
+  // Not tested for the carriers above: the body of a recursive function can be
+  // typed `any`.
+  if (!isTupleOrTupleUnionShapedType(expr.type.type)) return false;
+  const untyped = expr.ops.some((x) => mapsUntypedNumber(x) || carries(x));
+  const def = expr.operatorDefinition;
+  if (!untyped || def?._mapsEveryOperand === true) return untyped;
+  // The body of a function with a declared result ends with a `Typed` marker,
+  // which carries no such value.
+  const literal = def?._lambdaLiteral;
+  return literal !== undefined && read(functionLiteralBody(literal));
 }
 
 /** A collection or a tuple (`COLLECTION_SHAPE_TYPE | tuple`). */
@@ -6360,6 +6457,35 @@ function kindOperandAdmitted(
 }
 
 /**
+ * Whether the operand `op` at the position `idx` is a point that the library
+ * operator takes: `-p`, `p - q`, `p / 2`. The signature of the operator names
+ * numbers only, and `checkNumericArgs()` admits the point on the canonical
+ * route by the same table (`numericOperandRule()`, `points`).
+ *
+ * A tuple with a component that is not a number, or that is a list, is not a
+ * point, and a point is not a divisor (`isPointArithmeticError()`). A list
+ * inside a nested tuple is not looked for: as on the canonical route, the
+ * evaluation gives the error at that component.
+ */
+function pointOperandAdmitted(
+  ce: ComputeEngine,
+  op: Expression,
+  idx: number,
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  const name = internals?.operatorName;
+  const t = op.type.type;
+  if (name === undefined || !isTupleShapedType(t)) return false;
+  if (numericOperandRule(name)?.points !== true) return false;
+  if (name === 'Divide' && idx > 0) return false;
+  return (
+    isLibraryKindOperator(ce, name, internals?.operatorDefinition) &&
+    typeCouldBeNumericTuple(t) &&
+    !isListCoordinateTupleType(t)
+  );
+}
+
+/**
  * True when `op` is the one operand of the library `Abs` and is a symbol
  * whose type is inferred from its value, a set or a string. `|n|` is then
  * the count of the value of `n` when it is evaluated: boxing does not write
@@ -7059,6 +7185,14 @@ export function validateArguments(
         internals
       )
     ) {
+      result.push(op);
+      deferredIdx.add(result.length - 1);
+      continue;
+    }
+    // A point at an operator of the point arithmetic — see
+    // `pointOperandAdmitted`. Deferred: a point is not evidence of the scalar
+    // type of the parameter.
+    if (pointOperandAdmitted(ce, op, idx, internals)) {
       result.push(op);
       deferredIdx.add(result.length - 1);
       continue;

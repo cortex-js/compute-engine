@@ -64,6 +64,7 @@ import {
 } from '../boxed-expression/binders.js';
 import {
   inFormulaCaller,
+  isEnclosingCoefficient,
   valueIsHidden,
 } from '../boxed-expression/hidden-values.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
@@ -1183,28 +1184,45 @@ function lacksValueAtConstants(
  * `value`, the integral of a formula that keeps the names of the constants of
  * the program, or `again()`, the integral of the formula with the values of
  * these constants, when `value` has no finite value for them
- * (`lacksValueAtConstants()`). Each element of a list is an integral of its
- * own: an element that has a value keeps the names.
+ * (`lacksValueAtConstants()`), or, with `retriesOpen`, when it is not a closed
+ * form: it is `undefined`, or a part of it is an integral. With no closed form
+ * for the values either, the integral keeps the names. Each element of a list
+ * or of a tuple is an integral of its own: an element that has a value keeps
+ * the names.
  */
 function withValueAtConstants(
-  value: Expression,
+  value: Expression | undefined,
   lacksValue: (value: Expression) => boolean,
-  again: () => Expression | undefined
+  again: () => Expression | undefined,
+  retriesOpen: boolean
 ): Expression | undefined {
-  if (!isFunction(value, 'List')) return lacksValue(value) ? again() : value;
+  if (!isFunction(value, 'List') && !isFunction(value, 'Tuple')) {
+    if (value && lacksValue(value)) return again();
+    if (!retriesOpen || (value && !value.has('Integrate'))) return value;
+    const closed = again();
+    return closed && !closed.has('Integrate') ? closed : value;
+  }
   let list: { value: Expression | undefined } | undefined;
   const ops: Expression[] = [];
   for (const [i, op] of value.ops.entries()) {
-    const element = withValueAtConstants(op, lacksValue, () => {
-      list ??= { value: again() };
-      return isFunction(list.value, 'List') && list.value.nops === value.nops
-        ? list.value.ops[i]
-        : undefined;
-    });
+    const element = withValueAtConstants(
+      op,
+      lacksValue,
+      () => {
+        list ??= { value: again() };
+        return isFunction(list.value, value.operator) &&
+          list.value.nops === value.nops
+          ? list.value.ops[i]
+          : undefined;
+      },
+      retriesOpen
+    );
     if (element === undefined) return list?.value;
     ops.push(element);
   }
-  return list === undefined ? value : value.engine.function('List', ops);
+  return list === undefined
+    ? value
+    : value.engine.function(value.operator, ops);
 }
 
 /** A coefficient in the formula is syntax even if it has a value. A bound
@@ -1219,11 +1237,12 @@ function withValueAtConstants(
  * `p` is hidden, only the list of `x` is put in, and the call then puts the
  * whole list of `p` in each element.
  *
- * When the closed form has no value for the values of the constants of the
- * program, of the loop indices and of the locals (`lacksValueAtConstants()`),
- * the integral is computed again with these values in the integrand: with
- * `const c = -1`, `∫₁² x^c dx` is `ln(2)`, and the integral of `cos(k·r)` is
- * `r` for the index `k = 0`, not `sin(0r)/0`. */
+ * When the integral has no closed form, or has one with no value for the values
+ * of the constants of the program, of the loop indices and of the locals
+ * (`lacksValueAtConstants()`), the integral is computed again with these values
+ * in the integrand: with `const c = -1`, `∫₁² x^c dx` is `ln(2)` and
+ * `∫₀¹ x^c dx` is `+∞`, and the integral of `cos(k·r)` is `r` for the index
+ * `k = 0`, not `sin(0r)/0`. */
 export function withSymbolicIntegrand(
   ops: readonly Expression[],
   numeric: boolean | undefined,
@@ -1300,8 +1319,20 @@ function symbolicIntegral(
         },
         'formula'
       );
+    // The search for a closed form computes other integrals, and so does an
+    // integral of an integral. The value of a constant in only one of them would
+    // be mixed with its name in the others, so only the outer integral is
+    // computed again when it has no closed form. An integral in the operand of
+    // `D` or `Solve`, which hides these values too, is not computed again.
+    const isPartOfFormula = [...(hidden ?? [])].some((name) => {
+      const def = ce.lookupDefinition(name);
+      return (
+        isValueDef(def) &&
+        (valueIsHidden(def.value) || isEnclosingCoefficient(def.value))
+      );
+    });
     let value = hidden ? compute(prepared) : integral(prepared);
-    if (hidden && value) {
+    if (hidden) {
       const variables = new Set(
         prepared
           .slice(1)
@@ -1320,8 +1351,9 @@ function symbolicIntegral(
           const written = shielded(() =>
             withConstantValues(ce, formula, variables)
           );
-          return compute([written, ...rest]);
-        }
+          return written === formula ? undefined : compute([written, ...rest]);
+        },
+        !isPartOfFormula
       );
     }
     return (
