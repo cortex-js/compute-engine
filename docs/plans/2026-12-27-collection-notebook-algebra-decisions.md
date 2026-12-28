@@ -174,3 +174,30 @@ When replaying an issue, distinguish a corrected result from a superseded
 expectation or a separate defect. Record a compiler decline separately
 from a successful execution. The console prefix and numeric precision
 remain independent decisions.
+
+## Verification on 28 December
+
+The witnesses below ran against committed source at `bf6211115`, which
+includes the rewrite in `0969e5d23`. The original reports are available
+under `issues/` at that revision. The tables in the earlier studies
+describe the pre-rewrite behavior.
+
+| Rule | Distinguishing checks | Verified fixes |
+| --- | --- | --- |
+| Earlier callers retain their bindings | A new alias leaves `g(1)` at 2, assignment changes it to 7. An intervening read of either function has no effect. With the next declaration `f(1)` gives 101 in both cases. Also checked clause families, recursion, assignment diagnostics, named arguments and purity after assignment. | CE-3603, CE-3661, CE-3673, CE-4073, CE-4251, CE-4253, CE-4549, CE-4809 |
+| One result per invocation | Two calls generating three random elements each draw six times. Reading one saved result twice draws three times. Inserting into a 110-element sample prints a prefix after all 110 draws. Gathering running totals at indices 2 through 4 gives `[3,6,10]` after five callbacks. | CE-4507, CE-4788, CE-4883 |
+| Evaluate each source at its use | Range and table bounds run once. The second domain of a comprehension runs once per outer index. A possibly endless effectful domain prints as an expression without effects. The finite prefix and the explicitly finite domain give the same three pairs in two calls. Joins, unions and intersections read a host call once before display. | CE-5149, CE-5151, CE-5421, CE-5423 |
+| Finish each value operand in order | A list comparison reads the counter after all three increments. Reversing a descending comparison before evaluation can move a write past a read. Both interpreter routes give `[0,0]` and `[1,1]` on the two division examples. | CE-5075, CE-5287, CE-5337 |
+| Preserve product meaning | Both interpreted and structured programs give `[[3,4],[5,10]]` for the reversed factors and `[[10,1],[20,3]]` in the opposite order. Exact and decimal exponents distinguish matrix and entrywise squares. At `t=1`, each derivative cell equals `u*cos(u)` within `1e-11`, including uneven rows assigned before or after differentiation to a nested list. | CE-5321, CE-5391, CE-5393 |
+
+CE-2457 already passed at `76fd9b153`, before the rewrite. The
+[recursive type test](../../test/compute-engine/compilation/census-head-new-declines.test.ts)
+now checks the type immediately after the declaration. At `28ce97885`
+it widened to a union until compilation restored `number`.
+
+Two partial results matter for future verification. In
+[CE-3675](../../issues/CE-3675.md), the old callers correctly return
+`[3,3]`, but a new forward call can still produce a false diagnostic.
+In [CE-5409](../../issues/CE-5409.md), `PlusMinus` shares its two
+operands correctly. The explicit `Zip` preview still repeats the filter.
+Neither case warrants bringing back the old binding or operand order.

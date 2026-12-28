@@ -150,7 +150,7 @@ Check memory under repeated edits, especially overload families and closures.
 At least 27 test cases encode different expected behavior by inspection.
 In [CE-4249](../../test/compute-engine/compilation/binding/ce-4249-function-declared-again.test.ts)
 the first two witnesses and eight variants expect the new function.
-In [CE-4225](../../test/compute-engine/compilation/binding/ce-4225-variable-declared-again.test.ts)
+In the CE-4225 tests at `76fd9b153`
 the first witness, nine redeclaration variants and seven body variants do
 too. Preserve the assignment control. These are predicted changes, not a run.
 Check new and precompiled artifacts separately, including mixed versions,

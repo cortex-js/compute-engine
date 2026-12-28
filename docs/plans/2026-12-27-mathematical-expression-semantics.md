@@ -150,10 +150,89 @@ no number of resolved issues is claimed.
    same way. A stored `p` inside such a LaTeX form is then not a formula in the
    local variable: `\int_0^1 p\,dx` is `p`.
 
+## Prototype results
+
+Measured on 28 December 2026 in a temporary worktree at
+`0969e5d23018264f7100ca2efcad72714ac23c10`. The prototype is one file of 292
+lines, 47 added lines in 11 other files, and covers 12 operators: `D`,
+`integrate`, `limit`, `series`, `solve`, `nSolve`, `jacobianMatrix`,
+`replaceAll`, `factor`, `partialFraction`, `coefficientList` and
+`polynomialDegree`.
+
+**The rule holds with no exception for an operator.** One definition was
+missing, see R4 below.
+
+**Application programs.** 50 of 51 programs give the same result, in the same
+time (1,181 s today, 1,179 s with the prototype, summed over the programs). The
+one that differs, `computational-geometry.epsil`, defines a matrix named `D` and
+then calls `D(…)`. Today `evaluate(D(t^2, t))` is an error there, and
+`replaceAll(D(t^2, t), …)` calls the library function. The prototype gives the
+error in both. The program needs another name for the matrix.
+
+**Programs in the tests.** 1,806 programs that use these operators ran on both
+versions. They were written to test difficult cases, so they do not show how
+often a user meets a difference.
+
+| Result | Programs |
+| --- | --- |
+| The same | 1,400 |
+| Unevaluated today, a value with the prototype | 102 |
+| An error with the prototype, mostly because the variable has a value | 100 |
+| `NaN` with the prototype, mostly in `nIntegrate` and `nLimit` | 19 |
+| `0` with the prototype | 12 |
+| A value today, unevaluated with the prototype | 4 |
+| Another value or another form | 165 |
+| Random numbers, or a name with no value | 4 |
+
+A sample of each group was read, not every program.
+
+**Code that becomes unused.** The algorithms do not need the old handling of
+names when they receive a finished formula. With it switched off inside them
+too, 1,860 of 1,865 programs give the same value. Four of the other five draw
+random numbers. The last is a defect: with
+`function g(p) { D(sum(p*r(x), (x, 1, n)), t) }`, `g(t*x)` gives `0`.
+
+| File | Lines in functions | Lines no longer used |
+| --- | --- | --- |
+| `quotation.ts` | 3,955 | 2,808 |
+| `function-utils.ts` | 17,783 | 1,099 |
+| `parameter-lists.ts` | 907 | 375 |
+| `prepare-quotation.ts` | 1,100 | 271 |
+| `calculus-formulas.ts` | 2,567 | 227 |
+| `binding-sites.ts` | 2,235 | 113 |
+
+This compares the functions that ran in each version. It is an estimate of what
+can be deleted: nothing was deleted, and a function that these programs do not
+reach is not counted. `binding-sites.ts` stays, because `sum`, loops and function
+parameters use it.
+
+**What the prototype does not do yet**
+
+- The numeric operators (`nIntegrate`, `nLimit`, `nd`) still use the old
+  handling. `function h(p) { nIntegrate(t => D(p, x), 0, 1) }` with `h(x*t)`
+  gives `0.5` in both versions, because the `t` of the caller is taken for the
+  parameter. They must follow the same rule.
+- The operand is evaluated in full, so its own cost is paid. `D(sum(xs), j)`
+  with 20,000 exact fractions does not finish in the test, and neither does an
+  integral of a polynomial of degree 65,536. `sum(xs)` alone has that cost today.
+- `limit(binomial(floor(x), 2)/x^2, x, oo)` is `1/2` today and unevaluated in the
+  prototype: the evaluated operand has a form that the algorithm does not know.
+- Compiled code gave `75` for `D(x^3, x)` in `f(x)` at 5, where the interpreter
+  gives the error. It now declines. Compiled code was compared on nine functions
+  only.
+- An operator with only an asynchronous handler in its operand is not supported.
+- An undecided `if` prints a limit without its operands. The value is right.
+
 ## Decisions for review
 
 **Approved by the user on 28 December 2026: R1, R2 and R3, and the prototype
 (steps 1 and 2 of the plan).**
+
+**Confirmed on 28 December 2026, after the prototype showed the results:** in
+LaTeX the variable of a derivative, an integral or a limit is the parameter of a
+function, so a stored formula is a constant there. With `p := x^2`,
+`\frac{d}{dx} p` is `0` and `\int_0^1 p\,dx` is `x^2`. Write `p(x) := x^2` and
+`\frac{d}{dx} p(x)` for `2x`.
 
 - **R1. The rule**, with an error when the variable has a value. Recommended.
   It replaces the two-part rule, and with it the change to
@@ -164,6 +243,15 @@ no number of resolved issues is claimed.
 - **R3. `7b0f61dd8`: revert its `factor` part and its letters.** Recommended
   under R1. This also removes the source of the `assume` regression described
   in the appendix. Not tested on the current source.
+
+- **R4. A function with a named variable: `D(f, x)` with `f = z => 5z^2`.**
+  Open. Today the result depends on how `f` was written: `10x` by its name, `0`
+  for the literal. The prototype applies the function, so `D(f, x)` is
+  `D(f(x), x)` = `10x` for every operator. That also makes `D(t => t*j, j)` equal
+  to `2j`, where a reader may expect `t`. The other choice is an error that says
+  to write `D(f)` or `D(f(x), x)`. Recommended: the error. It leaves two forms, a
+  formula with its variable and a function alone, and it removes the ambiguity
+  of `limit(f, a, 1)`, where `a` can be the variable or the point.
 
 ## Contracts that would change
 

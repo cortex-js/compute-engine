@@ -5,22 +5,29 @@
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when
-  a matrix value is assigned later.
+  a matrix value is assigned later. Integer powers of square matrices
+  use matrix multiplication (CE-5321, CE-5391, CE-5393).
 
 - **A new top-level declaration in a later Epsil program creates a fresh
   binding.** Earlier callers keep their original binding. Define overloads
   together in one program. Use assignment for live updates or rerun the
-  dependent cells.
+  dependent cells. This also applies to recursive callers, named arguments
+  and aliases (CE-3603, CE-3661, CE-3673, CE-4073, CE-4251, CE-4253,
+  CE-4549, CE-4809).
 
 - **Bounded collections with observable effects compute their elements once
   when evaluated.** Even a length query runs the callbacks. Each operand
   finishes before the next one and a seeded sample draws within its frame.
   Automatic evaluation beyond `maxCollectionSize` reports
   `collection-size-limit`. Infinite streams remain demand driven.
+  Separate calls produce independent samples. Reading a stored result or
+  printing it does not repeat the work (CE-4507, CE-4788, CE-4883, CE-5149,
+  CE-5151, CE-5337, CE-5421, CE-5423).
 
 - **Descending comparisons preserve the order of effects.** A comparison
   evaluates a bounded effectful operand before reading the next operand,
-  including a list literal that reads a variable the first operand changes.
+  including a list literal that reads a variable the first operand changes
+  (CE-5075, CE-5287).
 
 - **A sum or a product whose index runs over a list under a condition stays
   unevaluated until the condition is decided** (CE-5017). With `L` assigned
@@ -211,6 +218,10 @@
   `N(factorInteger(12/35))` was a type error. The same applies to a function whose
   declared type has a `rational` parameter, such as `f: (rational) -> number`, and
   to a `broadcastable<rational>` parameter applied to a list.
+
+- **A recursive function retains its numeric body type after an unrelated
+  local declaration** (CE-2457). Reading the type no longer requires a
+  second compilation.
 
 - **An operator over a list whose elements have a condition gives the same value
   before and after the condition is decided** (CE-5147). With `c` not assigned,
