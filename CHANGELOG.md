@@ -29,6 +29,7 @@
   selects, and to an operand that calls a function or computes with a variable
   when a later operand assigns a variable. `N(evaluate(…))` compares the exact
   values. A comparison of two numbers, `N(1 < 1 + 10^-30)`, is still exact.
+- **`N()` of `heaviside(0)` is the decimal `0.5`**; it was the fraction `1/2`.
 - **`N()` does not compute an operand exactly when a later operand assigns a
   variable that it reads.** With `x = 1`, `N(gcd(x*2^100, do { x = 9; 6 }))` was 2
   and is now `NaN`; `lcm` and the remainder of an integer with more digits than
@@ -741,15 +742,9 @@
   `Join`, or when it is infinite (CE-5267), and a list element that is a
   variable with no value (CE-5271).
 
-- **Under `N()`, a call of a function has its exact value when a later operand
-  assigns a variable** (CE-4717), as under `evaluate()`. With `f(p) = p` and
-  `x = (25! - 1)/24!`, which is just below 25, `f(x) < Block(Assign(x, 99), 25)`
-  was `False` and is now `True`, and `Mod(f(x), Block(Assign(x, 99), 1))` was
-  `0` and is now `1`, the rounded value of `1 - 1/24!`. When the later operand
-  assigns the function itself, the call keeps the value that it had: with
-  `g(p) = p + 50`, `f(3)^Block(Assign(f, g), 2)` was `2809` and is now `9`. Not
-  fixed: near a jump, a call whose function reads the assigned variable in its
-  body, or is itself assigned, is still compared by its rounded value (CE-5261).
+- **Under `N()`, a call of a function keeps its value when a later operand
+  assigns the function** (CE-4717), as under `evaluate()`. With `f(p) = p` and
+  `g(p) = p + 50`, `f(3)^Block(Assign(f, g), 2)` was `2809` and is now `9`.
 
 - **A rule given to a function keeps the names of the caller** (CE-4699), when
   the function that applies the rule has a parameter with the same name. With
@@ -884,16 +879,21 @@
   the same variable (CE-5175), a name of the argument that has a value
   (CE-5181), and a parameter in the operand of `expand` (CE-5183).
 
+- **At machine precision, `N()` of `reduce` is a float when an element is not an
+  integer.** The largest of `[(25! - 1)/24!, 1]` was the exact integer 25; it is
+  now the float 25. The value is `25 - 1/24!`.
+
 - **Under `N()`, a function mapped over a computed list reads the exact elements
   of the list** (CE-4177), so a function that jumps gives the value it has
   without `N()`. `N(map(w => floor(w * w), dedup([sqrt(2), sqrt(3), sqrt(5)])))`
   was `[2,2,5]` and is now `[2,3,5]`. The same applies to a list literal in
   place of `dedup(…)`, to `sort`, and to the other operators that read a list,
-  such as `filter`, `reduce` and a comprehension. Not fixed: a list computed by
-  a loop, a sum, a recursive function, a sequence, the power of a matrix, or
-  `iterate`, `scan`, `reduce`, `Fold` or `FixedPoint` is still computed with
-  floats (CE-5173), because its exact elements can be very large. So is a list
-  computed by an operator of your own that is declared with `pure: false`.
+  such as `filter`, `reduce` and a comprehension. The elements can still be
+  rounded when the list is computed by a loop, a sum, a recursive function, a
+  sequence, the power of a matrix, or `iterate`, `scan`, `reduce`, `Fold` or
+  `FixedPoint`, because its exact elements can be very large, when an operator of
+  your own that is declared with `pure: false` computes it, and, for `map`, when
+  the list is computed from a decimal. `N(evaluate(…))` reads the exact elements.
 
 - **Under `.N()`, a comparison is no longer decided by a difference that comes
   only from rounding** (CE-4174). After `assume(x > 0)`, `0 < 2x/3 - x/3 - x/3`

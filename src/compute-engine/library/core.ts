@@ -589,6 +589,8 @@ import {
   unionEffectSets,
 } from '../../common/type/effects.js';
 import {
+  givesExactElements,
+  onlyRoundsElements,
   canEnumerateOperand,
   isEnumerableSource,
   isPointListReading,
@@ -608,8 +610,6 @@ import {
   shapedBroadcastResultType,
   typeCouldBeCollection,
   withApproximatedInferredParams,
-  withExactElements,
-  withoutExactRead,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
@@ -1163,7 +1163,11 @@ function delimitedOperands(
  * collection keeps its quotes (`["a", zz]`). */
 function valueText(x: Expression, printing = false): string {
   if (isString(x) || isCharacter(x)) return x.string;
-  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true }, printing);
+  return textualForm(
+    x,
+    { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true },
+    printing
+  );
 }
 
 /**
@@ -1602,10 +1606,9 @@ function ruleStageCall(
   input: Expression,
   provider: Expression
 ): Expression {
-  const target =
-    isFunction(input, 'Pipe')
-      ? libraryFunction<Expression>(ce, 'Evaluate', [input])
-      : replacementTarget(input);
+  const target = isFunction(input, 'Pipe')
+    ? libraryFunction<Expression>(ce, 'Evaluate', [input])
+    : replacementTarget(input);
   return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
@@ -17620,8 +17623,7 @@ function inexactResult(
   source?: Expression
 ): Expression {
   if (isNumber(value)) {
-    if (!value.isExact || value.isFinite !== true)
-      return withoutExactRead(value);
+    if (!value.isExact || value.isFinite !== true) return value;
     const re = value.bignumRe ?? value.re;
     const im = value.im;
     return ce.number(
@@ -17646,9 +17648,8 @@ function inexactResult(
     });
     return changed
       ? ce.function(value.operator, ops)
-      : withoutExactNumericTuple(withoutExactElements(value));
+      : withoutExactNumericTuple(value);
   }
-  if (isFunction(value, 'Set')) return withoutExactElements(value);
   if (value.isLazyCollection && value.isIndexedCollection)
     return lazyInexactElements(
       ce,
@@ -17657,17 +17658,6 @@ function inexactResult(
       digits
     );
   return value;
-}
-
-/** The literal `value`, a value of `N`, without the exact elements that are
- * recorded for a function that reads it in one evaluation
- * (`recordExactElements()`): the elements of a value of `N` are floats. */
-function withoutExactElements(
-  value: Expression & FunctionInterface
-): Expression {
-  return withExactElements(value) === value
-    ? value
-    : value.engine.function(value.operator, value.ops);
 }
 
 /**
@@ -17705,7 +17695,8 @@ function lazyInexactElements(
   count: number | undefined,
   digits: number | Expression | undefined
 ): Expression {
-  xs = withExactElements(xs);
+  // `N` rounds the elements itself, with its own digits.
+  if (isFunction(xs) && onlyRoundsElements(xs)) xs = xs.ops[1];
   const goal =
     digits === undefined
       ? []
@@ -17771,7 +17762,8 @@ function lazyInexactElements(
  * The element of the lazy indexed collection `xs`, as an expression that is
  * not canonical. When `xs` is `Map(f, ys₁, …, ysₖ)`, the element is
  * `Apply(f, e₁, …, eₖ)`, where `eᵢ` is the element of `ysᵢ` (also a `Map`).
- * The element of any other collection `ys` (a source) is `source(ys)`.
+ * The element of any other collection `ys` (a source), and of a `Map` over a
+ * filter (`readsExactElements()`), is `source(ys)`.
  *
  * The function `f` is applied in the body of `N`, and not read through
  * `At(Map(f, ys), i)`: the `.N()` method of a lazy `Map` makes its function
@@ -17791,7 +17783,7 @@ function elementOf(
   xs: Expression,
   source: (ys: Expression) => Expression
 ): Expression {
-  if (isFunction(xs, 'Map') && xs.nops >= 2) {
+  if (isFunction(xs, 'Map') && xs.nops >= 2 && !readsExactElements(xs)) {
     const fn = xs.op1;
     if (isSymbol(fn) || isFunction(fn, 'Function')) {
       const applied = withApproximatedInferredParams(ce, fn);
@@ -17805,10 +17797,18 @@ function elementOf(
   return source(xs);
 }
 
+/** Whether the function of the `Map` `xs` reads the exact elements of a filter
+ * or of a comprehension. The element of such a `Map` is read with `At`: the
+ * argument `At(filter, i)` of an `Apply` would be rounded, and a function such
+ * as `Numerator` needs the exact element. */
+function readsExactElements(xs: Expression & FunctionInterface): boolean {
+  return xs.ops.slice(1).some(givesExactElements);
+}
+
 /** Add to `sources` the sources of `xs` (see `elementOf()`), in the order of
  * `elementOf()`, and return `sources`. */
 function sourcesOf(xs: Expression, sources: Expression[]): Expression[] {
-  if (isFunction(xs, 'Map') && xs.nops >= 2) {
+  if (isFunction(xs, 'Map') && xs.nops >= 2 && !readsExactElements(xs)) {
     const fn = xs.op1;
     if (isSymbol(fn) || isFunction(fn, 'Function')) {
       for (const ys of xs.ops.slice(1)) sourcesOf(ys, sources);

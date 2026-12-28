@@ -96,7 +96,6 @@ import {
   isListValued,
   isTupleShapedType,
   MAX_SIZE_EAGER_COLLECTION,
-  withExactRead,
 } from '../collection-utils.js';
 import { NumericValue } from '../numeric-value/types.js';
 import {
@@ -2407,8 +2406,7 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
         ? libraryFn(ce, 'Divide', [op1, op2])
         : ce.NaN;
     // A constant such as tan(π/2) can still give infinity at evaluation.
-    if (mayEvaluateToNonFinite(op1))
-      return libraryFn(ce, 'Divide', [op1, op2]);
+    if (mayEvaluateToNonFinite(op1)) return libraryFn(ce, 'Divide', [op1, op2]);
     // A float numerator gives the float `0` (`2.5/∞` is `0.0`): a float
     // operand makes a numeric result a float.
     return isNumber(op1) && !op1.isExact ? asFloat(ce.Zero) : ce.Zero;
@@ -4491,13 +4489,6 @@ export function divisionOperandSources() {
       }
     },
     operands(values: ReadonlyArray<Expression>): ReadonlyArray<Expression> {
-      // The float of an element read from a selection can underflow to 0 or
-      // overflow. The exact element has the sign that the quotient needs.
-      values = values.map((x) =>
-        isNumber(x) && (x.isSame(0) || x.isFinite === false)
-          ? withExactRead(x)
-          : x
-      );
       return point === undefined
         ? exactScalarDivisionOperands(values, scalars)
         : exactPointDivisionOperands(values, point, divisor);

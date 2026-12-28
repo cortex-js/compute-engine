@@ -616,7 +616,6 @@ import {
   isScalarLiftHead,
   SCALAR_LIFT_DESCENT,
   isTupleOrTupleUnionShapedType,
-  withExactElements,
   typeIsLinearAlgebraCollection,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
@@ -9841,11 +9840,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               evaluated.push(x.evaluate());
               continue;
             }
-            // The cells of a selection (`Filter`) are computed from its exact
-            // elements, so that each one is rounded once.
-            const value = withExactElements(
-              x.evaluate({ numericApproximation: true })
-            );
+            const value = x.evaluate({ numericApproximation: true });
             if (recordReadOnceForm(again, ops, i, value, notNumber))
               again![i] = x.evaluate();
             evaluated.push(value);
@@ -14607,11 +14602,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               );
               continue;
             }
-            // The cells of a selection (`Filter`) are computed from its exact
-            // elements, so that each one is rounded once.
-            const value = withExactElements(
-              x.evaluate({ numericApproximation: true })
-            );
+            const value = x.evaluate({ numericApproximation: true });
             if (recordReadOnceForm(again, ops, i, value, notNumber))
               again![i] = x.evaluate();
             evaluated.push(value);
@@ -16226,7 +16217,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // Under `.N()`, H jumps at 0, as `Sign` does: the exact value of an
         // exact operand near 0 is used (`exactZeroJumpOperand()`).
         x = exactZeroJumpOperand(x, numericApproximation, expression);
-        if (x.isSame(0)) return engine.Half;
+        if (x.isSame(0))
+          return numericApproximation ? engine.Half.N() : engine.Half;
         if (x.isPositive) return engine.One;
         if (x.isNegative) return engine.Zero;
         return undefined;
@@ -21741,7 +21733,7 @@ async function evaluateOperandsAsync(
   });
   try {
     for (const [i, x] of ops.entries()) {
-      const evaluated = await x.evaluateAsync(
+      const value = await x.evaluateAsync(
         numericApproximation
           ? {
               numericApproximation: true,
@@ -21757,9 +21749,6 @@ async function evaluateOperandsAsync(
               _precisionWindow,
             }
       );
-      const value = numericApproximation
-        ? withExactElements(evaluated)
-        : evaluated;
       values.push(value);
       if (
         again !== undefined &&

@@ -201,52 +201,37 @@ An operator that maps over its operands (`Add`, `Abs`, `Equal`) evaluates such
 a view once too, in operand order, before it reads whether the view is finite
 (`_viewsOverImpureSource()`): `Map(f, g()) + 1` calls `g` once.
 
-Under a numeric request, the source is evaluated exactly, and the request
-applies to what the operator computes from the elements, as for a list literal:
-with `l` the list of `√2`, `√3` and `√5`, `Map(w ↦ Floor(w * w), Sort(l)).N()`
-is `[2, 3, 5]`, and the floats of the roots would give `[2, 2, 5]`. There are three
-exceptions. A call of a host operator that is not pure is evaluated with the
-request only, so that its effect runs once (`readsImpureHostSource()`). A source
-whose exact value is not a collection (a call that has a value only under a
-numeric request) is evaluated again with the request. A source that can compute
-a value from its own previous value (a loop, a sum, a recursive function, a term
-of a sequence, the power of a matrix, `Iterate`, `Scan`, `Reduce`, `Fold`,
-`FixedPoint`) is evaluated with the request only, because an exact rational can
-double in size at each step (`canFeedBack()`); a function that jumps then reads
-floats, and `N(Evaluate(…))` gives it the exact elements.
+Under a numeric request, a source that a function reads is evaluated exactly
+(`heldSourceOptions()`), because the function can need the exact elements:
+`Map(DigitSum, Sort([2^1000, 3])).N()` is `[3, 1366]`. The source is evaluated with
+the request in four cases:
 
-A source that reads a float has float elements in its exact value too, and their
-last digits can differ from those of its evaluation with the request. A callback
-that computes the same expression, `w ↦ w = Min(f(x))` over `f(x)`, must get the
-same digits:
+- The operator has no function (`Sort`, `Dedup`).
+- The source has an effect.
+- The source can compute a value from its own previous value (a loop, a sum, a
+  recursive function, `Iterate`, `Reduce`), because an exact rational can double in
+  size at each step (`canFeedBack()`).
+- The operator is a `Map` that stays lazy, and the source reads a float. Such a
+  `Map` evaluates its callback with the request, and every other callback is
+  evaluated exactly. The last digits of a float depend on the order of the
+  operations, so a callback that computes the same expression as the source,
+  `Map(w ↦ w = Min(d(0.8)), d(0.8))`, must be evaluated as the source is.
 
-- The callback of a `Map` that is not materialized is evaluated with the request
-  (`lazyMapNumericApproximation()`), so the source is evaluated with the request
-  too, and gives the float elements. The exact elements are kept
-  (`withRequestedFloats()`). The same applies to an operator with no callback,
-  such as `Dedup`, and to a view over the source, such as `Reverse(f(x))`.
-- The callback of `Reduce` or of a comprehension is evaluated exactly, and it
-  reads the exact value of the source as it is.
-- The predicate of `Filter` is evaluated exactly too. The value of the `Filter`
-  is then the list of the selected elements, with the floats of the request
-  (`filterWithRequestedFloats()`).
+Nothing records the exact value of an element: an element of one of these sources
+can be rounded before a function reads it, and `N(Evaluate(…))` reads the exact
+one (`ARCHITECTURE.md`, "What `.N()` promises"). A source that is a collection
+value already, such as a list literal of exact numbers, is not evaluated, and its
+elements stay exact.
 
 The elements of `Filter`, `TakeWhile`, `DropWhile` and a comprehension, and of a
-view over one of them (`Reverse(Filter(xs, p))`), are exact when they are read,
-also under a numeric request (`givesExactElements()`). The request applies to what
-is given back:
+view over one of them (`Reverse(Filter(xs, p))`), are computed when they are
+read, so they can be exact also under a numeric request
+(`givesExactElements()`). The request applies to what is given back:
 
-- An operator that reads such a collection gets the exact elements, so its
-  function does too, and an element that it gives as its value is approximated:
+- An element that an operator gives as its value is approximated:
   `Max(Filter([1/3, Sin(1)], p)).N()` is `0.841…` (`_approximatedRead()`).
-- The exact element, or the exact elements of a list such as `Sort(Filter(xs, p))`,
-  are recorded for that value (`recordExactRead()`, `recordExactElements()`). A
-  function applied to it in the same evaluation reads the exact ones: with `f` the
-  function `w ↦ Floor(w * w)`, `f(Last(Filter([√3], p))).N()` is 3. A value of the
-  operator `N` does not keep them.
 - When the collection is itself the value, the value is
-  `Map(_1 ↦ NumericApproximation(_1), xs)` (`approximatedElements()`). An operator
-  evaluated over this value reads `xs` in its place (`withExactElements()`).
+  `Map(_1 ↦ NumericApproximation(_1), xs)` (`approximatedElements()`).
 
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot

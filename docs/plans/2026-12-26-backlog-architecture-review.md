@@ -211,7 +211,7 @@ Use plausible programs for changes to compilation coverage.
 
 ## Brief 3. Can two consumers observe different values? (B and C)
 
-The [numeric contract](../../ARCHITECTURE.md#what-n-promises-user-decision-2026-09-30)
+The [numeric contract](../../ARCHITECTURE.md#what-n-promises-user-decision-2026-12-27)
 allows exact intermediate steps. The [exact operands plan](2026-12-23-exact-operands-under-n.md)
 already consolidated checks for safe rereads. The
 [shared evaluation plan](2026-12-22-one-evaluation-core.md) already covers

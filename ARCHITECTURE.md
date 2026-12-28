@@ -1013,11 +1013,13 @@ A handler that rewrites its operand exactly (`Simplify`, `Expand`, `Factor`,
 `Solve`, `ReplaceAll`) gives the approximation of its result under `.N()`
 (`numericResult()` in `boxed-expression/utils.ts`).
 
-`test/compute-engine/numerics/n-and-evaluate-contract.test.ts` tests each
-sentence of this contract, and compares `N(x)`, `N(Evaluate(x))` and
+`test/compute-engine/numerics/n-and-evaluate-contract.test.ts` tests each rule
+of this section across the functions and the ways to pass an operand, and compares `N(x)`, `N(Evaluate(x))` and
 `x.evaluate().N()` for the documented examples of every library operator. A test
 must not ask for one exact value where `.N()` may round: it uses
-`N(Evaluate(x))`.
+`N(Evaluate(x))`. This section is the authority, not the tests: a new case that
+the rules do not decide changes this section first, and a test is added for the
+rule, not for the case.
 
 An operand at a parameter whose declared type is `integer` or `rational` (in
 every arm of the signature) is evaluated exactly under `.N()`, once, before the
@@ -1066,12 +1068,16 @@ holds, which can be exact, or the approximated value of any other operand that
 reads a variable. A lazy operator that evaluates its operands itself (`Less`,
 `If`) does the same.
 
-`.N()` does not evaluate exactly in two places where it could: a search
-(`Element`, `Contains`, `IndexOf`, `Count`) compares the approximated value with
-the elements, and a comparison with a list compares each element with the
-approximated value of a computed operand. For `x`, the call
-`Element(1 + 10^(-30), Set(1))`, `N(x)` is `True` and `N(Evaluate(x))` is
-`False`.
+A value that another operator or call computed can be rounded before a function
+reads it. This includes an element read from a selection
+(`Floor(Last(Filter(xs, p)))`), the value that a search (`Element`, `Contains`,
+`IndexOf`, `Count`) looks for, and the computed operand of a comparison with a list.
+For `x`, the call `Element(1 + 10^(-30), Set(1))`, `N(x)` is `True` and
+`N(Evaluate(x))` is `False`. The collection that `Map`, `Filter` or another lazy
+operator reads is evaluated exactly, except in the four cases of
+[docs/COLLECTIONS-MODEL.md](docs/COLLECTIONS-MODEL.md) (`heldSourceOptions()`): a
+function of integers or rationals mapped over a computed list reads its exact
+elements.
 
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21
@@ -1645,7 +1651,7 @@ collection contracts. In particular:
 - `evaluate()` preserves exact values and leaves exact transcendentals symbolic
   when no exact reduction exists. Numeric handlers honor `numericApproximation`
   and use `isExact` to distinguish exact from floating operands. See
-  [the numerical evaluation contract](#what-n-promises-user-decision-2026-09-30).
+  [the numerical evaluation contract](#what-n-promises-user-decision-2026-12-27).
 - Both `evaluate()` and `.N()` keep products of sums factored. The lower-level
   `mul()` and `.mul()` methods distribute; preserve `mulFactored()` for callers
   that need factored results. `.add()` and `.mul()` on exact literals can

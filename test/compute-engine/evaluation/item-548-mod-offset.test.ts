@@ -71,10 +71,6 @@ describe('Mod(m, n, d), float operands', () => {
       expect(e.N().re).toBeCloseTo(expected, 12);
     });
   }
-  test('exact operands under .N() give the exact-operand value', () => {
-    for (const [json, expected] of exact.slice(0, 5))
-      expect(ce.box(json).N().toString()).toBe(expected);
-  });
   test('an exact radical stays exact', () => {
     // `Mod(√2, 2, 1)` is `1 + Mod(√2 − 1, 2)`, which is `√2`
     const r = ce.box(['Mod', ['Sqrt', 2], 2, 1]).evaluate();
@@ -85,35 +81,6 @@ describe('Mod(m, n, d), float operands', () => {
     const c = new ComputeEngine();
     c.declare('w', 'number');
     expect(c.box(['Mod', 'w', 3, 1]).type.toString()).not.toBe('real');
-  });
-  test('under .N(), a symbol with an exact value is read exactly near a jump', () => {
-    const c = new ComputeEngine();
-    c.assign('u', c.box(['Rational', 7, 3]));
-    c.assign('t', c.box(['Rational', 1, 3]));
-    for (const json of [
-      ['Mod', 'u', 1, ['Rational', 1, 3]],
-      ['Mod', ['Rational', 7, 3], 1, 't'],
-      ['Mod', 'u', 1, 't'],
-    ])
-      expect(c.box(json as any).N().re).toBeCloseTo(1 / 3, 15);
-  });
-  test('under .N(), a dividend past the range of a double is reduced exactly', () => {
-    // 2^(3^20) mod 7 is 1: the order of 2 mod 7 is 3
-    expect(
-      ce.box(['Mod', ['Power', 2, ['Power', 3, 20]], 7, 1]).N().re
-    ).toBe(1);
-  });
-  test('under .N(), the offset cancels the exact residue exactly', () => {
-    // `Mod(61/6, 1/3)` is `1/6`, and `1/6 - 1/6` is `0`, not a rounding error
-    expect(
-      ce
-        .box(['Mod', 10, ['Rational', 1, 3], ['Rational', -1, 6]])
-        .N()
-        .is(0)
-    ).toBe(true);
-    expect(
-      ce.box(['Mod', 10, ['Rational', 1, 3], ['Rational', -1, 6]]).N().re
-    ).toBe(0);
   });
   test('a float operand gives a float', () => {
     expect(ce.box(['Mod', 7, 3, { num: '1.0' }]).evaluate().isExact).toBe(

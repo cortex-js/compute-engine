@@ -24,7 +24,7 @@ import {
 import {
   lazyBroadcastOrigin,
   lazyOperatorBroadcastFrame,
-  withExactElements,
+  onlyRoundsElements,
 } from '../collection-utils.js';
 import {
   lazyViewActivationOf,
@@ -198,11 +198,7 @@ export function lowerMapSpine(expr: Expression): LoweredSpine | undefined {
   for (;;) {
     // A numeric reader must get the original map's memoized elements.
     // Fusing its source would run the callback again (CE-5205).
-    if (
-      level.arity !== 1 ||
-      single ||
-      withExactElements(level.expr) !== level.expr
-    ) {
+    if (level.arity !== 1 || single || onlyRoundsElements(level.expr)) {
       bases = [...level.sources];
       break;
     }

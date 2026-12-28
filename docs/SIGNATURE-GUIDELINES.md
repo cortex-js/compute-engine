@@ -127,7 +127,7 @@ exact value's type.
    `(any*) -> number` to support collections and polynomials as well as
    integer operands. Its handler preserves exact integer operands under
    `.N()` despite that wider signature; see
-   [the numerical evaluation contract](../ARCHITECTURE.md#what-n-promises-user-decision-2026-09-30).
+   [the numerical evaluation contract](../ARCHITECTURE.md#what-n-promises-user-decision-2026-12-27).
 
 ## 4. When things happen: boxing versus evaluation
 

@@ -152,25 +152,4 @@ describe('CE-1603: MEMBERSHIP AND QUANTITIES', () => {
     ).toBe('True');
     expect(verdict(['Equal', q(1), q(1.000000000001)])).toBe('False');
   });
-
-  test('a list of exact numbers under N() is compared by its exact cells', () => {
-    // The third element of Range(1, 3)/3 is 1.
-    expect(
-      ce.box(['Less', ['Divide', ['Range', 1, 3], 3], 1]).N().json
-    ).toEqual(['List', 'True', 'True', 'False']);
-    const thirds = ['Divide', ['Range', 1, 3], 3];
-    const exact = ['List', ['Rational', 1, 3], ['Rational', 2, 3], 1];
-    expect(ce.box(['Equal', thirds, exact] as never).N().json).toBe('True');
-    expect(ce.box(['NotEqual', thirds, exact] as never).N().json).toBe('False');
-    expect(ce.box(thirds as never).isEqual(ce.box(exact as never))).toBe(true);
-    // A variable that holds an exact list.
-    const engine = new ComputeEngine();
-    engine.assign('L', engine.box(['List', 1, 2, 3]));
-    expect(engine.box(['Less', ['Divide', 'L', 3], 1]).N().json).toEqual([
-      'List',
-      'True',
-      'True',
-      'False',
-    ]);
-  });
 });

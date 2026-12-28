@@ -2,10 +2,9 @@
 // Import it once from the main entry point (index.ts) so the registrations
 // run before any user code.
 
-import { _setFoldZeroProducts } from './compare.js';
+import { _setExpand, _setFoldZeroProducts } from './compare.js';
 import { foldZeroProducts } from './maybe-zero.js';
 import { expand } from './expand.js';
-import { _setExpand } from './compare.js';
 
 import { serializeJson, _setProduct } from './serialize.js';
 import {

@@ -14598,6 +14598,12 @@ const reduceEvaluate = <R>(
           let accumulator: number | Expression = NaN;
           let first = true;
           let empty = true;
+          // Whether the seed or an element is not an exact integer. The fold
+          // is then a float, also when its double is an integer.
+          let inexact = false;
+          const noteExactness = (x: Expression): void => {
+            inexact ||= !(isNumber(x) && x.isExact && x.isInteger === true);
+          };
           // A walk that met an inner collection that it cannot walk misses
           // elements (see `MeasuredWalk`), and its fold is not the fold of
           // the collection: the fold stays unevaluated.
@@ -14610,11 +14616,13 @@ const reduceEvaluate = <R>(
               if (held.length > 0) accumulator = held[0];
               if (pulled.done) break;
               const item = pulled.value;
+              noteExactness(item);
               empty = false;
               if (first && hasInitial) {
                 // The seed takes the same reading as an element: an underflowed
                 // seed (`10^-400`) is NaN, so that the exact fold recovers it.
                 const { value, re } = machineStep(ce, initial!, yield* seed());
+                noteExactness(value);
                 noteValue(re);
                 accumulator = Number.isFinite(re) ? re : value;
               }
@@ -14649,9 +14657,10 @@ const reduceEvaluate = <R>(
           // collection has nothing to seed from — `Nothing`, as the
           // interpreted path answers.
           if (empty) return hasInitial ? yield* seed() : ce.Nothing;
-          return typeof accumulator === 'number'
-            ? ce.expr(accumulator)
-            : accumulator;
+          if (typeof accumulator !== 'number') return accumulator;
+          return inexact || !Number.isSafeInteger(accumulator)
+            ? ce.number(ce._inexactNumericValue(accumulator))
+            : ce.number(accumulator);
         })()
       );
     }
