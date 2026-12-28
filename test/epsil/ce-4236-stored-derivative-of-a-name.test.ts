@@ -991,6 +991,18 @@ print(F([1, 2], [100, 10]))`)
     ).toEqual(['[102,24]']);
   });
 
+  test('a limit pairs a list that its formula writes, as an integral does', () => {
+    expect(
+      printed(`function F(x, p) { limit(p*t + [1, 2], t, x) }
+print(F([1, 2], [100, 10]))
+print(F(1, [100, 10]))
+function G(x, p) { limit(p*t*[1, 2], t, x) }
+print(G([1, 2], [100, 10]))
+function H(x, p) { integrate(2*p*t*[1, 2], (t, 0, x)) }
+print(H([1, 2], [100, 10]))`)
+    ).toEqual(['[101,22]', '[101,12]', '[100,40]', '[100,80]']);
+  });
+
   test('two nested integrals, each at its own list', () => {
     expect(
       printed(`function k(t, s) { integrate(integrate(t*s, t), s) }

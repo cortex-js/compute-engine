@@ -16955,6 +16955,24 @@ function absentOutcome(ce: ComputeEngine, value: Expression): Expression {
   return ce._fn('If', [ce.False, value]).evaluate();
 }
 
+/** The lists found to hold no conditional cell. A loop that appends a row to a
+ * list makes a new list at each turn, with the same rows: each row is read
+ * once, not once for each turn. */
+const UNCONDITIONAL_LISTS = new WeakSet<Expression>();
+
+/** Whether a cell of the list `x`, at any depth of nested lists, is an `If` or
+ * a `Which`. */
+function holdsConditionalCell(x: Expression): boolean {
+  if (isFunction(x, 'If') || isFunction(x, 'Which')) return true;
+  if (!isFunction(x, 'List') || UNCONDITIONAL_LISTS.has(x)) return false;
+  // A list with a numeric store holds numbers only, and a read of its operands
+  // would box each one.
+  if (x._numericStore === undefined && x.ops.some(holdsConditionalCell))
+    return true;
+  UNCONDITIONAL_LISTS.add(x);
+  return false;
+}
+
 /**
  * The list `x` read as one selection between lists when its conditional cells
  * all have the same conditions, or `x` itself otherwise.
@@ -16983,7 +17001,7 @@ function regroupConditionalCells(
   wholeConditions: ReadonlyArray<Expression>,
   held: boolean
 ): Expression {
-  if (!isFunction(x, 'List')) return x;
+  if (!isFunction(x, 'List') || !holdsConditionalCell(x)) return x;
   const memo: OutcomesMemo = { lists: new Map(), repeated: false };
   const outcomes = listOutcomes(ce, x, held, memo);
   if (outcomes === undefined || outcomes.conditions.length === 0) return x;

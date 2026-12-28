@@ -353,11 +353,13 @@ export function readsListWhole(
 }
 
 /** True when the value of `e` is a list or a tuple that `e` writes. The list in
- * `[1, 2][i]` is not such a list: `At` reads it whole. */
-export function writesList(e: Expression): boolean {
+ * `[1, 2][i]` is not such a list: `At` reads it whole. With `tuples` false, only
+ * a list counts. */
+export function writesList(e: Expression, tuples = true): boolean {
   if (!isFunction(e)) return false;
-  if (e.operator === 'List' || e.operator === 'Tuple') return true;
-  return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op));
+  if (e.operator === 'List') return true;
+  if (e.operator === 'Tuple') return tuples;
+  return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op, tuples));
 }
 
 /** True when one of the `elements` of a list is a list itself: a row of a matrix. */

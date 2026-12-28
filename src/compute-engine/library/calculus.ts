@@ -264,6 +264,7 @@ import {
   readsParameterList,
   rebuildWithBinding,
   withParameterLists,
+  writesList,
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
@@ -6315,9 +6316,12 @@ volumes
               elements?.length === points.length ? elements : undefined;
             // A formula whose value is a list keeps its form, and so does one
             // whose value is a tuple when there is no list to pair. At a row
-            // of a matrix of points, the value is a row.
+            // of a matrix of points, the value is a row. A sum such as
+            // `p + [1, 2]`, with a parameter `p` that can hold a list, is not
+            // written as a list yet, but its value is one.
             const keepsForm = (v: Expression | undefined, i: number) =>
-              (isFunction(v, 'List') &&
+              (v !== undefined &&
+                writesList(v, false) &&
                 listElements(points[i]) === undefined) ||
               (!readsLists && isFunction(v, 'Tuple'));
             const limits: (Expression | undefined)[] = [];
