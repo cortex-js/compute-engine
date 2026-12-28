@@ -54,6 +54,7 @@ import {
   isString,
   isSymbol,
   isTensor,
+  hasInferredType as hasInferredNameType,
 } from './type-guards.js';
 
 /** `indexed_collection<number>`, parsed once when the module loads. */
@@ -429,11 +430,36 @@ export function mayHoldList(t: Type, seen: AliasDescent = undefined): boolean {
  * parameter, is a number.
  */
 export function readsPossibleList(x: Expression): boolean {
+  return visitsPossibleList(x, false);
+}
+
+/**
+ * As `readsPossibleList()`, for a symbol that has no value yet: `x + [5, 6]`
+ * with `x: any` waits for the value of `x`. A symbol that has a value counts
+ * only when that value reads such a symbol: a parameter that holds 3 is a
+ * number. A type that the uses of a name gave it does not count: `q` is a number
+ * after `Mean(q)`, as is any name that is not declared.
+ */
+export function awaitsPossibleList(x: Expression): boolean {
+  return visitsPossibleList(x, true);
+}
+
+function visitsPossibleList(x: Expression, valuelessOnly: boolean): boolean {
   // A shared operand is visited once.
-  let seen: Set<Expression> | undefined;
+  let seen: Set<object> | undefined;
   const visit = (e: Expression): boolean => {
     if (isSymbol(e)) {
+      const value = valuelessOnly ? e.value : undefined;
+      if (value !== undefined && !isSymbol(value, e.symbol)) {
+        // The values of two symbols can read each other.
+        const def = e.valueDefinition ?? e;
+        if (seen?.has(def)) return false;
+        seen ??= new Set();
+        seen.add(def);
+        return visit(value);
+      }
       if (isListReceivingParameter(e.valueDefinition)) return true;
+      if (valuelessOnly && hasInferredNameType(e)) return false;
       const t = e.type.type;
       return t !== 'unknown' && mayHoldNumber(t) && mayHoldList(t);
     }
@@ -448,10 +474,10 @@ export function readsPossibleList(x: Expression): boolean {
       case 'Which':
         return e.ops.some((op, i) => i % 2 === 1 && visit(op));
       case 'At':
-        return e.nops === 2 && mayHoldRows(e.op1);
+        return e.nops === 2 && mayHoldRows(e.op1, valuelessOnly);
       case 'First':
       case 'Last':
-        return mayHoldRows(e.op1);
+        return mayHoldRows(e.op1, valuelessOnly);
     }
     return false;
   };
@@ -460,8 +486,16 @@ export function readsPossibleList(x: Expression): boolean {
 
 /** Whether `x` is a symbol whose value can be a matrix, so that an element of it
  * can be a row: a parameter with no declared type, or a symbol whose declared
- * type does not say that its elements are numbers. */
-function mayHoldRows(x: Expression): boolean {
+ * type does not say that its elements are numbers. With `valuelessOnly`, a symbol
+ * that has a value counts only when that value is another such symbol. */
+function mayHoldRows(x: Expression, valuelessOnly: boolean): boolean {
+  if (valuelessOnly) {
+    const names = new Set<string>();
+    while (isSymbol(x) && x.value !== undefined && !names.has(x.symbol)) {
+      names.add(x.symbol);
+      x = x.value;
+    }
+  }
   if (!isSymbol(x) || !readsPossibleList(x)) return false;
   if (x.valueDefinition?.inferredType === true) return true;
   const element = collectionElementType(x.type.type);

@@ -448,6 +448,91 @@ describe('A function defined as a definite integral or a limit pairs its lists (
     );
   });
 
+  test('a row of the points and a sorted list have different lengths (CE-5375)', async () => {
+    const rows = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    const sorted = ['Multiply', ['Sort', 'p'], 't'];
+    const table = '[[10,20,30],[400,500,600]]';
+    expect(value(limit(PT), [rows, P]).toString()).toBe(table);
+    expect(value(limit(sorted), [rows, P]).toString()).toBe(table);
+    expect(value(limit(sorted), [rows, P], true).toString()).toBe(table);
+    expect(value(limit(sorted), [X, P]).toString()).toBe('[10,200]');
+    expect(value(integral(sorted), [rows, P]).toString()).toBe(
+      '[[5,20,45],[800,1250,1800]]'
+    );
+    const series = ['Normal', ['Series', sorted, 't', 'x', 1]];
+    expect(value(series, [rows, P]).toString()).toBe(
+      '[[10t,10t,10t],[100t,100t,100t]]'
+    );
+    const ce = new ComputeEngine();
+    ce.assign('F', ce.box(['Function', limit(sorted), 'x', 'p'] as never));
+    const call = ce.box(['F', rows, P] as never);
+    expect((await call.evaluateAsync()).toString()).toBe(table);
+  });
+
+  test('a sorted list pairs with a list of matrices (CE-5375)', () => {
+    const matrices = [
+      'List',
+      ['List', ['List', 1, 2, 3], ['List', 1, 2, 3]],
+      ['List', ['List', 4, 5, 6], ['List', 4, 5, 6]],
+    ];
+    const sorted = ['Multiply', ['Sort', 'p'], 't'];
+    for (const operator of [limit, integral])
+      expect(value(operator(sorted), [matrices, P]).toString()).toBe(
+        value(operator(PT), [matrices, P]).toString()
+      );
+    expect(value(limit(sorted), [matrices, P]).toString()).toBe(
+      '[[[10,20,30],[10,20,30]],[[400,500,600],[400,500,600]]]'
+    );
+    // An empty row does not show that the sorted list has three elements.
+    const three = ['List', 10, 20, 30];
+    const empty = ['List', ['List'], ['List']];
+    for (const operator of [limit, integral])
+      expect(value(operator(sorted), [empty, three]).toString()).toMatch(
+        /incompatible-dimensions/
+      );
+  });
+
+  test('a lazy list of points that calls a function is not read twice (CE-5375)', () => {
+    const ce = new ComputeEngine();
+    ce.maxCollectionSize = 20;
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++calls),
+    });
+    ce.assign('F', ce.box(['Function', limit(PT), 'x', 'p'] as never));
+    const points = ['Repeat', ['tick'], 120];
+    ce.box(['F', points, ['Range', 1, 120]] as never).evaluate();
+    // No call when the list is refused for its size.
+    expect(calls).toBeLessThanOrEqual(120);
+  });
+
+  test('a sum of lists of different lengths is an error (CE-5375)', () => {
+    const sorted = ['Multiply', ['Sort', 'p'], 't'];
+    const matrix = (n: number) => [
+      'List',
+      ['List', 1, 2, 3].slice(0, n + 1),
+      ['List', 4, 5, 6].slice(0, n + 1),
+    ];
+    const list = ['List', 1, 2, 3];
+    // The points `t`, or the rows of two points, do not have three entries.
+    for (const points of [X, matrix(2)])
+      for (const operator of [limit, integral]) {
+        const v = value(operator(['Add', list, sorted]), [points, P]);
+        for (const cell of v.operator === 'List' ? v.ops! : [v])
+          expect(cell.toString()).toMatch(/^Error\("incompatible-dimensions"/);
+      }
+    // The rows of three points have as many entries as the written list.
+    for (const factor of ['p', ['Sort', 'p']])
+      expect(
+        value(limit(['Add', list, ['Multiply', factor, 't']]), [
+          matrix(3),
+          P,
+        ]).toString()
+      ).toBe('[[11,22,33],[401,502,603]]');
+  });
+
   test('a symbol in a list supplies the integration variable', () => {
     // `t` is also the integration variable, and `x` and `p` the parameters.
     expect(value(integral(PT), [X, ['List', 't', 1]]).toString()).toBe(

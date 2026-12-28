@@ -96,14 +96,17 @@
   (CE-5325, CE-5329, CE-5339, CE-5341, CE-5343, CE-5345, CE-5351, CE-5353,
   CE-5371, CE-5377).
 
-- **The product of a symbol declared `any` and a list stays as written until the
-  symbol has a value** (CE-5069), because the value can be a number or a list.
-  With `a: any` and no value, `a * [5, 6]` was `[5a,6a]` and is now `a * [5,6]`,
-  so its value is `[35,6]`, not `[[35,5],[42,6]]`, after `a = [7, 1]`. An
-  operation of this product and another list, such as `a * [5, 6] + [1, 1]` or
-  `round(a * [5, 6]) + [1, 1]`, waits for the value too. Declare the symbol as a
-  number to get `[5a,6a]`. A symbol that is not declared is still read as a
-  number.
+- **An element-wise operation on a symbol declared `any` and a list stays as
+  written until the symbol has a value** (CE-5069, CE-5375), because the value
+  can be a number or a list. With `a: any` and no value, `a * [5, 6]` was
+  `[5a,6a]` and is now `a * [5,6]`, so its value is `[35,6]`, not
+  `[[35,5],[42,6]]`, after `a = [7, 1]`. The same applies to a range and to a
+  list that a variable holds, and to the other operations: `a + [5, 6]` was
+  `[a + 5,a + 6]` and is now `a + [5,6]`, as are `[5, 6] / a`, `[5, 6]^a` and
+  `a < [5, 6]`. An operation on such an expression and another list waits for
+  the value too: `a * [5, 6] + [1, 1]`, or `If(y > 0, a * [5, 6], [5, 6]) +
+  [1, 1]`. Declare the symbol as a number to get `[5a,6a]`. A symbol that is not
+  declared is still read as a number.
 
 - **A written `evaluate(...)` that reads a name bound inside the formula of a
   calculus operator leaves the operator unevaluated.** The names are the index
@@ -359,6 +362,13 @@
   `Pochhammer(L, 0)`, `Binomial(L, 0)` and `(2L)^0` evaluated to `1`, also after
   `L = [3, 4]`. They now stay as written until `L` has a value, and are then
   `[1,1]`. Not fixed: `simplify()` of `(t * L)^0` is still `1` (CE-5367).
+
+- **A limit, a definite integral or a series at a matrix pairs its rows with a
+  sorted list of another length** (CE-5375). With
+  `f(x, p) = limit(sort(p)*t, t, x)`,
+  `f([[1, 2, 3], [4, 5, 6]], [10, 100])` was a list of two
+  `incompatible-dimensions` errors and is now `[[10,20,30],[400,500,600]]`, as
+  with `p*t`.
 
 - **`simplify()` of a function that multiplies its parameter by a list keeps the
   product as written** (CE-5069). The parameter can receive a list or a matrix.

@@ -257,6 +257,7 @@ import { isLibraryConstantName } from '../symbolic/solver-utils.js';
 import { accurateLimit } from './accurate-limit.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
+  holdsRows,
   listElements,
   listLengthError,
   readsGlobalList,
@@ -6283,8 +6284,12 @@ volumes
             );
 
           const readsLists = readsParameterList(engine, formula);
-          const pair = (value: Expression, count?: number) =>
-            withParameterLists(engine, value, count, {
+          const pair = (
+            value: Expression,
+            points?: ReadonlyArray<Expression>
+          ) =>
+            withParameterLists(engine, value, points?.length, {
+              rowsOfPoints: points !== undefined && holdsRows(points),
               numericApproximation,
               scope: expression?.localScope,
             }) ?? value;
@@ -6342,7 +6347,7 @@ volumes
                     )
                 )
               );
-              return readsLists ? pair(list, points.length) : list;
+              return readsLists ? pair(list, points) : list;
             }
             if (whole !== undefined) return whole;
           }
@@ -6640,7 +6645,11 @@ volumes
                 ce,
                 ce.function('List', expansions),
                 points.length,
-                { numericApproximation, scope: expression?.localScope }
+                {
+                  numericApproximation,
+                  scope: expression?.localScope,
+                  rowsOfPoints: holdsRows(points),
+                }
               );
               if (paired !== undefined) return paired;
             }

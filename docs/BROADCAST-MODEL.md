@@ -631,6 +631,12 @@ A product of such a parameter and a collection or a point waits in the same way
 matching elements when `x` is a list. So `simplify()` of `x => x * [5, 6]` keeps
 the product, also for `x * (5, 6)` and `x * (1..2)`, and so does `evaluate()` for
 a symbol declared `any` with no value.
+Every other element-wise operation waits in the same way when it is evaluated
+(`hasUnresolvedCollectionOperand()` in `collection-utils.ts`): `x + [5, 6]`,
+`[5, 6] / x` and `x < [5, 6]` stay as written until `x` has a value, as they do
+for `x: number | list<number>`. An operand that reads such a symbol waits too: a
+branch of `If`, or the point in `x * (5, 6) + [(1, 1), (2, 2)]`
+(`awaitsPossibleList()` in `boxed-expression/tensor-view.ts`).
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

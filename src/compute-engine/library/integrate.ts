@@ -33,7 +33,6 @@ import {
 import {
   isFunction,
   isNumber,
-  isString,
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
@@ -167,6 +166,8 @@ import { canonicalLimitsSequence } from './utils.js';
 import {
   asWrittenList,
   isLongList,
+  holdsRows,
+  isDimensionError,
   listElements,
   mapsOperand,
   listLengthError,
@@ -488,15 +489,6 @@ function holdsFreeSymbol(
     return s;
   });
   return found;
-}
-
-/** Whether `value` is the error for lists of different lengths. */
-function isDimensionError(value: Expression): boolean {
-  return (
-    isFunction(value, 'Error') &&
-    isString(value.op1) &&
-    value.op1.string === 'incompatible-dimensions'
-  );
 }
 
 /** The bounds of each of the `limits`, whose values are computed
@@ -1507,7 +1499,19 @@ function symbolicIntegral(
   // An operator reads a whole list (`Sort(p)`): the lists are put in the closed
   // form.
   const value = compute();
-  return value && (withParameterLists(ce, value, total, options) ?? value);
+  const rowsOfPoints = prepared.some(
+    (l) => isFunction(l, 'Limits') && l.ops.slice(1).some(isMatrixBound)
+  );
+  return (
+    value &&
+    (withParameterLists(ce, value, total, { ...options, rowsOfPoints }) ??
+      value)
+  );
+}
+
+/** True when the bound `b`, with a list written out, is a list with a row. */
+function isMatrixBound(b: Expression): boolean {
+  return isFunction(b, 'List') && holdsRows(b.ops);
 }
 
 /** One integral of `integrand` for each element of the list bounds of `limits`,
@@ -1539,6 +1543,7 @@ function integralsOverPairedLists(
     withParameterLists(ce, ce.function('List', integrals), count, {
       scope: expression?.localScope,
       each: true,
+      rowsOfPoints: bounds.some((limit) => limit?.some(isMatrixBound)),
       compute: (e) => e.evaluate({ numericApproximation }),
     })
   );

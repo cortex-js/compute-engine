@@ -47,7 +47,10 @@ import {
 import { declarationOf } from '../common/type/reference.js';
 import { parseType } from '../common/type/parse.js';
 import { mapsElementsOf } from './boxed-expression/maps-elements.js';
-import { readsPossibleList } from './boxed-expression/tensor-view.js';
+import {
+  awaitsPossibleList,
+  readsPossibleList,
+} from './boxed-expression/tensor-view.js';
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
 import {
   BARE_SET_STRUCTURAL_TYPE,
@@ -2324,6 +2327,11 @@ export function isKnownFinitenessBroadcast(x: Expression): boolean {
  * place (the two exclusions {@link isBroadcastableCollection} applies), so
  * splicing them whole is their correct treatment, with a value or without.
  *
+ * An operand that reads a symbol with no value whose declared type admits a number
+ * and a list (`awaitsPossibleList()`) also holds the operation: with `x: any`,
+ * `[x + 5, x + 6]` is the value of `x + [5, 6]` only when `x` is a number. This
+ * applies to a tuple too: `x * (5, 6)` is a list of points when `x` is a list.
+ *
  * The veto requires an actual participant — with no collection to broadcast
  * over there is no splice to prevent, and an ordinary symbolic product such as
  * `2·s` must keep folding. That test runs first, so a scalar application pays
@@ -2335,7 +2343,9 @@ export function hasUnresolvedCollectionOperand(
 ): boolean {
   if (!ops.some((x, i) => isParticipant(x, i))) return false;
   return ops.some(
-    (x, i) => !isParticipant(x, i) && isUnresolvedCollectionOperand(x)
+    (x, i) =>
+      !isParticipant(x, i) &&
+      (isUnresolvedCollectionOperand(x) || awaitsPossibleList(x))
   );
 }
 
