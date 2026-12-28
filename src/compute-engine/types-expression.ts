@@ -2872,8 +2872,13 @@ export interface Expression {
    * Evaluating an impure expression may return a varying value, and may have
    * some side effects such as adjusting symbol assumptions.
    *
+   * The calculation is exact: a result with no exact value stays symbolic
+   * (`ln(2)`). A float in the expression makes the values that depend on it
+   * floats.
+   *
    * To perform approximate calculations, use `expr.N()` instead,
-   * or call with `options.numericApproximation` to `true`.
+   * or call with `options.numericApproximation` to `true`. To calculate exactly
+   * and round only the result, use `expr.evaluate().N()`.
    *
    * It is possible that the result of `expr.evaluate()` may be the same as
    * `expr.simplify()`.
@@ -2920,6 +2925,11 @@ export interface Expression {
    *
    * The calculations are performed according to the
    * `precision` property of the `ComputeEngine`.
+   *
+   * Intermediate values may be rounded. When the result depends on a rounding
+   * function or a comparison (`Floor`, `Less`), use `this.evaluate().N()`: it
+   * calculates exactly first, and rounds only the result. This can be much
+   * slower. In an expression, write `["N", ["Evaluate", expr]]`.
    *
    * To only perform exact calculations, use `this.evaluate()` instead.
    *

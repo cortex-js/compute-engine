@@ -134,7 +134,7 @@ export type VerifyResult<Expr = unknown> = {
 export type EvaluateOptions = {
   /**
    * If `true`, the evaluation returns a numeric approximation of the expression,
-   * when possible.
+   * when possible. Intermediate values may be rounded.
    *
    * If `false`, the evaluation returns an exact value, when possible.
    *

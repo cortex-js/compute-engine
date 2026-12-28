@@ -1,7 +1,7 @@
 # Exact values under `N()`: remove the record of where a value came from
 
-Status: direction approved on 2026-12-27. Stage 1 is committed (`22e730c4b`). Stages 2 and 3
-are written and wait for the user's review.
+Status: done on 2026-12-27. Stage 1 is commit `22e730c4b`; stages 2 and 3 are commit
+`197f36e2a`.
 
 ## The promise
 
@@ -29,8 +29,8 @@ did not work before stage 1, because `N(Evaluate(x))` was simplified to `N(x)`.
 | Stage | Work | State |
 | --- | --- | --- |
 | 1 | `N(Evaluate(x))` evaluates `x` exactly, then approximates the value | committed |
-| 2 | A parameter holds the exact value of a small argument. Remove the records of arguments, of computed locals and of returned lists | written |
-| 3 | Change the tests that need a record, `ARCHITECTURE.md` and the guides | written, with stage 2 |
+| 2 | A parameter holds the exact value of a small argument. Remove the records of arguments, of computed locals and of returned lists | committed |
+| 3 | Change the tests that need a record, `ARCHITECTURE.md` and the guides | committed, with stage 2 |
 
 ### Stage 2, in detail
 
