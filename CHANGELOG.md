@@ -93,6 +93,16 @@
 
 ### Resolved Issues
 
+- **A recursive function with a `bind` parameter gives its value when it passes
+  on the variable, or an expression in it, such as a derivative** (CE-4961).
+  With
+  `function h(hold e, bind v, p, n) { if n > 0 { h(e, v, D(e, v), n - 1) } else { p } }`,
+  `h(w^2, w, 0, 2)` stayed unevaluated and is now `2w`, as `h(w^2, w, 0, 1)`.
+  The same applies to a recursive call that passes a function that reads the
+  variable, such as `() => v`. The call still stays unevaluated when an argument
+  that is not held has another name with no value and the value grows at each
+  level.
+
 - **An integral that has no closed form with the name of a constant is computed
   with the value of the constant** (CE-4881). With `const c = -1`,
   `Integrate(x^c, Limits(x, 0, 1))` stayed unevaluated and its numeric value was

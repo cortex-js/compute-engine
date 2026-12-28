@@ -3610,6 +3610,14 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
    */
   bindParameters?: readonly string[];
   /**
+   * The names that the caller passed at the bound-variable parameters
+   * (`bindParameters`), on the application of the literal that is left
+   * without these parameters. Each one is the variable of the formula of the
+   * call, not an unknown of the caller, so a recursion that passes it on is
+   * not declined for that (`SymbolicRecursion`).
+   */
+  boundVariables?: ReadonlySet<string>;
+  /**
    * Run the body statements with `evaluateStatementsAsync()`, so that the
    * application returns a `Promise` that yields between time slices and
    * honors the abort signal. Set by every asynchronous application route,
@@ -13350,12 +13358,20 @@ function applyFunctionValue(
  * route linear. The check is dynamic rather than a scan of the body for its
  * own name, so mutual recursion (`f` → `g` → `f`) is caught the same way.
  *
- * Two boundaries. A `hold`/`bind` operator whose bound-variable reduction
- * substitutes into the body and applies the result
- * (`invokeWithBoundVariables`) is applied through a literal of a different
- * structure at each level, which the per-literal count never sees twice, so
- * such a recursion is not declined here — the recursion limit
- * (`ce.recursionLimit`) still ends it. And a `catch` between the re-entry
+ * The variable of a call of a function with a `bind` parameter
+ * (`ApplyOptions.boundVariables`) is not a free symbol in this test, in the
+ * arguments or in the value: it is the variable of the formula that the call
+ * receives, and the held arguments, which are substituted in the body, are
+ * not tested either. With
+ * `hold h(e, bind v, p, n) = if n > 0 { h(e, v, D(e, v), n - 1) } else { p }`,
+ * `h(w^2, w, 0, 2)` gives `2w`. Another free symbol in an argument is tested
+ * as above.
+ *
+ * Two boundaries. A `hold`/`bind` operator that gives its recursive call
+ * another held argument is applied through a literal of a different structure
+ * at each level (`invokeWithBoundVariables`), which the per-literal count
+ * never sees twice, so such a recursion is not declined here — the recursion
+ * limit (`ce.recursionLimit`) still ends it. And a `catch` between the re-entry
  * and the outermost application that does not let the signal through
  * (`rules.ts` treats any exception as "this rule failed") ends the recursion
  * at that point with a locally degraded answer rather than the clean
@@ -14071,20 +14087,30 @@ function containsFreeSymbol(
  * evaluation would repeat its effects: the value `2x` is not a part of the
  * held argument `x + x`.
  *
+ * With `byName`, symbols are compared by name (`sameSyntactic()`). Each call of
+ * a function with a `bind` parameter binds its variable again, so the value
+ * that an inner call gives and the argument can hold two bindings of one
+ * variable.
+ *
  * Two expressions that are `isSame()` have the same hash, and a node keeps
  * its hash, so only a node with the hash of `value` is compared. A node that
  * the arguments share is visited once.
  */
 function isPartOfArgument(
   value: Expression,
-  args: ReadonlyArray<Expression>
+  args: ReadonlyArray<Expression>,
+  byName: boolean
 ): boolean {
   const hash = value.hash;
   const visited = new Set<Expression>();
   const pending = [...args];
   while (pending.length > 0) {
     const part = pending.pop()!;
-    if (part.hash === hash && part.isSame(value)) return true;
+    if (
+      part.hash === hash &&
+      (byName ? sameSyntactic(part, value) : part.isSame(value))
+    )
+      return true;
     const isDict = isDictionary(part);
     // Written-out data holds no symbol (see `containsFreeSymbol()`), and
     // `value` holds one.
@@ -16917,6 +16943,7 @@ function makeLambda(
     const result = apply(reduced, keptArgs, {
       ...options,
       bindParameters: undefined,
+      boundVariables: bindTargets,
       exactSources:
         options.exactSources !== undefined ? keptSources : undefined,
       ...(Array.isArray(options.holdArguments)
@@ -17954,10 +17981,15 @@ function makeLambda(
     const symbolicRecursion = (
       contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
     ) => new SymbolicRecursion(symbolicRecursionTarget(fnExpr.hash, contexts));
+    const boundVariables = options?.boundVariables;
     const abandons = (value: Expression): boolean =>
       symbolicReentry &&
-      containsFreeSymbol(value) &&
-      !isPartOfArgument(value, evaluatedArgs) &&
+      containsFreeSymbol(value, boundVariables) &&
+      // `symbolicReentry` counts the variable of the call too: such a
+      // recursion still declines at the recursion limit.
+      (boundVariables === undefined ||
+        evaluatedArgs.some((a) => containsFreeSymbol(a, boundVariables))) &&
+      !isPartOfArgument(value, evaluatedArgs, boundVariables !== undefined) &&
       !walksDownArgument(evaluatedArgs, callerArgs);
 
     // The value of an equal recursive application, when the application memo
