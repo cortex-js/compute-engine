@@ -73,8 +73,8 @@ there.
   stays symbolic for an exact operand (`ln(2)` stays `Ln(2)`); it computes a
   float only under `numericApproximation` (`.N()`) or for a float operand. Use
   `isExact` to decide. See
-  [the numerical evaluation contract](../ARCHITECTURE.md#what-n-promises-user-decision-2026-09-30).
-  ([exactness contract](../ARCHITECTURE.md#what-n-promises-user-decision-2026-09-30).)
+  [the numerical evaluation contract](../ARCHITECTURE.md#what-n-promises-user-decision-2026-12-27).
+  ([exactness contract](../ARCHITECTURE.md#what-n-promises-user-decision-2026-12-27).)
 - **A function that jumps** (`Floor`, `Ceil`, `Round`, `Truncate`, `Fract`,
   `Mod`, `Sign`, `Heaviside`, the comparisons) uses the exact value of an exact
   operand under `.N()`, and returns a float.

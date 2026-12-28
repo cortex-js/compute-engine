@@ -711,7 +711,7 @@ describe.each(['machine', 21] as const)(
       const ce = engineAt(p);
       expect(ce.box(['Heaviside', ['Subtract', X, 25]]).N().json).toBe(0);
       expect(ce.box(['Heaviside', ['Subtract', 25, X]]).N().json).toBe(1);
-      expect(ce.box(['Heaviside', 0]).N().json).toEqual(['Rational', 1, 2]);
+      expect(ce.box(['Heaviside', 0]).N().json).toBe(0.5);
     });
 
     test('a broadcast', () => {
@@ -730,7 +730,7 @@ describe.each(['machine', 21] as const)(
           .box(['Heaviside', ['List', -1, 0, ['Subtract', X, 25]]])
           .N()
           .toString()
-      ).toBe('[0,1/2,0]');
+      ).toBe('[0,0.5,0]');
     });
 
     test('the parse route', () => {

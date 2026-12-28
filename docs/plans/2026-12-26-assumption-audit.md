@@ -212,7 +212,7 @@ on both sides of 1. Measure lost closed forms alongside incorrect answers.
 
 ## 5. Exact operands in a numerical result
 
-Under the [September 30 decision](../../ARCHITECTURE.md#what-n-promises-user-decision-2026-09-30),
+Under the [September 30 decision](../../ARCHITECTURE.md#what-n-promises-user-decision-2026-12-27),
 `Floor((25!−1)/24!).N()` must give 24. Rounding the quotient first at 21
 digits gives 25. Commits `f1959eacd`, `bb5df5ea0`, `d229b768a` and
 `edde604aa` address recursion and writes between operand reads. CE-5195

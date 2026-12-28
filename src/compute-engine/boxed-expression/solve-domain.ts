@@ -1,4 +1,5 @@
 import type { Type } from '../../common/type/types.js';
+import { foldZeroProducts } from './maybe-zero.js';
 import {
   collectionElementType,
   isBooleanOrBroadcastableBooleanType,
@@ -1147,7 +1148,10 @@ function solveReducedOperands(
   ceq = reduceStructuralIndex(ceq);
 
   // The solver reads the degree of an equation from its literals.
-  ceq = withConstantExponents(ceq, unknownNames);
+  ceq = foldZeroProducts(
+    withConstantExponents(ceq, unknownNames),
+    unknownNames
+  );
 
   const { result, error } = recordUninitializedReads(
     (candidate) => admitsCandidate(ce, specs, sideConditions, candidate),

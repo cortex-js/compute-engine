@@ -15,6 +15,7 @@ import {
   isActivatedDefinition,
 } from '../boxed-expression/ambient-chain.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import {
   mayBeMatrixValued,
   typeMayHoldNumber,
@@ -3287,6 +3288,7 @@ export function differentiate(
     // The test is made once, for the whole derivative: a rule that gets no
     // derivative for an operand writes an unevaluated `D` in its place.
     const recorded = trace?.length ?? 0;
+    if (depth === 0) expr = foldZeroProducts(expr, [v]);
     const result =
       depth === 0
         ? withoutReplacedOperators(expr.engine, () =>

@@ -114,7 +114,6 @@ import {
   orderIndependentSource,
   peekMembershipPreserving,
 } from './order-wrappers.js';
-import { searchExactly } from './exact-search.js';
 
 function typeIntersection(a: Type, b: Type): Type {
   return reduceType({ kind: 'intersection', types: [a, b] });
@@ -1314,11 +1313,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       // `Element(NaN, [1, NaN])` is `True` (user decision 2026-09-26,
       // `SEARCHED_VALUE_POLICY` in `library/collections.ts`). An absent
       // COLLECTION makes the answer absent through the missing gate.
-      const membership = membershipOfOperands(
-        ops,
-        numericApproximation,
-        expression
-      );
+      const membership = membershipOfOperands(ops);
       if (membership.answer === true) return ce.True;
       // An undecided membership stays undecided, unless a failed cell of an
       // invalid collection is what leaves it undecided. A valid lazy view
@@ -1329,7 +1324,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       // value). The predicate did not judge that value, so the membership
       // is not known (`test/compute-engine/assumptions/filter-predicate-errors.test.ts`).
       if (membership.answer === undefined && membership.collection.isValid)
-        return undecidedMembership('Element', ops, membership);
+        return undefined;
       // A failed cell (an element that is, or holds, an `Error`) could be
       // the value: only a match among the valid cells decides, otherwise the
       // answer is the error of the cell (`Element(2, [1, <error>])`).
@@ -1381,14 +1376,10 @@ export const SETS_LIBRARY: SymbolDefinitions = {
         return inside === undefined ? undefined : inside ? ce.False : ce.True;
       }
       // An absent value is an ordinary element to search for (see `Element`).
-      const membership = membershipOfOperands(
-        ops,
-        numericApproximation,
-        expression
-      );
+      const membership = membershipOfOperands(ops);
       if (membership.answer === true) return ce.False;
       if (membership.answer === undefined && membership.collection.isValid)
-        return undecidedMembership('NotElement', ops, membership);
+        return undefined;
       // As for `Element`: a failed cell could be the value.
       const failed = firstFailedElementError(membership.collection);
       if (failed === 'incomplete') return undefined;
@@ -2692,61 +2683,26 @@ function enclosureMembership(
   return enclosureContains(value, set);
 }
 
-/** A membership and the operands that it was decided with. */
-type Membership = {
-  value: Expression;
-  collection: Expression;
-  isExact: boolean;
-  answer: boolean | undefined;
-};
-
 /**
  * The membership of `ops[0]` in `ops[1]`, the evaluated operands of `Element`
- * or `NotElement` (`membershipKleene()`). Under `.N()`, the operands are read
- * exactly where their floats do not decide the answer (`searchExactly()`).
+ * or `NotElement` (`membershipKleene()`), and the collection that was read.
  *
  * Membership does not depend on the order of the elements, so a `Sort` that
  * could not order them (`Sort([3, x, 1])`) is read as its source, also under a
  * `Unique`, as for `Contains`.
  */
-function membershipOfOperands(
-  ops: ReadonlyArray<Expression>,
-  numericApproximation: boolean | undefined,
-  expression: Expression | undefined
-): Membership {
-  const source = (collection: Expression): Expression =>
-    orderIndependentSource(collection, peekMembershipPreserving);
+function membershipOfOperands(ops: ReadonlyArray<Expression>): {
+  collection: Expression;
+  answer: boolean | undefined;
+} {
   const value = ops[0];
-  const collection = membershipSource(ops[1], value);
-  if (collection === undefined)
-    return { value, collection: ops[1], isExact: false, answer: undefined };
-  const membership = searchExactly(
-    value,
+  const searched = membershipSource(ops[1], value);
+  if (searched === undefined) return { collection: ops[1], answer: undefined };
+  const collection = orderIndependentSource(searched, peekMembershipPreserving);
+  return {
     collection,
-    {
-      numericApproximation,
-      expression,
-      count: ops.length,
-      positions: [0, 1],
-    },
-    (x, xs) => membershipKleene(x.engine, x, source(xs)),
-    (isMember) => isMember
-  );
-  return { ...membership, collection: source(membership.collection) };
-}
-
-/** The value of a call of `operator` whose membership is not decided:
- * `undefined`, so that the call stays unevaluated, or the call with the exact
- * operands when they left it undecided. The approximated operands could decide
- * it wrongly in a later evaluation. */
-function undecidedMembership(
-  operator: 'Element' | 'NotElement',
-  ops: ReadonlyArray<Expression>,
-  membership: Membership
-): Expression | undefined {
-  const { value, collection } = membership;
-  if (!membership.isExact) return undefined;
-  return value.engine._fn(operator, [value, collection, ...ops.slice(2)]);
+    answer: membershipKleene(value.engine, value, collection),
+  };
 }
 
 /**

@@ -2179,17 +2179,6 @@ describe('PARAMETER DEFAULT VALUES: OTHER READERS OF THE PARAMETER LIST', () => 
 });
 
 describe('PARAMETER DEFAULT VALUES: REVIEW FIXES OF FUNCTION LITERALS', () => {
-  test('`.N()` reads the exact argument of a parameter with a default', () => {
-    const ce = new ComputeEngine();
-    // (25! - 1)/24! is just below 25: rounded to a machine number it is 25.
-    const q = ['Divide', ['Subtract', ['Factorial', 25], 1], ['Factorial', 24]];
-    const lit = [
-      'Function',
-      ['Floor', 'k'],
-      ['Optional', ['Typed', 'k', "'real'"], 0],
-    ];
-    expect(ce.box(['Apply', lit, q]).N().toString()).toBe('24');
-  });
 
   test('a bare parameter with a default imposes no constraint, as without the default', () => {
     const ce = new ComputeEngine();

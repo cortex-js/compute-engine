@@ -61,6 +61,53 @@
   `NaN`; it was 0. In a function of several statements, `Inverse` and
   `PseudoInverse` can take a regular matrix that is within `10^-30` of a
   singular one as singular; `N(evaluate(…))` does not.
+- **`N()` of a search or of a comparison with a list compares rounded values.**
+  `N(1 + 10^-30 in {1, 2})` was `False` and is now `True`, and
+  `N([1] < 1 + 10^-30)` was `[True]` and is now `[False]`. The same applies to
+  `Contains`, `IndexOf` and `Count`, to a comparison with a value that an `If`
+  selects, and to an operand that calls a function or computes with a variable
+  when a later operand assigns a variable. `N(evaluate(…))` compares the exact
+  values. A comparison of two numbers, `N(1 < 1 + 10^-30)`, is still exact.
+- **`N()` of `heaviside(0)` is the decimal `0.5`**; it was the fraction `1/2`.
+- **`N()` does not compute an operand exactly when a later operand assigns a
+  variable that it reads.** With `x = 1`, `N(gcd(x*2^100, do { x = 9; 6 }))` was 2
+  and is now `NaN`; `lcm` and the remainder of an integer with more digits than
+  the precision are affected too, and `mod` beside a list that such an operand
+  gives. At machine precision, a quotient whose numerator is above the range of
+  a double is infinite. `N(evaluate(…))` is exact.
+- **`N()` gives numbers for the result of an exact rewrite.** `N(solve(x^2 == 2,
+  x))` was `[sqrt(2), -sqrt(2)]` and is now `[1.414…, -1.414…]`. The same applies
+  to `simplify`, `expand`, `expandAll`, `factor`, `together`, `distribute`,
+  `cancel`, `apart`, `partialFraction`, `piecewiseExpand`, `replaceAll`,
+  `polynomialRoots`, `discriminant`, `resultant`, `coefficientList`,
+  `polynomialQuotient`, `polynomialRemainder`, `polynomialGCD` and `polynomial`.
+- **`D`, `Integrate`, `Solve`, `Series`, `Factor`, `CoefficientList`,
+  `PolynomialDegree`, `PartialFraction`, `simplify()`, `isEqual()` and
+  `assume()` read `0·x` as 0 when `x` is a number.** With `a = 0`, the
+  derivative of `√(ax) + x` was `NaN` and is now 1, and `Solve((ax)^3, x)` gave
+  only 0 and now gives each number. `Solve(x + a·e^x, x)` was not solved and is
+  now `[0]`. A factor that can have no finite value is kept, so 0 is not a
+  solution of `a·ln(x) + x = 0`. Limits and infinite sums do the same: the limit
+  of `√(ax + b)` at infinity stayed unevaluated and is now `√b`. A formula with
+  `0·x` that is evaluated still gives a list of zeros when `x` holds a list.
+- **`2·0·x` is `0·x` until it is evaluated or simplified**, as `0·x` is; it was
+  0 at once. `2·0·x + 1` is now `[1, 1, 1]` when `x` gets a list of three numbers
+  after the formula is written; it was 1. `0·2·{1, 2}` is now a type error, as
+  `0·{1, 2}` is; it was 0.
+- **`N()` of the infinite product of `1/k!` answers at once.** It computed for more
+  than 20 seconds before it left the product unevaluated.
+- **`expr.mul(0)` gives the same result as `expr.mul(ce.Zero)`.** For a function
+  expression, `mul(0)` was always the number `0`. It is now `[0, 0]` for
+  `[2, 1]`, `(0, 0)` for `(1, 2)`, `NaN` for `ln(∞·x)`, the error for an error,
+  and the product `0·cos(w)` when the variable `w` has a value. For a variable
+  that holds a list, `L.mul(0)` uses the list it holds now, as `L.mul(2)` does.
+- **`simplify()` of 0 times a point is a point of zeros**: `0·(1, 2)` gives
+  `(0, 0)`. It was not simplified, and `Expand` of it gave an
+  `incompatible-type` error.
+- **0 times a symbol that is infinite by its type is `NaN`.** After
+  `ce.declare('x', 'infinity')`, `0·x` evaluated to `0`, while `0·2·x` was
+  `NaN`. The same holds for a symbol declared `nan`.
+
 - **`ReplaceAll` reads a whole name before matching**, as a rule stage does.
   With `let e = x^2`, `replaceAll(e, Rule(x, 3))` gives 9. To match the name
   itself, write `replaceAll(ReleaseHold(Hold(e)), Rule(e, 3))`. Compound targets
@@ -160,6 +207,11 @@
 
 ### Resolved Issues
 
+- **`N()` of `factorInteger` and `isSquareFree` with a fraction** gives the value.
+  `N(factorInteger(12/35))` was a type error. The same applies to a function whose
+  declared type has a `rational` parameter, such as `f: (rational) -> number`, and
+  to a `broadcastable<rational>` parameter applied to a list.
+
 - **An operator over a list whose elements have a condition gives the same value
   before and after the condition is decided** (CE-5147). With `c` not assigned,
   `Reverse([If(1 < c, c), If(1 < c, 2)])` was `If(1 < c, Reverse([c,2]))`, which
@@ -238,18 +290,14 @@
   `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
   it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
 
-- **Under `.N()`, a search in a list of fractions gives its value, not a type
-  error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
+- **Under `.N()`, a search in a written list of fractions gives its value, not a
+  type error.** `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
   `incompatible-type` error and is now `1`. The same is true for `Position`,
-  `Find`, `IndexWhere`, `Partition` and `GroupBy`. These operators, `Count` with
-  a predicate and `ChunkBy` now test the exact elements, as `Filter` does:
-  `Count([1/3, 2/3], c => Numerator(c) = 1).N()` was `0` and is now `1`. The
-  elements in the result are still decimal numbers, and so are the keys of
-  `GroupBy`: `GroupBy([1], c => c/3).N()` had the key `"1/3"` and now has the key
-  `"0.333333333333333333333"`. A predicate or a list that is computed with a
-  loop, a sum, a recursive function or a large power still uses decimal
-  numbers. `Filter` and `Map` also use the exact elements of a list that a
-  function with an annotated parameter computes.
+  `Find`, `IndexWhere`, `Partition` and `GroupBy`, for a variable that holds the
+  list, and for `Range(1, 2)/3`. A set, a `Map` and a list that a function
+  computes still give the error (CE-5163): write `N(Evaluate(...))`.
+  `Filter` and `Map` also use the exact elements of a list that a function with an
+  annotated parameter computes.
 
 - **The Jacobian matrix of a call whose value is a list has one row for each
   function** (CE-5291). With
@@ -1007,15 +1055,9 @@
   `Join`, or when it is infinite (CE-5267), and a list element that is a
   variable with no value (CE-5271).
 
-- **Under `N()`, a call of a function has its exact value when a later operand
-  assigns a variable** (CE-4717), as under `evaluate()`. With `f(p) = p` and
-  `x = (25! - 1)/24!`, which is just below 25, `f(x) < Block(Assign(x, 99), 25)`
-  was `False` and is now `True`, and `Mod(f(x), Block(Assign(x, 99), 1))` was
-  `0` and is now `1`, the rounded value of `1 - 1/24!`. When the later operand
-  assigns the function itself, the call keeps the value that it had: with
-  `g(p) = p + 50`, `f(3)^Block(Assign(f, g), 2)` was `2809` and is now `9`. Not
-  fixed: near a jump, a call whose function reads the assigned variable in its
-  body, or is itself assigned, is still compared by its rounded value (CE-5261).
+- **Under `N()`, a call of a function keeps its value when a later operand
+  assigns the function** (CE-4717), as under `evaluate()`. With `f(p) = p` and
+  `g(p) = p + 50`, `f(3)^Block(Assign(f, g), 2)` was `2809` and is now `9`.
 
 - **A rule given to a function keeps the names of the caller** (CE-4699), when
   the function that applies the rule has a parameter with the same name. With
@@ -1150,16 +1192,21 @@
   the same variable (CE-5175), a name of the argument that has a value
   (CE-5181), and a parameter in the operand of `expand` (CE-5183).
 
+- **At machine precision, `N()` of `reduce` is a float when an element is not an
+  integer.** The largest of `[(25! - 1)/24!, 1]` was the exact integer 25; it is
+  now the float 25. The value is `25 - 1/24!`.
+
 - **Under `N()`, a function mapped over a computed list reads the exact elements
   of the list** (CE-4177), so a function that jumps gives the value it has
   without `N()`. `N(map(w => floor(w * w), dedup([sqrt(2), sqrt(3), sqrt(5)])))`
   was `[2,2,5]` and is now `[2,3,5]`. The same applies to a list literal in
   place of `dedup(…)`, to `sort`, and to the other operators that read a list,
-  such as `filter`, `reduce` and a comprehension. Not fixed: a list computed by
-  a loop, a sum, a recursive function, a sequence, the power of a matrix, or
-  `iterate`, `scan`, `reduce`, `Fold` or `FixedPoint` is still computed with
-  floats (CE-5173), because its exact elements can be very large. So is a list
-  computed by an operator of your own that is declared with `pure: false`.
+  such as `filter`, `reduce` and a comprehension. The elements can still be
+  rounded when the list is computed by a loop, a sum, a recursive function, a
+  sequence, the power of a matrix, or `iterate`, `scan`, `reduce`, `Fold` or
+  `FixedPoint`, because its exact elements can be very large, when an operator of
+  your own that is declared with `pure: false` computes it, and, for `map`, when
+  the list is computed from a decimal. `N(evaluate(…))` reads the exact elements.
 
 - **Under `.N()`, a comparison is no longer decided by a difference that comes
   only from rounding** (CE-4174). After `assume(x > 0)`, `0 < 2x/3 - x/3 - x/3`

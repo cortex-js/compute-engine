@@ -1,4 +1,5 @@
 import { isEmptyType, isSubtype } from '../common/type/subtype.js';
+import { foldZeroProducts } from './boxed-expression/maybe-zero.js';
 import { functionResult } from '../common/type/utils.js';
 import { BoxedType } from '../common/type/boxed-type.js';
 import type { Type } from '../common/type/types.js';
@@ -455,7 +456,7 @@ export function assume(
   };
   _transaction = tx;
   try {
-    let result = assumeConjunct(tx, proposition);
+    let result = assumeConjunct(tx, foldZeroProducts(proposition));
     if (result !== 'contradiction' && result !== 'internal-error')
       result = transactionConsistency(tx) ?? result;
     if (result === 'contradiction' || result === 'internal-error')

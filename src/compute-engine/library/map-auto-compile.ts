@@ -1297,12 +1297,9 @@ function compiledRunner(
       if (
         cache.exactBody === true &&
         Number.isSafeInteger(r) &&
+        // The double of `(25! − 1)/24!` is an integer, and its value is not.
         items.every(
-          (item) =>
-            isNumber(item) &&
-            item.isExact &&
-            Number.isInteger(item.re) &&
-            Number.isInteger(item.im)
+          (item) => isNumber(item) && item.isExact && item.isInteger === true
         )
       ) {
         _mapAutoCompileStats.compiledHits++;

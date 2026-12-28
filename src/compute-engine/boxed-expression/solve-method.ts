@@ -3,6 +3,7 @@ import type {
   IComputeEngine as ComputeEngine,
   RuleSteps,
 } from '../global-types.js';
+import { foldZeroProducts } from './maybe-zero.js';
 import { withArbitraryIndexes } from './arbitrary-constants.js';
 import { withLibraryBindings } from './binders.js';
 import { holdsKindValue } from './residue-class.js';
@@ -54,6 +55,13 @@ export function solveExpression(
     vars === undefined || vars === null
       ? undefined
       : normalizedUnknownsForSolve(vars);
+  // The unknowns of `x + 0·y = 0` are those of `x = 0`
+  const defaultNames = () => {
+    const unknowns = foldZeroProducts(expr).unknowns;
+    return normalizedUnknownsForSolve(
+      unknowns.length > 0 ? unknowns : expr.unknowns
+    );
+  };
   // The arbitrary constants of the result are numbered for this operation
   // (`arbitrary-constants.ts`).
   return withArbitraryIndexes(
@@ -61,10 +69,7 @@ export function solveExpression(
     [expr],
     () =>
       withSolverBindings(expr, names, () =>
-        solveInOperation(
-          expr,
-          names ?? normalizedUnknownsForSolve(expr.unknowns)
-        )
+        solveInOperation(expr, names ?? defaultNames())
       ),
     { unknowns: names ?? [] }
   );
@@ -153,7 +158,10 @@ export function equationForSolve(
   const read = readValuesAndCalls(renamed, varNames, 'method');
   if (read === null) return 'unread-value';
   const free = renameBindersOfUnknowns(read, varNames);
-  const equation = withConstantExponents(free, varNames);
+  const equation = foldZeroProducts(
+    withConstantExponents(free, varNames),
+    varNames
+  );
   if (holdsKindValue(equation)) return 'residue-class';
   return { equation, valuesRead: read !== renamed || equation !== free };
 }

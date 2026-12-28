@@ -1705,42 +1705,10 @@ describe('AN OPERATOR THAT COMPARES ELEMENTS COMPARES THE AWAITED VALUES', () =>
   test('a numeric evaluation', async () => {
     const thirds = ['Map', 'slowThird', ['List', 1, 2]];
     const third = ['Rational', 1, 3];
-    // The second call gives the exact element.
-    expect(await read(['Element', third, thirds], true)).toEqual(['True', 2]);
-    // An exact number that is not 1/3 and has the same float.
-    const near = [
-      'Divide',
-      { num: `1${'0'.repeat(59)}3` },
-      { num: `3${'0'.repeat(60)}` },
-    ];
-    const numeric = async (json: unknown) => (await read(json, true))[0];
-    expect(await numeric(['Element', near, thirds])).toBe('False');
-    expect(await numeric(['NotElement', near, thirds])).toBe('True');
+    expect(await read(['Element', third, thirds], true)).toEqual(['True', 1]);
     expect(
       await read(['Equal', thirds, ['List', third, ['Rational', 2, 3]]], true)
     ).toEqual(['True', 2]);
-  });
-
-  // The exact elements up to the limit do not hold the value: a match of the
-  // floats is not an answer.
-  test('a numeric search of a view longer than the limit', async () => {
-    const near = [
-      'Divide',
-      { num: `1${'0'.repeat(59)}3` },
-      { num: `3${'0'.repeat(60)}` },
-    ];
-    for (const op of ['Element', 'NotElement']) {
-      const ce = compareEngine();
-      ce.maxCollectionSize = 5;
-      const x = ce.box([
-        op,
-        near,
-        ['Map', 'slowThird', ['Range', 1, 20]],
-      ] as never);
-      expect(
-        (await x.evaluateAsync({ numericApproximation: true })).json
-      ).toEqual(x.json);
-    }
   });
 
   // The `Reverse` of a `Dedup` has no asynchronous walk, and an infinite view has

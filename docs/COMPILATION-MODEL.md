@@ -239,6 +239,10 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- the compiled fold of `Reduce` that `N()` runs at machine precision (crafted):
+  `N(Reduce([1, 2], (a, b) => a + b * 10^(-20), 1))` is the exact integer 1, and it
+  must be the float 1: the fold tests that its seed and its elements are integers,
+  and not that its body keeps them integers.
 - structured Epsil program (`compileEpsil(source, { structured: true })`)
   (crafted): `print(quantity(4, "m")^0.5)` prints `quantity(2, sqrt(m))`, and
   the interpreter prints `quantity(2, m^0.5)`: the program holds the exponents

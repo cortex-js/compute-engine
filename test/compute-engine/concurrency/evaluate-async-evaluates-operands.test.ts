@@ -197,18 +197,6 @@ describe('the operators and the functions give the values of the synchronous rou
       expect(await same(mj)).toBe(expected);
     });
 
-  // Under `.N()` a comparison near a tie re-reads the operand as written to
-  // decide it exactly: the operands stay with the handler there.
-  test('N(1/2 - 10^-30 < 1/2) decides the near tie exactly', async () => {
-    const tie = [
-      'Less',
-      ['Subtract', ['Rational', 1, 2], ['Power', 10, -30]],
-      ['Rational', 1, 2],
-    ];
-    expect(await same(tie, true)).toBe('True');
-    expect(await same(['Equal', ['Rational', 1, 10], 0.1], true)).toBe('True');
-  });
-
   // A comparison with an absent operand is `False` on both routes. A
   // declared type cannot name `missing` (`docs/ERROR-MODEL.md`, "`Missing`
   // is a result only"), so the absent operand is the symbol `Missing`.

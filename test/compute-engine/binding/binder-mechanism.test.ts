@@ -831,11 +831,10 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         }
       });
 
-      // Limitation: the raw form reads the candidates from the integrand as
-      // written, the canonical form from the canonical integrand. When
-      // canonicalization removes a candidate (the `x` of `0·2·x`), the raw
-      // form binds `x` and the canonical form binds `y`.
-      test('a candidate that canonicalization removes (limitation)', () => {
+      // The raw form reads the candidates from the integrand as written, the
+      // canonical form from the canonical integrand, which keeps the `x` of
+      // `0·2·x`: both bind `x`.
+      test('a candidate in a product with the factor 0', () => {
         const ce = new ComputeEngine();
         const json = [
           'Integrate',
@@ -845,9 +844,9 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         const raw = ce.box(json, { form: 'raw' });
         const canonical = ce.box(json);
         expect(raw.freeVariables).toEqual(['y']);
-        expect(canonical.freeVariables).toEqual([]);
+        expect(canonical.freeVariables).toEqual(['y']);
         expect(raw.subs({ y: 3 }).canonical.evaluate().toString()).toBe('3');
-        expect(canonical.subs({ y: 3 }).evaluate().toString()).toBe('1/2');
+        expect(canonical.subs({ y: 3 }).evaluate().toString()).toBe('3');
       });
 
       // The candidates of each raw integral are read with the memo of the

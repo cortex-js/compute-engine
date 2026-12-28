@@ -861,11 +861,19 @@ describe('EXACT COMPARISON METHODS', () => {
       },
     });
     const r = ce
-      .box(['Divide', ['Multiply', 'x', 'Pi', ['Factorial', 180]], ['bump']])
+      .box(['Divide', ['Multiply', 'x', 'Pi', ['Power', 10, 100]], ['bump']])
       .N();
     // The numerator is read before the call changes `x`.
-    expect(r.re / 6.311335940823962e229).toBeCloseTo(1, 12);
+    expect(r.re / Math.PI).toBeCloseTo(1, 12);
     expect(calls).toBe(1);
+    // The float of `x·π·180!` overflows, and the exact quotient is finite.
+    ce.assign('x', 1);
+    const large = ce
+      .box(['Divide', ['Multiply', 'x', 'Pi', ['Factorial', 180]], ['bump']])
+      .evaluate()
+      .N();
+    expect(large.re / 6.311335940823962e229).toBeCloseTo(1, 12);
+    calls = 1;
     // The divisor is read after the call: `x` is 5.
     const q = ce.box(['Divide', ['bump'], ['Exp', ['Multiply', 160, 'x']]]).N();
     expect(q.re / 3.667874584177687e-248).toBeCloseTo(1, 12);

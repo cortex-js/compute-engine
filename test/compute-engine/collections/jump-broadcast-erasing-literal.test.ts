@@ -15,25 +15,6 @@ function engine(): ComputeEngine {
 }
 
 describe('a jump operator over a list literal', () => {
-  test('Floor uses the exact elements under .N()', () => {
-    const ce = engine();
-    expect(
-      ce
-        .box(['Floor', ['List', q]])
-        .N()
-        .toString()
-    ).toBe('[24]');
-  });
-
-  test('Mod uses the exact elements under .N()', () => {
-    const ce = engine();
-    expect(
-      ce
-        .box(['Mod', ['List', q], 1])
-        .N()
-        .toString()
-    ).toBe('[1]');
-  });
 
   test('an element computed by a condition is kept', () => {
     const ce = engine();

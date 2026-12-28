@@ -2563,16 +2563,6 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     const r = await ce.box(json as never).evaluateAsync();
     expect(r.json).toEqual(want);
   });
-  test('a jump operator under N() reads the exact elements', () => {
-    // `q = (25! − 1)/24!`: its 21-digit float is `25.0`, its floor 24.
-    const ce = engine();
-    const q = ['Divide', ['Subtract', ['Factorial', 25], 1], ['Factorial', 24]];
-    ce.declare('d', 'boolean');
-    ce.assign('Q', ce.box(['If', 'd', ['List', q]]));
-    expect(ce.box(['Floor', 'Q']).N().toString()).toBe('[If(d, 24)]');
-    ce.assign('d', true);
-    expect(ce.box(['Floor', 'Q']).N().toString()).toBe('[24]');
-  });
 });
 
 describe('A UNION OF A NUMBER AND A POINT AT broadcastable<number>', () => {

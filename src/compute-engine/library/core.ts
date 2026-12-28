@@ -476,6 +476,9 @@ import {
   formulaSymbols,
   withDecidedJuxtapositions,
   withBodiesReadingUnknowns,
+  needsNumericResult,
+  numericResult,
+  withNumericResult,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -583,6 +586,8 @@ import {
   unionEffectSets,
 } from '../../common/type/effects.js';
 import {
+  givesExactElements,
+  onlyRoundsElements,
   canEnumerateOperand,
   isEnumerableSource,
   isPointListReading,
@@ -603,8 +608,6 @@ import {
   shapedBroadcastResultType,
   typeCouldBeCollection,
   withApproximatedInferredParams,
-  withExactElements,
-  withoutExactRead,
 } from '../collection-utils.js';
 import { validatedLiteralApplicationOperands } from '../boxed-expression/box.js';
 import { selfCallSignatureOf } from '../boxed-expression/named-arguments.js';
@@ -14044,7 +14047,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return ce._fn('Simplify', [expr, ...ops.slice(1)]);
         return ce._fn('Simplify', ops);
       },
-      evaluate: (ops, { engine: ce }) => {
+      evaluate: withNumericResult((ops, { engine: ce }) => {
         const raw = ops[0];
         if (raw === undefined) return undefined;
         // The `Simplify` operator evaluates its argument first, then applies
@@ -14056,7 +14059,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // operand arrives UNBOUND, so `.canonical` first — `.evaluate()` on an
         // unbound expression does not resolve its operator definition.
         return simplifyUnder(ce, raw.canonical.evaluate(), ops[1]);
-      },
+      }),
       // The operand is evaluated with `evaluateAsync`; the simplification
       // that follows is synchronous, in this evaluation's context.
       evaluateAsync: async (ops, options) => {
@@ -14065,13 +14068,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const x = await raw.canonical.evaluateAsync(
           awaitedOperandOptions(options, { numericApproximation: false })
         );
-        return runWithEvaluationEffects(
+        const value = runWithEvaluationEffects(
           options.engine,
           options.effects,
           () => simplifyUnder(options.engine, x, ops[1]),
           options._contextStack,
           options._precisionWindow
         );
+        return numericResultAsync(value, options);
       },
     },
 
@@ -14376,8 +14380,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
       ...formulaEvaluation(
-        (ops, { engine, expression }) =>
-          solvePrepared(engine, ops, false, expression?.localScope),
+        (ops, options) =>
+          numericResult(
+            solvePrepared(
+              options.engine,
+              ops,
+              false,
+              options.expression?.localScope
+            ),
+            options
+          ),
         undefined,
         { exactInputs: true }
       ),
@@ -14582,7 +14594,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length < 2) return undefined;
         const target = prepareQuotation(replacementTarget(ops[0]), options);
         if ('error' in target) return target.error;
-        return runOperandSteps(replaceAllSteps(target.value, ops.slice(1)));
+        return numericResult(
+          runOperandSteps(replaceAllSteps(target.value, ops.slice(1))),
+          options
+        );
       },
       evaluateAsync: async (ops, options) => {
         if (ops.length < 2) return undefined;
@@ -14591,12 +14606,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           options
         );
         if ('error' in target) return target.error;
-        return options.engine.withEvaluationContext(options, () =>
+        const value = await options.engine.withEvaluationContext(options, () =>
           runOperandStepsAsync(
             replaceAllSteps(target.value, ops.slice(1)),
             options
           )
         );
+        return numericResultAsync(value, options);
       },
     },
 
@@ -17560,8 +17576,7 @@ function inexactResult(
   source?: Expression
 ): Expression {
   if (isNumber(value)) {
-    if (!value.isExact || value.isFinite !== true)
-      return withoutExactRead(value);
+    if (!value.isExact || value.isFinite !== true) return value;
     const re = value.bignumRe ?? value.re;
     const im = value.im;
     return ce.number(
@@ -17586,9 +17601,8 @@ function inexactResult(
     });
     return changed
       ? ce.function(value.operator, ops)
-      : withoutExactNumericTuple(withoutExactElements(value));
+      : withoutExactNumericTuple(value);
   }
-  if (isFunction(value, 'Set')) return withoutExactElements(value);
   if (value.isLazyCollection && value.isIndexedCollection)
     return lazyInexactElements(
       ce,
@@ -17599,17 +17613,6 @@ function inexactResult(
       digits
     );
   return value;
-}
-
-/** The literal `value`, a value of `N`, without the exact elements that are
- * recorded for a function that reads it in one evaluation
- * (`recordExactElements()`): the elements of a value of `N` are floats. */
-function withoutExactElements(
-  value: Expression & FunctionInterface
-): Expression {
-  return withExactElements(value) === value
-    ? value
-    : value.engine.function(value.operator, value.ops);
 }
 
 /**
@@ -17647,7 +17650,8 @@ function lazyInexactElements(
   count: number | undefined,
   digits: number | Expression | undefined
 ): Expression {
-  xs = withExactElements(xs);
+  // `N` rounds the elements itself, with its own digits.
+  if (isFunction(xs) && onlyRoundsElements(xs)) xs = xs.ops[1];
   const goal =
     digits === undefined
       ? []
@@ -17713,7 +17717,8 @@ function lazyInexactElements(
  * The element of the lazy indexed collection `xs`, as an expression that is
  * not canonical. When `xs` is `Map(f, ys₁, …, ysₖ)`, the element is
  * `Apply(f, e₁, …, eₖ)`, where `eᵢ` is the element of `ysᵢ` (also a `Map`).
- * The element of any other collection `ys` (a source) is `source(ys)`.
+ * The element of any other collection `ys` (a source), and of a `Map` over a
+ * filter (`readsExactElements()`), is `source(ys)`.
  *
  * The function `f` is applied in the body of `N`, and not read through
  * `At(Map(f, ys), i)`: the `.N()` method of a lazy `Map` makes its function
@@ -17733,7 +17738,7 @@ function elementOf(
   xs: Expression,
   source: (ys: Expression) => Expression
 ): Expression {
-  if (isFunction(xs, 'Map') && xs.nops >= 2) {
+  if (isFunction(xs, 'Map') && xs.nops >= 2 && !readsExactElements(xs)) {
     const fn = xs.op1;
     if (isSymbol(fn) || isFunction(fn, 'Function')) {
       const applied = withApproximatedInferredParams(ce, fn);
@@ -17747,10 +17752,18 @@ function elementOf(
   return source(xs);
 }
 
+/** Whether the function of the `Map` `xs` reads the exact elements of a filter
+ * or of a comprehension. The element of such a `Map` is read with `At`: the
+ * argument `At(filter, i)` of an `Apply` would be rounded, and a function such
+ * as `Numerator` needs the exact element. */
+function readsExactElements(xs: Expression & FunctionInterface): boolean {
+  return xs.ops.slice(1).some(givesExactElements);
+}
+
 /** Add to `sources` the sources of `xs` (see `elementOf()`), in the order of
  * `elementOf()`, and return `sources`. */
 function sourcesOf(xs: Expression, sources: Expression[]): Expression[] {
-  if (isFunction(xs, 'Map') && xs.nops >= 2) {
+  if (isFunction(xs, 'Map') && xs.nops >= 2 && !readsExactElements(xs)) {
     const fn = xs.op1;
     if (isSymbol(fn) || isFunction(fn, 'Function')) {
       for (const ys of xs.ops.slice(1)) sourcesOf(ys, sources);
@@ -19603,6 +19616,16 @@ function numericValueAsync(
         }
       )._NAsync(numericOptions)
     : source.evaluateAsync(numericOptions);
+}
+
+/** The asynchronous twin of `numericResult()`. */
+async function numericResultAsync(
+  result: Expression | undefined,
+  options: EvaluateHandlerOptions
+): Promise<Expression | undefined> {
+  return needsNumericResult(result, options)
+    ? numericValueAsync(result, awaitedOperandOptions(options))
+    : result;
 }
 
 /**

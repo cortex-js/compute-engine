@@ -1,4 +1,5 @@
 import { hasMappedCollection } from './boxed-operator-definition.js';
+import { foldZeroProducts } from './maybe-zero.js';
 import { withHiddenValues } from './hidden-values.js';
 import { negatedArgument } from './negated-argument.js';
 import {
@@ -605,7 +606,7 @@ export function simplifyValueBlind(
     (n) => !holdsKindValue(ce.box({ sym: n }))
   );
   if (shadow.length === 0)
-    return withSimplifyMemo(() => simplify(expr, options));
+    return withSimplifyMemo(() => simplifyFolded(expr, options));
 
   // The values are hidden for the simplification (`withHiddenValues()`),
   // under a cache key of its own (`ce._withValueShieldKey`): a sign derived
@@ -618,7 +619,7 @@ export function simplifyValueBlind(
   }
   return withHiddenValues(defs, () =>
     ce._withValueShieldKey(() =>
-      withSimplifyMemo(() => simplify(expr, options))
+      withSimplifyMemo(() => simplifyFolded(expr, options))
     )
   );
 }
@@ -758,7 +759,22 @@ export function simplifyFromOutside(
   expr: Expression,
   options?: Partial<InternalSimplifyOptions>
 ): RuleSteps {
-  return withSimplifyMemo(() => simplify(expr, options));
+  return withSimplifyMemo(() => simplifyFolded(expr, options));
+}
+
+/** `simplify()` of `expr` with its products of 0 replaced by 0
+ * (`foldZeroProducts()`), which is a step of the result. */
+function simplifyFolded(
+  expr: Expression,
+  options?: Partial<InternalSimplifyOptions>
+): RuleSteps {
+  const folded = foldZeroProducts(expr);
+  if (folded === expr) return simplify(expr, options);
+  return [
+    { value: expr, because: 'initial' },
+    { value: folded, because: '0 * x -> 0' },
+    ...simplify(folded, options).slice(1),
+  ];
 }
 
 function withSimplifyMemo<T>(fn: () => T): T {

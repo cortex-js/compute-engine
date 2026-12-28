@@ -1025,10 +1025,23 @@ exactly and only the value is approximated. So `N(Evaluate(x))` is
 `x.evaluate().N()`, and it is not simplified to `N(x)`. The compiler reads it as
 `N(x)`, because compiled code computes with machine numbers.
 
-An operand at a parameter whose declared type is `integer` (in every arm of the
-signature) is evaluated exactly under `.N()`, once, before the handler reads it
-(`integerParameterPositions()` and `exactIntegerOperand()` in
-`boxed-expression/boxed-function.ts`). Without this, the float of a large
+A handler that rewrites its operand exactly (`Simplify`, `Expand`, `Factor`,
+`Solve`, `ReplaceAll`) gives the approximation of its result under `.N()`
+(`numericResult()` in `boxed-expression/utils.ts`).
+
+`test/compute-engine/numerics/n-and-evaluate-contract.test.ts` tests each rule
+of this section across the functions and the ways to pass an operand, and compares `N(x)`, `N(Evaluate(x))` and
+`x.evaluate().N()` for the documented examples of every library operator. A test
+must not ask for one exact value where `.N()` may round: it uses
+`N(Evaluate(x))`. This section is the authority, not the tests: a new case that
+the rules do not decide changes this section first, and a test is added for the
+rule, not for the case.
+
+An operand at a parameter whose declared type is `integer` or `rational` (in
+every arm of the signature) is evaluated exactly under `.N()`, once, before the
+handler reads it (`exactParameterPositions()` and `exactParameterOperand()` in
+`boxed-expression/boxed-function.ts`). Without this, `FactorInteger(12/35).N()`
+gets a float, which is not a `rational`, and the float of a large
 integer is rounded to the working precision first: `DigitSum(2^1000).N()` gave
 84, where the digit sum is 1366. An operator with a wider parameter type (`GCD`,
 `LCM`, `IsPrime`, `IsEven`) is not covered by this rule; its handler reads the
@@ -1063,26 +1076,24 @@ are rounded one by one; a large integer stays exact. `Evaluate` suspends this
 while its operand is computed. A `Sum` in a statement before the last one adds
 exact terms, as it does for an integer argument.
 
-When a later operand can write a variable (`Mod(x, (x := 7; 1))`), the operands
-are recorded as they are evaluated (`recordOperands()`,
-`boxed-expression/operand-record.ts`): just before the evaluation of an operand,
-the value of each variable that it reads takes the place of the variable. The
-handler gets the recorded operands as `expression`, so the test of the third
-condition passes. A lazy operator that evaluates its operands itself (`Less`,
-`If`) keeps its own record. No exact evaluation is made to record an operand.
-When the operand that writes gives a list, `exactScalarOperands()` gives the
-cells the exact value of a scalar operand.
+When a later operand can write a variable (`Mod(x, (x := 7; 1))`), no operand up
+to that one is evaluated again (`recordOperands()`,
+`boxed-expression/operand-record.ts`). The handler gets as `expression` the call
+with the value of each of these operands in its place: the value that a variable
+holds, which can be exact, or the approximated value of any other operand that
+reads a variable. A lazy operator that evaluates its operands itself (`Less`,
+`If`) does the same.
 
-An operand that calls a user function or a scoped operator (`Sum`) can read more
-than its arguments, and a later operand can assign the function itself. So what
-the operand reads is recorded after its evaluation (`snapshotMemoDeps()`), and
-each later operand that writes a variable is followed by a test that nothing
-changed. The handler can then evaluate the operand again. When something changed
-(the body reads the assigned variable, or the function was assigned), or when
-what the operand reads is not known, the value that it gave takes its place, so
-the handler uses the approximation and never the new value. An operand with an
-operator that reads syntax (`IsSame`) keeps its variables, and the same test
-applies.
+A value that another operator or call computed can be rounded before a function
+reads it. This includes an element read from a selection
+(`Floor(Last(Filter(xs, p)))`), the value that a search (`Element`, `Contains`,
+`IndexOf`, `Count`) looks for, and the computed operand of a comparison with a list.
+For `x`, the call `Element(1 + 10^(-30), Set(1))`, `N(x)` is `True` and
+`N(Evaluate(x))` is `False`. The collection that `Map`, `Filter` or another lazy
+operator reads is evaluated exactly, except in the four cases of
+[docs/COLLECTIONS-MODEL.md](docs/COLLECTIONS-MODEL.md) (`heldSourceOptions()`): a
+function of integers or rationals mapped over a computed list reads its exact
+elements.
 
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21
@@ -1661,7 +1672,7 @@ collection contracts. In particular:
 - `evaluate()` preserves exact values and leaves exact transcendentals symbolic
   when no exact reduction exists. Numeric handlers honor `numericApproximation`
   and use `isExact` to distinguish exact from floating operands. See
-  [the numerical evaluation contract](#what-n-promises-user-decision-2026-09-30).
+  [the numerical evaluation contract](#what-n-promises-user-decision-2026-12-27).
 - Both `evaluate()` and `.N()` keep products of sums factored. The lower-level
   `mul()` and `.mul()` methods distribute; preserve `mulFactored()` for callers
   that need factored results. `.add()` and `.mul()` on exact literals can

@@ -1,3 +1,4 @@
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import type {
   BoxedValueDefinition,
   EvaluateOptions,
@@ -489,6 +490,7 @@ export function constantBigOpOverInfiniteDomain(
   if (!body || indexes.length !== 1) return undefined;
   const idx = indexes[0];
   if (!isFunction(idx) || !isSymbol(idx.op1)) return undefined;
+  body = foldZeroProducts(body, [idx.op1.symbol]);
   if (body.symbols.includes(idx.op1.symbol)) return undefined;
   // The range must have infinitely many terms. An empty range
   // (`Limits(k, +∞, 5)`) gives the identity, 0 or 1, through the usual
@@ -1051,6 +1053,7 @@ export function symbolicSumClosedForm(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   // A `Nothing` bound is not a value, and the closed forms below substitute
   // the bounds into the body, so such a sum stays symbolic. The `Sum`
   // handlers put the default bounds 1 and +∞ in place of a clause with no
@@ -1063,6 +1066,7 @@ export function symbolicSumClosedForm(
   // substituted either: its value may be a string or a tuple.
   if (boundMayNotBeNumber(lower) || boundMayNotBeNumber(upper))
     return undefined;
+  if (body.isSame(0)) return ce.Zero;
   // A bound proved not to be an integer is not substituted: the enumeration
   // rounds it down, and the closed form would not (`boundIsNotInteger()`).
   if (boundIsNotInteger(lower) || boundIsNotInteger(upper)) return undefined;
@@ -1462,6 +1466,7 @@ export function finiteTelescopingProduct(
     return undefined;
   const index = isSymbol(limits.op1) ? limits.op1.symbol : undefined;
   if (!index) return undefined;
+  body = foldZeroProducts(body, [index]);
   // A bound that is not a number literal (a symbol with a value, `2 + 3`)
   // is read through its exact value, as the fold reads it.
   const integer = (bound: Expression): number | undefined => {
@@ -2140,6 +2145,7 @@ export function infiniteSumClosedForm(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
 
@@ -2767,6 +2773,7 @@ export function infiniteProductClosedForm(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
   if (!lower.isInteger) return undefined;
@@ -2922,6 +2929,7 @@ export function divergentInfiniteProduct(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
   if (!isNumber(lower) || !lower.isInteger) return undefined;
@@ -3933,6 +3941,7 @@ function acceleratedInfiniteProductWalk(
   let overflow = false;
   const tailSamples = new DoublingSamples();
   const partialLogSum = (x: number): number => {
+    if (invalid) return NaN;
     let j = Math.round(x);
     if (j < 0) return 0;
     if (j > MAX_TERMS) {
@@ -3945,6 +3954,10 @@ function acceleratedInfiniteProductWalk(
     }
     for (let i = cachedJ + 1; i <= j; i++) {
       cachedLogSum += logTerm(termIndexAt(i));
+      // The product is then declined: the walk stops, as the sum's does. The
+      // factor `1/k!` is 0 as a double from `k = 171`, and the walk computed
+      // the exact factorials up to `MAX_TERMS`.
+      if (invalid) return NaN;
       tailSamples.record(i, cachedLogSum);
       // The walk to `MAX_TERMS` honors the engine deadline, as the sum's does.
       if ((i & 0xff) === 0) checkDeadline(ce._deadlineFrame);

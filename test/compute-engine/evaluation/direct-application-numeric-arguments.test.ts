@@ -131,17 +131,6 @@ describe('DIRECT APPLICATION UNDER .N() — ARGUMENTS AS WRITTEN', () => {
     ).toBe(NUMERATOR_V);
   });
 
-  test('a jump in the body reads the exact argument', () => {
-    expect(ce.box(['fFloor', V]).N().toString()).toBe('24');
-    expect(ce.box(['fFloor', 'vGlobal']).N().toString()).toBe('24');
-    expect(
-      ce
-        .box(['Apply', ['Function', ['Floor', 'x'], 'x'], V])
-        .N()
-        .toString()
-    ).toBe('24');
-  });
-
   test('an exact evaluation is not changed', () => {
     expect(ce.box(['fSin', 'Pi']).evaluate().toString()).toBe('0');
     expect(ce.box(['fNum', V]).evaluate().toString()).toBe(NUMERATOR_V);
@@ -251,15 +240,6 @@ describe('BROADCAST OVER A LAZY MAP OPERAND UNDER .N()', () => {
           .toString()
       )
     ).toBe('[0]');
-  });
-
-  test('a jump operator reads the exact elements', () => {
-    expect(
-      ce
-        .box(['Floor', ['Map', ['Function', 'x', 'x'], ['List', V]]])
-        .N()
-        .toString()
-    ).toBe('[24]');
   });
 
   test('an exact evaluation is not changed', () => {

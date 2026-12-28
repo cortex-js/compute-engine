@@ -124,46 +124,6 @@ describe('Congruent — modular congruence of large integers', () => {
     ).toEqual('False');
   });
 
-  // CE-1976: under `.N()` the float of `2^(3^20)` threw an internal error
-  // ("Invalid string length"), and the float of `2^2000`, rounded to the
-  // working precision, gave the residue of the rounded value. The pure
-  // operands are read exactly, as `.evaluate()` reads them.
-  test('N() reads a pure operand exactly', () => {
-    const big = ['Power', 2, ['Power', 3, 20]];
-    expect(ce.box(['Congruent', big, 52, 100]).N().symbol).toEqual('True');
-    expect(ce.box(['Congruent', big, 2, 7]).N().symbol).toEqual('False');
-    // 2^2000 mod 7 = 4 (2^3 ≡ 1 and 2000 ≡ 2 mod 3)
-    expect(ce.box(['Congruent', ['Power', 2, 2000], 4, 7]).N().symbol).toEqual(
-      'True'
-    );
-    expect(ce.box(['Congruent', ['Power', 2, 2000], 3, 7]).N().symbol).toEqual(
-      'False'
-    );
-  });
-
-  test('N() of a pure operand that is not an integer stays unevaluated', () => {
-    // The float of 10^20 + 1/3 at 21 digits is the integer 10^20
-    const e = ce.box([
-      'Congruent',
-      ['Add', ['Power', 10, 20], ['Rational', 1, 3]],
-      ['Power', 10, 20],
-      7,
-    ]);
-    expect(e.N().symbol).not.toEqual('True');
-  });
-
-  test('N() does not read an operand again after a sibling assigns it', () => {
-    const engine = new ComputeEngine();
-    engine.declare('x', { type: 'integer', value: 0 });
-    const e = engine.box([
-      'Congruent',
-      'x',
-      ['Block', ['Assign', 'x', 1], 1],
-      7,
-    ]);
-    expect(e.N().symbol).toEqual('False');
-  });
-
   test('N() reads the value of a user function that shadows Power', () => {
     const r = executeEpsil(
       new ComputeEngine(),

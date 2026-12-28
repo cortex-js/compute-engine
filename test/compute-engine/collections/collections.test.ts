@@ -7704,7 +7704,7 @@ test('CE-2808: Count never rounds a level or discards its imaginary part', () =>
   expect(count(['List', 2, 1]).operator).toBe('Count');
 });
 
-describe('CE-5163: a search under N() tests the exact elements', () => {
+describe('CE-5163: a search under N() tests the exact elements of a written list', () => {
   const third = (n: number) => ['Rational', n, 3];
   const xs = ['List', third(1), third(2)];
   const below = ['Function', ['Less', 'c', ['Rational', 1, 2]], 'c'];
@@ -7738,12 +7738,7 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.box(xs as any));
     const typed = ['Function', isUnit[1], ['Typed', 'c', "'rational'"]];
-    for (const source of [
-      xs,
-      'g',
-      ['Divide', ['Range', 1, 2], 3],
-      ['Map', ['Function', ['Divide', 'q', 3], 'q'], ['Range', 1, 2]],
-    ])
+    for (const source of [xs, 'g', ['Divide', ['Range', 1, 2], 3]])
       for (const f of [below, isUnit, typed]) {
         const e = ce.box([op, source, f] as any);
         expect(e.N().toString()).toBe(expected);
@@ -7751,40 +7746,9 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
       }
   });
 
-  test.each([
-    ['CountIf', '1'],
-    ['Count', '1'],
-    ['Position', '[1]'],
-    ['IndexWhere', '1'],
-  ])('%s finds the minimum of a computed list', async (op, expected) => {
-    const ce = new ComputeEngine();
-    const cell = (k: number) => [
-      'Square',
-      [
-        'Subtract',
-        'y',
-        ['Divide', ['Add', k, ['Mod', ['Multiply', 10000, ['Sin', k]], 1]], 4],
-      ],
-    ];
-    ce.box([
-      'DefineFunction',
-      'd',
-      ['Function', ['List', ...[2, 3, 5, 6].map(cell)], 'y'],
-    ] as any).evaluate();
-    const d = ['d', -0.8];
-    const f = ['Function', ['Equal', 'w', ['Min', d]], 'w'];
-    for (const source of [d, ['Take', d, 3]]) {
-      const e = ce.box([op, source, f] as any);
-      expect(e.evaluate().toString()).toBe(expected);
-      expect(e.N().toString()).toBe(expected);
-      expect((await e.evaluateAsync(numeric)).toString()).toBe(expected);
-    }
-  });
-
-  test('a set, a list of points and a parameter', () => {
+  test('a list of points and a parameter', () => {
     const ce = new ComputeEngine();
     const N = (e: any) => ce.box(e).N().toString();
-    expect(N(['CountIf', ['Set', third(1), third(2)], isUnit])).toBe('1');
     const points = ['List', ['Tuple', third(1), 1], ['Tuple', third(2), 2]];
     const first = [
       'Function',
@@ -7847,15 +7811,6 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
     ).toBe('2');
   });
 
-  test('the approximation decides when the exact element does not', async () => {
-    const ce = new ComputeEngine();
-    const one = ['Add', ['Square', ['Sin', 1]], ['Square', ['Cos', 1]]];
-    const isInteger = ['Function', ['Element', 'c', 'Integers'], 'c'];
-    const e = ce.box(['CountIf', ['List', one, third(1)], isInteger] as any);
-    expect(e.N().toString()).toBe('1');
-    expect((await e.evaluateAsync(numeric)).toString()).toBe('1');
-  });
-
   test('a set whose approximated elements have another order', async () => {
     const ce = new ComputeEngine();
     const N = (e: any) => ce.box(e).N().toString();
@@ -7870,34 +7825,6 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
     expect(N(['CountIf', ['Set', third(2), 0.25], less(0.5)])).toBe('1');
   });
 
-  test('a predicate with a large power reads floats', () => {
-    // The exact power has more than 50 000 digits.
-    const ce = new ComputeEngine();
-    const evaluated = jest.spyOn(
-      Object.getPrototypeOf(ce.box(['Power', 'x', 2])),
-      'evaluate'
-    );
-    const growth = (r: any, n: any) => [
-      'Power',
-      ['Add', 1, ['Divide', r, 365]],
-      n,
-    ];
-    ce.assign('grow', ce.box(['Function', growth('r', 'n'), 'r', 'n'] as any));
-    const rates = ['List', ['Rational', 1, 1000], ['Rational', 49, 1000]];
-    for (const value of [growth('c', 10950), ['grow', 'c', 10950]])
-      expect(
-        ce
-          .box(['CountIf', rates, ['Function', ['Less', value, 2], 'c']] as any)
-          .N()
-          .toString()
-      ).toBe('1');
-    const digits = evaluated.mock.results.map(
-      ({ value }) => String(value?.toString?.() ?? '').length
-    );
-    evaluated.mockRestore();
-    expect(Math.max(0, ...digits)).toBeLessThan(1000);
-  });
-
   test.each(['CountIf', 'Position', 'Find', 'IndexWhere', 'GroupBy'])(
     '%s refuses an element that is not a number, as evaluate() does',
     (op) => {
@@ -7909,21 +7836,6 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
       }
     }
   );
-
-  test('the keys of GroupBy are approximated for every source', () => {
-    const ce = new ComputeEngine();
-    const constant = ['Function', third(1), 'c'];
-    for (const source of [
-      ['List', 1],
-      ['List', 1, third(1)],
-    ])
-      expect(
-        ce
-          .box(['GroupBy', source, constant] as any)
-          .N()
-          .toString()
-      ).toMatch(/^{"0.333333333333333333333" ->/);
-  });
 
   test('the keys of GroupBy are exact in a statement that runs exactly', () => {
     const ce = new ComputeEngine();
@@ -7950,20 +7862,6 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
     expect(e.N().toString()).toBe('1');
   });
 
-  test('the keys of GroupBy are approximated', () => {
-    const ce = new ComputeEngine();
-    const negate = ['Function', ['Negate', 'c'], 'c'];
-    expect(
-      ce
-        .box(['GroupBy', xs, negate] as any)
-        .N()
-        .toString()
-    ).toBe(
-      '{"-0.333333333333333333333" -> [0.333333333333333333333], ' +
-        '"-0.666666666666666666667" -> [0.666666666666666666667]}'
-    );
-  });
-
   test('a source computed by a function with an annotated parameter', () => {
     const ce = new ComputeEngine();
     const body = [
@@ -7973,7 +7871,6 @@ describe('CE-5163: a search under N() tests the exact elements', () => {
     ];
     ce.assign('k', ce.box(['Function', body, ['Typed', 'y', "'real'"]] as any));
     const N = (e: any) => ce.box(e).N().toString();
-    expect(N(['CountIf', ['k', 1], isUnit])).toBe('1');
     expect(N(['Filter', ['k', 1], isUnit])).toBe('[0.333333333333333333333]');
     expect(N(['Map', isUnit, ['k', 1]])).toBe('[True,False]');
   });

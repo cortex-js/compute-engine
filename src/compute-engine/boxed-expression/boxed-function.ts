@@ -6,10 +6,8 @@ import { exactSourceOf, typeWithFacts } from './constraint-subject.js';
 import {
   exactOperandSource,
   exactOperandUnderN,
-  exactScalarOperands,
   readsSameAgainTest,
 } from './exact-operand.js';
-import { hasExactSource } from './exact-argument-source.js';
 import {
   canWrite,
   EarlyListValues,
@@ -280,10 +278,6 @@ import {
   approximatedElements,
   givesExactElements,
   hasCallback,
-  recordExactElements,
-  recordExactRead,
-  isViewWithoutCallback,
-  withExactElements,
   lazyMapNumericApproximation,
   zip,
   zipBroadcast,
@@ -3764,8 +3758,10 @@ export class BoxedFunction
           if (
             isFunction(x, this.operator) &&
             (op.operator !== this.operator || sameOperator(op, this)) &&
-            !(isFunction(op, 'Multiply') &&
-              keepProductGroup(this.ops.slice(0, i), op.ops)) &&
+            !(
+              isFunction(op, 'Multiply') &&
+              keepProductGroup(this.ops.slice(0, i), op.ops)
+            ) &&
             !holdsSpreadArgument(op)
           )
             ys.push(...x.ops);
@@ -4052,6 +4048,10 @@ export class BoxedFunction
         if (!r.isSame(1)) rest.push(r);
       }
       if (rest.length === 0) return [coef, ce.One];
+      // `0·(1, 2)` is a point of zeros. With the coefficient 0, a caller
+      // reads it as the number 0.
+      if (coef.isZero && rest.some((x) => isTupleShapedType(x.type.type)))
+        return [ce._numericValue(1), expr];
       if (rest.length === 1) return [coef, rest[0]];
       return [coef, canonicalMultiply(ce, rest)];
     }
@@ -5439,19 +5439,10 @@ export class BoxedFunction
           ? this.engine.number(rhs)
           : this.engine.expr(rhs)
       );
-    // A list with no value yet (`L + 1` with `L: list<real>`) gives a list of
-    // zeros of its length: `mul()` keeps the product.
-    if (
-      (rhs === 0 || (rhs instanceof NumericValue && rhs.isZero)) &&
-      isUnresolvedList(this)
-    )
-      return mul(this, this.engine.Zero);
-    if (rhs === 0) return this.engine.Zero;
     if (rhs === 1) return this;
     if (rhs === -1) return this.neg();
 
     if (rhs instanceof NumericValue) {
-      if (rhs.isZero) return this.engine.Zero;
       if (rhs.isOne) return this;
       if (rhs.isNegativeOne) return this.neg();
     }
@@ -6607,7 +6598,7 @@ export class BoxedFunction
   /**
    * This application over the operands of `record`, for a handler that reads
    * an operand again. It has the type of this application: a value in place of
-   * a variable has a narrower type, and a handler tests its result against the
+   * an operand has a narrower type, and a handler tests its result against the
    * type of the call.
    */
   private _withRecordedOperands(record: OperandRecord): Expression {
@@ -11230,7 +11221,11 @@ export class BoxedFunction
           def.operandRoles(this._ops!),
           isBroadcastParticipant,
           // The test reads whether the exponent is finite.
-          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          exactLiftPositions(
+            def,
+            options,
+            !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options)
+          ),
           views
         );
       // A view over a call is evaluated before any question about it (its
@@ -11319,7 +11314,9 @@ export class BoxedFunction
           this._ops!,
           options,
           this.operator,
-          def.operandRoles(this._ops!)
+          def.operandRoles(this._ops!),
+          isBroadcastParticipant,
+          exactLiftPositions(def, options)
         );
         const liftError = this._liftedOperandError(declaredOps);
         if (liftError !== undefined) return liftError;
@@ -11398,22 +11395,22 @@ export class BoxedFunction
       // Without `materialization`: that option describes the result, and a
       // lazy operand must reach the handler in its lazy form
       // (`operandOptions`).
-      // Under `.N()`, an operand at an `integer`-typed parameter is evaluated
-      // EXACTLY (`exactIntegerOperand()`): the handler reads such an operand
-      // as an integer, and the float of a large one is rounded to the
+      // Under `.N()`, an operand at an `integer` or `rational` parameter is
+      // evaluated EXACTLY (`exactParameterOperand()`): the handler reads an
+      // operand at an `integer` parameter as an integer, and the float of a large one is rounded to the
       // working precision before it is read, so `DigitSum(2^1000).N()` gave
       // 84 where the digit sum is 1366.
       // The exponent of a `Power` whose value decides between the matrix
       // power and the element-wise power is evaluated exactly too
       // (`evaluatesExponentExactly()`).
       const exactExponent = this._evaluatesExponentExactly(options);
-      const exactIntegerAt = numericApproximation
-        ? integerParameterPositions(def)
+      const exactAt = numericApproximation
+        ? exactOperandPositions(this, def)
         : undefined;
       const operandValue = (x: Expression, index: number): Expression =>
-        (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+        (exactAt !== undefined && exactAt(index)) ||
         (exactExponent && index === 1)
-          ? exactIntegerOperand(x, options)
+          ? exactParameterOperand(x, options)
           : x.evaluate(valueOperandOptions(this, options));
       const divisionSources =
         numericApproximation && isLibraryOperator(this, 'Divide')
@@ -11434,24 +11431,22 @@ export class BoxedFunction
           handlerExpression = this._withSameBinding([exact, this.ops[1]]);
           return value;
         }
-        record?.before(index);
         divisionSources?.capture(x, index);
         const exact = tupleSources && tupleCoordinateSource(x);
         // A value that the finiteness read of this evaluation computed
         // for the operand (`_isMemoizableLazyCollection()`); such a read
         // happens under a plain `evaluate()` only.
         const value =
-          (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+          (exactAt !== undefined && exactAt(index)) ||
           (exactExponent && index === 1)
             ? operandValue(x, index)
             : (takeEagerSourceValue(this, x) ?? operandValue(x, index));
         if (exact !== undefined && isNumber(value) && value.isSame(exact.N()))
           tupleSources![index] = { exact, value };
-        record?.after(index, value);
+        record?.record(index, value);
         return value;
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
-      if (numericApproximation) tail = withExactSelections(this, tail);
       if (record !== undefined)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
@@ -11480,7 +11475,8 @@ export class BoxedFunction
               options,
               this.operator,
               def.operandRoles(tail),
-              isBroadcastableCollection
+              isBroadcastableCollection,
+              exactLiftPositions(def, options)
             )
           : tail;
         const mapped = this._evaluatedBroadcastStep(
@@ -11801,7 +11797,8 @@ export class BoxedFunction
       bops,
       isBroadcastableCollection,
       // The asynchronous route has already evaluated the rows of this base.
-      (i) => (i === 0 && matrixPowerBase !== undefined) || !isValueRole(roles, i)
+      (i) =>
+        (i === 0 && matrixPowerBase !== undefined) || !isValueRole(roles, i)
     );
     // A comparison cannot decide the result from a partial operand.
     if (
@@ -11979,8 +11976,7 @@ export class BoxedFunction
       // lift goes in the cells as written. An impure one keeps its value,
       // because a cell would evaluate it again. A synchronous read of a cell
       // cannot evaluate an operator with only an `evaluateAsync` handler: a
-      // lift that holds one goes in the cells as the number that records its
-      // exact form (`awaitAsyncOnlyExactly()`), or as its exact value, or keeps
+      // lift that holds one goes in the cells as its exact value, or keeps
       // its value when the exact one still holds such an operator.
       if (
         isExactComparisonLift(options, this.operator) &&
@@ -11989,7 +11985,6 @@ export class BoxedFunction
         tail = tail.map((x, i) => {
           if (isBroadcastableCollection(x)) return x;
           if (!hasAsyncOnlyApplication(original[i], true)) return original[i];
-          if (isNumber(x) && hasExactSource(x)) return x;
           const exact = original[i].evaluate();
           return hasAsyncOnlyApplication(exact, true) ? x : exact;
         });
@@ -12019,16 +12014,6 @@ export class BoxedFunction
     // semantics.
     const mismatch = broadcastLengthMismatch(this.engine, tail);
     if (mismatch) return { result: mismatch, evaluate: false };
-
-    // Under `.N()`, a jump operator beside a list that an operand with an
-    // effect gave
-    if (numericApproximation && JUMP_BROADCAST_OPERATORS.has(this.operator)) {
-      const exact = exactScalarOperands(written.ops, tail);
-      if (exact !== undefined) {
-        if ('cells' in exact) return { rows: exact.cells.values() };
-        tail = exact.operands;
-      }
-    }
 
     // Hybrid laziness: past the eager threshold — and for a materialized
     // infinite (`Cycle`) or uncountable-finite (`Filter`) source, gated by
@@ -12847,9 +12832,7 @@ export class BoxedFunction
    * - Such a collection is replaced by the collection of the approximations
    *   of its elements.
    * - An element that an operator read from such an operand is approximated:
-   *   `Max(Filter([1/3, Sin(1)], p)).N()` is `0.841…`, not `Sin(1)`. The exact
-   *   element, or the exact elements of a list (`Sort(Filter(xs, p))`), are
-   *   recorded for a function that reads the value.
+   *   `Max(Filter([1/3, Sin(1)], p)).N()` is `0.841…`, not `Sin(1)`.
    * - A result that is a call of the operator is symbolic: `Max(Sin(1), x)`.
    *   An evaluation of it would come back here, so its operands are
    *   approximated.
@@ -12871,12 +12854,7 @@ export class BoxedFunction
       !tail.some(givesExactElements)
     )
       return result;
-    if (!result.has(this._operator)) {
-      const value = result.N();
-      return result.isCollection
-        ? recordExactElements(value, result)
-        : recordExactRead(value, result);
-    }
+    if (!result.has(this._operator)) return result.N();
     if (!isFunction(result, this._operator)) return result;
     return this._withSameBinding(
       result.ops.map((x) =>
@@ -13132,7 +13110,11 @@ export class BoxedFunction
           def.operandRoles(this._ops!),
           isBroadcastParticipant,
           // The test reads whether the exponent is finite.
-          !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
+          exactLiftPositions(
+            def,
+            options,
+            !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options)
+          ),
           views
         );
       // The views over a call, as on the sync route.
@@ -13236,7 +13218,9 @@ export class BoxedFunction
           this._ops!,
           options,
           this.operator,
-          def.operandRoles(this._ops!)
+          def.operandRoles(this._ops!),
+          isBroadcastParticipant,
+          exactLiftPositions(def, options)
         );
         const liftError = this._liftedOperandError(declaredOps);
         if (liftError !== undefined) return liftError;
@@ -13348,13 +13332,13 @@ export class BoxedFunction
 
       // Resolve all the operand promises. Without `materialization`, as on
       // the sync route's step 4 (`operandOptions`).
-      // An operand at an `integer`-typed parameter is evaluated exactly
-      // under `.N()`, as on the sync route's step 4 (`exactIntegerOperand()`).
+      // An operand at an `integer` or `rational` parameter is evaluated exactly
+      // under `.N()`, as on the sync route's step 4 (`exactParameterOperand()`).
       // The exponent of a `Power` is evaluated exactly when its value decides
       // the matrix power, as on the sync route's step 4.
       const exactExponent = this._evaluatesExponentExactly(options);
-      const exactIntegerAt = numericApproximation
-        ? integerParameterPositions(def)
+      const exactAt = numericApproximation
+        ? exactOperandPositions(this, def)
         : undefined;
       // A value that the finiteness read of this evaluation computed for the
       // operand is used as on the sync route. The read evaluated the operand
@@ -13396,10 +13380,6 @@ export class BoxedFunction
             handlerExpression = this._withSameBinding([exact, this.ops[1]]);
             return value;
           }
-          if (record !== undefined)
-            this.engine.withEvaluationContext(options, () =>
-              record.before(index)
-            );
           if (divisionSources !== undefined)
             this.engine.withEvaluationContext(options, () =>
               divisionSources.capture(x, index)
@@ -13410,9 +13390,9 @@ export class BoxedFunction
               tupleCoordinateSource(x)
             );
           const value =
-            (exactIntegerAt !== undefined && exactIntegerAt(index)) ||
+            (exactAt !== undefined && exactAt(index)) ||
             (exactExponent && index === 1)
-              ? await exactIntegerOperandAsync(x, options)
+              ? await exactParameterOperandAsync(x, options)
               : (readValue(x) ??
                 (await x.evaluateAsync(valueOperandOptions(this, options))));
           if (exact !== undefined && isNumber(value))
@@ -13422,7 +13402,7 @@ export class BoxedFunction
             });
           if (record !== undefined)
             this.engine.withEvaluationContext(options, () =>
-              record.after(index, value)
+              record.record(index, value)
             );
           return value;
         },
@@ -13436,7 +13416,6 @@ export class BoxedFunction
         tail = this.engine.withEvaluationContext(options, () =>
           divisionSources.operands(tail)
         );
-      if (numericApproximation) tail = withExactSelections(this, tail);
 
       // The checks of the evaluated operands (steps 4-err to 4a), in the
       // context of this evaluation: they run after an `await`.
@@ -13484,7 +13463,8 @@ export class BoxedFunction
           options,
           this.operator,
           def.operandRoles(tail),
-          isBroadcastableCollection
+          isBroadcastableCollection,
+          exactLiftPositions(def, options)
         ).then((bops) =>
           this.engine.withEvaluationContext(options, () => mapOver(bops))
         );
@@ -13639,21 +13619,6 @@ export class BoxedFunction
           );
         }
         if (listed !== undefined) tail = listed;
-        // A search under `.N()` reads the operands of the expression again
-        // (`searchExactly()`), synchronously: it must find the lists.
-        if (compared !== undefined && compared !== null && isMembership(this)) {
-          const reread = await rereadMembershipOperands(
-            this,
-            written.ops,
-            held,
-            compared,
-            options
-          );
-          if (reread === null) return this;
-          handlerExpression = this.engine.withEvaluationContext(options, () =>
-            this._withSameBinding(reread)
-          );
-        }
       }
       // Each finite lazy operand of a tagged value is listed, as on the
       // synchronous route. This step runs after an `await`, so the context of
@@ -15308,7 +15273,7 @@ function isMatrixPowerExponent(
 
 /**
  * Whether the evaluation of `expr`, a `Power`, under the options `options`
- * evaluates the exponent exactly (`exactIntegerOperand()`): an exact integer
+ * evaluates the exponent exactly (`exactParameterOperand()`): an exact integer
  * value is kept as it is, and any other value is then approximated, from
  * that one result. This applies under a numeric approximation when only the
  * value of the exponent can decide between the matrix power and the
@@ -15416,13 +15381,12 @@ function isExactIntegerLiteral(x: Expression): boolean {
  * `suppliesCells` tells which operands supply cells. Step 4b also takes the
  * cells of an infinite collection, so it gives `isBroadcastableCollection`.
  *
- * With `exactExponent`, the second operand is the exponent of a `Power` that is
- * evaluated exactly (`evaluatesExponentExactly()`).
+ * `exactAt` tells which positions are evaluated exactly
+ * (`exactLiftPositions()`).
  *
  * `views` are the operands that are lazy views over a source that is not a
  * collection value yet (`_viewsOverHeldSource()`). Each one is evaluated at its
- * turn, as a lift is, and its value supplies the cells. It is evaluated as the
- * source of a lazy operator is (`heldSourceOptions()`), so that its elements stay exact.
+ * turn, as a lift is, and its value supplies the cells.
  */
 function evaluateBroadcastLiftsOnce(
   ops: ReadonlyArray<Expression>,
@@ -15430,7 +15394,7 @@ function evaluateBroadcastLiftsOnce(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false,
+  exactAt?: (index: number) => boolean,
   views?: ReadonlySet<Expression>
 ): ReadonlyArray<Expression> {
   suppliesCells = exceptViews(suppliesCells, views);
@@ -15444,14 +15408,14 @@ function evaluateBroadcastLiftsOnce(
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
       if (views?.has(op)) {
-        const value = op.evaluate(heldSourceOptions(op, options));
+        const value = op.evaluate(operandOptions(options));
         return viewValueAtTurn(value, ops, i, roles, suppliesCells);
       }
       const value =
-        exactExponent && i === 1
-          ? exactIntegerOperand(op, options)
+        exactAt?.(i) === true
+          ? exactParameterOperand(op, options)
           : (op.evaluate(operandOptions(options)) ?? op);
-      return normalizeLiftedAbsence(op, withExactElements(value), operator);
+      return normalizeLiftedAbsence(op, value, operator);
     }
     const x = withEvaluatedRestriction(
       op,
@@ -15505,15 +15469,14 @@ function viewValueAtTurn(
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean
 ): Expression {
-  const exact = withExactElements(value);
   return ops.some(
     (op, j) =>
       j > i &&
       canWrite(op) &&
       (isRestriction(op) || (isValueRole(roles, j) && !suppliesCells(op)))
   )
-    ? storedValue(value.engine, exact, exact)
-    : exact;
+    ? storedValue(value.engine, value, value)
+    : value;
 }
 
 /** The lists of `ops` that `evaluateBroadcastLiftsOnce()` evaluates at their
@@ -16284,7 +16247,7 @@ async function evaluateBroadcastLiftsOnceAsync(
   operator: string,
   roles: ReadonlyArray<string> | undefined,
   suppliesCells: (op: Expression) => boolean = isBroadcastParticipant,
-  exactExponent = false,
+  exactAt?: (index: number) => boolean,
   views?: ReadonlySet<Expression>
 ): Promise<ReadonlyArray<Expression>> {
   suppliesCells = exceptViews(suppliesCells, views);
@@ -16298,7 +16261,7 @@ async function evaluateBroadcastLiftsOnceAsync(
     if (!suppliesCells(op)) {
       if (!isValueRole(roles, i)) return op;
       if (views?.has(op)) {
-        const value = await op.evaluateAsync(heldSourceOptions(op, options));
+        const value = await op.evaluateAsync(operandOptions(options));
         return ce.withEvaluationContext(options, () =>
           viewValueAtTurn(value, ops, i, roles, suppliesCells)
         );
@@ -16308,10 +16271,10 @@ async function evaluateBroadcastLiftsOnceAsync(
         written[i] = op;
       }
       const value =
-        exactExponent && i === 1
-          ? await exactIntegerOperandAsync(op, options)
+        exactAt?.(i) === true
+          ? await exactParameterOperandAsync(op, options)
           : ((await op.evaluateAsync(operandOptions(options))) ?? op);
-      return normalizeLiftedAbsence(op, withExactElements(value), operator);
+      return normalizeLiftedAbsence(op, value, operator);
     }
     const condition = restrictionParts(op)?.condition;
     const x =
@@ -17207,10 +17170,8 @@ function heldErrorCallback(
  * `threadConditional`.
  *
  * `threadConditional` applies `op` to these values, and that application does
- * not hold the operands as written. A comparison under `.N()` reads them where
- * the floats cannot decide it, so each number records the expression that it
- * comes from (`exactComparisonOperands()`): with `x` just below 25, the float
- * of `If(True, x)` is `25`, and `If(True, x) < 25` is `True`.
+ * not hold the operands as written. A comparison under `.N()` reads exactly the
+ * numbers written in it (`exactComparisonOperands()`).
  */
 function evaluatedLazyTail(
   op: string,
@@ -17224,9 +17185,8 @@ function evaluatedLazyTail(
   // The operands as they read before a later one assigns a variable
   const record = recordOperands(written, true);
   const values = mapToValues(ce, written, (x, i) => {
-    record?.before(i);
     const value = x.evaluate(operandOptions(options));
-    record?.after(i, value);
+    record?.record(i, value);
     return value;
   });
   return exactComparisonOperands(values, record?.operands ?? written);
@@ -21875,6 +21835,7 @@ async function applyFunctionLiteralAsync(
     operatorCallee(engine, value) === undefined
   ) {
     ops = [];
+    const exactAt = exactArgumentPositions(def, carried);
     record = engine.withEvaluationContext(carried, () =>
       recordOperands(expr.ops, carried.numericApproximation)
     );
@@ -21883,9 +21844,10 @@ async function applyFunctionLiteralAsync(
     });
     try {
       for (const [i, x] of expr.ops.entries()) {
-        engine.withEvaluationContext(carried, () => record?.before(i));
-        const v = await x.evaluateAsync(operandOptions(carried));
-        engine.withEvaluationContext(carried, () => record?.after(i, v));
+        const v = exactAt?.(i)
+          ? await exactParameterOperandAsync(x, carried)
+          : await x.evaluateAsync(operandOptions(carried));
+        engine.withEvaluationContext(carried, () => record?.record(i, v));
         ops.push(v);
       }
     } finally {
@@ -22473,10 +22435,12 @@ function applyFunctionLiteralWith(
   let ops = evaluatedOps;
   if (ops === undefined) {
     const record = recordOperands(expr.ops, options?.numericApproximation);
+    const exactAt = exactArgumentPositions(def, options);
     ops = mapToValues(expr.engine, expr.ops, (x, i) => {
-      record?.before(i);
-      const v = x.evaluate(operandOptions(options));
-      record?.after(i, v);
+      const v = exactAt?.(i)
+        ? exactParameterOperand(x, options)
+        : x.evaluate(operandOptions(options));
+      record?.record(i, v);
       return v;
     });
     if (record !== undefined) written = record.operands;
@@ -22689,8 +22653,7 @@ function applyFunctionLiteralWith(
     // the exact value of `x`, as `Floor(y)` does for a global `y`: `f((25! − 1)/24!).N()` for
     // `f := x ↦ Floor(x)` was 25 where `Floor((25! − 1)/24!).N()` is 24.
     const exactSources =
-      ops.length === written.length &&
-      options?.numericApproximation === true
+      ops.length === written.length && options?.numericApproximation === true
         ? exactArgumentSources(expr.engine, written)
         : undefined;
     // An argument that is a finite lazy collection with an effect is
@@ -27480,7 +27443,8 @@ function heldEagerSources(
         return;
       const held =
         ((options?.materialization ?? false) === false &&
-          x.isLazyCollection && hasLazyEffect(x)) ||
+          x.isLazyCollection &&
+          hasLazyEffect(x)) ||
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
         isViewOverHeldEagerSource(x) ||
@@ -27713,47 +27677,9 @@ const ELEMENTWISE_SCOPED_OPERATORS = new Set([
   'ParallelComprehension',
 ]);
 
-/** The operators whose value holds each operand as a part. */
-const LITERAL_OPERATORS = new Set(['Function', 'List', 'Set', 'Tuple']);
-
-/** The literals whose elements `withRequestedFloats()` reads. */
-const LITERAL_COLLECTIONS = new Set(['List', 'Set', 'Tuple']);
-
 /** Whether `def` is an operator with a handler of the host. */
 function isHostOperator(def: BoxedOperatorDefinition): boolean {
   return !def._standardLibrary && !def.isUserFunctionDefinition;
-}
-
-/**
- * Whether `source` is a call of an operator of the host that is not pure, or
- * an operator over one (`Sort(roots(1))`), also in the body of a user function
- * that `source` calls. Such a call can have no value but under a numeric
- * request, and the retry of `heldSourceValue()` would then run its effect a
- * second time. An element of a list literal is not read: the
- * literal has a value whatever the value of the element, and the other
- * elements stay exact. `visited` holds the function literals already read.
- */
-function readsImpureHostSource(
-  source: Expression,
-  visited: Set<Expression> = new Set()
-): boolean {
-  if (!isFunction(source) || LITERAL_OPERATORS.has(source.operator))
-    return false;
-  const def = source.operatorDefinition;
-  if (def !== undefined && isHostOperator(def) && !def.pure) return true;
-  const literal =
-    def === undefined
-      ? calledFunctionLiteral(source)
-      : def.isUserFunctionDefinition
-        ? def._lambdaLiteral
-        : source.operator === 'Apply'
-          ? source.op1
-          : undefined;
-  if (isFunction(literal, 'Function') && !visited.has(literal)) {
-    visited.add(literal);
-    if (readsImpureHostSource(literal.op1, visited)) return true;
-  }
-  return source.ops.some((x) => readsImpureHostSource(x, visited));
 }
 
 /** The value of the symbol that the call `call`, of an operator with no
@@ -27784,21 +27710,21 @@ function calledFunctionLiteral(
  * evaluation does not read. A constant with a provider that was not called is
  * not known.
  *
+ * With `orReadsFloat`, also true when `expr` reads a float, at the same places.
+ *
  * `active` holds the symbol values and the function literals being read, to
- * find a recursion, and `done` the expressions already read. With
- * `limitsPowers`, a power that is not known to be small (`isSmallPower()`) is a
- * feedback too: `(1 + c/365)^3650` multiplies the digits of `c` by 3650.
+ * find a recursion, and `done` the expressions already read.
  */
 function canFeedBack(
   expr: Expression,
+  orReadsFloat = false,
   active: Set<Expression> = new Set(),
-  done: Set<Expression> = new Set(),
-  limitsPowers = false
+  done: Set<Expression> = new Set()
 ): boolean {
   const readHeld = (held: Expression): boolean => {
     if (active.has(held)) return true;
     active.add(held);
-    const result = canFeedBack(held, active, done, limitsPowers);
+    const result = canFeedBack(held, orReadsFloat, active, done);
     active.delete(held);
     return result;
   };
@@ -27813,6 +27739,7 @@ function canFeedBack(
     (def.isUserFunctionDefinition &&
       (def._lambdaLiteral === undefined || readHeld(def._lambdaLiteral)));
 
+  if (isNumber(expr)) return orReadsFloat && !expr.isExact;
   if (isSymbol(expr)) {
     if (expr.operatorDefinition !== undefined)
       return readDefinition(expr.symbol, expr.operatorDefinition);
@@ -27827,14 +27754,27 @@ function canFeedBack(
         expr.valueDefinition?.isConstant === true &&
         !isLibraryConstant(expr, expr.symbol)
       );
+    if (isNumber(value)) return orReadsFloat && !value.isExact;
     return (isFunction(value) || isDictionary(value)) && readHeld(value);
   }
   if (isDictionary(expr))
-    return expr.values.some((x) => canFeedBack(x, active, done, limitsPowers));
-  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+    return expr.values.some((x) => canFeedBack(x, orReadsFloat, active, done));
+  if (!isFunction(expr)) return false;
+  if (expr._numericStore !== undefined)
+    return (
+      orReadsFloat &&
+      (expr._numericStoreFloats ||
+        expr._numericStore.some((x) => !Number.isInteger(x)))
+    );
+  if (
+    orReadsFloat &&
+    (isLibraryOperator(expr, 'N') ||
+      isLibraryOperator(expr, 'NumericApproximation'))
+  )
+    return true;
   // A parameter with a type annotation: nothing is computed.
   if (expr.operator === 'Typed')
-    return canFeedBack(expr.op1, active, done, limitsPowers);
+    return canFeedBack(expr.op1, orReadsFloat, active, done);
   if (done.has(expr)) return false;
   if (expr.operator !== 'Function') {
     const def = expr.operatorDefinition;
@@ -27843,93 +27783,85 @@ function canFeedBack(
       if (literal === undefined || readHeld(literal)) return true;
     } else if (
       readDefinition(expr.operator, def) ||
-      (expr.operator === 'Power' &&
-        (expr.op1.type.matches('matrix') ||
-          (limitsPowers && !isSmallPower(expr)))) ||
+      (expr.operator === 'Power' && expr.op1.type.matches('matrix')) ||
       (isHostOperator(def) && expr.ops.some((x) => x.type.matches('function')))
     )
       return true;
   }
-  if (expr.ops.some((x) => canFeedBack(x, active, done, limitsPowers)))
+  if (expr.ops.some((x) => canFeedBack(x, orReadsFloat, active, done)))
     return true;
   done.add(expr);
   return false;
 }
 
-/** The largest exponent of `isSmallPower()`. */
-const MAX_SMALL_EXPONENT = 100;
-
-/** Whether the exact value of the power `expr` has at most
- * `MAX_SMALL_EXPONENT` times the digits of its base, or stays a power (`e^c`,
- * `π^c`). */
-function isSmallPower(expr: Expression & FunctionInterface): boolean {
-  if (isSymbol(expr.op1) && expr.op1.isConstant) return true;
-  return isNumber(expr.op2) && Math.abs(expr.op2.re) <= MAX_SMALL_EXPONENT;
-}
-
 /**
- * Whether `expr` can be evaluated exactly under a numeric request: the size of
- * its exact value is bounded (`canFeedBack()`), and it reads no host operator
- * that must not run twice (`readsImpureHostSource()`). For a function literal,
- * this is whether it can be applied to exact arguments.
- */
-export function hasBoundedExactValue(
-  expr: Expression,
-  limitsPowers = false
-): boolean {
-  return (
-    !readsImpureHostSource(expr) &&
-    !canFeedBack(expr, undefined, undefined, limitsPowers)
-  );
-}
-
-/**
- * The options that evaluate `source`, a collection operand that a lazy
- * operator holds.
+ * The options that evaluate `source`, a collection operand that the lazy
+ * operator `expr` holds.
  *
- * Under a numeric request, the source is evaluated exactly, and the request
- * applies to what the operator computes from its elements, as for a list
- * literal written as the source: a function that jumps must read the exact
- * element (`Floor(w * w)` at `w = Sqrt(3)` is 3, and it is 2 at the float).
- * A source that can feed a value back (`canFeedBack()`) keeps the request:
- * the size of its exact value has no useful bound. So does a source that
- * must not be evaluated twice (`readsImpureHostSource()`).
+ * Under a numeric request, a source that a function reads is evaluated exactly:
+ * the function can need the exact elements (`Map(DigitSum, Sort(xs))`,
+ * `Denominator(Sort(xs))`). The request is kept for:
+ * - an operator of a collection with no callback (`Sort`, `Dedup`);
+ * - a source whose exact value has no useful bound (`canFeedBack()`);
+ * - a source with an effect, because a source with no exact value is evaluated a
+ *   second time (`heldSourceValue()`);
+ * - a source that reads a float, for a `Map` that stays lazy. Its callback is
+ *   evaluated with the request (`lazyMapNumericApproximation()`), and every
+ *   other callback exactly. The last digits of a float depend on the order of the
+ *   operations, so a callback that computes the same expression as the source
+ *   (`Map(w ↦ w = Min(d(0.8)), d(0.8))`) finds no equal element when the two are
+ *   not evaluated in the same way.
  */
 function heldSourceOptions(
+  expr: Expression,
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Partial<EvaluateOptions> | undefined {
-  if (options?._explicitCollection) options = { ...options, _explicitCollection: false };
-  return options?.numericApproximation === true && hasBoundedExactValue(source)
+  if (options?._explicitCollection)
+    options = { ...options, _explicitCollection: false };
+  if (options?.numericApproximation !== true || !isFunction(expr))
+    return operandOptions(options);
+  const isReadByFunction =
+    hasCallback(expr) || !isCollectionSourceOperator(expr.operator);
+  const runsCallbackNumerically =
+    isLibraryOperator(expr, 'Map') &&
+    expr.isPure &&
+    (options.materialization ?? false) === false;
+  return isReadByFunction &&
+    isTransitivelyPure(source) &&
+    !canFeedBack(source, runsCallbackNumerically)
     ? exactOperandOptions(options)
     : operandOptions(options);
 }
 
-/**
- * The value of `source`, a collection operand that the lazy operator `expr`
- * holds, evaluated with `heldSourceOptions()`.
- *
- * An exact value that settles nothing (`needsNumericSourceValue()`) is
- * evaluated again with the request. The second evaluation is that of the
- * value, not of the source, so a call that already gave a value does not run
- * its effects again.
- *
- * When the callback of `expr` is evaluated with the request, the float
- * elements of an exact value are those of the evaluation of the source with
- * the request (`needsRequestedFloats()`, `withRequestedFloats()`).
- *
- * A selection evaluated with the request keeps its exact elements for `expr`
- * (`withExactElements()`).
- */
+/** Whether `value`, the value of a source evaluated with `request`, is not a
+ * collection because `request` was exact: a call that has a value only under a
+ * numeric request. A restriction (`If(c, xs)`) is kept: its collection must
+ * stay exact until `c` is decided. */
+function needsNumericSourceValue(
+  value: Expression,
+  request: Partial<EvaluateOptions> | undefined,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  return (
+    options?.numericApproximation === true &&
+    request?.numericApproximation !== true &&
+    value.isValid &&
+    !value.isCollection &&
+    !isRestriction(value) &&
+    !isAbsentScalarSymbol(value)
+  );
+}
+
+/** The value of `source`, a collection operand that the lazy operator `expr`
+ * holds, evaluated with `heldSourceOptions()`. */
 function heldSourceValue(
   expr: Expression,
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
-  const request = heldSourceOptions(source, options);
-  const value = withExactElements(source.evaluate(request));
-  if (needsRequestedFloats(expr, source, value, request, options))
-    return withRequestedFloats(value, source.evaluate(operandOptions(options)));
+  const request = heldSourceOptions(expr, source, options);
+  const value = source.evaluate(request);
   return needsNumericSourceValue(value, request, options)
     ? value.evaluate(operandOptions(options))
     : value;
@@ -27945,262 +27877,14 @@ async function heldSourceValueAsync(
 ): Promise<Expression> {
   const ce = source.engine;
   const request = ce.withEvaluationContext(options, () =>
-    heldSourceOptions(source, options)
+    heldSourceOptions(expr, source, options)
   );
-  const value = withExactElements(await source.evaluateAsync(request));
-  if (
-    ce.withEvaluationContext(options, () =>
-      needsRequestedFloats(expr, source, value, request, options)
-    )
-  ) {
-    const requested = await source.evaluateAsync(operandOptions(options));
-    return ce.withEvaluationContext(options, () =>
-      withRequestedFloats(value, requested)
-    );
-  }
+  const value = await source.evaluateAsync(request);
   return ce.withEvaluationContext(options, () =>
     needsNumericSourceValue(value, request, options)
   )
     ? await value.evaluateAsync(operandOptions(options))
     : value;
-}
-
-/**
- * Whether `value`, the value of the source `source` of `expr` evaluated with
- * `request`, needs `withRequestedFloats()`: `request` was exact, and the
- * value has a float element all the same, because `source` reads a float.
- *
- * This applies to a pure `Map` that is not materialized, because its callback is
- * evaluated with the request (`lazyMapNumericApproximation()`), and to an
- * operator with no callback (`Dedup`). The callback of `Filter`, `Reduce` or
- * a comprehension is evaluated exactly, and so are the elements of a
- * materialized or impure `Map`: they must read the floats of the exact evaluation. The
- * selection of a `Filter` has the floats of the request
- * (`filterWithRequestedFloats()`). A source with an effect is not evaluated
- * again.
- */
-function needsRequestedFloats(
-  expr: Expression,
-  source: Expression,
-  value: Expression,
-  request: Partial<EvaluateOptions> | undefined,
-  options: Partial<EvaluateOptions> | undefined
-): boolean {
-  return (
-    (isLibraryOperator(expr, 'Map')
-      ? expr.isPure
-      : isFunction(expr) && !hasCallback(expr)) &&
-    hasOtherFloats(source, value, request, options)
-  );
-}
-
-/** Whether `value`, the exact value of `source`, can have other floats than
- * the evaluation of `source` with the numeric request of `options`. False
- * when the result is materialized, or when `source` has an effect. */
-function hasOtherFloats(
-  source: Expression,
-  value: Expression,
-  request: Partial<EvaluateOptions> | undefined,
-  options: Partial<EvaluateOptions> | undefined
-): boolean {
-  return (
-    options?.numericApproximation === true &&
-    request?.numericApproximation !== true &&
-    (options.materialization ?? false) === false &&
-    value.isValid &&
-    value.isCollection &&
-    holdsFloatElement(value) &&
-    isTransitivelyPure(source)
-  );
-}
-
-/**
- * Whether `value` is a float, a literal with a float element, or a lazy view
- * over one. For a lazy map, inspect the source without running the callback.
- */
-function holdsFloatElement(value: Expression): boolean {
-  if (isNumber(value)) return !value.isExact;
-  if (!isFunction(value)) return false;
-  if (isLibraryOperator(value, 'Map'))
-    return value.ops.slice(1).some(holdsFloatElement);
-  if (value._numericStore !== undefined)
-    return (
-      value._numericStoreFloats ||
-      value._numericStore.some((x) => !Number.isInteger(x))
-    );
-  return (
-    (LITERAL_COLLECTIONS.has(value.operator) ||
-      isLibraryOperator(value, 'Filter') ||
-      isViewWithoutCallback(value)) &&
-    value.ops.some(holdsFloatElement)
-  );
-}
-
-/**
- * `exact`, the exact value of a source, with each float element replaced by
- * the element of `requested`, the value of the source under the numeric
- * request.
- *
- * The last digits of a float depend on the order of the operations, and an
- * exact evaluation keeps the exact terms of a sum apart from the floats. A
- * function that computes the same expression under the request gets the other
- * digits: with float elements in `f(x)`, `Map(w ↦ w = Min(f(x)), f(x)).N()`
- * would find no element equal to the minimum.
- *
- * The elements are paired by position. A float with no near value at its
- * position is kept: the elements of a set can have another order.
- */
-function withRequestedFloats(
-  exact: Expression,
-  requested: Expression
-): Expression {
-  if (isNumber(exact))
-    return !exact.isExact &&
-      isNumber(requested) &&
-      areRoundingsOfOne(exact, requested)
-      ? requested
-      : exact;
-  requested = withExactElements(requested);
-  // The value of a `Filter` with the request is the list of its elements
-  // (`filterWithRequestedFloats()`).
-  if (isLibraryOperator(exact, 'Filter') && isFunction(requested, 'List'))
-    return requested;
-  if (
-    !isFunction(exact) ||
-    !isFunction(requested, exact.operator) ||
-    requested.nops !== exact.nops
-  )
-    return exact;
-  const isLiteral = LITERAL_COLLECTIONS.has(exact.operator);
-  const map = isLibraryOperator(exact, 'Map');
-  if (!isLiteral && !map && !isViewWithoutCallback(exact)) return exact;
-  const elements = requested.ops;
-  // The other operands of a view are parameters: the count of a `Take`
-  const ops = exact.ops.map((x, i) =>
-    isLiteral || (x.isCollection && (!map || i > 0))
-      ? withRequestedFloats(x, elements[i])
-      : x
-  );
-  if (ops.every((x, i) => x === exact.ops[i])) return exact;
-  const result = exact.engine.function(exact.operator, ops);
-  // A view that a call returned reads the locals of that call.
-  shareLazyViewRecord(exact, result);
-  return result;
-}
-
-/** The evaluated operands `ops` of `expr` under a numeric request, with the
- * exact elements of each lazy selection (`withExactElements()`): a function
- * that `expr` applies reads them. An operand of a literal is a part of its
- * value, and stays approximated. */
-function withExactSelections(
-  expr: Expression,
-  ops: ReadonlyArray<Expression>
-): ReadonlyArray<Expression> {
-  if (LITERAL_OPERATORS.has(expr.operator)) return ops;
-  return ops.some((x) => withExactElements(x) !== x)
-    ? ops.map(withExactElements)
-    : ops;
-}
-
-/** Whether `expr` is a `Filter` to replace by the list of its elements
- * (`filterWithRequestedFloats()`): `value`, the exact value of its source
- * `source`, has float elements. A predicate with an effect, or with only an
- * asynchronous handler, is not evaluated here, nor one whose result type is not
- * `boolean`: the walk throws at an element where it gives another value, and a
- * reader of the first element does not reach it. The source must be a list
- * literal: a walk of a view can run callbacks. A longer list than the
- * iteration limit stays lazy, because its reader can stop at the first
- * element, before a walk of the whole list reaches the limit. */
-function listsFilter(
-  expr: BoxedFunction,
-  source: Expression,
-  value: Expression,
-  settled: SettledSources | undefined,
-  options: Partial<EvaluateOptions> | undefined
-): boolean {
-  if (!isLibraryOperator(expr, 'Filter')) return false;
-  const verdict = functionResult(expr.op2.type.type);
-  return (
-    verdict !== undefined &&
-    isSubtype(verdict, 'boolean') &&
-    settled !== undefined &&
-    'ops' in settled &&
-    hasOtherFloats(
-      source,
-      value,
-      heldSourceOptions(source, options),
-      options
-    ) &&
-    isTransitivelyPure(expr.op2) &&
-    !hasAsyncOnlyApplication(expr.op2, true) &&
-    isFunction(value, 'List') &&
-    value.nops <= expr.engine.iterationLimit
-  );
-}
-
-/**
- * The list of the elements that the `Filter` `expr` selects from the list
- * `exact`, the exact value of its source, with the floats of `requested`, the
- * value of the source under the numeric request. The predicate is evaluated
- * exactly, so it reads the exact elements. The selected ones are approximated,
- * and the exact ones recorded (`recordExactElements()`). `undefined` when the predicate is not
- * decided for an element, or when an element is not in the source: the error of
- * the predicate.
- */
-function filterWithRequestedFloats(
-  expr: BoxedFunction,
-  exact: Expression,
-  requested: Expression
-): Expression | undefined {
-  const ce = expr.engine;
-  const list = withRequestedFloats(exact, requested);
-  if (!isFunction(exact) || !isFunction(list)) return undefined;
-  const walksBefore = incompleteWalkCount();
-  const selected = [...ce._fn('Filter', [exact, expr.op2]).each()];
-  if (incompleteWalkCount() !== walksBefore) {
-    takeBackIncompleteWalks(walksBefore);
-    return undefined;
-  }
-  // The walk gives the elements themselves. They are not compared by value: the
-  // predicate can select `0.5` and not `1/2`.
-  const values = list.ops;
-  const result: Expression[] = [];
-  exact.ops.forEach((x, i) => {
-    if (x === selected[result.length]) result.push(values[i]);
-  });
-  if (result.length !== selected.length) return undefined;
-  const elements = ce.function('List', result);
-  return recordExactElements(elements.N(), elements);
-}
-
-/** Whether `x` and `y` can be two roundings of one number. The limit is wide,
- * because a computation can amplify a rounding (`Mod(10^4 * Sin(x), 1)`), and it
- * does not depend on `ce.tolerance`, which can be 0. */
-function areRoundingsOfOne(x: Expression, y: Expression): boolean {
-  const limit = 1e-10 * Math.max(1, Math.abs(x.re), Math.abs(x.im));
-  return Math.abs(x.re - y.re) <= limit && Math.abs(x.im - y.im) <= limit;
-}
-
-/**
- * Whether `value`, the value of a held source evaluated with `request`, is
- * evaluated again with the numeric request of `options`: `request` was exact,
- * and the value is valid and is not a collection, such as a call that has a
- * value only under a numeric request. A restriction (`If(c, xs)`) is kept: its
- * collection must stay exact until `c` is decided.
- */
-function needsNumericSourceValue(
-  value: Expression,
-  request: Partial<EvaluateOptions> | undefined,
-  options: Partial<EvaluateOptions> | undefined
-): boolean {
-  return (
-    options?.numericApproximation === true &&
-    request?.numericApproximation !== true &&
-    value.isValid &&
-    !value.isCollection &&
-    !isRestriction(value) &&
-    !isAbsentScalarSymbol(value)
-  );
 }
 
 /**
@@ -28218,12 +27902,7 @@ function resolveHeldEagerSources(
   const values = sources.map(({ source }) =>
     heldSourceValue(expr, source, options)
   );
-  const settled = settleHeldEagerSources(expr, sources, values, options);
-  const { source } = sources[0];
-  if (!listsFilter(expr, source, values[0], settled, options)) return settled;
-  const requested = source.evaluate(operandOptions(options));
-  const list = filterWithRequestedFloats(expr, values[0], requested);
-  return list ? { value: list } : settled;
+  return settleHeldEagerSources(expr, sources, values, options);
 }
 
 /** `resolveHeldEagerSources` on the asynchronous evaluation route: the
@@ -28250,17 +27929,9 @@ async function resolveHeldEagerSourcesAsync(
   const values: Expression[] = [];
   for (const { source } of sources)
     values.push(await heldSourceValueAsync(expr, source, options));
-  const { source } = sources[0];
-  const [settled, lists] = ce.withEvaluationContext(options, () => {
-    const settled = settleHeldEagerSources(expr, sources, values, options);
-    return [settled, listsFilter(expr, source, values[0], settled, options)];
-  });
-  if (!lists) return settled;
-  const requested = await source.evaluateAsync(operandOptions(options));
-  return ce.withEvaluationContext(options, () => {
-    const list = filterWithRequestedFloats(expr, values[0], requested);
-    return list ? { value: list } : settled;
-  });
+  return ce.withEvaluationContext(options, () =>
+    settleHeldEagerSources(expr, sources, values, options)
+  );
 }
 
 /**
@@ -28756,8 +28427,11 @@ function valueOperandOptions(
   parent: BoxedFunction,
   options: Partial<EvaluateOptions> | undefined
 ): Partial<EvaluateOptions> | undefined {
-  const explicit = parent.operator === 'ListFrom' || parent.operator === 'SetFrom' ||
-    parent.operator === 'TupleFrom' || parent.operator === 'DictionaryFrom';
+  const explicit =
+    parent.operator === 'ListFrom' ||
+    parent.operator === 'SetFrom' ||
+    parent.operator === 'TupleFrom' ||
+    parent.operator === 'DictionaryFrom';
   const operand = operandOptions(options);
   if (explicit === (operand?._explicitCollection === true)) return operand;
   return { ...operand, _explicitCollection: explicit };
@@ -28793,33 +28467,33 @@ function exactOperandOptions(
 
 /** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS` is: the
  * positions are a pure function of the declared signature. `null` records
- * "no `integer` parameter", the common answer. */
-const INTEGER_PARAMETER_POSITIONS = new WeakMap<
+ * "no such parameter", the common answer. */
+const EXACT_PARAMETER_POSITIONS = new WeakMap<
   object,
   ((index: number) => boolean) | null
 >();
 
 /**
- * The test "is the parameter at this position declared `integer` (or a
- * subtype) in EVERY arm of the signature of `def`", or `undefined` when no
- * position is. A position past the required and optional parameters reads
+ * The test "is the parameter at this position declared `rational` (or a
+ * subtype, such as `integer`) in EVERY arm of the signature `sig`", or
+ * `undefined` when no position is. A position past the required and optional parameters reads
  * the variadic parameter. A signature with no parameter types (the bare
  * `function` type, an inferred lambda with unknown parameters) has no such
  * position. The position `-1`, which `holdMap()` gives to an operand lifted
- * out of a nested application of an associative operator, is never an
- * integer position.
+ * out of a nested application of an associative operator, is never such a
+ * position.
  *
  * Under `.N()`, the operands at these positions are evaluated exactly
- * (`exactIntegerOperand()`): the handler reads them as integers, and a
+ * (`exactParameterOperand()`): the handler reads them as integers, and a
  * float that was rounded to the working precision does not hold the
- * integer it stands for.
+ * integer it stands for. A float is not a `rational` either:
+ * `FactorInteger(12/35).N()` was a type error.
  */
-function integerParameterPositions(
-  def: BoxedOperatorDefinition
+function exactParameterPositions(
+  sig: Type | undefined
 ): ((index: number) => boolean) | undefined {
-  const sig = def.signature?.type;
   if (sig === undefined || typeof sig === 'string') return undefined;
-  const memo = INTEGER_PARAMETER_POSITIONS.get(sig);
+  const memo = EXACT_PARAMETER_POSITIONS.get(sig);
   if (memo !== undefined) return memo ?? undefined;
   const arms = signatureArms(sig);
   const typeAt = (arm: FunctionSignature, i: number): Type | undefined => {
@@ -28829,12 +28503,14 @@ function integerParameterPositions(
     if (i < required + optional) return arm.optArgs![i - required].type;
     return arm.variadicArg?.type;
   };
-  const isIntegerAt = (i: number): boolean =>
+  const isExactAt = (i: number): boolean =>
     arms !== undefined &&
     arms.length > 0 &&
     arms.every((arm) => {
       const t = typeAt(arm, i);
-      return t !== undefined && isSubtype(elementOfBroadcastable(t), 'integer');
+      return (
+        t !== undefined && isSubtype(elementOfBroadcastable(t), 'rational')
+      );
     });
   // The longest positional list of the arms bounds the positions to test;
   // a variadic parameter extends the last position to every later one.
@@ -28848,7 +28524,7 @@ function integerParameterPositions(
     )
   );
   const positions: boolean[] = [];
-  for (let i = 0; i < width; i++) positions.push(isIntegerAt(i));
+  for (let i = 0; i < width; i++) positions.push(isExactAt(i));
   const variadic =
     arms !== undefined &&
     arms.length > 0 &&
@@ -28862,12 +28538,62 @@ function integerParameterPositions(
             ? positions[index]
             : variadic
     : null;
-  INTEGER_PARAMETER_POSITIONS.set(sig, result);
+  EXACT_PARAMETER_POSITIONS.set(sig, result);
   return result ?? undefined;
 }
 
 /**
- * Under `.N()`, the value of the operand `x` at an `integer`-typed
+ * The positions of the operands of `call`, a call of `def`, that are evaluated
+ * exactly under `.N()`. The arguments of an `Apply` or an `ApplyWhole` (the
+ * element of a map) are at the parameters of the function applied, one position
+ * later.
+ */
+function exactOperandPositions(
+  call: BoxedFunction,
+  def: BoxedOperatorDefinition
+): ((index: number) => boolean) | undefined {
+  if (
+    !isLibraryOperator(call, 'ApplyWhole') &&
+    !isLibraryOperator(call, 'Apply')
+  )
+    return exactParameterPositions(def.signature?.type);
+  const applied = exactParameterPositions(call.ops[0]?.type.type);
+  return applied && ((index) => index > 0 && applied(index - 1));
+}
+
+/**
+ * The positions of the arguments of a call of the function literal that `def`
+ * holds that are evaluated exactly under the numeric request of `options`:
+ * those of the signature that the author declared on the name.
+ */
+function exactArgumentPositions(
+  def: BoxedValueDefinition,
+  options: Partial<EvaluateOptions> | undefined
+): ((index: number) => boolean) | undefined {
+  if (options?.numericApproximation !== true || def.inferredType)
+    return undefined;
+  return exactParameterPositions(def.type?.type);
+}
+
+/**
+ * The positions of the operands of a call of `def` that are evaluated exactly
+ * when they are lifted into every cell of a broadcast, or `undefined` when
+ * there is none: those of `exactParameterPositions()` and, with
+ * `exactExponent`, the exponent of a `Power` (`_evaluatesExponentExactly()`).
+ */
+function exactLiftPositions(
+  def: BoxedOperatorDefinition,
+  options: Partial<EvaluateOptions> | undefined,
+  exactExponent = false
+): ((index: number) => boolean) | undefined {
+  if (options?.numericApproximation !== true) return undefined;
+  const declared = exactParameterPositions(def.signature?.type);
+  if (!exactExponent) return declared;
+  return (index) => index === 1 || declared?.(index) === true;
+}
+
+/**
+ * Under `.N()`, the value of the operand `x` at an `integer` or `rational`
  * parameter. The operand is evaluated ONCE, exactly. When the result is a
  * number literal, or a `List` or `Tuple` literal whose elements are all
  * number literals, it is returned as it is. Otherwise the numeric
@@ -28883,14 +28609,15 @@ function integerParameterPositions(
  * an integer parameter reads each element as an integer. A result that
  * stays symbolic (an unknown, an exact constant the handler cannot read) is
  * approximated numerically, so that an operator with a numeric fallback
- * keeps its answer.
+ * keeps its answer. At a `rational` parameter, the float of `12/35` is not of
+ * the declared type.
  *
  * The numeric approximation is computed from the exact RESULT, not from the
  * written operand: evaluating the operand a second time would repeat its
  * effects (an assignment in a `Block`, a `Print`, a user operator with side
  * effects) and would cost a second evaluation.
  */
-function exactIntegerOperand(
+function exactParameterOperand(
   x: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
@@ -28898,16 +28625,16 @@ function exactIntegerOperand(
     ...(operandOptions(options) ?? {}),
     numericApproximation: false,
   });
-  if (isExactIntegerOperandValue(exact)) return exact;
+  if (isExactParameterValue(exact)) return exact;
   return exact.evaluate({
     ...(operandOptions(options) ?? {}),
     numericApproximation: true,
   });
 }
 
-/** The asynchronous twin of `exactIntegerOperand()`: one exact evaluation,
+/** The asynchronous twin of `exactParameterOperand()`: one exact evaluation,
  * then the numeric approximation of its result when it is not kept. */
-async function exactIntegerOperandAsync(
+async function exactParameterOperandAsync(
   x: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
@@ -28921,7 +28648,7 @@ async function exactIntegerOperandAsync(
     numericApproximation: false,
     _effects: nested._effects,
   });
-  if (isExactIntegerOperandValue(exact)) return exact;
+  if (isExactParameterValue(exact)) return exact;
   return await exact.evaluateAsync({
     ...nested,
     numericApproximation: true,
@@ -28934,7 +28661,7 @@ async function exactIntegerOperandAsync(
  * value. The approximation is computed from the exact value, not from the
  * written operand, so that a call with an effect that gives a value runs
  * once. A call that the exact evaluation leaves unevaluated is tried again
- * by the approximation, as in `exactIntegerOperand()`.
+ * by the approximation, as in `exactParameterOperand()`.
  */
 function exactThenNumericOperand(
   x: Expression,
@@ -28952,7 +28679,7 @@ async function exactThenNumericOperandAsync(
   options: Partial<EvaluateOptions> | undefined
 ): Promise<{ exact: Expression; value: Expression }> {
   // `_effects` is named again for the source-text audit, as in
-  // `exactIntegerOperandAsync()`.
+  // `exactParameterOperandAsync()`.
   const nested = operandOptions(options) ?? {};
   const exact = await x.evaluateAsync({
     ...nested,
@@ -28967,10 +28694,10 @@ async function exactThenNumericOperandAsync(
   return { exact, value };
 }
 
-/** True when `x`, the exact value of an operand at an `integer`-typed
- * parameter, is passed to the handler as it is: a number literal, or a
+/** True when `x`, the exact value of an operand at an `integer` or
+ * `rational` parameter, is passed to the handler as it is: a number literal, or a
  * `List` or `Tuple` literal whose elements are all number literals. */
-function isExactIntegerOperandValue(x: Expression): boolean {
+function isExactParameterValue(x: Expression): boolean {
   if (isNumber(x)) return true;
   return (
     (isFunction(x, 'List') || isFunction(x, 'Tuple')) &&
@@ -29008,7 +28735,10 @@ function materializeLazyResult(
   options: Partial<EvaluateOptions> | undefined,
   elementsMaterialized = false
 ): Expression {
-  if ((options?.materialization ?? false) === false && !capturesEffects(result, options))
+  if (
+    (options?.materialization ?? false) === false &&
+    !capturesEffects(result, options)
+  )
     return result;
   const failure: WalkFailure = {};
   return boundedWhenPreview(result, options, () =>
@@ -29031,8 +28761,12 @@ function materializeLazyResultAsync(
   options: Partial<EvaluateOptions> | undefined,
   elementsMaterialized = false
 ): Promise<Expression> {
-  if ((options?.materialization ?? false) === false &&
-      !result.engine.withEvaluationContext(options, () => capturesEffects(result, options)))
+  if (
+    (options?.materialization ?? false) === false &&
+    !result.engine.withEvaluationContext(options, () =>
+      capturesEffects(result, options)
+    )
+  )
     return Promise.resolve(result);
   const failure: WalkFailure = {};
   return runMaterializationAsync(
@@ -31195,61 +30929,6 @@ function isMembership(expr: Expression): boolean {
 }
 
 /**
- * The operands that `searchExactly()` can read again for the membership test
- * `expr`: the operands as `written`, except for the ones that were `listed` in
- * place of a view of `held`. The elements of a list computed under `.N()` are
- * floats, and two exact numbers can have one float. So when an element is near
- * the searched value, the operands are evaluated again without `.N()`, and the
- * list holds the exact elements. An operand that is not pure is not
- * evaluated again: the approximated operands are then kept. `null` when the
- * exact elements cannot be listed: a match of the floats is not an answer.
- */
-async function rereadMembershipOperands(
-  expr: BoxedFunction,
-  written: ReadonlyArray<Expression>,
-  held: ReadonlyArray<Expression>,
-  listed: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> | undefined
-): Promise<ReadonlyArray<Expression> | null> {
-  const ce = expr.engine;
-  const inContext = <T>(f: () => T): T => ce.withEvaluationContext(options, f);
-  const withWritten = (ops: ReadonlyArray<Expression>) =>
-    ops.map((x, i) => (listed[i] === held[i] ? written[i] : x));
-  if (options?.numericApproximation !== true) return withWritten(listed);
-  const [value, collection] = listed;
-  if (
-    !inContext(
-      () =>
-        isFunction(collection) &&
-        collection.ops.some((x) => isSameValue(x, value) || isNear(x, value))
-    )
-  )
-    return withWritten(listed);
-  if (!inContext(() => written.every((x) => isTransitivelyPure(x))))
-    return listed;
-  const exactOptions = { ...options, numericApproximation: false };
-  const values: Expression[] = [];
-  for (const x of written) values.push(await x.evaluateAsync(exactOptions));
-  const exact = await inContext(() =>
-    listedComparedOperands(expr, values, exactOptions)
-  );
-  return exact === null ? null : withWritten(exact ?? values);
-}
-
-/** Whether the numbers `a` and `b` are too near each other for their floats to
- * tell them apart. */
-function isNear(a: Expression, b: Expression): boolean {
-  if (!isNumber(a) || !isNumber(b)) return false;
-  // The parts are doubles, also at a higher precision.
-  const tolerance =
-    Math.max(nearJumpTolerance(a.engine), 1e-14) *
-    Math.max(1, Math.abs(a.re), Math.abs(a.im));
-  return (
-    Math.abs(a.re - b.re) <= tolerance && Math.abs(a.im - b.im) <= tolerance
-  );
-}
-
-/**
  * The operands `ops` of an operator of `ELEMENT_COMPARERS`, with the awaited
  * elements in place of each view that applies an operator with only an
  * `evaluateAsync` handler (`comparedValueSteps()`). The handler would
@@ -31989,7 +31668,8 @@ function* materializationSteps(
     if (hasConstantTimeCount(expr) && (expr.count ?? 0) > remaining)
       return ce.error('collection-size-limit');
     const walk =
-      (route && BufferedSteps.of(expr, route)) ?? BufferedSteps.synchronous(expr);
+      (route && BufferedSteps.of(expr, route)) ??
+      BufferedSteps.synchronous(expr);
     walk.listing = true;
     const cells: Expression[] = [];
     // A later callback can assign a bind parameter that a previous
@@ -32014,8 +31694,17 @@ function* materializationSteps(
     if (walk.incomplete) return ce.error('incomplete-collection');
     // A map over a dictionary need not produce keys or distinct values.
     // Keep the ordered walk when there is no set or dictionary representation.
-    const rows = listedLiteralElements(ce, cells, options?.numericApproximation === true);
-    const result = materializedCells(expr, def, rows ?? cells, expr.isIndexedCollection === true);
+    const rows = listedLiteralElements(
+      ce,
+      cells,
+      options?.numericApproximation === true
+    );
+    const result = materializedCells(
+      expr,
+      def,
+      rows ?? cells,
+      expr.isIndexedCollection === true
+    );
     return result === expr ? ce._fn('List', cells) : result;
   }
 
@@ -32373,8 +32062,15 @@ function* materializationLoop(
 
 function nestedCellCount(cell: Expression): number {
   if (isDictionary(cell))
-    return cell.values.reduce((n, x) => n + nestedCellCount(x), cell.values.length);
-  if (!isFunction(cell, 'List') && !isFunction(cell, 'Set') && !isFunction(cell, 'Tuple'))
+    return cell.values.reduce(
+      (n, x) => n + nestedCellCount(x),
+      cell.values.length
+    );
+  if (
+    !isFunction(cell, 'List') &&
+    !isFunction(cell, 'Set') &&
+    !isFunction(cell, 'Tuple')
+  )
     return 0;
   return cell.ops.reduce((n, x) => n + nestedCellCount(x), cell.nops);
 }

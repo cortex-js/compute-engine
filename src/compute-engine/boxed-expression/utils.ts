@@ -3403,6 +3403,42 @@ function canonicalValidOperandsOfInvalidTree(expr: Expression): Expression {
 }
 
 /**
+ * The numeric approximation of `result`, the value of a handler that rewrites
+ * its operand exactly (`Expand`, `Simplify`), when `options` ask for one, and
+ * `result` otherwise. A result that is the call itself, left unevaluated, is not
+ * evaluated again.
+ */
+export function numericResult(
+  result: Expression | undefined,
+  options: Pick<EvaluateHandlerOptions, 'numericApproximation' | 'expression'>
+): Expression | undefined {
+  return needsNumericResult(result, options) ? result.N() : result;
+}
+
+/** Whether `numericResult()` approximates `result`. */
+export function needsNumericResult(
+  result: Expression | undefined,
+  options: Pick<EvaluateHandlerOptions, 'numericApproximation' | 'expression'>
+): result is Expression {
+  return (
+    result !== undefined &&
+    options.numericApproximation === true &&
+    !(isFunction(result) && result.operator === options.expression?.operator)
+  );
+}
+
+/** The handler `evaluate`, with its value approximated under a numeric request
+ * (`numericResult()`). */
+export function withNumericResult(
+  evaluate: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptions
+  ) => Expression | undefined
+): typeof evaluate {
+  return (ops, options) => numericResult(evaluate(ops, options), options);
+}
+
+/**
  * The refusal of an absent operand of an expression transformer (`Expand`,
  * `Factor`, `Together`, …), or `undefined` when the operand is present.
  *
