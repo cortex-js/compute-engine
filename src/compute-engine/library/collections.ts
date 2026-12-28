@@ -444,6 +444,7 @@ import {
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
   collectionKindUnknown,
+  collectionOfOneWalk,
   hasConstantTimeCount,
   hasLazyEffect,
   holdsAsyncOnlyOperator,
@@ -5642,7 +5643,7 @@ export function eagerSourceElements(xs: Expression): Expression[] | undefined {
  * A source whose count is read by a walk that the element memo may not
  * keep (`impureCountIsReadByWalk()`, a `Filter` whose predicate changes a
  * variable) is listed by one walk, whatever its length, within
- * `maxCollectionSize` elements: a read of its count and then a walk applied
+ * `effectWalkLimit()` elements: a read of its count and then a walk applied
  * the predicate twice for each element.
  *
  * A larger source with a count is also read when it is a chain of
@@ -5666,14 +5667,14 @@ function eagerElementsOf(xs: Expression): Expression[] | undefined {
   // keep (`impureCountIsReadByWalk()`) is listed by one walk: a read of its
   // count and then a walk applied its callback twice for each element
   // (`insert(filter(1..3, keep), 1, 9)` called `keep` 6 times). The list is
-  // kept whatever its length, within `maxCollectionSize` elements: a view
+  // kept whatever its length, within `effectWalkLimit()` elements: a view
   // left lazy over such a source walks it again when it is read, and a loop
   // that writes it at each turn (`L = replaceAt(L, k, v)`) would wrap one
   // more view at each turn.
   if (impureCountIsReadByWalk(xs)) {
     if (xs.isFiniteCollection !== true || xs.isEnumerableCollection !== true)
       return undefined;
-    return listedByOneWalk(xs);
+    return listedByOneWalk(xs, Infinity, effectWalkLimit(xs.engine));
   }
   const size = xs.count;
   if (size === undefined) return listFiniteUncountedCollection(xs);
@@ -5687,6 +5688,25 @@ function eagerElementsOf(xs: Expression): Expression[] | undefined {
     elementsOfWritesOverList(xs, chain.source) ??
     (Array.from(xs.each()) as Expression[])
   );
+}
+
+/**
+ * The answer of `Insert`, `DeleteAt` or `ReplaceAt` (`operator`) over `xs`,
+ * whose elements `all` were listed, when the operands `rest` select no
+ * position: `undefined`, so that the call stays as it is. When `xs` has an
+ * effect that a second walk repeats, the answer is the same call over the
+ * elements: `deleteAt(filter(1..3, k => t(k) > 9), 1)` stored the elements of
+ * a second walk, which the condition accepted because `t` counts its calls.
+ */
+function callOverElements(
+  ce: ComputeEngine,
+  operator: string,
+  xs: Expression,
+  all: ReadonlyArray<Expression>,
+  rest: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (!impureCountIsReadByWalk(xs)) return undefined;
+  return libraryFn(ce, operator, [libraryFn(ce, 'List', all), ...rest]);
 }
 
 /**
@@ -13737,7 +13757,7 @@ function pointListElementAt(
  * read by one walk when it has an effect (`operandOfOneWalk()`). A collection
  * whose elements are numbers, strings or booleans has no points, so the accessor
  * reads the element at `position`, and the walk ends there. The points of a set
- * are read by one walk too.
+ * and the entries of a dictionary are read by one walk too.
  */
 function pointAccessorSource(
   xs: Expression,
@@ -13749,16 +13769,10 @@ function pointAccessorSource(
     (isSubtype(element, 'number') ||
       isSubtype(element, 'string') ||
       isSubtype(element, 'boolean'));
-  if (
-    xs.isIndexedCollection !== true &&
-    impureCountIsReadByWalk(xs) &&
-    xs.type.matches('set<any>') &&
-    isWalkableFiniteCollection(xs)
-  ) {
-    const elements = listedByOneWalk(xs, Infinity, effectWalkLimit(xs.engine));
-    return elements && xs.engine.function('Set', elements);
-  }
-  return operandOfOneWalk(xs, holdsNoPoint ? position : undefined);
+  if (!impureCountIsReadByWalk(xs)) return xs;
+  return holdsNoPoint && xs.isIndexedCollection === true
+    ? operandOfOneWalk(xs, position)
+    : collectionOfOneWalk(xs);
 }
 
 // Evaluate a point-component accessor, broadcasting the coordinate over a list
@@ -19987,10 +20001,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
       elementMemo: true,
+      // The emptiness of a source with an effect is not read: that read walks
+      // the source, and the walk of the elements would then walk it again.
       count: (expr) =>
-        isFunction(expr) && expr.op1.isEmptyCollection === true ? 0 : undefined,
+        isFunction(expr) &&
+        !impureCountIsReadByWalk(expr.op1) &&
+        expr.op1.isEmptyCollection === true
+          ? 0
+          : undefined,
       isEmpty: (expr) =>
-        isFunction(expr) && expr.op1.isEmptyCollection === true
+        isFunction(expr) &&
+        !impureCountIsReadByWalk(expr.op1) &&
+        expr.op1.isEmptyCollection === true
           ? true
           : undefined,
       // A finite source is NECESSARY but not SUFFICIENT: the flattened stream
@@ -23634,16 +23656,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const all = eagerElementsOf(xs);
       if (all === undefined) return undefined;
       const index = toInteger(idx);
-      if (index === null || index === 0) return undefined;
+      const declined = () =>
+        callOverElements(ce, 'Insert', xs, all, [idx, value]);
+      if (index === null || index === 0) return declined();
       const n = all.length;
       // Convert the 1-based `index` (negative counts from the end, with -1
       // appending) to a 0-based gap position in 0..n.
       let gap: number;
       if (index > 0) {
-        if (index > n + 1) return undefined;
+        if (index > n + 1) return declined();
         gap = index - 1;
       } else {
-        if (index < -(n + 1)) return undefined;
+        if (index < -(n + 1)) return declined();
         gap = n + 1 + index;
       }
       return listAfterWrite(
@@ -23823,18 +23847,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const all = eagerElementsOf(xs);
       if (all === undefined) return undefined;
       const index = toInteger(idx);
-      if (index === null) return undefined;
       const n = all.length;
       // Convert the 1-based `index` (negative counts from the end) to a 0-based
       // position in 0..n-1.
-      let i0: number;
-      if (index > 0) {
-        if (index > n) return undefined;
-        i0 = index - 1;
-      } else if (index < 0) {
-        if (index < -n) return undefined;
-        i0 = n + index;
-      } else return undefined;
+      const position = positionOfIndex(index, n);
+      if (position === undefined)
+        return callOverElements(ce, 'DeleteAt', xs, all, [idx]);
+      const i0 = position - 1;
       return listAfterWrite(
         ce,
         xs,
@@ -26873,7 +26892,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         elements,
       })),
     collection: {
-      view: { reads: 'position' },
+      view: { reads: 'from-count' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       // Cycling a non-empty collection is infinite; cycling an empty one is
@@ -26888,8 +26907,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (!isFunction(expr)) return undefined;
         return expr.op1.isEmptyCollection;
       },
+      // Not read by a walk with an effect: the walk of the elements would then
+      // call the condition of a `Filter` again.
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
+        if (impureCountIsReadByWalk(expr.op1)) return undefined;
         return expr.op1.isEmptyCollection;
       },
       contains: (expr, target) => {
@@ -28019,6 +28041,7 @@ function evaluateReplaceAtPath(
   // the row and then the write each walked it again
   // (`replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` called `keep` 5
   // times).
+  const source = xs;
   let n = impureCountIsReadByWalk(xs) ? undefined : xs.count;
   if (n === undefined) {
     const all = eagerElementsOf(xs);
@@ -28026,15 +28049,19 @@ function evaluateReplaceAtPath(
     xs = ce.function('List', listedStoredValues(ce, all, numericApproximation));
     n = all.length;
   }
+  const declined = () =>
+    source === xs || !isFunction(xs)
+      ? undefined
+      : callOverElements(ce, 'ReplaceAt', source, xs.ops, ops.slice(1));
   const g = positionOfIndex(toInteger(ops[1]), n);
-  if (g === undefined) return undefined;
+  if (g === undefined) return declined();
   const element = xs.at(g);
-  if (element === undefined || element.type.isUnknown) return undefined;
+  if (element === undefined || element.type.isUnknown) return declined();
   const stored = ce
     .function('ReplaceAt', [element, ...ops.slice(2)])
     .evaluate({ numericApproximation });
   if (!stored.isValid) return stored;
-  if (isInertReplaceAt(stored)) return undefined;
+  if (isInertReplaceAt(stored)) return declined();
   return ce
     .function('ReplaceAt', [xs, ops[1], stored])
     .evaluate({ numericApproximation });
@@ -35039,7 +35066,10 @@ function* chunkByWalk(
     const size = xs.count;
     if (size === undefined || size > MAX_SIZE_EAGER_COLLECTION)
       return undefined;
-  }
+  } else if ((listingCountUpperBound(xs) ?? 0) > ce.maxCollectionSize)
+    // The walk below could stop at its bound, and the walk of the view would
+    // then call the callbacks of the source again.
+    return undefined;
   const f = overWrittenElements(applicable(fn), written);
   if (!f) return undefined;
 
@@ -35162,11 +35192,14 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // callback that applies an operator with only an `evaluateAsync` handler
   // (a `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would
   // apply that callback synchronously. A run of such a source is limited to
-  // `ce.maxCollectionSize` elements.
+  // `ce.maxCollectionSize` elements. The count of a source with an effect
+  // (`impureCountIsReadByWalk()`) is not read either: the walk of the elements
+  // would call the condition of a `Filter` again.
   const runLimit =
     route !== undefined && facetsApplyAsyncOnlyOperator(expr.op1)
       ? ce.maxCollectionSize
-      : typeof expr.op1.count === 'bigint' ||
+      : (!impureCountIsReadByWalk(expr.op1) &&
+            typeof expr.op1.count === 'bigint') ||
           (ce._boundsWalk && expr.op1.isFiniteCollection !== true)
         ? ce.maxCollectionSize
         : Infinity;
@@ -36499,7 +36532,9 @@ function* windowAtSteps(
  * ends before that gives the count: `TakeWhile(Permutations(Range(1, 25)),
  * x ↦ False)` has the count 0. A `limit` stops the walk after that many
  * elements too (the walk of a `TakeWhile` over an infinite source). Over any
- * other source the walk goes to its end, as before.
+ * other source the walk goes to its end, as before. The count of a source with
+ * an effect (`impureCountIsReadByWalk()`) is not read: it would call the
+ * condition of a `Filter` once more for each element.
  *
  * The count is not known either when the walk misses elements (see
  * `MeasuredWalk`): the iterator of `ChunkBy` stops at a run that is too long
@@ -36511,7 +36546,9 @@ function countByWalk(
   limit?: number
 ): number | undefined {
   limit ??=
-    typeof source.count === 'bigint' ? expr.engine.maxCollectionSize : Infinity;
+    !impureCountIsReadByWalk(source) && typeof source.count === 'bigint'
+      ? expr.engine.maxCollectionSize
+      : Infinity;
   const walk = new MeasuredWalk(() => expr.each(), limit);
   let n = 0;
   try {
@@ -37924,17 +37961,10 @@ function* replaceAtSteps(
     const joined = writesOverRangeAsJoin(xs);
     return joined && ce.function('ReplaceAt', [joined, idx, value]);
   }
-  const index = toInteger(idx);
-  if (index === null) return undefined;
-  const n = all.length;
-  let i0: number;
-  if (index > 0) {
-    if (index > n) return undefined;
-    i0 = index - 1;
-  } else if (index < 0) {
-    if (index < -n) return undefined;
-    i0 = n + index;
-  } else return undefined;
+  const position = positionOfIndex(toInteger(idx), all.length);
+  if (position === undefined)
+    return callOverElements(ce, 'ReplaceAt', xs, all, [idx, value]);
+  const i0 = position - 1;
   const out = [...all];
   out[i0] = value;
   return listAfterWrite(ce, xs, out, i0, numericApproximation);

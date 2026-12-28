@@ -5,6 +5,11 @@ import { BoxedType } from '../../common/type/boxed-type.js';
 import { kleeneAnd, kleeneNot, kleeneOr } from '../../common/kleene.js';
 import { parseType } from '../../common/type/parse.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
+import { collectionOfOneWalk } from '../boxed-expression/listed-element.js';
+import {
+  incompleteWalkCount,
+  takeBackIncompleteWalks,
+} from '../boxed-expression/incomplete-walks.js';
 import {
   cannotHoldAList,
   isEmptyType,
@@ -25,6 +30,7 @@ import { flatten } from '../boxed-expression/flatten.js';
 import { exactArithmeticRange } from './range-closed-form.js';
 import {
   isCharacter,
+  isExpression,
   isFunction,
   isNumber,
   isString,
@@ -1477,7 +1483,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
     description:
       'Test whether the first collection is not a strict subset of the second.',
     evaluate: ([lhs, rhs], { engine: ce }) => {
-      const result = subset(lhs, rhs);
+      const result = subsetChain([lhs, rhs], true);
       if (result === true) return ce.False;
       if (result === false) return ce.True;
       return undefined;
@@ -1561,7 +1567,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
     description:
       'Test whether the first collection is not a strict superset of the second.',
     evaluate: ([lhs, rhs], { engine: ce }) => {
-      const result = subset(rhs, lhs); // reversed
+      const result = subsetChain([lhs, rhs], true, true);
       if (result === true) return ce.False;
       if (result === false) return ce.True;
       return undefined;
@@ -1579,7 +1585,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
       'Test whether the first collection is not a superset (possibly equal) of the second.',
     evaluate: ([lhs, rhs], { engine: ce }) => {
       // Not strict: the negation of "superset, possibly equal".
-      const result = subset(rhs, lhs, false); // reversed
+      const result = subsetChain([lhs, rhs], false, true);
       if (result === true) return ce.False;
       if (result === false) return ce.True;
       return undefined;
@@ -2231,6 +2237,15 @@ function subsetChain(
   reversed = false
 ): boolean | undefined {
   if (ops.length < 2) return undefined;
+  // An operand with an effect is read by one walk. When its walk misses an
+  // element, the operand is tested as it is: a membership can be decided
+  // without that element.
+  ops = ops.map((op) => {
+    const walks = incompleteWalkCount();
+    const listed = collectionOfOneWalk(op);
+    if (listed === undefined) takeBackIncompleteWalks(walks);
+    return listed ?? op;
+  });
   const pairs: (boolean | undefined)[] = [];
   for (let i = 0; i + 1 < ops.length; i++) {
     const [lhs, rhs] = reversed ? [ops[i + 1], ops[i]] : [ops[i], ops[i + 1]];
@@ -2240,36 +2255,45 @@ function subsetChain(
 }
 
 /**
- * The error of the first failed cell (an element that is, or holds, an
- * `Error`) of a collection operand of a set operation, or `undefined`. The
- * elements of the result of `Union`, `Intersection`, `SetMinus` and
- * `SymmetricDifference` depend on whether a failed cell is the same as
- * another element, which depends on its value: `Union({1, <error>}, {2})`
- * is the error, as `Unique([1, <error>])` is. `'incomplete'` when the walk
- * of an operand stopped before its end (`firstFailedElementError()`): the
- * operation then stays unevaluated.
+ * The operands `ops` of a set operation, each one that has an effect read by
+ * one walk (`collectionOfOneWalk()`): the operation reads the elements, the
+ * count and the emptiness of an operand and tests memberships in it, and each
+ * of these reads would call the condition of a `Filter` again.
+ *
+ * The answer is the error of the first failed cell (an element that is, or
+ * holds, an `Error`) when an operand has one. The elements of the result of
+ * `Union`, `Intersection`, `SetMinus` and `SymmetricDifference` depend on
+ * whether a failed cell is the same as another element, which depends on its
+ * value: `Union({1, <error>}, {2})` is the error, as `Unique([1, <error>])` is.
+ *
+ * The answer is `undefined` when the walk of an operand stopped before its end:
+ * the operation then stays unevaluated.
  */
-function failedOperandError(
+function readOperands(
   ops: ReadonlyArray<Expression>
-): Expression | 'incomplete' | undefined {
+): ReadonlyArray<Expression> | Expression | undefined {
   // An operand whose walk stopped early does not hide a definite error in a
-  // later operand: the order of the operands does not change the answer.
+  // later operand.
   let incomplete = false;
+  const result: Expression[] = [];
   for (const op of ops) {
-    const failed = firstFailedElementError(op);
-    if (failed === 'incomplete') incomplete = true;
-    else if (failed !== undefined) return failed;
+    const listed = collectionOfOneWalk(op);
+    // An operand that is not listed can hold a definite error too.
+    const failed = firstFailedElementError(listed ?? op);
+    if (failed !== undefined && failed !== 'incomplete') return failed;
+    if (listed === undefined || failed === 'incomplete') incomplete = true;
+    else result.push(listed);
   }
-  return incomplete ? 'incomplete' : undefined;
+  return incomplete ? undefined : result;
 }
 
 function union(
   ops: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine }
 ): Expression | undefined {
-  const failed = failedOperandError(ops);
-  if (failed === 'incomplete') return undefined;
-  if (failed !== undefined) return failed;
+  const read = readOperands(ops);
+  if (read === undefined || isExpression(read)) return read;
+  ops = read;
   // ops should be collections. Keep set-/collection-VALUED operands as sets —
   // including inert set-valued shells whose `isCollection` is false because
   // they carry no collection handler (e.g. `Interior(D)`, a Fungrim
@@ -2390,9 +2414,9 @@ function intersection(
   ops: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine }
 ): Expression | undefined {
-  const failed = failedOperandError(ops);
-  if (failed === 'incomplete') return undefined;
-  if (failed !== undefined) return failed;
+  const read = readOperands(ops);
+  if (read === undefined || isExpression(read)) return read;
+  ops = read;
   // Stay symbolic unless every operand is a collection and one operand is
   // finite and enumerable (see below). Folding unknown symbols or tolerated
   // label operands (`H \cap K`, `AC \cap BD`) to literal elements produced
@@ -2969,9 +2993,9 @@ function setMinus(
   ops: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine }
 ): Expression | undefined {
-  const failed = failedOperandError(ops);
-  if (failed === 'incomplete') return undefined;
-  if (failed !== undefined) return failed;
+  const read = readOperands(ops);
+  if (read === undefined || isExpression(read)) return read;
+  ops = read;
   // Compute the difference only when the source collection is finite and
   // enumerable; otherwise stay symbolic — the `contains`/iterator handlers
   // provide the semantics for infinite sets (e.g. SetMinus(ComplexNumbers, {0})).
@@ -3037,9 +3061,9 @@ function symmetricDifference(
   ops: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine }
 ): Expression | undefined {
-  const failed = failedOperandError(ops);
-  if (failed === 'incomplete') return undefined;
-  if (failed !== undefined) return failed;
+  const read = readOperands(ops);
+  if (read === undefined || isExpression(read)) return read;
+  ops = read;
   const [a, b] = ops;
   if (!a || !b) return undefined;
   if (!isWalkableFiniteCollection(a) || !isWalkableFiniteCollection(b))

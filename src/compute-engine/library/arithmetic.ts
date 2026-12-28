@@ -63,6 +63,8 @@ import {
 import { boxStoreElement } from '../boxed-expression/machine-number.js';
 import { isViewOverHeldEagerSource } from '../boxed-expression/boxed-function.js';
 import {
+  collectionOfOneWalk,
+  hasLazyEffect,
   isLiteralWithSequenceElement,
   listedBroadcastOperands,
 } from '../boxed-expression/listed-element.js';
@@ -609,6 +611,7 @@ import {
   isShapedNumericType,
   resolveShapedTypeAlias,
   unionHasGenuineScalarBranch,
+  impureCountIsReadByWalk,
   isWalkableFiniteCollection,
   operandOfOneWalk,
   listedFlatMapView,
@@ -645,6 +648,7 @@ import {
   MeasuredWalk,
   failedWalkErrorSince,
   incompleteWalkCount,
+  takeBackIncompleteWalks,
 } from '../boxed-expression/incomplete-walks.js';
 import { registerBigOpClosedForm } from '../symbolic/big-op-closed-form.js';
 
@@ -15033,13 +15037,28 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // The branches are built by `Subtract` and `Add`, not by `x.add()`:
       // the operators keep an exact value (`-1 \pm \sqrt{5}` is
       // `[-1 - √5, -1 + √5]`) and map over a list operand.
-      evaluate: ([x, y], { engine, numericApproximation }) =>
-        engine.function('List', [
+      evaluate: (ops, { engine, numericApproximation }) => {
+        // Both branches read a collection operand: one with an effect is
+        // listed first, so that they read the same elements.
+        // An element that a `Filter` cannot decide is left out, as in one
+        // branch alone, so the value is kept.
+        const walks = incompleteWalkCount();
+        // Two operands with an effect are read in step, as in `Add`, unless a
+        // walk gives their count.
+        const isOnlyEffect = ops.filter(hasLazyEffect).length === 1;
+        const [x, y] = listedBroadcastOperands(ops).map((op) =>
+          isOnlyEffect || impureCountIsReadByWalk(op)
+            ? (collectionOfOneWalk(op) ?? op)
+            : op
+        );
+        takeBackIncompleteWalks(walks);
+        return engine.function('List', [
           engine
             .function('Subtract', [x, y])
             .evaluate({ numericApproximation }),
           engine.function('Add', [x, y]).evaluate({ numericApproximation }),
-        ]),
+        ]);
+      },
     },
 
     Power: {

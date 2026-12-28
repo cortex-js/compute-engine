@@ -1261,9 +1261,11 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
         isFinite: (expr) => {
           if (!isFunction(expr)) return undefined;
           const base = permutationBase(expr);
+          const f = base.isFiniteCollection;
+          if (f === true) return true;
+          // Read last: a walk gives the count of a `Filter`.
           const k = expr.ops[1] ? toIntegerOperand(expr.ops[1]) : base.count;
           if (k === 0) return true;
-          const f = base.isFiniteCollection;
           return f === false ? undefined : f;
         },
         iterator: permutationsIterator,

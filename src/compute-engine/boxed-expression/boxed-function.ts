@@ -234,6 +234,7 @@ import {
   mayBeSetComprehension,
   producesKeyed,
   producesSet,
+  listingCountUpperBound,
 } from './listed-element.js';
 import {
   isHostFunctionDefinition,
@@ -323,6 +324,7 @@ import {
   isAbsenceOnlyType,
   staticShapeOfType,
   countWalkEvaluatesElements,
+  effectWalkLimit,
   impureCountIsReadByWalk,
   listedByOneWalk,
   viewFacts,
@@ -27200,8 +27202,7 @@ function isDisplayPreviewOf(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   return (
-    isDisplayMaterialization(options?.materialization) &&
-    expr.isLazyCollection
+    isDisplayMaterialization(options?.materialization) && expr.isLazyCollection
   );
 }
 
@@ -29188,9 +29189,9 @@ function countBound(x: Expression): number | undefined {
     return bound === undefined ? Math.abs(n) : Math.min(Math.abs(n), bound);
   }
   if (viewFacts(x)?.atMostSource) return countBound(x.op1);
-  if (op === 'Map') {
+  if (op === 'Map' || op === 'Zip') {
     const bounds = x.ops
-      .slice(1)
+      .slice(op === 'Map' ? 1 : 0)
       .map(countBound)
       .filter((b): b is number => b !== undefined);
     return bounds.length === 0 ? undefined : Math.min(...bounds);
@@ -31693,6 +31694,76 @@ function viewOverFilteredInput(
   });
 }
 
+/** Whether `expr` is a view whose own walk reads its source more than once. */
+function rereadsItsSource(expr: BoxedFunction): boolean {
+  return (
+    (expr.operator === 'Permutations' ||
+      expr.operator === 'Combinations' ||
+      expr.operator === 'Differences' ||
+      expr.operator === 'Scan') &&
+    isLibraryOperator(expr)
+  );
+}
+
+/** For a view that reads its source more than once (`rereadsItsSource()`): the
+ * same view over the list of that source, when the source is finite and its
+ * count is read by a walk with an effect. The answer is `null` when the source
+ * cannot be listed: the view must then stay lazy, and `undefined` when it is
+ * not such a source. */
+function viewOverRereadSource(
+  expr: BoxedFunction
+): Expression | null | undefined {
+  if (!rereadsItsSource(expr)) return undefined;
+  const source = expr.op1;
+  if (
+    !impureCountIsReadByWalk(source) ||
+    source.isFiniteCollection !== true ||
+    source.isEnumerableCollection !== true
+  )
+    return undefined;
+  let listed: Expression;
+  if (source.type.matches('string')) {
+    // `Permutations("ab")` is `["ab", "ba"]`, not the permutations of a list.
+    listed = source.evaluate();
+    if (!isString(listed)) return null;
+  } else {
+    const elements = listedByOneWalk(
+      source,
+      Infinity,
+      effectWalkLimit(expr.engine)
+    );
+    if (elements === undefined) return null;
+    listed = libraryFn(expr.engine, 'List', elements);
+  }
+  return expr._withSameBinding([listed, ...expr.ops.slice(1)]);
+}
+
+/** Whether a materialization reads the count, the emptiness and the elements of
+ * `expr` from one walk: each of these reads would call a callback with an effect
+ * again. A preview (`option` is not `true`) reads the whole view only when it is
+ * known to fit. */
+function isMaterializedByOneWalk(
+  expr: BoxedFunction,
+  option: EvaluateOptions['materialization'] | undefined
+): boolean {
+  if (!option || expr.type.matches('string')) return false;
+  // The count of a `Zip` is the count of its shortest list. The walk is
+  // synchronous, so no list of the `Zip` can need an asynchronous one.
+  const hasEffect =
+    impureCountIsReadByWalk(expr) ||
+    (isLibraryOperator(expr, 'Zip') &&
+      !walksAsynchronously(expr) &&
+      expr.ops.some(impureCountIsReadByWalk));
+  return (
+    hasEffect &&
+    expr.isFiniteCollection === true &&
+    expr.isEnumerableCollection === true &&
+    (option === true ||
+      (listingCountUpperBound(expr) ?? Infinity) <=
+        expr.engine.maxCollectionSize)
+  );
+}
+
 /** The steps of `materialize()`: see `MaterializationSteps`. */
 function* materializationSteps(
   expr: BoxedFunction,
@@ -31717,17 +31788,19 @@ function* materializationSteps(
   if (listedView instanceof BoxedFunction)
     return yield* materializationSteps(listedView, def, options, route);
 
+  // The same for a view that reads its source more than once.
+  const rereadView = options?.materialization
+    ? viewOverRereadSource(expr)
+    : undefined;
+  if (rereadView === null) return expr;
+  if (rereadView instanceof BoxedFunction)
+    return yield* materializationSteps(rereadView, def, options, route);
+
   // A count that walks an impure filter would repeat its effects. Read the
   // whole view once when the count already runs every callback of the walk
   // or the view fits without a count.
   let preflight = false;
-  if (
-    options?.materialization === true &&
-    !expr.type.matches('string') &&
-    impureCountIsReadByWalk(expr) &&
-    expr.isFiniteCollection === true &&
-    expr.isEnumerableCollection === true
-  ) {
+  if (isMaterializedByOneWalk(expr, options?.materialization)) {
     preflight = countWalkEvaluatesElements(expr);
     if (!preflight) {
       const listed = viewOverFilteredInput(expr);
@@ -31897,7 +31970,8 @@ function* materializationLoop(
   const full = option === true && isFinite === true;
   const materialization: number | readonly [number, number] = full
     ? expr.engine.maxCollectionSize
-    : typeof option === 'boolean' || (option === PRINT_MATERIALIZATION && !isIndexed)
+    : typeof option === 'boolean' ||
+        (option === PRINT_MATERIALIZATION && !isIndexed)
       ? DISPLAY_MATERIALIZATION
       : option;
 
@@ -31910,9 +31984,11 @@ function* materializationLoop(
     if (
       count !== undefined &&
       count > expr.engine.maxCollectionSize &&
-      !(option === PRINT_MATERIALIZATION &&
+      !(
+        option === PRINT_MATERIALIZATION &&
         expr.engine.maxCollectionSize >= PRINT_MATERIALIZATION[0] &&
-        expr.isPure)
+        expr.isPure
+      )
     )
       return expr;
   }
@@ -32032,10 +32108,10 @@ function* materializationLoop(
           // position awaits its callback (`atSteps`). A view whose count was
           // walked has every element in the buffered walk.
           const x =
-            route === undefined
-              ? expr.at(i)
-              : facets === 'async'
-                ? (yield* walk.at(i - 1)).value
+            facets !== 'direct'
+              ? (yield* walk.at(i - 1)).value
+              : route === undefined
+                ? expr.at(i)
                 : yield* atSteps(expr, i, route);
           if (!x) break;
           xs.push(yield x);

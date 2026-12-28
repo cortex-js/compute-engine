@@ -593,6 +593,7 @@ import {
   lazyBroadcastMapIfNeeded,
   zipBroadcast,
   countBeforeListing,
+  operandOfOneWalk,
   isWalkableFiniteCollection,
   isWalkableWhenCounted,
   effectWalkLimit,
@@ -1158,7 +1159,11 @@ function delimitedOperands(
  * collection keeps its quotes (`["a", zz]`). */
 function valueText(x: Expression, printing = false): string {
   if (isString(x) || isCharacter(x)) return x.string;
-  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true }, printing);
+  return textualForm(
+    x,
+    { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true },
+    printing
+  );
 }
 
 /**
@@ -1597,10 +1602,9 @@ function ruleStageCall(
   input: Expression,
   provider: Expression
 ): Expression {
-  const target =
-    isFunction(input, 'Pipe')
-      ? libraryFunction<Expression>(ce, 'Evaluate', [input])
-      : replacementTarget(input);
+  const target = isFunction(input, 'Pipe')
+    ? libraryFunction<Expression>(ce, 'Evaluate', [input])
+    : replacementTarget(input);
   return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
@@ -13515,7 +13519,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const opened = x.engine.withEvaluationContext(opts, () =>
           openPolynomial(operand)
         );
-        const value = opened === operand ? operand : await opened.evaluateAsync(opts);
+        const value =
+          opened === operand ? operand : await opened.evaluateAsync(opts);
         if (numericApproximation !== true) return value;
         // The approximation runs in the precision window of the request, for
         // the digits of `N(Evaluate(Pi), 30)`.
@@ -16602,8 +16607,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // `StringFrom(128287, "default")` is still `"128287"`. A format
         // operand that is not a string also keeps the printed form.
         // (User decision of 2026-09-22.)
-        if (format === undefined && isUnicodeScalarSource(value))
-          fmt = 'unicode-scalars';
+        if (format === undefined) {
+          // The test reads the elements, and the conversion reads them again.
+          const walks = incompleteWalkCount();
+          const source = operandOfOneWalk(value);
+          if (source === undefined) takeBackIncompleteWalks(walks);
+          else value = source;
+          if (isUnicodeScalarSource(value)) fmt = 'unicode-scalars';
+        }
 
         if (fmt === 'default') {
           // A TYPE VALUE converts to its canonical text — the inverse of
@@ -17626,7 +17637,9 @@ function inexactResult(
     return lazyInexactElements(
       ce,
       source?.isLazyCollection && source.isIndexedCollection ? source : value,
-      smallCount(value),
+      // A count that a walk with an effect reads is not read here: the
+      // elements are then given by one walk, not by position.
+      impureCountIsReadByWalk(value) ? undefined : smallCount(value),
       digits
     );
   return value;

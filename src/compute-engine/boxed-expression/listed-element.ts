@@ -14,12 +14,15 @@ import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 import { mapToValues, recordPendingValues } from './pending-values.js';
 import {
   collectionSourceOperands,
+  effectWalkLimit,
   impureCountIsReadByWalk,
   isBroadcastableCollection,
   isWalkedInOrder,
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
   isWalkableFiniteCollection,
+  listedByOneWalk,
+  operandOfOneWalk,
   setProducesSetHook,
 } from '../collection-utils.js';
 import {
@@ -989,6 +992,36 @@ export function completelyListedOperand(x: Expression): Expression | undefined {
   const walks = incompleteWalkCount();
   const listed = listedRereadOperand(x, false);
   return incompleteWalkCount() === walks ? listed : undefined;
+}
+
+/**
+ * The operand `xs` of an operator that reads its elements, its count or a
+ * membership in it more than once, and that accepts a list, a set or a
+ * dictionary: the literal of its elements, read by one walk, when `xs` has an
+ * effect, and `xs` itself otherwise. The answer is `undefined` when the walk
+ * does not give every element (see `completelyListedOperand()` and
+ * `operandOfOneWalk()`).
+ */
+export function collectionOfOneWalk(xs: Expression): Expression | undefined {
+  const listed = completelyListedOperand(xs);
+  if (listed !== xs) return listed;
+  // A `Filter` of a source with more than `maxCollectionSize` elements is not
+  // listed above, also when it keeps a few elements: the walk decides.
+  if (
+    xs.isIndexedCollection !== true &&
+    impureCountIsReadByWalk(xs) &&
+    isWalkableFiniteCollection(xs)
+  ) {
+    const kind = producesSet(xs)
+      ? 'Set'
+      : producesKeyed(xs)
+        ? 'Dictionary'
+        : undefined;
+    if (kind === undefined) return xs;
+    const elements = listedByOneWalk(xs, Infinity, effectWalkLimit(xs.engine));
+    return elements && xs.engine.function(kind, elements);
+  }
+  return operandOfOneWalk(xs);
 }
 
 /**

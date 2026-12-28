@@ -411,9 +411,22 @@
   with a value, `first`, `second`, `third`, `last`, `PointX`, `PointY`,
   `PointZ`, `norm`, `dot`, `distance`, `shape`, `rank`, `reshape`, the matrix
   functions, `contains`, `in`, `random`, `randomShuffle` and `randomSample`, and
-  to a `takeWhile`, a `dropWhile` or a view of one of them. Not fixed: `N` of
-  the `filter` itself, `flatMap`, `permutations` and the set operators such as
-  `intersection` (CE-5365). Write `listFrom(…)` around the `filter` there.
+  to a `takeWhile`, a `dropWhile` or a view of one of them.
+
+- **`flatMap`, `permutations`, `N` and the set operators of a filtered list
+  whose condition changes a variable use only the elements that the condition
+  accepts** (CE-5365). With a function `t` that adds 1 to a counter and gives
+  the counter, and `F` for `filter(1..3, k => t(k) > 1)`,
+  `flatMap(F, k => [k, k])` was `[1, 1, 2, 2, 3, 3]` and is now `[2, 2, 3, 3]`,
+  `N(F)` was `[1, 2]` and is now `[2, 3]`, and `union(F, [9])` had the element 1.
+  The same applies to `permutations`, `cycle`, `intersection`, `SetMinus`,
+  `SymmetricDifference`, the subset and superset relations, `PlusMinus`,
+  `StringFrom`, `PointX` and `PointY` of a filtered dictionary, and `chunkBy` of
+  a list with more than `maxCollectionSize` elements. `insert`, `deleteAt` and
+  `replaceAt` at a position that the filtered list does not have now stay
+  unevaluated over the elements of the list: `deleteAt(F, 7)` is
+  `DeleteAt([2, 3], 7)`. The `materialization` option of `evaluate()` reads such
+  a list once too, for a preview and for the elements of a `zip`.
 
 - **Arithmetic, a function such as `abs` or a comparison on a `map` over the
   call of a function that changes a variable calls that function once**

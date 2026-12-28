@@ -675,7 +675,8 @@ let kept = filter(1..3, k => bump(k) > 1) + 1
 
 A function that needs the length and the elements of such a list, such as `sort`,
 `unique`, `groupBy`, `last` or `norm`, reads both from one computation of the
-elements:
+elements. So do `flatMap`, `permutations`, `N` and the set operators, such as
+`union`:
 
 ```epsil
 let c = 0

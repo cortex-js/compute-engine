@@ -1040,6 +1040,8 @@ describe('A list whose elements change a variable', () => {
     tick + 'let r = sort(filter(1..3, k => t(k) > 1))\n(r, n)',
     tick + 'let r = unique(filter(1..3, k => t(k) > 1))\n(r, n)',
     tick + 'let r = tally(filter(1..3, k => t(k) > 1))\n(r, n)',
+    // So does `flatMap` over a filter (CE-5365).
+    tick + 'let r = flatMap(filter(1..3, k => t(k) > 1), k => [k, k])\n(r, n)',
     // Nothing else reads or changes the variable before the elements exist.
     tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
     tick + '[t(9), map(t, [1, 2])]',
