@@ -95,6 +95,7 @@ import {
   broadcastElementTypeOf,
   rangeElementsAsLists,
   isTupleOrTupleUnionShapedType,
+  typeIsLinearAlgebraCollection,
 } from '../collection-utils.js';
 
 /**
@@ -298,7 +299,7 @@ export function isBroadcastCollectionTypeOf(t: Type): boolean {
   return dimensionlessIndexedElement(t) !== undefined;
 }
 
-/** `isFixedShapeCollection` on a type: a `list` with a dimension list. A
+/** Is `t` a fixed shape: a `list` with a dimension list. A
  * tensor of unknown rank (`dimensions` is `null`) has no fixed shape, and
  * broadcasts like an abstract collection. */
 export function isFixedShapeCollectionTypeOf(t: Type): boolean {
@@ -403,24 +404,6 @@ function withCellType(
   )
     return shapedOrPlainListType(cell, r.dimensions);
   return { ...r, elements: cell };
-}
-
-/** `isLinearAlgebraCollection` on a type. */
-export function isLinearAlgebraCollectionTypeOf(t: Type): boolean {
-  const r = resolveTypeAlias(t);
-  if (
-    r === 'list' ||
-    r === 'collection' ||
-    r === 'indexed_collection' ||
-    r === 'range'
-  )
-    return true;
-  return (
-    typeof r !== 'string' &&
-    (r.kind === 'list' ||
-      r.kind === 'collection' ||
-      r.kind === 'indexed_collection')
-  );
 }
 
 /** `isPossiblyCollectionTyped` on a view: a `broadcastable<T>`-typed operand
@@ -3052,8 +3035,7 @@ function liftType(input: BroadcastLiftInput): Type | undefined {
   const typeLevelWholeCompareSkip =
     def.broadcastExemptions.includes('whole-collection-compare') &&
     views.filter(
-      (v) =>
-        v.isCollection || v.tuple || isLinearAlgebraCollectionTypeOf(v.type)
+      (v) => v.isCollection || v.tuple || typeIsLinearAlgebraCollection(v.type)
     ).length >= 2;
   if (typeLevelWholeCompareSkip) return undefined;
 

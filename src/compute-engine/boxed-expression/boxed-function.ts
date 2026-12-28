@@ -2,11 +2,7 @@ import { isSolverHead, preserveConstruction } from './quotation.js';
 import { readingNames } from './computed-name.js';
 import { isLiteralUnitOperand, pendingFormula } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
-import {
-  readsRecordedParameter,
-  rereadSourceOf,
-  typeWithFacts,
-} from './constraint-subject.js';
+import { exactSourceOf, typeWithFacts } from './constraint-subject.js';
 import {
   exactOperandSource,
   exactOperandUnderN,
@@ -699,7 +695,6 @@ import {
   callableApplication,
   capturedValueMismatchNow,
   exactArgumentSources,
-  recordsWrittenArguments,
   boundInCaller,
   freeNamesForSubs,
   sameNamesIn,
@@ -11452,7 +11447,7 @@ export class BoxedFunction
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
       if (numericApproximation) tail = withExactSelections(this, tail);
-      if (record?.isNeeded)
+      if (record !== undefined)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
       const written = (handlerExpression as BoxedFunction | undefined) ?? this;
@@ -11788,7 +11783,13 @@ export class BoxedFunction
     const numericApproximation = options?.numericApproximation ?? false;
     const liftError = this._liftedOperandError(bops);
     if (liftError !== undefined) return { result: liftError, evaluate: false };
-    if (comparesWithNothing(def, bops))
+    // The values can show that `==` compares two whole lists where the operands
+    // as written do not: `X + 1 == Y`, with `X` a parameter with no type.
+    if (
+      comparesWithNothing(def, bops) ||
+      (def.broadcastExemptions.includes('whole-collection-compare') &&
+        skipBroadcastForVectorOps(def, false, bops))
+    )
       return { result: this._withSameBinding(bops), evaluate: true };
     // A comparison lists an operand with an effect, as its handler does for two
     // collections. The cells are read by position, and each such read of a
@@ -11849,13 +11850,10 @@ export class BoxedFunction
     // `Map(Sin, [H]).N()` reads `H` numerically. A jump operator keeps
     // the exact elements: its handler reads the exact value of an
     // exact operand near the jump (`Floor(Map(x ↦ x, [(25! − 1)/24!]))`
-    // is `[24]`, where the float of the element is 25), also for a list
-    // that is an argument of a user function
-    // (`exactJumpParameterOperands()`).
-    const cellOps = !numericApproximation
-      ? bops
-      : JUMP_BROADCAST_OPERATORS.has(this.operator)
-        ? exactJumpParameterOperands(this, bops)
+    // is `[24]`, where the float of the element is 25).
+    const cellOps =
+      !numericApproximation || JUMP_BROADCAST_OPERATORS.has(this.operator)
+        ? bops
         : bops.map(
             (op) =>
               (op.isLazyCollection &&
@@ -13423,7 +13421,7 @@ export class BoxedFunction
         },
         options
       );
-      if (record?.isNeeded)
+      if (record !== undefined)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
       const written = (handlerExpression as BoxedFunction | undefined) ?? this;
@@ -14669,8 +14667,7 @@ function exactJumpBroadcastOperands(
     if (original === undefined || original === x) return x;
     const sameShape = (y: Expression) =>
       isFunction(y) && y.operator === x.operator && y.nops === x.nops;
-    // The elements of a list as written are evaluated in their cells. Those of
-    // a parameter are evaluated once for the call (`exactOperandUnderN()`).
+    // The elements of a list as written are evaluated in their cells.
     if (!isSymbol(ops[i]) && sameShape(original)) {
       changed = true;
       return original;
@@ -14685,45 +14682,6 @@ function exactJumpBroadcastOperands(
     return exact;
   });
   return changed ? withExactScalarOperands(result, ops) : undefined;
-}
-
-/**
- * Under `.N()`, the operands `bops` of a broadcast of a jump operator, before
- * their evaluation, with the exact elements of each collection operand that
- * reads a parameter of a user function bound to the float of its argument.
- *
- * The elements of such an operand are floats, and the handler of a cell has no
- * exact operand to read: with `f := p ↦ Block(…, Floor(p))`,
- * `f([(25! − 1)/24!]).N()` was `[25]`, where the floor is 24. The argument that
- * the call recorded is read as `exactJumpBroadcastOperands()` and
- * `exactJumpLazyBroadcastOperands()` read an operand as written: near a jump,
- * and for a lazy broadcast always.
- */
-function exactJumpParameterOperands(
-  expr: Expression,
-  bops: ReadonlyArray<Expression>
-): ReadonlyArray<Expression> {
-  if (!isFunction(expr) || expr.nops !== bops.length) return bops;
-  let reads = false;
-  const values = bops.map((x, i) => {
-    // An operand lifted into every cell is not an operand as written.
-    if (x !== expr.ops[i] || !readsRecordedParameter(x)) return x;
-    reads = true;
-    if (isSymbol(x)) return x.value ?? x;
-    const n = x.count;
-    // The elements are examined for a jump: the operand is approximated.
-    return n !== undefined &&
-      n <= MAX_SIZE_EAGER_COLLECTION &&
-      isTransitivelyPure(x)
-      ? x.N()
-      : x;
-  });
-  if (!reads) return bops;
-  return (
-    exactJumpLazyBroadcastOperands(expr, values, true) ??
-    exactJumpBroadcastOperands(expr, values, true) ??
-    bops
-  );
 }
 
 /**
@@ -14786,7 +14744,7 @@ function withExactScalarOperands(
     const original = originals[i];
     if (!isNumber(x) || original === undefined) return x;
     if (isNumber(original)) return original.isExact ? original : x;
-    const source = readsSame(i) ? rereadSourceOf(original) : undefined;
+    const source = readsSame(i) ? exactSourceOf(original) : undefined;
     if (source === undefined || hasInexactNumberLiteral(source)) return x;
     const exact = source.evaluate();
     return isNumber(exact) && exact.isExact ? exact : x;
@@ -15297,7 +15255,7 @@ function squareMatrixPower(
       evaluate: false,
     };
   }
-  // The written exponent decides, not its value: see `isSquareMatrixPower`.
+  // The written exponent decides, not its value: see `integerExponentOf`.
   if (!isMatrixPowerExponent(written ?? exponent, exponent))
     return elementWise();
   if (shape === 'square')
@@ -15374,6 +15332,14 @@ function evaluatesExponentExactly(
  * not a literal and whose type is `integer`, `false` for any other number
  * literal (a float, even `2.0`, and a non-integer), and `undefined` for an
  * expression whose type is not `integer`, which only its value decides.
+ *
+ * A float exponent is never a matrix power, as it is never a polynomial degree:
+ * `[[1, 2], [3, 4]]^{2.0}` is `[[1, 4], [9, 16]]`, the square of each entry, and
+ * `M^2` is the matrix power `[[7, 10], [15, 22]]` (user decision).
+ *
+ * The rule reads the exponent as written, so that `evaluate()`, `.N()` and
+ * compiled code give the same power: `M^{Floor(5/2)}`, and `M^n` with
+ * `n: integer`, are matrix powers, also when `.N()` makes their value a float.
  */
 function integerExponentOf(exponent: Expression): boolean | undefined {
   if (isNumber(exponent)) return isExactIntegerLiteral(exponent);
@@ -15406,66 +15372,10 @@ function matrixShapeOf(
 /**
  * Whether `x` is a number literal with an exact integer value. A float with
  * an integer value (`2.0`) is not one: a float exponent of a matrix is an
- * element-wise power (`isSquareMatrixPower`).
+ * element-wise power (`integerExponentOf`).
  */
 function isExactIntegerLiteral(x: Expression): boolean {
   return isNumber(x) && x.isExact && x.isInteger === true;
-}
-
-/**
- * Whether `Power(base, exponent)` is the matrix power `MatrixPower(base,
- * exponent)` or the element-wise power, decided from the type of the base
- * and from the exponent. The evaluation of a `Power` (`squareMatrixPower()`)
- * and the compilation of a `Power` (`compilation/ir/`) both use this
- * function, so that compiled
- * code computes the same power as `evaluate()`.
- *
- * - `true`: a matrix power. The base type is a matrix (its entries are
- *   numbers) of rank 2 with two known extents that are equal, and the
- *   exponent is an integer: an EXACT integer number literal, or an
- *   expression that is not a literal and whose type is an integer.
- * - `false`: an element-wise power. The base type is not a matrix (a vector,
- *   a ragged list, a list of entries that are not numbers, a scalar, or the
- *   empty type `never`), or it is a matrix with two known extents that are
- *   not equal, or the exponent is a number literal that is not an exact
- *   integer.
- * - `undefined`: the type does not tell. The base type is a matrix with an
- *   extent that is not known, or the exponent is not a literal and its type
- *   is not an integer. Only the value at run time can decide.
- *
- * A float exponent is never a matrix power, even when its value is an
- * integer, as a float exponent is never a polynomial degree: a float is not
- * an integer. So `[[1, 2], [3, 4]]^{2.0}` is `[[1, 4], [9, 16]]`, the square
- * of each entry, as `M^{2.5}` is the power of each entry, and `M^2` is the
- * matrix power `[[7, 10], [15, 22]]` (user decision). Canonicalization
- * applies the same rule (`canonicalPower()` in `arithmetic-power.ts`).
- *
- * The rule reads the exponent as WRITTEN, never its value, so that every
- * route gives the same power (`integerExponentOf`):
- * - an exact integer literal is a matrix power;
- * - any other number literal, a float such as `2.0` included, is an
- *   element-wise power;
- * - an expression that is not a literal and whose type is `integer` is a
- *   matrix power, whatever value it evaluates to: `M^{n + 1.0}` with
- *   `n: integer`, `M^{Floor(5/2)}`, and `M^n` with `n` holding `2.0` are
- *   matrix powers under `evaluate()`, under `.N()` (which makes their value
- *   a float) and in compiled code;
- * - for an expression whose type is not `integer`, this function answers
- *   `undefined` and compilation declines. The evaluation then decides from
- *   the exact value of the exponent: under `.N()` the exponent is evaluated
- *   exactly, once, and that value is approximated afterwards, so that
- *   `evaluate()` and `.N()` agree and a side effect of the exponent runs
- *   once (`isMatrixPowerExponent`, `evaluatesExponentExactly`).
- */
-export function isSquareMatrixPower(
-  baseType: BoxedType,
-  exponent: Expression
-): boolean | undefined {
-  const shape = matrixShapeOf(baseType);
-  if (shape === 'none' || shape === 'non-square') return false;
-  const integer = integerExponentOf(exponent);
-  if (integer === false) return false;
-  return shape === 'square' && integer === true ? true : undefined;
 }
 
 /**
@@ -22488,18 +22398,13 @@ function applyFunctionLiteralWith(
     if (nonconforming !== undefined) return nonconforming;
     const undecided = undecidedCall(ops);
     if (undecided !== undefined) return undecided;
-    // Under `.N()`, the written operands are recorded behind the
-    // activations (`exactArgumentSources`), so that a jump in the body
-    // (`Floor(x)`) reads the exact value of `x` where the float is near the
-    // jump, as `Floor(y)` does for a global `y`: `f((25! − 1)/24!).N()` for
+    // Under `.N()`, the call gets the written operands
+    // (`exactArgumentSources`), so that a jump in the body (`Floor(x)`) reads
+    // the exact value of `x`, as `Floor(y)` does for a global `y`: `f((25! − 1)/24!).N()` for
     // `f := x ↦ Floor(x)` was 25 where `Floor((25! − 1)/24!).N()` is 24.
-    // The arguments themselves stay the approximations: nothing is
-    // evaluated twice, and the exact evaluation is paid only by a re-read.
-    // A recursive call in a body that runs exactly records them too
-    // (`recordsWrittenArguments`).
     const exactSources =
       ops.length === written.length &&
-      recordsWrittenArguments(expr.engine, options?.numericApproximation)
+      options?.numericApproximation === true
         ? exactArgumentSources(expr.engine, written)
         : undefined;
     // An argument that is a finite lazy collection with an effect is
@@ -22847,15 +22752,6 @@ export function isUnresolvedMappableOperand(x: Expression): boolean {
     isUnresolvedCollectionOperand(x) &&
     couldMatch(x.type.type, INDEXED_COLLECTION_SHAPE_TYPE)
   );
-}
-
-/** Is `t` a declared parameter type that makes a tuple argument map over its
- * components: a number type (`real`, `integer`, `number`, ...) or `boolean`,
- * other than the empty types. A `string` is not one: a string is a
- * collection of characters, not a scalar. */
-export function isDeclaredScalarType(t: Type | undefined): boolean {
-  if (t === undefined || t === 'never' || t === 'nothing') return false;
-  return isSubtype(t, 'number') || isSubtype(t, 'boolean');
 }
 
 /**

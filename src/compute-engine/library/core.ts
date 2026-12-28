@@ -173,8 +173,7 @@ import {
   captureAtCreation,
   callFrameBroadcastLengths,
   exactArgumentSources,
-  exactSourceOfComputed,
-  recordsWrittenArguments,
+  roundedWhenLarge,
   isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
   noteShieldedResult,
@@ -203,7 +202,10 @@ import {
   markValueFreeScope,
   scopeActivationTemplate,
 } from '../boxed-expression/ambient-chain.js';
-import { setExactValueSource } from '../boxed-expression/exact-argument-source.js';
+import {
+  isNumericFrame,
+  suspendNumericFrame,
+} from '../boxed-expression/numeric-frame.js';
 import {
   isDeclaredLocal,
   markAssignedLocal,
@@ -2729,25 +2731,21 @@ function applyApplicationOptions(
   expression: Expression | undefined,
   numericApproximation: boolean | undefined
 ): ApplyOptions {
-  // Under `.N()`, the written arguments (the operands of `expression`) are
-  // recorded behind the activations (`exactArgumentSources`), as a call of a
-  // named function records them (`applyFunctionLiteralWith`,
-  // `boxed-function.ts`), so that a jump in the body reads the exact value of
+  // Under `.N()`, the application gets the written arguments (the operands of
+  // `expression`, `exactArgumentSources`), as a call of a named function does
+  // (`applyFunctionLiteralWith`, `boxed-function.ts`), so that a jump in the body reads the exact value of
   // its operand: `Apply(x ↦ Floor(x), (25! − 1)/24!).N()` was 25, for 24.
   const exactSources =
     expression !== undefined &&
     isFunction(expression) &&
     expression.nops === ops.length &&
-    recordsWrittenArguments(engine, numericApproximation)
+    numericApproximation === true
       ? exactArgumentSources(engine, expression.ops.slice(1))
       : undefined;
   // The breadcrumb of a surplus argument names this `Apply`, whose first
   // argument is its second operand (`ApplyOptions.arityFrame`). Under `.N()`
   // the body runs with the numeric request, as the body of a named function
-  // does (`applyFunctionLiteralWith`): a jump in it then reads the recorded
-  // argument. Applied exactly, the body read the approximation bound to the
-  // parameter, and the numeric pass over the result in
-  // `applyAfterApplication` could not undo that.
+  // does (`applyFunctionLiteralWith`).
   return {
     arityFrame: { operator: 'Apply', firstArgumentIndex: 2 },
     exactSources,
@@ -3521,13 +3519,9 @@ function pipeApplicationStep(
   // `f(Nothing)`.
   //
   // Under `.N()` the application gets the numeric request, as `f(x)`
-  // does under `.N()`, and the written topic is recorded behind the
-  // activation of a function literal (`exactArgumentSources`), as
+  // does under `.N()`, and the written topic (`exactArgumentSources`), as
   // `Apply` does: a function that jumps (`Floor`, a comparison) then
-  // reads an exact topic exactly. Applied exactly, `x |> Floor` in the
-  // body of a user function read the float bound to the parameter `x`,
-  // and the numeric pass over the result (`pipeAfterApplication`) could
-  // not undo that.
+  // reads an exact topic exactly.
   return {
     kind: 'apply',
     callee,
@@ -6348,6 +6342,8 @@ function assignedValue(
     }
   }
   if (isComputedFromVariable) targets.computed = value;
+  // A loop under `.N()` does not make an exact number larger at each step.
+  if (isNumericFrame(ce.context.lexicalScope)) value = roundedWhenLarge(value);
   return snapshotRunVariables(
     ce,
     listedAssignedValue(ce, value, targets),
@@ -13488,13 +13484,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // only its value is approximated: `N(Evaluate(Floor(3x)))` rounds no
       // operand of `Floor`.
       evaluate: ([x], options) => {
-        const exact = options.numericApproximation
-          ? { ...options, numericApproximation: false }
-          : options;
-        const value = x.evaluate(exact);
-        const opened = openPolynomial(value);
-        const result = opened === value ? value : opened.evaluate(exact);
-        return options.numericApproximation ? result.N() : result;
+        // The numeric frame stays suspended while the opened polynomial is
+        // evaluated: that evaluation is exact too.
+        const exact = { ...options, numericApproximation: false };
+        const resume = suspendNumericFrame(options.engine.context.lexicalScope);
+        let value: Expression;
+        try {
+          const operand = x.evaluate(exact);
+          const opened = openPolynomial(operand);
+          value = opened === operand ? operand : opened.evaluate(exact);
+        } finally {
+          resume();
+        }
+        return options.numericApproximation === true ? value.N() : value;
       },
       // The asynchronous twin: the operand is evaluated with `evaluateAsync`,
       // so that a long operand yields to the event loop and honours the abort
@@ -13502,6 +13504,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       evaluateAsync: async (
         [x],
         {
+          engine,
           numericApproximation,
           signal,
           effects,
@@ -13515,12 +13518,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         };
-        const operand = await x.evaluateAsync(opts);
-        const opened = x.engine.withEvaluationContext(opts, () =>
-          openPolynomial(operand)
-        );
-        const value =
-          opened === operand ? operand : await opened.evaluateAsync(opts);
+        const stack = _contextStack ?? engine._evalContextStack;
+        const resume = suspendNumericFrame(stack.at(-1)?.lexicalScope);
+        let value: Expression;
+        try {
+          const operand = await x.evaluateAsync(opts);
+          const opened = engine.withEvaluationContext(opts, () =>
+            openPolynomial(operand)
+          );
+          value =
+            opened === operand ? operand : await opened.evaluateAsync(opts);
+        } finally {
+          resume();
+        }
         if (numericApproximation !== true) return value;
         // The approximation runs in the precision window of the request, for
         // the digits of `N(Evaluate(Pi), 30)`.
@@ -20415,8 +20425,6 @@ function* assignSteps(
     if (failed !== undefined) return failed;
   }
   val = listCollectionsBeforeAssignment(ce, symbolName, val);
-  // Read before the write: `x := x − 10` computes from the entry of `x`.
-  const exactSource = assignedExactSource(ce, symbolName, op2, val);
   // A violated definition-annotation contract (an explicit effect
   // annotation the body's inferred effects do not fit) is not installed
   // and surfaces as an `incompatible-type` error VALUE — the same shape
@@ -20453,14 +20461,6 @@ function* assignSteps(
       }
       ce._setSymbolValue(symbolName, val);
     } else ce.assign(symbolName, val);
-    // Recorded only when the activation holds the written value, as for
-    // `Declare`: the entry stands for the value it is bound to.
-    if (exactSource !== undefined && exactSource.def.value === val)
-      setExactValueSource(
-        exactSource.def,
-        ce.context.lexicalScope,
-        exactSource.source
-      );
   } catch (e) {
     if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
     if (isTypeCompatibilityError(e)) return refusedValueError(ce, e, val);
@@ -20470,38 +20470,6 @@ function* assignSteps(
     throw e;
   }
   return val;
-}
-
-/**
- * The exact expression behind the float `val` that an assignment writes to
- * the parameter or local `name` of a running user function, with the
- * definition of `name`, or `undefined`.
- *
- * A jump near its point re-reads the exact source that the activation
- * records for a parameter or a local (`exact-argument-source.ts`). An
- * assignment replaces the value, and the entry of the old value no longer
- * stands for it. When the written expression `value` computes from
- * recorded entries (`exactSourceOfComputed`), its exact source is recorded
- * for the new value: with `x := x − 10` in the body, `Floor(x)` near the
- * jump reads the argument minus 10, not the float of it. Read before the
- * write, which changes the entry of `x`.
- */
-function assignedExactSource(
-  ce: ComputeEngine,
-  name: string,
-  value: Expression,
-  val: Expression
-): { def: BoxedValueDefinition; source: Expression } | undefined {
-  if (!isNumber(val) || val.isExact) return undefined;
-  const def = ce.lookupDefinition(name);
-  if (
-    def === undefined ||
-    !isValueDef(def) ||
-    activationRecordOf(def.value, ce.context.lexicalScope) === undefined
-  )
-    return undefined;
-  const source = exactSourceOfComputed(ce, value);
-  return source === undefined ? undefined : { def: def.value, source };
 }
 
 /**
@@ -21197,8 +21165,6 @@ function* declareValueSteps(
   // narrowed character IS the declared value, so it replaces the
   // evaluation of the operand rather than being applied after it.
   let value: Expression | undefined;
-  // Read while the binding of a previous run is hidden, as the value is.
-  let valueExactSource: Expression | undefined;
   try {
     // A lazy collection that reads a variable is stored as the list
     // of its elements (`assignedValue`).
@@ -21210,13 +21176,6 @@ function* declareValueSteps(
             code: valueSource,
           })
         : undefined);
-    if (
-      value !== undefined &&
-      isNumber(value) &&
-      !value.isExact &&
-      isSymbol(ops[0])
-    )
-      valueExactSource = exactSourceOfComputed(ce, valueSource!);
   } finally {
     for (const [symbolName, def] of hiddenStatementBindings) {
       currentScopeBindings.set(symbolName, def);
@@ -21749,14 +21708,6 @@ function* declareValueSteps(
     if (isTypeCompatibilityError(e))
       return refusedValueError(ce, e, value, ops[0]);
     throw e;
-  }
-  // The exact source of a float initial value computed from recorded
-  // entries, for a local of a running user function, as `Assign` records
-  // it (`assignedExactSource`): `y := x` stands for the argument of `x`.
-  if (valueExactSource !== undefined) {
-    const def = ce.lookupDefinition(symbolName);
-    if (def !== undefined && isValueDef(def) && def.value.value === value)
-      setExactValueSource(def.value, ce.context.lexicalScope, valueExactSource);
   }
   didDeclare?.();
   return hasValue ? value : ce.Nothing;

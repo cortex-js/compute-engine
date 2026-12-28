@@ -1983,7 +1983,7 @@ export function canEnumerateOperand(
  * provable declines only. Their evaluate handlers require a finite, walkable
  * source — so a source that is definitively unwalkable or infinite decides
  * `false` — but success ALSO depends on work that is not cheaply decidable
- * (`sortedIndices`, the element walk), so per the `canEnumerate` contract
+ * (`sortedIndicesWalk`, the element walk), so per the `canEnumerate` contract
  * this never answers `true`; the `undefined` tier resolves by evaluating,
  * exactly as before adoption.
  */
@@ -3352,7 +3352,7 @@ export function typeCouldBeNestedNumericTupleCollection(
 }
 
 /**
- * True when `expr`'s TYPE is a matrix/vector/list-style collection (a `list`,
+ * True when `type` is a matrix/vector/list-style collection (a `list`,
  * `collection`, or `indexed_collection` kind) — i.e. the kind of collection
  * that participates in linear-algebra arithmetic (`Add`/`Multiply`). Numeric
  * tuples (points/vectors typed `tuple<…>`) are deliberately EXCLUDED: they are
@@ -3362,16 +3362,6 @@ export function typeCouldBeNestedNumericTupleCollection(
  * declared-matrix (or -vector, -list) operand carries the collection type
  * instead of collapsing to a numeric type. Type-based, so it covers literal
  * collections AND symbols declared with a collection type (e.g. `X: matrix`).
- */
-export function isLinearAlgebraCollection(expr: Expression): boolean {
-  return typeIsLinearAlgebraCollection(expr.type.type);
-}
-
-/**
- * The type-level test behind `isLinearAlgebraCollection`, for a caller that
- * holds a TYPE rather than an expression — the invisible-operator gate reads
- * an operand's type with its absence marker stripped (`missing | list<…>`
- * scales as `list<…>` does).
  */
 export function typeIsLinearAlgebraCollection(type: Readonly<Type>): boolean {
   // See `typeCouldBeNumericCollection` on why a transparent alias is unfolded
@@ -3393,35 +3383,6 @@ export function typeIsLinearAlgebraCollection(type: Readonly<Type>): boolean {
       t.kind === 'collection' ||
       t.kind === 'indexed_collection')
   );
-}
-
-/**
- * True when `expr`'s TYPE is a **fixed-shape (dimensioned)** list — a
- * `vector<n>`, `matrix`, or higher-rank tensor: a `list`-kind type carrying
- * `dimensions`. These are the un-evaluated linear-algebra intermediates (e.g.
- * `10^4·[1,2,3]` typed `vector<3>`) that broadcast to a `List` at evaluation,
- * but whose static type is not a plain dimensionless `list<E>` — so they are
- * NOT caught by `isBroadcastCollectionType` (which excludes fixed shapes) and
- * need their own trigger in the broadcast-typing arm.
- *
- * Deliberately NARROWER than `isLinearAlgebraCollection`: it does NOT match the
- * generic `collection`/`indexed_collection` kinds (nor a bare `list`). A
- * generic `collection<E>` operand may be a non-indexed `set` at runtime, which
- * the evaluator's broadcast paths (all `isFiniteIndexedCollection`-gated) never
- * broadcast — so admitting it here would type a `list<E>` the value path never
- * produces.
- */
-export function isFixedShapeCollection(expr: Expression): boolean {
-  // A transparent alias of a fixed shape IS that shape (see
-  // `typeCouldBeNumericCollection`): a symbol declared with an alias of
-  // `vector<2>` broadcasts exactly like one declared `vector<2>`, so the
-  // trigger must see the shape, not the reference node.
-  //
-  // A tensor of unknown rank (`tensor<U>`, whose `dimensions` is `null`)
-  // has no fixed shape: it broadcasts like an abstract collection, through
-  // `isBroadcastCollectionType`, and never reaches a tensor handler.
-  const t = resolveTypeAlias(expr.type.type);
-  return typeof t !== 'string' && t.kind === 'list' && !!t.dimensions;
 }
 
 /**

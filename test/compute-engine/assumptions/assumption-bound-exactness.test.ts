@@ -1402,6 +1402,7 @@ describe('N() and a difference smaller than the digits that are kept (CE-4174)',
       return ce.box(['h', T, other]).N().operator;
     };
     expect(both("'unused'")).toBe('Less');
+    expect(both('x')).toBe('Less');
     // An exact number with more than 1000 digits
     const near1 = engine('x+z<1');
     near1.assign(

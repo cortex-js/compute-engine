@@ -661,8 +661,8 @@ History: from 2026-09-02 (compiled) and 2026-09-03 (interpreter) to
 2026-10-20, a NaN operand of any of these relations, `≠` included, made the
 branch take no arm — see the 2026-09-02 entry in §7. From 2026-10-20 to
 2026-10-23 `≠` kept that rule. Implementation: `evaluateCondition`
-(`library/control-structures.ts`, which now flags only the `Missing` of an
-undecided whole-collection comparison), and `hasEmptyOperand` and `holds`
+(`library/control-structures.ts`), which gives the value of the condition as
+anywhere else, with `Missing` read as `False`, and `hasEmptyOperand` and `holds`
 (`interval/comparison.ts`). Pinned in
 `test/compute-engine/condition-nan-undecided.test.ts`.
 
@@ -828,10 +828,9 @@ which is sound but not the `'false'` of the interpreter; a `singular` result
 does not record the cell, so the comparison cannot tell a point cell from a
 wider one.
 
-Implementation: `nonRealKind()`, `undecidedOrderedRelation()`,
-`trueOrderedRelation()` and `unorderedChainPair()`
-(`library/relational-operator.ts`), called by `decideLess`,
-`decideLessEqual`, `decideEqual` and the adjacent-pair deciders of a chain
+Implementation: `nonRealKind()`, `undecidedOrderedRelation()` and
+`unorderedChainPair()` (`library/relational-operator.ts`), called by
+`decideOrdered`, `decideEqual` and the adjacent-pair deciders of a chain
 (`CHAIN_PAIR_IS_FALSE`). The conditions built over a real part:
 `guardRealPart()` (`library/integrate.ts`) and the logarithm roots in
 `boxed-expression/solve.ts`. Pinned in

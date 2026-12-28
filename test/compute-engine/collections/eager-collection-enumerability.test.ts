@@ -288,7 +288,7 @@ describe('predicate: canEnumerate answers the facet without evaluating', () => {
   });
 
   // Finite-source consumers: provable declines only — `true` would promise
-  // `sortedIndices`/`tally` success, which is not cheaply decidable.
+  // `sortedIndicesWalk`/`tally` success, which is not cheaply decidable.
   it.each(['Sort', 'Ordering', 'Unique', 'Tally'])(
     '%s: false over a valueless source, undefined over a ground one',
     (op) => {

@@ -201,7 +201,7 @@ describe('BROADCAST ARM 1 — a handler that owns its collection typing is not r
   // `sigResult` and peels one rank off before re-shaping, which turned an
   // honest `matrix<E^(2x2)>` into the mixed-encoding
   // `matrix<vector<E^2>^(2x2)>`. The pre-existing `deferToHandler` gate only
-  // dropped the `isFixedShapeCollection` disjunct — enough for a matrix-TYPED
+  // dropped the `isFixedShapeCollectionTypeOf` disjunct — enough for a matrix-TYPED
   // SYMBOL (`-M → matrix`), but a matrix LITERAL still entered
   // `broadcastingOps` through `isFiniteIndexedCollection` and got re-wrapped.
   // Rank 1 round-tripped by luck, which is why this only ever showed at

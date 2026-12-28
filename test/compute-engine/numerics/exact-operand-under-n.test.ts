@@ -1,6 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
-import { hasRecordedArgument } from '../../../src/compute-engine/boxed-expression/recorded-calls';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
 // Under `N()`, an operation that needs an exact operand evaluates the operand
@@ -79,17 +78,7 @@ const MATRIX_OPERATIONS: [string, Operation, MathJsonExpression][] = [
   ['Inverse', (p) => ['Inverse', p], SINGULAR],
   ['LinearSolve', (p) => ['LinearSolve', p, ['List', 1, 2]], SINGULAR],
   ['MatrixPower, singular', (p) => ['MatrixPower', p, -1], SINGULAR],
-  [
-    'Inverse of a matrix that rounds to a singular one',
-    (p) => ['Inverse', p],
-    NEARLY_SINGULAR,
-  ],
   ['PseudoInverse', (p) => ['PseudoInverse', p], SINGULAR],
-  [
-    'PseudoInverse of a matrix that rounds to a singular one',
-    (p) => ['PseudoInverse', p],
-    NEARLY_SINGULAR,
-  ],
   ['MatrixPower', (p) => ['MatrixPower', p, R(1, 2)], WITH_ROOT],
   [
     'MatrixExp',
@@ -133,6 +122,11 @@ const MATRIX_OPERATIONS: [string, Operation, MathJsonExpression][] = [
   ],
 ];
 
+const ROUNDED_IN_A_FUNCTION: [string, Operation, MathJsonExpression][] = [
+  ['Inverse', (p) => ['Inverse', p], NEARLY_SINGULAR],
+  ['PseudoInverse', (p) => ['PseudoInverse', p], NEARLY_SINGULAR],
+];
+
 /** `N()` of the operation on its operand written directly, held by a
  * variable, and passed to a function with a body of one or two statements. */
 function values(op: Operation, operand: MathJsonExpression) {
@@ -164,6 +158,49 @@ function values(op: Operation, operand: MathJsonExpression) {
 }
 
 describe('the result does not depend on how the operand is passed', () => {
+  // The value of a user function is a float when it is an argument, and a
+  // matrix that no numeric method inverts is rounded with the value of the
+  // function. `Evaluate` computes exactly, and rounds the result only.
+  test.each(ROUNDED_IN_A_FUNCTION)(
+    'N(Evaluate(x)) of a call: %s',
+    async (name, op, operand) => {
+      const expected = '[[1e+30,-1e+30],[-1e+30,1e+30]]';
+      const { direct, variable } = values(op, operand);
+      // `N()` alone finds no inverse, and gives no wrong one.
+      expect(direct).toBe(`${name}([[1,1],[1,1]])`);
+      expect(variable).toBe(direct);
+      const ce = new ComputeEngine();
+      ce.assign(
+        'f',
+        ce.box(['Function', ['Block', ['Declare', 'q'], op('p')], 'p'])
+      );
+      const call = ce.box(['N', ['Evaluate', ['f', operand]]]);
+      expect(call.evaluate().toString()).toBe(expected);
+      expect((await call.evaluateAsync()).toString()).toBe(expected);
+    }
+  );
+
+  test('N() of a nested call can round the inner value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.box(['Function', ['Divide', 'x', 2], 'x']));
+    ce.assign('f', ce.box(['Function', ['Floor', ['Multiply', 3, 'x']], 'x']));
+    const call: MathJsonExpression = ['f', ['g', R(2, 3)]];
+    expect(
+      ce
+        .box(['N', ['Evaluate', call]])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    // The value of `N()` alone is not promised, but it is a number: 0 or 1.
+    const rounded = new ComputeEngine();
+    rounded.assign('g', rounded.box(['Function', ['Divide', 'x', 2], 'x']));
+    rounded.assign(
+      'f',
+      rounded.box(['Function', ['Floor', ['Multiply', 3, 'x']], 'x'])
+    );
+    expect(['0', '1']).toContain(rounded.box(call).N().toString());
+  });
+
   test.each([...OPERATIONS, ...MATRIX_OPERATIONS])(
     '%s',
     (_name, op, operand) => {
@@ -850,7 +887,6 @@ describe('a call of a function before an operand that assigns (CE-4717)', () => 
     ['a chain', ['Less', 1, ['f', 'x'], assign(99, 25), 30], 'True'],
     ['If', ['If', LESS, 1, 2], '1'],
     ['Floor with a step', ['Floor', ['f', 'x'], assign(99, 1)], '24'],
-    ['an argument', ['floor2', ['f', 'x'], assign(99, 25)], '24'],
     [
       'a list',
       ['Less', ['f', 'x'], assign(99, ['List', 25, 3])],
@@ -1105,7 +1141,7 @@ describe('a statement of a recursive function (CE-4723)', () => {
     );
   });
 
-  test('an argument that is a dictionary is still the one of the caller', () => {
+  test('an argument that is a dictionary', () => {
     const ce = new ComputeEngine();
     ce.declare('k', '(any) -> any');
     ce.assign(
@@ -1122,7 +1158,6 @@ describe('a statement of a recursive function (CE-4723)', () => {
     );
     const dictionary = ce.box(['Dictionary', ['Tuple', "'a'", R(1, 3)]]);
     expect(ce.function('k', [dictionary]).N().toString()).toBe('2');
-    expect(hasRecordedArgument(dictionary)).toBe(false);
   });
 
   test('an operand that calls a function that is then assigned', async () => {
@@ -1755,7 +1790,7 @@ describe('a list or a dictionary computed from a parameter (CE-4468)', () => {
     );
   });
 
-  // An exact read of these values takes from ten seconds to minutes.
+  // A power or a mean of an exact parameter is computed numerically.
   test.each([
     [
       'a power whose exponent is the element',
@@ -1802,12 +1837,17 @@ describe('a list or a dictionary computed from a parameter (CE-4468)', () => {
       ],
     ],
   ] as [string, MathJsonExpression][])(
-    'the float of the argument is kept in %s',
+    'a call with a fraction takes a short time: %s',
     (_name, body) => {
       const ce = new ComputeEngine();
       ce.assign('f', ce.box(literal(block(body), 'p')));
-      const value = JSON.stringify(ce.box(['f', BELOW_25]).N().json);
-      expect(value).toContain('{"num":"25.0"}');
+      const start = performance.now();
+      const value = ce.box(['f', R(3, 2)]).N();
+      for (const x of value.each()) x.N();
+      expect(value.isValid).toBe(true);
+      // 60 to 300 ms on a machine with no other work
+      if (process.env.CE_PERF === '1')
+        expect(performance.now() - start).toBeLessThan(5000);
     }
   );
 
@@ -1874,5 +1914,334 @@ describe('a list or a dictionary computed from a parameter (CE-4468)', () => {
       'Missing',
     ]);
     expect(ce.box(['fac', 'Missing']).N().json).toEqual(['fac', 'Missing']);
+  });
+});
+
+describe('a list argument of fractions (CE-5384, CE-5209, CE-5211, CE-5213, CE-5219, CE-5269)', () => {
+  const thirds: MathJsonExpression = ['List', R(1, 3), R(2, 3), 1];
+  const fn = (body: MathJsonExpression, p: string): MathJsonExpression => [
+    'Function',
+    body,
+    p,
+  ];
+  const floor3 = (x: MathJsonExpression): MathJsonExpression => [
+    'Floor',
+    ['Multiply', 3, x],
+  ];
+  const floorOf3 = fn(floor3('x'), 'x');
+  test.each([
+    ['a sum of floors', ['Sum', floor3('p')], thirds, '6'],
+    [
+      'the length of a filter',
+      [
+        'Length',
+        ['Filter', 'p', fn(['GreaterEqual', ['Multiply', 3, 'x'], 1], 'x')],
+      ],
+      thirds,
+      '3',
+    ],
+    ['a map', ['Map', floorOf3, 'p'], thirds, '[1,2,3]'],
+    [
+      'a local copy',
+      ['Block', ['Declare', 'y'], ['Assign', 'y', 'p'], floor3('y')],
+      thirds,
+      '[1,2,3]',
+    ],
+    [
+      'a list just below an integer, copied to a local',
+      ['Block', ['Declare', 'y'], ['Assign', 'y', 'p'], ['Floor', 'y']],
+      ['List', BELOW_25],
+      '[24]',
+    ],
+    [
+      'the map of a function in a body of two statements',
+      ['Block', ['Declare', 'q'], ['Assign', 'q', 1], ['Map', 'Floor', 'p']],
+      ['List', BELOW_25],
+      '[24]',
+    ],
+    [
+      'an assignment of another variable in a later operand',
+      [
+        'Block',
+        ['Declare', 'c', 0],
+        ['Floor', 'p', ['Block', ['Assign', 'c', 1], 1]],
+      ],
+      ['List', BELOW_25],
+      '[24]',
+    ],
+    ['a coordinate', floor3(['At', 'p', 1]), ['Tuple', R(1, 3), 2], '1'],
+    [
+      'a comparison in a body of two statements',
+      ['Block', ['Declare', 'q'], ['Assign', 'q', 1], ['Less', 'p', 25]],
+      ['List', BELOW_25, 'Missing'],
+      '[True,False]',
+    ],
+    [
+      'a power whose exponent comes from a computed list',
+      [
+        'Map',
+        fn(
+          ['Map', fn(['Floor', ['Power', 'p', 'k']], 'k'), ['Range', 1, 'j']],
+          'j'
+        ),
+        ['List', 1, 2],
+      ],
+      BELOW_25,
+      '[[24],[24,624]]',
+    ],
+  ] as [string, MathJsonExpression, MathJsonExpression, string][])(
+    '%s',
+    async (_name, body, argument, expected) => {
+      const ce = new ComputeEngine();
+      const call = ce.box(['Apply', fn(body, 'p'), argument]);
+      expect(call.evaluate().toString()).toBe(expected);
+      expect(call.N().toString()).toBe(expected);
+      const value = await call.evaluateAsync({ numericApproximation: true });
+      expect(value.toString()).toBe(expected);
+    }
+  );
+
+  test.each([
+    [
+      'GCD',
+      ['Power', 2, 100],
+      ['Equal', ['GCD', 'p', ['Power', 6, 50]], ['Power', 2, 50]],
+    ],
+    ['Congruent', ['Power', 2, 2000], ['Congruent', 'p', 4, 7]],
+    ['Sign', BELOW_25, ['Equal', ['Sign', ['Subtract', 'p', 25]], -1]],
+    ['a call of a function', BELOW_25, ['Less', ['same', 'p'], 25]],
+    ['If', BELOW_25, ['Less', ['If', 'True', 'p'], 25]],
+  ] as [string, MathJsonExpression, MathJsonExpression][])(
+    'a condition of a recursive function (CE-5277): %s',
+    async (_name, argument, condition) => {
+      const ce = new ComputeEngine();
+      ce.declare('k', '(any) -> any');
+      ce.assign('same', ce.box(fn('q', 'q')));
+      const next: MathJsonExpression = [
+        'If',
+        ['Greater', 'p', ['Power', 10, 5000]],
+        ['k', ['Subtract', 'p', 1]],
+        2,
+      ];
+      const body = ['Block', ['If', condition, ['Return', 1]], next];
+      ce.assign('k', ce.box(fn(body as MathJsonExpression, 'p')));
+      const call = ce.box(['k', argument]);
+      expect(call.N().toString()).toBe('1');
+      const value = await call.evaluateAsync({ numericApproximation: true });
+      expect(value.toString()).toBe('1');
+    }
+  );
+
+  /** The value of `call` under `.N()`, on the two routes, in an engine where
+   * `functions` are assigned. */
+  const bothRoutes = async (
+    functions: Record<string, MathJsonExpression>,
+    call: MathJsonExpression,
+    prepare?: (ce: ComputeEngine) => void
+  ): Promise<string[]> => {
+    const engine = () => {
+      const ce = new ComputeEngine();
+      prepare?.(ce);
+      for (const [name, f] of Object.entries(functions))
+        ce.assign(name, ce.box(f));
+      return ce.box(call);
+    };
+    const value = await engine().evaluateAsync({ numericApproximation: true });
+    return [engine().N().toString(), value.toString()];
+  };
+  const twoStatements = (value: MathJsonExpression): MathJsonExpression => [
+    'Block',
+    ['Declare', 'q'],
+    ['Assign', 'q', 1],
+    value,
+  ];
+  const TINY: MathJsonExpression = ['Power', 10, -120];
+
+  test('`Evaluate` in a function computes its operand exactly', async () => {
+    const f = (value: MathJsonExpression) => fn(twoStatements(value), 'p');
+    expect(
+      await bothRoutes(
+        {
+          g: fn(twoStatements(['Floor', 'x']), 'x'),
+          f: f(['Evaluate', ['g', ['Subtract', 'p', TINY]]]),
+        },
+        ['f', 1]
+      )
+    ).toEqual(['0', '0']);
+    // The value that the called function stores is exact too.
+    const g: MathJsonExpression = [
+      'Block',
+      ['Declare', 'q'],
+      ['Assign', 'q', ['Subtract', 'x', TINY]],
+      ['Floor', 'q'],
+    ];
+    expect(
+      await bothRoutes({ g: fn(g, 'x'), f: f(['Evaluate', ['g', 'p']]) }, [
+        'f',
+        1,
+      ])
+    ).toEqual(['0', '0']);
+  });
+
+  test('a fraction beside a float in a list is read exactly', async () => {
+    const f = fn(twoStatements(['Numerator', ['At', 'p', 1]]), 'p');
+    const list: MathJsonExpression = ['List', R(1, 2), 0.25];
+    expect(await bothRoutes({ f }, ['f', list])).toEqual(['1', '1']);
+  });
+
+  test('a fraction in a dictionary is read exactly', async () => {
+    const third: MathJsonExpression = [
+      'Dictionary',
+      ['KeyValuePair', "'a'", R(1, 3)],
+    ];
+    const floor3 = (d: MathJsonExpression) =>
+      fn(twoStatements(['Floor', ['Multiply', 3, ['At', d, "'a'"]]]), 'p');
+    expect(await bothRoutes({ f: floor3('p') }, ['f', third])).toEqual([
+      '1',
+      '1',
+    ]);
+    const f = floor3(['At', 'p', 1]);
+    expect(await bothRoutes({ f }, ['f', ['List', third]])).toEqual(['1', '1']);
+  });
+
+  test.each([
+    ['a string', ['Tuple', "'s'", R(1, 3)], ['At', 'p', 2]],
+    ['a tuple', ['Tuple', ['Tuple', R(1, 3), 1], 2], ['At', ['At', 'p', 1], 1]],
+    ['a list', ['Tuple', ['List', R(1, 3), 1], 2], ['At', ['At', 'p', 1], 1]],
+    [
+      'a dictionary',
+      ['Tuple', ['Dictionary', ['KeyValuePair', "'a'", R(1, 3)]], 2],
+      ['At', ['At', 'p', 1], "'a'"],
+    ],
+  ] as [string, MathJsonExpression, MathJsonExpression][])(
+    'a fraction in a tuple that holds %s is read exactly',
+    async (_name, argument, third) => {
+      const f = fn(twoStatements(['Floor', ['Multiply', 3, third]]), 'p');
+      expect(await bothRoutes({ f }, ['f', argument])).toEqual(['1', '1']);
+    }
+  );
+
+  test('two elements of a set that round to one number are one element', async () => {
+    const f: MathJsonExpression = [
+      'Block',
+      ['Declare', 's'],
+      [
+        'Assign',
+        's',
+        [
+          'Set',
+          ['Subtract', 'p', TINY],
+          ['Subtract', 'p', ['Multiply', 2, TINY]],
+        ],
+      ],
+      ['Sum', 's'],
+    ];
+    expect(await bothRoutes({ f: fn(f, 'p') }, ['f', 1])).toEqual(['1', '1']);
+  });
+
+  test('`Evaluate` does not read the rounded value of an equal call', async () => {
+    const r: MathJsonExpression = [
+      'If',
+      ['LessEqual', 'n', 0],
+      'z',
+      ['r', ['Multiply', 4, 'z', ['Subtract', 1, 'z']], ['Subtract', 'n', 1]],
+    ];
+    const next: MathJsonExpression = ['g', 'L', ['Subtract', 'd', 1]];
+    // With `first`, the numeric call runs before the exact one.
+    const g = (first: MathJsonExpression): MathJsonExpression => [
+      'Function',
+      [
+        'If',
+        ['LessEqual', 'd', 0],
+        ['Denominator', ['r', ['First', 'L'], 8]],
+        ['List', first, ['Evaluate', next]],
+      ],
+      'L',
+      'd',
+    ];
+    const last = async (first: MathJsonExpression) => {
+      const functions = {
+        r: ['Function', r, 'z', 'n'] as MathJsonExpression,
+        g: g(first),
+      };
+      const call: MathJsonExpression = ['At', ['g', ['List', R(1, 3)], 1], 2];
+      return bothRoutes(functions, call);
+    };
+    const alone = await last(0);
+    expect(Number(alone[0])).toBeGreaterThan(1e100);
+    expect(await last(next)).toEqual(alone);
+  });
+
+  test('an argument with an asynchronous operator is awaited', async () => {
+    const f = fn(twoStatements(['Add', 'p', 'q']), 'p');
+    const [, value] = await bothRoutes({ f }, ['f', ['Slow', R(1, 3)]], (ce) =>
+      ce.declare('Slow', {
+        signature: '(number) -> number',
+        pure: true,
+        evaluateAsync: async ([x]) => x.add(1),
+      })
+    );
+    expect(value).toMatch(/^2\.3333/);
+  });
+
+  // With exact fractions, the number of digits doubles at each of the 40
+  // steps, and the loop does not finish.
+  test.each([
+    ['a tuple', (x) => ['Tuple', x, 1], 1],
+    ['a dictionary', (x) => ['Dictionary', ['KeyValuePair', "'a'", x]], "'a'"],
+  ] as [
+    string,
+    (x: MathJsonExpression) => MathJsonExpression,
+    MathJsonExpression,
+  ][])(
+    'a loop that keeps a fraction in %s rounds it',
+    async (_name, state, key) => {
+      const x: MathJsonExpression = ['At', 's', key];
+      const f: MathJsonExpression = [
+        'Block',
+        ['Declare', 's'],
+        ['Assign', 's', state('p')],
+        [
+          'Loop',
+          ['Assign', 's', state(['Multiply', 4, x, ['Subtract', 1, x]])],
+          ['Element', 'i', ['Range', 1, 40]],
+        ],
+        x,
+      ];
+      for (const value of await bothRoutes({ f: fn(f, 'p') }, ['f', R(1, 3)]))
+        expect(Number(value)).toBeGreaterThan(0);
+    }
+  );
+
+  test('an exact call after a numeric one does not get a rounded value', () => {
+    const ce = new ComputeEngine();
+    // Each step doubles the number of digits.
+    ce.declare('r', '(number, integer) -> number');
+    ce.assign(
+      'r',
+      ce.box([
+        'Function',
+        [
+          'If',
+          ['LessEqual', 'n', 0],
+          'z',
+          [
+            'r',
+            ['Multiply', 4, 'z', ['Subtract', 1, 'z']],
+            ['Subtract', 'n', 1],
+          ],
+        ],
+        'z',
+        'n',
+      ])
+    );
+    const call = ce.box(['r', R(1, 3), 9]);
+    const fresh = call.evaluate().json;
+    const other = new ComputeEngine();
+    other.declare('r', '(number, integer) -> number');
+    other.assign('r', other.box(ce.box('r').value!.json));
+    const again = other.box(['r', R(1, 3), 9]);
+    again.N();
+    expect(again.evaluate().json).toEqual(fresh);
   });
 });

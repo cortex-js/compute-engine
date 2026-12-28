@@ -34,7 +34,6 @@ import {
 } from './number-values.js';
 import {
   hasInferredType,
-  isDictionary,
   isFunction,
   isSymbol,
   isNumber,
@@ -47,16 +46,13 @@ import {
 } from './linear-form.js';
 import { ExpressionMap } from './expression-map.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
+import { isActivatedDefinition } from './ambient-chain.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import {
-  exactArgumentSourceOf,
-  exactArgumentValueOf,
   exactValueOfNumber,
   hasExactSource,
-  hasExactSourceEntries,
   sourceOfNumber,
 } from './exact-argument-source.js';
-import { hasRecordedArgument } from './recorded-calls.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
 /**
@@ -183,12 +179,9 @@ export function isExactRealLiteral(x: Expression): boolean {
  * only when the float of the operand is near the point, because an exact
  * evaluation can cost much more than a numeric one.
  *
- * A parameter of a user function is bound to the approximation the caller
- * computed, and its activation records the argument the caller wrote when
- * that argument is pure and ground (`exact-argument-source.ts`): the exact
- * value is then the value of that argument, evaluated here, exactly, for
- * this re-read only. `f((25! − 1)/24!).N()` for `f := x ↦ Floor(x)` is 24,
- * as `Floor((25! − 1)/24!).N()` is.
+ * A parameter of a user function holds the exact value of its argument when this
+ * value costs little (`exactBoundArguments()`, `function-utils.ts`), and is
+ * read as any variable. Otherwise it holds a float, and there is no exact value.
  *
  * A literal that a broadcast computed under `.N()` records the expression that
  * it comes from (`numberWithExactSource()`): the exact value is the value of
@@ -208,30 +201,22 @@ export function exactRealValueOf(
 
 /**
  * The expression whose exact evaluation gives the exact value of `written`,
- * an operand before its numeric approximation; `undefined` when `written`
- * cannot be evaluated again.
- *
- * It is `written` itself when it is pure (`isTransitivelyPure()`), with the
- * recorded argument in place of each parameter that is bound to the float of
- * its argument (`withRecordedArguments()`). It is `undefined` too when that
- * replacement is not possible: the evaluation of `written` can then give an
- * exact number that comes from the float of the argument. The value can be of
- * any type: the caller tests it.
+ * an operand before its numeric approximation: `written` itself when it is pure
+ * (`isTransitivelyPure()`), and `undefined` when it cannot be evaluated again.
+ * A parameter or a local gives the value that it holds, unless this is a float:
+ * its type can be unknown, and a caller reads the type of the source. The value
+ * can be of any type: the caller tests it.
  */
 export function exactSourceOf(written: Expression): Expression | undefined {
-  if (isSymbol(written)) {
-    const ce = written.engine;
-    const def = ce.lookupDefinition(written.symbol);
-    const source =
-      def !== undefined && 'value' in def
-        ? exactArgumentSourceOf(def.value, ce.context.lexicalScope)
-        : undefined;
-    if (source !== undefined) return source;
-  }
   if (!isTransitivelyPure(written)) return undefined;
-  return readsRecordedParameter(written)
-    ? withRecordedArguments(written)
-    : written;
+  if (!isSymbol(written)) return written;
+  const def = written.engine.lookupDefinition(written.symbol);
+  if (def === undefined || !('value' in def)) return written;
+  if (!isActivatedDefinition(def.value)) return written;
+  const value = def.value.value;
+  return value === undefined || (isNumber(value) && !value.isExact)
+    ? written
+    : value;
 }
 
 /**
@@ -241,7 +226,7 @@ export function exactSourceOf(written: Expression): Expression | undefined {
  *
  * A number, a symbol that holds an exact number, and an expression of the type
  * `integer` are not rounded to another number. Any other expression can be, and
- * so can a number or a parameter that records such an expression.
+ * so can a number that records such an expression, or a symbol that holds one.
  *
  * Reading the type of an application can be slow, so a caller tests first that
  * the value is near a jump.
@@ -258,376 +243,10 @@ export function mayBeRounded(written: Expression, value: Expression): boolean {
     const ce = written.engine;
     const def = ce.lookupDefinition(written.symbol);
     if (def === undefined || !('value' in def)) return false;
-    const source = exactArgumentSourceOf(def.value, ce.context.lexicalScope);
-    if (source !== undefined) return mayBeRounded(source, value);
     const held = def.value.value;
     return held !== undefined && !isNumber(held) && mayBeRounded(held, value);
   }
   return !written.type.matches('integer');
-}
-
-/**
- * `exactSourceOf()`, and `written` itself when it is pure but a parameter in
- * it cannot be replaced by the recorded argument (`Range(L[1], h(p), 1/3)`
- * for a user function `h`).
- *
- * The evaluation then reads the float of the argument. It is at least as
- * precise as the approximation that the caller already has, since the rest of
- * the operand is exact. A caller whose result jumps next to an exact number
- * uses `exactSourceOf()`.
- */
-export function rereadSourceOf(written: Expression): Expression | undefined {
-  return (
-    exactSourceOf(written) ??
-    (isTransitivelyPure(written) ? written : undefined)
-  );
-}
-
-/** The exact value of `rereadSourceOf()`. The exact value of a recorded
- * argument is computed once for each call (`exactArgumentValueOf()`). */
-export function rereadValueOf(written: Expression): Expression | undefined {
-  if (isSymbol(written)) {
-    const ce = written.engine;
-    const def = ce.lookupDefinition(written.symbol);
-    const value =
-      def !== undefined && 'value' in def
-        ? exactArgumentValueOf(def.value, ce.context.lexicalScope)
-        : undefined;
-    if (value !== undefined) return value;
-  }
-  if (!isTransitivelyPure(written)) return undefined;
-  const source = readsRecordedParameter(written)
-    ? withRecordedArguments(written, true)
-    : undefined;
-  return (source ?? written).evaluate();
-}
-
-/**
- * `expr` with each parameter that `readsRecordedParameter()` counts
- * replaced by the argument its activation records, for an exact evaluation
- * of `expr` near a jump; `undefined` when `expr` can iterate.
- *
- * Such a parameter is bound to the float of the argument, so an exact
- * evaluation of `expr` reads that float. With the recorded argument in its
- * place, the evaluation gives the exact value of `expr`: with
- * `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
- * `r((25! − 1)/(2·24!)).N()` was 25, the floor of twice the float `12.5`,
- * where the value is 24.
- *
- * The cost is one exact evaluation of `expr`, made only near a jump. So
- * `expr` must not iterate on the exact argument (`visitWithoutIteration()`),
- * and no symbol in it holds a value that is not a number, which could name a
- * function (`sq := Square`, `Apply(At(L, 1), x)`). Each other symbol reads its
- * value in the current scope, as in `expr`. A recorded argument has no free
- * symbol (`exactArgumentSources` in `function-utils.ts`), so it reads the
- * same in the body as in the caller, except below an operator of `expr` that
- * binds one of its variables: there is no replacement then.
- *
- * With `values`, the exact value of the argument is used in place of the
- * argument, when it has no free symbol: it is computed once for each call.
- */
-function withRecordedArguments(
-  expr: Expression,
-  values = false
-): Expression | undefined {
-  const ce = expr.engine;
-  const scope = ce.context.lexicalScope;
-  // With no prototype, a parameter named `constructor` is not already a key.
-  const substitution: Record<string, Expression> = Object.create(null);
-  const bound = visitWithoutIteration(expr, (name) => {
-    if (Object.hasOwn(substitution, name)) return true;
-    const def = ce.lookupDefinition(name);
-    if (def === undefined) return true;
-    if ('operator' in def) return false;
-    if (!('value' in def)) return true;
-    const source = exactArgumentSourceOf(def.value, scope);
-    if (
-      source !== undefined &&
-      !boundValueIsExactSource(def.value.value, source)
-    ) {
-      const value = values ? exactArgumentValueOf(def.value, scope) : undefined;
-      substitution[name] =
-        value !== undefined && value.symbols.length === 0 ? value : source;
-      return true;
-    }
-    const value = def.value.value;
-    return value === undefined || isNumber(value);
-  });
-  if (bound === undefined) return undefined;
-  if (bound.size > 0)
-    for (const [name, value] of Object.entries(substitution))
-      if (bound.has(name) || value.symbols.some((s) => bound.has(s)))
-        return undefined;
-  return expr.subs(substitution);
-}
-
-/** The operators that apply a function, or evaluate a body, one time for each
- * element of their sources. */
-const ELEMENTWISE_OPERATORS: ReadonlySet<string> = new Set([
-  'Map',
-  'Filter',
-  'Comprehension',
-]);
-
-/** The largest exponent that `isSmallSource()` accepts. */
-const MAX_ELEMENT_EXPONENT = 16;
-
-/** True when `source` is a written list or range of small numbers. */
-function isSmallSource(source: Expression): boolean {
-  return (
-    (isFunction(source, 'List') || isFunction(source, 'Range')) &&
-    source.nops <= MAX_ELEMENT_EXPONENT &&
-    source.ops.every(
-      (x) =>
-        isNumber(x) && !x.isComplex && Math.abs(x.re) <= MAX_ELEMENT_EXPONENT
-    )
-  );
-}
-
-/**
- * Call `visit` with the name of each symbol that `expr` reads, except where
- * `expr` binds it, and give the names that `expr` binds; `undefined` when
- * `visit` gives `false`, or when an evaluation of `expr` can iterate on a value.
- *
- * An exact rational can double in size at each step of an iteration
- * (`Iterate(Square, x, 20)`). So each application in `expr` is a library
- * operator that is not scoped (no `Sum`, no loop, no user function), and no
- * operand is a function. The operators of `ELEMENTWISE_OPERATORS` are accepted
- * with their function or their body, because each element goes through it one
- * time: `Filter(p, x ↦ x > 2)`. They are accepted only where their elements are
- * not combined into one value: the exact sum of the elements of
- * `Map(k ↦ k/p, Range(1, 10^6))` has a very large denominator. A power whose
- * exponent changes with the element is accepted only for a base that is a number
- * (`10^k`), or for the small elements of a written source (`isSmallSource()`):
- * `p^k` has `k` times as many digits as `p`.
- *
- * With `acceptsFunction`, `expr` can be a function literal.
- */
-export function visitWithoutIteration(
-  expr: Expression,
-  visit: (name: string) => boolean,
-  acceptsFunction = false
-): ReadonlySet<string> | undefined {
-  const bound = new Set<string>();
-  type Names = ReadonlyMap<string, boolean>;
-  // Each node, whether its elements stay separate in the value of `expr`, and
-  // the names that are bound where it is, with `true` for a name whose values
-  // are small
-  const pending: [node: Expression, isSeparate: boolean, inner: Names][] = [];
-  const binding = (
-    outer: Names,
-    names: Iterable<string>,
-    isSmall: boolean
-  ): Names => {
-    const inner = new Map(outer);
-    for (const name of names) {
-      bound.add(name);
-      inner.set(name, isSmall);
-    }
-    return inner;
-  };
-  const pushFunction = (
-    fn: Expression,
-    isSeparate: boolean,
-    outer: Names,
-    isSmall = false
-  ): boolean => {
-    if (!isFunction(fn, 'Function')) return false;
-    let body = fn.op1;
-    const names = fn.ops.slice(1).flatMap((param) => [...param.symbols]);
-    if (isFunction(body, 'Block')) {
-      if (body.nops !== 1) return false;
-      body = body.op1;
-    }
-    pending.push([body, isSeparate, binding(outer, names, isSmall)]);
-    return true;
-  };
-  if (acceptsFunction && isFunction(expr, 'Function')) {
-    if (!pushFunction(expr, true, new Map())) return undefined;
-  } else pending.push([expr, true, new Map()]);
-
-  while (pending.length > 0) {
-    const [node, isSeparate, outer] = pending.pop()!;
-    if (isSymbol(node)) {
-      if (!outer.has(node.symbol) && !visit(node.symbol)) return undefined;
-      continue;
-    }
-    if (isDictionary(node)) {
-      for (const value of node.values) pending.push([value, isSeparate, outer]);
-      continue;
-    }
-    if (!isFunction(node) || node._numericStore !== undefined) continue;
-    const def = node.operatorDefinition;
-    if (def === undefined || def.isUserFunctionDefinition) return undefined;
-    if (
-      node.operator === 'Power' &&
-      !isNumber(node.op1) &&
-      node.op2.symbols.some((name) => outer.has(name)) &&
-      !(isSymbol(node.op2) && outer.get(node.op2.symbol) === true)
-    )
-      return undefined;
-    const isElementwise =
-      isSeparate && ELEMENTWISE_OPERATORS.has(node.operator);
-    const isSmall =
-      isElementwise &&
-      node.ops.every((op, i) =>
-        node.isScoped
-          ? i === 0 || (isFunction(op, 'Element') && isSmallSource(op.op2))
-          : isFunction(op, 'Function') || isSmallSource(op)
-      );
-    let inner = outer;
-    if (node.isScoped) {
-      if (!isElementwise) return undefined;
-      inner = binding(outer, node.localScope!.bindings.keys(), isSmall);
-    }
-    const separates =
-      isSeparate &&
-      (node.isCollection ||
-        node.operator === 'Tuple' ||
-        node.operator === 'NumericApproximation');
-    if (node.operator === 'Apply' && isFunction(node.op1, 'Function')) {
-      // The literal is applied one time, to operands that are visited too.
-      if (!pushFunction(node.op1, isSeparate, outer)) return undefined;
-      for (const op of node.ops.slice(1)) pending.push([op, false, outer]);
-      continue;
-    }
-    for (const op of node.ops) {
-      if (isElementwise) {
-        if (isFunction(op, 'Function')) {
-          // The value of the function is one element. A function that is the
-          // body of a comprehension is applied later, to any argument.
-          if (!pushFunction(op, true, inner, isSmall && !node.isScoped))
-            return undefined;
-          continue;
-        }
-        // The source of a clause does not read the variable of the clause.
-        if (node.isScoped && isFunction(op, 'Element')) {
-          pending.push([op.op1, false, inner], [op.op2, separates, outer]);
-          for (const guard of op.ops.slice(2))
-            pending.push([guard, false, inner]);
-          continue;
-        }
-        // `Map(Floor, p)`
-        const callee = isSymbol(op) ? op.operatorDefinition : undefined;
-        if (callee !== undefined && !callee.isUserFunctionDefinition) continue;
-      } else if (isFunction(op, 'Function')) return undefined;
-      pending.push([op, separates, inner]);
-    }
-  }
-  return bound;
-}
-
-/**
- * True when `expr` reads a parameter whose activation records the written
- * argument (`exact-argument-source.ts`).
- *
- * Such a parameter is bound to the float of the argument, so an exact
- * evaluation of an expression that reads it is not the exact value of the
- * expression, and it can still be an exact number: `Floor(x)` with `x`
- * bound to the float `25` of `(25! − 1)/24!` evaluates to the integer `25`,
- * where the exact value is `24`. `Floor(x) = 24` under `.N()` then compared
- * that false exact value and was `False`. With no exact value, the caller
- * uses the float of the operand, which is `24` here.
- *
- * A parameter whose bound value is exactly its recorded argument does not
- * count: an integer argument `3` bound as the float `3` is read correctly by
- * an exact evaluation, and `Floor(√x·√3)` at that `x` must still be `3`, not
- * the `2` of the floats `√3·√3 = 2.999…`.
- */
-export function readsRecordedParameter(expr: Expression): boolean {
-  const ce = expr.engine;
-  return expr.symbols.some((name) => {
-    const def = ce.lookupDefinition(name);
-    if (def === undefined || !('value' in def)) return false;
-    const source = exactArgumentSourceOf(def.value, ce.context.lexicalScope);
-    if (source === undefined) return false;
-    return !boundValueIsExactSource(def.value.value, source);
-  });
-}
-
-/**
- * True when the operand `written` reads a recorded parameter
- * (`readsRecordedParameter()`), or did when it was evaluated: the record of the
- * operands (`operand-record.ts`) holds the argument in place of a parameter that
- * a later operand can assign.
- *
- * The argument in a record can be a constant such as `Pi`, which has no mark. A
- * constant outside a record gives `true` too: its value is exact there, so the
- * caller finds nothing to read again.
- */
-export function readsRecordedArgument(written: Expression): boolean {
-  return (
-    hasRecordedArgument(written) ||
-    (isSymbol(written) && written.isConstant) ||
-    readsRecordedParameter(written)
-  );
-}
-
-/**
- * True when a jump evaluated with no numeric request must still read the
- * exact argument behind its operand: `written`, the operand as written,
- * reads a parameter whose activation records the argument the caller wrote
- * (`exact-argument-source.ts`), and `value`, the operand evaluated, is a
- * float.
- *
- * An activation records the written arguments only under `.N()`, and only
- * the last statement of a body is evaluated with the numeric request
- * (`resultStatementRequest` in `function-utils.ts`). A jump in another
- * statement, or in a body that applies itself, runs exactly, and read the
- * float: with `r := x ↦ Block(If(x < 30, Return(Floor(x))), r(x − 1))`,
- * `r((25! − 1)/24!).N()` was 25, the floor of the float, where the value is
- * 24. With this test, the jump re-reads the exact argument near the jump,
- * as it does under the request, and keeps the result form of an exact
- * evaluation.
- *
- * An operand that computes from the parameter (`Floor(2x)`) is read the
- * same way: its exact value is computed with the recorded argument in place
- * of the parameter (`withRecordedArguments()`), only near the jump.
- */
-export function readsApproximatedParameter(
-  written: Expression | undefined,
-  value: Expression
-): boolean {
-  if (written === undefined || !isNumber(value) || value.isExact) return false;
-  return readsRecordedArgument(written);
-}
-
-/**
- * `readsApproximatedParameter()`, for a comparison: `value` can also be an exact
- * number, because the argument `tanh(100)` is bound as the machine number `1`,
- * which reads as exact (`mayBeRounded()`).
- */
-export function readsRoundedParameter(
-  written: Expression | undefined,
-  value: Expression
-): boolean {
-  if (written === undefined || !isNumber(value)) return false;
-  // When no call has recorded its arguments, `written` is not walked.
-  if (!hasExactSourceEntries(value.engine.context.lexicalScope)) return false;
-  return readsRecordedArgument(written);
-}
-
-/**
- * True when the value bound to a parameter is exactly the argument it was
- * computed from: the bound value is itself exact and does not come from a
- * rounding (`mayBeRounded()`), or the argument is an integer literal that a
- * double holds exactly (|n| < 2^53).
- *
- * The integrality is read from the exact value of the literal
- * (`isInteger`), not from its double: the double of the exact
- * `1 − 10⁻³⁰` is the integer `1`. For an exact integer `n`, the double
- * `re` is `n` rounded, and rounding is monotone, so `|re| < 2^53`
- * (`Number.isSafeInteger`) holds only when `|n| < 2^53`, where `re` is `n`.
- */
-export function boundValueIsExactSource(
-  bound: Expression | undefined,
-  source: Expression
-): boolean {
-  if (bound !== undefined && isNumber(bound) && bound.isExact)
-    return !mayBeRounded(source, bound);
-  if (!isNumber(source) || !source.isExact || source.isInteger !== true)
-    return false;
-  return Number.isSafeInteger(source.re);
 }
 
 /**

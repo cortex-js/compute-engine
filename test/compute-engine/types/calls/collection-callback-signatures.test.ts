@@ -72,7 +72,7 @@ describe('a `function`-typed symbol is a valid callback operand', () => {
     expect(ce.box(['Sort', XS, 'p']).isValid).toBe(true);
   });
 
-  // `sortedIndices` documents this: "a statically-unknown arity (bare
+  // `sortedIndicesWalk` documents this: "a statically-unknown arity (bare
   // `function`) is also treated as a comparator".
   it('`Sort` reads the operand arity, so an unknown arity must reach it', () => {
     const ce = scopedEngine;

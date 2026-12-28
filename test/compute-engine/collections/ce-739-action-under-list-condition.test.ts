@@ -218,6 +218,14 @@ f(${arg})
 n`);
     expect(codes).toEqual([]);
     expect(value).toBe(count);
+    // The value of the same operands outside of a condition.
+    expect(
+      run(`let n = 0
+function bump() scope { n = n + 1; true }
+function f(v) scope { let k = ${cond}; k }
+f(${arg})
+n`)
+    ).toEqual({ value: count, codes: [] });
   });
 
   test('an operand after a deciding comparison gives no error', () => {

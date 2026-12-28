@@ -1,3 +1,4 @@
+import { isNumericFrame } from '../boxed-expression/numeric-frame.js';
 import {
   prepareQuotation,
   prepareQuotationAsync,
@@ -89,7 +90,6 @@ import {
   exactRealValueOf,
   exactSourceOf,
   mayBeRounded,
-  readsRoundedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import {
   awaitAsyncOnlyExactly,
@@ -99,7 +99,6 @@ import {
   constantOfNumber,
   exactValueOfNumber,
   hasExactSource,
-  hasExactSourceEntries,
   sourceOfNumber,
 } from '../boxed-expression/exact-argument-source.js';
 import { listedComparisonOperands } from '../boxed-expression/listed-element.js';
@@ -195,9 +194,9 @@ function compareFromAssumedBounds(
   // A rounded operand proves nothing at a bound: `x + z < 1` does not prove
   // `x + z < tanh(100)`, whose float is `1`. Under `.N()`, a statement of a
   // function that runs with no numeric request reads the rounded arguments
-  // too: the call then has recorded arguments (`exact-argument-source.ts`).
+  // too: it is in the frame of a numeric call (`isNumericFrame()`).
   const fromInequalities = (): boolean | undefined =>
-    numericApproximation || hasExactSourceEntries(ce.context.lexicalScope)
+    numericApproximation || isNumericFrame(ce.context.lexicalScope)
       ? undefined
       : compareFromInequalities(lhs, rhs, strict);
 
@@ -388,10 +387,7 @@ function evaluateChainOperands(
       !rawOps.some(isCollectionShaped);
     const ops = listedValues(ce, op, mapToValues(ce, rawOps, valueOf));
     if (!Array.isArray(ops)) return ops;
-    if (
-      nearTieTest ||
-      (rawOps.length === 2 && readsApproximatedPair(written, ops, 0))
-    ) {
+    if (nearTieTest) {
       const exact = exactPairAtNearTie(written[0], ops[0], written[1], ops[1]);
       if (exact !== undefined) return exact;
     }
@@ -442,11 +438,7 @@ function chainStep(
   ) => boolean
 ): Expression | undefined {
   if (!v.isValid) return v;
-  if (
-    ops.length > 0 &&
-    (numericApproximation ||
-      readsApproximatedPair(rawOps, [ops[ops.length - 1], v], i - 1))
-  ) {
+  if (ops.length > 0 && numericApproximation) {
     const exact = exactPairAtNearTie(
       rawOps[i - 1],
       ops[ops.length - 1],
@@ -574,8 +566,8 @@ async function evaluateChainOperandsAsync(
     ops.push(...elements);
     if (
       ops.length === 2 &&
-      ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
-        inContext(() => readsApproximatedPair(written(), ops, 0)))
+      numericApproximation &&
+      !rawOps.some(isCollectionShaped)
     ) {
       const exact = inContext(() =>
         exactPairAtNearTie(written()[0], ops[0], written()[1], ops[1])
@@ -679,26 +671,6 @@ function withListed(
   listed: ReadonlyMap<number, Expression>
 ): ReadonlyArray<Expression> {
   return listed.size === 0 ? ops : ops.map((x, i) => listed.get(i) ?? x);
-}
-
-/**
- * True when the pair of operands at `i` and `i + 1` of a comparison, with
- * the written operands `rawOps` and the values `pair`, reads a parameter
- * bound to the float of its argument (`readsRoundedParameter()`). Such
- * a pair is decided exactly at a near tie (`exactPairAtNearTie()`) also in
- * an exact evaluation: a comparison in a statement of a user function that
- * runs exactly under `.N()` reads the exact argument, as one in the last
- * statement does.
- */
-function readsApproximatedPair(
-  rawOps: ReadonlyArray<Expression>,
-  pair: ReadonlyArray<Expression>,
-  i: number
-): boolean {
-  return (
-    readsRoundedParameter(rawOps[i], pair[0]) ||
-    readsRoundedParameter(rawOps[i + 1], pair[1])
-  );
 }
 
 /**
@@ -1047,6 +1019,52 @@ function chainKindOptions(
   return { numericApproximation: numericApproximation === true, written };
 }
 
+/**
+ * The order of the adjacent pair `(a, b)` under `op`, or `undefined` when the
+ * values do not decide it.
+ *
+ * A pair with a value of a kind that has `compare` is decided by the kinds
+ * (`kindCompare()`): `False` for a value with no order (a measurement with a
+ * complex nominal), and undecided for a pair that the kinds do not order, or
+ * for `<` when the pair is only known to be `'<='` (two enclosures that touch).
+ *
+ * For `≤`, a `true` can come from a zero difference of two values with no order
+ * (`Ln(-1) ≤ Ln(-1)`): the callers test it.
+ */
+function orderedPair(
+  op: 'Less' | 'LessEqual',
+  a: Expression,
+  b: Expression,
+  options: ReturnType<typeof kindPairOptions>
+): boolean | undefined {
+  const k = kindCompare(a, b, options);
+  if (k !== undefined) return orderAnswer(k, op);
+  if (unorderedChainPair(a, b, false)) return false;
+  const strict = op === 'Less';
+  const order = exactLiteralOrder(a, b);
+  if (order !== undefined) return strict ? order < 0 : order <= 0;
+  return (
+    (strict ? a.isLess(b) : a.isLessEqual(b)) ??
+    compareFromAssumedBounds(a, b, strict, options.numericApproximation)
+  );
+}
+
+/** The test of `CHAIN_PAIR_IS_FALSE` for `<` and `≤`. */
+function orderedPairIsFalse(op: 'Less' | 'LessEqual') {
+  return (_ce: ComputeEngine, numericApproximation: boolean | undefined) =>
+    (
+      a: Expression,
+      b: Expression,
+      written: readonly [Expression, Expression]
+    ): boolean => {
+      const options = chainKindOptions(numericApproximation, written);
+      const holds = orderedPair(op, a, b, options);
+      if (holds === false) return true;
+      if (holds === true && op === 'Less') return false;
+      return unorderedChainPair(a, b, true);
+    };
+}
+
 /** The adjacent-pair deciders of `evaluateChainOperands`, one per chainable
  * relation — each the `False` branch of the corresponding handler's own
  * pairwise loop. `written` holds the two operands as written, for the
@@ -1097,103 +1115,21 @@ const CHAIN_PAIR_IS_FALSE = {
       if (o !== undefined) return o === 0;
       return a.isEqual(b) === true;
     },
-  Less:
-    (_ce: ComputeEngine, numericApproximation: boolean | undefined) =>
-    (
-      a: Expression,
-      b: Expression,
-      written: readonly [Expression, Expression]
-    ) => {
-      const k = kindCompare(
-        a,
-        b,
-        chainKindOptions(numericApproximation, written)
-      );
-      // `'unordered'` (no order, a complex nominal) makes the pair `False`
-      // (`orderAnswer()`).
-      if (k !== undefined) return orderAnswer(k, 'Less') === false;
-      if (unorderedChainPair(a, b, false)) return true;
-      const o = exactLiteralOrder(a, b);
-      if (o !== undefined) return o >= 0;
-      const cmp =
-        a.isLess(b) ??
-        compareFromAssumedBounds(a, b, true, numericApproximation);
-      if (cmp === undefined) return unorderedChainPair(a, b, true);
-      return cmp === false;
-    },
-  LessEqual:
-    (_ce: ComputeEngine, numericApproximation: boolean | undefined) =>
-    (
-      a: Expression,
-      b: Expression,
-      written: readonly [Expression, Expression]
-    ) => {
-      const k = kindCompare(
-        a,
-        b,
-        chainKindOptions(numericApproximation, written)
-      );
-      if (k !== undefined) return orderAnswer(k, 'LessEqual') === false;
-      if (unorderedChainPair(a, b, false)) return true;
-      const o = exactLiteralOrder(a, b);
-      if (o !== undefined) return o > 0;
-      const cmp =
-        a.isLessEqual(b) ??
-        compareFromAssumedBounds(a, b, false, numericApproximation);
-      // A `true` can come from a zero difference of two values with no order
-      // (`Ln(-1) ≤ Ln(-1)`): see `trueOrderedRelation()`.
-      if (cmp === false) return true;
-      return unorderedChainPair(a, b, true);
-    },
+  Less: orderedPairIsFalse('Less'),
+  LessEqual: orderedPairIsFalse('LessEqual'),
 };
-
-/**
- * The operands of the chain `op(rawOps)` (three or more operands, none
- * collection-shaped), evaluated left to right as the relation's own
- * handler evaluates them (`evaluateChainOperands`): the walk stops at the
- * first adjacent pair that is `False`, and then returns `False`, or at an
- * invalid operand, which it returns. Otherwise the values of the operands,
- * in order. `undefined` when `op` is not a chainable relation, or the chain
- * does not qualify.
- *
- * A branch condition evaluates its relation's operands itself
- * (`evaluateCondition`, `library/control-structures.ts`), so it uses this
- * walk for a chain: `If(Less(x, 0.5, Random()), 1, 2)` at `x = 5` does not
- * draw, as the bare `Less(x, 0.5, Random())` does not.
- */
-export function evaluateChainForCondition(
-  ce: ComputeEngine,
-  op: string,
-  rawOps: ReadonlyArray<Expression>,
-  numericApproximation: boolean | undefined,
-  record: OperandRecord | undefined
-): Expression[] | Expression | undefined {
-  if (!(op in CHAIN_PAIR_IS_FALSE)) return undefined;
-  if (rawOps.length < 3 || rawOps.some(isCollectionShaped)) return undefined;
-  return evaluateChainOperands(
-    ce,
-    op,
-    rawOps,
-    numericApproximation,
-    CHAIN_PAIR_IS_FALSE[op as keyof typeof CHAIN_PAIR_IS_FALSE](
-      ce,
-      numericApproximation
-    ),
-    record
-  );
-}
 
 /**
  * True when the adjacent pair `(a, b)` of a chain is `False` because an
  * operand is an undefined number (`NaN`), an absent value
  * (`Missing`), or has a value with no order (`nonRealKind()`;
  * with `only: 'pole'`, only the pole, for `Equal`). This is the rule of the
- * verdict (`decideLess`, `decideLessEqual`, `decideEqual`) applied to one
+ * verdict (`decideOrdered`, `decideEqual`) applied to one
  * pair, so that the chain stops there: `0 < i < 1` and `0 < Missing < 1` are
  * `False`, and the operands after the pair are not evaluated. With
  * `approximate`, a constant expression is approximated (`Ln(-1)`); the
  * callers ask for it only when the comparison methods did not decide the
- * pair.
+ * pair, or when they decided a `≤` true.
  */
 function unorderedChainPair(
   a: Expression,
@@ -1381,20 +1317,6 @@ function undecidedOrderedRelation(
 ): Expression | undefined {
   if (hasUnorderedOperand(ops)) return ce.False;
   return inertRelation(ce, op, rawOps, ops);
-}
-
-/**
- * The answer of an ordered comparison whose operands decided it `True`:
- * `False` when an operand is a constant expression whose value is not a
- * real number. `isLessEqual()` can answer `true` for such an operand, when
- * the difference of the operands is zero: `Ln(-1) ≤ Ln(-1)` is `False`, as
- * `i ≤ i` is.
- */
-function trueOrderedRelation(
-  ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>
-): Expression {
-  return hasUnorderedOperand(ops) ? ce.False : ce.True;
 }
 
 /**
@@ -1809,14 +1731,15 @@ function pairMayBeAbsent(a: Expression, b: Expression): boolean {
 }
 
 /**
- * The verdict of `Less` over its evaluated operands. `chain` is what
- * `evaluateChainOperands` (or its asynchronous twin) gave: the values, or
+ * The verdict of `Less` or `LessEqual` over its evaluated operands. `chain` is
+ * what `evaluateChainOperands` (or its asynchronous twin) gave: the values, or
  * the early answer of a chain (`False` at the first adjacent pair that is
  * `False`, or an invalid operand). `rawOps` are the operands as written;
  * they decide what an absent value means (`readComparisonAbsence`) and
  * whether an inert answer changed anything (`inertRelation`).
  */
-function decideLess(
+function decideOrdered(
+  op: 'Less' | 'LessEqual',
   ce: ComputeEngine,
   rawOps: ReadonlyArray<Expression>,
   chain: Expression[] | Expression,
@@ -1826,166 +1749,33 @@ function decideLess(
   const ops = chain;
   // Element-wise broadcast when an operand evaluated to a collection (e.g.
   // `|[1...5]-2| > 0`, canonical `Less(0, Abs(…))`). See `broadcastComparison`.
-  const bc = broadcastComparison(ce, 'Less', ops, numericApproximation, rawOps);
+  const bc = broadcastComparison(ce, op, ops, numericApproximation, rawOps);
   if (bc) return bc;
   // An undefined operand makes the comparison `False`: `NaN` is unordered
   // (IEEE), and an absent operand reads as `NaN` (`readComparisonAbsence`).
   // Applies per-cell too (broadcast re-enters this handler on scalar cells).
   const vals = readComparisonAbsence(ce, ops);
-  if (vals.some((op) => isNumber(op) && op.isNaN === true)) return ce.False;
+  if (vals.some((x) => isNumber(x) && x.isNaN === true)) return ce.False;
   // A value that is not a real number (the pole `1/0`, a complex number
   // such as `i`) has no order: `False` (user decision of 2026-10-21, see
   // `nonRealKind()`). An undecided pair below also tests a constant
   // expression such as `Ln(-1)` (`undecidedOrderedRelation()`).
-  if (vals.some((op) => nonRealKind(op) !== undefined)) return ce.False;
-  if (ops.length === 2) {
-    const [lhs, rhs] = ops;
-    // A pair with a value of a kind that has `compare` is decided by the
-    // kinds (`kindCompare()`).
-    const k = kindCompare(
-      lhs,
-      rhs,
-      kindPairOptions(numericApproximation, rawOps, ops, 0, 1)
-    );
-    // Two values with no order (a measurement with a complex nominal): no
-    // order relation holds, as for a complex number. A pair that the kinds
-    // do not order, or that is only known to be `'<='` (two enclosures that
-    // touch), stays unevaluated (`orderAnswer()`).
-    if (k !== undefined) {
-      const verdict = orderAnswer(k, 'Less');
-      if (verdict === undefined) return inertRelation(ce, 'Less', rawOps, ops);
-      return verdict ? ce.True : ce.False;
-    }
-    const order = exactLiteralOrder(lhs, rhs);
-    const cmp =
-      order !== undefined
-        ? order < 0
-        : (lhs.isLess(rhs) ??
-          compareFromAssumedBounds(lhs, rhs, true, numericApproximation));
-    if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, rhs)))
-      return undecidedOrderedRelation(ce, 'Less', rawOps, ops);
-    return cmp ? ce.True : ce.False;
-  }
+  if (vals.some((x) => nonRealKind(x) !== undefined)) return ce.False;
   if (ops.length < 2) return ce.True;
-  // Less can have multiple arguments, i.e. a < b < c < d
-  let lhs: Expression | undefined = undefined;
-  for (const [i, arg] of ops.entries()) {
-    if (!lhs) lhs = arg;
-    else {
-      // `lhs` is the operand before `arg`.
-      const k = kindCompare(
-        lhs,
-        arg,
-        kindPairOptions(numericApproximation, rawOps, ops, i - 1, i)
-      );
-      if (k !== undefined) {
-        const verdict = orderAnswer(k, 'Less');
-        if (verdict === undefined)
-          return inertRelation(ce, 'Less', rawOps, ops);
-        if (!verdict) return ce.False;
-      } else {
-        const order = exactLiteralOrder(lhs, arg);
-        const cmp =
-          order !== undefined
-            ? order < 0
-            : (lhs.isLess(arg) ??
-              compareFromAssumedBounds(lhs, arg, true, numericApproximation));
-        if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, arg)))
-          return undecidedOrderedRelation(ce, 'Less', rawOps, ops);
-        if (cmp === false) return ce.False;
-      }
-      lhs = arg;
-    }
-  }
-  return ce.True;
-}
-
-/**
- * The verdict of `LessEqual` over its evaluated operands. `chain` is what
- * `evaluateChainOperands` (or its asynchronous twin) gave: the values, or
- * the early answer of a chain (`False` at the first adjacent pair that is
- * `False`, or an invalid operand). `rawOps` are the operands as written;
- * they decide what an absent value means (`readComparisonAbsence`) and
- * whether an inert answer changed anything (`inertRelation`).
- */
-function decideLessEqual(
-  ce: ComputeEngine,
-  rawOps: ReadonlyArray<Expression>,
-  chain: Expression[] | Expression,
-  numericApproximation: boolean | undefined
-): Expression | undefined {
-  if (!Array.isArray(chain)) return chain;
-  const ops = chain;
-  // Element-wise broadcast when an operand evaluated to a collection.
-  const bc = broadcastComparison(
-    ce,
-    'LessEqual',
-    ops,
-    numericApproximation,
-    rawOps
-  );
-  if (bc) return bc;
-  // An undefined operand (`NaN`, or an absent value read as `NaN`) makes
-  // the comparison `False`. See `Less`.
-  const vals = readComparisonAbsence(ce, ops);
-  if (vals.some((op) => isNumber(op) && op.isNaN === true)) return ce.False;
-  // A value that is not a real number has no order: `False`. See `Less`.
-  if (vals.some((op) => nonRealKind(op) !== undefined)) return ce.False;
-  if (ops.length === 2) {
-    const [lhs, rhs] = ops;
-    const k = kindCompare(
-      lhs,
-      rhs,
-      kindPairOptions(numericApproximation, rawOps, ops, 0, 1)
+  for (let i = 1; i < ops.length; i++) {
+    const holds = orderedPair(
+      op,
+      ops[i - 1],
+      ops[i],
+      kindPairOptions(numericApproximation, rawOps, ops, i - 1, i)
     );
-    if (k !== undefined) {
-      const verdict = orderAnswer(k, 'LessEqual');
-      if (verdict === undefined)
-        return inertRelation(ce, 'LessEqual', rawOps, ops);
-      return verdict ? ce.True : ce.False;
-    }
-    const order = exactLiteralOrder(lhs, rhs);
-    const cmp =
-      order !== undefined
-        ? order <= 0
-        : (lhs.isLessEqual(rhs) ??
-          compareFromAssumedBounds(lhs, rhs, false, numericApproximation));
-    if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, rhs)))
-      return undecidedOrderedRelation(ce, 'LessEqual', rawOps, ops);
-    return cmp ? trueOrderedRelation(ce, ops) : ce.False;
+    if (holds === false) return ce.False;
+    if (holds === undefined || pairMayBeAbsent(ops[i - 1], ops[i]))
+      return undecidedOrderedRelation(ce, op, rawOps, ops);
   }
-  if (ops.length < 2) return ce.True;
-  // LessEqual can have multiple arguments, i.e. a <= b <= c <= d
-  let lhs: Expression | undefined = undefined;
-  for (const [i, arg] of ops.entries()) {
-    if (!lhs) lhs = arg;
-    else {
-      // `lhs` is the operand before `arg`.
-      const k = kindCompare(
-        lhs,
-        arg,
-        kindPairOptions(numericApproximation, rawOps, ops, i - 1, i)
-      );
-      if (k !== undefined) {
-        const verdict = orderAnswer(k, 'LessEqual');
-        if (verdict === undefined)
-          return inertRelation(ce, 'LessEqual', rawOps, ops);
-        if (!verdict) return ce.False;
-      } else {
-        const order = exactLiteralOrder(lhs, arg);
-        const cmp =
-          order !== undefined
-            ? order <= 0
-            : (lhs.isLessEqual(arg) ??
-              compareFromAssumedBounds(lhs, arg, false, numericApproximation));
-        if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, arg)))
-          return undecidedOrderedRelation(ce, 'LessEqual', rawOps, ops);
-        if (cmp === false) return ce.False;
-      }
-      lhs = arg;
-    }
-  }
-  return trueOrderedRelation(ce, ops);
+  // `isLessEqual()` can answer `true` for two values with no order, when their
+  // difference is zero: `Ln(-1) ≤ Ln(-1)` is `False`, as `i ≤ i` is.
+  return op === 'LessEqual' && hasUnorderedOperand(ops) ? ce.False : ce.True;
 }
 export const RELOP_LIBRARY: SymbolDefinitions = {
   Congruent: {
@@ -2450,8 +2240,8 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     eq: (a, b, prover) => inequalityEq(a, b, 'Greater', prover),
 
     // The operands are evaluated by the handlers (this operator is `lazy`,
-    // see `chainedRelationHandlers`); the verdict is `decideLess`.
-    ...chainedRelationHandlers('Less', decideLess),
+    // see `chainedRelationHandlers`); the verdict is `decideOrdered`.
+    ...chainedRelationHandlers('Less', decideOrdered.bind(null, 'Less')),
   } as OperatorDefinition,
 
   NotLess: {
@@ -2519,8 +2309,11 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     eq: (a, b, prover) => inequalityEq(a, b, 'LessGreater', prover),
 
     // The operands are evaluated by the handlers (this operator is `lazy`,
-    // see `chainedRelationHandlers`); the verdict is `decideLessEqual`.
-    ...chainedRelationHandlers('LessEqual', decideLessEqual),
+    // see `chainedRelationHandlers`); the verdict is `decideOrdered`.
+    ...chainedRelationHandlers(
+      'LessEqual',
+      decideOrdered.bind(null, 'LessEqual')
+    ),
   } as OperatorDefinition,
 
   NotLessNotEqual: {
@@ -3425,7 +3218,7 @@ function broadcastComparison(
  * that can be read again (`recordOperands()`), and `ops` their values.
  * `undefined` when the rule does not apply.
  */
-export function comparisonBesideWrittenList(
+function comparisonBesideWrittenList(
   ce: ComputeEngine,
   operator: string,
   ops: ReadonlyArray<Expression>,

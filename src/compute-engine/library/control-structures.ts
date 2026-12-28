@@ -43,13 +43,11 @@ import {
   noteReplacedFunction,
   noteReplacedVariable,
   sameBindingDef,
-  withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
   canonicalValueOperand,
   isAbsentScalarSymbol,
   isUntypedAtCollectionSlot,
-  nonBooleanOperandError,
 } from '../boxed-expression/validate.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
@@ -148,7 +146,6 @@ import {
   typeCouldBeCollection,
   typeCouldBeUnkeyedCollection,
   comprehensionClausesAreImpure,
-  isCollectionShaped,
   isWalkableFiniteCollection,
   mayCarryDimensions,
   nanPoint,
@@ -295,12 +292,7 @@ import {
 } from '../boxed-expression/match-dispatch.js';
 import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
-import { exactOperandOfRoundedSign } from '../boxed-expression/exact-operand.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import {
-  exactComparisonOperands,
-  recordOperands,
-} from '../boxed-expression/operand-record.js';
 import {
   completelyListedOperand,
   hasListingEffect,
@@ -312,20 +304,6 @@ import {
   recordsPendingValues,
 } from '../boxed-expression/pending-values.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
-import {
-  exactSourceOf,
-  mayBeRounded,
-  readsRoundedParameter,
-} from '../boxed-expression/constraint-subject.js';
-import {
-  comparisonBesideWrittenList,
-  evaluateChainForCondition,
-  isNearTiePair,
-} from './relational-operator.js';
-import {
-  isExactConstantExpression,
-  roundingCrossesBound,
-} from '../boxed-expression/compare.js';
 import {
   assignLoopIndex,
   bindIndexAuthoritatively,
@@ -2811,346 +2789,38 @@ function restrictionCollectionHandlers(): CollectionHandlers {
 }
 
 /**
- * The catchable error for a scalar condition that evaluated to the `Missing`
- * symbol (an absent guard). Distinct from an UNDECIDED condition, which leaves
- * the conditional inert: absence is a runtime DATA state that can never become
- * decidable, so branching on it is a genuine fault and yields an error
- * expression the host can render or catch.
- */
-/**
- * The relational heads whose operands a branch condition compares.
+ * Evaluate the condition of an `If`/`Which` for the selection of a branch: the
+ * value of the condition, as anywhere else, with an absent value (`Missing`)
+ * read as `False`.
  *
- * An undefined numeric operand (`NaN`) of a relation gives
- * the relation its IEEE 754 value, and a branch on it uses that value as it
- * uses any other: an ordered comparison (`Less`, `LessEqual`, `Greater`,
- * `GreaterEqual`) or an `Equal` is `False`, so the branch takes its next arm,
- * as in Desmos (user decision 2026-10-20, Tycho rows 411 and 413); a
- * `NotEqual` is `True`, so the branch takes its first arm (user decision
- * 2026-10-23; from 2026-09-03 to that date it took no arm).
- */
-const BRANCH_RELATIONS: ReadonlySet<string> = new Set([
-  'Less',
-  'LessEqual',
-  'Greater',
-  'GreaterEqual',
-  'Equal',
-  'NotEqual',
-]);
-
-/**
- * The value of a branch condition, read two-valued: an absent value
- * (`Missing`) is `False`. The logic is two-valued: an absent
- * condition is not a third truth value, and the branch takes its next arm
- * (the else arm, or the absent value of the domain of the arm), as Desmos
- * does: `\{u<1:5,7\}` is 7 when `u` is undefined (user decision 2026-11-02,
- * two-valued comparisons, `docs/ERROR-MODEL.md`). Every other value is kept.
- */
-function twoValued(value: Expression): Expression {
-  const s = sym(value);
-  return s === 'Missing' ? value.engine.False : value;
-}
-
-/**
- * Evaluate the condition of an `If`/`Which` for branch selection: exactly
- * what `cond.canonical.evaluate()` answers (errors, element-wise lists and
- * inert symbolic forms included), with an absent value read as `False`
- * (`twoValued`).
- *
- * A relation with an undefined operand (`NaN`, `Missing`)
- * is `False` (`True` for `≠`), and the branch uses that value as it uses
- * any other: `If(0/0 > 0, 1, 0)` is `0` and `If(0/0 ≠ 0, 1, 0)` is `1` (user
- * decisions 2026-10-20, Tycho rows 411 and 413, 2026-10-23 and 2026-11-02).
+ * The logic is two-valued: an absent condition is not a third truth value, and
+ * the branch takes its next arm (the else arm, or the absent value of the
+ * domain of the arm), as Desmos does: `\{u<1:5,7\}` is 7 when `u` is
+ * undefined (`docs/ERROR-MODEL.md`, "A comparison is two-valued"). A relation
+ * with an undefined operand (`NaN`, `Missing`) is `False`, and `True` for `≠`.
  * Compiled code takes the same arm for a present operand; over an absent
  * operand its value is unspecified (docs/COMPILATION-MODEL.md, "Caveats of
  * compiled code").
  *
- * The walk reproduces the ordinary evaluation of the condition:
- * - A relation evaluates its operands left to right and then itself over
- *   the values; an error in an operand propagates through the relation as
- *   it always did, and a collection-shaped operand gives the element-wise
- *   list the relation always gave (a NaN CELL then takes the else cell on
- *   both lanes, measured 2026-09-03 — `evaluateElementwiseSelection` owns
- *   that contract).
- * - `And`/`Or` keep their short-circuit contract (`evaluateShortCircuit`,
- *   `library/logic.ts`): operands are evaluated left to right and the walk
- *   stops at the first decider (`False` for `And`, `True` for `Or`), so an
- *   operand a decided one guards is never evaluated. When no operand decides,
- *   the result is the error of the first operand that failed or whose value is
- *   not a boolean. A survivor that is still symbolic (a relation with a free variable) keeps
- *   the whole connective inert; a collection-shaped survivor hands the
- *   connective to its ordinary element-wise evaluation. `Nand`, `Nor` and
- *   `Implies` are the same walk through their `And`/`Or` spelling, and `Not`
- *   negates the value of its operand.
- * - Anything else evaluates as before.
- *
- * `numericApproximation` is the numeric request of the `If`/`Which` that
- * holds the condition. It is forwarded to every evaluation of the walk, so
- * that the condition is decided as the same condition is decided at the top
- * level under `.N()`. This matters in the body of a user function under
- * `.N()`: a parameter is bound to the float of the argument, and only a
- * function that jumps (a comparison, `Floor`) evaluated with the numeric
- * request reads the exact argument again (`exactRealValueOf`,
- * `constraint-subject.ts`). Evaluated exactly, `x < 25` for
- * `x := (25! − 1)/24!` read the float `25` and was `False`.
+ * `numericApproximation` is the numeric request of the `If`/`Which`, so that the
+ * condition is decided as the same condition is decided at the top level under
+ * `.N()`: a comparison or a `Floor` with the numeric request reads an exact
+ * operand exactly near a jump, and approximates the other operands.
  */
 function evaluateCondition(
   cond: Expression,
   numericApproximation?: boolean
 ): Expression {
-  const c = cond.canonical;
-  const ce = c.engine;
-  const options = numericApproximation
-    ? { numericApproximation: true }
-    : undefined;
-  if (!isFunction(c)) return twoValued(c.evaluate(options));
-  const op = c.operator;
-
-  if (BRANCH_RELATIONS.has(op)) {
-    // A chain of three or more operands is evaluated as the relation
-    // evaluates it (`evaluateChainForCondition`): left to right, and an
-    // operand after a pair that is `False` is not evaluated (no effect, no
-    // error, no random draw), so `If(Less(x, 0.5, Random()), 1, 2)` at
-    // `x = 5` takes the second arm with no draw.
-    const record = recordOperands(c.ops, numericApproximation);
-    const chain = evaluateChainForCondition(
-      ce,
-      op,
-      c.ops,
-      numericApproximation,
-      record
-    );
-    if (chain !== undefined && !Array.isArray(chain)) return twoValued(chain);
-    const ops: Expression[] = [];
-    if (chain !== undefined) ops.push(...chain);
-    else {
-      const endPending = recordPendingValues(ce, ops);
-      try {
-        for (const [i, x] of c.ops.entries()) {
-          record?.before(i);
-          const v = x.evaluate(options);
-          record?.after(i, v);
-          ops.push(v);
-          // An error operand decides the relation (it propagates); the
-          // remaining operands are not demanded.
-          if (errorValue(v) !== undefined) break;
-        }
-      } finally {
-        endPending?.();
-      }
-    }
-    // Under the numeric request, the relation decides a near tie from its
-    // operands AS WRITTEN: it evaluates them again exactly (a pure
-    // expression, the recorded argument of a parameter) or compares an
-    // exact constant such as `π` by its exact form
-    // (`exactPairAtNearTie`, `relational-operator.ts`). The float of an
-    // operand has lost that information: the float of `(25! − 1)/24!` is
-    // `25`, and `25 < 25` is `False`. So an operand whose value is a float
-    // is given to the relation as written when it can change the result:
-    // its float is at a near tie with the value of an adjacent operand
-    // (`isNearTiePair`), or on the other side of a bound of an adjacent
-    // symbol with no value than the operand (`roundingCrossesBound`), or it
-    // is an exact constant expression, whose float can be wrong by much more
-    // than the tolerance when its terms cancel (`√(10⁶⁰ + 10⁴⁰) − 10³⁰`). The
-    // relation then evaluates it again. Two conditions keep this safe:
-    // - Every operand of the relation must be pure (`isTransitivelyPure`).
-    //   An operand with an effect is not run twice, and it can change what
-    //   another operand as written reads: with `x := 0.5` and `r()` that
-    //   assigns `x = 10` and returns 1, `x < r()` must compare `0.5 < 1`,
-    //   not `10 < 1`. The operands of the record (`recordOperands()`) have
-    //   the value that `x` had, and the number that `r()` gave.
-    // - Far from a tie, the values already computed are compared. An
-    //   operand is then evaluated once only: in a recursive function such
-    //   as `g(n) := If(n < 1, 0, If(g(n − 1) > 5, 1, 2))`, a second
-    //   evaluation of `g(n − 1)` at each level can make the cost
-    //   exponential.
-    // In an exact evaluation, an operand that reads a parameter bound to
-    // the float of its argument is given as written in the same way
-    // (`readsRoundedParameter`): a statement of a recursive body runs
-    // exactly under `.N()`, and the relation then re-reads the recorded
-    // argument near the tie, as `Floor(x)` in the same body does. With
-    // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
-    let relationOps = ops;
-    const written = record?.operands ?? c.ops;
-    if (record !== undefined && numericApproximation) {
-      const cells = comparisonBesideWrittenList(ce, op, ops, written);
-      if (cells !== undefined) return twoValued(cells);
-    }
-    if (
-      ops.length === c.nops &&
-      (numericApproximation ||
-        written.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
-      written.every((x) => isTransitivelyPure(x))
-    ) {
-      const isNearJump = (v: Expression, i: number, j: number) =>
-        isNumber(ops[j])
-          ? isNearTiePair(v, ops[j], written[i], written[j])
-          : roundingCrossesBound(ops[j], written[i], v);
-      // The value of an operand can be rounded to an integer, which reads as
-      // an exact number: `tanh(100)` is `1` (`mayBeRounded()`).
-      //
-      // The relation must not repeat the numeric evaluation of an operand near
-      // a tie: in two functions that call each other, each level would double
-      // the work of the level below. So under `.N()` it gets the number, which
-      // records the operand (`exactComparisonOperands()`), and evaluates the
-      // operand exactly at most once. In an exact evaluation, the operand is
-      // evaluated again only when its exact value can be read.
-      let recorded: ReadonlyArray<Expression> | undefined;
-      relationOps = ops.map((v, i) => {
-        if (!isNumber(v)) {
-          // The relation compares the exact value in place of a sign that can
-          // come from a rounding.
-          const besideZero = [ops[i - 1], ops[i + 1]].some((x) => x?.isSame(0));
-          return besideZero
-            ? (exactOperandOfRoundedSign(written[i], v) ?? v)
-            : v;
-        }
-        if (isExactConstantExpression(written[i])) return written[i];
-        const neighbors = [i - 1, i + 1].filter(
-          (j) => j >= 0 && j < ops.length && isNearJump(v, i, j)
-        );
-        if (neighbors.length === 0) return v;
-        if (!isInexactRealNumber(v) && !mayBeRounded(written[i], v)) return v;
-        if (neighbors.some((j) => !isNumber(ops[j]))) return written[i];
-        if (numericApproximation) {
-          recorded ??= exactComparisonOperands(ops, written);
-          return recorded[i];
-        }
-        return exactSourceOf(written[i]) === undefined ? v : written[i];
-      });
-    }
-    const value = ce.function(op, relationOps).evaluate(options);
-    return twoValued(value);
-  }
-
-  if (
-    op === 'And' ||
-    op === 'Or' ||
-    ((op === 'Nand' || op === 'Nor') && c.nops >= 1) ||
-    (op === 'Implies' && c.nops === 2)
-  )
-    return evaluateConnective(c, op, c.ops, numericApproximation);
-  if (op === 'Not' && c.nops === 1)
-    return negateCondition(evaluateCondition(c.op1, numericApproximation));
-
-  return twoValued(c.evaluate(options));
-}
-
-/** True when `x` is a finite real number literal that is not exact (a
- *  float). */
-function isInexactRealNumber(x: Expression): boolean {
-  return isNumber(x) && !x.isExact && !x.isComplex && x.isFinite === true;
-}
-
-/** `Not` of an evaluated condition. An error is kept as it is. */
-function negateCondition(inner: Expression): Expression {
-  if (errorValue(inner) !== undefined) return inner;
-  return inner.engine.function('Not', [inner]).evaluate();
-}
-
-/**
- * The short-circuiting walk of the connective of a branch condition — see
- * `evaluateCondition`. `node` is the connective, `name` its operator and `ops`
- * its operands. `Nand` is walked as `And` and `Nor` as `Or`, and the result is
- * negated. `Implies(p, q)` is walked as `Or(Not(p), q)`.
- * `numericApproximation` is the numeric request of the walk (see
- * `evaluateCondition`).
- */
-function evaluateConnective(
-  node: Expression,
-  name: 'And' | 'Or' | 'Nand' | 'Nor' | 'Implies',
-  ops: ReadonlyArray<Expression>,
-  numericApproximation?: boolean
-): Expression {
-  const ce = node.engine;
-  const op = name === 'And' || name === 'Nand' ? 'And' : 'Or';
-  const decider = op === 'And' ? 'False' : 'True';
-  const result = (r: Expression) =>
-    name === 'Nand' || name === 'Nor' ? negateCondition(r) : r;
-  // An operand of collection shape makes the connective element-wise: a
-  // scalar decider (an absent operand read as `False`) must not collapse
-  // the list, as in the ordinary connective (`evaluateShortCircuit()` in
-  // `library/logic.ts`): `If(And([True, False], Missing), 1, 0)` is
-  // `[0, 0]`. The type of an operand can be a list when its value is one
-  // boolean (`x == c` for two lists, `mayCompareWholeCollections()`), so the
-  // value settles an operand that was evaluated, and the type settles the
-  // operands after it: in `x == c && g()`, a `False` comparison ends the walk
-  // and `g()` is not called.
-  let lastList = -1;
-  ops.forEach((x, i) => {
-    if (isCollectionShaped(x)) lastList = i;
-  });
-  let listSurvivor = false;
-  let decided = false;
-  // The values of the operands as written, and the operands of `op`: they
-  // differ for the first operand of `Implies`, which is negated.
-  const values: Expression[] = [];
-  const survivors: Expression[] = [];
-  // The first failed operand. As in the ordinary connective
-  // (`evaluateShortCircuit()` in `library/logic.ts`), a failed operand does
-  // not end the walk: a later operand that decides the result (an absent
-  // operand read as `False` for `And`) wins, so `If(And(1, Missing), 5, 7)`
-  // is `7`, as `And(1, Missing)` is `False`. The error is returned only when
-  // no later operand decides. An operand after a deciding one is not
-  // evaluated, so `If(And(False, <error>), 5, 7)` is `7`.
-  let failed: Expression | undefined = undefined;
-  // The error of the first operand whose value is not a boolean, when no
-  // operand before it failed. It names the connective as written, so that the
-  // error is the one of the ordinary connective. Beside a list the operand is
-  // refused in the cells instead, by the element-wise evaluation.
-  let refused: Expression | undefined = undefined;
-  const endValues = recordPendingValues(ce, values);
-  const endSurvivors = recordPendingValues(ce, survivors);
-  try {
-    for (let i = 0; i < ops.length; i++) {
-      const value = evaluateCondition(ops[i], numericApproximation);
-      // An assignment that this operand made can decide an earlier one.
-      if (
-        endSurvivors !== undefined &&
-        !listSurvivor &&
-        i >= lastList &&
-        survivors.some((r) => sym(r) === decider)
-      )
-        return result(ce.symbol(decider));
-      if (errorValue(value) !== undefined) {
-        if (listSurvivor || i <= lastList) return refused ?? value;
-        failed ??= value;
-        continue;
-      }
-      values.push(value);
-      const refusal = nonBooleanOperandError(value, name, i);
-      if (refusal !== undefined) {
-        if (failed === undefined) refused ??= refusal;
-        continue;
-      }
-      if (isCollectionShaped(value)) {
-        listSurvivor = true;
-        continue;
-      }
-      const r = name === 'Implies' && i === 0 ? negateCondition(value) : value;
-      survivors.push(r);
-      if (sym(r) === decider) decided = true;
-      if (decided && !listSurvivor && i >= lastList)
-        return result(ce.symbol(decider));
-    }
-  } finally {
-    endValues?.();
-    endSurvivors?.();
-  }
-  if (failed) return refused ?? failed;
-  // A collection-shaped value: the element-wise contract of the connective as
-  // written, over the evaluated values. The call is bound to the definition of
-  // `node`, also where the program shadows its name.
-  if (listSurvivor)
-    return withCallableBinding(node, () => ce.function(name, values)).evaluate(
-      numericApproximation ? { numericApproximation: true } : undefined
-    );
-  if (refused) return refused;
-  // A symbolic survivor keeps the connective inert.
-  if (survivors.some((r) => sym(r) !== 'True' && sym(r) !== 'False'))
-    return result(ce.function(op, survivors));
-  // Every survivor is the non-deciding value (`True` for `And`, `False`
-  // for `Or`).
-  return result(ce.symbol(op === 'And' ? 'True' : 'False'));
+  let c = cond.canonical;
+  // A condition that holds an error stays as written in the selection. The
+  // call is made canonical here, so that its operator runs and an operand that
+  // decides wins over the error: `And(False, <error>)` is `False`.
+  if (isFunction(c) && c.operator !== 'Error' && !c.isCanonical)
+    c = c.engine.function(c.operator, c.ops);
+  const value = c.evaluate(
+    numericApproximation ? { numericApproximation: true } : undefined
+  );
+  return sym(value) === 'Missing' ? value.engine.False : value;
 }
 
 /**
@@ -4369,27 +4039,10 @@ function evaluateIf(
   // The numeric request of the `If` is forwarded to the condition and to the
   // selected branch, so that a function that jumps in them (`Floor`, a
   // comparison) reads an exact operand exactly, as it does at the top level.
-  // In the body of a user function under `.N()`, a parameter is bound to the
-  // float of the argument, and only such a function evaluated with the
-  // numeric request reads the exact argument again (`exactRealValueOf`,
-  // `constraint-subject.ts`).
   const armOptions = options.numericApproximation
     ? { numericApproximation: true }
     : undefined;
-  const evaluatedOnce = evaluateCondition(cond, options.numericApproximation);
-  // A held conjunction in a restriction is evaluated once more, before the
-  // verdict checks below, which keeps one copy of each condition: the
-  // restriction of a group of restricted terms is `If(And(c, c), …)`
-  // (`x\{c\} − x\{c\}`), and its held form is `If(c, …)`. A conjunction
-  // that this step decides (`And(C, Not(C))` is `False`) then takes the
-  // route of a condition that was decided from the start.
-  const evaluated =
-    ops.length === 2 &&
-    ifTrue !== undefined &&
-    !isStatementArm(ifTrue) &&
-    isFunction(evaluatedOnce, 'And')
-      ? evaluatedOnce.evaluate(armOptions)
-      : evaluatedOnce;
+  const evaluated = evaluateCondition(cond, options.numericApproximation);
   // The condition is the one operand `If` ALWAYS demands, so an error
   // in it propagates — the dual obligation of the demanded-operands
   // rule (`docs/ERROR-MODEL.md` §3), which this handler owns because a
@@ -10830,7 +10483,7 @@ function* runNested(
       : undefined;
   for (const element of values && state.loop
     ? checkedLoopValues(ce, state, values)
-    : values ?? collection.each()) {
+    : (values ?? collection.each())) {
     walked = true;
     let value = element;
     if (earlierValues !== undefined && element.has(earlierNames)) {

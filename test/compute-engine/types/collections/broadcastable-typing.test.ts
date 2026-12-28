@@ -203,7 +203,7 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     // TYPE, not a materialized collection), which fell through both of the
     // wrapper's visible triggers — `Sin` collapsed to scalar `number`, every
     // later hop stayed scalar, and `At` hard-rejected a provably-list base.
-    // The `isFixedShapeCollection` trigger lifts it: each hop types
+    // The `isFixedShapeCollectionTypeOf` trigger lifts it: each hop types
     // `vector<3>` and `At` over the end state is valid.
     const L = ['List', 1, 2, 3];
     const probe = ce.box([
@@ -635,7 +635,7 @@ describe('fixed-shape vs generic-collection broadcast typing', () => {
   test('vector<1>-typed operand: broadcastable op types list<…>', () => {
     // A fixed-shape (dimensioned) operand: the un-evaluated `2v` intermediate
     // is typed `vector<1>`. `Sin` broadcasts over it at evaluation, so the
-    // honest type is a definite `list<…>` (arm 1, `isFixedShapeCollection`).
+    // honest type is a definite `list<…>` (arm 1, `isFixedShapeCollectionTypeOf`).
     ce.declare('v', 'vector<1>');
     // At least `vector<1>`: the fixed shape is the guard; the cell tier may
     // refine, but not to a rational cell (unsound for `Sin`).

@@ -31,6 +31,16 @@
   `k(xs: list<number>) = sum(floor(3*xs))`, `N(evaluate(k([1/3, 2/3, 1])))` was
   5 and is now 6. The exact computation can be slower. Compiled code does not
   change (CE-5384).
+- **`N()` of a nested call can round the inner value.** With `g(x) = x/2` and
+  `f(x) = floor(3x)`, `N(f(g(2/3)))` was 1 and is now 0.
+  `N(evaluate(f(g(2/3))))` is 1. An argument written in the call, such as
+  `f(1/3)`, is still read exactly. An exact argument can also be slower: a sum
+  of 2,000 fractions that a function stores in a local, or a list of high powers
+  of a fraction with many digits. At machine precision, a parameter that holds 0
+  divided by a number below the range of a double, such as `u / exp(-790)`, is
+  `NaN`; it was 0. In a function of several statements, `Inverse` and
+  `PseudoInverse` can take a regular matrix that is within `10^-30` of a
+  singular one as singular; `N(evaluate(…))` does not.
 - **`ReplaceAll` reads a whole name before matching**, as a rule stage does.
   With `let e = x^2`, `replaceAll(e, Rule(x, 3))` gives 9. To match the name
   itself, write `replaceAll(ReleaseHold(Hold(e)), Rule(e, 3))`. Compound targets
@@ -65,6 +75,32 @@
 - **`ReplaceAll` keeps free names in wildcard matches.** A callback parameter in
   a replacement no longer captures a name in the matched expression. Structural
   library rules retain their binding behavior (CE-5257).
+
+- **A condition has the value that it has outside of the `if`.** An undecided
+  condition keeps only the operands that are not decided: `if 1 < 2 && x < 2 …`
+  is now `If(x < 2, …)`, and was `If(True && x < 2, …)`. The error of an operand
+  of a condition names each operator around it, and the right condition of a
+  `Which` (CE-4323). Conditions are faster. A function that calls itself in its
+  condition, as in `if n > 0 && f(n-1) > 0 …`, reaches the recursion limit after
+  fewer calls (199 where it was 255, in one measurement).
+
+- **The value of an operand of `&&` and `||` settles whether the result is a
+  list**, as in a condition. With `v = [3]`, `v == [1, 2] && g()` no longer
+  calls `g()`. With `h(k) = k > 1` and `v` a parameter with no type that holds
+  `[1, 2, 3]`, `h(v) && 1 > 2` is `[False, False, False]`, and was `False`.
+
+- **`==` and `!=` compare two whole lists also when one is computed from a
+  parameter with no type.** With `f(X, Y) = (X + 1 == Y)`, `f([1, 2], [2, 9])`
+  was `[True, False]` and is now `False`, as with `X: list<number>`.
+
+- **A quantity or an enclosure compared with a constant that is not real is
+  `False`**, as with the number `i` and under `N()`: `Quantity(1, m) < ln(-1)`
+  stayed unevaluated. A chain stops there: `f()` is not called in
+  `Quantity(1, m) < i < f()`.
+
+- **`q <= q` stays unevaluated when the value of `q` may be absent**, as for a
+  number: with `q = Quantity(xs[i], m)` and `i` with no value, it was `True`, and
+  it is `False` for an `i` outside of `xs`.
 
 - **`print` shows the first 100 elements of each list**, followed by `...` if
   more follow. Ranges, lazy views and lists made with `listFrom` now print
@@ -274,6 +310,13 @@
   `degC` and subtracts another, such as `20.1 degC - 10 degC`, does not change,
   and an operation with only exact values stays exact.
 
+- **A function applied to fractions under `N()`** no longer rounds them before
+  `floor`, a comparison or a filter. With
+  `f(xs: list<number>) = sum(floor(3*xs))`, `N(f([1/3, 2/3, 1]))` was 5 and is
+  now 6. This includes a list that is copied to a local, read in a loop or
+  mapped. Other results can change in their last digits, which are now more
+  accurate: `N(f(7/3))` for a function that lists powers (CE-5169, CE-5209,
+  CE-5211, CE-5213, CE-5219, CE-5269, CE-5277, CE-5384).
 - **The `epsil` command prints a function call that reads back as the same value
   when the program gives the name of the function a value** (CE-5057). After
   `let max = 3`, `Max(x, y)` was printed `max(x, y)`, which is an error in the
