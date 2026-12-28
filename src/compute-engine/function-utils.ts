@@ -2568,27 +2568,12 @@ function bindParameterOperands(
   return params.map(bindParam);
 }
 
-/** Point every occurrence of this literal's parameter names at the binding the
- * body Block declares for them. See the call site for why an already-canonical
- * body can arrive bound elsewhere.
- *
- * EVERY parameter, named as well as anonymous. The invariant is that a
- * parameter occurrence in the body denotes THIS literal's parameter — and
- * nothing else about the body moves, because only the names this literal binds
- * are targets and only occurrences that resolve elsewhere are touched.
- *
- * This used to be restricted to the anonymous placeholders (`_`, `_1`, …)
- * produced by the shorthand/pipe desugaring, because widening it broke three
- * things. All three were the same latent defect rather than a reason to keep
- * the restriction, and are fixed: `Integrate` handed the antiderivative
- * machinery a body still bound to the literal's Block while that machinery
- * minted the integration variable in the caller's scope (`liftIntegrand`,
- * `library/calculus.ts`), and a BINDING SITE held raw by a lazy operator must
- * not be canonicalized (the raw-occurrence rule of `rebindToBindings`).
- *
- * The walk itself is `rebindToBindings` (`binders.ts`), shared with the binder
- * mechanism's post-phase: this is the same repair, for the one binder that is
- * not definition-driven. */
+/**
+ * Bind named and anonymous parameters to this literal's block. A body
+ * that is already canonical can still refer to an outer binding of the
+ * same name. `rebindToBindings` respects nested binders and leaves raw
+ * binding sites of lazy operators uncanonicalized.
+ */
 function rebindParameters(
   block: Expression,
   params: ReadonlyArray<Expression>
@@ -5336,85 +5321,40 @@ export function resolveEscapingLambda(
 }
 
 /**
- * The value `value` that an `Assign` is about to store, with each symbol that
- * reads a VARIABLE OF THE RUN — a parameter of a call being evaluated, or a
- * local of a block being evaluated — replaced with the value that variable
- * holds now.
+ * Capture the current values of parameters and block locals that an
+ * evaluated value still names. For example, with x = 3 and y free,
+ * `If(x > y, x, 0)` evaluates its condition but holds its branches.
+ * Store `If(y < 3, 3, 0)` so a later assignment to x cannot change the
+ * branch independently of the condition.
  *
- * A plain value is copied at the assignment. An evaluated value can still
- * name such a variable: a held operand (`If(x > y, x, 0)` with `y` free
- * evaluates to `If(y < 3, x, 0)`, its condition read with `x = 3` and its
- * branches held). When the variable is assigned again before
- * the stored value is read, the stored value read the NEW value: with
- * `r := If(x > y, x, 0); x := 100; r` inside `x ↦ …` called with `3`, the
- * call gave `If(y < 3, 100, 0)`, the condition read with one value and the
- * branch with the other. And a block local that the value names leaves the
- * block with it, unbound (`If(y < 3, b, 0)`). The value stored now names
- * the value instead: `If(y < 3, 3, 0)`.
+ * Capture reads in plain values, including dictionary values. Preserve
+ * the following distinctions.
  *
- * Below, `Deferred` stands for a lazy call that can run its operand later.
- * Not replaced:
- * - A function literal, at the root or nested: a closure keeps the
- *   variable, and reads its last value, as a closure over a global or a
- *   block local of the enclosing scope does.
- * - A lazy collection that was evaluated: `assignedValue` lists it, and a lazy
- *   collection that reads a local keeps the activation it was made in
- *   (`lazy-view-context.ts`). One in a part that was not evaluated (a branch of an
- *   undecided `If`) is replaced: `If(c, [k*n for n in 1..3], 0)` stores the
- *   value of `k`.
- * - Inside an operator that binds names (`Sum`, `Product`, a `Block`), an
- *   occurrence of a name that operator binds, in an operand where it is in
- *   scope: there the name is the operator's own variable (`Sum(k·b, k =
- *   1..3)` with a run variable `k` keeps its index `k`). The other names in
- *   its operands are replaced, so `If(c, Sum(b·k, k = 1..3), 0)` stores the
- *   value of `b`, and so is the index in the bounds of its own `Limits`
- *   clause, which read the enclosing variable (`Sum(x, Limits(x, 1, x))`
- *   stores the upper bound `3`). A name bound by a binder stays bound in
- *   the binders nested in it. The value of a `D`, a `Series`, an indefinite
- *   `Integrate` or a `JacobianMatrix` is a function of its variables, so the
- *   node is taken at their values (`calculusAtArgument()`): with `x = 3`,
- *   `If(c, D(x^2, x), 0)` stores `If(c, EvaluateAt(x ↦ D(x^2, x), 3), 0)`.
- * - The target of a storing operator (`STORING_OPERATORS`: `Assign`,
- *   `AddTo`, `Declare`): a name, not a read, so `Assign(b, 4)` keeps
- *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
- *   stores the value of `k`.
- * - Written names in quotations and prepared rule patterns. For example, with `x = 7`,
- *   `r := Rule(x, x + 1)` stores `Rule(x, 7 + 1)`, which still replaces `x`.
- * - A variable with no value, and any other symbol (a global, a constant).
- * - A read after a write in explicitly held code. In
- *   `Deferred(Block(Assign(n, 7), n))`, running the body must read the new
- *   value of `n`. An undecided conditional cannot defer such a write.
- * - A name that the formula of a calculus operator or a solver writes, in the
- *   whole formula: with `c = 0`, `r := Limit(j ↦ {c := 5j; c·j}, 2)` stores the
- *   formula as it is written. The operator can evaluate its formula more than
- *   once.
- * - A symbol bound to a constant definition that is not the binding of its
- *   name in the current scope: the library `Pi` in a result that the engine
- *   built (`Sum(1/n², n, 1, ∞)` is `π²/6`) inside a block whose local is
- *   named `Pi`. The evaluation of such a symbol reads its own constant, not
- *   the local, so the stored value must keep it.
+ * - Closures retain their bindings. An evaluated lazy collection is
+ *   handled separately by `assignedValue` and its activation. A collection
+ *   in a held branch still needs its free variables captured here.
+ * - Respect each binder's scope. In `Sum(x, Limits(x, 1, x))` the upper
+ *   bound reads the outer x. For D, Series, indefinite Integrate and
+ *   JacobianMatrix, `calculusAtArgument()` evaluates the resulting function
+ *   at the parameter's value while preserving its formal variable.
+ * - A store target names a location. Its index is a read, so capture k
+ *   in `AddTo(At(L, k), 7)`. Keep quoted names and prepared rule patterns
+ *   intact. With x = 7, `Rule(x, x + 1)` stores `Rule(x, 7 + 1)`.
+ * - Preserve reads after a write in explicitly held code. A calculus
+ *   operator or solver can run its formula repeatedly, so preserve any
+ *   name it writes throughout the formula.
+ * - Leave globals, constants and variables without values alone. A library
+ *   constant in a computed result keeps its own binding even when a local
+ *   has the same name.
  *
- * The values of a dictionary are read like the operands of a list.
+ * `only` limits capture to locals of a scope that is ending. Walk literals
+ * that are still syntax. For a function value in an unevaluated call,
+ * `functionOverScope()` captures the names in `only.captured`.
+ * `only.closing` marks a function body already being traversed.
  *
- * `assignedValue` applies it, so every store of a plain value does: `Assign`
- * to a name, each leaf of a destructuring `Assign` or `Declare`, and
- * `Declare` with a value.
- *
- * With `only`, the variables replaced are the locals of `only.scope`, the
- * names of `only.locals` (`resultOverRunLocals()`), and a function literal
- * that is not a function value is walked too. A function value that a call which
- * was not made applies or reads (the function of an `Apply`) has the variables
- * `only.captured` of `only.scope` replaced with their values
- * (`functionOverScope()`). With `only.closing`, `value` is a function value and
- * its body is walked, as a part of the replacement `only.closing` in progress.
- *
- * `code` is the code that runs now and whose value is `value`: the right-hand
- * side of an assignment, or a `Rule` or a set-builder with its operands as
- * written. A symbol with
- * no definition in a part of `value` that is a part of `code` (a branch of an
- * undecided `If`) reads the innermost binding of its name, also when it is a
- * parameter of the call. Any other part can come from the caller, where the same
- * name is not that parameter (`bindingInContext()`).
+ * `code` identifies unevaluated parts of the current expression. There an
+ * unbound symbol reads the innermost binding. Elsewhere it can belong to
+ * a formula supplied by the caller (`bindingInContext()`).
  */
 export function snapshotRunVariables(
   ce: ComputeEngine,
@@ -18496,25 +18436,10 @@ function applicationMemoForStore(
 }
 
 /**
- * The value a function application answers with, given what its body
- * evaluated to.
- *
- * A valid result is the answer. A body that evaluated to an `Error` value —
- * or to a tree that embeds one reachable without crossing a selecting
- * operator or a collection literal — answers with that error: a user
- * function bubbles the error values its body produces, exactly as a library
- * operator does — "Error values propagate through ordinary function
- * application" (`docs/LANGUAGE-MODEL.md`), the rule `docs/ERROR-MODEL.md` §3
- * lays out. Any other invalid result is a frozen
- * container (`[1, <error>]`) or an undecided selection (`If(x == 4, 5,
- * <error>)`), and is the answer with its diagnostic in place.
- *
- * Nothing here DECLINES the application. Until 2026-09-03 an invalid result
- * declined it (`result.isValid ? result : undefined`), which left the call
- * inert: `len(5)` for `len := x ↦ Length(x)` answered `len(5)` where
- * `Length(5)` itself is the `incompatible-type` error, and an Epsil
- * function could never return the error values its body produced. The
- * model forbids an inert answer to a decided failure (§1).
+ * A function propagates a demanded error just as its body does. For
+ * `len := x ↦ Length(x)`, `len(5)` returns the error from `Length(5)`.
+ * Keep diagnostics inside collection cells and undecided branches in
+ * place. See `docs/ERROR-MODEL.md` §3.
  */
 function bodyResultValue(result: Expression): Expression {
   if (result.isValid) return result;
