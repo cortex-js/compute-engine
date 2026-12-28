@@ -34,7 +34,12 @@ import {
   holdsSpreadArgument,
   isSpreadArithmetic,
 } from '../boxed-expression/spread-argument.js';
-import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { isPureEffectSet } from '../../common/type/effects.js';
+import {
+  isTransitivelyPure,
+  readsComputedName,
+  repeatsWithoutEffect,
+} from '../boxed-expression/transitive-purity.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
 import type {
@@ -56,6 +61,7 @@ import {
   sym,
   readBinding,
 } from '../boxed-expression/type-guards.js';
+import { clauseLiterals } from '../boxed-expression/definition-guards.js';
 import {
   functionLiteralParameterName,
   isDestructuringParameter,
@@ -104,6 +110,7 @@ import {
   shadowsLibraryOperator,
   withoutReplacedOperators,
 } from '../library-shadowing.js';
+import { multiClauseState } from '../multi-clause.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
   beginStoreGuard,
@@ -1245,10 +1252,14 @@ function userFunctionLiteral(fn: Expression): Expression | undefined {
  * reduced to one expression (a block with control flow), is applied to
  * wildcards and the call is evaluated; the result is the body, unless it is
  * the same call again, and the arguments then replace the wildcards.
+ *
+ * A function that holds some of its operands is evaluated at `args`, with the
+ * variable `v` kept as a name ({@link heldCallValue}).
  */
 function userFunctionBody(
   fn: Expression,
-  args: ReadonlyArray<Expression>
+  args: ReadonlyArray<Expression>,
+  v: string
 ): Expression | undefined {
   const ce = fn.engine;
   const name = sym(fn)!;
@@ -1261,6 +1272,8 @@ function userFunctionBody(
   // The handler of a function that is not pure is not run: its value at
   // wildcards is not its body (`callsImpureHostOperator()`).
   if (isImpureHostDefinition(fn.operatorDefinition)) return undefined;
+  if (holdsAnOperand(fn, args))
+    return heldCallValue(ce.function(name, args), v);
   // A local function that calls itself has no name outside the function that
   // made it, so its body cannot be written here. At wildcards, the recursion
   // has no end. At arguments with no variable, it has one.
@@ -1289,6 +1302,101 @@ function userFunctionBody(
     map[sym(w)!] = args[i];
   });
   return body.subs(map);
+}
+
+/** The function literal of `fn`, a function defined with `hold` or `bind`
+ * parameters. Such a function has one clause. */
+function holdFunctionLiteral(fn: Expression): Expression | undefined {
+  const operator = fn.operatorDefinition;
+  const clause = operator && multiClauseState({ operator })?.clauses[0];
+  return clause?.hold === true ? clause.literal : undefined;
+}
+
+/** Whether the definition of `fn` states that it receives one of its operands
+ * `args` unevaluated. */
+function holdsAnOperand(
+  fn: Expression,
+  args: ReadonlyArray<Expression>
+): boolean {
+  const def = fn.operatorDefinition;
+  return def?.operandRoles(args)?.some((role) => role !== 'value') === true;
+}
+
+/** The names that `expr` and the bodies of the functions that it calls read and
+ * do not bind, each as a symbol with the binding of its occurrence: the scope of
+ * the caller can give the same name to another variable.
+ *
+ * `checked` receives each such function that states no effect, for
+ * `repeatsWithoutEffect()`: a write of a local in its body stays in the call,
+ * and the names that the body reads are in the result. */
+function namesReadBy(expr: Expression, checked: Set<unknown>): Expression[] {
+  const ce = expr.engine;
+  const read: Expression[] = [];
+  // A set iterates over the literals added during the loop, each one once.
+  const reachable = new Set([expr]);
+  for (const root of reachable) {
+    const free = new Set(root.references);
+    const note = (name: Expression): void => {
+      read.push(name);
+      const def = readBinding(name);
+      const operator = isOperatorDef(def) ? def.operator : undefined;
+      const literals = operator
+        ? [operator._lambdaLiteral, ...clauseLiterals(operator)]
+        : [isValueDef(def) ? def.value.value : undefined];
+      for (const literal of literals) {
+        if (!isFunction(literal, 'Function')) continue;
+        reachable.add(literal);
+        const effects = operator
+          ? operator.effects
+          : literal._literalArrowEffects?.();
+        if (isPureEffectSet(effects)) checked.add(operator ?? literal);
+      }
+    };
+    rewriteWithBinders(
+      root,
+      (s, shadowed) => {
+        if (free.has(s.symbol) && !shadowed?.has(s.symbol)) note(s);
+        return s;
+      },
+      undefined,
+      false,
+      new Map(),
+      (app, _ops, shadowed) => {
+        // Its effect check refuses it.
+        if (readsComputedName(app)) read.push(app);
+        if (free.has(app.operator) && !shadowed?.has(app.operator))
+          note(withCallableBinding(app, () => ce.symbol(app.operator)));
+        return undefined;
+      }
+    );
+  }
+  return read;
+}
+
+/**
+ * The value of `call`, a call of a function that holds an operand, with the
+ * variable `v` and the variables of the enclosing operators kept as names. The
+ * body can read the formula that it holds: with
+ * `times(e, hold f, bind v) = e*D(f, v)`, `times(_1, _2, _3)` is 0, because `_2`
+ * does not depend on `_3`, and `times(3, k^2*x, k)` is `6k*x`.
+ *
+ * `undefined` when the call, an argument or the body has an effect, and when the
+ * value calls the function again: such a recursion can have no end.
+ */
+function heldCallValue(call: Expression, v: string): Expression | undefined {
+  const ce = call.engine;
+  // The body can read a variable that holds a random call.
+  const checked = new Set<unknown>();
+  const read = namesReadBy(call, checked);
+  if (!repeatsWithoutEffect([call, ...read], checked)) return undefined;
+  const value = withValueShield(ce, [v, ...enclosingVariableNames(ce)], () =>
+    call.evaluate()
+  );
+  // The value depends on the variables that the body reads, which the
+  // dependencies of `call` do not hold.
+  noteHiddenValueRead();
+  noteStateReads(undefined);
+  return containsOperator(value, call.operator) ? undefined : value;
 }
 
 /**
@@ -3892,7 +4000,7 @@ function normComponents(
     const opSym = withCallableBinding(vec, () => ce.symbol(vec.operator));
     if (isUserFunction(opSym) && !isRecursiveUserFunction(opSym))
       expanded = withCallableBinding(vec, () =>
-        userFunctionBody(opSym, vec.ops)
+        userFunctionBody(opSym, vec.ops, variable)
       );
   }
   if (expanded === undefined || containsSame(expanded, vec)) return null;
@@ -4510,7 +4618,7 @@ function matrixWrittenOut(
         : undefined;
     }
     const body = withCallableBinding(arg, () =>
-      userFunctionBody(opSym, arg.ops)
+      userFunctionBody(opSym, arg.ops, v)
     );
     if (body === undefined || containsSame(body, arg)) return undefined;
     return matrixWrittenOut(body, v, depth - 1);
@@ -4722,7 +4830,7 @@ function differentiateNode(
     // Resolve user-defined functions: e.g. f where f(x) := 2x
     if (isUserFunction(expr) && !isRecursiveUserFunction(expr)) {
       const ce = expr.engine;
-      const bodyWithV = userFunctionBody(expr, [ce.symbol(v)]);
+      const bodyWithV = userFunctionBody(expr, [ce.symbol(v)], v);
       // If the body resolved (is not just the same function call), differentiate it
       if (bodyWithV !== undefined) {
         // The node (a bare function symbol) does not contain `v`, so record
@@ -6613,12 +6721,15 @@ function dependsOnVariable(
     // function), which no longer holds the names of the body.
     let result = true;
     if (ce.function(name, wildcards).isPure) {
-      const written = userFunctionLiteral(fn);
+      const holdLiteral = holdFunctionLiteral(fn);
+      const written = userFunctionLiteral(fn) ?? holdLiteral;
       const literal = written && functionWithReachableNames(written);
       let body: Expression | undefined;
       if (literal !== undefined && isFunction(literal, 'Function')) {
         body = literal.op1;
         if (isFunction(body, 'Block')) body = blockValue(ce, body);
+        // At wildcards, a held operand is not the formula that the body reads.
+        if (holdLiteral !== undefined) body ??= literal.op1;
         // A parameter with the name of the variable (`q(x) := x²`) is not
         // the variable: it is replaced by a wildcard before the walk.
         const params = literal.ops
@@ -6627,7 +6738,7 @@ function dependsOnVariable(
         if (body !== undefined && params.includes(v))
           body = body.subs({ [v]: ce.symbol('_') });
       }
-      body ??= userFunctionBody(fn, wildcards);
+      body ??= userFunctionBody(fn, wildcards, v);
       // The body of a local function that calls itself cannot be written here.
       result =
         body !== undefined
@@ -7650,7 +7761,7 @@ function differentiateUnknownApplication(
     // (`userFunctionBody()`): the name must resolve to the binding of the
     // call there too.
     const bodyWithArgs = withCallableBinding(expr, () =>
-      userFunctionBody(opSym, expr.ops)
+      userFunctionBody(opSym, expr.ops, v)
     );
     // A body that holds the call itself (`G(G, x)` with
     // `G := (p, a) ↦ p(p, a)`) would be expanded again without end, and the
@@ -7682,6 +7793,9 @@ function differentiateUnknownApplication(
   // condition or a bound index). Decline instead — the enclosing `D`
   // stays inert and symbolic.
   if (opSym.operatorDefinition?.lazy) return undefined;
+  // The same applies to a held operand of a user function.
+  if (isUserFunction(opSym) && holdsAnOperand(opSym, expr.ops))
+    return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
   // Unknown function of one or more arguments: keep the outer derivative
   // symbolic and apply the (multivariate) chain rule. The partial with

@@ -101,6 +101,22 @@
 
 ### Resolved Issues
 
+- **The derivative of a call of a function with a `bind` parameter is the
+  derivative of the value of the call** (CE-5305). With
+  `function times(e, hold f, bind v) { e * D(f, v) }`, `times(3, k^2*x, k)` is
+  `6k * x`, and `D(times(3, k^2*x, k), x)` was 0 and is now `6k`. The same applies
+  to each function that holds some of its parameters and reads a held formula in
+  its body, with a derivative, a sum, a product or an integral. The derivative
+  stays unevaluated when the function or an argument has an effect, such as a random
+  number, and when the value of a recursive call calls the function again. When every
+  parameter is held, it stays unevaluated, as before.
+
+- **A lazy list or a derivative that calls a function with a `hold` parameter or
+  with several clauses follows the variables that the function reads** (CE-5305).
+  With `let a = 2`, `function t(e, hold f) { a * e * f }` and
+  `let L = map(y => t(y, 1), 1..3)`, `L[2]` was 4, and stayed 4 after `a = 5` when
+  it was read before. It is now 10.
+
 - **The derivative of a product with a numeric integral or limit that reads a name
   with no value is a formula, not `NaN`** (CE-5297). With `F` for
   `NIntegrate(t => t*x^2, 0, 1)`, `D(F*x, x)` was `NaN` and is now

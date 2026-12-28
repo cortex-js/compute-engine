@@ -1859,7 +1859,10 @@ the local `x` is not the variable of `D`. A variable that the current scope
 reaches keeps its name and is read there. When the operand applies a function
 literal itself, a name that is the variable of the operator stays, as rule 3 of
 "The arguments of a call" says. A local function that calls itself has no form
-without its name, so the call is evaluated or stays as it is written.
+without its name, so the call is evaluated or stays as it is written. A function
+that holds some of its operands reads them as formulas, so `D` differentiates the
+value of its call, with the variable kept as a name: with
+`function times(e, hold f, bind v) { e*D(f, v) }`, `D(times(3, k^2*x, k), x)` is `6k`.
 
 The guard and the body of a case of a `Match` are raw until the case is
 selected. They are then boxed as function literals in the static scope of the

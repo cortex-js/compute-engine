@@ -17,6 +17,7 @@ import {
   freeBinding,
 } from './type-guards.js';
 import {
+  clauseLiterals,
   constructorFunctionLiteral,
   isValueDef,
   isOperatorDef,
@@ -701,6 +702,14 @@ function snapshotDepsUnderChain(
     // `function scaled(n) -> scaled { {x -> n * q} }`, depends on `q`.
     const constructorLiteral =
       lambda === undefined ? constructorFunctionLiteral(opDef) : undefined;
+    // A function with `hold` parameters or with several clauses has no lambda
+    // either: its definition holds the function literal of each clause.
+    const literals =
+      lambda !== undefined
+        ? []
+        : constructorLiteral !== undefined
+          ? [constructorLiteral]
+          : clauseLiterals(opDef);
     // A snapshot for a type read records every operator the instance
     // applies, with or without a lambda, with its write version (see
     // `ElementMemoDep.operatorVersion`). A value memo records the operators
@@ -710,7 +719,7 @@ function snapshotDepsUnderChain(
     // world axis.
     if (
       lambda === undefined &&
-      constructorLiteral === undefined &&
+      literals.length === 0 &&
       !bindingSites &&
       isSystemOperator(name, opDef)
     )
@@ -726,7 +735,7 @@ function snapshotDepsUnderChain(
         ...(bindingSites ? { operatorVersion: opDef._writeVersion } : {}),
       });
     }
-    if (lambda === undefined && constructorLiteral === undefined) return;
+    if (lambda === undefined && literals.length === 0) return;
     if (seenOperators.has(opDef)) return;
     seenOperators.add(opDef);
     if (lambda === undefined) {
@@ -735,7 +744,8 @@ function snapshotDepsUnderChain(
       // record constructor is a dictionary, and its values are walked
       // whatever the caller asked: a refusal would make every instance that
       // calls such a constructor ineligible.
-      visitAcrossDefinitionBoundary(constructorLiteral!, undefined, 'walk');
+      for (const literal of literals)
+        visitAcrossDefinitionBoundary(literal, undefined, 'walk');
       return;
     }
     // A nested literal inside this body excludes its own parameters while

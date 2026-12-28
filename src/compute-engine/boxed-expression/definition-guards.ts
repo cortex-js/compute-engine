@@ -419,6 +419,18 @@ export function isTagConstructor(
   );
 }
 
+/** The function literal of each clause of `opDef`, the definition of a function
+ * with `hold` parameters or with several clauses (`multi-clause.ts`, which this
+ * module cannot import). Empty for another definition. */
+export function clauseLiterals(opDef: object): ReadonlyArray<Expression> {
+  const { _multiClauseFunction: state } = opDef as {
+    _multiClauseFunction?: {
+      clauses?: ReadonlyArray<{ literal: Expression }>;
+    };
+  };
+  return (state?.clauses ?? []).map((clause) => clause.literal);
+}
+
 /**
  * The function literal of the user constructor function that the operator
  * definition `def` holds (see `constructorFunctionType()`); else

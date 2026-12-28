@@ -3273,6 +3273,153 @@ describe('hold: a held argument that calls a hold function', () => {
   });
 });
 
+// CE-5305: the body reads the formula that it holds, so the derivative of the call
+// is the one of its value.
+describe('hold: the derivative of a call', () => {
+  const TIMES = 'function times(e, hold f, bind v) { e*D(f, v) }\n';
+  const text = (source: string) =>
+    String(executeEpsil(new ComputeEngine(), source).value);
+
+  test('the program of the issue, as written', () => {
+    expect(
+      text(`function times(e, hold f, bind v) { e*D(f, v) }
+[times(3, k^2*x, k), D(times(3, k^2*x, k), x)]`)
+    ).toBe('[6k * x,6k]');
+  });
+
+  test.each([
+    ['D(times(3, k^2*x, k), k)', '6x'],
+    ['D(times(x, k^2*x, k), x)', '4k * x'],
+    ['D(times(x, x^2, x), x)', '4x'],
+    ['D(times(3, a^2, a), x)', '0'],
+    ['D(times(3, k^2*x^2, k), x, x)', '12k'],
+    ['D(x*times(3, k^2*x, k) + x, x)', '12k * x + 1'],
+    ['D(times(3, k^2*g(x), k), x)', '6k * Apply(Derivative(g, 1), x)'],
+    ['let x = 2\nD(times(3, k^2*x, k), x)', '6k'],
+    ['let k = 5\nD(times(3, k^2*x, k), x)', '6k'],
+    ['h(z) = times(3, k^2*z, k)\nD(h(x^2), x)', '12k * x'],
+    ['function g(p) { D(times(3, k^2*p, k), x) }\ng(x^2)', '12k * x'],
+    ['[D(times(j, k^2*x, k), x) for j in 1..2]', '[2k,4k]'],
+  ])('%s', (source, expected) => {
+    expect(text(TIMES + source)).toBe(expected);
+  });
+
+  test('a sum, an integral and a derivative in a name of the program', () => {
+    const s = (body: string) =>
+      text(`function s(e, hold f, bind i) { e*${body} }\nD(s(2, i*x^2, i), x)`);
+    expect(s('Sum(f, (i, 1, 3))')).toBe('24x');
+    expect(s('Integrate(f, (i, 0, 1))')).toBe('2x');
+    expect(text('function t(e, hold f) { e*D(f, k) }\nD(t(3, k^2*x), x)')).toBe(
+      '6k'
+    );
+  });
+
+  test('a body that reads the variable', () => {
+    const t = 'function t(e, hold f, bind v) { let r = x*D(f, v); e*r }\n';
+    expect(text(`${t}D(t(3, k^2, k), x)`)).toBe('6k');
+    expect(text(`${t}D(Sum(j*t(3, k^2, k), (j, 1, 2)), x)`)).toBe('18k');
+    // The variable is in the bound of the sum.
+    expect(text(`${t}D(Sum(j, (j, 1, t(3, k^2, k))), x)`)).toContain('D(');
+    // When every parameter is held, the derivative of the call has no value.
+    const all = 'hold t(f, bind v) = x*D(f, v)\n';
+    expect(text(`${all}D(Sum(j*t(k^2, k), (j, 1, 2)), x)`)).toBe(
+      '3D(t(k^2, k), x)'
+    );
+  });
+
+  // CE-5305: the elements and the derivatives that are stored depend on the
+  // variables that the body of the function reads.
+  test('a variable of the body that is assigned after the first evaluation', () => {
+    const program = (def: string, value: string) =>
+      text(`let a = 2\n${def}\nfunction w() { ${value} }
+let r = w()\na = 5\n[r, w()]`);
+    expect(program('function t(e, hold f) { a*e*f }', 'D(t(3, x^2), x)')).toBe(
+      '[12x,30x]'
+    );
+    expect(
+      program(
+        'function t(e, hold f) { let r = a*e; r*D(f, k) }',
+        'D(t(3, k^2*x^2), x)'
+      )
+    ).toBe('[24k * x,60k * x]');
+    const list = (def: string) =>
+      text(`let a = 2\n${def}\nlet L = map(y => t(y, 1), 1..3)
+let r = L[2]\na = 5\n[r, L[2]]`);
+    expect(list('function t(e, hold f) { a*e*f }')).toBe('[4,10]');
+    expect(list('t(1, f) = 0\nt(e, f) = a*e*f')).toBe('[4,10]');
+  });
+
+  test('a body that reads a variable that holds a random call', () => {
+    const ce = new ComputeEngine();
+    ce.assign('r', ce.box(['Random']));
+    const source = 'function t(e, hold f) { r*e*f }\nD(t(3, x^2), x)';
+    expect(String(executeEpsil(ce, source).value)).toBe('D(t(3, x^2), x)');
+  });
+
+  // The body reads its own variable, not the local of the caller with that name.
+  test('a caller with a local that has the name of a variable of the body', () => {
+    const inCaller = (outer: string, local: string, body: string) => {
+      const ce = new ComputeEngine();
+      ce.assign('r', outer === 'Random()' ? ce.box(['Random']) : ce.box(2));
+      return String(
+        executeEpsil(
+          ce,
+          `function q(z) { r*z }
+function qh(z, hold p) { r*z*p }
+function qq(z) { qh(z, 1) }
+function t(e, hold f) { ${body} }
+function w() { let r = ${local}; D(t(3, x^2), x) }
+w()`
+        ).value
+      );
+    };
+    for (const body of ['r*e*f', 'q(e)*f', 'qh(e, 1)*f', 'qq(e)*f']) {
+      expect(inCaller('2', 'Hold(Random())', body)).toBe('12x');
+      expect(inCaller('Random()', '7', body)).toBe('D(t(3, x^2), x)');
+    }
+  });
+
+  test('a function that the body or an argument calls, with a local', () => {
+    const q = 'function q(z) { let u = 2z; u }\n';
+    const t = 'function t(e, hold f) { q(e)*f }\n';
+    const qh = 'function qh(z, hold p) { let u = 2z; u*p }\n';
+    expect(text(`${q}${t}D(t(3, x^2), x)`)).toBe('12x');
+    expect(text(`${q}${t}D(t(q(3), x^2), x)`)).toBe('24x');
+    expect(
+      text(`${qh}function t(e, hold f) { qh(e, 1)*f }\nD(t(3, x^2), x)`)
+    ).toBe('12x');
+    expect(text(`let q = z => do { let u = 2z; u }\n${t}D(t(3, x^2), x)`)).toBe(
+      '12x'
+    );
+    // A write of a variable of the program is an effect.
+    const count = 'let c = 0\nfunction q(z) scope { c = c + 1; z }\n';
+    expect(
+      text(
+        `${count}function t(e, hold f) scope { q(e)*f }\n[D(t(3, x^2), x), c]`
+      )
+    ).toBe('[D(t(3, x^2), x),0]');
+  });
+
+  test('a held operand that the body does not differentiate', () => {
+    const th = 'function th(e, hold f) { e*f }\n';
+    expect(text(`${th}D(th(3, x^2), x)`)).toBe('6x');
+    expect(text(`${th}D(th(g(x), x), x)`)).toBe(
+      'x * Apply(Derivative(g, 1), x) + g(x)'
+    );
+  });
+
+  test('stays unevaluated: every parameter held, an effect, a recursion with no end', () => {
+    expect(
+      text('hold function th(f, bind v) { 3*D(f, v) }\nD(th(k^2*x, k), x)')
+    ).toBe('D(th(k^2 * x, k), x)');
+    const count = 'let c = 0\nfunction t(e, hold f) scope { c = c + 1; e*f }\n';
+    expect(text(`${count}[D(t(3, x^2), x), c]`)).toBe('[D(t(3, x^2), x),0]');
+    const q = 'function q(hold e, n) { if n > 0 { q(e, n - 1) } else { e } }\n';
+    expect(text(`${q}D(q(w^3, m), w)`)).toBe('D(q(w^3, m), w)');
+    expect(text(`${q}D(q(w^3, 1), w)`)).toBe('3w^2');
+  });
+});
+
 // CE-4961: the variable that a call passes at a `bind` parameter is not a free
 // symbol for the test of a symbolic recursion, in the arguments of a recursive
 // call or in its value.
