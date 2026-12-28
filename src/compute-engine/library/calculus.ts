@@ -200,6 +200,7 @@ import {
   derivativeKeyUseCount,
   hiddenValueReadCount,
   noteHiddenValueRead,
+  withRecursiveCallValues,
   isDifferentiating,
   isEngineAuthoredDefinition,
   literalBodyOverHoles,
@@ -360,15 +361,20 @@ const NESTED_FORMULA_HEADS: string[] = [
  * The formula `formula` of a derivative in the variables `names` with the bodies of
  * the local functions that it applies inside an operator that is evaluated before
  * the differentiation written in place (`withAppliedBodiesReadingVariables()`): that
- * operator would read `names` in the activation of the function. `undefined` when
- * such a body cannot be written in place. The differentiation reads the other bodies.
+ * operator would read `names` in the activation of the function. An application of
+ * a function that calls itself is replaced by its value. `undefined` when such a body
+ * cannot be written in place. The differentiation reads the other bodies.
  */
 function withLocalBodiesInNestedFormulas(
   formula: Expression,
   names: ReadonlyArray<string>
 ): Expression | undefined {
   if (!formula.has(NESTED_FORMULA_HEADS)) return formula;
-  return withAppliedBodiesReadingVariables(formula, names, true);
+  return withAppliedBodiesReadingVariables(
+    withRecursiveCallValues(formula, names),
+    names,
+    true
+  );
 }
 
 /**

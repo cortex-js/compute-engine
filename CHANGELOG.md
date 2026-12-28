@@ -101,6 +101,14 @@
 
 ### Resolved Issues
 
+- **The derivative of a call of a recursive function that reads the variable in
+  its body is the derivative of the value of the call** (CE-5289). With
+  `function p(n) { if n <= 0 { 1 } else { x * p(n - 1) } }`, `D(p(3), x)` was 0
+  and is now `3x^2`. The same applies to `jacobianMatrix` and to a recursive
+  function that is local to another function. When the recursion does not end, the
+  derivative stays unevaluated: `D(p(k), x)` was 0, and `D(p(x), x)` was
+  `p'(x)`, which left out the `x` of the body.
+
 - **An element of a reversed, joined or shortened list stays unevaluated when the
   elements of the list are not known** (CE-5061). After
   `ce.assign('xs', ce.box(['List', 3, 4]))`, the derivative of

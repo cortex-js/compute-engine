@@ -1055,7 +1055,10 @@ integral of `x + x`. The scope of the body of `f`, and of each block in it, can
 hold the binding of `c`, but does not bind it (`namesReadIn()`,
 `function-utils.ts`, and `ownBoundNames()`, `boxed-expression/utils.ts`). `D`
 uses the value of the called function when its body has several statements
-(`withEvaluatedCalls()`, `symbolic/derivative.ts`).
+(`withEvaluatedCalls()`, `symbolic/derivative.ts`), and when the function calls
+itself (`recursiveCallValue()`): with
+`p(n) = if n <= 0 { 1 } else { x * p(n - 1) }`, `D(p(3), x)` is `3x²`. The
+derivative stays unevaluated when the recursion does not end, as in `D(p(k), x)`.
 
 The bare name of a function in `D(f, x)`, `Integrate(f, (x, 0, 1))` and
 `Series(f, x)` is the formula `f(x)`, with one argument for each variable, also

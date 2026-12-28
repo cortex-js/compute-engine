@@ -1,5 +1,8 @@
 import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
-import { valueIsHidden } from './boxed-expression/hidden-values.js';
+import {
+  isHiddenAfterCall,
+  valueIsHidden,
+} from './boxed-expression/hidden-values.js';
 import {
   isConstructedQuotation,
   isConstructedRule,
@@ -7250,6 +7253,7 @@ function closedOverVariables(
   } else {
     const kept = new Set<Expression>();
     recordNodesOfOtherCalls(value, scope, writtenScopeOf(scope) ?? scope, kept);
+    recordCopiesOf(value, functions, subs, kept);
     try {
       result = bindingKeyedSubs(value, subs, kept);
     } catch (e) {
@@ -7259,6 +7263,48 @@ function closedOverVariables(
   return writtenSize(result, closing.sizes) > MAX_CLOSED_FUNCTION_SIZE
     ? value
     : result;
+}
+
+/** Whether the function values `a` and `b` are made from one literal in one
+ * activation: one is the other with some variables replaced. */
+function isSameFunctionValue(a: Expression, b: Expression): boolean {
+  const made = capturedActivationOf(a);
+  return (
+    made !== undefined &&
+    made === capturedActivationOf(b) &&
+    isFunction(a) &&
+    isFunction(b) &&
+    functionValueTemplateOf(a.op1.localScope!) ===
+      functionValueTemplateOf(b.op1.localScope!)
+  );
+}
+
+/** Record in `kept` each function in `value` that is a copy of one of the
+ * `functions` that calls itself, and that reads no other variable of `subs`. The
+ * copy reads its own name in the activation that it keeps. With the function in
+ * the place of the name, a value that is evaluated again would grow each time. */
+function recordCopiesOf(
+  value: Expression,
+  functions: ReadonlyArray<{ name: string; held: Expression }>,
+  subs: ReadonlyArray<ParameterSub>,
+  kept: Set<Expression>
+): void {
+  const visited = new Set<Expression>();
+  const pending = [value];
+  for (let e = pending.pop(); e; e = pending.pop()) {
+    if (visited.has(e) || kept.has(e)) continue;
+    visited.add(e);
+    if (!isFunction(e) || e._numericStore !== undefined) continue;
+    const own =
+      localFunctionSource(e) !== undefined &&
+      functions.find(({ held }) => isSameFunctionValue(e, held));
+    if (
+      own &&
+      !subs.some(([, name]) => name !== own.name && hasReferencedName(e, name))
+    )
+      kept.add(e);
+    else for (const op of e.ops) pending.push(op);
+  }
 }
 
 /**
@@ -7950,7 +7996,8 @@ export function resultOverRunLocals(
       own === undefined ||
       binding === undefined ||
       !('value' in binding) ||
-      !sameBindingDef(binding.value, own)
+      !sameBindingDef(binding.value, own) ||
+      isHiddenOutside(scope, binding.value)
     )
       return result;
     return binding.value.storedValue ?? result;
@@ -7967,7 +8014,8 @@ export function resultOverRunLocals(
     if (
       'value' in binding &&
       !except.includes(name) &&
-      shielded?.includes(name) !== true
+      shielded?.includes(name) !== true &&
+      !isHiddenOutside(scope, binding.value)
     )
       names.push(name);
   const parameters = except.filter(
@@ -7990,6 +8038,16 @@ export function resultOverRunLocals(
     captured,
   });
   return _foldReplacedValue?.(result, replaced) ?? replaced;
+}
+
+/** Whether `def`, which `scope` binds, is a variable of a scope around `scope` whose
+ * value is hidden. The scope of a block can hold the binding of a variable that its
+ * code reads: with `function g(x) { let f = n => if n <= 0 { x } else { f(n - 1) };
+ * D(f(2), x) }`, the block `{ x }` holds the `x` of `g`. The name stays in the value
+ * of the block, as its evaluation gives. A local of the block has its value in the
+ * activation `scope`. */
+function isHiddenOutside(scope: Scope, def: BoxedValueDefinition): boolean {
+  return valueIsHidden(def) && activationValuesOf(scope)?.has(def) !== true;
 }
 
 /** The value `result` with the variables of the calls, the blocks and the
@@ -8146,7 +8204,8 @@ export function resultOverKeptLocals(
         ((readable &&
           (isFunctionLiteralParameter(binding.value) ||
             isBinderVariable(binding.value))) ||
-          (running && valueIsHidden(binding.value)))
+          (running && valueIsHidden(binding.value)) ||
+          isHiddenAfterCall(binding.value))
       )
         kept.push(name);
     result = resultOverRunLocals(ce, result, kept, scope, kept);

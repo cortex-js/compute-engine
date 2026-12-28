@@ -10,6 +10,10 @@ import {
   checkDeadlineEvery,
   type DerivativeBudget,
 } from '../../common/interruptible.js';
+import {
+  activationValuesOf,
+  isActivatedDefinition,
+} from '../boxed-expression/ambient-chain.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import {
   mayBeMatrixValued,
@@ -56,6 +60,7 @@ import {
   functionLiteralParameterName,
   isDestructuringParameter,
   isScalarType,
+  localFunctionSource,
 } from '../boxed-expression/function-literal.js';
 import {
   POINT_ACCESSOR_SLOT,
@@ -126,6 +131,7 @@ import {
 import {
   boundVariableBindings,
   boundVariableNamesInOperand,
+  isBinderVariable,
   rewriteWithBinders,
   sameBindingDef,
   valueDefinitionInContext,
@@ -1334,22 +1340,245 @@ export function withEvaluatedCalls(
           return undefined;
         // A protocol member and a host function have no literal.
         if (userFunctionLiteral(fn) === undefined) return undefined;
-        const clashes = (e: Expression) =>
-          [...(pointVariableNames(e) ?? [])].some((name) =>
-            args.some((arg) => arg.has(name))
-          );
-        if (reaches(fn, clashes)) return undefined;
         const call = ce.function(app.operator, [...args]);
-        if (!call.isPure) return undefined;
-        const value = withValueShield(ce, shielded, () => call.evaluate());
-        return value.operator === app.operator ||
-          holdsFunctionValue(value) ||
-          reaches(value, clashes)
-          ? undefined
-          : value;
+        return shieldedCallValue(call, fn, args, shielded);
       });
     },
     renamedCapturingBinder
+  );
+}
+
+/**
+ * The value of `call`, a call of the function `fn` with the arguments `args`,
+ * with the names `shielded` and the variables `definitions` kept as names.
+ * `undefined` when the value cannot be put in the place of the call: see
+ * {@link withEvaluatedCalls}.
+ */
+function shieldedCallValue(
+  call: Expression,
+  fn: Expression,
+  args: ReadonlyArray<Expression>,
+  shielded: ReadonlyArray<string>,
+  definitions?: ReadonlySet<object>,
+  hasEnded = false
+): Expression | undefined {
+  const clashes = (e: Expression) =>
+    [...(pointVariableNames(e) ?? [])].some((name) =>
+      args.some((arg) => arg.has(name))
+    );
+  if (reaches(fn, clashes) || !call.isPure) return undefined;
+  const value = withValueShield(
+    call.engine,
+    shielded,
+    () => call.evaluate(),
+    hasEnded ? 'ended' : undefined,
+    definitions
+  );
+  return value.operator === call.operator ||
+    holdsFunctionValue(value) ||
+    reaches(value, clashes)
+    ? undefined
+    : value;
+}
+
+/** Whether the activation that the current scope reads the variable `def` in is
+ * the one of a call that is running. */
+function isRunningVariable(ce: Expression['engine'], def: object): boolean {
+  for (let s: Scope | null = ce.context.lexicalScope; s; s = s.parent)
+    if (activationValuesOf(s)?.has(def))
+      return ce._evalContextStack.some((x) => x.lexicalScope === s);
+  return false;
+}
+
+/**
+ * The value of `call`, a call of the recursive function `fn` with the arguments
+ * `args`, with the variables `names` kept as names: with
+ * `p(n) = if n <= 0 { 1 } else { x * p(n - 1) }`, `p(3)` is `x^3`. The body of
+ * `fn` cannot be written in the place of the call, because it holds `fn` again.
+ *
+ * `undefined` when the recursion does not end, as in `p(k)`: the value then holds
+ * a call of the same kind.
+ */
+function recursiveCallValue(
+  call: Expression,
+  fn: Expression,
+  args: ReadonlyArray<Expression>,
+  names: ReadonlyArray<string>
+): Expression | undefined {
+  const ce = call.engine;
+  const literal = isFunction(fn, 'Function') ? fn : userFunctionLiteral(fn);
+  const home = isFunction(literal) ? literal.op1.localScope?.parent : undefined;
+  // The variables of the enclosing call that a local function reads.
+  const own = new Map<string, object>();
+  // Whether that call has ended, as in a function that it returned.
+  let ownHasEnded = false;
+  // Each variable with one of the names. A function that the body calls can read
+  // another one than the body does, such as the global variable.
+  const definitions = new Set<object>();
+  for (const name of names) {
+    let isNearest = true;
+    for (let scope = home; scope; scope = scope.parent ?? undefined) {
+      const binding = scope.bindings.get(name);
+      if (binding === undefined) continue;
+      if (isValueDef(binding)) {
+        if (isNearest && isActivatedDefinition(binding.value)) {
+          own.set(name, binding.value);
+          ownHasEnded ||= !isRunningVariable(ce, binding.value);
+        }
+        if (!binding.value.isConstant) definitions.add(binding.value);
+      }
+      isNearest = false;
+    }
+  }
+  const hasEnded = localFunctionSource(fn) !== undefined || ownHasEnded;
+  let value: Expression | undefined;
+  try {
+    value = shieldedCallValue(call, fn, args, names, definitions, hasEnded);
+  } catch (e) {
+    if ((e as { cause?: unknown }).cause !== 'recursion-depth-exceeded')
+      throw e;
+  }
+  if (value === undefined || !value.isValid) return undefined;
+  if (callsRecursiveReader(value, names)) return undefined;
+  // A call that was not made can hold a copy of the function with the values of
+  // the variables of the ended call in place of their names.
+  const isUnmadeCall = (e: Expression) =>
+    isFunction(e, 'Apply') && isFunction(e.op1, 'Function');
+  if (value.subexpressions.some(isUnmadeCall)) return undefined;
+  // A function that a local function gets from its caller reads the names of the
+  // caller: in `g(t => t * x, 7)`, that `x` is not the variable `x` of `g`.
+  const isOther = (e: Expression) => {
+    if (!isSymbol(e) || !own.has(e.symbol)) return false;
+    const def = e.valueDefinition;
+    return def !== own.get(e.symbol) && !isBinderVariable(def);
+  };
+  if (value.subexpressions.some(isOther)) return undefined;
+  if (!hasEnded) return value;
+  return value.subs(
+    Object.fromEntries([...own.keys()].map((name) => [name, ce.symbol(name)]))
+  );
+}
+
+/**
+ * The derivative in `v` of `call`, a call of the function `fn` that is recursive
+ * and reads `v` in its body: the derivative of its value
+ * ({@link recursiveCallValue}). The chain rule has no term for such a read.
+ */
+function differentiateRecursiveCall(
+  call: Expression & FunctionInterface,
+  fn: Expression,
+  args: ReadonlyArray<Expression>,
+  v: string,
+  depth: number,
+  trace: DerivativeTrace | undefined
+): Expression | undefined {
+  const names = [v, ...enclosingVariableNames(call.engine)];
+  const value = recursiveCallValue(call, fn, args, names);
+  // The value depends on the variables that the body reads, which the
+  // dependencies of `call` do not hold.
+  noteHiddenValueRead();
+  noteStateReads(undefined);
+  if (value === undefined) return undefined;
+  recordD(trace, call, v, 'derivative.expand-definition', () =>
+    dPlaceholder(value, v)
+  );
+  return differentiate(value, v, depth + 1, trace);
+}
+
+/**
+ * The derivative formula `expr` in the variables `names` with each application of
+ * a recursive local function that reads one of the variables replaced by its value
+ * ({@link recursiveCallValue}). The variables of the derivatives inside `expr` are
+ * kept as names too. An application with no such value is kept, and so are all of
+ * them when `expr` has a binder other than a derivative ({@link derivativeNames}).
+ */
+export function withRecursiveCallValues(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): Expression {
+  const inner = derivativeNames(expr);
+  if (inner === undefined) return expr;
+  const variables = [...new Set([...names, ...inner])];
+  return rewriteWithBinders(
+    expr,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    (app, args) => {
+      if (!isLocalApplication(app)) return undefined;
+      const [fn, ...rest] = args;
+      return isFunction(fn, 'Function') &&
+        callsRecursiveReader(fn.op1, variables)
+        ? recursiveCallValue(app, fn, rest, variables)
+        : undefined;
+    }
+  );
+}
+
+/** Whether `expr` applies a local function whose call has ended. */
+function isLocalApplication(expr: Expression): boolean {
+  return (
+    isFunction(expr, 'Apply') && localFunctionSource(expr.op1) !== undefined
+  );
+}
+
+/**
+ * The variables of the derivatives in `expr`, also of one taken at a point, as in
+ * `EvaluateAt(x ↦ D(f, x), 7)`. `undefined` when `expr` has another binder: a
+ * function that is applied below it can read a name that this binder has too (the
+ * variable of an integral), or one that is not a variable (the index of a `Sum`).
+ * The binders in the local functions that `expr` applies do not count.
+ */
+function derivativeNames(expr: Expression): ReadonlySet<string> | undefined {
+  const points = new Set<string>();
+  const bound = new Set<string>();
+  const formulas = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  const visited = new Set<Expression>();
+  for (let e = pending.pop(); e; e = pending.pop()) {
+    if (visited.has(e) || !isFunction(e) || e._numericStore !== undefined)
+      continue;
+    visited.add(e);
+    const isPoint = e.operator === 'D';
+    if (isPoint)
+      for (const name of pointVariableNames(e) ?? []) points.add(name);
+    if (
+      (isPoint || e.operator === 'EvaluateAt') &&
+      isFunction(e.op1, 'Function')
+    ) {
+      formulas.add(e.op1).add(e.op1.op1);
+      for (const name of ownBoundNames(e.op1)) bound.add(name);
+    }
+    if (!formulas.has(e))
+      for (const name of ownBoundNames(e))
+        if (!isPoint || !points.has(name)) return undefined;
+    for (const op of isLocalApplication(e) ? e.ops.slice(1) : e.ops)
+      pending.push(op);
+  }
+  return [...bound].every((name) => points.has(name)) ? points : undefined;
+}
+
+/** Whether `expr` can call a recursive user function that reads one of the
+ * `names` in its body. */
+function callsRecursiveReader(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  const readsName = (e: Expression) => {
+    const read = namesReadByCalledFunctions(e);
+    return names.some((name) => read.has(name));
+  };
+  return (
+    readsName(expr) &&
+    reaches(
+      expr,
+      () => false,
+      (callee) =>
+        isUserFunction(callee) &&
+        isRecursiveUserFunction(callee) &&
+        readsName(callee)
+    )
   );
 }
 
@@ -5210,6 +5439,9 @@ function differentiateNode(
 
     const orders = derivativeOrders(derivativeFn, args.length);
     if (!orders) return undefined;
+    // The chain rule has no term for the `v` that the body of `fn` reads.
+    if (callsRecursiveReader(fn, [v, ...enclosingVariableNames(ce)]))
+      return undefined;
 
     return differentiateApplied(fn, orders, args, v, depth, trace, expr);
   }
@@ -5224,6 +5456,16 @@ function differentiateNode(
     // A literal applied to itself (`Apply(L, L, x)` with
     // `L := (p, a) ↦ p(p, a)`) gives the same application back.
     if (body === undefined || containsSame(body, expr)) return undefined;
+    // A variable of an enclosing derivative is a name in this one too.
+    if (callsRecursiveReader(body, [v, ...enclosingVariableNames(ce)]))
+      return differentiateRecursiveCall(
+        expr,
+        expr.op1,
+        expr.ops.slice(1),
+        v,
+        depth,
+        trace
+      );
     recordD(trace, expr, v, 'derivative.expand-definition', () =>
       dPlaceholder(body, v)
     );
@@ -6386,7 +6628,11 @@ function dependsOnVariable(
           body = body.subs({ [v]: ce.symbol('_') });
       }
       body ??= userFunctionBody(fn, wildcards);
-      result = body !== undefined && (!body.isValid || walk(body));
+      // The body of a local function that calls itself cannot be written here.
+      result =
+        body !== undefined
+          ? !body.isValid || walk(body)
+          : namesReadByCalledFunctions(ce.function(name, wildcards)).has(v);
     }
     byArity.set(nargs, result);
     return result;
@@ -7418,7 +7664,10 @@ function differentiateUnknownApplication(
       );
       return differentiate(bodyWithArgs, v, depth + 1, trace);
     }
-  }
+  } else if (callsRecursiveReader(expr, [v, ...enclosingVariableNames(ce)]))
+    return withCallableBinding(expr, () =>
+      differentiateRecursiveCall(expr, opSym, expr.ops, v, depth, trace)
+    );
 
   const transformed = differentiateTransformerCall(expr, v, depth, trace);
   if (transformed !== null) return transformed;
