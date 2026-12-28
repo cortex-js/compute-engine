@@ -1,4 +1,3 @@
-import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
 import {
   isHiddenAfterCall,
   valueIsHidden,
@@ -88,7 +87,10 @@ import {
   rebindToBindings,
   isBinderVariable,
   readsActivation,
+  librarySetBuilder,
+  rewriteOperandWithOwnScope,
   rewriteWithBinders,
+  shadowedInOperand,
   sameBindingDef,
   boundVariableNames,
   boundVariableNamesInOperand,
@@ -5408,7 +5410,8 @@ export function resolveEscapingLambda(
  * its body is walked, as a part of the replacement `only.closing` in progress.
  *
  * `code` is the code that runs now and whose value is `value`: the right-hand
- * side of an assignment, or a `Rule` with its operands as written. A symbol with
+ * side of an assignment, or a `Rule` or a set-builder with its operands as
+ * written. A symbol with
  * no definition in a part of `value` that is a part of `code` (a branch of an
  * undecided `If`) reads the innermost binding of its name, also when it is a
  * parameter of the call. Any other part can come from the caller, where the same
@@ -5430,7 +5433,7 @@ export function snapshotRunVariables(
   if (
     (!isSymbol(value) && !isFunction(value) && !isDictionary(value)) ||
     isConstructedQuotation(value) ||
-    value.isLazyCollection ||
+    (value.isLazyCollection && !(value === code && librarySetBuilder(value))) ||
     (isFunction(value) && value._numericStore !== undefined)
   )
     return value;
@@ -5769,6 +5772,21 @@ export function snapshotRunVariables(
   // The names that are shadowed at the node of the walk only because held code
   // writes them before it. They capture no name of a value.
   let writtenAbove: ReadonlySet<string> = NO_NAMES;
+  // The variables of the set-builders around the node of the walk. A `Set` has no
+  // scope, so its variable is not renamed when a value holds its name.
+  let setVariables: ReadonlySet<string> = NO_NAMES;
+  // Whether `held`, put where the names `shadowed` are shadowed, has a name that
+  // a set-builder would capture: the variable that holds it keeps its name.
+  const isCapturedBySet = (
+    held: Expression,
+    shadowed: ReadonlySet<string> | undefined
+  ): boolean => {
+    if (setVariables.size === 0) return false;
+    const free = freeNamesOf(held);
+    return [...setVariables].some(
+      (name) => shadowed?.has(name) === true && free.has(name)
+    );
+  };
   const stateAt = (e: Expression): CalculusState => {
     if (inHeldCopy) return 'held';
     let written = e;
@@ -5831,8 +5849,9 @@ export function snapshotRunVariables(
       // A name of a rule with no value now (a function, a symbol) is bound here,
       // not where the rule is applied.
       if (isRule && result === e && !e.isCanonical) return e.canonical;
-      if (result === e || e.isCanonical || shadowed === undefined)
-        return result;
+      if (result === e) return e;
+      if (isCapturedBySet(result, shadowed)) return e;
+      if (e.isCanonical || shadowed === undefined) return result;
       // A binder with no scope that could not be renamed would capture a name
       // of the value: the name stays.
       for (const name of freeNamesOf(result))
@@ -5969,7 +5988,7 @@ export function snapshotRunVariables(
     const scopeAround = unboundScope;
     const variablesAround = formulaVariables;
     const writtenAround = writtenAbove;
-    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${inCode ? '1' : '0'}${scopeKey()}\u001e${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(shadowed)}`;
+    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${inCode ? '1' : '0'}${scopeKey()}\u001e${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(setVariables)}\u001e${keyOf(shadowed)}`;
     const hit = memo.get(e)?.get(key);
     if (hit !== undefined) return hit;
     const isCalculus =
@@ -6126,11 +6145,7 @@ export function snapshotRunVariables(
       return rebuilt;
     }
     // The names this operator binds shadow each operand where they are in
-    // scope (`boundVariableNamesInOperand`), as in `rewriteWithBinders`: an
-    // iterator clause's index is not in scope in an earlier clause (except
-    // for the unordered clauses of `Sum` and `Product`), and the bounds of a
-    // `Limits` clause (the collection of an `Element` clause) read the
-    // ENCLOSING binding of the index (`ownIndexClauseAt`).
+    // scope (`shadowedInOperand()`), as in `rewriteWithBinders()`.
     // A deferred replacement can still be raw. Its iterator names are
     // visible in the clauses themselves before the binder has a scope.
     const held = !e.isCanonical && e.localScope === undefined;
@@ -6149,21 +6164,12 @@ export function snapshotRunVariables(
         : held && binders
           ? [...binders.visibleFrom.keys()]
           : names;
-    const shadowedIn = (i: number): ReadonlySet<string> | undefined => {
-      if (binds.length === 0) return shadowed;
-      let here = binds;
-      if (held && binders) {
-        const flat = flatBoundIndexAt(e, i, binders);
-        here = binds.filter(
-          (name) => name !== flat && binderBoundAt(binders, name, i)
-        );
-      } else if (binders)
-        here = boundVariableNamesInOperand(e, i, binders).filter((name) =>
-          names.includes(name)
-        );
-      if (here.length === 0) return shadowed;
-      return new Set(shadowed ? [...shadowed, ...here] : here);
-    };
+    const shadowedIn = (i: number) =>
+      shadowedInOperand(e, i, binds, binders, shadowed);
+    const builder = librarySetBuilder(e);
+    const setVariablesAround = setVariables;
+    if (builder !== undefined)
+      setVariables = new Set([...setVariables, ...builder.names]);
     const ops = e.ops;
     // Explicitly held code can still run later. An ordered operand sees
     // writes in earlier operands, a loop can see a previous iteration,
@@ -6237,7 +6243,11 @@ export function snapshotRunVariables(
     // With `only`, the head must be bound to the local itself: a call of a
     // function of an enclosing scope that a local declared later shadows
     // (`Deferred(h(b))` before `Declare(h, …)`) keeps its head.
-    const head = shadowed?.has(e.operator) ? undefined : headValue(e);
+    const calledValue = shadowed?.has(e.operator) ? undefined : headValue(e);
+    const head =
+      calledValue !== undefined && isCapturedBySet(calledValue, shadowed)
+        ? undefined
+        : calledValue;
     const isNumericalCalculus =
       NUMERICAL_CALCULUS.has(e.operator) && isLibraryOperator(e, e.operator);
     const isCall =
@@ -6340,30 +6350,32 @@ export function snapshotRunVariables(
           : formula;
       }
       if (i > 0 && pendingFormula(e)) return snapshotValue(op);
-      if (i === 1 && isLibraryOperator(e, 'Rule'))
-        return walk(op, keep(shadowed, ruleWildcardNames(e.op1)));
       // `Assign(b, 4)` keeps `b`, and `AddTo(b, 4)` too.
       if (i === 0 && STORING_OPERATORS.has(e.operator))
         return target(op, shadowedIn(0));
       const written = writtenBefore(i);
-      const own = ownIndexClauseAt(e, i, binders);
-      if (own !== undefined)
-        return mapOwnIndexClause(
+      const inner = keep(shadowedIn(i), written);
+      return (
+        rewriteOperandWithOwnScope(
+          e,
+          i,
           op,
-          own,
+          { binders, builder, ruleWildcards: true },
           keep(shadowed, written),
-          keep(shadowedIn(i), written),
+          inner,
           (o, s) => walk(o, s)
-        );
-      return walk(
-        op,
-        keep(shadowedIn(i), written),
-        i === 0 &&
-          e.isCanonical &&
-          (isQuotationPosition(e, 0) || isLibraryOperator(e, 'EvaluateAt'))
+        ) ??
+        walk(
+          op,
+          inner,
+          i === 0 &&
+            e.isCanonical &&
+            (isQuotationPosition(e, 0) || isLibraryOperator(e, 'EvaluateAt'))
+        )
       );
     });
     inCall = inherited;
+    setVariables = setVariablesAround;
     formulaVariables = variablesAround;
     writtenAbove = writtenAround;
     unboundScope = scopeAround;
@@ -6657,6 +6669,7 @@ const EVALUATING_OPERATORS: ReadonlySet<string> = new Set([
   'Greater',
   'GreaterEqual',
   'If',
+  'Interval',
   'Less',
   'LessEqual',
   'Limits',

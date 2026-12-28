@@ -50,6 +50,7 @@ import { assertLiveBinding, isTombstoned } from './binding-tombstone.js';
 import {
   binderBoundAt,
   declaredBinders,
+  flatBoundIndexAt,
   mapOwnIndexClause,
   matchCaseCaptureNames,
   ownIndexClauseAt,
@@ -588,8 +589,7 @@ export function callableBindingInContext(
       : ce.lookupDefinition(name);
   const half = 'value' in own ? own.value : own.operator;
   const home =
-    ('value' in own && own.value._programVariable) ||
-    keptDefinitions.has(half)
+    ('value' in own && own.value._programVariable) || keptDefinitions.has(half)
       ? undefined
       : callableHomes.get(half);
   const start = ce.context.lexicalScope;
@@ -833,7 +833,10 @@ export function homeChainBinding(
     )
       first = { def: found, scope: s };
   }
-  if (programBindings.has(own) || ('value' in own && own.value._programVariable))
+  if (
+    programBindings.has(own) ||
+    ('value' in own && own.value._programVariable)
+  )
     return { def: own, scope: undefined };
   return first ?? { def: own, scope: undefined };
 }
@@ -1140,6 +1143,112 @@ function isLiftedPipeStage(stage: Expression): boolean {
   return !isSymbol(stage) && !isFunction(stage, 'Function');
 }
 
+/** The variables of `expr` when it is a set-builder of the library `Set`. A
+ * call of a user function named `Set` binds nothing. */
+export function librarySetBuilder(
+  expr: Expression
+): ReturnType<typeof setBuilderVariables> {
+  return isLibraryOperator(expr, 'Set') ? setBuilderVariables(expr) : undefined;
+}
+
+/**
+ * `shadowed` with the names of `binds`, which the node `expr` binds, that are
+ * in scope in its operand `i`: the index of an iterator clause shadows its own
+ * clause and the later ones (each clause of `Sum` and `Product`), and not the
+ * collection or the guard of an earlier clause, nor a bound of its own clause
+ * in the flat spelling (`flatBoundIndexAt()`). There the name denotes the
+ * enclosing binding.
+ *
+ * `binders` is the clause ordering of `expr`. A name that it does not list (a
+ * local of a `Block`) shadows every operand; when the scope of `expr` holds the
+ * name, it ends where that scope ends (`DeclaredBinders.scopeEnd`).
+ */
+export function shadowedInOperand(
+  expr: Expression,
+  i: number,
+  binds: readonly string[],
+  binders: DeclaredBinders | undefined,
+  shadowed: ReadonlySet<string> | undefined
+): ReadonlySet<string> | undefined {
+  if (binds.length === 0) return shadowed;
+  let here = binds;
+  if (binders !== undefined) {
+    const flat = flatBoundIndexAt(expr, i, binders);
+    const isAfterScope =
+      binders.scopeEnd !== undefined && i >= binders.scopeEnd;
+    here = binds.filter((name) =>
+      binders.visibleFrom.has(name)
+        ? name !== flat && binderBoundAt(binders, name, i)
+        : !isAfterScope || !expr.localScope?.bindings.has(name)
+    );
+  }
+  if (here.length === 0) return shadowed;
+  return new Set(shadowed ? [...shadowed, ...here] : here);
+}
+
+/**
+ * The rewrite of the operand `op` (the operand `i` of `expr`) when a part of it
+ * is in another scope than the rest, or when it has names of its own;
+ * `undefined` when the names shadowed in the whole operand are `inner`. `outer`
+ * holds the names shadowed around `expr`.
+ *
+ * - The variables of a set-builder (`builder`) shadow its operands, except the
+ *   domains of its memberships.
+ * - The bounds of a `Limits` clause and the collection of an `Element` clause
+ *   are outside the scope of the index of the clause (`ownIndexClause()`).
+ * - With `ruleWildcards`, the wildcards of the pattern of a `Rule` shadow its
+ *   replacement.
+ * - A stage of a `Pipe` that `pipeStep()` lifts to a literal takes its slots
+ *   (`_`, `_1`…`_9`) from the piped value (`freeAnonymousSlots()`): a slot there
+ *   is never the parameter of an enclosing literal, also when the stage is held
+ *   and its slots carry no binding.
+ *
+ * Every walk that replaces variables of a call by their values uses it
+ * (`rewriteWithBinders()`, `snapshotRunVariables()`), so that they agree on
+ * which name is a variable of the call.
+ */
+export function rewriteOperandWithOwnScope(
+  expr: Expression & FunctionInterface,
+  i: number,
+  op: Expression,
+  {
+    binders,
+    builder,
+    ruleWildcards,
+  }: {
+    binders: DeclaredBinders | undefined;
+    builder: ReturnType<typeof setBuilderVariables>;
+    ruleWildcards?: boolean;
+  },
+  outer: ReadonlySet<string> | undefined,
+  inner: ReadonlySet<string> | undefined,
+  rewrite: (o: Expression, s: ReadonlySet<string> | undefined) => Expression
+): Expression | undefined {
+  const withNames = (names: Iterable<string>) =>
+    new Set([...(inner ?? []), ...names]);
+  if (builder !== undefined)
+    return rewriteOutsidePaths(
+      op,
+      builder.domains.filter((p) => p[0] === i).map((p) => p.slice(1)),
+      withNames(builder.names),
+      inner,
+      rewrite
+    );
+  const own = ownIndexClauseAt(expr, i, binders);
+  if (own !== undefined)
+    return mapOwnIndexClause(op, own, outer, inner, rewrite);
+  if (i !== 1) return undefined;
+  if (ruleWildcards && isLibraryOperator(expr, 'Rule'))
+    return rewrite(op, withNames(ruleWildcardNames(expr.op1)));
+  if (
+    expr.nops === 2 &&
+    isLibraryOperator(expr, 'Pipe') &&
+    isLiftedPipeStage(op)
+  )
+    return rewrite(op, withNames(ANONYMOUS_SLOT_NAMES));
+  return undefined;
+}
+
 /** Called by `rewriteWithBinders()` with each function node that the walk
  * copied, its copy, and the names shadowed at the node. It is not called for a
  * node that `visitBinder` replaced. */
@@ -1370,29 +1479,8 @@ export function rewriteWithBinders(
       binds.length > 0
         ? declaredBinders(expr, held ? 'pre' : 'post')
         : undefined;
-    const shadowedIn = (i: number): ReadonlySet<string> | undefined => {
-      if (binds.length === 0) return shadowed;
-      let here =
-        binders === undefined
-          ? binds
-          : boundVariableNamesInOperand(expr, i, binders);
-      // A name that `bindsNames` adds shadows every operand, except a name
-      // that the clause ordering of the node lists (the index of a clause
-      // of a held `Sum`): it shadows the operands where it is in scope
-      // only, as a name of the scope does.
-      if (here !== binds && binds !== allBinds)
-        here = [
-          ...here.filter((name) => binds.includes(name)),
-          ...binds.filter(
-            (name) =>
-              !allBinds.includes(name) &&
-              (!binders?.visibleFrom.has(name) ||
-                binderBoundAt(binders, name, i))
-          ),
-        ];
-      if (here.length === 0) return shadowed;
-      return new Set(shadowed ? [...shadowed, ...here] : here);
-    };
+    const shadowedIn = (i: number) =>
+      shadowedInOperand(expr, i, binds, binders, shadowed);
 
     const rewrite = (
       o: Expression,
@@ -1409,10 +1497,9 @@ export function rewriteWithBinders(
         bindsNames,
         options
       );
-    // A call of a user function named `Set` binds nothing.
     const builder =
-      options?.setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
-        ? setBuilderVariables(expr)
+      options?.setBuilders && !skipRootBinds
+        ? librarySetBuilder(expr)
         : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
@@ -1442,43 +1529,19 @@ export function rewriteWithBinders(
             )
         );
         if (quoted !== undefined) return quoted;
-        if (i === 1 && isLibraryOperator(expr, 'Rule'))
-          return rewrite(
-            op,
-            new Set([...(shadowed ?? []), ...ruleWildcardNames(expr.op1)])
-          );
       }
-      if (builder !== undefined) {
-        const outer = shadowedIn(i);
-        return rewriteOutsidePaths(
+      const inner = shadowedIn(i);
+      return (
+        rewriteOperandWithOwnScope(
+          expr,
+          i,
           op,
-          builder.domains.filter((p) => p[0] === i).map((p) => p.slice(1)),
-          new Set([...(outer ?? []), ...builder.names]),
-          outer,
+          { binders, builder, ruleWildcards: options?.capture },
+          shadowed,
+          inner,
           rewrite
-        );
-      }
-      // The bounds of a `Limits` clause and the collection of an `Element`
-      // clause are outside the scope of the clause's own index
-      // (`ownIndexClause()`, `binding-sites.ts`).
-      const own = ownIndexClauseAt(expr, i, binders);
-      if (own !== undefined)
-        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), rewrite);
-      // A stage of a `Pipe` that `pipeStep()` lifts to a literal takes its
-      // slots (`_`, `_1`…`_9`) from the piped value (`freeAnonymousSlots()`):
-      // a slot there is never the parameter of an enclosing literal, also
-      // when the stage is held and its slots carry no binding.
-      if (
-        i === 1 &&
-        expr.nops === 2 &&
-        isLibraryOperator(expr, 'Pipe') &&
-        isLiftedPipeStage(op)
-      )
-        return rewrite(
-          op,
-          new Set([...(shadowedIn(i) ?? []), ...ANONYMOUS_SLOT_NAMES])
-        );
-      return rewrite(op, shadowedIn(i));
+        ) ?? rewrite(op, inner)
+      );
     });
     const replaced = visitApplication?.(expr, next, shadowed);
     if (replaced !== undefined) result = replaced;

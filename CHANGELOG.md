@@ -2,6 +2,15 @@
 
 ### Behavior Changes
 
+- **A set-builder reads the variables of its interval and of its condition.**
+  With `let p = 3`, `Set(2 * k, Element(k, Interval(0, p)))` stayed as it is and
+  is now `Set(0, 2, 4, 6)`. A set-builder that a function or a block returns has
+  the values of the local variables, not their names, as it has the values of the
+  parameters (CE-5398). A later assignment to a variable does not change the set.
+  In an `if` that is not decided, a local with the name of
+  the variable of the set no longer replaces that variable: the result was
+  `Set(6, Condition(Element(3, Interval(0, 5))))` (CE-5400).
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when

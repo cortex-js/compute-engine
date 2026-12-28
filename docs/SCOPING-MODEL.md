@@ -1174,6 +1174,15 @@ name as a constant that boxing replaces by its value (`i`, `e`), the node gets a
 scope that declares the variable (`constantNamedSetBuilder()`,
 `library/collections.ts`). The domain is read outside that scope.
 
+The walks that replace the parameters and the locals of a call by their values
+at its end read the variables of a set-builder in one function,
+`rewriteOperandWithOwnScope()` (`binders.ts`), with the other operands that are
+partly outside the scope of their node: the bounds of a clause, the replacement
+of a `Rule`, and a stage of a `Pipe`. The names that shadow a whole operand are
+in `shadowedInOperand()`. An evaluated set-builder that stays symbolic already
+holds the values that the variables of the running calls and blocks have at its
+evaluation (`setBuilderOverRunValues()`, `library/collections.ts`).
+
 The roles are consumed in a fixed order when an application of a binder is
 canonicalized (`canonicalizeBinder()`, `box.ts`). The roles are read on the
 operands as written. The engine creates the scope of the operator and

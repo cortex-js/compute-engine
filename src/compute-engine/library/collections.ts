@@ -251,6 +251,7 @@ import {
   isApplicableDef,
   lookupApplicable,
   exactArgumentSources,
+  snapshotRunVariables,
   type ApplyOptions,
 } from '../function-utils.js';
 // Dynamic import for compile to avoid circular dependency
@@ -465,6 +466,7 @@ import {
   machineListOfCopies,
 } from '../boxed-expression/machine-broadcast.js';
 import {
+  hasLazyViewRecord,
   inLazyViewContext,
   lazyViewActivationOf,
 } from '../boxed-expression/lazy-view-context.js';
@@ -15511,14 +15513,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // Literal elements are evaluated explicitly in the `evaluate` handler.
     lazy: true,
     operands: everyOperand(VALUE_ROLE),
-    evaluate: (ops, { engine: ce, numericApproximation, materialization }) => {
+    evaluate: (
+      ops,
+      { engine: ce, expression, numericApproximation, materialization }
+    ) => {
       const comp = parseSetComprehension(ops);
       if (comp !== null) {
         const limit = setCaptureLimit(comp);
         const elements = enumerateSetComprehension(
           comp, { numericApproximation, materialization }, limit
         );
-        return setComprehensionValue(ce, elements, limit);
+        return elements === undefined
+          ? setBuilderOverRunValues(ce, ops, expression)
+          : setComprehensionValue(ce, elements, limit);
       }
       // Literal set: evaluate each element (matches the default, non-lazy
       // evaluation behavior this operator had before it was marked lazy).
@@ -15539,6 +15546,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       ops,
       {
         engine: ce,
+        expression,
         numericApproximation,
         materialization,
         signal,
@@ -15562,7 +15570,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (comp !== null) {
         const limit = setCaptureLimit(comp);
         const elements = await enumerateSetComprehensionAsync(comp, options, limit);
-        return setComprehensionValue(ce, elements, limit);
+        return elements === undefined
+          ? // After an `await`, the variables are read on the stack of this
+            // evaluation.
+            runWithEvaluationEffects(
+              ce,
+              effects,
+              () => setBuilderOverRunValues(ce, ops, expression),
+              _contextStack,
+              _precisionWindow
+            )
+          : setComprehensionValue(ce, elements, limit);
       }
       // As on the sync route, each finite lazy element is listed.
       return evaluatedSetLiteralAsync(ce, ops, options);
@@ -29188,17 +29206,38 @@ function rangeOperandValues(expr: Expression): Expression[] {
  * expression. The `eq` handler of `Interval` reads the end points several
  * times: an end point with an effect (a random draw) must be evaluated once.
  */
-function evaluateIntervalEndpoints(expr: Expression): Expression {
+function evaluateIntervalEndpoints(
+  expr: Expression,
+  options?: Partial<EvaluateOptions>
+): Expression {
   if (!isFunction(expr, 'Interval')) return expr;
   const ce = expr.engine;
   return ce._fn(
     'Interval',
     expr.ops.map((op) =>
       isFunction(op, 'Open') || isFunction(op, 'Closed')
-        ? ce._fn(op.operator, [op.op1.evaluate()])
-        : op.evaluate()
+        ? ce._fn(op.operator, [op.op1.evaluate(options)])
+        : op.evaluate(options)
     )
   );
+}
+
+/** The async twin of `evaluateIntervalEndpoints()`: each end point is awaited
+ * with the options of the evaluation, which hold its context, so a variable of
+ * a running call has its value. */
+async function evaluateIntervalEndpointsAsync(
+  expr: Expression,
+  options: Partial<EvaluateOptions>
+): Promise<Expression> {
+  if (!isFunction(expr, 'Interval')) return expr;
+  const ends: Expression[] = [];
+  for (const op of expr.ops)
+    ends.push(
+      isFunction(op, 'Open') || isFunction(op, 'Closed')
+        ? expr.engine._fn(op.operator, [await op.op1.evaluateAsync(options)])
+        : await op.evaluateAsync(options)
+    );
+  return expr.engine._fn('Interval', ends);
 }
 
 /**
@@ -29922,6 +29961,30 @@ function setCaptureLimit(comp: SetComprehension): number | undefined {
     : comp.body.engine.maxCollectionSize;
 }
 
+/**
+ * The set-builder of operands `ops`, which stays symbolic, with the values that
+ * the variables of the running calls and blocks hold now, as the other values
+ * that an evaluation makes: with `p` 3 in a call, `Set(k, Condition(k > p))` is
+ * `Set(k, Condition(k > 3))`, also when the call assigns `p` later. The
+ * condition is held as written, so a read of the set after the call would find
+ * no variable `p`.
+ *
+ * `expression` is the node that is evaluated. A set that was evaluated before
+ * (`hasLazyViewRecord()`) stays as it is: its names are the ones of the
+ * evaluation that made it, such as the names of a caller. The result is a new
+ * node for this reason: the evaluation gives it a record.
+ */
+function setBuilderOverRunValues(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  expression: Expression | undefined
+): Expression | undefined {
+  if (expression !== undefined && hasLazyViewRecord(expression))
+    return undefined;
+  const set = ce._fn('Set', [...ops], { scope: expression?.localScope });
+  return snapshotRunVariables(ce, set, undefined, set);
+}
+
 function setComprehensionValue(
   ce: ComputeEngine,
   elements: Expression[] | undefined,
@@ -30099,7 +30162,7 @@ function enumerateSetComprehension(
     // and is read as a collection.
     const read = evaluatedDomainValues(
       domain,
-      domain.evaluate(options),
+      evaluateIntervalEndpoints(domain.evaluate(options), options),
       extract
     );
     if (read !== undefined)
@@ -30383,7 +30446,10 @@ async function enumerateSetComprehensionAsync(
   else {
     values = evaluatedDomainValues(
       domain,
-      await domain.evaluateAsync(options),
+      await evaluateIntervalEndpointsAsync(
+        await domain.evaluateAsync(options),
+        options
+      ),
       extract
     )?.values;
   }
