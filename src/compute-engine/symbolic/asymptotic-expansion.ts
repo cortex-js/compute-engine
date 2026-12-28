@@ -125,11 +125,36 @@ export function limitFromAsymptoticExpansion(
   x: string,
   tests: CoefficientTests
 ): Expression | undefined {
+  return readExpansion(body, x, tests, (expansion, v) => expansion.limit(v));
+}
+
+/**
+ * The sign of `body` for every large enough `x`: `1` or `−1`, or `0` when its
+ * expansion does not prove it.
+ */
+export function signFromAsymptoticExpansion(
+  body: Expression,
+  x: string,
+  tests: CoefficientTests
+): number {
+  return (
+    readExpansion(body, x, tests, (expansion, v) => expansion.sign(v)) ?? 0
+  );
+}
+
+/** The result of `read` for the expansion of `body`, with more terms when it
+ * is too short, or `undefined` when there is none. */
+function readExpansion<T>(
+  body: Expression,
+  x: string,
+  tests: CoefficientTests,
+  read: (expansion: AsymptoticExpansion, v: Value) => T
+): T | undefined {
   if (!isTransitivelyPure(body)) return undefined;
   for (const window of WINDOWS) {
     const expansion = new AsymptoticExpansion(body.engine, x, tests, window);
     try {
-      return expansion.limit(expansion.expand(body));
+      return read(expansion, expansion.expand(body));
     } catch (e) {
       if (!(e instanceof NoExpansion)) throw e;
       // More terms do not give the sign of a coefficient.
@@ -177,6 +202,17 @@ class AsymptoticExpansion {
     if (lead.b > 0) return this.infinity(lead.c);
     if (lead.b < 0) return ce.Zero;
     return lead.c.simplify();
+  }
+
+  /** The sign of `v` for a large `x`: the one of its first coefficient,
+   * because `exp(e)`, the powers of `x` and those of `ln x` are positive. */
+  sign(v: Value): number {
+    const [lead] = v.s.terms;
+    if (lead === undefined) {
+      if (v.s.rest === undefined) return 0;
+      throw new NoExpansion(true);
+    }
+    return isRealSum(v.e) ? this.tests.sign(lead.c) : 0;
   }
 
   private infinity(c: Expression): Expression | undefined {

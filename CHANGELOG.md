@@ -124,6 +124,18 @@
 
 ### Resolved Issues
 
+- **`Limit` gives the value on the correct side of a jump** (CE-5386). At
+  infinity, `limit(x => floor(1 - 1/x), oo)` was 1 and is now 0, and
+  `limit(x => ceil(1 + 1/x), oo)` was 1 and is now 2. At a finite point,
+  `limit(fract(x), 1, -1)` was 0 and is now 1, and `limit(fract(x), 1)` was 0 and
+  is now unevaluated, because the two sides differ. The same applies to
+  `Truncate`, `Round`, `Mod`, `Remainder`, `Argument`, `PrimePi` and `NextPrime`.
+  The limit stays unevaluated when the side of the jump is not known, as in
+  `limit(x => floor(1 - a/x), oo)`. At a symbolic point, `limit(fract(x), a)` was
+  `Fract(a)` and is now unevaluated, as it was for `Floor`. So is the limit of a
+  sum whose terms jump at points that depend on the index:
+  `limit(sum(fract(x/k), k in 1..3), 1/2)`.
+
 - **A function that stores arithmetic on a parameter with no declared type in a
   local variable can use the variable as a list** (CE-5323). With
   `function c(v) { let w = v * 2; w + 1 }`, `c` of a table of more than 100 rows

@@ -4,7 +4,10 @@ import type {
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
 
-import { limitFromAsymptoticExpansion } from './asymptotic-expansion.js';
+import {
+  limitFromAsymptoticExpansion,
+  signFromAsymptoticExpansion,
+} from './asymptotic-expansion.js';
 import { differentiate } from './derivative.js';
 import {
   polynomialDegree,
@@ -275,6 +278,14 @@ function symbolicLimitUncached(
   }
 }
 
+/** The tests of the coefficients of an asymptotic expansion. */
+const EXPANSION_TESTS = {
+  isZero: (c: Expression) => isIdenticallyZero(c) === true,
+  isNonZero: (c: Expression) =>
+    isKnownNonZero(c) || isIdenticallyZero(c) === false,
+  sign: constantSign,
+};
+
 /**
  * The limit at an infinite point from the asymptotic expansion of `body`
  * (`limitFromAsymptoticExpansion()`), which computes the terms that remain when
@@ -300,11 +311,7 @@ export function limitByExpansionAtInfinity(
     return undefined;
   const g =
     point.isNegative === true ? body.subs({ [x]: ce.symbol(x).neg() }) : body;
-  const limit = limitFromAsymptoticExpansion(g, x, {
-    isZero: (c) => isIdenticallyZero(c) === true,
-    isNonZero: (c) => isKnownNonZero(c) || isIdenticallyZero(c) === false,
-    sign: constantSign,
-  });
+  const limit = limitFromAsymptoticExpansion(g, x, EXPANSION_TESTS);
   if (limit === undefined) return undefined;
   return limit.isInfinity === true || isDefiniteValue(limit, x)
     ? limit
@@ -441,7 +448,8 @@ function limitAtPosInfPrepared(
   g0 = removeEventualCaps(g0, x);
   const bounded = boundedRemainderRatio(g0, x, ce);
   if (bounded !== undefined) return bounded;
-  let g = g0;
+  let g = withoutJumpsAtPosInf(g0, x, ce, depth);
+  if (!g.has(x)) return limitOfConstant(g);
   // The written degree can include a term with a zero coefficient.
   if (
     g.has('Multiply') &&
@@ -960,116 +968,299 @@ function limitOfLaurent(
  * functions whose value changes discontinuously as their argument crosses a
  * threshold. Direct substitution is unsound for a subterm of one of these
  * sitting ON its jump: the value AT the point is not the limit from either
- * side (`sgn(0) = 0`, but `lim_{x→0⁻} sgn x = −1`). The finite-point
- * strategies resolve such a subterm per DIRECTION instead — see
- * `substituteAtFinitePoint`. Kink-continuous heads (`Abs`) do not belong
+ * side (`sgn(0) = 0`, but `lim_{x→0⁻} sgn x = −1`). The strategies replace
+ * such a subterm on each side of the point first — see `withoutJumps()`, and
+ * `jumpAt()` for each head. Kink-continuous heads (`Abs`) do not belong
  * here: their value at the point IS the two-sided limit.
  */
-const JUMP_FNS = ['Sign', 'Heaviside', 'Floor', 'Ceil', 'Round', 'Mod'];
+const JUMP_FNS = [
+  'Sign',
+  'Heaviside',
+  'Floor',
+  'Ceil',
+  'Round',
+  'Truncate',
+  'Fract',
+  'Mod',
+  'Remainder',
+  'Argument',
+  'PrimePi',
+  'NextPrime',
+];
+
+/** A constant that is not a number literal (`π`, `ln 2`) is on a jump, or not
+ * known to be off it, when its numeric value is this close to the jump. */
+const JUMP_TOLERANCE = 1e-9;
 
 /**
- * Where `sub` (a `JUMP_FNS` application) stands relative to its jumps at
- * `x = a` — a TRI-STATE, because "not on a jump" and "cannot decide" must
- * not be conflated: the first authorizes direct substitution, the second
- * must decline the whole substitution (treating an undecidable case as
- * continuous is how a wrong value slips through — e.g. a negative-modulus
- * `Mod` sitting on a jump).
+ * A `JUMP_FNS` application whose operand tends to a number:
  *
- * - `'off'` — provably not on a jump: substitution at the point is sound;
- * - an OFFSET expression — ON a jump; the offset's sign as `x → a` selects
- *   the side of the jump;
- * - `'unknown'` — unclassifiable: a non-literal or non-real argument value,
- *   an arity this analysis does not model (`Round(u, precision)` jumps on
- *   a scaled lattice), a symbolic or zero modulus.
- *
- * The classification reads the argument's value as a NUMBER LITERAL only
- * (`isNumber` guard): an algebraically-zero-but-unreduced compound must
- * not be classified by a tolerance comparison, and `.re` of a complex
- * value would pass the integer tests while describing nothing. Integer
- * tests use `Number.isSafeInteger`: past 2^53 the double reading cannot
- * distinguish a value from its neighbors, so on/off is undecidable there
- * — `'unknown'`, never a guess.
+ * - `offset`: `undefined` when the number is not on a jump. Otherwise an
+ *   expression whose sign near the point tells the side of the jump;
+ * - `near(s)`: an expression that is equal to the application near the point,
+ *   on the side where `offset` has the sign `s` (any `s` when there is no
+ *   offset). It is not only equal in the limit: `Fract(u)` gives `u − n`, so
+ *   that `(Fract(x) − 1)/(x − 1)` at 1⁻ is read as `(x − 1)/(x − 1)`.
+ *   `undefined` when there is no such expression.
  */
-function jumpOffsetAt(
+type Jump = {
+  offset: Expression | undefined;
+  near: (s: 1 | -1) => Expression | undefined;
+};
+
+/**
+ * Where `sub` (a `JUMP_FNS` application) stands relative to its jumps when its
+ * first operand tends to `at`. `undefined` when this is not known: the caller
+ * must then not read the value of `sub` at the point as its limit. This is the
+ * case for a value that is not a real number, for an arity that has other jumps
+ * (`Round(u, precision)`), and for a modulus that is not a constant. `isReal`
+ * tells whether the operand is known to be real near the point.
+ *
+ * A double past 2^53 cannot be told from its neighbors, so such a value is not
+ * known to be on a jump or off it.
+ */
+function jumpAt(
   sub: Expression,
   x: string,
-  a: Expression,
+  at: Expression,
+  isReal: (u: Expression) => boolean,
   ce: ComputeEngine
-): Expression | 'off' | 'unknown' {
-  const u = o1(sub);
-  if (u === undefined) return 'unknown';
-  const at = u.subs({ [x]: a }).evaluate();
-  if (!isNumber(at) || !at.isValid || at.isFinite !== true || at.isComplex)
-    return 'unknown';
+): Jump | undefined {
   const op = sub.operator;
+  if (!isLibraryOperator(sub, op)) return undefined;
+  const [u, m] = oo(sub);
+  const hasModulus = op === 'Mod' || op === 'Remainder';
   const arity = oo(sub).length;
-  if (op === 'Sign' || op === 'Heaviside') {
-    if (arity !== 1) return 'unknown';
-    return at.is(0) ? u : 'off';
+  if (arity !== (hasModulus ? 2 : 1) && !(op === 'NextPrime' && arity === 2))
+    return undefined;
+  if (m?.has(x)) return undefined;
+
+  // The number of a constant such as `π`, whose decimal value is not exact.
+  const numberOf = (e: Expression): Expression =>
+    isNumber(e) || e.unknowns.length > 0 ? e : e.N();
+  let isLiteral = isNumber(at);
+  const value = numberOf(at);
+  if (!isNumber(value) || !value.isValid || value.isFinite !== true)
+    return undefined;
+
+  const isComplex = op === 'Argument' ? !isReal(u) : hasNonRealConstant(u);
+  if (isComplex || value.im !== 0) {
+    // The argument of a complex number jumps on the negative real axis and
+    // at 0 only. `−1 − √x` tends to −1 from below that axis when `x < 0`.
+    const isSmooth = value.im !== 0 || value.re > JUMP_TOLERANCE;
+    return op === 'Argument' && isSmooth
+      ? { offset: undefined, near: () => undefined }
+      : undefined;
   }
-  if (op === 'Floor' || op === 'Ceil') {
-    if (arity !== 1) return 'unknown';
-    if (!Number.isSafeInteger(at.re))
-      return Math.abs(at.re) >= 2 ** 53 ? 'unknown' : 'off';
-    return ce.function('Subtract', [u, ce.number(at.re)]);
+
+  if (op === 'Sign' || op === 'Heaviside' || op === 'Argument') {
+    const isZero = isLiteral && value.is(0);
+    if (!isLiteral && Math.abs(value.re) <= JUMP_TOLERANCE) return undefined;
+    return {
+      offset: isZero ? u : undefined,
+      near: (s) =>
+        ce
+          .function(op, [ce.number(isZero ? s : Math.sign(value.re))])
+          .evaluate(),
+    };
   }
-  if (op === 'Round') {
-    if (arity !== 1) return 'unknown';
-    if (Math.abs(at.re) >= 2 ** 52) return 'unknown';
-    if (Number.isInteger(at.re) || !Number.isInteger(at.re * 2)) return 'off';
-    return ce.function('Subtract', [
-      u,
-      ce.box(['Rational', Math.round(at.re * 2), 2]),
-    ]);
+
+  // The other functions are `n` or `u − n·m`, where the integer `n` jumps
+  // when `u/m` is an integer, or half an odd integer for a nearest integer.
+  const modulus = hasModulus ? m.evaluate() : ce.One;
+  const size = numberOf(modulus);
+  if (!isNumber(size) || size.isFinite !== true || size.im !== 0 || size.is(0))
+    return undefined;
+  isLiteral &&= isNumber(modulus);
+  const ratio = value.div(size).evaluate();
+  if (!isNumber(ratio)) return undefined;
+  const r = ratio.re;
+  const isNearest = op === 'Round' || op === 'Remainder';
+  if (!(Math.abs(r) < (isNearest ? 2 ** 52 : 2 ** 53))) return undefined;
+  const floor = Math.floor(r);
+  const jumpsAt = isNearest ? 0.5 : 0;
+  let isJump = r - floor === jumpsAt;
+  // An exact number, such as `1 − 10⁻³⁰`, can have the double of a jump.
+  const onLattice = isNearest ? ratio.mul(ce.number(2)) : ratio;
+  if (isJump && onLattice.isInteger === false) return undefined;
+  if (!isLiteral) {
+    const distance = Math.abs(r - jumpsAt - Math.round(r - jumpsAt));
+    // `0/π` is exactly 0.
+    if (distance <= JUMP_TOLERANCE && !ratio.isSame(0)) return undefined;
   }
-  if (op === 'Mod') {
-    const m = o2(sub);
-    if (m === undefined || m.has(x) || arity !== 2) return 'unknown';
-    const mv = m.evaluate();
-    if (
-      !isNumber(mv) ||
-      mv.isFinite !== true ||
-      mv.isComplex ||
-      mv.is(0) === true
-    )
-      return 'unknown';
-    const ratio = at.div(mv).evaluate();
-    if (!isNumber(ratio) || Math.abs(ratio.re) >= 2 ** 53) return 'unknown';
-    if (!Number.isInteger(ratio.re)) return 'off';
-    return ce.function('Subtract', [u, at]);
-  }
-  return 'unknown';
+  if (op === 'Truncate' && r === 0) isJump = false;
+  // These two change at a prime number only. They are read between `n` and
+  // `n + 1`, because the previous prime (`NextPrime(u, −1)`) at `n` is not the
+  // one above `n`.
+  const ofPrimes = op === 'PrimePi' || op === 'NextPrime';
+  const valueAfter = (n: number) =>
+    ce
+      .function(op, [ce.number([2 * n + 1, 2]), ...oo(sub).slice(1)])
+      .evaluate();
+  if (ofPrimes && isJump)
+    isJump = !valueAfter(floor).isSame(valueAfter(floor - 1));
+
+  return {
+    offset: isJump
+      ? // The evaluation cancels the float 2.5 and the exact 5/2.
+        ce.function('Subtract', [u, exactAnchor(value, ce)]).evaluate()
+      : undefined,
+    near: (s) => {
+      let n = isNearest && r - floor >= 0.5 ? floor + 1 : floor;
+      // `u/m` is below the jump when `u − at` and `m` have opposite signs.
+      if (isJump && s * Math.sign(size.re) < 0) n -= 1;
+      if (op === 'Ceil' || (op === 'Truncate' && r < 0)) n += 1;
+      if (ofPrimes) return valueAfter(n);
+      if (op === 'Fract' || hasModulus)
+        return ce.function('Subtract', [u, ce.number(n).mul(modulus)]);
+      return ce.number(n);
+    },
+  };
+}
+
+/** Whether `e` holds a `JUMP_FNS` application that depends on `x`. The index
+ * of a sum can have the name `x` too, and it is another variable. */
+function holdsJump(e: Expression, x: string): boolean {
+  if (!isFunction(e) || !e.has(x) || !e.has(JUMP_FNS)) return false;
+  const free = e.ops.filter(
+    (_, i) => !boundVariableNamesInOperand(e, i).includes(x)
+  );
+  return JUMP_FNS.includes(e.operator)
+    ? free.some((op) => op.has(x))
+    : free.some((op) => holdsJump(op, x));
 }
 
 /**
- * Substitute `x = a` into `e` — SOUNDLY. Plain substitution answers the
- * value AT the point, which for an expression containing a `JUMP_FNS`
- * subterm ON its jump is not the limit from either side (`|x|/x` reaches
- * this via L'Hôpital as `sgn(x)/1`, and `sgn(0) = 0` where the one-sided
- * limits are ∓1). When such a subterm is present:
+ * `e` with its `JUMP_FNS` applications that depend on `x` replaced by
+ * expressions that are equal to them near the point (`jumpAt()`): as
+ * `x → +∞`, `⌊1 − 1/x⌋` by 0, although `⌊1⌋` is 1. The inner ones are replaced
+ * first, because the operand of the outer ones is read after that.
  *
- * - a DIRECTIONAL substitution (`dir = ±1`) replaces the subterm by its
- *   one-sided value — the side read from the sign of the offset's leading
- *   Laurent term (`laurentSignNear`) — and substitutes into the rewritten
- *   expression, iterating while jumps remain. Candidates are resolved
- *   INNERMOST-FIRST (smallest by node count): a jump nested inside another
- *   jump's argument must be replaced before the outer offset is readable
- *   at all.
- * - a TWO-SIDED substitution (`dir = 0`) answers `undefined`; the caller
- *   (`limitAtFinite`) resolves the two directions independently and
- *   combines them.
+ * `isReal` tells whether an operand is known to be real near the point,
+ * `limitOf` gives its limit, and `signOf` the sign of an offset near the point,
+ * or 0 when it is not known.
  *
- * ANY `'unknown'` classification declines the whole substitution rather
- * than answer from a partial rewrite, and an offset whose approach sign
- * cannot be decided does the same.
+ * An application stays as it is when its operand has no finite limit, or tends
+ * to a jump from a side that is not known. `isResolved` is then false, and the
+ * value of the expression at the point is not its limit.
+ */
+function withoutJumps(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine,
+  isReal: (u: Expression) => boolean,
+  limitOf: (u: Expression) => Expression | undefined,
+  signOf: (offset: Expression) => number
+): { e: Expression; isResolved: boolean } {
+  let isResolved = true;
+  const unresolved = (e: Expression): Expression => {
+    isResolved = false;
+    return e;
+  };
+  const visit = (e: Expression): Expression => {
+    if (!isFunction(e) || !holdsJump(e, x)) return e;
+    if (e.operator === 'Function') return unresolved(e);
+    const ops = e.ops.map((op, i) =>
+      boundVariableNamesInOperand(e, i).includes(x) ? op : visit(op)
+    );
+    const f = ops.every((op, i) => op === e.ops[i])
+      ? e
+      : ce.function(e.operator, ops);
+    if (!isFunction(f) || !JUMP_FNS.includes(f.operator) || !f.has(x)) return f;
+    // The operand is not read again when it holds a jump that is not known:
+    // the cost would double with each level.
+    const at = holdsJump(f.op1, x) ? undefined : limitOf(f.op1);
+    const jump = at && jumpAt(f, x, at, isReal, ce);
+    if (!jump) return unresolved(f);
+    if (jump.offset === undefined) return jump.near(1) ?? f;
+    const s = signOf(jump.offset);
+    if (s === 0) return unresolved(f);
+    return jump.near(s > 0 ? 1 : -1) ?? unresolved(f);
+  };
+  return { e: visit(e), isResolved };
+}
+
+/** `withoutJumps()` as `x → +∞`. */
+function withoutJumpsAtPosInf(
+  g: Expression,
+  x: string,
+  ce: ComputeEngine,
+  depth: number
+): Expression {
+  if (depth > MAX_DEPTH || !g.has(JUMP_FNS)) return g;
+  return withoutJumps(
+    g,
+    x,
+    ce,
+    (u) => isRealWherever(u, x) || eventualSignAtInf(u, x, ce) !== 0,
+    (u) =>
+      limitByExpansionAtInfinity(u, x, ce.PositiveInfinity, ce) ??
+      limitAtPosInfPrepared(u, x, ce, depth + 1),
+    (offset) =>
+      signFromAsymptoticExpansion(offset, x, EXPANSION_TESTS) ||
+      eventualSignAtInf(offset, x, ce)
+  ).e;
+}
+
+/** `withoutJumps()` at the finite point `a` from the side `dir`. With
+ * `dir = 0`, an operand on a jump is not resolved: the caller reads each side
+ * by itself. */
+function withoutJumpsNear(
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): { e: Expression; isResolved: boolean } {
+  if (!e.has(JUMP_FNS)) return { e, isResolved: true };
+  return withoutJumps(
+    e,
+    x,
+    ce,
+    (u) =>
+      dir === 0
+        ? isRealWherever(u, x)
+        : isRealNear(u, x, a, dir, ce, depth + 1),
+    (u) => {
+      const at = u.subs({ [x]: a }).evaluate();
+      // The operand can have a limit where it has no value: `sin(x)/x` at 0.
+      return isNumber(at) && at.isFinite !== true
+        ? limitDispatch(u, x, a, dir, ce, depth + 1)
+        : at;
+    },
+    (offset) => {
+      if (dir === 0) return 0;
+      const L = laurentDataNear(offset, x, exactAnchor(a, ce), dir, ce, 3);
+      return (L && laurentSignNear(L, dir)) ?? 0;
+    }
+  );
+}
+
+/** The value of an expression that has no variable after `withoutJumps()`:
+ * `1/⌊1 − 1/x⌋` is `1/0` for every large `x`, which is not a limit. */
+function limitOfConstant(e: Expression): Expression | undefined {
+  const value = e.evaluate();
+  return isDefiniteValue(value) ? value : undefined;
+}
+
+/**
+ * The value of `e` at `x = a`, when it can be the limit of `e`. The value of an
+ * expression that holds a `JUMP_FNS` application on its jump is not
+ * (`sgn(0) = 0`), so the value is the one of the expression that is equal to
+ * `e` on the side `dir` of the point (`withoutJumpsNear()`). `undefined` when
+ * that expression is not known.
  */
 function substituteAtFinitePoint(
   e: Expression,
   x: string,
   a: Expression,
   dir: number,
-  ce: ComputeEngine
+  ce: ComputeEngine,
+  depth: number
 ): Expression | undefined {
+  const near = withoutJumpsNear(e, x, a, dir, ce, depth);
+  if (!near.isResolved) return undefined;
   // A substitution can land an operand outside a Contract B carrier — at
   // `x = 0`, `Ln(1/x²)` substitutes to `Ln(~oo)` (division by zero folds
   // to the unsigned pole), which is an incompatible-type Error since the
@@ -1090,50 +1281,16 @@ function substituteAtFinitePoint(
   // degree is not known to be positive there, declines the substitution
   // (see `hasPowerOfZeroAt`). The check runs before the evaluation, which
   // folds `0 · 0^m` to 0 and would hide the term.
-  const substituteAndCheck = (expr: Expression): Expression | undefined => {
-    if (
-      hasPowerOfZeroAt(expr, x, a) ||
-      hasZeroOverZeroAt(expr, x, a) ||
-      hasIndeterminateFormAt(expr, x, a)
-    )
-      return undefined;
-    const at = replaceExactZeros(expr, x, a, ce)
-      .subs({ [x]: a })
-      .evaluate();
-    return at.isValid ? at : undefined;
-  };
-  let current = e;
-  // Each pass resolves ONE on-jump subterm (innermost first); the rewrite
-  // can nest, so iterate, capped well above any practical nesting.
-  for (let pass = 0; pass < 8; pass++) {
-    if (!current.has(JUMP_FNS)) return substituteAndCheck(current);
-    let jump: Expression | undefined = undefined;
-    let offset: Expression | undefined = undefined;
-    let jumpSize = Infinity;
-    for (const head of JUMP_FNS) {
-      for (const sub of current.getSubexpressions(head)) {
-        const off = jumpOffsetAt(sub, x, a, ce);
-        if (off === 'unknown') return undefined;
-        if (off === 'off') continue;
-        const size = sub.getSubexpressions('').length;
-        if (size < jumpSize) {
-          jump = sub;
-          offset = off;
-          jumpSize = size;
-        }
-      }
-    }
-    if (jump === undefined) return substituteAndCheck(current);
-    if (dir === 0) return undefined;
-    const L = laurentDataNear(offset!, x, exactAnchor(a, ce), dir, ce, 3);
-    if (!L) return undefined;
-    const s = laurentSignNear(L, dir);
-    if (s === undefined) return undefined;
-    const value = jumpReplacementValue(jump, s, x, a, ce);
-    if (value === undefined) return undefined;
-    current = replaceSubterm(current, jump, value);
-  }
-  return undefined;
+  if (
+    hasPowerOfZeroAt(near.e, x, a) ||
+    hasZeroOverZeroAt(near.e, x, a) ||
+    hasIndeterminateFormAt(near.e, x, a)
+  )
+    return undefined;
+  const at = replaceExactZeros(near.e, x, a, ce)
+    .subs({ [x]: a })
+    .evaluate();
+  return at.isValid ? at : undefined;
 }
 
 /**
@@ -2131,64 +2288,6 @@ function isKnownNonZero(e: Expression): boolean {
   );
 }
 
-/**
- * The constant `sub` (a `JUMP_FNS` application ON its jump at `x = a`)
- * equals as `x → a` from the side where its offset has sign `s`. In each
- * case the function is constant on either side of the jump, so the
- * one-sided limit is the neighboring plateau's value. (The `.re` readings
- * are safe here: `jumpOffsetAt` already refused the magnitudes where a
- * double cannot represent the neighboring plateau exactly.)
- */
-function jumpReplacementValue(
-  sub: Expression,
-  s: 1 | -1,
-  x: string,
-  a: Expression,
-  ce: ComputeEngine
-): Expression | undefined {
-  const op = sub.operator;
-  if (op === 'Sign') return ce.number(s);
-  if (op === 'Heaviside') return s > 0 ? ce.One : ce.Zero;
-  const u = o1(sub);
-  if (u === undefined) return undefined;
-  const at = u.subs({ [x]: a }).evaluate();
-  const n = at.re;
-  if (!Number.isFinite(n)) return undefined;
-  if (op === 'Floor') return ce.number(s > 0 ? n : n - 1);
-  if (op === 'Ceil') return ce.number(s > 0 ? n + 1 : n);
-  if (op === 'Round') return ce.number(s > 0 ? n + 0.5 : n - 0.5);
-  if (op === 'Mod') {
-    // The engine's Mod takes the DIVISOR's sign (result in [0, m) for
-    // m > 0, in (m, 0] for m < 0), so which plateau adjoins which side
-    // depends on that sign: for m > 0 the value climbs to m from below a
-    // multiple and restarts at 0 above it; for m < 0 it decays to m from
-    // ABOVE and restarts at 0 below.
-    const m = o2(sub)?.evaluate();
-    if (m === undefined || !isNumber(m)) return undefined;
-    if (m.re > 0) return s > 0 ? ce.Zero : m;
-    return s > 0 ? m : ce.Zero;
-  }
-  return undefined;
-}
-
-/** `e` with every occurrence of `target` (by `isSame`) replaced. */
-function replaceSubterm(
-  e: Expression,
-  target: Expression,
-  replacement: Expression
-): Expression {
-  if (e.isSame(target)) return replacement;
-  const ops = oo(e);
-  if (ops.length === 0) return e;
-  let changed = false;
-  const next = ops.map((op) => {
-    const r = replaceSubterm(op, target, replacement);
-    if (r !== op) changed = true;
-    return r;
-  });
-  return changed ? e.engine.function(e.operator, next) : e;
-}
-
 /** A sine or cosine with a real pole in its argument is bounded by one.
  * A complex argument can give exponential growth instead. */
 function isBoundedTrig(
@@ -2220,6 +2319,15 @@ function limitAtFinite(
   //    would give the value AT the point.
   const piecewise = piecewiseLimitAtFinite(e, x, a, dir, ce, depth);
   if (piecewise !== 'none') return piecewise;
+
+  // The steps below differentiate and expand `e`, so the functions with jumps
+  // are replaced on each side of the point. When they cannot be, the steps
+  // that substitute the point decline.
+  const near = withoutJumpsNear(e, x, a, dir, ce, depth);
+  if (near.isResolved && near.e !== e)
+    return near.e.has(x)
+      ? limitDispatch(near.e, x, a, dir, ce, depth + 1)
+      : limitOfConstant(near.e);
 
   // 0'. Two powers of one base whose exponents cannot be added, as in `√x/∛x`:
   //     one power on each side of the point. A two-sided limit is the common
@@ -2305,7 +2413,7 @@ function limitAtFinite(
   //    jump per direction instead of reading its value AT the point
   //    (`sgn(0) = 0` is not a limit of `sgn`). Computed ONCE and shared
   //    with the two-sided combine below.
-  const direct = substituteAtFinitePoint(e, x, a, dir, ce);
+  const direct = substituteAtFinitePoint(e, x, a, dir, ce, depth);
   if (direct !== undefined && isDefiniteValue(direct, x)) return direct;
 
   // 1'. A product or a quotient that holds an indeterminate form of functions
@@ -2328,8 +2436,8 @@ function limitAtFinite(
   // 1a. A TWO-SIDED limit whose substitution declined and that contains a
   //     jump head: resolve each direction independently and combine —
   //     equal sides are the limit (`sgn(x)²` → 1), unequal or undecided
-  //     sides fall THROUGH to the remaining strategies (an `'unknown'`
-  //     jump classification declines substitution too, and the later
+  //     sides fall THROUGH to the remaining strategies (a jump that
+  //     `jumpAt()` cannot classify declines substitution too, and the later
   //     steps may still resolve such a limit; `sgn(x)` and `|x|/x` end
   //     inert). For Abs, substitution may also give NaN or an infinity,
   //     as in ln(|x|) at zero.
@@ -2356,7 +2464,7 @@ function limitAtFinite(
   //     ((x²−1)/(x−1) → x+1) — try substituting into it too.
   const es = e.simplify();
   if (!es.isSame(e)) {
-    const direct2 = substituteAtFinitePoint(es, x, a, dir, ce);
+    const direct2 = substituteAtFinitePoint(es, x, a, dir, ce, depth);
     if (direct2 !== undefined && isDefiniteValue(direct2, x)) return direct2;
   }
 
@@ -3420,10 +3528,7 @@ function limitRatioAtPosInf(
     growthNesting === 0 &&
     // A staircase has derivative zero between jumps, even when the
     // staircase itself grows as fast as the denominator.
-    ![n, d].some(
-      (part) =>
-        part.has(x) && part.has([...JUMP_FNS, 'Truncate', 'Fract', 'Remainder'])
-    ) &&
+    ![n, d].some((part) => part.has(x) && part.has(JUMP_FNS)) &&
     (cmp !== undefined || lHopitalApplies(n, d, x, ce, depth))
   ) {
     const dn = differentiate(n, x);
@@ -4216,6 +4321,8 @@ function seriesGrowthCompare(
 ): number | undefined {
   const ratio = a.div(b).simplify();
   if (!ratio.has(x)) return constantSign(ratio) !== 0 ? 0 : undefined;
+  // The series reads a function with jumps at its value at `u = 0`.
+  if (holdsJump(ratio, x)) return undefined;
   const u = ['u', 'w', 's', 't', 'q', 'tau', 'xi', 'eta'].find(
     (name) => name !== x && !ratio.has(name)
   );
@@ -5128,6 +5235,9 @@ function constantTermAtInfinity(
   x: string,
   ce: ComputeEngine
 ): Expression | undefined {
+  // The series reads a function with jumps at its value at `u = 0`. The jumps
+  // that remain here are those that `withoutJumpsAtPosInf()` cannot read.
+  if (holdsJump(e, x)) return undefined;
   const u = ['u', 'w', 's', 't', 'q', 'tau', 'xi', 'eta'].find(
     (name) => name !== x && !e.has(name)
   );
