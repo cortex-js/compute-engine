@@ -957,16 +957,19 @@ fall back to floating or arbitrary precision when needed.
   square the parts of a value (`abs`, `log`, `inverse`, ...), so that they are
   correct for a very small or very large value.
 
-### What `.N()` promises (user decision 2026-09-30)
+### What `.N()` promises (user decision 2026-12-27)
 
 `evaluate()` returns the most exact form. `.N()` (the same as
-`evaluate({ numericApproximation: true })`) promises a **result** that is a
-numeric value correct to the working precision. It does NOT promise that every
-intermediate step is a float: a handler may compute exactly and approximate only
-its result, and several already do (`HurwitzZeta` at a negative integer order
-returns `numericApproximation ? exact.N() : exact`).
-Canonicalization also folds exact arithmetic before `.N()` runs, so
-`((1/3)·3).N()` is `1` and `((25! − 1) − 25!).N()` is `-1`.
+`evaluate({ numericApproximation: true })`) calculates numerically, and it may
+round intermediate values. When a result depends on an exact comparison or
+rounding, use `N(Evaluate(expr))`, or `expr.evaluate().N()`: it calculates
+exactly first, and rounds only the result.
+
+A handler may compute exactly and approximate only its result, and several do
+(`HurwitzZeta` at a negative integer order returns
+`numericApproximation ? exact.N() : exact`). Canonicalization also folds exact
+arithmetic before `.N()` runs, so `((1/3)·3).N()` is `1` and
+`((25! − 1) − 25!).N()` is `-1`.
 
 For most functions the order does not matter: a continuous function of an
 operand that is correct to the working precision is itself correct to about the
@@ -1019,18 +1022,30 @@ A handler that evaluates a written operand again, exactly, uses
 `exactOperandUnderN()`, `exactOperandSource()` or `exactRealOperand()`
 (`boxed-expression/exact-operand.ts`). They test the conditions for a second
 evaluation to give the value of the first: the written and the received operands
-match one for one, the operand has no effect, no later operand can write a
-variable that it reads (the effect `scope`, or unknown effects), and a parameter
-of a user function is replaced by the argument that the call recorded. The handler decides when to read, since
-an exact evaluation can cost much more, and what to do when there is no exact
-value. A handler that receives the written operands without the call uses
+match one for one, the operand has no effect, and no later operand can write a
+variable that it reads (the effect `scope`, or unknown effects). The handler
+decides when to read, since an exact evaluation can cost much more, and what to
+do when there is no exact value. A handler that receives the written operands without the call uses
 `readsSameAgain()` with `exactRealValueOf()`.
 
-The argument that a call recorded can be read only during the call. A lazy
-collection or a function that the call returns, and that applies a jump function,
-is evaluated later: the exact value of the parameter is put in it when the call
-ends, unless it can iterate on that value (`exactParameterValue()` and
-`readsExactParameters()` in `function-utils.ts`).
+The operand of a function of the program is exact on a best-effort basis. A call
+under `.N()` binds the exact value of a written argument to the parameter when
+this value costs little: the argument applies library operators only, none of
+them scoped (`Sum`), and its estimated size is small (`exactBoundArguments()` in
+`function-utils.ts`). Every statement, local and returned function then reads
+the exact value, and the application approximates its result. Any other argument
+is bound as a float, and nothing records where that float came from: with
+`g(x) = x/2` and `f(x) = Floor(3x)`, `N(f(g(2/3)))` is 0, because the value of
+`g` is a float, and `N(Evaluate(f(g(2/3))))` is 1.
+
+An exact number can double in size at each step of a loop or a recursion. So a
+value that is stored during a numeric call (the frame is marked,
+`boxed-expression/numeric-frame.ts`) is rounded when it has more than about 100
+digits, or when it is a constant that is not a number, such as `cos(1/3)`
+(`roundedWhenLarge()`). The numbers in a list, a tuple, a set or a dictionary
+are rounded one by one; a large integer stays exact. `Evaluate` suspends this
+while its operand is computed. A `Sum` in a statement before the last one adds
+exact terms, as it does for an integer argument.
 
 When a later operand can write a variable (`Mod(x, (x := 7; 1))`), the operands
 are recorded as they are evaluated (`recordOperands()`,
@@ -1041,12 +1056,6 @@ condition passes. A lazy operator that evaluates its operands itself (`Less`,
 `If`) keeps its own record. No exact evaluation is made to record an operand.
 When the operand that writes gives a list, `exactScalarOperands()` gives the
 cells the exact value of a scalar operand.
-
-A statement of a function that applies itself runs exactly under `N()`, and its
-parameters hold approximated arguments. Its operands are recorded too, and an
-operand that held a recorded argument is marked (`markRecordedArgument()`), so
-that a handler knows, after the write, that it must read the operand again
-(`readsRecordedArgument()`).
 
 An operand that calls a user function or a scoped operator (`Sum`) can read more
 than its arguments, and a later operand can assign the function itself. So what

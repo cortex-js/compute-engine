@@ -114,7 +114,6 @@ import {
 } from './boxed-expression/binding-sites.js';
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
 import { exactSizeWithin } from './boxed-expression/exact-size.js';
-import { readsNoVariable } from './boxed-expression/kind-compare.js';
 import { serialize as serializeLatex } from './latex-syntax/latex-syntax.js';
 import type {
   DictionaryInterface,
@@ -308,18 +307,13 @@ import {
 } from './boxed-expression/element-domains.js';
 import { isScratchBinding } from './scratch-scopes.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
+import { isExactRealLiteral } from './boxed-expression/constraint-subject.js';
 import {
-  boundValueIsExactSource,
-  isExactRealLiteral,
-  visitWithoutIteration,
-} from './boxed-expression/constraint-subject.js';
-import { appliesJumpFunction, JUMP_FUNCTIONS } from './jump-functions.js';
-import {
-  exactArgumentSourceOf,
-  exactArgumentValueOf,
-  hasExactSourceEntries,
-  setExactArgumentSource,
-} from './boxed-expression/exact-argument-source.js';
+  isNumericFrame,
+  markNumericFrame,
+  noteRounding,
+  roundingSerial,
+} from './boxed-expression/numeric-frame.js';
 import { installRebuiltLiteral } from './boxed-expression/literal-installation.js';
 import {
   effectContractErrorValue,
@@ -3588,10 +3582,9 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
   mapElement?: boolean;
   /**
    * Under `.N()`, the written arguments behind the (approximated) `args`,
-   * one per argument position, `undefined` where there is none to record
-   * (`exactArgumentSources`). The activation of a plain parameter records
-   * its entry (`exact-argument-source.ts`), and a jump in the body re-reads
-   * the exact value from it when the float is near the jump.
+   * one per argument position, `undefined` where there is none
+   * (`exactArgumentSources`). A parameter is bound to the exact value of its
+   * written argument when that value costs little (`exactBoundArguments`).
    */
   exactSources?: ReadonlyArray<Expression | undefined>;
   /**
@@ -3637,38 +3630,33 @@ export type ApplyOptions = Partial<EvaluateOptions> & {
 };
 
 /**
- * The written arguments to record on the activations of a call under
- * `.N()` (`ApplyOptions.exactSources`), one per operand of `ops`, or
- * `undefined` at a position with nothing to record.
+ * The written arguments of a call under `.N()` (`ApplyOptions.exactSources`),
+ * one per operand of `ops`, or `undefined` at a position with none.
  *
- * A recorded argument is evaluated again, exactly, from inside the
- * function, when a jump in the body needs its exact value
- * (`exactRealValueOf`, `boxed-expression/constraint-subject.ts`). So it
- * must be pure (the re-read repeats no effect) and must resolve the same
- * from inside the function, where a name can be a parameter of the callee:
+ * A source is evaluated again, exactly, after the arguments were
+ * approximated (`exactBoundArguments`), or it is put in the body of the
+ * function. So it must be pure (the second evaluation repeats no effect) and
+ * must resolve the same from inside the function, where a name can be a
+ * parameter of the callee:
  * - an exact number literal is itself;
- * - a symbol is read now, in the caller's frame: the source its own
- *   activation records (a parameter of the caller passed on, `f2 := x ↦
- *   f(x) + 1`), its exact value when it holds one (a global `y`), the
- *   expression it holds when that expression has the properties of the
+ * - a symbol is read now, in the caller's frame: its exact value when
+ *   it holds one, the expression it holds when that expression has the properties of the
  *   next rule, or the symbol itself for a constant such as `Pi`;
  * - an expression with no free symbol that reads no variable
  *   (`(25! − 1)/24!`, `Sum(1/k, k, 1, n)` with a literal `n`) is itself
  *   when it is transitively pure;
  * - a pure expression that reads a variable (`x − 1` in a recursive call)
- *   is itself with the source of each symbol in its place: the recorded
- *   argument of a parameter, the exact value of a variable
- *   (`exactSourceOfComputed`); with the symbol in place, the re-read in
- *   the callee would read a parameter of the callee of the same name;
- * - anything else is not recorded: the body then reads the float.
- * Nothing is evaluated here: the cost of an exact evaluation is paid only
- * by a re-read near a jump.
+ *   is itself with the exact value of each variable in its place
+ *   (`exactSourceOfComputed`); with the symbol in place, the callee would
+ *   read its own parameter of the same name;
+ * - anything else has no source: the body then reads the float.
+ * Nothing is evaluated here.
  *
- * The caller has evaluated every argument before it records them, and a
+ * The caller has evaluated every argument before this call, and a
  * source is read again later still. So when an argument is not pure, it
  * may have assigned a variable that another argument read
  * (`g(x/3, Block(x := 5, 1))`), and no source that reads a variable is
- * recorded: only a source whose symbols are constants.
+ * given: only a source whose symbols are constants.
  *
  * The application of a function literal with a one-statement body also
  * reads these sources: when one of them differs from its approximated
@@ -3691,24 +3679,8 @@ export function exactArgumentSources(
   );
 }
 
-/**
- * True when a call records its written arguments (`exactArgumentSources`):
- * under `.N()`, or when an activation of the current scopes records an
- * entry (`hasExactSourceEntries`), so that the recursive call of a body
- * that runs exactly passes on an entry computed from the caller's.
- */
-export function recordsWrittenArguments(
-  ce: ComputeEngine,
-  numericApproximation: boolean | undefined
-): boolean {
-  return (
-    numericApproximation === true ||
-    hasExactSourceEntries(ce.context.lexicalScope)
-  );
-}
-
 /** The symbols that are their own value and are not declared as constants. A
- * recorded argument can hold them (`[1/3, Missing]`). A recursion over
+ * written argument can hold them (`[1/3, Missing]`). A recursion over
  * `Missing` is still symbolic for `containsFreeSymbol()`: `Missing − 1` is
  * `Missing`, so it never reaches its base case. */
 const UNIT_VALUES: ReadonlySet<string> = new Set(['Nothing', 'Missing']);
@@ -3736,8 +3708,6 @@ function exactArgumentSource(
   if (isSymbol(op)) {
     const def = ce.lookupDefinition(op.symbol);
     if (def === undefined || !('value' in def)) return undefined;
-    const recorded = exactArgumentSourceOf(def.value, ce.context.lexicalScope);
-    if (recorded !== undefined) return recorded;
     const value = ce._getSymbolValue(op.symbol);
     if (value !== undefined && isExactRealLiteral(value)) return value;
     // A value that is an expression is recorded as an expression written
@@ -3762,9 +3732,7 @@ function exactArgumentSource(
   // the `x` of `h`. So an operand that reads such a name records the
   // values of its variables in their place. An operand that reads only
   // global variables is recorded as it is.
-  return readsActivationVariable(ce, op)
-    ? exactSourceOfComputed(ce, op, { requireEntry: false })
-    : op;
+  return readsActivationVariable(ce, op) ? exactSourceOfComputed(ce, op) : op;
 }
 
 /**
@@ -3785,31 +3753,14 @@ function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
 }
 
 /**
- * The exact expression behind the value of `expr` in the current scope,
- * when `expr` computes from a parameter or a local whose activation
- * records an exact source (`exact-argument-source.ts`), or `undefined`.
- *
- * A body that can iterate keeps the float of its argument, and a jump
- * re-reads the recorded argument near the jump (`exactRealValueOf`,
- * `boxed-expression/constraint-subject.ts`). A value computed from the
- * parameter had no entry: the argument `x − 1` of a recursive call, the
- * local `y := x`, the parameter after `x := x − 10`. So the jump read the
- * float: with `r := x ↦ Block(If(x < 30, Return(Floor(2x))), r(x − 1))`,
- * `r((25! − 1)/(2·24!) + 18).N()` was 59, where the value is 58. The entry
- * of such a value is `expr` with each recorded source in place of its
- * symbol: `(25! − 1)/(2·24!) + 18 − 1`.
+ * `expr` with the exact value of each of its variables in the place of the
+ * variable, so that it means the same in another frame and after the variables
+ * change; `undefined` when that is not possible.
  *
  * `expr` is a symbol or applies library operators that are not scoped
- * (`isCheapWrittenArgument`), and it is transitively pure, as a recorded
- * argument is. Each symbol in it is a constant or has an exact source: the
- * entry of its activation, or its value when that is an exact real number.
- * So the result reads no variable, and means the same in another frame and
- * after the variables change. With `requireEntry`, `undefined` when no
- * symbol has an entry that differs from its bound value
- * (`boundValueIsExactSource`): the value of `expr` is then exact already,
- * or there is no exact value to read, and an assignment pays nothing more.
- * `undefined` too when the result is outside the bounds of
- * `MAX_COMPUTED_SOURCE_NODES` and `MAX_COMPUTED_SOURCE_DIGITS`.
+ * (`isCheapWrittenArgument`), and it is transitively pure. Each symbol in it is
+ * a constant, or holds an exact real number or an expression that reads no
+ * variable. The result is within the bounds of `exactSizeWithin()`.
  *
  * With `userCalls`, `expr` can also call functions of the program. Only the
  * variables in the arguments of such a call are replaced: the body can read a
@@ -3819,10 +3770,7 @@ function readsActivationVariable(ce: ComputeEngine, expr: Expression): boolean {
 export function exactSourceOfComputed(
   ce: ComputeEngine,
   expr: Expression,
-  {
-    requireEntry = true,
-    userCalls = false,
-  }: { requireEntry?: boolean; userCalls?: boolean } = {}
+  { userCalls = false }: { userCalls?: boolean } = {}
 ): Expression | undefined {
   if (
     isFunction(expr) || isDictionary(expr)
@@ -3830,28 +3778,15 @@ export function exactSourceOfComputed(
       : !isSymbol(expr)
   )
     return undefined;
-  const scope = ce.context.lexicalScope;
   // With no prototype, a parameter named `constructor` is not already a key.
   const substitution: Record<string, Expression> = Object.create(null);
-  let readsEntry = false;
   for (const name of expr.symbols) {
     if (UNIT_VALUES.has(name)) continue;
     const def = ce.lookupDefinition(name);
     if (def === undefined || !('value' in def)) return undefined;
-    const entry = exactArgumentSourceOf(def.value, scope);
-    if (entry !== undefined) {
-      // An entry that reads a variable (`a + 10⁻³⁰` for a global `a`) is
-      // not passed on: the body can assign the variable before the new
-      // entry is read again, and `Floor(y)` for `y := x + 1` would then
-      // read the new value of `a`.
-      if (readsVariable(ce, entry)) return undefined;
-      substitution[name] = entry;
-      if (!boundValueIsExactSource(def.value.value, entry)) readsEntry = true;
-      continue;
-    }
     // The rules of a symbol argument (`exactArgumentSource`). A held
-    // expression that reads a variable is not substituted, as an entry
-    // that reads one is not.
+    // expression that reads a variable is not substituted: the variable can
+    // change before the result is read.
     const value = def.value.value;
     if (
       value !== undefined &&
@@ -3864,100 +3799,57 @@ export function exactSourceOfComputed(
       substitution[name] = value;
     else if (!def.value.isConstant) return undefined;
   }
-  if ((requireEntry && !readsEntry) || !isTransitivelyPure(expr))
-    return undefined;
-  // Each substituted source is within the bounds, so the substitution
+  if (!isTransitivelyPure(expr)) return undefined;
+  // Each substituted value is within the bounds, so the substitution
   // folds numbers of a bounded size only.
   const source = expr.subs(substitution);
   return exactSizeWithin(source) ? source : undefined;
 }
 
 /**
- * The exact value to put in place of the parameter `def` of the call frame
- * `frame` in the value of the call; `undefined` when the value that the
- * parameter holds is used.
- *
- * A lazy collection or a function that a call gives is evaluated after the
- * call has ended, when the argument that the call recorded cannot be read
- * (`exact-argument-source.ts`). With the float of the argument in it, a jump
- * reads that float: with `f := p ↦ Map(k ↦ Floor(k·p), [1, 2])`,
- * `f((25! − 1)/24!).N()` was `[25, 50]`, where the value is `[24, 49]`. The
- * caller tests that the value of the call applies a jump function and cannot
- * iterate (`readsExactParameters()`).
- */
-function exactParameterValue(
-  ce: ComputeEngine,
-  def: BoxedValueDefinition,
-  frame: Scope
-): Expression | undefined {
-  const source = exactArgumentSourceOf(def, frame);
-  if (
-    source === undefined ||
-    boundValueIsExactSource(def.storedValue, source) ||
-    !isCheapWrittenArgument(source)
-  )
-    return undefined;
-  const value = exactArgumentValueOf(def, frame);
-  // The variables of the value can change before it is read.
-  return value === undefined ||
-    !value.isValid ||
-    readsVariable(ce, value) ||
-    !exactSizeWithin(value, true)
-    ? undefined
-    : value;
-}
-
-/**
- * True when the value `result` of a call, which names the parameters
- * `params`, can have the exact value of its parameters in their place
- * (`exactParameterValue()`): it applies a jump function, and it does not
- * iterate on a value.
- */
-function readsExactParameters(
-  ce: ComputeEngine,
-  result: Expression,
-  params: ReadonlyArray<string>
-): boolean {
-  if (!appliesJumpFunction(ce, result)) return false;
-  const bound = visitWithoutIteration(
-    result,
-    (name) => {
-      if (params.includes(name)) return true;
-      const def = ce.lookupDefinition(name);
-      if (def === undefined) return true;
-      if (!('value' in def)) return false;
-      const value = def.value.value;
-      // A list can hold a function.
-      return value === undefined || isNumber(value);
-    },
-    true
-  );
-  return bound !== undefined;
-}
-
-/**
  * True when the approximated argument `arg` is the written argument
  * `source` itself. Two number literals must also be both exact or both
  * inexact: `isSame()` is true for an exact rational and the float of the
- * same value. Coordinates of a numeric tuple are compared the same way.
+ * same value. The numbers in a collection are compared the same way, one by
+ * one (`hasSameExactness()`).
  */
 function isSameWritten(source: Expression, arg: Expression): boolean {
   if (isNumber(source) && isNumber(arg) && source.isExact !== arg.isExact)
     return false;
   if (!source.isSame(arg)) return false;
+  if (isDictionary(arg)) return hasSameExactness(source, arg);
+  if (!isFunction(arg)) return true;
+  if (!isFunction(source)) return false;
+  return hasSameExactness(source, arg);
+}
+
+/** True when each number literal of `source` is exact where the one at the same
+ * place in `arg` is. When the two are not built the same way (a range and the
+ * list of its elements), `hasFloat()` is compared. */
+function hasSameExactness(source: Expression, arg: Expression): boolean {
+  if (source === arg) return true;
+  if (isDictionary(source) && isDictionary(arg))
+    return source.keys.every((k) => {
+      const [x, y] = [source.get(k), arg.get(k)];
+      return x !== undefined && y !== undefined && hasSameExactness(x, y);
+    });
   if (
-    !isFunction(source, 'Tuple') ||
-    !isFunction(arg, 'Tuple') ||
-    !isLibraryOperator(source, 'Tuple') ||
-    !isLibraryOperator(arg, 'Tuple')
+    isFunction(source) &&
+    isFunction(arg) &&
+    source._numericStore === undefined &&
+    arg._numericStore === undefined &&
+    source.nops === arg.nops
   )
-    return true;
-  const written = source.ops;
-  const approximated = arg.ops;
-  if (!written.every(isNumber) || !approximated.every(isNumber)) return true;
-  return written.every(
-    (coordinate, i) => coordinate.isExact === approximated[i].isExact
-  );
+    return source.ops.every((x, i) => hasSameExactness(x, arg.ops[i]));
+  return hasFloat(arg) === hasFloat(source);
+}
+
+/** True when `x` has a number literal that is not exact. A list of machine
+ * numbers is not read: it is the same in its written form. */
+function hasFloat(x: Expression): boolean {
+  if (isNumber(x)) return !x.isExact;
+  if (isDictionary(x)) return x.values.some(hasFloat);
+  return isFunction(x) && x._numericStore === undefined && x.ops.some(hasFloat);
 }
 
 /**
@@ -3970,8 +3862,7 @@ function isSameWritten(source: Expression, arg: Expression): boolean {
  * second time: with `f := x ↦ Sin(x)`, `f(Sum(1/k, k, 1, 10000)).N()` took
  * two times as long as `Sin(Sum(1/k, k, 1, 10000)).N()`. An application
  * with an argument for which this is false takes the ordinary route, which
- * binds the approximation and re-reads the exact argument only near a jump
- * (`exact-argument-source.ts`). The same test tells whether the body of a
+ * binds the approximation. The same test tells whether the body of a
  * literal is short enough to evaluate synchronously on the asynchronous
  * route.
  *
@@ -3996,110 +3887,104 @@ function isCheapWrittenArgument(
 }
 
 /**
- * Under `.N()`, the values to bind to the parameters of a user function
- * whose body applies a jump function (`JUMP_FUNCTIONS`) and cannot iterate
- * (`isStraightLineJumpBody`): at each position where the written argument
- * (`ApplyOptions.exactSources`) is not its approximation, costs little
- * (`isCheapWrittenArgument`) and has an exact real value, that value;
- * elsewhere the approximated argument `args`.
+ * The values to bind to the parameters of a user function in a call that has
+ * written arguments (`ApplyOptions.exactSources`): the exact value of each
+ * written argument that is not its approximation, when that value costs little
+ * (`isCheapWrittenArgument`, `exactSizeWithin`); elsewhere the approximated
+ * argument `args`.
  *
  * The numeric request applies to the value of the function, not to one of
- * its statements. Only the last statement of a body takes the request
- * (`resultStatementRequest`), and a jump in it re-reads the exact argument
- * near the jump (`exact-argument-source.ts`). A jump in another statement
- * runs exactly, and with the parameter bound to the float it read that
- * float: with `f := x ↦ Block(If(x > 1, Return(Floor(x))), 0)`,
- * `f((25! − 1)/24!).N()` was 25, the floor of the float, where the value
- * of the function is 24. A local that holds the parameter
- * (`Block(y := x, Floor(y))`) records no written argument, and gave 25 as
- * well. With the exact value bound, every statement reads it, and the
- * application approximates the result.
+ * its statements, and a function whose result jumps at a point (`Floor`, a
+ * comparison) needs the exact value of its operand: with
+ * `f := x ↦ Block(If(x > 1, Return(Floor(x))), 0)`, `f((25! − 1)/24!).N()` is
+ * 24, and the float of the argument is 25. With the exact value bound, each
+ * statement, local and returned function reads it, and the application
+ * approximates the result.
  *
- * The approximation is kept when the body applies no jump function, when
- * an argument costs much to evaluate exactly (a `Sum`), and when the body
- * can iterate: far from a jump the float gives the same value at the
- * working precision, and an exact rational that goes through a loop or a
- * recursion can double in size at each step (`z := 4z(1 − z)` eighteen
- * times took 52 s, where the float took 14 ms). A jump in a statement of
- * such a body that runs exactly re-reads the written argument when its
- * operand reads the parameter (`readsApproximatedParameter`,
- * `boxed-expression/constraint-subject.ts`). A local that holds a value
- * computed from the parameter, a parameter that the body assigned, and the
- * parameter of a recursive call whose argument computes from the parameter
- * have an entry of their own (`exactSourceOfComputed`).
+ * This is not a promise for every program. An argument that costs much to
+ * evaluate exactly (a `Sum`) and the value of another user function are bound
+ * as floats. `N(Evaluate(f(x)))` computes exactly, and rounds the result only.
+ *
+ * In a call that a numeric call makes (a recursion), a large exact value is
+ * rounded (`roundedWhenLarge`), as in an assignment (`assignedValue` in
+ * `library/core.ts`): an exact rational can double in size at each step
+ * (`z := 4z(1 − z)` eighteen times took 52 s, where the float took 14 ms).
  */
 function exactBoundArguments(
   ce: ComputeEngine,
-  body: Expression,
   args: Expression[],
-  options: ApplyOptions | undefined
+  options: ApplyOptions | undefined,
+  restIndex: number
 ): Expression[] {
+  const inNumericFrame = isNumericFrame(ce.context.lexicalScope);
+  const bounded = (x: Expression) => (inNumericFrame ? roundedWhenLarge(x) : x);
   const sources = options?.exactSources;
-  if (
-    options?.numericApproximation !== true ||
-    sources === undefined ||
-    sources.length !== args.length
-  )
-    return args;
-  const candidate = (i: number): Expression | undefined => {
-    const source = sources[i];
-    if (
-      source === undefined ||
-      isLibraryOperator(source, 'Tuple') ||
-      isSameWritten(source, args[i])
-    )
-      return undefined;
+  return args.map((arg, i) => {
+    if (holdsArgumentAt(options, i, restIndex)) return arg;
     // A source is evaluated again here, after the caller evaluated every
     // argument. It reads a variable only when no argument can have assigned
     // one (`exactArgumentSources`).
-    return isCheapWrittenArgument(source) ? source : undefined;
-  };
-  if (!args.some((_, i) => candidate(i) !== undefined)) return args;
-  if (!isStraightLineJumpBody(ce, body)) return args;
-  return args.map((arg, i) => {
-    const source = candidate(i);
-    if (source === undefined) return arg;
+    const source = sources?.length === args.length ? sources[i] : undefined;
+    if (
+      source === undefined ||
+      isSameWritten(source, arg) ||
+      !isCheapWrittenArgument(source) ||
+      !exactSizeWithin(source, true) ||
+      // `evaluate()` leaves such an operator unevaluated.
+      hasAsyncOnlyApplication(source, true)
+    )
+      return bounded(arg);
     const value = source.evaluate();
-    return isExactRealLiteral(value) ? value : arg;
+    // The variables of the value can change before it is read.
+    return bounded(!value.isValid || readsVariable(ce, value) ? arg : value);
   });
 }
 
+/** The largest number of characters of an exact number that a numeric call
+ * stores: a few times the default precision. */
+const MAX_STORED_EXACT_DIGITS = 100;
+
 /**
- * True when the function body `body` applies a jump function
- * (`JUMP_FUNCTIONS`) and runs each of its nodes at most once: every
- * application in it is a `Block`, a `Return`, or a library operator that is
- * not scoped, and no symbol in it names a user function or holds an
- * expression, which could hold one (a list of functions). So it has no loop
- * (`Loop` is scoped, `While` and `For` have no definition), no function
- * literal, no recursion and no call of another user function, which could
- * iterate on an exact argument. A library operator that takes a function
- * (`Map(Floor, L)`) applies it a bounded number of times.
+ * `x`, or its numeric value when `x` is an exact number of more than
+ * `MAX_STORED_EXACT_DIGITS` characters, or a constant that is not a number
+ * (`cos(1/3)`): each step of a loop would make it larger. The elements of a
+ * list, a tuple, a set or a dictionary are rounded one by one. A large integer
+ * stays exact, as it does under `.N()`.
  */
-function isStraightLineJumpBody(ce: ComputeEngine, body: Expression): boolean {
-  let jump = false;
-  const pending: Expression[] = [body];
-  while (pending.length > 0) {
-    const node = pending.pop()!;
-    if (isSymbol(node)) {
-      const def = ce.lookupDefinition(node.symbol);
-      if (def === undefined) continue;
-      if ('operator' in def && def.operator.isUserFunctionDefinition)
-        return false;
-      // A value that is an expression can be or hold a function
-      // (`L := [y ↦ …]`, applied as `Apply(At(L, 1), x)`).
-      if ('value' in def && isFunction(def.value.value)) return false;
-      continue;
-    }
-    if (!isFunction(node) || node._numericStore !== undefined) continue;
-    if (JUMP_FUNCTIONS.has(node.operator)) jump = true;
-    if (node.operator !== 'Block' && node.operator !== 'Return') {
-      const def = node.operatorDefinition;
-      if (def === undefined || def.isUserFunctionDefinition || node.isScoped)
-        return false;
-    }
-    pending.push(...node.ops);
+export function roundedWhenLarge(x: Expression): Expression {
+  if (isNumber(x)) {
+    if (!x.isExact || x.toString().length <= MAX_STORED_EXACT_DIGITS) return x;
+    const n = x.N();
+    if (isNumber(n) && n.isExact) return x;
+    noteRounding();
+    return n;
   }
-  return jump;
+  if (isDictionary(x)) {
+    const ce = x.engine;
+    const values = x.values;
+    const rounded = values.map(roundedWhenLarge);
+    if (rounded.every((v, i) => v === values[i])) return x;
+    const pairs = x.keys.map((k, i) =>
+      ce._fn('KeyValuePair', [ce.string(k), rounded[i]])
+    );
+    return ce.function('Dictionary', pairs);
+  }
+  if (!isFunction(x)) return x;
+  if (['List', 'Tuple', 'Set'].includes(x.operator)) {
+    if (x._numericStore !== undefined) return x;
+    const ops = x.ops.map(roundedWhenLarge);
+    if (ops.every((y, i) => y === x.ops[i])) return x;
+    // Two elements of a set can round to the same number.
+    return x.operator === 'Set'
+      ? x.engine.function('Set', ops)
+      : x.engine._fn(x.operator, ops);
+  }
+  if (x.isCollection || x.unknowns.length > 0 || !x.type.matches('number'))
+    return x;
+  const n = x.N();
+  if (!isNumber(n)) return x;
+  noteRounding();
+  return n;
 }
 
 /**
@@ -4249,10 +4134,10 @@ export function apply(
   // written argument (`ApplyOptions.exactSources`) at each position where
   // one is recorded, and the approximated argument elsewhere. A recorded
   // source is pure (`exactArgumentSources`), so evaluating it again repeats
-  // no effect. The application of a function literal uses a costly source
-  // only through the activation of its parameter, which re-reads it near a
-  // jump of the body; a composition has no activation, so it always uses
-  // the source, at the cost of a second approximation of that argument.
+  // no effect. The application of a function literal binds the
+  // approximation of a costly source (`exactBoundArguments`); a composition
+  // always uses the source, at the cost of a second approximation of that
+  // argument.
   //
   // A composition with a free anonymous slot (`Composition(Sin, _)`) is not
   // a composition value: as for any other expression with a free slot, it
@@ -4379,11 +4264,10 @@ export function literalArgumentsWithDefaults(
  * `lastStatementOptions` is either nothing (an exact evaluation) or a
  * numeric-approximation request, and it applies to the LAST statement only.
  * The value of the last statement is the value of the sequence, so it can be
- * computed numerically: a jump in it (`Floor(x)`, `x < 25`) then reads the
- * exact argument behind a parameter bound to a float, as at the top level
- * (`exact-argument-source.ts`). The statements before it always run
- * exactly: an intermediate value that a later statement reads (`a := √2;
- * a^2`) must not be rounded on the way. The request is forwarded by the
+ * computed numerically. The statements before it run with no
+ * numeric request, so that an intermediate value that a later statement reads
+ * (`a := √2; a^2`) is not rounded on the way, unless it is large or is a
+ * constant such as `cos(1/3)` (`roundedWhenLarge()`). The request is forwarded by the
  * application of a user function (`resultStatementRequest`, `makeLambda`)
  * and by a `Block` evaluated with a numeric request (`evaluateBlock`,
  * `library/control-structures.ts`).
@@ -5390,63 +5274,6 @@ function parameterBindings(
       leaves.push({ name, site: sites.get(name) ?? param, value });
   }
   return { leaves };
-}
-
-/**
- * The written arguments `sources` of a call of a literal with a rest parameter
- * at `restIndex`, one for each parameter: the source of the rest parameter is
- * the `List` of the sources of the arguments `args` that it collects.
- *
- * A re-read of one element evaluates the whole list. So an argument with no
- * source, or whose exact value can cost much more than its approximation (a
- * `Sum`), stands as its value when it reads no variable. With any other one,
- * the rest parameter has no source.
- */
-function collectedRestSource(
-  ce: ComputeEngine,
-  sources: ReadonlyArray<Expression | undefined> | undefined,
-  args: ReadonlyArray<Expression>,
-  restIndex: number
-): ReadonlyArray<Expression | undefined> | undefined {
-  if (sources === undefined) return undefined;
-  const collected = args.slice(restIndex).map((arg, i) => {
-    const source = sources[restIndex + i];
-    if (
-      source !== undefined &&
-      (isNumber(source) ||
-        (isCheapWrittenArgument(source) && exactSizeWithin(source)))
-    )
-      return source;
-    return isString(arg) || readsNoVariable(arg) ? arg : undefined;
-  });
-  const isWritten = collected.some(
-    (source, i) =>
-      source !== undefined && !isSameWritten(source, args[restIndex + i])
-  );
-  return [
-    ...sources.slice(0, restIndex),
-    isWritten && collected.every((source) => source !== undefined)
-      ? ce.function('List', collected as Expression[])
-      : undefined,
-  ];
-}
-
-/** The written component behind each name that a destructuring parameter
- * binds, when the written argument of the parameter is a tuple. */
-function destructuredSources(
-  params: ReadonlyArray<Expression>,
-  sources: ReadonlyArray<Expression | undefined>
-): Map<string, Expression> {
-  const components: [name: string, source: Expression][] = [];
-  for (const [i, param] of params.entries()) {
-    const source = sources[i];
-    if (source === undefined || !isDestructuringParameter(param)) continue;
-    if (!isLibraryOperator(source, 'Tuple')) continue;
-    const pairs: [name: string, source: Expression][] = [];
-    if (collectTuplePattern(param, source, pairs) === null)
-      components.push(...pairs);
-  }
-  return new Map(components);
 }
 
 /** Each name a destructuring pattern binds, mapped to the leaf symbol NODE
@@ -13368,6 +13195,8 @@ interface SharedCall {
   readonly request: string;
   readonly args: ReadonlyArray<Expression>;
   readonly value: Expression;
+  /** The call rounded a value that it stored (`noteRounding()`). */
+  readonly rounded: boolean;
 }
 
 const callFrameSharedCalls = new WeakMap<Scope, SharedCalls>();
@@ -13498,15 +13327,23 @@ function argumentsHash(args: ReadonlyArray<Expression>): number {
   return args.reduce((h, arg) => (Math.imul(h, 31) + arg.hash) | 0, 0);
 }
 
+/** A rounded value is given to a numeric call only (`isNumericCall`). */
 function readSharedCall(
   shared: SharedCalls,
   request: string,
-  args: ReadonlyArray<Expression>
+  args: ReadonlyArray<Expression>,
+  isNumericCall: boolean
 ): Expression | undefined {
-  return shared.results
+  const hit = shared.results
     .get(argumentsHash(args))
-    ?.find((call) => call.request === request && sameArguments(call.args, args))
-    ?.value;
+    ?.find(
+      (call) =>
+        call.request === request &&
+        (isNumericCall || !call.rounded) &&
+        sameArguments(call.args, args)
+    );
+  if (hit?.rounded) noteRounding();
+  return hit?.value;
 }
 
 function storeSharedCall(shared: SharedCalls, call: SharedCall): void {
@@ -17007,7 +16844,10 @@ function makeLambda(
     args.every((a) => isNumber(a)) &&
     isPureComputedEffects(effectsOf(body))
       ? `${asyncOnly ? 'A' : ''}${ce._factsHidden() ? 'H' : ''}${payloadKey()}|${args
-          .map((a) => (Object.is(a.re, -0) ? '-0' : JSON.stringify(a.json)))
+          .map((a) =>
+            // The double of `−1/10^400` is `-0` too.
+            Object.is(a.re, -0) && a.isSame(0) ? '-0' : JSON.stringify(a.json)
+          )
           .join('|')}`
       : undefined;
 
@@ -17584,11 +17424,21 @@ function makeLambda(
       if (err !== undefined) return err;
     }
 
-    // Under `.N()`, a parameter of a body that applies a jump function is
-    // bound to the exact value of its written argument when that value costs
-    // little (`exactBoundArguments`).
-    if (iterationStatements === undefined && !options?.holdArguments)
-      evaluatedArgs = exactBoundArguments(ce, body, evaluatedArgs, options);
+    // A call that a numeric request made, or that such a call makes
+    const isNumericCall =
+      options?.numericApproximation === true ||
+      options?.exactSources?.some((x) => x !== undefined) === true ||
+      isNumericFrame(ce.context.lexicalScope);
+
+    // Under `.N()`, a parameter is bound to the exact value of its written
+    // argument when that value costs little (`exactBoundArguments`).
+    if (iterationStatements === undefined)
+      evaluatedArgs = exactBoundArguments(
+        ce,
+        evaluatedArgs,
+        options,
+        restIndex
+      );
 
     // An absent value at a numeric or a point parameter makes the call
     // `Missing` (see `absentResultParamIndexes`). An error argument outranks
@@ -17605,17 +17455,6 @@ function makeLambda(
         ...evaluatedArgs.slice(0, restIndex),
         ce.function('List', evaluatedArgs.slice(restIndex)),
       ];
-    // The written arguments behind `evaluatedArgs`, one for each parameter
-    const writtenSources =
-      restIndex >= 0
-        ? collectedRestSource(
-            ce,
-            options?.exactSources,
-            uncollapsedArgs,
-            restIndex
-          )
-        : options?.exactSources;
-
     //
     // 4b/ In strict mode, validate the evaluated arguments against the
     //     literal's declared parameter types (only when the literal carries at
@@ -17749,44 +17588,32 @@ function makeLambda(
     // not used.
     const asyncOnly =
       options?.awaitStatements === true && hasAsyncOnlyApplication(body, true);
-    // A recorded written argument that is not its approximation
-    // (`exactArgumentSources`) can change the value of the body near a
-    // jump, so the key spells it too (`S`): a call `r(29.5)` that a float
-    // wrote does not read the value of a call whose `29.5` stood for
-    // `(25! − 1)/(2·24!) + 17`, and a tree recursion over such an argument
-    // still reads its repeated calls from the memo. A source that reads a
-    // variable (`a/2` for a global `a`) has another value after an
-    // assignment to `a`, and the same text: no memo then.
-    const baseMemoArgs = applicationMemoArgs(
+    const memoArgs = applicationMemoArgs(
       evaluatedArgs,
       iterationStatements,
       asyncOnly
     );
-    const differing =
-      baseMemoArgs === undefined || writtenSources === undefined
-        ? []
-        : writtenSources.filter(
-            (s, i): s is Expression =>
-              s !== undefined &&
-              evaluatedArgs[i] !== undefined &&
-              !isSameWritten(s, evaluatedArgs[i])
-          );
-    const memoArgs =
-      differing.length === 0
-        ? baseMemoArgs
-        : differing.some((s) => readsVariable(ce, s))
-          ? undefined
-          : `${baseMemoArgs}S${writtenSources!
-              .map((s) => (s === undefined ? '' : JSON.stringify(s.json)))
-              .join('|')}`;
     const numeric = options?.numericApproximation === true;
     const memoKey =
       memoArgs === undefined
         ? undefined
         : `${numeric ? 'N' : 'E'}${precisionKey}${memoArgs}`;
+    // An exact call that a numeric call makes can round what it stores
+    // (`roundedWhenLarge`). Its value has a key of its own (`R`), which only
+    // such a call reads. Such a call reads an exact value (`E`) first: it is
+    // at least as accurate.
+    const roundedKey = `R${precisionKey}${memoArgs}`;
+    const firstRounding = roundingSerial();
     if (memoKey !== undefined) {
-      const hit = validApplicationMemo(ce, fnExpr)?.results.get(memoKey);
+      const results = validApplicationMemo(ce, fnExpr)?.results;
+      const hit = results?.get(memoKey);
       if (hit !== undefined) return readCachedNumericTuple(hit);
+      const rounded =
+        isNumericCall && !numeric ? results?.get(roundedKey) : undefined;
+      if (rounded !== undefined) {
+        noteRounding();
+        return rounded;
+      }
     }
     // The result is not memoized when the store guard refuses it
     // (`store-guard.ts`). For example, a read of a sequence term that is
@@ -17858,10 +17685,7 @@ function makeLambda(
       refreshSharedCalls(shared, fnExpr) &&
       evaluatedArgs.every(
         (a) => isShareableArgument(a) && isPureBesideUndefinedCalls(a)
-      ) &&
-      writtenSources?.some(
-        (s, i) => s !== undefined && !isSameWritten(s, evaluatedArgs[i])
-      ) !== true
+      )
         ? [
             numeric ? 'N' : 'E',
             precisionKey,
@@ -17872,7 +17696,12 @@ function makeLambda(
           ].join('|')
         : undefined;
     if (shared !== undefined && sharedRequest !== undefined) {
-      const hit = readSharedCall(shared, sharedRequest, evaluatedArgs);
+      const hit = readSharedCall(
+        shared,
+        sharedRequest,
+        evaluatedArgs,
+        isNumericCall
+      );
       if (hit !== undefined) {
         if (abandons(hit)) throw symbolicRecursion(ce._evalContextStack);
         return readCachedNumericTuple(hit);
@@ -17958,22 +17787,7 @@ function makeLambda(
         parameterValues
       );
     holdBodyLocals(freshScope, bodyScope, bodyFn, parameterValues);
-    // The written argument behind a plain parameter's activation, for the
-    // exact re-read of a jump in the body (`ApplyOptions.exactSources`,
-    // `exact-argument-source.ts`), or behind a name of a destructured one.
-    if (writtenSources !== undefined) {
-      const components = destructuredSources(params, writtenSources);
-      for (const leaf of leaves) {
-        const source =
-          leaf.index === undefined
-            ? components.get(leaf.name)
-            : writtenSources[leaf.index];
-        if (source === undefined) continue;
-        const activation = freshScope.bindings.get(leaf.name);
-        if (activation !== undefined && isValueDefinitionHalf(activation))
-          setExactArgumentSource(freshScope, activation.value, source);
-      }
-    }
+    if (isNumericCall) markNumericFrame(freshScope);
 
     // The body scope is being applied: the static view reads that
     // (`appliedBodyScopes`).
@@ -18105,25 +17919,13 @@ function makeLambda(
         // (`a ↦ Block(Assign(a, [7, 8]), Map(u ↦ 2u, a))`), and the lazy
         // `Map` it returns reads `[7, 8]`, as `Reverse(a)` in the same place
         // does. The argument is the value only when the frame holds none.
-        //
-        // A result that is evaluated after the call takes the exact value of
-        // a parameter that holds the float of its argument
-        // (`exactParameterValue()`).
         const subs: ParameterSub[] = [];
-        const readsExact =
-          hasExactSourceEntries(freshScope) &&
-          readsExactParameters(ce, result, paramNames);
         for (const leaf of leaves) {
           if (!hasReferencedName(result, leaf.name)) continue;
           const frame = freshScope.bindings.get(leaf.name);
           const def =
             frame !== undefined && 'value' in frame ? frame.value : undefined;
-          const value =
-            (readsExact && def !== undefined
-              ? exactParameterValue(ce, def, freshScope)
-              : undefined) ??
-            def?.storedValue ??
-            leaf.value;
+          const value = def?.storedValue ?? leaf.value;
           subs.push([
             staticParameterBinding(leaf.site, leaf.name, bodyScope),
             leaf.name,
@@ -18230,11 +18032,15 @@ function makeLambda(
         if (exactEntry !== undefined || resultEntry !== undefined) {
           const memo = applicationMemoForStore(ce, fnExpr);
           if (memo !== undefined) {
+            const exactKey =
+              roundingSerial() === firstRounding
+                ? `E${precisionKey}${memoArgs}`
+                : roundedKey;
             if (exactEntry !== undefined)
-              memo.results.set(`E${precisionKey}${memoArgs}`, exactEntry);
+              memo.results.set(exactKey, exactEntry);
             if (resultEntry !== undefined)
               memo.results.set(
-                memoKey,
+                numeric ? memoKey : exactKey,
                 numeric ? cacheNumericTuple(resultEntry) : resultEntry
               );
           }
@@ -18258,6 +18064,7 @@ function makeLambda(
           request: sharedRequest,
           args: evaluatedArgs,
           value: numeric ? cacheNumericTuple(value) : value,
+          rounded: roundingSerial() !== firstRounding,
         });
       return value;
     };
@@ -18368,22 +18175,13 @@ function makeLambda(
  * and numericizing the result cost twenty times more, and the same body at
  * n = 400000 did not finish.
  *
- * The request is also what makes a jump in the last statement correct.
- * Under `.N()` a parameter is bound to the float of its argument, and a
- * jump (`Floor(x)`, `x < 25`) reads the exact argument again only when it is
- * evaluated with the request (`exact-argument-source.ts`). So with
- * `f := x ↦ Block(z := 1, Floor(x))`, `f((25! − 1)/24!).N()` is `24`: an
- * exact run of the last statement would floor the float `25`.
- *
- * The statements before the last one run exactly: an intermediate value
- * that a later statement reads (`a := √2; a^2`) must not be rounded on the
- * way, and `f(x).N()` must agree with `N(f(x))` on both evaluation routes
+ * The statements before the last one run with no numeric request: an
+ * intermediate value that a later statement reads (`a := √2; a^2`) is not
+ * rounded on the way, unless it is large (`roundedWhenLarge()`), and `f(x).N()` must agree with `N(f(x))` on both evaluation routes
  * (`evaluateStatements`, `evaluateStatementsAsync`). An early `Return` in
  * one of them gives an exactly computed value, which the application then
  * numericizes. A jump in one of them reads the exact value of an argument
- * when the parameter is bound to it (`exactBoundArguments`), or when its
- * operand reads the parameter and the activation records the argument
- * (`readsApproximatedParameter`, `boxed-expression/constraint-subject.ts`).
+ * when the parameter is bound to it (`exactBoundArguments`).
  *
  * A self-recursive body runs exactly, and only its value is numericized.
  * The exact run gives the application memo an exact entry beside the

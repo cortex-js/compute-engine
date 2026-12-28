@@ -248,7 +248,6 @@ import {
   isApplicableDef,
   lookupApplicable,
   exactArgumentSources,
-  recordsWrittenArguments,
   type ApplyOptions,
 } from '../function-utils.js';
 // Dynamic import for compile to avoid circular dependency
@@ -35497,13 +35496,12 @@ type WrittenElements = ((index: number) => Expression | undefined) | undefined;
  *
  * An eager operator receives its collection approximated, and its callback can
  * jump: the float of `1 − 10⁻³⁰` is 1, so `CountIf([1 - 10^-30], c ↦ c < 1)`
- * counted nothing. The call of the callback records the written element, as a
- * call `f(1 − 10⁻³⁰)` does (`exactArgumentSources()`), and a jump in the body
- * reads it when the float is too near to decide. Nothing is evaluated here
- * for a written list.
+ * counted nothing. The call of the callback gets the written element, as a
+ * call `f(1 − 10⁻³⁰)` does (`exactArgumentSources()`), and binds its exact
+ * value. Nothing is evaluated here for a written list.
  *
  * The elements of a computed list (`Range(1, 3)/3`) are read one by one, at the
- * call that records each of them, when the operand has exact numbers and
+ * call that uses each of them, when the operand has exact numbers and
  * constants only (`hasOnlyExactNumbers()`) and its exact value is not much
  * larger than its approximation (`exactSizeWithin()`). Another computed list
  * keeps its floats.
@@ -35513,7 +35511,7 @@ function writtenElements(
   { engine: ce, expression, numericApproximation }: EvaluateHandlerOptions,
   count = 2
 ): WrittenElements {
-  if (!recordsWrittenArguments(ce, numericApproximation)) return undefined;
+  if (numericApproximation !== true) return undefined;
   if (!xs.isIndexedCollection || xs.isFiniteCollection !== true)
     return undefined;
   const source = exactOperandSource(expression, count, 0);
@@ -35549,7 +35547,7 @@ function writtenElements(
 }
 
 /** The function `f` applied to the elements of a collection in order, one for
- * each call: each call records the written element (`writtenElements()`). */
+ * each call: each call gets the written element too (`writtenElements()`). */
 function overWrittenElements(
   f: ReturnType<typeof applicable>,
   written: WrittenElements

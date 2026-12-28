@@ -2,11 +2,7 @@ import { isSolverHead, preserveConstruction } from './quotation.js';
 import { readingNames } from './computed-name.js';
 import { isLiteralUnitOperand, pendingFormula } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
-import {
-  readsRecordedParameter,
-  rereadSourceOf,
-  typeWithFacts,
-} from './constraint-subject.js';
+import { exactSourceOf, typeWithFacts } from './constraint-subject.js';
 import {
   exactOperandSource,
   exactOperandUnderN,
@@ -697,7 +693,6 @@ import {
   callableApplication,
   capturedValueMismatchNow,
   exactArgumentSources,
-  recordsWrittenArguments,
   boundInCaller,
   freeNamesForSubs,
   sameNamesIn,
@@ -11449,7 +11444,7 @@ export class BoxedFunction
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
       if (numericApproximation) tail = withExactSelections(this, tail);
-      if (record?.isNeeded)
+      if (record !== undefined)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
       const written = (handlerExpression as BoxedFunction | undefined) ?? this;
@@ -11840,13 +11835,10 @@ export class BoxedFunction
     // `Map(Sin, [H]).N()` reads `H` numerically. A jump operator keeps
     // the exact elements: its handler reads the exact value of an
     // exact operand near the jump (`Floor(Map(x ↦ x, [(25! − 1)/24!]))`
-    // is `[24]`, where the float of the element is 25), also for a list
-    // that is an argument of a user function
-    // (`exactJumpParameterOperands()`).
-    const cellOps = !numericApproximation
-      ? bops
-      : JUMP_BROADCAST_OPERATORS.has(this.operator)
-        ? exactJumpParameterOperands(this, bops)
+    // is `[24]`, where the float of the element is 25).
+    const cellOps =
+      !numericApproximation || JUMP_BROADCAST_OPERATORS.has(this.operator)
+        ? bops
         : bops.map(
             (op) =>
               (op.isLazyCollection &&
@@ -13414,7 +13406,7 @@ export class BoxedFunction
         },
         options
       );
-      if (record?.isNeeded)
+      if (record !== undefined)
         handlerExpression ??= this._withRecordedOperands(record);
       // The operands that a later step can read again
       const written = (handlerExpression as BoxedFunction | undefined) ?? this;
@@ -14660,8 +14652,7 @@ function exactJumpBroadcastOperands(
     if (original === undefined || original === x) return x;
     const sameShape = (y: Expression) =>
       isFunction(y) && y.operator === x.operator && y.nops === x.nops;
-    // The elements of a list as written are evaluated in their cells. Those of
-    // a parameter are evaluated once for the call (`exactOperandUnderN()`).
+    // The elements of a list as written are evaluated in their cells.
     if (!isSymbol(ops[i]) && sameShape(original)) {
       changed = true;
       return original;
@@ -14676,45 +14667,6 @@ function exactJumpBroadcastOperands(
     return exact;
   });
   return changed ? withExactScalarOperands(result, ops) : undefined;
-}
-
-/**
- * Under `.N()`, the operands `bops` of a broadcast of a jump operator, before
- * their evaluation, with the exact elements of each collection operand that
- * reads a parameter of a user function bound to the float of its argument.
- *
- * The elements of such an operand are floats, and the handler of a cell has no
- * exact operand to read: with `f := p ↦ Block(…, Floor(p))`,
- * `f([(25! − 1)/24!]).N()` was `[25]`, where the floor is 24. The argument that
- * the call recorded is read as `exactJumpBroadcastOperands()` and
- * `exactJumpLazyBroadcastOperands()` read an operand as written: near a jump,
- * and for a lazy broadcast always.
- */
-function exactJumpParameterOperands(
-  expr: Expression,
-  bops: ReadonlyArray<Expression>
-): ReadonlyArray<Expression> {
-  if (!isFunction(expr) || expr.nops !== bops.length) return bops;
-  let reads = false;
-  const values = bops.map((x, i) => {
-    // An operand lifted into every cell is not an operand as written.
-    if (x !== expr.ops[i] || !readsRecordedParameter(x)) return x;
-    reads = true;
-    if (isSymbol(x)) return x.value ?? x;
-    const n = x.count;
-    // The elements are examined for a jump: the operand is approximated.
-    return n !== undefined &&
-      n <= MAX_SIZE_EAGER_COLLECTION &&
-      isTransitivelyPure(x)
-      ? x.N()
-      : x;
-  });
-  if (!reads) return bops;
-  return (
-    exactJumpLazyBroadcastOperands(expr, values, true) ??
-    exactJumpBroadcastOperands(expr, values, true) ??
-    bops
-  );
 }
 
 /**
@@ -14777,7 +14729,7 @@ function withExactScalarOperands(
     const original = originals[i];
     if (!isNumber(x) || original === undefined) return x;
     if (isNumber(original)) return original.isExact ? original : x;
-    const source = readsSame(i) ? rereadSourceOf(original) : undefined;
+    const source = readsSame(i) ? exactSourceOf(original) : undefined;
     if (source === undefined || hasInexactNumberLiteral(source)) return x;
     const exact = source.evaluate();
     return isNumber(exact) && exact.isExact ? exact : x;
@@ -22479,18 +22431,13 @@ function applyFunctionLiteralWith(
     if (nonconforming !== undefined) return nonconforming;
     const undecided = undecidedCall(ops);
     if (undecided !== undefined) return undecided;
-    // Under `.N()`, the written operands are recorded behind the
-    // activations (`exactArgumentSources`), so that a jump in the body
-    // (`Floor(x)`) reads the exact value of `x` where the float is near the
-    // jump, as `Floor(y)` does for a global `y`: `f((25! − 1)/24!).N()` for
+    // Under `.N()`, the call gets the written operands
+    // (`exactArgumentSources`), so that a jump in the body (`Floor(x)`) reads
+    // the exact value of `x`, as `Floor(y)` does for a global `y`: `f((25! − 1)/24!).N()` for
     // `f := x ↦ Floor(x)` was 25 where `Floor((25! − 1)/24!).N()` is 24.
-    // The arguments themselves stay the approximations: nothing is
-    // evaluated twice, and the exact evaluation is paid only by a re-read.
-    // A recursive call in a body that runs exactly records them too
-    // (`recordsWrittenArguments`).
     const exactSources =
       ops.length === written.length &&
-      recordsWrittenArguments(expr.engine, options?.numericApproximation)
+      options?.numericApproximation === true
         ? exactArgumentSources(expr.engine, written)
         : undefined;
     // An argument that is a finite lazy collection with an effect is
@@ -27200,8 +27147,7 @@ function isDisplayPreviewOf(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   return (
-    isDisplayMaterialization(options?.materialization) &&
-    expr.isLazyCollection
+    isDisplayMaterialization(options?.materialization) && expr.isLazyCollection
   );
 }
 
@@ -31897,7 +31843,8 @@ function* materializationLoop(
   const full = option === true && isFinite === true;
   const materialization: number | readonly [number, number] = full
     ? expr.engine.maxCollectionSize
-    : typeof option === 'boolean' || (option === PRINT_MATERIALIZATION && !isIndexed)
+    : typeof option === 'boolean' ||
+        (option === PRINT_MATERIALIZATION && !isIndexed)
       ? DISPLAY_MATERIALIZATION
       : option;
 
@@ -31910,9 +31857,11 @@ function* materializationLoop(
     if (
       count !== undefined &&
       count > expr.engine.maxCollectionSize &&
-      !(option === PRINT_MATERIALIZATION &&
+      !(
+        option === PRINT_MATERIALIZATION &&
         expr.engine.maxCollectionSize >= PRINT_MATERIALIZATION[0] &&
-        expr.isPure)
+        expr.isPure
+      )
     )
       return expr;
   }

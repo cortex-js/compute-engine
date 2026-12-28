@@ -7,6 +7,16 @@
   `k(xs: list<number>) = sum(floor(3*xs))`, `N(evaluate(k([1/3, 2/3, 1])))` was
   5 and is now 6. The exact computation can be slower. Compiled code does not
   change (CE-5384).
+- **`N()` of a nested call can round the inner value.** With `g(x) = x/2` and
+  `f(x) = floor(3x)`, `N(f(g(2/3)))` was 1 and is now 0.
+  `N(evaluate(f(g(2/3))))` is 1. An argument written in the call, such as
+  `f(1/3)`, is still read exactly. An exact argument can also be slower: a sum
+  of 2,000 fractions that a function stores in a local, or a list of high powers
+  of a fraction with many digits. At machine precision, a parameter that holds 0
+  divided by a number below the range of a double, such as `u / exp(-790)`, is
+  `NaN`; it was 0. In a function of several statements, `Inverse` and
+  `PseudoInverse` can take a regular matrix that is within `10^-30` of a
+  singular one as singular; `N(evaluate(…))` does not.
 - **`ReplaceAll` reads a whole name before matching**, as a rule stage does.
   With `let e = x^2`, `replaceAll(e, Rule(x, 3))` gives 9. To match the name
   itself, write `replaceAll(ReleaseHold(Hold(e)), Rule(e, 3))`. Compound targets
@@ -76,6 +86,14 @@
   CE-5125, CE-5127, CE-5129, CE-5283).
 
 ### Resolved Issues
+
+- **A function applied to fractions under `N()`** no longer rounds them before
+  `floor`, a comparison or a filter. With
+  `f(xs: list<number>) = sum(floor(3*xs))`, `N(f([1/3, 2/3, 1]))` was 5 and is
+  now 6. This includes a list that is copied to a local, read in a loop or
+  mapped. Other results can change in their last digits, which are now more
+  accurate: `N(f(7/3))` for a function that lists powers (CE-5169, CE-5209,
+  CE-5211, CE-5213, CE-5219, CE-5269, CE-5277, CE-5384).
 
 - **`NLimit` at infinity uses the asymptotic expansion of the function** when it
   has one, and samples otherwise. For a function that settles or grows slowly,

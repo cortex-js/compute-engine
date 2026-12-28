@@ -15,14 +15,7 @@ import {
   isTextAtom,
   MAX_SIZE_EAGER_COLLECTION,
 } from '../collection-utils.js';
-import {
-  mayBeRounded,
-  readsRecordedArgument,
-} from '../boxed-expression/constraint-subject.js';
-import {
-  exactArgumentSourceOf,
-  hasExactSourceEntries,
-} from '../boxed-expression/exact-argument-source.js';
+import { mayBeRounded } from '../boxed-expression/constraint-subject.js';
 import { exactOperandUnderN } from '../boxed-expression/exact-operand.js';
 import {
   isNearRoundingJumpValue,
@@ -100,12 +93,6 @@ function mayHoldRounded(written: Expression, value: Expression): boolean {
   if (isNumber(value)) return mayBeRounded(written, value);
   if (!isFunction(value)) return false;
   if (isSymbol(written)) {
-    // A parameter holds the approximated value of the argument it records.
-    const source = exactArgumentSourceOf(
-      written.valueDefinition,
-      written.engine.context.lexicalScope
-    );
-    if (source !== undefined) return mayHoldRounded(source, value);
     if (written.value === value) return false;
   }
   // The numbers of a list of machine numbers are literals.
@@ -333,8 +320,7 @@ function memoized(test: () => boolean): () => boolean {
  *
  * `value` and `collection` are the evaluated operands of the call `expression`,
  * at the positions `positions` of its `count` operands. They are read again
- * (`exactOperandUnderN()`) under `.N()`, and in a statement of a user function
- * that reads an approximated argument (`readsRecordedArgument()`).
+ * (`exactOperandUnderN()`) under `.N()`.
  *
  * The answer for the approximated operands is kept in three cases:
  *
@@ -366,14 +352,7 @@ export function searchExactly<T>(
   const answer = search(value, collection);
   const approximated = { value, collection, isExact: false, answer };
   const { expression, count, positions } = call;
-  if (!isFunction(expression)) return approximated;
-  if (
-    call.numericApproximation !== true &&
-    !(
-      hasExactSourceEntries(value.engine.context.lexicalScope) &&
-      positions.some((i) => readsRecordedArgument(expression.ops[i]))
-    )
-  )
+  if (!isFunction(expression) || call.numericApproximation !== true)
     return approximated;
 
   // A second membership test would run an effect of the elements again.

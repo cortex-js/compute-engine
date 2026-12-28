@@ -39,7 +39,6 @@ import {
   orderOfAssumedBound,
   orderOfBoundBeside,
   orderOfLowerAndUpper,
-  readsRecordedParameter,
   relationFromChains,
   subjectOf,
 } from './constraint-subject.js';
@@ -5439,8 +5438,7 @@ const activeNearPairs: [Expression, Expression][] = [];
 /**
  * The order of the evaluated forms of `a` and `b`, when their numeric values
  * `x` and `y` differ. `undefined` when `x` and `y` are equal, and when an
- * operand cannot be evaluated again (it is not pure, or it reads a parameter
- * bound to the float of its argument).
+ * operand cannot be evaluated again (it is not pure).
  *
  * `.N()` rounds at each operation of the expression as written, so two forms
  * of one value can differ in the last digit: `5/2 · (1/π)` is rounded twice
@@ -5468,8 +5466,7 @@ function orderOfEvaluatedPair(
   )
     return undefined;
   for (const operand of [a, b])
-    if (!isTransitivelyPure(operand) || readsRecordedParameter(operand))
-      return undefined;
+    if (!isTransitivelyPure(operand)) return undefined;
   const u = a.evaluate();
   const v = b.evaluate();
   if (u.isSame(a) && v.isSame(b)) return undefined;
@@ -5520,9 +5517,6 @@ function exactFormOfOperand(x: Expression): Expression | undefined {
     isExactFiniteNumber(v) ? v : undefined;
   if (isNumber(x)) return exactNumberOrNone(x);
   if (!isTransitivelyPure(x)) return undefined;
-  // A parameter bound to the float of its argument: an evaluation of `x`
-  // reads that float.
-  if (readsRecordedParameter(x)) return exactRealValueOf(x);
   const value = x.evaluate();
   if (isNumber(value)) return exactNumberOrNone(value);
   return isExactConstantExpression(value) && hasOnlyExactValues(value)

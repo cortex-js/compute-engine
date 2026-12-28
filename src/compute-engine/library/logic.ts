@@ -1088,10 +1088,7 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
  *
  * The body is held, and a quantifier under `.N()` evaluates it with the
  * request, so that a comparison or a `Floor` in the body reads an exact
- * operand exactly, as it does at the top level. In the body of a user
- * function under `.N()`, a parameter is bound to the float of the argument,
- * and only such a function evaluated with the numeric request reads the
- * exact argument again (`exactRealValueOf`, `constraint-subject.ts`).
+ * operand exactly, as it does at the top level.
  */
 function numericRequest(
   numericApproximation: boolean | undefined

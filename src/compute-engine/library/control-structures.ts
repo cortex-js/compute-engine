@@ -312,11 +312,7 @@ import {
   recordsPendingValues,
 } from '../boxed-expression/pending-values.js';
 import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
-import {
-  exactSourceOf,
-  mayBeRounded,
-  readsRoundedParameter,
-} from '../boxed-expression/constraint-subject.js';
+import { mayBeRounded } from '../boxed-expression/constraint-subject.js';
 import {
   comparisonBesideWrittenList,
   evaluateChainForCondition,
@@ -2886,12 +2882,8 @@ function twoValued(value: Expression): Expression {
  * `numericApproximation` is the numeric request of the `If`/`Which` that
  * holds the condition. It is forwarded to every evaluation of the walk, so
  * that the condition is decided as the same condition is decided at the top
- * level under `.N()`. This matters in the body of a user function under
- * `.N()`: a parameter is bound to the float of the argument, and only a
- * function that jumps (a comparison, `Floor`) evaluated with the numeric
- * request reads the exact argument again (`exactRealValueOf`,
- * `constraint-subject.ts`). Evaluated exactly, `x < 25` for
- * `x := (25! − 1)/24!` read the float `25` and was `False`.
+ * level under `.N()`: a comparison or a `Floor` with the numeric request reads
+ * an exact operand exactly near a jump, and approximates the other operands.
  */
 function evaluateCondition(
   cond: Expression,
@@ -2940,7 +2932,7 @@ function evaluateCondition(
     }
     // Under the numeric request, the relation decides a near tie from its
     // operands AS WRITTEN: it evaluates them again exactly (a pure
-    // expression, the recorded argument of a parameter) or compares an
+    // expression) or compares an
     // exact constant such as `π` by its exact form
     // (`exactPairAtNearTie`, `relational-operator.ts`). The float of an
     // operand has lost that information: the float of `(25! − 1)/24!` is
@@ -2963,12 +2955,6 @@ function evaluateCondition(
     //   as `g(n) := If(n < 1, 0, If(g(n − 1) > 5, 1, 2))`, a second
     //   evaluation of `g(n − 1)` at each level can make the cost
     //   exponential.
-    // In an exact evaluation, an operand that reads a parameter bound to
-    // the float of its argument is given as written in the same way
-    // (`readsRoundedParameter`): a statement of a recursive body runs
-    // exactly under `.N()`, and the relation then re-reads the recorded
-    // argument near the tie, as `Floor(x)` in the same body does. With
-    // `x` bound to the float `30` of `30 − 1/31!`, `x < 30` was `False`.
     let relationOps = ops;
     const written = record?.operands ?? c.ops;
     if (record !== undefined && numericApproximation) {
@@ -2977,8 +2963,7 @@ function evaluateCondition(
     }
     if (
       ops.length === c.nops &&
-      (numericApproximation ||
-        written.some((x, i) => readsRoundedParameter(x, ops[i]))) &&
+      numericApproximation &&
       written.every((x) => isTransitivelyPure(x))
     ) {
       const isNearJump = (v: Expression, i: number, j: number) =>
@@ -2992,8 +2977,7 @@ function evaluateCondition(
       // a tie: in two functions that call each other, each level would double
       // the work of the level below. So under `.N()` it gets the number, which
       // records the operand (`exactComparisonOperands()`), and evaluates the
-      // operand exactly at most once. In an exact evaluation, the operand is
-      // evaluated again only when its exact value can be read.
+      // operand exactly at most once.
       let recorded: ReadonlyArray<Expression> | undefined;
       relationOps = ops.map((v, i) => {
         if (!isNumber(v)) {
@@ -3011,11 +2995,8 @@ function evaluateCondition(
         if (neighbors.length === 0) return v;
         if (!isInexactRealNumber(v) && !mayBeRounded(written[i], v)) return v;
         if (neighbors.some((j) => !isNumber(ops[j]))) return written[i];
-        if (numericApproximation) {
-          recorded ??= exactComparisonOperands(ops, written);
-          return recorded[i];
-        }
-        return exactSourceOf(written[i]) === undefined ? v : written[i];
+        recorded ??= exactComparisonOperands(ops, written);
+        return recorded[i];
       });
     }
     const value = ce.function(op, relationOps).evaluate(options);
@@ -4369,10 +4350,6 @@ function evaluateIf(
   // The numeric request of the `If` is forwarded to the condition and to the
   // selected branch, so that a function that jumps in them (`Floor`, a
   // comparison) reads an exact operand exactly, as it does at the top level.
-  // In the body of a user function under `.N()`, a parameter is bound to the
-  // float of the argument, and only such a function evaluated with the
-  // numeric request reads the exact argument again (`exactRealValueOf`,
-  // `constraint-subject.ts`).
   const armOptions = options.numericApproximation
     ? { numericApproximation: true }
     : undefined;

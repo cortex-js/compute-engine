@@ -272,14 +272,10 @@ describe('the operands of a condition under .N() given to the relation as writte
   });
 
   // With the bound 1/2, no comparison is near a tie. With the bound 1, the
-  // comparison `1 < 1` of the level `n = 1` is a tie: the value 1 of the
-  // argument `tick(n − 1)` can come from a rounding, as the value 1 of
-  // `tanh(100)` does, so this level evaluates the recorded argument again,
-  // exactly and once (CE-4729). That is one call for each of the 11 levels
-  // above it.
+  // comparison `1 < 1` of the level `n = 1` is a tie (CE-4729).
   test.each([
     [0.5, 12],
-    [1, 12 + 11],
+    [1, 12],
   ])(
     'a recursive condition has a linear cost: n < %d',
     (bound, expectedCalls) => {

@@ -580,13 +580,10 @@ import {
   refineExactConstants,
 } from '../boxed-expression/compare.js';
 import { isActivatedDefinition } from '../boxed-expression/ambient-chain.js';
-import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
 import {
   isExactRealLiteral,
   exactRealValueOf,
   exactSourceOf,
-  readsApproximatedParameter,
-  rereadValueOf,
 } from '../boxed-expression/constraint-subject.js';
 import {
   canonical,
@@ -1782,18 +1779,6 @@ function operandsOf(
   return isFunction(expression) ? expression.ops : [];
 }
 
-/** True when an operand of `expression`, whose evaluated operands are
- * `values`, reads a parameter bound to the float of its argument
- * (`readsApproximatedParameter()`). */
-function readsApproximatedParameters(
-  expression: Expression | undefined,
-  values: ReadonlyArray<Expression>
-): boolean {
-  return values.some((value, i) =>
-    readsApproximatedParameter(originalOperand(expression, i), value)
-  );
-}
-
 /** True when `x` is a constant expression with a float in it (`2.5/π`): its
  * value is known only to the precision of the float. */
 function isInexactConstantExpression(x: Expression): boolean {
@@ -1915,15 +1900,10 @@ function applyRounding(
   // Under `.N()`, an operand whose exact value is known is rounded exactly
   // too (`exactRoundingOperand()`). The integer is then boxed as a float, as
   // the result of `.N()` is when the operand is approximated: the form of the
-  // result must not depend on which of the two ways computed it. A
-  // parameter bound to the float of its argument is read the same way in an
-  // exact evaluation (`readsApproximatedParameter()`), and the integer stays
-  // exact, as the rounded float would be.
+  // result must not depend on which of the two ways computed it.
   const exactOperand = numericApproximation
     ? exactRoundingOperand(x, mode, original)
-    : readsApproximatedParameter(original, x)
-      ? (exactRoundingOperand(x, mode, original) ?? x)
-      : x;
+    : x;
   if (exactOperand !== undefined) {
     const exact = roundExactReal(exactOperand, mode);
     if (exact !== undefined) {
@@ -2218,13 +2198,7 @@ function roundToStep(
   if (step.isComplex || step.isFinite !== true) return undefined;
   if (step.isSame(0)) return ce.NaN;
   const k = step.isNegative ? step.neg() : step;
-  // A parameter bound to the float of its argument is read exactly in an
-  // exact evaluation too (`readsApproximatedParameter()`), and the result
-  // keeps the exact form.
-  if (
-    (numericApproximation || readsApproximatedParameter(originalX, x)) &&
-    isExactRealLiteral(k)
-  ) {
+  if (numericApproximation && isExactRealLiteral(k)) {
     const quotient = x.div(k);
     const exactX = isExactRealLiteral(x)
       ? x
@@ -2240,10 +2214,7 @@ function roundToStep(
     // from enclosures of its quotient (`roundExactConstant()`).
     if (n === undefined && exactX === undefined && originalX !== undefined)
       n = roundExactConstant(ce.function('Divide', [originalX, k]), mode, true);
-    if (n !== undefined)
-      return numericApproximation
-        ? ce.number(n).mul(k).N()
-        : ce.number(n).mul(k);
+    if (n !== undefined) return ce.number(n).mul(k).N();
     const r = round(quotient);
     return r === undefined ? undefined : r.mul(k);
   }
@@ -11327,12 +11298,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // (`exactRoundingOperand()`) has its fractional part computed
         // exactly, and the result is approximated. The float of
         // `(25! − 1)/3` at 21 digits has no fractional digits left, so
-        // `x − floor(x)` of the float is `0`, not `0.666…`. A parameter
-        // bound to the float of its argument is read so in an exact
-        // evaluation too (`readsApproximatedParameter()`), and the result
-        // is a float, as the fractional part of the float is.
-        const original = originalOperand(expression, 0);
-        if (numericApproximation || readsApproximatedParameter(original, x)) {
+        // `x − floor(x)` of the float is `0`, not `0.666…`.
+        if (numericApproximation) {
+          const original = originalOperand(expression, 0);
           const exact = exactRoundingOperand(x, 'floor', original);
           const k =
             exact === undefined ? undefined : roundExactReal(exact, 'floor');
@@ -13275,13 +13243,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (!numericApproximation) [a, b] = floatOperandsOfModulo(a, b);
         // Under `.N()`, `Mod` jumps where `a/b` is an integer: the exact
         // values of exact operands are used near such a point
-        // (`exactModUnderN()`). So is a parameter bound to the float of its
-        // argument in an exact evaluation (`readsApproximatedParameter()`),
-        // and the result is a float, as for a float operand.
-        if (
-          numericApproximation ||
-          readsApproximatedParameters(expression, [a, b])
-        ) {
+        // (`exactModUnderN()`), and the result is a float.
+        if (numericApproximation) {
           const exact = exactModUnderN(a, b, expression);
           if (exact !== undefined) return exact;
         }
@@ -16083,14 +16046,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         if (!numericApproximation) [a, b] = floatOperandsOfModulo(a, b);
         // `Remainder` jumps where `a/b` is a half-integer, so exact operands
         // are read exactly, as for `Mod`: `exactRemainderUnderN()` under
-        // `.N()` or for a parameter bound to the float of its argument
-        // (`readsApproximatedParameter()`), and the exact remainder
-        // otherwise. A float operand takes the float lanes of `apply2()`
-        // below.
-        if (
-          numericApproximation ||
-          readsApproximatedParameters(expression, [a, b])
-        ) {
+        // `.N()`, and the exact remainder otherwise. A float operand takes the
+        // float lanes of `apply2()` below.
+        if (numericApproximation) {
           const exact = exactRemainderUnderN(a, b, expression);
           if (exact !== undefined) return exact;
         } else if (!hasFloatOperand([a, b])) {
@@ -21744,27 +21702,22 @@ function divideOutsideDoubleRange(
 ): Expression | undefined {
   if (written?.length !== 2 || bignumPreferred(ce)) return undefined;
   if (!isNumber(operands[0]) || !isNumber(operands[1])) return undefined;
-  // A parameter holds the float of its argument, which can have underflowed or
-  // overflowed: in `(u ↦ u / e^{-790})(e^{-800})`, `u` holds 0. The recorded
-  // argument is read in its place, everywhere in the operand. When that is not
-  // possible, or when a parameter or a local with such a float has no recorded
-  // argument, the value of the operand is not known. An operand in the double
-  // range has its value already.
-  const originals: Expression[] = [];
-  for (const [i, x] of written.entries()) {
-    if (!isOutsideDoubleRange(operands[i]) || !isTransitivelyPure(x)) {
-      originals.push(x);
-      continue;
-    }
-    const source = exactSourceOf(x);
-    if (source === undefined || readsLocalOutsideDoubleRange(source))
-      return undefined;
-    // The exact value of a recorded argument is computed once for each call.
-    originals.push(source === x ? x : (rereadValueOf(x) ?? source));
-  }
+  // A parameter or a local can hold a float that underflowed or overflowed: in
+  // `(u ↦ u / e^{-790})(v)`, `u` can hold 0 for `e^{-800}`. The value of the
+  // operand is then not known. An operand in the double range has its value
+  // already.
+  if (
+    written.some(
+      (x, i) =>
+        isOutsideDoubleRange(operands[i]) &&
+        isTransitivelyPure(x) &&
+        readsLocalOutsideDoubleRange(x)
+    )
+  )
+    return undefined;
   const values = operands.map((x, i) =>
     canReadAgain(written, i)
-      ? valueOutsideDoubleRange(ce, originals[i], x)
+      ? valueOutsideDoubleRange(ce, written[i], x)
       : undefined
   );
   if (values.every((x) => x === undefined)) return undefined;
@@ -21773,7 +21726,7 @@ function divideOutsideDoubleRange(
     if (values[i] !== undefined || !(x.isSame(0) || x.isFinite !== true))
       continue;
     // A division by 0 is the usual one, which gives `~oo`.
-    if ((i === 1 && x.isSame(0)) || !isTrueZeroOrInfinity(originals, i))
+    if ((i === 1 && x.isSame(0)) || !isTrueZeroOrInfinity(written, i))
       return undefined;
   }
   const q = ce._withTransientPrecision(OUTSIDE_DOUBLE_RANGE_DIGITS, () => {
@@ -21790,9 +21743,7 @@ function divideOutsideDoubleRange(
 }
 
 /** Whether `expr` reads a parameter or a local that holds 0, an infinity or a
- * subnormal number: it can be the float of a value outside the double range.
- * `expr` is the value of `exactSourceOf()`: a parameter in it that has a
- * recorded argument holds exactly that argument, such as a written 0. */
+ * subnormal number: it can be the float of a value outside the double range. */
 function readsLocalOutsideDoubleRange(expr: Expression): boolean {
   const ce = expr.engine;
   return expr.symbols.some((name) => {
@@ -21800,11 +21751,7 @@ function readsLocalOutsideDoubleRange(expr: Expression): boolean {
     if (def === undefined || !('value' in def)) return false;
     if (!isActivatedDefinition(def.value)) return false;
     const value = def.value.value;
-    return (
-      value !== undefined &&
-      isOutsideDoubleRange(value) &&
-      exactArgumentSourceOf(def.value, ce.context.lexicalScope) === undefined
-    );
+    return value !== undefined && isOutsideDoubleRange(value);
   });
 }
 

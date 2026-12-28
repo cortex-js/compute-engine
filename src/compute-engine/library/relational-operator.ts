@@ -1,3 +1,4 @@
+import { isNumericFrame } from '../boxed-expression/numeric-frame.js';
 import {
   prepareQuotation,
   prepareQuotationAsync,
@@ -89,7 +90,6 @@ import {
   exactRealValueOf,
   exactSourceOf,
   mayBeRounded,
-  readsRoundedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import {
   awaitAsyncOnlyExactly,
@@ -99,7 +99,6 @@ import {
   constantOfNumber,
   exactValueOfNumber,
   hasExactSource,
-  hasExactSourceEntries,
   sourceOfNumber,
 } from '../boxed-expression/exact-argument-source.js';
 import { listedComparisonOperands } from '../boxed-expression/listed-element.js';
@@ -195,9 +194,9 @@ function compareFromAssumedBounds(
   // A rounded operand proves nothing at a bound: `x + z < 1` does not prove
   // `x + z < tanh(100)`, whose float is `1`. Under `.N()`, a statement of a
   // function that runs with no numeric request reads the rounded arguments
-  // too: the call then has recorded arguments (`exact-argument-source.ts`).
+  // too: it is in the frame of a numeric call (`isNumericFrame()`).
   const fromInequalities = (): boolean | undefined =>
-    numericApproximation || hasExactSourceEntries(ce.context.lexicalScope)
+    numericApproximation || isNumericFrame(ce.context.lexicalScope)
       ? undefined
       : compareFromInequalities(lhs, rhs, strict);
 
@@ -388,10 +387,7 @@ function evaluateChainOperands(
       !rawOps.some(isCollectionShaped);
     const ops = listedValues(ce, op, mapToValues(ce, rawOps, valueOf));
     if (!Array.isArray(ops)) return ops;
-    if (
-      nearTieTest ||
-      (rawOps.length === 2 && readsApproximatedPair(written, ops, 0))
-    ) {
+    if (nearTieTest) {
       const exact = exactPairAtNearTie(written[0], ops[0], written[1], ops[1]);
       if (exact !== undefined) return exact;
     }
@@ -442,11 +438,7 @@ function chainStep(
   ) => boolean
 ): Expression | undefined {
   if (!v.isValid) return v;
-  if (
-    ops.length > 0 &&
-    (numericApproximation ||
-      readsApproximatedPair(rawOps, [ops[ops.length - 1], v], i - 1))
-  ) {
+  if (ops.length > 0 && numericApproximation) {
     const exact = exactPairAtNearTie(
       rawOps[i - 1],
       ops[ops.length - 1],
@@ -574,8 +566,8 @@ async function evaluateChainOperandsAsync(
     ops.push(...elements);
     if (
       ops.length === 2 &&
-      ((numericApproximation && !rawOps.some(isCollectionShaped)) ||
-        inContext(() => readsApproximatedPair(written(), ops, 0)))
+      numericApproximation &&
+      !rawOps.some(isCollectionShaped)
     ) {
       const exact = inContext(() =>
         exactPairAtNearTie(written()[0], ops[0], written()[1], ops[1])
@@ -679,26 +671,6 @@ function withListed(
   listed: ReadonlyMap<number, Expression>
 ): ReadonlyArray<Expression> {
   return listed.size === 0 ? ops : ops.map((x, i) => listed.get(i) ?? x);
-}
-
-/**
- * True when the pair of operands at `i` and `i + 1` of a comparison, with
- * the written operands `rawOps` and the values `pair`, reads a parameter
- * bound to the float of its argument (`readsRoundedParameter()`). Such
- * a pair is decided exactly at a near tie (`exactPairAtNearTie()`) also in
- * an exact evaluation: a comparison in a statement of a user function that
- * runs exactly under `.N()` reads the exact argument, as one in the last
- * statement does.
- */
-function readsApproximatedPair(
-  rawOps: ReadonlyArray<Expression>,
-  pair: ReadonlyArray<Expression>,
-  i: number
-): boolean {
-  return (
-    readsRoundedParameter(rawOps[i], pair[0]) ||
-    readsRoundedParameter(rawOps[i + 1], pair[1])
-  );
 }
 
 /**
