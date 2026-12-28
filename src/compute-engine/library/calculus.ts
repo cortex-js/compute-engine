@@ -1409,6 +1409,97 @@ const JACOBIAN_LIST_SHAPE_TYPE: Type = Object.freeze({
   elements: 'any',
 }) as Type;
 
+function isListType(t: Type): boolean {
+  return t !== 'never' && isSubtype(t, JACOBIAN_LIST_SHAPE_TYPE);
+}
+
+/**
+ * Is the derivative `d` a list, or can it be one when a condition is decided?
+ *
+ * A union type with a list arm is not enough: `x * y` has one when `x` is a
+ * parameter with no type, and it is a scalar formula. An operand that can be a
+ * list, such as a branch of an `If` or a `D` that was not computed, is what
+ * gives a list. The operands of a formula that is a scalar, such as a norm, are
+ * not read.
+ */
+function canBeListValue(d: Expression): boolean {
+  const t = d.type.type;
+  if (isListType(t)) return true;
+  if (!isFunction(d) || typeof t === 'string' || t.kind !== 'union')
+    return false;
+  if (!t.types.some(isListType)) return false;
+  return d.operator === 'D' || d.ops.some(canBeListValue);
+}
+
+/** The names that the condition of an `If` or of a `Which` in `d` reads. */
+function conditionNames(d: Expression): string[] {
+  return [...d.getSubexpressions('If'), ...d.getSubexpressions('Which')]
+    .flatMap((e) => {
+      if (!isFunction(e)) return [];
+      return e.operator === 'If'
+        ? [e.op1]
+        : e.ops.filter((_, i) => i % 2 === 0);
+    })
+    .flatMap((condition) => condition.symbols);
+}
+
+/**
+ * The rows of the Jacobian matrix of `f`, a formula that is not a written
+ * list, from its derivatives, one for each variable of `names`:
+ * - one row of scalars, the gradient, when `f` is a scalar function;
+ * - one row for each function when the value of `f` is a list, for example a
+ *   call of a function with several statements. Each derivative is then a
+ *   list, a column of the matrix.
+ *
+ * `undefined` when `f` can be a list and its derivatives do not give the
+ * rows: a condition that is not decided between lists of different
+ * lengths, a derivative with no closed form, or a function whose value is a
+ * list of lists.
+ */
+function jacobianRowsOfFormula(
+  f: Expression,
+  names: string[],
+  derivatives: ReadonlyArray<Expression>
+): { isSystem: boolean; rows: ReadonlyArray<Expression>[] } | undefined {
+  const isList = isFunction(f) && isListType(f.type.type);
+  if (!isList && !derivatives.some(canBeListValue))
+    return { isSystem: false, rows: [derivatives] };
+
+  // `D` does not decide the condition of an `If`. The value of a list of
+  // derivatives does, and it gives a list of `If` cells for a condition that
+  // stays undecided when the branches have the same length. The variables and
+  // the coefficients stay symbols, as in a derivative, except a coefficient
+  // that a condition reads.
+  if (derivatives.some((d) => !isFunction(d, 'List'))) {
+    const ce = f.engine;
+    const decided = new Set(derivatives.flatMap(conditionNames));
+    const coefficients = derivatives
+      .flatMap((d) => d.symbols)
+      .filter((name) => !decided.has(name));
+    const value = withValueShield(ce, [...names, ...coefficients], () =>
+      ce.function('List', derivatives).evaluate()
+    );
+    if (!isFunction(value, 'List')) return undefined;
+    derivatives = value.ops;
+    // The condition selected a branch that is a scalar.
+    if (!isList && !derivatives.some(canBeListValue))
+      return { isSystem: false, rows: [derivatives] };
+  }
+
+  const columns: ReadonlyArray<Expression>[] = [];
+  for (const d of derivatives) {
+    if (!isFunction(d, 'List') || d.nops === 0) return undefined;
+    if (d.ops.some(canBeListValue)) return undefined;
+    columns.push(d.ops);
+  }
+  if (columns.some((column) => column.length !== columns[0].length))
+    return undefined;
+  return {
+    isSystem: true,
+    rows: columns[0].map((_, i) => columns.map((column) => column[i])),
+  };
+}
+
 /**
  * The type a SYMBOL operand's held value has, or `undefined` when the
  * operand is not a symbol, holds nothing, or holds another symbol.
@@ -4684,8 +4775,9 @@ volumes
       description: [
         'JacobianMatrix(fs, variables): the matrix of partial derivatives',
         '∂fᵢ/∂xⱼ, one row per function and one column per variable.',
-        '`fs` is a list of expressions. A single (non-list) expression is the',
-        'gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
+        '`fs` is a list of expressions, or an expression whose value is a',
+        'list. Any other expression is the gradient case: the result is the',
+        'flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
         '`variables` is a list of symbols and may be omitted, in which case the',
         'free variables of `fs` are used, in lexicographic order.',
         'A single name supplies its stored system. Use `ReleaseHold(h)`',
@@ -4859,8 +4951,9 @@ volumes
           if (isFunction(reduced, 'List')) target = reduced;
         }
 
-        // A `List` operand is a system of functions; anything else is a single
-        // scalar function (the gradient case).
+        // A `List` operand is a system of functions. Anything else is a
+        // single formula: a scalar function (the gradient case), or a call
+        // whose value is a list (`jacobianRowsOfFormula()`).
         const isSystem = isFunction(target, 'List');
         let fs = isFunction(target, 'List') ? [...target.ops] : [target];
         if (fs.length === 0) return undefined;
@@ -4932,11 +5025,27 @@ volumes
             return ce.function('D', [body, v]).evaluate();
           });
 
-        if (!isSystem) return ce.function('List', row(fs[0]));
-        return ce.function(
-          'List',
-          fs.map((f) => ce.function('List', row(f)))
-        );
+        const matrix = (rows: ReadonlyArray<Expression>[]): Expression =>
+          ce.function(
+            'List',
+            rows.map((r) => ce.function('List', r))
+          );
+
+        const results = fs.map((f) => jacobianRowsOfFormula(f, names, row(f)));
+        if (!isSystem) {
+          const result = results[0];
+          if (result === undefined) return undefined;
+          return result.isSystem
+            ? matrix(result.rows)
+            : ce.function('List', result.rows[0]);
+        }
+        // Each element of a system is one row, so it is a scalar function.
+        const rows: ReadonlyArray<Expression>[] = [];
+        for (const result of results) {
+          if (result === undefined || result.isSystem) return undefined;
+          rows.push(result.rows[0]);
+        }
+        return matrix(rows);
       }),
     },
 

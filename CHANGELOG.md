@@ -114,6 +114,15 @@
   numbers. `Filter` and `Map` also use the exact elements of a list that a
   function with an annotated parameter computes.
 
+- **The Jacobian matrix of a call whose value is a list has one row for each
+  function** (CE-5291). With
+  `function f(z) { let k = z * x; [k * y, z + x] }`,
+  `jacobianMatrix(f(1), [x, y])` was `[[y,1],[x,0]]`, the transpose, and is now
+  `[[y,x],[1,0]]`, as when the body has one statement. The same applies to
+  `2 * f(1)` and to an `if` between two lists. The matrix stays unevaluated when
+  the derivatives do not give its rows, for example for a function whose value
+  is a list of lists.
+
 - **The derivative of a call of a recursive function that reads the variable in
   its body is the derivative of the value of the call** (CE-5289). With
   `function p(n) { if n <= 0 { 1 } else { x * p(n - 1) } }`, `D(p(3), x)` was 0
