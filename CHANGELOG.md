@@ -101,6 +101,25 @@
 
 ### Resolved Issues
 
+- **The value of an operator over a nested call holds the value of the call, so
+  printing it no longer calls the function again** (CE-5029). With `h` declared
+  `() -> list` and giving `[3, 1, 2]`, `["Dedup", ["Rest", ["h"]]]` evaluated to
+  itself, and each print called `h`; it now evaluates to
+  `["Dedup", ["Rest", ["List", 3, 1, 2]]]`, with one call of `h`. The same applies
+  to `Map`, `Filter`, `Scan`, `TakeWhile` and `DropWhile`, and to a comprehension
+  such as `[i + 1 for i in Rest(h())]`. It applies to arithmetic and comparisons
+  over such a call that gives more than 100 elements, such as `2 * Rest(h())`.
+  Before its evaluation, such an expression prints as written, with no call:
+  `Dedup(Rest(h()))` printed as `[1,2]`. A comprehension still calls `h` for each element when the call is in its body or
+  in a later clause. With `h` declared `() -> any`,
+  `map(x => x + 1, Rest(If(True, h(), [4, 5])))` stayed unevaluated and is now
+  `[2,3]`. When the call gives a value that is not a list, such as `5`, the
+  comprehension is now an `incompatible-type` error, as `Rest(5)` is, and it
+  stayed unevaluated. When it gives a string, `Dedup(Rest(h()))` is now a string,
+  as for a string written there, and not a list of characters. A comparison with
+  a call that repeats with no end, `Cycle(h()) < 2`, is now the list of the
+  comparisons.
+
 - **The maximum of a list under a condition, the sum of a function call that gives
   such a list, and a sum whose index runs over one are `Missing` when the condition
   becomes false** (CE-5017). With `L` assigned `If(x > 0, [1, 2])` and `x` not

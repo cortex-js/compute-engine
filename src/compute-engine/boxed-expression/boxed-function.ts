@@ -11233,10 +11233,11 @@ export class BoxedFunction
           !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
           views
         );
-      // A view over the call of a function with an effect is evaluated before
-      // any question about it (its finiteness, its count), because each one
-      // would call the function again.
-      const views = this._viewsOverImpureSource(def);
+      // A view over a call is evaluated before any question about it (its
+      // finiteness, its count), because each one would call the function again.
+      // The result can be a view over its operands (a list of more than 100
+      // elements), and then holds the value of the call.
+      const views = this._viewsOverHeldSource(def);
       const settledOps = views && evaluatedOnce(views);
       const settled = settledOps && this._withSettledViews(settledOps);
       const broadcasts = (settled ?? this)._broadcastsOperands(def);
@@ -11646,19 +11647,20 @@ export class BoxedFunction
   }
 
   /**
-   * The operands of this node that are lazy views over a source with an effect
-   * (`hasImpureHeldEagerSource()`: `Map(f, g())` where `g` assigns a variable,
-   * `Range(1, g())`), when this operator maps over its operands, or `undefined`
-   * when there is none. A user function is not concerned: its call evaluates
-   * its arguments. Evaluates nothing.
+   * The operands of this node that are lazy views over a source that is not a
+   * collection value yet (`isViewOverHeldEagerSource()`: `Map(f, g())`,
+   * `Range(1, g())` where `g` assigns a variable), when this operator maps over
+   * its operands, or `undefined` when there is none. A selection is not one: the
+   * test whether it is a collection can read the count of its branches. A user
+   * function is not concerned: its call evaluates its arguments. Evaluates
+   * nothing.
    */
-  private _viewsOverImpureSource(
+  private _viewsOverHeldSource(
     def: BoxedOperatorDefinition
   ): ReadonlySet<Expression> | undefined {
     // The operator is tested first: an operand of another operator can be one
     // that its handler skips, and is not examined.
     if (
-      this.isPure === true ||
       !mapsSuppliedOperands(this, def, this._ops) ||
       isUserFunctionDef(def) ||
       SETTLED_VIEW_CALLS.has(this)
@@ -11666,13 +11668,18 @@ export class BoxedFunction
       return undefined;
     const roles = def.operandRoles(this._ops);
     const views = this._ops.filter(
-      (x, i) => isValueRole(roles, i) && isViewOverImpureSource(x)
+      (x, i) =>
+        isValueRole(roles, i) &&
+        isFunction(x) &&
+        x.operator !== 'If' &&
+        x.operator !== 'Which' &&
+        isViewOverHeldEagerSource(x)
     );
     return views.length > 0 ? new Set(views) : undefined;
   }
 
   /** This application over `ops`, its operands with the views of
-   * `_viewsOverImpureSource()` evaluated. The views of the result are not
+   * `_viewsOverHeldSource()` evaluated. The views of the result are not
    * evaluated again: the source of one that has no value yet stays a call. */
   private _withSettledViews(ops: ReadonlyArray<Expression>): BoxedFunction {
     const result = this._withSameBinding(ops, true) as BoxedFunction;
@@ -13123,8 +13130,8 @@ export class BoxedFunction
           !views?.has(this._ops[1]) && this._evaluatesExponentExactly(options),
           views
         );
-      // The views over a source with an effect, as on the sync route.
-      const views = inStepContext(() => this._viewsOverImpureSource(def));
+      // The views over a call, as on the sync route.
+      const views = inStepContext(() => this._viewsOverHeldSource(def));
       let settledOps: ReadonlyArray<Expression> | undefined;
       let settled: BoxedFunction | undefined;
       if (views !== undefined) {
@@ -15495,10 +15502,10 @@ export function isSquareMatrixPower(
  * With `exactExponent`, the second operand is the exponent of a `Power` that is
  * evaluated exactly (`evaluatesExponentExactly()`).
  *
- * `views` are the operands that are lazy views over a source with an effect
- * (`_viewsOverImpureSource()`). Each one is evaluated at its turn, as a lift is,
- * and its value supplies the cells. It is evaluated as the source of a lazy
- * operator is (`heldSourceOptions()`), so that its elements stay exact.
+ * `views` are the operands that are lazy views over a source that is not a
+ * collection value yet (`_viewsOverHeldSource()`). Each one is evaluated at its
+ * turn, as a lift is, and its value supplies the cells. It is evaluated as the
+ * source of a lazy operator is (`heldSourceOptions()`), so that its elements stay exact.
  */
 function evaluateBroadcastLiftsOnce(
   ops: ReadonlyArray<Expression>,
@@ -15569,7 +15576,7 @@ function exceptViews(
   return (op) => !views.has(op) && suppliesCells(op);
 }
 
-/** The value `value` of the view `ops[i]` (`_viewsOverImpureSource()`), for the
+/** The value `value` of the view `ops[i]` (`_viewsOverHeldSource()`), for the
  * cells. The callback of a view runs when the cells are read. When an operand
  * after it, or the condition of a restriction, is evaluated before that and can
  * write a variable, the value is kept as an assignment keeps it, so that the
@@ -26842,73 +26849,38 @@ function isSelectedCollectionSource(x: Expression): boolean {
 }
 
 /**
- * Whether `x` is a lazy view whose finiteness is not decided because one of
- * its sources, at any depth of nested views, is not a collection value yet
- * (`isHeldEagerSource()`: a call of a user function, an element read). With
- * `g(t) = [t, 2t]`, `Rest(g(3))` has no count before `g(3)` is evaluated, so
- * a reducer that holds it (`Sum`, `Reduce`) found it not known to be finite
- * and stayed unevaluated, while `Take(g(3), 1)`, whose count is bounded by
- * its literal, was summed. The evaluation of such a view materializes it
- * over the value of its source, so the reducer reads that value instead.
- * (CE-97.1)
+ * Whether `x` is a lazy view with a source, at any depth of nested views, that
+ * is not a collection value yet (a call of a user function, an element read) and
+ * that the evaluation of `x` replaces with its value (`settlesHeldSource()`). An
+ * operator that holds such a view evaluates it
+ * once and reads the value: `Dedup(Rest(h()))` is evaluated over
+ * `Rest([3, 1, 2])`. A view that stays in the value of the operator with the
+ * call `h()` in it calls `h` again each time the value is printed or walked.
  *
- * A view over such a source that is not pure (`isTransitivelyPure()`) is
- * selected before its finiteness is read, whatever that finiteness is: the
- * read evaluates the source, and only the value of a pure source is kept
- * (`keptEagerSourceValue()`). Each later read of a facet of the view (its
- * finiteness, its count, its walk) evaluated the source again, so
- * `Sum(Map(f, Sort(Block(x := x + 1, [x, x]))))` ran the assignment four
- * times and summed values of `x` from different runs. (CE-1428)
+ * The evaluation of a view does not walk it: `Map(f, Cycle(h()))` is evaluated
+ * over `Cycle([3, 1, 2])`, which stays lazy.
  *
- * A view whose finiteness is decided (`Take(s, 1)`, bounded by its literal)
- * is selected only for a source that is not typed as a collection
- * (`untypedOnly`), at any depth. The walk of the view evaluates a source
- * typed as a collection (`g(3)`), but it cannot read the elements of a
- * source typed as a number whose value is a list: with `u` and `v`
- * parameters with no declared type, `u + v` is typed `number`, and
- * `Sum(Take(u + v, 1))` stayed unevaluated. (CE-2333) Nor can it read the
- * elements of an `If` that selects one of two collections whole
- * (`isSelectedCollectionSource()`): the `If` is not a collection, and the
- * walk of `Reverse(If(c, [3, 4], [1, 2]))` found no element, so its `Sum`
- * stayed unevaluated. Such a source is selected whatever the finiteness of
- * the view. (CE-2844) So is a literal with an element that can evaluate to a
- * `Sequence` (`isLiteralWithSequenceElement()`): the walk of the view reads
- * that element as one.
+ * The answer does not depend on the finiteness or the count of the view: a read
+ * of either evaluates the source.
  *
- * A view that pairs its sources by position (a `Map` with several sources, a
- * `Zip`) is selected too, whatever its finiteness, when only the evaluation
- * of a source tells whether it has positions (`positionsNeedEvaluation()`):
- * the evaluation of the view refuses a set or a dictionary with an
- * `incompatible-type` error, which is then the answer of the reducer, and the
- * walk of the view can only decline. (CE-4083)
+ * A view that evaluates an operand with an effect is selected too
+ * (`hasImpureHeldEagerSource()`: the bound `f()` of `Range(1, f())`), because
+ * each read of a facet of the view runs the effect again. So is a view that
+ * pairs its sources by position (a `Map` with several sources, a `Zip`) when
+ * only the evaluation of a source tells whether it has positions
+ * (`positionsNeedEvaluation()`): the evaluation of the view refuses a set or a
+ * dictionary with an `incompatible-type` error, which is then the answer of the
+ * reader, and the walk of the view can only decline.
+ *
+ * Reads types and the values of symbols, and evaluates nothing.
  */
-export function isViewOverHeldEagerSource(
-  x: Expression,
-  depth = 0,
-  untypedOnly = false,
-  numericMap = false
-): boolean {
-  if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
-  // The scans cover every depth, so the nested calls do not repeat them.
-  if (
-    depth === 0 &&
-    (hasImpureHeldEagerSource(x) || pairsSourceOfUnknownPositions(x, 0))
-  )
-    return true;
-  // Even a typed call of known length can have different floats under N.
-  // Let the map read the same floats through a view as through the call.
-  const narrow =
-    untypedOnly || (!numericMap && x.isFiniteCollection !== undefined);
-  return x.ops.some(
-    (op, index) =>
-      (isHeldSourceOfView(x, op, index) &&
-        !(
-          narrow &&
-          isTypedAsCollection(op) &&
-          !isSelectedCollectionSource(op) &&
-          !isLiteralWithSequenceElement(op)
-        )) ||
-      isViewOverHeldEagerSource(op, depth + 1, narrow, numericMap)
+export function isViewOverHeldEagerSource(x: Expression): boolean {
+  return (
+    isFunction(x) &&
+    x.isLazyCollection === true &&
+    (hasImpureHeldEagerSource(x) ||
+      pairsSourceOfUnknownPositions(x, 0) ||
+      settlesHeldSource(x))
   );
 }
 
@@ -27020,6 +26992,16 @@ function isHeldSourceOfView(
   );
 }
 
+/**
+ * Whether `x` is an `If` with an else branch that is not a collection before
+ * its evaluation, whatever its type: with `h` declared `() -> any`,
+ * `If(c, h(), [4, 5])` is not typed as a collection, so `isHeldEagerSource()`
+ * does not accept it. At a source slot, its value is the source.
+ */
+function isUnsettledSelection(x: Expression): boolean {
+  return isFunction(x, 'If') && x.nops === 3 && !x.isCollection;
+}
+
 /** Whether operand `index` of the lazy view `view`, `op`, is at a slot that
  * the view reads as a collection, see `isHeldSourceOfView()`. */
 function isSourceSlotOfView(
@@ -27085,21 +27067,6 @@ function hasImpureHeldEagerSource(
     if (isFunction(op) && op.isLazyCollection === true) return isImpureView(op);
     return evaluatesImpureOperand(x, op, index);
   });
-}
-
-/** Whether `x` is a lazy view over a source with an effect
- * (`hasImpureHeldEagerSource()`). The cached purity of `x` answers for most
- * operands. A selection is not one: the test whether it is a collection can read
- * the count of its branches. */
-function isViewOverImpureSource(x: Expression): boolean {
-  return (
-    isFunction(x) &&
-    x.operator !== 'If' &&
-    x.operator !== 'Which' &&
-    x.isPure !== true &&
-    x.isLazyCollection === true &&
-    hasImpureHeldEagerSource(x)
-  );
 }
 
 /**
@@ -27233,11 +27200,11 @@ type HeldEagerSource = {
  *   `Reduce`, `ArgMax`, `Dedup`, ...), the operands at a slot whose declared
  *   type is a collection type (`collectionSourceSlot()`);
  * - for a `Comprehension`, the collection of its first `Element` clause,
- *   when it does not mention the index of a clause. The collection of a
- *   later clause can mention the index of an earlier clause, which has no
- *   value here;
- * - at both places, a view that evaluates an operand that is not pure
- *   (`hasImpureHeldEagerSource()`);
+ *   when it does not mention the index of a clause (`heldClauseSource()`). The
+ *   collection of a later clause can mention the index of an earlier clause,
+ *   which has no value here;
+ * - at both places, a view over such a source
+ *   (`isViewOverHeldEagerSource()`);
  * - for a lazy broadcastable operator with numeric parameters (`Numerator`,
  *   `Denominator`), each operand at a numeric parameter whose type is a
  *   collection type. The value is then broadcast as a literal list is. An
@@ -27282,13 +27249,8 @@ function heldEagerSources(
   const ops = expr.ops;
   if (def.scoped !== false) {
     if (expr.operator !== 'Comprehension') return [];
-    const source = firstClauseSource(expr);
+    const source = heldClauseSource(expr);
     if (source === undefined) return [];
-    // A view with an operand that has an effect, `1..f()`, is evaluated once
-    // too: each question about it (its finiteness, its count) would otherwise
-    // call `f` again.
-    if (!isHeldEagerSource(source) && !hasImpureHeldEagerSource(expr))
-      return [];
     return [{ index: 1, source, expected: 'collection' }];
   }
   const sources: HeldEagerSource[] = [];
@@ -27325,14 +27287,7 @@ function heldEagerSources(
       const held =
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
-        isViewOverHeldEagerSource(
-          x,
-          0,
-          false,
-          options?.numericApproximation === true &&
-            expr.operator === 'Map' &&
-            expr.isPure
-        ) ||
+        isViewOverHeldEagerSource(x) ||
         // A `Map` with several sources refuses one whose value has no
         // positions: `Filter(h(1), p)` is evaluated to know it.
         (expr.operator === 'Map' &&
@@ -27394,6 +27349,31 @@ function firstClauseSource(
   )
     return undefined;
   return clause.op2;
+}
+
+/**
+ * The collection of the first clause of the `Comprehension` `expr`
+ * (`firstClauseSource()`) when the evaluation of `expr` replaces it with its
+ * value: it is not a collection value yet, or it is a view over such a source.
+ *
+ * `visited` is the set of a scan by `settlesHeldSource()` that is in progress,
+ * so that a view shared by several comprehensions is read once. The caller of
+ * that scan makes the tests of the whole view (`isViewOverHeldEagerSource()`).
+ */
+function heldClauseSource(
+  expr: Expression & FunctionInterface,
+  visited?: Set<Expression>
+): Expression | undefined {
+  const source = firstClauseSource(expr);
+  if (source === undefined) return undefined;
+  if (isHeldEagerSource(source) || isUnsettledSelection(source)) return source;
+  const isHeldView =
+    visited === undefined
+      ? isViewOverHeldEagerSource(source)
+      : isFunction(source) &&
+        source.isLazyCollection === true &&
+        settlesHeldSource(source, visited);
+  return isHeldView ? source : undefined;
 }
 
 /**
@@ -28098,7 +28078,7 @@ async function resolveHeldEagerSourcesAsync(
 /**
  * Whether `expr` is a lazy view evaluated for the display preview
  * (`isDisplayPreviewOf`) and it has a source that is not a collection value
- * yet (`hasUnsettledPreviewSource()`). The preview then prints the view as
+ * yet (`settlesHeldSource()`). The preview then prints the view as
  * written, and does not materialize it.
  *
  * The walk of such an operand evaluates it, and so do the facets of the view
@@ -28124,7 +28104,7 @@ function previewHoldsEagerOperand(
   options: Partial<EvaluateOptions> | undefined
 ): boolean {
   if (!isDisplayPreviewOf(expr, options)) return false;
-  return previewRunsEffect(expr) || hasUnsettledPreviewSource(expr);
+  return previewRunsEffect(expr) || settlesHeldSource(expr);
 }
 
 /**
@@ -28142,30 +28122,25 @@ function previewHoldsEagerOperand(
  *
  * A call that the evaluation keeps in its value must not count: the preview is
  * how that value prints, so the value would print as written.
- * - A lazy operator settles only its source slots: the initial value of a
- *   `Scan` stays in its value. It can also keep a view over a source typed as
- *   a collection (`DropWhile(Rest(g(3)), p)`), so only the other nested
- *   sources count there, which its evaluation always settles
- *   (`isViewOverHeldEagerSource()` with `untypedOnly`, which evaluates
- *   nothing).
+ * - A lazy operator settles only its source slots, and the views there
+ *   (`isViewOverHeldEagerSource()`): the initial value of a `Scan` stays in
+ *   its value.
  * - A `Comprehension` settles only the collection of its first clause
- *   (`firstClauseSource()`), and only when it is not a view. A call in a later
- *   clause or in the body stays in its value: with `g` a function that gives a
- *   list, `[g(i) for i in 1..2]` prints its elements.
+ *   (`heldClauseSource()`). A call in a later clause or in the body stays in
+ *   its value: with `g` a function that gives a list, `[g(i) for i in 1..2]`
+ *   prints its elements.
  *
  * `visited` holds the views already read, so that a view shared by several
  * operands is read once.
  */
-function hasUnsettledPreviewSource(
+function settlesHeldSource(
   view: Expression & FunctionInterface,
   visited: Set<Expression> = new Set()
 ): boolean {
   if (visited.has(view)) return false;
   visited.add(view);
-  if (view.operator === 'Comprehension') {
-    const source = firstClauseSource(view);
-    return source !== undefined && isHeldEagerSource(source);
-  }
+  if (view.operator === 'Comprehension')
+    return heldClauseSource(view, visited) !== undefined;
   const def = view.operatorDefinition;
   const isLazy = def?.lazy === true;
   // The evaluation of another lazy operator settles no source.
@@ -28175,6 +28150,7 @@ function hasUnsettledPreviewSource(
     // held source, but an operator that evaluates its operands settles it.
     if (
       isHeldEagerSource(x) ||
+      isUnsettledSelection(x) ||
       (!isLazy && isFunction(x, 'If') && x.nops === 3)
     )
       return (
@@ -28182,12 +28158,12 @@ function hasUnsettledPreviewSource(
         (!(isLazy && settles) && isTypedAsCollection(x))
       );
     if (!isFunction(x) || x.isLazyCollection !== true) return false;
-    if (!isLazy) return hasUnsettledPreviewSource(x, visited);
+    if (!isLazy) return settlesHeldSource(x, visited);
     return (
       settles &&
       def !== undefined &&
       collectionSourceSlot(def.signature.type, index) !== undefined &&
-      isViewOverHeldEagerSource(x, 0, true)
+      settlesHeldSource(x, visited)
     );
   });
 }
