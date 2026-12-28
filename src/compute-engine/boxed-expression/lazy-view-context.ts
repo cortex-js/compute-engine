@@ -21,7 +21,7 @@ import type {
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
 import { pointDefinition } from './binders.js';
-import { resultVariableNames, withSetBuilderNames } from './binding-sites.js';
+import { resultVariableNames } from './binding-sites.js';
 import {
   LAZY_VIEW_RECORDS as RECORDS,
   contextOfScope,
@@ -184,11 +184,8 @@ export function recordLazyViewContext(
  * whose value an activation holds replaced with that value, as the
  * arguments of a call are, or `e` when it has none. An operand that is
  * itself a lazy collection gets the same replacement. A name that the
- * scope of `e` binds (the index of a comprehension) is not an operand
- * value, and neither is a variable of a set-builder
- * (`withSetBuilderNames()`), in `e` or in the collections below it: in
- * `k ↦ Set(k, Condition(k > 0))` the variable `k` has the binding of the
- * parameter `k`. A value that has the name of an index around the operand is
+ * scope of `e` binds (the index of a comprehension, the variable of a
+ * set-builder) is not an operand value. A value that has the name of an index around the operand is
  * not put in place either: the index would capture it. With
  * `g(p) = [p for x in 1..3]`, the elements of `g(x^2)` are `x^2`, and the
  * index gets another name when the call ends (`bindingKeyedSubs()`,
@@ -199,26 +196,19 @@ export function recordLazyViewContext(
  */
 function withActivatedOperandValues(
   e: Expression,
-  bound?: ReadonlySet<string>,
   indexes: readonly string[] = []
 ): Expression {
   if (!isFunction(e) || !e.isLazyCollection) return e;
-  bound = withSetBuilderNames(e, bound);
   const own = e.localScope?.binderNames;
   if (own?.size) indexes = [...indexes, ...own];
   let changed = false;
   const ops = e.ops.map((op) => {
     if (isFunction(op)) {
-      const value = withActivatedOperandValues(op, bound, indexes);
+      const value = withActivatedOperandValues(op, indexes);
       if (value !== op) changed = true;
       return value;
     }
-    if (
-      !isSymbol(op) ||
-      bound?.has(op.symbol) === true ||
-      e.localScope?.bindings.has(op.symbol)
-    )
-      return op;
+    if (!isSymbol(op) || e.localScope?.bindings.has(op.symbol)) return op;
     const def = op.valueDefinition;
     if (def === undefined || def.isConstant || !isActivatedDefinition(def))
       return op;

@@ -11,6 +11,13 @@
   the variable of the set no longer replaces that variable: the result was
   `Set(6, Condition(Element(3, Interval(0, 5))))` (CE-5400).
 
+- **The variable of a set-builder no longer captures a name of an argument.**
+  With `function g(p) { Set(p * k, Element(k, Integers)) }`, `g(k)` was the set
+  of the squares, `Set(k * k, Element(k, Integers))`. The variable of the set is
+  now renamed, as the index of a sum is: `Set(k * k_1, Element(k_1, Integers))`.
+  An interval in a set-builder that gets a bound that is not a number reports the
+  type error (CE-5476).
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when

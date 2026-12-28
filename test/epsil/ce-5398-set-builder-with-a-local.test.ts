@@ -149,19 +149,165 @@ describe('a set-builder in the result of a call', () => {
     ]);
   });
 
-  // CE-5476: the variable of the set must be renamed. Until then the name of the
-  // local stays, because `k * k` and `f = x => x + k` would read another `k`.
+  // CE-5476: the variable of the set is renamed, as the index of a sum is.
   test('the variable of the set does not capture a name of a value', () => {
     expect(
       value(
         'function g(n) { let p = n; Set(p * k, Element(k, Integers)) }; g(k)'
       )
-    ).toEqual(['Set', ['Multiply', 'k', 'p'], ['Element', 'k', 'Integers']]);
+    ).toEqual([
+      'Set',
+      ['Multiply', 'k', 'k_1'],
+      ['Element', 'k_1', 'Integers'],
+    ]);
+    expect(
+      value('function g(p) { Set(p * k, Element(k, Integers)) }; g(k)')
+    ).toEqual([
+      'Set',
+      ['Multiply', 'k', 'k_1'],
+      ['Element', 'k_1', 'Integers'],
+    ]);
+    // A condition is held as written.
+    expect(value('function g(p) { Set(k, Condition(k > p)) }; g(k)')).toEqual([
+      'Set',
+      'k_1',
+      ['Condition', ['Greater', 'k_1', 'k']],
+    ]);
+    // The domain reads the name of the caller.
+    expect(
+      value(
+        'function g(p) { Set(p * k, Condition(Element(k, Interval(0, p)))) }; g(k)'
+      )
+    ).toEqual([
+      'Set',
+      ['Multiply', 'k', 'k_1'],
+      ['Condition', ['Element', 'k_1', ['Interval', 0, 'k']]],
+    ]);
+    // Control: a value with no such name keeps the variable.
+    expect(
+      value('function g(p) { Set(p * k, Element(k, Integers)) }; g(m)')
+    ).toEqual(['Set', ['Multiply', 'k', 'm'], ['Element', 'k', 'Integers']]);
     expect(
       value(
         'function g(n) { let f = x => x + n; Set(f(k), Element(k, Integers)) }; g(k)'
       )
-    ).toEqual(['Set', ['f', 'k'], ['Element', 'k', 'Integers']]);
+    ).toEqual([
+      'Set',
+      ['Apply', ['Function', ['Block', ['Add', 'k', 'x']], 'x'], 'k_1'],
+      ['Element', 'k_1', 'Integers'],
+    ]);
+  });
+});
+
+describe('the scope of a set-builder', () => {
+  test('a function in the body does not hide a local of the block', () => {
+    expect(
+      value(
+        'function g() { let k = 2; let r = Set((t => t + k), Element(k, 1..3)); k = 0; k }; g()'
+      )
+    ).toEqual(0);
+    expect(
+      value(
+        'function g(p, k) { Set((t => p * t + k), Element(k, 1..n)) }; g(k, 7)'
+      )
+    ).toEqual([
+      'Set',
+      ['Function', ['Block', ['Add', ['Multiply', 'k', 't'], 'k_1']], 't'],
+      ['Element', 'k_1', ['Range', 1, 'n', 1]],
+    ]);
+  });
+
+  test('a new name for the variable is not put in the domain', () => {
+    expect(
+      value('function g(p) { Set(p * k, Element(k, 1..k)) }; g(k)')
+    ).toEqual([
+      'Set',
+      ['Multiply', 'k', 'k_1'],
+      ['Element', 'k_1', ['Range', 1, 'k', 1]],
+    ]);
+    expect(
+      value(
+        'function g(p) { Set(p * k * j, Condition(Element(k, 1..3) && Element(j, 1..k))) }; g(k)'
+      )
+    ).toEqual([
+      'Set',
+      ['Multiply', 'j', 'k', 'k_1'],
+      [
+        'Condition',
+        [
+          'And',
+          ['Element', 'k_1', ['Range', 1, 3, 1]],
+          ['Element', 'j', ['Range', 1, 'k', 1]],
+        ],
+      ],
+    ]);
+  });
+
+  test('a local declared after the set with the name of its variable', () => {
+    expect(
+      value(
+        'let s = Set(2 * k, Condition(Element(k, 1..4))); let k = 9; (s, k)'
+      )
+    ).toEqual(['Tuple', ['Set', 2, 4, 6, 8], 9]);
+  });
+
+  test('a set held as written by a lazy operator', () => {
+    const held = (set: unknown) => {
+      const ce = new ComputeEngine();
+      ce.declare('Deferred', { signature: '(any) -> any', lazy: true });
+      return ce
+        .expr([['Function', ['Deferred', set], 'p'], 'k'] as any)
+        .evaluate().json;
+    };
+    const domain = (v: string) => ['Element', v, ['Range', 1, 'k']];
+    expect(held(['Set', ['Multiply', 'p', 'k'], domain('k')])).toEqual([
+      'Deferred',
+      ['Set', ['Multiply', 'k', 'k_1'], domain('k_1')],
+    ]);
+    expect(
+      held([
+        'Set',
+        'k',
+        ['Condition', ['And', domain('k'), ['Less', 'k', 'p']]],
+      ])
+    ).toEqual([
+      'Deferred',
+      [
+        'Set',
+        'k_1',
+        ['Condition', ['And', domain('k_1'), ['Less', 'k_1', 'k']]],
+      ],
+    ]);
+  });
+
+  test('a body that loses the variable makes a literal set', () => {
+    expect(value('let k = 2; Set(1^k, Element(k, 1..3))')).toEqual([
+      'Set',
+      1,
+      'True',
+    ]);
+  });
+
+  test('a condition with a missing operand is an error', () => {
+    expect(value('Set(k, Condition())')).toEqual([
+      'Set',
+      'k',
+      ['Condition', ['Error', "'missing'"]],
+    ]);
+  });
+
+  test('a set of an equation and a domain in parentheses is solved', () => {
+    expect(value('Solve(Set(x^2 == 4, Element((x), 1..5)), x)')).toEqual([
+      'List',
+      2,
+    ]);
+  });
+
+  test('an invalid set of equations is printed as it is written', () => {
+    const result = value(
+      'Solve(Set(x^2 + "a" == 3, Element(x, 1..5)), x)'
+    ) as unknown[][];
+    expect(result[1][0]).toEqual('Set');
   });
 });
 
@@ -173,6 +319,15 @@ describe('a set-builder in an undecided `if`', () => {
     expect(
       value(inIf('k', 'Set(2 * k, Condition(Element(k, Interval(0, 5))))'), 1)
     ).toEqual(['Set', 0, 2, 4, 6, 8, 10]);
+  });
+
+  test('the variable of the set does not capture a name of the argument', () => {
+    expect(
+      value(
+        'function g(p) { if u > 0 { Set(p * k, Condition(Element(k, Interval(0, 2)))) } else { 0 } }; g(k)',
+        1
+      )
+    ).toEqual(['Set', 0, 'k', ['Multiply', 2, 'k']]);
   });
 
   test('the domain reads the local', () => {

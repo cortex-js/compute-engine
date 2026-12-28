@@ -1168,11 +1168,14 @@ lambda parameters, comprehensions, and `HoldValues` all shield their variable
 by the rule below.
 
 A set-builder (`Set(i^2, Element(i, S))`, `Set(i^2, Condition(…))`) is not a
-binder of this kind: `setBuilderVariables()` (`binding-sites.ts`) finds its
-variables, which are names of the enclosing scope. When that scope reads the
-name as a constant that boxing replaces by its value (`i`, `e`), the node gets a
-scope that declares the variable (`constantNamedSetBuilder()`,
-`library/collections.ts`). The domain is read outside that scope.
+binder with these roles: `setBuilderVariables()` (`binding-sites.ts`) finds its
+variables. The canonical node has a scope that declares them
+(`scopedSetBuilder()`, `library/collections.ts`), so a variable is renamed when a
+value would be captured: with `g(p) = Set(p * k, Element(k, Integers))`, `g(k)`
+is `Set(k * k_1, Element(k_1, Integers))`. The domain of a membership is read
+outside that scope. A `Condition` is held as written, so its names are found by
+their spelling. In the first operand of `Solve`, a set of an equation and a
+domain (`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing.
 
 The walks that replace the parameters and the locals of a call by their values
 at its end read the variables of a set-builder in one function,

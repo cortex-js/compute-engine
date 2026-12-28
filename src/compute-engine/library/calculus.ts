@@ -3095,7 +3095,7 @@ function openNumericalOperands(
     },
     openLiteral,
     binds,
-    { setBuilders: true, capture: true }
+    { capture: true }
   );
   if (placeholders.size === 0 && writtenLiterals.size === 0) return undefined;
 
@@ -3159,7 +3159,7 @@ function openNumericalOperands(
       },
       undefined,
       undefined,
-      { setBuilders: true, capture: true }
+      { capture: true }
     );
   return {
     opened,

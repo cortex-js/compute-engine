@@ -1231,7 +1231,7 @@ export function rewriteOperandWithOwnScope(
       op,
       builder.domains.filter((p) => p[0] === i).map((p) => p.slice(1)),
       withNames(builder.names),
-      inner,
+      outer,
       rewrite
     );
   const own = ownIndexClauseAt(expr, i, binders);
@@ -1343,16 +1343,7 @@ export function rewriteWithBinders(
     node: Expression,
     names: readonly string[]
   ) => readonly string[],
-  // When true, the variables of a set-builder (`setBuilderVariables()`,
-  // `binding-sites.ts`) shadow the walk into both operands of the `Set`,
-  // except the domains of its memberships, which read the enclosing scope:
-  // in `Set(2k, Element(k, Range(1, k)))`, the `k` of the body is the
-  // variable, and the `k` of the upper bound is the enclosing `k`. A `Set`
-  // has no scope, so its canonical variable has the binding of the
-  // enclosing `k`, and the walks that re-point the occurrences of a binding
-  // (`rebindParameters`) must still reach it: those walks leave this false.
   options?: {
-    setBuilders?: boolean;
     // Closing a value over a frame substitutes only active reads in
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
@@ -1497,10 +1488,7 @@ export function rewriteWithBinders(
         bindsNames,
         options
       );
-    const builder =
-      options?.setBuilders && !skipRootBinds
-        ? librarySetBuilder(expr)
-        : undefined;
+    const builder = skipRootBinds ? undefined : librarySetBuilder(expr);
     const ops = expr.ops;
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(expr, i, op)) return op;

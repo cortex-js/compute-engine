@@ -29764,7 +29764,7 @@ function canonicalSet(
     return engine._fn('SetFrom', [engine.function('Join', segments)]);
   }
 
-  const builder = constantNamedSetBuilder(engine, ops, ctx.scope);
+  const builder = scopedSetBuilder(engine, ops, ctx.scope);
   if (builder !== undefined) return builder;
 
   // Since the `Set` operator is `lazy`, the canonical handler receives raw
@@ -29828,23 +29828,21 @@ function withoutWrittenParentheses(x: Expression): Expression {
 }
 
 /**
- * The canonical form of the set-builder with the operands `ops` when one of its
- * variables has a name that boxing replaces by the value of a constant
- * (`isReplacedByValue()`): the `i` of `{i^2 | i ∈ {1, 2, 3}}`. `undefined` for
- * any other set.
+ * The canonical form of the set-builder with the operands `ops`, or `undefined`
+ * for any other set.
  *
- * A set-builder has no scope: its variable is a name of the enclosing scope,
- * which the enumeration replaces by each value of the domain. The enclosing
- * scope reads `i` as the imaginary unit, so this set-builder gets a scope that
- * declares the variable. Its body and its condition are canonicalized there.
- * The domain of a membership is canonicalized in the enclosing scope, where it
- * is evaluated: the last `i` of `{i^2 | i ∈ {1, i}}` is the imaginary unit.
+ * A set-builder has a scope that declares its variables, as a `Sum` has for its
+ * index: a value that holds the name of the caller with the same spelling does
+ * not read the variable, which is renamed. The body is canonicalized in that
+ * scope. The domain of a membership is canonicalized in the enclosing scope,
+ * where it is evaluated: with an `i` that is the imaginary unit there, so is the
+ * last `i` of `{i^2 | i ∈ {1, i}}`.
  *
  * `scope` is the scope of the node when a canonical set-builder is rebuilt. It
  * is used again when it declares the variables, and a new one is made after the
  * variable was renamed.
  */
-function constantNamedSetBuilder(
+function scopedSetBuilder(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   scope: Scope | undefined
@@ -29868,9 +29866,7 @@ function constantNamedSetBuilder(
   const builder = setBuilderVariables(
     ce.function('Set', [body, spec], { form: 'raw' })
   );
-  const names = builder?.names.filter(
-    (name) => scope?.bindings.has(name) || isReplacedByValue(ce, name)
-  );
+  const names = builder?.names;
   if (builder === undefined || names === undefined || names.length === 0)
     return undefined;
 
@@ -29882,6 +29878,7 @@ function constantNamedSetBuilder(
           parent: ce.context.lexicalScope,
           bindings: new Map(),
           noAutoDeclare: true,
+          binderNames: new Set(names),
         };
   const variables = new Map<string, Expression>();
   for (const name of names) {
@@ -29913,17 +29910,30 @@ function constantNamedSetBuilder(
       variables
     );
   };
-  // A `Condition` holds its operand as written, but here each part of its
-  // conjunction is made canonical, so that it reads the variable of this scope.
-  // The conjunction itself is kept, because the enumeration looks for the
-  // membership among its parts.
-  const bindHeld = (x: Expression, domains: number[][]): Expression =>
-    isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')
-      ? ce._fn(
-          x.operator,
-          x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)))
-        )
-      : bind(x, domains);
+  // A `Condition` holds its operand as written, except the domains of its
+  // memberships, which are read outside this scope. With a variable that has the
+  // name of a constant, each part of the conjunction is made canonical, so that
+  // it reads the variable. The conjunction itself is kept, because the
+  // enumeration looks for the membership among its parts.
+  const isConstantName = names.some((name) => isReplacedByValue(ce, name));
+  const bindHeld = (x: Expression, domains: number[][]): Expression => {
+    if (isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')) {
+      const ops = x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)));
+      // A `Condition` checks the number of its operands.
+      return x.operator === 'Condition'
+        ? ce.function('Condition', ops)
+        : ce._fn('And', ops);
+    }
+    if (isConstantName) return bind(x, domains);
+    if (!isFunction(x) || domains.length === 0) return x;
+    return ce.function(
+      x.operator,
+      x.ops.map((op, i) =>
+        domainsBelow(domains, i).length > 0 ? op.canonical : op
+      ),
+      { form: 'raw' }
+    );
+  };
 
   const parts = [
     bind(body, domainsBelow(builder.domains, 0)),
@@ -29931,6 +29941,9 @@ function constantNamedSetBuilder(
       ? bindHeld(spec, domainsBelow(builder.domains, 1))
       : bind(spec, domainsBelow(builder.domains, 1)),
   ];
+  // With a body that no longer has the variable (`1^k` is `1`), the operands
+  // are those of a literal set, which binds nothing.
+  if (parseSetComprehension(parts) === null) return undefined;
   return ce._fn('Set', parts, { scope: own });
 }
 

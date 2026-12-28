@@ -5772,21 +5772,6 @@ export function snapshotRunVariables(
   // The names that are shadowed at the node of the walk only because held code
   // writes them before it. They capture no name of a value.
   let writtenAbove: ReadonlySet<string> = NO_NAMES;
-  // The variables of the set-builders around the node of the walk. A `Set` has no
-  // scope, so its variable is not renamed when a value holds its name.
-  let setVariables: ReadonlySet<string> = NO_NAMES;
-  // Whether `held`, put where the names `shadowed` are shadowed, has a name that
-  // a set-builder would capture: the variable that holds it keeps its name.
-  const isCapturedBySet = (
-    held: Expression,
-    shadowed: ReadonlySet<string> | undefined
-  ): boolean => {
-    if (setVariables.size === 0) return false;
-    const free = freeNamesOf(held);
-    return [...setVariables].some(
-      (name) => shadowed?.has(name) === true && free.has(name)
-    );
-  };
   const stateAt = (e: Expression): CalculusState => {
     if (inHeldCopy) return 'held';
     let written = e;
@@ -5849,9 +5834,8 @@ export function snapshotRunVariables(
       // A name of a rule with no value now (a function, a symbol) is bound here,
       // not where the rule is applied.
       if (isRule && result === e && !e.isCanonical) return e.canonical;
-      if (result === e) return e;
-      if (isCapturedBySet(result, shadowed)) return e;
-      if (e.isCanonical || shadowed === undefined) return result;
+      if (result === e || e.isCanonical || shadowed === undefined)
+        return result;
       // A binder with no scope that could not be renamed would capture a name
       // of the value: the name stays.
       for (const name of freeNamesOf(result))
@@ -5988,7 +5972,7 @@ export function snapshotRunVariables(
     const scopeAround = unboundScope;
     const variablesAround = formulaVariables;
     const writtenAround = writtenAbove;
-    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${inCode ? '1' : '0'}${scopeKey()}\u001e${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(setVariables)}\u001e${keyOf(shadowed)}`;
+    const key = `${inherited ? '1' : '0'}${inHeldCopy ? '1' : '0'}${inCode ? '1' : '0'}${scopeKey()}\u001e${keyOf(variablesAround)}\u001e${keyOf(writtenAbove)}\u001e${keyOf(shadowed)}`;
     const hit = memo.get(e)?.get(key);
     if (hit !== undefined) return hit;
     const isCalculus =
@@ -6167,9 +6151,6 @@ export function snapshotRunVariables(
     const shadowedIn = (i: number) =>
       shadowedInOperand(e, i, binds, binders, shadowed);
     const builder = librarySetBuilder(e);
-    const setVariablesAround = setVariables;
-    if (builder !== undefined)
-      setVariables = new Set([...setVariables, ...builder.names]);
     const ops = e.ops;
     // Explicitly held code can still run later. An ordered operand sees
     // writes in earlier operands, a loop can see a previous iteration,
@@ -6243,11 +6224,7 @@ export function snapshotRunVariables(
     // With `only`, the head must be bound to the local itself: a call of a
     // function of an enclosing scope that a local declared later shadows
     // (`Deferred(h(b))` before `Declare(h, …)`) keeps its head.
-    const calledValue = shadowed?.has(e.operator) ? undefined : headValue(e);
-    const head =
-      calledValue !== undefined && isCapturedBySet(calledValue, shadowed)
-        ? undefined
-        : calledValue;
+    const head = shadowed?.has(e.operator) ? undefined : headValue(e);
     const isNumericalCalculus =
       NUMERICAL_CALCULUS.has(e.operator) && isLibraryOperator(e, e.operator);
     const isCall =
@@ -6375,7 +6352,6 @@ export function snapshotRunVariables(
       );
     });
     inCall = inherited;
-    setVariables = setVariablesAround;
     formulaVariables = variablesAround;
     writtenAbove = writtenAround;
     unboundScope = scopeAround;
@@ -8630,11 +8606,8 @@ function latexOfWrittenArguments(
  * error.
  *
  * The variables of a set-builder (`setBuilderVariables()`) shadow the walk
- * too, except in the domains of its memberships, which read the parameter
- * (the option `setBuilders` of `rewriteWithBinders`). A `Set` has no scope,
- * so its canonical variable `k` has the binding of a parameter `k`: without
- * the option, `k ↦ Set(k, Condition(k > 0))` applied to `5` gave
- * `Set(5, Condition(5 > 0))`.
+ * too, except in the domains of its memberships, which read the parameter:
+ * `k ↦ Set(k, Condition(k > 0))` applied to `5` keeps its `k`.
  *
  * The substitution is capture-avoiding: a binder that binds a name free in a
  * value, and that holds an occurrence to replace, has that name renamed to a
@@ -8893,7 +8866,6 @@ function bindingKeyedSubs(
     visitBinder,
     binds,
     {
-      setBuilders: true,
       capture: true,
       copied: keepWrittenFormulas(
         substituted.map(([, name]) => name),
@@ -12174,7 +12146,7 @@ function withParametersOfBindCalls(
       for (const name of names) known.add(name);
       around.set(e, known);
     });
-  const options = { setBuilders: true, capture: true };
+  const options = { capture: true };
   return rewriteWithBinders(
     expr,
     (sym) => sym,
@@ -12226,9 +12198,7 @@ function withParametersOfBindCalls(
           return undefined;
         },
         undefined,
-        binds,
-        // The formula of a calculus operator below `node` is not an active read.
-        { setBuilders: true }
+        binds
       );
       if (read.size === 0 || keepsWritten || readsUnbound(node, read))
         return undefined;
@@ -12801,21 +12771,25 @@ function renameBoundVariables(
       return literal;
     }
     const binders = declaredBinders(holder, 'post');
+    const builder = librarySetBuilder(holder);
     return ce.function(
       holder.operator,
       holder.ops.map((op, i) => {
         const here = boundVariableNamesInOperand(holder, i, binders);
-        // The bounds of a `Limits` clause and the collection of an
-        // `Element` clause read the binding outside the binder, not the
-        // index of the clause: `mapOwnIndexClause` takes the index out of
-        // the names in scope there.
-        const own = ownIndexClauseAt(holder, i, binders);
-        if (own !== undefined)
-          return mapOwnIndexClause(op, own, undefined, new Set(here), (o, s) =>
-            reroot(rename(o, (name) => s?.has(name) === true))
-          );
-        return reroot(
-          rename(op, (name) => here.includes(name) || locals.has(name))
+        // The bounds of a `Limits` clause, the collection of an `Element`
+        // clause and the domain of a set-builder read the binding outside
+        // the binder.
+        return (
+          rewriteOperandWithOwnScope(
+            holder,
+            i,
+            op,
+            { binders, builder },
+            undefined,
+            new Set(here),
+            (o, s) => reroot(rename(o, (name) => s?.has(name) === true))
+          ) ??
+          reroot(rename(op, (name) => here.includes(name) || locals.has(name)))
         );
       }),
       {
@@ -12847,7 +12821,8 @@ function renameBoundVariables(
  *   variable of a `Series` and the variable of an indefinite integral,
  *   which the value of the node is a function of (`pointVariableNames()`).
  *   Such a variable is free: an occurrence of it denotes the name of the
- *   enclosing scope, and it is never renamed.
+ *   enclosing scope, and it is never renamed;
+ * - for a set-builder, its variables (`setBuilderVariables()`).
  *
  * A `Function` literal that is not canonical binds its parameters, which
  * `boundVariableNames` reads from its syntax already.
@@ -12856,7 +12831,7 @@ function heldBoundNames(node: Expression): readonly string[] {
   if (!isFunction(node)) return [];
   if (node.operator === 'Block') return [...heldBlockTargets(node, 'Declare')];
   const binders = declaredBinders(node, 'pre');
-  if (binders === undefined) return [];
+  if (binders === undefined) return librarySetBuilder(node)?.names ?? [];
   const free = pointVariableNames(node);
   return [...binders.visibleFrom.keys()].filter(
     (name) => free?.has(name) !== true
@@ -12993,7 +12968,18 @@ function renameHeldBinder(
     );
   const isBlock = node.operator === 'Block';
   const binders = isBlock ? undefined : declaredBinders(node, 'pre');
+  const builder = librarySetBuilder(node);
   const ops = node.ops.map((op, i) => {
+    if (builder !== undefined)
+      return rewriteOperandWithOwnScope(
+        node,
+        i,
+        op,
+        { binders, builder },
+        undefined,
+        undefined,
+        rename
+      )!;
     const here = new Set(
       [...fresh.keys()].filter(
         (name) => isBlock || binderBoundAt(binders, name, i)
@@ -15193,7 +15179,7 @@ function inlineFrameLocals(
         closed
       ),
     undefined,
-    { setBuilders: true, capture: true }
+    { capture: true }
   );
 }
 
@@ -15532,7 +15518,8 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
       for (const arg of reads) visit(arg, enclosing);
       return;
     }
-    // A set-builder has no scope: its variables are names of its syntax.
+    // A set-builder that is not canonical has no scope: its variables are names
+    // of its syntax.
     const declared = [
       ...(e.localScope?.bindings.keys() ?? []),
       ...(setBuilderVariables(e)?.names ?? []),
