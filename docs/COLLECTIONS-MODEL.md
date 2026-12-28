@@ -333,11 +333,8 @@ its value is used at the next elements while no write happens between two
 elements: in `Map(j ↦ At(Abs(C), j), Range(1, n))`, `Abs(C)` is evaluated once
 per walk, not `n` times. A value is kept when it is a collection, or when
 the sub-expression reads a collection (`Min(d)` for a list `d`): both cost a
-time that grows with the length of the collection. A kept value that is
-evaluated in the walk is evaluated once, and that result is kept too: a
-branch condition evaluates the values of the operands of its relation again
-(`Which(k = Min(d), …)`). A read by position (`at()`) is not a walk and
-evaluates the sub-expression each time.
+time that grows with the length of the collection. A read by position (`at()`) is
+not a walk and evaluates the sub-expression each time.
 The implementation is `boxed-expression/walk-invariant-values.ts`.
 
 The argument of a function of the host is another place where a finite view

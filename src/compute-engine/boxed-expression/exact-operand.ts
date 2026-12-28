@@ -11,12 +11,9 @@
  * 2. the operand has no effect, also through the values that its symbols
  *    hold (`isTransitivelyPure()`): the effect would run twice;
  * 3. no later operand has an effect that can change a variable that the
- *    operand reads (`readsSameAgain()`);
- * 4. a parameter of a user function, which holds the approximated argument,
- *    is replaced by the argument that the call recorded
- *    (`exact-argument-source.ts`).
+ *    operand reads (`readsSameAgain()`).
  *
- * The functions of this module test the four conditions. The caller decides
+ * The functions of this module test the three conditions. The caller decides
  * when to read (an exact evaluation can cost much more than a numeric one),
  * which values it accepts, and what it does when there is no exact value.
  */
@@ -27,8 +24,6 @@ import {
   exactRealValueOf,
   exactSourceOf,
   isExactRealLiteral,
-  rereadSourceOf,
-  rereadValueOf,
 } from './constraint-subject.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import { exactSizeWithin } from './exact-size.js';
@@ -93,13 +88,11 @@ export function exactOperandSource(
 ): Expression | undefined {
   if (!isFunction(expression) || expression.nops !== count) return undefined;
   if (!readsSameAgain(expression.ops, i)) return undefined;
-  return rereadSourceOf(expression.ops[i]);
+  return exactSourceOf(expression.ops[i]);
 }
 
 /** The exact value of the operand `i` of `expression`, a call with `count`
- * evaluated operands; `undefined` when it cannot be evaluated again. The exact
- * value of an argument is computed once in a call of a user function
- * (`rereadValueOf()`), so a loop in its body does not compute it again. */
+ * evaluated operands; `undefined` when it cannot be evaluated again. */
 export function exactOperandUnderN(
   expression: Expression | undefined,
   count: number,
@@ -107,7 +100,7 @@ export function exactOperandUnderN(
 ): Expression | undefined {
   if (!isFunction(expression) || expression.nops !== count) return undefined;
   if (!readsSameAgain(expression.ops, i)) return undefined;
-  return rereadValueOf(expression.ops[i]);
+  return exactSourceOf(expression.ops[i])?.evaluate();
 }
 
 /** The exact value of `written[i]` when it is an exact real number

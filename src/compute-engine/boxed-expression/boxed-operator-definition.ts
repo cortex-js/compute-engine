@@ -89,7 +89,6 @@ import {
   applicable,
   capturedValueMismatchNow,
   exactArgumentSources,
-  recordsWrittenArguments,
   isUndecidedLiteralApplication,
   declarationTypedFunctionLiteral,
   withCallerCapturedCheck,
@@ -3165,10 +3164,9 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // is `Error("unexpected-argument", "3")` with the frame `(h, 3)`.
       const arityFrame = { operator: this.name, firstArgumentIndex: 1 };
       // Under `.N()`, the written operands (`options.expression`, the node
-      // being evaluated; `xs` holds their approximations) are recorded
-      // behind the activations (`exactArgumentSources`), so that a jump in
-      // the body reads the exact value of its operand where the float is
-      // near the jump: `f((25! − 1)/24!).N()` for `f(x) := Floor(x)` was
+      // being evaluated; `xs` holds their approximations) are the exact
+      // sources of the call (`exactArgumentSources`), so that a jump in
+      // the body reads the exact value of its operand: `f((25! − 1)/24!).N()` for `f(x) := Floor(x)` was
       // 25 where `Floor((25! − 1)/24!).N()` is 24. A literal held as a
       // VALUE takes the same rule in `applyFunctionLiteralWith`
       // (`boxed-function.ts`). A lazy definition holds its operands.
@@ -3179,7 +3177,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         options.expression !== undefined &&
         isFunction(options.expression) &&
         options.expression.nops === xs.length &&
-        recordsWrittenArguments(this.engine, options.numericApproximation)
+        options.numericApproximation === true
           ? exactArgumentSources(this.engine, options.expression.ops)
           : undefined;
       // The signature that the engine derived from the literal when the

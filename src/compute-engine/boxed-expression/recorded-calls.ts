@@ -38,17 +38,3 @@ export function isRecordedCall(op: Expression): boolean {
 export function replacesVariables(op: Expression): boolean {
   return recordedCalls.get(op) === true;
 }
-
-const recordedArguments = new WeakSet<Expression>();
-
-/** Record that `op`, a node that only the record of the operands holds, has the
- * recorded argument of a call in the place of a parameter that is bound to the
- * float of this argument. */
-export function markRecordedArgument(op: Expression): void {
-  recordedArguments.add(op);
-}
-
-/** True for an operand that `markRecordedArgument()` recorded. */
-export function hasRecordedArgument(op: Expression): boolean {
-  return recordedArguments.has(op);
-}

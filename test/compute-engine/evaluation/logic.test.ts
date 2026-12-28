@@ -1681,6 +1681,34 @@ describe('And/Or are SHORT-CIRCUIT forms (fixed 2026-08-15)', () => {
       }
     );
 
+    it.each([
+      ['Nand', 'And', ['False', 'True']],
+      ['Nor', 'Or', ['True', 'False']],
+    ])('%s does not read a user function %s', (name, connective, ops) => {
+      const ce = new ComputeEngine();
+      ce.pushScope();
+      ce.declare(connective, '(boolean, boolean) -> boolean');
+      const last = name === 'Nand' ? 'True' : 'False';
+      const value = ce.expr([name, [connective, ...ops], last]).evaluate();
+      expect(value.json).toEqual(['Not', [connective, ...ops]]);
+    });
+
+    it('the error of a nested condition has the frame of each operator', async () => {
+      expect(
+        await both(['Which', 'False', 1, ['Not', ['g', 5]], 2, 'True', 3])
+      ).toEqual(five(['Not', 1], ['Which', 3]));
+      expect(await both(['If', ['And', 'p', ['Not', ['g', 5]]], 1, 2])).toEqual(
+        five(['Not', 1], ['And', 2], ['If', 1])
+      );
+    });
+
+    it('an undecided condition keeps only the operands that are not decided', () => {
+      const value = newEngine()
+        .expr(['If', ['And', ['Less', 1, 2], 'p'], 1, 2])
+        .evaluate();
+      expect(value.json).toEqual(['If', 'p', 1, 2]);
+    });
+
     it('an operand that decides wins, before or after the failed operand', async () => {
       for (const [expr, expected] of [
         [['And', ['g', 5], 'False'], 'False'],

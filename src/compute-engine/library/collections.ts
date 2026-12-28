@@ -251,7 +251,6 @@ import {
   isApplicableDef,
   lookupApplicable,
   exactArgumentSources,
-  recordsWrittenArguments,
   type ApplyOptions,
 } from '../function-utils.js';
 // Dynamic import for compile to avoid circular dependency
@@ -3312,7 +3311,7 @@ const ACCUMULATOR_SUPPLY: CallbackSupply = {
 };
 
 /** `Sort`/`Ordering` use the callback's arity as a MODE SELECTOR: a unary
- * sort key, or a binary comparator (see `sortedIndices`). Either fits; only a
+ * sort key, or a binary comparator (see `sortedIndicesWalk`). Either fits; only a
  * callback matching neither is an error. */
 const SORT_SUPPLY: ReadonlyArray<CallbackSupply> = [
   { count: 1, describes: 'a sort key for one element' },
@@ -5014,7 +5013,7 @@ function zipElement(
  * `Too many arguments …` out of the collection handlers, escaping to the host
  * on every route (`.at()`, `each()`, `Take`, materialization). A
  * statically-unknown arity keeps the two-argument form, so nothing existing
- * changes meaning — the same convention `sortedIndices` uses to tell a
+ * changes meaning — the same convention `sortedIndicesWalk` uses to tell a
  * `Sort` key from a `Sort` comparator.
  *
  * `Iterate` holds a symbol that names its function (CE-1461), so `fn` can be
@@ -29554,55 +29553,6 @@ export function rangeLast(
   return lower + step * (count - 1);
 }
 
-/**
- * An index range is of the form:
- * - an index, as an integer
- * - a tuple of the form [from, to]
- * - a tuple of the form [from, to, step]. `step` must be a positive number.
- *   If invalid, or absent, 1 is assumed.
- * - a ["List"] of indexes
- *
- * Negative indexes indicate position relative to the last element: -1 is
- * the last element, -2 the one before that, etc...
- *
- */
-function _indexRangeArg(
-  op: Expression | undefined,
-  l: number
-): [lower: number, upper: number, step: number] {
-  if (!op) return [0, 0, 0];
-  let n = op.re;
-
-  if (isFinite(n)) {
-    n = Math.round(n);
-    if (n < 0) {
-      if (l === undefined) return [0, 0, 0];
-      n = l + n + 1;
-    }
-    return [n, n, 1];
-  }
-
-  // We may have a Tuple...
-  const h = op.operator;
-  if (!h || typeof h !== 'string' || !/^(Single|Pair|Triple|Tuple|)$/.test(h))
-    return [0, 0, 0];
-  // A symbolic tuple entry has no concrete numeric value: invalid as an
-  // index range (range() no longer coerces it to 1).
-  if (hasSymbolicRangeBounds(op)) return [0, 0, 0];
-  let [lower, upper, step] = range(op);
-
-  if ((lower < 0 || upper < 0) && l === undefined) return [0, 0, 0];
-
-  if (lower < 0) lower = l! + lower + 1;
-  if (upper < 0) upper = l! + upper + 1;
-
-  step = Math.abs(Math.round(step));
-  if (step === 0) return [0, 0, 0];
-  if (lower > upper) step = -step;
-
-  return [lower, upper, step];
-}
-
 function canonicalList(
   ops: ReadonlyArray<Expression>,
   { engine: ce }: { engine: ComputeEngine; scope: Scope | undefined }
@@ -34040,10 +33990,6 @@ function defaultCollectionEq(a: Expression, b: Expression) {
   return undefined;
 }
 
-export function fromRange(start: number, end: number): number[] {
-  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
-}
-
 /** The largest length of a JavaScript array. */
 const MAX_ARRAY_LENGTH = 2 ** 32 - 1;
 
@@ -34126,18 +34072,9 @@ function* sortSource(
   return [unread ? undefined : xs, undefined];
 }
 
-export function sortedIndices(
-  expr: Expression,
-  fn: Expression | undefined = undefined
-): number[] | undefined {
-  // On the synchronous route nothing is yielded (see `applyCallback`), so
-  // the walk runs to its end in one step.
-  const indices = runUnyielding(sortedIndicesWalk(expr, fn, undefined));
-  return Array.isArray(indices) ? indices : undefined;
-}
-
 /**
- * The walk of `sortedIndices`, shared by the synchronous and asynchronous
+ * The 1-based positions of the elements of `expr` in order, or `undefined` when
+ * the order cannot be decided. The walk is shared by the synchronous and asynchronous
  * handlers of `Sort` and `Ordering`, which differ only in how the key
  * function or the comparator is applied (`route`, see `CallbackRoute`).
  *
@@ -35476,7 +35413,7 @@ function* orderingWalk(
   const failed = failedCell ?? firstFailedElementError(source);
   if (failed !== undefined && failed !== 'incomplete') return failed;
   const indices = yield* sortedIndicesWalk(source, fn, route);
-  // `sortedIndices` returns `undefined` when the order cannot be decided —
+  // `sortedIndicesWalk` returns `undefined` when the order cannot be decided —
   // a key that cannot be computed, or a pair of keys that compare neither
   // equal nor less in either direction (a symbolic key; a NaN key sorts
   // last, see `nanLastOrder`; a list key has no order and gives an error,
@@ -35623,20 +35560,14 @@ function findReadType(expression: Expression | undefined): Type | undefined {
   return collectionElementType(expression.op1.type.type);
 }
 
-/** What the callback of an eager search reads in place of an approximated
- * element: the exact value of the element, or, when only the expression is
- * known, the written element that the call records. */
-type WrittenElement = { value: Expression } | { source: Expression };
-
-/** The written elements behind the approximated elements of a walked
- * collection: see `writtenElements()`. `next` gives the one behind the
- * approximated element `x`. It is called once for each element, in order, and
- * is not defined when no written element is known. */
+/** The exact values of the approximated elements of a walked collection: see
+ * `writtenElements()`. `next` gives the one of the approximated element `x`. It is called once for each element, in order, and
+ * is not defined when no exact value is known. */
 type WrittenElements =
-  { next?: (x: Expression) => WrittenElement | undefined } | undefined;
+  { next?: (x: Expression) => Expression | undefined } | undefined;
 
 /**
- * Under `.N()`, the written elements behind the approximated elements of `xs`,
+ * Under `.N()`, the exact values of the approximated elements of `xs`,
  * the first operand of `expression`, a call with `count` evaluated operands
  * that applies the callback `fn` to each element.
  *
@@ -35652,9 +35583,8 @@ type WrittenElements =
  * an element that is outside the bounds of `exactSizeWithin()`, nor when the
  * callback or the collection can iterate on a value or has a large power
  * (`hasBoundedExactValue()`).
- * The callback then reads the float, and the call records the written element,
- * as a call `f(1 − 10⁻³⁰)` does (`exactArgumentSources()`): a jump in the body
- * reads it when the float is too near to decide.
+ * The callback then reads the float. It does not get the written element
+ * (`ApplyOptions.exactSources`), because the call would bind its exact value.
  *
  * `undefined` when no element is approximated.
  */
@@ -35664,7 +35594,7 @@ function writtenElements(
   { engine: ce, expression, numericApproximation }: EvaluateHandlerOptions,
   count = 2
 ): WrittenElements {
-  if (!recordsWrittenArguments(ce, numericApproximation)) return undefined;
+  if (numericApproximation !== true) return undefined;
   // An integer is not rounded to another number (`mayBeRounded()`).
   if (
     isFunction(expression) &&
@@ -35686,12 +35616,13 @@ function writtenElements(
     !hasAsyncOnlyApplication(x, true);
   const writtenElement = (
     element: Expression | undefined
-  ): WrittenElement | undefined => {
+  ): Expression | undefined => {
     if (element === undefined || (isNumber(element) && element.isInteger))
       return undefined;
     const source = exactArgumentSources(ce, [element])[0];
-    if (source === undefined) return undefined;
-    return isEvaluable(source) ? { value: source.evaluate() } : { source };
+    return source !== undefined && isEvaluable(source)
+      ? source.evaluate()
+      : undefined;
   };
 
   if (isFunction(list) && isLiteralCollection(list)) {
@@ -35726,7 +35657,7 @@ function writtenElements(
           )[Symbol.iterator]();
         }
         const next = elements.next();
-        return next.done ? undefined : { value: next.value.evaluate() };
+        return next.done ? undefined : next.value.evaluate();
       },
     };
   }
@@ -35748,7 +35679,7 @@ function writtenElements(
 
 /**
  * The function `fn` applied to the elements of a collection in order, one for
- * each call, with the written elements (`writtenElements()`).
+ * each call, with their exact values (`writtenElements()`).
  *
  * When a condition on an exact element is undecided (`sin²(1) + cos²(1) ∈ ℤ`),
  * its approximation is the only evidence, as for `searchExactly()`: the
@@ -35767,29 +35698,23 @@ function overWrittenElements(
   let overFloats: typeof f | undefined;
   const applyToFloat = (
     args: ReadonlyArray<Expression>,
-    options: ApplyOptions | undefined,
-    source: Expression | undefined
+    options: ApplyOptions | undefined
   ) => {
     const isApproximated =
       isNumber(args[0]) || isFunction(args[0]) || isDictionary(args[0]);
     if (isApproximated)
       overFloats ??= applicable(withApproximatedInferredParams(ce, fn));
-    return (isApproximated ? overFloats! : f)(
-      args,
-      source === undefined ? options : { ...options, exactSources: [source] }
-    );
+    return (isApproximated ? overFloats! : f)(args, options);
   };
   return (args, options) => {
-    const element = written.next?.(args[0]);
-    if (element === undefined) return applyToFloat(args, options, undefined);
-    if ('source' in element) return applyToFloat(args, options, element.source);
-    const { value } = element;
+    const value = written.next?.(args[0]);
+    if (value === undefined) return applyToFloat(args, options);
     const decided = (result: Expression | undefined) =>
       result !== undefined &&
       isFunction(result) &&
       result.type.matches('boolean') &&
       isTransitivelyPure(fn)
-        ? applyToFloat(args, options, exactArgumentSources(ce, [value])[0])
+        ? applyToFloat(args, options)
         : result;
     const result = f([value], options);
     // The asynchronous route gives a promise (`ApplyOptions.awaitStatements`).

@@ -133,11 +133,7 @@ describe('CE-445: an inferred callback parameter type under the numeric routes',
       );
     });
 
-    // Expected failure: under `N`, the assignment of a real to the
-    // parameter, typed `rational` from the source, is an `incompatible-type`
-    // error. Tracked in
-    // docs/plans/2026-11-11-bound-once-evidence/step1-state.md.
-    test.failing('a rational source gets float arguments', () => {
+    test('a rational source gets rational arguments', () => {
       expect(
         viaN(
           callback(
