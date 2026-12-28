@@ -6,7 +6,12 @@ import type {
 import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { sgn } from './sgn.js';
-import { hasAssignedVariable } from './utils.js';
+import { keepsZeroProducts } from './hidden-values.js';
+import {
+  hasAssignedVariable,
+  rebuildCall,
+  zeroProductReadsVariable,
+} from './utils.js';
 import { callsUserFunction } from './opens-scope.js';
 import { staticFact } from './static-fact.js';
 
@@ -481,3 +486,100 @@ function dependsOnVariable(
   depends.set(x, result);
   return result;
 }
+
+/**
+ * `expr` with each product of 0 and numbers replaced by 0: `√(0·x) + x` is
+ * `√0 + x`. The canonical form keeps `0·x`, because `x` can get a list or an
+ * infinity as its value later. An operation that reads `x` as a finite number
+ * (a derivative, an equation to solve, the coefficients of a polynomial) reads
+ * its operand with this function.
+ *
+ * The product is kept when another factor can have no finite value: with
+ * `0·ln(x) + x = 0`, 0 is not a root. A variable with an assigned value keeps
+ * the product too, unless it is one of `unknowns`, the variables of the
+ * operation. A divisor is not replaced by 0: `1/(0·x)` is kept, and
+ * `1/(0·x + 1)` is `1/1`.
+ *
+ * The operands of an operator that does not evaluate them, or that has a
+ * scope, are not read. Nor is any operand while a limit is taken
+ * (`withZeroProductsKept()`).
+ */
+export function foldZeroProducts(
+  expr: Expression,
+  unknowns: ReadonlyArray<string> = []
+): Expression {
+  if (keepsZeroProducts()) return expr;
+
+  const finite = new Map<Expression, boolean>();
+  const isFinite = (x: Expression): boolean => {
+    if (isNumber(x)) return x.isFinite === true;
+    if (isSymbol(x))
+      return (
+        (x.type.isUnknown || x.type.matches('number')) &&
+        (unknowns.includes(x.symbol) ||
+          (!isNeverFinite(x) && !zeroProductReadsVariable(x)))
+      );
+    if (!isFunction(x) || x._isLiteralData()) return false;
+    let result = finite.get(x);
+    if (result === undefined) {
+      // The operands first: `Divide(...xs)` has no second operand to read
+      result = x.ops.every(isFinite) && isFiniteAtFiniteOperands(x);
+      finite.set(x, result);
+    }
+    return result;
+  };
+
+  const folded = new Map<Expression, Expression>();
+  const fold = (x: Expression): Expression => {
+    if (!isFunction(x) || !x.isCanonical || x._isLiteralData()) return x;
+    let result = folded.get(x);
+    if (result !== undefined) return result;
+    result = x;
+    const def = x.operatorDefinition;
+    const zero = isLibraryOperator(x, 'Multiply')
+      ? x.ops.find((op) => isNumber(op) && op.isSame(0))
+      : undefined;
+    if (zero !== undefined && x.ops.every(isFinite)) result = zero;
+    else if (
+      def?.scoped !== true &&
+      (def?.lazy !== true || FOLDED_LAZY_OPERATORS.has(x.operator))
+    ) {
+      const ops = x.ops.map(fold);
+      const divisor = divisorIndex(x);
+      if (divisor !== undefined && ops[divisor]?.isSame(0))
+        ops[divisor] = x.ops[divisor];
+      // `0/(x − 1)` is 0, and `(0·x)/(x − 1)` has no value at 1
+      if (isLibraryOperator(x, 'Divide') && ops[0].isSame(0) && !isFinite(x))
+        ops[0] = x.ops[0];
+      if (ops.some((op, i) => op !== x.ops[i])) result = rebuildCall(x, ops);
+    }
+    folded.set(x, result);
+    return result;
+  };
+  return fold(expr);
+}
+
+/** The position of the operand of `x` that is a divisor: the second operand of
+ * a quotient, and the base of a power whose exponent is not positive. */
+function divisorIndex(x: Expression & FunctionInterface): number | undefined {
+  if (isLibraryOperator(x, 'Divide')) return 1;
+  if (isLibraryOperator(x, 'Power') && x.op2.isPositive !== true) return 0;
+  return undefined;
+}
+
+/** The lazy operators whose operands `foldZeroProducts()` reads. */
+const FOLDED_LAZY_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'And',
+  'Or',
+  'List',
+  'If',
+  'Which',
+]);

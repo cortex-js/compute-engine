@@ -2,6 +2,8 @@
 // Import it once from the main entry point (index.ts) so the registrations
 // run before any user code.
 
+import { _setFoldZeroProducts } from './compare.js';
+import { foldZeroProducts } from './maybe-zero.js';
 import { expand } from './expand.js';
 import { _setExpand } from './compare.js';
 
@@ -54,6 +56,7 @@ import { _setFieldAddN } from '../tensor/tensor-fields.js';
 
 _setExpand(expand);
 _setExpandForIs(expand);
+_setFoldZeroProducts((expr) => foldZeroProducts(expr));
 _setSerializeJson(serializeJson);
 _setProduct(Product);
 // The stochastic-equality probes are an implicit compilation path: route them
@@ -65,8 +68,12 @@ _setProduct(Product);
 _setCompile(
   (expr) => implicitCompile(expr.engine, expr, 'stochastic-equal') ?? {}
 );
-_setGetPolynomialCoefficients(reducedPolynomialCoefficients);
-_setGetPolynomialDegree(polynomialDegree);
+_setGetPolynomialCoefficients((expr, v) =>
+  reducedPolynomialCoefficients(foldZeroProducts(expr, [v]), v)
+);
+_setGetPolynomialDegree((expr, v) =>
+  polynomialDegree(foldZeroProducts(expr, [v]), v)
+);
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);
 _setFailedDictionaryCouldFit(failedDictionaryCouldFit);

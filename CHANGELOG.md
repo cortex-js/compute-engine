@@ -41,6 +41,15 @@
   `cancel`, `apart`, `partialFraction`, `piecewiseExpand`, `replaceAll`,
   `polynomialRoots`, `discriminant`, `resultant`, `coefficientList`,
   `polynomialQuotient`, `polynomialRemainder`, `polynomialGCD` and `polynomial`.
+- **`D`, `Integrate`, `Solve`, `Series`, `Factor`, `CoefficientList`,
+  `PolynomialDegree`, `PartialFraction`, `simplify()`, `isEqual()` and
+  `assume()` read `0·x` as 0 when `x` is a number.** With `a = 0`, the
+  derivative of `√(ax) + x` was `NaN` and is now 1, and `Solve((ax)^3, x)` gave
+  only 0 and now gives each number. `Solve(x + a·e^x, x)` was not solved and is
+  now `[0]`. A factor that can have no finite value is kept, so 0 is not a
+  solution of `a·ln(x) + x = 0`. Limits and infinite sums do the same: the limit
+  of `√(ax + b)` at infinity stayed unevaluated and is now `√b`. A formula with `0·x` that is evaluated still
+  gives a list of zeros when `x` holds a list.
 - **`expr.mul(0)` gives the same result as `expr.mul(ce.Zero)`.** For a function
   expression, `mul(0)` was always the number `0`. It is now `[0, 0]` for
   `[2, 1]`, `(0, 0)` for `(1, 2)`, `NaN` for `ln(∞·x)`, the error for an error,

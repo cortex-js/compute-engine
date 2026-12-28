@@ -1,3 +1,4 @@
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import type {
   BoxedValueDefinition,
   EvaluateOptions,
@@ -486,6 +487,7 @@ export function constantBigOpOverInfiniteDomain(
   if (!body || indexes.length !== 1) return undefined;
   const idx = indexes[0];
   if (!isFunction(idx) || !isSymbol(idx.op1)) return undefined;
+  body = foldZeroProducts(body, [idx.op1.symbol]);
   if (body.symbols.includes(idx.op1.symbol)) return undefined;
   // The range must have infinitely many terms. An empty range
   // (`Limits(k, +∞, 5)`) gives the identity, 0 or 1, through the usual
@@ -1048,6 +1050,7 @@ export function symbolicSumClosedForm(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   // A `Nothing` bound is not a value, and the closed forms below substitute
   // the bounds into the body, so such a sum stays symbolic. The `Sum`
   // handlers put the default bounds 1 and +∞ in place of a clause with no
@@ -1060,6 +1063,7 @@ export function symbolicSumClosedForm(
   // substituted either: its value may be a string or a tuple.
   if (boundMayNotBeNumber(lower) || boundMayNotBeNumber(upper))
     return undefined;
+  if (body.isSame(0)) return ce.Zero;
   // A bound proved not to be an integer is not substituted: the enumeration
   // rounds it down, and the closed form would not (`boundIsNotInteger()`).
   if (boundIsNotInteger(lower) || boundIsNotInteger(upper)) return undefined;
@@ -1459,6 +1463,7 @@ export function finiteTelescopingProduct(
     return undefined;
   const index = isSymbol(limits.op1) ? limits.op1.symbol : undefined;
   if (!index) return undefined;
+  body = foldZeroProducts(body, [index]);
   // A bound that is not a number literal (a symbol with a value, `2 + 3`)
   // is read through its exact value, as the fold reads it.
   const integer = (bound: Expression): number | undefined => {
@@ -2137,6 +2142,7 @@ export function infiniteSumClosedForm(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
 
@@ -2764,6 +2770,7 @@ export function infiniteProductClosedForm(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
   if (!lower.isInteger) return undefined;
@@ -2919,6 +2926,7 @@ export function divergentInfiniteProduct(
   const lower = limits.op2;
   const upper = limits.op3;
   if (!index || !lower || !upper) return undefined;
+  body = foldZeroProducts(body, [index]);
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
   if (!isNumber(lower) || !lower.isInteger) return undefined;

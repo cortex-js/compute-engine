@@ -21,6 +21,7 @@ import {
   withValueShield,
 } from '../boxed-expression/utils.js';
 import { withZeroProductsKept } from '../boxed-expression/hidden-values.js';
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { implicitCompile } from '../implicit-compile.js';
 import {
   callsOnlyPureLibraryOperators,
@@ -136,6 +137,23 @@ export function symbolicLimit(
       },
       point
     );
+  // A `Function` literal wraps its body in a `Block` (`(x) ↦ {body}`); unwrap
+  // it so the structural strategies see the actual operator (Divide, Power…).
+  while (body.operator === 'Block' && oo(body)?.length === 1) body = o1(body);
+  // A product `0·x` of the body is 0 at each finite `x`. The products that the
+  // strategies build with the limit point (`0·f(0)`) are kept below.
+  body = foldZeroProducts(body, [x]);
+  // The fold keeps a divisor `0·x²`, which the comparison of growths would
+  // read as `x²`
+  if (
+    isLibraryOperator(body, 'Divide') &&
+    o1(body).type.matches('number') &&
+    !isNumber(o2(body)) &&
+    foldZeroProducts(o2(body), [x]).isSame(0)
+  )
+    return foldZeroProducts(o1(body), [x]).isSame(0)
+      ? ce.NaN
+      : ce.ComplexInfinity;
   const savedGeneric = allowGenericParameters;
   allowGenericParameters = genericParameters;
   // Each call has its own cache of growth comparisons: a nested call (the
@@ -172,10 +190,7 @@ function symbolicLimitUncached(
   ce: ComputeEngine
 ): Expression | undefined {
   try {
-    // A `Function` literal wraps its body in a `Block` (`(x) ↦ {body}`); unwrap
-    // it so the structural strategies see the actual operator (Divide, Power…).
     let b = body;
-    while (b.operator === 'Block' && oo(b)?.length === 1) b = o1(b);
 
     // A `Return` ends the function literal with its value, so a body that is
     // `Return(v)` has the limit of `v`. This code substitutes into the body

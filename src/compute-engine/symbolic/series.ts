@@ -2,6 +2,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 
 import { checkDeadline } from '../../common/interruptible.js';
 import {
@@ -2693,6 +2694,7 @@ export function computeSeries(
   activeZeroTests = { verdicts: new Map(), enclosures: new Map() };
   bothSides = false;
   try {
+    f = foldZeroProducts(f, [x]);
     return computeSeriesInCall(f, x, x0, n, ce, resolveLimit);
   } finally {
     activeZeroTests = outer;

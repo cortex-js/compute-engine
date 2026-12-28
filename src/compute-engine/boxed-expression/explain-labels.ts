@@ -120,6 +120,7 @@ registerStepLabels({
 
   // ── Structural ──
   'expand': 'Expand the expression',
+  '0 * x -> 0': 'A product with the factor 0 is 0',
   'cancel common polynomial factors': 'Cancel the common factors',
   'partial fraction decomposition': 'Decompose into partial fractions',
   'a/a -> 1': 'Cancel the common factor: a⁄a = 1',

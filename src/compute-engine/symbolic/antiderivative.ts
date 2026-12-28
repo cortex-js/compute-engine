@@ -18,6 +18,7 @@ import {
   withSpreadsWrittenOut,
 } from '../boxed-expression/computed-spread.js';
 import { mul, Product } from '../boxed-expression/arithmetic-mul-div.js';
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { matchAnyRules } from '../boxed-expression/rules.js';
 import { expandAll } from '../boxed-expression/expand.js';
@@ -3949,6 +3950,7 @@ export function withIntegrationStepBudget<T>(
 
 export function antiderivative(fn: Expression, index: string): Expression {
   const ce = fn.engine;
+  fn = foldZeroProducts(fn, [index]);
   // A call made while a call of `antiderivative()` is active (a recursive
   // call, or an integral that the integrator evaluates) spends steps from the
   // budget of the outermost call.

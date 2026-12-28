@@ -105,6 +105,14 @@ import {
   isActivatedDefinition,
 } from './ambient-chain.js';
 
+/** `foldZeroProducts()` of `maybe-zero.ts`, set in `init-lazy-refs.ts`: an
+ * import would be circular. */
+let foldZeroProducts: (expr: Expression) => Expression;
+/** @internal */
+export function _setFoldZeroProducts(fn: (expr: Expression) => Expression) {
+  foldZeroProducts = fn;
+}
+
 // Lazy reference to break circular dependency:
 // expand → arithmetic-add → boxed-tensor → abstract-boxed-expression → compare
 type ExpandFn = (expr: Expression) => Expression;
@@ -1646,7 +1654,7 @@ function eqImpl(
   // `1 + 1` with `isFinite === false`), which used to collapse to a spurious
   // definitive `false` in the finiteness branch below (CM-P1-3).
   //
-  if (!a.isCanonical) a = a.canonical;
+  a = foldZeroProducts(a.canonical);
   // With no tolerance, an expression over symbols with exact values is
   // compared by its exact value (`exactValueOfExpression()`).
   if (!withinTolerance) a = exactValueOfExpression(a) ?? a;
@@ -1655,12 +1663,7 @@ function eqImpl(
   // integral replaced by its exact value (`operandForComparison()`) and an
   // impure operand replaced by its value.
   const aWritten = a;
-  const bCanonical =
-    typeof inputB === 'number'
-      ? undefined
-      : inputB.isCanonical
-        ? inputB
-        : inputB.canonical;
+  const bCanonical = typeof inputB === 'number' ? undefined : inputB.canonical;
   // The `.N()` value of an impure operand does not show whether it is exact: 1
   // is the value of `Floor(h(1))` and the rounded value of `h(1) · tanh(60)`.
   // The operand cannot be evaluated again to know it, so it is evaluated
@@ -1689,9 +1692,10 @@ function eqImpl(
   else {
     // The value of `b` is read after the evaluation of `a`, which can assign a
     // variable of `b`
+    const bFolded = foldZeroProducts(bCanonical);
     bWritten = withinTolerance
-      ? bCanonical
-      : (exactValueOfExpression(bCanonical) ?? bCanonical);
+      ? bFolded
+      : (exactValueOfExpression(bFolded) ?? bFolded);
     ({ exact: bExact, value: b } = operandForComparison(
       isImpureB ? bCanonical.evaluate() : bWritten
     ));

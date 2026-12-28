@@ -3,6 +3,7 @@ import {
   matchAnyRulesWithSteps,
   sourceOfBoxedRule,
 } from './rules.js';
+import { foldZeroProducts } from './maybe-zero.js';
 import { expand } from './expand.js';
 import { eqWithinTolerance, exactConstantValue } from './compare.js';
 import type {
@@ -5537,6 +5538,7 @@ export function findUnivariateRoots(
   // that is active (a host callback that solves another equation, or a
   // solve of another engine) does not apply to it.
   const outer = solvingInexactEquation;
+  if (depth === 0) expr = foldZeroProducts(expr, [x]);
   solvingInexactEquation = !isExactTree(expr);
   try {
     return univariateRoots(expr, x, depth, trace, stats);

@@ -1,4 +1,5 @@
 import { registerSymbolicServices } from './machine-alternatives.js';
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { factorInMathScope } from '../boxed-expression/polynomial-value.js';
 import {
   computedSymbol,
@@ -212,7 +213,13 @@ function resolvePolynomialOperands(
     )
   )
     return { reduced: targets };
-  return { resolved: { targets, variable }, reduced: targets };
+  return {
+    resolved: {
+      targets: targets.map((t) => foldZeroProducts(t, [variable])),
+      variable,
+    },
+    reduced: targets,
+  };
 }
 
 /** The lazy operators that evaluate all their operands and bind no name. */
@@ -410,7 +417,7 @@ function evaluatePartialFraction(
   const refused = absentTransformerOperandError(operator, 1, target);
   if (refused) return refused;
   if (!resolved) return undefined;
-  return partialFraction(target, resolved.variable);
+  return partialFraction(resolved.targets[0], resolved.variable);
 }
 
 export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
@@ -593,7 +600,11 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           return (
             absentTransformerOperandError('Factor', 1, target) ??
             absentTransformerOperandError('Factor', 3, field) ??
-            factorNumberFieldExpression(target, variable, field) ??
+            factorNumberFieldExpression(
+              foldZeroProducts(target, [variable]),
+              variable,
+              field
+            ) ??
             unevaluated()
           );
         }
@@ -615,8 +626,11 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
           return (
             absentTransformerOperandError('Factor', 1, target) ??
             evaluateTensorProduct(
-              factorInMathScope(target, variable, x =>
-                factorPolynomial(collectLikeTerms(x), variable)
+              factorInMathScope(target, variable, (x) =>
+                factorPolynomial(
+                  collectLikeTerms(foldZeroProducts(x, [variable])),
+                  variable
+                )
               )
             )
           );
@@ -625,10 +639,12 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         // Otherwise, factor with no specific variable: the like terms are
         // collected, and a non-polynomial subexpression (`sin(t)`) can be
         // a variable (`factorExpression()`).
-        const target = reduceTransformerOperand(x.canonical);
+        const target = foldZeroProducts(reduceTransformerOperand(x.canonical));
         return (
           absentTransformerOperandError('Factor', 1, target) ??
-          evaluateTensorProduct(factorInMathScope(target, undefined, factorExpression))
+          evaluateTensorProduct(
+            factorInMathScope(target, undefined, factorExpression)
+          )
         );
       }),
     },

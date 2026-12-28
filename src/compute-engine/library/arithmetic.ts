@@ -2,6 +2,7 @@ import {
   registerBinaryIR,
   registerNumericServices,
 } from './machine-alternatives.js';
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { Complex } from 'complex.js';
 import type { BigNum } from '../numerics/types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
@@ -19357,7 +19358,12 @@ function divergentInfiniteSumN(
   if (!index || !lower || !upper) return undefined;
   if (!(upper.isInfinity === true && upper.isPositive === true))
     return undefined;
-  return divergentInfiniteSum(body, index, lower, ce);
+  return divergentInfiniteSum(
+    foldZeroProducts(body, isSymbol(index) ? [index.symbol] : []),
+    index,
+    lower,
+    ce
+  );
 }
 
 /**
