@@ -124,6 +124,24 @@
 
 ### Resolved Issues
 
+- **An operator over a list whose elements have a condition gives the same value
+  before and after the condition is decided** (CE-5147). With `c` not assigned,
+  `Reverse([If(1 < c, c), If(1 < c, 2)])` was `If(1 < c, Reverse([c,2]))`, which
+  is `Missing` after `c := 0`, while a new evaluation gives `[NaN,NaN]`. It is
+  now `[If(1 < c, 2),If(1 < c, c)]`, which is `[NaN,NaN]` after `c := 0`.
+  `IndexOf([If(1 < c, c), If(1 < c, 2)], 2)` is `Which(1 < c, 2, True, 0)`, and
+  `Norm` of that list is `NaN` when the condition is false. The same applies to
+  the other operators that read or reorder a list, such as `Sort`, `Take`,
+  `Unique`, `Zip` and `Dot`, and to a list where only some elements have the
+  condition: `Unique([If(1 < c, 7), 7])` was `[7,7]` after `c := 3` and is now
+  `[7]`. `Map(x => x + 1, [If(1 < c, c), If(1 < c, 2)])`, `FlatMap`, `Filter`,
+  `Scan`, `Differences` and `Reduce` were `Missing` also with `c := 0` assigned
+  first, and are now computed from the absent elements: `NaN` for a number, and
+  `Missing` for a string, which a function that expects a string refuses with an
+  error. `ArgMax`, `ArgMin`, `MaxBy` and `MinBy` then stay unevaluated, as
+  `ArgMax([NaN, NaN])` does. A `Map` whose function
+  assigns a variable was an error over such a list, and is now computed.
+
 - **`Limit` gives the value on the correct side of a jump** (CE-5386). At
   infinity, `limit(x => floor(1 - 1/x), oo)` was 1 and is now 0, and
   `limit(x => ceil(1 + 1/x), oo)` was 1 and is now 2. At a finite point,

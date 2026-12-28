@@ -128,9 +128,7 @@ describe('Norm of a restricted point or list of points', () => {
     [
       'a list whose first point is restricted',
       ['Norm', ['List', RP, ['Tuple', 6, 8]]],
-      // With `t` free, the norm of a list that holds a restricted point
-      // stays held.
-      '||[If(0 < t, (3, 4)),(6, 8)]||',
+      '[If(0 < t, 5),10]',
       '[5,10]',
       '[NaN,10]',
     ],
