@@ -1,13 +1,17 @@
 # Six decision families for Epsil and graphs
 
-28 December 2026 · Draft for the Bug Review Board · 26 reports
+28 December 2026 · Draft for the Bug Review Board · 26 reports reviewed
 
-Read the [proposed rules](#proposed-rules-for-users) to decide what a
-program should do. The examples include changes that still need approval.
-The [implementation notes](#implementation-implications) distinguish those
-changes from fixes and reports that may already be resolved. The
+**Start with [formula input and output](#2-formula-input-and-output).**
+The prototype restored the missing series term and the indexed derivative.
+It still lost a local variable when a branch also used a caller's formula.
+
+The [proposed rules](#proposed-rules-for-users) describe what programs
+should do. Some examples require changes to the language. The
+[implementation notes](#implementation-implications) separate current
+behavior, results from the approved prototype and open choices. The
 [issue records](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner)
-still govern what a batch worker can take.
+determine batch eligibility.
 
 | Question | Proposed rules | Implementation |
 | --- | --- | --- |
@@ -22,12 +26,13 @@ still govern what a batch worker can take.
 
 ### 1. Binding and delayed evaluation
 
-Today a function can return `7x` if a condition is known and `x` if you
-supply the same condition later. Even adding braces can change the answer.
+A delayed branch can read another variable with the same name. In this
+example, deciding both conditions after the call gives `2x` today.
+Deciding them before the call gives `8x`.
 
 **A name belongs to the place where you wrote it.** Passing a formula
-through another function, storing it or waiting for an `if` to choose
-a branch doesn't change whose variables and functions it uses.
+through another function, saving it or waiting for an `if` to choose a
+branch preserves whose variables and functions it uses.
 
 ```epsil
 let m = 1
@@ -42,43 +47,56 @@ When both conditions become true, the answer is `8x`. Inside `g`, the
 local `m` contributes `7x`. The argument you wrote outside contributes `x`.
 The same distinction applies to a local function called inside a derivative.
 
-**Only run what you need.** An ordinary argument is evaluated before
-the call. A `hold` parameter receives what you wrote and uses your names
-if the function asks for its value. An unchosen branch does no work. A
-replacement runs only for a match, using the names where you made the
-rule and the values the pattern matched.
+**Epsil evaluates ordinary arguments before the call.** A `hold` parameter
+receives what you wrote. If the function asks for its value, it uses your
+names. An unchosen branch does no work. A replacement runs only for a match.
+It uses the names where you made the rule and the values supplied by
+the pattern.
 
 ### 2. Formula input and output
 
-Today adding `1` to a stored formula or reading it from a list can turn a
-nonzero derivative into zero. Other calculations can report a number
-before all their inputs are known.
+Today `D(p, x)` can give `2x` while `D(p + 1, x)` gives zero. The
+question is whether the calculation uses the name `p` or what it holds.
 
-**Use the formula you get by evaluating the argument.** With `r` unassigned
-and `let g = [1, r^2]`, both `D(g[2], r)` and `D(g, r)[2]` give `2r`.
-Doubling the element before differentiating gives `4r`. A replacement
-also works on the value. With `k = 7`, `replaceAll(k + y, Rule(k, 3))`
-gives `y + 7`. The pattern still asks for the name `k`, which has already
-disappeared from the sum.
+**Epsil calculates with the value of the formula.** With `let p = x^2` and
+`x` unassigned, both derivatives give `2x`. With `let g = [1, r^2]`,
+`D(g[2], r)` and `D(g, r)[2]` both give `2r`, and `D(2*g[2], r)` gives
+`4r`. The same rule applies to the target of a replacement. If `k = 7`,
+`replaceAll(k + y, Rule(k, 3))` gives `y + 7`. The pattern asks for the
+name `k`, which has already disappeared from the sum.
 
-**Use an unassigned name as the variable of a formula.** This applies
-to differentiation, integration, limits, series, equations and polynomials.
-With `x = 5`, `D(3x^2, x)` would be an error. To differentiate at a
-point, give the function its own parameter. Under this proposal,
-`D(t => t^3)(2)` gives `12`. The LaTeX definition `f(x) := \frac{d}{dx}x^3`
-still gives `f(2) = 12`. Loop and sum indices also have local names.
+**The variable must evaluate to a symbol.** This applies when you name
+the variable of a derivative, integral, limit, series, equation or
+polynomial. With `let v = x` and `x` unassigned, `D(x^3, v)` gives
+`3x^2`. With `x = 5`, `D(3x^2, x)` is an error. To differentiate at a
+point, use a function with its own parameter, as in `D(t => t^3)(2)`
+for `12`.
 
-Choose a letter such as `t` for an antiderivative. If `i` already means
-the imaginary unit, an answer written as `i^2` would mean `-1`.
+**A function has its own variable.** In LaTeX, the variable in a
+derivative, integral or limit works like a function parameter. A stored
+`p` keeps its outside `x`. Write `p(x)` to use the local `x`.
 
-**Name the input if a point is ambiguous.** With `let e = n^2 + 1`,
-`evaluateAt(e, 3)` gives `10`. In `evaluateAt(e + 1, 3)`, you could mean
-to replace `e` or `n`. Epsil would ask you to write a function.
-Write `evaluateAt(n => n^2 + 2, 3)` for `11`.
+| Definition in each example | Derivative with respect to `x` | Integral from 0 to 1 |
+| --- | --- | --- |
+| Epsil `let p = x^2` | `D(p, x)` gives `2x` | `integrate(p, (x, 0, 1))` gives `1/3` |
+| LaTeX `p := x^2` | `\frac{d}{dx}p` gives `0` | `\int_0^1 p\,dx` gives `x^2` |
+| LaTeX `p(x) := x^2` | `\frac{d}{dx}p(x)` gives `2x` | `\int_0^1 p(x)\,dx` gives `1/3` |
 
-**Numeric integrals and limits wait for missing inputs.** You can store
-`nIntegrate(t => t*x^2, 0, 1)` while `x` has no value. Evaluating it
-again with `x = 2` gives `2`. If every sample is `NaN`, the result
+The distinction also matters with constants. If `i` means the imaginary
+unit, `integrate(2i, i)` is an error. With a local parameter,
+`integrate(i => 2i)` returns the function `i => i^2`.
+
+**At a point, use the formula’s only unknown.** With
+`let e = n^2 + 1`, `evaluateAt(e, 3)` gives `10` and
+`evaluateAt(e + 1, 3)` should give `11`, even across notebook cells.
+To substitute into the outer expression alone, write
+`evaluateAt(t => t + 1, 3)` for `4`. The shorthand for an assigned
+number stays the same. With `n = 7`, `evaluateAt(n^2 + 1, 3)` still
+gives `10`.
+
+**Numeric integrals and limits wait for missing inputs.** You can save
+`nIntegrate(t => t*x^2, 0, 1)` before `x` has a value and evaluate it
+again at `x = 2` to get `2`. If every sample is `NaN`, the result
 remains `NaN`.
 
 **An exact series needs no remainder.** Expanding `1 + x + x^2` through
@@ -100,27 +118,30 @@ and later supply `[[1,2],[3,4]]`, `Y / Y` gives a matrix of ones.
 preserve these answers. Ordinary undeclared algebraic letters keep their
 usual simplifications.
 
-**An unknown test can still succeed.** If you save a row containing the
-elements of `[1,2,3]` that satisfy `x <= n`, a later `n = 2` gives
-`[1,2]`. Only a completed search with no matches gives `[]`. This rule
-applies when repeating the test is harmless. A test that draws a random
-number or changes a variable must never be replayed automatically.
+**An unknown test can still succeed.** Suppose you save a row containing
+the elements of `[1,2,3]` that satisfy `x <= n`. Keep that row pending
+until you know which elements belong. With `n = 2` the row is `[1,2]`.
+With `n = 0` it really is empty. This applies when repeating the test is
+harmless. Never replay random draws or writes to a variable.
 
-**A pair is one item, and you can use its good coordinate.** In
-`(2, numberFrom("bad"))`, a function that reads the first coordinate
-gets `2`. Reading the second reports the error. An operation that needs
-both also reports it. When `flatMap` produces two pairs, you get two
-items. Return lists if you want it to join their contents.
+**You can use a good coordinate beside an error.** For
+`(2, numberFrom("bad"))`, a function reading the first coordinate gets
+`2`. Reading the second, or adding the whole point to another point,
+reports the error.
+
+**A pair is still one item.** `flatMap([1,2], t => (t,t))` gives
+`[(1,1),(2,2)]`. To join the contents, return a list. With
+`t => [t,t]` the result is `[1,1,2,2]`.
 
 ### 4. Calls, types and recursion
 
-A call can lose its meaning when you take it out of a larger expression.
-A function can also reject a perfectly good result after you edit its inputs.
+A function can change the meaning of a call it extracts from a formula.
+It can also reject a result because it remembers an earlier input type.
 
 - **Matching preserves the expression you found.** Extracting `g(y)` from
   `sin(g(y))` returns that same call, even inside a function with its own
   parameter named `g`.
-- **A value you constructed is present.** Given
+- **Constructed values keep their type.** Given
   `type Shape = Hollow | Circle(r: number)`, both `Circle(2) == nothing`
   and `Circle(2) == 3` are false. Declaring a record type alone still
   doesn't create a function for building records.
@@ -131,9 +152,10 @@ A function can also reject a perfectly good result after you edit its inputs.
   variable. Earlier functions continue to read the old one.
 - **A known countdown can finish with an unknown value.** If `wrap` puts
   one list around its argument per step, `wrap(2,p)` gives `[[p]]` even
-  before `p` has a value. This works when each step makes one recursive
-  call, the count goes down to a known stopping point and the result
-  fits within the computation limits.
+  before `p` has a value. Each step must make at most one recursive
+  call, count down to a known stopping point and fit within the
+  computation limits. A function that visits smaller parts of an
+  expression can still visit several parts.
 
 ### 5. Priority and accuracy
 
@@ -145,10 +167,11 @@ An answer can change when a calculation is delayed, repeated or rounded.
 - **Each call makes its own sample.** Two calls that each make a list of
   three random numbers draw six times. Reading the same list twice still
   uses only three draws. Two independent draws can coincide.
-- **Keep the scale of the whole product.** At machine precision,
+- **Keep the scale of a single product.** At machine precision,
   `(10^200 / x) * (10^200 / y) * 10^-300` should give `10^100 / (x*y)`
-  for nonzero `x` and `y`. An intermediate product too large to store
-  should never turn that representable coefficient into infinity.
+  for nonzero `x` and `y`. Combining the factors should keep that
+  coefficient finite. Separate numeric calculations can still round
+  their intermediate results.
 
 ### 6. Tycho requests
 
@@ -169,92 +192,113 @@ point that takes too long to compute can also make a whole curve disappear.
 
 ## Implementation implications
 
-The board at `9af2ec232` had 12 behavior questions, nine design requests
-and five review flags. The observations below use targeted checks on
-that revision. They extend the [earlier experiments](2026-12-27-family-dispositions.md)
+At `bf6211115` the [board](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner)
+listed 12 behavior questions, nine design requests and five review flags.
+Of those 26 reports, 25 remained on the board at review time. The
+[sampling example](#priorities-and-measurements) now serves as a regression test.
+The review builds on the [earlier experiments](2026-12-27-family-dispositions.md)
 and [assumption audit](2026-12-26-assumption-audit.md).
+
+**Evidence.** The formula checks used fresh engines, interpreted Epsil
+with JIT off, LaTeX, the boxed API and five structured compilation checks.
+I compared the 28 December prototype on `0969e5d23` with `CE_CALL` and
+`CE_LATEX` disabled together and enabled together. All 168 observations
+with both disabled matched `main` at `bf6211115`. The comparisons below
+cover those examples, including controls and repeat reads.
 
 ### Preserving names
 
-**Test the [formula prototype](#reading-formulas) before adding more
-exceptions.** It could simplify how we preserve names inside a formula.
-We still need the [caller’s bindings](../SCOPING-MODEL.md#the-arguments-of-a-call).
-For an unassigned `x`, passing `x^2` as `p` to `D(2p, x)` gives `4x`,
-while passing it to `x => p + x` and calling that function at `3` gives
-`x^2 + 3`.
+**Keep the [caller’s bindings](../SCOPING-MODEL.md#the-arguments-of-a-call).**
+With `x` unassigned, passing `x^2` as `p` to `D(2p, x)` gives `4x`.
+Passing it to `x => p + x` and calling that function at `3` gives
+`x^2 + 3`. Both results held in the trial. The remaining failures
+distinguish what to evaluate from whose names to use.
 
-- [CE-5221](../../issues/CE-5221.md) and [CE-5223](../../issues/CE-5223.md).
-  Preserve the parameter inside a wrapped derivative and the local
-  function in all eight polynomial operations. Delaying the branch gave
-  `2a*x` instead of `14x` and left the degree of `f(x)` unresolved
-  instead of `1`. Test a different outer `f` and an explicit `evaluate`
-  inside the formula before extending any operator lists.
-- [CE-5249](../../issues/CE-5249.md) and [CE-5251](../../issues/CE-5251.md).
-  Forwarding through a parameter named `k` gave `9x` instead of `7x`. The
-  [return experiment](2026-12-26-binding-and-scoping.md#can-the-return-repair-stand-alone)
-  recovered `7x` for a local alone but still gave `2x` for the mixed
-  example above. Trace the first rewrite that loses one of the two
-  meanings of `m`. Substituting every `m` from either scope cannot work.
-- [CE-5253](../../issues/CE-5253.md) and [CE-5255](../../issues/CE-5255.md).
-  Use the caller's scope when a held argument is first needed. Forcing
-  the synchronous result gives `2x`. The asynchronous call gives `7x`.
-  Preserve the error for
-  prohibited reads of caller locals. For a replacement, distinguish
-  names supplied by the match from the rule author's names, including
-  function names. With the author's `k = 2` and the receiving function's
-  `k = 7`, applying the rule gives `14x`. Direct application gives
-  `2k*x`, then `4x` on evaluation. Under R1, check for `4x` on both
-  paths at the match. Leave a failed match free of replacement effects.
+| Report and delayed expression | On `main` | In the prototype | What remains |
+| --- | --- | --- | --- |
+| [CE-5221](../../issues/CE-5221.md) · `simplify(D(a*x^2,x))` with `a = 7` | `2a*x` | `14x` | The explicit `evaluate(b)` case also gave `28x` with `b = 2`. Keep both tests. |
+| [CE-5223](../../issues/CE-5223.md) · local `f(z) = 7z`, outer `f(z) = z^3` | Degree `3`, coefficients `[1,0,0,0]` | Degree `1`, coefficients `[7,0]` | Only these two of eight use the new rule. Without the outer `f`, the other six still kept an unresolved call. |
+| [CE-5249](../../issues/CE-5249.md) · forward a branch through another `k` | `9x` | `9x` | The argument must retain the caller's `7x`. |
+| [CE-5251](../../issues/CE-5251.md) · return a local alone or [mixed with an argument](#1-binding-and-delayed-evaluation) | `x`, `2x` | `x`, `2x` | Expect `7x`, `8x`. The separate rule target improved from `84` to `28`. |
+| [CE-5253](../../issues/CE-5253.md) · read a held argument | `2x` when forced, `7x` asynchronously | Same split | Use the caller at first demand. Keep the error for prohibited reads of caller locals. |
+| [CE-5255](../../issues/CE-5255.md) · pass a rule containing `D(k*x^2,x)` from `k = 2` to `k = 7` | `14x` | `4x` | Direct application still gives `2k*x` first and `4x` later. A replacement calling the creator's `k(1)` still errors instead of giving `11`. |
+
+The [return-only change](2026-12-26-binding-and-scoping.md#can-the-return-repair-stand-alone)
+fixed the local alone. For forwarding and return, track where each name
+came from through the first rewrite. Using one scope for the whole branch
+cannot give `8x`. Keep pattern names distinct from names in the replacement.
+An unmatched replacement and an unused held argument both made zero draws.
 
 ### Reading formulas
 
-**Approved for a prototype.** The 28 December working revision of
-[Mathematical expression semantics](2026-12-27-mathematical-expression-semantics.md)
-records R1–R3. Treat formula operators as ordinary calls, translate
-LaTeX calculus to functions with local parameters, and remove the special
-handling of mathematical letters and the associated `factor` change.
-Production rollout depends on the prototype.
+**Approved direction, pending production checks.** The
+[formula decisions](2026-12-27-mathematical-expression-semantics.md#decisions-for-review)
+cover ordinary formula calls (R1), local parameters for LaTeX calculus
+(R2) and removal of the special mathematical letters that `factor`
+introduced (R3). The [LaTeX distinction](#2-formula-input-and-output)
+was confirmed on 28 December. The trial reproduced all three rows of that table.
 
-- [CE-4237](../../issues/CE-4237.md). This supersedes the earlier
-  recommendation to keep the indexed derivative at `0`. Reading the
-  element explicitly gives `2r` today. A common input rule could retire
-  the lone-name test, formula-specific uses of `withValueShield` and
-  parts of `closeFormula`. Keep explicit holds, patterns and local names
-  in functions and sums. Test the indexed curvature example in CE-3938.
-- **Migration risk.** A later global `x = 5` can break a function that
-  uses `D(..., x)`. Complete the function forms before switching.
-  `D(t => t^3)(2)` still stays unevaluated today. With
-  `k = 7`, the old binding trials required `y + 3` for the replacement
-  example. Under R1 the target evaluates first and gives `y + 7`.
-  Keep `y + 3` as a check with **unassigned** `k`. Revisit the CE-5223
-  case where the polynomial variable evaluates to `3`. R1 would give
-  an error there, even if a local function has been preserved correctly.
+An indexing patch would leave `D(p + 1, x)` at zero. Sharing operand
+descriptions could preserve the [current exceptions](../OPERAND-EVALUATION-MODEL.md#scope-of-the-decisions)
+but would still need to hide assigned values. **Prefer ordinary calls**
+where approved. They could retire the lone-name test, formula-specific
+uses of `withValueShield` and parts of `closeFormula`. The trial still
+uses the existing algorithms. Measure removals and runtime cost after
+the redundant paths are deleted.
 
-**Separate decisions.** R1 alone cannot settle the following cases.
+- [CE-4237](../../issues/CE-4237.md). The indexed and doubled derivatives
+  changed from `0, 0` to `2r, 4r`. Nested indexing gave `2r` too.
+  At `r = 3`, the interpreter and compiled program gave `0` and `6` on
+  `main`, then both gave `6` in the trial. The [torus example](../../test/epsil/hold-functions.test.ts)
+  currently expects zero without `evaluate`. In the trial both forms
+  agreed with the reference curvature to within `1e-12` at the test point.
+- [CE-4693](../../issues/CE-4693.md). For `g(a) = a/x^2`, the trial
+  restored the missing `x^3/120` in the series of `g(sin(x))`. Keep
+  exact polynomials free of `BigO`. With `let c = x` and `f(z) = z + c`,
+  the series of `f(x) + c` gave `3x`. Expecting `c + 2x` assumes the
+  final `c` stays a name.
+- [CE-4089](../../issues/CE-4089.md). Accept the held integral on the
+  current API. For the explicit MathJSON function the trial returned
+  `i => i^2`, which gave `9` at `3` even after loading its MathJSON into
+  a fresh engine. This avoids exposing a bare `i^2` that reads back as
+  `-1`. Confirm the new function result type before migration.
 
-- [CE-4092](../../issues/CE-4092.md). Diagnose an ambiguous point.
-  `evaluateAt(e + 1, 3)` gives `4` in one cell and `n^2 + 2` across cells.
-  Automatically expanding `e` would give `11` but would silently choose
-  `n`. Preserve the numeric shorthand of CE-4090, including
-  `evaluateAt(n^2 + 1, 3) = 10` even with `n = 7`.
-- [CE-4693](../../issues/CE-4693.md). Keep exact series free of `BigO`.
-  With `g(a) = a/x^2`, the series of `g(sin(x))` through degree three
-  still loses `x^3/120`. Compare with the expanded input. Under R1,
-  `let c = x` and `f(z) = z + c` make `f(x) + c` exactly `3x`. The old
-  expected `c + 2x` assumes the last `c` stays a name.
+**Changes to check before switching.**
+
+- A later assignment to `x` can break a function using `D(..., x)`.
+  In CE-5223 a polynomial variable that evaluates to `3` gave an error
+  at either timing. Complete the function forms first. The prototype
+  interpreter gave `12` for `D(t => t^3)(2)` and `1/3` for
+  `integrate(t => t^2, 0, 1)`. Structured compilation [declined](../COMPILATION-MODEL.md#fail-closed)
+  both. These examples still need the interpreter.
+- Match the evaluated target. With `k = 7`, the replacement above changes
+  from `y + 3` to `y + 7`. Keep `y + 3` for unassigned `k`.
+- [Order zero](../../test/compute-engine/calculus/quotation-derivative.test.ts)
+  currently returns `Random()` without a draw for `D(random(), [x, 0])`.
+  The trial drew once. Make this consequence of R1 explicit before
+  changing the test. `Hold` and an unchosen branch still made no draws.
+
+**Independent choices.** These examples gave the same results with the
+prototype on and off.
+
+- [CE-4092](../../issues/CE-4092.md). **Recommend `11` for one unknown.**
+  Inline, `evaluateAt(e + 1, 3)` gives `4` in one cell and `n^2 + 2`
+  across cells. Saving `let w = e + 1` and using `evaluateAt(w, 3)`
+  gives `11` both ways. That extra assignment is why this review favors
+  reading stored formulas before selecting the input over requiring
+  an explicit function. Keep [CE-4090](../../test/compute-engine/binding/apply-binder-variable-argument.test.ts)
+  for numeric assignments. This proposal leaves multiple inputs and
+  two bounds alone.
 - [CE-5445](../../issues/CE-5445.md). Both the stored integral and a
   limit with the same missing coefficient stay `NaN` on a later read.
-  Check for missing inputs in `NIntegrate` and `NLimit` themselves.
-  This could remove defensive
-  checks in derivatives and avoid adding them to tensor arithmetic.
-  The change affects callers that test for `NaN` and the CE-4052 examples.
-- [CE-4089](../../issues/CE-4089.md). Accept the current held integral
-  in the boxed API. Reading a bare `i^2` back as MathJSON could turn it
-  into `-1`. Declaring `i` real gives `i^2`. Test explicit Epsil variables
-  under R1 separately.
+  Checking for missing inputs in `NIntegrate` and `NLimit` could remove
+  defensive checks in derivatives and avoid more in tensor arithmetic.
+  Update the CE-4052 examples and flag the change for hosts testing
+  `isNaN`. Keep genuinely undefined samples separate.
 - [CE-4126](../../issues/CE-4126.md). Keep [written equality](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces).
   Fix negation producing a one-factor `Multiply` and remove the workaround
-  in `normalizeAngle`. Test the evaluated value with `===` and MathJSON.
+  in `normalizeAngle`. Test the evaluated value with
+  `-(1.5x - 2.5x) === x` and its MathJSON.
 
 ### Keeping shape and position
 
@@ -294,9 +338,10 @@ Production rollout depends on the prototype.
   constructor and an available variant name in the tests. An unresolved
   call might still produce `nothing`. Keep that comparison undecided.
 - [CE-4291](../../issues/CE-4291.md). **Revisit CE-473 and CE-1015.**
-  The host example still rejects decimal pairs unless the list is
-  declared broadly. Recompute inferred results when an assignment
-  widens a type. Include indirect readers and compiled callers.
+  The host example rejects decimal pairs unless the list is declared
+  broadly. The Epsil scalar example already gives `(1.5, 7)`. Recompute
+  inferred results when an assignment widens a type. Include indirect
+  readers and compiled callers.
   Simply dropping the check would advertise an integer result for
   decimal values. Measure assignment cost and exclude fresh declarations.
 - [CE-3798](../../issues/CE-3798.md). **Extend the tree rule only for
@@ -308,29 +353,30 @@ Production rollout depends on the prototype.
 
 ### Priorities and measurements
 
-- [CE-4561](../../issues/CE-4561.md). **Recommend P2 for the regression.**
-  The delayed derivative gives `3x^2` against `9x^2` immediately. Try
-  passing the known locals of the finished call into the nested walk
-  before changing how every call is classified as running. Keep the
-  CE-4949 control where a variable receives its value later.
-- [CE-4883](../../issues/CE-4883.md). **Verify for closure.** The
-  [bounded collection rule](2026-12-27-collection-notebook-algebra-decisions.md)
-  already covers this. With draws `1/16, 2/16, …`, both execution paths
+- [CE-4561](../../issues/CE-4561.md). **Review the regression for P2.**
+  Waiting for the condition changed `9x^2` to `3x^2` on `main`. The
+  prototype gave `9x^2` both ways. In the longer example, an extra local
+  factor `v = x^2` makes the operand `x^6` under R1. Both timings gave
+  `6x^5`, superseding the old expectation of `4x^5` for that proposal.
+  Recheck CE-4949's later assignment before adding another closure walk.
+- [CE-4883](../../test/compute-engine/evaluation/ce-1125-impure-element-reads.test.ts).
+  **Resolved by the [bounded collection rule](2026-12-27-collection-notebook-algebra-decisions.md).**
+  With draws `1/16, 2/16, …`, synchronous and asynchronous execution
   gave sums `[0.375,0.9375]` on six draws and `[0.375,0.375]` on three
-  for one stored sample. Keep the [per-call tests](../../test/compute-engine/evaluation/ce-1125-impure-element-reads.test.ts).
-  No additional cache appears necessary.
-- [CE-4733](../../issues/CE-4733.md). **Measure a common coefficient
-  calculation.** Combine real and complex factors, including those in
-  quotients, before rounding to machine range. A complex-only fix misses
-  the `180!` cases. Compare ordinary products for speed and rounding
-  changes. The product above works in Epsil but gives infinity when
-  boxed with machine-number factors. For the complex example,
-  `evaluate()` gives `3e-200` and `.N()` gives zero.
+  for one stored sample. The existing tests count draws, so a chance
+  coincidence between two samples cannot hide a failure.
+- [CE-4733](../../issues/CE-4733.md). **Try one coefficient calculation
+  per product.** The example in part one works in Epsil. Boxing the
+  factors as machine numbers gave infinity. Combine the scale of all
+  coefficients, including those inside quotients, before converting to
+  machine range. A complex-only repair misses the `180!` cases. Measure
+  speed and rounding on ordinary products. Keep the [numeric contract](../../ARCHITECTURE.md#what-n-promises-user-decision-2026-12-27)
+  for separate operations.
 
 ### Graph preparation and sampling
 
-These are independent host designs. Local checks cover engine behavior.
-The timings in the reports come from Tycho's instruments.
+The three host designs can proceed independently. The local checks
+cover engine results. The recorded timings come from Tycho's instruments.
 
 - [CE-4470](../../issues/CE-4470.md). Allow explicit range changes on
   an existing revision. Recheck all direct and indirect readers, reuse
