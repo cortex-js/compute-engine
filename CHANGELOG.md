@@ -101,6 +101,19 @@
 
 ### Resolved Issues
 
+- **Under `.N()`, a search in a list of fractions gives its value, not a type
+  error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
+  `incompatible-type` error and is now `1`. The same is true for `Position`,
+  `Find`, `IndexWhere`, `Partition` and `GroupBy`. These operators, `Count` with
+  a predicate and `ChunkBy` now test the exact elements, as `Filter` does:
+  `Count([1/3, 2/3], c => Numerator(c) = 1).N()` was `0` and is now `1`. The
+  elements in the result are still decimal numbers, and so are the keys of
+  `GroupBy`: `GroupBy([1], c => c/3).N()` had the key `"1/3"` and now has the key
+  `"0.333333333333333333333"`. A predicate or a list that is computed with a
+  loop, a sum, a recursive function or a large power still uses decimal
+  numbers. `Filter` and `Map` also use the exact elements of a list that a
+  function with an annotated parameter computes.
+
 - **The derivative of a call of a recursive function that reads the variable in
   its body is the derivative of the value of the call** (CE-5289). With
   `function p(n) { if n <= 0 { 1 } else { x * p(n - 1) } }`, `D(p(3), x)` was 0

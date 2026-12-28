@@ -16,6 +16,16 @@ import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 const MAX_COMPUTED_SOURCE_NODES = 32;
 const MAX_COMPUTED_SOURCE_DIGITS = 1000;
 
+/** The scoped operators that evaluate their body once for each element, and the
+ * scoped nodes that hold such a body. */
+const ELEMENTWISE_OPERATORS: ReadonlySet<string> = new Set([
+  'Block',
+  'Comprehension',
+  'Filter',
+  'Function',
+  'Map',
+]);
+
 /**
  * True when `expr` has at most `MAX_COMPUTED_SOURCE_NODES` nodes and the
  * estimated number of digits of its exact value is at most
@@ -33,8 +43,16 @@ const MAX_COMPUTED_SOURCE_DIGITS = 1000;
  * With `perElement`, `expr` is a collection whose elements are read one by one:
  * each element of a `List` has its own number of nodes, and the estimate of the
  * `List` is the largest one of its elements.
+ *
+ * With `elementwise`, a node of `ELEMENTWISE_OPERATORS` is bounded: its
+ * estimate is the sum of those of its operands. The caller has tested that no
+ * body in `expr` iterates on a value.
  */
-export function exactSizeWithin(expr: Expression, perElement = false): boolean {
+export function exactSizeWithin(
+  expr: Expression,
+  perElement = false,
+  elementwise = false
+): boolean {
   let nodes = 0;
   // The symbols whose value is being read: a value can read its own symbol.
   const open = new Set<string>();
@@ -73,8 +91,9 @@ export function exactSizeWithin(expr: Expression, perElement = false): boolean {
     }
     // A `Sum` or a `Product` (from a recorded argument) can have many more
     // digits than its operands: `Product(k, k, 1, 500)` is `500!`.
-    if (node.isScoped) return Infinity;
     const op = node.operator;
+    if (node.isScoped && !(elementwise && ELEMENTWISE_OPERATORS.has(op)))
+      return Infinity;
     if (op === 'Power') {
       const n = literal(node.op2);
       if (node.nops !== 2 || n === undefined) return Infinity;

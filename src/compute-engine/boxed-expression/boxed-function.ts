@@ -27632,17 +27632,20 @@ function calledFunctionLiteral(
  * not known.
  *
  * `active` holds the symbol values and the function literals being read, to
- * find a recursion, and `done` the expressions already read.
+ * find a recursion, and `done` the expressions already read. With
+ * `limitsPowers`, a power that is not known to be small (`isSmallPower()`) is a
+ * feedback too: `(1 + c/365)^3650` multiplies the digits of `c` by 3650.
  */
 function canFeedBack(
   expr: Expression,
   active: Set<Expression> = new Set(),
-  done: Set<Expression> = new Set()
+  done: Set<Expression> = new Set(),
+  limitsPowers = false
 ): boolean {
   const readHeld = (held: Expression): boolean => {
     if (active.has(held)) return true;
     active.add(held);
-    const result = canFeedBack(held, active, done);
+    const result = canFeedBack(held, active, done, limitsPowers);
     active.delete(held);
     return result;
   };
@@ -27674,8 +27677,11 @@ function canFeedBack(
     return (isFunction(value) || isDictionary(value)) && readHeld(value);
   }
   if (isDictionary(expr))
-    return expr.values.some((x) => canFeedBack(x, active, done));
+    return expr.values.some((x) => canFeedBack(x, active, done, limitsPowers));
   if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  // A parameter with a type annotation: nothing is computed.
+  if (expr.operator === 'Typed')
+    return canFeedBack(expr.op1, active, done, limitsPowers);
   if (done.has(expr)) return false;
   if (expr.operator !== 'Function') {
     const def = expr.operatorDefinition;
@@ -27684,14 +27690,44 @@ function canFeedBack(
       if (literal === undefined || readHeld(literal)) return true;
     } else if (
       readDefinition(expr.operator, def) ||
-      (expr.operator === 'Power' && expr.op1.type.matches('matrix')) ||
+      (expr.operator === 'Power' &&
+        (expr.op1.type.matches('matrix') ||
+          (limitsPowers && !isSmallPower(expr)))) ||
       (isHostOperator(def) && expr.ops.some((x) => x.type.matches('function')))
     )
       return true;
   }
-  if (expr.ops.some((x) => canFeedBack(x, active, done))) return true;
+  if (expr.ops.some((x) => canFeedBack(x, active, done, limitsPowers)))
+    return true;
   done.add(expr);
   return false;
+}
+
+/** The largest exponent of `isSmallPower()`. */
+const MAX_SMALL_EXPONENT = 100;
+
+/** Whether the exact value of the power `expr` has at most
+ * `MAX_SMALL_EXPONENT` times the digits of its base, or stays a power (`e^c`,
+ * `π^c`). */
+function isSmallPower(expr: Expression & FunctionInterface): boolean {
+  if (isSymbol(expr.op1) && expr.op1.isConstant) return true;
+  return isNumber(expr.op2) && Math.abs(expr.op2.re) <= MAX_SMALL_EXPONENT;
+}
+
+/**
+ * Whether `expr` can be evaluated exactly under a numeric request: the size of
+ * its exact value is bounded (`canFeedBack()`), and it reads no host operator
+ * that must not run twice (`readsImpureHostSource()`). For a function literal,
+ * this is whether it can be applied to exact arguments.
+ */
+export function hasBoundedExactValue(
+  expr: Expression,
+  limitsPowers = false
+): boolean {
+  return (
+    !readsImpureHostSource(expr) &&
+    !canFeedBack(expr, undefined, undefined, limitsPowers)
+  );
 }
 
 /**
@@ -27710,9 +27746,7 @@ function heldSourceOptions(
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Partial<EvaluateOptions> | undefined {
-  return options?.numericApproximation === true &&
-    !readsImpureHostSource(source) &&
-    !canFeedBack(source)
+  return options?.numericApproximation === true && hasBoundedExactValue(source)
     ? exactOperandOptions(options)
     : operandOptions(options);
 }

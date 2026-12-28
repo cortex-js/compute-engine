@@ -60,7 +60,7 @@ function elementDataOf(collection: Expression): ElementData {
 
 /** True for a `List`, or a `Set` that is not a set-builder: its operands are
  * its elements. */
-function isLiteralCollection(collection: Expression): boolean {
+export function isLiteralCollection(collection: Expression): boolean {
   if (isFunction(collection, 'List')) return true;
   return (
     isFunction(collection, 'Set') &&

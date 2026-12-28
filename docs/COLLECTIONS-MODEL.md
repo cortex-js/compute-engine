@@ -371,6 +371,17 @@ bound evaluates inside `ce.withTimeLimit()`. A non-terminating read of a huge
 collection is a defect only when a facet of the collection could answer it
 without a walk. Decision of the user, 2026-10-18.
 
+Under `.N()`, a search (`CountIf`, `Count` with a predicate, `Position`, `Find`,
+`IndexWhere`, `Partition`, `ChunkBy`, `GroupBy`) applies its callback to the
+exact elements, as `Filter` does, and gives the approximated elements in its
+result: `CountIf([1/3, 2/3], c ↦ Numerator(c) = 1).N()` is 1. The callback reads
+the float of an element, and records the written element for a jump, when the
+exact value has no useful bound on its size (the callback or the source has a
+loop, a sum, a recursion or a large power) and when the source is not pure. The
+keys of `GroupBy` have the text of their approximation. It also reads the
+float when the condition on the exact element is undecided
+(`writtenElements()` and `overWrittenElements()`, `library/collections.ts`).
+
 A `Range` with no step counts toward its end in either direction, so it is
 never empty: `Range(7, 4)` is `[7, 6, 5, 4]`, and `Range(0)` is `[1, 0]`. Only
 a range with an explicit step can be empty: `Range(7, 4, 1)` is `[]`. A

@@ -200,6 +200,7 @@ import {
   hasNoPositionsByValue,
   pairsUnindexedSource,
   undecidedRunLimit,
+  withApproximatedInferredParams,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -297,6 +298,7 @@ import {
   positionalViewWalks,
   positionsNeedEvaluation,
   refusedLiteralArgumentError,
+  hasBoundedExactValue,
 } from '../boxed-expression/boxed-function.js';
 import {
   pullElement,
@@ -505,7 +507,7 @@ import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
-import { searchExactly } from './exact-search.js';
+import { isLiteralCollection, searchExactly } from './exact-search.js';
 import { everyOperand, HELD_ROLE, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
 import { RING_CONSTANTS } from '../latex-syntax/utils.js';
@@ -17879,8 +17881,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ) {
           const limit = engine.iterationLimit;
           const f = overWrittenElements(
-            applicable(filtered.op2),
-            writtenElements(xs, options)
+            filtered.op2,
+            writtenElements(xs, filtered.op2, options)
           );
           try {
             let n = 0;
@@ -24674,10 +24676,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       canonicalFunctionSlot(engine, 'IndexWhere', ops, 1, PER_ELEMENT_SUPPLY),
     evaluate: ([xs, fn], options) => {
       const ce = options.engine;
-      const f = overWrittenElements(
-        applicable(fn),
-        writtenElements(xs, options)
-      );
+      const f = overWrittenElements(fn, writtenElements(xs, fn, options));
       if (!f) return ce.Zero;
       // An element-valued predicate failure, or an undecided verdict, ends
       // the search (see `indexWhereTest`). Kept here rather than thrown:
@@ -24699,10 +24698,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // It walks the source with `each()` (`indexWhereAsyncWalk`), not with
     // the `indexWhere` collection handler, whose predicate is synchronous.
     evaluateAsync: ([xs, fn], options) => {
-      const f = overWrittenElements(
-        applicable(fn),
-        writtenElements(xs, options)
-      );
+      const f = overWrittenElements(fn, writtenElements(xs, fn, options));
       if (!f) return Promise.resolve(options.engine.Zero);
       return runWalkAsync(
         indexWhereAsyncWalk(
@@ -24775,7 +24771,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           options.engine,
           undefined,
           findReadType(options.expression),
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options.engine
       ),
@@ -24788,7 +24784,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           options.engine,
           asyncCallbackRoute(options),
           findReadType(options.expression),
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options
       ),
@@ -24836,7 +24832,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           undefined,
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options.engine
       ),
@@ -24848,7 +24844,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           asyncCallbackRoute(options),
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options
       ),
@@ -24892,7 +24888,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           undefined,
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options.engine
       ),
@@ -24904,7 +24900,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           asyncCallbackRoute(options),
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options
       ),
@@ -26048,7 +26044,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           stepArg,
           options.engine,
           undefined,
-          arg.isFunction ? writtenElements(xs, options) : undefined
+          arg.isFunction ? writtenElements(xs, arg, options) : undefined
         ),
         options.engine
       ),
@@ -26061,7 +26057,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           stepArg,
           options.engine,
           asyncCallbackRoute(options),
-          arg.isFunction ? writtenElements(xs, options) : undefined
+          arg.isFunction ? writtenElements(xs, arg, options) : undefined
         ),
         options
       ),
@@ -26250,7 +26246,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           undefined,
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options.engine
       ),
@@ -26262,7 +26258,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           asyncCallbackRoute(options),
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options)
         ),
         options
       ),
@@ -26373,7 +26369,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           undefined,
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options),
+          options.numericApproximation === true
         ),
         options.engine
       ),
@@ -26385,7 +26382,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           fn,
           options.engine,
           asyncCallbackRoute(options),
-          writtenElements(xs, options)
+          writtenElements(xs, fn, options),
+          options.numericApproximation === true
         ),
         options
       ),
@@ -34746,10 +34744,12 @@ function* groupByWalk(
   fn: Expression,
   ce: ComputeEngine,
   route: CallbackRoute = undefined,
-  written: WrittenElements = undefined
+  written: WrittenElements = undefined,
+  // Whether the text of a key is that of its approximation.
+  approximatesKeys = false
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (!isWalkableWhenCounted(xs)) return undefined;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return undefined;
 
   // No prototype: `constructor` and `__proto__` are ordinary keys.
@@ -34780,7 +34780,7 @@ function* groupByWalk(
         const keyError = errorValue(applied, { operator: 'GroupBy', index: 2 });
         if (keyError !== undefined) return keyError;
       }
-      const keyExpr = applied ?? ce.Nothing;
+      const keyExpr = (approximatesKeys ? applied?.N() : applied) ?? ce.Nothing;
 
       // A key that is an inert application of an operator that was only
       // auto-declared by this very use (no operator definition, inferred
@@ -34989,7 +34989,7 @@ function* partitionWalk(
   if (isSymbol(arg, 'Missing')) return ce.typeError('integer', arg.type, arg);
 
   // Partition(collection, predicate)
-  const fn = overWrittenElements(applicable(arg), written);
+  const fn = overWrittenElements(arg, written);
   if (!fn) return undefined;
 
   const trueGroup: Expression[] = [];
@@ -35081,7 +35081,7 @@ function* chunkByWalk(
     // The walk below could stop at its bound, and the walk of the view would
     // then call the callbacks of the source again.
     return undefined;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return undefined;
 
   // A run, or the error of an element whose key a function literal refused
@@ -35602,50 +35602,112 @@ function findReadType(expression: Expression | undefined): Type | undefined {
   return collectionElementType(expression.op1.type.type);
 }
 
-/** The written element behind the element at an index (from 0) of a walked
- * collection, where there is one: see `writtenElements()`. */
-type WrittenElements = ((index: number) => Expression | undefined) | undefined;
+/** What the callback of an eager search reads in place of an approximated
+ * element: the exact value of the element, or, when only the expression is
+ * known, the written element that the call records. */
+type WrittenElement = { value: Expression } | { source: Expression };
+
+/** The written elements behind the approximated elements of a walked
+ * collection: see `writtenElements()`. `next` gives the one behind the
+ * approximated element `x`. It is called once for each element, in order, and
+ * is not defined when no written element is known. */
+type WrittenElements =
+  { next?: (x: Expression) => WrittenElement | undefined } | undefined;
 
 /**
  * Under `.N()`, the written elements behind the approximated elements of `xs`,
- * the first operand of `expression`, a call with `count` evaluated operands.
+ * the first operand of `expression`, a call with `count` evaluated operands
+ * that applies the callback `fn` to each element.
  *
- * An eager operator receives its collection approximated, and its callback can
- * jump: the float of `1 − 10⁻³⁰` is 1, so `CountIf([1 - 10^-30], c ↦ c < 1)`
- * counted nothing. The call of the callback records the written element, as a
- * call `f(1 − 10⁻³⁰)` does (`exactArgumentSources()`), and a jump in the body
- * reads it when the float is too near to decide. Nothing is evaluated here
- * for a written list.
+ * An eager operator receives its collection approximated, and its callback is
+ * evaluated exactly. The two do not agree: the float of `1/3` is not a
+ * `rational` and has no numerator, the float of `1 − 10⁻³⁰` is 1, and the last
+ * digits of a computed float depend on the order of the operations. So the
+ * callback reads the exact value of the element, as the callback of `Filter`
+ * does, and `.N()` selects the same elements as `evaluate()`. The elements in
+ * the result are the approximated ones.
  *
- * The elements of a computed list (`Range(1, 3)/3`) are read one by one, at the
- * call that records each of them, when the operand has exact numbers and
- * constants only (`hasOnlyExactNumbers()`) and its exact value is not much
- * larger than its approximation (`exactSizeWithin()`). Another computed list
- * keeps its floats.
+ * An exact value can be much larger than its approximation. It is not used for
+ * an element that is outside the bounds of `exactSizeWithin()`, nor when the
+ * callback or the collection can iterate on a value or has a large power
+ * (`hasBoundedExactValue()`).
+ * The callback then reads the float, and the call records the written element,
+ * as a call `f(1 − 10⁻³⁰)` does (`exactArgumentSources()`): a jump in the body
+ * reads it when the float is too near to decide.
+ *
+ * `undefined` when no element is approximated.
  */
 function writtenElements(
   xs: Expression,
+  fn: Expression,
   { engine: ce, expression, numericApproximation }: EvaluateHandlerOptions,
   count = 2
 ): WrittenElements {
   if (!recordsWrittenArguments(ce, numericApproximation)) return undefined;
-  if (!xs.isIndexedCollection || xs.isFiniteCollection !== true)
-    return undefined;
-  const source = exactOperandSource(expression, count, 0);
-  if (source === undefined || source === xs) return undefined;
-  const list = isSymbol(source) ? source.value : source;
-  if (list === undefined || list === xs) return undefined;
   // An integer is not rounded to another number (`mayBeRounded()`).
+  if (
+    isFunction(expression) &&
+    expression.op1.type.matches('collection<integer>')
+  )
+    return undefined;
+  if (xs.isFiniteCollection !== true) return {};
+  const operand = exactOperandSource(expression, count, 0);
+  if (operand === undefined || operand === xs) return {};
+  const list = isSymbol(operand) ? operand.value : operand;
+  if (list === undefined || list === xs) return {};
   if (list.type.matches('collection<integer>')) return undefined;
-  const sourceOf = (element: Expression | undefined) =>
-    element === undefined || (isNumber(element) && element.isInteger)
-      ? undefined
-      : exactArgumentSources(ce, [element])[0];
-  if (isFunction(list, 'List')) {
-    // The elements of a list of machine numbers are exact already.
-    if (list._numericStore !== undefined || list.nops !== xs.count)
+
+  const readsExactValues = hasBoundedExactValue(fn, true);
+  const isEvaluable = (x: Expression, perElement = false) =>
+    readsExactValues &&
+    hasBoundedExactValue(x, true) &&
+    exactSizeWithin(x, perElement, true) &&
+    !hasAsyncOnlyApplication(x, true);
+  const writtenElement = (
+    element: Expression | undefined
+  ): WrittenElement | undefined => {
+    if (element === undefined || (isNumber(element) && element.isInteger))
       return undefined;
-    return (i) => sourceOf(list.ops[i]);
+    const source = exactArgumentSources(ce, [element])[0];
+    if (source === undefined) return undefined;
+    return isEvaluable(source) ? { value: source.evaluate() } : { source };
+  };
+
+  if (isFunction(list) && isLiteralCollection(list)) {
+    // The elements of a list of machine numbers are exact already.
+    if (list._numericStore !== undefined || list.nops !== xs.count) return {};
+    let i = 0;
+    if (list.operator === 'List')
+      return { next: () => writtenElement(list.ops[i++]) };
+    // A set orders its elements, and their approximations can have another
+    // order (`{ln(2), sin(1)}`): they are paired by value.
+    let elements: Map<string, Expression> | undefined;
+    return {
+      next: (x) => {
+        elements ??= new Map(list.ops.map((e) => [e.N().toString(), e]));
+        return writtenElement(elements.get(x.toString()));
+      },
+    };
+  }
+  if (!xs.isIndexedCollection) return {};
+
+  let elements: Iterator<Expression> | undefined;
+  if (isEvaluable(list, true)) {
+    return {
+      next: () => {
+        if (elements === undefined) {
+          const exact = list.evaluate();
+          // With another number of elements, the positions do not match.
+          elements = (
+            exact.isIndexedCollection && exact.count === xs.count
+              ? exact.each()
+              : []
+          )[Symbol.iterator]();
+        }
+        const next = elements.next();
+        return next.done ? undefined : { value: next.value.evaluate() };
+      },
+    };
   }
   if (
     !hasOnlyExactNumbers(list) ||
@@ -35653,29 +35715,68 @@ function writtenElements(
     hasAsyncOnlyApplication(list, true) ||
     list.count !== xs.count
   )
-    return undefined;
-  let elements: Iterator<Expression> | undefined;
-  // `overWrittenElements()` asks for the elements in order, each one once.
-  return () => {
-    elements ??= list.each()[Symbol.iterator]();
-    const next = elements.next();
-    return next.done ? undefined : sourceOf(next.value);
+    return {};
+  return {
+    next: () => {
+      elements ??= list.each()[Symbol.iterator]();
+      const next = elements.next();
+      return next.done ? undefined : writtenElement(next.value);
+    },
   };
 }
 
-/** The function `f` applied to the elements of a collection in order, one for
- * each call: each call records the written element (`writtenElements()`). */
+/**
+ * The function `fn` applied to the elements of a collection in order, one for
+ * each call, with the written elements (`writtenElements()`).
+ *
+ * When a condition on an exact element is undecided (`sin²(1) + cos²(1) ∈ ℤ`),
+ * its approximation is the only evidence, as for `searchExactly()`: the
+ * function is applied again, to the approximated element.
+ */
 function overWrittenElements(
-  f: ReturnType<typeof applicable>,
+  fn: Expression,
   written: WrittenElements
 ): ReturnType<typeof applicable> {
+  const f = applicable(fn);
   if (written === undefined) return f;
-  let index = 0;
+  const ce = fn.engine;
+  // A parameter type that inference wrote is the type of the exact elements
+  // (`rational`): it does not apply to a float. It still refuses an element
+  // that is not approximated, such as `Nothing`.
+  let overFloats: typeof f | undefined;
+  const applyToFloat = (
+    args: ReadonlyArray<Expression>,
+    options: ApplyOptions | undefined,
+    source: Expression | undefined
+  ) => {
+    const isApproximated =
+      isNumber(args[0]) || isFunction(args[0]) || isDictionary(args[0]);
+    if (isApproximated)
+      overFloats ??= applicable(withApproximatedInferredParams(ce, fn));
+    return (isApproximated ? overFloats! : f)(
+      args,
+      source === undefined ? options : { ...options, exactSources: [source] }
+    );
+  };
   return (args, options) => {
-    const source = written(index++);
-    return source === undefined
-      ? f(args, options)
-      : f(args, { ...options, exactSources: [source] });
+    const element = written.next?.(args[0]);
+    if (element === undefined) return applyToFloat(args, options, undefined);
+    if ('source' in element) return applyToFloat(args, options, element.source);
+    const { value } = element;
+    const decided = (result: Expression | undefined) =>
+      result !== undefined &&
+      isFunction(result) &&
+      result.type.matches('boolean') &&
+      isTransitivelyPure(fn)
+        ? applyToFloat(args, options, exactArgumentSources(ce, [value])[0])
+        : result;
+    const result = f([value], options);
+    // The asynchronous route gives a promise (`ApplyOptions.awaitStatements`).
+    return isThenable(result)
+      ? ((result as unknown as Promise<Expression | undefined>).then((x) =>
+          ce.withEvaluationContext(options, () => decided(x))
+        ) as unknown as Expression)
+      : decided(result);
   };
 }
 
@@ -35694,7 +35795,7 @@ function* findWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Find', xs);
   if (refused) return refused;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return absenceMarker(ce, xs, readType);
   // A source that cannot be enumerated has no first match to report AND no
   // grounds for the NOT-FOUND answer — stay inert (see
@@ -35740,7 +35841,7 @@ function* countIfWalk(
   route: CallbackRoute = undefined,
   written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return ce.Zero;
   // Stay inert on non-finite or unknown-length input: a count requires
   // totality (walking every element).
@@ -35797,7 +35898,7 @@ function* positionWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Position', xs);
   if (refused) return refused;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return ce.function('List', []);
   // Stay inert on non-finite or unknown-length input: reporting positions
   // requires totality (walking every element).
