@@ -87,22 +87,54 @@ describe('CE-1510: A RANGE BOUND IS EVALUATED ONCE PER EVALUATION', () => {
     expect(counter.calls).toBe(2 + n);
   });
 
-  test('a bound that reads an impure value is read again', () => {
-    const ce = new ComputeEngine();
-    let draws = 0;
-    ce.declare('Draw', {
-      signature: '() -> integer',
-      pure: false,
-      evaluate: () => {
-        draws += 1;
-        return ce.number(3);
-      },
+  describe('a bound that reads a value with a call', () => {
+    function drawEngine(pure: boolean) {
+      const ce = new ComputeEngine();
+      const counter = { draws: 0 };
+      ce.declare('Draw', {
+        signature: '() -> integer',
+        pure,
+        evaluate: () => {
+          counter.draws += 1;
+          return ce.number(3);
+        },
+      });
+      // `n` holds `Draw()`: a bound that reads `n` is pure as written, but it
+      // is transitively pure only when `Draw` is.
+      ce.declare('n', { type: 'integer', value: ce.box(['Draw']) });
+      // Reads the count of its operand two times in one evaluation.
+      ce.declare('CountTwice', {
+        signature: '(collection) -> integer',
+        lazy: true,
+        evaluate: (ops) => {
+          const xs = ops[0].canonical;
+          return ce.number(xs.count! + xs.count!);
+        },
+      });
+      return { ce, counter };
+    }
+    const bound = ['Range', 1, ['Multiply', 1, 'n']];
+
+    // A kept bound is read once by `evaluate()` and once by `N()`.
+    test.each([
+      ['pure: its value is kept', true],
+      ['impure: it is read again', false],
+    ])('%s', (_name, pure) => {
+      const { ce, counter } = drawEngine(pure);
+      const expr = ce.box(['CountTwice', bound] as any);
+      counter.draws = 0;
+      expect(expr.evaluate().toString()).toBe('6');
+      if (pure) expect(counter.draws).toBe(2);
+      else expect(counter.draws).toBeGreaterThan(2);
     });
-    // `n` holds `Draw()`: the bound is pure as written, but not transitively.
-    ce.declare('n', { type: 'integer', value: ce.box(['Draw']) });
-    const expr = ce.box(['Add', 1, ['Range', 1, ['Multiply', 1, 'n']]]);
-    expect(expr.evaluate().toString()).toBe('[2,3,4]');
-    expect(draws).toBeGreaterThan(2);
+
+    test('impure: a broadcast evaluates the range once (CE-5029)', () => {
+      const { ce, counter } = drawEngine(false);
+      const expr = ce.box(['Add', 1, bound] as any);
+      counter.draws = 0;
+      expect(expr.evaluate().toString()).toBe('[2,3,4]');
+      expect(counter.draws).toBe(1);
+    });
   });
 
   test('each evaluation reads the bound again', () => {

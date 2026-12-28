@@ -703,8 +703,9 @@ no refusal, and the next read walks again.
   `x = Reverse(List(1, r))`, `WithRandomSeed(3, x)` and `WithRandomSeed(4, x)`
   give the same draw; with a host operator `q` declared `pure: false` and
   `r` declared with the value `q()`, `Reverse(List(5, r))` gives the same list
-  at every evaluation. Four designs failed against the limit of
-  `benchmarks/evaluation-caches.ts` (no workload slower than 1.25×).
+  at every evaluation, and so do `Range(1, r)` and `1 + Range(1, r)`. Four
+  designs failed against the limit of `benchmarks/evaluation-caches.ts` (no
+  workload slower than 1.25×).
 - (plausible?, CE-657) With `g := z ↦ Random()` and `LL` a list of five
   numbers, `Repeat(Sum(Map(g, LL)), 3)` gives three equal sums, where the
   literal list of three such sums gives three different ones; the same with
