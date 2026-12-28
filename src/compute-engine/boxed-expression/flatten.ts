@@ -1,6 +1,7 @@
 import type { Expression } from '../global-types.js';
 import { isLibraryOperator, sameOperator } from '../library-shadowing.js';
 import { holdsSpreadArgument } from './spread-argument.js';
+import { keepProductGroup } from './matrix-operand.js';
 import {
   isFoldBarrierProduct,
   isFunction,
@@ -108,7 +109,14 @@ export function flatten<T extends ReadonlyArray<Expression> | Expression[]>(
     const ys: Expression[] = [];
     for (const x of xs) {
       // If the operator matches, flatten the expression
-      if (isFunction(x) && (x.operator === 'Sequence' || isCallOf(x, operator)))
+      if (
+        name === 'Multiply' &&
+        ys.length > 0 &&
+        isFunction(x, 'Multiply') &&
+        keepProductGroup(ys, x.ops)
+      ) {
+        ys.push(x);
+      } else if (isFunction(x) && (x.operator === 'Sequence' || isCallOf(x, operator)))
         for (const y of flatten(x.ops, operator, canonicalize)) ys.push(y);
       else ys.push(x);
     }

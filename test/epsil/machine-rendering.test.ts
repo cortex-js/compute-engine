@@ -119,7 +119,7 @@ test('a pure prefix can be smaller than the materialization cap', () => {
   });
 });
 
-test('a guarded preview keeps the call and does not force effects', () => {
+test('print rejects an oversized sample and leaves an endless stream untouched', () => {
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
   const lines: string[] = [];
@@ -133,9 +133,9 @@ test('a guarded preview keeps the call and does not force effects', () => {
     'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n' +
     'print(map(t, 1..10001))\nprint(map(t, 1..oo))\nprint(n)\n' +
     'print(filter(1..oo, x => x < 7))\n42';
-  executeEpsil(ce, source, { mode: 'interpret' });
+  const r = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(r.diagnostics.map((d) => d.message[3])).toContain('collection-size-limit');
   expect(lines).toEqual([
-    'Map(t, 1..10001)',
     'Map(t, 1..oo)',
     '0',
     'Filter(1..oo, (x) => x < 7)',

@@ -1,17 +1,17 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { effectsOf } from '../../../../src/compute-engine/boxed-expression/effects-of';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { effectsOf } from '../../../../src/compute-engine/boxed-expression/effects-of.js';
 import {
   isEffectContractError,
   mayHaveEffectContracts,
-} from '../../../../src/compute-engine/boxed-expression/effects-inference';
+} from '../../../../src/compute-engine/boxed-expression/effects-inference.js';
 import {
   functionLiteralDeclaredEffects,
   functionLiteralDeclaredSignature,
   functionLiteralReturnType,
-} from '../../../../src/compute-engine/boxed-expression/function-literal';
-import { typeToString } from '../../../../src/common/type/serialize';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+} from '../../../../src/compute-engine/boxed-expression/function-literal.js';
+import { typeToString } from '../../../../src/common/type/serialize.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 
 const ce = new ComputeEngine();
 
@@ -1636,69 +1636,6 @@ describe('10 — forward reference: `{any}` until the head resolves, or a truste
     const def = ce.lookupDefinition('retract2')!['operator'];
     def._update({ complexity: 1234 });
     expect(def.effectsDeclared).toBe(true);
-  });
-
-  it('an Epsil REDEFINITION restates its own effect annotation', () => {
-    // Cross-unit redefinition has REPLACEMENT semantics, and the effect
-    // annotation is part of what is replaced: the incoming statement is the
-    // whole truth about its own effects. Load-bearing — a contract that cannot
-    // be retracted by rewriting the function cannot be retired at all, and it
-    // goes on refusing whatever it was refusing (see the mutable-objects entry
-    // of `ROADMAP.md`).
-    executeEpsil(ce, 'function h(x: integer) pure -> integer { x }');
-    expect(String(executeEpsil(ce, 'Type(h)').value)).toBe(
-      'TypeFrom("(x: integer) pure -> integer")'
-    );
-
-    executeEpsil(ce, 'function h(x: integer) -> integer { x }');
-    expect(String(executeEpsil(ce, 'Type(h)').value)).toBe(
-      'TypeFrom("(x: integer) -> integer")'
-    );
-  });
-
-  it('a REJECTED redefinition leaves the installed contract untouched', () => {
-    // The provenance is rebuilt from the incoming statement, but only once the
-    // install SUCCEEDS. A redefinition that `ce.assign` refuses (a `pure`
-    // statement whose body draws a random number) must leave the surviving
-    // definition exactly as it was, or the contract check reads a `pure`
-    // definition that claims to declare nothing. A redefinition that states
-    // `random`, or states no effects and draws a random number, is accepted:
-    // the incoming statement is the whole truth about its own effects
-    // (replacement semantics, test above), so it is not refused by the
-    // contract it replaces. So is one with another result type (next test).
-    for (const rejected of [
-      'function h(x: integer) pure -> integer { x + Random() }',
-    ]) {
-      const ce = new ComputeEngine();
-      executeEpsil(ce, 'function h(x: integer) pure -> integer { x }');
-      expect(String(executeEpsil(ce, rejected).value)).toMatch(/^Error\(/);
-
-      const def = ce.lookupDefinition('h')!['operator'];
-      expect(def.effectsDeclared).toBe(true);
-      expect(def.signature.toString()).toBe('(x: integer) pure -> integer');
-    }
-  });
-
-  it('an Epsil REDEFINITION replaces the result type (CE-310)', () => {
-    // The whole contract is replaced, the result type included, also a
-    // stated one. A function that used the old result type is checked again
-    // when it is next evaluated.
-    const ce = new ComputeEngine();
-    executeEpsil(ce, 'function g(x: integer) pure -> integer { x }');
-    executeEpsil(ce, 'function k(x: integer) -> integer { g(x) + 1 }');
-    const redefined = executeEpsil(
-      ce,
-      'function g(x: integer) -> string { "a" }'
-    );
-    expect(redefined.diagnostics).toEqual([]);
-    expect(String(redefined.value)).toBe('"Nothing"');
-    expect(String(executeEpsil(ce, 'Type(g)').value)).toBe(
-      'TypeFrom("(x: integer) -> string")'
-    );
-    expect(String(executeEpsil(ce, 'g(3)').value)).toBe('"a"');
-    expect(String(executeEpsil(ce, 'k(3)').value)).toMatch(
-      /^Error\(ErrorCode\("incompatible-type"/
-    );
   });
 
   it('a re-assignment that states another result type is still refused', () => {

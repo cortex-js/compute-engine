@@ -133,10 +133,10 @@ Check memory under repeated edits, especially overload families and closures.
   existing callers. Keeping that index consistent across trial scopes,
   failures, recursive groups and changes through aliases is the ongoing cost.
 - **Fixed bindings** could retire most of
-  [redeclaration.ts](../../src/compute-engine/library/redeclaration.ts)
+  `library/redeclaration.ts` at `1575ec766`
   (310 lines), the 70 lines starting at `refreshInferredLocals` in
   [local-contract.ts](../../src/compute-engine/library/local-contract.ts),
-  and much of [replaced-callees.ts](../../src/compute-engine/compilation/replaced-callees.ts)
+  and much of `compilation/replaced-callees.ts` at the same revision
   (212 lines). The 592 lines are an inspection budget. Keep the shared
   literal lookup, initial type derivation, assignment invalidation and
   rollback. Audit `noteReplacedFunction`, `currentDefinition`, their

@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil.js';
 
 //
 // A lazy collection computes each element once, however often the variable or
@@ -174,13 +174,13 @@ const q = f(3)
     ).toBe('(2, 3, [2,4,6], [3,6,9], 2)');
   });
 
-  test('a function that is defined again, or defined later', () => {
+  test('a delayed callback keeps resolved calls and can resolve free names later', () => {
     const ce = new ComputeEngine();
     run('function g(x) { x + 1 }', ce);
     run('const ys = map(x => match x { 1 => g(x)\n _ => g(g(x)) }, 1..oo)', ce);
-    expect(run('(ys[1], ys[2])', ce)).toBe('(2, 4)');
+    expect(run('ys[1]', ce)).toBe('2');
     run('function g(x) { x + 100 }', ce);
-    expect(run('(ys[1], ys[2])', ce)).toBe('(101, 202)');
+    expect(run('(ys[1], ys[2], g(1))', ce)).toBe('(2, 4, 101)');
 
     run('const zs = map(x => match x { 1 => zz\n _ => x }, 1..oo)', ce);
     expect(run('zs[1]', ce)).toBe('"zz"');

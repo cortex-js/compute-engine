@@ -4,7 +4,6 @@ import {
   registerSymbolicServices,
   registerValueFamily,
 } from './machine-alternatives.js';
-import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
   selectionWrite,
@@ -426,15 +425,14 @@ import {
 } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
-  beforeFunctionIsReplaced,
   bindingInContext,
   callableBindingInContext,
   definitionBeforeValue,
   evaluateInOwnBindings,
-  markBlockInitializerFrame,
   markRefusedDeclaration,
   readsActivationHalf,
   replacedProgramConstant,
+  programBindings,
   rewriteWithBinders,
   withBorrowedBinding,
   withCallableBinding,
@@ -503,7 +501,6 @@ import {
   noteCanonInstallSkippedName,
   noteEffectContractRefusal,
   noteSkippedGenericClause,
-  singleClauseOrigin,
   type EffectContract,
 } from '../clause-identity.js';
 import {
@@ -1335,7 +1332,6 @@ function withOuterNames<T>(
     ? tuplePatternNames(target)
     : [sym(target)];
   const outer = new Map<string, BoxedDefinition>();
-  let followsProgram = false;
   for (const name of names) {
     if (name === undefined) continue;
     const local = scope.bindings.get(name);
@@ -1364,15 +1360,7 @@ function withOuterNames<T>(
       if (s === parameter?.body) break;
     }
     const outerDef = found ?? parameter?.def;
-    if (outerDef !== undefined) {
-      outer.set(name, outerDef);
-      if (
-        isValueDef(outerDef) &&
-        outerDef.value._programVariable &&
-        !local.value._programVariable
-      )
-        followsProgram = true;
-    }
+    if (outerDef !== undefined) outer.set(name, outerDef);
     // With no binding of the name around the declaration, an initializer
     // that names it outside its function literals reads a new binding with
     // no value, not the local: the local has no value until the declaration
@@ -1398,7 +1386,6 @@ function withOuterNames<T>(
   // the block (`markValueFreeScope()`).
   const frame: Scope = { parent: scope, bindings: outer, noAutoDeclare: true };
   markValueFreeScope(frame);
-  if (followsProgram) markBlockInitializerFrame(frame);
   return ce._inScope(frame, () => {
     ce._pushShadowedParameters([...outer.keys()], undefined, undefined, scope);
     try {
@@ -6398,10 +6385,8 @@ const REPLACED_FUNCTION_MIN_STEPS = 100;
 /**
  * List the lazy collections that the variables of the program scope `scope`
  * hold and that call the function `name`, directly or through another
- * function, before a declaration, an assignment (`f = x => …`) or a new
- * definition replaces it. Such a collection was stored lazy, because a program
- * cannot define a function twice (`readsVariable()`), but a later program of
- * the session can, and an assignment can replace it. An assignment stores what
+ * function, before an assignment (`f = x => …`) replaces its value.
+ * A declaration leaves these calls alone. An assignment stores what
  * its value is worth at the statement: after `let ys = [f(x) for x in 1..3]`,
  * a new `f` does not change `ys`.
  *
@@ -6423,54 +6408,9 @@ function listCollectionsOfReplacedFunction(
 ): Expression {
   const replacing = scope.bindings.get(name);
   if (replacing === undefined) return value;
-  // The scope still holds the function: an assignment or a `function`
-  // statement writes its new definition in the same record.
-  if (isOperatorDef(replacing))
-    return isLibraryDefinition(ce, name, replacing)
-      ? value
-      : listCollectionsThatCall(ce, scope, name, value);
-  beforeFunctionIsReplaced(replacing, () => {
-    value = listCollectionsThatCall(ce, scope, name, value);
-  });
-  return value;
-}
-
-/**
- * `listCollectionsOfReplacedFunction()` for a `function` statement of the
- * current scope, before it installs the clause `literal`: the clause replaces
- * one of an earlier program, or is added to those of an earlier program.
- *
- * A statement is installed more than once, first when it is canonicalized,
- * before any statement of its program runs. When its clause is already
- * installed, the function does not change and nothing is listed. The static
- * check of a program installs in a scope of its own, and replaces nothing.
- */
-function listCollectionsBeforeClause(
-  ce: ComputeEngine,
-  name: string,
-  literal: Expression,
-  origin: DeclarationOrigin | undefined
-): void {
-  if (ce._staticTypeCheckDepth > 0) return;
-  const scope = ce.context.lexicalScope;
-  const def = scope.bindings.get(name);
-  if (def === undefined) return;
-  // A `let f: …` of the same program can have replaced the function already:
-  // the name then has no clause.
-  const clauses = !isOperatorDef(def)
-    ? []
-    : (multiClauseState(def)?.clauses ?? [
-        {
-          literal: def.operator._lambdaLiteral,
-          origin: singleClauseOrigin(def),
-        },
-      ]);
-  const isInstalled = clauses.some((clause) =>
-    origin !== undefined && clause.origin !== undefined
-      ? isSameStatementReRegistration(clause.origin, origin)
-      : clause.literal?.isSame(literal) === true
-  );
-  if (!isInstalled) listCollectionsOfReplacedFunction(ce, scope, name);
+  if (!isOperatorDef(replacing) || isLibraryDefinition(ce, name, replacing))
+    return value;
+  return listCollectionsThatCall(ce, scope, name, value);
 }
 
 /** `listCollectionsOfReplacedFunction()` for an assignment of `value` to
@@ -7225,8 +7165,8 @@ function localEffectContractRefusal(
  * shadows by rules of their own.
  *
  * The scope of the Epsil static check stands for the scope of the program
- * that it checks: a name that the scope of the program binds is not
- * inherited there.
+ * that it checks. A host declaration remains in force. An earlier program
+ * declaration is shadowed, just as it is at run time.
  */
 function definedOnlyByEnclosingScope(ce: ComputeEngine, name: string): boolean {
   const scope = ce.context.lexicalScope;
@@ -7237,6 +7177,7 @@ function definedOnlyByEnclosingScope(ce: ComputeEngine, name: string): boolean {
   if (
     ce._staticTypeCheckDepth > 0 &&
     scope.parent?.bindings.has(name) === true &&
+    !programBindings.has(scope.parent.bindings.get(name)!) &&
     ce.contextStack.some(
       (frame) =>
         frame.name === 'epsil:static-check' && frame.lexicalScope === scope
@@ -11601,17 +11542,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return statement;
         }
 
-        // Before the target is loosened below, and before the clause is
-        // installed: the stored collections call the definition of the
-        // earlier programs.
-        if (symbolName !== undefined && !isCtorTarget)
-          listCollectionsBeforeClause(
-            ce,
-            symbolName,
-            args[1],
-            statementOrigin(ce, args[0])
-          );
-
         // §4.3a, PARAMETER half — capture the author-DECLARED signature while
         // it is still readable, so a BARE clause parameter can be ascribed
         // before the body canonicalizes below.
@@ -12065,18 +11995,34 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // overwriting it, and dies with the frame. The clause installation
           // below writes through the scope chain, so the local binding it
           // installs onto has to exist first.
+          const createsFamily =
+            isProgramDeclaration(ce, op1) &&
+            !ce.context.lexicalScope.bindings.has(name);
           declareLocalClauseTarget(ce, name);
           // Same anchor as the canonical handler above — `op1` is the raw
           // name operand it threaded through.
           const origin = statementOrigin(ce, op1);
-          listCollectionsBeforeClause(ce, name, op2, origin);
           defineFunctionClause(ce, name, op2, origin, attributes);
           // The definition has now run, so a later `Declare` statement must
           // not replace it (`CLAUSE_INSTALLED_AHEAD`).
           const installed = ce.lookupDefinition(name);
-          if (installed !== undefined)
+          if (installed !== undefined) {
+            // Generic functions first install when their statement runs.
+            if (createsFamily) programBindings.add(installed);
             setClauseInstalledAhead(ce, installed, undefined);
+          }
         } catch (e) {
+          // A fresh family that failed to install its first clause leaves
+          // the previous program's binding intact. A refusal of a later
+          // clause must keep the successful clauses of this family.
+          const previous = priorProgramDeclaration(op1)?.get(name);
+          const scope = ce.context.lexicalScope;
+          const current = scope.bindings.get(name);
+          if (
+            previous &&
+            (!current || (isValueDef(current) && current.value.storedValue === undefined))
+          )
+            scope.bindings.set(name, previous);
           if (e instanceof RedefinitionError)
             return ce._fn('Error', [ce.string(e.code), ce.string(e.message)]);
           if (e instanceof ClauseDefinitionError)
@@ -13385,7 +13331,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // An undecided test keeps the list it made (`[x, 1]` from
           // `map(f, [a, 1])`), so that a later evaluation does not list the
           // collection again and run its functions again.
-          return v === value
+          return v === value && !(subject.canonical.isLazyCollection && !v.isLazyCollection)
             ? undefined
             : ce._fn('Conforms', [v, ...protocols]);
         }
@@ -21040,7 +20986,6 @@ function* declareSteps(
       })
     )
       return;
-    const restored: string[] = [];
     for (const [name, binding] of previous) {
       if (binding === undefined) {
         // The scope gets no binding of the name, but the reads of the
@@ -21053,14 +20998,9 @@ function* declareSteps(
         ce.context.lexicalScope.bindings.delete(name);
       } else {
         ce.context.lexicalScope.bindings.set(name, binding);
-        restored.push(name);
       }
       forgetConstantDeclaration(ce, name, ce.context.lexicalScope);
     }
-    // A user function that reads a restored name gets back the result type
-    // that the earlier binding gives (`rederiveReadersOfRedeclared()`).
-    if (restored.length > 0)
-      rederiveReadersOfRedeclared(ce, restored, ce.context.lexicalScope);
   };
   try {
     const result = yield* declareValueSteps(ce, ops, () => {
@@ -21277,7 +21217,6 @@ function* declareValueSteps(
         activationRecordOf(existing.value, currentScope) !== undefined)
     ) {
       const local = existing.value;
-      listCollectionsOfReplacedFunction(ce, currentScope, symbolName);
       if (hasType) {
         const before = effectsContractStateOf(local);
         local.effectsDeclared = effectsDeclared;

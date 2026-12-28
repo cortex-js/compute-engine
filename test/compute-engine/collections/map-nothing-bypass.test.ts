@@ -17,7 +17,7 @@ function source(ce: ComputeEngine): Expression {
 }
 
 describe('Map applies its callback to a Nothing element', () => {
-  test('count does not scan, and an indexed Nothing element gives the error of the callback', () => {
+  test('raw indexing stays demand driven and evaluation refuses an oversized sample', () => {
     const ce = new ComputeEngine();
     let reads = 0;
     let calls = 0;
@@ -37,15 +37,14 @@ describe('Map applies its callback to a Nothing element', () => {
         return ce.number(9);
       },
     });
-    const mapped = ce
-      .box([
-        'Map',
-        'UnusedCallback',
-        ['Map', 'OmittedInput', ['Range', 1, 1000000]],
-      ])
-      .evaluate();
+    const mapped = ce.box([
+      'Map',
+      'UnusedCallback',
+      ['Map', 'OmittedInput', ['Range', 1, 1000000]],
+    ]);
     expect(mapped.isValid).toBe(true);
     expect(mapped.count).toBe(1000000);
+    expect(mapped.evaluate().toString()).toBe('Error("collection-size-limit")');
     expect([reads, calls]).toEqual([0, 0]);
     // `UnusedCallback` is declared `(integer) -> integer`: the argument
     // `Nothing` is refused before its handler runs.
@@ -79,22 +78,24 @@ describe('Map applies its callback to a Nothing element', () => {
 
   test('an early return inside a conditional retains Nothing in the result type', () => {
     const ce = new ComputeEngine();
-    const mapped = ce
-      .box([
-        'Map',
-        [
-          'Function',
-          ['Block', ['If', ['Equal', 'x', 2], ['Return', 'Nothing']], 'x'],
-          'x',
-        ],
-        ['List', 1, 2, 3],
-      ])
-      .evaluate();
-    expect([...mapped.each()].map((v) => v.symbol ?? v.re)).toEqual([
+    const mapped = ce.box([
+      'Map',
+      [
+        'Function',
+        ['Block', ['If', ['Equal', 'x', 2], ['Return', 'Nothing']], 'x'],
+        'x',
+      ],
+      ['List', 1, 2, 3],
+    ]);
+    const value = mapped.evaluate();
+    expect([...value.each()].map((v) => v.symbol ?? v.re)).toEqual([
       1,
       'Nothing',
       3,
     ]);
+    // A completed sample has the type of its literal. The producer must
+    // still advertise that its callback can return Nothing.
+    expect(value.type.toString()).toBe(ce.box(['List', 1, 'Nothing', 3]).type.toString());
     expect(isSubtype('nothing', collectionElementType(mapped.type.type)!)).toBe(
       true
     );
@@ -138,19 +139,12 @@ describe('Map applies its callback to a Nothing element', () => {
         },
       });
       const inner = source(ce);
-      const mapped = ce
-        .function('Map', [ce.symbol('DoublePresent'), inner])
-        .evaluate();
-      expect(mapped.isValid).toBe(true);
+      const producer = ce.function('Map', [ce.symbol('DoublePresent'), inner]);
+      expect(producer.isValid).toBe(true);
+      const mapped = producer.evaluate();
       expect(mapped.count).toBe(3);
-      expect(calls).toBe(0);
-      // `DoublePresent` is declared `(integer) -> integer`: the argument
-      // `Nothing` is refused before its handler runs. `DoublePresent` is
-      // `pure: false`, so the view is impure, and a read by position of an
-      // impure finite view makes one complete walk that the element memo
-      // keeps (`docs/RANDOMNESS-MODEL.md` §6, CE-1125): the first read runs
-      // the handler for the two present elements, 1 and 3, and never for
-      // the element 2. Every later read is served from that walk.
+      // Evaluation calls the handler only for the two accepted elements.
+      expect(calls).toBe(2);
       expect(mapped.at(2)?.operator).toBe('Error');
       expect(calls).toBe(2);
       expect(mapped.at(3)?.re).toBe(6);

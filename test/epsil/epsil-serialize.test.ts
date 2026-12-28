@@ -1,9 +1,19 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { serializeEpsil } from '../../src/epsil/serialize-epsil';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import type { MathJsonExpression } from '../../src/math-json/types';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil.js';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import type { MathJsonExpression } from '../../src/math-json/types.js';
 
 describe('EPSIL SERIALIZING', () => {
+  test('a product with potentially different axes retains its grouping', () => {
+    const ce = new ComputeEngine();
+    const body = ['Multiply', 'v', ['Multiply', 'w', 'x']] as const;
+    const json = ['Function', ['Block', body], 'v', 'w', 'x'] as const;
+    const f = ce.box(json);
+    expect(f.json).toEqual(json);
+    expect(f.toString()).toContain('v * (w * x)');
+    expect(serializeEpsil(body)).toBe('v * (w * x)');
+  });
+
   test.each([
     ['(x: real) => do { let y = x; y }', '(x: real) => {let y = x; y}'],
     ['(x: real) => ({a: x})', '(x: real) => ({"a": x})'],
@@ -462,7 +472,7 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
         ['Multiply', 'x', 'y'],
         ['Multiply', 'a', 'b'],
       ])
-    ).toMatchInlineSnapshot(`"x * y * a * b"`);
+    ).toBe('x * y * (a * b)');
     expect(
       serializeEpsil(['Equal', ['Multiply', 'x', 'y'], ['Add', 'a', 'b']])
     ).toMatchInlineSnapshot(`"x * y == a + b"`);
@@ -559,10 +569,11 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
       expect(serializeEpsil(expr)).toBe(text);
       expect(reparsed(expr)).toEqual(['Program', expr]);
     }
-    // A flat right operand reads back as another tree of the same value.
+    // Keep the grouping of a right product even when its first factor
+    // is a symbol. This parameter can receive a vector.
     expect(
       serializeEpsil(['Multiply', 'a', ['Multiply', 'b', ['Mod', 'x', 2]]])
-    ).toBe('a * b * (x % 2)');
+    ).toBe('a * (b * (x % 2))');
     // A nested comparison is NOT a chain: `a < b < c` would read back as the
     // n-ary `Less(a, b, c)`, a different value.
     expect(serializeEpsil(['Less', 'a', ['Less', 'b', 'c']])).toBe(
@@ -832,7 +843,6 @@ describe('EPSIL SERIALIZING SPREAD', () => {
 // expression branches). A shape that is neither keeps the generic call form.
 describe('EPSIL SERIALIZING IF', () => {
   const rt = (src: string) => {
-    const { parseEpsil } = require('../../src/epsil/parse-epsil');
     const strip = (x: any) =>
       JSON.parse(
         JSON.stringify(x, (k, v) => (k === 'sourceOffsets' ? undefined : v))
@@ -932,7 +942,6 @@ describe('EPSIL SERIALIZING IF', () => {
 // such spelling (extra attributes, a computed name) keep the generic form.
 describe('EPSIL SERIALIZING DECLARATIONS', () => {
   const rt = (src: string) => {
-    const { parseEpsil } = require('../../src/epsil/parse-epsil');
     const strip = (x: any) =>
       JSON.parse(
         JSON.stringify(x, (k, v) => (k === 'sourceOffsets' ? undefined : v))
@@ -975,7 +984,6 @@ describe('EPSIL SERIALIZING DECLARATIONS', () => {
   // `Dictionary` form lost the `let`/`const` spelling on that route, and the
   // boolean rendered empty (`{"constant": }`).
   test('declarations survive a canonical-box round trip', () => {
-    const { parseEpsil } = require('../../src/epsil/parse-epsil');
     const ce = new ComputeEngine();
     const rtBoxed = (src: string) =>
       serializeEpsil(ce.box(parseEpsil(src)[0]).json as any);

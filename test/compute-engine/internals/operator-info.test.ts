@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 describe('ce.operatorInfo()', () => {
   const ce = new ComputeEngine();
@@ -66,10 +66,11 @@ describe('ce.operatorInfo()', () => {
 
   test('canEvaluate reports false for heads that reduce only via canonicalization', () => {
     // Documented caveat: these compute through a `canonical` rewrite to a
-    // different operator (Exp/Square -> Power, Greater -> Less),
+    // different operator (Exp/Square -> Power),
     // so they carry no evaluate/collection handler of their own.
-    for (const head of ['Exp', 'Square', 'Greater'])
+    for (const head of ['Exp', 'Square'])
       expect(ce.operatorInfo(head)?.canEvaluate).toBe(false);
-    expect(ce.operatorInfo('Complex')?.canEvaluate).toBe(true);
+    for (const head of ['Complex', 'Greater', 'GreaterEqual'])
+      expect(ce.operatorInfo(head)?.canEvaluate).toBe(true);
   });
 });

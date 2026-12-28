@@ -143,8 +143,10 @@ export type EvaluateOptions = {
   numericApproximation: boolean;
 
   /**
-   * If `false`, and the result is a lazy collection, the collection remains
-   * lazy and is not materialized.
+   * If `false`, ordinary evaluation keeps pure collections lazy. A bounded
+   * collection with observable effects computes its elements once in order
+   * and reports `collection-size-limit` if it exceeds `ce.maxCollectionSize`.
+   * An endless stream supplies elements on demand.
    *
    * If `true`, and the collection is finite, it is fully materialized. A
    * finite collection with more elements than `ce.maxCollectionSize` remains
@@ -178,6 +180,10 @@ export type EvaluateOptions = {
 
   /** Depth of the lazy views being listed on this branch. @internal */
   _materializationDepth: number;
+
+  /** An explicit conversion consumes this operand itself, without the
+   * automatic collection size limit. @internal */
+  _explicitCollection: boolean;
 
   /** Cancellation signal for long-running evaluations. */
   signal: AbortSignal;

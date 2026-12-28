@@ -500,6 +500,45 @@ describe('Broadcasting over lists', () => {
   });
 });
 
+describe('cellwise derivatives with unresolved rank', () => {
+  test('the square inside the arctangent derivative is cellwise too', () => {
+    const ce = new ComputeEngine();
+    ce.declare('W', 'any');
+    const d = ce.box(['D', ['Arctan', ['Multiply', 't', 'W']], 't']).evaluate();
+    ce.assign('W', ce.box(['List', ['List', 1, 2], ['List', 3, 5]]));
+    ce.assign('t', 1);
+    expect(d.evaluate().toString()).toBe('[[1/2,2/5],[3/10,5/26]]');
+  });
+
+  test.each(['any', 'tensor<number>', 'number | matrix', 'list', 'broadcastable<number>'])(
+    'a derivative stored before a %s assignment combines corresponding cells',
+    (type) => {
+      const ce = new ComputeEngine();
+      ce.declare('W', type);
+      const d = ce.box(['D', ['Sin', ['Multiply', 't', 'W']], 't']).evaluate();
+      const m = ce.box(['List', ['List', 1, 2], ['List', 3, 5]]);
+      ce.assign('W', m);
+      ce.assign('t', 0);
+      expect(d.N().toString()).toBe('[[1,2],[3,5]]');
+      ce.assign('t', 1);
+      const expected = ce.box(['D', ['Sin', ['Multiply', 't', m]], 't']);
+      expect(d.N().toString()).toBe(expected.evaluate().N().toString());
+    }
+  );
+
+  test.each(['2', '[1,2]', '[[1,2],[3,5]]', '[[1,2],[3]]'])(
+    'at t = 0 the derivative of sin(t*u) gives u for %s',
+    (arg) => {
+      const ce = new ComputeEngine();
+      const result = executeEpsil(
+        ce,
+        `function f(u) { D(sin(t*u),t) }\nlet d=f(${arg})\nlet t=0\nd`
+      );
+      expect(result.value.toString()).toBe(arg);
+    }
+  );
+});
+
 describe('CE-5025: a function applied to each element of a matrix', () => {
   /**
    * The product `f′(g)·g′` of the chain rule is taken element by element. The
@@ -555,42 +594,60 @@ describe('CE-5025: a function applied to each element of a matrix', () => {
 
   const m = 'let m = [[1, 2], [3, 5]]; ';
 
-  test('a variable that holds a matrix stays a name', () => {
-    expect(run(m + 'D(sin(t*m), t)')).toBe('HadamardProduct(cos(m * t), m)');
-    expect(run(m + 'D(exp(t*m), t)')).toBe('HadamardProduct(e^(m * t), m)');
-    expect(run(m + 'D(ln(sin(t*m)), t)')).toBe(
-      'HadamardProduct(1 / sin(m * t), HadamardProduct(cos(m * t), m))'
-    );
-    expect(run(m + 'let d = D(sin(t*m), t); let t = 0; d')).toBe(
-      '[[1,2],[3,5]]'
-    );
+  test.each([
+    ['sin(t*m)', Math.cos(1)],
+    ['exp(t*m)', Math.exp(1)],
+    ['ln(sin(t*m))', 1 / Math.tan(1)],
+  ] as const)('an inferred list stays a name in D(%s, t)', (formula, cell) => {
+    const ce = new ComputeEngine();
+    const d = executeEpsil(ce, m + `D(${formula}, t)`).value;
+    expect(d.toString()).toContain('m * t');
+    ce.assign('t', 1);
+    expect(d.N().at(1)?.at(1)?.re).toBeCloseTo(cell, 12);
   });
 
-  test('the steps of the explanation have the product cell by cell', () => {
+  test('a declared matrix uses HadamardProduct throughout the explanation', () => {
     const ce = new ComputeEngine();
-    executeEpsil(ce, 'let A = [[1, 2], [3, 5]]');
+    ce.declare('A', 'matrix');
+    ce.assign('A', ce.box(['List', ['List', 1, 2], ['List', 3, 5]]));
     for (const f of ['\\sin(tA)', '\\exp(tA)']) {
       const steps = ce.parse(f).explain('D', { variable: 't' }).steps;
       expect(steps.length).toBeGreaterThan(0);
       for (const step of steps)
         expect(step.value.toString()).toMatch(/^HadamardProduct\(/);
     }
-    // The derivative of the sine stays unevaluated: it has no step.
-    executeEpsil(ce, 'let q = [[1, 2], [3]]');
-    const declined = ce.parse('\\sin(tq)+t').explain('D', { variable: 't' });
-    for (const step of declined.steps)
-      expect(step.value.toString()).toContain('D(sin(q * t), t)');
   });
 
-  test('a variable that holds rows of different lengths stays a D', () => {
-    // `HadamardProduct` takes only a matrix.
-    expect(run('let q = [[1, 2], [3]]; D(sin(t*q), t)')).toBe(
-      'D(sin(q * t), t)'
+  test.each(['list', 'list<list<number>>', 'any'])(
+    'a %s of uneven rows has the same derivative before and after assignment',
+    (type) => {
+      const ce = new ComputeEngine();
+      ce.declare('W', type);
+      const formula = ['Sin', ['Multiply', 't', 'W']] as const;
+      const d = () => ce.box(['D', formula, 't']).evaluate();
+      const early = d();
+      const rows = ce.box(['List', ['List', 1, 2], ['List', 3]]);
+      ce.assign('W', rows);
+      const late = d();
+      const { steps } = ce.box(formula).explain('D', { variable: 't' });
+      expect(steps.length).toBeGreaterThan(0);
+      for (const step of steps) expect(step.value.operator).toBe('Apply');
+      ce.assign('t', 1);
+      const literal = ce.box(['D', ['Sin', ['Multiply', 't', rows]], 't']);
+      const expected = literal.evaluate().N().toString();
+      expect(early.N().toString()).toBe(expected);
+      expect(late.N().toString()).toBe(expected);
+      expect(steps.at(-1)!.value.N().toString()).toBe(expected);
+    }
+  );
+
+  test('a square in the scalar derivative stays cellwise for a matrix', () => {
+    expect(run(m + 'let d = D(arctan(t*m), t); let t = 1; d')).toBe(
+      '[[1/2,2/5],[3/10,5/26]]'
     );
   });
 
-  test('a formula with a power or a product of such a matrix stays a D', () => {
-    expect(run(m + 'D(arctan(t*m), t)')).toBe('D(arctan(m * t), t)');
+  test('other calls without a scalar rule stay a D', () => {
     expect(run(m + 'D(BesselJ(2, t*m), t)')).toBe('D(BesselJ(2, m * t), t)');
     expect(run(m + 'D(t / m, t)')).toBe('D(t / m, t)');
     expect(run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(h(t*m), t)')).toBe(

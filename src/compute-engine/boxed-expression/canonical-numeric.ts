@@ -18,7 +18,7 @@ import { checkArity, checkNumericArgs } from './validate.js';
 import { isExpression, isFunction, isNumber } from './type-guards.js';
 import { registerNumericCanonicalHandler } from './numeric-canonical-registry.js';
 import { readJuxtaposition } from './invisible-operator.js';
-import { productMayHaveMatrix } from './matrix-operand.js';
+import { isTensorProductOperand, productMayHaveMatrix } from './matrix-operand.js';
 import {
   shadowsLibraryNameInOperand,
   withCallsBoundByName,
@@ -68,8 +68,8 @@ export const NUMERIC_CANONICAL_NAMES: ReadonlySet<string> =
  * `g(x)·k(x)·g(x)` became `k(x)·g(x)·g(x)` before the outer product saw the
  * matrix. After the splice, the outer product sorts all the factors at once
  * (`sortProductOperands()` in `order.ts`), so it keeps the order of the
- * factors that can be matrices. The matrix product is associative, so the
- * splice does not change the value.
+ * factors that can be matrices. A right-hand product of possible vectors
+ * keeps its grouping because a vector product is entrywise.
  *
  * The splice is done only when the product can have a matrix factor
  * (`productMayHaveMatrix()`). Otherwise each nested product is made
@@ -96,8 +96,16 @@ export function canonicalProductOperands(
   if (ops.some(mentionsEllipsis)) return undefined;
   const nodes = ops.map((x) => factorNode(ce, x, scope));
   const factors = nodes.flatMap((node) => spliceList(ce, node, scope));
-  if (productMayHaveMatrix(factors)) return factors;
+  if (canSpliceProduct(factors)) return factors;
   return nodes.map((node) => nodeCanonical(ce, node, scope));
+}
+
+function canSpliceProduct(factors: readonly Expression[]): boolean {
+  if (!productMayHaveMatrix(factors)) return false;
+  // The splice crosses signs and quotients too. Canonicalize from the
+  // inside out when any of the products could change axes.
+  const arrays = factors.filter(isTensorProductOperand);
+  return arrays.length < 3 || arrays.every((x) => x.type.facts.matrix);
 }
 
 /**
@@ -307,7 +315,7 @@ function nodeCanonical(
       return canonicalOperation(
         ce,
         'Multiply',
-        productMayHaveMatrix(factors)
+        canSpliceProduct(factors)
           ? factors
           : node.children.map((child) => nodeCanonical(ce, child, scope))
       );

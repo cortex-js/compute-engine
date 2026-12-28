@@ -1779,9 +1779,6 @@ export class ComputeEngine implements IComputeEngine {
   _qualifiedHead: { name: string; definition: BoxedDefinition } | undefined =
     undefined;
 
-  /** @internal */
-  _hasReplacedFunction = false;
-
   /** See `IComputeEngine._macroCount`.
    * @internal */
   _macroCount = 0;

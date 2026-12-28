@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import type { Expression } from '../../../src/compute-engine/global-types';
-import { subsIfCaptureFree } from '../../../src/compute-engine/boxed-expression/subs-capture-mode';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
+import { subsIfCaptureFree } from '../../../src/compute-engine/boxed-expression/subs-capture-mode.js';
 
 // `subs()` avoids variable capture: when a replacement holds a free name that
 // a binder binds, and the substitution replaces an occurrence in the scope of
@@ -427,7 +427,7 @@ describe('SUBS RENAMES A BINDER THAT CAPTURES THE POINT OF A DERIVATIVE', () => 
             'Integrate',
             [
               'Function',
-              ['Block', ['Multiply', 'y', ['Power', 'x_1', 2]]],
+              ['Block', ['Multiply', ['Power', 'x_1', 2], 'y']],
               'x_1',
               'y',
             ],

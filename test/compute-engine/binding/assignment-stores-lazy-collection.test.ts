@@ -11,16 +11,16 @@
  * (`assignedValue`, `library/core.ts`). The host function `ce.assign()` is
  * not changed.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compile';
-import { CancellationError } from '../../../src/common/interruptible';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { compile } from '../../../src/compile.js';
+import { CancellationError } from '../../../src/common/interruptible.js';
 import {
   checkEpsil,
   executeEpsil,
   executeEpsilAsync,
   parseEpsil,
   resolveLibraryNames,
-} from '../../../src/epsil';
+} from '../../../src/epsil.js';
 
 function run(src: string): string {
   const result: any = executeEpsil(new ComputeEngine(), src);
@@ -235,10 +235,10 @@ let ys = map(x => f(x), [1, 2])`,
       '([2,3], 10)',
     ],
     [
-      'a let of a function that a let made, through another function',
+      'a new declaration leaves both a stored list and the earlier caller alone',
       'let f = (x: real) => x + 1\nfunction g(x) { f(x) }\nlet ys = map(g, [1, 2])',
-      'let f = (x: real) => x + 100\n(ys, g(1))',
-      '([2,3], 101)',
+      'let f = (x: real) => x + 100\n(ys, g(1), f(1))',
+      '([2,3], 2, 101)',
     ],
     [
       'a view of a dictionary',
@@ -277,31 +277,18 @@ let ys = map(x => f(x), [1, 2])`,
     expect(String(value)).toBe('[2,3,4]');
   });
 
-  test('the callback runs only when its function changes', () => {
+  test('declaring another function never forces the saved collection', () => {
     const ce = new ComputeEngine();
     let calls = 0;
     ce.declare('tick', {
       signature: '(real) -> real',
-      evaluate: ([x]) => {
-        calls += 1;
-        return x;
-      },
+      evaluate: ([x]) => { calls += 1; return x; },
     });
-    const f = 'function f(x: real) { tick(x) + 1 }\n';
-    session(ce, f + 'let ys = map(f, 1..100)', 'function g(x) { x }');
-    // A parameter or a loop variable is not the function that has its name,
-    // also when that function calls the one that is replaced.
-    session(
-      ce,
-      'function e(x) { 1 }\nfunction g(x) { e(x) }\nfunction h(g: real) { tick(g) }\nlet zs = map(h, 1..9)\nlet us = map(g => tick(g), 1..9)\nlet vs = [tick(g) for g in 1..9]',
-      'function e(x) { 2 }',
-      'function g(x) { 2 }'
-    );
+    session(ce, 'function f(x: real) { tick(x) + 1 }\nlet ys = map(f, 1..100)');
     checkEpsil(ce, F100);
-    expect(calls).toBe(0);
     session(ce, F100);
-    expect(calls).toBe(100);
-    expect(session(ce, 'ys[1]')).toBe('2');
+    expect(calls).toBe(0);
+    expect(session(ce, 'first(ys)')).toBe('2');
   });
 
   test('an element that reaches the recursion limit', () => {
@@ -1241,45 +1228,26 @@ describe('an assigned value that shares a tuple in several operands', () => {
     expect(leaf(await expr.evaluateAsync())).toEqual(['List', 11, 12]);
   });
 
-  // Two equal views `(p, q)` are two instances, listed separately: the
-  // impure host function runs 6 times. The evaluation of `p` is the one
-  // instance that `p` holds (CE-1125: a lazy view with an element memo and
-  // no evaluate handler evaluates to itself), so `(p, p)` lists that
-  // instance once, and its element memo serves the second operand: 3 runs.
-  // A budget of 2 elements keeps the impure view of 3 elements lazy in the
-  // literal, so the assignment is what lists it.
-  test.each([
-    ['(p, p)', ['Tuple', 'p', 'p'], 3],
-    ['(p, q)', ['Tuple', 'p', 'q'], 6],
-  ])('an impure view above the budget, %s', (_, rhs, expectedCalls) => {
+  test.each(['p', 'q'])('a pair rejects an oversized effectful map before any draws (%s)', (name) => {
     const ce = new ComputeEngine();
     ce.maxCollectionSize = 2;
     let calls = 0;
     ce.declare('tick', {
       signature: '(integer) -> integer',
       pure: false,
-      evaluate: ([x]) => {
-        calls += 1;
-        return x;
-      },
+      evaluate: ([x]) => { calls += 1; return x; },
     });
-    ce.assign('k', 10);
-    const view = [
-      'Map',
-      ['Function', ['Add', ['tick', 'c'], 'k'], 'c'],
-      ['Range', 1, 3],
-    ];
+    const view = ['Map', 'tick', ['Range', 1, 3]];
     ce.assign('p', ce.box(view));
     ce.assign('q', ce.box(view));
-    const value = ce
-      .box(['Block', ['Declare', 'r', "'unknown'", rhs], 'r'])
-      .evaluate();
-    expect(value.json).toEqual([
-      'Tuple',
-      ['List', 11, 12, 13],
-      ['List', 11, 12, 13],
-    ]);
-    expect(calls).toBe(expectedCalls);
+    const value = ce.box([
+      'Block',
+      ['Declare', 'r', "'unknown'", ['Tuple', 'p', name]],
+      'r',
+    ]).evaluate();
+    const limit = ['Error', "'collection-size-limit'"];
+    expect(value.json).toEqual(['Tuple', limit, limit]);
+    expect(calls).toBe(0);
   });
 
   test('in the body of a function', async () => {

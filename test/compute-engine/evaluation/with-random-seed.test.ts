@@ -333,16 +333,6 @@ describe('WithRandomSeed — partial evaluation keeps the frame (Tycho item 104)
     expect(result.operator).toBe('Error');
   });
 
-  it('a lazy view escaping the frame is a COMPLETED value, not a pending draw (§6 ruling)', () => {
-    // `Map(x => Random(), xs)` evaluates to a lazy view; its lambda draws at
-    // materialization, from whatever frame is active THEN. The frame is
-    // stripped — the ruled live-draw escape — not preserved.
-    const result = parsed(
-      `${WRS}(1, \\operatorname{Map}(x \\mapsto ${RANDOM}, \\operatorname{Range}(1,3)))`
-    ).evaluate();
-    expect(result.operator).toBe('Map');
-  });
-
   it('Hold content is inert data, not a pending draw', () => {
     expect(
       boxed(['WithRandomSeed', 1, ['Hold', ['Random']]]).evaluate().operator
@@ -446,60 +436,6 @@ describe('WithRandomSeed — draw-index assignment', () => {
     expect(values[1]).toBe(draw(42, 2));
   });
 
-  // A `Map` body consumes indices in iteration order — WHEN it is
-  // materialized inside the frame. Draws happen at materialization, and the
-  // frame is whichever one is active then (that IS dynamic scoping), so this
-  // is the arrangement the §4 ordering rule describes.
-  it('a Map body consumes indices in iteration order (materialized in-frame)', () => {
-    const ce = new ComputeEngine();
-    const m = ce
-      .box(['Map', ['Function', ['Random'], 'x'], ['List', 1, 2, 3]])
-      .evaluate();
-    const values = withRandomSeedFrame(ce, 11, () =>
-      [...m.each()].map((x) => x.re)
-    );
-    expect(values).toEqual([draw(11, 0), draw(11, 1), draw(11, 2)]);
-  });
-
-  // STILL OPEN after Phase 3, and no longer a compile-target gap: compiled
-  // draws now reach the frame stack (`_SYS.drawNextRandomNumber()`, spec §7),
-  // and an auto-compiled `Map` body drained inside a frame matches the
-  // interpreter element for element (`random-compile.test.ts`). What remains
-  // is purely a LAZY-COLLECTION question: `WithRandomSeed(s, Map(…))`
-  // evaluates to a `Map`, whose elements are drawn when the collection is
-  // materialized — here, after the frame has been popped — so the draws are
-  // live. That is documented-but-unruled behavior (§4 says nothing about a
-  // frame's result escaping the frame), not a defect of the frame stack.
-  // RULED 2026-07-25 (spec §4 "Lazy collections draw at materialization
-  // time"): a lazy view draws from whatever frame is active WHEN its elements
-  // materialize — dynamic scoping applied consistently, not a defect. A
-  // caller who wants framed values materializes inside the frame (the test
-  // above); a view that escapes its frame and materializes later draws live.
-  //
-  // REFINED 2026-08-02 (item 126, element memo): the FIRST materialization
-  // draws live (outside the frame), and the instance's element memo then
-  // makes later walks of the SAME instance replay that draw set — one
-  // instance, one draw set. A fresh instance (re-derive, re-box) draws fresh.
-  it('a Map materialized OUTSIDE its frame draws live, once per instance', () => {
-    // `evaluate()` returns the lazy `Map` view; the frame pops before any
-    // element materializes. (`view.ops` would be the Map's OPERANDS — the
-    // list and the lambda — not its elements; `each()` is materialization.)
-    const mkView = () =>
-      boxed([
-        'WithRandomSeed',
-        11,
-        ['Map', ['Function', ['Random'], 'x'], ['List', 1, 2, 3]],
-      ]).evaluate();
-    const view = mkView();
-    const mk = () => Array.from(view.each()).map((x) => x.re);
-    const first = mk();
-    // Not the framed stream (the draws happened after the frame popped)…
-    expect(first).not.toEqual([draw(11, 0), draw(11, 1), draw(11, 2)]);
-    // …stable on re-walk of the same instance (item-126 element memo)…
-    expect(mk()).toEqual(first);
-    // …and live per instance: a fresh view draws different values.
-    expect(Array.from(mkView().each()).map((x) => x.re)).not.toEqual(first);
-  });
 });
 
 describe('WithRandomSeed — typing', () => {
@@ -765,60 +701,28 @@ describe('WithRandomSeed — pending-draw detection (review round, 2026-07-28)',
   });
 });
 
-describe('WithRandomSeed — a binder LAZY view is a completed value (Tycho item 106)', () => {
-  // `Comprehension(body, Element(k, xs))` — what `[… for k = …]` parses to —
-  // is `Map(k => body, xs)` spelled without a syntactic `Function` node. The
-  // pending-draw walk used to read its unevaluated `Random()` body as work the
-  // frame still owed, so the whole expression evaluated to ITSELF and, unlike
-  // the unbound-symbol case, nothing would ever complete it: the row drew
-  // nothing at all. §6 applies to both spellings alike.
-
+describe('WithRandomSeed captures bounded comprehensions in its frame', () => {
   const COMPREHENSION = [
-    'WithRandomSeed',
-    424242,
-    ['Comprehension', ['Random'], ['Element', 'k', ['Range', 1, 6]]],
+    'Comprehension', ['Random'], ['Element', 'k', ['Range', 1, 6]],
   ];
-
-  it('evaluates to the lazy view, not to itself (box route)', () => {
-    const v = boxed(COMPREHENSION).evaluate();
-    expect(v.operator).toBe('Comprehension');
-    expect(v.isCollection).toBe(true);
-    expect(v.count).toBe(6);
-    expect([...v.each()].length).toBe(6);
-  });
-
-  it('evaluates to the lazy view, not to itself (parse route)', () => {
-    const v = parsed(
-      '\\mathrm{WithRandomSeed}(424242,[\\mathrm{Random}()\\operatorname{for}k=[1...6]])'
-    ).evaluate();
-    expect(v.operator).toBe('Comprehension');
-    expect([...v.each()].length).toBe(6);
-  });
-
-  it('matches the `Map` spelling: the escaped view strips the frame', () => {
-    const comprehension = boxed(COMPREHENSION).evaluate();
-    const map = boxed([
-      'WithRandomSeed',
-      424242,
-      ['Map', ['Function', ['Random'], 'u'], ['Range', 1, 6]],
-    ]).evaluate();
-    expect(comprehension.operator).not.toBe('WithRandomSeed');
-    expect(map.operator).not.toBe('WithRandomSeed');
-  });
-
-  it('materializing INSIDE the frame replays (the §6 remedy)', () => {
-    const e = boxed([
-      'WithRandomSeed',
-      424242,
-      [
-        'ListFrom',
-        ['Comprehension', ['Random'], ['Element', 'k', ['Range', 1, 4]]],
-      ],
-    ]);
-    const a = e.evaluate().toString();
-    const b = e.evaluate().toString();
-    expect(a).toBe(b);
-    expect(a.startsWith('[')).toBe(true);
+  it('agrees across spelling, explicit materialization and repeated reads', () => {
+    const sample = boxed(['WithRandomSeed', 424242, COMPREHENSION]);
+    const expected = sample.evaluate();
+    expect(expected.operator).toBe('List');
+    expect(expected.count).toBe(6);
+    for (const expr of [
+      sample,
+      parsed('\\mathrm{WithRandomSeed}(424242,[\\mathrm{Random}()\\operatorname{for}k=[1...6]])'),
+      boxed(['WithRandomSeed', 424242, ['ListFrom', COMPREHENSION]]),
+      boxed([
+        'WithRandomSeed', 424242,
+        ['Map', ['Function', ['Random'], 'u'], ['Range', 1, 6]],
+      ]),
+    ]) {
+      expect(expr.evaluate().json).toEqual(expected.json);
+    }
+    expect(boxed(['WithRandomSeed', 7, COMPREHENSION]).evaluate().json)
+      .not.toEqual(expected.json);
   });
 
   it('a comprehension beneath a surviving eager consumer still keeps the frame', () => {

@@ -23,28 +23,6 @@ function countingPredicate(max: number) {
 }
 
 test.each([false, true])(
-  'impure filter listing uses safe bounds (spread=%s)',
-  (spread) => {
-    for (const max of [1, 10]) {
-      const { ce, calls } = countingPredicate(max);
-      const filter = ce.box(['Filter', ['List', 1, 2, 3], 'P']);
-      const value = (
-        spread
-          ? ce.function('ListJoin', [filter])
-          : ce.function('List', [filter])
-      ).evaluate();
-      expect(calls()).toBe(max === 1 ? 0 : 3);
-      const target = spread ? value : value.op1;
-      expect([...target.each()].map((x) => x.re)).toEqual([1, 2, 3]);
-      expect(calls()).toBe(3);
-      expect(target.operator).toBe(
-        max === 1 ? (spread ? 'ListJoin' : 'Filter') : 'List'
-      );
-    }
-  }
-);
-
-test.each([false, true])(
   'nested listings reserve impure parent cells (spread=%s)',
   (spread) => {
     const ce = new ComputeEngine();
@@ -75,21 +53,6 @@ test.each([false, true])(
     expect(calls).toBe(2);
   }
 );
-
-test('a spread preflights later shrinking operands before starting an impure map', () => {
-  const { ce, calls } = countingPredicate(3);
-  const value = ce
-    .box([
-      'ListJoin',
-      ['Map', ['Function', ['If', ['P', 'x'], 'x', 'x'], 'x'], ['List', 1, 2]],
-      ['Filter', ['List', 3, 4, 5], ['Function', 'False', 'x']],
-    ])
-    .evaluate();
-  expect(value.operator).toBe('ListJoin');
-  expect(calls()).toBe(0);
-  expect([...value.each()].map((x) => x.re)).toEqual([1, 2]);
-  expect(calls()).toBe(2);
-});
 
 test('a pure sparse filter can still fit despite a larger source bound', () => {
   const ce = new ComputeEngine();

@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil.js';
 
 // A function whose body is a definite integral, a limit or a series, called
 // with a list for its input and a list for a coefficient: element `i` of the
@@ -405,7 +405,10 @@ describe('A function defined as a definite integral or a limit pairs its lists (
   test('lists of different lengths are an error, as for the formula', () => {
     const args = [['List', 1, 2, 3], P];
     const error = 'Error("incompatible-dimensions", "2 vs 3")';
-    expect(value(['Multiply', 'x', 'p'], args).toString()).toBe(error);
+    // The product reports its dimensions in written factor order.
+    expect(value(['Multiply', 'x', 'p'], args).toString()).toBe(
+      'Error("incompatible-dimensions", "3 vs 2")'
+    );
     for (const numeric of [false, true]) {
       expect(value(integral(PT), args, numeric).toString()).toBe(error);
       expect(value(limit(PT), args, numeric).toString()).toBe(error);

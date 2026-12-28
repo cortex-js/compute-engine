@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil.js';
 
 function run(source: string) {
   const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
@@ -103,6 +103,21 @@ describe('CE-4052: a formula is read in the written variable of a numerical oper
     expectNumbers(
       `function g(f) { [nIntegrate(t => k*${body}, 0, 1) for k in 1..2] }\ng(${value})`,
       [NaN, NaN]
+    );
+  });
+
+  test('a container holding a function keeps all its caller names', () => {
+    expectNumbers(
+      'function g(f) { [nIntegrate(t => f[1](t), 0, 1), nIntegrate(t => f[2], 0, 1)] }\ng([x => x*t, t^2])',
+      [NaN, NaN]
+    );
+    expectNumbers(
+      'function g(f) { [nIntegrate(t => k*f[2], 0, 1) for k in 1..2] }\ng([x => x*t, t^2])',
+      [NaN, NaN]
+    );
+    expectNumbers(
+      'function g(f) { [nIntegrate(t => k*f[2], 0, 1) for k in 1..2] }\ng([1, t^2])',
+      [1 / 3, 2 / 3]
     );
   });
 

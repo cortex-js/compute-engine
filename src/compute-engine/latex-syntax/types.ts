@@ -794,7 +794,7 @@ export type NumberSerializationFormat = NumberFormat & {
 
 /**
  * What the ambient environment knows about a declared symbol, as reported by
- * the {@link ParseLatexOptions.resolveSymbol} handler.
+ * the `ParseLatexOptions.resolveSymbol` handler.
  *
  * Declaration is signaled by the *presence* of this record (the handler
  * returns `undefined` for an undeclared symbol), so a declared symbol whose
@@ -1350,7 +1350,7 @@ export interface Parser {
    *
    * Merges (in priority order) parser-local bindings — sum indices, `Block`/
    * `Function` parameters, tracked in the parser's symbol table — over the
-   * {@link ParseLatexOptions.resolveSymbol} handler (which `ce.parse()` wires
+   * `ParseLatexOptions.resolveSymbol` handler (which `ce.parse()` wires
    * to consult explicit engine declarations before external handlers).
    *
    * Returns `undefined` if `id` is undeclared. A declared symbol always gets

@@ -2,6 +2,26 @@
 
 ### Behavior Changes
 
+- **Products preserve the written order of factors that can be matrices.**
+  Untyped function parameters can receive matrices in interpreted and
+  structured Epsil programs. Cellwise derivatives keep their meaning when
+  a matrix value is assigned later.
+
+- **A new top-level declaration in a later Epsil program creates a fresh
+  binding.** Earlier callers keep their original binding. Define overloads
+  together in one program. Use assignment for live updates or rerun the
+  dependent cells.
+
+- **Bounded collections with observable effects compute their elements once
+  when evaluated.** Even a length query runs the callbacks. Each operand
+  finishes before the next one and a seeded sample draws within its frame.
+  Automatic evaluation beyond `maxCollectionSize` reports
+  `collection-size-limit`. Infinite streams remain demand driven.
+
+- **Descending comparisons preserve the order of effects.** A comparison
+  evaluates a bounded effectful operand before reading the next operand,
+  including a list literal that reads a variable the first operand changes.
+
 - **A sum or a product whose index runs over a list under a condition stays
   unevaluated until the condition is decided** (CE-5017). With `L` assigned
   `If(x > 0, [1, 2])` and `x` not assigned, `Sum(k, Element(k, L))` was

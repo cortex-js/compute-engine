@@ -49,20 +49,6 @@ describe('SNAPSHOT OF A SPREAD SET-PRODUCING MAP', () => {
     expect(calls).toBe(10);
   });
 
-  test('past the collection size limit, callbacks wait for the drain', () => {
-    const snapshot = countedSnapshot(5);
-    const { value } = snapshot;
-    // The source count bounds the set map without calling Tick. The view
-    // is kept before a partial snapshot can consume and discard effects.
-    expect(value.operator).toBe('ListJoin');
-    expect(snapshot.calls).toBe(0);
-    const expected = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0];
-    expect([...value.each()].map((x) => x.re)).toEqual(expected);
-    expect(snapshot.calls).toBe(10);
-    expect([...value.each()].map((x) => x.re)).toEqual(expected);
-    expect(snapshot.calls).toBe(10);
-  });
-
   test('a set-producing map that is an ELEMENT of a spread operand', () => {
     // `listedElement` lists a nested lazy element, and reads its count
     // before the walk under the same predicate. A literal list operand is

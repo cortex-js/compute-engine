@@ -572,10 +572,11 @@ describe('CE-5081 BIG OPERATOR OVER A SET-BUILDER', () => {
       ] as any);
     expect(nested(3).evaluate().json).toEqual(['Set', 2, 3, 4]);
     expect(calls).toBe(3);
-    // A set of more than 100 elements stays lazy, and is not read again.
+    // The ordinary value rule also applies beyond the pure-view threshold.
     calls = 0;
-    expect(nested(101).evaluate().operator).toBe('Set');
-    expect(calls).toBeLessThanOrEqual(101);
+    const result = nested(101).evaluate();
+    expect(result.count).toBe(101);
+    expect(calls).toBe(101);
   });
 
   test('A literal set whose second element is a membership', () => {

@@ -570,43 +570,20 @@ do { let t = [t, (n) => t]; t[2](0) }   // the list [5, (n) => t]
 do { let t = map((v) => v + t, [1, 2]); t }   // [6, 7]
 ```
 
-Across programs — a rerun notebook cell or a later REPL line — a top-level
-`let` or `const` may replace an earlier declaration and establish a new
-type. For example, a later `let value = "text"` can replace an earlier
-`let value = 1`. A subsequent assignment `value = 2` keeps the new `string`
-contract, fails, and leaves `value` equal to `"text"`. Redeclaration creates
-a new contract; assignment writes a value under the existing contract. A
-function of an earlier program that reads a variable declared again reads the
-new binding, and its result type follows the new type, unless the
-function states its result type: after `let x = 3` and `function g() { x }`, a
-later `let x = [1, 2]` gives `g` the type `() -> list<number>`.
+A declaration in a later notebook cell or REPL input introduces a new
+binding. Earlier functions still use the binding they captured. For
+example, define `function f(x: real) { x + 1 }` and
+`function g(u: real) { f(u) }`. If a later cell declares
+`let f = (x: real) => x + 100`, then `f(1)` is 101 and `g(1)` is still 2.
+The same rule applies to a later `function f`. Define all overloads in one
+cell. Saved functions, lists and callbacks keep their earlier bindings.
 
-The same applies to a function that is declared again: after
-`function f(x: real) { x + 1 }` and `function g(u: real) { f(u) }`, a later
-`let f = (x: real) => x + 100` makes `g(1)` return `101`. A value stored
-before keeps the earlier function: after `let h = f` and
-`let ys = [f(x) for x in 1..3]`, the new `f` changes neither `h(1)`, which is
-`2`, nor `ys`, which is `[2, 3, 4]`. A closure that captured `ys` also keeps
-those elements. A recursive call in the body of the
-earlier function is a call of the name, and calls the new one. The list `ys`
-and `h(1)` also stay the same after a later
-`function f(x: real) { x + 100 }`, and after an assignment
-`f = (x: real) => x + 100`. An assignment can thus extend the function: after
-`f = (x: real) => h(x) * 10`, `f(1)` is `20`. An endless list, or a list
-whose elements need too much work at that moment, is not computed:
-`map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` uses
-the new one.
-
-This also works when the function copies the variable into a local with
-an inferred type. Suppose one cell defines `let x = 3` and
-`function g() { let a = x; a }`. A later `const x = [1, 2]` makes `g()`
-return `[1, 2]`, and a subsequent `let x = 5` makes it return `5`. A
-function keeps the value of a `const` that it read when it was made, also
-when that value is a function that it calls: after `const f = (x) => x + 1` and
-`function g() { f(1) }`, a later `const f = (x) => x + 100` leaves `g()` at
-`2`. The same is true in a formula: after `const c = 1` and
-`function h() { Simplify(x + c + 1) }`, a later `const c = 100` leaves `h()` at
-`x + 2`. To make `g` call the new `f`, run the definition of `g` again.
+To update callers deliberately, assign to the existing variable. In the
+example, using `f = (x: real) => x + 100` in place of the new declaration
+makes both calls give 101. An assignment must satisfy the existing
+contract. A saved function value keeps its body, including references to
+variables that can still change. To use a new declaration in an earlier
+function, rerun its definition. Cells never replay automatically.
 
 [Type declarations](/epsil/types/) are the exception: types (and their
 constructors) are **global** — a `type` statement is only allowed at the top

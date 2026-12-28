@@ -30,7 +30,6 @@ import {
   isNumber,
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
-import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
 import { isCollectionShaped } from '../compute-engine/collection-utils.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import { isLiteralParamName } from '../math-json/symbols.js';
@@ -101,47 +100,14 @@ type Sites = {
    * subtraction, and the product of a quotient such as `xs * 3 / 2`. */
   rewritten: Map<Node, Expression>;
   scalar: Set<Node>;
-  chains: Map<Node, { reverse: boolean; broadcast: boolean; eager: boolean }>;
+  chains: Map<Node, { broadcast: boolean; eager: boolean }>;
   chainScalars: Set<Node>;
-  evaluation: Map<Node, 'forward' | 'reverse'>;
-  products: Set<Node>;
-  /** Products that boxing does not reorder, with their factors that are not
-   * numbers. */
-  ordered: Map<Node, Node[]>;
+  reversedArithmetic: Set<Node>;
   origins: Map<readonly number[], Node>;
 };
 
 function origin(x: Expression, sites: Sites) {
   return x.sourceOffsets && sites.origins.get(x.sourceOffsets);
-}
-
-/** Record the product `raw`, and the products that are its first factor, when
- * `boxed` has the factors in the order of the source. Boxing sorts the factors
- * that have no declared type, but a product of matrices depends on the order. */
-function recordOrder(
-  raw: Node,
-  boxed: readonly Expression[],
-  sites: Sites
-): void {
-  const products: Node[] = [];
-  const written: Node[] = [];
-  let first = raw;
-  while (operator(first) === 'Multiply' && operands(first).length === 2) {
-    products.push(first);
-    written.unshift(operands(first)[1]);
-    first = operands(first)[0];
-  }
-  written.unshift(first);
-  // A number commutes with every factor.
-  const factors = written.filter((n) => machineValue(n) === null);
-  const origins = boxed
-    .filter((x) => !isNumber(x))
-    .map((x) => origin(x, sites));
-  if (
-    factors.length === origins.length &&
-    factors.every((n, i) => n === origins[i])
-  )
-    for (const n of products) sites.ordered.set(n, factors);
 }
 
 // Boxing interns constants and can put a sign on a subtrahend without
@@ -186,24 +152,24 @@ function stableOperand(n: Node, x: Expression, sites: Sites) {
   return stableSource(n, sites) && stableArithmetic(x, sites);
 }
 
-// The engine reverses a descending chain as a whole. Its first
-// comparison determines which remaining operands are evaluated.
+// Canonicalization may turn a pure descending chain into an ascending
+// one. Match its types to the source terms. Evaluation follows the source.
 function checkChain(raw: Node, node: Expression, sites: Sites) {
   if (!isFunction(node)) return;
   const head = operator(raw);
-  const reverse = head === 'Greater' || head === 'GreaterEqual';
-  const canonical =
-    head === 'Greater' ? 'Less' : head === 'GreaterEqual' ? 'LessEqual' : head;
-  const args = [...operands(raw)];
-  if (reverse) args.reverse();
+  const normalized =
+    (head === 'Greater' && node.operator === 'Less') ||
+    (head === 'GreaterEqual' && node.operator === 'LessEqual');
+  const args = operands(raw);
+  const checked = normalized ? [...node.ops].reverse() : node.ops;
   if (
-    node.operator !== canonical ||
+    (head !== node.operator && !normalized) ||
     node.nops !== args.length ||
     args.some(
       (a, i) =>
         operator(a) === 'Spread' ||
         (!node.isPure &&
-          origin(node.ops[i], sites) !== a &&
+          origin(checked[i], sites) !== a &&
           machineValue(a) === null)
     )
   )
@@ -220,7 +186,7 @@ function checkChain(raw: Node, node: Expression, sites: Sites) {
   if (equality && eager)
     throw new UnsupportedProgram(raw, 'Expected a scalar equality chain.');
   let broadcast = eager;
-  for (const [i, x] of node.ops.entries()) {
+  for (const [i, x] of checked.entries()) {
     if (!equality && x.type.matches('boolean'))
       throw new UnsupportedProgram(
         args[i],
@@ -237,7 +203,7 @@ function checkChain(raw: Node, node: Expression, sites: Sites) {
     if (equality || (!eager && i >= 2)) sites.chainScalars.add(args[i]);
     else broadcast = true;
   }
-  sites.chains.set(raw, { reverse, broadcast, eager });
+  sites.chains.set(raw, { broadcast, eager });
 }
 
 // Inspect types before erasure. A scalar short circuit would lose the
@@ -268,8 +234,6 @@ function checkOperation(
       operands(raw).every((a) => symbol(a) || machineValue(a) !== null)
     )
       sites.chains.set(raw, {
-        reverse:
-          node.operator === 'Greater' || node.operator === 'GreaterEqual',
         broadcast: true,
         eager: true,
       });
@@ -311,7 +275,6 @@ function checkOperation(
       ) {
         for (const a of args) if (symbol(a)) sites.chainScalars.add(a);
         sites.chains.set(raw, {
-          reverse: false,
           broadcast: false,
           eager: false,
         });
@@ -351,12 +314,13 @@ function checkOperation(
         const args = operands(raw);
         const ordered = node.ops.map((x) => origin(x, sites));
         if (
+          !relation &&
           args.length === 2 &&
           ordered.length === 2 &&
           ordered[0] === args[1] &&
           ordered[1] === args[0]
         ) {
-          sites.evaluation.set(raw, 'reverse');
+          sites.reversedArithmetic.add(raw);
         } else {
           const leaves: Node[] = [];
           function flatten(n: Node) {
@@ -426,7 +390,6 @@ function checkOperation(
               raw,
               'Cannot prove operand evaluation order.'
             );
-          sites.evaluation.set(raw, 'forward');
         }
       }
     }
@@ -445,38 +408,6 @@ function checkOperation(
         }
         break;
       }
-      case 'MatrixPower':
-      case 'Multiply':
-        if (!isLibraryOperator(node)) break;
-        if (node.operator === 'MatrixPower') {
-          // Power can canonicalize to MatrixPower. The source Power still
-          // uses broadcasting and loses the exponent's exactness at runtime.
-          if (!raw || operator(raw) !== 'MatrixPower')
-            throw new UnsupportedProgram(
-              statement,
-              'Cannot lower matrix powers.'
-            );
-          break;
-        }
-        if (
-          node.ops.filter(isCollectionShaped).length > 1 &&
-          node.ops.some((x) => isMatrixTyped(x) || x.type.matches('list<list>'))
-        ) {
-          // Only dynamic products with a surviving source operation can
-          // use the rank-dispatched kernels. Leave literal folding alone.
-          if (
-            !raw ||
-            operator(raw) !== 'Multiply' ||
-            operands(raw).length !== 2 ||
-            operands(raw).every((n) => operator(n) === 'List')
-          )
-            throw new UnsupportedProgram(
-              statement,
-              'Cannot identify a dynamic matrix product.'
-            );
-          sites.products.add(raw);
-        } else if (raw && node.isCanonical) recordOrder(raw, node.ops, sites);
-        break;
     }
   }
   for (const child of node.ops) checkOperation(child, statement, sites);
@@ -652,9 +583,7 @@ export function verifyMachinePlan(
     scalar: new Set(),
     chains: new Map(),
     chainScalars: new Set(),
-    evaluation: new Map(),
-    products: new Set(),
-    ordered: new Map(),
+    reversedArithmetic: new Set(),
     origins: new Map(),
   };
   const occurrences = new Map(resolution.sites.map((s) => [s.start, s]));
@@ -1416,33 +1345,11 @@ export function verifyMachinePlan(
       calls: new Map(),
       message: 'Expected a scalar comparison operand.',
     });
-  // The interpreter gives all the parameters of a function their values at
-  // once. A factor that has its value before another one, such as a parameter
-  // that a callback captures, can move when the product is boxed again.
-  function ofOneFunction(factors: readonly Node[]): boolean {
-    const [first, ...rest] = factors.map(
-      (n) => symbol(n) && bindings[references.get(n) ?? -1]
-    );
-    return (
-      !!first &&
-      [first, ...rest].every(
-        (b) =>
-          b &&
-          b.form === 'parameter' &&
-          !b.mutable &&
-          b.owner === first.owner
-      )
-    );
-  }
-  const matrixProducts = new Set<Node>();
-  for (const [n, factors] of sites.ordered)
-    if (ofOneFunction(factors)) matrixProducts.add(n);
   const calls = planServices([tree, ...parents.keys()], {
-    matrixProducts,
     engine: program.engine,
     scalar,
     listProviders,
-    evaluation: sites.evaluation,
+    reversedArithmetic: sites.reversedArithmetic,
     checked: sites.checked,
     integerExponent: kernels.integerExpression,
     kernels,

@@ -91,18 +91,6 @@ test('only a write to a dependency starts another sample', () => {
   expect(draws()).toBe(4);
 });
 
-test('a numeric view is lazy and draws from the frame of the first walk', () => {
-  const { ce, draws } = engine();
-  const view = ce.box(sample);
-  const numeric = view.N();
-  expect(view.N()).toBe(numeric);
-  expect(numeric.N()).toBe(numeric);
-  expect(draws()).toBe(0);
-  const outside = ce.box(['ListFrom', ['WithRandomSeed', 1, sample]]);
-  expect(outside.N().toString()).toBe('[0.0625,0.125]');
-  expect(draws()).toBe(2);
-});
-
 test('a nested seed consumes two draws and preserves the enclosing stream', () => {
   const { ce, draws } = engine();
   ce.assign('L', ce.box(sample));

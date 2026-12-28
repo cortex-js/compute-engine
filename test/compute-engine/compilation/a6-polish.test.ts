@@ -257,9 +257,7 @@ describe('Repeat of a value that is not pure (CE-1396)', () => {
     expect(ce.box('c').evaluate().json).toBe(4);
   });
 
-  test('above maxCollectionSize: the values and evaluations of the lazy Map', () => {
-    // `First(Sort(Map(…)))` and `Length(Unique(Map(…)))` of an impure body
-    // are older defects of `Map` at this size: they are not pinned here.
+  test('an oversized automatic sample fails before any callback', () => {
     let ticks = 0;
     const te = new ComputeEngine();
     te.declare('Tick', {
@@ -268,37 +266,15 @@ describe('Repeat of a value that is not pure (CE-1396)', () => {
       evaluate: () => te.number(++ticks),
     });
     const n = te.maxCollectionSize + 1;
-    const die = ['Add', ['Floor', ['Multiply', 6, ['Random']]], 1];
-    const run = (json: unknown) => {
-      ticks = 0;
-      const v = te
-        .box(json as never)
-        .evaluate()
-        .N().json;
-      return [JSON.stringify(v), ticks];
-    };
-    for (const [v, f] of [
-      [['Tick'], (x: unknown) => ['Mean', x]],
-      [['Tick'], (x: unknown) => ['Max', x]],
-      [['Tick'], (x: unknown) => ['Min', x]],
-      [['Tick'], (x: unknown) => ['Variance', x]],
-      [['Tick'], (x: unknown) => ['Contains', x, 5]],
-      [['Tick'], (x: unknown) => ['At', ['ListJoin', x, ['List', 9]], 1]],
-      [die, (x: unknown) => ['WithRandomSeed', 3, ['Count', x, 6]]],
-      [['Random'], (x: unknown) => ['WithRandomSeed', 3, ['Max', x]]],
-    ] as [unknown, (x: unknown) => unknown][]) {
-      const repeat = run(f(['Repeat', v, n]));
-      const map = run(f(['Map', ['Function', v, 'k'], ['Range', 1, n]]));
-      expect([f('R'), repeat]).toEqual([f('R'), map]);
+    for (const producer of [
+      ['Repeat', ['Tick'], n],
+      ['Map', ['Function', ['Tick'], 'k'], ['Range', 1, n]],
+    ]) {
+      expect(te.box(producer as never).evaluate().toString()).toBe(
+        'Error("collection-size-limit")'
+      );
+      expect(ticks).toBe(0);
     }
-    // Sorted under a seed.
-    const sorted = te
-      .box(['WithRandomSeed', 3, ['Sort', ['Repeat', ['Random'], n]]] as never)
-      .evaluate()
-      .N().json as unknown[];
-    const xs = sorted.slice(1).map(Number);
-    expect(xs).toHaveLength(n);
-    expect(xs.every((x, i) => i === 0 || xs[i - 1] <= x)).toBe(true);
     // A pure value stays a lazy `Repeat`.
     const pure = te.box(['Repeat', ['Add', 'x', 1], n] as never);
     expect(pure.evaluate().json).toEqual(['Repeat', ['Add', 'x', 1], n]);

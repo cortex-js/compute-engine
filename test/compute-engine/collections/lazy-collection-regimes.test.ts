@@ -80,7 +80,7 @@ function namesIn(regime: Regime): string[] {
 describe('lazy collection regimes', () => {
   test('def-lazy views', () => {
     // The plan names nine (`Map`, `Filter`, `Scan`, `Differences`,
-    // `TakeWhile`, `DropWhile`, `FlatMap`, `Tabulate`, `Dedup`) — the ones
+    // `TakeWhile`, `DropWhile`, `FlatMap`, `Dedup`) — the ones
     // defined in `library/collections.ts`. The runtime set adds the four
     // def-lazy views declared elsewhere or as literals; they are def-lazy for
     // the same reason and equally out of the memo's scope.
@@ -96,7 +96,6 @@ describe('lazy collection regimes', () => {
       'Map',
       'Scan',
       'Set',
-      'Tabulate',
       'TakeWhile',
     ]);
   });
@@ -125,6 +124,7 @@ describe('lazy collection regimes', () => {
       'RotateLeft',
       'RotateRight',
       'Slice',
+      'Tabulate',
       'Take',
       'Zip',
     ]);
@@ -204,6 +204,7 @@ describe('lazy collection regimes', () => {
     RotateLeft: ['RotateLeft', ['List', 1, 2, 3], 1],
     RotateRight: ['RotateRight', ['List', 1, 2, 3], 1],
     Slice: ['Slice', ['List', 1, 2, 3], 1, 2],
+    Tabulate: ['Tabulate', ['Function', ['Multiply', '_', 2]], 3],
     Take: ['Take', ['List', 1, 2, 3], 2],
     Zip: ['Zip', ['List', 1, 2], ['List', 3, 4]],
   };

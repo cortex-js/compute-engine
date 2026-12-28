@@ -69,35 +69,6 @@ let u = dedup(map(half, 1..6))
   // The limit is 5 elements. The operand of the second `flatMap` has 3
   // elements, and its result has 6: the `dedup` of that list has no effect, so
   // it stays lazy.
-  test.each([
-    ['dedup(map(bump, 1..8))', '([1,3,6,10,15,21,28,36], 36)'],
-    ['length(dedup(map(bump, 1..8)))', '(8, 36)'],
-    ['dedup(flatMap(1..8, x => [bump(x)]))', '([1,3,6,10,15,21,28,36], 36)'],
-    ['length(dedup(flatMap(1..8, x => [bump(x)])))', '(8, 36)'],
-    ['first(dedup(flatMap(1..8, x => [bump(x)])))', '(1, 1)'],
-    ['dedup(flatMap(1..3, x => [bump(x), 0]))', '(Dedup([1,0,3,0,6,0]), 6)'],
-    ['length(dedup(flatMap(1..3, x => [bump(x), 0])))', '(6, 6)'],
-  ])('more elements than maxCollectionSize: %s', async (expr, expected) => {
-    const source = `${BUMP}let u = ${expr}\n(u, c)`;
-    const engine = () => {
-      const ce = new ComputeEngine();
-      ce.maxCollectionSize = 5;
-      return ce;
-    };
-    expect(executeEpsil(engine(), source).value.toString()).toBe(expected);
-    const later = await executeEpsilAsync(engine(), source);
-    expect(later.value.toString()).toBe(expected);
-  });
-
-  // The length of `permutations(1..12)` is known, but not as a bound that
-  // `Dedup` can read, so the source is not listed.
-  test('a source with no known bound is read one element at a time', async () => {
-    expect(
-      await value(`${BUMP}let u = first(dedup(map(p => bump(1), permutations(1..12))))
-(u, c)`)
-    ).toBe('(1, 1)');
-  });
-
   test('a symbol that the host assigned', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, BUMP);

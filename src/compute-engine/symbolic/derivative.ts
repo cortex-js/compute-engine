@@ -1075,13 +1075,14 @@ function tableFormula(
 ): Expression {
   let hole = '_tableArgument';
   while (ce.lookupDefinition(hole)) hole += '_1';
-  const rename = (x: ExpressionInput): ExpressionInput => {
-    if (x === '_') return hole;
-    if (!Array.isArray(x)) return x;
-    const [head, ...ops] = x as [string, ...ExpressionInput[]];
-    return [head, ...ops.map(rename)];
-  };
-  return libraryExpr(ce, rename(formula)).subs({ [hole]: arg });
+  return libraryExpr(ce, nameArgument(formula, hole)).subs({ [hole]: arg });
+}
+
+function nameArgument(x: ExpressionInput, name: string): ExpressionInput {
+  if (x === '_') return name;
+  if (!Array.isArray(x)) return x;
+  const [head, ...ops] = x as [string, ...ExpressionInput[]];
+  return [head, ...ops.map((op) => nameArgument(op, name))];
 }
 
 /**
@@ -4702,79 +4703,71 @@ function differentiateElementwiseMatrixCall(
 }
 
 /**
- * The product `f′(g)·g′` of the chain rule, for an `f` that applies to each
- * cell when `g` is a matrix: the product is then taken cell by cell.
- * `undefined` when it cannot be written: `g′` or its shape is not known, or
- * the formula `outer` of `f′(g)` holds a product of matrices or a power of a
- * matrix, which is not taken cell by cell (`1/(1 + g²)`).
+ * Apply f′(g)·g′ to each cell. Keep the usual scalar and matrix forms
+ * where their operations are certain. A list of lists can have unequal
+ * row lengths now or after assignment, so its type alone cannot justify
+ * HadamardProduct.
  */
 function chainRuleProduct(
   outer: Expression,
   g: Expression,
-  gPrime: Expression
-): Expression | undefined {
-  if (!isMatrixValued(g) || gPrime.isSame(0)) return outer.mul(gPrime);
-  // The matrix of zeros is the derivative of a matrix that is constant.
-  if (isMatrixValued(gPrime) && isZeroValue(gPrime)) return gPrime;
-  if (holdsMatrixProduct(outer)) return undefined;
-  if (!canBeCollection(gPrime.type.type)) return outer.mul(gPrime);
-  if (!isMatrixValued(outer) || !isMatrixValued(gPrime)) return undefined;
-  if (containsOperator(gPrime, 'D') || holdsRaggedList(g)) return undefined;
-  const product = libraryFunction(g.engine, 'HadamardProduct', [outer, gPrime]);
-  return product.isValid ? product : undefined;
-}
-
-/** Whether `expr` holds a list of lists of different lengths, written out or as
- * the value of a name: `HadamardProduct` takes only a matrix. The type of a
- * variable does not tell the two apart (`list<list<number>>`). */
-function holdsRaggedList(expr: Expression): boolean {
-  if (expr.type.facts.matrix === true) return false;
-  if (isSymbol(expr)) {
-    if (!isMatrixValued(expr)) return false;
-    // The evaluation of `D` hides the value of the name, and the dependencies
-    // of the derivative do not record it.
-    noteHiddenValueRead();
-    noteStateReads(undefined);
-    const value = inFormulaCaller(() => expr.value);
-    return value !== undefined && !isSymbol(value) && holdsRaggedList(value);
-  }
-  if (!isFunction(expr)) return false;
-  if (isFunction(expr, 'List')) {
-    const rows = expr.ops.filter((x) => isFunction(x, 'List'));
-    if (
-      rows.length > 0 &&
-      (rows.length !== expr.nops || rows.some((x) => x.nops !== rows[0].nops))
-    )
-      return true;
-  }
-  return expr.ops.some(holdsRaggedList);
-}
-
-/** Write the step `recorded` of `trace`, the chain rule of `product`, with
- * the product cell by cell when `product` is one (`chainRuleProduct()`). With no
- * product, the steps from `recorded` on are not steps of the result: remove
- * them. */
-function recordElementwiseProduct(
+  gPrime: Expression,
+  v: string,
   trace: DerivativeTrace | undefined,
   recorded: number,
-  product: Expression | undefined,
-  outer: Expression,
-  g: Expression,
-  v: string
-): void {
-  if (!trace?.[recorded] || !isMatrixValued(g)) return;
-  if (product === undefined) {
-    trace.length = recorded;
-    return;
-  }
-  if (!isFunction(product, 'HadamardProduct')) return;
-  trace[recorded] = {
-    ...trace[recorded],
-    template: libraryFunction(g.engine, 'HadamardProduct', [
-      outer,
-      dPlaceholder(g, v),
-    ]),
+  table?: { operator: string; formula: ExpressionInput }
+): Expression | undefined {
+  if (gPrime.isSame(0)) return outer.mul(gPrime);
+  const matrix = isMatrixValued(g);
+  if (!matrix && !mayBeMatrixProduct(g, gPrime, v)) return outer.mul(gPrime);
+  if (matrix && isMatrixValued(gPrime) && isZeroValue(gPrime)) return gPrime;
+
+  // The explanation must apply the same scalar rule to its placeholder.
+  const product = (build: (prime: Expression) => Expression) => {
+    const result = build(gPrime);
+    if (!result.isValid) {
+      if (trace) trace.length = recorded;
+      return undefined;
+    }
+    if (trace?.[recorded])
+      trace[recorded].template = build(dPlaceholder(g, v));
+    return result;
   };
+
+  const unsafeOuter = matrix && holdsMatrixProduct(outer);
+  if (matrix && !unsafeOuter && !canBeCollection(gPrime.type.type))
+    return outer.mul(gPrime);
+  if (containsOperator(gPrime, 'D') || (unsafeOuter && !table)) {
+    if (trace) trace.length = recorded;
+    return undefined;
+  }
+  if (
+    matrix &&
+    !unsafeOuter &&
+    gPrime.type.facts.matrix &&
+    isMatrixValued(outer)
+  )
+    return product((prime) =>
+      libraryFunction(g.engine, 'HadamardProduct', [outer, prime])
+    );
+
+  // Apply the entire scalar formula to each pair. The square in
+  // 1/(1+g²), for instance, has to be cellwise too.
+  const factor = table ? nameArgument(table.formula, 'a') : 'a';
+  const cell = libraryExpr(g.engine, [
+    'Function',
+    ['Multiply', factor, 'b'],
+    ['Typed', 'a', "'broadcastable<number>'"],
+    ['Typed', 'b', "'broadcastable<number>'"],
+  ]);
+  return product((prime) => {
+    const result = libraryFunction(g.engine, 'Apply', [
+      cell,
+      table ? g : outer,
+      prime,
+    ]);
+    return table ? scaleForAngularUnit(result, table.operator) : result;
+  });
 }
 
 /** Whether `expr` holds a product of two matrices, or a power of a matrix that
@@ -5857,8 +5850,9 @@ function differentiateNode(
         ? ce.One
         : libraryFn(ce, 'Ln', [base]);
       const outer = expr.mul(lnBase);
-      const product = chainRuleProduct(outer, exponent, gPrime);
-      recordElementwiseProduct(trace, recorded, product, outer, exponent, v);
+      const product = chainRuleProduct(
+        outer, exponent, gPrime, v, trace, recorded
+      );
       return product && simplifyDerivative(product);
     }
 
@@ -6473,8 +6467,10 @@ function differentiateNode(
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-  const product = chainRuleProduct(derivFormula, g, gPrime);
-  recordElementwiseProduct(trace, recorded, product, derivFormula, g, v);
+  const product = chainRuleProduct(derivFormula, g, gPrime, v, trace, recorded, {
+    operator: expr.operator,
+    formula: h,
+  });
   return product && simplifyDerivative(product);
 }
 

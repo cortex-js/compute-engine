@@ -1,10 +1,6 @@
-/** The time at which the elements of a lazy view are computed. The interpreter
- * keeps the result of `map`, `filter` or a comprehension as a view, and
- * computes its elements when they are read: after the other operands of a list
- * or a call, and never when nothing reads them. The compiled program computes
- * each view at once. The two agree unless an element changes a variable (or
- * prints, or draws a seeded random number) that something else reads or
- * changes in the meantime. Such a program does not compile. */
+/** A structured program eagerly computes collection elements. The interpreter
+ * does the same for bounded collections with effects. A read of a variable
+ * can still happen later if the callback has no effects of its own. */
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -15,7 +11,6 @@ import {
 } from '../math-json/utils.js';
 import {
   CALLBACK_POSITION,
-  merge,
   NOTHING,
   RANDOM,
   type MachineEffects,
@@ -65,9 +60,10 @@ function extend(rest: Rest, more: Rest): boolean {
 const words = (text: string) => new Set(text.trim().split(/\s+/));
 
 // The elements of these come from a function and from the operands.
-const CALLBACK_VIEWS = words(
-  `Map Filter Scan FlatMap Tabulate TakeWhile DropWhile Comprehension`
+const HELD_CALLBACK_VIEWS = words(
+  `Map Filter Scan FlatMap TakeWhile DropWhile Comprehension`
 );
+const CALLBACK_VIEWS = new Set([...HELD_CALLBACK_VIEWS, 'Tabulate']);
 // These can stop before the last element of their source.
 const PARTIAL_VIEWS = words(`TakeWhile DropWhile`);
 // The interpreter reads the operands of these one after the other.
@@ -104,15 +100,14 @@ const STOPS_AT_ERROR = words(`Partition GroupBy CountIf Count`);
 // again for each element. It evaluates the one of `Find`, `CountIf`, `GroupBy`
 // and the others once.
 const REEVALUATES_CALLBACK = new Set([
-  ...CALLBACK_VIEWS,
+  ...HELD_CALLBACK_VIEWS,
   ...words(`Reduce Fold MaxBy MinBy All Any`),
 ]);
 // These have an effect each time.
 const ACTIONS = new Set([...RANDOM, 'Print']);
 // These change a variable or a part of its value.
 const STORES = words(`Assign AddTo Swap`);
-// The interpreter does not list a longer view for a call, `print` or a
-// comparison: the default of `ce.maxCollectionSize`.
+// The default automatic capture limit of `ce.maxCollectionSize`.
 const MAX_LISTED_SIZE = 10_000;
 const LOOPS = words(`Loop ParallelLoop Comprehension ParallelComprehension`);
 
@@ -138,9 +133,7 @@ function callbackReason(count: number): string {
 
 /** The number of arguments that `head` gives to its function. */
 function argumentCount(head: string, sources: number): number {
-  // `Map` gives an element of each list, and `Tabulate` an index of each
-  // dimension.
-  if (['Map', 'Tabulate'].includes(head)) return Math.max(1, sources);
+  if (head === 'Map') return Math.max(1, sources);
   return ['Scan', 'Reduce', 'Fold'].includes(head) ? 2 : 1;
 }
 
@@ -240,6 +233,24 @@ export function checkViewEffects({
     );
   }
 
+  const bounds = new Map<Node, number>();
+
+  /** A bounded callback with effects finishes in the interpreter before
+   * the next operand. Decide this at the producer, before combining the
+   * branches of a function or the operands of a surrounding view. */
+  function capturesCallback(n: Node, parts: Node[]): boolean {
+    const { writes } = touchDuring(n, parts);
+    if (!writes.size || writes.has('any') || !(sizeOf(n) <= MAX_LISTED_SIZE))
+      return false;
+    // An effect of one possible callback says nothing about a different
+    // callback passed at another call site.
+    if (operator(n) === 'Comprehension') return true;
+    return (
+      parts.length > 0 &&
+      (functionsIn(parts[0]) ?? functionValues()).length === 1
+    );
+  }
+
   /** What the value of `n` leaves to compute when `n` is evaluated. */
   function collect(n: Node): Rest {
     const head = operator(n);
@@ -270,6 +281,7 @@ export function checkViewEffects({
       const isView = CALLBACK_VIEWS.has(call.head);
       if (isView || passesViews(call.head)) {
         const [parts, sources] = isView ? split(call) : [[], call.args];
+        if (isView && capturesCallback(n, parts)) return rest;
         for (const x of parts) rest.parts.add(x);
         for (const x of sources) {
           if (isView && !isComputedSource(x)) rest.parts.add(x);
@@ -297,12 +309,17 @@ export function checkViewEffects({
     return rest;
   }
 
-  /** Whether the interpreter computes the source of a view when it makes the
-   * view, as for `listFrom(…)` or a call of a function of the program. It
-   * computes any other source, also a list literal, with the elements. */
+  /** A nested callback has its own pending reads, collected separately.
+   * A list literal with effects evaluates when the map is made. */
   function isComputedSource(n: Node): boolean {
     const call = operator(n) ? callOf(n) : undefined;
-    return call?.kind === 'program' || READERS.has(call?.head ?? '');
+    return (
+      call?.kind === 'program' ||
+      (call !== undefined &&
+        (READERS.has(call.head) ||
+          CALLBACK_VIEWS.has(call.head) ||
+          (call.head === 'List' && hasEffect(touch(n)))))
+    );
   }
 
   /** The operands of a view that are computed for each element, and the ones
@@ -345,8 +362,7 @@ export function checkViewEffects({
     let result = NOTHING;
     if (parts.length) {
       const { reads, writes } = touchDuring(n, parts);
-      // The elements are read after the seed is removed, so the draws of the
-      // interpreter have no fixed value.
+      // Only a deferred view can draw after the seed frame is removed.
       result = isSeeded(n)
         ? { reads, writes: new Set([...writes].filter((x) => x !== 'random')) }
         : { reads, writes };
@@ -359,62 +375,9 @@ export function checkViewEffects({
     return operator(n) === 'WithRandomSeed' && isLibrary(n);
   }
 
-  /** The view that is the whole body of a function. */
-  function viewOf(f: Node): (Call & { kind: 'library' }) | undefined {
-    let [body] = operands(f);
-    // An annotation of the effects is around the body.
-    while (
-      operator(body) === 'Typed' ||
-      (operator(body) === 'Block' && operands(body).length === 1)
-    )
-      [body] = operands(body);
-    const call = operator(body) ? callOf(body) : undefined;
-    if (call?.kind !== 'library' || !CALLBACK_VIEWS.has(call.head)) return;
-    return call;
-  }
-
-  function callsProgram(n: Node): boolean {
-    if (!operator(n)) return false;
-    return callOf(n)?.kind !== 'library' || operands(n).some(callsProgram);
-  }
-
-  /** What the interpreter does when it evaluates `n`, without the elements
-   * that it leaves for later. */
+  /** A sibling can finish all its effects before a pending read. */
   function immediate(n: Node): Touch {
-    const head = operator(n);
-    if (head === 'Function') return NOTHING;
-    if (!head) {
-      const index = references.get(n);
-      if (index === undefined || !bindings[index].mutable) return NOTHING;
-      return { reads: new Set([index]), writes: new Set() };
-    }
-    const call = callOf(n);
-    if (!call) return touch(n);
-    if (call.kind === 'program') {
-      // A function whose body only makes a view computes no element of it.
-      const result = call.args.map(touch);
-      for (const f of call.callees ?? []) {
-        const view = viewOf(f);
-        const sources = view && split(view)[1];
-        if (!sources || sources.some(callsProgram)) return touch(n);
-        result.push(...sources.map(immediate));
-      }
-      return call.callees ? merge(result) : touch(n);
-    }
-    if (CALLBACK_VIEWS.has(call.head)) {
-      const [parts, sources] = split(call);
-      // An expression can give the function of a `map`.
-      const callbacks = call.head === 'Comprehension' ? [] : parts;
-      return merge([
-        ...callbacks.map((x) =>
-          operator(x) && operator(x) !== 'Function'
-            ? effects.beforeCall(x)
-            : immediate(x)
-        ),
-        ...sources.map(immediate),
-      ]);
-    }
-    return passesViews(call.head) ? merge(call.args.map(immediate)) : touch(n);
+    return operator(n) === 'Function' ? NOTHING : touch(n);
   }
 
   function fail(n: Node, reason = REASON): never {
@@ -426,8 +389,7 @@ export function checkViewEffects({
     if (hasEffect(pending(n))) fail(n);
   }
 
-  /** The operands are evaluated in order, then the elements of each view are
-   * computed in the same order. */
+  /** A read still pending in an operand can observe a later operand. */
   function checkSequence(args: readonly Node[]): void {
     for (const [i, x] of args.entries()) {
       const later = pending(x);
@@ -436,8 +398,8 @@ export function checkViewEffects({
     }
   }
 
-  /** Whether a variable gets the value of a literal. The interpreter then
-   * lists each view in it, whatever its length. */
+  /** Whether a variable gets the literal. A stored value has its own
+   * capture boundary. */
   function isStored(literal: Node): boolean {
     let n = parents.get(literal);
     while (n && (LITERALS.has(operator(n)) || operator(n) === 'KeyValuePair'))
@@ -445,15 +407,15 @@ export function checkViewEffects({
     return n !== undefined && ['Declare', 'Assign'].includes(operator(n));
   }
 
-  /** The interpreter does not list a view that is too long for a call. The
-   * views of a literal share one limit. */
+  /** Check the budget for effects that can still be pending. Sources
+   * already captured during operand evaluation have no pending effects. */
   function checkSizes(args: readonly Node[], isLiteral = false): void {
     let total = 0;
     for (let i = args.length - 1; i >= 0; i--) {
       const x = args[i];
       const later = pending(x);
       if (!hasEffect(later)) {
-        // A pure view can use up the budget before a later effect.
+        // Conservatively include preceding views in a literal with pending work.
         if (!isLiteral || !total) continue;
         if (later === NOTHING) {
           if (effects.isScalar(x)) continue;
@@ -518,8 +480,6 @@ export function checkViewEffects({
       );
     });
   }
-
-  const bounds = new Map<Node, number>();
 
   /** An upper bound on the number of elements. Infinity means that the
    * interpreter might skip the view. */
@@ -824,6 +784,13 @@ export function checkViewEffects({
 
   function check(n: Node): void {
     const args = operands(n);
+    // A known oversized producer fails before the first callback, including
+    // in an initializer or when the program discards its value.
+    if (CALLBACK_VIEWS.has(operator(n)) && hasEffect(pending(n))) {
+      const bound = sizeOf(n);
+      if (Number.isFinite(bound) && bound > MAX_LISTED_SIZE)
+        fail(n, 'This collection can exceed the automatic materialization limit.');
+    }
     switch (operator(n)) {
       case '':
       case 'Function':

@@ -471,19 +471,32 @@ describe('row 426 review: a literal whose body returns early', () => {
     );
   });
 
-  test('Apply, Pipe and Map give types that the values fit', () => {
+  test('Apply and Pipe give types that the values fit', () => {
     // `Apply` binds `M` whole, and the condition `M > 1` is a list: the
     // call is typed `any`. `Map` calls the literal per element, and so does
     // `Pipe`: the parameter of the literal has no declaration.
     for (const [json, expected] of [
       [['Apply', literal, 'M'], /^any$/],
       [['Pipe', 'M', literal], /tuple</],
-      [['Map', literal, 'M'], /tuple</],
     ] as [Json, RegExp][]) {
       const { type, fits } = typeAndFit(json);
       expect(type).toMatch(expected);
       expect(fits).toBe(true);
     }
+  });
+
+  test('Map joins both exits and every returned cell fits the union', () => {
+    const ce = rowEngine();
+    const json: Json = ['Map', literal, 'M'];
+    const type = ce.box(json).type;
+    expect(type.toString()).toBe('list<real<0..> | tuple<real, real>>');
+    ce.assign('M', ce.box(['List', 1.5, -2, 0.25]));
+    // A stored list widens cell ranges to their numeric tiers
+    // (TYPE-SYSTEM.md). Check the actual cells against the inferred range.
+    const value = ce.box(json).evaluate();
+    expect(value.json).toEqual(['List', ['Tuple', 1.5, 1.5], 4, 0.0625]);
+    for (const cell of value.each())
+      expect(cell.type.matches('real<0..> | tuple<real, real>')).toBe(true);
   });
 });
 

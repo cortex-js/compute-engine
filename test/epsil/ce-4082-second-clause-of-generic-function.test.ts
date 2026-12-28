@@ -1,9 +1,9 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { checkSource } from '../../src/cli/check';
-import { checkEpsil } from '../../src/epsil/check-epsil';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
-import type { ParsingDiagnostic } from '../../src/epsil/diagnostics';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { checkSource } from '../../src/cli/check.js';
+import { checkEpsil } from '../../src/epsil/check-epsil.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message.js';
+import type { ParsingDiagnostic } from '../../src/epsil/diagnostics.js';
 
 /** The code, the text and the source line of each error. */
 function errors(diagnostics: readonly ParsingDiagnostic[], source: string) {
@@ -185,35 +185,23 @@ describe('CE-4082: A SECOND CLAUSE OF A GENERIC FUNCTION', () => {
     expect(ran[0][1]).toContain('cannot be a hold function');
   });
 
-  test('a name that an earlier program on the engine defines', () => {
+  test('a fresh family checks a generic clause against its own siblings only', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'function f(x: integer) { 3 }');
-    const source =
-      'function f(x: T) -> T where T { x }\nfunction f(x: string) { 4 }\n1';
-    const expected = [[CODE, ADDS_GENERIC('f'), 1]];
-    // The check leaves the definition of the engine as it was.
-    for (const _ of [1, 2])
-      expect(errors(checkEpsil(ce, source).diagnostics, source)).toEqual(
-        expected
-      );
-    expect(executeEpsil(ce, 'f(1)').value.toString()).toBe('3');
-    expect(errors(executeEpsil(ce, source).diagnostics, source)).toEqual(
-      expected
-    );
-    expect(executeEpsil(ce, 'f("a")').value.toString()).toBe('4');
+    const source = 'function f(x: T) -> T where T { x }\nfunction f(x: string) { 4 }';
+    const expected = [[CODE, EXTENDS_GENERIC('f'), 2]];
+    expect(errors(checkEpsil(ce, source).diagnostics, source)).toEqual(expected);
+    expect(executeEpsil(ce, 'f(1)').value.json).toBe(3);
+    expect(errors(executeEpsil(ce, source).diagnostics, source)).toEqual(expected);
+    expect(executeEpsil(ce, 'f(1)').value.json).toBe(1);
   });
 
-  test('one definition of a name that an earlier program defines', () => {
+  test('the next program can declare an ordinary function after a generic one', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'function f(x: T) -> T where T { x }');
-    const source = 'function f(x: integer) { 3 }\n1';
-    const expected = [[CODE, EXTENDS_GENERIC('f'), 1]];
-    expect(errors(checkEpsil(ce, source).diagnostics, source)).toEqual(
-      expected
-    );
-    expect(errors(executeEpsil(ce, source).diagnostics, source)).toEqual(
-      expected
-    );
-    expect(executeEpsil(ce, 'f("a")').value.toString()).toBe('"a"');
+    const source = 'function f(x: integer) { 3 }\nf(1)';
+    expect(checkEpsil(ce, source).diagnostics).toEqual([]);
+    expect(executeEpsil(ce, 'f(1)').value.json).toBe(1);
+    expect(executeEpsil(ce, source).value.json).toBe(3);
   });
 });

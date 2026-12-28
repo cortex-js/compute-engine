@@ -569,6 +569,22 @@ Implementation status: the convention is enforced across the binder operators
 `JacobianMatrix`), and `HoldValues` is implemented. The complete binding and
 scope contract is in [`docs/SCOPING-MODEL.md`](./docs/SCOPING-MODEL.md).
 
+Each submitted program can introduce new bindings. Define an overload family
+in one program. Earlier functions retain their original bindings. Assignment
+updates an existing mutable binding.
+
+### Values across evaluation boundaries
+
+Finish each bounded collection with observable effects once in the frame
+that evaluates it, in operand and element order. Each invocation produces
+its own value. Pure views and streams can remain lazy. See
+[`docs/COLLECTIONS-MODEL.md`](./docs/COLLECTIONS-MODEL.md).
+
+Rectangular numeric lists support matrix algebra. Preserve factor order
+when a parameter might be a matrix. An operation derived element by element
+keeps that meaning when a later assignment supplies a matrix. See
+[`docs/BROADCAST-MODEL.md`](./docs/BROADCAST-MODEL.md).
+
 ### Symbolic conditionals and effects
 
 A symbolic conditional represents a value. Algebra can duplicate it, combine

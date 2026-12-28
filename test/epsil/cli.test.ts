@@ -3,18 +3,18 @@ import {
   parseCliArguments,
   parseDocArguments,
   CliUsageError,
-} from '../../src/cli/arguments';
+} from '../../src/cli/arguments.js';
 import {
   epsilValueText,
   formatDiagnostics,
   formatValue,
   hasErrors,
-} from '../../src/cli/format';
-import { main, type CliIo } from '../../src/cli/main';
-import { checkSource } from '../../src/cli/check';
-import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { isRecoverable } from '../../src/cli/repl';
+} from '../../src/cli/format.js';
+import { main, type CliIo } from '../../src/cli/main.js';
+import { checkSource } from '../../src/cli/check.js';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { isRecoverable } from '../../src/cli/repl.js';
 import {
   mkdirSync,
   mkdtempSync,
@@ -27,8 +27,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { makeEpsilSession } from '../../src/cli/session';
-import { nodeModuleHost } from '../../src/cli/module-host';
+import { makeEpsilSession } from '../../src/cli/session.js';
+import { nodeModuleHost } from '../../src/cli/module-host.js';
 
 function makeIo(): { io: CliIo; stdout: () => string; stderr: () => string } {
   let out = '';
@@ -283,11 +283,11 @@ describe('Epsil CLI value text where the program binds the name of a constant', 
     // The long name is a parameter too
     [
       '(i, complex) => i * complex * sqrt(-4)',
-      '(i, complex) => Complex(0, 2) * complex * i',
+      '(i, complex) => Complex(0, 2) * i * complex',
     ],
     [
       '(e, exponentialE) => e * exponentialE * exp(x)',
-      '(e, exponentialE) => e * exponentialE * ExponentialE^x',
+      '(e, exponentialE) => ExponentialE^x * e * exponentialE',
     ],
     ['let varphi = 3; phiSymbol + 1', 'phiSymbol + 1'],
     // The name has no meaning of the program after the loop
@@ -360,7 +360,7 @@ describe('Epsil CLI value text where the program binds the name of a function', 
     ['Max => Max + 1', '(Max) => Max + 1'],
     [
       '(sqrt, Sqrt) => sqrt * Sqrt * 8^(1/2)',
-      '(sqrt, Sqrt) => 2std::sqrt(2) * Sqrt * sqrt',
+      '(sqrt, Sqrt) => 2std::sqrt(2) * sqrt * Sqrt',
     ],
     // `lub` is not a name of Epsil for `Lub`
     ['Hold(Lub(x, y))', 'Hold(Lub(x, y))'],

@@ -218,12 +218,6 @@ describe('an impure callback is applied once for each element of a read', () => 
     expect(calls()).toBe(6);
   });
 
-  test('IsEmpty stops at the first element', () => {
-    const { ce, calls } = counting();
-    expect(ce.box(['IsEmpty', ticks]).evaluate().json).toBe('False');
-    expect(calls()).toBe(2);
-  });
-
   test.each([
     ['Reverse', [6, 5, 4, 3, 2, 1]],
     ['Most', [1, 2, 3, 4, 5]],

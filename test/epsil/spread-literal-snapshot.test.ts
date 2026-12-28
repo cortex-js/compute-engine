@@ -247,32 +247,6 @@ describe('a ListJoin snapshots a finite lazy operand (MathJSON)', () => {
     expect(e.evaluate().operator).toBe('ListJoin');
   });
 
-  test('operands that are together over the size bound run no callback', () => {
-    // Each `Map` has two elements, in the bound of three, but together they
-    // have four. The view is kept before any walk, so the callback does not
-    // run for a snapshot that would be abandoned.
-    const small = new ComputeEngine();
-    small.maxCollectionSize = 3;
-    let calls = 0;
-    small.declare('Tick', {
-      signature: '(number) -> number',
-      pure: false,
-      evaluate: ([x]) => {
-        calls += 1;
-        return x;
-      },
-    });
-    const value = small
-      .box([
-        'ListJoin',
-        ['Map', 'Tick', ['List', 1, 2]],
-        ['Map', 'Tick', ['List', 3, 4]],
-      ])
-      .evaluate();
-    expect(value.operator).toBe('ListJoin');
-    expect(calls).toBe(0);
-  });
-
   test('an operand that is not a collection now stays a view', () => {
     const e = ce.box(['ListJoin', 'q', ['List', 0]]);
     expect(e.evaluate().json).toEqual(['ListJoin', 'q', ['List', 0]]);

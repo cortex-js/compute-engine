@@ -41,7 +41,6 @@ import {
   isFreeCallHead,
   freeBinding,
 } from './type-guards.js';
-import { holdsFunction } from './definition-guards.js';
 import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterNames,
@@ -195,60 +194,6 @@ export function markCallableHome(def: BoxedDefinition, scope: Scope): void {
   callableHomes.set(half, scope);
 }
 
-/** The binding record of a function that a program declared again: the name,
- * the scope that held the record, and the record that took its place there. */
-type ReplacedFunctionRecord = BoxedDefinition & {
-  _replacedIn?: { scope: Scope; name: string; by: BoxedDefinition };
-};
-
-/**
- * Record that a program replaced `def`, the binding record that `scope` held
- * for `name`, by the record `by`. Does nothing unless `def` is an operator
- * definition (a function made with `function`). A call or a callback that was
- * boxed with `def` then has the definition that `scope` holds
- * (`currentDefinition()`).
- *
- * The definition loses its callable home: `detachedDefinition()` shares it,
- * and must not lead to the new definition.
- */
-export function noteReplacedFunction(
-  ce: ComputeEngine,
-  def: BoxedDefinition,
-  scope: Scope,
-  name: string,
-  by: BoxedDefinition
-): void {
-  if (!('operator' in def)) return;
-  beforeDefinitionWrite(def.operator);
-  callableHomes.delete(def.operator);
-  (def as ReplacedFunctionRecord)._replacedIn = { scope, name, by };
-  ce._hasReplacedFunction = true;
-}
-
-/**
- * The definition of an occurrence that was boxed with the record `def`. It is
- * `def`, unless a program declared the name of a function again
- * (`noteReplacedFunction()`): then it is the definition that the scope holds
- * now. After `function f(x) { x + 1 }` and `function g() { f(1) }`, a later
- * `let f = (x) => x + 100` changes the function that `g` calls.
- *
- * Until the declaration gives the new variable its value, an evaluation reads
- * the definition before it (`definitionBeforeValue()`): `let f = g(1)` calls
- * the earlier function.
- */
-export function currentDefinition(
-  ce: ComputeEngine,
-  def: BoxedDefinition
-): BoxedDefinition {
-  const replaced = (def as ReplacedFunctionRecord)._replacedIn;
-  // A refused declaration put `def` back in the scope, and `ce.undeclare()`
-  // can then remove it: it leaves a value definition in the record.
-  if (replaced === undefined || !('operator' in def)) return def;
-  const found = replaced.scope.bindings.get(replaced.name) ?? replaced.by;
-  if (found === def) return def;
-  return definitionBeforeValue(ce, found) ?? currentDefinition(ce, found);
-}
-
 /** For the record of a variable that a program declared again, the record
  * that it replaced (`notePrecedingDefinition()`). */
 const precedingDefinitions = new WeakMap<BoxedDefinition, BoxedDefinition>();
@@ -277,32 +222,6 @@ export function notePrecedingDefinition(
 }
 
 /**
- * Run `fn` before the variable `def` gets its first value, when its
- * declaration replaced a function. In `fn`, a call of the name reads that
- * function, also when the declaration gives no value (`let f`).
- */
-export function beforeFunctionIsReplaced(
-  def: BoxedDefinition,
-  fn: () => void
-): void {
-  const earlier = precedingDefinitions.get(def);
-  if (
-    earlier === undefined ||
-    !('value' in def) ||
-    def.value.storedValue !== undefined ||
-    !('operator' in earlier || holdsFunction(earlier))
-  )
-    return;
-  const initialized = def.value._initializedByDeclaration;
-  def.value._initializedByDeclaration = true;
-  try {
-    fn();
-  } finally {
-    def.value._initializedByDeclaration = initialized;
-  }
-}
-
-/**
  * The definition that `def` replaced, while `def` is a variable that a program
  * declared again and that has no value yet. `undefined` otherwise. In
  * `let r = g(1)`, before a `let f = …` of the same program, the call of `f` in
@@ -327,8 +246,7 @@ export function definitionBeforeValue(
 
 /**
  * A record with the definition of `def`, for the initializer that declares
- * its name again. `noteReplacedFunction()` does not mark this record, so a
- * name in the initializer keeps the earlier function after the declaration:
+ * its name again. The initializer keeps the earlier function:
  * after `let f = f`, `f(1)` calls the earlier `f`, and not itself. A value
  * definition is returned as it is: the value of the variable is read when the
  * initializer runs.
@@ -351,9 +269,10 @@ registerDefinitionSideTable(keptDefinitions as WeakSet<object>);
  * makes a new record from the operator definition of an occurrence.
  */
 export function keptDefinition(def: BoxedDefinition): BoxedDefinition {
-  if ('operator' in def && !keptDefinitions.has(def.operator)) {
-    beforeDefinitionWrite(def.operator);
-    keptDefinitions.add(def.operator);
+  const half = 'operator' in def ? def.operator : def.value;
+  if (!keptDefinitions.has(half)) {
+    beforeDefinitionWrite(half);
+    keptDefinitions.add(half);
   }
   return detachedDefinition(def);
 }
@@ -612,24 +531,16 @@ export function noteReplacedVariable(ce: ComputeEngine): void {
   enginesWithReplacedVariables.add(ce);
 }
 
-/** Whether a call can be bound to a replaced definition of a variable of a
- * program. The compiler searches for such calls only then. */
+/** Whether a call can be bound to a previous program variable. */
 export function hasReplacedVariables(ce: ComputeEngine): boolean {
   return enginesWithReplacedVariables.has(ce);
 }
 
-/** Whether a call bound to `def` keeps it when its name is declared again:
- * `def` is a constant of a program that has a value. */
-function keepsProgramConstant(def: BoxedValueDefinition): boolean {
-  return (
-    def.isConstant === true &&
-    def._programVariable &&
-    def.storedValue !== undefined
-  );
-}
+/** Definitions introduced by a Program, as opposed to host declarations. */
+export const programBindings = new WeakSet<BoxedDefinition>();
 
 /**
- * The constant of a program that `occurrence`, a symbol or a call, is bound
+ * The variable of a program that `occurrence`, a symbol or a call, is bound
  * to, when the name has another definition in the current scope: a later
  * program declared it again. `undefined` otherwise. A reader that boxes the
  * occurrence again by its name (from MathJSON) must bind the name to this
@@ -639,7 +550,7 @@ export function replacedProgramConstant(
   occurrence: Expression
 ): BoxedDefinition | undefined {
   const own = occurrence.valueDefinition;
-  if (own === undefined || !keepsProgramConstant(own)) return undefined;
+  if (!own?._programVariable || own.storedValue === undefined) return undefined;
   const name = isSymbol(occurrence)
     ? occurrence.symbol
     : isFunction(occurrence)
@@ -663,11 +574,8 @@ export function replacedProgramConstant(
  * `g` of that chain under a scope that declares another `g`, as the call
  * `g(1)` boxed there does.
  *
- * An occurrence bound to a constant of a program calls the function of that
- * constant, also after a later program declares the name again in the same
- * scope: a function keeps the value of a constant that it read when it was
- * made. A constant with no value (its declaration was refused) is read
- * through its scope, as a variable is. */
+ * A program variable is identified by the binding captured when boxing.
+ * A later declaration creates its own binding, even in the same scope. */
 export function callableBindingInContext(
   ce: ComputeEngine,
   name: string,
@@ -680,7 +588,7 @@ export function callableBindingInContext(
       : ce.lookupDefinition(name);
   const half = 'value' in own ? own.value : own.operator;
   const home =
-    ('value' in own && keepsProgramConstant(own.value)) ||
+    ('value' in own && own.value._programVariable) ||
     keptDefinitions.has(half)
       ? undefined
       : callableHomes.get(half);
@@ -874,15 +782,6 @@ export function pointDefinition(
   return last;
 }
 
-// A block initializer reads the outer name in a temporary frame. A
-// mutable program variable there follows later declarations in its home
-// scope. A program initializer itself keeps its prior binding.
-const blockInitializerFrames = new WeakSet<Scope>();
-
-export function markBlockInitializerFrame(frame: Scope): void {
-  blockInitializerFrames.add(frame);
-}
-
 /**
  * The definition that an occurrence of `name`, bound to `own` when it was
  * boxed in the scope `home`, reads: the first binding of `name` up the chain
@@ -890,9 +789,9 @@ export function markBlockInitializerFrame(frame: Scope): void {
  * in an ancestor of `home` below the scope of `own`, which hides `own`, or,
  * when no scope of the chain holds `own` any more (a removed declaration), a
  * binding of the name by which `own` was replaced. With no binding of the
- * name on the chain, `own`. A constant of a program that was replaced is
- * `own` too: an occurrence keeps the constant that it was boxed with
- * (`keepsProgramConstant()`). The current scope plays no part. The walk skips the
+ * name on the chain, `own`. An occurrence of a program binding keeps
+ * that binding after another program replaces it.
+ * The current scope plays no part. The walk skips the
  * variable of a binder, a parameter and a call frame's activation, as a free
  * name does (`freeNameBindingAndScope()`), and an operator definition that a
  * temporary scope lends (`markBorrowedOperator()`).
@@ -921,20 +820,7 @@ export function homeChainBinding(
     if (s === refusedIn?.parent) return first ?? { def: own, scope: undefined };
     const found = s.bindings.get(name);
     if (found === undefined) continue;
-    if (found === own) {
-      // Skip both the borrowed binding and the local it hides (let x = x).
-      if (
-        'value' in own &&
-        own.value._programVariable &&
-        !own.value.isConstant &&
-        blockInitializerFrames.has(s) &&
-        s.parent
-      ) {
-        s = s.parent;
-        continue;
-      }
-      return first ?? { def: own, scope: s };
-    }
+    if (found === own) return first ?? { def: own, scope: s };
     if (
       first === undefined &&
       !(BORROWED_OPERATOR_SCOPES.get(s)?.has(name) === true) &&
@@ -947,7 +833,7 @@ export function homeChainBinding(
     )
       first = { def: found, scope: s };
   }
-  if ('value' in own && keepsProgramConstant(own.value))
+  if (programBindings.has(own) || ('value' in own && own.value._programVariable))
     return { def: own, scope: undefined };
   return first ?? { def: own, scope: undefined };
 }

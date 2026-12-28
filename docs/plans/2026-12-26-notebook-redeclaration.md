@@ -142,7 +142,7 @@ The prototype in the issue did not verify the multi-clause case.
 
 ## What refresh costs
 
-The [current algorithm](../../src/compute-engine/library/redeclaration.ts#L41)
+The algorithm at `1575ec766` (`library/redeclaration.ts`, line 41)
 builds a temporary index of reads for a wave, follows callers of changed
 signatures and orders recursive groups together. It discards the index
 afterward. Earlier fixes indexed the readers (`1b7ef2417`), refreshed

@@ -102,6 +102,7 @@ import {
 } from '../../boxed-expression/quotation.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
+import { provisionalLiteral } from '../../boxed-expression/provisional-application.js';
 import {
   decidedJuxtaposition,
   isUndecidedJuxtaposition,
@@ -285,7 +286,6 @@ import {
   isSymbolicCompileInput,
   withVarsValuesHidden,
 } from '../vars-inputs.js';
-import { literalOfBinding } from '../replaced-callees.js';
 import { prefersJetDerivative } from '../jet-derivative.js';
 import {
   COLOR_INPUT,
@@ -12038,9 +12038,13 @@ function lowerOnce(
           // compiled: a call of the earlier function compiles the literal
           // that the engine installed, which was bound again when `f` was
           // defined. Such a call is a call of the installed `f`.
-          const installed = isSymbol(name)
-            ? literalOfBinding(ce.lookupDefinition(name.symbol))
+          const binding = isSymbol(name)
+            ? ce.lookupDefinition(name.symbol)
             : undefined;
+          const candidate = binding && ('operator' in binding
+            ? (binding.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
+            : binding.value.value);
+          const installed = isFunction(candidate, 'Function') ? candidate : undefined;
           const callsLiteral = (x: Expression, inBody: boolean): boolean => {
             if (!isFunction(x) || x === literal) return true;
             if (isSymbol(name) && x.operator === name.symbol) {
@@ -12049,7 +12053,23 @@ function lowerOnce(
                 x.valueDefinition === undefined;
               const called =
                 inBody && unbound ? installed : userBinding(x)?.literal;
-              if (!called?.isSame(literal)) return false;
+              if (!called) return false;
+              if (!called.isSame(literal)) {
+                // Resolving a forward call can prove both factors scalar
+                // and reorder them. The repaired literal retains the
+                // original operands and the scope in which it read them.
+                if (!isFunction(literal, 'Function')) return false;
+                const before =
+                  provisionalLiteral(literal) ?? provisionalLiteral(literal.op1);
+                const after =
+                  provisionalLiteral(called) ?? provisionalLiteral(called.op1);
+                if (
+                  !before ||
+                  before.ops !== after?.ops ||
+                  before.scope !== after.scope
+                )
+                  return false;
+              }
             }
             return x.ops.every((y) => callsLiteral(y, inBody));
           };

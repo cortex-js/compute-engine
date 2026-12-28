@@ -88,6 +88,7 @@ import {
 } from '../effects-registry.js';
 import {
   elementMemoAt,
+  evaluateRepetition,
   impureCompleteWalk,
   memoDepsStillValid,
   snapshotMemoDeps,
@@ -628,7 +629,7 @@ export function linspaceSample(
  * that each element read of `Repeat(Random())` is a new draw (CE-1396).
  */
 function repeatElement(value: Expression): Expression {
-  return value.isPure ? value : value.evaluate();
+  return value.isPure ? value : evaluateRepetition(value);
 }
 
 /**
@@ -15513,18 +15514,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     evaluate: (ops, { engine: ce, numericApproximation, materialization }) => {
       const comp = parseSetComprehension(ops);
       if (comp !== null) {
-        // Materialize the comprehension as a literal set if the (filtered)
-        // domain is enumerable and small enough; otherwise stay symbolic.
-        const elements = enumerateSetComprehension(comp, {
-          numericApproximation,
-          materialization,
-        });
-        if (
-          elements === undefined ||
-          elements.length > MAX_SIZE_EAGER_COLLECTION
-        )
-          return undefined;
-        return ce.function('Set', elements);
+        const limit = setCaptureLimit(comp);
+        const elements = enumerateSetComprehension(
+          comp, { numericApproximation, materialization }, limit
+        );
+        return setComprehensionValue(ce, elements, limit);
       }
       // Literal set: evaluate each element (matches the default, non-lazy
       // evaluation behavior this operator had before it was marked lazy).
@@ -15566,13 +15560,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       };
       const comp = parseSetComprehension(ops);
       if (comp !== null) {
-        const elements = await enumerateSetComprehensionAsync(comp, options);
-        if (
-          elements === undefined ||
-          elements.length > MAX_SIZE_EAGER_COLLECTION
-        )
-          return undefined;
-        return ce.function('Set', elements);
+        const limit = setCaptureLimit(comp);
+        const elements = await enumerateSetComprehensionAsync(comp, options, limit);
+        return setComprehensionValue(ce, elements, limit);
       }
       // As on the sync route, each finite lazy element is listed.
       return evaluatedSetLiteralAsync(ce, ops, options);
@@ -25385,7 +25375,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     keywords: ['table'],
     complexity: 8200,
 
-    lazy: true,
+    // Evaluate the dimensions once before any request for a facet. The
+    // generator remains a function until an element is requested.
     signature: '(generator: function, integer+) -> list',
     parameters: [
       {
@@ -25500,6 +25491,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // must accept. With no dimension at all the tabulation is empty and
       // there is no application to check.
       const dimCount = ops.length - 1;
+      if (isFunction(ops[0], 'Error')) return ops[0];
       const fn = canonicalCallbackOperand(
         ops[0],
         dimCount === 0
@@ -25524,11 +25516,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ...dims.map((op) => checkType(engine, op?.canonical, 'integer')),
       ]);
     },
-    // A lazy indexed collection (like `Range`/`Map`): `evaluate()` returns the
-    // `Tabulate` itself. `.count` is the outer dimension (no walk); an element
-    // is computed by applying the function only when indexed or iterated, so a
-    // `Tabulate(f, 1_000_000)` bound but unread costs O(1) instead of building
-    // a million-element list.
+    // A pure tabulation stays lazy after the dimensions are evaluated.
+    // Its count is the outer dimension.
     collection: {
       view: { callback: true },
       isEnumerable: (expr) => tabulateCount(expr) !== undefined,
@@ -25597,8 +25586,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const expanded = expandedTable(ops);
 
       // Alias form: no iterator present (e.g. `Table(fn, 5)`). Delegate to
-      // `Tabulate`, which — also being lazy — canonicalizes the raw held ops
-      // through its own canonical handler.
+      // `Tabulate`, which canonicalizes the generator and dimensions.
       if (expanded === undefined) return ce.function('Tabulate', ops);
 
       // A malformed iterator keeps the strict posture: the expression stays
@@ -26743,7 +26731,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (!pure) {
         const elements: Expression[] = [];
         for (let i = 0; i < n; i++)
-          elements.push(value.evaluate({ numericApproximation }));
+          elements.push(evaluateRepetition(value, numericApproximation));
         // As in a list literal, the elements are listed after all of them
         // were evaluated, and they share one budget.
         return engine._fn(
@@ -26829,15 +26817,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             return { next: () => ({ value: undefined, done: true }) };
           }
           const count = Math.max(0, n);
+          // A reduction can read Repeat directly. Evaluate its operand in
+          // a fresh repetition for each element. Structural walks (including
+          // type inference) must see the operand as written.
+          const ce = expr.engine;
+          const evaluating =
+            (ce._evaluationDepth > 0 || ce._inFlightAsyncEvaluations > 0) &&
+            !staticViewDiverges(ce);
           let i = 0;
           return {
             next: () =>
               i++ < count
-                ? // The value as written: a walk outside evaluation (the
-                  // numeric inference of a canonical form) must not evaluate
-                  // it, and a consumer that reads the list during evaluation
-                  // (`Sum`) evaluates each element.
-                  { value: expr.op1, done: false }
+                ? {
+                    value: evaluating ? repeatElement(expr.op1) : expr.op1,
+                    done: false,
+                  }
                 : { value: undefined, done: true },
           };
         }
@@ -30002,6 +29996,29 @@ type SetComprehension = {
   condition: Expression | undefined;
 };
 
+/** Once enumeration ran an effect, discarding its result would repeat it
+ * at every facet read. Only pure comprehensions can defer their result. */
+function setCaptureLimit(comp: SetComprehension): number | undefined {
+  return isTransitivelyPure(comp.body) &&
+    (!comp.domain || isTransitivelyPure(comp.domain)) &&
+    (!comp.condition || isTransitivelyPure(comp.condition))
+    ? undefined
+    : comp.body.engine.maxCollectionSize;
+}
+
+function setComprehensionValue(
+  ce: ComputeEngine,
+  elements: Expression[] | undefined,
+  limit: number | undefined
+): Expression | undefined {
+  if (!elements) return undefined;
+  if (limit === undefined && elements.length > MAX_SIZE_EAGER_COLLECTION)
+    return undefined;
+  if (limit !== undefined && elements.length > limit)
+    return ce.error('collection-size-limit');
+  return ce.function('Set', elements);
+}
+
 /**
  * Determine whether the operands of a `Set` expression describe a
  * set-builder (comprehension) rather than a literal set.
@@ -30134,7 +30151,8 @@ function enumerateSetComprehension(
   comp: SetComprehension,
   // The evaluation options of the enclosing `evaluate`, when the enumeration
   // serves one: `numericApproximation` decides what a body evaluates to.
-  options?: Partial<EvaluateOptions>
+  options?: Partial<EvaluateOptions>,
+  limit = Infinity
 ): Expression[] | undefined {
   const { body, variable, domain, condition } = comp;
   if (variable === undefined || domain === undefined) return undefined;
@@ -30191,6 +30209,7 @@ function enumerateSetComprehension(
       ? value.evaluate(options)
       : substituteElement(body, variable, value).evaluate(options);
     pushDistinct(elements, kept, x, isMergeable);
+    if (elements.length > limit) break;
   }
   return elements;
 }
@@ -30428,7 +30447,8 @@ function evaluatedDomainValues(
  */
 async function enumerateSetComprehensionAsync(
   comp: SetComprehension,
-  options: Partial<EvaluateOptions>
+  options: Partial<EvaluateOptions>,
+  limit = Infinity
 ): Promise<Expression[] | undefined> {
   const { body, variable, domain, condition } = comp;
   if (variable === undefined || domain === undefined) return undefined;
@@ -30473,6 +30493,7 @@ async function enumerateSetComprehensionAsync(
       ? value
       : await substituteElement(body, variable, value).evaluateAsync(options);
     pushDistinct(elements, kept, x, isMergeable);
+    if (elements.length > limit) break;
   }
   return elements;
 }

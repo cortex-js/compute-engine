@@ -249,16 +249,19 @@ describe('Map auto-compile', () => {
     expect(v2).toEqual(v1);
   });
 
-  // ── 7. Randomness is ELIGIBLE (the purity gate is gone) ────────────────
-  // The 2026-07-25 Random family redesign deletes the `pure: false` gate (§6):
-  // per-sample-point draws must stay in the hot path. Compiled draws go
-  // through `_SYS.drawNextRandomNumber()` → `ce._random()`, the same primitive
-  // the interpreter uses, so parity is by construction. Bit-parity itself is
-  // pinned by `random-compile.test.ts`; here only ELIGIBILITY is asserted.
-  test('a Random-containing body IS auto-compiled', () => {
+  // An effectful map produces its sample during evaluation. Ask for a
+  // numeric callback before this happens so the compiler sees the call.
+  function numericCall(name: string) {
+    return ce.box([
+      'Map',
+      ['Function', ['N', [name, 'x']], 'x'],
+      ['Range', 1, 120],
+    ]);
+  }
+
+  test('a numeric callback can draw in compiled code', () => {
     ce.assign('f7', ce.box(['Function', ['Add', 'x', ['Random']], 'x']));
-    const m = broadcast('f7', 120);
-    const els = drainRe(m.N());
+    const els = drainRe(numericCall('f7').evaluate());
     expect(stats.attempts).toBe(1);
     expect(stats.compiledHits).toBe(120);
     // Each element drew its own value (unframed here, so live).
@@ -281,15 +284,15 @@ describe('Map auto-compile', () => {
         'x',
       ]),
     });
-    const m = broadcast('f7b', 120);
-    const els = drainRe(m.N());
+    const m = numericCall('f7b');
+    const els = drainRe(m.evaluate());
     expect(stats.attempts).toBe(1); // one attempt…
     expect(stats.compiledHits).toBe(0); // …no compiled elements
     expect(els.slice(0, 3)).toEqual([1, 2, 3]);
 
     // Structural ineligibility is permanent: zero attempts on later drains.
     _resetMapAutoCompileStats();
-    drainRe(m.N());
+    drainRe(m.evaluate());
     expect(stats.attempts).toBe(0);
   });
 
@@ -682,10 +685,11 @@ describe('Map auto-compile', () => {
         'x',
       ]),
     });
-    const m = broadcast('fr3', 120);
-    const els = drainRe(m.N());
+    const els = drainRe(numericCall('fr3').evaluate());
+    expect(stats.attempts).toBe(1);
     expect(stats.compiledHits).toBe(0); // ineligible — interpreter serves
     expect(els.slice(0, 3)).toEqual([2, 4, 6]); // interpreter semantics
+    expect(ce.box('kr3').evaluate().re).toBe(120);
   });
 
   test('literal loop bounds above the trip cap are ineligible', () => {
@@ -818,18 +822,14 @@ describe('Map auto-compile', () => {
     // (`docs/RANDOMNESS-MODEL.md` §5: a fixed number of indices per operation,
     // whichever implementation serves it.)
 
-    /** Mark the callback itself for numeric compilation. On an unmarked
-     * impure Map, .N() now rounds the elements of the shared exact sample
-     * (CE-5205), so it would exercise only the rounding wrapper here. */
+    /** Evaluate the numeric callback in the frame that owns its draws. */
     function framedDrain(body: any, n: number, jit: 'auto' | 'off') {
       const engine = new ComputeEngine();
       engine.precision = 'machine';
       engine.jit = jit;
-      const m = engine
-        .box(['Map', ['Function', ['N', body], 'x'], ['Range', 1, n]])
-        .evaluate();
+      const m = engine.box(['Map', ['Function', ['N', body], 'x'], ['Range', 1, n]]);
       return withRandomSeedFrame(engine, 7, () => {
-        const values = [...m.N().each()].map((x) => x.toString());
+        const values = [...m.evaluate().each()].map((x) => x.toString());
         return { next: engine._randomFrame!.next, values };
       });
     }
@@ -884,10 +884,10 @@ describe('Map auto-compile', () => {
           const engine = new ComputeEngine();
           engine.precision = 'machine';
           engine.jit = jit;
-          const map = engine
-            .box(['Map', ['Function', body, 'x'], ['Range', 1, n]])
-            .evaluate();
+          const producer = engine.box(['Map', ['Function', body, 'x'], ['Range', 1, n]]);
           return withRandomSeedFrame(engine, 7, () => {
+            const map = producer.evaluate();
+            expect(engine._randomFrame!.next).toBe(draws);
             const values = (numeric: boolean) =>
               [...(numeric ? map.N() : map).each()].map((x) => x.toString());
             const sample = values(first);

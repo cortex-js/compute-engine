@@ -15021,54 +15021,6 @@ function bindsNames(expr: Expression): boolean {
   return names !== undefined && names.size > 0;
 }
 
-/** For the body of each function literal, its function nodes. Computed
- * once per body, and only for a body whose call gives a lazy collection
- * with an effect (`freshBodyView`). */
-const BODY_NODES = new WeakMap<Expression, ReadonlySet<Expression>>();
-
-function bodyNodes(body: Expression): ReadonlySet<Expression> {
-  const known = BODY_NODES.get(body);
-  if (known !== undefined) return known;
-  const nodes = new Set<Expression>();
-  const visit = (expr: Expression): void => {
-    if (!isFunction(expr) || nodes.has(expr)) return;
-    nodes.add(expr);
-    for (const op of expr.ops) visit(op);
-  };
-  visit(body);
-  BODY_NODES.set(body, nodes);
-  return nodes;
-}
-
-/**
- * The value `result` of a call of the function whose body is `body`, with a
- * new instance in place of a lazy collection with an effect that is a node
- * of the body (`function f(x) { [bump(i) for i in 1..2] }`: the
- * comprehension reads no parameter, and evaluates to itself). Without it,
- * every call gives the same instance, and its element memo (a random body)
- * or the memo of a listing gives the elements of an earlier call, with no
- * effect (CE-3190). The new instance keeps the scope and the record of the
- * node.
- */
-function freshBodyView(
-  ce: ComputeEngine,
-  result: Expression,
-  body: Expression
-): Expression {
-  if (
-    !isFunction(result) ||
-    !result.isLazyCollection ||
-    !hasListingEffect(result) ||
-    !bodyNodes(body).has(result)
-  )
-    return result;
-  const fresh = ce._fn(result.operator, [...result.ops], {
-    scope: result.localScope,
-  });
-  shareLazyViewRecord(result, fresh);
-  return fresh;
-}
-
 /**
  * The binding of `name` on the scope chain from `start` that is the binding
  * `own`, or `undefined` when the chain has no such binding.
@@ -16104,13 +16056,17 @@ function capturedValueMismatchEntry(
   const captured = capturedSymbols(fnExpr);
   if (captured.length === 0) return undefined;
   for (const { name, occurrence } of captured) {
-    let binding: BoxedDefinition | undefined;
-    for (let s: Scope | null | undefined = capturedScope; s; s = s.parent) {
-      binding = s.bindings.get(name);
-      if (binding !== undefined) break;
+    // The same spelling in the session can denote a later declaration.
+    let def = occurrence.valueDefinition;
+    if (!def?._programVariable) {
+      let binding: BoxedDefinition | undefined;
+      for (let s: Scope | null | undefined = capturedScope; s; s = s.parent) {
+        binding = s.bindings.get(name);
+        if (binding !== undefined) break;
+      }
+      if (binding === undefined || !('value' in binding)) continue;
+      def = binding.value;
     }
-    if (binding === undefined || !('value' in binding)) continue;
-    const def = binding.value;
     // A constant has a library value that no host writes. A held symbol is
     // read as the symbol, not as its value.
     if (def.isConstant) continue;
@@ -16446,7 +16402,6 @@ function makeLambda(
           ce._evalContextStack,
           freshScope
         );
-        result = freshBodyView(ce, result, nullaryBody);
         // The locals of the body that the result names get their values:
         // they have none once the call has ended.
         result = resultOverRunLocals(ce, result);
@@ -18299,7 +18254,6 @@ function makeLambda(
         ce._evalContextStack,
         freshScope
       );
-      result = freshBodyView(ce, result, body);
 
       // Substitute unresolved parameter occurrences with their final values.
       // Match the literal's binding: a same-named free symbol from an argument

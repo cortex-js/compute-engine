@@ -11,11 +11,11 @@
  * uses that only map over a collection (`x + x`) makes the parameter a
  * collection.
  *
- * An untyped name in a product is a number: `(A, B) ↦ A·B − B·A` with no
- * other use stays `0` for matrix arguments (documented behaviour).
+ * Untyped parameters preserve the order of factors, even when no other
+ * use establishes their rank.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
-import type { Expression } from '../../../src/compute-engine/global-types';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
 
 const A = ['List', ['List', 1, 2], ['List', 3, 4]];
 const B = ['List', ['List', 0, 1], ['List', 1, 0]];
@@ -68,10 +68,10 @@ describe('CE-1270: a matrix use after a product of the parameters', () => {
     expect(r.applied).toEqual(r.assigned);
   });
 
-  test('the commutator alone: untyped names are numbers', () => {
+  test('the commutator alone preserves both orders of the arguments', () => {
     const r = run(COMM, ['A', 'B'], [A, B]);
-    expect(r.type).toBe('(A: unknown, B: unknown) -> number');
-    expect(r.assigned).toEqual(['List', ['List', 0, 0], ['List', 0, 0]]);
+    expect(r.assigned).toEqual(['List', ...COMM_VALUE]);
+    expect(r.applied).toEqual(r.assigned);
   });
 
   test('a curried literal: the inner literal is boxed again', () => {

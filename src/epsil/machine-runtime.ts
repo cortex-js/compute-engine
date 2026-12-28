@@ -917,12 +917,14 @@ export function machineRuntime(
   }
   const multiply = (x: unknown, y: unknown) =>
     factors([x, y]) ?? math.Multiply(x, y);
-  // Balanced reduction bounds the depth of multiplication for long lists.
-  function product(xs: unknown[], start: number, end: number): unknown {
-    if (start === end) return 1;
-    if (end - start === 1) return xs[start];
-    const middle = Math.floor((start + end) / 2);
-    return math.Multiply(product(xs, start, middle), product(xs, middle, end));
+  function power(kernel: string) {
+    return (x: unknown, y: number) => {
+      if (y === 1 && isQuantity(x)) return x;
+      x = kelvin(x);
+      return isQuantity(x)
+        ? measured(x.value ** y, ['Power', unitOf(x.unit), y])
+        : math[kernel](x, y);
+    };
   }
   return {
     ...math,
@@ -1250,15 +1252,9 @@ export function machineRuntime(
     UnitConvert: (x: Quantity, u: UnitExpression) => x.as(u),
     factors,
     Multiply: (...args: unknown[]) => args.reduce(multiply),
-    ParameterProduct: (x: unknown, y: unknown) =>
-      factors([x, y]) ?? math.ParameterProduct(x, y),
-    Power(x: unknown, y: number) {
-      if (y === 1 && isQuantity(x)) return x;
-      x = kelvin(x);
-      return isQuantity(x)
-        ? measured(x.value ** y, ['Power', unitOf(x.unit), y])
-        : math.Power(x, y);
-    },
+    Power: power('Power'),
+    IntegerPower: power('IntegerPower'),
+    CellPower: power('CellPower'),
     Sqrt(x: unknown) {
       x = kelvin(x);
       return isQuantity(x)
@@ -1457,12 +1453,12 @@ export function machineRuntime(
         : xs.every(isQuantity)
           ? total(xs, Array(xs.length).fill(false))
           : xs.reduce(add),
-    // The interpreter multiplies quantities from left to right, and the order
-    // decides which factors scale a temperature.
+    // Left association decides which axes contract and which factors
+    // scale a temperature.
     Product: (xs: unknown[]) =>
-      xs.some(isQuantity)
+      xs.length === 0 ? 1 : xs.some(isQuantity)
         ? xs.map(kelvin).reduce(multiply)
-        : product(xs, 0, xs.length),
+        : xs.reduce((a, b) => math.Multiply(a, b)),
     Max: (...xs: (number | number[])[]) => extremum(true, xs),
     Min: (...xs: (number | number[])[]) => extremum(false, xs),
   };

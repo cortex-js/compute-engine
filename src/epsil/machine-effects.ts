@@ -32,8 +32,6 @@ type Use = {
   callee: Node;
   args: readonly Node[];
   callback?: boolean;
-  /** The expression that selects the function before the library calls it. */
-  delayedBy?: Node;
 };
 
 type Summary = { reads: Set<State>; writes: Set<State>; uses: Set<Use> };
@@ -514,12 +512,11 @@ export function machineEffects({
     function call(
       callees: readonly Node[] | undefined,
       given: readonly Node[],
-      callback = false,
-      delayedBy?: Node
+      callback = false
     ): void {
       if (!callees) callAny();
       for (const callee of callees ?? [])
-        uses.add({ callee, args: given, callback, delayedBy });
+        uses.add({ callee, args: given, callback });
     }
     function touchPart(set: Set<State>, object: Node, field: string): void {
       for (const root of rootsOf(object)) set.add(`${root}.${field}`);
@@ -546,8 +543,7 @@ export function machineEffects({
       call(
         functionsIn(n) ?? functionValues(),
         operands(parent).filter((x) => x !== n),
-        true,
-        n
+        true
       );
     if (index !== undefined) {
       if (bindings[index].mutable) reads.add(index);
@@ -708,12 +704,9 @@ export function machineEffects({
     return { reads: given(touch.reads), writes: given(touch.writes, true) };
   }
 
-  function expanded(n: Node, keep?: Node, beforeCall = false): Touch {
+  function expanded(n: Node, keep?: Node): Touch {
     const own = summary(n);
-    const calls: Touch[] = [];
-    for (const use of own.uses)
-      if (!beforeCall || use.delayedBy !== n) calls.push(applied(use));
-    const { reads, writes } = merge([own, ...calls]);
+    const { reads, writes } = merge([own, ...Array.from(own.uses, applied)]);
     return {
       reads: outside(reads, n, keep),
       writes: outside(writes, n, keep),
@@ -806,8 +799,6 @@ export function machineEffects({
     touch,
     touchDuring,
     isScalar,
-    // Selecting p[1] can have effects of its own, before any call of p[1].
-    beforeCall: (n: Node) => expanded(n, undefined, true),
     interferes,
     isLocal,
     rootsOf: (n: Node) => rootsOf(n),

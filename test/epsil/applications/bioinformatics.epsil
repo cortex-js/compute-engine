@@ -482,11 +482,9 @@ function mostProbable(text: string, p) {
 check("consensus", consensus(motifs), "TCGGGGATTTCC")
 check("motif score", motifScore(motifs), 30)
 // Python with exact Fractions: position 4, probability 30628125/63274455776.
-check(
-  "profile-most-probable",
-  mostProbable("AAATCGGGGATTCCTGGGTTGACCGGGGACTTCCAT", profile(motifs)),
-  (4, "TCGGGGATTCCT", 30628125 / 63274455776),
-)
+// The machine product can round its last bit at each multiplication.
+let (position, word, probability) = mostProbable("AAATCGGGGATTCCTGGGTTGACCGGGGACTTCCAT", profile(motifs))
+check("profile-most-probable", (position, word, abs(N(probability) - N(30628125 / 63274455776)) <= 1e-18), (4, "TCGGGGATTCCT", true))
 
 // ---------------------------------------------------------------------------
 // 8. Hidden Markov models

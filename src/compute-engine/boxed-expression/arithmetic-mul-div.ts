@@ -136,6 +136,7 @@ import {
 } from './arithmetic-power.js';
 import {
   mayBeElementwiseMatrixQuotient,
+  keepProductGroup,
   matrixProductFactors,
   mayBeMatrixPowerBase,
   mayBeMatrixProduct,
@@ -3143,8 +3144,8 @@ export function canonicalMultiply(
     );
 
   //
-  // Flatten nested products: `Multiply` is associative, so a canonical
-  // `Multiply` never has a `Multiply` operand. Most callers arrive via
+  // Flatten associative products. Products that can change axes
+  // keep their grouping (keepProductGroup). Most callers arrive via
   // `ce.function('Multiply', …)`, which flattens in `checkNumericArgs`, but
   // direct callers (notably the `InvisibleOperator` canonical handler, which
   // hands us the operands of a product it built itself) do not — so `2f(ab)`
@@ -3198,10 +3199,9 @@ export function canonicalMultiply(
   //
   // Stripping a `Negate` can EXPOSE a nested product that the flatten pass
   // above could not see: `Multiply(Negate(Multiply(a, b)), c)` has no direct
-  // `Multiply` operand, but `unnegate` leaves one behind. A canonical
-  // `Multiply` must never have a `Multiply` operand — `.json` flattens on
-  // serialization, so an unflattened node serializes identically to a
-  // flattened one while `isSame`/`hash` disagree about them (Tycho item 170).
+  // `Multiply` operand, but `unnegate` leaves one behind. Use the same
+  // grouping rule as above so that `.json`, `isSame` and `hash` agree
+  // (Tycho item 170).
   // Re-enter the lifted operands so the sign channel and the flattening stay
   // in lockstep, at any depth. A nested product that is an ellipsis-fold
   // barrier, or that has a spread argument, is left alone, as in the pass
@@ -3218,6 +3218,7 @@ export function canonicalMultiply(
       if (
         isFunction(o, 'Multiply') &&
         isLibraryOperator(o, 'Multiply') &&
+        !keepProductGroup(xs, o.ops) &&
         !containsContinuationOperand(o) &&
         !isSpreadArithmetic(o)
       )
@@ -3712,7 +3713,10 @@ function hasMatrixPart(x: Expression): boolean {
  * of matrices is distributed: `r·(B + C)` is `r·B + r·C`.
  */
 function isScalarFactor(x: Expression): boolean {
-  return !hasCollectionShape(x) && !mayBeTensorProductOperand(x);
+  // A sum can have an inferred scalar type while an untyped parameter
+  // in it can still receive a matrix. The factor that selected matrix
+  // expansion must stay out of its recursive scalar subproduct.
+  return !mayBeTensorProductOperand(x) && !hasMatrixPart(x);
 }
 
 /**

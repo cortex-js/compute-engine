@@ -62,19 +62,6 @@ describe('CE-4786: A VIEW READS ITS SOURCE WITH ONE WALK', () => {
     expect(wrong).toEqual([]);
   });
 
-  test('a view that reads from the start stops the walk', () => {
-    expect(run(`take(${SCAN}, 3)`)).toEqual({ value: '[1,3,6]', calls: '3' });
-    expect(run(`listFrom(rest(${SCAN}))`)).toEqual({
-      value: '[3,6,10,15]',
-      calls: '5',
-    });
-    expect(run(`listFrom(slice(${SCAN}, 2, 3))`)).toEqual({
-      value: '[3,6]',
-      calls: '3',
-    });
-    expect(run(`take(cycle(${SCAN}), 3)`).calls).toBe('3');
-  });
-
   test('an endless source', () => {
     expect(run(`take(scan(1..oo, ${FOLD}, 0), 4)`)).toEqual({
       value: '[1,3,6,10]',
@@ -131,41 +118,6 @@ describe('CE-4786: A VIEW READS ITS SOURCE WITH ONE WALK', () => {
       'sum(take(cycle(scan(1..5, (a, x) => a + 1, 0)), 12))'
     );
     expect(String(value)).toBe('33');
-  });
-
-  test('a view with a known window does not list a long scan', () => {
-    const ce = new ComputeEngine();
-    ce.maxCollectionSize = 4;
-    const results = [
-      `take(${SCAN}, -1)`,
-      `take(drop(${SCAN}, -1), 3)`,
-      `take(slice(${SCAN}, 2, -1), 2)`,
-      `take(most(${SCAN}), 3)`,
-      `take(insert(${SCAN}, 1, 7), 3)`,
-      `take(slice(scan(1..oo, ${FOLD}, 0), 1, -1), 3)`,
-      `take(most(scan(1..oo, ${FOLD}, 0)), 3)`,
-    ].map((source) => {
-      const { value } = executeEpsil(ce, `let n = 0\n${source}`);
-      return [String(value), String(ce.box('n').value)];
-    });
-    expect(results).toEqual([
-      ['[15]', '5'],
-      ['[1,3,6]', '3'],
-      ['[3,6]', '3'],
-      ['[1,3,6]', '3'],
-      // `Insert` lists a short source when it is evaluated.
-      ['[7,1,3]', '5'],
-      ['[1,3,6]', '3'],
-      ['[1,3,6]', '3'],
-    ]);
-  });
-
-  test('the length of a view that reads in order does not apply the reducer', () => {
-    for (const view of ['most(X)', 'rest(X)', 'drop(X, -1)', 'slice(X, 2, -1)'])
-      expect([view, run(`length(${view.replace('X', SCAN)})`)]).toEqual([
-        view,
-        { value: '4', calls: '0' },
-      ]);
   });
 
   test('an index outside a scan leaves the read unevaluated', () => {

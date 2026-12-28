@@ -1,10 +1,10 @@
-import { programName } from '../../src/common/program-names';
-import { operand } from '../../src/math-json/utils';
-import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { serializeEpsil } from '../../src/epsil/serialize-epsil';
-import { definitionSites } from '../../src/epsil/definition-sites';
+import { programName } from '../../src/common/program-names.js';
+import { operand } from '../../src/math-json/utils.js';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil.js';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil.js';
+import { definitionSites } from '../../src/epsil/definition-sites.js';
 
 //
 // The `hold` definition prefix — `hold f(e) = …` / `hold function f(e) { … }`.
@@ -1367,6 +1367,10 @@ print(f1(3))`)
           '100',
         ],
         [
+          'map(k => if k == 1 { D(e, v) } else { do { v = 5; 1 } }, [1, 2])',
+          '[6,1]',
+        ],
+        [
           'product(map(k => if k == 1 { D(e, v) } else { do { v = 5; 1 } }, [1, 2]))',
           '6',
         ],
@@ -1376,7 +1380,7 @@ print(f1(3))`)
         ],
         [
           'do { let n = 0; let tick = y => { n += 1; y }; for t in map(tick, [1, 2]) { v = 5; break }; n }',
-          '1',
+          '2',
         ],
         // A function and a view with a callback read the value assigned later.
         ['second(y => v + y, do { v = 5; 0 })(0)', '5'],
@@ -2133,11 +2137,12 @@ describe('doc comments become the definition description', () => {
     );
   });
 
-  test('survives conversion to clause storage, and a later overload may update it', () => {
+  test('documentation belongs to one family', () => {
     const ce = new ComputeEngine();
-    executeEpsil(ce, '/// First.\nfunction d(a: integer) { a }');
-    executeEpsil(ce, 'function d(a: string) { 0 }');
+    executeEpsil(ce, '/// First.\nfunction d(a: integer) { a }\nfunction d(a: string) { 0 }');
     expect(ce.lookupDefinition('d')?.operator?.description).toBe('First.');
+    executeEpsil(ce, 'function d(a: string) { 0 }');
+    expect(ce.lookupDefinition('d')?.operator?.description).toBeUndefined();
     executeEpsil(ce, '/// Second.\nfunction d(a: boolean) { 1 }');
     expect(ce.lookupDefinition('d')?.operator?.description).toBe('Second.');
   });

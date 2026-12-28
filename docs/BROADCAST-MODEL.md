@@ -540,14 +540,40 @@ computed factors. A vector or a plain list times a vector or a plain list is
 the product of each entry. A number times a matrix scales each entry.
 `HadamardProduct` is the product of each entry of two matrices.
 
+### Order, grouping and generated products (decision 2026-12-27)
+
+Preserve the relative order of factors that can be matrices. This includes
+parameters without a declared type, even when arithmetic suggests a numeric
+type. In `c(v,w) = w*v`, the matrix on the left is `w`. A product can
+commute or cancel only when this is valid for all the admitted arguments.
+A scalar declaration or substitution can establish that condition later.
+Free mathematical symbols still default to scalars. If a host may assign
+matrices to them, declare their types before boxing the product.
+
+Preserve grouping when the axes of a product can change. With
+`x = y = [1,2]` and `A = [[1,2],[3,4]]`, `(x*y)*A` gives [13,18] and
+`x*(y*A)` gives [7,20]. A sequence of factors in `Product` combines
+from the left. The structured compiler uses these same operations on the
+arguments of each call, regardless of the other products in the program.
+
 When generating a product, check what it must mean after substitution.
 For a matrix `W`, the derivative of `sin(t*W)` with respect to `t` has
 entries `W[i,j]*cos(t*W[i,j])`. An ordinary product of two matrices
 would mix entries. Inspecting the current value alone cannot justify
 that rewrite for a derivative stored before `W` is assigned. The
 [comparison for CE-5321](plans/2026-12-26-shape-specialization.md#a-derivative-needs-a-cellwise-product)
-leaves the representation for unresolved rank open. The rule for
-written multiplication remains in force.
+shows why. When rank is unresolved, leave the multiplication as an
+application of a function with two broadcastable number parameters.
+Keep the entire scalar derivative formula inside the function, including
+the square in the derivative of `arctan`.
+The arguments then supply corresponding cells when they have values.
+A list of lists can have rows of unequal lengths, so its derivative uses
+this rule whether it receives those rows before or after differentiation.
+When the factors are known matrices and the outer formula already acts
+cell by cell, the derivative can use `HadamardProduct` directly.
+A written matrix product still takes the ordered product rule.
+
+### Determining shape
 
 A value of type `list<list<number>>` is a matrix only when its rows have one
 length. When they do not, the product with a vector pairs each row with one
@@ -610,7 +636,7 @@ that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers
 `entire`, "cannot bound this") instead of answering `empty`, "no value".
 
-Two behaviors that differ on purpose, and that a reader may not expect:
+### Products, quotients and powers
 
 - `Divide(p, q)` of two matrices stays the quotient of each entry, while
   `p·q^-1` is the matrix product with the inverse of `q`.
@@ -621,7 +647,7 @@ Two behaviors that differ on purpose, and that a reader may not expect:
   A declaration such as `(any) -> any` suffices. The call still keeps
   its position in a product with a matrix.
 - `Exp` of a matrix, and a power of a matrix with an exponent that is not an
-  integer, apply to each entry: `Exp([[0, 1], [1, 0]])` is `[[1, e], [e, 1]]`,
+  exact integer, apply to each entry. `Exp([[0, 1], [1, 0]])` is `[[1, e], [e, 1]]`,
   not the matrix exponential, and `[[4, 9], [16, 25]]^{1/2}` is `[[2, 3], [4,
   5]]`. An integer power is the matrix power. An exponent that is not known
   to be an integer or a non-integer (`A^n` with `n` an unknown or a `real`)
@@ -634,11 +660,8 @@ Two behaviors that differ on purpose, and that a reader may not expect:
   matrices is the matrix product but these functions apply to each entry, a
   rewrite rule that combines powers of the same base (`e^a·e^b = e^{a+b}`,
   `x^{1/2}·x^{1/2} = x`) is wrong when the factors are matrices.
-- The order of the factors of a product is fixed when the product is boxed.
-  Factors whose types are known to be matrices (or may be: `tensor<number>`,
-  `any`, `broadcastable<number>`) keep the written order. Factors that are
-  still `unknown` at that time are sorted like numbers, because the product
-  of numbers commutes. If matrices are assigned to those symbols later, the
-  sorted order is not recovered: `q·p` boxed while `p` and `q` are `unknown`
-  is `p·q`. Declare the type (`ce.declare('p', 'matrix<number>')`) before
-  boxing the product.
+- A written exact integer exponent and an inexact exponent with the same
+  machine value select different operations. For `A = [[1,2],[3,4]]`,
+  `A^2` gives [[7,10],[15,22]] and `A^2.0` gives [[1,4],[9,16]].
+  Keep the exactness of the exponent when lowering a call. An ambiguous
+  computed exponent must never silently choose the wrong operation.

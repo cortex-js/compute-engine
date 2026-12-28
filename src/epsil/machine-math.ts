@@ -18,6 +18,7 @@ type Operation = (...args: unknown[]) => unknown;
 type Scalar = number | Complex;
 type VectorOrMatrix = Scalar[] | Scalar[][];
 type MatrixProduct = (a: VectorOrMatrix, b: VectorOrMatrix) => unknown;
+type MatrixPower = (a: Scalar[][], exponent: number) => unknown;
 
 const UNARY = [
   'Negate',
@@ -69,17 +70,31 @@ function numeric(x: unknown): x is Scalar {
 }
 
 function matrix(x: unknown[]): x is Scalar[][] {
-  return list(x[0]) && x.every((row) => list(row) && row.every(numeric));
+  const first = x[0];
+  return list(first) && x.every(
+    (row) => list(row) && row.length === first.length && row.every(numeric)
+  );
 }
 
 /** A point is one element. A list of points threads over its elements. */
-function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
+function broadcast(
+  head: string,
+  scalar: Operation,
+  product?: MatrixProduct,
+  power?: MatrixPower | 'cell'
+) {
   function apply(a: unknown, b?: unknown): unknown {
     if (number(a) && (b === undefined || number(b))) return scalar(a, b);
     // A floating exponent 2.0 and an integer 2 give different matrix
     // operations. The machine number alone cannot distinguish them.
-    if (head === 'Power' && list(a) && Number.isInteger(b) && matrix(a))
-      throw new TypeError('Cannot determine the matrix power operation.');
+    if (
+      head === 'Power' && power !== 'cell' && list(a) &&
+      number(b) && Number.isInteger(b) && matrix(a)
+    ) {
+      if (!power)
+        throw new TypeError('Cannot determine the matrix power operation.');
+      return power(a, b);
+    }
     if (list(a) && list(b)) {
       if (head === 'Multiply' && (matrix(a) || matrix(b))) {
         if (
@@ -208,14 +223,12 @@ export function scalarCode(expr: Expression, vars: Record<string, string>) {
 }
 
 /** Prepare scalar kernels on a fresh machine engine before user declarations.
- * Only the generated functions and numerical runtime survive preparation.
- * `parameterProduct` is the matrix product of `ParameterProduct`, the product
- * of parameters that can receive matrices. */
+ * Matrix kernels are prepared on demand once the rank is known. */
 export function machineMath(
   ce: ComputeEngine,
   matrixProduct?: MatrixProduct,
   required?: ReadonlySet<string>,
-  parameterProduct?: MatrixProduct
+  matrixPower?: MatrixPower
 ): Record<string, Operation> {
   const sys = createSysRuntime();
   const result: Record<string, Operation> = Object.create(null);
@@ -254,8 +267,10 @@ export function machineMath(
           `return ${code};`
         );
         const apply = broadcast(head, scalar, matrixProduct);
-        if (head === 'Multiply')
-          result.ParameterProduct = broadcast(head, scalar, parameterProduct);
+        if (head === 'Power') {
+          result.IntegerPower = broadcast(head, scalar, undefined, matrixPower);
+          result.CellPower = broadcast(head, scalar, undefined, 'cell');
+        }
         const unary = result[head];
         result[head] = (...args) => {
           if (args.length === arity) return apply(args[0], args[1]);

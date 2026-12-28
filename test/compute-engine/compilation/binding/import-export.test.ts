@@ -6,9 +6,9 @@
  * runs in the scope where it was defined, and a write through the view is
  * refused (`read-only-import`) while the owner still writes its binding.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
-import { protocolsWithMember } from '../../../../src/compute-engine/engine-protocols';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
+import { protocolsWithMember } from '../../../../src/compute-engine/engine-protocols.js';
 
 type Scope = ReturnType<ComputeEngine['createScope']>;
 
@@ -230,17 +230,17 @@ describe('bindImport(): a view of a definition of another scope', () => {
     expect(ownerState(owner)).toEqual(before);
   });
 
-  test('the owner still writes its binding', () => {
+  test('imports share assignments and retain the binding until refreshed', () => {
     const owner = exporter();
     const importer = ce.createScope({});
     ce.bindImport('v', { scope: owner }, importer);
     ce.bindImport('scale', { scope: owner }, importer);
+    const old = run(importer, ['scale', 3]);
     run(owner, ['Program', ['Assign', 'v', 8]]);
-    run(owner, [
-      'Program',
-      ['DefineFunction', 'scale', fn(['Add', 'x', 1], 'x')],
-    ]);
-    expect(run(importer, ['List', 'v', ['scale', 3]])).toEqual(['List', 8, 4]);
+    run(owner, ['Program', ['DefineFunction', 'scale', fn(['Add', 'x', 1], 'x')]]);
+    expect(run(importer, ['List', 'v', ['scale', 3]])).toEqual(['List', 8, old]);
+    ce.bindImport('scale', { scope: owner }, importer);
+    expect(run(importer, ['scale', 3])).toBe(4);
   });
 
   test('a declaration in a nested scope shadows a view', () => {

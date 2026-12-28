@@ -27,7 +27,11 @@ import { matchPatternReferences } from './pattern-utils.js';
 import { bindingInContext, pointDefinition } from './binders.js';
 import { WalkUnitWrites } from '../binding-unit.js';
 import { pointVariableNames } from './binding-sites.js';
-import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
+import {
+  activationCodeOf,
+  activationRecordOf,
+  isActivatedDefinition,
+} from './ambient-chain.js';
 import { valueIsHidden } from './hidden-values.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
 import {
@@ -248,9 +252,77 @@ interface ElementMemoCache {
   objectDeps?: ObjectDeps;
 }
 
-/** Keyed on the boxed instance. A `WeakMap` so an unreferenced collection
- * (and its cached elements) is collectable. */
-const elementMemoCaches = new WeakMap<Expression, ElementMemoCache>();
+/** The nodes of a body that contains a producer with effects. */
+const BODY_NODES = new WeakMap<Expression, ReadonlySet<Expression>>();
+
+function bodyNodes(body: Expression): ReadonlySet<Expression> {
+  const known = BODY_NODES.get(body);
+  if (known !== undefined) return known;
+  const nodes = new Set<Expression>();
+  const visit = (expr: Expression): void => {
+    // A declaration carries its initializer in its dictionary of options.
+    if (nodes.has(expr) || (!isFunction(expr) && !isDictionary(expr))) return;
+    nodes.add(expr);
+    for (const op of isDictionary(expr) ? expr.values : expr.ops) visit(op);
+  };
+  visit(body);
+  BODY_NODES.set(body, nodes);
+  return nodes;
+}
+
+type SampleKeys = WeakMap<Expression, object>;
+const samples = new WeakMap<Scope, SampleKeys>();
+const repetitions = new WeakMap<Scope, { body: Expression; keys: SampleKeys }>();
+
+/**
+ * Repeat evaluates its operand synchronously in the caller's scope.
+ * Each repetition owns the samples written in that operand, just as
+ * each call owns the samples written in its body.
+ */
+export function evaluateRepetition(
+  body: Expression,
+  numericApproximation?: boolean
+): Expression {
+  const scope = body.engine.context.lexicalScope;
+  const outer = repetitions.get(scope);
+  repetitions.set(scope, { body, keys: new WeakMap() });
+  try {
+    return body.evaluate({ numericApproximation });
+  } finally {
+    if (outer) repetitions.set(scope, outer);
+    else repetitions.delete(scope);
+  }
+}
+
+function keyIn(keys: SampleKeys, expr: Expression): object {
+  let key = keys.get(expr);
+  if (!key) keys.set(expr, (key = {}));
+  return key;
+}
+
+/**
+ * A producer written in a function or loop body has one sample per
+ * activation, even when it reads no parameter. A value passed to the
+ * body keeps the identity it had in the caller (RANDOMNESS-MODEL §6).
+ */
+function sampleKey(expr: Expression): object {
+  if (expr.isPure) return expr;
+  const stack = expr.engine._evalContextStack;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const scope = stack[i].lexicalScope;
+    const repeat = repetitions.get(scope);
+    if (repeat && bodyNodes(repeat.body).has(expr))
+      return keyIn(repeat.keys, expr);
+    const body = activationCodeOf(scope);
+    if (!body || !bodyNodes(body).has(expr)) continue;
+    let keys = samples.get(scope);
+    if (!keys) samples.set(scope, (keys = new WeakMap()));
+    return keyIn(keys, expr);
+  }
+  return expr;
+}
+
+const elementMemoCaches = new WeakMap<object, ElementMemoCache>();
 
 /** The impure instances whose complete walk the memo refused
  * (`impureCompleteWalk()`), with the stamps that validate the
@@ -261,12 +333,12 @@ const elementMemoCaches = new WeakMap<Expression, ElementMemoCache>();
  * runs once per instance). These do not change until a dependency of the instance
  * changes, so while the record is valid a read by position computes its one
  * element, and does not walk the whole instance again at each read. */
-const refusedCompleteWalks = new WeakMap<Expression, RefusedWalk>();
+const refusedCompleteWalks = new WeakMap<object, RefusedWalk>();
 
 /** The impure instances whose complete asynchronous walk the asynchronous
  * memo refused (`asyncCompleteWalkCanKeep()`), validated as
  * `refusedCompleteWalks` is. */
-const refusedAsyncCompleteWalks = new WeakMap<Expression, RefusedWalk>();
+const refusedAsyncCompleteWalks = new WeakMap<object, RefusedWalk>();
 
 /** The stamps that validate a record of a refused complete walk, the same
  * as those of a cache entry. */
@@ -1815,7 +1887,7 @@ function validEntryOf(expr: Expression): ElementMemoCache | undefined {
   const ce = expr.engine;
   if (cacheOff('element')) return undefined;
   if (memoSuspended(ce)) return undefined;
-  const entry = elementMemoCaches.get(expr);
+  const entry = elementMemoCaches.get(sampleKey(expr));
   if (!entry) {
     if (CACHE_STATS) recordCache('elementMemo', 'missCold');
     return undefined;
@@ -1977,7 +2049,7 @@ function commitRecordedWalk(
   // window (ROADMAP CE-645). The same holds for a type computation
   // (`memoSuspended()`).
   if (transientPull || memoSuspended(expr.engine)) return;
-  elementMemoCaches.set(expr, {
+  elementMemoCaches.set(sampleKey(expr), {
     worldVersion: expr.engine._worldVersion,
     factsHidden: expr.engine._factsHidden(),
     deps: endDeps,
@@ -2314,7 +2386,7 @@ export function elementMemoFillTo(
     // The types that the fill itself wrote: see `recordingStream`.
     stampObjectDepsAtEnd(objectDeps);
     if (!expr.isPure) stampObjectDepsOutsideOperation(objectDeps);
-    elementMemoCaches.set(expr, {
+    elementMemoCaches.set(sampleKey(expr), {
       worldVersion: ce._worldVersion,
       factsHidden: ce._factsHidden(),
       deps,
@@ -2358,7 +2430,7 @@ export function elementMemoCanKeep(expr: Expression): boolean {
  * Only a complete walk is kept: a partial walk, a walk that was closed, or
  * one that threw (an abort, the deadline) keeps nothing.
  */
-const asyncElementMemoCaches = new WeakMap<Expression, ElementMemoCache>();
+const asyncElementMemoCaches = new WeakMap<object, ElementMemoCache>();
 
 /** The asynchronous memo entry of `expr` when it is still valid (the
  * checks of `validEntryOf()`), or `undefined`. The object stamps of the
@@ -2367,7 +2439,7 @@ function validAsyncEntryOf(expr: Expression): ElementMemoCache | undefined {
   if (cacheOff('element')) return undefined;
   const ce = expr.engine;
   if (memoSuspended(ce)) return undefined;
-  const entry = asyncElementMemoCaches.get(expr);
+  const entry = asyncElementMemoCaches.get(sampleKey(expr));
   if (
     entry === undefined ||
     entry.worldVersion !== ce._worldVersion ||
@@ -2651,7 +2723,7 @@ function* recordingAsyncWalk(
     if (transient) transientAsyncRefusals += 1;
     return undefined;
   }
-  asyncElementMemoCaches.set(expr, {
+  asyncElementMemoCaches.set(sampleKey(expr), {
     worldVersion: ce._worldVersion,
     factsHidden: ce._factsHidden(),
     deps: endDeps,
@@ -2665,7 +2737,7 @@ function* recordingAsyncWalk(
 /** TEST-ONLY: drop an instance's element memo, so a test of a layer BELOW
  * the memo (e.g. the map-auto-compile cache) can force a re-walk. */
 export function _clearElementMemoForTest(expr: Expression): void {
-  elementMemoCaches.delete(expr);
+  elementMemoCaches.delete(sampleKey(expr));
 }
 
 /**
@@ -2776,7 +2848,7 @@ export function elementMemoComputeCell(
   const deps = snapshotDeps(expr, true);
   if (deps === undefined) return value;
   stampObjectDepsAtEnd(objectDeps);
-  elementMemoCaches.set(expr, {
+  elementMemoCaches.set(sampleKey(expr), {
     worldVersion: ce._worldVersion,
     factsHidden: ce._factsHidden(),
     deps,
@@ -2898,12 +2970,12 @@ export function impureCompleteWalk(
  * `refusedAsyncCompleteWalks` for a walk of the asynchronous route. */
 function recordRefusedWalk(
   expr: Expression,
-  records: WeakMap<Expression, RefusedWalk> = refusedCompleteWalks
+  records: WeakMap<object, RefusedWalk> = refusedCompleteWalks
 ): null {
   const deps = snapshotDeps(expr, true);
   if (deps === undefined) return null;
   const ce = expr.engine;
-  records.set(expr, {
+  records.set(sampleKey(expr), {
     worldVersion: ce._worldVersion,
     factsHidden: ce._factsHidden(),
     deps,
@@ -2918,9 +2990,10 @@ function recordRefusedWalk(
  * asynchronous route. */
 function refusedWalkIsRecorded(
   expr: Expression,
-  records: WeakMap<Expression, RefusedWalk> = refusedCompleteWalks
+  records: WeakMap<object, RefusedWalk> = refusedCompleteWalks
 ): boolean {
-  const record = records.get(expr);
+  const key = sampleKey(expr);
+  const record = records.get(key);
   if (record === undefined) return false;
   const ce = expr.engine;
   if (
@@ -2929,7 +3002,7 @@ function refusedWalkIsRecorded(
     memoDepsStillValid(expr, record.deps)
   )
     return true;
-  records.delete(expr);
+  records.delete(key);
   return false;
 }
 
@@ -2993,7 +3066,7 @@ export function recordRefusedAsyncWalk(
     !memoDepsStillValid(expr, baseline.deps)
   )
     return;
-  refusedAsyncCompleteWalks.set(expr, {
+  refusedAsyncCompleteWalks.set(sampleKey(expr), {
     worldVersion: baseline.worldVersion,
     factsHidden: baseline.factsHidden,
     deps: baseline.deps,

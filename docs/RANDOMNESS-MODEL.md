@@ -112,30 +112,20 @@ intact expression later (once the free symbol binds) reproduces any draws
 that did complete and yields exactly the single-evaluation stream —
 `e.evaluate().subs({n: 5}).N()` and `e.subs({n: 5}).N()` are the same values.
 
-Two shapes are **completed values**, not pending draws, and do strip the
-frame: a lazy view whose lambda draws at materialization (the §6 ruling — the
-escape stays a live-draw escape, whether the view is the result itself or a
-cell of a returned list, tuple or dictionary; a view that BINDS its own
-variables, such as a `Comprehension`, counts here too — its body is the
-lambda, spelled without a `Function` node), and quoted code inside `Hold`
-(inert until release, under whatever frame is active then). Active escape
-arguments draw in the frame that constructs the quotation. A lazy view beneath a
-**surviving eager consumer** (`ListFrom(Map(x ↦ Random(), range))` whose
-length has not resolved) is the opposite case: the materialization was asked
-for *inside* the frame, so its draws are owed and the frame is kept.
+A bounded collection with random elements draws inside the frame (§6),
+including when it is a cell of a list, tuple or dictionary. A function
+value, quoted code in `Hold`, and a stream with no known bound can leave
+the frame. They draw in the frame that calls the function, releases the
+quotation or reads the stream. Active escape arguments draw when the
+quotation is constructed.
 
-The cells of a dictionary are its values, so the two cases apply to a value
-exactly as to a list cell. `WithRandomSeed(42, {"a" -> Map(x ↦ Random(),
-xs)})` strips the frame and reports the `random` effect, the same as
-`WithRandomSeed(42, [Map(x ↦ Random(), xs)])`. A dictionary value that holds
-`ListFrom(Map(x ↦ Random(), Range(1, n)))` with `n` unbound keeps the frame,
-and the kept expression replays the same draws as the list form once `n` is
-bound. This applies to the dictionary value and to the raw
-`Dictionary(KeyValuePair(key, value), …)` form. A function value stored in a
-dictionary is not invoked by the dictionary, so it is a completed value, as
-in a list. A body
-that evaluates to a structured error passes the error through (§5: an error
-consumed zero draws), rather than hiding it behind an inert wrapper.
+An explicit request for all elements that cannot finish keeps the frame.
+For example, with `n` unbound,
+`WithRandomSeed(7, [listFrom(map(i => random(), 1..n))])` stays wrapped.
+Omitting `listFrom` lets the unresolved view leave the frame. Dictionary
+values follow the same rule as list cells, including values written as
+`Dictionary(KeyValuePair(key, value), …)`. A structured error passes
+through without a wrapper (§5).
 
 Pending-ness is keyed on two operator flags — never on impurity in general, so
 a surviving `Assign` or `Declare` is impure but owes nothing to the frame and
@@ -263,20 +253,11 @@ sub-stream of the same frame. PCG3D decorrelates adjacent inputs, so the frames
 of adjacent passes give unrelated streams. Outside a frame, the draws of the
 passes are live, as every unframed draw is, and the loop consumes nothing.
 
-The frame of a pass applies to its **direct** draws: a `random()` that the pass
-evaluates, as in `s += random()` or `[random(), random()]`. The draws of a
-**lazy view** that draws inside a pass are not specified: a comprehension
-(`sum([random() for j in 1..2])`, `[j for j in 1..10 if random() < 0.5]`), a
-`Map` with a random callback, held in the body, in a `let`, in a function
-literal or reached through a variable. The reason: the passes evaluate the same
-boxed body, and the caches of a view are per instance (§6, "One instance, one
-draw set"), so the interpreter can give one pass the draws that the view made
-in another pass, and its values can differ from those of compiled code. An
-element of a parallel comprehension that is a lazy view stays a view. To get
-draws of each pass, draw directly: build the list as a list literal
-(`[random(), random()]`) or with a loop in the pass
-(`do { let v = []; for j in 1..2 { v = append(v, random()) }; v }`). A view
-filled before the loop keeps its elements in every pass.
+Each pass owns the draws of the bounded collections it evaluates (§6).
+For example, `WithRandomSeed(7, [sum(map(i => random(), 1..2)) parallel for k in 1..3])`
+gives the same three values if the map is replaced by
+`[random() for i in 1..2]` or `[random(), random()]`. A collection evaluated
+before the loop keeps its elements in every pass.
 
 Worked vectors (`beginParallelLoop` and `parallelPassFrame`, `numerics/random.ts`):
 
@@ -459,241 +440,93 @@ than wrapping a whole document in one frame — see §9.
 
 ### Only evaluation consumes
 
-**Draw indices are consumed by evaluation, and only by evaluation.** The engine
-is free to *not* evaluate what it can prove it does not need, and in every such
-case the counter does not advance:
+**Only evaluation consumes draw indices.** The following cases leave
+the counter unchanged.
 
-- a branch not taken — `If(c, Random(), 0)` when `c` is false;
-- a lazy view never materialized — `Map(x => Random(), xs)` that nobody
-  consumes (§6);
-- a wrapper erased at **canonicalization** — `Count(RandomShuffle(xs))`
+- An unchosen branch such as the first branch in `If(false, Random(), 0)`.
+- An endless stream that nobody reads (§6).
+- A wrapper erased at **canonicalization**. `Count(RandomShuffle(xs))`
   canonicalizes to `Count(xs)`, because a count-preserving wrapper cannot change
   the answer, so the shuffle never runs and consumes **zero** draws. The same
   applies to `Length`/`IsEmpty`, and to `Contains` (which additionally erases
   `Unique`).
 
-These are three instances of one policy, not three special cases. The practical
-rule for consumers: **do not rely on a discarded expression's draws for counter
-positioning.** An expression written only to advance the counter may be erased
-before it ever runs; draw explicitly (`Random()`, or a fresh frame) instead.
+The shuffle shortcut acts on syntax before evaluation and applies only
+where canonicalization already erases the wrapper. It does not authorize
+skipping an effectful collection operand during evaluation. For example,
+`length(map(i => random(), 1..3))` consumes three draws. To advance the
+counter explicitly, use `Random()`.
 
 ## 6. Lazy collections draw at materialization
 
-**Ruling (2026-07-25): draws happen at materialization, from whatever frame is
-active *then*.**
+Under the [collection value rule](COLLECTIONS-MODEL.md#evaluation-of-collection-values),
+a bounded random collection materializes during evaluation. Its draws
+belong to the frame in which it is evaluated, including when a function
+returns the collection or a consumer asks only for its length. Both
+`WithRandomSeed(1, Map(x => Random(), Range(1, 3)))` and the same expression
+with an explicit `ListFrom` inside the frame consume three seeded draws.
+This applies recursively to rows and to numeric and asynchronous requests.
 
-`Map(…, xs).evaluate()` is a lazy view; its body draws when elements are
-actually produced. A view created inside a frame but materialized after the
-frame has exited draws from whatever frame is active at that later moment. This
-is dynamic scoping applied consistently, not a defect.
-
-An assignment statement (`Assign`, `Declare` with a value, an Epsil `let`
-or `=`) and a call of a function of the program are materializations: a
-finite view whose body has an effect (a draw among them) is listed there,
-so it draws once, at the statement or the call (CE-3190).
-
-A caller who wants framed values therefore **materializes inside the frame**:
-
-```
-WithRandomSeed(1, ListFrom(Map(x => Random(), Range(1, 3))))   // replays
-WithRandomSeed(1, At(Map(x => Random(), Range(1, 3)), 1))      // replays
-WithRandomSeed(1, Sum(Map(x => Random(), Range(1, 3))))        // replays
-
-ListFrom(WithRandomSeed(1, Map(x => Random(), Range(1, 3))))   // LIVE draws:
-                                                    // the view escaped the frame
-```
-
-**Trap**: `N()` over a lazy `Map` view does **not** force materialization — it
-returns another lazy view, so the draws still happen later, outside the frame.
-Use an operator that actually consumes the collection (`ListFrom`, an index, a
-reducer such as `Sum`).
-
-**Trap**: materialize at the VIEW, not merely at the top of the expression. A
-consuming operator only reaches the view if the view is what it consumes, so a
-lazy view nested inside another structure survives a top-level `ListFrom`
-untouched:
-
-```
-ListFrom(Tuple(Comprehension(Random(), Element(n, Range(1, 5)))))
-  ->  [Comprehension(Random(), Element(n, Range(1, 5)))]   // still lazy
-```
-
-The elements of that list draw when something later walks the inner
-comprehension, under whatever frame is active then. Wrap the view itself.
-
-**This is a CLASS of heads, not a short list.** Any head that pairs a
-per-element (or per-cell) callback with `collection.isLazy: () => true` in
-`library/collections.ts` behaves this way when its callback draws. `Map`,
-`Comprehension`, `Tabulate` (and its `Table` alias), `Filter` and `FlatMap`
-have each been measured doing so — `FlatMap` takes its collection FIRST
-(`FlatMap(Range(1, 3), x ↦ [Random()])`), and the swapped spelling does not
-canonicalize, which is why an earlier attempt to measure it read as
-inconclusive. The signature matches roughly eight heads in total (`Scan`
-and `Iterate` among the unmeasured), and nothing about the mechanism
-singles out the measured five. Treat the property as belonging to
-lazy-view-ness, not to the particular names written here — a list of names in
-a document goes stale the moment a head is added.
-
-**Not every deferred-looking shape escapes the frame**, and the difference is
-worth checking before assuming: an elementwise operation over a large
-collection evaluates to a `Map` (the hybrid-laziness rule) whose *scalar*
-operands were already drawn and folded in as literals. `Multiply(Random,
-Range(1, 300))` is seeded identically whether the frame encloses the
-materialization or the expression, because there is ONE draw, taken at
-`evaluate()` inside the active frame and then scaled per element — visible in
-the result as elements standing in exact 1:2:3 ratio. Measured 2026-08-21.
-
-**`Comprehension` is a lazy view too** — and it is the shape the LaTeX
-comprehension syntax parses to, so the trap is one keystroke away in a
-document:
-
-```
-WithRandomSeed(1, [Random() for k = [1...6]])              // LIVE draws
-WithRandomSeed(1, ListFrom([Random() for k = [1...6]]))    // replays
-```
-
-The bracket spelling reads like a list literal, but `[… for …]` builds a
-`Comprehension`, whose body draws per element at materialization exactly as a
-`Map`'s lambda does. It follows this section, not the "partial evaluation
-keeps the frame" rule of §2: a `Comprehension` body is per-element work, not a
-draw the enclosing evaluation owed (Tycho item 106). Its *clauses* are a
-different matter — a clause collection is the view's source, the counterpart
-of a `Map`'s source operand, so `Comprehension(k, Element(k,
-RandomShuffle(Range(1, n))))` with `n` unbound does keep the frame.
+An endless stream draws on demand in the frame of the read. A host that
+directly walks an unevaluated expression also requests elements on demand.
+Constructing an expression, inspecting its type and quoting it draw nothing.
 
 ### One instance, one draw set (element memo)
 
-**Ruling (2026-08-02, Tycho item 126): the per-instance element memo applies
-to IMPURE element bodies too.** The first complete walk of a lazy view
-materializes its elements — drawing then, from whatever frame is active, per
-the rule above — and later walks of the SAME instance are served from the
-instance's element memo: same elements, no further draws. A distinct instance
-(a re-parse, a re-box, a re-derived view) fills its own memo with fresh
-draws.
+**A sample belongs to one evaluation of its producer.** Each invocation
+evaluates its own producers, even when the body has no parameters or
+when two calls have the same arguments. A comprehension or a map in a
+loop, callback or repeated operand likewise produces its own sample on
+each execution. For example, `repeat(sum(map(i => random(), 1..2)), 3)`
+uses six draws, even if another reduction reads the result directly.
+A new invocation does not give a new identity to an existing value
+that it receives or reads.
 
-This is the resolution of two principles that pull in opposite directions:
+In a document, a value pass reruns the definitions selected for that
+pass. If row `G` samples a list and row `H` reverses `G`, rerunning
+`H` alone reads the same stored sample. Selecting both rows reruns
+`G` once, and every read in that pass sees the new sample.
 
-- **Site identity** (the CSE and hoisting guardrails): two `Random()` call
-  sites are never merged into one draw. Compilation and simplification
-  preserve *how many times the program draws*.
-- **Value coherence**: a collection read twice is one value. Two readers of
-  the same list — a plot and a mean — must see the same numbers. One call
-  site read twice is ONE draw.
+For example, let `noise()` bind `a = [random() for i in 1..3]` and
+return `sum(a)`. Then `[noise(), noise()]` consumes six draws. If the
+function instead returns `[sum(a), sum(a)]`, one call consumes three
+draws and the two sums agree. Writing `listFrom` around the comprehension,
+using `map`, or reading the first element of the stored sample leaves the
+number of draws unchanged. Two calls using the same explicit seed can
+return equal numbers while still producing independent samples.
 
-The memo delivers coherence as a consequence of memoization, not as a
-special case for randomness.
+Use these rules for synchronous and asynchronous evaluation, with or
+without compilation. A numeric reader rounds the elements of the stored
+sample. Indexing, iterating, passing the sample to another function or
+changing a binding used to create it cannot draw again. Fusion and
+common subexpression elimination must preserve both the count and the
+order of draws.
 
-**The coherence window is bounded by the memo's own invalidation — which is
-dependency-precise (revised 2026-08-02, Tycho item 127).** The memo is
-invalidated by: a write to a symbol the instance *transitively depends on*,
-an `assume`/`forget`, an operator or type redefinition, or an
-engine-configuration change (tolerance, precision, angular unit, `jit`).
-After any of those, the next walk of a random-bodied instance draws fresh
-values. A write to an UNRELATED symbol no longer invalidates — the draw set
-survives it (this *widens* the coherence window over the original item-126
-wording, which ended it at any assign; superseded). Two consequences worth
-stating: "one instance = one draw set" holds until the instance's own
-dependencies (or the world's global semantics) change; and it remains a
-read-coherence property, not replay determinism — for guaranteed replay,
-seed and materialize inside a frame (`WithRandomSeed(s, ListFrom(…))`),
-exactly as before.
+#### Direct access to an unevaluated host expression
 
-A type that an evaluation infers for a free name is not such a dependency of an
-impure instance: it ends with the evaluation. With
-`f = k ↦ Random() + Integrate(x^2, (x, 0, 1))`, `L = Map(f, Range(1, 2))` and
-`M = Map(f, Range(1, 3))`, the first evaluation of `[Sum(L), Sum(M)]` computes
-`M` when `x` is known to be a number, and a later one reads `L` from its memo and
-infers nothing. `M` keeps its draws (`stampObjectDepsOutsideOperation()`,
-`boxed-expression/object-deps.ts`). A type that another part of the reader
-requires of the name, as `x + 1` in `[Sum(M), x + 1]`, does not end the set of
-draws either. A type that the uses in the unit of the list or of its function
-require is still a dependency. A pure instance is computed again.
+The August 2, 2026 decisions (Tycho items 126 and 127) apply to a host
+that retains a boxed view and requests elements directly. The view has
+its own identity. When a complete walk is kept, later reads of that
+instance use those elements. A new boxed view can draw a new sample.
+For a finite view that can keep its walk, a positional read obtains the
+complete sample first. Negative indices and later walks agree with it.
+An abandoned or oversized walk leaves no partial sample. A completed
+walk kept during another suspended walk takes precedence.
 
-One asymmetry for impure instances: PARTIAL element caches (an abandoned or
-over-cap walk's prefix, a fill-to-n) are kept for pure bodies only. A
-partial cache of a drawing body would be replaced wholesale by a later
-complete walk's fresh draws, so an indexed read before and after that walk
-would observe two different values for the same element — the memo refuses
-the partial instead. A COMPLETE walk of an impure instance is cached as
-usual: it is the instance's draw set.
+A change to a dependency, a change of assumptions or a change in engine
+configuration can invalidate the view's memo. An unrelated assignment
+or temporary type inference during a read does not. Invalidation affects
+a subsequent walk of the **expression**. A previously returned collection
+**value** retains the sample it received.
 
-A read BY POSITION of an impure instance (`At(v, 2)`, `First(v)`) is served
-from that complete walk: the first such read walks the whole instance once,
-when the instance is finite by its form and the memo can keep the walk, and
-the element is read from the kept walk (revised 2026-11-08, CE-1125). The
-memo keeps no partial walk and no single cell of an impure instance, so
-without this walk each read by position drew again, and `(v[2], v[2], v)`
-gave three different second elements. A read of an instance that is not
-finite by its form (a `Map` over an infinite `Range`), or whose count is
-above the memo cap, still computes its one element, with its own draws. The
-instance that a read sees is also kept: `evaluate()` (or `evaluateAsync()`)
-of an impure lazy view with an element memo and no `evaluate` handler (`Map`, `Filter`, `Tabulate`)
-whose operands did not change is the SAME instance, not a re-box with an
-empty memo, so a symbol that holds such a view gives the same draw set at
-each read (CE-1125; `Comprehension`, a scoped operator, already did). A pure
-view is re-boxed as before: its elements do not depend on the instance, and
-the re-box applies the canonical form (`Join([1, 2], [3])` built inside a
-restriction becomes `[1, 2, 3]`). When the
-memo refuses the complete walk for its content (an element holds a mutable
-object, the walk has more elements than the cap, the element function also
-runs host code that states no purity), the refusal is recorded for the
-instance, and each read by position computes its one element, with its own
-draws, until a dependency of the instance changes: the refused walk is not
-repeated at each read. A walk stopped at the iteration limit, or during
-which a read of a sequence term was stopped, records no refusal: the next
-read walks again. A read made while a walk of the same instance is
-suspended (the body of a consumer of `v` reads `v[2]`) makes its own
-complete walk, which the memo keeps; the suspended walk does not replace it
-when it ends, so the read made during the walk and every later read agree.
-The consumer of the suspended walk saw the elements of its own walk: that is
-the one read that can differ.
-
-**Numeric reads of a sample (CE-5205).** Within one route, the numeric
-reader of a map with memoized draws takes the original elements and
-rounds each result. A fresh numeric copy of the callback would draw a
-second sample. For a two-element sample L, the sum and the two indexed
-reads must account for the same two draws in either order. Loop fusion
-must preserve this read of the original map. The same limits on which
-walks the memo keeps apply.
-
-**One draw set on each route, not across the routes (CE-111.4).** A view
-whose function can apply an operator that has only an `evaluateAsync`
-handler is read on the asynchronous route with that operator awaited
-(`BoxedFunction._eachSteps()`), and its elements there differ from its
-synchronous elements (`6` against the held call `AsyncOnly(1)`). Such a view
-keeps a second element memo on the same instance, for its asynchronous
-walks: a complete asynchronous walk serves the next asynchronous walk and a
-read by position on that route, and the two memos are never read across
-(`collection-element-memo.ts`, `asyncElementMemoRecordingWalk()`). So "two
-readers of the same list see the same numbers" holds on each route: with
-`AsyncPure` such an operator declared `pure: true` and
-`v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, two `evaluateAsync()` reads
-of `Sum(v)` give the same sum, and `Sum(v).evaluate()` gives
-`r₁ + r₂ + AsyncPure(1) + AsyncPure(2)` with draws of its own. The same holds
-for the `toString()` of such a view of more than 100 elements that
-`evaluateAsync()` returns (it shows the synchronous elements) against the
-asynchronous reader that read it. A view that applies no such operator has
-the same elements on both routes, is read with its synchronous walk on both,
-and keeps one draw set. The asynchronous memo keeps a walk only when nothing
-moved while the walk waited for an operator (the semantic and world
-versions, the write version of each dependency, the count of object field
-reads, the counts of the store guard, among them the count of uncached host
-calls): another evaluation can run during that wait, and its changes cannot
-be told from the walk's own. A walk that was cut short keeps nothing, and
-there is no partial asynchronous memo, for a pure view either. An engine that
-has made a mutable object keeps no asynchronous walk, so there each
-asynchronous walk of such a view draws again. A read by position of such a
-view under `evaluateAsync()` before any complete asynchronous walk is kept
-makes one complete asynchronous walk, which the memo keeps, and reads the
-element from it, as the synchronous route does: `At(v, 1)` read twice gives
-one number, and it is the first element of the next `Sum(v)`. When the memo
-refuses that walk, the read gives the element of the walk it made. When the
-cause is in the walk itself (host code that states no purity, more elements
-than the cap of the memo), the refusal is recorded, and later reads by
-position compute their one element with draws of their own, until a
-dependency of the view changes. A cause that may not hold for the next walk
-(a write while the walk waited, a stopped read of a sequence term) records
-no refusal, and the next read walks again.
+The storage limits and dependency checks in
+[`collection-element-memo.ts`](../src/compute-engine/boxed-expression/collection-element-memo.ts)
+govern eligibility. A refused walk may leave later positional reads to
+compute individual elements. A view using an async-only handler has
+separate synchronous and asynchronous walks, since the synchronous route
+cannot obtain that handler's value. A change during suspension or a
+cancelled walk may prevent storing its results. A stream continues to
+draw on demand under the rules above.
 
 ### Known limitations
 
@@ -706,12 +539,6 @@ no refusal, and the next read walks again.
   at every evaluation, and so do `Range(1, r)` and `1 + Range(1, r)`. Four
   designs failed against the limit of `benchmarks/evaluation-caches.ts` (no
   workload slower than 1.25×).
-- (plausible?, CE-657) With `g := z ↦ Random()` and `LL` a list of five
-  numbers, `Repeat(Sum(Map(g, LL)), 3)` gives three equal sums, where the
-  literal list of three such sums gives three different ones; the same with
-  `First(Map(g, LL))` and `Max(Map(g, LL))`, and with
-  `Repeat(Map(Function(Random(), k), Range(1, 3)), 2)`. Probably the same
-  cause, not confirmed.
 
 ## 7. Crossing the interpret↔compile boundary
 

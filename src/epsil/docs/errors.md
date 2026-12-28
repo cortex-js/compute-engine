@@ -17,6 +17,12 @@ that have more to say than their message already does; they are the same text
 `epsil doc <code>` prints. In Visual Studio Code, clicking a
 diagnostic's code opens its section on this page.
 
+## `collection-size-limit`
+
+The collection exceeds the automatic materialization limit.
+
+The engine stores a bounded collection with effects so that later reads never repeat those effects. Use smaller batches, convert explicitly with `listFrom` or increase `maxCollectionSize` on the engine. If the size was unknown, some effects may already have happened.
+
 ## `unresolved-loop-domain`
 
 The collection of a `for` loop cannot be computed.

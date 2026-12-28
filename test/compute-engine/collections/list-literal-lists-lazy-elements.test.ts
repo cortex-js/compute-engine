@@ -493,23 +493,6 @@ describe('a repeat lists a finite lazy value', () => {
     ]);
   });
 
-  test('a symbol that holds a view with an effect is listed for each copy', () => {
-    const evaluated = (json: MathJsonExpression): string => {
-      const ce = new ComputeEngine();
-      run(
-        'let c = 0\nfunction bump(x: integer) scope -> integer { c = c + x; c }\n0',
-        ce
-      );
-      ce.declare('m', { value: ce.box(['Map', 'bump', ['List', 1, 6]]) });
-      return ce.box(json).evaluate().toString();
-    };
-    expect(evaluated(['List', 'm', 'm'])).toBe('[[1,7],[8,14]]');
-    expect(evaluated(['Repeat', 'm', 2])).toBe('[[1,7],[8,14]]');
-    expect(evaluated(['ArrayFrom', ['Repeat', 'm', 2]])).toBe(
-      'arrayFrom([[1,7], [8,14]], "list<number>")'
-    );
-  });
-
   test('a value whose walk misses elements stays a view', () => {
     const ce = new ComputeEngine();
     ce.declare('v', 'list<integer>');
@@ -632,31 +615,6 @@ describe('a value stored in a copy of a list or a dictionary is listed', () => {
 function row(k) scope { n = n + 1; reverse(1..k) }
 replaceAt([[1],[2]], [1, 2], map(row, filter(1..10001, k => k <= 2)))`;
     expect(run(source)).toBe('[[1],[2,1]]');
-  });
-
-  test.each([
-    ['a position outside the list', '[1, 7]', '[1, 2]'],
-    ['a replacement of another length', '[1]', '[1, 2]'],
-  ])('a refused write computes no cell: %s', (_name, positions, rows) => {
-    const ce = new ComputeEngine();
-    const { value } = executeEpsil(
-      ce,
-      `let n = 0
-function t(k) scope { n = n + 1; n }
-replaceAt([[1],[2]], ${positions}, map(k => map(t, [k]), ${rows}))`,
-      { parseLatex: (latex: string) => ce.parse(latex).json }
-    );
-    expect(value.operator).toBe('Error');
-    expect(run('n', ce)).toBe('0');
-  });
-
-  test('a call that does not write its value does not compute it', () => {
-    const ce = new ComputeEngine();
-    const source = `let n = 0
-function t(k) scope { n = n + 1; n }
-insert([[0]], 7, map(t, [1, 2]))
-n`;
-    expect(run(source, ce)).toBe('0');
   });
 
   test('a user definition of `Append` keeps its operands', () => {

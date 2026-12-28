@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { engine as ce } from '../../utils';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { engine as ce } from '../../utils.js';
 
 describe('WHICH', () => {
   test('Valid forms', () => {
@@ -92,7 +92,7 @@ describe('WHICH', () => {
     ]);
     expect(ce2.parse(cases('f(\\text{a}, x) > 0')).json).toEqual([
       'Which',
-      ['Less', 0, ['f', "'a'", 'x']],
+      ['Greater', ['f', "'a'", 'x'], 0],
       ['Power', 'x', 3],
       'True',
       'x',

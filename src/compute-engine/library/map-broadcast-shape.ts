@@ -175,6 +175,16 @@ function isImpureHead(ce: ComputeEngine, body: Expression): boolean {
   return false;
 }
 
+// A lowered application has no call frame to own a nested sample.
+// Sum(Map(i => Random(), xs)) must get a new sample for each outer row.
+function needsSampleFrame(expr: Expression): boolean {
+  return (
+    isFunction(expr) &&
+    !expr.isPure &&
+    (expr.isCollection || expr.ops.some(needsSampleFrame))
+  );
+}
+
 /**
  * Is the ANNOTATION on a mapping-function parameter provably a no-op for the
  * elements it will receive?
@@ -456,6 +466,7 @@ export function lowerLevel(expr: Expression): LoweredLevel | undefined {
     // `Take(2)` with a missing argument for each element (CE-1972).
     if (o.has(names)) return undefined;
     const operand = o.isCanonical || body.isCanonical ? o : o.canonical;
+    if (needsSampleFrame(operand)) return undefined;
     // A free symbol here is a CLOSED-OVER variable, not a closed value: it
     // resolves by binding lookup, and the lowered path looks up in the ambient
     // scope. Record the body scope so the drain can evaluate inside the

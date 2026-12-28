@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
 
 // The static type of a `Match` is the join of the types of its case bodies.
 // A body of literals, variables of a known type and calls of library operators
@@ -145,15 +145,12 @@ describe('the static type of a Match', () => {
     ).toBe(2);
   });
 
-  test('a function whose case reads a variable of the program follows its new declaration (CE-3297)', () => {
+  test('a case and its inferred result keep their captured binding', () => {
     const ce = new ComputeEngine();
-    executeEpsil(
-      ce,
-      'let x = 3\nfunction g(n: integer) { match n { 1 => x; _ => 0 } }\ng(1)'
-    );
-    const r = executeEpsil(ce, 'let x = [1, 2]\nlet z = [1]\nz = g(1)\nz');
+    executeEpsil(ce, 'let x = 3\nfunction g(n: integer) { match n { 1 => x; _ => 0 } }');
+    const r = executeEpsil(ce, 'let x = [1, 2]\nlet z = 0\nz = g(1)\n[z, g(2)]');
     expect(r.diagnostics).toEqual([]);
-    expect(r.value?.json).toEqual(['List', 1, 2]);
+    expect(r.value.json).toEqual(['List', 3, 0]);
   });
 
   test('a case that multiplies a matrix by a vector can be stored in a list (CE-3297)', () => {

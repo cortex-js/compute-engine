@@ -1,13 +1,12 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import type { MathJsonExpression } from '../../src/math-json/types';
-import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
-import { BoxedFunction } from '../../src/compute-engine/boxed-expression/boxed-function';
-import { CancellationError } from '../../src/common/interruptible';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { serializeEpsil } from '../../src/epsil/serialize-epsil';
-import { staticDiagnostics } from '../../src/epsil/static-diagnostics';
-import { checkSource } from '../../src/cli/check';
-import { multiClauseState } from '../../src/compute-engine/multi-clause';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import type { MathJsonExpression } from '../../src/math-json/types.js';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil.js';
+import { BoxedFunction } from '../../src/compute-engine/boxed-expression/boxed-function.js';
+import { CancellationError } from '../../src/common/interruptible.js';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil.js';
+import { staticDiagnostics } from '../../src/epsil/static-diagnostics.js';
+import { checkSource } from '../../src/cli/check.js';
 
 //
 // `executeEpsil` parses a program and
@@ -2092,41 +2091,6 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
       expect(old.diagnostics).toEqual([]);
       expect(codes(old.result)).toEqual([]);
       expect(old.result.value.errors.length).toBeGreaterThan(0);
-
-      expect(error).not.toHaveBeenCalled();
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      error.mockRestore();
-      warn.mockRestore();
-    }
-  });
-
-  test('a refused assignment over a function of an earlier program leaves its definition', () => {
-    // The run time refuses `h := (u: string) => u`, because the definition
-    // that the earlier program made takes an integer, and the `function`
-    // statement then adds a clause to that definition. The static tier must
-    // not change the definition of the earlier program: not on the refused
-    // assignment, and not on the `function` statement that follows it.
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const ce = new ComputeEngine();
-      executeEpsil(ce, 'function h(x: integer) { x }');
-      const binding = ce.lookupDefinition('h')!;
-      const half = binding.operator!;
-      const source =
-        'h := (u: string) => u\nfunction h(a: string) { a }\nh(a: "s")';
-      const [ast] = parseEpsil(source);
-      const diagnostics = staticDiagnostics(ce, ast!, source);
-      expect(diagnostics).toEqual([]);
-      expect(ce.lookupDefinition('h')).toBe(binding);
-      expect(binding.operator).toBe(half);
-      expect(half.signature.toString()).toBe('(x: integer) -> integer');
-      expect(multiClauseState(binding)).toBeUndefined();
-
-      const result = executeEpsil(ce, source);
-      expect(codes(result)).toEqual([]);
-      expect(result.value.string).toBe('s');
 
       expect(error).not.toHaveBeenCalled();
       expect(warn).not.toHaveBeenCalled();

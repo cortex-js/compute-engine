@@ -22,26 +22,19 @@
  * The rule is in `ARCHITECTURE.md`, "Evaluation and rules".
  */
 
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
 
 describe('all-constant pure nodes key on the engine generation', () => {
-  test('`type` follows an in-place redefinition of the operator', () => {
+  test('a declaration creates a distinct call even with constant arguments', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'f(x) = x + 1');
-
-    const node = ce.box(['f', 2]);
-    // The premise the removed key rested on: every operand is constant and
-    // the node is pure. Both still hold — what changed is the conclusion.
-    expect(node.ops!.every((x) => x.isConstant)).toBe(true);
-    expect(node.isPure).toBe(true);
-    expect(node.type.toString()).toBe('number');
-
+    const saved = ce.box(['f', 2]);
+    expect(saved.type.toString()).toBe('number');
     executeEpsil(ce, 'f(x) = "hello"');
-
-    const fresh = ce.box(['f', 2]);
-    expect(fresh.type.toString()).toBe('string');
-    expect(node.type.toString()).toBe(fresh.type.toString());
+    expect(ce.box(['f', 2]).type.toString()).toBe('string');
+    expect(saved.type.toString()).toBe('number');
+    expect(saved.evaluate().json).toBe(3);
   });
 
   test('the `type` and `sgn` slots are stamped with a generation, not left unkeyed', () => {
@@ -54,25 +47,22 @@ describe('all-constant pure nodes key on the engine generation', () => {
 
     // Fill both slots, then read the keys they were stamped with. `undefined`
     // is the unkeyed shape: an entry no counter reaches.
-    node.type;
-    node.sgn;
+    void node.type;
+    void node.sgn;
     expect(typeof (node as any)._type.generation).toBe('number');
     expect(typeof (node as any)._sgn.generation).toBe('number');
   });
 
-  test('a lazy collection view still tracks an in-place redefinition', () => {
+  test('an existing view reads writes through its captured slot only', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'h(x) = x + 1');
-
-    // `Map(callback, collection)` — the callback comes first.
-    const node = ce.box(['Map', 'h', ['List', 10, 20, 30]]);
-    expect(node.at(1)?.toString()).toBe('11');
-
+    const view = ce.box(['Map', 'h', ['List', 10, 20, 30]]);
+    expect(view.at(1)?.toString()).toBe('11');
+    executeEpsil(ce, 'h = x => x * 2');
+    expect(view.at(1)?.toString()).toBe('20');
     executeEpsil(ce, 'h(x) = x * 100');
-
-    const fresh = ce.box(['Map', 'h', ['List', 10, 20, 30]]);
-    expect(fresh.at(1)?.toString()).toBe('1000');
-    expect(node.at(1)?.toString()).toBe(fresh.at(1)?.toString());
+    expect(view.at(1)?.toString()).toBe('20');
+    expect(ce.box(['h', 10]).evaluate().json).toBe(1000);
   });
 
   test('a genuinely constant node still answers from cache', () => {

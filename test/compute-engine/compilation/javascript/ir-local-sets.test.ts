@@ -246,10 +246,9 @@ function reverseReads(n: integer) {
 }
 `);
   expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-  // The interpreter evaluates the bound of a direct range once (CE-4135). It
-  // still evaluates the bound under `reverse` several times (CE-5151).
+  // The source evaluates its bound once, including through Reverse (CE-5151).
   expect(ce.expr(['boundReads', 3]).evaluate().re).toBe(1);
-  expect(ce.expr(['reverseReads', 3]).evaluate().re).toBeGreaterThan(1);
+  expect(ce.expr(['reverseReads', 3]).evaluate().re).toBe(1);
   for (const name of ['boundReads', 'reverseReads']) {
     const call = ce.expr([name, 3]);
     for (const constantFold of [true, false])

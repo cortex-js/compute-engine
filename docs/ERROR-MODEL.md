@@ -3395,6 +3395,15 @@ document's history):
   its codomain for an absent operand (the ruling of 2026-09-25 below). A
   number or a boolean is still refused with the identical diagnostic.
 
+## Failure during collection evaluation
+
+A bounded effectful value that exceeds the automatic storage budget gives
+`collection-size-limit`. If a walk starts but cannot deliver all the
+elements, propagate its failure or give `incomplete-collection`. Effects
+that already ran remain observable. No consumer retries the original
+view. An unresolved source stays unresolved before such a walk starts.
+See [Evaluation of collection values](COLLECTIONS-MODEL.md#evaluation-of-collection-values).
+
 ## Related documents
 
 - `docs/COMPILATION-MODEL.md` — the normative fail-closed compilation

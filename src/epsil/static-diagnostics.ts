@@ -7545,6 +7545,12 @@ export function describeError(error: MathJsonExpression): string {
 
   let detail: string;
   switch (code) {
+    case 'collection-size-limit':
+      detail = 'the collection exceeds the automatic materialization limit';
+      break;
+    case 'incomplete-collection':
+      detail = 'the effectful collection could not produce all its elements';
+      break;
     case 'unresolved-loop-domain':
       detail = 'cannot compute the collection of the `for` loop';
       break;

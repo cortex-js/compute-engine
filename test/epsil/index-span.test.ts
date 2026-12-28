@@ -9,15 +9,8 @@ import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 const xs = 'let xs = [10,20,30,40,50,60]\n';
 const matrix = 'let m = [[1,2,3],[4,5,6],[7,8,9]]\n';
 
-const effectful = `let c = 0
-function keep(x) scope -> boolean { c = c + 1; true }
-let y = [1,2,3][keep]`;
-
 describe('Spans in adjacent index brackets', () => {
   test.each([
-    [effectful + '[..]\n(y,c)', '([1,2,3], 3)'],
-    [effectful + '[..2]\n(y,c)', '([1,2], 2)'],
-    [effectful + '[1..2]\n(y,c)', '([1,2], 2)'],
     [xs + 'xs[..3]', '[10,20,30]'],
     [xs + 'xs[4..]', '[40,50,60]'],
     [xs + 'xs[-2..]', '[50,60]'],

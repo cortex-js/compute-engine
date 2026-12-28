@@ -2661,8 +2661,9 @@ describe('A FLATMAP, AN APPEND AND A DEDUP GIVE THE AWAITED ELEMENTS', () => {
     expect(
       await read(['ListFrom', first, ['Map', 'slowN', ['List', 10]]])
     ).toEqual(['List', 1, 2, 12]);
-    // The count of the first operand does not apply its callback.
+    // Count gets the completed operand, even when only its length is needed.
     ce.maxCollectionSize = 100;
+    ce.assign('n', 0);
     await read(['Count', ['ListJoin', first, ['Dedup', overList]]]);
     expect(ce.box('n').value!.json).toBe(2);
   });

@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import type { Expression } from '../../../src/compute-engine';
-import { validElementMemo } from '../../../src/compute-engine/boxed-expression/collection-element-memo';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import type { Expression } from '../../../src/compute-engine.js';
+import { validElementMemo } from '../../../src/compute-engine/boxed-expression/collection-element-memo.js';
 
 /**
  * Element memo for flagged lazy operators (Tycho item 126).
@@ -13,8 +13,7 @@ import { validElementMemo } from '../../../src/compute-engine/boxed-expression/c
  * walks stays warm, a semantic mutation (reassigning a free variable, an
  * enclosing binder's index write) refills.
  *
- * By ruling (2026-08-02), the memo applies to IMPURE element bodies too:
- * repeated walks of one instance are one draw set (`RANDOMNESS-MODEL.md` §6).
+ * Direct reads of a host expression follow RANDOMNESS-MODEL §6.
  */
 
 let ce: ComputeEngine;
@@ -44,6 +43,40 @@ function counting<T>(f: () => T): [T, number] {
   const v = f();
   return [v, calls - before];
 }
+
+describe('a host walking an unevaluated sample', () => {
+  function source() {
+    const engine = new ComputeEngine();
+    let draws = 0;
+    engine.effects = { entropy: { random: () => ++draws / 16 } };
+    const view = () =>
+      engine.box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 3]]);
+    return { engine, draws: () => draws, view };
+  }
+
+  test('positional reads and a complete walk share the sample', () => {
+    const { engine, draws, view } = source();
+    const v = view();
+    expect(v.at(2)?.re).toBe(2 / 16);
+    engine.assign('other', 5);
+    expect([...v.each()].map((x) => x.re)).toEqual([1 / 16, 2 / 16, 3 / 16]);
+    expect(v.at(-1)?.re).toBe(3 / 16);
+    expect(draws()).toBe(3);
+    expect(view().at(1)?.re).toBe(4 / 16);
+    expect(draws()).toBe(6);
+  });
+
+  test('an abandoned prefix does not define the sample', () => {
+    const { draws, view } = source();
+    const v = view();
+    const it = v.each();
+    expect(it.next().value?.re).toBe(1 / 16);
+    it.return?.(undefined);
+    expect([...v.each()].map((x) => x.re)).toEqual([2 / 16, 3 / 16, 4 / 16]);
+    expect(v.at(1)?.re).toBe(2 / 16);
+    expect(draws()).toBe(4);
+  });
+});
 
 describe('Map element memo', () => {
   it('serves a repeated walk of one instance from the memo', () => {
@@ -255,17 +288,6 @@ describe('other flagged operators', () => {
 });
 
 describe('review fixes (2026-08-02)', () => {
-  it('at(-1) serves the memoized last element (negative-index coherence)', () => {
-    const m = ce
-      .box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 6]])
-      .evaluate();
-    const walked = [...m.each()].map((el) => el.re);
-    // `Last`-style access must agree with the walk on the same instance —
-    // re-deriving here would be a fresh draw.
-    expect(m.at(-1)!.re).toBe(walked[5]);
-    expect(m.at(-6)!.re).toBe(walked[0]);
-  });
-
   it('a shadowing declaration in a pushed scope is not served stale', () => {
     ce.assign('shadowed', 2);
     const m = ce
@@ -567,32 +589,6 @@ describe('review-round pins (2026-08-02, round 3)', () => {
     expect(first.re).toBe(10);
   });
 
-  it('impure partial prefixes are not cached (draw coherence)', () => {
-    // C4: a partial prefix of a drawing body would be replaced by a later
-    // complete walk's fresh draws — at(1) before/after would disagree.
-    const r = ce
-      .box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 5]])
-      .evaluate();
-    const it1 = r.each();
-    const firstDraw = it1.next().value!.re;
-    it1.return?.(undefined); // abandon — must NOT commit a prefix
-
-    const walked = [...r.each()].map((el) => el.re); // complete walk = the draw set
-    expect(r.at(1)!.re).toBe(walked[0]); // coherent with the committed set
-    void firstDraw; // the abandoned draw is simply discarded, never served
-  });
-
-  it('an impure instance stays one draw set across UNRELATED assigns', () => {
-    // C3 (revised ruling, RANDOMNESS-MODEL §6): the coherence window is
-    // dependency-precise — an unrelated write no longer re-draws.
-    const r = ce
-      .box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 5]])
-      .evaluate();
-    const draws = [...r.each()].map((el) => el.re);
-    ce.assign('unrelatedDrawTick', 1);
-    ce.assign('unrelatedDrawTick', 2);
-    expect([...r.each()].map((el) => el.re)).toEqual(draws); // same draw set
-  });
 });
 
 describe('paranoid canary (CE_MEMO_PARANOID)', () => {
@@ -626,9 +622,7 @@ describe('paranoid canary (CE_MEMO_PARANOID)', () => {
 
       // Impure body: the canary must SKIP (a re-walk legitimately differs
       // by the draw-set ruling) and the walk stays coherent.
-      const r = ce
-        .box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 4]])
-        .evaluate();
+      const r = ce.box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 4]]);
       const r1 = [...r.each()].map((el) => el.re);
       const r2 = [...r.each()].map((el) => el.re);
       expect(r2).toEqual(r1);
@@ -638,24 +632,5 @@ describe('paranoid canary (CE_MEMO_PARANOID)', () => {
       else process.env.CE_MEMO_PARANOID = savedEnv;
       console.assert = savedAssert;
     }
-  });
-});
-
-describe('impure element bodies (ruled 2026-08-02)', () => {
-  it('a random-bodied Map is one draw set per instance', () => {
-    const m = ce
-      .box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 6]])
-      .evaluate();
-
-    const walk = () => [...m.each()].map((el) => el.re);
-    const first = walk();
-    expect(walk()).toEqual(first); // coherent: same instance, same values
-
-    // A re-derived instance is a fresh instance: fresh draws.
-    const m2 = ce
-      .box(['Map', ['Function', ['Random'], 'n'], ['Range', 1, 6]])
-      .evaluate();
-    const other = [...m2.each()].map((el) => el.re);
-    expect(other).not.toEqual(first);
   });
 });

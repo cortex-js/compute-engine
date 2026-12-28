@@ -1,21 +1,24 @@
 # Decisions on collection values, notebook declarations and products
 
-27 December 2026 · Proposals for approval. Current contracts remain in force.
+27 December 2026 · Implemented. The normative rules are in
+[Collections](../COLLECTIONS-MODEL.md), [Scoping](../SCOPING-MODEL.md)
+and [Broadcasting](../BROADCAST-MODEL.md). The comparisons below describe
+the baseline before the rewrite.
 
 Backward compatibility has no weight in these decisions. Changed examples
 and test counts identify where to correct the implementation and guides.
 Judge the rules on mathematical meaning, predictability, performance and
 the machinery they require. The three subjects can be decided independently.
 
-## Rules to decide
+## Rules
 
-| Decision | Proposed rule | Observable consequence |
+| Decision | Rule | Observable consequence |
 | --- | --- | --- |
 | [Products](2026-12-27-list-matrix-rules.md) | Keep conventional matrix algebra on rectangular numeric lists. An untyped function parameter can receive a matrix. Preserve factor order until commutation is justified. A generated cellwise operation keeps its meaning through later assignment. | Some symbolic products retain their written order and some cancellations have to wait. |
 | [Notebook declarations](2026-12-27-notebook-rules.md) | A new declaration in a later program introduces a new binding. Define all clauses of an overload family in one program. Earlier callers keep their binding. An assignment updates an existing mutable binding. No implicit replay. | Reading one cell tells you which clauses its function defines. For intentional live updates use assignment. |
 | [Effectful collections](2026-12-27-collection-value-rules.md) | When evaluated as an ordinary value, a bounded collection with observable effects produces its elements once, in order, in the active frame. Finish one value operand before the next. Each invocation produces its own result. Keep pure computation lazy where equivalent and preserve demand for streams. | Queries such as length can now run a callback. Sibling operands can consume draws in a different order. A returned finite sample can draw inside a seed frame that it previously escaped. |
 
-**A separate resource decision accompanies the third rule.** I favor a clear
+**A separate resource decision accompanies the third rule.** Automatic evaluation reports a
 limit error when automatic evaluation of an effectful value exceeds the
 configured budget. Reject demonstrably excessive work before starting. If
 the bound becomes clear only during evaluation, preserve prior effects and
@@ -108,7 +111,7 @@ the formula again. Under the proposed resource rule these two over-limit
 cases report failure before any element call. The 101 successful calls
 still produce only 100 displayed entries.
 
-## What the evidence justifies
+## Evidence before implementation
 
 1. **Products have the clearest correctness case.** Choose option 1 in
    CE-5393. A one-line experimental guard corrected all five interpreter
@@ -140,7 +143,7 @@ has demonstrated a net deletion comparable to the console change. Treat
 correctness, a rule users can predict and measured implementation savings
 as separate reasons for approval.
 
-## Where the rules belong after approval
+## Where the rules live
 
 | Subject | Normative home | Places that must agree |
 | --- | --- | --- |
@@ -155,19 +158,19 @@ Compute Engine guides. Keep agent instructions about how to check the
 contracts. Avoid a second copy of the contracts there. Regenerate derived
 references from their inputs. These decision documents are temporary.
 
-## What approval would authorize planning
+## How to check a change
 
-For each approved rule, the follow-up plan should pair every conflicting
-specification, caller, optimization and test with a before/after example.
-Use the issue lists in the three studies as starting points. Refresh the
-live issue state, replay the original witness and its controls, and
-distinguish a corrected result from a superseded expectation or a separate
-defect. Require interpreter and compiled agreement on the supported cases,
-including draws, errors, grouping and shape. A compiler decline must be
-recorded separately from a successful execution.
+Start with the rule above and its normative home. Add an example that
+distinguishes the rule from an alternative before changing the evaluator.
 
-Track deletions net of replacement code. Count any shared code once.
-Prove that a replacement preserves saved values, effects and order before
-retiring any memo, binding refresh or shape check. Include both comparisons
-above in the acceptance tests. No proposed rule changes numeric precision,
-general symbolic binding, undecided predicates or the console prefix.
+- [Collection values](../../test/epsil/collection-values.test.ts) checks
+  callbacks, order, seed frames, independent calls and resource limits.
+- [Program bindings](../../test/epsil/program-bindings.test.ts) compares
+  declaration and assignment across programs.
+- [Machine differential tests](../../test/epsil/machine-differential.test.ts)
+  compare product order, grouping and exact exponents with the interpreter.
+
+When replaying an issue, distinguish a corrected result from a superseded
+expectation or a separate defect. Record a compiler decline separately
+from a successful execution. The console prefix and numeric precision
+remain independent decisions.
