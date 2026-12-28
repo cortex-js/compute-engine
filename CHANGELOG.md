@@ -93,6 +93,17 @@
 
 ### Resolved Issues
 
+- **The name of a function in `D(f, x)`, `integrate(f, (x, 0, 1))` and
+  `Series(f, x)` is the formula `f(x)`, also when a parameter holds the
+  function** (CE-5185). With `function g(f) { D(f, x) }`, `g(z => 5*z)` was 0
+  and is now 5. The derivative of a local function in an `if` that is decided
+  after the call was also 0. With `let f = z => 5*z`, `integrate(f, (x, 0, 1))`
+  was an `incompatible-type` error and is now `5/2`, `Series(f, x)` was `f`, and
+  `D(f, [x, 2])` was not computed. A function literal written in the operator
+  does not change: `D(z => 5*z, x)` is 0. When the function has more parameters
+  than the operator has variables, the derivative stays as written, as
+  `D(f(x), x)` does.
+
 - **`NDSolve` and `NDSolveFunction` give the right solution when the equation
   holds a double integral whose outer variable also has a value in the program**
   (CE-5306). With `ce.assign('s', 5)`, the solution at 1 of `y'(t) = ∫₀¹ ∫₀ˢ s·u

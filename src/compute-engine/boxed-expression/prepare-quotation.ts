@@ -58,6 +58,7 @@ import {
   withValuesInRequests,
   readsFormulaName,
   renameCapturingIndexes,
+  callOfFormulaName,
   formulaVariableNames,
   solverDomain,
   spliceNestedFormulas,
@@ -571,7 +572,12 @@ function* formulaParts(
         ![...names].some((n) => value.has(n)) &&
         parameterActivationValue(call.engine, ops[0]) === value
       ))
-        args[0] = value;
+        // The call by name keeps the names of the function apart from the
+        // variables (`apartFromCallees()`).
+        args[0] =
+          (value.type.matches('function')
+            ? callOfFormulaName(call.operator, args)
+            : undefined) ?? value;
     }
     if (parameters.size) {
       for (const [request, symbol] of parameters) {

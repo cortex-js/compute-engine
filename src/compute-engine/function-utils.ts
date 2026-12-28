@@ -33,6 +33,9 @@ import {
   carryParameterPath,
   bindAndRestore,
   restoreOfNestedFormulas,
+  callOfFormulaName,
+  callsFormulaName,
+  hasFormulaRequests,
   carryParameterFormula,
   renamedParameterRead,
   preserveConstruction,
@@ -6215,9 +6218,15 @@ export function snapshotRunVariables(
       const value = isFunction(app) ? headValue(app, over) : undefined;
       return value?.type.matches('function') ? value : undefined;
     };
-    let renamed: Expression | undefined;
+    let renamed = isCalculus
+      ? withFormulaNameCalled(e, (sym) => {
+          const value = current(sym, (held) => held);
+          return value === sym || shadowed?.has(sym.symbol) ? undefined : value;
+        })
+      : undefined;
+    if (renamed !== undefined) renamedFrom.set(renamed, e);
     // The written variable of a numerical operator keeps its name.
-    if (numerical?.keepsVariable(e) !== true)
+    else if (numerical?.keepsVariable(e) !== true)
       renamed =
         isFunction(e) && !e.isCanonical && unboundScope !== undefined
           ? renameBinderCapturingValues(e, shadowed, valueAt, callValueAt)
@@ -6474,13 +6483,13 @@ export function snapshotRunVariables(
         snapshotRequest,
         snapshotValue
       );
-      // `Limit(f, 2)` takes the function that `f` names. `D(f, x)` is the
-      // derivative of `f(x)`.
+      // `Limit(f, 2)` and `D(f)` take the function that `f` names. `D(f, x)` is
+      // the derivative of `f(x)` (`withFormulaNameCalled()`).
       if (
         i === 0 &&
         quoted === op &&
         isCalculus &&
-        e.operator !== 'D' &&
+        (e.operator !== 'D' || e.ops.length === 1) &&
         isSymbol(op) &&
         !shadowed?.has(op.symbol)
       ) {
@@ -6839,8 +6848,8 @@ const EVALUATING_OPERATORS: ReadonlySet<string> = new Set([
 /** True when the value of `expr` does not change when a function literal takes
  * the place of the function name `name`: no operator reads the name, or a call
  * of it, as it is written (`EVALUATING_OPERATORS`). A calculus operator takes a
- * call, and `D` does not take the bare name: `D(f, x)` is the derivative of
- * `f(x)`. */
+ * call, and `D`, `Integrate` and `Series` do not take the bare name: `D(f, x)`
+ * is the derivative of `f(x)` (`callsFormulaName()`). */
 function acceptsFunctionLiteral(expr: Expression, name: string): boolean {
   const seen = new Set<Expression>();
   const visit = (e: Expression): boolean => {
@@ -6852,7 +6861,10 @@ function acceptsFunctionLiteral(expr: Expression, name: string): boolean {
       (isFormulaHead(e.operator) && !isSolverHead(e.operator)) ||
       NUMERICAL_CALCULUS.has(e.operator);
     if (isCalculus) {
-      if (e.operator === 'D' && e.ops.some((op) => isSymbol(op, name)))
+      if (
+        callsFormulaName(e.operator) &&
+        e.ops.some((op) => isSymbol(op, name))
+      )
         return false;
     } else if (
       e.operatorDefinition?.lazy === true &&
@@ -8857,6 +8869,9 @@ function bindingKeyedSubs(
     () => freeNamesOfSubs()
   );
   const renamedFrom = new Map<Expression, Expression>();
+  // The nodes `D(f, x)` by the node `D(f(x), x)` that takes their place, which is
+  // then the node as written: a pending `Series(f, x)` has no point and no order.
+  const calledFrom = new Map<Expression, Expression>();
   const renamedNodes = new Set<Expression>();
   const closed = new Set<Expression>();
   // Computed only when the walk reaches a binder or the formula of a calculus
@@ -8871,6 +8886,16 @@ function bindingKeyedSubs(
           node: Expression,
           shadowed: ReadonlySet<string> | undefined
         ): Expression | undefined => {
+          const written = node;
+          if (kept?.has(node) !== true) {
+            const called = withFormulaNameCalled(node, (sym) =>
+              symbolValue(sym, shadowed)
+            );
+            if (called) {
+              calledFrom.set(called, node);
+              node = called;
+            }
+          }
           if (isFormulaHead(node.operator) && kept?.has(node) !== true)
             callerNames ??= new Map(
               freeNamesOfSubs().map((names, i) => [substituted[i][2], names])
@@ -8901,7 +8926,7 @@ function bindingKeyedSubs(
               },
               renamedNodes
             );
-          return renamed;
+          return renamed ?? (node === written ? undefined : node);
         };
   // The node as written, before every rename.
   const writtenNode = (app: Expression): Expression => {
@@ -8915,7 +8940,7 @@ function bindingKeyedSubs(
   // Whether the value of the calculus node `app` is read at the values of the
   // parameters that are its variables. `written` is the node before every rename.
   const isReadAtParameters = (app: Expression, written: Expression) => {
-    const state = stateOf(written);
+    const state = stateOf(calledFrom.get(written) ?? written);
     return (
       state === 'held' ||
       (state === 'evaluated' && (areCallVariables || isDerivative(app)))
@@ -11256,6 +11281,35 @@ function isBoundCopy(
   return (
     boundVariableNames(after).length > boundVariableNames(before).length ||
     (isFunction(after.op1, 'Function') && !isFunction(before.op1, 'Function'))
+  );
+}
+
+/**
+ * The pending calculus node `node`, such as `D(f, x)`, with the call `f(x)` as its
+ * formula, when `valueOf` gives a function for the name `f`
+ * (`callOfFormulaName()`). A walk that puts the values in place then replaces the
+ * head of the call. The function in place of the name would be another formula.
+ * The node stays pending while its variable or its order must be computed.
+ *
+ * `undefined` for every other node, and when no parameter or local holds the
+ * computed variable: `closeFormula()` cannot replace the head of the call then.
+ */
+function withFormulaNameCalled(
+  node: Expression,
+  valueOf: (sym: Expression & { symbol: string }) => Expression | undefined
+): Expression | undefined {
+  const bind = formulaBinder(node);
+  if (!bind || !isFunction(node) || !isSymbol(node.op1)) return undefined;
+  if (!callsFormulaName(node.operator)) return undefined;
+  if (!valueOf(node.op1)?.type.matches('function')) return undefined;
+  const formula = callOfFormulaName(node.operator, node.ops, valueOf);
+  if (!formula) return undefined;
+  const ops = [formula, ...node.ops.slice(1)];
+  if (!hasFormulaRequests(node.operator, ops))
+    return bind(ops, writtenScope(node));
+  return deferFormula(
+    node.engine._fn(node.operator, ops, { scope: node.localScope }),
+    bind
   );
 }
 

@@ -1048,6 +1048,12 @@ hold the binding of `c`, but does not bind it (`namesReadIn()`,
 uses the value of the called function when its body has several statements
 (`withEvaluatedCalls()`, `symbolic/derivative.ts`).
 
+The bare name of a function in `D(f, x)`, `Integrate(f, (x, 0, 1))` and
+`Series(f, x)` is the formula `f(x)`, with one argument for each variable, also
+when `f` is a parameter or a local (`callOfFormulaName()`, `quotation.ts`). The
+function is not put in place of the name: a function literal written there is the
+formula itself, so `D(z ↦ 5z, x)` is 0. `Limit(f, 2)` takes the function.
+
 A name can be a coefficient of the formula and be read by a called body too. The
 one that is written in the formula stays a name, and the body reads the value:
 with `c := x` and `f := z ↦ z + c`, `D(f(x) + c, x)` is `2`,

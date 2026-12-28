@@ -1901,3 +1901,158 @@ k(7)`)
     );
   });
 });
+
+describe('the name of a function as the formula (CE-5185)', () => {
+  const value = (source: string, ce = new ComputeEngine()) =>
+    executeEpsil(ce, source).value.toString();
+
+  /** The value of `source` with no value for `q`, evaluated again at `q = 1`. */
+  const decidedLater = (source: string) => {
+    const ce = new ComputeEngine();
+    const stored = executeEpsil(ce, source).value;
+    // The call itself is kept when its result cannot be written without it.
+    expect(['If', 'g']).toContain(stored.operator);
+    ce.assign('q', 1);
+    return stored.evaluate().toString();
+  };
+
+  test('a parameter holds the function', () => {
+    expect(value('function g(f) { D(f, x) }\ng(z => 5*z)')).toBe('5');
+  });
+
+  test('the derivative is in an undecided if', () => {
+    const source =
+      'function g(a) { let f = z => a*z; if q > 0 { D(f, x) } else { 0 } }\ng(5)';
+    expect(decidedLater(source)).toBe('5');
+    expect(value(`let q = 1\n${source}`)).toBe('5');
+  });
+
+  // The literal is the formula, and it does not name `x`.
+  test('a function literal is not called', () => {
+    expect(value('D(z => 5*z, x)')).toBe('0');
+    expect(value('integrate(z => 5*z, (x, 0, 1))')).toBe('5z');
+  });
+
+  test.each([
+    ['D(f, v)', 'z => 5*z^2, t', '10t'],
+    ['D(f, evaluate(v))', 'z => 5*z^2, t', '10t'],
+    ['D(f, x, x)', 'z => z^3, 0', '6x'],
+    ['D(f, [x, v])', 'z => z^3, 2', '6x'],
+    ['D(f, x, y)', '(a, b) => a^2*b, 0', '2x'],
+    ['D(D(f, x), x)', 'z => z^3, 0', '6x'],
+    ['[D(f, k) for k in 1..2]', 'z => z^2, 0', '[2,4]'],
+    ['D(f, x)', 'Sin, 0', 'cos(x)'],
+    ['D(f, x)', 'x^2, 0', '2x'],
+    // The `x` of the function is the one of the caller, as in `D(f(x), x)`.
+    ['D(f, x)', 'z => x*z, 0', 'x'],
+    ['integrate(f, (x, 0, 1))', 'z => 5*z, 0', '5/2'],
+    ['integrate(f, x)', 'z => 5*z, 0', '5/2 * x^2'],
+    ['Series(f, x)', 'z => z^2 + 1, 0', '1 + x^2 + BigO(x^6)'],
+  ])('function g(f, v) { %s } at g(%s)', (body, args, expected) => {
+    expect(value(`function g(f, v) { ${body} }\ng(${args})`)).toBe(expected);
+    expect(
+      value(
+        `let q = 1\nfunction g(f, v) { if q > 0 { ${body} } else { 0 } }\ng(${args})`
+      )
+    ).toBe(expected);
+  });
+
+  test.each([
+    ['D(f, x)', '10x'],
+    ['D(f, v)', '10t'],
+    ['D(f, evaluate(v))', '10t'],
+    ['D(f, [x, 2])', '10'],
+    ['D(f)', 'D((z) => 5z^2)'],
+    ['integrate(f, (x, 0, 1))', '5/3'],
+    ['Series(f, x)', '5x^2 + BigO(x^6)'],
+    ['[D(f, k) for k in 1..2]', '[10,20]'],
+  ])('a local function in an undecided if: %s', (body, expected) => {
+    expect(
+      decidedLater(
+        `function g(a, v) { let f = z => a*z^2; if q > 0 { ${body} } else { 0 } }\ng(5, t)`
+      )
+    ).toBe(expected);
+  });
+
+  test.each([
+    ['D(f, x)', '10x'],
+    ['D(f, [x, 2])', '10'],
+    ['integrate(f, (x, 0, 1))', '5/3'],
+    ['Series(f, x)', '5x^2 + BigO(x^6)'],
+  ])('at the top level: %s', (body, expected) => {
+    expect(value(`let f = z => 5*z^2\n${body}`)).toBe(expected);
+  });
+
+  // The `x` of the function is the one of the caller, also in the operators
+  // around the name and after the condition is decided.
+  test.each([
+    ['D(D(f, x), x)', 'D(D(f(x), x), x)', '2x'],
+    ['D(D(f, y), x)', 'D(D(f(y), y), x)', '0'],
+    ['integrate(D(f, x), (x, 0, 1))', 'integrate(D(f(x), x), (x, 0, 1))', 'x'],
+    [
+      'D(integrate(f, (t, 0, x)), x)',
+      'D(integrate(f(t), (t, 0, x)), x)',
+      'x^3',
+    ],
+    ['integrate(f, x)', 'integrate(f(x), x)', '1/3 * x^4'],
+    ['Series(f, x)', 'Series(f(x), x)', 'x * x^2 + BigO(x^6)'],
+    [
+      'Series(f, x, 1)',
+      'Series(f(x), x, 1)',
+      'x + 2x * (x - 1) + x * (x - 1)^2 + BigO((x - 1)^6)',
+    ],
+  ])('a function that names the variable: %s', (named, called, expected) => {
+    const direct = (body: string) =>
+      value(`function g(f) { ${body} }\ng(z => x*z^2)`);
+    const delayed = (body: string) =>
+      decidedLater(
+        `function g(f) { if q > 0 { ${body} } else { 0 } }\ng(z => x*z^2)`
+      );
+    expect(direct(named)).toBe(direct(called));
+    expect(delayed(named)).toBe(expected);
+    expect(delayed(called)).toBe(expected);
+  });
+
+  test('an order of 0 for the only variable', () => {
+    const g = 'function g(f, n) { D(D(f, [x, n]), x) }\n';
+    expect(value(`${g}g(Sin, 0)`)).toBe('cos(x)');
+    expect(value(`${g}g(z => z^3, 0)`)).toBe('3x^2');
+    const h = 'function h(f, n) { D(D(f, [y, n], x), x) }\n';
+    expect(value(`${h}h(z => z^3, 0)`)).toBe('6x');
+    // The order is the index of the sum, not the parameter.
+    const sum = (f: string) =>
+      value(
+        `function g(f, n) { D(sum(D(${f}, [y, n], x), (n, 1, 2)), x) }\ng((a, b) => a^2*b^2, 0)`
+      );
+    expect(sum('f')).toBe(sum('f(y, x)'));
+    expect(
+      value('function g(f) { integrate(D(f, [x, 0]), (x, 0, 1)) }\ng(z => z^4)')
+    ).toBe('1/5');
+  });
+
+  // One argument for each variable, and none for an order of 0.
+  test.each([
+    ['D(f, x, evaluate(v))', '30x'],
+    ['D(f, evaluate(v), x)', '30x'],
+    ['D(f, x, [y, 0])', '15x^2'],
+  ])('the arguments of the call: %s', (body, expected) => {
+    const run = `if q > 0 { ${body} } else { 0 } }`;
+    expect(
+      decidedLater(`function g(a, v) { let f = z => a*z^3; ${run}\ng(5, x)`)
+    ).toBe(expected);
+    expect(decidedLater(`function g(f, v) { ${run}\ng(z => 5*z^3, x)`)).toBe(
+      expected
+    );
+    expect(value(`function g(f, v) { ${body} }\ng(z => 5*z^3, x)`)).toBe(
+      expected
+    );
+  });
+
+  test('a closure that the function returns', () => {
+    expect(
+      value(
+        'function g(a) { let f = z => a*z; x => integrate(f, (t, 0, x)) }\ng(5)(2)'
+      )
+    ).toBe('10');
+  });
+});

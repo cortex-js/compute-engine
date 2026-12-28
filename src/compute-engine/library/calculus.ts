@@ -13,6 +13,7 @@ import {
   hasQuotationRequests,
   holdsFunction,
   isFormulaClause,
+  callOfFormulaName,
   isFormulaHead,
   isSolverHead,
   pendingFormula,
@@ -4278,8 +4279,9 @@ volumes
         // e.g., ['D', 'f', 'x'] → ['D', ['f', 'x'], 'x']
         if (isFunctionSymbol && isSymbol(ops[0])) {
           const vars = ops.slice(1);
-          const fCall = ce.function(ops[0].symbol, vars);
-          return ce._fn('D', [fCall, ...vars], { scope });
+          const fCall =
+            callOfFormulaName('D', ops) ?? ce.function(ops[0].symbol, vars);
+          return ce._fn('D', [fCall.canonical, ...vars], { scope });
         }
 
         // If the first argument is already a function call (e.g., f'(x)
@@ -5274,6 +5276,11 @@ volumes
         // In a formula a bare N or D can denote the integration variable.
         if (isSymbol(integrand))
           integrand = devolveValueElements(ce, [integrand])[0];
+
+        // The name of a function is the formula `f(x)`, as in `D(f, x)`.
+        if (isSymbol(integrand) && integrand.canonical.type.matches('function'))
+          integrand =
+            callOfFormulaName('Integrate', [integrand, ...vars]) ?? integrand;
 
         let f =
           integrandWithOuterSlots(ce, integrand, vars) ??
@@ -6317,9 +6324,14 @@ volumes
         },
       ],
       canonical: (ops, { engine: ce, scope }) => {
-        const f = ops[0]?.canonical;
-        if (!f) return null;
         const x = ops[1];
+        // The name of a function is the formula `f(x)`, as in `D(f, x)`.
+        const formula =
+          isSymbol(ops[0]) && ops[0].canonical.type.matches('function')
+            ? callOfFormulaName('Series', ops)
+            : undefined;
+        const f = (formula ?? ops[0])?.canonical;
+        if (!f) return null;
         // The expansion variable may be omitted (`Series(expr)`, e.g. from
         // `expr |> Series`): default to the expression's single symbol, or
         // to `x` when there are several and one of them is `x`. A symbol
