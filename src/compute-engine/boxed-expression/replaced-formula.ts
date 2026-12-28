@@ -299,7 +299,7 @@ function conditionalBranches(expr: Expression): Set<Expression> {
  * the host defined, or can iterate (a function literal, a sum, a range). A
  * function with no definition (`h(x)` with `h` not declared) computes
  * nothing. */
-function callsOrIterates(expr: Expression): boolean {
+export function callsOrIterates(expr: Expression): boolean {
   return visitParts(expr, (e) => {
     if (!isFunction(e) && !isSymbol(e)) return false;
     if (

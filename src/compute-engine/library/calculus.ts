@@ -162,7 +162,14 @@ import {
   type ObjectDeps,
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
-import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  inFormulaCaller,
+  withZeroProductsKept,
+} from '../boxed-expression/hidden-values.js';
+import {
+  callsOrIterates,
+  foldReplacedValue,
+} from '../boxed-expression/replaced-formula.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 import {
@@ -3136,6 +3143,71 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
 }
 
 /**
+ * The closed form `limit` of a limit, with 0 in place of each product of 0
+ * whose value is a finite number, and with the parts that hold such a product
+ * evaluated again: `cos(0w)` is 1.
+ *
+ * `symbolicLimit()` keeps the product of 0 and a coefficient that has a value
+ * (`withZeroProductsKept()`), because the coefficient can be infinite at that
+ * value. The values are visible here, so the product decides: `0w` is 0 when
+ * `w` is 3, and `0ln(k)` stays when `k` is 0. The other coefficients stay
+ * symbols, and the other products of 0 are kept.
+ *
+ * Each part is evaluated after its operands, so that `cos(0w)` is 1 also next to
+ * an integral with no closed form, where `foldReplacedValue()` does not evaluate
+ * the whole. A part that calls a function or iterates is left to the last call of
+ * `foldReplacedValue()`, which knows the branches of the `If` around it. A
+ * quotation is kept as it is.
+ */
+function foldFiniteZeroProducts(limit: Expression): Expression {
+  const folded = rewriteWithBinders(
+    limit,
+    (symbol) => symbol,
+    undefined,
+    false,
+    undefined,
+    (app, ops, shadowed) => {
+      if (!isFunction(app)) return undefined;
+      // An index has no value here: a term of the sum of `0ln(j)` has none
+      // at `j = 0`.
+      if (shadowed && app.symbols.some((name) => shadowed.has(name)))
+        return undefined;
+      if (
+        isLibraryOperator(app, 'Multiply') &&
+        app.ops.some((op) => isNumber(op) && op.isSame(0))
+      ) {
+        // The exact value, not `N()`: `tan(k)` is infinite when `k` is `π/2`,
+        // and its approximation is a large finite number.
+        const value = app.evaluate();
+        if (isNumber(value) && value.isFinite === true) return value;
+      }
+      // The walk itself rebuilds a node that has a scope, and one that is held.
+      if (
+        app.localScope ||
+        !app.isCanonical ||
+        ops.every((op, i) => op === app.ops[i]) ||
+        callsOrIterates(app)
+      )
+        return undefined;
+      return withZeroProductsKept(() =>
+        foldReplacedValue(
+          app,
+          withCallableBinding(app, () => app.engine.function(app.operator, ops))
+        )
+      );
+    },
+    undefined,
+    undefined,
+    {
+      keep: (node) =>
+        isLibraryOperator(node, 'Hold') || isLibraryOperator(node, 'Quote'),
+    }
+  );
+  if (folded === limit) return limit;
+  return withZeroProductsKept(() => foldReplacedValue(limit, folded));
+}
+
+/**
  * The numeric limit of the function literal `f` at the point `x`, by
  * Richardson extrapolation, as a float. `undefined` when the point has no
  * numeric value; `NaN` when the samples do not converge.
@@ -5966,10 +6038,12 @@ volumes
           const limitAt = (x: Expression): Expression | undefined => {
             if (valued === undefined) {
               const generic = definitions.size === 0;
-              return limitOf(operand, x, numericApproximation, generic);
+              const limit = limitOf(operand, x, numericApproximation, generic);
+              return limit && foldFiniteZeroProducts(limit);
             }
             const closedForm = limitOf(operand, x, false, false);
-            if (closedForm !== undefined) return closedForm;
+            if (closedForm !== undefined)
+              return foldFiniteZeroProducts(closedForm);
             return limitOf(valued, x, numericApproximation, true);
           };
           const limitOf = (

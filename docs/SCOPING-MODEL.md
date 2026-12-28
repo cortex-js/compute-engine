@@ -938,7 +938,11 @@ whose value is hidden is `0`, as for a name with no value
 (`zeroProductReadsVariable()`, `boxed-expression/utils.ts`), so the list is
 `[0, cos(r)]` also when `r` has a value. The code that takes a limit keeps the
 product (`withZeroProductsKept()`), because it shows that the limit is 0 for a
-generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. A
+generic value only: with `k := 0`, `t·ln(k)·sin(1/t)` has no limit at 0. In the
+closed form of a `Limit`, the product is then replaced with 0 when its value is
+a finite number (`foldFiniteZeroProducts()`, `library/calculus.ts`): the limit
+of `w*t` at 0 is `0` with `w = 3`, and the limit of `t*ln(k)` stays `0ln(k)`
+with `k = 0`. A
 branch of an `If` or a `Which` with a condition that is not decided is evaluated
 again too (`foldBranches()`), so the derivative of `if r > 0 {k*sin(r)} else
 {k*r}` with `k = 0` is `If(0 < r, 0, 0)`. A branch that a program wrote as a

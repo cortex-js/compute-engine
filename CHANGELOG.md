@@ -101,6 +101,14 @@
 
 ### Resolved Issues
 
+- **A limit no longer shows a product with 0 when another variable of the
+  formula has a value** (CE-5055). After `let w = 3`, `limit(w*t, t, 0)` was
+  `0w` and is now `0`, as it is when `w` has no value, and
+  `limit(cos(w*t), t, 0)` was `cos(0w)` and is now `1`. The product stays when
+  its value is not a finite number: after `let k = 0`, `limit(t*ln(k), t, 0)` is
+  still `0ln(k)`, because `ln(0)` is infinite. Not fixed: after `let k = 0`,
+  `limit(t*ln(k) + 1, t, 0)` is `1`, although the formula has no value.
+
 - **The value of an operator over a nested call holds the value of the call, so
   printing it no longer calls the function again** (CE-5029). With `h` declared
   `() -> list` and giving `[3, 1, 2]`, `["Dedup", ["Rest", ["h"]]]` evaluated to
