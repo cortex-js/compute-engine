@@ -683,3 +683,50 @@ describe('CE-2559: AN EXPRESSION OF KNOWN SIGN AGAINST ZERO, IN EACH ORDER', () 
     expect(ce.box(['Sqrt', 'b']).isLess(ce.box(0))).toBeUndefined();
   });
 });
+
+describe('an order with a value that is not real', () => {
+  test.each(['Less', 'LessEqual', 'Greater', 'GreaterEqual'])(
+    '%s of a quantity and Ln(-1) is False, as with i',
+    (op) => {
+      const ce = new ComputeEngine();
+      const length = ['Quantity', 1, 'm'] as const;
+      for (const x of [
+        ['Ln', -1],
+        ['Complex', 0, 1],
+      ] as const) {
+        expect(ce.box([op, length, x]).evaluate().json).toBe('False');
+        expect(ce.box([op, x, length]).evaluate().json).toBe('False');
+      }
+      const enclosure = ['Enclosure', 0, 1] as const;
+      expect(ce.box([op, enclosure, ['Ln', -1]]).evaluate().json).toBe('False');
+    }
+  );
+
+  test('a chain stops at a quantity and i', async () => {
+    const chain = ['Less', ['Quantity', 1, 'm'], ['Complex', 0, 1], ['f', 7]];
+    let calls = 0;
+    const ce = new ComputeEngine();
+    ce.declare('f', {
+      signature: '(any) -> any',
+      pure: false,
+      evaluate: ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    expect(ce.box(chain as any).evaluate().json).toBe('False');
+    expect((await ce.box(chain as any).evaluateAsync()).json).toBe('False');
+    expect(calls).toBe(0);
+  });
+
+  test('a quantity that may be absent is not proved equal to itself', () => {
+    const ce = new ComputeEngine();
+    ce.assign('xs', ce.box(['List', 1, 2, 3]));
+    ce.declare('i', 'integer');
+    const q = ['Quantity', ['At', 'xs', 'i'], 'm'];
+    const x = ce.box(['LessEqual', q, q] as any);
+    expect(x.evaluate().operator).toBe('LessEqual');
+    ce.assign('i', 99);
+    expect(x.evaluate().json).toBe('False');
+  });
+});

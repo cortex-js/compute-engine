@@ -96,7 +96,6 @@ import {
   exactArgumentSources,
   lookup,
   OPERATORS_WITH_POINT,
-  recordsWrittenArguments,
   withVariableValues,
   type ApplyOptions,
 } from './function-utils.js';
@@ -2156,11 +2155,11 @@ function selectClause(
         ) as FunctionSignature)
       : clauses[0].signature;
     // Under `.N()`, the written operands of the parameters that are not held
-    // are recorded behind their activations, as for a function with no held
+    // are the exact sources of the call, as for a function with no held
     // parameter (`exactSources` in boxed-operator-definition.ts), so that a
     // jump in the body reads the exact value of its operand: with
     // `f(hold e, x: real) = Floor(x)`, `f(0, (25! − 1)/24!).N()` is 24, not
-    // the 25 of the float. A held operand is not recorded: it is bound as
+    // the 25 of the float. A held operand has no source: it is bound as
     // written, and the caller does not evaluate it, so it is not one of the
     // arguments whose effects `exactArgumentSources()` weighs. A rest
     // parameter's flag is the last one.
@@ -2171,7 +2170,7 @@ function selectClause(
       written !== undefined &&
       isFunction(written) &&
       written.nops === ops.length &&
-      recordsWrittenArguments(ce, options.numericApproximation)
+      options.numericApproximation === true
     ) {
       const isHeld = (i: number) => hold[Math.min(i, hold.length - 1)];
       const recorded = exactArgumentSources(

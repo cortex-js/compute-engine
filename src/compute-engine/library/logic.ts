@@ -205,7 +205,7 @@ function canonicalShortCircuit(
  * The canonical operands of `And`/`Or`, each with the narrowing that a type
  * test before it proves when it is evaluated (`canonicalOperandsAfterTests()`),
  * or `undefined` for another operator or when an operand is
- * collection-shaped: the application is then element-wise and evaluates
+ * collection-shaped: the application can then be element-wise and evaluate
  * every operand (`evaluateShortCircuit`), whatever the test gives.
  */
 function narrowedShortCircuitOperands(
@@ -233,8 +233,7 @@ function narrowedShortCircuitOperands(
  * `evaluateAsync` handler is awaited rather than left inert, and a
  * cancellation `signal` reaches the operands).
  *
- * SCALAR application (no operand is collection-shaped, see
- * `isElementwiseOperand`): evaluate the operands left to right and stop at
+ * SCALAR application (the value of no operand is a list): evaluate the operands left to right and stop at
  * the first `decider` (`False` for `And`, `True` for `Or`). An operand that
  * evaluates to an error, or to a value that is not a boolean (`g(5)` with
  * `g: (any) -> any`), does NOT stop the walk: the result does not depend on
@@ -249,11 +248,17 @@ function narrowedShortCircuitOperands(
  * `True`/`False`, duplicates, contradictions and absorptions, and keeps the
  * rest symbolic.
  *
- * ELEMENT-WISE application (some operand is collection-shaped): the result is
+ * The TYPE of an operand can be a list when its value is one boolean
+ * (`v == [1, 2]`, which is `False` for a list of another length). So the value
+ * settles an operand that was evaluated, and the type settles the operands
+ * after it: in `v == [1, 2] && g()`, a `False` comparison ends the walk, and in
+ * `And(False, L())` the list `L()` is evaluated.
+ *
+ * ELEMENT-WISE application (the value of some operand is a list): the result is
  * a list, cell by cell, and EVERY operand is evaluated once, left to right —
  * there is no per-cell short-circuit. This is the documented exception to the
- * short-circuit rule: the shape of the result is decided by the operand types
- * (`And(False, L())` with `L : () -> list<boolean>` is typed `list<boolean>`,
+ * short-circuit rule: an operand with a list type is evaluated also after a
+ * decider (`And(False, L())` with `L : () -> list<boolean>` is typed `list<boolean>`,
  * so it must return a list, which requires `L()`), and it is what every other
  * broadcastable operator, and the driver's own pre-evaluation broadcast (step
  * 2 of `_computeValue`, which intercepts a LITERAL or symbol-bound collection
@@ -277,21 +282,25 @@ function evaluateShortCircuit(
   return (ops, options) => {
     const ce = options.engine;
     const evalOptions = evaluateOptionsOf(options);
-    const elementwise = ops.some(isCollectionShaped);
+    const lastList = ops.map(isCollectionShaped).lastIndexOf(true);
+    let elementwise = false;
     const values: Expression[] = [];
     const endRecord = recordPendingValues(ce, values);
     try {
       for (let i = 0; i < ops.length; i++) {
         const v = ops[i].evaluate(evalOptions);
-        const decided = elementwise ? undefined : decide(ce, v, i);
+        values.push(v);
+        elementwise ||= isCollectionShaped(v);
+        if (elementwise || i < lastList) continue;
+        const decided = decide(ce, v, i);
         if (decided) return decided;
-        // An assignment that this operand made can decide an earlier one.
-        if (endRecord !== undefined && !elementwise)
+        // An operand before the last list is not tested when it is evaluated,
+        // and an assignment that this operand made can decide an earlier one.
+        if (i === lastList || endRecord !== undefined)
           for (const [j, earlier] of values.entries()) {
             const decidedNow = decide(ce, earlier, j);
             if (decidedNow) return decidedNow;
           }
-        values.push(v);
       }
     } finally {
       endRecord?.();
@@ -322,7 +331,8 @@ function evaluateShortCircuitAsync(
   return async (ops, options) => {
     const ce = options.engine;
     const evalOptions = evaluateOptionsOf(options);
-    const elementwise = ops.some(isCollectionShaped);
+    const lastList = ops.map(isCollectionShaped).lastIndexOf(true);
+    let elementwise = false;
     const values: Expression[] = [];
     const endRecord = recordPendingValues(ce, values, {
       stack: options._contextStack,
@@ -330,15 +340,18 @@ function evaluateShortCircuitAsync(
     try {
       for (let i = 0; i < ops.length; i++) {
         const v = await ops[i].evaluateAsync(evalOptions);
-        const decided = elementwise ? undefined : decide(ce, v, i);
+        values.push(v);
+        elementwise ||= isCollectionShaped(v);
+        if (elementwise || i < lastList) continue;
+        const decided = decide(ce, v, i);
         if (decided) return decided;
-        // An assignment that this operand made can decide an earlier one.
-        if (endRecord !== undefined && !elementwise)
+        // An operand before the last list is not tested when it is evaluated,
+        // and an assignment that this operand made can decide an earlier one.
+        if (i === lastList || endRecord !== undefined)
           for (const [j, earlier] of values.entries()) {
             const decidedNow = decide(ce, earlier, j);
             if (decidedNow) return decidedNow;
           }
-        values.push(v);
       }
     } finally {
       endRecord?.();
@@ -1088,10 +1101,7 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
  *
  * The body is held, and a quantifier under `.N()` evaluates it with the
  * request, so that a comparison or a `Floor` in the body reads an exact
- * operand exactly, as it does at the top level. In the body of a user
- * function under `.N()`, a parameter is bound to the float of the argument,
- * and only such a function evaluated with the numeric request reads the
- * exact argument again (`exactRealValueOf`, `constraint-subject.ts`).
+ * operand exactly, as it does at the top level.
  */
 function numericRequest(
   numericApproximation: boolean | undefined

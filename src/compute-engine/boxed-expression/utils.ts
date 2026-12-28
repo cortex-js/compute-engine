@@ -67,7 +67,6 @@ import {
   isFunction,
   isString,
   isSymbol,
-  isAbsentSymbol,
   isDictionary as isDictionaryNode,
   numericValue,
   readBinding,
@@ -359,28 +358,6 @@ export function defaultUnknown(
 // The rule lives in a leaf module so that `binding-sites.ts`, which cannot
 // import this file, reads the same candidates.
 export { implicitVariableCandidates };
-
-/**
- * The implicit variable of `D` and `Series` when it is not written
- * (`D(expr)`, `Series(expr)`, for example from `expr |> D`): the single
- * candidate of the expression(s), or `x` when there are several candidates
- * and one of them is `x`. `undefined` when there is no candidate, or several
- * candidates without `x`.
- *
- * The candidates are those of `implicitVariableCandidates`: the symbols
- * written in the expression, with or without a value. So after `x := 4`,
- * `D(x^3)` is the derivative with respect to `x`, as it is when `x` gets its
- * value after boxing. When nothing has a value, the result is that of
- * `defaultUnknown`.
- */
-export function defaultImplicitVariable(
-  ...exprs: ReadonlyArray<Expression>
-): string | undefined {
-  const names = implicitVariableCandidates(...exprs);
-  if (names.length === 1) return names[0];
-  if (names.length > 1 && names.includes('x')) return 'x';
-  return undefined;
-}
 
 /**
  * Operator heads whose evaluation is a pure expression-transformation step:
@@ -3035,25 +3012,11 @@ function mapOperandsUnderBinders(
  * color, a list of records).
  */
 export function reduceStructuralIndex(expr: Expression): Expression {
-  return reduceStructuralReads(expr, false);
-}
-
-/**
- * Replace each read of a dictionary entry by a literal key in `expr`
- * (`Field(d, "k")`, `At(d, "k")`) by the value of the entry, as
- * `reduceStructuralIndex()` does, and leave a read by position (`At(l, 1)`,
- * `First(l)`, `Last(l)`) as it is. `D` uses it: the derivative has its own
- * rules for a selection by position (an absent element stays absent). For
- * the same reason, an entry whose value is absent (`Missing`, `NaN`) is not
- * read.
- */
-export function reduceKeyedRead(expr: Expression): Expression {
-  return reduceStructuralReads(expr, true);
+  return reduceStructuralReads(expr);
 }
 
 function reduceStructuralReads(
   expr: Expression,
-  keyedOnly: boolean,
   /** The variables of the binders of the original `expr` that enclose
    * `expr`, as in `resolveBoundSymbols()`. */
   binderNames: ReadonlySet<string> = EMPTY_NAME_SET
@@ -3062,15 +3025,15 @@ function reduceStructuralReads(
 
   const ops = expr.ops;
   const reduced = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-    reduceStructuralReads(op, keyedOnly, names)
+    reduceStructuralReads(op, names)
   );
   const self = reduced.every((op, i) => op === ops[i])
     ? expr
     : rebuildCall(expr, reduced);
 
-  const element = structuralRead(self, keyedOnly, binderNames);
+  const element = structuralRead(self, binderNames);
   if (element !== undefined) return element;
-  return (keyedOnly ? undefined : closedReadValue(self, binderNames)) ?? self;
+  return closedReadValue(self, binderNames) ?? self;
 }
 
 /**
@@ -3170,11 +3133,10 @@ function callsOnlyLibraryOperators(expr: Expression): boolean {
  */
 function structuralRead(
   expr: Expression,
-  keyedOnly: boolean,
   binderNames: ReadonlySet<string>
 ): Expression | undefined {
   if (!isFunction(expr)) return undefined;
-  const element = selectedElement(expr, keyedOnly, binderNames);
+  const element = selectedElement(expr, binderNames);
   if (element === undefined) return undefined;
   // An element read through a symbol was written in the scope of that
   // symbol's value: do not move it under a binder that would capture one of
@@ -3188,7 +3150,6 @@ function structuralRead(
 
 function selectedElement(
   expr: Expression & FunctionInterface,
-  keyedOnly: boolean,
   binderNames: ReadonlySet<string>
 ): Expression | undefined {
   const operator = expr.operator;
@@ -3203,7 +3164,7 @@ function selectedElement(
   if (!isLibraryOperator(expr)) return undefined;
 
   if (operator === 'First' || operator === 'Last') {
-    if (keyedOnly || expr.nops !== 1) return undefined;
+    if (expr.nops !== 1) return undefined;
     const items = positionalItems(containerLiteral(expr.op1, binderNames));
     if (items === undefined || items.length === 0) return undefined;
     return operator === 'First' ? items[0] : items[items.length - 1];
@@ -3215,15 +3176,10 @@ function selectedElement(
 
   if (isString(index)) {
     if (!isDictionaryNode(base)) return undefined;
-    const entry = base.get(index.string);
-    if (keyedOnly && entry !== undefined) {
-      if (isAbsentSymbol(entry) || (isNumber(entry) && entry.isNaN))
-        return undefined;
-    }
-    return entry;
+    return base.get(index.string);
   }
 
-  if (keyedOnly || operator !== 'At' || !isNumber(index)) return undefined;
+  if (operator !== 'At' || !isNumber(index)) return undefined;
   const items = positionalItems(base);
   if (items === undefined) return undefined;
   // A complex index (`1 + 2i`) is not a valid list position: decline rather
@@ -3696,7 +3652,7 @@ function reduceProducerHeads(
   if (reduced.every((op, i) => op === ops[i])) return expr;
   const rebuilt = rebuildCall(expr, reduced);
   // The value of a producer can be a list whose element is read: `g(x)[1]`.
-  return structuralRead(rebuilt, false, binderNames) ?? rebuilt;
+  return structuralRead(rebuilt, binderNames) ?? rebuilt;
 }
 
 /**
@@ -3760,17 +3716,6 @@ export function normalizedUnknownsForSolve(
     }
     return result;
   }
-  return [];
-}
-
-/** Return the local variables in the expression.
- *
- * A local variable is a symbol that is declared with a `Declare`
- * expression in a `Block` expression.
- *
- */
-export function getLocalVariables(expr: Expression): string[] {
-  if (expr.localScope?.bindings) return [...expr.localScope.bindings.keys()];
   return [];
 }
 
@@ -5053,15 +4998,6 @@ export function updateDef(
       )
     );
   }
-}
-
-export function placeholderDef(
-  ce: ComputeEngine,
-  name: string
-): BoxedDefinition {
-  return {
-    value: new _BoxedValueDefinition(ce, name, { type: 'function' }),
-  };
 }
 
 /**

@@ -150,7 +150,7 @@ describe('CE-1303: while with an undecided condition', () => {
     // give its name a value. Source let reserves an uninitialized slot;
     // the read in the condition fails before the body can initialize it.
     expect(run('let x\nwhile x != 5 { x = 5 }\nx').diagnostics).toEqual([
-      'runtime-error | `x` is read before it has been given a value | in NotEqual argument 1, in If argument 1 | read-before-initialization',
+      'runtime-error | `x` is read before it has been given a value | in NotEqual argument 1, in Not argument 1, in If argument 1 | read-before-initialization',
     ]);
     const ce = engine();
     ce.declare('x', 'integer');

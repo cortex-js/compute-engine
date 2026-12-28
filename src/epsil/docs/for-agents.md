@@ -264,6 +264,10 @@ let sym = sqrt(2) * sqrt(2) // symbolic radicals reduce exactly
 // ➔ "1/2, 2, 3.141592654"
 ```
 
+`N(expr)` can round intermediate values. When the result depends on a rounding
+function or a comparison, use `N(evaluate(expr))`: it computes exactly first,
+and rounds only the result.
+
 Functions, recursion (self-reference works in a one-step definition, with
 any number of recursive calls — `fib(n-1) + fib(n-2)` is fine), and closures:
 

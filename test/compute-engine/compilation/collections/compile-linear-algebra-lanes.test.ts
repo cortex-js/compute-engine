@@ -58,7 +58,7 @@ describe('A `Power` WHOSE BASE IS A MATRIX ONLY AFTER THE PARSE', () => {
   // Canonicalization writes `A^n` as `MatrixPower(A, n)` only when the type of
   // `A` is a matrix when the `Power` is built. `B^2` parsed before `B` holds a
   // matrix stays a `Power`, and `evaluate()` computes the matrix power for a
-  // square matrix and an integer exponent (`isSquareMatrixPower()`).
+  // square matrix and an integer exponent (`integerExponentOf()`).
   function assignedAfterParse(latex: string, value: string) {
     const ce = new ComputeEngine();
     const expr = ce.parse(latex);

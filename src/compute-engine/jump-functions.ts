@@ -5,8 +5,8 @@ import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
  * The functions whose result jumps at a point, so that the float of an
  * exact operand can be on the other side of the jump: `Floor(x)` at the
  * exact `x = 1 − 10⁻³⁰` is `0`, but the float of `x` is `1`, and so is its
- * floor. `.N()` promises a correct result (ARCHITECTURE.md, "What `.N()`
- * promises"), so such a function uses the exact value of an exact operand
+ * floor. Under `.N()`, such a function uses the exact value of an exact operand
+ * (ARCHITECTURE.md, "What `.N()` promises")
  * (`exactRoundingOperand` in `library/arithmetic.ts`, `exactPairAtNearTie`
  * in `library/relational-operator.ts`). `Remainder` jumps where `x/m` is
  * half an odd integer, and `Chop` where `|x|` is the tolerance.
@@ -14,10 +14,11 @@ import { isFunction, isSymbol } from './boxed-expression/type-guards.js';
  * The auto-compilation of a `Map` reads this set: a body that applies one
  * of these computes an element with an exact input by the interpreter
  * (`hasJumpFunction` in `library/map-auto-compile.ts`). The interpreter
- * itself does not: a user function records the written arguments behind
- * its parameters (`exactArgumentSources` in `function-utils.ts`), and the
- * handler of the jump re-reads one exactly when the float is near the jump
- * (`exactRealValueOf` in `boxed-expression/constraint-subject.ts`).
+ * itself does not: a parameter of a user function is bound to the exact
+ * value of its argument when this costs little (`exactBoundArguments` in
+ * `function-utils.ts`), and the handler of the jump reads it when the float is
+ * near the jump (`exactRealValueOf` in
+ * `boxed-expression/constraint-subject.ts`).
  *
  * `IsPrime` is in the set for a related reason. The interpreter computes it
  * on the exact integer, but its compiled code reads a double and throws a

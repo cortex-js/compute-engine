@@ -909,11 +909,10 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(
       n(['Divide', exp(-800), 'u'], exp(-790)) / Math.exp(-10)
     ).toBeCloseTo(1, 12);
-    expect(n(quotient, 0)).toBe(0);
+    // A 0 can be the float of another argument: there is no value.
+    expect(n(quotient, 0)).toBeNaN();
     // The parameter is a part of the divisor.
-    expect(
-      n(['Divide', exp(-800), ['Add', 'u', exp(-790)]], 0) / Math.exp(-10)
-    ).toBeCloseTo(1, 12);
+    expect(n(['Divide', exp(-800), ['Add', 'u', exp(-790)]], 0)).toBeNaN();
     expect(
       n(['Divide', 'u', ['Add', 'v', exp(-790)]], exp(-790), exp(-790))
     ).toBeCloseTo(0.5, 12);
