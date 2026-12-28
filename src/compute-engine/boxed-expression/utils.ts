@@ -2495,6 +2495,31 @@ export function inlineLambdaApplications(
 }
 
 /**
+ * The integrand `expr` of a definite integral over `variables`, with each call
+ * of a user function at one of these variables replaced by the body of the
+ * function. The check for a pole reads the divisors of the integrand, and a call
+ * hides those of the body: with `g(t) = 1/t^2`, the integral of `g(x)` over
+ * `[-1, 1]` is the one of `1/x^2`, `+oo`. A call that cannot be written in place
+ * (a recursive function) is kept.
+ */
+export function inlineCallsAtVariables(
+  expr: Expression,
+  variables: readonly string[]
+): Expression {
+  const avoid = new Set(variables);
+  return inlineLambdaApplications(expr, {
+    n: MAX_LAMBDA_INLINE,
+    avoid,
+    only: (call) =>
+      isFunction(call) &&
+      (appliedLiteral(call) ?? userFunctionLiteral(call)) !== undefined &&
+      call.ops.some((arg) =>
+        [...freeSymbolNames(arg)].some((name) => avoid.has(name))
+      ),
+  });
+}
+
+/**
  * The binder `expr` with each name that it binds and that the body of a
  * function called below it reads renamed to a fresh name
  * (`renameCapturingBinder()`, `function-utils.ts`), or `expr` when it binds

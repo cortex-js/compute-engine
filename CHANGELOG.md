@@ -230,6 +230,14 @@
 
 ### Resolved Issues
 
+- **A definite integral that calls a function checks the body of the function for
+  a pole.** With `g(t) = 1/t^2`, `Integrate(g(x), Limits(x, -1, 1))` was `-2`. It
+  is now `+oo`, as when `1/x^2` is written in the integral. `N()`, `NIntegrate`
+  and compiled code give the same answer. The check also reads a name in the
+  body from where the function is defined: with `a = 7` and
+  `g(x) = 1/(x - a)^2`, a function with a parameter `a` that integrates `g(x)`
+  no longer uses that parameter to find the pole (CE-4827).
+
 - **`N()` of `factorInteger` and `isSquareFree` with a fraction** gives the value.
   `N(factorInteger(12/35))` was a type error. The same applies to a function whose
   declared type has a `rational` parameter, such as `f: (rational) -> number`, and
