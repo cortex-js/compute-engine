@@ -8,6 +8,7 @@ import type {
   BoxedOperatorDefinition,
   BoxedValueDefinition,
   Expression,
+  FunctionInterface,
   OperandRole,
   Scope,
 } from '../global-types.js';
@@ -909,6 +910,19 @@ export function declaredBinders(
     };
   }
 
+  // The variables of a set-builder are in scope in both operands, except in the
+  // domains (`outsidePartsAt()`).
+  const names = setBuilderVariables(expr)?.names;
+  if (names?.length) {
+    const at = new Map(names.map((name) => [name, 0]));
+    return {
+      visibleFrom: at,
+      boundAt: at,
+      firstClause: Number.POSITIVE_INFINITY,
+      clauseLocal: new Set(names),
+    };
+  }
+
   const sites = bindingSiteSelectorOf(expr);
   if (sites === undefined) return undefined;
 
@@ -1167,8 +1181,8 @@ export function binderBoundAt(
 /**
  * The names that the set-builder `expr` binds (`names`), and the paths of
  * the domains of their memberships (`domains`), or `undefined` when `expr`
- * is not a set-builder. A set-builder is a `Set` of two operands, a body and
- * a specification. The names are bound in both operands, except in the
+ * is not a set-builder. A set-builder is a `Set` of the library, of two
+ * operands, a body and a specification. The names are bound in both operands, except in the
  * domains: the evaluator reads the domain `S` of `Element(v, S)` in the
  * enclosing scope, before it gives `v` the values of `S`, so in
  * `{x² | x ∈ 1..x}` the `x` of the upper bound `x` is free. A path is
@@ -1198,9 +1212,31 @@ export function setBuilderVariables(
   expr: Expression
 ): { names: string[]; domains: number[][] } | undefined {
   if (!isFunction(expr, 'Set') || expr.nops !== 2) return undefined;
-  const [body, spec] = expr.ops;
-  const name = (x: Expression | undefined): string | undefined =>
-    isSymbol(x) && x.symbol !== 'Nothing' ? x.symbol : undefined;
+  return isLibraryOperator(expr)
+    ? setBuilderParts(expr.op1, expr.op2)
+    : undefined;
+}
+
+/** Whether `x` is written parentheses around an expression. The canonical form
+ * keeps other delimiters, such as those of `[x]`. */
+export function isWrittenParentheses(
+  x: Expression | undefined
+): x is Expression & FunctionInterface {
+  if (!isFunction(x, 'Delimiter') || x.nops === 0) return false;
+  const delimiters = x.ops[1];
+  return !isString(delimiters) || /^(\(.*\))?$/.test(delimiters.string);
+}
+
+/** `setBuilderVariables()` for the operands `body` and `spec` of a `Set` of the
+ * library. */
+export function setBuilderParts(
+  body: Expression,
+  spec: Expression
+): { names: string[]; domains: number[][] } | undefined {
+  const name = (x: Expression | undefined): string | undefined => {
+    if (isWrittenParentheses(x)) return name(x.op1);
+    return isSymbol(x) && x.symbol !== 'Nothing' ? x.symbol : undefined;
+  };
   if (isFunction(spec, 'Element')) {
     const v = name(spec.op1);
     return v !== undefined && body.has(v)
@@ -1226,6 +1262,7 @@ export function setBuilderVariables(
       domains.push([...path, 1]);
     } else if (isFunction(c, 'And'))
       c.ops.forEach((op, k) => memberships(op, [...path, k]));
+    else if (isWrittenParentheses(c)) memberships(c.op1, [...path, 0]);
   };
   memberships(spec.op1, [1, 0]);
   return { names, domains };
@@ -2092,7 +2129,7 @@ const ELEMENT_COLLECTION = (j: number): boolean => j === 1;
  *
  * The canonical form binds such an operand to the enclosing symbol
  * (`withOwnBoundsUnbound()`, `box.ts`), and every walk that tracks the names
- * a binder shadows must read the same scope (`clauseOperandShadow()`).
+ * a binder shadows must read the same scope (`outsidePartsAt()`).
  */
 export function ownIndexClause(
   binder: string,
@@ -2232,73 +2269,105 @@ export function flatBoundIndexAt(
   return undefined;
 }
 
-/**
- * The names shadowed in operand `j` of the clause `own`, when `inner` is the
- * set shadowed in the whole clause and `outer` the set shadowed outside the
- * binder: `inner` without the names of the clause for an operand outside
- * their scope, except a name that the walk already had as shadowed by an
- * enclosing binder when it entered the binder.
- */
-export function clauseOperandShadow(
-  outer: ReadonlySet<string> | undefined,
-  inner: ReadonlySet<string> | undefined,
-  own: OwnIndexClause,
-  j: number
-): ReadonlySet<string> | undefined {
-  if (!own.outside(j) || inner === undefined) return inner;
-  let result: Set<string> | undefined;
-  for (const name of own.names) {
-    if (!inner.has(name) || outer?.has(name)) continue;
-    result ??= new Set(inner);
-    result.delete(name);
-  }
-  return result ?? inner;
-}
+/** The parts of an operand of a binder that are outside the scope of some of its
+ * variables. */
+export type OutsideParts = {
+  /** The variables that the parts do not see. */
+  readonly names: readonly string[];
+  /** The path of each part, relative to the operand. */
+  readonly paths: readonly (readonly number[])[];
+};
 
 /**
- * `clause` with each operand `j` replaced by `f(operand, shadowed)`, where
- * `shadowed` is the set of `clauseOperandShadow()`. The clause itself when
- * no operand changed, else a clause of the same form, or a raw clause when
- * `raw` is `true` (a `subs()` that asks for a raw result).
+ * The parts of operand `i` of `expr` that read the scope around `expr`: the
+ * bounds of a clause (`ownIndexClauseAt()`, with the clause ordering `binders`)
+ * and the domains of a set-builder (`setBuilderVariables()`). `undefined` when
+ * there is none.
  */
-export function mapOwnIndexClause(
-  clause: Expression,
-  own: OwnIndexClause,
+export function outsidePartsAt(
+  expr: Expression,
+  i: number,
+  binders: DeclaredBinders | undefined
+): OutsideParts | undefined {
+  if (!isFunction(expr)) return undefined;
+  const own = ownIndexClauseAt(expr, i, binders);
+  const clause = expr.ops[i];
+  if (own !== undefined && isFunction(clause))
+    return {
+      names: own.names,
+      paths: clause.ops.flatMap((_, j) => (own.outside(j) ? [[j]] : [])),
+    };
+  const builder = setBuilderVariables(expr);
+  const paths = builder?.domains
+    .filter((path) => path[0] === i)
+    .map((path) => path.slice(1));
+  return paths?.length ? { names: builder!.names, paths } : undefined;
+}
+
+/** The names shadowed in an outside part, when `inner` is shadowed in the rest of
+ * the operand and `outer` around the binder: `inner` without `names`, except a
+ * name that an enclosing binder shadows. */
+export function outsideShadow(
+  outer: ReadonlySet<string> | undefined,
+  inner: ReadonlySet<string> | undefined,
+  names: readonly string[]
+): ReadonlySet<string> | undefined {
+  if (!names.some((name) => inner?.has(name) && !outer?.has(name)))
+    return inner;
+  return new Set(
+    [...inner!].filter((name) => outer?.has(name) || !names.includes(name))
+  );
+}
+
+/** The parts of an operand below the operand `j` of a node on their paths. */
+export const partsBelow = (paths: OutsideParts['paths'], j: number) =>
+  paths.filter((path) => path[0] === j).map((path) => path.slice(1));
+
+/**
+ * `op`, an operand of a binder, with each part replaced by `f(part, shadowed)`,
+ * where `shadowed` are the names shadowed in the part (`outsideShadow()`). `op`
+ * itself when nothing changed, else a node of the same form, or a raw one when
+ * `raw` is `true`. A canonical node is not canonicalized again, because that
+ * would be outside the scope of the binder.
+ */
+export function mapOperandParts(
+  op: Expression,
+  parts: OutsideParts,
   outer: ReadonlySet<string> | undefined,
   inner: ReadonlySet<string> | undefined,
   f: (op: Expression, shadowed: ReadonlySet<string> | undefined) => Expression,
   raw = false
 ): Expression {
-  if (!isFunction(clause)) return clause;
-  const ops = clause.ops;
-  const next = ops.map((op, j) =>
-    f(op, clauseOperandShadow(outer, inner, own, j))
-  );
-  if (next.every((op, j) => op === ops[j])) return clause;
-  const ce = clause.engine;
-  if (raw) return ce.function(clause.operator, next, { form: 'raw' });
-  return clause.isCanonical
-    ? ce._fn(clause.operator, next)
-    : ce.function(clause.operator, next, {
-        form: clause.isStructural ? 'structural' : 'raw',
-      });
+  const outside = outsideShadow(outer, inner, parts.names);
+  const map = (x: Expression, paths: OutsideParts['paths']): Expression => {
+    if (paths.some((path) => path.length === 0)) return f(x, outside);
+    if (paths.length === 0 || !isFunction(x)) return f(x, inner);
+    const next = x.ops.map((o, j) => map(o, partsBelow(paths, j)));
+    if (next.every((o, j) => o === x.ops[j])) return x;
+    if (!raw && x.isCanonical) return x.engine._fn(x.operator, next);
+    return x.engine.function(x.operator, next, {
+      form: !raw && x.isStructural ? 'structural' : 'raw',
+    });
+  };
+  return map(op, parts.paths);
 }
 
-/**
- * Whether `f(operand, shadowed)` holds for some operand of `clause`, where
- * `shadowed` is the set of `clauseOperandShadow()`.
- */
-export function someOwnIndexClause(
-  clause: Expression,
-  own: OwnIndexClause,
+/** Whether `f(part, shadowed)` holds for some part of `op`, as
+ * `mapOperandParts()` visits them. */
+export function someOperandPart(
+  op: Expression,
+  parts: OutsideParts,
   outer: ReadonlySet<string> | undefined,
   inner: ReadonlySet<string> | undefined,
   f: (op: Expression, shadowed: ReadonlySet<string> | undefined) => boolean
 ): boolean {
-  if (!isFunction(clause)) return false;
-  return clause.ops.some((op, j) =>
-    f(op, clauseOperandShadow(outer, inner, own, j))
-  );
+  const outside = outsideShadow(outer, inner, parts.names);
+  const some = (x: Expression, paths: OutsideParts['paths']): boolean => {
+    if (paths.some((path) => path.length === 0)) return f(x, outside);
+    if (paths.length === 0 || !isFunction(x)) return f(x, inner);
+    return x.ops.some((o, j) => some(o, partsBelow(paths, j)));
+  };
+  return some(op, parts.paths);
 }
 
 /**

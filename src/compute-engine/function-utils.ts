@@ -87,7 +87,6 @@ import {
   rebindToBindings,
   isBinderVariable,
   readsActivation,
-  librarySetBuilder,
   rewriteOperandWithOwnScope,
   rewriteWithBinders,
   shadowedInOperand,
@@ -111,15 +110,15 @@ import {
   binderBoundAt,
   declaredBinders,
   flatBoundIndexAt,
-  mapOwnIndexClause,
+  mapOperandParts,
+  outsidePartsAt,
   matchCaseCaptureNames,
-  ownIndexClause,
-  ownIndexClauseAt,
-  type OwnIndexClause,
+  type OutsideParts,
+  partsBelow,
   pointVariableNames,
   resultVariableNames,
   setBuilderVariables,
-  someOwnIndexClause,
+  someOperandPart,
 } from './boxed-expression/binding-sites.js';
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
 import { exactSizeWithin } from './boxed-expression/exact-size.js';
@@ -5433,7 +5432,8 @@ export function snapshotRunVariables(
   if (
     (!isSymbol(value) && !isFunction(value) && !isDictionary(value)) ||
     isConstructedQuotation(value) ||
-    (value.isLazyCollection && !(value === code && librarySetBuilder(value))) ||
+    (value.isLazyCollection &&
+      !(value === code && setBuilderVariables(value))) ||
     (isFunction(value) && value._numericStore !== undefined)
   )
     return value;
@@ -6150,7 +6150,6 @@ export function snapshotRunVariables(
           : names;
     const shadowedIn = (i: number) =>
       shadowedInOperand(e, i, binds, binders, shadowed);
-    const builder = librarySetBuilder(e);
     const ops = e.ops;
     // Explicitly held code can still run later. An ordered operand sees
     // writes in earlier operands, a loop can see a previous iteration,
@@ -6337,7 +6336,7 @@ export function snapshotRunVariables(
           e,
           i,
           op,
-          { binders, builder, ruleWildcards: true },
+          { binders, ruleWildcards: true },
           keep(shadowed, written),
           inner,
           (o, s) => walk(o, s)
@@ -9626,24 +9625,19 @@ function parameterWrites(
             result |= write && i === 0 ? targetReads(op) : walk(op);
             return;
           }
-          const clause = ownIndexClauseAt(e, i, binders);
-          if (
-            clause === undefined ||
-            !clause.names.includes(name) ||
-            !isFunction(op)
-          ) {
-            const bound =
-              own === 'held'
-                ? binderBoundAt(binders, name, i)
-                : boundVariableNamesInOperand(e, i, binders).includes(name);
-            if (!bound) result |= walk(op);
-            return;
-          }
-          // The operands of the clause that are outside the scope of its
-          // index (its bounds, its collection) read the enclosing binding.
-          op.ops.forEach((o, j) => {
-            if (clause.outside(j)) result |= walk(o);
-          });
+          const bound =
+            own === 'held'
+              ? binders === undefined || binderBoundAt(binders, name, i)
+              : boundVariableNamesInOperand(e, i, binders).includes(name);
+          const parts = bound ? outsidePartsAt(e, i, binders) : undefined;
+          if (!bound) result |= walk(op);
+          // The parts of the operand that are outside the scope of the index
+          // (its bounds, its collection) read the enclosing binding.
+          else if (parts !== undefined)
+            someOperandPart(op, parts, undefined, new Set([name]), (o, s) => {
+              if (!s?.has(name)) result |= walk(o);
+              return false;
+            });
         });
       }
       // A function value, or a lazy collection with its callback, keeps the
@@ -12399,7 +12393,7 @@ export function namesReadIn(
  * occurrences are replaced by symbols bound to the new scope, so every other
  * symbol keeps its binding. In the bounds of a `Limits` clause and in the
  * collection of an `Element` clause, the index of the clause is not in
- * scope (`ownIndexClause()`, `binding-sites.ts`), so an occurrence there
+ * scope (`outsidePartsAt()`, `binding-sites.ts`), so an occurrence there
  * with no binding keeps its name.
  *
  * A `Function` literal that is not canonical has no body scope: its names
@@ -12771,7 +12765,6 @@ function renameBoundVariables(
       return literal;
     }
     const binders = declaredBinders(holder, 'post');
-    const builder = librarySetBuilder(holder);
     return ce.function(
       holder.operator,
       holder.ops.map((op, i) => {
@@ -12784,7 +12777,7 @@ function renameBoundVariables(
             holder,
             i,
             op,
-            { binders, builder },
+            { binders },
             undefined,
             new Set(here),
             (o, s) => reroot(rename(o, (name) => s?.has(name) === true))
@@ -12831,7 +12824,7 @@ function heldBoundNames(node: Expression): readonly string[] {
   if (!isFunction(node)) return [];
   if (node.operator === 'Block') return [...heldBlockTargets(node, 'Declare')];
   const binders = declaredBinders(node, 'pre');
-  if (binders === undefined) return librarySetBuilder(node)?.names ?? [];
+  if (binders === undefined) return [];
   const free = pointVariableNames(node);
   return [...binders.visibleFrom.keys()].filter(
     (name) => free?.has(name) !== true
@@ -12968,27 +12961,16 @@ function renameHeldBinder(
     );
   const isBlock = node.operator === 'Block';
   const binders = isBlock ? undefined : declaredBinders(node, 'pre');
-  const builder = librarySetBuilder(node);
   const ops = node.ops.map((op, i) => {
-    if (builder !== undefined)
-      return rewriteOperandWithOwnScope(
-        node,
-        i,
-        op,
-        { binders, builder },
-        undefined,
-        undefined,
-        rename
-      )!;
     const here = new Set(
       [...fresh.keys()].filter(
         (name) => isBlock || binderBoundAt(binders, name, i)
       )
     );
-    const own = ownIndexClauseAt(node, i, binders);
-    if (own !== undefined)
-      return mapOwnIndexClause(op, own, undefined, here, rename, true);
-    return rename(op, here);
+    const parts = outsidePartsAt(node, i, binders);
+    return parts === undefined
+      ? rename(op, here)
+      : mapOperandParts(op, parts, undefined, here, rename, true);
   });
   if (ops.every((op, i) => op === node.ops[i])) return node;
   return ce.function(node.operator, ops, {
@@ -13936,10 +13918,10 @@ function containsFreeSymbol(
           : shadowed;
       // The bounds of a `Limits` clause and the collection of an `Element`
       // clause are outside the scope of the clause's own index
-      // (`ownIndexClause()`, `binding-sites.ts`).
-      const own = ownIndexClauseAt(expr, i, binders);
-      if (own !== undefined)
-        return someOwnIndexClause(op, own, shadowed, inner, (o, s) =>
+      // (`outsidePartsAt()`, `binding-sites.ts`).
+      const parts = outsidePartsAt(expr, i, binders);
+      if (parts !== undefined)
+        return someOperandPart(op, parts, shadowed, inner, (o, s) =>
           containsFreeSymbol(o, s, memo)
         );
       return containsFreeSymbol(op, inner, memo);
@@ -15282,7 +15264,6 @@ function heldUnreadCallerLocal(
     const names = [
       ...(isBlock ? heldBoundNames(x) : []),
       ...(pointVariableNames(x) ?? []),
-      ...(setBuilderVariables(x)?.names ?? []),
       ...(root || isScope(x) ? heldStatementTargets(x) : []),
     ];
     // The variable of each `bound` operand: the operand itself, or the first
@@ -15309,21 +15290,15 @@ function heldUnreadCallerLocal(
     const inner = names.length === 0 ? hidden : new Set([...hidden, ...names]);
     // The indexes of the clauses of a binder, each hidden in the operands
     // where it is in scope (`binderBoundAt()`), but not in a bound of its
-    // own clause (`ownIndexClauseAt()`, `flatBoundIndexAt()`), which reads
+    // own clause (`outsidePartsAt()`, `flatBoundIndexAt()`), which reads
     // the enclosing scope: in `Sum(k, Limits(k, 1, k))`, the upper bound is
     // the enclosing `k`.
     const binders = isBlock ? undefined : declaredBinders(x, 'pre');
     const indexes = isBlock ? [] : heldBoundNames(x);
-    const hiddenAt = (
-      i: number,
-      outside: readonly string[] = []
-    ): ReadonlySet<string> => {
+    const hiddenAt = (i: number): ReadonlySet<string> => {
       const flat = flatBoundIndexAt(x, i, binders);
       const here = indexes.filter(
-        (name) =>
-          binderBoundAt(binders, name, i) &&
-          name !== flat &&
-          !outside.includes(name)
+        (name) => binderBoundAt(binders, name, i) && name !== flat
       );
       return here.length === 0 ? inner : new Set([...inner, ...here]);
     };
@@ -15345,15 +15320,13 @@ function heldUnreadCallerLocal(
         // The key of an entry of a dictionary is not a read.
         name = find(y.op2, inner, false);
       } else {
-        const own = ownIndexClauseAt(x, i, binders);
-        if (own !== undefined && isFunction(y) && !y.isCanonical) {
-          for (let j = 0; j < y.nops && name === undefined; j++)
-            name = find(
-              y.ops[j],
-              hiddenAt(i, own.outside(j) ? own.names : []),
-              false
-            );
-        } else name = find(y, hiddenAt(i), false);
+        const parts = y.isCanonical ? undefined : outsidePartsAt(x, i, binders);
+        if (parts === undefined) name = find(y, hiddenAt(i), false);
+        else
+          someOperandPart(y, parts, inner, hiddenAt(i), (part, names) => {
+            name = find(part, names ?? inner, false);
+            return name !== undefined;
+          });
       }
       if (name !== undefined) return name;
     }
@@ -15569,8 +15542,8 @@ function isHoldFunctionDefinition(
  *
  * `hidden` holds the names that a scope around the place binds but that are
  * not in scope there (`boundVariableNamesInOperand()`: the index of a later
- * clause of a comprehension; `own`: the index of a clause in its own
- * bounds, `ownIndexClause()`). A held operand that mentions one of them
+ * clause of a comprehension; `own`: the parts of `e` that are outside the
+ * scope of a variable, `outsidePartsAt()`). A held operand that mentions one of them
  * stays as written, because the scope would bind it to that index. This is
  * the simple sound version: such an operand that reads a caller local is
  * the error `held-argument-reads-caller-local` where the call alone would
@@ -15582,7 +15555,7 @@ function bindHeldOperands(
   scope: Scope | undefined,
   hidden: ReadonlySet<string> = new Set(),
   memos: Map<string, BindHeldMemo> = new Map(),
-  own?: OwnIndexClause
+  own?: OutsideParts
 ): Expression {
   const key = shadowedKey(hidden);
   let memoOf = memos.get(key);
@@ -15629,10 +15602,11 @@ function bindHeldOperands(
   const names = e.localScope === undefined ? [] : boundVariableNames(e);
   const binders = names.length === 0 ? undefined : declaredBinders(e, 'post');
   // The names hidden at operand `i`: a name of `e` that is not in scope
-  // there, the index of the clause `e` in its own bounds (`own`), and the
+  // there, a variable that the operand does not see (`own`), and the
   // names hidden around `e` that `e` does not bind again in scope there.
   const hiddenAt = (i: number): ReadonlySet<string> => {
-    const outside = own?.outside(i) === true ? own.names : [];
+    const isOutside = own?.paths.some((p) => p.length === 1 && p[0] === i);
+    const outside = isOutside ? own!.names : [];
     if (names.length === 0 && outside.length === 0) return hidden;
     const visible =
       names.length === 0 ? [] : boundVariableNamesInOperand(e, i, binders);
@@ -15673,10 +15647,10 @@ function bindHeldOperands(
   let ops: Expression[] | undefined;
   e.ops.forEach((op, i) => {
     const at = hiddenAt(i);
-    const clause =
-      binders !== undefined && isFunction(op)
-        ? ownIndexClause(e.operator, op, i, binders.boundAt)
-        : undefined;
+    const below = own && partsBelow(own.paths, i).filter((p) => p.length > 0);
+    const parts = below?.length
+      ? { names: own!.names, paths: below }
+      : outsidePartsAt(e, i, binders);
     // An escape computes its argument in the caller's scope. Bind that
     // argument now, leaving both the escape and its surrounding syntax intact.
     const bindRequest = (
@@ -15713,7 +15687,7 @@ function bindHeldOperands(
       quoted ??
       (hold && roles?.[i] !== 'bound' && !op.isCanonical
         ? bind(op, at)
-        : bindHeldOperands(ce, op, inner, at, memos, clause));
+        : bindHeldOperands(ce, op, inner, at, memos, parts));
     if (next !== op && ops === undefined) ops = e.ops.slice(0, i);
     ops?.push(next);
   });

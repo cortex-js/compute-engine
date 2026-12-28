@@ -1179,7 +1179,7 @@ by the rule below.
 
 A set-builder (`Set(i^2, Element(i, S))`, `Set(i^2, Condition(…))`) is not a
 binder with these roles: `setBuilderVariables()` (`binding-sites.ts`) finds its
-variables. The canonical node has a scope that declares them
+variables, and `declaredBinders()` gives them as it gives the index of a `Sum`. The canonical node has a scope that declares them
 (`scopedSetBuilder()`, `library/collections.ts`), so a variable is renamed when a
 value would be captured: with `g(p) = Set(p * k, Element(k, Integers))`, `g(k)`
 is `Set(k * k_1, Element(k_1, Integers))`. The domain of a membership is read
@@ -1187,11 +1187,16 @@ outside that scope. A `Condition` is held as written, so its names are found by
 their spelling. In the first operand of `Solve`, a set of an equation and a
 domain (`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing.
 
-The walks that replace the parameters and the locals of a call by their values
-at its end read the variables of a set-builder in one function,
-`rewriteOperandWithOwnScope()` (`binders.ts`), with the other operands that are
-partly outside the scope of their node: the bounds of a clause, the replacement
-of a `Rule`, and a stage of a `Pipe`. The names that shadow a whole operand are
+Some parts of an operand of a binder are outside the scope of its variables: the
+bounds of a clause (the last `k` of `Sum(k, Limits(k, 1, k))`) and the domain of a
+set-builder. `outsidePartsAt()` (`binding-sites.ts`) gives them. A walk that
+tracks the names that a binder shadows visits the operand with
+`mapOperandParts()` or `someOperandPart()`, and does not apply the rule itself:
+the free variables, `subs()`, `isSame()`, `simplify()`, the renames and the check
+of a read before a declaration do so. The walks that replace the parameters and
+the locals of a call by their values at its end use it through
+`rewriteOperandWithOwnScope()` (`binders.ts`), with the replacement of a `Rule`
+and a stage of a `Pipe`. The names that shadow a whole operand are
 in `shadowedInOperand()`. An evaluated set-builder that stays symbolic already
 holds the values that the variables of the running calls and blocks have at its
 evaluation (`setBuilderOverRunValues()`, `library/collections.ts`).

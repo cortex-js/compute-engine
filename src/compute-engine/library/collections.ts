@@ -42,7 +42,10 @@ import {
   rebindToBindings,
   replacedProgramConstant,
 } from '../boxed-expression/binders.js';
-import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
+import {
+  isWrittenParentheses,
+  setBuilderParts,
+} from '../boxed-expression/binding-sites.js';
 import { isReplacedByValue } from '../boxed-expression/constant-unknown.js';
 import {
   isLibraryOperator,
@@ -7879,20 +7882,29 @@ function isSetComprehensionShape(
   return mentionsParameter(ops[0], new Map([[variable.name, 0]]));
 }
 
+/** The conditions that `x` joins, without the parentheses around them:
+ * `a \land b \land c` is written as `And(a, And(b, c))`. */
+function conjunctionParts(x: Expression): readonly Expression[] {
+  const inner = withoutWrittenParentheses(x);
+  return isFunction(inner, 'And')
+    ? inner.ops.flatMap(conjunctionParts)
+    : [inner];
+}
+
 /**
- * The body, bound variable and domain of a set-builder, read WITHOUT
- * canonicalizing anything — the shape {@link parseSetComprehension} extracts,
- * minus the canonicalization it performs so that the extracted pieces can be
- * enumerated. A type read must not canonicalize, and the sub-expressions of a
- * canonical `Set` node are canonical already, so nothing is lost here.
+ * The parts of a set-builder, read WITHOUT canonicalizing anything: a type read
+ * must not canonicalize. `null` for the operands of a literal set. The shapes
+ * are listed at {@link parseSetComprehension}, which makes the parts canonical.
  *
  * `variable` or `domain` is `undefined` for a comprehension whose domain the
  * shape does not name (`{x | x > 0}`); the element type is then undecided.
+ * `conditions` are the parts of the filter.
  */
 function setComprehensionShape(ops: ReadonlyArray<Expression>): {
   body: Expression;
   variable: string | undefined;
   domain: Expression | undefined;
+  conditions: readonly Expression[];
 } | null {
   if (ops.length !== 2) return null;
   const [body, spec] = ops;
@@ -7900,63 +7912,71 @@ function setComprehensionShape(ops: ReadonlyArray<Expression>): {
   // Form A: ["Set", body, ["Element", v, domain, cond?]]
   if (isFunction(spec, 'Element') && spec.nops >= 2) {
     if (!isSymbol(spec.op1)) return null;
-    const v = spec.op1.symbol;
-    // The bound variable must occur in the body, else this is a literal set.
-    if (!body.has(v)) return null;
-    return { body, variable: v, domain: spec.op2 };
+    const variable = spec.op1.symbol;
+    // The bound variable must occur in the body, else this is a literal set
+    if (!body.has(variable)) return null;
+    const conditions =
+      spec.nops >= 3 && sym(spec.op3) !== 'Nothing' ? [spec.op3] : [];
+    return { body, variable, domain: spec.op2, conditions };
   }
 
-  if (isFunction(spec, 'Condition') && spec.nops >= 1) {
-    const pred = spec.op1;
+  if (!isFunction(spec, 'Condition') || spec.nops < 1) return null;
+  const pred = spec.op1;
 
-    // Form B: ["Set", ["Element", v, domain], ["Condition", pred]]
-    if (isFunction(body, 'Element') && body.nops === 2 && isSymbol(body.op1))
-      return {
-        body: body.op1,
-        variable: body.op1.symbol,
-        domain: body.op2,
-      };
+  // Form B: ["Set", ["Element", v, domain], ["Condition", pred]]
+  // e.g. `\{k \in S \mid pred\}`: the body is the bound variable itself
+  if (isFunction(body, 'Element') && body.nops === 2 && isSymbol(body.op1))
+    return {
+      body: body.op1,
+      variable: body.op1.symbol,
+      domain: body.op2,
+      conditions: [pred],
+    };
 
-    // Form C: ["Set", body, ["Condition", ["Element", v, domain]]]
-    if (isFunction(pred, 'Element') && pred.nops === 2 && isSymbol(pred.op1)) {
-      const v = pred.op1.symbol;
-      if (body.has(v)) return { body, variable: v, domain: pred.op2 };
-    }
-
-    // Form C': the predicate is a conjunction including exactly one
-    // membership over a variable of the body.
-    if (isFunction(pred, 'And')) {
-      const memberships = pred.ops.filter(
-        (x) =>
-          isFunction(x, 'Element') &&
-          x.nops === 2 &&
-          isSymbol(x.op1) &&
-          body.has(x.op1.symbol)
-      );
-      const membership = memberships.length === 1 ? memberships[0] : undefined;
-      if (
-        membership &&
-        isFunction(membership, 'Element') &&
-        isSymbol(membership.op1)
-      )
-        return {
-          body,
-          variable: membership.op1.symbol,
-          domain: membership.op2,
-        };
-    }
-
-    // An unrecognized `Condition` form is still a comprehension (a
-    // `Condition` is not a value), but over a domain this shape does not
-    // name.
+  // Form C: the predicate is a membership over a variable of the body, or a
+  // conjunction that includes one. The other memberships of the variable are
+  // filters. With memberships of two variables, the domain is unknown, and also
+  // when a filter `k ∈ 2..k` has the name of the variable in its domain: that
+  // `k` is not the variable, and the filter would read it as the variable.
+  // e.g. ["Set", body, ["Condition", ["And", ["Element", v, domain], cond]]]
+  const parts = conjunctionParts(pred);
+  const memberOf = (x: Expression): string | undefined =>
+    isFunction(x, 'Element') &&
+    x.nops === 2 &&
+    isSymbol(x.op1) &&
+    body.has(x.op1.symbol)
+      ? x.op1.symbol
+      : undefined;
+  const membership = parts.find((x) => memberOf(x) !== undefined);
+  const variable = membership && memberOf(membership);
+  if (
+    variable !== undefined &&
+    isFunction(membership) &&
+    parts.every(
+      (x) =>
+        x === membership ||
+        memberOf(x) === undefined ||
+        (memberOf(x) === variable &&
+          isFunction(x) &&
+          !x.op2.has(variable))
+    )
+  )
     return {
       body,
-      variable: isSymbol(body) ? body.symbol : undefined,
-      domain: undefined,
+      variable,
+      domain: membership.op2,
+      conditions: parts.filter((x) => x !== membership),
     };
-  }
 
-  return null;
+  // Unrecognized `Condition` form: still a comprehension (a `Condition` is
+  // not a value), but over an unknown domain — never enumerable, e.g.
+  // `{x | x > 0}`. This keeps it symbolic instead of a 2-element literal.
+  return {
+    body,
+    variable: isSymbol(body) ? body.symbol : undefined,
+    domain: undefined,
+    conditions: [pred],
+  };
 }
 
 /** The type with every INFINITY arm removed — `never` when the type is
@@ -29805,18 +29825,18 @@ function spliceWrittenSequences(ops: ReadonlyArray<Expression>): Expression[] {
   );
 }
 
-/** `x`, not canonical, without the parentheses around a symbol, a membership
- * or a `Condition`, and around the variable of a membership. Any other
+/** `x`, not canonical, without the parentheses around a symbol, a membership,
+ * a conjunction or a `Condition`, and around the variable of a membership. Any other
  * expression is returned as it is. */
 function withoutWrittenParentheses(x: Expression): Expression {
   let inner = x;
-  while (isFunction(inner, 'Delimiter') && inner.nops > 0) {
-    // The canonical form keeps other delimiters, such as those of `[x]`.
-    const delimiters = inner.ops[1];
-    if (isString(delimiters) && !/^(\(.*\))?$/.test(delimiters.string)) break;
-    inner = inner.op1;
-  }
-  if (isSymbol(inner) || isFunction(inner, 'Condition')) return inner;
+  while (isWrittenParentheses(inner)) inner = inner.op1;
+  if (
+    isSymbol(inner) ||
+    isFunction(inner, 'Condition') ||
+    isFunction(inner, 'And')
+  )
+    return inner;
   if (!isFunction(inner, 'Element')) return x;
   const [variable, ...rest] = inner.ops;
   if (!isFunction(variable, 'Delimiter')) return inner;
@@ -29863,9 +29883,7 @@ function scopedSetBuilder(
   )
     return undefined;
 
-  const builder = setBuilderVariables(
-    ce.function('Set', [body, spec], { form: 'raw' })
-  );
+  const builder = setBuilderParts(body, spec);
   const names = builder?.names;
   if (builder === undefined || names === undefined || names.length === 0)
     return undefined;
@@ -29919,13 +29937,22 @@ function scopedSetBuilder(
   const bindHeld = (x: Expression, domains: number[][]): Expression => {
     if (isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')) {
       const ops = x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)));
-      // A `Condition` checks the number of its operands.
-      return x.operator === 'Condition'
-        ? ce.function('Condition', ops)
-        : ce._fn('And', ops);
+      // A `Condition` checks the number of its operands. A conjunction of
+      // operands as written is not canonical, or a walk that rebuilds it would
+      // bind them to the names around the set.
+      if (x.operator === 'Condition') return ce.function('Condition', ops);
+      return isConstantName
+        ? ce._fn('And', ops)
+        : ce.function('And', ops, { form: 'raw' });
     }
     if (isConstantName) return bind(x, domains);
     if (!isFunction(x) || domains.length === 0) return x;
+    if (x.operator === 'Delimiter')
+      return ce.function(
+        'Delimiter',
+        x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i))),
+        { form: 'raw' }
+      );
     return ce.function(
       x.operator,
       x.ops.map((op, i) =>
@@ -30037,98 +30064,23 @@ function setComprehensionValue(
 function parseSetComprehension(
   ops: ReadonlyArray<Expression>
 ): SetComprehension | null {
-  if (ops.length !== 2) return null;
-  const [body, spec] = ops;
+  const shape = setComprehensionShape(ops);
+  if (shape === null) return null;
+  const { body, variable, domain, conditions } = shape;
+  if (domain === undefined)
+    return { body, variable, domain, condition: conditions[0] };
 
   // The `Condition` operator holds its operands, so the domain/condition
   // extracted from inside it may be non-canonical (unbound). Canonicalize
   // the extracted pieces so they can be enumerated and evaluated.
   const canon = (x: Expression) => (x.isCanonical ? x : x.canonical);
-
-  // Form A: ["Set", body, ["Element", v, domain, cond?]]
-  if (isFunction(spec, 'Element') && spec.nops >= 2) {
-    if (!isSymbol(spec.op1)) return null;
-    const v = spec.op1.symbol;
-    // The bound variable must occur in the body, else this is a literal set
-    if (!body.has(v)) return null;
-    const cond =
-      spec.nops >= 3 && sym(spec.op3) !== 'Nothing' ? spec.op3 : undefined;
-    return { body, variable: v, domain: spec.op2, condition: cond };
-  }
-
-  if (isFunction(spec, 'Condition') && spec.nops >= 1) {
-    const pred = spec.op1;
-
-    // Form B: ["Set", ["Element", v, domain], ["Condition", pred]]
-    // e.g. `\{k \in S \mid pred\}`: the body is the bound variable itself
-    if (isFunction(body, 'Element') && body.nops === 2 && isSymbol(body.op1)) {
-      return {
-        body: body.op1,
-        variable: body.op1.symbol,
-        domain: canon(body.op2),
-        condition: canon(pred),
-      };
-    }
-
-    // Form C: ["Set", body, ["Condition", ["Element", v, domain]]]
-    // e.g. `\{2k \mid k \in S\}`
-    if (isFunction(pred, 'Element') && pred.nops === 2 && isSymbol(pred.op1)) {
-      const v = pred.op1.symbol;
-      if (body.has(v))
-        return {
-          body,
-          variable: v,
-          domain: canon(pred.op2),
-          condition: undefined,
-        };
-    }
-
-    // Form C': the predicate is a conjunction including exactly one
-    // membership over a variable of the body,
-    // e.g. ["Set", body, ["Condition", ["And", ["Element", v, domain], cond]]]
-    if (isFunction(pred, 'And')) {
-      const memberships = pred.ops.filter(
-        (x) =>
-          isFunction(x, 'Element') &&
-          x.nops === 2 &&
-          isSymbol(x.op1) &&
-          body.has(x.op1.symbol)
-      );
-      const membership = memberships.length === 1 ? memberships[0] : undefined;
-      if (
-        membership &&
-        isFunction(membership, 'Element') &&
-        isSymbol(membership.op1)
-      ) {
-        const rest = pred.ops.filter((x) => x !== membership).map(canon);
-        const ce = body.engine;
-        const cond =
-          rest.length === 0
-            ? undefined
-            : rest.length === 1
-              ? rest[0]
-              : ce._fn('And', rest);
-        return {
-          body,
-          variable: membership.op1.symbol,
-          domain: canon(membership.op2),
-          condition: cond,
-        };
-      }
-    }
-
-    // Unrecognized `Condition` form: still a comprehension (a `Condition` is
-    // not a value), but over an unknown domain — never enumerable, e.g.
-    // `{x | x > 0}`. This keeps it symbolic instead of a 2-element literal.
-    return {
-      body,
-      variable: isSymbol(body) ? body.symbol : undefined,
-      domain: undefined,
-      condition: pred,
-    };
-  }
-
-  return null;
+  const filters = conditions.map(canon);
+  return {
+    body,
+    variable,
+    domain: canon(domain),
+    condition: filters.length > 1 ? body.engine._fn('And', filters) : filters[0],
+  };
 }
 
 /**

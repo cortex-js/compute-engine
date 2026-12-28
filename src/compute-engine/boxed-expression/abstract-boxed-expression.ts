@@ -85,10 +85,10 @@ import {
   flatBoundIndexAt,
   integralPointVariables,
   nodeAtPath,
-  ownIndexClauseAt,
+  outsidePartsAt,
+  someOperandPart,
   rawClauseOrdering,
   scopeForRebuild,
-  setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
 import { withHeldConstants } from './held-constants.js';
@@ -341,9 +341,10 @@ export const DISPLAY_MATERIALIZATION: readonly [number, number] = Object.freeze(
 
 /** Console output uses a prefix, independently of evaluation thresholds. */
 export const PRINT_LIMIT = 100;
-export const PRINT_MATERIALIZATION: readonly [number, number] = Object.freeze(
-  [PRINT_LIMIT, 0] as const
-);
+export const PRINT_MATERIALIZATION: readonly [number, number] = Object.freeze([
+  PRINT_LIMIT,
+  0,
+] as const);
 
 export function isDisplayMaterialization(option: unknown): boolean {
   return option === DISPLAY_MATERIALIZATION || option === PRINT_MATERIALIZATION;
@@ -367,7 +368,9 @@ export function textualForm(
     // not depend on what the name currently holds (Tycho item 100).
     if (expr.isLazyCollection && !isSymbol(expr)) {
       const materialized = expr.evaluate({
-        materialization: printing ? PRINT_MATERIALIZATION : DISPLAY_MATERIALIZATION,
+        materialization: printing
+          ? PRINT_MATERIALIZATION
+          : DISPLAY_MATERIALIZATION,
       });
       if (!materialized.isLazyCollection) expr = materialized;
     }
@@ -2574,8 +2577,7 @@ function collectReferences(
     !indefinite?.has(name) &&
     (sites === undefined ||
       (binderBoundAt(sites, name, i) && flatOwner?.[i] !== name));
-  const builder = setBuilderVariables(expr);
-  const localVars = new Set<string>(builder?.names);
+  const localVars = new Set<string>();
   const block = bindsStatementTargets(expr);
   if (block) addBlockLocals(expr.ops, expr.localScope, localVars, memo, mode);
   // A `Program` runs in the caller scope: its statements write names there,
@@ -2594,19 +2596,18 @@ function collectReferences(
     // clause are outside the scope of the clause's own index
     // (`ownIndexClause()`, `binding-sites.ts`): with `k` free, `∫₀ᵏ k dk`
     // reads the free `k` in its upper bound.
-    const own = ownIndexClauseAt(expr, i, sites);
-    if (own !== undefined && isFunction(op)) {
-      op.ops.forEach((child, j) => {
-        const childFree = new Set<string>();
-        const childRef = new Set<string>();
-        getReferences(child, childFree, childRef, memo, mode);
-        const bound = (s: string): boolean =>
-          (indexVars.has(s) &&
-            boundIn(s, i) &&
-            !(own.outside(j) && own.names.includes(s))) ||
-          localVars.has(s);
-        for (const s of childFree) if (!bound(s)) freeVars.add(s);
-        for (const s of childRef) if (!bound(s)) refFns.add(s);
+    const parts = outsidePartsAt(expr, i, sites);
+    if (parts !== undefined) {
+      const here = new Set(
+        [...indexVars].filter((s) => boundIn(s, i)).concat(...localVars)
+      );
+      someOperandPart(op, parts, undefined, here, (part, bound) => {
+        const partFree = new Set<string>();
+        const partRef = new Set<string>();
+        getReferences(part, partFree, partRef, memo, mode);
+        for (const s of partFree) if (!bound?.has(s)) freeVars.add(s);
+        for (const s of partRef) if (!bound?.has(s)) refFns.add(s);
+        return false;
       });
       continue;
     }
@@ -2623,7 +2624,8 @@ function collectReferences(
     // variable, which the literal lists as a parameter, stays free
     // (`integralPointVariables()`).
     if (
-      (indexVars.size > 0 || indefinite !== undefined) &&
+      ((indexVars.size > 0 && expr.operator !== 'Set') ||
+        indefinite !== undefined) &&
       isFunction(op) &&
       op.operator === 'Function' &&
       op.ops.length > 0
@@ -2666,15 +2668,6 @@ function collectReferences(
       for (const s of innerFree) if (!bound(s)) freeVars.add(s);
       for (const s of innerRef) if (!bound(s)) refFns.add(s);
     }
-  }
-
-  // The domain `S` of a membership `Element(v, S)` of a set-builder is read
-  // in the enclosing scope: the walk above left out its `v`, which this walk
-  // of the domain alone adds back. In `{x² | x ∈ 1..x}`, `x` is free.
-  for (const path of builder?.domains ?? []) {
-    const domain = nodeAtPath(ops, path);
-    if (domain !== undefined)
-      getReferences(domain, freeVars, refFns, memo, mode);
   }
 }
 

@@ -16,7 +16,20 @@
   of the squares, `Set(k * k, Element(k, Integers))`. The variable of the set is
   now renamed, as the index of a sum is: `Set(k * k_1, Element(k_1, Integers))`.
   An interval in a set-builder that gets a bound that is not a number reports the
-  type error (CE-5476).
+  type error (CE-5476). A set whose domain reads a variable that the block
+  declares later, `{ Set(k, Element(k, 1..k)); let k = 3; k }`, is a
+  `read-before-declaration` error, as it is with a sum. In the formula of `D`,
+  `limit` or `Integrate`, a parameter with the name of the variable of a set no
+  longer replaces that variable: with
+  `function g(k) { limit(x => x + length(Set(k, Element(k, 1..k))), 1) }`, `g(3)`
+  was 3 and is now 4.
+
+- **A set-builder finds its domain in a nested conjunction.** The membership can
+  be anywhere in the condition, also in parentheses:
+  `Set(k, Condition(k in 1..9 && 1 < k && k < 4))` and
+  `\{k \mid 1<k \land k\in\{1,2,3,4,5\} \land k<4\}` are now `Set(2, 3)`. They
+  stayed unevaluated, because the conjunction of three conditions is written as
+  two nested ones.
 
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and

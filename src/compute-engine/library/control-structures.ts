@@ -104,12 +104,12 @@ import {
 } from '../boxed-expression/type-test-narrowing.js';
 import {
   binderBoundAt,
-  clauseOperandShadow,
+  outsidePartsAt,
+  someOperandPart,
   declaredBinders,
   type DeclaredBinders,
   flatBoundIndexAt,
   OWN_INDEX_OUTSIDE_BINDERS,
-  ownIndexClauseAt,
   rangeElementIndexType,
 } from '../boxed-expression/binding-sites.js';
 import {
@@ -7229,18 +7229,14 @@ export function useBeforeDeclarationCheck(
       clauses === undefined ? undefined : flatBoundIndexAt(e, j, clauses);
     if (flat !== undefined && scope.has(flat) && !outer.has(flat))
       return findUse(op, limit, new Set([...scope].filter((n) => n !== flat)));
-    const own =
-      clauses === undefined ? undefined : ownIndexClauseAt(e, j, clauses);
-    if (own === undefined || !isFunction(op)) return findUse(op, limit, scope);
-    for (const [k, part] of op.ops.entries()) {
-      const found = findUse(
-        part,
-        limit,
-        clauseOperandShadow(outer, scope, own, k) ?? scope
-      );
-      if (found !== undefined) return found;
-    }
-    return undefined;
+    const parts = outsidePartsAt(e, j, clauses);
+    if (parts === undefined) return findUse(op, limit, scope);
+    let found: ReturnType<typeof findUse>;
+    someOperandPart(op, parts, outer, scope, (part, s) => {
+      found = findUse(part, limit, s ?? scope);
+      return found !== undefined;
+    });
+    return found;
   };
 
   const none: ReadonlySet<string> = new Set();

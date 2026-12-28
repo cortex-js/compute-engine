@@ -126,8 +126,8 @@ import {
 } from './ambient-chain.js';
 import {
   declaredBinders,
-  mapOwnIndexClause,
-  ownIndexClauseAt,
+  mapOperandParts,
+  outsidePartsAt,
   pointVariableNames,
   scopeForRebuild,
 } from './binding-sites.js';
@@ -2988,9 +2988,9 @@ function mapOperandsUnderBinders(
     // The bounds of a `Limits` clause and the collection of an `Element`
     // clause are outside the scope of the clause's own index
     // (`ownIndexClause()`, `binding-sites.ts`).
-    const own = ownIndexClauseAt(expr, i, binders);
-    if (own !== undefined)
-      return mapOwnIndexClause(op, own, binderNames, bindersIn(i), (o, b) =>
+    const parts = outsidePartsAt(expr, i, binders);
+    if (parts !== undefined)
+      return mapOperandParts(op, parts, binderNames, bindersIn(i), (o, b) =>
         f(o, b ?? binderNames)
       );
     return f(op, bindersIn(i));

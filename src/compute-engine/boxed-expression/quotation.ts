@@ -13,12 +13,15 @@ import {
 import {
   type DeclaredBinders,
   binderBoundAt,
-  clauseOperandShadow,
+  outsideShadow,
+  type OutsideParts,
+  outsidePartsAt,
+  partsBelow,
+  someOperandPart,
   declaredBinders,
   flatBoundIndexAt,
   flatLimitsSpan,
-  mapOwnIndexClause,
-  ownIndexClauseAt,
+  mapOperandParts,
   parenthesizedTupleOperands,
   implicitFormulaVariables,
   pointVariableNames,
@@ -571,27 +574,32 @@ function namesBoundIn(call: Call, i: number): ReadonlySet<string> {
   }
   const binders = declaredBinders(call);
   if (!binders) return NO_NAMES;
-  const names = namesInOperand(call, i, binders);
-  const own = ownIndexClauseAt(call, i, binders);
-  if (
-    own &&
-    isFunction(operand) &&
-    operand.ops.every((_, j) => j === 0 || own.outside(j))
-  )
-    for (const name of own.names) names.delete(name);
-  return names;
+  return namesInOperand(call, i, binders);
 }
 
-/** The names that the call `call`, which can be a function literal, binds in its
- * operand `i`, which is not the formula of a calculus operator. */
-function namesBoundBelow(call: Call, i: number): ReadonlySet<string> {
-  if (call.operator === 'Function') return new Set(literalParameters(call));
-  if (nestedFormulaIndex(call) !== undefined) return NO_NAMES;
+type BoundPart = readonly [part: Expression, names: ReadonlySet<string>];
+
+/** The parts of the operand `i` of the call `call`, each with the names that
+ * `call` binds in it. The call can be a function literal, and the operand is not
+ * the formula of a calculus operator. */
+function boundParts(call: Call, i: number): readonly BoundPart[] {
+  const operand = call.ops[i];
+  if (call.operator === 'Function')
+    return [[operand, new Set(literalParameters(call))]];
+  if (nestedFormulaIndex(call) !== undefined) return [[operand, NO_NAMES]];
   // `std::sum(…)` binds the names that `sum(…)` binds.
   const name = i > 0 ? qualifiedName(call) : undefined;
-  return name === undefined
-    ? namesBoundIn(call, i)
-    : namesBoundIn(rebuildRaw(call, call.ops.slice(1), name) as Call, i - 1);
+  if (name !== undefined)
+    return boundParts(rebuildRaw(call, call.ops.slice(1), name) as Call, i - 1);
+  const names = namesBoundIn(call, i);
+  const outside = outsidePartsAt(call, i, declaredBinders(call));
+  if (!outside) return [[operand, names]];
+  const parts: BoundPart[] = [];
+  someOperandPart(operand, outside, undefined, names, (part, inner) => {
+    parts.push([part, inner ?? NO_NAMES]);
+    return false;
+  });
+  return parts;
 }
 
 /** The name of the operator that `Apply(limit, …)` or `Apply(Module(Limit), …)`
@@ -701,17 +709,19 @@ export function namesBoundAroundRequests(
         ]);
         return;
       }
-      let names = namesBoundBelow(node, i);
-      if (isFormulaLiteral(node, op))
-        names = withNames(names, assignedNames(op));
-      pending.push([
-        op,
-        contextOf(
-          withNames(context.names, names),
-          context.variables,
-          context.own
-        ),
-      ]);
+      for (const [part, bound] of boundParts(node, i)) {
+        const names = isFormulaLiteral(node, part)
+          ? withNames(bound, assignedNames(part))
+          : bound;
+        pending.push([
+          part,
+          contextOf(
+            withNames(context.names, names),
+            context.variables,
+            context.own
+          ),
+        ]);
+      }
     });
   }
   return found;
@@ -2562,7 +2572,7 @@ function renamableIndexes(node: Expression): readonly string[] {
 }
 
 /** The names of `binders`, those of `node`, that are in scope in operand `i`. In
- * a clause (`ownIndexClauseAt()`), its own index is in this set, and is not in
+ * a clause (`outsidePartsAt()`), its own index is in this set, and is not in
  * scope in the bounds. */
 function namesInOperand(
   node: Call,
@@ -2600,11 +2610,11 @@ function mapScopedOperands(
   if (!binders) return node.ops.map((op) => visit(op, NO_NAMES));
   return node.ops.map((op, i) => {
     const here = namesInOperand(node, i, binders);
-    const own = ownIndexClauseAt(node, i, binders);
-    if (!own) return visit(op, here);
-    const clause = mapOwnIndexClause(
+    const parts = outsidePartsAt(node, i, binders);
+    if (!parts) return visit(op, here);
+    const clause = mapOperandParts(
       op,
-      own,
+      parts,
       undefined,
       here,
       (part, inner) => visit(part, inner ?? NO_NAMES),
@@ -3569,6 +3579,7 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Multiply',
   'List',
   'Set',
+  'Condition',
   'Matrix',
   'Delimiter',
   'InvisibleOperator',
@@ -4106,6 +4117,12 @@ export function requestComputedNames(
 
   // The names bound in operand `i` of a node.
   type BoundIn = (i: number) => ReadonlySet<string>;
+  // The parts of a node that are outside the scope of a variable, and the names
+  // bound in them.
+  type Outside = {
+    paths: OutsideParts['paths'];
+    bound: ReadonlySet<string>;
+  };
   type Frame = {
     node: Expression & FunctionInterface;
     // The operands to visit: those of the node, or the parts of a block or of a
@@ -4113,9 +4130,8 @@ export function requestComputedNames(
     ops: readonly Expression[];
     block?: BlockParts;
     boundIn: BoundIn;
-    // For the operand `i` that is the clause of an index, whose bounds are
-    // outside the scope of the index: the names bound in its operands.
-    clause: (i: number) => BoundIn | undefined;
+    // The parts of the operand `i` that are outside the scope of a variable.
+    outside: (i: number) => Outside | undefined;
     inLiteral: boolean;
     next: number;
     changed?: Expression[];
@@ -4127,7 +4143,7 @@ export function requestComputedNames(
   type Start = {
     node: Expression;
     bound: ReadonlySet<string>;
-    boundIn?: BoundIn;
+    outside?: Outside;
     entered: boolean;
     inLiteral: boolean;
   };
@@ -4154,17 +4170,24 @@ export function requestComputedNames(
           ? (i) => new Set([...bound, ...namesInOperand(call, i, binders)])
           : block
             ? (i) => new Set([...bound, ...block.parts[i].names])
-            : (start.boundIn ?? (() => bound));
+            : () => bound;
+        const around = start.outside;
         stack.push({
           node: call,
           ops: block?.parts.map(({ part }) => part) ?? call.ops,
           block,
           boundIn,
-          clause: (i) => {
-            const own = ownIndexClauseAt(call, i, binders);
-            if (!own) return undefined;
-            const inner = boundIn(i);
-            return (j) => clauseOperandShadow(bound, inner, own, j) ?? NO_NAMES;
+          outside: (i) => {
+            if (around)
+              return { ...around, paths: partsBelow(around.paths, i) };
+            const parts = outsidePartsAt(call, i, binders);
+            return (
+              parts && {
+                paths: parts.paths,
+                bound:
+                  outsideShadow(bound, boundIn(i), parts.names) ?? NO_NAMES,
+              }
+            );
           },
           inLiteral,
           next: 0,
@@ -4194,10 +4217,12 @@ export function requestComputedNames(
       const i = frame.next++;
       const node = frame.ops[i];
       const entered = isFormulaLiteral(frame.node, node);
+      const outside = frame.outside(i);
+      const isOutside = outside?.paths.some((path) => path.length === 0);
       start = {
         node,
-        bound: frame.boundIn(i),
-        boundIn: frame.clause(i),
+        bound: isOutside ? outside!.bound : frame.boundIn(i),
+        outside: isOutside || !outside?.paths.length ? undefined : outside,
         entered,
         inLiteral:
           entered ||

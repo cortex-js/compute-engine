@@ -401,8 +401,9 @@ import { realExponentValue } from './imaginary-part.js';
 import {
   scopeForRebuild,
   declaredBinders,
-  ownIndexClauseAt,
-  mapOwnIndexClause,
+  outsidePartsAt,
+  mapOperandParts,
+  someOperandPart,
   binderBoundAt,
   bindsStatementTargets,
   implicitFormulaVariables,
@@ -411,7 +412,6 @@ import {
   flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
-  setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
 import {
@@ -4566,38 +4566,6 @@ export class BoxedFunction
         scope: scopeForRebuild(x._localScope, this.engine, 'Function', fnOps),
       });
     };
-    // The nodes at `paths` (relative to the operands of `x`) take the
-    // replacements `outer`, every other part of `x` takes `inner`: the
-    // domains of the memberships of a set-builder read the enclosing scope
-    // (`setBuilderVariables()`, `binding-sites.ts`), so in
-    // `{x² | x ∈ 1..x}` with `x` replaced by `3`, only the upper bound
-    // becomes `3`. A node on a path is rebuilt in its own form, raw when the
-    // caller asks for a raw result.
-    const subsWithOuterPaths = (
-      x: Expression,
-      paths: readonly (readonly number[])[],
-      inner: Substitution,
-      outer: Substitution
-    ): Expression => {
-      if (paths.some((p) => p.length === 0)) return subsOperand(x, outer);
-      if (!isFunction(x)) return subsOperand(x, inner);
-      const xs = x.ops.map((o, j) => {
-        const below = paths.filter((p) => p[0] === j).map((p) => p.slice(1));
-        return below.length === 0
-          ? subsOperand(o, inner)
-          : subsWithOuterPaths(o, below, inner, outer);
-      });
-      if (xs.every((o, j) => o === x.ops[j])) return x;
-      // As `mapOwnIndexClause()` rebuilds a clause: a canonical node is not
-      // canonicalized again outside the scope of the `Set`.
-      if (!structuralForm && options!.canonical === false)
-        return this.engine.function(x.operator, xs, { form: 'raw' });
-      return x.isCanonical
-        ? this.engine._fn(x.operator, xs)
-        : this.engine.function(x.operator, xs, {
-            form: x.isStructural ? 'structural' : 'raw',
-          });
-    };
     // An `Assign` keeps each name that it writes (its target, or each leaf
     // of a destructuring target) unless the replacement is the name of a
     // variable (`assignTargetSubstitution()`): the
@@ -4618,19 +4586,14 @@ export class BoxedFunction
           )
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
-            const outer = binderView.outerPaths
-              .filter((p) => p[0] === i)
-              .map((p) => p.slice(1));
-            if (outer.length > 0)
-              return subsWithOuterPaths(x, outer, withoutNames(sub, here), sub);
-            const own = ownIndexClauseAt(this, i, binderView.binders);
-            if (own === undefined) return subsAt(x, withoutNames(sub, here));
+            const parts = outsidePartsAt(this, i, binderView.binders);
+            if (parts === undefined) return subsAt(x, withoutNames(sub, here));
             // The clause's index stays bound in the clause, except in the
             // operands of the clause that are outside the index's scope. The
             // clause is rebuilt raw when the caller asks for a raw result.
-            return mapOwnIndexClause(
+            return mapOperandParts(
               x,
-              own,
+              parts,
               undefined,
               new Set(here),
               (o, shadowed) => subsOperand(o, withoutNames(sub, shadowed)),
@@ -32419,7 +32382,6 @@ function subsBinderView(expr: Expression):
       binders: DeclaredBinders | undefined;
       namesIn: (i: number) => readonly string[];
       readsFunctionBody: boolean;
-      outerPaths: readonly (readonly number[])[];
       outerAssigned: () => readonly string[];
     }
   | undefined {
@@ -32438,7 +32400,6 @@ function subsBinderView(expr: Expression):
           binders: undefined,
           namesIn: () => names,
           readsFunctionBody: false,
-          outerPaths: [],
           outerAssigned: () => [],
         };
   }
@@ -32457,8 +32418,7 @@ function subsBinderView(expr: Expression):
       ? declared
       : rawClauseOrdering(expr);
   const indexVars = new Set<string>(sites?.clauseLocal);
-  const builder = setBuilderVariables(expr);
-  const localVars = new Set<string>(builder?.names);
+  const localVars = new Set<string>();
   // The locals of a `Block` are the names that its statements declare, read
   // as the free-variable walk reads them: each leaf of a destructuring
   // target, and the target of a statement wrapped in `Typed`
@@ -32480,7 +32440,8 @@ function subsBinderView(expr: Expression):
   );
   // The integrand of an indefinite `Integrate` is read by its body too, as
   // the free-variable walk reads it.
-  const readsFunctionBody = indexVars.size > 0 || indefinite !== undefined;
+  const readsFunctionBody =
+    (indexVars.size > 0 && expr.operator !== 'Set') || indefinite !== undefined;
   const names = [...new Set([...indexVars, ...localVars, ...implicit])].filter(
     (n) =>
       notWildcard(n) &&
@@ -32504,9 +32465,6 @@ function subsBinderView(expr: Expression):
                 flatBoundIndexAt(expr, i, sites) !== n)))
       ),
     readsFunctionBody,
-    // The domains of the memberships of a set-builder read the enclosing
-    // scope, as the free-variable walk reads them (`setBuilderVariables()`).
-    outerPaths: builder?.domains ?? [],
     outerAssigned: () =>
       (outerAssigned ??= blockOuterAssignTargets(expr).filter((n) =>
         names.includes(n)
@@ -32569,19 +32527,19 @@ function capturedNames(
     return free;
   };
   // True when a free occurrence of `key` in operand `i` is in the scope of
-  // the bound name `name`. In the own clause of `name`, only the operands
-  // that are not outside the scope of the index count (`ownIndexClauseAt()`,
-  // `binding-sites.ts`): the index itself, and the condition of an
-  // `Element` clause.
+  // the bound name `name`. In the clause of `name` or a set-builder, only the
+  // parts that are in the scope of the index count (`outsidePartsAt()`).
   const occursInScope = (name: string, key: string, i: number): boolean => {
     const here = view.namesIn(i);
     if (!here.includes(name) || here.includes(key)) return false;
-    const own = ownIndexClauseAt(node, i, view.binders);
-    const op = ops[i];
-    if (own === undefined || !own.names.includes(name) || !isFunction(op))
-      return freeIn(i).has(key);
-    return op.ops.some(
-      (o, j) => !own.outside(j) && freeNamesForSubs(o, false).has(key)
+    const parts = outsidePartsAt(node, i, view.binders);
+    if (parts === undefined) return freeIn(i).has(key);
+    return someOperandPart(
+      ops[i],
+      parts,
+      undefined,
+      new Set([name]),
+      (o, s) => s?.has(name) === true && freeNamesForSubs(o, false).has(key)
     );
   };
   // The replacement of a name of `view.outerAssigned()` goes in a first
