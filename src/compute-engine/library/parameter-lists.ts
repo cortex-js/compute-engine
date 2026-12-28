@@ -154,13 +154,14 @@ export function isDimensionError(value: Expression): boolean {
   );
 }
 
-/** The entries of the value of `e`, when a mapped operand of `e` is a written
- * list: `1·Max(p)` and `2·Max(p)` for `[1, 2]·Max(p)`. `undefined` when `e` has
- * no such list, or has two of different lengths. */
-function mappedEntries(
+/** The number of entries of the value of `e`, and a function that gives one of
+ * them, when a mapped operand of `e` is a written list: `1·Max(p)` and `2·Max(p)`
+ * for `[1, 2]·Max(p)`. `undefined` when `e` has no such list, or has two of
+ * different lengths. */
+export function mappedEntryReader(
   ce: ComputeEngine,
   e: Expression
-): Expression[] | undefined {
+): { count: number; entryAt: (k: number) => Expression } | undefined {
   let count: number | undefined;
   let sameLength = true;
   const find = (x: Expression): void => {
@@ -184,7 +185,18 @@ function mappedEntries(
       ? x
       : rebuildWithBinding(ce, x, ops);
   };
-  return Array.from({ length: count }, (_, k) => entry(e, k));
+  return { count, entryAt: (k) => entry(e, k) };
+}
+
+/** All the entries that `mappedEntryReader()` gives. */
+function mappedEntries(
+  ce: ComputeEngine,
+  e: Expression
+): Expression[] | undefined {
+  const reader = mappedEntryReader(ce, e);
+  return (
+    reader && Array.from({ length: reader.count }, (_, k) => reader.entryAt(k))
+  );
 }
 
 /** The names shadowed in the operands of `e`.
@@ -352,12 +364,15 @@ export function readsListWhole(
   );
 }
 
-/** True when the value of `e` is a list or a tuple that `e` writes. The list in
- * `[1, 2][i]` is not such a list: `At` reads it whole. */
-export function writesList(e: Expression): boolean {
+/** True when the value of `e` is a list or a tuple (one of the `heads`) that `e`
+ * writes. The list in `[1, 2][i]` is not such a list: `At` reads it whole. */
+export function writesList(
+  e: Expression,
+  heads: ReadonlyArray<string> = ['List', 'Tuple']
+): boolean {
   if (!isFunction(e)) return false;
-  if (e.operator === 'List' || e.operator === 'Tuple') return true;
-  return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op));
+  if (heads.includes(e.operator)) return true;
+  return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op, heads));
 }
 
 /** True when one of the `elements` of a list is a list itself: a row of a matrix. */

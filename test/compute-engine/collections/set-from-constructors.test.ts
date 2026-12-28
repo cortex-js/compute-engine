@@ -96,7 +96,7 @@ listFrom(setFrom(Repeat(7, 2)))`)
     const ce = new ComputeEngine();
     expect(
       ce.expr(['SetFrom', ['Repeat', ['If', 'p', 1], 3]]).evaluate().json
-    ).toEqual(['If', 'p', ['Set', 1]]);
+    ).toEqual(['Which', 'p', ['Set', 1], 'True', ['Set', 'NaN']]);
     for (const v of ['Missing', 'Nothing'])
       expect(ce.expr(['SetFrom', ['Repeat', v, 2]]).evaluate().json).toEqual([
         'Set',

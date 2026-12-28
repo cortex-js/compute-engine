@@ -16983,7 +16983,9 @@ function regroupConditionalCells(
   wholeConditions: ReadonlyArray<Expression>,
   held: boolean
 ): Expression {
-  if (!isFunction(x, 'List')) return x;
+  // Data holds no conditional cell. The answer is kept with the list, and a loop
+  // that appends to a list continues it (`_continueAnswersOf()`).
+  if (!isFunction(x, 'List') || x._isValueData()) return x;
   const memo: OutcomesMemo = { lists: new Map(), repeated: false };
   const outcomes = listOutcomes(ce, x, held, memo);
   if (outcomes === undefined || outcomes.conditions.length === 0) return x;

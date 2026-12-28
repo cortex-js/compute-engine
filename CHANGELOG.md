@@ -510,6 +510,15 @@
   `L = [3, 4]`. They now stay as written until `L` has a value, and are then
   `[1,1]`. Not fixed: `simplify()` of `(t * L)^0` is still `1` (CE-5367).
 
+- **A limit at a list pairs it with a list that the formula multiplies by a
+  parameter or by an element of one.** With
+  `f(x, p) = limit(p*t + [1, 2]*p[1], t, x)`, `f([1, 2], [100, 10])` was
+  `[[200,300],[120,220]]` and is now `[200,220]`, as for `p*x + [1, 2]*p[1]`. The
+  limit at a point where the formula divides 0 by 0 has its value when the
+  formula multiplies a whole parameter list: with `p*t + [2, 4] + sin(t)/t`,
+  `f([1, 0], [100, 10])` was `[102 + sin(1),NaN]` and is now
+  `[102 + sin(1),5]`.
+
 - **A limit, a definite integral or a series at a matrix pairs its rows with a
   sorted list of another length** (CE-5375). With
   `f(x, p) = limit(sort(p)*t, t, x)`,

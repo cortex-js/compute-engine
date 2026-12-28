@@ -163,7 +163,9 @@ import {
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
 import {
+  hiddenValueReadCount,
   inFormulaCaller,
+  noteHiddenValueRead,
   withZeroProductsKept,
 } from '../boxed-expression/hidden-values.js';
 import {
@@ -198,8 +200,6 @@ import {
   differentiate,
   withScalarVariables,
   derivativeKeyUseCount,
-  hiddenValueReadCount,
-  noteHiddenValueRead,
   withRecursiveCallValues,
   isDifferentiating,
   isEngineAuthoredDefinition,
@@ -260,10 +260,12 @@ import {
   holdsRows,
   listElements,
   listLengthError,
+  mappedEntryReader,
   readsGlobalList,
   readsParameterList,
   rebuildWithBinding,
   withParameterLists,
+  writesList,
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
@@ -6317,35 +6319,63 @@ volumes
             // whose value is a tuple when there is no list to pair. At a row
             // of a matrix of points, the value is a row.
             const keepsForm = (v: Expression | undefined, i: number) =>
-              (isFunction(v, 'List') &&
+              (v !== undefined &&
+                (isFunction(v, 'List') ||
+                  (readsLists && writesList(v, ['List']))) &&
                 listElements(points[i]) === undefined) ||
               (!readsLists && isFunction(v, 'Tuple'));
-            const limits: (Expression | undefined)[] = [];
-            for (const [i, point] of points.entries()) {
-              const v = known?.[i];
-              const n = v?.N();
-              limits.push(
-                n && isNumber(n) && n.isFinite === true ? v : limitAt(point)
+            const limitNode = (point: Expression) =>
+              engine._fn(
+                'Limit',
+                dir ? [operand, point, dir] : [operand, point]
               );
-              if (keepsForm(limits[i], i)) break;
+            // The limit at point `i` can hold a list that the formula writes,
+            // beside a parameter list: `p·x + [2, 4]`. Entry `i` of that list
+            // goes with the point. An entry that is a row is not taken: the
+            // product of a parameter list and a matrix is not made of rows.
+            // A formula that is a list has one limit for each entry.
+            const isListFormula = isFunction(
+              isFunction(formula, 'Block') && formula.nops === 1
+                ? formula.op1
+                : formula,
+              'List'
+            );
+            const ownEntry = (v: Expression | undefined, i: number) => {
+              if (
+                !readsLists ||
+                isListFormula ||
+                isFunction(v, 'List') ||
+                listElements(points[i]) !== undefined
+              )
+                return undefined;
+              const reader = mappedEntryReader(engine, v ?? limitNode(points[i]));
+              if (reader?.count !== points.length) return undefined;
+              const entry = reader.entryAt(i);
+              return writesList(entry, ['List']) ? undefined : entry;
+            };
+            const limits: (Expression | undefined)[] = [];
+            let isWhole = false;
+            for (const [i, point] of points.entries()) {
+              let v = known?.[i];
+              const n = v?.N();
+              if (!(n && isNumber(n) && n.isFinite === true))
+                v = limitAt(point);
+              const entry = ownEntry(v, i);
+              limits.push(entry ?? v);
+              if (entry === undefined && keepsForm(v, i)) {
+                isWhole = true;
+                break;
+              }
             }
             if (
-              limits.length === points.length &&
-              !limits.some(keepsForm) &&
+              !isWhole &&
               (readsLists ||
                 whole !== undefined ||
                 limits.some((v) => v !== undefined))
             ) {
               const list = engine.function(
                 'List',
-                limits.map(
-                  (v, i) =>
-                    v ??
-                    engine._fn(
-                      'Limit',
-                      dir ? [operand, points[i], dir] : [operand, points[i]]
-                    )
-                )
+                limits.map((v, i) => v ?? limitNode(points[i]))
               );
               return readsLists ? pair(list, points) : list;
             }
