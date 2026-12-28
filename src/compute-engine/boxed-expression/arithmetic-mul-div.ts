@@ -3295,74 +3295,17 @@ export function canonicalMultiply(
         } else nonNumeric.push(ce.number(s));
       }
       if (product.isZero) {
-        // 0 * ±∞ is the indeterminate form (`NaN`), 0 * NaN = NaN, and 0
-        // times an absent factor is `Missing`
-        // (arithmetic with an absent operand is `Missing`,
-        // `docs/ERROR-MODEL.md`, "`Missing` is a result only", rule 3)
+        // `0·2·x` is `0·x`, and not 0: `x` can hold a list or an infinity when
+        // the product is evaluated (see `foldZeroProducts()`). A factor that is
+        // written as `Missing`, an infinity or `NaN` decides the value now,
+        // unless another factor gives the product a shape.
         if (hasAbsentFactor) return ce.Missing;
-        // A factor that reads a variable with an assigned value keeps the
-        // product: its value is the one the variable holds when the product
-        // is evaluated, and the fold must not read the value it holds now.
-        // With `w := 4`, `Multiply(0, 2, w)` is `0w`, which evaluates to
-        // `NaN` after `w := NaN`. This is the rule of `Multiply(0, w)`, where
-        // there is only one exact factor and nothing to fold, and of `mul()`.
-        // A list or a tuple factor keeps the product too, also with a NaN or
-        // infinite factor: `0·2·L` is a list of zeros of the length of `L`,
-        // as `0·L` is, also for a literal list or tuple (`0·2·[2, 4, 8]` is
-        // `[0, 0, 0]`, `0·2·(1, 2)` is `(0, 0)`, `0·2·NaN·[1, 2]` is
-        // `[NaN, NaN]`, CE-1504). An indexed collection only: a set or an
-        // interval factor is not mapped over.
-        // Otherwise a NaN or infinite literal factor is the indeterminate
-        // form below.
-        const shaped = nonNumeric.some(
-          (x) =>
-            (isCollectionShaped(x) && x.type.matches('indexed_collection')) ||
-            isTupleShapedType(x.type.type)
-        );
         if (
-          shaped ||
-          (!nonNumeric.some(
-            (x) => isNumber(x) && (x.isInfinity === true || x.isNaN === true)
-          ) &&
-            nonNumeric.some((x) => zeroProductReadsVariable(x)))
+          nonNumeric.some((x) => isNumber(x) && (x.isInfinity || x.isNaN)) &&
+          nonNumeric.every((x) => x.type.matches('number'))
         )
-          return ce._fn(
-            'Multiply',
-            sortProductOperands([ce.Zero, ...nonNumeric])
-          );
-        if (nonNumeric.some((x) => x.isInfinity || x.isNaN)) return ce.NaN;
-        // A factor typed `error` always evaluates to an error (such as
-        // `Sin((A, B))` with `A`, `B` lists). The zero must not erase it:
-        // keep the product as `0` times the other factors, so that
-        // evaluation reports that error. The same holds for a factor typed
-        // `missing` (`ln(∞·Missing)`), whose product is `Missing`.
-        if (
-          !nonNumeric.some(
-            (x) => x.type.type === 'error' || x.type.type === 'missing'
-          )
-        ) {
-          if (
-            nonNumeric.some((x) => isNeverFinite(x)) &&
-            !nonNumeric.some((x) => holdsErrorAtInfinity(x))
-          )
-            return ce.NaN;
-          // A factor whose evaluation can give an infinity keeps the product,
-          // as `Multiply(0, k(0))` with one exact factor does: with `k(z)` a
-          // function of the host that returns `1/z`, `2·0·k(0)` is `NaN`, and
-          // a limit that substitutes 0 in `2·z·k(z)` reads that value. So does
-          // a factor whose evaluation gives an error (`2·0·sin(∞·x)`).
-          if (
-            nonNumeric.some(
-              (x) => mayEvaluateToNonFinite(x) || holdsErrorAtInfinity(x)
-            )
-          )
-            return libraryFn(
-              ce,
-              'Multiply',
-              sortProductOperands([ce.Zero, ...nonNumeric])
-            );
-          return product.isExact ? ce.Zero : ce.number(product);
-        }
+          return ce.NaN;
+        sign = 1;
       }
       // The fold can produce a NEGATIVE real coefficient even though the sign
       // pass above normalized every literal positive — only a product with

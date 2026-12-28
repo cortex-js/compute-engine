@@ -241,7 +241,8 @@ describe('CANONICAL FORMS', () => {
   test('2x\\frac{0}{5}"', () => {
     expect(check('2x\\frac{0}{5}')).toMatchInlineSnapshot(`
       box       = ["InvisibleOperator", 2, "x", ["Divide", 0, 5]]
-      canonical = 0
+      canonical = ["Multiply", 0, "x"]
+      simplify  = 0
     `);
   });
 

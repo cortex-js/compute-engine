@@ -16,6 +16,7 @@ import type {
 import type { Expr as Expression } from './types.js';
 import { replayIntRecords } from './explain-trace.js';
 
+import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { matchAll } from './match.js';
 import {
   checkDeadline,
@@ -255,8 +256,8 @@ function containsIntegrate(e: Expression): boolean {
  * - an `Error` node: a rule RHS failed to build a well-formed call (for
  *   example a Chapter-1 `Apart` whose variable argument was lost on a trig
  *   subexpression);
- * - a division by an exact 0: `Divide(u, 0)` (u not a number), `0^n` with
- *   a symbolic n < 0, or the non-finite number (`ComplexInfinity`, `NaN`,
+ * - a division by an exact 0 or by a product `0·a`: `Divide(u, 0)` (u not a
+ *   number), `0^n` with a symbolic n < 0, or the non-finite number (`ComplexInfinity`, `NaN`,
  *   `±∞`) that canonical boxing folds a numeric division by 0 to. A rule
  *   whose condition admits a parameter value that makes one of its divisors
  *   0 builds such a term: rule 1.2.1.3 #48 requires m + 2p + 3 = 0 and
@@ -274,8 +275,9 @@ export function invalidResultReason(e: Expression): string | null {
   if (e.operator === 'Error') return 'result contains Error';
   const ops = e.ops;
   if (!ops) return null;
-  if (e.operator === 'Divide' && ops[1].isSame(0)) return 'result divides by 0';
-  if (e.operator === 'Power' && ops[0].isSame(0) && ops[1].isNegative === true)
+  const isZero = (x: Expression) => foldZeroProducts(x).isSame(0);
+  if (e.operator === 'Divide' && isZero(ops[1])) return 'result divides by 0';
+  if (e.operator === 'Power' && ops[1].isNegative === true && isZero(ops[0]))
     return 'result divides by 0';
   for (const op of ops) {
     const reason = invalidResultReason(op);

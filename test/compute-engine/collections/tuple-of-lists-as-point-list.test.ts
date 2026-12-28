@@ -1039,8 +1039,9 @@ describe('Arithmetic over a MathJSON Tuple with a list coordinate is typed error
       // The error is the one of `S`, not a wrapper.
       expect(v.op1.op2.string).toBe('tuple<number, number>');
     }
-    // Without an error-typed factor, the zero still folds.
-    expect(dataEngine().box(['Multiply', 0, 2, 'x']).isSame(0)).toBe(true);
+    // Without an error-typed factor, the value is 0.
+    const e = dataEngine().box(['Multiply', 0, 2, 'x']);
+    expect(e.evaluate().isSame(0)).toBe(true);
   });
 
   test('a tuple of scalars and a list of points keep their types', () => {

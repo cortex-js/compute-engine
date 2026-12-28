@@ -181,16 +181,21 @@ describe('ZERO TIMES A VARIABLE WITH AN ASSIGNED VALUE', () => {
         local.Zero.mul(u),
         mul(local.Zero, u),
         mul(local.Zero, local.box(['Multiply', 2, 'u'])),
-        local.box(['Multiply', 0, 2, 'u']),
       ].map((e) => e.toString());
-    const kept = Array(6).fill('0u');
+    const kept = Array(5).fill('0u');
     expect(products()).toEqual(kept);
     withValueShield(local, ['u'], () => {
-      expect(products()).toEqual(Array(6).fill('0'));
+      expect(products()).toEqual(Array(5).fill('0'));
       // The code that takes a limit reads the product.
       withZeroProductsKept(() => expect(products()).toEqual(kept));
     });
     expect(products()).toEqual(kept);
+    // The canonical form keeps the product of a free symbol too.
+    expect(local.box(['Multiply', 0, 2, 'free']).json).toEqual([
+      'Multiply',
+      0,
+      'free',
+    ]);
   });
 
   test.each([

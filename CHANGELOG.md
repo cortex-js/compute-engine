@@ -48,8 +48,12 @@
   only 0 and now gives each number. `Solve(x + a·e^x, x)` was not solved and is
   now `[0]`. A factor that can have no finite value is kept, so 0 is not a
   solution of `a·ln(x) + x = 0`. Limits and infinite sums do the same: the limit
-  of `√(ax + b)` at infinity stayed unevaluated and is now `√b`. A formula with `0·x` that is evaluated still
-  gives a list of zeros when `x` holds a list.
+  of `√(ax + b)` at infinity stayed unevaluated and is now `√b`. A formula with
+  `0·x` that is evaluated still gives a list of zeros when `x` holds a list.
+- **`2·0·x` is `0·x` until it is evaluated or simplified**, as `0·x` is; it was
+  0 at once. `2·0·x + 1` is now `[1, 1, 1]` when `x` gets a list of three numbers
+  after the formula is written; it was 1. `0·2·{1, 2}` is now a type error, as
+  `0·{1, 2}` is; it was 0.
 - **`expr.mul(0)` gives the same result as `expr.mul(ce.Zero)`.** For a function
   expression, `mul(0)` was always the number `0`. It is now `[0, 0]` for
   `[2, 1]`, `(0, 0)` for `(1, 2)`, `NaN` for `ln(∞·x)`, the error for an error,

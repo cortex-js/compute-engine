@@ -959,15 +959,18 @@ describe('MULTIPLY', () => {
           c.function('Cos', [factor]),
         ]);
       const p = c.function('Multiply', [c.Zero, c.number(2), factor]);
-      expect(p.isSame(0)).toBe(true);
+      expect(p.simplify().isSame(0)).toBe(true);
     });
 
-    test('a finite constant or a library function of a variable folds to 0', () => {
-      for (const factor of ['x', 'Pi', ['Ln', 3], ['Sin', 'x'], ['Cot', 'x']])
-        expect(c.box(['Multiply', 0, 2, factor] as any).json).toBe(0);
+    test('0 · 2 · x is 0 · x, and its value is 0', () => {
+      for (const factor of ['x', 'Pi', ['Ln', 3], ['Sin', 'x'], ['Cot', 'x']]) {
+        const p = c.box(['Multiply', 0, 2, factor] as any);
+        expect(p.isSame(c.box(['Multiply', 0, factor] as any))).toBe(true);
+        expect(p.evaluate().json).toBe(0);
+      }
     });
 
-    test('a kept product 0·b in the factor does not keep the outer product', () => {
+    test('a product 0·b in the factor has the value 0', () => {
       const zero = ['Multiply', 0, 'b'];
       for (const factor of [
         zero,
@@ -984,7 +987,9 @@ describe('MULTIPLY', () => {
         ['Exp', zero],
         ['Abs', zero],
       ])
-        expect(c.box(['Multiply', 0, 2, factor] as any).json).toBe(0);
+        expect(c.box(['Multiply', 0, 2, factor] as any).evaluate().json).toBe(
+          0
+        );
       // A pole beside the kept product still keeps the outer product
       for (const factor of [
         ['Add', 'a', zero, ['Cot', 0]],
