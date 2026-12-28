@@ -230,6 +230,12 @@
 
 ### Resolved Issues
 
+- **The derivative of a call of a function that prints or draws a random number is
+  no longer 0 when the body of the function reads the variable.** With
+  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0`. It now stays
+  unevaluated, and so do the entries of a `jacobianMatrix`. Use
+  `D(evaluate(f(1)), x)` to run the function first (CE-5435).
+
 - **A function with a `bind` parameter and a rest parameter keeps every argument.**
   With `function z(hold e, bind v, ...p) { p }`, `z(w^2, w, 1, 2, 3)` was `[1]`
   and is now `[1,2,3]`. A held rest parameter had the first argument in place of

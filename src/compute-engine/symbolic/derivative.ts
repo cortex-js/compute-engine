@@ -7773,6 +7773,9 @@ function differentiateUnknownApplication(
       );
       return differentiate(bodyWithArgs, v, depth + 1, trace);
     }
+    // The body cannot be written here (a block with an effect in a statement).
+    // The chain rule below has no term for the `v` that it reads.
+    if (namesReadByCalledFunctions(opSym).has(v)) return undefined;
   } else if (callsRecursiveReader(expr, [v, ...enclosingVariableNames(ce)]))
     return withCallableBinding(expr, () =>
       differentiateRecursiveCall(expr, opSym, expr.ops, v, depth, trace)
