@@ -44,6 +44,7 @@ import {
 import {
   canonicalValueOperand,
   isAbsentScalarSymbol,
+  isMappedNumberApplication,
   isUntypedAtCollectionSlot,
   nonBooleanOperandError,
 } from '../boxed-expression/validate.js';
@@ -8588,6 +8589,8 @@ function nonCollectionDomainError(
     if (type === 'unknown' || type === 'any' || type === 'value')
       return undefined;
     if (holdsInferredSymbol(domain)) return undefined;
+    // A local that holds `2v`, with `v` a parameter with no declared type
+    if (isMappedNumberApplication(domain)) return undefined;
     if (!provablyDisjoint(type, COLLECTION_SHAPE_TYPE)) return undefined;
   } else if (admissionOf(domain, COLLECTION_SHAPE_TYPE) !== 'refute')
     return undefined;

@@ -124,6 +124,15 @@
 
 ### Resolved Issues
 
+- **A function that stores arithmetic on a parameter with no declared type in a
+  local variable can use the variable as a list** (CE-5323). With
+  `function c(v) { let w = v * 2; w + 1 }`, `c` of a table of more than 100 rows
+  was an `incompatible-type` error, and is now the table, as for 100 rows. With
+  `map(x => x, w)`, `filter(w, p)` or `[x + 1 for x in w]` in place of `w + 1`, the
+  call was an error or stayed unevaluated for a list of any length, and now gives
+  the list. An operator on the result of such a call gives its value too: with
+  `let w = v`, `sin(c(rows))[2]` stayed unevaluated.
+
 - **An integral in a function called with a list has a value for each element of
   the list, also where the general formula divides by zero** (CE-5313, CE-5235).
   With `f(n, b) = Integrate(x^n, Limits(x, 1, b))`, `f([-1, 2], 2)` was
