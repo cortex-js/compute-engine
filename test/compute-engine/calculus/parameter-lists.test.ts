@@ -1026,3 +1026,116 @@ describe('CE-4755: a limit or an integral in another formula pairs its lists', (
       );
   });
 });
+
+// The closed form for a coefficient can have no value for one element of its
+// list: `(2^(n + 1) - 1)/(n + 1)` at `n = -1`. That element has the integral of
+// the formula with its value.
+describe('CE-5313: a closed form with no value for one element of a list', () => {
+  const run = (program: string) =>
+    String(
+      executeEpsil(new ComputeEngine(), program.replaceAll('; ', '\n')).value
+    );
+  const F = 'f(n, b) = Integrate(x^n, Limits(x, 1, b))';
+
+  test('the witness', () => {
+    expect(
+      run(`f(n, b) = Integrate(x^n, Limits(x, 1, b))
+f([-1, 2], 2)`)
+    ).toBe('[ln(2),7/3]');
+  });
+
+  test.each([
+    ['f(-1, 2)', 'ln(2)'],
+    ['f([2, -1], 2)', '[7/3,ln(2)]'],
+    ['f([-1, -1], 2)', '[ln(2),ln(2)]'],
+    ['f([-1, 2], [2, 3])', '[ln(2),26/3]'],
+    ['f([2, -1], [3, 2])', '[26/3,ln(2)]'],
+    ['f([1, 2], 2)', '[3/2,7/3]'],
+    ['f([-1, 2], 0)', '[-oo,-1/3]'],
+    ['f([[-1, 2], [3, -1]], 2)', '[[ln(2),7/3],[15/4,ln(2)]]'],
+    ['f([-1, 2], [2, 3, 4])', 'Error("incompatible-dimensions", "2 vs 3")'],
+  ])('%s', (call, expected) => {
+    expect(run(`${F}; ${call}`)).toBe(expected);
+  });
+
+  test('a name of the caller with the name of a parameter', () => {
+    expect(run(`${F}; f([-1, b], 2)`)).toBe(
+      '[ln(2),If(b != -1, -1 / (b + 1) + 2^(b + 1) / (b + 1))]'
+    );
+  });
+
+  test.each([
+    ['g(n) = Integrate(cos(n*x), Limits(x, 0, 2))', 'g([0, 1])', '[2,sin(2)]'],
+    ['g(n) = Integrate(x^n, Limits(x, 1, oo))', 'g([-1, -2])', '[+oo,1]'],
+    // Two lists stay paired.
+    [
+      'g(n, k) = Integrate(k*x^n, Limits(x, 1, 2))',
+      'g([-1, 2], [3, 4])',
+      '[3ln(2),28/3]',
+    ],
+    // The whole list is read, and each element too.
+    [
+      'g(n) = Integrate(length(n)*x^n, Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '[2ln(2),14/3]',
+    ],
+    [
+      'g(n) = Integrate(x^n*y^n, Limits(x, 1, 2), Limits(y, 1, 2))',
+      'g([-1, 2])',
+      '[ln(2)^2,49/9]',
+    ],
+    [
+      'g(n) = Integrate((x^n, x), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '([ln(2),7/3], 3/2)',
+    ],
+    [
+      'h(x, n) = x^n; g(n, b) = Integrate(h(x, n), Limits(x, 1, b))',
+      'g([-1, 2], 2)',
+      '[ln(2),7/3]',
+    ],
+    [
+      'h(x, n) = x^n; g(n, b) = Integrate(h(x, n), Limits(x, 1, b))',
+      'g([-1, 2], [2, 3])',
+      '[ln(2),26/3]',
+    ],
+    [
+      'h(x, n) = (x^n, x); g(n) = Integrate(h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '([ln(2),7/3], 3/2)',
+    ],
+    [
+      'h(x, n) = [x^n, x]; g(n) = Integrate(h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '[[ln(2),7/3],3/2]',
+    ],
+    [
+      'h(x, n) = [x^n, x, 1]; g(n) = Integrate(h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '[[ln(2),7/3],3/2,1]',
+    ],
+    [
+      'h(x, n) = x^n; g(n, k) = Integrate(k*h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2], [3, 4])',
+      '[3ln(2),28/3]',
+    ],
+  ])('%s; %s', (definition, call, expected) => {
+    expect(run(`${definition}; ${call}`)).toBe(expected);
+  });
+
+  // CE-5235
+  test.each([
+    ['f(v) = integrate(r^v, r)', 'f([-1, 1])', '[ln(|r|),1/2 * r^2]'],
+    ['f(v) = integrate(cos(v*r), r)', 'f([0, 1])', '[r,sin(r)]'],
+    ['f(v, k) = integrate(k*r^v, r)', 'f([-1, 1], [3, 4])', '[3ln(|r|),2r^2]'],
+    // The variable keeps its name when it has a value, as for one exponent.
+    [
+      'let r = 5; f(v) = integrate(r^v, r)',
+      'f([-1, 1])',
+      '[ln(|r|),1/2 * r^2]',
+    ],
+    ['f(v, r) = integrate(r^v, r)', 'f([-1, 1], 3)', '[ln(3),9/2]'],
+  ])('an antiderivative: %s; %s', (definition, call, expected) => {
+    expect(run(`${definition}; ${call}`)).toBe(expected);
+  });
+});

@@ -700,6 +700,35 @@ export function nestedListLength(
   return visit(call, NO_NAMES, false, false, true) && reads ? count : undefined;
 }
 
+/** The length of the first list that `formula` maps over and whose length is
+ * not `other`, or `undefined`. The lists are those that symbols hold. */
+export function mappedListLength(
+  ce: ComputeEngine,
+  formula: Expression,
+  other?: number
+): number | undefined {
+  const visit = (
+    e: Expression,
+    shadowed: ReadonlySet<string>
+  ): number | undefined => {
+    if (isSymbol(e)) {
+      if (shadowed.has(e.symbol)) return undefined;
+      const value = parameterValue(ce, e);
+      const elements =
+        value === undefined ? globalListElements(ce, e) : listElements(value);
+      return elements?.length === other ? undefined : elements?.length;
+    }
+    if (!isFunction(e)) return undefined;
+    const inner = shadowedIn(e, shadowed);
+    for (const [i, op] of e.ops.entries()) {
+      const length = mapsOperand(e, i) ? visit(op, inner) : undefined;
+      if (length !== undefined) return length;
+    }
+    return undefined;
+  };
+  return visit(formula, NO_NAMES);
+}
+
 /**
  * The `incompatible-dimensions` error for a list that `formula` maps over
  * and whose length is not `count`, or `undefined`. The lengths are compared
@@ -711,26 +740,7 @@ export function listLengthError(
   formula: Expression,
   count: number
 ): Expression | undefined {
-  const visit = (
-    e: Expression,
-    shadowed: ReadonlySet<string>
-  ): number | undefined => {
-    if (isSymbol(e)) {
-      if (shadowed.has(e.symbol)) return undefined;
-      const value = parameterValue(ce, e);
-      const elements =
-        value === undefined ? globalListElements(ce, e) : listElements(value);
-      return elements?.length === count ? undefined : elements?.length;
-    }
-    if (!isFunction(e)) return undefined;
-    const inner = shadowedIn(e, shadowed);
-    for (const [i, op] of e.ops.entries()) {
-      const length = mapsOperand(e, i) ? visit(op, inner) : undefined;
-      if (length !== undefined) return length;
-    }
-    return undefined;
-  };
-  const length = visit(formula, NO_NAMES);
+  const length = mappedListLength(ce, formula, count);
   return length === undefined
     ? undefined
     : ce.error('incompatible-dimensions', `${length} vs ${count}`);

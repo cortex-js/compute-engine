@@ -124,6 +124,12 @@
 
 ### Resolved Issues
 
+- **An integral in a function called with a list has a value for each element of
+  the list, also where the general formula divides by zero** (CE-5313, CE-5235).
+  With `f(n, b) = Integrate(x^n, Limits(x, 1, b))`, `f([-1, 2], 2)` was
+  `[NaN, 7/3]` and is now `[ln(2), 7/3]`. With `g(v) = integrate(cos(v*r), r)`,
+  `g([0, 1])` was `sin(r * [0,1]) / [0,1]` and is now `[r, sin(r)]`.
+
 - **The numerical value of a divergent integral with several limits is its
   infinity, not `NaN`**, when one of the ranges is unbounded or the sign of a pole
   depends on another variable (CE-5308). `N()` of the integral of `y` over

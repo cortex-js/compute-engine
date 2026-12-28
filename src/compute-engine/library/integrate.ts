@@ -165,12 +165,13 @@ import { freshSymbolName } from '../symbolic/solver-utils.js';
 import { canonicalLimitsSequence } from './utils.js';
 import {
   asWrittenList,
-  isLongList,
   holdsRows,
   isDimensionError,
+  isLongList,
   listElements,
-  mapsOperand,
   listLengthError,
+  mappedListLength,
+  mapsOperand,
   readsParameterList,
   splitLongLists,
   withParameterLists,
@@ -1147,6 +1148,18 @@ function lacksValueAtConstants(
   value: Expression,
   variables: ReadonlySet<string>
 ): boolean {
+  return partsOfClosedForm(ce, value).some((part) => {
+    const written = withConstantValues(ce, part, variables);
+    if (written === part || !isTransitivelyPure(part)) return false;
+    // `arctan(1/c)` at zero is an error as soon as it is written.
+    if (part.isValid && !written.isValid) return true;
+    return lacksFiniteValue(written);
+  });
+}
+
+/** The parts of `value`, an integral, that must each have a finite value: the
+ * formula and the integrand of each integral with no closed form in it. */
+function partsOfClosedForm(ce: ComputeEngine, value: Expression): Expression[] {
   // The evaluation of an integral with no closed form would integrate again:
   // a number stands for it. Its integrand is checked on its own, since it can
   // be the closed form of an inner integral.
@@ -1154,8 +1167,8 @@ function lacksValueAtConstants(
   if (value.has('Integrate'))
     for (const e of value.getSubexpressions('Integrate'))
       if (isFunction(e)) parts.push(liftIntegrand(e.op1));
-  return parts.some((e) => {
-    const part = !e.has('Integrate')
+  return parts.map((e) =>
+    !e.has('Integrate')
       ? e
       : rewriteWithBinders(
           e,
@@ -1164,14 +1177,101 @@ function lacksValueAtConstants(
           false,
           undefined,
           (app) => (app.operator === 'Integrate' ? ce.Pi : undefined)
+        )
+  );
+}
+
+/** True when the exact or the approximate value of `e` has a part with no finite
+ * value (`hasPartWithoutValue()`). */
+function lacksFiniteValue(e: Expression): boolean {
+  const exact = e.evaluate();
+  return hasPartWithoutValue(exact) || hasPartWithoutValue(exact.N());
+}
+
+/** The operands `ops` of an integral with each call of a user function in the
+ * integrand replaced by the body of the function, or `undefined` when there is
+ * no such call. A list that a call receives is not known to be read element by
+ * element, but a list in the body is: `x^n` for `h(x, n)`. */
+function withCallsInlined(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> | undefined {
+  const formula = liftIntegrand(ops[0]);
+  const inlined = inlineLambdaApplications(formula);
+  if (inlined === formula || inlined.isSame(formula)) return undefined;
+  const integral = ce.function('Integrate', [inlined, ...ops.slice(1)]);
+  return isFunction(integral, 'Integrate') ? integral.ops : undefined;
+}
+
+/**
+ * `whole`, the closed form `value` of the integral of `ops` with the lists of
+ * the parameters of the running call in it, or a list with one integral for each
+ * element of these lists, when the closed form has no finite value for one of
+ * them. With `f(n) = ∫₁² xⁿ dx`, the closed form `(2^(n + 1) − 1)/(n + 1)` has no
+ * value for the element −1 of `f([-1, 2])`, whose integral is `ln(2)`.
+ *
+ * `integrate` gives the integral for one element. An element of a definite
+ * integral with a value keeps it, and is not integrated again. The value of an
+ * antiderivative is only used for the test, since it can hold the value of the
+ * integration variable. Each entry of a tuple or of a list that the integrand
+ * writes is an integral of its own.
+ */
+function withValueAtElements(
+  ce: ComputeEngine,
+  value: Expression,
+  whole: Expression,
+  ops: ReadonlyArray<Expression>,
+  integrate: (ops: ReadonlyArray<Expression>) => Expression | undefined,
+  options: Parameters<typeof withParameterLists>[3]
+): Expression {
+  const limits = ops.slice(1);
+  const integrand = withCallsInlined(ce, ops)?.[0] ?? ops[0];
+  const formula = liftIntegrand(integrand);
+  if (isFunction(formula, 'Tuple') || isFunction(formula, 'List')) {
+    if (!isFunction(whole, formula.operator) || whole.nops !== formula.nops)
+      return whole;
+    const entries = whole.ops.map((x, i) => {
+      const entry = componentIntegral(ce, formula.ops[i], limits);
+      return isFunction(entry)
+        ? withValueAtElements(ce, x, x, entry.ops, integrate, options)
+        : x;
+    });
+    return entries.every((x, i) => x === whole.ops[i])
+      ? whole
+      : ce.function(formula.operator, entries);
+  }
+  if (!readsParameterList(ce, formula)) return whole;
+  const count = mappedListLength(ce, formula);
+  if (!count) return whole;
+  const general =
+    isFunction(whole, 'List') && whole.nops === count
+      ? whole
+      : withParameterLists(ce, value, count, options);
+  if (!isFunction(general, 'List')) return whole;
+  const lacksValue = general.ops.map(
+    (e) =>
+      isTransitivelyPure(e) && partsOfClosedForm(ce, e).some(lacksFiniteValue)
+  );
+  if (!lacksValue.includes(true)) return whole;
+  const isDefinite = limits.every(
+    (l) => isFunction(l, 'Limits') && sym(l.op2) !== 'Nothing'
+  );
+  let index = 0;
+  return (
+    withParameterLists(ce, integrand, count, {
+      scope: options.scope,
+      each: true,
+      compute: (e) => {
+        const i = index++;
+        const known = general.ops[i];
+        if (isDefinite && !lacksValue[i] && !known.has('Integrate'))
+          return known;
+        return (
+          integrate([e, ...limits]) ?? ce.function('Integrate', [e, ...limits])
         );
-    const written = withConstantValues(ce, part, variables);
-    if (written === part || !isTransitivelyPure(part)) return false;
-    // `arctan(1/c)` at zero is an error as soon as it is written.
-    if (part.isValid && !written.isValid) return true;
-    const exact = written.evaluate();
-    return hasPartWithoutValue(exact) || hasPartWithoutValue(exact.N());
-  });
+      },
+    }) ?? whole
+  );
 }
 
 /**
@@ -1476,7 +1576,6 @@ function symbolicIntegral(
     }
   }
   const compute = () => run([body, ...prepared], names);
-  if (!readsLists) return compute();
   const options = {
     numericApproximation: numeric,
     scope: expression?.localScope,
@@ -1484,18 +1583,38 @@ function symbolicIntegral(
   const total = count;
   if (total === undefined) {
     const value = compute();
-    return (
-      value && (withParameterLists(ce, value, undefined, options) ?? value)
+    if (value === undefined) return undefined;
+    // The end of the call puts the lists in an antiderivative.
+    const whole = readsLists
+      ? (withParameterLists(ce, value, undefined, options) ?? value)
+      : value;
+    // With no list in the running call, the integrand is not built again: that
+    // reads the value of a constant, which can call a function of the host.
+    const holdsList = [...names].some((name) => {
+      const def = ce.lookupDefinition(name);
+      return (
+        isValueDef(def) &&
+        readsActivationHalf(def.value) &&
+        listElements(def.value.value) !== undefined
+      );
+    });
+    if (!holdsList) return whole;
+    return withValueAtElements(
+      ce,
+      value,
+      whole,
+      [body, ...prepared],
+      (element) => run(element, names),
+      options
     );
   }
-  const paired = integralsOverPairedLists(
-    ce,
-    body,
-    prepared,
-    expression,
-    false
-  );
+  const pair = ([integrand, ...limits]: ReadonlyArray<Expression>) =>
+    integralsOverPairedLists(ce, integrand, limits, expression, false);
+  const paired = pair([body, ...prepared]);
   if (paired !== undefined) return paired;
+  const inlined = withCallsInlined(ce, [body, ...prepared]);
+  const pairedInBody = inlined && pair(inlined);
+  if (pairedInBody !== undefined) return pairedInBody;
   // An operator reads a whole list (`Sort(p)`): the lists are put in the closed
   // form.
   const value = compute();
