@@ -78,7 +78,9 @@ export function machineTensors(
   engine: () => ComputeEngine,
   required: ReadonlySet<string>,
   providers = standardListProviders
-) {
+): Record<string, (...args: Tensor[]) => unknown> & {
+  MatrixPower?: (base: Tensor, exponent: number) => unknown;
+} {
   const vector = 'vector<real>';
   const matrix = 'matrix<real>';
   function kernel(op: string, left: string, right?: string) {

@@ -571,56 +571,25 @@ a bare callback, a function literal, and a callback in a lazy collection.
 
 Capturing a binding does not freeze its value. Assigning a different function
 to that original binding changes later calls, including reads from an existing
-lazy view that no variable of a program holds. Declaring another binding with the same name does not redirect them.
+lazy view that no variable of a program holds. Declaring another binding
+with the same name does not redirect them.
 Parameters, block locals and iterator variables read the activation belonging
 to their invocation; an unrelated invocation cannot intercept the call.
 
-A `let` or a `const` of a later program that declares a function again, in the
-same scope, replaces its binding. A call or a callback that was boxed with a
-`function` definition then has the definition that the scope holds
-(`noteReplacedFunction()`, `currentDefinition()`, `binders.ts`): after
-`function f(x) { x + 1 }` and `function g() { f(1) }`, a later
-`let f = (x) => x + 100` makes `g()` give 101. Until a declaration gives the
-variable its value, an evaluation reads the definition just before it, a
-function or a variable (`definitionBeforeValue()`): in place of that program,
-`let f = g()` stores 2.
+A later program can introduce a new binding in the same scope. Earlier
+calls keep their binding under the [Program rules](#program-bindings).
+With `function f(x) { x + 1 }` and `function g() { f(1) }`, a later
+`let f = (x) => x + 100` leaves `g()` at 2. So does a new `function f`.
+The saved callback in `map(f, 1..oo)` and the call in
+`map(x => f(x), 1..oo)` both keep the earlier binding. Redeclaration
+does not need to enumerate either collection.
 
-A value that was stored before keeps the earlier function. The value of the
-name of a function is the name with a record of its own that holds the
-definition (`BoxedSymbol._asFunctionValue()`), so after `let h = f`, `h(1)` is 2
-and `let f = (x) => h(x) + 10` is not recursive. A call of such a value has a
-record of its own too (`BoxedFunction._keepFunctionValue()`), and so does a
-rebuild of the call (`withCallableBinding()`): with
-`function wrap(k) { (x) => k(x) * 10 }`, `let h = wrap(f)` keeps `f`. A lazy collection that calls the
-function is listed before the declaration writes its value
-(`listCollectionsOfReplacedFunction()`, `library/core.ts`): after
-`let ys = [f(x) for x in 1..3]`, `ys` stays `[2, 3, 4]`. This includes the
-parameters and locals that a stored closure keeps. With
-`function make(xs) { () => xs[1] }` and `let h = make(ys)`, the closure reads
-`xs` in the activation of `make`, and `h()` stays 2. An infinite collection,
-one whose source has more than `ce.maxCollectionSize` elements, or one whose
-elements reach the recursion limit, the time limit or a limit of steps
-(`REPLACED_FUNCTION_STEPS`), is not listed, so that a function that has no end
-can be replaced:
-`map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` calls
-the new one. The stored function keeps its own body only: a call in that body, also a recursive
-call, reads the definition that the name has now. The initializer reads
-a record of its own (`detachedDefinition()`): after `let f = f`, `f(1)` is 2.
-When the name is an import view, the record belongs to the module, and the
-calls made with it keep the function of the module.
-
-A `function` statement of a later program, and an assignment
-(`f = (x) => x + 100`), write the new function in the same record. A stored
-value has another record, so `h(1)` stays 2 and `f = (x) => h(x) + 10` is not
-recursive, nor is `f = wrap(f)` (`rawCopyWithSourceOffsets()`,
-`engine-declarations.ts`). The stored collections are listed before that write
-too, so `ys` stays `[2, 3, 4]`. A
-`function` statement writes when it is canonicalized, before any statement of
-its program runs, so the collections are listed then
-(`listCollectionsBeforeClause()`, `library/core.ts`). A host call
-(`ce.assign()`) lists nothing. It replaces the function of the name `f`
-(`ce.symbol('f')`) and of the calls of `f`, and not that of the value
-`ce.symbol('f').evaluate()` made before.
+Assignment to the existing binding changes subsequent calls through it.
+A function stored as a value (`let h = f`) keeps its own body. Therefore
+`f = (x) => h(x) * 10` gives 20 at 1 without calling itself. References
+inside the saved body still denote the original bindings, including self
+calls. A host assignment (`ce.assign()`) likewise updates a bound name and
+leaves a previously read function value intact.
 
 Assigning a closure to a name that its body reads as another binding does not
 redirect that read. With `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)` and
@@ -797,25 +766,15 @@ when it is read after the scope of the binding ends. (CE-1109.4,
 limit that the user accepted on 2026-10-30, by which calls of the same name
 were `isSame`.)
 
-A call or a callback bound to a constant of an Epsil program keeps that
-constant when a later program declares the name again in the same scope, as a
-symbol does: after `const f = (x) => x + 1` and `function g() { f(1) }`, a
-later `const f = (x) => x + 100` leaves `g()` at `2`
-(`keepsProgramConstant()`, `boxed-expression/binders.ts`). A reader that boxes
-such an occurrence again by its name must bind the name to the kept constant
-(`replacedProgramConstant()`). A call bound to a
-variable or to a `function` definition reads the definition that the scope
-holds when the call is evaluated. When the function is canonicalized again
-from its written body, `withValueReads()` (`boxed-expression/literal-reads.ts`)
-keeps this difference: a name that was a variable or a `function`
-definition, or had no definition, when the function was made is still read as a variable after a program declares it
-as a constant. A function literal that a host boxed is canonicalized again for
-elements that are not numbers, or for a declared matrix type, by the same rule
-(`bindWrittenLiteral()`, `function-utils.ts`).
+Calls, callbacks and symbols keep their program bindings across declarations.
+After `let f = (x) => x + 1` and `function g() { f(1) }`, a later
+`const f = (x) => x + 100` leaves `g()` at `2`. Reboxing a call or
+specializing a literal preserves the same references, including mutable
+program variables.
 
 The operand of a lazy operator (`Simplify(x + c)`, `Expand((x + c) * x)`) is
 raw: it has no binding, and is canonicalized when the operator is evaluated.
-The constants of a program that it reads are recorded when the call is boxed
+The program bindings that it reads are recorded when the call is boxed
 (`noteHeldConstants()`, `boxed-expression/held-constants.ts`), and are bound to
 their names while an evaluation canonicalizes the operand
 (`withHeldConstants()`). So `function g() { Simplify(x + c + 1) }` keeps the
@@ -823,9 +782,6 @@ their names while an evaluation canonicalizes the operand
 scope must read `heldConstantValue()` first (`Rule(x, c)`, `Symbol("x", c)`). A
 raw expression that a host canonicalizes outside an evaluation reads the names
 of the current scope.
-
-Ordinary data-symbol lookup keeps the compatibility behavior below. This
-callable rule changes function application, not every symbol read.
 
 Compilation currently refuses captured held-function bindings that differ from
 the ambient definition, or are no longer in scope. This remains a lowering
@@ -1616,21 +1572,22 @@ sequence is canonical before evaluation. Function statements keep their global
 clause semantics; a variable initialized with a function is still a variable
 and cannot be read before its declaration runs.
 
-A function statement of a Program defines a function of the scope in which
-the Program runs. When only an enclosing scope binds the name (a Program run
-in a child scope, such as a cell of a notebook whose section defines a
-function of that name), the canonical form of the statement declares the name
-in the current scope before it installs the clause. The new function has only
-the clauses of the current scope, the calls of the Program are bound to it,
-and the definition of the enclosing scope is unchanged: with
-`function scale(x) { 2 * x }` in a scope and `function scale(x) { 5 * x }` in
-a Program of a child scope, `scale(3)` is `15` in the child scope and `6` in
-the enclosing scope. A name that the current scope binds is not shadowed: a
-later Program of the same scope adds a clause to the function or replaces
-one. The function of an alias type is an ordinary function and follows this
-rule. The constructor function of a nominal type is installed by a route of
-its own, also in the current scope: a Program of a child scope that defines
-it leaves the constructor function of the enclosing scope unchanged.
+**A declaration introduces a binding. Assignment updates one.** A later
+Program in the same session can declare the same name. Fresh code reads
+the new binding. Earlier boxed uses, functions, recursive calls and delayed
+computations keep the binding they captured, including its type and effects.
+Only an assignment to that binding changes the value those uses read.
+Hosts can offer explicit reruns of dependent cells. The engine never
+replays their initializers, output, draws or other effects.
+
+A function declaration starts a fresh family in its Program. Define every
+overload and its paired signature in that Program. A later Program starts
+over even if the old name holds a function literal, an alias or several
+clauses. Within one Program preserve forward calls, mutual recursion,
+the ordinary duplicate-clause checks and the declaration order of ties.
+A child scope continues to shadow its parent. Host declarations, imports,
+previously unresolved names, nominal constructors, types and protocols
+retain their own rules.
 
 A Program `Declare` establishes a value binding and its assignment contract.
 An unannotated mutable numeric initializer uses the existing widened `number`
@@ -1650,13 +1607,10 @@ Fresh Program boxing uses the current caller bindings. This captures binding
 identity, not an immutable value snapshot. These rules do not change host
 `ce.assign()` or promise snapshots of earlier caller scopes.
 
-When a later Program replaces a variable, a function whose result follows
-its literal derives that result again. Its unannotated locals take their
-contracts from their canonical initializers in declaration order, with
-the same widening as at definition. This keeps the literal and its original
-constant captures. In `function g() { let x = x + 1; x }` the initializer
-reads the outer variable even after a later declaration replaces it.
-An invalid use of a changed local keeps the previous local contracts.
+A later declaration never changes an earlier function's result or local
+contracts. With `let x = 3` and `function g() { let a = x; a }`, a later
+`let x = [1, 2]` leaves `g()` at 3. A refused declaration restores the
+previous binding. Checking another program leaves it untouched.
 
 Checking uses the canonical bindings and types. Its separate diagnostic flow
 can retain a reaching literal or function value at a particular use without
@@ -1858,7 +1812,10 @@ the local `x` is not the variable of `D`. A variable that the current scope
 reaches keeps its name and is read there. When the operand applies a function
 literal itself, a name that is the variable of the operator stays, as rule 3 of
 "The arguments of a call" says. A local function that calls itself has no form
-without its name, so the call is evaluated or stays as it is written.
+without its name, so the call is evaluated or stays as it is written. A function
+that holds some of its operands reads them as formulas, so `D` differentiates the
+value of its call, with the variable kept as a name: with
+`function times(e, hold f, bind v) { e*D(f, v) }`, `D(times(3, k^2*x, k), x)` is `6k`.
 
 The guard and the body of a case of a `Match` are raw until the case is
 selected. They are then boxed as function literals in the static scope of the

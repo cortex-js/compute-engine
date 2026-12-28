@@ -13,8 +13,10 @@ boxed an expression.
 The planner matches a chain to its checked operands before erasing types.
 The emitter stores each reached operand once and reuses a single binary
 service slot for every adjacent comparison. Scalar chains stop at the
-first false link. The engine normalizes descending chains by reversing
-them, so `tick(1) > tick(2) > tick(3)` calls 3 and 2 in that order.
+first false link. Both directions evaluate effects from left to right.
+With `tick` recording and returning its argument, `tick(1) > tick(2) > tick(3)`
+records 1 and 2 and skips 3. A pure descending chain may have an ascending
+canonical form. The planner matches its types back to the source order.
 Mixed comparisons such as `a < f() <= c` are already two comparisons
 joined by `And`. The second call to `f` happens only if the first
 comparison succeeds.

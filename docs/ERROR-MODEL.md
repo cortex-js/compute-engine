@@ -3040,7 +3040,12 @@ document's history):
   where its length matters — the `vector` parameter of `Dot` and `Cross` —
   the argument validation reads it from the value (`strippedMatchesParam`,
   `boxed-expression/validate.ts`), so `Dot([1,2]{[0<t, t<0]}, [1,1])` is
-  accepted and `Dot([1, Missing], [1,1])` is `NaN`. An operand that can be
+  accepted and `Dot([1, Missing], [1,1])` is `NaN`. An operator that reads
+  such a list while `c` is undecided keeps the two outcomes: `Sort([1{c}, 2{c}])`
+  is `Which(c, [1, 2], True, [NaN, NaN])`, so its value follows `c` as a new
+  evaluation does (CE-5147). When both outcomes are lists of one length, the
+  value is a list of conditional cells: `Reverse([1{c}, 2{c}])` is
+  `[2{c}, 1{c}]`. An operand that can be
   absent as a whole AND cell by cell counts as both in `absorbOperandAbsence`
   (`broadcast-lift-type.ts`).
 - **RULED 2026-09-25: a collection operator propagates absence.** An
@@ -3393,6 +3398,15 @@ document's history):
   their numeric result, as every collection operator answers the marker of
   its codomain for an absent operand (the ruling of 2026-09-25 below). A
   number or a boolean is still refused with the identical diagnostic.
+
+## Failure during collection evaluation
+
+A bounded effectful value that exceeds the automatic storage budget gives
+`collection-size-limit`. If a walk starts but cannot deliver all the
+elements, propagate its failure or give `incomplete-collection`. Effects
+that already ran remain observable. No consumer retries the original
+view. An unresolved source stays unresolved before such a walk starts.
+See [Evaluation of collection values](COLLECTIONS-MODEL.md#evaluation-of-collection-values).
 
 ## Related documents
 

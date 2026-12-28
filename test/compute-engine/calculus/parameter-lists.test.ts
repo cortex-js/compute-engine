@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil.js';
 
 // A function whose body is a definite integral, a limit or a series, called
 // with a list for its input and a list for a coefficient: element `i` of the
@@ -405,7 +405,10 @@ describe('A function defined as a definite integral or a limit pairs its lists (
   test('lists of different lengths are an error, as for the formula', () => {
     const args = [['List', 1, 2, 3], P];
     const error = 'Error("incompatible-dimensions", "2 vs 3")';
-    expect(value(['Multiply', 'x', 'p'], args).toString()).toBe(error);
+    // The product reports its dimensions in written factor order.
+    expect(value(['Multiply', 'x', 'p'], args).toString()).toBe(
+      'Error("incompatible-dimensions", "3 vs 2")'
+    );
     for (const numeric of [false, true]) {
       expect(value(integral(PT), args, numeric).toString()).toBe(error);
       expect(value(limit(PT), args, numeric).toString()).toBe(error);
@@ -443,6 +446,91 @@ describe('A function defined as a definite integral or a limit pairs its lists (
     expect(value(limit(['List', 'p', 't']), [X, P]).toString()).toBe(
       '[[10,100],[1,2]]'
     );
+  });
+
+  test('a row of the points and a sorted list have different lengths (CE-5375)', async () => {
+    const rows = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    const sorted = ['Multiply', ['Sort', 'p'], 't'];
+    const table = '[[10,20,30],[400,500,600]]';
+    expect(value(limit(PT), [rows, P]).toString()).toBe(table);
+    expect(value(limit(sorted), [rows, P]).toString()).toBe(table);
+    expect(value(limit(sorted), [rows, P], true).toString()).toBe(table);
+    expect(value(limit(sorted), [X, P]).toString()).toBe('[10,200]');
+    expect(value(integral(sorted), [rows, P]).toString()).toBe(
+      '[[5,20,45],[800,1250,1800]]'
+    );
+    const series = ['Normal', ['Series', sorted, 't', 'x', 1]];
+    expect(value(series, [rows, P]).toString()).toBe(
+      '[[10t,10t,10t],[100t,100t,100t]]'
+    );
+    const ce = new ComputeEngine();
+    ce.assign('F', ce.box(['Function', limit(sorted), 'x', 'p'] as never));
+    const call = ce.box(['F', rows, P] as never);
+    expect((await call.evaluateAsync()).toString()).toBe(table);
+  });
+
+  test('a sorted list pairs with a list of matrices (CE-5375)', () => {
+    const matrices = [
+      'List',
+      ['List', ['List', 1, 2, 3], ['List', 1, 2, 3]],
+      ['List', ['List', 4, 5, 6], ['List', 4, 5, 6]],
+    ];
+    const sorted = ['Multiply', ['Sort', 'p'], 't'];
+    for (const operator of [limit, integral])
+      expect(value(operator(sorted), [matrices, P]).toString()).toBe(
+        value(operator(PT), [matrices, P]).toString()
+      );
+    expect(value(limit(sorted), [matrices, P]).toString()).toBe(
+      '[[[10,20,30],[10,20,30]],[[400,500,600],[400,500,600]]]'
+    );
+    // An empty row does not show that the sorted list has three elements.
+    const three = ['List', 10, 20, 30];
+    const empty = ['List', ['List'], ['List']];
+    for (const operator of [limit, integral])
+      expect(value(operator(sorted), [empty, three]).toString()).toMatch(
+        /incompatible-dimensions/
+      );
+  });
+
+  test('a lazy list of points that calls a function is not read twice (CE-5375)', () => {
+    const ce = new ComputeEngine();
+    ce.maxCollectionSize = 20;
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++calls),
+    });
+    ce.assign('F', ce.box(['Function', limit(PT), 'x', 'p'] as never));
+    const points = ['Repeat', ['tick'], 120];
+    ce.box(['F', points, ['Range', 1, 120]] as never).evaluate();
+    // No call when the list is refused for its size.
+    expect(calls).toBeLessThanOrEqual(120);
+  });
+
+  test('a sum of lists of different lengths is an error (CE-5375)', () => {
+    const sorted = ['Multiply', ['Sort', 'p'], 't'];
+    const matrix = (n: number) => [
+      'List',
+      ['List', 1, 2, 3].slice(0, n + 1),
+      ['List', 4, 5, 6].slice(0, n + 1),
+    ];
+    const list = ['List', 1, 2, 3];
+    // The points `t`, or the rows of two points, do not have three entries.
+    for (const points of [X, matrix(2)])
+      for (const operator of [limit, integral]) {
+        const v = value(operator(['Add', list, sorted]), [points, P]);
+        for (const cell of v.operator === 'List' ? v.ops! : [v])
+          expect(cell.toString()).toMatch(/^Error\("incompatible-dimensions"/);
+      }
+    // The rows of three points have as many entries as the written list.
+    for (const factor of ['p', ['Sort', 'p']])
+      expect(
+        value(limit(['Add', list, ['Multiply', factor, 't']]), [
+          matrix(3),
+          P,
+        ]).toString()
+      ).toBe('[[11,22,33],[401,502,603]]');
   });
 
   test('a symbol in a list supplies the integration variable', () => {
@@ -936,5 +1024,118 @@ describe('CE-4755: a limit or an integral in another formula pairs its lists', (
       expect(numbers(run(definition, `${call}${args}`))).toEqual(
         Array.from({ length: 205 }, (_, i) => 2 * (i + 1))
       );
+  });
+});
+
+// The closed form for a coefficient can have no value for one element of its
+// list: `(2^(n + 1) - 1)/(n + 1)` at `n = -1`. That element has the integral of
+// the formula with its value.
+describe('CE-5313: a closed form with no value for one element of a list', () => {
+  const run = (program: string) =>
+    String(
+      executeEpsil(new ComputeEngine(), program.replaceAll('; ', '\n')).value
+    );
+  const F = 'f(n, b) = Integrate(x^n, Limits(x, 1, b))';
+
+  test('the witness', () => {
+    expect(
+      run(`f(n, b) = Integrate(x^n, Limits(x, 1, b))
+f([-1, 2], 2)`)
+    ).toBe('[ln(2),7/3]');
+  });
+
+  test.each([
+    ['f(-1, 2)', 'ln(2)'],
+    ['f([2, -1], 2)', '[7/3,ln(2)]'],
+    ['f([-1, -1], 2)', '[ln(2),ln(2)]'],
+    ['f([-1, 2], [2, 3])', '[ln(2),26/3]'],
+    ['f([2, -1], [3, 2])', '[26/3,ln(2)]'],
+    ['f([1, 2], 2)', '[3/2,7/3]'],
+    ['f([-1, 2], 0)', '[-oo,-1/3]'],
+    ['f([[-1, 2], [3, -1]], 2)', '[[ln(2),7/3],[15/4,ln(2)]]'],
+    ['f([-1, 2], [2, 3, 4])', 'Error("incompatible-dimensions", "2 vs 3")'],
+  ])('%s', (call, expected) => {
+    expect(run(`${F}; ${call}`)).toBe(expected);
+  });
+
+  test('a name of the caller with the name of a parameter', () => {
+    expect(run(`${F}; f([-1, b], 2)`)).toBe(
+      '[ln(2),If(b != -1, -1 / (b + 1) + 2^(b + 1) / (b + 1))]'
+    );
+  });
+
+  test.each([
+    ['g(n) = Integrate(cos(n*x), Limits(x, 0, 2))', 'g([0, 1])', '[2,sin(2)]'],
+    ['g(n) = Integrate(x^n, Limits(x, 1, oo))', 'g([-1, -2])', '[+oo,1]'],
+    // Two lists stay paired.
+    [
+      'g(n, k) = Integrate(k*x^n, Limits(x, 1, 2))',
+      'g([-1, 2], [3, 4])',
+      '[3ln(2),28/3]',
+    ],
+    // The whole list is read, and each element too.
+    [
+      'g(n) = Integrate(length(n)*x^n, Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '[2ln(2),14/3]',
+    ],
+    [
+      'g(n) = Integrate(x^n*y^n, Limits(x, 1, 2), Limits(y, 1, 2))',
+      'g([-1, 2])',
+      '[ln(2)^2,49/9]',
+    ],
+    [
+      'g(n) = Integrate((x^n, x), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '([ln(2),7/3], 3/2)',
+    ],
+    [
+      'h(x, n) = x^n; g(n, b) = Integrate(h(x, n), Limits(x, 1, b))',
+      'g([-1, 2], 2)',
+      '[ln(2),7/3]',
+    ],
+    [
+      'h(x, n) = x^n; g(n, b) = Integrate(h(x, n), Limits(x, 1, b))',
+      'g([-1, 2], [2, 3])',
+      '[ln(2),26/3]',
+    ],
+    [
+      'h(x, n) = (x^n, x); g(n) = Integrate(h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '([ln(2),7/3], 3/2)',
+    ],
+    [
+      'h(x, n) = [x^n, x]; g(n) = Integrate(h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '[[ln(2),7/3],3/2]',
+    ],
+    [
+      'h(x, n) = [x^n, x, 1]; g(n) = Integrate(h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2])',
+      '[[ln(2),7/3],3/2,1]',
+    ],
+    [
+      'h(x, n) = x^n; g(n, k) = Integrate(k*h(x, n), Limits(x, 1, 2))',
+      'g([-1, 2], [3, 4])',
+      '[3ln(2),28/3]',
+    ],
+  ])('%s; %s', (definition, call, expected) => {
+    expect(run(`${definition}; ${call}`)).toBe(expected);
+  });
+
+  // CE-5235
+  test.each([
+    ['f(v) = integrate(r^v, r)', 'f([-1, 1])', '[ln(|r|),1/2 * r^2]'],
+    ['f(v) = integrate(cos(v*r), r)', 'f([0, 1])', '[r,sin(r)]'],
+    ['f(v, k) = integrate(k*r^v, r)', 'f([-1, 1], [3, 4])', '[3ln(|r|),2r^2]'],
+    // The variable keeps its name when it has a value, as for one exponent.
+    [
+      'let r = 5; f(v) = integrate(r^v, r)',
+      'f([-1, 1])',
+      '[ln(|r|),1/2 * r^2]',
+    ],
+    ['f(v, r) = integrate(r^v, r)', 'f([-1, 1], 3)', '[ln(3),9/2]'],
+  ])('an antiderivative: %s; %s', (definition, call, expected) => {
+    expect(run(`${definition}; ${call}`)).toBe(expected);
   });
 });

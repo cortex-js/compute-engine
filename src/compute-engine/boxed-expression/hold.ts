@@ -208,8 +208,8 @@ function flattenOperands(
  * position in `xs`: the index of an operand that is kept as it is, and `-1`
  * for an operand lifted out of a nested `operator` application or a
  * `Sequence` (or the skipped `Nothing`, which has no result operand).
- * `flattenOperands` treats each operand by itself, so flattening the
- * operands one by one gives the same list as flattening them all at once.
+ * Check the flattened list first. A grouped product can stay intact
+ * because of a preceding vector, even though it would flatten on its own.
  */
 function flattenWithPositions(
   xs: ReadonlyArray<Expression>,
@@ -218,15 +218,14 @@ function flattenWithPositions(
   const flat = flattenOperands(xs, operator);
   // Nothing to flatten: the positions are the indexes.
   if (flat === xs) return [xs, undefined];
-  const ys: Expression[] = [];
   const positions: number[] = [];
   for (const [i, x] of xs.entries()) {
-    const parts = flattenOperands([x], operator);
-    const kept = parts.length === 1 && parts[0] === x;
-    for (const y of parts) {
-      ys.push(y);
-      positions.push(kept ? i : -1);
+    if (flat[positions.length] === x) {
+      positions.push(i);
+      continue;
     }
+    const parts = flattenOperands([x], operator);
+    for (let j = 0; j < parts.length; j++) positions.push(-1);
   }
-  return [ys, positions];
+  return [flat, positions];
 }

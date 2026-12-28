@@ -160,6 +160,21 @@ export function kernelFacts(
     return known === 'list' || known === 'collection';
   }
 
+  // An immutable name for a decimal keeps the exponent's spelling.
+  // An out-of-range integer can also miss the safe integer proof, so
+  // check the spelling before selecting an entrywise power.
+  function decimalExponent(n: Node): boolean {
+    if (symbol(n) && immutable(n)) {
+      const declaration = facts.definition(id(n));
+      if (!declaration || operator(declaration) !== 'Declare') return false;
+      const value = initializer(declaration);
+      if (value === undefined) return false;
+      n = value;
+    }
+    return typeof n === 'object' && 'num' in n &&
+      /[.eE]/.test(String(n.num)) && machineValue(n) !== null;
+  }
+
   // An exact simplification can erase a division that the machine still
   // evaluates. Prove integrality on the emitted source, including callers
   // of a typed parameter. A recursive obligation cannot prove itself.
@@ -266,6 +281,7 @@ export function kernelFacts(
     realListArgument,
     numericList,
     integerExpression,
+    decimalExponent,
     collection,
     shape,
     passiveRule,

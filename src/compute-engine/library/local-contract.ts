@@ -11,7 +11,6 @@ import type {
   BoxedValueDefinition,
   Expression,
   IComputeEngine as ComputeEngine,
-  Scope,
 } from '../global-types.js';
 import {
   isStoredPlace,
@@ -32,7 +31,6 @@ import {
   mapsOverUntypedOperand,
   mapsPointOverUntypedOperand,
 } from '../boxed-expression/validate.js';
-import { DefinitionRestorePoint } from '../boxed-expression/definition-restore-point.js';
 
 /**
  * The static type of each leaf of the destructuring pattern `pattern` (a
@@ -203,76 +201,5 @@ export function recordInitializerContract(
         changed,
         dictionaryInitializer(components.get(name))
       );
-  }
-}
-
-/** Refresh each inferred contract once, after the locals its initializer
- * reads. A call that uses a changed local can now be invalid. In that case
- * keep the previous contracts. An enclosing check of a program records the
- * writes too, so it restores the locals along with the signature. */
-export function refreshInferredLocals(literal: Expression): void {
-  if (!isFunction(literal, 'Function')) return;
-  const ce = literal.engine;
-  const point = new DefinitionRestorePoint(ce);
-  const changed = new Set<BoxedValueDefinition>();
-  const seen = new Set<Expression>();
-  const affected = new Set<Expression>();
-  const visit = (e: Expression, scope: Scope | undefined): boolean => {
-    if (seen.has(e)) return true;
-    seen.add(e);
-    if (isSymbol(e)) {
-      if (changed.size && e.valueDefinition && changed.has(e.valueDefinition))
-        affected.add(e);
-      return true;
-    }
-    if (isDictionary(e)) {
-      for (const v of e.values) {
-        if (!visit(v, scope)) return false;
-        if (affected.has(v)) affected.add(e);
-      }
-      return true;
-    }
-    if (!isFunction(e) || e._numericStore !== undefined) return true;
-    const home = e.localScope ?? scope;
-    for (const op of e.ops) {
-      if (!visit(op, home)) return false;
-      if (affected.has(op)) affected.add(e);
-    }
-    if (e.operator === 'Declare' && home) {
-      ce._inScope(home, () => recordInitializerContract(ce, e.ops, changed));
-    } else if (
-      affected.has(e) &&
-      !e.isScoped &&
-      e.operator !== 'Assign' &&
-      e.operator !== 'Function' &&
-      e.operatorDefinition?.isUserFunctionDefinition === false
-    ) {
-      // A canonical handler can reject a call that its signature admits
-      // (At(7, 1), or a string in Add). Check only the affected call with
-      // its existing operands. Discard any inference the check performed.
-      const trial = new DefinitionRestorePoint(ce);
-      trial.open();
-      try {
-        return ce._inScope(home, () => ce.function(e.operator, e.ops).isValid);
-      } finally {
-        trial.restore();
-      }
-    }
-    return true;
-  };
-  point.open();
-  let valid = false;
-  try {
-    valid = ce._withoutFacts(() => visit(literal.op1, undefined));
-  } finally {
-    if (valid) point.close();
-    else {
-      point.restore();
-      ce._noteStateEvent({
-        kind: 'type-write',
-        callableBefore: true,
-        callableAfter: true,
-      });
-    }
   }
 }

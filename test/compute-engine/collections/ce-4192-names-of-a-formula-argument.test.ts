@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil, executeEpsilAsync } from '../../../src/epsil';
-import { renameCapturingIndexes } from '../../../src/compute-engine/boxed-expression/quotation';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil, executeEpsilAsync } from '../../../src/epsil.js';
+import { renameCapturingIndexes } from '../../../src/compute-engine/boxed-expression/quotation.js';
 
 function run(source: string): string {
   const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
@@ -1905,7 +1905,7 @@ describe('CE-4411: a list argument in a derivative or an integral', () => {
       ].join('\n')
     );
     expect(diagnostics).toEqual([]);
-    const expected = ['[0,0]', 'D((j) => j * [1,2])', '[int(j),int(2j dj)]'];
+    const expected = ['[0,0]', 'D((j) => [1,2] * j)', '[int(j),int(2j dj)]'];
     expect(lines).toEqual([...expected, ...expected]);
   });
 

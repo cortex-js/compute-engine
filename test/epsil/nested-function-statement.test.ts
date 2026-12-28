@@ -1,7 +1,7 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { checkEpsil } from '../../src/epsil/check-epsil';
-import { checkSource } from '../../src/cli/check';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { checkEpsil } from '../../src/epsil/check-epsil.js';
+import { checkSource } from '../../src/cli/check.js';
 
 //
 // A `function` statement inside a function body binds its name in the call
@@ -341,19 +341,15 @@ describe('A FUNCTION STATEMENT OF A PROGRAM THAT RUNS IN A CHILD SCOPE', () => {
     expect(runIn(group, 'scale(3)').json).toEqual(6);
   });
 
-  test('a later program of the same scope still adds a clause', () => {
-    // The scope of the static check stands for the scope of the program: a
-    // name that the scope of the program binds is not shadowed there, so
-    // the check reads both clauses.
-    runIn(group, 'function show(x: string) { x }');
-    const source = 'function show(x: integer) { x + 1 }\n[show("a"), show(1)]';
-    expect(
-      codes(ce._inScope(group, () => checkEpsil(ce, source)).diagnostics)
-    ).toEqual([]);
+  test('a later cell in the same group starts a separate family', () => {
+    runIn(group, 'function show(x: string) { x }\nfunction prev() { show("a") }');
+    const source = 'function show(x: integer) { x + 1 }\n[prev(), show(1)]';
     expect(runIn(group, source)).toEqual({
       json: ['List', "'a'", 2],
       codes: [],
     });
+    const checked = ce._inScope(group, () => checkEpsil(ce, 'show("a")'));
+    expect(checked.diagnostics.some((d) => d.severity === 'error')).toBe(true);
   });
 });
 

@@ -220,3 +220,143 @@ describe('CE-2259: an initializer that names its own local', () => {
     }
   });
 });
+
+// The type of `w` after `let w = v * 2` is `number`, the scalar reading of
+// `v`. The value that `w` holds decides when the body runs. Arithmetic on more
+// than 100 rows is a view over the operand, not a list.
+describe('CE-5323: a local that holds a list and is typed as a number', () => {
+  function run(source: string) {
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    const printed: string[] = [];
+    ce.effects = {
+      console: {
+        log: (line) => void printed.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { value, diagnostics } = executeEpsil(ce, source, {
+      mode: 'interpret',
+    });
+    const errors = diagnostics
+      .filter((d) => d.severity === 'error')
+      .map((d) => d.message);
+    return { printed, value: value.toString(), errors };
+  }
+
+  const rows = (n: number, cell: (k: number) => string) =>
+    Array.from({ length: n }, (_, i) => cell(i + 1)).join(',');
+
+  test.each([100, 110])('the witness, with %i rows', (n) => {
+    const { printed, value, errors } = run(`function c(v) { let w = v * 2
+w + 1 }
+print(c(listFrom([[k, 1] for k in 1..${n}])))
+42`);
+    expect(errors).toEqual([]);
+    expect(value).toBe('42');
+    const shown = rows(100, (k) => `[${2 * k + 1},3]`);
+    expect(printed).toEqual([n > 100 ? `[${shown},...]` : `[${shown}]`]);
+  });
+
+  const TABLE = 'listFrom([[k, 1] for k in 1..110])';
+  test.each([
+    ['a call', 'let w = abs(v)', 'w * 2', TABLE, '[4,2]'],
+    ['a sum', 'let w = v + 1', 'w + 1', TABLE, '[4,3]'],
+    ['a comparison', 'let w = v * 2', 'w > 3', TABLE, '[True,False]'],
+    [
+      'a list of points',
+      'let w = v * 2',
+      'w * 2',
+      'listFrom([(k, 1) for k in 1..110])',
+      '(8, 4)',
+    ],
+    [
+      'a list of fractions',
+      'let w = v * 2',
+      'w + 1',
+      'listFrom([k / 3 for k in 1..110])',
+      '7/3',
+    ],
+    ['a parameter', 'let z = abs(v)\nlet w = v', 'w + z', TABLE, '[4,2]'],
+    ['a second local', 'let u = v * 2\nlet w = u', 'w + 1', TABLE, '[5,3]'],
+    ['a pattern', 'let (w, z) = (v * 2, 1)', 'w + z', TABLE, '[5,3]'],
+    ['a user function', 'let w = double(v)', 'w + 1', TABLE, '[5,3]'],
+    ['`map`', 'let w = v * 2', 'map(x => x + 1, w)', TABLE, '[5,3]'],
+    ['`filter`', 'let w = v * 2', 'filter(w, x => true)', TABLE, '[4,2]'],
+    ['a comprehension', 'let w = v * 2', '[x + 1 for x in w]', TABLE, '[5,3]'],
+  ])('%s', (_label, declaration, body, argument, expected) => {
+    const { value, errors } = run(`function double(v) { v * 2 }
+function c(v) { ${declaration}
+${body} }
+c(${argument})[2]`);
+    expect(errors).toEqual([]);
+    expect(value).toBe(expected);
+  });
+
+  // The view is read after the call has ended, where `w` has no value.
+  test.each([
+    ['let w = v * 2', 'w + 1', '[11,7]', '[sin(5),sin(3)]'],
+    ['let w = v', 'w + 1', '[4,3]', '[sin(3),sin(2)]'],
+    ['let w = v * 2', 'map(x => x + 1, w)', '[11,7]', '[sin(5),sin(3)]'],
+  ])('a call on the result of a call: %s, %s', (local, body, twice, sine) => {
+    const { printed, errors } = run(`function c(v) { ${local}
+${body} }
+let rows = ${TABLE}
+print(c(c(rows))[2])
+print(sin(c(rows))[2])`);
+    expect(errors).toEqual([]);
+    expect(printed).toEqual([twice, sine]);
+  });
+
+  // The body of the outer function is boxed again when it runs, where `w` has
+  // no value.
+  const PAIRS = '[[1, 1], [2, 1], [3, 1]]';
+  test.each([
+    ['map(x => map(y => y + x[1], w), w)', PAIRS, '[2][3]', '[10,6]'],
+    ['map(x => filter(w, y => y[1] > x[1]), w)', PAIRS, '[2][1]', '[6,2]'],
+    ['[[y + x[1] for y in w] for x in w]', PAIRS, '[2][3]', '[10,6]'],
+    ['[[y + x for y in w] for x in 1..3]', '[1, 2, 3]', '[2][3]', '8'],
+    ['x => [y + x for y in w + 1]', '[1, 2]', '(1)[2]', '6'],
+  ])('a function in the body reads the local: %s', (body, arg, read, cell) => {
+    const { printed, errors } = run(`function c(v) { let w = v * 2
+${body} }
+let q = c(${arg})
+print(q${read})`);
+    expect(errors).toEqual([]);
+    expect(printed).toEqual([cell]);
+  });
+
+  test('a later assignment to the local does not change the view', () => {
+    const { value, errors } = run(`function c(v) { let w = v * 2
+let r = w + 1
+w = 5
+r }
+c(${TABLE})[2]`);
+    expect(errors).toEqual([]);
+    expect(value).toBe('[5,3]');
+  });
+
+  test.each(['map(x => x, w)', '[x for x in w]'])(
+    'a number argument is an error when the body runs: %s',
+    (body) => {
+      expect(
+        run(`function c(v) { let w = v * 2
+${body} }
+c(3)`).value
+      ).toBe('Error(ErrorCode("incompatible-type", "collection", "6"), 6)');
+    }
+  );
+
+  // `1..v` requires that `v` is a number, so `w` is one.
+  test.each(['map(x => x, w)', '[x for x in w]'])(
+    'a local over a number is still refused before the body runs: %s',
+    (body) => {
+      expect(
+        run(`function c(v) { let w = v * 2
+let r = 1..v
+${body} }
+42`).errors
+      ).toHaveLength(1);
+    }
+  );
+});

@@ -114,8 +114,6 @@ import {
   capturedTypesWidened,
   noteDefinitionCapturedTypes,
   resultOutsideCallType,
-  functionLiteralDeclaredSignature,
-  functionLiteralReturnType,
 } from './function-literal.js';
 import {
   type BroadcastableSlotMask,
@@ -1578,231 +1576,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     return new BoxedType(signature, this.engine._typeResolver);
   }
 
-  /**
-   * Derive the result of the signature again from the function literal of
-   * this definition, after a later program declared again a variable that
-   * the body reads (`rederiveReadersOfRedeclared()`, `library/redeclaration.ts`).
-   * A call of the function runs the body with the new variable, so the
-   * result type that the earlier variable gave no longer describes the
-   * call: with `let x = 3` and `function g(n: integer) { if n == 1 { x }
-   * else { 0 } }`, then `let x = [1, 2]` in a later program, `g(1)` is
-   * `[1, 2]`, and the result is now `integer | list<number>`, as when `g`
-   * is defined after the new `x`.
-   *
-   * An inferred signature is inferred again whole, as at the install. A
-   * signature derived from an annotated literal (`_derivedSignature`) takes
-   * the result of the literal's type: its parameter slots are the
-   * annotations of the literal. A result that the literal states
-   * (`-> number`), a declared signature and a signature that follows a
-   * declaration with placeholders (`_signatureSkeleton`) are not changed: the
-   * first two are contracts, and the last is derived when it is read. A
-   * literal that states only its effects (`function g() scope { x }`) has an
-   * inferred result, and follows. A generic signature is not changed.
-   *
-   * Refresh inferred locals in declaration order before reading the result.
-   *
-   * `recursive` is `true` for a function of a cycle of calls: a signature
-   * with placeholders then stores the result it derives, as the seed of its
-   * recursive reads (`_rederiveRecursionSeed()`).
-   *
-   * Returns `true` when the signature changed. The caller reports the
-   * state event.
-   * @internal
-   */
-  _rederiveLambdaResult(
-    refresh: (literal: Expression) => void,
-    recursive = false
-  ): boolean {
-    const literal = this._lambdaLiteral;
-    if (!isFunction(literal, 'Function')) return false;
-    if (
-      recursive &&
-      this._signatureSkeleton !== undefined &&
-      this._signatureGroupMember() !== undefined
-    )
-      return this._rederiveRecursionSeed(refresh, literal);
-    if (!this._resultFollowsLiteral(literal)) return false;
-    // A result cleared by `_clearRecursiveResult()` is compared with the
-    // signature it replaced. The saved signature is kept until the new one
-    // is written, so that `_restoreClearedResult()` puts it back after a
-    // throw.
-    const cleared = this._clearedSignature;
-    const before = cleared ?? this._signature;
-    refresh(literal);
-    if (this.inferredSignature) {
-      this._setSignature(() => this._inferredLambdaSignature(literal));
-      this._clearedSignature = undefined;
-      // A list-building recursion is typed again under the list hypothesis,
-      // as after the install: its recursive call read the cleared result.
-      this._refineRecursiveListResult();
-      // The inferred arrow has no effects: the effects of the definition are
-      // put back on it, as after the install.
-      this._resyncEffects();
-    } else {
-      const result = functionResult(literal.type.type);
-      const t = this._signature.type;
-      if (
-        result === undefined ||
-        typeof t !== 'object' ||
-        t.kind !== 'signature'
-      ) {
-        this._restoreClearedResult();
-        return false;
-      }
-      this._setSignature(
-        () =>
-          new BoxedType(
-            withSignatureResult(t, result),
-            this.engine._typeResolver
-          )
-      );
-      this._clearedSignature = undefined;
-    }
-    // The types of the bindings that the body reads now, for the check of
-    // a later call (`capturedTypesWidened()`).
-    noteDefinitionCapturedTypes(this, literal);
-    return typeToString(this._signature.type) !== typeToString(before.type);
-  }
-
-  /**
-   * Derive the inferred effects of this definition from its function literal
-   * at each read from now on ({@link _deriveEffects}), after a later program
-   * declared again a name that the body reads. The set inferred at the
-   * install describes the earlier function, and the new name is a variable,
-   * whose function an assignment can replace. Effects that the definition
-   * states are not changed.
-   *
-   * Returns `true` when the definition did not derive its effects before: its
-   * callers then need the same.
-   * @internal
-   */
-  _followEffectsOfLiteral(): boolean {
-    const literal = this._lambdaLiteral;
-    if (
-      this._deriveEffects !== undefined ||
-      this.effectsDeclared ||
-      this._purityStated ||
-      !this._isLambda ||
-      !isFunction(literal, 'Function')
-    )
-      return false;
-    beforeDefinitionWrite(this);
-    this._deriveEffects = this._makeLiteralEffectsDeriver(
-      literal,
-      this.readsRandomFrame !== true
-    );
-    return true;
-  }
-
-  /** The signature that {@link _clearRecursiveResult} replaced, until the
-   * next {@link _rederiveLambdaResult} reads it. Transient, not state. */
-  private _clearedSignature: BoxedType | undefined = undefined;
-
-  /**
-   * Set the result of the signature to `unknown` before
-   * {@link _rederiveLambdaResult} derives it again, as a fresh definition
-   * starts: a recursive call of the body then reads `unknown`, and not the
-   * result that the earlier binding of a variable gave. Without it, after
-   * `let x = 3` and `function g(n: integer) { if n == 0 { x } else {
-   * g(n - 1) } }`, a later `let x = [1, 2]` joined the earlier result
-   * `number` into the new one, and `g` had the result
-   * `list<number> | number` (CE-3597). The caller calls this once for each
-   * function of a cycle of calls, before the first call of
-   * {@link _rederiveLambdaResult}, which compares the new signature with
-   * the one replaced here, and then calls {@link _restoreClearedResult},
-   * which puts it back when the derivation did not write a signature.
-   *
-   * Returns `true` when the result was cleared. The caller reports the
-   * state event.
-   * @internal
-   */
-  _clearRecursiveResult(): boolean {
-    const literal = this._lambdaLiteral;
-    if (
-      !isFunction(literal, 'Function') ||
-      (!this._resultFollowsLiteral(literal) &&
-        this._signatureGroupMember() === undefined)
-    )
-      return false;
-    const stored = this._signature;
-    const t = stored.type;
-    if (typeof t !== 'object' || t.kind !== 'signature') return false;
-    this._clearedSignature = stored;
-    this._setSignature(
-      () =>
-        new BoxedType(
-          withSignatureResult(t, 'unknown'),
-          this.engine._typeResolver
-        )
-    );
-    return true;
-  }
-
-  /**
-   * The part of {@link _rederiveLambdaResult} for a signature with
-   * placeholders (`_signatureSkeleton`), whose result is derived when it is
-   * read (`_deriveSignature()`). There, a recursive call reads the stored
-   * signature, which {@link _clearRecursiveResult} has given the result
-   * `unknown` before the first derivation. The derived result is then
-   * stored, as the next recursive read starts from it. With
-   * `function k(n: integer) { if n == 0 { f() } else { k(n - 1) } }`
-   * defined before `function f() { x }`, the stored `-> number` that
-   * `let x = 3` gave made `k` read `-> list<number> | number` after
-   * `let x = [1, 2]`.
-   */
-  private _rederiveRecursionSeed(
-    refresh: (literal: Expression) => void,
-    literal: Expression
-  ): boolean {
-    const t = (this._clearedSignature ?? this._signature).type;
-    refresh(literal);
-    const result = functionResult(this.signature.type);
-    if (
-      result === undefined ||
-      typeof t !== 'object' ||
-      t.kind !== 'signature'
-    ) {
-      this._restoreClearedResult();
-      return false;
-    }
-    this._setSignature(
-      () =>
-        new BoxedType(withSignatureResult(t, result), this.engine._typeResolver)
-    );
-    this._clearedSignature = undefined;
-    noteDefinitionCapturedTypes(this, literal);
-    return (
-      typeToString(result) !== typeToString(functionResult(t) ?? 'unknown')
-    );
-  }
-
-  /** Put back the signature that {@link _clearRecursiveResult} replaced,
-   * when {@link _rederiveLambdaResult} has not read it. Returns `true` when
-   * the signature was put back.
-   * @internal */
-  _restoreClearedResult(): boolean {
-    const cleared = this._clearedSignature;
-    if (cleared === undefined) return false;
-    this._clearedSignature = undefined;
-    this._setSignature(() => cleared);
-    return true;
-  }
-
-  /** True when the result of the signature is derived from the function
-   * literal of this definition (`_rederiveLambdaResult()`): an inferred
-   * signature, or a signature derived from an annotated literal that states
-   * no result and no type parameter. */
-  private _resultFollowsLiteral(literal: Expression): boolean {
-    if (!this._isLambda || this._signatureSkeleton !== undefined) return false;
-    if (this.inferredSignature) return this._writtenLiteral === undefined;
-    return (
-      this._derivedSignature &&
-      !this._signature.isPolymorphic &&
-      functionLiteralReturnType(literal) === undefined &&
-      (functionLiteralDeclaredSignature(literal)?.typeParams?.length ?? 0) === 0
-    );
-  }
-
   /** `type`, after recording this function's home scope and the home scopes
    * its derived result depends on (`calleeHomes`) for a derivation of
    * another declared function that reads this signature
@@ -2506,7 +2279,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
           return this._effects;
         }
       }
-      beforeDefinitionWrite(this);
       const frame = beginEffectsDerivation();
       inFlight = frame;
       const stackDependent = stackDependentAnswerCount();
@@ -2517,9 +2289,18 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         const reInferred = inferFunctionLiteralEffects(ce, literal, {
           selfName: this.name,
         });
-        this._inferredDraws = reInferred.draws;
-        if (restampFrameRead)
-          this.readsRandomFrame = reInferred.readsRandomFrame;
+        // A memo refresh that found the same effects must not invalidate
+        // every type at the end of a static check. _setEffects records
+        // changes to the arrow itself.
+        if (
+          this._inferredDraws !== reInferred.draws ||
+          (restampFrameRead && this.readsRandomFrame !== reInferred.readsRandomFrame)
+        ) {
+          beforeDefinitionWrite(this);
+          this._inferredDraws = reInferred.draws;
+          if (restampFrameRead)
+            this.readsRandomFrame = reInferred.readsRandomFrame;
+        }
         if (
           frame.cut !== 'lasting' &&
           stackDependentAnswerCount() === stackDependent &&

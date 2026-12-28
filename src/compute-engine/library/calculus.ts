@@ -257,6 +257,7 @@ import { isLibraryConstantName } from '../symbolic/solver-utils.js';
 import { accurateLimit } from './accurate-limit.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
+  holdsRows,
   listElements,
   listLengthError,
   readsGlobalList,
@@ -266,6 +267,7 @@ import {
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
+import { mayBeMatrixValued } from '../boxed-expression/matrix-operand.js';
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
   isLibraryOperator,
@@ -408,7 +410,9 @@ function formulaValueOf(
   const parameter = parameterActivation(ce, s);
   const param = parameter?.value;
   if (parameter !== undefined && param !== undefined) {
-    if (!param.has(variables)) return undefined;
+    // A function or a container that holds one keeps the caller's names,
+    // just as in openNumericalOperands() when the call returns a view.
+    if (!param.has(variables) || holdsFunction(param)) return undefined;
     const names = formulaNames(param, holdsArgumentAsWritten(parameter, param));
     return variables.some((x) => names.has(x)) ? param : undefined;
   }
@@ -4617,7 +4621,11 @@ volumes
                     if (
                       f?.operator === 'Apply' &&
                       isFunction(f) &&
-                      f.op1?.operator === 'Derivative'
+                      // A cellwise chain rule may depend on the ranks of
+                      // operands hidden while computing the derivative.
+                      (f.op1?.operator === 'Derivative' ||
+                        (f.op1?.operator === 'Function' &&
+                          f.ops.slice(1).some(mayBeMatrixValued)))
                     )
                       return f;
                     // Fold the raw rule output: a plain `evaluate()`, except that a
@@ -6276,8 +6284,12 @@ volumes
             );
 
           const readsLists = readsParameterList(engine, formula);
-          const pair = (value: Expression, count?: number) =>
-            withParameterLists(engine, value, count, {
+          const pair = (
+            value: Expression,
+            points?: ReadonlyArray<Expression>
+          ) =>
+            withParameterLists(engine, value, points?.length, {
+              rowsOfPoints: points !== undefined && holdsRows(points),
               numericApproximation,
               scope: expression?.localScope,
             }) ?? value;
@@ -6335,7 +6347,7 @@ volumes
                     )
                 )
               );
-              return readsLists ? pair(list, points.length) : list;
+              return readsLists ? pair(list, points) : list;
             }
             if (whole !== undefined) return whole;
           }
@@ -6633,7 +6645,11 @@ volumes
                 ce,
                 ce.function('List', expansions),
                 points.length,
-                { numericApproximation, scope: expression?.localScope }
+                {
+                  numericApproximation,
+                  scope: expression?.localScope,
+                  rowsOfPoints: holdsRows(points),
+                }
               );
               if (paired !== undefined) return paired;
             }

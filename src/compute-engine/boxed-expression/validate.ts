@@ -1191,6 +1191,33 @@ export function isMappedNumberParameter(expr: Expression): boolean {
 }
 
 /**
+ * True when `expr` is a parameter with no declared type of a function literal
+ * that is already boxed, and its uses gave it a number type. The record that
+ * `isMappedNumberParameter()` reads exists only while the literal is boxed.
+ * The evaluation of the body boxes parts of it again (the callback of a `Map`
+ * in the callback of another one), and must not refuse there what the boxing
+ * of the literal admitted: the value of the argument decides.
+ */
+function isBoxedNumberParameter(expr: Expression): boolean {
+  return (
+    isInferredNumberParameter(expr) &&
+    expr.engine._parameterRecord(expr.valueDefinition!) === undefined
+  );
+}
+
+/** True when `expr` is a parameter of a function literal with no declared type
+ * whose uses gave it a number type. */
+function isInferredNumberParameter(expr: Expression): boolean {
+  if (!isSymbol(expr)) return false;
+  const def = expr.valueDefinition;
+  return (
+    def?.inferredType === true &&
+    isFunctionLiteralParameter(def) &&
+    isSubtype(expr.type.type, 'number')
+  );
+}
+
+/**
  * True when `expr` is an application typed as a number only by the scalar
  * reading of a parameter with no declared type: an application of an
  * operator that maps over a collection (`Add`, `Negate`, `Sin`), with an
@@ -1216,7 +1243,9 @@ function carriesMappedNumber(expr: Expression, seen: Set<Expression>): boolean {
   const t = expr.type.type;
   if (t === 'never' || !isSubtype(t, 'number')) return false;
   const maps = (x: Expression): boolean =>
-    isMappedNumberParameter(x) || carriesMappedNumber(x, seen);
+    isMappedNumberParameter(x) ||
+    isBoxedNumberParameter(x) ||
+    carriesMappedNumber(x, seen);
   if (isSymbol(expr)) {
     const initializer = expr.valueDefinition?._mappedNumberInitializer;
     if (initializer === undefined || seen.has(initializer)) return false;
@@ -1328,14 +1357,7 @@ function mapsUntypedNumber(expr: Expression): boolean {
   if (isUntypedAtCollectionSlot(expr) || mapsOverUntypedOperand(expr))
     return true;
   if (isMappedNumberApplication(expr)) return true;
-  if (isSymbol(expr)) {
-    const def = expr.valueDefinition;
-    return (
-      def?.inferredType === true &&
-      isFunctionLiteralParameter(def) &&
-      isSubtype(expr.type.type, 'number')
-    );
-  }
+  if (isInferredNumberParameter(expr)) return true;
   return (
     isFunction(expr) &&
     expr.operatorDefinition?._mapsEveryOperand === true &&

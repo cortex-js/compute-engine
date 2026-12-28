@@ -185,7 +185,8 @@ sqrt([1, 4, 9])
 
 When one operand of `*` is a matrix, `*` is the **matrix product**. The
 order of the operands is kept, because the matrix product is not
-commutative.
+commutative. This also applies in a function with untyped parameters.
+For example, `function c(v,w) { w*v }` puts `w` on the left for every call.
 
 ```epsil
 [[1, 2], [3, 4]] * [[5, 6], [7, 8]]
@@ -212,11 +213,17 @@ dot([1, 2, 3], [4, 5, 6])
 // ➔ 32
 ```
 
+Grouping matters when vectors and matrices occur together. With
+`v = w = [1,2]` and `A = [[1,2],[3,4]]`, `v*w*A` first multiplies the
+vectors element by element and gives `[13,18]`. In `v*(w*A)`, the row
+vector `w` multiplies the matrix first, giving a final result of `[7,20]`.
+
 `hadamardProduct` multiplies two matrices element by element. `cross` is the
 cross product of two vectors of length 3.
 
-For a square matrix and an integer exponent, `^` is the **matrix power**. A
+For a square matrix and an exact integer exponent, `^` is the **matrix power**. A
 power of `0` gives the identity matrix and a negative power uses the inverse.
+An approximate exponent such as `2.0` raises each entry separately.
 
 ```epsil
 [[1, 2], [3, 4]] ^ 2

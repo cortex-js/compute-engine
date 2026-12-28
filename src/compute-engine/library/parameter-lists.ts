@@ -3,7 +3,11 @@ import type {
   FunctionInterface,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
+import {
+  isFunction,
+  isString,
+  isSymbol,
+} from '../boxed-expression/type-guards.js';
 import {
   binderBindingOf,
   boundVariableNames,
@@ -138,6 +142,15 @@ export function mapsOperand(
   return (
     def._mapsEveryOperand ||
     broadcastableParamSlots(def)?.at(i).declared === true
+  );
+}
+
+/** Whether `value` is the error for lists of different lengths. */
+export function isDimensionError(value: Expression): boolean {
+  return (
+    isFunction(value, 'Error') &&
+    isString(value.op1) &&
+    value.op1.string === 'incompatible-dimensions'
   );
 }
 
@@ -345,6 +358,11 @@ export function writesList(e: Expression): boolean {
   if (!isFunction(e)) return false;
   if (e.operator === 'List' || e.operator === 'Tuple') return true;
   return e.ops.some((op, i) => mapsOperand(e, i) && writesList(op));
+}
+
+/** True when one of the `elements` of a list is a list itself: a row of a matrix. */
+export function holdsRows(elements: ReadonlyArray<Expression>): boolean {
+  return elements.some((x) => isFunction(x, 'List'));
 }
 
 /** The elements of `e`, a written list of values or another written collection
@@ -682,6 +700,35 @@ export function nestedListLength(
   return visit(call, NO_NAMES, false, false, true) && reads ? count : undefined;
 }
 
+/** The length of the first list that `formula` maps over and whose length is
+ * not `other`, or `undefined`. The lists are those that symbols hold. */
+export function mappedListLength(
+  ce: ComputeEngine,
+  formula: Expression,
+  other?: number
+): number | undefined {
+  const visit = (
+    e: Expression,
+    shadowed: ReadonlySet<string>
+  ): number | undefined => {
+    if (isSymbol(e)) {
+      if (shadowed.has(e.symbol)) return undefined;
+      const value = parameterValue(ce, e);
+      const elements =
+        value === undefined ? globalListElements(ce, e) : listElements(value);
+      return elements?.length === other ? undefined : elements?.length;
+    }
+    if (!isFunction(e)) return undefined;
+    const inner = shadowedIn(e, shadowed);
+    for (const [i, op] of e.ops.entries()) {
+      const length = mapsOperand(e, i) ? visit(op, inner) : undefined;
+      if (length !== undefined) return length;
+    }
+    return undefined;
+  };
+  return visit(formula, NO_NAMES);
+}
+
 /**
  * The `incompatible-dimensions` error for a list that `formula` maps over
  * and whose length is not `count`, or `undefined`. The lengths are compared
@@ -693,26 +740,7 @@ export function listLengthError(
   formula: Expression,
   count: number
 ): Expression | undefined {
-  const visit = (
-    e: Expression,
-    shadowed: ReadonlySet<string>
-  ): number | undefined => {
-    if (isSymbol(e)) {
-      if (shadowed.has(e.symbol)) return undefined;
-      const value = parameterValue(ce, e);
-      const elements =
-        value === undefined ? globalListElements(ce, e) : listElements(value);
-      return elements?.length === count ? undefined : elements?.length;
-    }
-    if (!isFunction(e)) return undefined;
-    const inner = shadowedIn(e, shadowed);
-    for (const [i, op] of e.ops.entries()) {
-      const length = mapsOperand(e, i) ? visit(op, inner) : undefined;
-      if (length !== undefined) return length;
-    }
-    return undefined;
-  };
-  const length = visit(formula, NO_NAMES);
+  const length = mappedListLength(ce, formula, count);
   return length === undefined
     ? undefined
     : ce.error('incompatible-dimensions', `${length} vs ${count}`);
@@ -732,6 +760,13 @@ export function listLengthError(
  * lists are put in it, and `compute` runs for each element. A name of a list
  * that the call frame would give its own value to is hidden from it.
  *
+ * With `rowsOfPoints`, an element is computed from a row of
+ * a matrix of points. The entries of the row can have another number than the
+ * list that an operator gives: with `p` at `[10, 100]`, the limit of `Sort(p)·t`
+ * at the rows `[1, 2, 3]` and `[4, 5, 6]` is `[[10, 20, 30], [400, 500, 600]]`.
+ * At a list of numbers, a list in the closed form is one that the formula writes:
+ * the limit of `[1, 2, 3] + Sort(p)·t` is then an error.
+ *
  * Return `undefined` when a free name of a list would be captured by a
  * variable that `result` binds, or when an operator reads a whole list and
  * an element is the row of a matrix: the value then does not show which of
@@ -747,6 +782,7 @@ export function withParameterLists(
     scope?: Expression['localScope'];
     compute?: (element: Expression) => Expression;
     each?: boolean;
+    rowsOfPoints?: boolean;
   }
 ): Expression | undefined {
   const length = count ?? 0;
@@ -801,7 +837,7 @@ export function withParameterLists(
   const holdsRow = (elements: ReadonlyArray<Expression>): boolean => {
     let known = rowTests.get(elements);
     if (known === undefined) {
-      known = elements.some((x) => isFunction(x, 'List'));
+      known = holdsRows(elements);
       rowTests.set(elements, known);
     }
     return known;
@@ -932,6 +968,8 @@ export function withParameterLists(
       for (const [k, entry] of element.ops.entries()) {
         const value = valueOf(entry, source.ops[k], i);
         if (value === undefined) return undefined;
+        // The error of an entry is the error of the row.
+        if (options.rowsOfPoints && isDimensionError(value)) return value;
         entries.push(value);
       }
       return ce.function('List', entries);
@@ -945,7 +983,16 @@ export function withParameterLists(
     // `Sort(p)` does, or a function that maps over it in its body. That list
     // is paired too. When an element is a row, the list can be that row.
     const own = readsWhole ? listElements(value) : undefined;
-    if (own === undefined) return value;
+    // The row of the points and the list of the operator can have different
+    // lengths.
+    const isUneven =
+      readsWhole &&
+      !rows &&
+      options.rowsOfPoints === true &&
+      isDimensionError(value);
+    if (own === undefined && !isUneven) return value;
+    // No entry of an empty row shows the length of the list of the operator.
+    if (isUneven && mappedEntries(ce, element)?.length === 0) return value;
     // With `each`, the list can also be the value of a formula that is a list.
     if (rows || options.each) return undefined;
     // The element `[1, 2]·p[1]` of a closed form is a row. Its entries are
@@ -956,10 +1003,13 @@ export function withParameterLists(
       for (const entry of entries) {
         const v = valueOf(entry, undefined, i);
         if (v === undefined) return undefined;
+        // The entries have different lengths too: `Sort(p)·t + Sort(q)`.
+        if (isUneven && isDimensionError(v)) return value;
         values.push(v);
       }
       return ce.function('List', values);
     }
+    if (own === undefined) return value;
     if (own.length === count) return own[i];
     mismatch = own.length;
     return value;

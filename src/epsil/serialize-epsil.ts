@@ -664,15 +664,13 @@ export function serializeEpsil(
   )!.precedence;
 
   // The operators for which an equal-precedence operand of the SAME head may
-  // stay unparenthesized on either side. They are associative, so
-  // `Multiply(Multiply(x, y), Multiply(a, b))` prints `x * y * a * b`: it
-  // re-parses to a different tree of the same value, which is accepted output
-  // (and canonicalization flattens both). The relational operators are NOT
+  // stay unparenthesized on either side. A product of vectors and a
+  // matrix can change axes when regrouped. The relational operators are NOT
   // in the set: `Less(a, Less(b, c))` compares `a` to a boolean, while the
   // flat `a < b < c` the parser would read back is the chain `Less(a, b, c)`
   // — a different value — so the nested one prints `a < (b < c)`. (A chain
   // is a single n-ary node and never reaches this rule.)
-  const ASSOCIATIVE_HEADS = new Set(['Add', 'Multiply', 'And', 'Or']);
+  const ASSOCIATIVE_HEADS = new Set(['Add', 'And', 'Or']);
 
   /**
    * Whether `arg`, the operand at `side` of the infix operator `op` (named

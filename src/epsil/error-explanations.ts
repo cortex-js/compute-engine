@@ -22,6 +22,10 @@
  * quote: fragments of diagnostic text (`"expected T, got U"`).
  */
 export const ERROR_EXPLANATIONS: Record<string, string> = {
+  'collection-size-limit': `The collection exceeds the automatic materialization limit.
+
+The engine stores a bounded collection with effects so that later reads never repeat those effects. Use smaller batches, convert explicitly with \`listFrom\` or increase \`maxCollectionSize\` on the engine. If the size was unknown, some effects may already have happened.`,
+
   'unresolved-loop-domain': `The collection of a \`for\` loop cannot be computed.
 
 For example, \`for i in 1..n { print(i) }\` needs a value for \`n\`. Give the bound a value before the loop. If a function supplies the collection, check that the call gives a collection for these arguments. An empty collection is valid and runs the body zero times.`,

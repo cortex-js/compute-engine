@@ -778,12 +778,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `Comprehension(2k, Element(k, Range(1, k)))`, whose index shadows a name
   that its own range reads, gives `[2, 4, 6]` at `k = 3`; the interpreter
   leaves the form unevaluated.
-- `javascript` (crafted), `D: list<real>`:
-  `WithRandomSeed(1, Tuple(Length(Map(Function(Random(), z), D)), Random()))`
-  at `D = [1, 2, 3]` gives `[3, 0.4613875814927787]`; the interpreter gives
-  `(3, 0.9834569781146947)`. Its `Map` is a lazy view and `Length` draws
-  nothing, where the compiled `Map` builds every element. The result carries
-  the warning `seeded-draw-order`. An inline comprehension of draws declines.
 - `javascript` (crafted: the host changes a setting after the compilation),
   `hostSum` a function of the host: the code passes `hostSum(1..6)` a `List`
   when `ce.maxCollectionSize` was at least 6 at the compilation; the
@@ -2570,18 +2564,25 @@ limit evaluation, change dictionary keys or shorten the returned value.
 An explicit infinite range requiring an array declines before execution.
 A bounded stream consumer such as `take(1..oo, 3)` can still compile.
 
-A structured Epsil program computes the elements of a `map`, a `filter` or a
-comprehension at once. The interpreter computes them when they are read: after
-the other operands of a list or a call, and never when nothing reads them.
-`checkViewEffects()` (`src/epsil/machine-view-effects.ts`) declines the program
-when that difference can change a result: an element changes a variable or an
-object, prints, or draws a seeded random number, and something else reads or
-changes the same state in the meantime. With `t` a function that counts its
-calls, `[map(t, [1, 2]), t(9)]` declines, and
-`[listFrom(map(t, [1, 2])), t(9)]` compiles.
+A structured Epsil program and the interpreter both finish each [bounded
+collection with effects](COLLECTIONS-MODEL.md#evaluation-of-collection-values)
+before the next operand. With `t` a
+function returning its call count from one, `[map(t, [1, 2]), t(9)]` gives
+`[[1, 2], 3]`. Discarding the map still makes both calls. A callback
+that only reads a mutable value may still run later in the interpreter.
+`checkViewEffects()` (`src/epsil/machine-view-effects.ts`) declines where
+another operand can change what it reads, as in
+`[map(k => k + n, [1, 2]), t(9)]` when `n` is the counter. The check
+applies to each producer separately. A completed inner map does not
+settle the reads of an outer callback. If different calls can provide
+different callbacks for the same parameter, the effect of one callback
+does not establish that every callback runs immediately. The compiler
+keeps the interference check in both cases.
 
+Both paths evaluate the generator argument of `tabulate` once. A closure
+created there keeps its state across all cells, in row order.
 The interpreter evaluates an expression that gives the function of a `map`, a
-`filter`, a `scan`, a `flatMap`, a `tabulate`, a `takeWhile`, a `dropWhile`, a
+`filter`, a `scan`, a `flatMap`, a `takeWhile`, a `dropWhile`, a
 `reduce`, a `fold`, a `maxBy`, a `minBy`, an `any` or an `all` again for each
 element, and the compiled program would evaluate it once. `checkViewEffects()`
 declines when the number of evaluations can change a result: the evaluation
@@ -2594,24 +2595,17 @@ With `function acc() { let s = 0; k => do { s = s + k; s } }`,
 `[1, 2]`. After `let g = acc()`, `map(g, [1, 2])` compiles too, and gives
 `[1, 3]` in both.
 
-For a call, for `print`, or for a comparison, the interpreter does not list a
-view longer than `ce.maxCollectionSize` (10,000 by default). If computing the
-elements has an effect, the compiler needs an upper bound on the length. For
-example,
-`print(map(t, linspace(0, 1, 10001)))` declines, as does
-`print(map(t, 1..k))` when the program changes `k`. To run the callback
-for every element, write `print(listFrom(map(t, 1..k)))`.
+Automatic capture is limited by `ce.maxCollectionSize` (10,000 by default).
+An effectful map known to exceed that limit fails in the interpreter before
+the callback runs. The structured compiler declines such programs, including
+`print(map(t, linspace(0, 1, 10001)))`. Unknown bounds still call for a
+decline when the compiler cannot establish the same effects.
 
 In a structured Epsil program, a parameter with no declared type can receive a
-matrix. The interpreter sorts the factors with no declared type when it boxes
-the product (`docs/BROADCAST-MODEL.md`), and the program multiplies in the
-order of the source. So a product chooses the matrix product at run time only
-when all its factors are numbers or parameters of one function, and boxing
-keeps their order (`recordOrder()`, `src/epsil/machine-plan.ts`). `v * w` gives
-the product of two matrices. `w * v` throws for them, unless the program also
-has a product of factors that are matrices by their types: then it gives the
-product in the order of the source (CE-5393). Declare the type of
-every factor.
+matrix. Both the interpreter and the structured program retain the written
+factor order and grouping until commutation is justified. The operands of
+each product decide its meaning independently of other expressions in
+the program. See [Broadcasting](BROADCAST-MODEL.md).
 
 In a structured Epsil program, a statement whose value is an error ends the
 body of its function, as in the interpreter: the compiled function returns the
@@ -5030,29 +5024,14 @@ definition later does not change an artifact that is already compiled. The
 public `compile()` keeps no cache: each call compiles again and reads the
 current definitions.
 
-A call through a variable of a program is compiled with the function that the
-interpreter calls, also when a later program declared the variable again
-(CE-4225). After `let f = (x: real) => x + 1` and
-`function g(u: real) { f(u) }`, a later `let f = (x: real) => x + 100` makes a
-new definition, and the call in `g` stays bound to the first one. For the time
-of one compilation, the first definition holds the function of the new one
-(`withCurrentCallees()`, `compilation/replaced-callees.ts`), so the call is
-compiled as after the assignment `f = (x: real) => x + 100`. The compilation
-declines when the new definition is not one function (`let f = 3`, a function of
-several clauses), or has another declared type than the first
-(`let f: (real) -> real = …` after a `let f` with no annotation): the types of
-an annotated variable are not in its function literal. A constant that holds a
-function is kept (`docs/SCOPING-MODEL.md`).
-
-After a `function` definition of `f`, a later `let` or `const` of `f` needs no
-such step: a call boxed with the first definition has the new one
-(`currentDefinition()`, `boxed-expression/binders.ts`), and is compiled with it.
-The compilation declines when the operands of the call were put in order for
-the first definition and the new one needs others (another default, named
-arguments in another order): with `function f(x: real, k: real = 2) { x * k }`
-and `function g(u: real) { f(u) }`, a later `let f = (x: real) => x + 100`
-declines `g(t)`. The same holds after a second `function` definition. Define
-`g` again to compile it.
+A later program can declare a fresh binding with the same name. The
+compiler follows the binding of the callee captured by the original
+program, including its parameter order, defaults and overloads. For
+example, after `let f = (x: real) => x + 1` and
+`function g(u: real) { f(u) }`, a later `let f = (x: real) => x + 100`
+leaves `g` calling the original function. Assignment to the original
+mutable binding affects subsequent evaluations and compilations.
+See [Scoping](SCOPING-MODEL.md).
 
 A recursive or mutually recursive user function compiles to real recursion on
 the JavaScript target, with no depth guard: a runaway recursion throws a
@@ -5762,10 +5741,10 @@ Each call in the code evaluates the call in the engine, as the interpreter
 evaluates it, at each evaluation and in the order of the program: two equal
 calls are two calls, a call in a `Sum` is made at each pass, and a call
 with constant arguments is made when the code runs, not when it is
-compiled. One exception: a `Map` builds every element, so a call in its
-callback is made for each element, also where the interpreter's lazy `Map`
-reads fewer positions (`First`, `At`, `Length` of the `Map`; "Known
-limitations"). The value is read on the lane of the static type of the
+compiled. A bounded effectful `Map` completes even when its consumer reads
+only the length or first element. Preserve source and operand order, including
+the active seed frame (see [Collections](COLLECTIONS-MODEL.md)).
+The value is read on the lane of the static type of the
 call: a machine number (an exact value such as `Sqrt(3)` is read as its
 number; NaN for a value that is not a real number, and for a call that
 `evaluate` leaves unevaluated, which is not evaluated again), a boolean (a

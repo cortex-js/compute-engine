@@ -4,7 +4,7 @@ import type {
   Expression,
   IComputeEngine,
 } from '../global-types.js';
-import { isFunction } from '../boxed-expression/type-guards.js';
+import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
 import { shareLazyViewRecord } from '../boxed-expression/lazy-view-context.js';
 
 type ReadValue = (
@@ -61,8 +61,9 @@ function drawsRandom(expr: Expression): boolean {
  * The element memo of a lazy collection is keyed by its instance, and one
  * instance is one draw set (`docs/RANDOMNESS-MODEL.md` §6). A new pass gets
  * new instances, so it draws again, at any depth: `ListJoin(xs, ys)` reads
- * the instance `ys` that it holds. A collection that draws no random value
- * keeps its instance, and its memo, from one pass to the next. `fresh` maps
+ * the instance `ys` that it holds. A reference to a sampled row also
+ * needs a fresh parent. Otherwise a cached `Reverse(G)` can return the
+ * previous sample without reading `G` in this pass. `fresh` maps
  * each instance replaced in this pass to its replacement, and each
  * replacement to itself, for the whole pass: an instance that two rows, or
  * two operands, share is replaced once, so it stays one draw set.
@@ -70,18 +71,25 @@ function drawsRandom(expr: Expression): boolean {
 function withFreshDraws(
   engine: IComputeEngine,
   expr: Expression,
-  fresh: Map<Expression, Expression>
+  fresh: Map<Expression, Expression>,
+  sampled?: ReadonlySet<string>
 ): Expression {
   const known = fresh.get(expr);
   if (known !== undefined) return known;
-  if (!isFunction(expr) || !drawsRandom(expr)) return expr;
+  if (!isFunction(expr)) return expr;
+  const draws = drawsRandom(expr);
+  if (!draws && !sampled) return expr;
   let changed = false;
   const ops = expr.ops.map((op) => {
-    const result = withFreshDraws(engine, op, fresh);
-    if (result !== op) changed = true;
+    const result = withFreshDraws(engine, op, fresh, sampled);
+    if (result !== op || (isSymbol(op) && sampled?.has(op.symbol)))
+      changed = true;
     return result;
   });
-  if (!changed && !expr.isLazyCollection) return expr;
+  if (!changed && !(draws && expr.isLazyCollection)) {
+    fresh.set(expr, expr);
+    return expr;
+  }
   const view = engine._fn(expr.operator, ops, { scope: expr.localScope });
   shareLazyViewRecord(expr, view);
   fresh.set(expr, view);
@@ -91,13 +99,31 @@ function withFreshDraws(
 
 export function makePreparedValuePass(
   engine: IComputeEngine,
-  own: ReadonlyMap<BoxedValueDefinition, Expression>
+  own: ReadonlyMap<BoxedValueDefinition, { name: string; body: Expression }>,
+  references: ReadonlyMap<string, readonly string[]>
 ) {
   const pass = { read };
   // A null entry marks a read still in progress.
   const values = new Map<BoxedValueDefinition, Expression | null>();
   // The fresh instances of this pass, shared by all its reads.
   const fresh = new Map<Expression, Expression>();
+  // Follow the prepared row graph only within the selected definitions.
+  // An unselected row keeps its previously computed value.
+  const sampled = new Set<string>();
+  for (const row of own.values())
+    if (drawsRandom(row.body)) sampled.add(row.name);
+  if (sampled.size) {
+    const readers = new Map<string, string[]>();
+    for (const row of own.values()) {
+      for (const ref of references.get(row.name) ?? []) {
+        let names = readers.get(ref);
+        if (!names) readers.set(ref, (names = []));
+        names.push(row.name);
+      }
+    }
+    for (const name of sampled)
+      for (const reader of readers.get(name) ?? []) sampled.add(reader);
+  }
 
   function read(
     definition: BoxedValueDefinition,
@@ -105,7 +131,8 @@ export function makePreparedValuePass(
     evaluate: (value: Expression) => Expression
   ): Expression | undefined {
     // A live write replaces the formula. Only the prepared RHS is sampled.
-    if (own.get(definition) !== source) return undefined;
+    const row = own.get(definition);
+    if (row?.body !== source) return undefined;
     const cached = values.get(definition);
     if (cached !== undefined) return cached ?? undefined;
 
@@ -118,11 +145,9 @@ export function makePreparedValuePass(
       // collection of the source (`ListJoin` makes a list of its elements),
       // and the value can hold one that is not in the source (the value of
       // a row that this pass does not read).
-      const value = withFreshDraws(
-        engine,
-        evaluate(withFreshDraws(engine, source, fresh)),
-        fresh
-      );
+      const dependencies = sampled.has(row.name) ? sampled : undefined;
+      const formula = withFreshDraws(engine, source, fresh, dependencies);
+      const value = withFreshDraws(engine, evaluate(formula), fresh);
       values.set(definition, value);
       return value;
     } catch (error) {

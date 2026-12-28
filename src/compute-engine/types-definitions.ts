@@ -1520,7 +1520,7 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      * handlers (an EAGER producer — `Sort`, `Chunk`, `Ordering`, …): how many
      * elements would `evaluate()` produce?
      *
-     * The `count` twin of {@link canEnumerate}, and the honest replacement for
+     * The `count` twin of `canEnumerate`, and the honest replacement for
      * the broadcast count fallback: `count` reads the operands' agreed length
      * only for a `broadcastable` operator, where agreement IS the semantics
      * (`docs/BROADCAST-MODEL.md`). A reshaping operator's length is its own
@@ -1550,7 +1550,7 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      * collection that `evaluate()` would produce, built from the operands
      * with no evaluation. `PointX(L)` at `k` is `PointX(L.at(k))`.
      *
-     * The `at()` twin of {@link elementCount}. Contract:
+     * The `at()` twin of `elementCount`. Contract:
      *
      * - Called only for a valid, pure expression whose `count` is known, with
      *   `1 ≤ index ≤ count`.

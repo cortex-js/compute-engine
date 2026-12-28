@@ -433,20 +433,6 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
     expect(value('calls')).toBe('6');
   });
 
-  test('an impure body and a later domain that reads another symbol: no listing', () => {
-    // The body changes `n`, which the domain of the second clause reads, so
-    // the domains of the later iterations are not known before the walk.
-    const ce = new ComputeEngine();
-    const parseLatex = (latex: string): MathJsonExpression =>
-      ce.parse(latex).json;
-    const result = executeEpsil(
-      ce,
-      'let n = 1; [do { n = n + 1; j } for i in 1..3, j in 1..n]',
-      { parseLatex }
-    );
-    expect(result.value.operator).toBe('Comprehension');
-  });
-
   test('the bound of the listing does not call the callback of a domain', () => {
     // The domain `filter(1..i, keep)` reads `i` and calls `keep`, which is
     // impure. The comprehension has no bound that is found without a walk,
@@ -508,21 +494,6 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
     expect(c.count).toBe(3);
     expect(c.isEmptyCollection).toBe(false);
     expect(c.isFiniteCollection).toBe(true);
-  });
-
-  test('an impure guard and a later domain that reads another symbol: no listing', () => {
-    // The guard appends to `xs`, which the domain of the second clause
-    // reads, so the comprehension has 2 + 3 + 4 = 9 elements, not the
-    // 3 × 1 that the domains give before the walk.
-    const ce = new ComputeEngine();
-    ce.maxCollectionSize = 5;
-    const parseLatex = (latex: string): MathJsonExpression =>
-      ce.parse(latex).json;
-    const run = (source: string) => executeEpsil(ce, source, { parseLatex });
-    run('let xs = [1]');
-    run('function grow() scope { xs = [...xs, 0]; true }');
-    const result = run('[j for i in 1..3 if grow(), j in xs]');
-    expect(result.value.operator).toBe('Comprehension');
   });
 
   test('the bound of the listing counts the error cells of a destructuring index', () => {
@@ -719,17 +690,19 @@ describe('EPSIL COMPREHENSIONS — an endless clause and a name with no value (C
 
   const UNDECIDED = ['undecided-predicate'];
 
+  test('a predicate with unknown effects cannot be retried after a failed walk', () => {
+    const result = run('print(take([m for m in 1..oo if h(m)], 3))');
+    expect(result.printed).toBe('');
+    expect(result.codes).toEqual(UNDECIDED);
+    expect(result.value).toEqual(expect.arrayContaining(["'incomplete-collection'"]));
+  });
+
   // The value of `print` is `Nothing`: a `Print(…)` that stays unevaluated
   // would be written as the value of the program.
   test.each([
     [
       'print(take([m for m in 1..oo if m > x], 3))',
       'Take(Comprehension(m, Element(m, 1..oo, x < m)), 3)',
-      UNDECIDED,
-    ],
-    [
-      'print(take([m for m in 1..oo if h(m)], 3))',
-      'Take(Comprehension(m, Element(m, 1..oo, h(m))), 3)',
       UNDECIDED,
     ],
     [

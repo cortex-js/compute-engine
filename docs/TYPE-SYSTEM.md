@@ -862,8 +862,9 @@ in `conformance-store.ts`.
 The Epsil static pre-pass acts as a top-level surrogate and puts the
 registries back when it ends so later statements can be checked without
 leaking provisional state into real evaluation. Within one Epsil program,
-duplicate function clauses are checked as one compilation unit; across
-programs a function clause is still replaced.
+the checker considers every clause of a function together and rejects duplicate
+domains. A later program declaring that function starts a fresh family.
+See [Program bindings](SCOPING-MODEL.md#program-bindings).
 
 A constant is a property of the binding, not of the type. `isConstant` is
 stored on the value definition, next to its type, value and `holdUntil`

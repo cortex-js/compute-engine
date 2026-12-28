@@ -191,10 +191,9 @@ function acceptsArity(name: string, arity: number | 'dynamic') {
 type Context = {
   engine?: Expression['engine'];
   scalar?: ReturnType<ScalarCatalog['planner']>;
-  evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
+  reversedArithmetic: ReadonlySet<Node>;
   checked: ReadonlyMap<Node, Expression>;
-  /** The products of parameters that can receive matrices. */
-  matrixProducts?: ReadonlySet<Node>;
+  /** Whether the source gives an exact integer exponent. */
   integerExponent: (x: Node) => boolean;
   listProviders?: ListProviders;
   kernels?: KernelFacts;
@@ -305,7 +304,7 @@ function residue(
     operator(x) === head &&
     operands(x).length === 2 &&
     context.key(x, head) === head &&
-    context.evaluation.get(x) !== 'reverse';
+    !context.reversedArithmetic.has(x);
   if (name === 'Mod' && binary(value, 'Add')) {
     const [product, offset] = operands(value);
     if (binary(product, 'Multiply')) return Object.freeze({ product, offset });
@@ -430,14 +429,20 @@ export function planServices(
     )
       reason = 'Unsupported machine signature for ' + name + '.';
     const contract = legacy ? general : undefined;
+    // An integer and a decimal literal can have the same machine value.
+    // Keep the operation of the source exponent even when the base is a
+    // parameter whose rank becomes known only at the call.
+    const exponent = name === 'Power' ? operands(node)[1] : undefined;
     const implementation =
       scalar?.implementation ??
       alternative?.id ??
       (delegated
         ? 'core.' + name
-        : context.matrixProducts?.has(node)
-          ? 'ParameterProduct'
-          : name);
+        : exponent !== undefined && context.integerExponent(exponent)
+          ? 'IntegerPower'
+          : exponent !== undefined && context.kernels?.decimalExponent(exponent)
+            ? 'CellPower'
+            : name);
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
       : contract?.activation
@@ -479,14 +484,11 @@ export function planServices(
 // fused operation leaves a hole, and different arities can share one slot.
 export function serviceSelection(
   calls: ReadonlyMap<Node, ServiceCall>,
-  products: ReadonlySet<Node>,
   selection?: ReturnType<typeof machineSelection>
 ) {
   const required = new Set<string>();
   const arithmetic = new Map<string, Node>();
   const tensorOps = new Set<string>();
-  const product = products.values().next().value;
-  if (product !== undefined) tensorOps.add('MatrixMultiply');
 
   function requireKernel(node: Node, kernel: string, name = kernel) {
     required.add(kernel);
@@ -560,7 +562,6 @@ export function serviceSelection(
     // Quantity-aware wrappers such as Add close over the arithmetic
     // table. Their presence does not establish that a kernel was linked.
     for (const [name, node] of arithmetic) lookup(math, node, name);
-    if (product !== undefined) lookup(tensors, product, 'MatrixMultiply');
     const implementations = { ...math, ...runtime, ...tensors };
     const ops: unknown[] = [];
     let provider: ReturnType<typeof numericProvider> | undefined;

@@ -1,12 +1,12 @@
 /**
- * The constants of a program that a held operand reads.
+ * The bindings of a program that a held operand reads.
  *
- * A function keeps the value of a constant that it read when it was made, also
+ * A function keeps a reference to the binding it read when it was made, also
  * after a later program declares the name again. An occurrence that is
  * canonical keeps the definition it is bound to. An operand that a lazy
  * operator holds (`Simplify(x + c)`) is raw: it is canonicalized when the
  * operator is evaluated, and its names resolve to the definitions that the
- * scopes hold then. So the constants that it reads are recorded when the call
+ * scopes hold then. So the bindings that it reads are recorded when the call
  * is boxed (`noteHeldConstants()`), and are bound again while it is
  * canonicalized (`withHeldConstants()`).
  */
@@ -22,6 +22,7 @@ import type {
 import {
   isBorrowedBindingScope,
   markCallableHome,
+  programBindings,
   withBorrowedBinding,
 } from './binders.js';
 import { isValueDef } from './definition-guards.js';
@@ -31,9 +32,15 @@ import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 /** The names of the constants that a program declares or initializes now. */
 const constantsInDeclaration: string[] = [];
 
-/** The names that a program declared as a constant, by engine. An operand that
+/** The names that a program declared, by engine. An operand that
  * has none of them is not examined further. */
-const constantNames = new WeakMap<ComputeEngine, Set<string>>();
+const programNames = new WeakMap<ComputeEngine, Set<string>>();
+
+export function noteProgramName(ce: ComputeEngine, name: string): void {
+  const names = programNames.get(ce);
+  if (names === undefined) programNames.set(ce, new Set([name]));
+  else names.add(name);
+}
 
 /** Run `f`, which declares the constant `name` of a program, or gives it its
  * value. The functions that wait on `name` are canonicalized again in `f`,
@@ -44,9 +51,7 @@ export function withConstantDeclaration<T>(
   name: string,
   f: () => T
 ): T {
-  const names = constantNames.get(ce);
-  if (names === undefined) constantNames.set(ce, new Set([name]));
-  else names.add(name);
+  noteProgramName(ce, name);
   constantsInDeclaration.push(name);
   try {
     return f();
@@ -60,19 +65,19 @@ export function isConstantInDeclaration(name: string): boolean {
   return constantsInDeclaration.includes(name);
 }
 
-/** The constants that a raw operand reads, by name: the definition, and the
+/** The bindings that a raw operand reads, by name: the definition, and the
  * scope that declares it. */
 type HeldConstants = ReadonlyMap<
   string,
   { readonly def: BoxedDefinition; readonly home: Scope }
 >;
 
-/** The constants recorded for a raw node. Each raw node of an operand has the
+/** The bindings recorded for a raw node. Each raw node of an operand has the
  * record of the operand, because an operator can canonicalize a part of its
  * operand (one side of an equation). */
 const heldConstants = new WeakMap<Expression, HeldConstants>();
 
-/** The raw nodes that have no name of `constantNames`, with the size of that
+/** The raw nodes that have no name of `programNames`, with the size of that
  * set when this was found: a later name makes the entry out of date. */
 const constantFree = new WeakMap<Expression, number>();
 
@@ -102,24 +107,23 @@ function declaringScope(ce: ComputeEngine, name: string): Scope | undefined {
   return undefined;
 }
 
-/** The constant of a program that `name` resolves to in the current scope.
+/** The program binding that `name` resolves to in the current scope.
  *
  * A parameter of the function literal that is being canonicalized can have no
  * definition yet, and `name` then resolves to the constant that it hides. The
  * locals of a block are declared before its statements are canonicalized. */
-function programConstant(
+function programBinding(
   ce: ComputeEngine,
   name: string
 ): { def: BoxedDefinition; home: Scope } | undefined {
   if (ce._isFunctionLiteralParameter(name)) return undefined;
   const def = ce.lookupDefinition(name);
-  if (!isValueDef(def) || !def.value._programVariable) return undefined;
-  if (!def.value.isConstant && !isConstantInDeclaration(name)) return undefined;
+  if (!def || !programBindings.has(def)) return undefined;
   const home = declaringScope(ce, name);
   return home === undefined ? undefined : { def, home };
 }
 
-/** Whether no constant of `held` was declared again. */
+/** Whether each name of `held` still has its original binding. */
 function isCurrent(held: HeldConstants): boolean {
   for (const [name, { def, home }] of held)
     if (home.bindings.get(name) !== def) return false;
@@ -185,7 +189,12 @@ function rawNodes(
     }
     // A canonical call owns its raw operands. A wrapper shares the call
     // and must leave their bindings alone.
-    if (x.isCanonical || skip(x)) continue;
+    if (
+      x.isCanonical ||
+      (x as { _isFunctionValue?: boolean })._isFunctionValue ||
+      skip(x)
+    )
+      continue;
     if (isFunction(x) && x._numericStore === undefined) {
       pending.push(x, undefined);
       for (const op of x.ops) pending.push(op);
@@ -209,12 +218,18 @@ function copyRaw(
   const ce = x.engine;
   const metadata = { latex: x.verbatimLatex, sourceOffsets: x.sourceOffsets };
   if (isSymbol(x)) return ce.symbol(x.symbol, { canonical: false, metadata });
-  if (isFunction(x))
-    return ce._fn(
+  if (isFunction(x)) {
+    const result = ce._fn(
       x.operator,
       x.ops.map((op) => copies.get(op) ?? op),
       { canonical: false, metadata }
     );
+    // A substituted function argument is a saved value. Preserve it when
+    // copying a raw call inside a held operand.
+    (result as { _keepFunctionValueOf?: (call: Expression) => void })
+      ._keepFunctionValueOf?.(x);
+    return result;
+  }
   if (isDictionary(x)) {
     const entries = x.entries;
     const values = entries.map(([, v]) => copies.get(v) ?? v);
@@ -232,7 +247,7 @@ function copyRaw(
 
 /**
  * The raw operands `ops` of a call of a lazy operator that is boxed in the
- * current scope, with the constants of a program that they read recorded.
+ * current scope, with the program bindings that they read recorded.
  *
  * The record is made on a copy of the operand, because the operand can be a part
  * of another call, which must keep reading what it reads: a host can box one
@@ -247,7 +262,7 @@ export function noteHeldConstants(
   ce: ComputeEngine,
   ops: Expression[]
 ): Expression[] {
-  const names = constantNames.get(ce);
+  const names = programNames.get(ce);
   if (names === undefined) return ops;
   const evaluating = rebuilding === 0 && evaluationInProgress(ce);
   const keepsRecord = (x: Expression): boolean => {
@@ -272,8 +287,8 @@ export function noteHeldConstants(
       if (!names.has(name)) continue;
       hasName = true;
       if (held.has(name)) continue;
-      const constant = programConstant(ce, name);
-      if (constant !== undefined) held.set(name, constant);
+      const binding = programBinding(ce, name);
+      if (binding !== undefined) held.set(name, binding);
     }
     if (!hasName) for (const x of nodes) constantFree.set(x, names.size);
     if (held.size === 0 && !outOfDate) continue;
@@ -290,7 +305,7 @@ export function noteHeldConstants(
 }
 
 /**
- * Run `f`, which builds an expression from the raw node `x`, with each constant
+ * Run `f`, which builds an expression from the raw node `x`, with each binding
  * recorded for `x` that a later program declared again bound to its name.
  *
  * A name that a scope between the declaration and the current scope declares
@@ -311,7 +326,7 @@ export function withHeldConstants(
   for (const [name, { def, home }] of held) {
     if (home.bindings.get(name) === def) continue;
     // The declaration of the constant was refused: it has no value to keep.
-    if (!isValueDef(def) || def.value.storedValue === undefined) continue;
+    if (isValueDef(def) && def.value.storedValue === undefined) continue;
     if (ce.lookupDefinition(name) === def) continue;
     if (declaringScope(ce, name) !== home) continue;
     // Otherwise the temporary scope would be recorded as the home of `def`.

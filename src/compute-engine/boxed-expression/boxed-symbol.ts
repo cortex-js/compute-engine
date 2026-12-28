@@ -159,7 +159,6 @@ import {
   evaluateInOwnBindings,
   evaluateInOwnBindingsAsync,
   bindingInContext,
-  currentDefinition,
   freeNameBindingAndScope,
   homeChainBinding,
   keptDefinition,
@@ -397,14 +396,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   // environment are `#private`, behind an accessor, as `engine` is
   // (`_BoxedExpression`).
   readonly #def: BoxedDefinition | undefined;
-  // The definition of a function that a later program declared again is the
-  // new one (`currentDefinition()`). This getter is read many times for each
-  // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined {
-    const def = this.#def;
-    if (!this.engine._hasReplacedFunction || !def || this._isFunctionValue)
-      return def;
-    return currentDefinition(this.engine, def);
+    return this.#def;
   }
 
   /** `true` for a name that is the VALUE of an evaluation: the function that
@@ -415,9 +408,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   /** The value of the name of a function made with `function` (or by the
    * host) is the name, bound to a record of its own that holds the definition
    * of now. The variable, the list or the parameter that receives it keeps that
-   * function when the name gets a new one: a `let` puts a new record in the
-   * scope, and a `function` statement or an assignment writes in the record that
-   * the scope holds. After `let h = f` and `f = (x) => h(x) + 10`, `h` is the
+   * function when the name gets a new one. A declaration puts a new record
+   * in the scope and an assignment writes in the record that the scope holds.
+   * After `let h = f` and `f = (x) => h(x) + 10`, `h` is the
    * earlier function. The names of the library cannot be replaced, and their
    * shared symbols stay as they are. */
   private _asFunctionValue(): BoxedSymbol {

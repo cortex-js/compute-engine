@@ -684,22 +684,21 @@ describe('BROADCAST ERROR CONTEXT — lazy map of a long list', () => {
     const expected = [{ operator: 'bump', index: 2, length: 101 }];
     const map = ce.box(call).evaluate();
     expect(map.operator).toBe('Map');
-    reads = 0;
+    expect(reads).toBe(101);
     const cells = [...map.each()];
     expect(reads).toBe(101);
     expect(broadcastFrames(cells[1])).toEqual(expected);
     expect(cells[2].json).toBe(4);
-    // An indexed read, on a map that has no cell yet, reads the source as
-    // many times for the failed cell as for a cell that succeeds.
-    const readsOfCell = (index: number): number => {
-      const indexed = ce.box(call).evaluate();
+    // A failed cell and a successful cell both use their captured source.
+    for (const index of [2, 3]) {
       reads = 0;
+      const indexed = ce.box(call).evaluate();
+      expect(reads).toBe(101);
       const cell = indexed.at(index)!;
       if (index === 2) expect(broadcastFrames(cell)).toEqual(expected);
       else expect(cell.isValid).toBe(true);
-      return reads;
-    };
-    expect(readsOfCell(2)).toBe(readsOfCell(3));
+      expect(reads).toBe(101);
+    }
   });
 
   test('an operator applied to the lazy map keeps the trace of its cells', () => {

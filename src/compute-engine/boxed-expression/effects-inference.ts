@@ -48,7 +48,11 @@ import { skippedGenericClause } from '../clause-identity.js';
 import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
 import { protocolEdges } from '../conformance-store.js';
 import { protocolMemberEffects } from './protocol-member-effects-hook.js';
-import { callableBindingInContext, readsActivationHalf } from './binders.js';
+import {
+  callableBindingInContext,
+  programBindings,
+  readsActivationHalf,
+} from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
 import { writtenScopeOf } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
@@ -2593,7 +2597,7 @@ export function inferFunctionLiteralEffects(
     escapingWrite: false,
     consultsRegistry: false,
   };
-  walkLiteral(ce, literal, state, options?.selfName, 0, new Set());
+  walkLiteral(ce, literal, state, options?.selfName, 0);
   // Inference produces an UNSTATED set: an empty result is the bare arrow,
   // never the author's `pure`. The walk can accumulate a stated `[]` from an
   // applied `(…) pure -> …` callback, so collapse it here — the one place the
@@ -2627,7 +2631,7 @@ export function hasDeferredEffect(arm: Expression): boolean {
   };
   const ce = arm.engine;
   const body = isFunction(arm, 'Block') ? arm : ce._fn('Block', [arm]);
-  walkLiteral(ce, ce._fn('Function', [body]), state, undefined, 0, new Set());
+  walkLiteral(ce, ce._fn('Function', [body]), state, undefined, 0);
   return !isPureEffectSet(state.effects);
 }
 
@@ -2680,15 +2684,6 @@ function walkLiteral(
   state: WalkState,
   selfName: string | undefined,
   depth: number,
-  /** Names of the VALUE bindings whose stored literal this walk is currently
-   * inside — the cycle stack of {@link Walker.applyNamed}'s stored-literal
-   * expansion. A head already on it is a recursive call back into a literal
-   * being walked, which is neutral for the same reason a self-call is: the
-   * rest of that body is what classifies it. Without the stack, a
-   * self-recursive value binding (`R := (i) ↦ … R(i-1) …`) would expand into
-   * itself until the depth guard collapsed it to `any`, reporting a pure
-   * recursive body impure. */
-  expanding: Set<string>,
   /** The scope that the names of `literal` are read from, when it is not
    * the scope of its body (`literalHome()`): the scope of the block that
    * declares a local with this literal (`blockLocalLiteral()`). */
@@ -2752,7 +2747,6 @@ function walkLiteral(
       paramTypes,
       selfName,
       depth,
-      expanding,
       inherited,
       group
     );
@@ -2806,7 +2800,6 @@ function walkBody(
   paramTypes: Map<string, Type>,
   selfName: string | undefined,
   depth: number,
-  expanding: Set<string>,
   inherited: ReadonlySet<string> | undefined,
   group: HelperGroup | undefined
 ): void {
@@ -2838,7 +2831,6 @@ function walkBody(
     helpers,
     selfName,
     depth,
-    expanding,
     body,
     group
   );
@@ -3318,8 +3310,6 @@ class Walker {
     private helpers: ReadonlySet<Expression>,
     private selfName: string | undefined,
     private depth: number,
-    /** See the parameter of the same name on {@link walkLiteral}. */
-    private expanding: Set<string>,
     /** The body of the literal. */
     private body: Expression,
     /** When the literal is a local function that its enclosing body only
@@ -3564,28 +3554,12 @@ class Walker {
         // held argument with its caller's local functions inlined is a DAG
         // that applies one literal node at many places.
         if (isFunction(callee, 'Function')) {
-          let walked = expandedLiterals.get(this.state);
-          if (walked === undefined) {
-            walked = new Map();
-            expandedLiterals.set(this.state, walked);
-          }
-          const prior = walked.get(callee);
-          if (prior === undefined || prior > this.depth + 1) {
-            walked.set(callee, this.depth + 1);
-            walkLiteral(
-              this.ce,
-              callee,
-              this.state,
-              this.selfName,
-              this.depth + 1,
-              this.expanding
-            );
-          }
+          this.expandLiteral(callee);
         } else {
           const name = sym(callee);
           unresolved =
             name !== undefined
-              ? this.applyNamed(name)
+              ? this.applyNamed(name, callee)
               : this.applyComputed(callee, ctx);
         }
       }
@@ -3798,7 +3772,7 @@ class Walker {
       }
     }
 
-    const unresolved = this.applyNamed(head);
+    const unresolved = this.applyNamed(head, expr);
     this.projectOperands(head, expr.ops, 0, unresolved);
 
     // DISCHARGE, mirroring the runtime channel (`effectsOf`, which applies
@@ -4006,7 +3980,7 @@ class Walker {
             this.params.has(name) ||
             this.localLiterals.has(name) ||
             name === this.selfName ||
-            this.isFunctionValued(name) ||
+            this.isFunctionValued(name, op) ||
             // At also takes ordinary indices in every selector position.
             // An unresolved local index (e.g. histogram[c]) gives no
             // evidence of invocation. Project predicates identified by
@@ -4035,12 +4009,11 @@ class Walker {
             this.state,
             this.selfName,
             this.depth + 1,
-            this.expanding,
             undefined,
             undefined,
             this.ownGroup
           );
-        else this.applyNamed(name);
+        else this.applyNamed(name, op);
       };
 
       // The latent set always joins the effects. It is PROOF of a mutation
@@ -4157,7 +4130,11 @@ class Walker {
   /** Whether `name` currently resolves to something callable — an operator
    * definition, or a value binding whose type is an arrow. A binding that is
    * not callable (`k := 5`) contributes nothing from an operand position. */
-  private isFunctionValued(name: string): boolean {
+  private isFunctionValued(name: string, occurrence: Expression): boolean {
+    // A local of a nested block can hide a function outside the body.
+    // A later assignment to that function cannot turn the local into a call.
+    const own = occurrence.valueDefinition;
+    if (own?._blockLocal) return isCallableType(own.type.type);
     const def = definitionOf(this.ce, name);
     if (def === undefined) return false;
     if ('operator' in def) return true;
@@ -4284,9 +4261,24 @@ class Walker {
     return def !== undefined && 'value' in def && !def.value.inferredType;
   }
 
+  /** Recursion revisits a literal, even when a different name reaches
+   * it. Two declarations with the same name need separate walks. */
+  private expandLiteral(literal: Expression, home?: Scope): void {
+    let walked = expandedLiterals.get(this.state);
+    if (walked === undefined) {
+      walked = new Map();
+      expandedLiterals.set(this.state, walked);
+    }
+    const depth = this.depth + 1;
+    const prior = walked.get(literal);
+    if (prior !== undefined && prior <= depth) return;
+    walked.set(literal, depth);
+    walkLiteral(this.ce, literal, this.state, this.selfName, depth, home);
+  }
+
   /** Contribution of applying the named head `name`. True when the name has no
    * definition. */
-  private applyNamed(name: string | undefined): boolean {
+  private applyNamed(name: string | undefined, occurrence?: Expression): boolean {
     if (name === undefined) return false;
 
     // A parameter shadows any same-named operator.
@@ -4332,13 +4324,29 @@ class Walker {
       break;
     }
 
-    // A self-call is neutral: the definition under construction is this very
-    // literal, and the rest of the body is what classifies it.
-    if (name === this.selfName) return false;
-
-    const def = operatorDefinitionOf(this.ce, name);
+    // A new declaration with this spelling does not change the call.
+    // Read its captured binding on every derivation, including a derivation
+    // triggered by an assignment to a different name.
+    const current = definitionOf(this.ce, name);
+    const program = current !== undefined && programBindings.has(current);
+    let binding = current;
+    if (program && occurrence !== undefined) {
+      const variable = occurrence.valueDefinition;
+      const operator = occurrence.operatorDefinition;
+      if (variable?._programVariable) {
+        if (!('value' in current) || current.value !== variable)
+          binding = { value: variable };
+      } else if (operator?.isUserFunctionDefinition) {
+        if (!('operator' in current) || current.operator !== operator)
+          binding = { operator };
+      }
+    }
+    // A stored literal can call a previous declaration of the same name.
+    // Only a call back to this definition contributes no new effects.
+    if (name === this.selfName && binding === current) return false;
+    const def = binding && 'operator' in binding ? binding.operator : undefined;
     if (def === undefined) {
-      const t = valueSignatureOf(this.ce, name);
+      const t = valueSignatureOf(this.ce, name, binding);
       if (t === 'undeclared') {
         // A generic function whose `function` statement has not run: the
         // canonical route did not install its clause (`isGenericTarget()`,
@@ -4355,36 +4363,11 @@ class Walker {
               ) as Expression | undefined)
             : undefined;
         if (pending !== undefined) {
-          // A recursive call back into a literal this walk is inside is
-          // neutral, as for a stored literal below.
-          if (this.expanding.has(name)) return false;
           // A run installs the clause, and a later program can skip
           // another one of the name: the caller re-derives then.
           this.state.consultsRegistry = true;
           this.noteContributorEffects(functionLiteralDeclaredEffects(pending));
-          // A literal already walked into this accumulator at this depth or
-          // a smaller one adds nothing (`expandedLiterals`).
-          let walked = expandedLiterals.get(this.state);
-          if (walked === undefined) {
-            walked = new Map();
-            expandedLiterals.set(this.state, walked);
-          }
-          const prior = walked.get(pending);
-          if (prior !== undefined && prior <= this.depth + 1) return false;
-          walked.set(pending, this.depth + 1);
-          this.expanding.add(name);
-          try {
-            walkLiteral(
-              this.ce,
-              pending,
-              this.state,
-              this.selfName,
-              this.depth + 1,
-              this.expanding
-            );
-          } finally {
-            this.expanding.delete(name);
-          }
+          this.expandLiteral(pending);
           return false;
         }
         // Dependency order, ruled (v5): an unresolved named head infers
@@ -4411,11 +4394,10 @@ class Walker {
       // disagree about the same head. (`docs/TYPE_SYSTEM_ROADMAP.md`,
       // Appendix B, "Changing a field is an effect".)
       //
-      // A head already on the expansion stack is a recursive call back into a
-      // literal this walk is inside; it is neutral, exactly as a self-call is,
-      // and falls through to contribute nothing.
-      if (t === undefined && !this.expanding.has(name)) {
-        const found = storedFunctionLiteral(this.ce, name);
+      // The literal identity in expandedLiterals already breaks recursion.
+      // Two different stored literals may share a name across programs.
+      if (t === undefined) {
+        const found = storedFunctionLiteral(this.ce, name, binding);
         const stored = found?.literal;
         const home = found?.home;
         // A later write can give the binding another literal, or a first
@@ -4425,33 +4407,10 @@ class Walker {
         // from the text of its block, which a write does not change; the
         // literal of a variable of a program holds only until a run or the
         // host writes it.
-        if (writableCallableBinding(this.ce, name))
+        if (writableCallableBinding(binding))
           this.state.consultsRegistry = true;
         if (stored !== undefined) {
-          // A stored literal already walked into this accumulator at this
-          // depth or a smaller one adds nothing (see `expandedLiterals`).
-          let walked = expandedLiterals.get(this.state);
-          if (walked === undefined) {
-            walked = new Map();
-            expandedLiterals.set(this.state, walked);
-          }
-          const prior = walked.get(stored);
-          if (prior !== undefined && prior <= this.depth + 1) return false;
-          walked.set(stored, this.depth + 1);
-          this.expanding.add(name);
-          try {
-            walkLiteral(
-              this.ce,
-              stored,
-              this.state,
-              this.selfName,
-              this.depth + 1,
-              this.expanding,
-              home
-            );
-          } finally {
-            this.expanding.delete(name);
-          }
+          this.expandLiteral(stored, home);
           return false;
         }
       }
@@ -4467,7 +4426,9 @@ class Walker {
     // what lets the definition being stamped re-derive instead of freezing
     // (`docs/TYPE_SYSTEM_ROADMAP.md`, Appendix B, "Changing a field is an
     // effect").
-    if (def._deriveEffects !== undefined) this.state.consultsRegistry = true;
+    // An assignment can replace the function in a program binding too.
+    if (def._deriveEffects !== undefined || program)
+      this.state.consultsRegistry = true;
 
     if (def.readsRandomFrame === true) this.state.readsRandomFrame = true;
     // Read from the callee's DERIVED getter, so an explicit `random`, a
@@ -4797,8 +4758,7 @@ class Walker {
           local.literal,
           this.state,
           this.selfName,
-          this.depth + 1,
-          this.expanding
+          this.depth + 1
         );
       return;
     }
@@ -4842,7 +4802,6 @@ class Walker {
           this.state,
           this.selfName,
           depth,
-          this.expanding,
           undefined,
           inherited,
           group
@@ -4886,7 +4845,6 @@ class Walker {
       inner,
       this.selfName,
       depth,
-      this.expanding,
       undefined,
       inherited,
       group
@@ -5853,9 +5811,9 @@ function operatorDefinitionOf(
  */
 function valueSignatureOf(
   ce: ComputeEngine,
-  name: string
+  name: string,
+  def: ReturnType<ComputeEngine['lookupDefinition']>
 ): EffectSet | undefined | 'undeclared' {
-  const def = definitionOf(ce, name);
   if (def === undefined) return 'undeclared';
   if (!('value' in def)) return undefined;
   // The arrow of an INFERRED binding type that came from the `Function`
@@ -5869,7 +5827,7 @@ function valueSignatureOf(
   // already had an effect (`random`) read the effects of the arrow as a
   // contract and did not see a `scope` effect that a later conformance of
   // `speak` gave to `g`.
-  if (def.value.inferredType && storedFunctionLiteral(ce, name) !== undefined)
+  if (def.value.inferredType && storedFunctionLiteral(ce, name, def) !== undefined)
     return undefined;
   const t = def.value.type?.type;
   const stated = signatureEffects(t as Type | undefined);
@@ -5884,7 +5842,7 @@ function valueSignatureOf(
     stated === undefined &&
     def.value._blockLocal === true &&
     !def.value._programVariable &&
-    storedFunctionLiteral(ce, name) === undefined
+    storedFunctionLiteral(ce, name, def) === undefined
   )
     return 'undeclared';
   return stated;
@@ -5902,7 +5860,8 @@ function valueSignatureOf(
  */
 function storedFunctionLiteral(
   ce: ComputeEngine,
-  name: string
+  name: string,
+  def = definitionOf(ce, name)
 ): { literal: Expression; home?: Scope } | undefined {
   // The local of a block holds a value only in a run of the block: the walk
   // reads the literal that the text of the block gives it, and never the
@@ -5921,7 +5880,6 @@ function storedFunctionLiteral(
     const literal = blockLocalLiteral(name, block);
     return literal === undefined ? undefined : { literal, home: block };
   }
-  const def = definitionOf(ce, name);
   if (def === undefined || !('value' in def)) return undefined;
   // A parameter and the variable of a binder hold a value only in an
   // activation: the walk reads their type, not the value of the activation
@@ -5955,8 +5913,9 @@ function storedFunctionLiteral(
  * callable. The conditions are those under which {@link storedFunctionLiteral}
  * reads the value of the binding.
  */
-function writableCallableBinding(ce: ComputeEngine, name: string): boolean {
-  const def = definitionOf(ce, name);
+function writableCallableBinding(
+  def: ReturnType<ComputeEngine['lookupDefinition']>
+): boolean {
   if (def === undefined || !('value' in def)) return false;
   const value = def.value;
   if (value._blockLocal === true && !value._programVariable) return false;

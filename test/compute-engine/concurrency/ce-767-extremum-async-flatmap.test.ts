@@ -255,9 +255,11 @@ test('a walk that misses elements applies each callback once', async () => {
     ],
   ];
   const sync = tickingEngine();
-  expect(sync.ce.box(json).evaluate().operator).toBe('Max');
+  const expected = 'Error("incomplete-collection")';
+  expect(sync.ce.box(json).evaluate().toString()).toBe(expected);
   const async_ = tickingEngine();
-  expect((await async_.ce.box(json).evaluateAsync()).operator).toBe('Max');
+  expect((await async_.ce.box(json).evaluateAsync()).toString()).toBe(expected);
+  expect(sync.ticks).toEqual(['tick(1)', 'tick(2)']);
   expect(async_.ticks).toEqual(sync.ticks);
 });
 

@@ -354,14 +354,11 @@ fib(10)
 // ➔ 55
 ```
 
-Redefining a clause with the *same* parameter list replaces just that
-clause — so re-running an edited definition behaves as expected. The new
-clause brings its own result type and effects: after
-`function g(x: integer) -> integer { x }`, a later program can define
-`function g(x: integer) -> string { "a" }`, and a function that uses the
-result of `g` as an integer gives an error when it runs. A plain
-assignment (`f = x => …`) still replaces the whole binding, clauses and
-all.
+Write all the clauses and any accompanying signature together in one
+program. A function definition in another cell starts a new family, even
+when its parameter list differs. Earlier functions still call the family
+they captured. A plain assignment (`f = x => …`) replaces the value of
+the existing binding, clauses and all.
 
 When a declaration of the name states effects, they are a contract for every
 clause. A clause can have fewer effects, and a clause with an effect that the

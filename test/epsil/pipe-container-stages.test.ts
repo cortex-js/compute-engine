@@ -142,7 +142,7 @@ describe('Projections and typed stages', () => {
       ce.maxCollectionSize = 2;
       const r = await run(ce, effects + 'map(f, 1..5) |> (first,last)');
       expect(r.value.operator).toBe('Error');
-      expect(r.value.toString()).toContain('materialize');
+      expect(r.value.toString()).toContain('collection-size-limit');
       expect(ce.box('n').evaluate().toString()).toBe('0');
     }
   });

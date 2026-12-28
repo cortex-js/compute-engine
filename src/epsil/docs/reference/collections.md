@@ -501,10 +501,15 @@ filter(1..30, x => x in primes)
 The engine setting `maxCollectionSize` (default `10000`) limits how many
 elements a lazy collection can have when the engine changes it into a list
 by itself, for example to print or evaluate a result. Such an automatic
-conversion keeps the lazy form when the list would be larger. You can still
+conversion of a pure collection keeps the lazy form when the list would be larger. You can still
 read the elements one at a time, and operations such as `length` still work.
 An explicit conversion with `listFrom` or `setFrom` does not check the
-setting: `listFrom(1..20000)` makes the whole list.
+setting. For example, `listFrom(1..20000)` makes the whole list.
+
+A bounded result with observable effects must fit, including nested rows.
+An oversized result gives `collection-size-limit`. When the size is known
+in advance, the engine checks it before running element callbacks. Otherwise
+effects up to the point of overflow have already happened.
 
 ```epsil
 repeat(7, 3)

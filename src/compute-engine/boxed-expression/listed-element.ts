@@ -1,4 +1,5 @@
 import { recursionLimitError } from '../engine-runtime-state.js';
+import { storedValue } from './stored-value-hook.js';
 import type {
   Expression,
   EvaluateOptions,
@@ -36,7 +37,6 @@ import {
   repeatsWithoutEffect,
 } from './transitive-purity.js';
 import {
-  MeasuredWalk,
   incompleteWalkCount,
   missedElementsSince,
   takeBackIncompleteWalks,
@@ -282,6 +282,9 @@ export function listingCountUpperBound(
         break;
       }
       const domain = clause.ops[1];
+      // Even a count can run effects, e.g. the bound of 1..f(). Neither
+      // this estimate nor the unguarded copy below may evaluate it.
+      if (!isTransitivelyPure(domain)) return undefined;
       if (
         !allPure &&
         indices.length > 0 &&
@@ -316,19 +319,12 @@ export function listingCountUpperBound(
       // pairs`): each symbol of it is an index.
       indices.push(...clause.ops[0].symbols);
     }
-    // The walk of the copy below reads each clause domain. A domain such as
-    // `Filter(Range(1, i), keep)` calls `keep` during that walk, before the
-    // listing checks the purity of the comprehension or the budget. So the
-    // copy is counted only when each clause domain is transitively pure.
     // The copy has no guards, so for a combination where a guard evaluates
     // to an error it counts the combinations of the later clauses, and that
     // count can be 0 where the walk emits one error cell. A guard on the
     // last clause does not change the count: there the error cell takes the
     // place of the one element of the combination. A destructuring index is
     // kept in the copy, so its error cells are counted.
-    const domainsArePure = clauses.every(
-      (clause) => !isFunction(clause) || isTransitivelyPure(clause.ops[1])
-    );
     const earlierGuard = clauses
       .slice(0, -1)
       .some(
@@ -337,7 +333,7 @@ export function listingCountUpperBound(
           clause.nops > 2 &&
           !isSymbol(clause.ops[2], 'Nothing')
       );
-    if (dependent && product >= 0 && domainsArePure && !earlierGuard) {
+    if (dependent && product >= 0 && !earlierGuard) {
       // A dependent comprehension is counted by a walk of its domains
       // (`comprehensionEnumeratedCount`, `library/control-structures.ts`).
       // The walk is done on a copy that has no guards and a `Nothing` body,
@@ -880,10 +876,8 @@ export function listedHostArguments(
  * Whether the lazy collection `x` has an effect that a computation of its
  * elements makes again at each read: its function assigns a variable
  * outside itself, prints, draws a random number, or calls a function that
- * does. Such a collection is listed when it is assigned
- * (`listedAssignedValue()` of `library/core.ts`) or passed to a function of
- * the program or to `Print` (`listedHostArguments()`), so that its effects
- * happen once (CE-3190).
+ * does. Ordinary evaluation captures a bounded collection with such effects
+ * before a consumer can read it more than once.
  *
  * The effects of the node (`isPure`) are cached on it, so a collection with
  * no effect costs that read only. A node that is not pure is checked again
@@ -901,64 +895,16 @@ export function hasLazyEffect(xs: Expression): boolean {
   return view.isLazyCollection === true && hasListingEffect(view);
 }
 
-/**
- * The operand `xs` of an operator that reads its elements more than once
- * (`Dedup`, a comparison), listed when it is a lazy collection with an effect
- * (`hasListingEffect()`: its function assigns a variable outside itself,
- * prints or draws a random number). Listed, the operand runs its effects once
- * for each element.
- *
- * `listedElement()` does not list a collection with an effect whose length has
- * no bound before the walk. A `FlatMap` is one: it is listed here when its own
- * source is known to have at most `ce.maxCollectionSize` elements. That walk
- * has no limit on its length, because a walk that stopped early would have run
- * effects that the next walk runs again. Any other collection that is not
- * listed (no known end, no bound, as a `Map` over `Permutations`, too many
- * elements) is returned as it is.
- *
- * A symbol is read through its value: the host can assign a lazy collection
- * with an effect to it (`ce.assign()` does not list it).
- */
+/** A held operand may still be a view, including one supplied by the host.
+ * Give it the same evaluation as an ordinary operand before repeated reads. */
 export function listedRereadOperand(
   xs: Expression,
   numericApproximation: boolean
 ): Expression {
   if (!hasLazyEffect(xs)) return xs;
-  const ce = xs.engine;
-  const budget = { used: 0, max: ce.maxCollectionSize };
   const view = symbolValue(xs);
-  let listed = listedElement(ce, view, budget, true, true);
-  if (
-    listed === view &&
-    isFunction(view, 'FlatMap') &&
-    view.isIndexedCollection &&
-    !holdsAsyncOnlyOperator(view) &&
-    (listingCountUpperBound(view.op1) ?? Infinity) <= ce.maxCollectionSize &&
-    isWalkableFiniteCollection(view)
-  ) {
-    const walk = new MeasuredWalk(() => view.each());
-    let elements: Expression[];
-    try {
-      elements = [...walk];
-    } catch (e) {
-      // A long run of elements that a `Filter` rejects decides nothing.
-      if (
-        e instanceof CancellationError &&
-        e.cause === 'iteration-limit-exceeded'
-      )
-        return xs;
-      throw e;
-    }
-    if (walk.complete)
-      listed = ce._fn(
-        'List',
-        listedLiteralElements(ce, elements, numericApproximation) ?? elements
-      );
-  }
-  if (listed === view) return xs;
-  return numericApproximation
-    ? listed.evaluate({ numericApproximation })
-    : listed;
+  const value = view.evaluate({ numericApproximation });
+  return value === view ? xs : value;
 }
 
 /**
@@ -1024,31 +970,8 @@ export function collectionOfOneWalk(xs: Expression): Expression | undefined {
   return operandOfOneWalk(xs);
 }
 
-/**
- * The operands `ops` of an element-wise application, with each operand that
- * supplies cells listed (`listedRereadOperand()`) when it has an effect and its
- * count is read by a walk of its elements (`impureCountIsReadByWalk()`: a
- * `Filter`, a `TakeWhile`, a `Map` over one of them). The broadcast reads the
- * count and then the elements, and each read of such a collection calls its
- * function again, which can give another count. The answer is `ops` itself when
- * nothing is listed.
- *
- * Any other operand with an effect stays a view, because the cells read the
- * operands in step: with `t` a function that counts its calls,
- * `map(t, [1, 2]) + map(t, [1, 2])` is `[3, 7]`.
- *
- * The elements of a list literal that supplies cells can still be unevaluated.
- * They are evaluated before the listing, so that they do not read a variable
- * that it changes, as a scalar operand is. A list for which `isHeld` is true
- * stays as written.
- *
- * A listing leaves out an element whose condition is not decided. Beside another
- * operand that supplies cells, the lengths can then not be compared, so that
- * collection is kept, and the application stays a view.
- *
- * The elements keep their exact value, also under `.N()`: the application
- * approximates its cells.
- */
+/** Finish each effectful source before reading cells of the next operand.
+ * Held branches stay under the control of their operator. */
 export function listedBroadcastOperands(
   ops: ReadonlyArray<Expression>,
   suppliesCells: (
@@ -1057,30 +980,18 @@ export function listedBroadcastOperands(
   ) => boolean = isBroadcastableCollection,
   isHeld: (i: number) => boolean = () => false
 ): ReadonlyArray<Expression> {
-  const isReread = (x: Expression, i: number): boolean =>
-    (isFunction(x) || isSymbol(x)) &&
-    impureCountIsReadByWalk(symbolValue(x)) &&
+  const active = (x: Expression, i: number) =>
+    !isHeld(i) && x.operator !== 'If' && x.operator !== 'Which' &&
     suppliesCells(x, i);
-  if (!ops.some(isReread)) return ops;
-  const values = ops.map((x, i) =>
-    suppliesCells(x, i) && !isHeld(i) ? evaluatedListOperand(x) : x
-  );
-  const isOnlySource = ops.filter(suppliesCells).length === 1;
-  for (const [i, x] of values.entries()) {
-    if (!isReread(x, i)) continue;
-    values[i] = isOnlySource
-      ? listedRereadOperand(x, false)
-      : (completelyListedOperand(x) ?? x);
-  }
-  return values;
-}
-
-/** The list literal `x` with its elements evaluated, or `x` itself when it is
- * not a list literal or its value is not a list. */
-export function evaluatedListOperand(x: Expression): Expression {
-  if (!isFunction(x, 'List')) return x;
-  const value = x.evaluate();
-  return isFunction(value, 'List') ? value : x;
+  if (!ops.some((x, i) => active(x, i) && hasListingEffect(symbolValue(x))))
+    return ops;
+  return ops.map((x, i) => {
+    if (!active(x, i)) return x;
+    const value = symbolValue(x).evaluate();
+    return value.isLazyCollection && i + 1 < ops.length
+      ? storedValue(x.engine, value, x)
+      : value;
+  });
 }
 
 /**

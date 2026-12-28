@@ -1,12 +1,12 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
-import { parseSource } from '../../../src/cli/check';
-import { staticDiagnostics } from '../../../src/epsil/static-diagnostics';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
+import { parseSource } from '../../../src/cli/check.js';
+import { staticDiagnostics } from '../../../src/epsil/static-diagnostics.js';
 import {
   EffectContractError,
   effectContractErrorValue,
-} from '../../../src/compute-engine/boxed-expression/effects-inference';
-import type { TypeProvenanceEntry } from '../../../src/compute-engine/global-types';
+} from '../../../src/compute-engine/boxed-expression/effects-inference.js';
+import type { TypeProvenanceEntry } from '../../../src/compute-engine/global-types.js';
 
 //
 // Effects-axis provenance and rollback —
@@ -419,20 +419,12 @@ describe('EFFECTS PROVENANCE — a redefinition does not change the previous ope
     ]);
   });
 
-  test('a redefinition that removes `pure` records the end of the contract', () => {
+  test('a fresh family starts its own effect history', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'function g(x: integer) pure -> integer { x }');
-    expect(effectsEntries(ce, 'g').map(([, kind]) => kind)).toEqual([
-      'declared',
-    ]);
-
+    expect(effectsEntries(ce, 'g').map(([, kind]) => kind)).toEqual(['declared']);
     executeEpsil(ce, 'function g(x: integer) -> integer { x }');
-    // The second entry is `declared`: the previous definition declared
-    // `pure`, and the end of a contract is recorded as `declared`.
-    expect(effectsEntries(ce, 'g').map(([, kind]) => kind)).toEqual([
-      'declared',
-      'declared',
-    ]);
+    expect(effectsEntries(ce, 'g')).toEqual([]);
     expect(operatorOf(ce, 'g').effectsDeclared).toBe(false);
   });
 

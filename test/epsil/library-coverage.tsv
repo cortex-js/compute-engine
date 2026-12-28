@@ -216,7 +216,7 @@ collections	SupersetEqual	name:supersetEqual	eager	unlisted	untested	(any, any*)
 collections	Swap	name:swap	eager	service	untested	(array, array) state -> nothing
 collections	SymmetricDifference	name:symmetricDifference	eager	service	untested	(set<any>, set<any>) -> set
 collections	Table	name:table	lazy	unlisted	untested	(function, integer+) -> collection
-collections	Tabulate	name:tabulate	lazy	service	untested	(generator: function, integer+) -> list
+collections	Tabulate	name:tabulate	eager	service	untested	(generator: function, integer+) -> list
 collections	Take	name:take	eager	service	replay,replay	((xs: T, count: number) -> T where T: string) & ((xs: indexed_collection<T>, count: number) -> list<T> where T: any)
 collections	TakeWhile	name:takeWhile	lazy	service	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> indexed_collection where T
 collections	Tally	name:tally	eager	service	untested	(collection<T>) -> tuple<list<T>, list<integer>> where T

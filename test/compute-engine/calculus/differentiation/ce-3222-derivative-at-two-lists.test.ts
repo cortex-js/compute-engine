@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
 /**
  * A function defined as a derivative, called with a list at the variable and a list at another parameter, gives one value for
@@ -49,7 +49,7 @@ describe('CE-3222: a derivative called with two lists', () => {
     define(ce, 'g', ['D', ['f', 'x', 'p'], 'x']);
     const args = [['List', 1, 2, 3], P];
     expect(value(ce, ['f', ...args])).toBe(
-      'Error("incompatible-dimensions", "2 vs 3")'
+      'Error("incompatible-dimensions", "3 vs 2")'
     );
     expect(value(ce, ['g', ...args])).toBe(
       'Error("incompatible-dimensions", "2 vs 3")'

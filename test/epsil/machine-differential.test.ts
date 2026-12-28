@@ -359,8 +359,6 @@ describe('Unsupported semantics decline before entry', () => {
     'let n=0\nfunction tick(x) scope {n+=x\nx}\ntick(3)+tick(1)+tick(2)',
     'let n=0\nfunction tick(x) scope {n+=x\nx}\n(tick(3)+0)+tick(1)',
     'function bad() {RuntimeError("bad")}\nbad()\n1',
-    '[[1,2],[3,4]]*[1,2]',
-    '[[1,2],[3,4]]^2',
     'if [true,false] {1} else {2}',
     'let xs=[1,2]\nif xs<2 {1} else {0}',
     'function f(x: list<boolean>) {if x {1} else {2}}\nf([true,false])',
@@ -427,18 +425,14 @@ describe('partition with a condition (CE-4511)', () => {
     expect(() => entry.run()).toThrow('Expected a boolean');
   });
 
-  // The interpreter computes the elements of a map when they are read.
   test.each([
     '[map(t, [1, 2]), partition([1, 2, 3], x => t(x) > 2)]',
     'function above(k) { x => t(x) > k }\n[map(t, [1, 2]), partition([1, 2, 3], above(2))]',
     'partition(map(t, [1, 2, 3]), x => t(x) > 3)',
-    // An error ends the call, and the interpreter computes no more elements.
     odd + '[partition(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]',
     odd + '[groupBy(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]',
-    '[groupBy(map(k => "{t(k)}", [1, 2, 3]), numberFrom), n]',
-  ])('declines when a view has an effect at another time: %s', (source) => {
-    const compiled = compileEpsil(tick + source, { structured: true });
-    expect(compiled.kind).toBe('declined');
+  ])('finishes the map before applying the condition in %s', (source) => {
+    compare(tick + source);
   });
 });
 
@@ -499,77 +493,77 @@ countIf([1, 5, 7], p)`,
     }
   );
 
-  // The error ends the call, and the interpreter computes no more elements.
   test.each(['countIf', 'count'])(
-    '%s declines when the elements have an effect and the condition can fail',
+    '%s receives a completed map even when the condition fails',
     (name) => {
       const source =
         tick + odd + `[${name}(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]`;
-      const compiled = compileEpsil(source, { structured: true });
-      expect(compiled.kind).toBe('declined');
+      expect(interpret(source).expected).toEqual(['List', true, 3]);
+      compare(source);
     }
   );
 });
 
-// The type of a parameter with no declaration does not show a matrix (CE-5327).
-describe('a product of parameters that receive matrices', () => {
-  const product = 'function c(v, w) { v * w }\n';
-  const m = '[[1, 2], [3, 4]]';
-  const n = '[[0, 1], [5, 0]]';
+describe('products and powers retain their mathematical operation', () => {
+  const a = '[[1,2],[3,4]]';
+  const b = '[[0,1],[5,0]]';
+  const pair = `${a},${b}`;
 
   test.each([
-    [`print(c(${m}, ${m}))`, '[[7,10],[15,22]]'],
-    [`print(c(${m}, [1, 2]))`, '[5,11]'],
-    [`print(c([1, 2], ${m}))`, '[7,10]'],
-    [
-      'print(c([[1, 2, 3], [4, 5, 6]], [[1, 2], [3, 4], [5, 6]]))',
-      '[[22,28],[49,64]]',
-    ],
-    ['print(c([1, 2], [3, 4]))', '[3,8]'],
-    [`print(c(2, ${m}))`, '[[2,4],[6,8]]'],
-  ])('%s', (statement, line) => {
-    const source = product + statement + '\n42';
-    expect(interpret(source).lines).toEqual([line]);
+    ['v*w', pair, '[[10,1],[20,3]]'],
+    ['w*v', pair, '[[3,4],[5,10]]'],
+    ['w*v-v*w', pair, '[[-7,3],[-15,7]]'],
+    ['-(w*v)', pair, '[[-3,-4],[-5,-10]]'],
+    ['v*w*v', pair, '[[13,24],[29,52]]'],
+    ['map(y=>v*y,[w])', pair, '[[[10,1],[20,3]]]'],
+    ['2*((w*v)/2)', pair, '[[3,4],[5,10]]'],
+    ['v*w', `${a},[1,2]`, '[5,11]'],
+    ['v*w', `[1,2],${a}`, '[7,10]'],
+    ['v*w', '[[1,2,3],[4,5,6]],[[1,2],[3,4],[5,6]]', '[[22,28],[49,64]]'],
+    ['w*v', '[1,2],[3,4]', '[3,8]'],
+    ['v*w', `2,${a}`, '[[2,4],[6,8]]'],
+    ['w*v-v*w', '2,3', '0'],
+    ['v*w', '[[1,2],[3]],[5,6]', '[[5,10],[18]]'],
+  ])('%s at %s uses the supplied shapes', (body, args, value) => {
+    const source = `function c(v,w) { ${body} }\nprint(c(${args}))\n42`;
+    expect(interpret(source).lines).toEqual([value]);
     compare(source);
   });
 
   test.each([
-    `function f(v) { v * v }\nf(${m})`,
-    `function f(v, w, x) { v * w * x }\nf([1, 2], ${m}, [1, 2])`,
-    `function f(v, w) { 1 + 2 * v * w }\nf(${m}, ${n})`,
-    `function f(v: any, w: any) { w * v }\nf(${m}, ${n})`,
-    `function f(v) { reduce(v, (a, b) => a * b, 1) }\nf([${m}, ${n}])`,
-    `function f(v, w) { map(y => v * w, [1, 2]) }\nf(${m}, ${n})`,
-    'function f(v, w) { w * v }\n[f([1, 2], [3, 4]), f(2, 3)]',
-    'function f(v, w) { (w * v + 1) % 8 }\n[f([1, 2], [3, 4]), [f(2, 3)]]',
-  ])('gives the value of the interpreter for %s', compare);
-
-  // The interpreter multiplies these factors in another order or grouping, so
-  // the matrix product of the source order would be another matrix.
-  test.each([
-    `function f(v, w) { w * v }\nf(${m}, ${n})`,
-    `function f(v, w) { v * w * v }\nf(${m}, ${n})`,
-    `function f(v, w, t) { 2 * ((w * v) / t) }\nf(${m}, ${n}, 2)`,
-    `function f(v, w, x) { v * (w * x) }\nf([1, 2], [1, 2], ${m})`,
-    `function f(v) { reduce(v, (acc, m) => m * acc, 1) }\nf([${m}, ${n}])`,
-    `function f(v, w) { map(y => v * y, [w]) }\nf(${m}, ${n})`,
-    `let m = ${m}\nfunction f(v) { v * m }\nf(${n})`,
-  ])('refuses matrices for %s', (source) => {
-    const compiled = compileEpsil(source, { structured: true });
-    if (compiled.kind !== 'compiled') throw Error(compiled.message);
-    expect(() => compiled.program.link().run()).toThrow(
-      'Expected a matrix product.'
-    );
+    [`function c(v,w,x) { v*(w*x) }\nprint(c([1,2],[1,2],${a}))`, '[7,20]'],
+    [`function c(v,w,x) { v*(w*x)*2 }\nprint(c([1,2],[1,2],${a}))`, '[14,40]'],
+    [`function c(v,w,x) { v*(-(w*x)) }\nprint(c([1,2],[1,2],${a}))`, '[-7,-20]'],
+    [`function c(v,w,x) { v*w*x }\nprint(c([1,2],[1,2],${a}))`, '[13,18]'],
+    [`print(product([[1,2],[1,2],${a}]))`, '[13,18]'],
+    [`print(${a}*[1,2])`, '[5,11]'],
+    [`print(${a}^2)`, '[[7,10],[15,22]]'],
+    ['print([[1,2],[0,1]]^2)', '[[1,4],[0,1]]'],
+    [`print(product([${pair}]))`, '[[10,1],[20,3]]'],
+    [`print(reduce([${pair}], (acc,m)=>m*acc, 1))`, '[[3,4],[5,10]]'],
+    [`let m=${a}\nfunction f(v) { v*m }\nprint(f(${b}))`, '[[3,4],[5,10]]'],
+    [`function c(v:any,w:any) { w*v }\nprint(c(${pair}))`, '[[3,4],[5,10]]'],
+    [`function c(v:matrix,w:matrix) { w*v }\nprint(c(${pair}))`, '[[3,4],[5,10]]'],
+    [`function sq(v) { v^2 }\nprint(sq(${a}))`, '[[7,10],[15,22]]'],
+    [`function sq(v:matrix) { v^2 }\nprint(sq(${a}))`, '[[7,10],[15,22]]'],
+    [`function sq(v) { v^2.0 }\nprint(sq(${a}))`, '[[1,4],[9,16]]'],
+    [`let n=2\nfunction sq(v) { v^n }\nprint(sq(${a}))`, '[[7,10],[15,22]]'],
+    [`let n=2.0\nfunction sq(v) { v^n }\nprint(sq(${a}))`, '[[1,4],[9,16]]'],
+    [`function sq(v) { v^2 }\nprint(sq([1,2]))`, '[1,4]'],
+    [`function inv(v) { v^-1 }\nprint(inv([[1,1],[1,0]]))`, '[[0,1],[1,-1]]'],
+  ])('%s keeps order, grouping and exact exponents', (program, line) => {
+    const source = program + '\n42';
+    expect(interpret(source).lines).toEqual([line]);
+    compare(source);
   });
 
-  test('refuses factors with different inner dimensions', () => {
-    const compiled = compileEpsil(product + `c(${m}, [[1, 2, 3]])`, {
-      structured: true,
-    });
-    if (compiled.kind !== 'compiled') throw Error(compiled.message);
-    expect(() => compiled.program.link().run()).toThrow(
-      'incompatible-dimensions'
+  test('incompatible inner dimensions are rejected', () => {
+    const program = compileEpsil(
+      `function c(v,w) { w*v }\nc([[1,2,3]],${a})`,
+      { structured: true }
     );
+    if (program.kind !== 'compiled') throw Error(program.message);
+    expect(() => program.program.link().run()).toThrow('incompatible-dimensions');
   });
 });
 
@@ -592,7 +586,6 @@ describe('integer matrix powers', () => {
     'function f(k:integer){matrixPower([[4,0],[0,9]],k)}\nf(2)\nf(1/10+2/10-3/10)',
     'function f(k:real){matrixPower([[4,0],[0,9]],k)}\nf(0.5)',
     'let n=length([1,2])\nn=0.5\nmatrixPower([[4,0],[0,9]],n)',
-    '[[1,2],[0,1]]^2',
     'matrixPower([[4,0],[0,9]],2)\nmatrixPower([[4,0],[0,9]],1/2)',
   ])('declines before prior effects for %s', (source) => {
     expect(compileEpsil('print(1)\n' + source, { structured: true }).kind).toBe(
@@ -646,8 +639,7 @@ test.each([
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
 });
 
-// The interpreter computes the elements of a view when they are read, and a
-// compiled program computes them at once (CE-4473).
+// COLLECTIONS-MODEL, Evaluation of collection values.
 describe('A list whose elements change a variable', () => {
   const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
   const counter =
@@ -658,115 +650,88 @@ describe('A list whose elements change a variable', () => {
     return ['List', ...items];
   }
 
+  test.each<[string, unknown]>([
+    ['map(t, 1..2)\nn', 2],
+    ['let xs = [1, 2]\nxs |> t\nn', 2],
+    ['[map(t, [1, 2]), t(9)]', list(list(1, 2), 3)],
+    ['map(t, [1, 2]) + map(t, [1, 2])', list(4, 6)],
+    ['map(t, [1, 2]) * map(t, [1, 2])', list(3, 8)],
+    ['function g() scope { map(t, [1, 2]) }\ng()\nn', 2],
+    ['let s = 0\nfor x in map(t, [1, 2]) { s = s + 10 * x + n }\ns', 34],
+    ['[count(map(t, [1, 2, 3])), n]', list(3, 3)],
+    ['map(x => x, [t(1), t(2)])\nn', 2],
+    ['let fs = {a: t}\n[map(fs.a, [1, 2]), t(9)]', list(list(1, 2), 3)],
+    ['let fs = [t]\nfor g in [fs[1]] { map(g, [1, 2]) }\nn', 2],
+    ['count(map(t, [1, 2]), x => t(x) == 2)', 0],
+    ['[map(t, [1, 2]) == [n + 1, n + 2], n]', list(false, 2)],
+  ])('finishes bounded effects before the next operand in %s', (body, value) => {
+    expect(interpret(tick + body).expected).toEqual(value);
+    compare(tick + body);
+  });
+
+  test.each([
+    counter + 'let b = a\n[[adv(a) for i in 1..2], adv(b)]',
+    counter + 'function readings(c: C) state { [adv(c) for i in 1..2] }\nreadings(a)\na.n',
+    'function acc() { let s = 0\nk => do { s = s + k\ns } }\nlet g = acc()\n[map(g, [1, 2]), g(5)]',
+    tick + 'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[map(g, 1..2), t(k)]',
+  ])('finishes writes through aliases and closures in %s', compare);
+
+  test.each([
+    'print(map(t, linspace(0, 1, 10001)))',
+    'let r = map(t, 1..20000)\nn',
+    'let r = [map(t, 1..20000), 1]\nn',
+    'map(t, 1..20000) == [1]',
+  ])('declines an oversized automatic capture in %s', (body) => {
+    const source = tick + body;
+    const r = executeEpsil(new ComputeEngine(), source, { mode: 'interpret' });
+    if (body.startsWith('let ')) {
+      expect(r.diagnostics.map((d) => d.message[3])).toContain('collection-size-limit');
+      expect(r.value!.re).toBe(0);
+    } else expect(r.value!.toString()).toBe('Error("collection-size-limit")');
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  });
+
   test.each<[string, string, unknown, string[]]>([
     [
-      'a map that nothing reads',
-      'let n = 0\nfunction f(x) scope { n = n + x }\nmap(f, [1, 2])\nprint(n)',
-      null,
-      ['0'],
+      'one callback parameter receiving both a read and a write',
+      tick +
+        'function get(f) scope { [map(f, 1..2), t(0)] }\n' +
+        '[get(x => x + n), get(t)]',
+      list(list(list(2, 3), 1), list(list(2, 3), 4)),
+      [],
     ],
     [
-      'a pipe that nothing reads',
-      'let n = 0\nfunction f(x) scope { n = n + x }\nlet xs = [1, 2]\nxs |> f\nprint(n)',
-      null,
-      ['0'],
+      'one local receiving either a read or a write',
+      tick +
+        'function get(b) scope { let f = if b { t } else { x => x + n }\n' +
+        '[map(f, 1..2), t(0)] }\n[get(false), get(true)]',
+      list(list(list(2, 3), 1), list(list(2, 3), 4)),
+      [],
     ],
     [
-      'a call after the map in a list',
-      'let n = 0\nfunction t(k) scope { n = n + 1\nn }\nlet r = [map(t, [1, 2]), t(9)]\nr',
+      'a read-only map over a captured map',
+      tick + '[map(i => i + n, map(t, 1..2)), t(0)]',
+      list(list(4, 5), 3),
+      [],
+    ],
+    [
+      'a function whose other branch returns a captured map',
+      tick +
+        'function get(b) scope { if b { map(t, 1..2) } else { map(i => i + n, 1..2) } }\n' +
+        '[get(false), t(0)]',
       list(list(2, 3), 1),
       [],
     ],
     [
-      'two maps that run in step',
-      tick + 'map(t, [1, 2]) + map(t, [1, 2])',
-      list(3, 7),
-      [],
-    ],
-    [
-      'a function that gives the view back',
-      tick + 'function g() scope { map(t, [1, 2]) }\ng()\nn',
-      0,
-      [],
-    ],
-    [
-      'a loop that reads the variable',
-      tick + 'let s = 0\nfor x in map(t, [1, 2]) { s = s + 10 * x + n }\ns',
-      33,
+      'a captured sibling that changes a variable',
+      tick + '[map(i => i + n, 1..2), map(t, 1..2)]',
+      list(list(3, 4), list(1, 2)),
       [],
     ],
     [
       'a variable that changes after the view is made',
       tick + '[map(x => x + n, [1, 2]), t(9)]',
       list(list(2, 3), 1),
-      [],
-    ],
-    [
-      'an object that changes',
-      counter + '[[adv(a) for i in 1..2], adv(a)]',
-      list(list(3, 4), 2),
-      [],
-    ],
-    [
-      'an object with two names',
-      counter + 'let b = a\n[[adv(a) for i in 1..2], adv(b)]',
-      list(list(3, 4), 2),
-      [],
-    ],
-    [
-      'a closure that keeps a counter',
-      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nlet g = acc()\n[map(g, [1, 2]), g(5)]',
-      list(list(6, 8), 5),
-      [],
-    ],
-    [
-      'two parameters that hold one object',
-      counter +
-        'function g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, a)',
-      list(list(3, 4), 2),
-      [],
-    ],
-    [
-      'a function that gives back a view of its argument',
-      counter +
-        'function readings(c: C) state { [adv(c) for i in 1..2] }\nreadings(a)\na.n',
-      1,
-      [],
-    ],
-    [
-      'a count of the elements',
-      tick + '[count(map(t, [1, 2, 3])), n]',
-      list(3, 0),
-      [],
-    ],
-    [
-      'a list literal that a map reads',
-      tick + 'map(x => x, [t(1), t(2)])\nn',
-      0,
-      [],
-    ],
-    [
-      'a function held in a dictionary',
-      tick + 'let fs = {a: t}\n[map(fs.a, [1, 2]), t(9)]',
-      list(list(2, 3), 1),
-      [],
-    ],
-    [
-      'a callback selected from a tuple by index (CE-4789)',
-      tick + 'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), t(9)]',
-      list(list(2, 3), 1),
-      [],
-    ],
-    [
-      'a callback selected from a list and unpacked (CE-4789)',
-      tick + 'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[map(g, 1..2), t(k)]',
-      list(list(2, 3), 1),
-      [],
-    ],
-    [
-      'a callback selected in a loop (CE-4789)',
-      tick + 'let fs = [t]\nfor g in [fs[1]] { map(g, [1, 2]) }\nn',
-      0,
       [],
     ],
     [
@@ -901,112 +866,6 @@ describe('A list whose elements change a variable', () => {
       list(list(9, 2), 9),
       [],
     ],
-    [
-      'a long sample grid (CE-4787)',
-      tick + 'print(map(t, linspace(0, 1, 10001)))\nn',
-      0,
-      ['Map(t, Linspace(0, 1, 10001))'],
-    ],
-    [
-      'a long repeated value (CE-4787)',
-      tick + 'print(map(t, repeat(1, 10001)))\nn',
-      0,
-      ['Map(t, Repeat(1, 10001))'],
-    ],
-    [
-      'a long stored list (CE-4787)',
-      tick + 'const xs = listFrom(1..20000)\nprint(map(t, xs))\nn',
-      0,
-      ['Map(t, xs)'],
-    ],
-    [
-      'a spread in a list (CE-4787)',
-      tick + 'print(map(t, [...1..10001]))\nn',
-      0,
-      ['Map(t, ListJoin(1..10001))'],
-    ],
-    [
-      'a flatMap with a short source and a long result (CE-4787)',
-      tick + 'print(map(t, flatMap([1,2], k => 1..6000)))\nn',
-      0,
-      ['Map(t, FlatMap([1,2], (k) => 1..6000))'],
-    ],
-    [
-      'a known length and a variable length at two calls (CE-4787)',
-      tick +
-        'function samples(k) scope { map(t, 1..k) }\nlet k = 1\nk = 10001\n' +
-        'print(samples(2))\nprint(samples(k))\nn',
-      2,
-      ['[1,2]', 'Map(t, 1..10001)'],
-    ],
-    [
-      'a list that is too long to print',
-      tick + 'const N = 20000\nprint(map(t, 1..N))\nn',
-      0,
-      ['Map(t, 1..N)'],
-    ],
-    [
-      'a list that is too long, from a function',
-      tick +
-        'function samples() scope { tabulate(t, 20000) }\nprint(samples())\nn',
-      0,
-      ['Tabulate(t, 20000)'],
-    ],
-    [
-      'a list that is too long in a list literal',
-      tick + 'print([map(t, 1..20000), 1])\nn',
-      0,
-      ['[Map(t, 1..20000),1]'],
-    ],
-    [
-      'a length that is an argument',
-      tick +
-        'function samples(k) scope { tabulate(t, k) }\nprint(samples(20000))\nn',
-      0,
-      ['Tabulate(t, 20000)'],
-    ],
-    [
-      'a pure view uses part of the shared limit first (CE-4787)',
-      tick + '[map(k => k, 1..6000), map(t, 1..6000)]\nn',
-      0,
-      [],
-    ],
-    [
-      'a named grid uses the shared limit (CE-4787)',
-      tick + 'const xs = linspace(0, 1, 6000)\n[xs, map(t, 1..6000)]\nn',
-      0,
-      [],
-    ],
-    [
-      'two lists that are too long together',
-      tick + '[map(t, 1..6000), map(t, 1..6000)]\nn',
-      6000,
-      [],
-    ],
-    [
-      'two sources that are too long together',
-      tick + 'length([map(t, join(1..6000, 1..6000))])\nn',
-      0,
-      [],
-    ],
-    [
-      'a count whose predicate changes the variable',
-      tick + 'count(map(t, [1, 2]), x => t(x) == 2)',
-      1,
-      [],
-    ],
-    [
-      'a comparison whose other operand reads the variable (CE-4603)',
-      tick + '[map(t, [1, 2]) == [n + 1, n + 2], n]',
-      list(true, 2),
-      [],
-    ],
-    [
-      'a comparison of a list that is too long (CE-4603)',
-      tick + 'let b = map(t, 1..20000) == [1]\n[b, n]',
-      list(false, 0),
-      [],
-    ],
   ])('declines for %s', (_name, source, expected, lines) => {
     expect(interpret(source)).toEqual({ expected, lines });
     const compiled = compileEpsil(source, { structured: true });
@@ -1017,7 +876,7 @@ describe('A list whose elements change a variable', () => {
   });
 
   test.each([
-    // The workaround of the message.
+    // Explicit conversion preserves the same ordering.
     tick + 'let r = [listFrom(map(t, [1, 2])), t(9)]\n[r, n]',
     'let n = 0\nfunction f(x) scope { n = n + x }\nlistFrom(map(f, [1, 2]))\nprint(n)',
     // A comparison lists its operands (CE-4603).
@@ -1092,8 +951,6 @@ describe('A list whose elements change a variable', () => {
     // The source of the outer map is computed when the map is made.
     tick + '[map(x => x + 1, listFrom(map(t, [1, 2]))), n]',
     tick + '[count(map(t, [1, 2, 1]), 1), n]',
-    tick + 'let r = map(t, 1..20000)\nn',
-    tick + 'let r = [map(t, 1..20000), 1]\nn',
     // Two calls that each give a view, computed in order.
     tick + 'function g() scope { map(t, [1, 2]) }\n[g(), g()]',
     counter +
@@ -1104,7 +961,7 @@ describe('A list whose elements change a variable', () => {
     'let compose = (f, g) => x => f(g(x))\nmap(compose(x => x + 1, x => 2 * x), 1..3)[2]',
   ])('compiles %s', compare);
 
-  test('the limit includes 10000 and a later pure view can be skipped (CE-4787)', () => {
+  test('the size limit applies at the producer (CE-4787)', () => {
     for (const body of [
       'print(map(t, 1..10000))',
       '[map(t, 1..6000), map(k => k, 1..6000)]',
@@ -1154,6 +1011,15 @@ describe('An expression that gives the function of a list operator', () => {
     return ['List', ...items];
   }
 
+  test.each<[string, unknown]>([
+    [acc + 'tabulate(acc(), 3)', list(1, 3, 6)],
+    [acc2 + 'tabulate(acc2(), 2, 2)', list(list(2, 4), list(6, 8))],
+    [acc + 'tabulate(x => acc()(x), 3)', list(1, 2, 3)],
+  ])('tabulate evaluates its generator once: %s', (source, value) => {
+    expect(interpret(source).expected).toEqual(value);
+    compare(source);
+  });
+
   // Each program, its value, and the program with the rewrite of the message.
   test.each<[string, unknown, string]>([
     [
@@ -1170,11 +1036,6 @@ describe('An expression that gives the function of a list operator', () => {
       acc + '[1, 2] |> map(acc())',
       list(1, 2),
       acc + '[1, 2] |> map(x => acc()(x))',
-    ],
-    [
-      acc + 'tabulate(acc(), 3)',
-      list(1, 2, 3),
-      acc + 'tabulate(x => acc()(x), 3)',
     ],
     [
       odd + 'filter([1, 1, 2], odd())',
@@ -1238,11 +1099,6 @@ describe('An expression that gives the function of a list operator', () => {
       acc2 + 'listFrom(map(acc2(), [1, 2], [3, 4]))',
       list(4, 6),
       acc2 + 'listFrom(map((a, b) => acc2()(a, b), [1, 2], [3, 4]))',
-    ],
-    [
-      acc2 + 'tabulate(acc2(), 2, 2)',
-      list(list(2, 3), list(3, 4)),
-      acc2 + 'tabulate((a, b) => acc2()(a, b), 2, 2)',
     ],
     // An arm of the expression makes the function.
     [

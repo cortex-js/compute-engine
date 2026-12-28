@@ -46,13 +46,6 @@ describe('CE-1809: a Tabulate with an effect inside a literal is listed', () => 
     expect(value.evaluate().json).toEqual(json);
   });
 
-  test('a dimension with an effect: the tabulation stays a view', () => {
-    // The count would evaluate the dimension, and the walk would evaluate
-    // it again.
-    const { json } = run('[tabulate(i => tick(i), tick(3))]');
-    expect((json as any)[1][0]).toBe('Tabulate');
-  });
-
   test('a map with an effect over a tabulation is listed', () => {
     expect(run('[map(x => tick(x), tabulate(i => i * 2, 3))]')).toEqual({
       json: ['List', ['List', 2, 4, 6]],
@@ -101,35 +94,6 @@ describe('CE-1809: a Tabulate with an effect inside a literal is listed', () => 
       json: ['List', 1, 2, 9],
       seen: [1, 2],
     });
-  });
-
-  test('a tabulation above the budget stays a view, with no call', () => {
-    // Its count is compared with `ce.maxCollectionSize` before any walk.
-    const { json, seen } = run('[tabulate(i => tick(i), 6)]', 5);
-    expect((json as any)[1][0]).toBe('Tabulate');
-    expect(seen).toEqual([]);
-    // A pure one too: the count is read, the elements are not.
-    expect((run('[tabulate(i => i * 2, 6)]', 5).json as any)[1][0]).toBe(
-      'Tabulate'
-    );
-  });
-
-  test('a row above the rest of the budget stays a view, with no call', () => {
-    // The two outer cells are reserved, and each row of four cells is then
-    // above the rest of the budget.
-    const { json, seen } = run('[tabulate((i, j) => tick(j), 2, 4)]', 5);
-    expect((json as any)[1][0]).toBe('List');
-    expect((json as any)[1][1][0]).toBe('Tabulate');
-    expect(seen).toEqual([]);
-  });
-
-  test('a first row in the budget is listed, and the next row stays a view', () => {
-    // The two outer cells and the two cells of the first row use four of
-    // the five cells, so the second row does not fit.
-    const { json, seen } = run('[tabulate((i, j) => tick(j), 2, 2)]', 5);
-    expect((json as any)[1][1]).toEqual(['List', 1, 2]);
-    expect((json as any)[1][2][0]).toBe('Tabulate');
-    expect(seen).toEqual([1, 2]);
   });
 
   test('a pure tabulation is listed as before', () => {

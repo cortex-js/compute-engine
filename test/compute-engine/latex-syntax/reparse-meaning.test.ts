@@ -25,7 +25,7 @@
  * - 395: the operand of `Mod` written as a product with `\times` lost all but
  *   its last factor.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 let ce: ComputeEngine;
 beforeAll(() => {
@@ -268,7 +268,7 @@ describe('row 391: the derivative of a function literal', () => {
     ]);
     expect(e.json[1]).toEqual([
       'Function',
-      ['Block', ['Function', ['Block', ['Multiply', 't', 'x']], 't']],
+      ['Block', ['Function', ['Block', ['Multiply', 'x', 't']], 't']],
       'x',
     ]);
   });

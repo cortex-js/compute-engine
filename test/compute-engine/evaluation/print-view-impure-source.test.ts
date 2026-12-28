@@ -333,9 +333,7 @@ describe('A CALL OF THE INDEX OF A COMPREHENSION', () => {
   ])('a list of symbols is not previewed: %s', (_name, source) => {
     const { ce, calls } = engine();
     ce.assign('w', ce.box(['Function', ['H', 'a'], 'a']));
-    const view = ce
-      .box(['Comprehension', ['f', 1], ['Element', 'f', source]])
-      .evaluate();
+    const view = ce.box(['Comprehension', ['f', 1], ['Element', 'f', source]]);
     const before = calls();
     expect(view.toString()).toMatch(/^Comprehension\(/);
     expect(calls()).toBe(before);
@@ -474,7 +472,7 @@ describe('A CALLBACK THAT WRITES A LOCAL OF ITS BLOCK', () => {
   test('a write to a declared outer name is not run', () => {
     const ce = new ComputeEngine();
     ce.declare('h', 'unknown');
-    const value = ce.box(['Table', BODY, ['Tuple', 'k', 1, 3]]).evaluate();
+    const value = ce.box(['Table', BODY, ['Tuple', 'k', 1, 3]]);
     expect(value.toString()).toMatch(/^Tabulate\(/);
     expect(ce.box('h').evaluate().json).toBe('h');
   });
@@ -482,7 +480,7 @@ describe('A CALLBACK THAT WRITES A LOCAL OF ITS BLOCK', () => {
   test('a write to an assigned outer name is not run', () => {
     const ce = new ComputeEngine();
     ce.assign('h', ce.box(['Function', ['Multiply', 3, 'z'], 'z']));
-    const value = ce.box(['Table', BODY, ['Tuple', 'k', 1, 3]]).evaluate();
+    const value = ce.box(['Table', BODY, ['Tuple', 'k', 1, 3]]);
     expect(value.toString()).toMatch(/^Tabulate\(/);
     // The outer `h` still triples.
     expect(ce.box(['h', 5]).evaluate().json).toBe(15);

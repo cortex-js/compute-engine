@@ -265,7 +265,7 @@ test('one redraw shares reads, rejects async callbacks and takes fresh inputs in
   environment.dispose();
 });
 
-describe('a new pass draws again from a random lazy collection at any depth', () => {
+describe('each selected document definition owns its sample', () => {
   // Twenty draws: two passes give the same list with probability 0.
   const draws = [
     'Comprehension',
@@ -324,11 +324,51 @@ describe('a new pass draws again from a random lazy collection at any depth', ()
     expect(c.slice(-20)).not.toEqual(a.slice(-20));
   });
 
-  test('a value that holds the collection of a row outside the pass', () => {
-    const [[a, b], [c, d]] = passes(['Reverse', 'G'], draws);
-    expect(b).toEqual(a);
-    expect(d).toEqual(c);
-    expect(c).not.toEqual(a);
+  test.each(['G', 'H', 'J'])('rereading a stored sample then rerunning %s first', (first) => {
+    const engine = new ComputeEngine();
+    let calls = 0;
+    engine.effects = { entropy: { random: () => ++calls / 16 } };
+    const env = createDocumentEnvironment(engine, () => {});
+    const doc = env.createImports(() => {});
+    const revision = doc.prepare(
+      ['G', 'H', 'J'].map((id) => ({ id, latex: id })),
+      {
+        split: (source) => ({ head: source, body: '' }),
+        recognize: (row) => ({
+          role: 'value',
+          head: { name: row.id, params: [] },
+          bodyJson: row.id === 'G'
+            ? ['Comprehension', ['Random'], ['Element', 'k', ['Range', 1, 2]]]
+            : ['Reverse', row.id === 'H' ? 'G' : 'H'],
+        }),
+        normalize: (raw) => raw,
+      }
+    );
+    try {
+      expect(revision.rowErrors.size).toBe(0);
+      const read = (name: string) =>
+        [...engine.expr(name, { scope: revision.scope }).evaluate().each()].map(
+          (x) => x.re
+        );
+      for (let i = 0; i < 2; i++) {
+        const pass = revision.createValuePass(new Set(['H', 'J']));
+        expect(pass.run(() => read('H'))).toEqual([2 / 16, 1 / 16]);
+        expect(pass.run(() => read('J'))).toEqual([1 / 16, 2 / 16]);
+        expect(calls).toBe(2);
+      }
+      const rerun = revision.createValuePass(new Set(['G', 'H', 'J']));
+      expect(rerun.run(() => read(first))).toEqual(
+        first === 'H' ? [4 / 16, 3 / 16] : [3 / 16, 4 / 16]
+      );
+      expect(rerun.run(() => read('G'))).toEqual([3 / 16, 4 / 16]);
+      expect(rerun.run(() => read('H'))).toEqual([4 / 16, 3 / 16]);
+      expect(rerun.run(() => read('J'))).toEqual([3 / 16, 4 / 16]);
+      expect(calls).toBe(4);
+    } finally {
+      revision.dispose();
+      doc.dispose();
+      env.dispose();
+    }
   });
 
   test('one pass shares the draws of a row among the rows that read it', () => {

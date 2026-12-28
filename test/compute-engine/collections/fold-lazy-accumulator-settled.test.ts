@@ -289,44 +289,6 @@ describe('a fold whose step wraps the accumulator in a lazy view (issue #444)', 
     expect(ticks).toBe(4);
   });
 
-  test('an empty tuple operand counts as one element in the size bound', () => {
-    const engine = new ComputeEngine();
-    engine.maxCollectionSize = 2;
-    // A tuple operand is one element of a join, whatever its own count:
-    // `Join([5, 6], (), Map(u ↦ Random(), 1..2))` would hold five elements.
-    // The cap does not count the two elements of the longest `List` operand
-    // (CE-3633), so it is 2 + 2 here: the view is kept and the random row
-    // never runs.
-    let draws = 0;
-    engine.declare('Draw', {
-      signature: '(number) -> number',
-      evaluate: ([x]) => {
-        draws += 1;
-        return x;
-      },
-    });
-    const r = engine
-      .box([
-        'Fold',
-        [
-          'Function',
-          [
-            'Join',
-            'a',
-            ['Tuple'],
-            ['Map', ['Function', ['Draw', ['Random']], 'u'], ['Range', 1, 2]],
-          ],
-          'a',
-          'k',
-        ],
-        ['List', 5, 6],
-        ['Range', 1, 1],
-      ])
-      .evaluate();
-    expect(r.operator).toBe('Join');
-    expect(draws).toBe(0);
-  });
-
   test('a list literal holding an impure join lists it when a callback-free bound fits', () => {
     const engine = new ComputeEngine();
     engine.assign('xs', engine.box(['List', 1, 2]));

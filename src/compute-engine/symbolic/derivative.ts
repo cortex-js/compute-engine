@@ -35,7 +35,12 @@ import {
   holdsSpreadArgument,
   isSpreadArithmetic,
 } from '../boxed-expression/spread-argument.js';
-import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { isPureEffectSet } from '../../common/type/effects.js';
+import {
+  isTransitivelyPure,
+  readsComputedName,
+  repeatsWithoutEffect,
+} from '../boxed-expression/transitive-purity.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
 import type {
@@ -57,6 +62,7 @@ import {
   sym,
   readBinding,
 } from '../boxed-expression/type-guards.js';
+import { clauseLiterals } from '../boxed-expression/definition-guards.js';
 import {
   functionLiteralParameterName,
   isDestructuringParameter,
@@ -105,6 +111,7 @@ import {
   shadowsLibraryOperator,
   withoutReplacedOperators,
 } from '../library-shadowing.js';
+import { multiClauseState } from '../multi-clause.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
   beginStoreGuard,
@@ -1069,13 +1076,14 @@ function tableFormula(
 ): Expression {
   let hole = '_tableArgument';
   while (ce.lookupDefinition(hole)) hole += '_1';
-  const rename = (x: ExpressionInput): ExpressionInput => {
-    if (x === '_') return hole;
-    if (!Array.isArray(x)) return x;
-    const [head, ...ops] = x as [string, ...ExpressionInput[]];
-    return [head, ...ops.map(rename)];
-  };
-  return libraryExpr(ce, rename(formula)).subs({ [hole]: arg });
+  return libraryExpr(ce, nameArgument(formula, hole)).subs({ [hole]: arg });
+}
+
+function nameArgument(x: ExpressionInput, name: string): ExpressionInput {
+  if (x === '_') return name;
+  if (!Array.isArray(x)) return x;
+  const [head, ...ops] = x as [string, ...ExpressionInput[]];
+  return [head, ...ops.map((op) => nameArgument(op, name))];
 }
 
 /**
@@ -1246,10 +1254,14 @@ function userFunctionLiteral(fn: Expression): Expression | undefined {
  * reduced to one expression (a block with control flow), is applied to
  * wildcards and the call is evaluated; the result is the body, unless it is
  * the same call again, and the arguments then replace the wildcards.
+ *
+ * A function that holds some of its operands is evaluated at `args`, with the
+ * variable `v` kept as a name ({@link heldCallValue}).
  */
 function userFunctionBody(
   fn: Expression,
-  args: ReadonlyArray<Expression>
+  args: ReadonlyArray<Expression>,
+  v: string
 ): Expression | undefined {
   const ce = fn.engine;
   const name = sym(fn)!;
@@ -1262,6 +1274,8 @@ function userFunctionBody(
   // The handler of a function that is not pure is not run: its value at
   // wildcards is not its body (`callsImpureHostOperator()`).
   if (isImpureHostDefinition(fn.operatorDefinition)) return undefined;
+  if (holdsAnOperand(fn, args))
+    return heldCallValue(ce.function(name, args), v);
   // A local function that calls itself has no name outside the function that
   // made it, so its body cannot be written here. At wildcards, the recursion
   // has no end. At arguments with no variable, it has one.
@@ -1290,6 +1304,101 @@ function userFunctionBody(
     map[sym(w)!] = args[i];
   });
   return body.subs(map);
+}
+
+/** The function literal of `fn`, a function defined with `hold` or `bind`
+ * parameters. Such a function has one clause. */
+function holdFunctionLiteral(fn: Expression): Expression | undefined {
+  const operator = fn.operatorDefinition;
+  const clause = operator && multiClauseState({ operator })?.clauses[0];
+  return clause?.hold === true ? clause.literal : undefined;
+}
+
+/** Whether the definition of `fn` states that it receives one of its operands
+ * `args` unevaluated. */
+function holdsAnOperand(
+  fn: Expression,
+  args: ReadonlyArray<Expression>
+): boolean {
+  const def = fn.operatorDefinition;
+  return def?.operandRoles(args)?.some((role) => role !== 'value') === true;
+}
+
+/** The names that `expr` and the bodies of the functions that it calls read and
+ * do not bind, each as a symbol with the binding of its occurrence: the scope of
+ * the caller can give the same name to another variable.
+ *
+ * `checked` receives each such function that states no effect, for
+ * `repeatsWithoutEffect()`: a write of a local in its body stays in the call,
+ * and the names that the body reads are in the result. */
+function namesReadBy(expr: Expression, checked: Set<unknown>): Expression[] {
+  const ce = expr.engine;
+  const read: Expression[] = [];
+  // A set iterates over the literals added during the loop, each one once.
+  const reachable = new Set([expr]);
+  for (const root of reachable) {
+    const free = new Set(root.references);
+    const note = (name: Expression): void => {
+      read.push(name);
+      const def = readBinding(name);
+      const operator = isOperatorDef(def) ? def.operator : undefined;
+      const literals = operator
+        ? [operator._lambdaLiteral, ...clauseLiterals(operator)]
+        : [isValueDef(def) ? def.value.value : undefined];
+      for (const literal of literals) {
+        if (!isFunction(literal, 'Function')) continue;
+        reachable.add(literal);
+        const effects = operator
+          ? operator.effects
+          : literal._literalArrowEffects?.();
+        if (isPureEffectSet(effects)) checked.add(operator ?? literal);
+      }
+    };
+    rewriteWithBinders(
+      root,
+      (s, shadowed) => {
+        if (free.has(s.symbol) && !shadowed?.has(s.symbol)) note(s);
+        return s;
+      },
+      undefined,
+      false,
+      new Map(),
+      (app, _ops, shadowed) => {
+        // Its effect check refuses it.
+        if (readsComputedName(app)) read.push(app);
+        if (free.has(app.operator) && !shadowed?.has(app.operator))
+          note(withCallableBinding(app, () => ce.symbol(app.operator)));
+        return undefined;
+      }
+    );
+  }
+  return read;
+}
+
+/**
+ * The value of `call`, a call of a function that holds an operand, with the
+ * variable `v` and the variables of the enclosing operators kept as names. The
+ * body can read the formula that it holds: with
+ * `times(e, hold f, bind v) = e*D(f, v)`, `times(_1, _2, _3)` is 0, because `_2`
+ * does not depend on `_3`, and `times(3, k^2*x, k)` is `6k*x`.
+ *
+ * `undefined` when the call, an argument or the body has an effect, and when the
+ * value calls the function again: such a recursion can have no end.
+ */
+function heldCallValue(call: Expression, v: string): Expression | undefined {
+  const ce = call.engine;
+  // The body can read a variable that holds a random call.
+  const checked = new Set<unknown>();
+  const read = namesReadBy(call, checked);
+  if (!repeatsWithoutEffect([call, ...read], checked)) return undefined;
+  const value = withValueShield(ce, [v, ...enclosingVariableNames(ce)], () =>
+    call.evaluate()
+  );
+  // The value depends on the variables that the body reads, which the
+  // dependencies of `call` do not hold.
+  noteHiddenValueRead();
+  noteStateReads(undefined);
+  return containsOperator(value, call.operator) ? undefined : value;
 }
 
 /**
@@ -3894,7 +4003,7 @@ function normComponents(
     const opSym = withCallableBinding(vec, () => ce.symbol(vec.operator));
     if (isUserFunction(opSym) && !isRecursiveUserFunction(opSym))
       expanded = withCallableBinding(vec, () =>
-        userFunctionBody(opSym, vec.ops)
+        userFunctionBody(opSym, vec.ops, variable)
       );
   }
   if (expanded === undefined || containsSame(expanded, vec)) return null;
@@ -4512,7 +4621,7 @@ function matrixWrittenOut(
         : undefined;
     }
     const body = withCallableBinding(arg, () =>
-      userFunctionBody(opSym, arg.ops)
+      userFunctionBody(opSym, arg.ops, v)
     );
     if (body === undefined || containsSame(body, arg)) return undefined;
     return matrixWrittenOut(body, v, depth - 1);
@@ -4596,79 +4705,71 @@ function differentiateElementwiseMatrixCall(
 }
 
 /**
- * The product `f′(g)·g′` of the chain rule, for an `f` that applies to each
- * cell when `g` is a matrix: the product is then taken cell by cell.
- * `undefined` when it cannot be written: `g′` or its shape is not known, or
- * the formula `outer` of `f′(g)` holds a product of matrices or a power of a
- * matrix, which is not taken cell by cell (`1/(1 + g²)`).
+ * Apply f′(g)·g′ to each cell. Keep the usual scalar and matrix forms
+ * where their operations are certain. A list of lists can have unequal
+ * row lengths now or after assignment, so its type alone cannot justify
+ * HadamardProduct.
  */
 function chainRuleProduct(
   outer: Expression,
   g: Expression,
-  gPrime: Expression
-): Expression | undefined {
-  if (!isMatrixValued(g) || gPrime.isSame(0)) return outer.mul(gPrime);
-  // The matrix of zeros is the derivative of a matrix that is constant.
-  if (isMatrixValued(gPrime) && isZeroValue(gPrime)) return gPrime;
-  if (holdsMatrixProduct(outer)) return undefined;
-  if (!canBeCollection(gPrime.type.type)) return outer.mul(gPrime);
-  if (!isMatrixValued(outer) || !isMatrixValued(gPrime)) return undefined;
-  if (containsOperator(gPrime, 'D') || holdsRaggedList(g)) return undefined;
-  const product = libraryFunction(g.engine, 'HadamardProduct', [outer, gPrime]);
-  return product.isValid ? product : undefined;
-}
-
-/** Whether `expr` holds a list of lists of different lengths, written out or as
- * the value of a name: `HadamardProduct` takes only a matrix. The type of a
- * variable does not tell the two apart (`list<list<number>>`). */
-function holdsRaggedList(expr: Expression): boolean {
-  if (expr.type.facts.matrix === true) return false;
-  if (isSymbol(expr)) {
-    if (!isMatrixValued(expr)) return false;
-    // The evaluation of `D` hides the value of the name, and the dependencies
-    // of the derivative do not record it.
-    noteHiddenValueRead();
-    noteStateReads(undefined);
-    const value = inFormulaCaller(() => expr.value);
-    return value !== undefined && !isSymbol(value) && holdsRaggedList(value);
-  }
-  if (!isFunction(expr)) return false;
-  if (isFunction(expr, 'List')) {
-    const rows = expr.ops.filter((x) => isFunction(x, 'List'));
-    if (
-      rows.length > 0 &&
-      (rows.length !== expr.nops || rows.some((x) => x.nops !== rows[0].nops))
-    )
-      return true;
-  }
-  return expr.ops.some(holdsRaggedList);
-}
-
-/** Write the step `recorded` of `trace`, the chain rule of `product`, with
- * the product cell by cell when `product` is one (`chainRuleProduct()`). With no
- * product, the steps from `recorded` on are not steps of the result: remove
- * them. */
-function recordElementwiseProduct(
+  gPrime: Expression,
+  v: string,
   trace: DerivativeTrace | undefined,
   recorded: number,
-  product: Expression | undefined,
-  outer: Expression,
-  g: Expression,
-  v: string
-): void {
-  if (!trace?.[recorded] || !isMatrixValued(g)) return;
-  if (product === undefined) {
-    trace.length = recorded;
-    return;
-  }
-  if (!isFunction(product, 'HadamardProduct')) return;
-  trace[recorded] = {
-    ...trace[recorded],
-    template: libraryFunction(g.engine, 'HadamardProduct', [
-      outer,
-      dPlaceholder(g, v),
-    ]),
+  table?: { operator: string; formula: ExpressionInput }
+): Expression | undefined {
+  if (gPrime.isSame(0)) return outer.mul(gPrime);
+  const matrix = isMatrixValued(g);
+  if (!matrix && !mayBeMatrixProduct(g, gPrime, v)) return outer.mul(gPrime);
+  if (matrix && isMatrixValued(gPrime) && isZeroValue(gPrime)) return gPrime;
+
+  // The explanation must apply the same scalar rule to its placeholder.
+  const product = (build: (prime: Expression) => Expression) => {
+    const result = build(gPrime);
+    if (!result.isValid) {
+      if (trace) trace.length = recorded;
+      return undefined;
+    }
+    if (trace?.[recorded])
+      trace[recorded].template = build(dPlaceholder(g, v));
+    return result;
   };
+
+  const unsafeOuter = matrix && holdsMatrixProduct(outer);
+  if (matrix && !unsafeOuter && !canBeCollection(gPrime.type.type))
+    return outer.mul(gPrime);
+  if (containsOperator(gPrime, 'D') || (unsafeOuter && !table)) {
+    if (trace) trace.length = recorded;
+    return undefined;
+  }
+  if (
+    matrix &&
+    !unsafeOuter &&
+    gPrime.type.facts.matrix &&
+    isMatrixValued(outer)
+  )
+    return product((prime) =>
+      libraryFunction(g.engine, 'HadamardProduct', [outer, prime])
+    );
+
+  // Apply the entire scalar formula to each pair. The square in
+  // 1/(1+g²), for instance, has to be cellwise too.
+  const factor = table ? nameArgument(table.formula, 'a') : 'a';
+  const cell = libraryExpr(g.engine, [
+    'Function',
+    ['Multiply', factor, 'b'],
+    ['Typed', 'a', "'broadcastable<number>'"],
+    ['Typed', 'b', "'broadcastable<number>'"],
+  ]);
+  return product((prime) => {
+    const result = libraryFunction(g.engine, 'Apply', [
+      cell,
+      table ? g : outer,
+      prime,
+    ]);
+    return table ? scaleForAngularUnit(result, table.operator) : result;
+  });
 }
 
 /** Whether `expr` holds a product of two matrices, or a power of a matrix that
@@ -4724,7 +4825,7 @@ function differentiateNode(
     // Resolve user-defined functions: e.g. f where f(x) := 2x
     if (isUserFunction(expr) && !isRecursiveUserFunction(expr)) {
       const ce = expr.engine;
-      const bodyWithV = userFunctionBody(expr, [ce.symbol(v)]);
+      const bodyWithV = userFunctionBody(expr, [ce.symbol(v)], v);
       // If the body resolved (is not just the same function call), differentiate it
       if (bodyWithV !== undefined) {
         // The node (a bare function symbol) does not contain `v`, so record
@@ -5751,8 +5852,9 @@ function differentiateNode(
         ? ce.One
         : libraryFn(ce, 'Ln', [base]);
       const outer = expr.mul(lnBase);
-      const product = chainRuleProduct(outer, exponent, gPrime);
-      recordElementwiseProduct(trace, recorded, product, outer, exponent, v);
+      const product = chainRuleProduct(
+        outer, exponent, gPrime, v, trace, recorded
+      );
       return product && simplifyDerivative(product);
     }
 
@@ -6367,8 +6469,10 @@ function differentiateNode(
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-  const product = chainRuleProduct(derivFormula, g, gPrime);
-  recordElementwiseProduct(trace, recorded, product, derivFormula, g, v);
+  const product = chainRuleProduct(derivFormula, g, gPrime, v, trace, recorded, {
+    operator: expr.operator,
+    formula: h,
+  });
   return product && simplifyDerivative(product);
 }
 
@@ -6615,12 +6719,15 @@ function dependsOnVariable(
     // function), which no longer holds the names of the body.
     let result = true;
     if (ce.function(name, wildcards).isPure) {
-      const written = userFunctionLiteral(fn);
+      const holdLiteral = holdFunctionLiteral(fn);
+      const written = userFunctionLiteral(fn) ?? holdLiteral;
       const literal = written && functionWithReachableNames(written);
       let body: Expression | undefined;
       if (literal !== undefined && isFunction(literal, 'Function')) {
         body = literal.op1;
         if (isFunction(body, 'Block')) body = blockValue(ce, body);
+        // At wildcards, a held operand is not the formula that the body reads.
+        if (holdLiteral !== undefined) body ??= literal.op1;
         // A parameter with the name of the variable (`q(x) := x²`) is not
         // the variable: it is replaced by a wildcard before the walk.
         const params = literal.ops
@@ -6629,7 +6736,7 @@ function dependsOnVariable(
         if (body !== undefined && params.includes(v))
           body = body.subs({ [v]: ce.symbol('_') });
       }
-      body ??= userFunctionBody(fn, wildcards);
+      body ??= userFunctionBody(fn, wildcards, v);
       // The body of a local function that calls itself cannot be written here.
       result =
         body !== undefined
@@ -7652,7 +7759,7 @@ function differentiateUnknownApplication(
     // (`userFunctionBody()`): the name must resolve to the binding of the
     // call there too.
     const bodyWithArgs = withCallableBinding(expr, () =>
-      userFunctionBody(opSym, expr.ops)
+      userFunctionBody(opSym, expr.ops, v)
     );
     // A body that holds the call itself (`G(G, x)` with
     // `G := (p, a) ↦ p(p, a)`) would be expanded again without end, and the
@@ -7684,6 +7791,9 @@ function differentiateUnknownApplication(
   // condition or a bound index). Decline instead — the enclosing `D`
   // stays inert and symbolic.
   if (opSym.operatorDefinition?.lazy) return undefined;
+  // The same applies to a held operand of a user function.
+  if (isUserFunction(opSym) && holdsAnOperand(opSym, expr.ops))
+    return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 
   // Unknown function of one or more arguments: keep the outer derivative
   // symbolic and apply the (multivariate) chain rule. The partial with

@@ -15,7 +15,7 @@
  *   (`typesToBoxAgain()`, `function-utils.ts`), also when the product reads
  *   the parameter through another operator (`Transpose(a)`).
  */
-import { ComputeEngine } from '../../../src/compute-engine';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 
 const A = ['List', ['List', 1, 2], ['List', 3, 4]];
 const B = ['List', ['List', 0, 1], ['List', 1, 0]];
@@ -167,9 +167,10 @@ describe('CE-1494: a matrix use after the product', () => {
     );
   });
 
-  test('a product of untyped names with no matrix use is sorted', () => {
+  test('a commutator works without a second use to infer the ranks', () => {
     const ce = new ComputeEngine();
     const f = ce.box(['Function', COMM, 'a', 'b'] as any);
-    expect(f.toString()).toBe('(a, b) => a * b - a * b');
+    expect(ce.box(['Apply', f, A, B] as never).evaluate().json).toEqual(COMM_VALUE);
+    expect(ce.box(['Apply', f, 2, 3]).evaluate().json).toBe(0);
   });
 });

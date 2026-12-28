@@ -169,8 +169,9 @@ source order, before the statements that run. A function between two clauses of
 a function that it calls is canonicalized again when every function statement is
 installed, so that the call is checked against all the clauses; so is a later
 function that calls it (`callersBetweenClauses()`,
-`library/control-structures.ts`). A function that an earlier program defined in
-the engine counts as a clause before the program. A body that has no error and
+`library/control-structures.ts`). A new declaration starts a fresh family.
+Earlier callers keep the family they used, as described in
+[Program bindings](SCOPING-MODEL.md#program-bindings). A body that has no error and
 that calls a function defined later is not canonicalized again (CE-4132).
 
 ## Pattern matching

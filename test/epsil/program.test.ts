@@ -1,12 +1,12 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { resolveLibraryNames } from '../../src/epsil/resolve-library-names';
-import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
-import { diagnosticFlow } from '../../src/epsil/diagnostic-flow';
-import { staticDiagnostics } from '../../src/epsil/static-diagnostics';
-import { compile } from '../../src/compute-engine/compilation/compile-expression';
-import { setDebugStatementHook } from '../../src/common/debug-hook';
-import { beginAsyncEvaluation } from '../../src/compute-engine/boxed-expression/evaluation-epoch';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import { resolveLibraryNames } from '../../src/epsil/resolve-library-names.js';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil.js';
+import { diagnosticFlow } from '../../src/epsil/diagnostic-flow.js';
+import { staticDiagnostics } from '../../src/epsil/static-diagnostics.js';
+import { compile } from '../../src/compute-engine/compilation/compile-expression.js';
+import { setDebugStatementHook } from '../../src/common/debug-hook.js';
+import { beginAsyncEvaluation } from '../../src/compute-engine/boxed-expression/evaluation-epoch.js';
 
 const parsed = (ce: ComputeEngine, source: string) =>
   ce.box(resolveLibraryNames(parseEpsil(source)[0]!, source, ce));
@@ -203,14 +203,14 @@ describe('Program uses one sequence on every execution route', () => {
     expect((await evaluate(first)).json).toBe(6);
   });
 
-  test.each([false, true])('a refused prepared tuple replay restores every current incumbent (async=%s)', async (asynchronous) => {
+  test.each([false, true])('refused tuple replay preserves captured and session bindings (async=%s)', async (async) => {
     const ce = new ComputeEngine();
     executeEpsil(ce, 'let a=1; let b=2; let pair:any=(3,4)');
     const program = parsed(ce, 'let (a,b)=pair; (a,b)');
-    const evaluate = () => asynchronous ? program.evaluateAsync() : program.evaluate();
-    expect((await evaluate()).json).toEqual(['Tuple', 3, 4]);
+    const run = () => async ? program.evaluateAsync() : program.evaluate();
+    expect((await run()).json).toEqual(['Tuple', 3, 4]);
     executeEpsil(ce, 'let b=20; pair=5');
-    expect((await evaluate()).json).toEqual(['Tuple', 3, 20]);
+    expect((await run()).json).toEqual(['Tuple', 3, 4]);
     expect(executeEpsil(ce, '(a,b)').value.json).toEqual(['Tuple', 3, 20]);
   });
 

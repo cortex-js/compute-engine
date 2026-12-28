@@ -4,10 +4,7 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 /**
  * CE-108.2. With `w` holding an error value, `Map(w, [1, 2, 3])` evaluates to
  * the error of `w`, but `Tabulate(w, 3)` was a list of three copies of it.
- * `Tabulate` holds its operands, and its generator parameter is typed with
- * the bare `function` on purpose (`effects-call-boundary.test.ts`), so the
- * check of a held callback that holds an error (`heldErrorCallback()`) did
- * not read it. It now does, and `Tabulate(w, 3)` is the error.
+ * A failure of the generator operand belongs to the entire collection.
  */
 
 const ERROR = 'Error(ErrorCode("incompatible-type", "number", "string"), "a")';

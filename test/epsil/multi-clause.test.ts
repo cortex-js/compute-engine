@@ -1,9 +1,9 @@
-import { operand } from '../../src/math-json/utils';
-import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { serializeEpsil } from '../../src/epsil/serialize-epsil';
-import { checkSource } from '../../src/cli/check';
+import { operand } from '../../src/math-json/utils.js';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil.js';
+import { checkSource } from '../../src/cli/check.js';
 
 //
 // Phase 2 of the function-polymorphism design
@@ -269,19 +269,6 @@ g(0)`);
         JSON.stringify(d.message).includes('function-redefinition')
       )
     ).toBe(true);
-  });
-
-  test('the same redefinition ACROSS programs replaces the clause (notebook re-run)', () => {
-    // The real notebook gesture: re-running an edited cell is its own
-    // compilation unit, so it replaces last-wins with no diagnostic.
-    const ce = new ComputeEngine();
-    executeEpsil(ce, 'g(0) = 100');
-    executeEpsil(ce, 'g(x: integer) = x + 1');
-    const edited = executeEpsil(ce, 'g(0) = 999');
-    expect(edited.diagnostics).toEqual([]);
-    expect(executeEpsil(ce, 'g(0)').value.toString()).toBe('999');
-    // ...and the OTHER clause is untouched by the replacement.
-    expect(executeEpsil(ce, 'g(5)').value.toString()).toBe('6');
   });
 
   test('clauses accumulate onto a DECLARED signature (declare-then-define)', () => {

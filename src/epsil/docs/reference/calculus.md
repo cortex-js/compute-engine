@@ -266,7 +266,7 @@ MathJSON `JacobianMatrix` · `(fs: any, variables: any?) -> value`
 
 JacobianMatrix(fs, variables): the matrix of partial derivatives ∂fᵢ/∂xⱼ, one row per function and one column per variable.
 
-`fs` is a list of expressions. A single (non-list) expression is the gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].
+`fs` is a list of expressions, or an expression whose value is a list. Any other expression is the gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].
 
 `variables` is a list of symbols and may be omitted, in which case the free variables of `fs` are used, in lexicographic order.
 

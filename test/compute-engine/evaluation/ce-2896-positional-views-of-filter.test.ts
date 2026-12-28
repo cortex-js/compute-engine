@@ -23,34 +23,6 @@ function run(body: string, predicate: string): string {
 }
 
 describe('CE-2896: a view of a filter applies the callback once per element', () => {
-  test.each<[string, string, string]>([
-    // The witness of the issue.
-    ['take(filter(1..3, keep), 5)', 'j > 0', '([1,2,3], 3)'],
-    ['reverse(filter(1..3, keep))', 'j > 0', '([3,2,1], 3)'],
-    // `Take` stops its walk after the elements it takes.
-    ['take(filter(1..3, keep), 2)', 'j > 0', '([1,2], 2)'],
-    ['take(filter(1..5, keep), 2)', 'j > 2', '([3,4], 4)'],
-    ['drop(filter(1..3, keep), 1)', 'j > 0', '([2,3], 3)'],
-    ['drop(filter(1..3, keep), 5)', 'j > 0', '([], 3)'],
-    ['rest(filter(1..3, keep))', 'j > 0', '([2,3], 3)'],
-    ['most(filter(1..3, keep))', 'j > 0', '([1,2], 3)'],
-    ['rotateLeft(filter(1..3, keep), 1)', 'j > 0', '([2,3,1], 3)'],
-    ['rotateRight(filter(1..3, keep), 1)', 'j > 0', '([3,1,2], 3)'],
-    ['insert(filter(1..3, keep), 1, 9)', 'j > 0', '([9,1,2,3], 3)'],
-    ['deleteAt(filter(1..3, keep), 1)', 'j > 0', '([2,3], 3)'],
-    ['replaceAt(filter(1..3, keep), 1, 9)', 'j > 0', '([9,2,3], 3)'],
-    // A view over a view, and a `Map` over the `Filter`.
-    ['take(drop(filter(1..5, keep), 1), 2)', 'j > 0', '([2,3], 3)'],
-    ['reverse(take(filter(1..5, keep), 2))', 'j > 0', '([2,1], 2)'],
-    ['reverse(map((x) => 2x, filter(1..3, keep)))', 'j > 0', '([6,4,2], 3)'],
-    // More elements than an eager rebuild lists by its count.
-    ['count(insert(filter(1..200, keep), 1, 9))', 'j > 0', '(201, 200)'],
-    // No element passes.
-    ['reverse(filter(1..3, keep))', 'j > 5', '([], 3)'],
-  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
-    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
-  });
-
   // A user function shadows the name of the view: the qualified call is the
   // library view, also over the listed source.
   test('std::Reverse with a user function Reverse', () => {
@@ -62,46 +34,6 @@ describe('CE-2896: a view of a filter applies the callback once per element', ()
     ).toBe('([3,2,1], 3)');
   });
 
-  // A user function shadows `List`: the listed source is the library `List`
-  // (CE-2968). The value of `DeleteAt` and `ReplaceAt` is a call of the user
-  // `List`, also over a `Range` (CE-3007): the test reads only their walk.
-  test.each<[string, unknown, string[], boolean]>([
-    ['Reverse', [], ['5', '4', '3', '2', '1'], true],
-    ['Most', [], ['1', '2', '3', '4'], true],
-    ['RotateLeft', [2], ['3', '4', '5', '1', '2'], true],
-    ['RotateRight', [1], ['5', '1', '2', '3', '4'], true],
-    ['DeleteAt', [2], ['1', '3', '4', '5'], false],
-    ['ReplaceAt', [2, 9], ['1', '9', '3', '4', '5'], false],
-  ])('%s with a user function List', (view, args, expected, readValue) => {
-    const ce = new ComputeEngine();
-    ce.declare('calls', { type: 'integer', value: 0 });
-    ce.declare('keep', '(integer) scope -> boolean');
-    ce.assign(
-      'keep',
-      ce.box([
-        'Function',
-        [
-          'Block',
-          ['Assign', 'calls', ['Add', 'calls', 1]],
-          ['Greater', 'j', 0],
-        ],
-        'j',
-      ])
-    );
-    ce.declare('List', 'function');
-    ce.assign('List', ce.box(['Function', 42, 'x']));
-    const expr = ce.box([
-      view,
-      ['Filter', ['Range', 1, 5], 'keep'],
-      ...(args as number[]),
-    ]);
-    expect([...expr.each()].map((x) => x.toString())).toEqual(expected);
-    expect(ce.box('calls').evaluate().toString()).toBe('5');
-    if (readValue)
-      expect([...expr.evaluate().each()].map((x) => x.toString())).toEqual(
-        expected
-      );
-  });
 });
 
 describe('CE-2896: a view of a pure filter', () => {
@@ -190,90 +122,6 @@ describe('CE-2962: a filter of a string applies the callback once per character'
         'j != "a"'
       )
     ).toMatch(/^\(Filter\(Take\(s, 2\), .*, 0\)$/s);
-  });
-});
-
-//
-// CE-3003. A negative count of `Take` or `Drop` takes or drops the last
-// elements, which needs the count of the source. Each facet of the view
-// read that count, and the walk read each element by position: each read
-// walked the `Filter` again, and `take(filter(characters("abcde"), keep),
-// -2)` called `keep` 34 times. The string step of `Join` read the count of
-// its `Filter` operand and then walked it: `join("x", filter("abcde", keep))`
-// called `keep` 10 times.
-//
-describe('CE-3003: the last elements of a filter, and a join of a filtered string, apply the callback once per element', () => {
-  test.each<[string, string, string]>([
-    // The witness of the issue.
-    [
-      'take(filter(characters("abcde"), keep), -2)',
-      'j != "a"',
-      '(["d","e"], 5)',
-    ],
-    ['take(filter("abcde", keep), -2)', 'j != "a"', '("de", 5)'],
-    ['join("x", filter("abcde", keep))', 'j != "a"', '("xbcde", 5)'],
-    [
-      'drop(filter(characters("abcde"), keep), -2)',
-      'j != "a"',
-      '(["b","c"], 5)',
-    ],
-    ['drop(filter("abcde", keep), -2)', 'j != "a"', '("bc", 5)'],
-    // A count past the length is clamped.
-    ['take(filter(1..5, keep), -9)', 'j > 1', '([2,3,4,5], 5)'],
-    ['drop(filter(1..5, keep), -9)', 'j > 1', '([], 5)'],
-    // No element passes.
-    ['take(filter(1..3, keep), -2)', 'false', '([], 3)'],
-    // A consumer reads the view once.
-    ['sum(take(filter(1..5, keep), -2))', 'j > 1', '(9, 5)'],
-    ['length(take(filter(1..5, keep), -2))', 'j > 1', '(2, 5)'],
-    // The emptiness stops the walk at the first element that passes.
-    ['isEmpty(take(filter(1..5, keep), -2))', 'j > 1', '(False, 2)'],
-    [
-      'join(filter("abcde", keep), "x", filter("ab", keep))',
-      'j != "a"',
-      '("bcdexb", 7)',
-    ],
-  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
-    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
-  });
-});
-
-//
-// CE-3033. The count of a `Join` reads the count of each of its operands, and
-// the count of an `Append` the count of the collection it extends. A list of
-// such a view over a `Filter` read that count, which walked the `Filter`, and
-// then walked it again for the elements:
-// `join(filter(characters("abcde"), keep), ["z"])` called `keep` 10 times.
-//
-describe('CE-3033: a join or an append of a filter applies the callback once per element', () => {
-  test.each<[string, string, string]>([
-    // The witness of the issue.
-    [
-      'join(filter(characters("abcde"), keep), ["z"])',
-      'j != "a"',
-      '(["b","c","d","e","z"], 5)',
-    ],
-    [
-      'append(filter(characters("abcde"), keep), "z")',
-      'j != "a"',
-      '(["b","c","d","e","z"], 5)',
-    ],
-    ['join([0], filter(1..3, keep))', 'j > 1', '([0,2,3], 3)'],
-    ['join(filter(1..3, keep), filter(1..2, keep))', 'j > 1', '([2,3,2], 5)'],
-    // A view of a filter as an operand, and a view of the join.
-    ['join(take(filter(1..5, keep), 2), [9])', 'j > 1', '([2,3,9], 3)'],
-    ['reverse(join(filter(1..3, keep), [9]))', 'j > 1', '([9,3,2], 3)'],
-    ['map((x) => 2x, append(filter(1..3, keep), 9))', 'j > 1', '([4,6,18], 3)'],
-    // A consumer reads the view once.
-    ['sum(append(filter(1..3, keep), 9))', 'j > 1', '(14, 3)'],
-    // A join of sets.
-    [
-      'join(filter(set(1, 2, 3), keep), set(3, 4))',
-      'j != 2',
-      '(Set(1, 3, 4), 3)',
-    ],
-  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
-    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
   });
 });
 

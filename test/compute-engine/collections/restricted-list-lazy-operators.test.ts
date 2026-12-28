@@ -367,8 +367,216 @@ describe('the number of cells that all have the same condition (CE-4785)', () =>
   ])('%j follows a later value', (json, expected) => {
     const ce = engine();
     const held = ce.box(json as never).evaluate();
-    expect(held.operator).toBe('If');
     ce.assign('t', 1);
     expect(held.evaluate().toString()).toBe(expected);
+  });
+});
+
+// The cells of `[If(1 < c, c), If(1 < c, 2)]` are absent when the condition is
+// false, and the list is present. So the value of an operator over it, computed
+// before `c` has a value, follows `c` as a new evaluation does.
+describe('an operator over cells with the same condition (CE-5147)', () => {
+  const g = (x: unknown) => ['If', ['Less', 1, 'c'], x];
+  const L = ['List', g('c'), g(2)];
+  const LL = ['List', L, L];
+  const P = ['List', g(['Tuple', 'c', 1]), g(['Tuple', 2, 3])];
+  const inc = ['Function', ['Add', 'x', 1], 'x'];
+  const twice = ['Function', ['List', 'x', 'x'], 'x'];
+
+  const reals = (values: Record<string, number> = {}) => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'real');
+    ce.declare('d', 'real');
+    for (const name in values) ce.assign(name, values[name]);
+    return ce;
+  };
+
+  /** [expression, value at `c = 0`, value at `c = 3`] */
+  const CELLS: [unknown[], string, string][] = [
+    // The witness of the issue
+    [['Reverse', L], '[NaN,NaN]', '[2,3]'],
+    [['Take', L, 1], '[NaN]', '[3]'],
+    [['ListFrom', L], '[NaN,NaN]', '[3,2]'],
+    [['Sort', L], '[NaN,NaN]', '[2,3]'],
+    [['Unique', L], '[NaN]', '[3,2]'],
+    [['IndexOf', L, 2], '0', '2'],
+    [['Count', L, 2], '0', '1'],
+    [['Norm', L], 'NaN', 'sqrt(13)'],
+    // The other operators that the issue names
+    [['Rest', L], '[NaN]', '[2]'],
+    [['Most', L], '[NaN]', '[3]'],
+    [['Drop', L, 1], '[NaN]', '[2]'],
+    [['Slice', L, 1, 2], '[NaN,NaN]', '[3,2]'],
+    [['RotateLeft', L, 1], '[NaN,NaN]', '[2,3]'],
+    [['RotateRight', L, 1], '[NaN,NaN]', '[2,3]'],
+    [['DeleteAt', L, 1], '[NaN]', '[2]'],
+    [['Insert', L, 1, 7], '[7,NaN,NaN]', '[7,3,2]'],
+    [['ReplaceAt', L, 1, 7], '[7,NaN]', '[7,2]'],
+    [['Partition', L, 1], '[[NaN],[NaN]]', '[[3],[2]]'],
+    [['Chunk', L, 1], '[[NaN,NaN]]', '[[3,2]]'],
+    [['Zip', L, ['List', 5, 6]], '[(NaN, 5),(NaN, 6)]', '[(3, 5),(2, 6)]'],
+    [['Take', ['Cycle', L], 3], '[NaN,NaN,NaN]', '[3,2,3]'],
+    [['TupleFrom', L], '(NaN, NaN)', '(3, 2)'],
+    [['Tally', L], '([NaN], [2])', '([3,2], [1,1])'],
+    [['SetFrom', L], 'Set(NaN)', 'Set(2, 3)'],
+    [['PointX', P], '[NaN,NaN]', '[3,2]'],
+    [['At', L, ['List', 2, 1]], '[NaN,NaN]', '[2,3]'],
+    [['First', LL], '[NaN,NaN]', '[3,2]'],
+    [['At', LL, 1], '[NaN,NaN]', '[3,2]'],
+    [['Map', inc, L], '[NaN,NaN]', '[4,3]'],
+    [['FlatMap', L, twice], '[NaN,NaN,NaN,NaN]', '[3,3,2,2]'],
+    [['Scan', L, 'Add'], '[NaN,NaN]', '[3,5]'],
+    [['Differences', L], '[NaN]', '[-1]'],
+    [['Reduce', L, 'Add', 0], 'NaN', '5'],
+    [['Dot', L, ['List', 1, 1]], 'NaN', '5'],
+    // An operator over the result of another one
+    [['IndexOf', ['Reverse', L], 2], '0', '1'],
+    [['IndexOf', ['ListFrom', L, 5], 2], '0', '2'],
+    [['IndexOf', ['Insert', L, 1, 7], 2], '0', '3'],
+    [['IndexOf', ['Map', inc, L], 3], '0', '2'],
+    [['Add', ['Norm', L], 1], 'NaN', '1 + sqrt(13)'],
+    [['Add', ['Unique', L], 1], '[NaN]', '[4,3]'],
+    // A list with other cells beside the conditional ones
+    [['IndexOf', ['List', 7, g(3)], 3], '0', '2'],
+    [['Unique', ['List', g(7), 7]], '[NaN,7]', '[7]'],
+    [['Sort', ['List', g('c'), 7, 1]], '[1,7,NaN]', '[1,3,7]'],
+    // A list restricted as a whole is absent
+    [['Reverse', g(['List', 'c', 2])], '"Missing"', '[2,3]'],
+    [['IndexOf', g(['List', 'c', 2]), 2], '"Missing"', '2'],
+  ];
+
+  test.each(CELLS)('%j', async (json, absent, present) => {
+    const ce = reals();
+    const e = ce.box(json as never);
+    const held = e.evaluate();
+    expect((await e.evaluateAsync()).isSame(held)).toBe(true);
+    for (const [c, expected] of [
+      [0, absent],
+      [3, present],
+    ] as const) {
+      ce.assign('c', c);
+      expect(held.evaluate().toString()).toBe(expected);
+      expect(
+        reals({ c })
+          .box(json as never)
+          .evaluate()
+          .toString()
+      ).toBe(expected);
+    }
+  });
+
+  test('RandomShuffle keeps the cells, and draws once', () => {
+    const ce = reals();
+    const held = ce.box(['RandomShuffle', L] as never).evaluate();
+    ce.assign('c', 0);
+    expect(held.evaluate().toString()).toBe('[NaN,NaN]');
+  });
+
+  test('lists with two conditions', () => {
+    const M = ['List', ['If', ['Less', 1, 'd'], 'd'], 5];
+    for (const c of [0, 3])
+      for (const d of [0, 3])
+        for (const json of [
+          ['Dot', L, M],
+          ['Union', L, M],
+          ['Zip', L, M],
+          ['Dot', L, ['If', ['Less', 1, 'd'], ['List', 1, 1]]],
+        ]) {
+          const ce = reals();
+          const held = ce.box(json as never).evaluate();
+          ce.assign('c', c);
+          ce.assign('d', d);
+          expect(held.evaluate().toString()).toBe(
+            reals({ c, d })
+              .box(json as never)
+              .evaluate()
+              .toString()
+          );
+        }
+  });
+
+  test('a callback with an effect runs once for each cell', () => {
+    const value = executeEpsil(
+      reals(),
+      'let n = 0; let r = map(x => do { n = n + 1; x }, [If(1 < c, c), If(1 < c, 2)]); [n, r, n]'
+    ).value;
+    expect(value.toString()).toBe('[2,[If(1 < c, c),If(1 < c, 2)],2]');
+  });
+
+  test('a recursive function with a condition that is not decided', () => {
+    const run = (source: string) => {
+      const ce = new ComputeEngine();
+      ce.declare('k', 'integer');
+      return executeEpsil(ce, source).value.toString();
+    };
+    const f = 'function f(n) { [1, If(0 < n, f(n - 1))] }; ';
+    expect(run(`${f}Reverse([1, If(0 < k, f(k))])`)).toBe(
+      '[If(0 < k, f(k)),1]'
+    );
+    // The call beside a `Which`, and the function as a callback
+    const g = 'function f(n) { if n <= 0 { 0 } else { f(n - 1) } }; ';
+    expect(
+      run(`${g}Reverse([If(0 < k, f(k)), Which(0 < k, 1, True, 2)])`)
+    ).toBe('[Which(0 < k, 1, True, 2),If(0 < k, f(k))]');
+    expect(
+      run(
+        'function t(n) { Reverse([1, If(0 < n, Sum(map(t, [n - 1])))]) }; t(k)'
+      )
+    ).toBe('[If(0 < k, sum(Map(t, [k - 1]))),1]');
+  });
+
+  test('a list of selections beside a list restricted by the same condition', () => {
+    const json = [
+      'Dot',
+      ['List', ['Which', ['Less', 1, 'c'], 'c', 'True', 5], g(2)],
+      g(['List', 1, 2]),
+    ];
+    const ce = reals();
+    const held = ce.box(json as never).evaluate();
+    ce.assign('c', 0);
+    expect(held.evaluate().toString()).toBe('"Missing"');
+    ce.assign('c', 3);
+    expect(held.evaluate().toString()).toBe('7');
+  });
+
+  test('an exact value and its nearest double are two outcomes', () => {
+    const ce = reals();
+    ce.precision = 30;
+    const cell = ce._fn('Which', [
+      ce.box(['Less', 1, 'c']),
+      ce.box(['Divide', 14, 15]),
+      ce.True,
+      ce.number(14 / 15),
+    ]);
+    const held = ce._fn('First', [ce._fn('List', [cell])]).evaluate();
+    ce.assign('c', 3);
+    expect(held.evaluate().toString()).toBe('14/15');
+  });
+
+  test('a long lazy view stays lazy', () => {
+    const held = reals()
+      .box(['ListJoin', ['List', g(2)], ['Range', 1, 1000000]] as never)
+      .evaluate();
+    expect(held.operator).not.toBe('List');
+  });
+
+  // `[r, r]` repeated 40 times has 2^40 cells and 41 different lists.
+  test('a list that occurs many times in a list is read once', () => {
+    expect(
+      executeEpsil(
+        reals(),
+        'let r = [If(1 < c, 2), 1]; for i in 1..40 { r = [r, 1] }; Length(Reverse(r))'
+      ).value.toString()
+    ).toBe('2');
+    const ce = reals();
+    let r = ce.box(['List', g(2), 1] as never);
+    for (let i = 0; i < 40; i++) r = ce._fn('List', [r, r]);
+    expect(ce._fn('Reverse', [r]).evaluate().count).toBe(2);
+    expect(
+      executeEpsil(
+        reals(),
+        'let r = [1, 2]; for i in 1..40 { r = [r, r] }; Length(Reverse(r))'
+      ).value.toString()
+    ).toBe('2');
   });
 });

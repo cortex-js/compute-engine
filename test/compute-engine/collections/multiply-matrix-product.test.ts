@@ -2691,4 +2691,92 @@ describe('a parameter that may be a list, times a list (CE-5069)', () => {
       }
     }
   );
+
+  it('the product with a range waits for the value: the program of CE-5375', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'any');
+    const early = ce.box(['Multiply', 'x', ['Range', 1, 3]]).evaluate();
+    ce.assign('x', ce.box(['List', 7, 1, 2]));
+    expect(early.evaluate().toString()).toBe('[7,2,6]');
+    ce.assign('x', 2);
+    expect(early.evaluate().toString()).toBe('[2,4,6]');
+  });
+
+  // Each body has a list that is not written in a product, or another operator
+  // than the product (CE-5375). `q` holds `[5, 6]`, `y` gets its value with `x`.
+  const POINTS: MathJsonExpression = ['List', ['Tuple', 1, 1], ['Tuple', 2, 2]];
+  const BRANCH: MathJsonExpression = ['If', ['Greater', 'y', 0], P, V];
+  it.each([
+    [['Multiply', 'x', ['Linspace', 0, 1, 2]], '[0,1]', '[0,2]'],
+    [['Multiply', 'x', 'q'], '[35,6]', '[10,12]'],
+    [
+      ['Add', ['Multiply', 'x', ['Tuple', 5, 6]], POINTS],
+      '[(36, 43),(7, 8)]',
+      '[(11, 13),(12, 14)]',
+    ],
+    [['Add', BRANCH, ONES], '[36,7]', '[11,13]'],
+    [['Add', 'x', V], '[12,7]', '[7,8]'],
+    [['Add', 'x', ['Range', 1, 2]], '[8,3]', '[3,4]'],
+    [['Subtract', 'x', 'q'], '[2,-5]', '[-3,-4]'],
+    [['Divide', V, 'x'], '[5/7,6]', '[5/2,3]'],
+    [['Power', 'x', PAIR], '[7,1]', '[2,4]'],
+    [['Mod', V, 'x'], '[5,0]', '[1,0]'],
+    [['Less', 'x', V], '[False,True]', '[True,True]'],
+    [['Sum', ['Multiply', 'x', ['Range', 1, 2]]], '9', '6'],
+  ] as [MathJsonExpression, string, string][])(
+    'an element-wise operation on `x: any` and a list waits for the value: %j',
+    async (body, ofList, ofNumber) => {
+      for (const [value, expected] of [
+        [L, ofList],
+        [2, ofNumber],
+      ] as const) {
+        const ce = new ComputeEngine();
+        ce.declare('x', 'any');
+        ce.declare('q', 'list<number>');
+        ce.assign('q', ce.box(V));
+        const e = ce.box(body);
+        const early = [
+          e.evaluate(),
+          await e.evaluateAsync(),
+          e.simplify(),
+          e.N(),
+        ];
+        ce.assign('x', ce.box(value));
+        ce.assign('y', 1);
+        for (const v of [e, ...early])
+          expect(v.evaluate().toString()).toBe(expected);
+      }
+    }
+  );
+
+  it('two symbols whose values read each other do not stop the evaluation', () => {
+    for (const read of [
+      (x: string): MathJsonExpression => ['First', x],
+      (x: string): MathJsonExpression => ['At', x, 1],
+      (x: string): MathJsonExpression => ['Add', x, 1],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.declare('m', 'any');
+      ce.declare('n', 'any');
+      ce.assign('m', ce.box(read('n')));
+      ce.assign('n', ce.box(read('m')));
+      for (const operator of ['Add', 'Mod', 'Less'])
+        expect(() => ce.box([operator, 'm', V]).evaluate()).not.toThrow();
+    }
+  });
+
+  it('a name that is not declared, or holds a number, does not wait', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .box(['Multiply', 'u', ['Range', 1, 3]])
+        .evaluate()
+        .toString()
+    ).toBe('[u,2u,3u]');
+    ce.declare('k', 'number');
+    expect(ce.box(['Add', 'k', V]).evaluate().toString()).toBe('[k + 5,k + 6]');
+    ce.declare('x', 'any');
+    ce.assign('x', 3);
+    expect(ce.box(['Add', 'x', V]).evaluate().toString()).toBe('[8,9]');
+  });
 });

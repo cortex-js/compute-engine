@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards.js';
 
 // The result of a call is not rebuilt when the call ends: a function literal
 // that an argument brings into the result, or that the body built, is the
@@ -135,9 +135,7 @@ describe('the end of a call keeps the function literals of its result', () => {
     expect(ce.box(['Apply', counter]).evaluate().json).toBe(7);
   });
 
-  test('the callback of a lazy collection of the result writes a parameter of the call', () => {
-    // `n ↦ Map(x ↦ Block(n := n + x, n), [1, 2])`: the `Map` keeps the
-    // activation of the call, and its callback reads and writes `n` there.
+  test('a writing callback finishes in its own call frame', () => {
     const ce = new ComputeEngine();
     const acc = [
       'Function',
@@ -148,8 +146,9 @@ describe('the end of a call keeps the function literals of its result', () => {
       ],
       'n',
     ];
-    const view = ce.box(['Apply', acc, 5]).evaluate();
-    expect(view.operator).toBe('Map');
-    expect(ce.box(['ListFrom', view]).evaluate().json).toEqual(['List', 6, 8]);
+    const first = ce.box(['Apply', acc, 5]).evaluate();
+    const second = ce.box(['Apply', acc, 10]).evaluate();
+    expect(first.json).toEqual(['List', 6, 8]);
+    expect(second.json).toEqual(['List', 11, 13]);
   });
 });

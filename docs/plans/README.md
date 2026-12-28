@@ -14,6 +14,10 @@ remove the plan. Git history is the detailed execution archive.
 
 ## Active work
 
+The [six decision families for Epsil and graphs](2026-12-28-six-decision-families.md)
+pair proposed language rules with implementation options and the affected
+issue reports.
+
 The current working set is intentionally small:
 
 - solver/product work: Diophantine porting assessment, `Series`, statistics,

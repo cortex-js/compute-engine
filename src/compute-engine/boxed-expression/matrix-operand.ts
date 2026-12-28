@@ -53,9 +53,21 @@ function isFixedUnknownSymbol(x: Expression): boolean {
  * `order.ts` both use it, and `order.ts` imports `arithmetic-power.ts`.
  */
 export function mayBeTensorProductOperand(x: Expression): boolean {
+  if (isFunctionParameterSymbol(x) && readsPossibleList(x)) return true;
   const facts = x.type.facts;
   if (facts.collection === false) return false;
   return !(isSymbol(x) && x.type.type === 'unknown') || isFixedUnknownSymbol(x);
+}
+
+/** x*(y*A) applies A to y first. With two vectors, (x*y)*A instead
+ * applies A to their entrywise product. */
+export function keepProductGroup(
+  left: readonly Expression[],
+  right: readonly Expression[]
+): boolean {
+  return left.some(isTensorProductOperand) &&
+    right.filter(isTensorProductOperand).length > 1 &&
+    [...left, ...right].some((x) => isTensorProductOperand(x) && !x.type.facts.matrix);
 }
 
 /**
@@ -107,11 +119,9 @@ export function mayBeMatrixProduct(xs: ReadonlyArray<Expression>): boolean {
 }
 
 /**
- * The factors of the product `xs` that can be a collection. A parameter that
- * may receive a list, typed as a number by its use in the body
- * (`readsPossibleList()`), counts only beside a collection: `(x * [5, 6])^2`
- * with `x` a matrix is not `x^2 * [5, 6]^2`, and `(x * y)^2` reads `x` and `y`
- * as numbers.
+ * The factors of the product `xs` that can be a collection. This includes
+ * untyped parameters even when every factor is a parameter. Beside a known
+ * collection also check expressions that read such parameters.
  */
 export function matrixProductFactors(
   xs: ReadonlyArray<Expression>
@@ -188,6 +198,9 @@ function typeMayHoldMatrixIn(
   depth: number,
   walked: Map<Expression, number>
 ): boolean {
+  // A numeric use can infer a scalar type for an untyped parameter.
+  // Its call can still supply a matrix, so preserve its position.
+  if (isFunctionParameterSymbol(x) && readsPossibleList(x)) return true;
   // An application of an element-wise operator (`Power`, `Add`, `Sin`, …)
   // has the shape of its operands, so its operands are read, not its type:
   // `g(x)^2` with `g` a function that was not declared is typed

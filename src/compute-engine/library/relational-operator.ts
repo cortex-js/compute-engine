@@ -910,6 +910,20 @@ function chainKindOptions(
   return { numericApproximation: numericApproximation === true, written };
 }
 
+function reversedPair(
+  test: (
+    a: Expression,
+    b: Expression,
+    written: readonly [Expression, Expression]
+  ) => boolean
+) {
+  return (
+    a: Expression,
+    b: Expression,
+    [x, y]: readonly [Expression, Expression]
+  ) => test(b, a, [y, x]);
+}
+
 /**
  * The order of the adjacent pair `(a, b)` under `op`, or `undefined` when the
  * values do not decide it.
@@ -961,6 +975,10 @@ function orderedPairIsFalse(op: 'Less' | 'LessEqual') {
  * pairwise loop. `written` holds the two operands as written, for the
  * exact values of the kind values under `.N()`. */
 const CHAIN_PAIR_IS_FALSE = {
+  Greater: (ce: ComputeEngine, numeric: boolean | undefined) =>
+    reversedPair(CHAIN_PAIR_IS_FALSE.Less(ce, numeric)),
+  GreaterEqual: (ce: ComputeEngine, numeric: boolean | undefined) =>
+    reversedPair(CHAIN_PAIR_IS_FALSE.LessEqual(ce, numeric)),
   ApproxEqual: (ce: ComputeEngine) => (a: Expression, b: Expression) =>
     approxEq(a, b, walkBudget(ce)) === false,
   NotApproxEqual: (ce: ComputeEngine) => (a: Expression, b: Expression) =>
@@ -1241,6 +1259,9 @@ function chainedRelationHandlers(
   // not read again as written: its elements were awaited. An undecided relation
   // over an operand of `listed` is kept over the values too, so that a handler
   // that ran is not called again.
+  // Reverse only settled values for a descending comparison. The same
+  // permutation of the written operands keeps near-tie checks aligned.
+  const descending = op === 'Greater' || op === 'GreaterEqual';
   const verdict = (
     ce: ComputeEngine,
     rawOps: ReadonlyArray<Expression>,
@@ -1251,8 +1272,10 @@ function chainedRelationHandlers(
   ): Expression | undefined =>
     decide(
       ce,
-      withListed(record?.operands ?? rawOps, listed),
-      chain,
+      descending
+        ? [...withListed(record?.operands ?? rawOps, listed)].reverse()
+        : withListed(record?.operands ?? rawOps, listed),
+      descending && Array.isArray(chain) ? [...chain].reverse() : chain,
       numericApproximation
     ) ??
     ((record !== undefined || listed.size > 0) && Array.isArray(chain)
@@ -2164,6 +2187,8 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     // decompose mixed-direction chains (e.g. `a ≤ b > c`); the Greater→Less
     // normalization happens there, per chain segment.
     canonical: (ops, { engine: ce }) => canonicalRelational(ce, 'Greater', ops),
+    missingBehavior: 'handle',
+    ...chainedRelationHandlers('Greater', decideOrdered.bind(null, 'Less')),
   },
 
   NotGreater: {
@@ -2236,6 +2261,11 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     // `canonicalRelational`.
     canonical: (args, { engine: ce }) =>
       canonicalRelational(ce, 'GreaterEqual', args),
+    missingBehavior: 'handle',
+    ...chainedRelationHandlers(
+      'GreaterEqual',
+      decideOrdered.bind(null, 'LessEqual')
+    ),
   },
 
   NotGreaterNotEqual: {
@@ -3341,16 +3371,21 @@ function canonicalRelational(
   return ce._fn('And', [ce._fn(operator, newOps), ...nestedRelational]);
 }
 
-/** Build a single (n-ary) canonical comparison, normalizing the direction:
- *  `Greater`→`Less` and `GreaterEqual`→`LessEqual` (with the terms reversed). */
+/** Normalize a descending comparison only when reversing its terms
+ * preserves evaluation order for every observable effect. */
 function buildComparison(
   ce: ComputeEngine,
   operator: string,
   terms: ReadonlyArray<Expression>
 ): Expression {
-  if (operator === 'Greater') return ce._fn('Less', [...terms].reverse());
-  if (operator === 'GreaterEqual')
-    return ce._fn('LessEqual', [...terms].reverse());
+  if (
+    (operator === 'Greater' || operator === 'GreaterEqual') &&
+    terms.every((term) => isTransitivelyPure(term))
+  )
+    return ce._fn(
+      operator === 'Greater' ? 'Less' : 'LessEqual',
+      [...terms].reverse()
+    );
   if (operator === 'NotApproxEqual' && terms.length <= 2)
     return ce._fn('Not', [ce._fn('ApproxEqual', terms)]);
   return ce._fn(operator, terms);

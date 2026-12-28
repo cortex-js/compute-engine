@@ -1,12 +1,12 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { checkSource, parseSource } from '../../src/cli/check';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { compile } from '../../src/compute-engine/compilation/compile-expression';
-import { staticDiagnostics } from '../../src/epsil/static-diagnostics';
-import type { ParsingDiagnostic } from '../../src/epsil/diagnostics';
-import { typeToString } from '../../src/common/type/serialize';
-import { withoutUnreadLocals } from '../utils';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { checkSource, parseSource } from '../../src/cli/check.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import { compile } from '../../src/compute-engine/compilation/compile-expression.js';
+import { staticDiagnostics } from '../../src/epsil/static-diagnostics.js';
+import type { ParsingDiagnostic } from '../../src/epsil/diagnostics.js';
+import { typeToString } from '../../src/common/type/serialize.js';
+import { withoutUnreadLocals } from '../utils.js';
 
 //
 // Redefinition rules for types, protocols, and function clauses.
@@ -854,9 +854,8 @@ describe('REDEFINITION — nested runs are separate units', () => {
 // Only a REPLACEMENT is refused: a clause whose parameter domain coincides with
 // one already defined in this program, which would silently discard it. Clause
 // ADDITION at a distinct parameter list is the whole point of multi-clause
-// functions and is never affected. Across units it stays last-wins, and the
-// host routes (`ce.parse`/`ce.evaluate`/`ce.declare`) are unstamped, so the
-// rule never reaches them.
+// functions. Each later program declares an independent family. Host routes
+// (`ce.parse`/`ce.evaluate`/`ce.declare`) are unstamped.
 //
 describe('the discipline over function clauses', () => {
   /** The error codes an Epsil run reports, from either tier. */
@@ -935,34 +934,6 @@ describe('the discipline over function clauses', () => {
       expect(message).toContain('already defined');
       // The first definition's site, so the report points at both ends.
       expect(message).toMatch(/at characters \d+-\d+/);
-    });
-  });
-
-  describe('ACROSS units it stays last-wins (the notebook gesture)', () => {
-    test('a re-run clause replaces, with no diagnostic', () => {
-      const ce = new ComputeEngine();
-      executeEpsil(ce, 'q(n)=1');
-      const edited = executeEpsil(ce, 'q(n)=n+100');
-      expect(edited.diagnostics).toEqual([]);
-      expect(executeEpsil(ce, 'q(5)').value.toString()).toBe('105');
-    });
-
-    test('a re-run replaces only its OWN clause, leaving the others', () => {
-      const ce = new ComputeEngine();
-      executeEpsil(ce, 'w(0)=1\nw(n)=n+1');
-      const edited = executeEpsil(ce, 'w(0)=999');
-      expect(edited.diagnostics).toEqual([]);
-      expect(executeEpsil(ce, 'w(0)').value.toString()).toBe('999');
-      expect(executeEpsil(ce, 'w(5)').value.toString()).toBe('6');
-    });
-
-    test('a clause ADDED by a later program still appends', () => {
-      const ce = new ComputeEngine();
-      executeEpsil(ce, 'p(0)=1');
-      const added = executeEpsil(ce, 'p(n)=n+100');
-      expect(added.diagnostics).toEqual([]);
-      expect(executeEpsil(ce, 'p(0)').value.toString()).toBe('1');
-      expect(executeEpsil(ce, 'p(5)').value.toString()).toBe('105');
     });
   });
 

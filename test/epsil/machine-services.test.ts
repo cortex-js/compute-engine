@@ -67,7 +67,7 @@ test('repeated lowering preserves calls, sites, code and linked slots', () => {
     expect(Object.isFrozen(ops)).toBe(true);
     for (const match of one.code.matchAll(/R\.ops\[(\d+)\]/g))
       expect(typeof ops[Number(match[1])]).toBe('function');
-    const selection = serviceSelection(plan.calls, plan.sites.products);
+    const selection = serviceSelection(plan.calls);
     for (const [node, call] of plan.calls)
       if (call.name === 'Log') selection.reference(node);
     expect(selection.required).toEqual(new Set(['Log/1', 'Log/2']));
@@ -96,7 +96,7 @@ test('implicit helper kernels survive without ordinary arithmetic calls', () => 
 
 test('check implicit arithmetic dependencies before entry at the source site', () => {
   const site: Node = { fn: ['Mod', 12, 5] };
-  const selection = serviceSelection(new Map(), new Set());
+  const selection = serviceSelection(new Map());
   selection.helper(site, 'residue');
   expect(selection.required).toEqual(new Set(['Multiply', 'Add', 'Mod']));
   const runtime = machineRuntime({});
@@ -115,17 +115,6 @@ test('check implicit arithmetic dependencies before entry at the source site', (
     []
   );
   expect(op).not.toHaveBeenCalled();
-});
-
-test('matrix dispatch requires its kernel even without a direct service slot', () => {
-  const selection = serviceSelection(
-    new Map(),
-    new Set<Node>([{ fn: ['Multiply', 'a', 'b'] }])
-  );
-  expect(selection.tensorOps).toEqual(new Set(['MatrixMultiply']));
-  expect(() => selection.link({}, {}, {})).toThrow(
-    'Missing machine service `MatrixMultiply`'
-  );
 });
 
 test('scalar and prelude policies distinguish zero from an absent initializer', () => {

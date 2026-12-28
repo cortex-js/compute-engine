@@ -1416,7 +1416,13 @@ dynamic and one static:
 **Does the signature vary with the arguments, then? No — signatures are
 constants; variance lives at applications.** Two cases:
 
-- When `f` is a **captured free symbol** (as above), the literal's
+- When an Epsil function calls a **program binding**, its inferred effects
+  follow assignments to that binding. With `function f(x: real) { x + 1 }`
+  and `function g(u: real) { f(u) }`, assigning a function that draws a
+  random number to `f` makes `g` random too. A later declaration of `f`
+  leaves the original binding and the effects of `g` alone. Explicit effect
+  contracts still govern which writes are allowed.
+- When `f` is a **captured free symbol** of the host, the literal's
   signature is a **construction-time snapshot**: stamped once, from
   `f`'s then-current binding, when the literal's signature is built. It
   does not re-stamp when `f` is later reassigned — that staleness is

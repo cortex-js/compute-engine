@@ -1,13 +1,13 @@
-import { operand, operator } from '../../src/math-json/utils';
-import { ComputeEngine, compile } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { operand, operator } from '../../src/math-json/utils.js';
+import { ComputeEngine, compile } from '../../src/compute-engine.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 import { checkEpsil } from '../../src/epsil/check-epsil.js';
-import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { serializeEpsil } from '../../src/epsil/serialize-epsil';
-import { canonicalLibraryName } from '../../src/epsil/library-names';
-import { describeName } from '../../src/cli/doc';
-import type { MathJsonExpression } from '../../src/math-json/types';
-import { withoutUnreadLocals } from '../utils';
+import { parseEpsil } from '../../src/epsil/parse-epsil.js';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil.js';
+import { canonicalLibraryName } from '../../src/epsil/library-names.js';
+import { describeName } from '../../src/cli/doc.js';
+import type { MathJsonExpression } from '../../src/math-json/types.js';
+import { withoutUnreadLocals } from '../utils.js';
 
 //
 // Default values of parameters in Epsil: `function f(x, k: number = 2)`,
@@ -1476,33 +1476,20 @@ describe('EPSIL PARAMETER DEFAULTS: A FUNCTION DEFINED AGAIN (CE-4553)', () => {
     return { ce, last };
   }
 
-  test('a call that leaves out the argument uses the new default', () => {
+  test.each(['', ' -> real'])('captured and fresh defaults with result %s', (result) => {
+    const definition = (k: number) =>
+      `function f(x: real, k: real = ${k})${result} { x * k }`;
     const { ce, last } = runAll(
-      first,
-      'function f(x: real, k: real = 5) { x * k + 100 }\n[g(1), f(1)]'
+      definition(2) + '\nfunction g(u: real) { f(u) }',
+      definition(5) + '\n[g(1),f(1)]'
     );
-    expect(last).toEqual(['List', 105, 105]);
-
-    // `g` holds a call that was completed with the earlier default, which the
-    // compiler does not complete again: the result comes from the interpreter.
+    expect(last).toEqual(['List', 2, 5]);
     ce.declare('t', 'real');
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      expect(compile(ce.box(['g', 't'])).run!({ t: 1 })).toBe(105);
-    } finally {
-      warn.mockRestore();
-    }
-    const direct = compile(ce.box(['f', 't']), { fallback: false });
-    expect(direct.run!({ t: 1 })).toBe(105);
+    const mixed = ce.box(['Add', ['g', 't'], ['f', 't']]);
+    expect(compile(mixed, { fallback: false }).run!({ t: 1 })).toBe(7);
   });
 
   test.each<[string, string, string, unknown]>([
-    [
-      'with a stated result type',
-      'function f(x: real, k: real = 2) -> real { x * k }\nfunction g(u: real) { f(u) }',
-      'function f(x: real, k: real = 5) -> real { x * k + 100 }\n[g(1), f(1)]',
-      ['List', 105, 105],
-    ],
     [
       'by an assignment',
       first,

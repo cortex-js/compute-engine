@@ -2781,7 +2781,7 @@ export function prepareDocument(
          * Run and consume results synchronously before the next input change. */
         createValuePass(names: ReadonlySet<string>) {
           if (disposed) throw new Error('Document revision is disposed');
-          const owned = new Map<BoxedValueDefinition, Expression>();
+          const owned = new Map<BoxedValueDefinition, PreparedDocumentDefinition>();
           for (const row of preparedDefinitions) {
             if (
               row.role !== 'value' ||
@@ -2792,9 +2792,9 @@ export function prepareDocument(
               continue;
             const binding = scope.bindings.get(row.name);
             if (binding !== undefined && 'value' in binding)
-              owned.set(binding.value, row.body);
+              owned.set(binding.value, row);
           }
-          const pass = makePreparedValuePass(ce, owned);
+          const pass = makePreparedValuePass(ce, owned, references);
           return {
             run<T>(evaluate: () => T): T {
               if (disposed) throw new Error('Document revision is disposed');

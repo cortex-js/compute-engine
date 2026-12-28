@@ -2,256 +2,222 @@
 
 27 December 2026 · Design investigation, for review
 
-**Status.** Proposal. No source, test, contract or issue was changed. The
-decisions in [Decisions for review](#decisions-for-review) come first; the
-[plan](#8-plan) starts only after them.
+**Status.** Proposal. No source, test, contract or issue was changed. This
+version replaces the first proposal (letters, and an operator that hides its
+variable). The evidence gathered for that proposal is in the
+[appendix](#appendix-evidence-from-the-first-proposal).
 
-**Summary.**
+## The rule
 
-- Names in an operand are read as in any other code. The exception is a name
-  that the operator takes as its variable: while the operand is evaluated, that
-  variable holds its *letter*, a value with no program binding. The result is a
-  finished value.
-- This gives every derivative and factorization example of the request, and
-  removes the lone-name exception and the rule that depends on whether a
-  coefficient has a value.
-- It does **not** give the `replaceAll(k+y, Rule(y,3))` → `k+3` example. That
-  needs a second rule for one operator, or `HoldValues` in the program.
-- A prototype supports the rule for the calculus operators. It does not support
-  a claim that the whole family of undecided-branch issues disappears.
-- Commit `7b0f61dd85b0243a87bafed6824b2ca1cbdc280f` (below: `7b0f61dd8`): keep
-  its letters and its explicit `evaluate`; replace its eligibility test for
-  `factor`. It also introduced a regression with `assume` that needs a fix
-  whatever is decided ([D7](#d7-commit-7b0f61dd8)).
+> **An operator that takes a formula is an ordinary call.** `D(e, x)` evaluates
+> `e` and `x` as any call evaluates its arguments. `x` must then be a symbol:
+> a name that has no value. If `x` has a value, the call is an error.
+>
+> **A variable that must be separate from the names around it is a function
+> parameter**, or the index of a `sum`, `product`, comprehension or loop. It is
+> an ordinary local.
 
-Terms: a **letter** is a mathematical variable. It is identified by its
-spelling and has no program binding. A **program name** is a lexical binding: a
-global, a parameter, a local or an index.
+There is no third kind of name. No operator hides a value, keeps a coefficient,
+or treats a name written alone differently from the same name in a formula.
+
+Formula operators: `D`, `integrate`, `limit`, `series`, `solve`, `NSolve`,
+`factor`, `partialFraction`, `coefficientList`, `polynomialDegree`,
+`jacobianMatrix`, and the target of `replaceAll`.
+
+| Program | Today | Rule |
+| --- | --- | --- |
+| `D(3x^2, x)` | `6x` | `6x` |
+| `let p = 3x^2; D(p, x)` | `6x` | `6x` |
+| `let p = 3x^2; D(p + 1, x)` | `0` | `6x` |
+| `let p = 3x^2; integrate(p, x, 0, 1)` | `1` | `1` |
+| `let p = 3x^2; solve(p == 12, x)` | not solved | `[2, -2]` |
+| `let p = 3x^2; replaceAll(p + 1, Rule(x, 2))` | `3x^2 + 1` | `13` |
+| `let a = 3; D(a*x^2, x)` | `2a·x` | `6x` |
+| `let k = 7; replaceAll(k + y, Rule(y, 3))` | `10` | `10` |
+| `let x = 5; D(3x^2, x)` | `6x` | error |
+| `f(x) { D(3x^2, x) }`, `f(5)` | `30` | error |
+| same `f`, `f(t)` | `6t` | `6t` |
+| `let p = 3x^2; sum(p, x, 1, 3)` | `9x^2` | `9x^2` |
+| `let x = 5; sum(3x^2, x, 1, 3)` | `42` | `42` |
+
+A rule pattern stays as written. With `x = 5`, the target `3x^2` is `75`, which
+contains no `x`, so `replaceAll(3x^2, Rule(x, 2))` is `75` (today `12`).
+
+### Why not "a variable that is absent from the result is a local"
+
+That rule was discussed before the audit. `solve`, `limit`, `polynomialDegree`
+and `coefficientList` give results without their variable, so each would stop
+reading a stored formula. The rule here depends on what the operator takes, a
+formula or a body to run, and `integrate(p, x, 0, 1)` keeps its present value.
+
+### What follows from it
+
+- Renaming a parameter never changes a result.
+- `op(E)` and `let q = E; op(q)` agree.
+- In a passed formula, a name that is the operator's variable is that variable
+  (`AGENTS.md`, argument rule 3) because both are the same symbol. No renaming
+  is needed for it.
+- When a value leaves a call, plain substitution in a formula operator is right:
+  it binds nothing. Only function literals and indexes need capture-avoiding
+  renaming, as in any language with functions.
+
+## Evidence
+
+The rule was emulated on today's engine by writing `evaluate(...)` around the
+formula and around the variable. Ten situations were run with 22 operators as
+they are today, and with 11 operators in the emulated form.
+
+- `D`, `integrate` (both forms), `limit`, `series`, `solve` and
+  `jacobianMatrix`: every situation gave the value of the rule. Each case where
+  the variable has a value gave an `incompatible-type` error.
+- `replaceAll`: every situation gave the value of the rule.
+- `factor`, `coefficientList` and `polynomialDegree` cannot be emulated. They
+  keep the `Evaluate` wrapper (`Evaluate(3x^2)`) or stay unevaluated. This
+  contradicts `OPERAND-EVALUATION-MODEL.md`, which gives
+  `polynomialDegree(x^3*y, Evaluate(v))` as working in a comprehension.
+- An undecided `if` in a function, decided after the call returned, gave the
+  right derivative in the three programs tried. This is not a test of the
+  undecided-branch issues (CE-5221 and others).
+
+**Not tested:** a source prototype, the test suites under this rule, compiled
+code, and LaTeX input under the rule.
+
+### Inconsistencies found today
+
+With `let p = 3x^2` and no value for `x`:
+
+| | `op(p)` | `op(p + 1)` |
+| --- | --- | --- |
+| `D` | `6x` | **`0`** |
+| `jacobianMatrix` | **`[[0]]`** | **`[[0]]`** |
+| `integrate(…, x)` | `x^3` | **`p·x + x`** |
+| `integrate(…, x, 0, 1)` | `1` | **`p + 1`** |
+| `limit(…, x, 2)` | `12` | **`p + 1`** |
+| `series` | `3x^2` | **`p + 1`** |
+| `solve(… == 12)` | not solved | not solved |
+| `replaceAll(…, Rule(x, 2))` | `12` | **`3x^2 + 1`** |
+| `factor`, `coefficientList`, `polynomialDegree` | right | right |
+
+Other differences:
+
+- A global coefficient is kept (`2a·x`), a parameter or loop index is read
+  (`6x`).
+- `f(x) { op(3x^2, x) }` at `f(5)`: `D` gives `30`, `integrate` `125`, `series`
+  `75`, `factor` `3x^2`, `partialFraction` a number.
+- `findRoot(p - 12, [(x, 1)])` is an error when `x` has no value. When `x = 5`
+  is set after `p`, it returns `"converged" -> False` with no error.
+
+## Exceptions to remove, keep or decide
+
+| Exception today | Where | Outcome |
+| --- | --- | --- |
+| Coefficients in a formula keep their names | `ARCHITECTURE.md`, `OPERAND-EVALUATION-MODEL.md` | Remove |
+| A formula that is a single name is read, a compound one is not | same, `SCOPING-MODEL.md` | Remove |
+| A parameter is read where a global is not | same | Remove |
+| The value of the operator's variable is hidden, in about 48 places in 15 files (`withValueShield`) | `ARCHITECTURE.md` | Remove for formula operators. `HoldValues` keeps it |
+| Renaming and rebuilding of formulas (`closeFormula`, `renameCapturingIndexes`, `spliceNestedFormulas`, `keepWrittenFormulas`, …) | `SCOPING-MODEL.md`, "The arguments of a call", about 240 lines | Remove what serves formula operators. Keep capture avoidance for literals and indexes |
+| Mathematical letters | `7b0f61dd85b0243a87bafed6824b2ca1cbdc280f` | Remove |
+| An omitted variable can be a name that has a value | `SCOPING-MODEL.md`, "Binders" | Remove: only a name with no value is a candidate |
+| `solve`, `findRoot` and `jacobianMatrix` prepare their inputs in their own ways | `OPERAND-EVALUATION-MODEL.md` | Remove |
+| Rule patterns are read as written | same | Keep: a pattern is syntax |
+| `Hold`, `HoldValues` | same | Keep: written by the user |
+| Unit names are not variables | same | Keep: a separate vocabulary |
+| `bind` parameters of a `hold` function | `SCOPING-MODEL.md` | Decide later. `f(e, v) = D(e, v)` needs neither under the rule |
+| Stored formulas read names that get a value later (`p` becomes `75`) | engine | Keep. The rule does not need a change here |
+
+`SCOPING-MODEL.md` lists 32 open issues as departures from the argument rules.
+Many are about formula operators. None was tried under a source prototype, so
+no number of resolved issues is claimed.
+
+## Costs
+
+1. **A variable with a value is an error.** In 201 Epsil files, a text search
+   found 198 calls with a written variable, and at most 14, in 7 files, where
+   the same file or function gives that name a value. Some of the 14 are false
+   matches. LaTeX and host code were not searched.
+2. **An unrelated assignment can break a function.** With `g(n) =
+   integrate(x^n, x, 0, 1)`, a later global `x = 5` makes `g(2)` an error. The
+   function form `integrate(t => t^n, 0, 1)` is not affected. The error message
+   must name this form.
+3. **The function form is incomplete today.** It works for `NIntegrate`, `ND`
+   and `limit`. `integrate(x => x^2, 0, 1)` is a type error,
+   `D(x => x^3)(5)` and `solve(x => x^2 - 4)` stay unevaluated. It must work
+   before the rule changes.
+4. **LaTeX.** `f(x) := d/dx x^3` gives `f(2) = 12` today, and
+   `f(x) := \int x^2 dx` gives `f(3) = 9`. To keep both, the parser must
+   produce the function form: the derivative of `x ↦ x^3`, applied to `x`. A
+   definite integral, a limit and a sum in LaTeX have a local variable in the
+   same way. A stored `p` inside such a LaTeX form is then not a formula in the
+   local variable: `\int_0^1 p\,dx` is `p`.
 
 ## Decisions for review
 
-Each one can be answered alone. The recommendation is first.
+**Approved by the user on 28 December 2026: R1, R2 and R3, and the prototype
+(steps 1 and 2 of the plan).**
 
-### D1. Are coefficients read, or kept as names?
+- **R1. The rule**, with an error when the variable has a value. Recommended.
+  It replaces the two-part rule, and with it the change to
+  `integrate(p, t, 0, 1)`.
+- **R2. LaTeX produces the function form**, so `f(2) = 12`. Recommended. The
+  alternative is one error rule for both syntaxes, which rejects common
+  notation.
+- **R3. `7b0f61dd8`: revert its `factor` part and its letters.** Recommended
+  under R1. This also removes the source of the `assume` regression described
+  in the appendix. Not tested on the current source.
 
-`let a=5; let x=3; D(a*x^2, x)`
+## Contracts that would change
 
-- **Recommended: `10x`.** `a` is ordinary code and is read. `x` is the variable
-  of `D`. To keep `a`, write `D(HoldValues(a*x^2), x)`.
-- Alternative: `2a·x`. Every name of a compound operand stays a letter, and a
-  lone name supplies its value.
+Only after approval:
 
-The alternative is the convention under discussion. It fails as a general rule:
+- `AGENTS.md`: rules 1, 2, 4 and 5 stay. Rule 3 keeps its results and loses its
+  status as an exception. State that a formula operator's arguments are
+  evaluated as in rule 1.
+- `ARCHITECTURE.md`, "Bound variables, free symbols, and assigned values":
+  replace. Its general rule and its paragraph on coefficients contradict each
+  other.
+- `OPERAND-EVALUATION-MODEL.md`: the rows for mathematical variables and
+  `ReplaceAll` targets, "Preserving a symbolic result", "Variable lists",
+  "Solver inputs".
+- `SCOPING-MODEL.md`: "Mathematical letters", "The arguments of a call",
+  "Binders".
+- Epsil pages on evaluation, calculus and polynomials.
 
-- In a function, `D(a*x^2, x)` called with `a = 3` would return `2a·x`. The
-  result then contains the name of a parameter, so renaming a parameter changes
-  the result. Today a parameter is read there and a global is not.
-- `let q = E; op(q)` and `op(E)` differ. `let p=x^2` gives `D(p,x)` = `2x` and
-  `D(2*p,x)` = `0` today.
-- In the 52 application programs, `Simplify` has 200 operands that contain a
-  program name outside `evaluate`, and 57 inside. `simplify(actual - expected)`
-  needs the values.
+## Plan
 
-### D2. What does `replaceAll(k+y, Rule(y,3))` give when `k = 7`?
+Each step can be reverted alone.
 
-- **Recommended: `10`**, the same rule as D1. `replaceAll(HoldValues(k+y),
-  Rule(y,3))` gives `k+3`.
-- Alternative: `k+3`, as in the request. `ReplaceAll` then quotes its target.
-
-This is the one example of the request that the recommendation does not meet.
-Quoting has a cost: `let t = k+y; replaceAll(t, …)` gives 10 and
-`replaceAll(k+y, …)` gives `k+3`. In the application programs no `ReplaceAll`
-target contains a program name outside `evaluate`, and 45 contain one inside,
-so authors already ask for the values. Those programs were adapted to today's
-rule, so this is weak evidence. If `k+3` matters most, take the alternative: it
-affects one operator and changes nothing else here.
-
-In both cases the names written in the pattern of an inline rule are letters
-in the target: `let x=3; replaceAll(x^2, Rule(x,5))` is `25`, as now.
-
-### D3. A function whose body is a derivative in its own parameter
-
-`f(x) := d/dx x³`, then `f(2)`
-
-- **Recommended: `3x²` in Epsil**, as the request says for `f(5)`, **and `12`
-  for a definition written in LaTeX**: the parser puts `Evaluate` around a
-  derivative or an indefinite integral that is the body of a definition.
-- Alternative A: `3x²` in both. A mathematician reads the LaTeX line as 12.
-- Alternative B: `12` in both, which rejects the `f(5)` example.
-
-`h'(2)` and `F(x) = ∫₀ˣ t² dt` are not affected (12 and 9 in the prototype).
-
-### D4. Is an unbound name a letter for good?
-
-`let r = x+3`, and later `let x = 7`
-
-- **Recommended: `r` stays `x+3`**, and `evaluate(r)` is 10. Otherwise two
-  values that print the same (`x+3` from a sum, `x+3` from a derivative) behave
-  differently.
-- Alternative: `r` reads `x` when `x` gets a value, as now.
-
-This is independent of D1 and has its own cost: a stored undecided `if` no
-longer resolves when its condition gets a value. It needs `evaluate`. A
-notebook that defines a name in a later cell sees the change. Do it last, or
-not at all.
-
-### D5. Do `Sum` and `Product` name their variable as `integrate` does?
-
-With `p = x²`, `sum(p, (x,1,3))` gives `3x²` and `integrate(p, (x,0,1))` gives
-`1/3`.
-
-- **Recommended: yes**, so the sum is `14`. A comprehension, `map`, `for` and a
-  function literal stay program binders.
-- Alternative: keep `Sum` as a program loop.
-
-### D6. How far does `evaluate` reach?
-
-- **Recommended:** it gets the value of its operand, then gives each letter the
-  value that its spelling has at the request, once. It enters literal lists and
-  records, enters a lazy collection when an element is read, and never enters a
-  function value.
-- Alternative: a collection needs `map(evaluate, …)`.
-
-### D7. Commit `7b0f61dd8`
-
-With `assume(r > 0)` and `let p = factor(r^2-1, r)`, `p - (r-1)*(r+1)` stays
-unfinished and `expand(p) - r^2` gives `-r^2 + r^2 - 1`. The parent commit
-(`618c904ee4de15c6ce460a35f6a51dacf0809738`) gives `0` and `-1`. The assumption
-gives the name `r` a definition, a letter has none, and the two no longer
-compare as the same symbol.
-
-- **Recommended:** keep the letters and `evaluate`, repair this case first
-  (step 1), and redesign the `factor` part in step 2.
-- Alternative: revert the `factor` part now. Choose this if a release comes
-  before step 1, or if D1 is rejected.
-
-## 1. Language specification
-
-This section does not depend on the implementation.
-
-**Kinds of things.**
-
-| Kind | Example | Reading it | `evaluate` |
+| Step | Change | Accept when | Abandon when |
 | --- | --- | --- | --- |
-| Program expression | `a*x^2` in code | runs it | gives its value |
-| Mathematical value | the `3x²` that `D(x^3,x)` returns | gives it back | gives its letters their values |
-| Function value | `x => p + x` | gives it back | unchanged |
-| Quoted syntax | `Hold(D(t^2,t))` | gives it back | unchanged; `ReleaseHold` runs it |
-| Deferred computation | an undecided `if`, a lazy list | continues if it can | asks it to continue, then opens the answer |
+| 1 | Prototype in a worktree: evaluate the operands of `D`, `integrate`, `limit`, `series`, `solve`, `factor` before the handler. No special case | the table of the rule holds; differences in the 24 calculus and binding suites are classified; application programs run | one operator needs its own exception to be usable |
+| 2 | In the prototype, delete what the rule makes unused; compile the same programs | more code is removed than added; compiled and interpreted values agree | the renaming code is still needed for formula operators |
+| 3 | Production: complete the function forms | `integrate`, `D`, `solve` and `limit` accept them, interpreted and compiled | |
+| 4 | LaTeX produces function forms (R2) | `f(2) = 12`, `f(3) = 9` | a stored formula in LaTeX is common in real notebooks |
+| 5 | Revert the `factor` part of `7b0f61dd8` (R3) | the `assume` program gives `0` and `-1` | |
+| 6 | Apply the rule, one operator family at a time, with its documents | suites, applications, compiled values, timing within 3% | |
+| 7 | Remove the exceptions in the table, review the 32 issues | | |
 
-A mathematical value is distinguished by what it contains, not by a wrapper: a
-value whose free names are letters. A number is one with no letters.
+Steps 1 and 2 change nothing permanent and decide whether the rest is worth
+doing.
 
-**Rules.**
+## Alternatives
 
-1. *Names are read.* An operand of any operator is evaluated in the place where
-   it is written. Globals, parameters, locals and indexes behave the same.
-2. *A named variable holds its letter.* An operator that names a variable (`D`,
-   `integrate`, `limit`, `series`, `solve`, `factor(e, x)`, the polynomial
-   operators) evaluates that operand while the variable visible at the operator
-   holds its letter. All code that reads **that** variable sees the letter,
-   including a local function. Another variable with the same spelling is not
-   affected. If no variable is visible, the name is the letter already.
-   Bounds, points and orders are read normally.
-3. *Results are finished.* Storing, returning, indexing, passing and adding a
-   mathematical value never looks up its letters and never runs its operand
-   again.
-4. *Same spelling, same letter.* The operand of an operator matches its
-   variable with the letters of a value it receives. `f(p) = D(2p, x)` and
-   `f(x^2)` give `4x`.
-5. *Program binders do not capture letters.* A parameter, local or index is
-   never the letter of the same spelling: `g(p) = (x => p+x)`, `g(x^2)(3)` is
-   `x²+3`.
-6. *`evaluate(e)`* gets the value of `e` once, then reads the program variable
-   of each free letter, in the scope of the request. What a value brings in is
-   not opened again.
-7. *`HoldValues(e)`* is the opposite request: the assigned names of `e` are
-   letters while `e` is evaluated.
-8. *Rules.* The names of a pattern are letters. The replacement is ordinary
-   code, read when the rule is made, in which the names of the pattern are
-   letters. A condition that needs a match runs at the match.
-9. *Automatic reduction* is exact and has no effects: `x+x` → `2x`, `cos(0)` →
-   `1`. It calls no program function and reads no variable. `N` approximates
-   the numbers and leaves the letters.
-10. *An undecided `if`* is a computation that has stopped. The names of its
-    branches denote the variables of the place where it was written.
+| Rule | Main objection |
+| --- | --- |
+| Local repairs of the present rules | 32 open departures in one section, and wrong zeros by design |
+| The operator hides its variable (first proposal) | Keeps `D(3x^2, x)` = `6x` at `x = 5`, and needs hiding, letters, and an environment for undecided branches |
+| Every operator variable is a local | `D(p, x)` is `0` for a stored `p` |
 
-**Assumptions and types.** `assume` states facts about a letter, by spelling.
-The type of a letter is the declared type of the name when it was made a
-letter, or unknown. A fact about a program value is not a fact about the letter.
+**The strongest argument against the recommendation** is cost 2: a function that
+uses the written form depends on a global having no value, so adding a line to a
+notebook can break a function that worked. Hiding prevents this. The answer is
+that it fails with an error and not with a wrong value, and that the function
+form has no such dependency.
 
-**Equality.** Letters compare by spelling. `p == 3*x^2` with `x = 5` compares
-`3x²` with 75 and is the equation `3x² == 75`. Compare with
-`HoldValues(3*x^2)`.
+# Appendix: evidence from the first proposal
 
-**Serialization.** MathJSON writes a letter as a symbol. Reading it back as a
-program expression reads the name. A host that needs the value back asks for
-symbols to be read as letters. Two bound names that would collide are renamed
-at output.
-
-**Compilation.** The letters of a value that the host compiles are the inputs
-of the compiled function. Inside a program, a letter used where a number is
-needed declines.
-
-**Remaining trap.** `function h(x) { let p = x^2; D(p, x) }` gives `0` in every
-model considered, because `p` was computed from the parameter. A warning can
-name it.
-
-## 2. Decision table
-
-"Today" is `985033dd5`. "Prototype" is the result of the recommended rules in
-an isolated worktree. Results are the same in the synchronous and asynchronous
-evaluation unless noted.
-
-| Program | Today | Recommended | Prototype |
-| --- | --- | --- | --- |
-| `let x=5; let p=D(x^3,x); [p, p+1, D(p,x), evaluate(p)]` | `[75, 76, 0, 75]` | `[3x², 3x²+1, 6x, 75]` | same |
-| then `x=10; [p, evaluate(p)]` | `[75, 75]` | `[3x², 300]` | same |
-| `function f(x){D(x^3,x)}; [f(5), f(10)]` | `[75, 300]` | `[3x², 3x²]` | same |
-| the same with `evaluate(D(…))`, `f(5)` | `75` | `75` | same |
-| `let k=7; let p=replaceAll(k+y,Rule(y,3)); [p,p+1,evaluate(p)]` | `[10, 11, 10]` | `[10, 11, 10]` (D2: `[k+3, k+4, 10]`) | `[10, 11, 10]` |
-| `let x=5; let p=factor(x^2-1,x); [p, evaluate(p)]` | `[(x-1)(x+1), 24]` | same | same |
-| `let x=5; factor(sin(x)^2-1, x)` | `(-1+sin 5)(1+sin 5)` | in `x` | not adapted |
-| `let x=5; factor([x^2-1, x^2-4], x)` | `[24, 21]` | in `x` | not adapted |
-| `a=5, x=3`: `[D(a*x^2,x), D(evaluate(a)*x^2,x), evaluate(D(a*x^2,x))]` | `[2a·x, 10x, 2a·x]` | `[10x, 10x, 30]` | same |
-| `function f(p){D(2*p,x)}; f(x^2)` | `4x` | `4x` | same |
-| the same with a global `x=5` | `0` | `0` (the argument is 25) | same |
-| `function g(p){x => p+x}; g(x^2)(3)` | `x²+3` | `x²+3` | same |
-| `[D(k*x^2,x) for k in 1..3]` | `[2x,4x,6x]` | same | same |
-| `[D(x^2,x) for x in 1..3]` | `[2,4,6]` | `[2x,2x,2x]` | same |
-| `x=5; p=x^2; q=D(x^3,x); [p,q,p+q,evaluate(q)]` | `[25,75,100,75]` | `[25, 3x², 3x²+25, 75]` | same |
-| `let p=x^2; [D(p,x), D(2*p,x), D(p+0,x)]` | `[2x, 0, 0]` | `[2x, 4x, 2x]` | same |
-| `let x=5; f(a)=a*x^2; D(f(3),x)` | `6x` | `6x` | same |
-| `function g(x){let f = z => z+x; D(f(1)*x,x)}; g(7)` | `15` | `2x+1` | same |
-| `D(tick()*x^2, x)` stored, then read twice | runs `tick` at each read | runs it once | once |
-| `function h(p){let k=t^2; D(p/k,t)}; h(c*t)` | `c/t²` | `-c/t²` | same |
-| `let xs=[1,2,3]; D(xs[2]*x^2, x)` | an unfinished `At(Map(…))` form | `4x` | same |
-| `D(x^2,x)+t` over an endless list, first two | numbers at `x=5` | `[2x+1, 2x+2]` | same |
-
-`c/t²` in the `h(c*t)` row is wrong: `D(c*t/t^2, t)` gives `-c/t²` today.
-
-Held-out programs were written, with predictions, before the prototype ran.
-The predictions held except for three: `HoldValues` had to return letters (now
-rule 7), `EvaluateAt` was not adapted, and `if p > 3` with `p = 2x` gives a
-symbolic `if` where an error was predicted.
-
-## 3. Principles, recommendations, open questions
-
-**From the request, kept:** a mathematical expression is a value; its letters
-are independent of program bindings; explicit evaluation interprets them.
-
-**Recommended, not agreed:** D1 to D7 and rule 2 in the form "the visible
-variable holds its letter".
-
-**One correction to the starting principle.** "Expressions do not implicitly
-acquire program values" holds for values. It cannot hold for the text of an
-operand, because the operand is program code until it is evaluated.
-
-**Open:**
-
-- How an undecided branch keeps its variables ([below](#undecided-branches)).
-- Whether an effect in an operand of `D` needs a warning now that it runs once.
-- The conversion that a host uses to read MathJSON as letters.
+The sections below were written for the superseded proposal. Their measurements
+stand. Their recommendations, the names D1 to D7, and references to "rule 2",
+"rule 5" or "the table of section 2" refer to that proposal.
 
 ## 4. Assessment of the current design
 
@@ -292,7 +258,7 @@ letter, including `D(x^3,x)` in a prototype where that result has one; a letter
 is not equal to its own MathJSON round trip.
 
 *Wrong:* a letter and the name of the same spelling stop cancelling when an
-assumption is made about that name ([D7](#d7-commit-7b0f61dd8)). This breaks
+assumption is made about that name (D7). This breaks
 rule 4.
 
 *Verdict:* **retain** `mathematical-scope.ts` and the `Evaluate` change;
@@ -489,32 +455,6 @@ A common cause is demonstrated for CE-4237, CE-4693 and the first part of
 CE-5185: the operand is analysed as text before its values are known.
 For the undecided branches a common cause is plausible: the names are resolved
 after their variables have gone. A common *fix* is not demonstrated.
-
-## 8. Plan
-
-Each step is one change that can be reverted alone. Steps 1 to 3 need D1, D3
-and D7. A changed expectation in a test is listed with its class, as in
-section 4; a snapshot is not updated to hide a difference.
-
-| Step | Change | Accept when | Abandon when |
-| --- | --- | --- | --- |
-| 0 | Record the approved rules as executable examples, outside the current suites | the table of section 2 runs and fails only where expected | |
-| 1 | Facts, declared type and compilation inputs for letters; repair of the D7 regression | the D7 programs give `0` and `-1`; `compile(D(x^3,x))` works; then, with the prototype of step 3, `tensor-calculus` passes 145 checks in about its time of today | letters need a second copy of the assumption system |
-| 2 | `factor(e, x)` by rule 2; remove its eligibility test | the `sin` and list rows are in `x`; no application check is lost | the written form is needed for more than a few operands |
-| 3 | `D`, then `integrate`, `limit`, `series`, `solve`, `EvaluateAt` and the numerical operators, synchronous and asynchronous together | rows of section 2; no wrong finite value; mixed partial is 1; `replaceAll(D(x^2,x), Rule(x,2))` is 4 | a lazy value or an interleaved evaluation reads the wrong variable and the shield cannot cover it |
-| 4 | Remove the lists and repairs of section 6 | the code removed is more than the code added in 1–3 | it is not: then revert 3 and keep 2 |
-| 5 | Trial: an undecided branch keeps its environment | the witnesses of CE-5221, 5223, 5249, 5251, 5301 **and** the two counterexamples of section 4; memory of 10⁴ stored branches measured | it needs a second form of closure, or retains whole calls |
-| 6 | D2, D5, D6 | their rows | |
-| 7 | D4, unbound names | notebook programs with a later definition reviewed by the user | the user keeps live names |
-
-For every step: the affected suites and the full application set, the
-asynchronous route, compiled against interpreted values, a MathJSON round trip,
-and a timing on a quiet machine. A change that makes ordinary code more than 3%
-slower stops the step.
-
-Before step 3, find the cause of the two unexplained checks of
-`analysis-notebook`, and check by hand the values of the class "declined before,
-computed now".
 
 ## Limits of this investigation
 

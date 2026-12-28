@@ -47,7 +47,10 @@ import {
 import { declarationOf } from '../common/type/reference.js';
 import { parseType } from '../common/type/parse.js';
 import { mapsElementsOf } from './boxed-expression/maps-elements.js';
-import { readsPossibleList } from './boxed-expression/tensor-view.js';
+import {
+  awaitsPossibleList,
+  readsPossibleList,
+} from './boxed-expression/tensor-view.js';
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
 import {
   BARE_SET_STRUCTURAL_TYPE,
@@ -2324,6 +2327,11 @@ export function isKnownFinitenessBroadcast(x: Expression): boolean {
  * place (the two exclusions {@link isBroadcastableCollection} applies), so
  * splicing them whole is their correct treatment, with a value or without.
  *
+ * An operand that reads a symbol with no value whose declared type admits a number
+ * and a list (`awaitsPossibleList()`) also holds the operation: with `x: any`,
+ * `[x + 5, x + 6]` is the value of `x + [5, 6]` only when `x` is a number. This
+ * applies to a tuple too: `x * (5, 6)` is a list of points when `x` is a list.
+ *
  * The veto requires an actual participant — with no collection to broadcast
  * over there is no splice to prevent, and an ordinary symbolic product such as
  * `2·s` must keep folding. That test runs first, so a scalar application pays
@@ -2335,7 +2343,9 @@ export function hasUnresolvedCollectionOperand(
 ): boolean {
   if (!ops.some((x, i) => isParticipant(x, i))) return false;
   return ops.some(
-    (x, i) => !isParticipant(x, i) && isUnresolvedCollectionOperand(x)
+    (x, i) =>
+      !isParticipant(x, i) &&
+      (isUnresolvedCollectionOperand(x) || awaitsPossibleList(x))
   );
 }
 
@@ -6327,6 +6337,23 @@ export function broadcastOverIndexedCollections(
 }
 
 /**
+ * The collection that the operand `x` of a broadcast stands for: the value of
+ * a local of a block whose type does not say that it holds a collection, and
+ * `x` itself otherwise.
+ *
+ * In `(v) => { let w = 2v; w + 1 }`, the type of `w` is `number`, the scalar
+ * reading of `v`, and `w` holds a list when `v` does. A `Map` over the symbol
+ * would be refused for that type, and once the block has ended nothing would
+ * say that the `Map` is a collection.
+ */
+function localCollectionValue(x: Expression): Expression {
+  if (!isSymbol(x) || x.valueDefinition?._blockLocal !== true) return x;
+  if (x.type.matches('collection<any>')) return x;
+  const value = x.value;
+  return value?.isCollection ? value : x;
+}
+
+/**
  * Build the lazy `Map` form of an element-wise broadcast of `operator` over the
  * broadcast operands of `ops` (those for which `isBroadcastOperand` is true).
  * Every broadcast operand becomes a source collection of the `Map` and a fresh,
@@ -6418,7 +6445,7 @@ export function lazyBroadcastMap(
         params.push(ce._fn('Typed', [p, typeOperand], { canonical: false }));
       }
       bodyArgs.push(p);
-      cols.push(x);
+      cols.push(localCollectionValue(x));
     } else {
       bodyArgs.push(x);
     }

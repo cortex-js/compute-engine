@@ -2,6 +2,26 @@
 
 ### Behavior Changes
 
+- **Products preserve the written order of factors that can be matrices.**
+  Untyped function parameters can receive matrices in interpreted and
+  structured Epsil programs. Cellwise derivatives keep their meaning when
+  a matrix value is assigned later.
+
+- **A new top-level declaration in a later Epsil program creates a fresh
+  binding.** Earlier callers keep their original binding. Define overloads
+  together in one program. Use assignment for live updates or rerun the
+  dependent cells.
+
+- **Bounded collections with observable effects compute their elements once
+  when evaluated.** Even a length query runs the callbacks. Each operand
+  finishes before the next one and a seeded sample draws within its frame.
+  Automatic evaluation beyond `maxCollectionSize` reports
+  `collection-size-limit`. Infinite streams remain demand driven.
+
+- **Descending comparisons preserve the order of effects.** A comparison
+  evaluates a bounded effectful operand before reading the next operand,
+  including a list literal that reads a variable the first operand changes.
+
 - **A sum or a product whose index runs over a list under a condition stays
   unevaluated until the condition is decided** (CE-5017). With `L` assigned
   `If(x > 0, [1, 2])` and `x` not assigned, `Sum(k, Element(k, L))` was
@@ -159,14 +179,17 @@
   (CE-5325, CE-5329, CE-5339, CE-5341, CE-5343, CE-5345, CE-5351, CE-5353,
   CE-5371, CE-5377).
 
-- **The product of a symbol declared `any` and a list stays as written until the
-  symbol has a value** (CE-5069), because the value can be a number or a list.
-  With `a: any` and no value, `a * [5, 6]` was `[5a,6a]` and is now `a * [5,6]`,
-  so its value is `[35,6]`, not `[[35,5],[42,6]]`, after `a = [7, 1]`. An
-  operation of this product and another list, such as `a * [5, 6] + [1, 1]` or
-  `round(a * [5, 6]) + [1, 1]`, waits for the value too. Declare the symbol as a
-  number to get `[5a,6a]`. A symbol that is not declared is still read as a
-  number.
+- **An element-wise operation on a symbol declared `any` and a list stays as
+  written until the symbol has a value** (CE-5069, CE-5375), because the value
+  can be a number or a list. With `a: any` and no value, `a * [5, 6]` was
+  `[5a,6a]` and is now `a * [5,6]`, so its value is `[35,6]`, not
+  `[[35,5],[42,6]]`, after `a = [7, 1]`. The same applies to a range and to a
+  list that a variable holds, and to the other operations: `a + [5, 6]` was
+  `[a + 5,a + 6]` and is now `a + [5,6]`, as are `[5, 6] / a`, `[5, 6]^a` and
+  `a < [5, 6]`. An operation on such an expression and another list waits for
+  the value too: `a * [5, 6] + [1, 1]`, or `If(y > 0, a * [5, 6], [5, 6]) +
+  [1, 1]`. Declare the symbol as a number to get `[5a,6a]`. A symbol that is not
+  declared is still read as a number.
 
 - **A written `evaluate(...)` that reads a name bound inside the formula of a
   calculus operator leaves the operator unevaluated.** The names are the index
@@ -188,6 +211,76 @@
   `N(factorInteger(12/35))` was a type error. The same applies to a function whose
   declared type has a `rational` parameter, such as `f: (rational) -> number`, and
   to a `broadcastable<rational>` parameter applied to a list.
+
+- **An operator over a list whose elements have a condition gives the same value
+  before and after the condition is decided** (CE-5147). With `c` not assigned,
+  `Reverse([If(1 < c, c), If(1 < c, 2)])` was `If(1 < c, Reverse([c,2]))`, which
+  is `Missing` after `c := 0`, while a new evaluation gives `[NaN,NaN]`. It is
+  now `[If(1 < c, 2),If(1 < c, c)]`, which is `[NaN,NaN]` after `c := 0`.
+  `IndexOf([If(1 < c, c), If(1 < c, 2)], 2)` is `Which(1 < c, 2, True, 0)`, and
+  `Norm` of that list is `NaN` when the condition is false. The same applies to
+  the other operators that read or reorder a list, such as `Sort`, `Take`,
+  `Unique`, `Zip` and `Dot`, and to a list where only some elements have the
+  condition: `Unique([If(1 < c, 7), 7])` was `[7,7]` after `c := 3` and is now
+  `[7]`. `Map(x => x + 1, [If(1 < c, c), If(1 < c, 2)])`, `FlatMap`, `Filter`,
+  `Scan`, `Differences` and `Reduce` were `Missing` also with `c := 0` assigned
+  first, and are now computed from the absent elements: `NaN` for a number, and
+  `Missing` for a string, which a function that expects a string refuses with an
+  error. `ArgMax`, `ArgMin`, `MaxBy` and `MinBy` then stay unevaluated, as
+  `ArgMax([NaN, NaN])` does. A `Map` whose function
+  assigns a variable was an error over such a list, and is now computed.
+
+- **`Limit` gives the value on the correct side of a jump** (CE-5386). At
+  infinity, `limit(x => floor(1 - 1/x), oo)` was 1 and is now 0, and
+  `limit(x => ceil(1 + 1/x), oo)` was 1 and is now 2. At a finite point,
+  `limit(fract(x), 1, -1)` was 0 and is now 1, and `limit(fract(x), 1)` was 0 and
+  is now unevaluated, because the two sides differ. The same applies to
+  `Truncate`, `Round`, `Mod`, `Remainder`, `Argument`, `PrimePi` and `NextPrime`.
+  The limit stays unevaluated when the side of the jump is not known, as in
+  `limit(x => floor(1 - a/x), oo)`. At a symbolic point, `limit(fract(x), a)` was
+  `Fract(a)` and is now unevaluated, as it was for `Floor`. So is the limit of a
+  sum whose terms jump at points that depend on the index:
+  `limit(sum(fract(x/k), k in 1..3), 1/2)`.
+
+- **A function that stores arithmetic on a parameter with no declared type in a
+  local variable can use the variable as a list** (CE-5323). With
+  `function c(v) { let w = v * 2; w + 1 }`, `c` of a table of more than 100 rows
+  was an `incompatible-type` error, and is now the table, as for 100 rows. With
+  `map(x => x, w)`, `filter(w, p)` or `[x + 1 for x in w]` in place of `w + 1`, the
+  call was an error or stayed unevaluated for a list of any length, and now gives
+  the list. An operator on the result of such a call gives its value too: with
+  `let w = v`, `sin(c(rows))[2]` stayed unevaluated.
+
+- **An integral in a function called with a list has a value for each element of
+  the list, also where the general formula divides by zero** (CE-5313, CE-5235).
+  With `f(n, b) = Integrate(x^n, Limits(x, 1, b))`, `f([-1, 2], 2)` was
+  `[NaN, 7/3]` and is now `[ln(2), 7/3]`. With `g(v) = integrate(cos(v*r), r)`,
+  `g([0, 1])` was `sin(r * [0,1]) / [0,1]` and is now `[r, sin(r)]`.
+
+- **The numerical value of a divergent integral with several limits is its
+  infinity, not `NaN`**, when one of the ranges is unbounded or the sign of a pole
+  depends on another variable (CE-5308). `N()` of the integral of `y` over
+  `0 < x < +oo`, `0 < y < 2` was `NaN` and is now `+oo`, as under `evaluate()`. So
+  is the integral of `y/x` over the unit square. The integral of `y·e^x`, with the
+  unbounded range of `x` as the inner one, no longer runs for minutes. An integral
+  whose divergence has no closed form is still `NaN`, and so is one whose
+  integrand changes sign on an inner range that diverges.
+
+- **The derivative of a call of a function with a `bind` parameter is the
+  derivative of the value of the call** (CE-5305). With
+  `function times(e, hold f, bind v) { e * D(f, v) }`, `times(3, k^2*x, k)` is
+  `6k * x`, and `D(times(3, k^2*x, k), x)` was 0 and is now `6k`. The same applies
+  to each function that holds some of its parameters and reads a held formula in
+  its body, with a derivative, a sum, a product or an integral. The derivative
+  stays unevaluated when the function or an argument has an effect, such as a random
+  number, and when the value of a recursive call calls the function again. When every
+  parameter is held, it stays unevaluated, as before.
+
+- **A lazy list or a derivative that calls a function with a `hold` parameter or
+  with several clauses follows the variables that the function reads** (CE-5305).
+  With `let a = 2`, `function t(e, hold f) { a * e * f }` and
+  `let L = map(y => t(y, 1), 1..3)`, `L[2]` was 4, and stayed 4 after `a = 5` when
+  it was read before. It is now 10.
 
 - **The derivative of a product with a numeric integral or limit that reads a name
   with no value is a formula, not `NaN`** (CE-5297). With `F` for
@@ -405,6 +498,13 @@
   `Pochhammer(L, 0)`, `Binomial(L, 0)` and `(2L)^0` evaluated to `1`, also after
   `L = [3, 4]`. They now stay as written until `L` has a value, and are then
   `[1,1]`. Not fixed: `simplify()` of `(t * L)^0` is still `1` (CE-5367).
+
+- **A limit, a definite integral or a series at a matrix pairs its rows with a
+  sorted list of another length** (CE-5375). With
+  `f(x, p) = limit(sort(p)*t, t, x)`,
+  `f([[1, 2, 3], [4, 5, 6]], [10, 100])` was a list of two
+  `incompatible-dimensions` errors and is now `[[10,20,30],[400,500,600]]`, as
+  with `p*t`.
 
 - **`simplify()` of a function that multiplies its parameter by a list keeps the
   product as written** (CE-5069). The parameter can receive a list or a matrix.

@@ -562,8 +562,12 @@ const OPERATORS: Record<
           return joinMul(serialize(expr.op1, 12), serialize(expr.op2, 12));
         }
       }
-      // Use a reduce over each term
-      return expr.ops.reduce((acc, x) => joinMul(acc, serialize(x, 12)), '');
+      // A nested right product may change the axes of the result.
+      return expr.ops.reduce(
+        (acc, x, i) =>
+          joinMul(acc, serialize(x, i && x.operator === 'Multiply' ? 13 : 12)),
+        ''
+      );
     },
     12,
   ],

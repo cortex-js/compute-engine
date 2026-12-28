@@ -236,8 +236,8 @@ export type OperatorInfo = {
    * This is a "has an evaluation rule" signal, **not** a guarantee that the
    * head computes. A few common heads reduce only through a `canonical`
    * rewrite to a different operator and therefore report `false` even though
-   * they do compute: `Exp` (→ `Power`), `Square` (→ `Power`), `Complex`,
-   * and `Greater` (→ `Less`). Equivalent to `kind === 'function'`.
+   * they do compute. Both `Exp` and `Square` rewrite to `Power`.
+   * Equivalent to `kind === 'function'`.
    *
    * Conversely, this is a per-operator capability, not per-call inertness:
    * a head can report `true` yet return typical applications unevaluated —
@@ -1911,11 +1911,6 @@ export interface IComputeEngine {
    * may be one: `ce.lookupDefinition(name)` gives the definition that the
    * current scope reads. The set of an engine with no macro is empty. */
   readonly macroNames: ReadonlySet<string>;
-
-  /** Once a program replaces a function, earlier calls in this engine
-   * may need to follow its binding to the new definition.
-   * @internal */
-  _hasReplacedFunction: boolean;
 
   /** The number of macro definitions declared on this engine
    * (`ce.declare(name, { macro })`, `boxed-expression/macro.ts`). Zero means

@@ -1,5 +1,4 @@
 import { programName, writtenName } from '../../common/program-names.js';
-import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import { beforeScopeWrite } from '../boxed-expression/definition-restore-point.js';
 import { noteScopeDeclaration } from '../scope-declaration-count.js';
 import { isMultiPosition, selectionWrite } from './selection-write.js';
@@ -9,11 +8,7 @@ import {
 } from '../engine-type-resolver.js';
 import { hasAsyncOnlyApplication } from '../boxed-expression/async-only-descendants.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
-import {
-  isStandInScope,
-  lookupRecord,
-  recordOfScope,
-} from '../scoped-registry.js';
+import { lookupRecord, recordOfScope } from '../scoped-registry.js';
 import { assertDeclarationName } from '../engine-declarations.js';
 import {
   beforeProgramDeclarations,
@@ -38,15 +33,17 @@ import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js'
 import {
   isBinderVariable,
   detachedDefinition,
+  keptDefinition,
+  programBindings,
   markCallableHome,
   notePrecedingDefinition,
-  noteReplacedFunction,
   noteReplacedVariable,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
 import {
   canonicalValueOperand,
   isAbsentScalarSymbol,
+  isMappedNumberApplication,
   isUntypedAtCollectionSlot,
 } from '../boxed-expression/validate.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
@@ -303,7 +300,10 @@ import {
   recordPendingValues,
   recordsPendingValues,
 } from '../boxed-expression/pending-values.js';
-import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
+import {
+  withConstantDeclaration,
+  noteProgramName,
+} from '../boxed-expression/held-constants.js';
 import {
   assignLoopIndex,
   bindIndexAuthoritatively,
@@ -5877,8 +5877,7 @@ function canonicalSequence(
     : undefined;
   // The binding that the initializer of a declaration of the program reads
   // for its own name: the binding of an earlier program that the
-  // declaration replaces, in the scope of the program or, in the static
-  // check, in the scope that the check stands for (`standInDeclared()`).
+  // declaration replaces. The static check reads it from its parent.
   const initializerOuters = program
     ? new Map<string, BoxedDefinition>()
     : undefined;
@@ -6070,6 +6069,7 @@ function canonicalSequence(
   const refused = new Map<Expression, Expression>();
   const accepted = new Set<string>();
   const acceptedFunctions = new Set<string>();
+  const hostFunctions = new Set<string>();
   const acceptedDeclarations = new Set<string>();
   const pairedSignatures = new Set<string>();
   const firstDeclarations = new Map<string, Expression>();
@@ -6310,65 +6310,6 @@ function canonicalSequence(
   // qualified name.
   // The value definitions of the variables that this program declares.
   const programVariables: object[] = [];
-  // The variables of an earlier program that this program declares again
-  // with a type known only once its `Declare` is canonicalized.
-  const rederiveAfterDeclare = new Set<string>();
-  // The variables of an earlier program that the static check of this
-  // program declares again (`standInDeclared()`).
-  const standInNames = new Set<string>();
-  // Derive again the user functions that read `names`, variables that this
-  // program declares again (`rederiveReadersOfRedeclared()`). The static
-  // check of the program declares them in a scope that stands for the scope
-  // of the run (`isStandInScope()`), and puts them in place of the earlier
-  // bindings of the parent (`standInDeclared()`): the functions there are
-  // derived again.
-  const rederiveRedeclared = (scope: Scope, names: string[]): void => {
-    if (!program) return;
-    const own: string[] = [];
-    const standIns: string[] = [];
-    for (const name of names) {
-      if (functions.has(name)) continue;
-      if (previousBindings!.has(name)) own.push(name);
-      else if (standInNames.has(name)) standIns.push(name);
-    }
-    if (own.length > 0) rederiveReadersOfRedeclared(ce, own, scope);
-    if (standIns.length > 0 && scope.parent)
-      rederiveReadersOfRedeclared(ce, standIns, scope.parent);
-  };
-  // The static check of a program declares `name` in a scope that stands
-  // for the scope of the run (`isStandInScope()`). When the parent binds
-  // `name`, the declaration `hoisted` takes the place of that binding for
-  // the rest of the check, as it does in the run: a function literal of an
-  // earlier program that reads `name` (`let g = (n) => x`) is typed with
-  // the new binding when a statement calls it. The initializer of the
-  // declaration still reads the earlier binding (`let x = x + 1`). The
-  // restore point of the check puts the earlier binding back
-  // (`beforeScopeWrite()`). An earlier constant stays: a literal that reads
-  // it keeps its value in the run.
-  const standInDeclared = (
-    scope: Scope,
-    name: string,
-    hoisted: BoxedDefinition
-  ): void => {
-    const parent = scope.parent;
-    if (!program || !parent || functions.has(name) || !isStandInScope(scope))
-      return;
-    const earlier = parent.bindings.get(name);
-    if (earlier === undefined || earlier === hoisted) return;
-    if (isValueDef(earlier) && earlier.value.isConstant) return;
-    initializerOuters!.set(name, detachedDefinition(earlier));
-    standInNames.add(name);
-    const isView = isImportView(parent, name);
-    beforeScopeWrite(ce, parent, name);
-    parent.bindings.set(name, hoisted);
-    if (!isView) noteReplacedFunction(ce, earlier, parent, name, hoisted);
-    noteScopeDeclaration(parent);
-    ce._noteStateEvent({
-      kind: 'declare',
-      callable: false,
-      shadowsCallable: isOperatorDef(earlier),
-    });
-  };
   const hoistDeclared = (scope: Scope, name: string): void => {
     if (UNBINDABLE_NAMES.has(name)) return;
     const existing = scope.bindings.get(name);
@@ -6404,13 +6345,14 @@ function canonicalSequence(
       }
       return;
     }
-    // An import view holds the binding record of the module, whose own calls
-    // read it: they must not follow a declaration of this scope.
-    const replaced =
-      program && !isImportView(scope, name) ? existing : undefined;
     if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
-      initializerOuters!.set(name, detachedDefinition(existing));
+      initializerOuters!.set(
+        name,
+        programBindings.has(existing)
+          ? keptDefinition(existing)
+          : detachedDefinition(existing)
+      );
       noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
@@ -6443,9 +6385,7 @@ function canonicalSequence(
       : declare();
     if (program && existing !== undefined && existing !== hoisted)
       notePrecedingDefinition(hoisted, existing);
-    if (replaced !== undefined && replaced !== hoisted)
-      noteReplacedFunction(ce, replaced, scope, name, hoisted);
-    standInDeclared(scope, name, hoisted);
+    if (program) programBindings.add(hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {
       hoisted.value._blockLocal = !program || !functions.has(name);
@@ -6499,27 +6439,36 @@ function canonicalSequence(
     }
   };
   if (scope) {
+    if (program)
+      for (const name of accepted) noteProgramName(ce, name);
     for (const name of hoistedNames)
       if (program || !scope.bindings.has(name)) hoistDeclared(scope, name);
-    // A variable of an earlier program declared again: a user function that
-    // reads it gets the result type of the new binding
-    // (`rederiveReadersOfRedeclared()`). A binding hoisted with no type (the
-    // initializer is not a closed literal) is typed when its `Declare` is
-    // canonicalized, and the functions are derived again then (below).
-    if (program) {
-      const typed: string[] = [];
-      for (const name of hoistedNames) {
-        const hoisted = scope.bindings.get(name);
-        if (
-          hoisted !== undefined &&
-          isValueDef(hoisted) &&
-          hoisted.value.type.isUnknown
-        )
-          rederiveAfterDeclare.add(name);
-        else typed.push(name);
+    // Give each family a fresh target before canonicalizing any caller.
+    // A paired signature already reserved its target in this program.
+    if (program)
+      for (const name of functions) {
+        if (pairedSignatures.has(name)) continue;
+        // Rebuilding a prepared Program (e.g. subs) has already installed
+        // its canonical clauses. Its calls are bound to that installation.
+        const statement = firstDeclarations.get(name);
+        if (statement && typedStatement(statement).isCanonical) continue;
+        const prior = scope.bindings.get(name);
+        if (!prior) continue;
+        if (!programBindings.has(prior)) {
+          hostFunctions.add(name);
+          continue;
+        }
+        previousBindings!.set(name, prior);
+        keptDefinition(prior);
+        beforeScopeWrite(ce, scope, name);
+        scope.bindings.delete(name);
+        noteScopeDeclaration(scope);
+        ce._noteStateEvent({
+          kind: 'declare',
+          callable: false,
+          shadowsCallable: isOperatorDef(prior),
+        });
       }
-      rederiveRedeclared(scope, typed);
-    }
     // A function statement of a block (`localFunctionName()`) makes a
     // local, as a `Declare` does: a variable whose type is the signature
     // that the statement writes (`writtenSignatureOf()`) and whose value, in
@@ -6745,6 +6694,19 @@ function canonicalSequence(
         noteFunctionHolder(statement);
         if (
           program &&
+          isFunction(statement, 'DefineFunction') &&
+          isSymbol(statement.op1)
+        ) {
+          const name = statement.op1.symbol;
+          const binding = scope?.bindings.get(name);
+          if (binding !== undefined && !hostFunctions.has(name))
+            programBindings.add(binding);
+          const prior = previousBindings!.get(name);
+          if (prior && !pairedSignatures.has(name))
+            noteProgramDeclarationPrevious(statement.op1, new Map([[name, prior]]));
+        }
+        if (
+          program &&
           (isFunction(statement, 'Declare') || isFunction(statement, 'Assign'))
         ) {
           const names = isFunction(statement.op1, 'Tuple')
@@ -6758,11 +6720,6 @@ function canonicalSequence(
             if (binding !== undefined) writes.set(name, binding);
           }
           PROGRAM_WRITES.set(statement, writes);
-          if (isFunction(statement, 'Declare') && scope !== undefined)
-            rederiveRedeclared(
-              scope,
-              names.filter((name) => rederiveAfterDeclare.delete(name))
-            );
           if (isFunction(statement, 'Declare')) {
             PROGRAM_WRITES.set(statement.op1, writes);
             noteProgramDeclarationPrevious(
@@ -8285,6 +8242,8 @@ function nonCollectionDomainError(
     if (type === 'unknown' || type === 'any' || type === 'value')
       return undefined;
     if (holdsInferredSymbol(domain)) return undefined;
+    // A local that holds `2v`, with `v` a parameter with no declared type
+    if (isMappedNumberApplication(domain)) return undefined;
     if (!provablyDisjoint(type, COLLECTION_SHAPE_TYPE)) return undefined;
   } else if (admissionOf(domain, COLLECTION_SHAPE_TYPE) !== 'refute')
     return undefined;
@@ -9516,6 +9475,10 @@ function comprehensionCount(expr: Expression): number | undefined {
       comprehensionIsFinite(expr) === true
     )
       return comprehensionCountFromElements(expr);
+    // Counting the ranges separately would run a bound once even when
+    // the walk reaches its clause zero times or several times.
+    if (clauses.some((c) => isFunction(c, 'Element') && effectfulRange(c.op2)))
+      return undefined;
   }
   if (comprehensionIsDependent(clauses))
     return comprehensionEnumeratedCount(expr);
@@ -9568,7 +9531,7 @@ function independentDomainsAreEnumerable(
     const domain = clause.ops[1];
     if (domain === undefined) return false;
     const dependent = bound.length > 0 && domain.has(bound);
-    if (!dependent && domain.isEnumerableCollection !== true) return false;
+    if (!dependent && clauseEnumerable(domain) !== true) return false;
     const idx = clause.ops[0];
     if (idx && isSymbol(idx) && idx.symbol !== 'Nothing')
       bound.push(idx.symbol);
@@ -9724,6 +9687,7 @@ function comprehensionIsFinite(expr: Expression): boolean | undefined {
           finite = true;
           valuesFinite = shape.valuesFinite;
         } else if (
+          domain.operator !== 'Range' &&
           domain.isLazyCollection &&
           domain.isFiniteCollection === true
         ) {
@@ -9863,9 +9827,10 @@ function dependentDomainShape(
  * `bound`, given that the indices of `finiteValued` hold finite real
  * numbers. `x` is built with `Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
  * `Floor`, `Ceil`, `Round`, `Min`, `Max` and `Power` with a nonnegative
- * integer exponent from such indices and from parts that read no index, are
- * transitively pure and evaluate to a finite real number. A division is not
- * accepted: `1/i` is infinite for `i = 0`.
+ * integer exponent from such indices and from parts that read no index.
+ * Those parts must evaluate purely to a finite real or have a finite real
+ * result type when evaluating them would run effects. A division of
+ * indices is not accepted: `1/i` is infinite for `i = 0`.
  */
 function isFiniteForFiniteIndices(
   x: Expression,
@@ -9873,7 +9838,7 @@ function isFiniteForFiniteIndices(
   finiteValued: ReadonlySet<string>
 ): boolean {
   if (!x.has([...bound])) {
-    if (!isTransitivelyPure(x)) return false;
+    if (!isTransitivelyPure(x)) return isSubtype(x.type.type, 'real');
     const v = x.evaluate();
     return isNumber(v) && isSubtype(v.type.type, 'real');
   }
@@ -9905,6 +9870,22 @@ function isFiniteForFiniteIndices(
   )
     return false;
   return x.ops.every((op) => isFiniteForFiniteIndices(op, bound, finiteValued));
+}
+
+function effectfulRange(x: Expression): boolean {
+  return x.operator === 'Range' && !isTransitivelyPure(x);
+}
+
+/** Range handlers read their bounds. Only the clause walk may run effects.
+ * A numeric upper bound permits iteration but may be infinite. */
+function clauseEnumerable(domain: Expression): boolean | undefined {
+  if (isFunction(domain) && effectfulRange(domain))
+    return domain.ops.every((x, i) =>
+      isSubtype(x.type.type, i === 1 ? 'number' : 'real')
+    )
+      ? true
+      : undefined;
+  return domain.isEnumerableCollection;
 }
 
 /**
@@ -9957,12 +9938,12 @@ function comprehensionIsEnumerable(expr: Expression): boolean | undefined {
     const coll = clause.ops[1];
     if (coll === undefined) return undefined;
 
-    if (bound.length > 0 && coll.has(bound)) {
+    if (bound.length > 0 && coll.has(bound) && !effectfulRange(coll)) {
       // Dependent domain: unjudgeable, but a LATER clause cannot rescue an
       // earlier `false`, so keep scanning rather than bailing out.
       unknown = true;
     } else {
-      let e = coll.isEnumerableCollection;
+      let e = clauseEnumerable(coll);
       // A domain whose operands were put in as written (the value of a
       // parameter in `0..length(state) - 1`) is read from its value, as
       // `comprehensionIsFinite()` reads it, when its evaluation runs no user

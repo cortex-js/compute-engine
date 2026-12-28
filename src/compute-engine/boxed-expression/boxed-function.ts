@@ -34,9 +34,7 @@ import {
   unitCounterOfOperands,
 } from '../binding-unit.js';
 import {
-  boundVariableNames,
   callableBindingInContext,
-  currentDefinition,
   markCallableHome,
   hasCallableHome,
   keptDefinition,
@@ -215,11 +213,10 @@ import {
   evaluatedListLiteralAsync,
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
-  evaluatedListOperand,
+  hasConstantTimeCount,
   hasLazyEffect,
   listedBroadcastCells,
   listedBroadcastOperands,
-  listedComparisonOperands,
   listedHostArguments,
   listingDepth,
   listedLiteralElements,
@@ -322,6 +319,8 @@ import {
 import {
   failedWalkErrorSince,
   incompleteWalkCount,
+  missedElementsSince,
+  withUndecidedElements,
   noteIncompleteWalk,
   currentPrefixWalkLimit,
   skippedPrefixWalkCount,
@@ -427,7 +426,11 @@ import {
   resolveOverload,
   triStateSelect,
 } from './overload.js';
-import { mayBeMatrixValued, typeMayHoldMatrix } from './matrix-operand.js';
+import {
+  keepProductGroup,
+  mayBeMatrixValued,
+  typeMayHoldMatrix,
+} from './matrix-operand.js';
 import {
   callCellsShape,
   hasCellsOfUnknownRank,
@@ -1486,14 +1489,8 @@ export class BoxedFunction
   // environment are `#private`, behind an accessor, as `engine` is
   // (`_BoxedExpression`).
   #def: BoxedDefinition | undefined | null;
-  // The definition of a function that a later program declared again is the
-  // new one (`currentDefinition()`). This getter is read many times for each
-  // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined | null {
-    const def = this.#def;
-    if (!this.engine._hasReplacedFunction || !def || this._callsFunctionValue)
-      return def;
-    return currentDefinition(this.engine, def);
+    return this.#def;
   }
 
   /** `true` for a call whose callee is a function value: in the function that
@@ -1938,7 +1935,11 @@ export class BoxedFunction
     // The counter is read after the new call was boxed: boxing it can
     // write the signature of the definition (an inference).
     const version = half._writeVersion;
-    if (!(fresh instanceof BoxedFunction) || fresh._def !== this._def)
+    // A borrowed binding has a temporary record around the same definition.
+    if (
+      !(fresh instanceof BoxedFunction) ||
+      calleeHalf(fresh._def) !== calleeHalf(this._def)
+    )
       return undefined;
     // When the check replaced an operand (`stamp.ops`), `isSame()` cannot
     // tell the two calls apart: it treats a `character` and a one-cluster
@@ -3757,6 +3758,10 @@ export class BoxedFunction
           if (
             isFunction(x, this.operator) &&
             (op.operator !== this.operator || sameOperator(op, this)) &&
+            !(
+              isFunction(op, 'Multiply') &&
+              keepProductGroup(this.ops.slice(0, i), op.ops)
+            ) &&
             !holdsSpreadArgument(op)
           )
             ys.push(...x.ops);
@@ -7415,7 +7420,9 @@ export class BoxedFunction
     if (!this.isCanonical) return false;
     const def = this.operatorDefinition;
     if (!def || def.lazy === true) return false;
-    if (!this.isLazyCollection) return false;
+    // Capturing effects produces a value, not a reusable view. Probing
+    // finiteness here can itself run a dimension expression.
+    if (!this.isLazyCollection || hasLazyEffect(this)) return false;
     let guard: StoreGuard | undefined;
     if (def.collection?.elementMemo === true) {
       // The finiteness of a view over an eager operand (`Join(src(1), [4])`)
@@ -11404,7 +11411,7 @@ export class BoxedFunction
         (exactAt !== undefined && exactAt(index)) ||
         (exactExponent && index === 1)
           ? exactParameterOperand(x, options)
-          : x.evaluate(operandOptions(options));
+          : x.evaluate(valueOperandOptions(this, options));
       const divisionSources =
         numericApproximation && isLibraryOperator(this, 'Divide')
           ? divisionOperandSources()
@@ -11528,10 +11535,10 @@ export class BoxedFunction
       // An operator that is not broadcastable threads the positions its
       // `threadsConditionals` flag selects (`Dot`, `PointX`, `At`, …: the
       // operators that read a point or a vector whole). For those positions,
-      // a `List` whose every cell is restricted by the same condition is
-      // first read as one restricted list (`regroupRestrictedCells`), except
-      // by an operator that reads only the number of cells
-      // (`readsOnlyCellCount`).
+      // a `List` whose conditional cells all have the same conditions is
+      // first read as one selection between lists
+      // (`regroupConditionalCells`), except by an operator that reads only
+      // the number of cells (`readsOnlyCellCount`).
       //
       // The cheap test of the lift is made first, so that an application with
       // no `Which`, `List` or single-branch `If` operand does not create the
@@ -11785,28 +11792,21 @@ export class BoxedFunction
         skipBroadcastForVectorOps(def, false, bops))
     )
       return { result: this._withSameBinding(bops), evaluate: true };
-    // A comparison lists an operand with an effect, as its handler does for two
-    // collections. The cells are read by position, and each such read of a
-    // `Filter` would compute the elements from the first one again. The elements
-    // of a list literal are not evaluated yet, and they are evaluated first, so
-    // that they do not read a variable that the listing changes. Another
-    // operator lists only the operands whose count is read by such a walk
-    // (`listedBroadcastOperands()`).
+    const before = incompleteWalkCount();
+    bops = listedBroadcastOperands(
+      bops,
+      isBroadcastableCollection,
+      // The asynchronous route has already evaluated the rows of this base.
+      (i) =>
+        (i === 0 && matrixPowerBase !== undefined) || !isValueRole(roles, i)
+    );
+    // A comparison cannot decide the result from a partial operand.
     if (
+      incompleteWalkCount() !== before &&
       COMPARISON_OPERATORS.has(this.operator) &&
-      this._isBoundToLibraryDefinition() &&
-      bops.some(hasLazyEffect)
-    ) {
-      const listed = listedComparisonOperands(bops.map(evaluatedListOperand));
-      if (listed.isUndecided)
-        return { result: this._withSameBinding(bops), evaluate: false };
-      bops = listed.values;
-    } else
-      bops = listedBroadcastOperands(
-        bops,
-        isBroadcastableCollection,
-        (i) => !isValueRole(roles, i)
-      );
+      this._isBoundToLibraryDefinition()
+    )
+      return { result: this, evaluate: false };
     // An integer power of a square matrix is the matrix power, not the
     // element-wise power. See `squareMatrixPower()`.
     if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
@@ -12172,6 +12172,13 @@ export class BoxedFunction
       ? positionalViewSourceError(this, def)
       : undefined;
     if (refused !== undefined) return { value: refused };
+    if (
+      !def.evaluate &&
+      def.lazy &&
+      capturesEffects(this, options) &&
+      !mayBeAbsentAsWhole(this)
+    )
+      return 'materialize';
     // A view over a symbol of a type wider than `string` that holds a
     // string (`heldWiderStringSource()`) is not materialized here: the
     // walk of the view over the symbol gives the characters as a list.
@@ -12207,6 +12214,9 @@ export class BoxedFunction
       materialization === false &&
       !def.evaluate &&
       this.isLazyCollection &&
+      // A positional probe of a range can evaluate its upper bound. Finish
+      // ordinary operands first when a bound could run user code.
+      (def.lazy || !hasLazyEffect(this)) &&
       !isDisplayPreviewOf(this, options)
     ) {
       const listedView = viewOverListedSource(this);
@@ -13384,7 +13394,7 @@ export class BoxedFunction
             (exactExponent && index === 1)
               ? await exactParameterOperandAsync(x, options)
               : (readValue(x) ??
-                (await x.evaluateAsync(operandOptions(options))));
+                (await x.evaluateAsync(valueOperandOptions(this, options))));
           if (exact !== undefined && isNumber(value))
             this.engine.withEvaluationContext(options, () => {
               if (value.isSame(exact.N()))
@@ -14080,7 +14090,7 @@ export class BoxedFunction
           );
         const preserved = evaluateStringPreservingResult(result);
         if (preserved !== result) return { result: preserved, done: true };
-        return materializes
+        return materializes || capturesEffects(result, options)
           ? { result, done: false }
           : { result: finished(result), done: true };
       });
@@ -16623,12 +16633,12 @@ function liftsConditionalOperands(
  * A broadcastable operator lifts a conditional at any position, except the
  * logic operators (`CONDITIONAL_THREADING_SKIP`). An operator that is not
  * broadcastable lifts it at the positions that its `threadsConditionals`
- * flag selects; at those positions a `List` whose every cell has the same
- * condition is first read back as that restricted list
- * (`regroupRestrictedCells`), except by an operator that reads only the
- * number of cells (`readsOnlyCellCount`). An operator that is not
- * broadcastable does not lift a `Which` with a list of conditions
- * (`threadConditional`).
+ * flag selects; at those positions a `List` whose conditional cells all have
+ * the same conditions is first read as one selection between lists
+ * (`regroupConditionalCells`), and the operator is applied to each of these
+ * lists. An operator that reads only the number of cells reads the list as it
+ * is (`readsOnlyCellCount`). An operator that is not broadcastable does not
+ * lift a `Which` with a list of conditions (`threadConditional`).
  *
  * The lift is written once for the two routes, as steps
  * (`ConditionalThreadingSteps`): it yields each application of the operator
@@ -16695,11 +16705,39 @@ function* threadConditionalOperands(
     )
   )
     return undefined;
-  const regrouped = readsOnlyCellCount(expr)
-    ? tail
-    : tail.map((x, i) =>
-        def.threadsConditionalsAt(i) ? regroupRestrictedCells(ce, x) : x
-      );
+  // The condition of a list restricted as a whole: where it is false, the
+  // result is absent, so the cells with that condition need no other case.
+  const wholeConditions = tail.flatMap((x, i) => {
+    const parts = threadsAt(i) ? restrictionParts(x) : undefined;
+    return parts === undefined ? [] : [parts.condition];
+  });
+  const countsCells = readsOnlyCellCount(expr);
+  const regroup = (xs: ReadonlyArray<Expression>) =>
+    xs.map((x, i) =>
+      def.threadsConditionalsAt(i) && !countsCells
+        ? regroupConditionalCells(ce, x, wholeConditions, def.lazy === true)
+        : x
+    );
+  let regrouped = regroup(tail);
+  let hasRegrouped = regrouped.some((x, i) => x !== tail[i]);
+  // The regrouped application evaluates the operator once for each outcome of
+  // the conditions. An effect (a draw, an assignment in a callback) must occur
+  // once, so the operator then reads the conditional cells themselves.
+  if (hasRegrouped && !ce._fn(expr.operator, tail).isPure) {
+    regrouped = [...tail];
+    hasRegrouped = false;
+  }
+  // A lazy operator holds its operands. They are evaluated before their cells
+  // are regrouped, because the evaluation of a selection between lists gives a
+  // list of selections. When the evaluation decides the conditions, the
+  // operator reads the cells as written: their type is the type that the
+  // parameter of a callback was inferred from, and the type of `NaN` is not.
+  if (hasRegrouped && def.lazy === true) {
+    const evaluated = evaluatedLazyTail(expr.operator, tail, options);
+    regrouped = regroup(evaluated);
+    hasRegrouped = regrouped.some((x, i) => x !== evaluated[i]);
+    if (!hasRegrouped) regrouped = [...tail];
+  }
   if (
     !regrouped.some(
       (x, i) => threadsAt(i) && (isRestriction(x) || isFunction(x, 'Which'))
@@ -16714,7 +16752,9 @@ function* threadConditionalOperands(
     options,
     expr,
     def.resolvedMissingBehavior === 'propagate',
-    threadsAt
+    threadsAt,
+    hasRegrouped,
+    hasRegrouped
   );
 }
 
@@ -16723,8 +16763,8 @@ function* threadConditionalOperands(
  * collection: `Length`, `IsEmpty`, and `Count` with one operand.
  *
  * The cells of `[If(c, a), If(c, b)]` are there when `c` is false, each with
- * an absent value, so the length is 2 whatever `c` is. With the condition
- * moved out of the application, the length would be absent when `c` is false.
+ * an absent value, so the length is 2 whatever `c` is, and no cell needs to
+ * be evaluated.
  *
  * An operator that gives a list (`Reverse`, `ListFrom`) is not one of these:
  * an operator that compares the cells, such as `IndexOf`, can read its
@@ -16740,44 +16780,306 @@ function readsOnlyCellCount(expr: BoxedFunction): boolean {
   );
 }
 
+/** The outcomes of a conditional value: `values[k]` is the value when
+ * `conditions[k]` is the first condition that holds, and `otherwise` is the
+ * value when none of them holds. */
+interface ConditionalOutcomes {
+  readonly conditions: ReadonlyArray<Expression>;
+  readonly values: ReadonlyArray<Expression>;
+  readonly otherwise: Expression;
+  /** Every cell is a restriction (`If(c, x)`), or a list of restrictions. */
+  readonly restricted: boolean;
+  /** The number of cells, those of a repeated list counted each time. */
+  readonly size: number;
+}
+
+/** The outcomes of a value that is not conditional. */
+function oneOutcome(x: Expression, size = 1): ConditionalOutcomes {
+  return { conditions: [], values: [], otherwise: x, restricted: false, size };
+}
+
+/** Whether `x` contains a call of a function that is not a library operator: a
+ * user function, or an operator of the host. The name of such a function counts
+ * as a call, because a library operator can apply it (`Map(t, [n - 1])`). A
+ * node that occurs more than once in `x` is visited once. */
+function callsDeclaredFunction(x: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (x: Expression): boolean => {
+    if (isSymbol(x)) {
+      const def = x.engine.lookupDefinition(x.symbol);
+      return isOperatorDef(def)
+        ? !def.operator._standardLibrary
+        : isFunction(x.value, 'Function');
+    }
+    if (!isFunction(x) || x._numericStore !== undefined || seen.has(x))
+      return false;
+    seen.add(x);
+    const def = x.operatorDefinition;
+    return (
+      def === undefined ||
+      !def._standardLibrary ||
+      x.operator === 'Apply' ||
+      x.ops.some(visit)
+    );
+  };
+  return visit(x);
+}
+
+/** The outcomes of the lists already read in one walk: a list that occurs many
+ * times (`r = [r, r]` repeated) is read once. */
+interface OutcomesMemo {
+  readonly lists: Map<Expression, ConditionalOutcomes | undefined>;
+  /** A list occurs more than once. */
+  repeated: boolean;
+}
+
+/** The largest number of cells of an operand that repeats a list, and of a
+ * lazy view that gives an outcome, for which the cells are written one by
+ * one. */
+const MAX_REGROUPED_CELLS = 10_000;
+
+/** The outcomes of the cell `x` of a list. A value that is not conditional has
+ * no condition. An `If` with an else branch is not read as conditional: its
+ * branches are held. Returns `undefined` when a condition is a list, which
+ * selects at each position. For `held`, see `regroupConditionalCells()`. */
+function cellOutcomes(
+  ce: ComputeEngine,
+  x: Expression,
+  held: boolean,
+  memo: OutcomesMemo
+): ConditionalOutcomes | undefined {
+  if (isFunction(x, 'List')) {
+    if (memo.lists.has(x)) {
+      memo.repeated = true;
+      return memo.lists.get(x);
+    }
+    const outcomes = listOutcomes(ce, x, held, memo);
+    memo.lists.set(x, outcomes);
+    return outcomes;
+  }
+  let result: ConditionalOutcomes;
+  const parts = restrictionParts(x);
+  if (parts !== undefined) {
+    // The absent cell of a held list, which `regroupConditionalCells()` made
+    if (isSymbol(parts.condition, 'False')) return oneOutcome(x);
+    result = {
+      conditions: [parts.condition],
+      values: [parts.value],
+      otherwise: held
+        ? ce._fn('If', [ce.False, parts.value])
+        : absentOutcome(ce, parts.value),
+      restricted: true,
+      size: 1,
+    };
+  } else if (isFunction(x, 'Which')) {
+    const conditions: Expression[] = [];
+    const values: Expression[] = [];
+    let otherwise: Expression = ce.Missing;
+    for (let k = 0; k + 1 < x.nops; k += 2) {
+      if (isSymbol(x.ops[k], 'True')) {
+        otherwise = x.ops[k + 1];
+        break;
+      }
+      conditions.push(x.ops[k]);
+      values.push(x.ops[k + 1]);
+    }
+    result = { conditions, values, otherwise, restricted: false, size: 1 };
+  } else return oneOutcome(x);
+  return result.conditions.some(isListCondition) ? undefined : result;
+}
+
 /**
- * `x` read back as a restricted list when it is the EVALUATED form of one, or
- * `x` itself otherwise.
+ * The outcomes of the list `x`, whose conditional cells all have the same
+ * conditions, in the same order. The conditions of one cell can be the first
+ * conditions of another one: the cell has its `otherwise` value for the
+ * remaining conditions, and a cell with no condition has one value for all.
+ * Returns `undefined` when two cells have different conditions.
+ */
+function listOutcomes(
+  ce: ComputeEngine,
+  x: Expression,
+  held: boolean,
+  memo: OutcomesMemo
+): ConditionalOutcomes | undefined {
+  // A list with a numeric store holds no conditional cell, and a read of its
+  // operands would box each number.
+  if (!isFunction(x, 'List') || x._numericStore !== undefined)
+    return oneOutcome(x, Number(x.count ?? 1));
+  // Most lists have no conditional cell: test for one before any allocation.
+  if (
+    !x.ops.some(
+      (op) =>
+        isFunction(op, 'If') ||
+        isFunction(op, 'Which') ||
+        isFunction(op, 'List')
+    )
+  )
+    return oneOutcome(x, x.nops);
+  let conditions: ReadonlyArray<Expression> = [];
+  let restricted = true;
+  let size = 0;
+  const cells: ConditionalOutcomes[] = [];
+  for (const op of x.ops) {
+    const cell = cellOutcomes(ce, op, held, memo);
+    if (cell === undefined) return undefined;
+    const common = Math.min(cell.conditions.length, conditions.length);
+    for (let k = 0; k < common; k++)
+      if (!isSameValue(cell.conditions[k], conditions[k])) return undefined;
+    if (cell.conditions.length > conditions.length)
+      conditions = cell.conditions;
+    restricted &&= cell.restricted;
+    size += cell.size;
+    cells.push(cell);
+  }
+  if (conditions.length === 0) return oneOutcome(x, size);
+  return {
+    conditions,
+    values: conditions.map((_, k) =>
+      ce._fn(
+        'List',
+        cells.map((cell) => cell.values[k] ?? cell.otherwise)
+      )
+    ),
+    otherwise: ce._fn(
+      'List',
+      cells.map((cell) => cell.otherwise)
+    ),
+    restricted,
+    size,
+  };
+}
+
+/** The value of the restriction of `value` when its condition is false: `NaN`
+ * for a number, `Missing` for a list. */
+function absentOutcome(ce: ComputeEngine, value: Expression): Expression {
+  return ce._fn('If', [ce.False, value]).evaluate();
+}
+
+/**
+ * The list `x` read as one selection between lists when its conditional cells
+ * all have the same conditions, or `x` itself otherwise.
  *
- * With its condition undecided, a list of restrictions `[If(c, a), If(c,
- * b)]` can be a value of the restricted list `If(c, [a, b])`. An operator
- * that reads the list whole — the inner product of a vector, the norm, the
- * coordinates of a list of points — gets no point or number from such a
- * cell. When every cell of the `List` is restricted by the same condition,
- * this returns `If(c, [a, b])`, so that the conditional-value lift moves the
- * condition out of the application: `Dot([1 {c}, 2 {c}], [1, 1])` is
- * `Dot([1, 2], [1, 1]) {c}`, that is `3 {c}`. A nested `List` whose cells
- * regroup to the same condition counts as a restricted cell.
+ * An operator that reads the list whole (a search, a sort, the norm of a
+ * vector) gets no answer from a cell whose condition is undecided. With
+ * `[If(c, a), If(c, b)]` read as `Which(c, [a, b], True, [NaN, NaN])`, the
+ * conditional-value lift applies the operator to each list. The list is
+ * present when `c` is false: its cells are absent, not the list. So it is
+ * not the restricted list `If(c, [a, b])`, which is `Missing` then.
+ *
+ * `wholeConditions` are the conditions of the operands that are restricted as
+ * a whole. The result is absent where one of them is false, so a list whose
+ * first condition is one of them is read as `If(c, [a, b])`.
+ *
+ * With `held`, for a lazy operator, an absent cell is `If(False, a)` and not
+ * its value: it keeps the type of `a`, which a callback over the list accepts.
  *
  * A list whose cells have different conditions (the value of an element-wise
- * restriction, `If([c₁, c₂], L)`), or where only some cells are
- * restricted, is returned unchanged: there is no single condition to move
- * out, and only the operator knows whether it maps over the cells.
+ * restriction, `If([c₁, c₂], L)`) is returned unchanged: only the operator
+ * knows whether it maps over the cells.
  */
-function regroupRestrictedCells(ce: ComputeEngine, x: Expression): Expression {
-  // A list with a numeric store holds no restricted cell, and a read of its
-  // operands would box each number.
-  if (!isFunction(x, 'List') || x.nops === 0 || x._numericStore !== undefined)
+function regroupConditionalCells(
+  ce: ComputeEngine,
+  x: Expression,
+  wholeConditions: ReadonlyArray<Expression>,
+  held: boolean
+): Expression {
+  if (!isFunction(x, 'List')) return x;
+  const memo: OutcomesMemo = { lists: new Map(), repeated: false };
+  const outcomes = listOutcomes(ce, x, held, memo);
+  if (outcomes === undefined || outcomes.conditions.length === 0) return x;
+  const { conditions, values, otherwise } = outcomes;
+  if (memo.repeated && outcomes.size > MAX_REGROUPED_CELLS) return x;
+  // The lift evaluates every arm. An arm of a `Which`, and an arm beside an
+  // unconditional cell, can hold the next call of a recursive function
+  // (`[1, If(0 < n, f(n - 1))]`), and with no value for `n` the calls do not
+  // end. So such an arm with a call stays held.
+  if (
+    !outcomes.restricted &&
+    [...values, otherwise].some(callsDeclaredFunction)
+  )
     return x;
-  let guard: Expression | undefined;
-  const bodies: Expression[] = [];
-  for (const op of x.ops) {
-    const cell = isFunction(op, 'List') ? regroupRestrictedCells(ce, op) : op;
-    const parts = restrictionParts(cell);
-    if (parts === undefined) return x;
-    // A cell restricted by a LIST of conditions is itself an element-wise
-    // restriction, not one cell of a restricted list.
-    if (isFunction(parts.condition, 'List')) return x;
-    if (guard === undefined) guard = parts.condition;
-    else if (!guard.isSame(parts.condition)) return x;
-    bodies.push(parts.value);
+  if (wholeConditions.some((c) => isSameValue(c, conditions[0])))
+    return ce._fn('If', [conditions[0], values[0]]);
+  return ce._fn('Which', [
+    ...conditions.flatMap((c, k) => [c, values[k]]),
+    ce.True,
+    otherwise,
+  ]);
+}
+
+/**
+ * The value of an operator applied to each outcome of a regrouped list, in its
+ * shortest form. The value is one of its outcomes when they are all the same:
+ * the length of a list does not depend on the conditions of its cells. When
+ * the outcomes are lists of one length, it is a list of conditional cells, as
+ * the operand was: `Reverse([If(c, a), If(c, b)])` is `[If(c, b), If(c, a)]`.
+ */
+function shortestConditional(
+  ce: ComputeEngine,
+  outcomes: Pick<ConditionalOutcomes, 'conditions' | 'values' | 'otherwise'>
+): Expression {
+  const { otherwise } = outcomes;
+  let n = outcomes.conditions.length;
+  while (n > 0 && isSameValue(outcomes.values[n - 1], otherwise)) n -= 1;
+  if (n === 0) return otherwise;
+  const conditions = outcomes.conditions.slice(0, n);
+  const values = outcomes.values.slice(0, n);
+  if (
+    isFunction(otherwise, 'List') &&
+    values.every((x) => isFunction(x, 'List') && x.nops === otherwise.nops)
+  )
+    return ce._fn(
+      'List',
+      otherwise.ops.map((cell, i) =>
+        shortestConditional(ce, {
+          conditions,
+          values: values.map((x) => (isFunction(x) ? x.ops[i] : x)),
+          otherwise: cell,
+        })
+      )
+    );
+  if (n === 1 && isSameValue(absentOutcome(ce, values[0]), otherwise))
+    return ce._fn('If', [conditions[0], values[0]]);
+  return ce._fn('Which', [
+    ...conditions.flatMap((c, k) => [c, values[k]]),
+    ce.True,
+    otherwise,
+  ]);
+}
+
+/** The steps that give the elements of the lazy views in `values` as lists,
+ * when every value is a finite indexed collection of one length, at most
+ * `MAX_REGROUPED_CELLS`. Otherwise the values are unchanged. */
+function* listedOutcomes(
+  values: ReadonlyArray<Expression>
+): MaterializationSteps<ReadonlyArray<Expression>> {
+  const n = values[0].count;
+  if (
+    n === undefined ||
+    n > MAX_REGROUPED_CELLS ||
+    !values.some((x) => x.isLazyCollection) ||
+    !values.every(
+      (x) =>
+        (isFunction(x, 'List') || x.isLazyCollection) &&
+        x.isIndexedCollection &&
+        x.isFiniteCollection === true &&
+        x.count === n &&
+        !hasAsyncOnlyApplication(x)
+    )
+  )
+    return values;
+  const lists: Expression[] = [];
+  for (const x of values) {
+    if (isFunction(x, 'List')) {
+      lists.push(x);
+      continue;
+    }
+    const cells: Expression[] = [];
+    for (const cell of x.each()) cells.push(yield cell);
+    if (cells.length !== n) return values;
+    lists.push(x.engine._fn('List', cells));
   }
-  return ce._fn('If', [guard!, ce._fn('List', bodies)]);
+  return lists;
 }
 
 /**
@@ -16837,8 +17139,7 @@ function restrictCells(
  * w)`, `Any([1, 2], w)` and `Reduce([1, 2], w)` cannot apply `w`, so they
  * evaluate to the error of `w`, as the eager `Sort([2, 1], w)` does.
  *
- * Only the parameters that {@link callbackSlots} gives are checked, and the
- * bare `function` parameters of `BARE_FUNCTION_CALLBACK_SLOTS`. The
+ * Check the slots that {@link callbackSlots} identifies. The
  * caller runs this only for a node with no scope of its own, so the symbol
  * is read in the scope where the operator applies its callback.
  */
@@ -16846,20 +17147,7 @@ function heldErrorCallback(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition
 ): Expression | undefined {
-  // The table is keyed by operator name, so it applies only to the library
-  // definition: a definition of the same name in a user scope can have other
-  // parameters.
-  const system = expr.engine.contextStack[0]?.lexicalScope.bindings.get(
-    expr.operator
-  );
-  const bare =
-    def.lazy === true &&
-    system !== undefined &&
-    'operator' in system &&
-    system.operator === def
-      ? (BARE_FUNCTION_CALLBACK_SLOTS[expr.operator] ?? [])
-      : [];
-  for (const i of [...callbackSlots(def), ...bare]) {
+  for (const i of callbackSlots(def)) {
     const op = expr.ops[i];
     if (op === undefined || !isSymbol(op) || isWildcard(op)) continue;
     // A symbol with no value definition is not canonicalized: that would
@@ -16876,24 +17164,6 @@ function heldErrorCallback(
   }
   return undefined;
 }
-
-/**
- * The callback parameters of lazy operators that are typed with the bare
- * `function` on purpose, by operator name, which `heldErrorCallback()` checks
- * in addition to the slots of `callbackSlots()`. The generator of `Tabulate`
- * has a parametric contract that a signature type cannot express, so it
- * keeps the bare `function` (`effects-call-boundary.test.ts` pins this), and
- * `callbackSlots()` does not see it. With `w` holding an error,
- * `Tabulate(w, 3)` was then a list of three copies of the error, while
- * `Map(w, [1, 2, 3])` is the error. (CE-108.2)
- *
- * `Iterate` also has a bare `function` slot, but it is not a lazy operator:
- * its operand is checked when the expression is boxed, and an error-typed
- * `w` is refused there.
- */
-const BARE_FUNCTION_CALLBACK_SLOTS: Readonly<
-  Record<string, readonly number[]>
-> = { Tabulate: [0] };
 
 /**
  * The operands `written` of the lazy operator `op`, evaluated in order, for
@@ -16956,6 +17226,10 @@ function evaluatedLazyTail(
  * conditional operand in another position is left in place, as a plain
  * operand. When it is given, a result that already carries the lifted
  * condition is not restricted a second time (`sameRestriction`).
+ * `tailIsEvaluated` says that the operands of a lazy operator are already
+ * evaluated, and `regrouped` that a `Which` of the tail is a list of
+ * conditional cells (`regroupConditionalCells`), so that the result gets its
+ * shortest form (`shortestConditional`).
  *
  * Returns `undefined` when there is nothing to thread, so the caller falls
  * through to normal evaluation — except for a `lazy` operator whose tail was
@@ -16978,9 +17252,14 @@ function* threadConditional(
   options: Partial<EvaluateOptions> | undefined,
   application: Expression,
   propagate: boolean,
-  threadsAt?: (i: number) => boolean
+  threadsAt?: (i: number) => boolean,
+  tailIsEvaluated = false,
+  regrouped = false
 ): ConditionalThreadingSteps {
-  const tail = lazy ? evaluatedLazyTail(op, rawTail, options) : rawTail;
+  const tail =
+    lazy && !tailIsEvaluated
+      ? evaluatedLazyTail(op, rawTail, options)
+      : rawTail;
   // A `Which` with a list of conditions selects at each position, so its value
   // is a list, and no condition applies to the whole value. An operator with
   // `threadsAt` reads that list whole, and stays around it: applied to each
@@ -17200,6 +17479,16 @@ function* threadConditional(
       if (resultOps.some((x, k) => k % 2 === 0 && x.isSame(cond))) continue;
       resultOps.push(cond, yield ce._fn(op, combo.value));
       if (combo.conds.length === 0) break;
+    }
+    if (regrouped) {
+      const values = yield* listedOutcomes(
+        resultOps.filter((_, k) => k % 2 === 1)
+      );
+      return shortestConditional(ce, {
+        conditions: resultOps.filter((_, k) => k % 2 === 0).slice(0, -1),
+        values: values.slice(0, -1),
+        otherwise: values[values.length - 1],
+      }).evaluate(options);
     }
     return ce._fn('Which', resultOps).evaluate(options);
   }
@@ -26652,9 +26941,9 @@ function settleAbsentableLazyOperands(
  * Whether `x`, an operand that a lazy operator holds, is a source collection
  * that is not a collection value yet: an application that has no collection
  * handlers (an element read `At(t, 1)`, an eager operator such as `Sort`, a
- * call of a user function), or a symbol whose value is such an application.
- * Such an operand has a value only when it is evaluated: before that, its
- * `isFiniteCollection` and `isEnumerableCollection` are `undefined`. A
+ * call of a user function), an eager collection whose operands still need
+ * evaluation, or a symbol whose value is such an application.
+ * Until evaluation, its finiteness or enumerability may be unknown. A
  * symbol whose value is a scalar (`n := 5` with `n` declared `unknown`) is
  * also such an operand: its value is known, and it is selected so that
  * `settleHeldEagerSources()` reports the `incompatible-type` error at
@@ -26669,7 +26958,21 @@ function settleAbsentableLazyOperands(
  */
 function isHeldEagerSource(x: Expression): boolean {
   if (isLiteralWithSequenceElement(x)) return true;
-  if (isFunction(x, 'Function') || x.isCollection) return false;
+  if (x.isCollection) {
+    // A collection handler can describe an operation before its inputs
+    // have values. In Map(f, Union(h(), S)), evaluate h before deciding
+    // whether the union can be walked. Literal cells remain data.
+    return (
+      isFunction(x) &&
+      !x.isLazyCollection &&
+      x.operatorDefinition?.lazy === false &&
+      x.operator !== 'List' &&
+      x.operator !== 'Set' &&
+      x.operator !== 'Tuple' &&
+      settlesHeldSource(x)
+    );
+  }
+  if (isFunction(x, 'Function')) return false;
   if (isFunction(x, 'If')) return isSelectedCollectionSource(x);
   if (isFunction(x)) return x.operator !== 'Which';
   if (!isSymbol(x) || x.valueDefinition?.isSelfReferential) return false;
@@ -27055,10 +27358,8 @@ type HeldEagerSource = {
  * - for an operator of `COLLECTION_SOURCE_OPERATORS` (`Map`, `Filter`,
  *   `Reduce`, `ArgMax`, `Dedup`, ...), the operands at a slot whose declared
  *   type is a collection type (`collectionSourceSlot()`);
- * - for a `Comprehension`, the collection of its first `Element` clause,
- *   when it does not mention the index of a clause (`heldClauseSource()`). The
- *   collection of a later clause can mention the index of an earlier clause,
- *   which has no value here;
+ * - for a `Comprehension`, the collection of its first `Element` clause
+ *   (`heldClauseSource()`). Later clauses run once per prefix of indices;
  * - at both places, a view over such a source
  *   (`isViewOverHeldEagerSource()`);
  * - for a lazy broadcastable operator with numeric parameters (`Numerator`,
@@ -27141,6 +27442,9 @@ function heldEagerSources(
       )
         return;
       const held =
+        ((options?.materialization ?? false) === false &&
+          x.isLazyCollection &&
+          hasLazyEffect(x)) ||
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
         isViewOverHeldEagerSource(x) ||
@@ -27183,28 +27487,14 @@ function heldEagerSources(
 }
 
 /**
- * The collection of the first `Element` clause of the `Comprehension`
- * `expr`, or `undefined` when it mentions the index of a clause. The
- * evaluation of a comprehension evaluates no other clause before its walk:
- * the collection of a later clause can mention the index of an earlier one.
+ * The first source is outside every index binding, even if it mentions
+ * an outer variable with the same name. Later sources run in the walk.
  */
 function firstClauseSource(
   expr: Expression & FunctionInterface
 ): Expression | undefined {
   const clause = expr.ops[1];
-  if (!isFunction(clause, 'Element') || clause.nops < 2) return undefined;
-  const indexes = expr.ops
-    .slice(1)
-    .flatMap((c) => (isFunction(c, 'Element') ? c.op1.symbols : []));
-  // The parameter of a callback can have the name of an index:
-  // `[x for x in filter(xs, x => x > 1)]`.
-  if (
-    indexes.length > 0 &&
-    clause.op2.has(indexes) &&
-    readsFreeName(clause.op2, indexes)
-  )
-    return undefined;
-  return clause.op2;
+  return isFunction(clause, 'Element') ? clause.ops[1] : undefined;
 }
 
 /**
@@ -27230,35 +27520,6 @@ function heldClauseSource(
         source.isLazyCollection === true &&
         settlesHeldSource(source, visited);
   return isHeldView ? source : undefined;
-}
-
-/**
- * Whether a symbol of `expr` has one of `names` and is not bound by a
- * function literal in `expr`, as `freeSymbolNames()` reports it. A node that
- * several operands share is read once (`seen`, the nodes read for the same
- * names), and the walk stops at the first such symbol.
- */
-function readsFreeName(
-  expr: Expression,
-  names: ReadonlyArray<string>,
-  seen: Set<Expression> = new Set()
-): boolean {
-  if (isSymbol(expr)) return names.includes(expr.symbol);
-  if (seen.has(expr)) return false;
-  seen.add(expr);
-  if (isDictionary(expr))
-    return expr.values.some((x) => readsFreeName(x, names, seen));
-  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
-  if (expr.operator !== 'Function')
-    return expr.ops.some((x) => readsFreeName(x, names, seen));
-  const bound = boundVariableNames(expr);
-  const free = names.filter((name) => !bound.includes(name));
-  if (free.length === 0) return false;
-  return readsFreeName(
-    expr.op1,
-    free,
-    free.length === names.length ? seen : new Set()
-  );
 }
 
 /** The outcome of `settleHeldEagerSources()`: the operands to evaluate the
@@ -27556,6 +27817,8 @@ function heldSourceOptions(
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Partial<EvaluateOptions> | undefined {
+  if (options?._explicitCollection)
+    options = { ...options, _explicitCollection: false };
   if (options?.numericApproximation !== true || !isFunction(expr))
     return operandOptions(options);
   const isReadByFunction =
@@ -28160,6 +28423,38 @@ export function operandOptions(
   return { ...options, materialization: false };
 }
 
+function valueOperandOptions(
+  parent: BoxedFunction,
+  options: Partial<EvaluateOptions> | undefined
+): Partial<EvaluateOptions> | undefined {
+  const explicit =
+    parent.operator === 'ListFrom' ||
+    parent.operator === 'SetFrom' ||
+    parent.operator === 'TupleFrom' ||
+    parent.operator === 'DictionaryFrom';
+  const operand = operandOptions(options);
+  if (explicit === (operand?._explicitCollection === true)) return operand;
+  return { ...operand, _explicitCollection: explicit };
+}
+
+/** An ordinary read establishes the value before a consumer can choose
+ * which cells to visit. Direct host iteration and previews remain explicit. */
+function capturesEffects(
+  expr: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): boolean {
+  return (
+    !options?._explicitCollection &&
+    (options?.materialization ?? false) === false &&
+    expr.isLazyCollection &&
+    expr.operator !== 'If' &&
+    expr.operator !== 'Which' &&
+    hasLazyEffect(expr) &&
+    expr.isFiniteCollection === true &&
+    expr.isEnumerableCollection === true
+  );
+}
+
 /** `operandOptions(options)` without the numeric request: the read of a
  * name whose value is a restriction (`namedOperand`). */
 function exactOperandOptions(
@@ -28440,7 +28735,11 @@ function materializeLazyResult(
   options: Partial<EvaluateOptions> | undefined,
   elementsMaterialized = false
 ): Expression {
-  if ((options?.materialization ?? false) === false) return result;
+  if (
+    (options?.materialization ?? false) === false &&
+    !capturesEffects(result, options)
+  )
+    return result;
   const failure: WalkFailure = {};
   return boundedWhenPreview(result, options, () =>
     unlessWalkFailed(
@@ -28462,7 +28761,12 @@ function materializeLazyResultAsync(
   options: Partial<EvaluateOptions> | undefined,
   elementsMaterialized = false
 ): Promise<Expression> {
-  if ((options?.materialization ?? false) === false)
+  if (
+    (options?.materialization ?? false) === false &&
+    !result.engine.withEvaluationContext(options, () =>
+      capturesEffects(result, options)
+    )
+  )
     return Promise.resolve(result);
   const failure: WalkFailure = {};
   return runMaterializationAsync(
@@ -29312,8 +29616,19 @@ class BufferedSteps {
     return buffered;
   }
 
+  // Listing keeps the elements for which a predicate decided true. A
+  // preview still needs to know about every undecided position.
+  listing = false;
+
   private measured<T>(fn: () => T): T {
     const before = incompleteWalkCount();
+    if (this.listing)
+      return withUndecidedElements(() => {
+        const result = fn();
+        if (missedElementsSince(before)) this.incomplete = true;
+        else takeBackIncompleteWalks(before);
+        return result;
+      });
     try {
       return fn();
     } finally {
@@ -31344,8 +31659,54 @@ function* materializationSteps(
   // A view whose only errors sit in the cells of a `List` or `Set` literal
   // is materialized like a valid one: each element it gives is a value,
   // the failed cell included (`Reverse([1, <error>])` is `[<error>, 1]`).
-  if (isInvalidNonCollection(expr) || options?.materialization === false)
-    return expr;
+  if (isInvalidNonCollection(expr)) return expr;
+  if ((options?.materialization ?? false) === false) {
+    // Ordinary evaluation of a bounded effectful view. A count obtained by
+    // traversal would run the callback twice. Only consult a cheap count.
+    const ce = expr.engine;
+    let remaining = ce.maxCollectionSize;
+    if (hasConstantTimeCount(expr) && (expr.count ?? 0) > remaining)
+      return ce.error('collection-size-limit');
+    const walk =
+      (route && BufferedSteps.of(expr, route)) ??
+      BufferedSteps.synchronous(expr);
+    walk.listing = true;
+    const cells: Expression[] = [];
+    // A later callback can assign a bind parameter that a previous
+    // cell still reads, just as in a list literal.
+    const endPending = recordPendingValues(ce, cells, {
+      stack: route?._contextStack ?? options?._contextStack,
+    });
+    try {
+      for (;;) {
+        const next = yield* walk.at(cells.length);
+        if (next.done) break;
+        if (--remaining < 0) return ce.error('collection-size-limit');
+        const cell = yield next.value;
+        remaining -= nestedCellCount(cell);
+        if (remaining < 0) return ce.error('collection-size-limit');
+        cells.push(cell);
+      }
+    } finally {
+      endPending?.();
+      walk.close();
+    }
+    if (walk.incomplete) return ce.error('incomplete-collection');
+    // A map over a dictionary need not produce keys or distinct values.
+    // Keep the ordered walk when there is no set or dictionary representation.
+    const rows = listedLiteralElements(
+      ce,
+      cells,
+      options?.numericApproximation === true
+    );
+    const result = materializedCells(
+      expr,
+      def,
+      rows ?? cells,
+      expr.isIndexedCollection === true
+    );
+    return result === expr ? ce._fn('List', cells) : result;
+  }
 
   // A view that reads its source by a position computed from the count of
   // the source (`Reverse`, `Most`, `RotateLeft`, `RotateRight`) cannot walk a
@@ -31696,11 +32057,30 @@ function* materializationLoop(
   // the lazy form rather than fabricate an empty or placeholder literal.
   if (xs.length === 0 && isEmpty() === false) return expr;
 
-  //
-  // Convert to a List, Set or Dictionary depending on the type of
-  // the collection.
-  //
+  return materializedCells(expr, def, xs, isIndexed);
+}
 
+function nestedCellCount(cell: Expression): number {
+  if (isDictionary(cell))
+    return cell.values.reduce(
+      (n, x) => n + nestedCellCount(x),
+      cell.values.length
+    );
+  if (
+    !isFunction(cell, 'List') &&
+    !isFunction(cell, 'Set') &&
+    !isFunction(cell, 'Tuple')
+  )
+    return 0;
+  return cell.ops.reduce((n, x) => n + nestedCellCount(x), cell.nops);
+}
+
+function materializedCells(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition,
+  xs: Expression[],
+  isIndexed: boolean
+): Expression {
   const elttype = def.collection?.elttype?.(expr);
   if (
     (elttype && isSubtype(elttype, 'tuple<string, any>')) ||

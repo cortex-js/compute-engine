@@ -39,10 +39,13 @@ test.each([
   ['tick(1)<tick(2)<tick(3)<tick(4)', 1234, true],
   ['tick(1)<tick(3)<tick(2)<tick(4)', 132, false],
   ['tick(2)<=tick(2)<=tick(3)', 223, true],
-  ['tick(4)>tick(3)>tick(2)>tick(1)', 1234, true],
-  ['tick(1)>tick(2)>tick(3)', 32, false],
-  ['tick(4)>=tick(3)>=tick(3)', 334, true],
-  ['tick(3)>2>tick(1)', 13, true],
+  ['tick(4)>tick(3)', 43, true],
+  ['tick(2)>=tick(3)', 23, false],
+  ['tick(4)>tick(3)>tick(2)>tick(1)', 4321, true],
+  ['tick(1)>tick(2)>tick(3)', 12, false],
+  ['tick(4)>=tick(3)>=tick(3)', 433, true],
+  ['tick(4)>=tick(2)>=tick(3)>=tick(1)', 423, false],
+  ['tick(3)>2>tick(1)', 31, true],
   ['tick(1)==tick(1)==tick(1)', 111, true],
   ['tick(1)==tick(2)==tick(3)', 12, false],
   ['tick(1)!=tick(2)!=tick(1)', 121, true],
@@ -51,7 +54,7 @@ test.each([
   ['tick(1)<tick(2)<=tick(3)', 1223, true],
   ['tick(3)<tick(2)<=tick(1)', 32, false],
 ] as const)(
-  'matches the interpreter trace of %s',
+  'reads %s from left to right through the first false comparison',
   (expression, trace, value) => {
     compare(tick + 'let r=' + expression + '\n[n,r]', [trace, value]);
   }

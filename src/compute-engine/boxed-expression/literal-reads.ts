@@ -6,7 +6,7 @@ import type {
 } from '../global-types.js';
 import { noteScopeDeclaration } from '../scope-declaration-count.js';
 import { _BoxedValueDefinition } from './boxed-value-definition.js';
-import { markCallableHome } from './binders.js';
+import { markCallableHome, programBindings } from './binders.js';
 import { holdsFunction, isValueDef } from './definition-guards.js';
 import {
   isConstantInDeclaration,
@@ -62,9 +62,9 @@ export function valueReadsOf(
  * again, when it is not `current`, the one that the scope holds now.
  * `recorded` is the one that the literal read when it was made.
  *
- * - A constant keeps its definition: a function keeps the value of a constant
- *   that it read when it was made.
- * - A name that was a variable or a function definition, or had no definition,
+ * - A program declaration keeps its original binding.
+ * - A constant of the host keeps its definition.
+ * - A name that was a host variable or function, or had no definition,
  *   and that a program has declared as a constant since, is read as a variable
  *   with the value of that constant. A symbol or a call bound to the constant
  *   itself would keep it, and would not follow a later declaration of the name.
@@ -80,6 +80,7 @@ function definitionToRead(
   becameFunction: boolean
 ): BoxedDefinition | undefined {
   if (recorded === current) return undefined;
+  if (recorded && programBindings.has(recorded)) return recorded;
   if (isValueDef(recorded)) {
     const earlier = recorded.value;
     if (earlier.isConstant) {

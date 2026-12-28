@@ -13,8 +13,8 @@
  *   binds whole, and the call is typed from the body; a whole read of an
  *   inferred point parameter is typed from the body.
  */
-import type { Expression } from '../../../../src/compute-engine';
-import { ComputeEngine, isString } from '../../../../src/compute-engine';
+import type { Expression } from '../../../../src/compute-engine.js';
+import { ComputeEngine, isString } from '../../../../src/compute-engine.js';
 
 const ce = new ComputeEngine();
 
@@ -248,7 +248,7 @@ describe('CE-47: A TUPLE ARGUMENT AT A SCALAR PARAMETER', () => {
       ['Power', 'x', -1],
       ['Tuple', 1, 2],
       'error',
-      'Error(ErrorCode("no-division-by-point"))',
+      'Error(ErrorCode("incompatible-type", "complex | infinity", "tuple<integer, integer>"), (1, 2))',
     ],
     [
       'x·|x|',

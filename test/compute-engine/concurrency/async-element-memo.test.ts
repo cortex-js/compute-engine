@@ -150,17 +150,16 @@ describe('THE ELEMENT MEMO OF THE ASYNCHRONOUS WALK', () => {
     release();
     await expect(aborted).rejects.toThrow();
     expect(counter.calls).toBe(1);
-    // A reader that stops at the first element.
+    // A short-circuit reader now receives all three elements. The abort
+    // left no partial sample and the next complete sample can be reused.
     counter.calls = 0;
     expect(
       await read(ce, ['Any', 'p', ['Function', ['Greater', 'x', 0], 'x']])
     ).toBe(ce.True.toString());
-    expect(counter.calls).toBe(1);
-    // The next complete walk computes every element, and is kept.
+    expect(counter.calls).toBe(3);
     const sum = await read(ce, ['Sum', 'p']);
-    expect(counter.calls).toBe(4);
     expect(await read(ce, ['Sum', 'p'])).toBe(sum);
-    expect(counter.calls).toBe(4);
+    expect(counter.calls).toBe(3);
   });
 
   test('host code with no stated purity prevents the store', async () => {
@@ -369,20 +368,17 @@ describe('THE ELEMENT MEMO OF THE ASYNCHRONOUS WALK', () => {
     );
   });
 
-  // The memo refuses the walk of a view that runs host code with no stated
-  // purity: the refusal is recorded, and the next read by position computes
-  // its one element, so a loop over the positions does not walk the view at
-  // each position.
-  test('a refused walk is not made again at each read by position', async () => {
+  test('a host callback without stated purity runs once per element per evaluation', async () => {
     const counter: Counter = { calls: 0 };
     const ce = engine(counter);
     ce.assign('v', ce.box(drawing(['List', 1, 2], 'AsyncHost') as never));
-    await read(ce, ['At', 'v', 1]);
-    expect(counter.calls).toBe(2);
-    await read(ce, ['At', 'v', 1]);
-    expect(counter.calls).toBe(3);
-    await read(ce, ['At', 'v', 2]);
-    expect(counter.calls).toBe(4);
+    for (const index of [1, 1, 2]) {
+      counter.calls = 0;
+      const x = Number(await read(ce, ['At', 'v', index]));
+      expect(x).toBeGreaterThanOrEqual(index + 5);
+      expect(x).toBeLessThan(index + 6);
+      expect(counter.calls).toBe(2);
+    }
   });
 
   // A read of the type of the parameter `u` after the `await`, to test for a
@@ -496,14 +492,12 @@ describe('THE ELEMENT MEMO OF THE ASYNCHRONOUS WALK', () => {
     expect(await read(ce, ['At', 'b', 1])).toBe(b);
   });
 
-  // A view whose count is above the cap of the memo makes no complete walk
-  // for a read by position: it computes its one element.
-  test('a read by position of a view longer than the cap makes no walk', async () => {
+  test('a positional reader respects the automatic capture limit', async () => {
     const counter: Counter = { calls: 0 };
     const ce = engine(counter);
     ce.assign('v', ce.box(drawing(['Range', 1, 100_001]) as never));
-    await read(ce, ['At', 'v', 1]);
-    expect(counter.calls).toBe(1);
+    expect(await read(ce, ['At', 'v', 1])).toContain('collection-size-limit');
+    expect(counter.calls).toBe(0);
   });
 
   test('a read by position past the end of the memo', async () => {

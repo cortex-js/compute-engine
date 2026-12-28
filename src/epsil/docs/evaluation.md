@@ -24,9 +24,10 @@ x
 No scope is pushed around the whole program: declarations persist across
 statements, and across cells in a notebook or inputs in a REPL that share one
 session. Blocks and function bodies still push their own lexical scopes (see
-[Control Flow](/epsil/control-flow/)). A later program may redeclare a
-session name and establish a new type; assignment keeps the existing
-binding's contract. See [Declarations](/epsil/declarations/).
+[Control Flow](/epsil/control-flow/)). A later declaration creates a new
+binding. Existing functions keep their bindings. To change a value that
+earlier code reads, assign to its variable under the existing contract.
+See [Declarations](/epsil/declarations/).
 
 ## Symbolic by default
 
@@ -529,10 +530,10 @@ let ys = [1, 2, 3, 4]
 // ➔ [1, 9, 3, 4]
 ```
 
-Lazy collection **operators** — `Range`, `map`, `filter`, `take`, `join` —
-are *generators*: their operands (bounds, sources, functions) are evaluated
-when the expression is, but enumeration is deferred until the collection is
-materialized (displayed, indexed, aggregated, or iterated).
+Collection operators such as `Range`, `map`, `filter`, `take` and `join`
+can defer pure computation until you display, index, aggregate or iterate
+the collection. A bounded result with observable effects computes its
+elements when evaluated. Infinite streams supply elements on demand.
 
 An **assignment** is a snapshot for them too. When the right-hand side of a
 `let` or an `=` is a lazy collection that reads a variable, its elements are
@@ -565,7 +566,8 @@ The constructor of an object type stores each field in the same way, and
 `arrayFrom` each cell: with `type T = object{f: any}`, after `let k = 3`,
 `let o = T(f: filter(1..oo, c => c > k))` and `k = 5`, `first(o.f)` is `4`.
 
-The statement stores such a collection in one of two forms. A short one is
+For a collection without effects, the statement can use either of two
+forms. A short collection that reads a variable is
 stored as the list of its elements. One with no last element
 (`filter(1..oo, p)`), or whose source has more elements than the
 [materialization cap](/epsil/reference/collections/#the-materialization-cap),
@@ -623,100 +625,34 @@ firsts
 // ➔ [4, 5, 6]
 ```
 
-A lazy collection that is not assigned (an argument, an operand) still reads
-program state **at materialization time**, like a generator in Python.
-
-A finite lazy collection **with an effect** is listed when it is assigned
-and when it is passed to a function of the program, to `print`, which
-writes its elements, or to `dedup`, which compares them. A comparison (`==`,
-`!=`, `<`, `≈` and the others) lists its operands too. `===`, which compares
-the structure, does not. A collection has an effect when its function assigns
-a variable outside itself, prints, draws a random number, or calls a function that does; here a named function counts. Its
-effects happen once, in the order of the elements, at the statement or at
-the call, and a read of the variable or of the parameter does not make them
-again:
+A bounded collection **with an effect** computes its elements once, in
+order, when evaluated. Its function may write a variable outside the call,
+print, draw a random number or call another function that does. This applies
+equally to an argument, an inline expression, a stored value and a result.
+Each invocation produces a fresh value. Reading a result again reuses it.
 
 ```epsil
 let c = 0
-function bump(x) scope { c = c + 1; c }
-let a = [bump(k) for k in 1..3]
-(sum(a), sum(a), c)
-// ➔ (6, 6, 3)
+function bump(i) scope { c += 1; c }
+let r = map(bump,1..2) + map(bump,1..2)
+(r,c)
+// ➔ ([4,6], 4)
 ```
 
-```epsil
-let c = 0
-function bump(x) scope { c = c + 1; c }
-function two(xs) { (listFrom(xs), listFrom(xs)) }
-(two(map(bump, 1..3)), c)
-// ➔ (([1, 2, 3], [1, 2, 3]), 3)
-```
+The left operand finishes first, producing `[1,2]`. The right produces
+`[3,4]`. Even `length(map(bump,1..4))` calls the function four times.
+An unchosen branch runs no callbacks. An endless source supplies elements
+on demand. Taking a finite prefix produces a bounded result.
 
-```epsil
-let c = 0
-function bump(x) scope { c = c + 1; c }
-let same = [bump(k) for k in 1..3] == [1, 2, 3]
-(same, c)
-// ➔ (true, 3)
-```
+`tabulate` evaluates its generator argument once. For example, if `acc()`
+creates a function that keeps a running sum starting at zero,
+`tabulate(acc(), 3)` gives `[1, 3, 6]`. Writing `tabulate(i => acc()(i), 3)`
+creates a fresh accumulator for each index and gives `[1, 2, 3]`.
 
-Arithmetic, and a function such as `abs` that applies to each element, lists an
-operand with an effect when only its elements give its length: a `filter`, a
-`takeWhile`, a comprehension with a condition. The elements of any other operand
-are computed in step, one of each operand at a time:
-
-```epsil
-let c = 0
-function bump(x) scope { c = c + 1; c }
-let kept = filter(1..3, k => bump(k) > 1) + 1
-(kept, c)
-// ➔ ([3, 4], 3)
-```
-
-A function that needs the length and the elements of such a list, such as `sort`,
-`unique`, `groupBy`, `last` or `norm`, reads both from one computation of the
-elements. So do `flatMap`, `permutations`, `N` and the set operators, such as
-`union`:
-
-```epsil
-let c = 0
-function bump(x) scope { c = c + 1; c }
-let kept = sort(filter(1..3, k => bump(k) > 1))
-(kept, c)
-// ➔ ([2, 3], 3)
-```
-
-An operand that reads its elements from the call of a function (`map(f, g())`,
-`1..g()`) calls that function once, before its length is read:
-
-```epsil
-let c = 0
-function next() scope { c = c + 1; c }
-let r = (1..next() + 1) + 1
-(r, c)
-// ➔ ([2, 3], 1)
-```
-
-Each element of a comprehension is a computation of its own, also when it
-is a collection that reads no index:
-
-```epsil
-let c = 0
-function bump(x) scope { c = c + 1; c }
-let t = [[bump(i) for i in 1..2] for j in 1..2]
-(t, c)
-// ➔ ([[1, 2], [3, 4]], 4)
-```
-
-A collection with an effect and no last element (`map(bump, 1..oo)`) stays
-lazy: its function runs when an element is read, at each read. An argument
-that can have more elements than the
-[materialization cap](/epsil/reference/collections/#the-materialization-cap)
-stays lazy too, so `print(map(bump, 1..1000000))` writes the call and does
-not run `bump`. For a `filter` or a `takeWhile`, the length of its source
-counts. A comparison can read the elements of such a collection more than once:
-to compare them, write `listFrom(map(bump, 1..20000)) == ys`. A collection with
-no effect stays lazy, whatever its length.
+Automatic evaluation of an effectful collection is subject to the
+[materialization cap](/epsil/reference/collections/#the-materialization-cap).
+If the result exceeds it, evaluation reports `collection-size-limit`.
+Use explicit iteration or `listFrom` for larger workloads.
 
 The **value of a program**, that is the value of its last statement, is a
 snapshot too. When the last statement gives a finite lazy collection, the
@@ -732,19 +668,8 @@ The elements are computed once, when the program runs. A range (`1..4`)
 stays a range, and a collection with no last element (`map(f, 1..oo)`) or
 with more elements than the
 [materialization cap](/epsil/reference/collections/#the-materialization-cap)
-stays lazy. A lazy collection that a statement other than the last one
-gives is not listed: nothing reads its value.
-
-```mermaid
-flowchart TD
-  rhs["let xs = … or xs = …"] --> lit{"right-hand side<br/>is a literal?"}
-  lit -- yes --> snap["stored as its elements: a snapshot"]
-  lit -- "no: a lazy collection" --> reads{"reads a variable, as written?<br/>(an inline function counts;<br/>a named function is not inspected)<br/>or has an effect?"}
-  reads -- "no, as map(f, 1..1000000)" --> lazy["stays lazy: enumerated when materialized"]
-  reads -- yes --> fin{"short?<br/>(a last element, and a source<br/>within the materialization cap)"}
-  fin -- "no, as filter(1..oo, c => c > k)" --> bound["stays lazy, with the values<br/>of its variables at this statement"]
-  fin -- yes --> snap2["stored as the list of its elements,<br/>computed with the values at this statement"]
-```
+stays lazy when pure. Earlier statements still compute bounded effectful
+values.
 
 The test "reads a variable" looks at the expression as written, and does not
 look inside a named user function. An inline function that reads a variable
@@ -1138,6 +1063,13 @@ there are more. This includes ranges and lists inside other values.
 from it with `listFrom` print alike. The limit applies to display only.
 For example, a callback that updates a counter for all 110 elements still
 runs 110 times. To use the whole list, return it as the program's value.
+
+If a collection has effects and the engine cannot establish that it
+ends, `print` shows the expression without running those effects. For
+example, an inner comprehension range with an upper bound returned by
+a function of result type `number` could run to infinity. Use a finite
+`take` to request elements, or declare a `real` result if the bound is
+always finite. Each visit to the inner range computes its bound once.
 
 `input` reads one line of text and evaluates to it as a string, without the
 trailing newline. An optional operand is a prompt, displayed before

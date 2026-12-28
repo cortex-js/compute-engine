@@ -97,7 +97,7 @@ export function lowerMachineProgram(
   const runtime = machineRuntime(math, distinguishCharacters, tolerance);
   const selection = inspect ? machineSelection() : undefined;
   const { reference, helper, required, tensorOps, link, scalarSites } =
-    serviceSelection(plan.calls, sites.products, selection);
+    serviceSelection(plan.calls, selection);
   const globals: Scope = new Map();
   let next = 0;
   const sequences = new Set<string>();
@@ -703,7 +703,7 @@ export function lowerMachineProgram(
     own.forEach((x, i) => computed.set(x, names[i]));
     const code = call();
     for (const x of own) computed.delete(x);
-    if (sites.evaluation.get(node) === 'reverse') {
+    if (sites.reversedArithmetic.has(node)) {
       names.reverse();
       values.reverse();
     }
@@ -1528,7 +1528,6 @@ export function lowerMachineProgram(
       const chain = sites.chains.get(node);
       if (chain) {
         const compare = reference(node);
-        const terms = chain.reverse ? [...args].reverse() : args;
         const result = fresh();
         let left = fresh();
         // A comparison of order throws for an error.
@@ -1536,14 +1535,13 @@ export function lowerMachineProgram(
           ['Equal', 'NotEqual'].includes(head) && canBeError(term)
             ? guard(name, 'return ')
             : '';
-        let code = '(()=>{const ' + left + '=' + read(terms[0]) + ';';
-        code += test(terms[0], left);
-        for (let i = 1; i < terms.length; i++) {
+        let code = '(()=>{const ' + left + '=' + read(args[0]) + ';';
+        code += test(args[0], left);
+        for (let i = 1; i < args.length; i++) {
           const right = fresh();
-          code += 'const ' + right + '=' + read(terms[i]) + ';';
-          code += test(terms[i], right);
-          const pair = chain.reverse ? right + ',' + left : left + ',' + right;
-          const link = compare + '(' + pair + ')';
+          code += 'const ' + right + '=' + read(args[i]) + ';';
+          code += test(args[i], right);
+          const link = compare + '(' + left + ',' + right + ')';
           if (i === 1) code += 'let ' + result + '=' + link + ';';
           else if (chain.broadcast) {
             // After a false scalar link only the shape of a held
@@ -1553,7 +1551,7 @@ export function lowerMachineProgram(
               : link;
             code += result + '=R.chainAnd(' + result + ',' + next + ');';
           } else code += result + '=' + link + ';';
-          if (!chain.eager && i + 1 < terms.length)
+          if (!chain.eager && i + 1 < args.length)
             code += 'if(' + result + '===false)return false;';
           left = right;
         }
@@ -1565,7 +1563,6 @@ export function lowerMachineProgram(
     if (
       relation &&
       sites.scalar.has(node) &&
-      sites.evaluation.get(node) !== 'reverse' &&
       // The native operators give a number or a boolean for an error.
       !args.some((x) => !computed.has(x) && canBeError(x))
     ) {
@@ -1586,9 +1583,9 @@ export function lowerMachineProgram(
     const nested = nestedOperands(node, env);
     if (nested) return nested;
     const callee = resolve(node, head, env);
-    if (sites.evaluation.get(node) === 'reverse') {
-      // Evaluate right first but preserve argument positions for subtraction
-      // and ordered comparisons. Each operand is evaluated exactly once.
+    if (sites.reversedArithmetic.has(node)) {
+      // Canonical arithmetic can reorder two terms. Preserve argument
+      // positions even when the written operator is subtraction.
       return (
         '((r,l)=>' +
         callee + '(l,r)' +
@@ -1744,7 +1741,7 @@ export function lowerMachineProgram(
       );
       const code: string[] = [];
       const order = args.map((_, i) => i);
-      if (sites.evaluation.get(n) === 'reverse') order.reverse();
+      if (sites.reversedArithmetic.has(n)) order.reverse();
       for (const i of order) code[i] = visit(args[i], signs[i]);
       return resolve(n, operator(n), env) + '(' + code.join(',') + ')';
     }
@@ -2253,16 +2250,28 @@ export function lowerMachineProgram(
   // Preparing the matrix kernels takes about half as long as compiling a short
   // program. Most parameters receive numbers, so wait for the first matrix.
   let matrixProduct = kernels.MatrixMultiply;
+  let matrixPower = kernels.MatrixPower;
   if (required.size)
     Object.assign(
       math,
-      machineMath(engine(), kernels.MatrixMultiply, required, (a, b) => {
-        matrixProduct ??= machineTensors(
-          engine,
-          new Set(['MatrixMultiply'])
-        ).MatrixMultiply;
-        return matrixProduct(a, b);
-      })
+      machineMath(
+        engine(),
+        (a, b) => {
+          matrixProduct ??= machineTensors(
+            engine,
+            new Set(['MatrixMultiply'])
+          ).MatrixMultiply;
+          return matrixProduct(a, b);
+        },
+        required,
+        (a, b) => {
+          matrixPower ??= machineTensors(
+            engine,
+            new Set(['MatrixPower'])
+          ).MatrixPower;
+          return matrixPower!(a, b);
+        }
+      )
     );
   const ops = link(math, runtime, kernels);
   const nativeLogic = machineLogic(undefined, runtime.condition);

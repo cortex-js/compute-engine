@@ -27,7 +27,6 @@ import {
   holdsEnclosureInputOrResult,
 } from './interval-fallback.js';
 import { compilationScope, inCallerScope } from './compile-scope.js';
-import { withCurrentCallees } from './replaced-callees.js';
 import { withAdmittedValueWrites } from '../boxed-expression/prepared-import-binding.js';
 import { assertCompilationOptionsContract } from '../engine-extension-contracts.js';
 import {
@@ -278,16 +277,9 @@ export function compile<
   // A user function named `Program` is a user call.
   if (isFunction(expr, 'Program') && isLibraryLowering(expr))
     expr = markProgramBlock(ce._fn('Block', expr.ops));
-  // A call bound to a variable that a later program declared again is
-  // compiled with the function that the interpreter calls now.
-  const result = withCurrentCallees(expr, () =>
-    options?.references === true
-      ? compileWithReferences<T, R>(expr, options)
-      : compileExpression<T, R>(expr, options)
-  );
-  return isCompileDeclineError(result)
-    ? declinedResult<T, R>(expr, { ...options, references: undefined }, result)
-    : result;
+  return options?.references === true
+    ? compileWithReferences<T, R>(expr, options)
+    : compileExpression<T, R>(expr, options);
 }
 
 /**

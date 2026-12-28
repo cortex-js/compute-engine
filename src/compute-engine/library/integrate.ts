@@ -33,7 +33,6 @@ import {
 import {
   isFunction,
   isNumber,
-  isString,
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
@@ -75,6 +74,7 @@ import {
   canonicalFunctionLiteralArguments,
   renameBinderCapturingValues,
 } from '../function-utils.js';
+import { tailReachesInfinity } from '../numerics/divergent-tail.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
 import { rationalize } from '../numerics/rationals.js';
 import { throwIfCallerCancellation } from '../../common/interruptible.js';
@@ -165,10 +165,13 @@ import { freshSymbolName } from '../symbolic/solver-utils.js';
 import { canonicalLimitsSequence } from './utils.js';
 import {
   asWrittenList,
+  holdsRows,
+  isDimensionError,
   isLongList,
   listElements,
-  mapsOperand,
   listLengthError,
+  mappedListLength,
+  mapsOperand,
   readsParameterList,
   splitLongLists,
   withParameterLists,
@@ -208,6 +211,7 @@ import {
 } from './calculus-formulas.js';
 import {
   numericIntegrandParts,
+  exactDivergenceOverLimits,
   exactDivergenceValue,
   withLogSpaceFallback,
   poleVerdictValue,
@@ -486,15 +490,6 @@ function holdsFreeSymbol(
     return s;
   });
   return found;
-}
-
-/** Whether `value` is the error for lists of different lengths. */
-function isDimensionError(value: Expression): boolean {
-  return (
-    isFunction(value, 'Error') &&
-    isString(value.op1) &&
-    value.op1.string === 'incompatible-dimensions'
-  );
 }
 
 /** The bounds of each of the `limits`, whose values are computed
@@ -1153,6 +1148,18 @@ function lacksValueAtConstants(
   value: Expression,
   variables: ReadonlySet<string>
 ): boolean {
+  return partsOfClosedForm(ce, value).some((part) => {
+    const written = withConstantValues(ce, part, variables);
+    if (written === part || !isTransitivelyPure(part)) return false;
+    // `arctan(1/c)` at zero is an error as soon as it is written.
+    if (part.isValid && !written.isValid) return true;
+    return lacksFiniteValue(written);
+  });
+}
+
+/** The parts of `value`, an integral, that must each have a finite value: the
+ * formula and the integrand of each integral with no closed form in it. */
+function partsOfClosedForm(ce: ComputeEngine, value: Expression): Expression[] {
   // The evaluation of an integral with no closed form would integrate again:
   // a number stands for it. Its integrand is checked on its own, since it can
   // be the closed form of an inner integral.
@@ -1160,8 +1167,8 @@ function lacksValueAtConstants(
   if (value.has('Integrate'))
     for (const e of value.getSubexpressions('Integrate'))
       if (isFunction(e)) parts.push(liftIntegrand(e.op1));
-  return parts.some((e) => {
-    const part = !e.has('Integrate')
+  return parts.map((e) =>
+    !e.has('Integrate')
       ? e
       : rewriteWithBinders(
           e,
@@ -1170,14 +1177,101 @@ function lacksValueAtConstants(
           false,
           undefined,
           (app) => (app.operator === 'Integrate' ? ce.Pi : undefined)
+        )
+  );
+}
+
+/** True when the exact or the approximate value of `e` has a part with no finite
+ * value (`hasPartWithoutValue()`). */
+function lacksFiniteValue(e: Expression): boolean {
+  const exact = e.evaluate();
+  return hasPartWithoutValue(exact) || hasPartWithoutValue(exact.N());
+}
+
+/** The operands `ops` of an integral with each call of a user function in the
+ * integrand replaced by the body of the function, or `undefined` when there is
+ * no such call. A list that a call receives is not known to be read element by
+ * element, but a list in the body is: `x^n` for `h(x, n)`. */
+function withCallsInlined(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> | undefined {
+  const formula = liftIntegrand(ops[0]);
+  const inlined = inlineLambdaApplications(formula);
+  if (inlined === formula || inlined.isSame(formula)) return undefined;
+  const integral = ce.function('Integrate', [inlined, ...ops.slice(1)]);
+  return isFunction(integral, 'Integrate') ? integral.ops : undefined;
+}
+
+/**
+ * `whole`, the closed form `value` of the integral of `ops` with the lists of
+ * the parameters of the running call in it, or a list with one integral for each
+ * element of these lists, when the closed form has no finite value for one of
+ * them. With `f(n) = ∫₁² xⁿ dx`, the closed form `(2^(n + 1) − 1)/(n + 1)` has no
+ * value for the element −1 of `f([-1, 2])`, whose integral is `ln(2)`.
+ *
+ * `integrate` gives the integral for one element. An element of a definite
+ * integral with a value keeps it, and is not integrated again. The value of an
+ * antiderivative is only used for the test, since it can hold the value of the
+ * integration variable. Each entry of a tuple or of a list that the integrand
+ * writes is an integral of its own.
+ */
+function withValueAtElements(
+  ce: ComputeEngine,
+  value: Expression,
+  whole: Expression,
+  ops: ReadonlyArray<Expression>,
+  integrate: (ops: ReadonlyArray<Expression>) => Expression | undefined,
+  options: Parameters<typeof withParameterLists>[3]
+): Expression {
+  const limits = ops.slice(1);
+  const integrand = withCallsInlined(ce, ops)?.[0] ?? ops[0];
+  const formula = liftIntegrand(integrand);
+  if (isFunction(formula, 'Tuple') || isFunction(formula, 'List')) {
+    if (!isFunction(whole, formula.operator) || whole.nops !== formula.nops)
+      return whole;
+    const entries = whole.ops.map((x, i) => {
+      const entry = componentIntegral(ce, formula.ops[i], limits);
+      return isFunction(entry)
+        ? withValueAtElements(ce, x, x, entry.ops, integrate, options)
+        : x;
+    });
+    return entries.every((x, i) => x === whole.ops[i])
+      ? whole
+      : ce.function(formula.operator, entries);
+  }
+  if (!readsParameterList(ce, formula)) return whole;
+  const count = mappedListLength(ce, formula);
+  if (!count) return whole;
+  const general =
+    isFunction(whole, 'List') && whole.nops === count
+      ? whole
+      : withParameterLists(ce, value, count, options);
+  if (!isFunction(general, 'List')) return whole;
+  const lacksValue = general.ops.map(
+    (e) =>
+      isTransitivelyPure(e) && partsOfClosedForm(ce, e).some(lacksFiniteValue)
+  );
+  if (!lacksValue.includes(true)) return whole;
+  const isDefinite = limits.every(
+    (l) => isFunction(l, 'Limits') && sym(l.op2) !== 'Nothing'
+  );
+  let index = 0;
+  return (
+    withParameterLists(ce, integrand, count, {
+      scope: options.scope,
+      each: true,
+      compute: (e) => {
+        const i = index++;
+        const known = general.ops[i];
+        if (isDefinite && !lacksValue[i] && !known.has('Integrate'))
+          return known;
+        return (
+          integrate([e, ...limits]) ?? ce.function('Integrate', [e, ...limits])
         );
-    const written = withConstantValues(ce, part, variables);
-    if (written === part || !isTransitivelyPure(part)) return false;
-    // `arctan(1/c)` at zero is an error as soon as it is written.
-    if (part.isValid && !written.isValid) return true;
-    const exact = written.evaluate();
-    return hasPartWithoutValue(exact) || hasPartWithoutValue(exact.N());
-  });
+      },
+    }) ?? whole
+  );
 }
 
 /**
@@ -1482,7 +1576,6 @@ function symbolicIntegral(
     }
   }
   const compute = () => run([body, ...prepared], names);
-  if (!readsLists) return compute();
   const options = {
     numericApproximation: numeric,
     scope: expression?.localScope,
@@ -1490,22 +1583,54 @@ function symbolicIntegral(
   const total = count;
   if (total === undefined) {
     const value = compute();
-    return (
-      value && (withParameterLists(ce, value, undefined, options) ?? value)
+    if (value === undefined) return undefined;
+    // The end of the call puts the lists in an antiderivative.
+    const whole = readsLists
+      ? (withParameterLists(ce, value, undefined, options) ?? value)
+      : value;
+    // With no list in the running call, the integrand is not built again: that
+    // reads the value of a constant, which can call a function of the host.
+    const holdsList = [...names].some((name) => {
+      const def = ce.lookupDefinition(name);
+      return (
+        isValueDef(def) &&
+        readsActivationHalf(def.value) &&
+        listElements(def.value.value) !== undefined
+      );
+    });
+    if (!holdsList) return whole;
+    return withValueAtElements(
+      ce,
+      value,
+      whole,
+      [body, ...prepared],
+      (element) => run(element, names),
+      options
     );
   }
-  const paired = integralsOverPairedLists(
-    ce,
-    body,
-    prepared,
-    expression,
-    false
-  );
+  const pair = ([integrand, ...limits]: ReadonlyArray<Expression>) =>
+    integralsOverPairedLists(ce, integrand, limits, expression, false);
+  const paired = pair([body, ...prepared]);
   if (paired !== undefined) return paired;
+  const inlined = withCallsInlined(ce, [body, ...prepared]);
+  const pairedInBody = inlined && pair(inlined);
+  if (pairedInBody !== undefined) return pairedInBody;
   // An operator reads a whole list (`Sort(p)`): the lists are put in the closed
   // form.
   const value = compute();
-  return value && (withParameterLists(ce, value, total, options) ?? value);
+  const rowsOfPoints = prepared.some(
+    (l) => isFunction(l, 'Limits') && l.ops.slice(1).some(isMatrixBound)
+  );
+  return (
+    value &&
+    (withParameterLists(ce, value, total, { ...options, rowsOfPoints }) ??
+      value)
+  );
+}
+
+/** True when the bound `b`, with a list written out, is a list with a row. */
+function isMatrixBound(b: Expression): boolean {
+  return isFunction(b, 'List') && holdsRows(b.ops);
 }
 
 /** One integral of `integrand` for each element of the list bounds of `limits`,
@@ -1537,6 +1662,7 @@ function integralsOverPairedLists(
     withParameterLists(ce, ce.function('List', integrals), count, {
       scope: expression?.localScope,
       each: true,
+      rowsOfPoints: bounds.some((limit) => limit?.some(isMatrixBound)),
       compute: (e) => e.evaluate({ numericApproximation }),
     })
   );
@@ -4524,6 +4650,56 @@ function nIntegrateMultiple(
   // Whether a level did not converge and kept its quadrature result or fell
   // back to Monte Carlo (see `integrateDim`).
   let unconverged = false;
+  // Whether the integrand had an infinite value, and whether the quadrature of
+  // a level over an infinite range was then not a number (see `integrateDim`).
+  let infiniteSample = false;
+  let overflow = false;
+  // The value of the exact route for a divergence or an overflow with no sign,
+  // on an infinite range (`∫₀^∞ ∫₀² y dy dx`) or at a pole whose sign depends
+  // on another variable (`∫₀¹ ∫₀¹ y/x dy dx`), as for one limit
+  // (`quadratureOverLimit`). `undefined` when it gives none. It gets the values
+  // of the assigned symbols, since it keeps their names (`+∞·b`). A bound is
+  // passed as written, since a rounded bound can hide that an inner integral is
+  // 0 (`∫₀^√2 (3y² − 2) dy`), except when it must not be evaluated again
+  // (`Random()`) or has the name of a variable (see `mkBound`). The sign of the
+  // inner integrals on the tail (`divergentTailSign`) is not used: an inner
+  // integral that is 0 (`∫₀² x·(y − 1) dy`) is a rounding error that grows with
+  // `x`.
+  let exactValue: Expression | undefined | null = null;
+  // The common sign of the inner levels that diverge, `undefined` when none
+  // does. It is `0` when two of them have different signs, or when one is not
+  // known because the integrand of the level changes sign. The integral can
+  // then have no value, while the exact route gives an infinity:
+  // `∫₀² ∫₀^∞ (y − ½) dx dy` is `−∞` for `y < ½` and `+∞` for `y > ½`.
+  let innerSign: 1 | -1 | 0 | undefined;
+  // The direction of the ranges from the second level to each level. A range
+  // whose bound reads an outer variable can change direction with it.
+  const directions: number[] = [];
+  const exactDivergence = (): Expression | undefined => {
+    if (innerSign === 0) return undefined;
+    if (exactValue === null)
+      exactValue = integrand.sawImaginary()
+        ? undefined
+        : exactDivergenceOverLimits(
+            ce,
+            isFunction(fnExpr, 'Function')
+              ? ce.function('Function', [body, ...fnExpr.ops.slice(1)])
+              : body,
+            limits.map((l, d) => {
+              if (!isFunction(l)) return l;
+              const [lower, upper] = [l.op2, l.op3].map((b, i) => {
+                const value = evaluatedBounds?.[d]?.[i];
+                return value !== undefined &&
+                  isNumber(value) &&
+                  (b.has(vars) || !isTransitivelyPure(b))
+                  ? value
+                  : b;
+              });
+              return ce.function('Limits', [ce.symbol(vars[d]), lower, upper]);
+            })
+          );
+    return exactValue;
+  };
   // When the grid scan found a pole (`dependentPoles`), the first pass ends
   // in `NaN` as soon as a level diverges or does not converge, unless the
   // check for a pole at a bound gives a value (see the end of this
@@ -4556,11 +4732,22 @@ function nIntegrateMultiple(
     let innerAbsSum = 0;
     let innerPositive = false;
     let innerNegative = false;
+    // Whether the integrand had an infinite value at the innermost level.
+    let infiniteHere = false;
     const g = (t: number): number => {
       argv[slots[dim]] = t;
       outerVals[dim] = t;
-      if (dim === last)
-        return sampling > 0 ? integrand.uncached(jsf)(...argv) : jsf(...argv);
+      if (dim === last) {
+        const v =
+          sampling > 0 ? integrand.uncached(jsf)(...argv) : jsf(...argv);
+        if (v === Infinity || v === -Infinity) {
+          infiniteSample = true;
+          infiniteHere = true;
+        }
+        if (v > 0) innerPositive = true;
+        if (v < 0) innerNegative = true;
+        return v;
+      }
       const r = integrateDim(dim + 1);
       if (Number.isFinite(r.error) && Number.isFinite(r.estimate)) {
         innerErrSum += r.error;
@@ -4597,6 +4784,15 @@ function nIntegrateMultiple(
     // one it is vacuous (∞ · any inner bound), and would report ±∞ on an
     // otherwise good answer, so such a level propagates nothing extra.
     const span = Math.abs(upper - lower);
+    directions[dim] =
+      dim === 0 ? 1 : directions[dim - 1] * Math.sign(upper - lower);
+    const innerDiverges = () => {
+      if (dim === 0) return;
+      let sign: 1 | -1 | 0 = 0;
+      if (innerPositive !== innerNegative)
+        sign = innerPositive === directions[dim] > 0 ? 1 : -1;
+      innerSign = innerSign === undefined || innerSign === sign ? sign : 0;
+    };
     const inflate = (r: {
       estimate: number;
       error: number;
@@ -4652,9 +4848,30 @@ function nIntegrateMultiple(
     if (gk.divergent) {
       if (gk.oscillates !== true) {
         divergent = true;
+        innerDiverges();
         levelFailed();
       }
       return { estimate: NaN, error: NaN };
+    }
+    // The integrand overflows on an infinite range, as `y·eˣ` does on `x > 0`.
+    // When the innermost integrand is infinite on the tail, a finite
+    // Monte-Carlo mean would be random (see `integrateRealPart`), and it would
+    // be computed again at each outer node. The outermost level asks the exact
+    // route before it samples the inner integrals, for the same reason.
+    if (
+      (dim === last ? infiniteHere : infiniteSample) &&
+      !Number.isFinite(gk.estimate) &&
+      !Number.isFinite(span)
+    ) {
+      overflow = true;
+      innerDiverges();
+      if (
+        (dim === last && tailReachesInfinity(g, lower, upper)) ||
+        (dim === 0 && firstPass && exactDivergence() !== undefined)
+      ) {
+        levelFailed();
+        return { estimate: NaN, error: NaN };
+      }
     }
     // The integrand of this level is `NaN` on a set that is not some isolated
     // points: the level has no value, and sampling it would also give `NaN`
@@ -4710,7 +4927,12 @@ function nIntegrateMultiple(
   // A level did not converge or diverged, and one point of the grid of
   // `dependentPoleScan` has a proven pole: the integral may diverge, and the
   // quadrature result is not a value for it.
-  if ((divergent || unconverged) && dependentPoles !== undefined) return ce.NaN;
+  if ((divergent || overflow || unconverged) && dependentPoles !== undefined)
+    return ce.NaN;
+  if ((divergent || overflow) && Number.isNaN(r.estimate)) {
+    const exact = exactDivergence();
+    if (exact !== undefined) return exact;
+  }
   if (Number.isNaN(r.estimate) && !integrand.sawNumeric())
     return integrand.sawOnlyUndefinedValues() ? ce.NaN : undefined;
   if (!integrand.sawImaginary()) return measurementFromParts(ce, r);

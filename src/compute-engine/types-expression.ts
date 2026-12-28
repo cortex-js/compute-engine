@@ -2825,13 +2825,10 @@ export interface Expression {
    * the interior/exterior classification.
    *
    * Notes:
-   * - CE canonical form normalizes `GreaterEqual(a, b)` to `LessEqual(b, a)`
-   *   (and similarly `Greater` to `Less`). Callers using `toSignedFunction()`
-   *   on canonicalized parsed expressions will see `LessEqual`/`Less` rather
-   *   than `GreaterEqual`/`Greater`. The signed-function semantics are
-   *   preserved through the normalization. The `GreaterEqual`/`Greater`
-   *   branches handle non-canonical expressions constructed via
-   *   `ce.expr(['GreaterEqual', ...])`.
+   * - Canonicalization reverses a pure `GreaterEqual(a, b)` to
+   *   `LessEqual(b, a)` and similarly for `Greater`. A comparison with
+   *   possible effects keeps its direction. Both spellings give the
+   *   same signed function.
    * - For chained relations with more than two operands (e.g.
    *   `Less(a, b, c)` from `a < b < c`), only the first pair is used.
    *   The result is the signed function for the first sub-relation only;
@@ -3220,7 +3217,7 @@ export interface Expression {
    * `3 ln(x−1)`, which differ at `x = 1/2`, are `undefined`. Another domain
    * (`x ≠ 0`, `x > −1`, `x > y`) is not used. A `true` needs agreement at
    * 20 or more points of the domain, and the random points are in
-   * [0, 1000]: a domain that holds few of them (`real<0..2>`, `0 < x < 1`,
+   * `[0, 1000]`. A domain that holds few of them (`real<0..2>`, `0 < x < 1`,
    * `x > 2000`) gives `undefined`.
    *
    * This is the API counterpart of the `IdenticallyEqual` operator (`\equiv`
