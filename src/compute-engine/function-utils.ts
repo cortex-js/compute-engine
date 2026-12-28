@@ -16560,6 +16560,8 @@ function makeLambda(
     for (let i = 0; i < params.length; i++) {
       const name = functionLiteralParameterName(params[i]);
       const arg = args[i];
+      // The rest parameter takes every argument that is left.
+      const end = i === restIndex ? args.length : Math.min(i + 1, args.length);
       const held = holdsArgumentAt(options, i, restIndex);
       if (name !== undefined && bound.has(name)) {
         // No argument at a bound position (partial application) leaves the
@@ -16582,23 +16584,25 @@ function makeLambda(
       // variable. The argument of a parameter that is not held is kept, and
       // the application of the rest of the literal evaluates it.
       if (held && name !== undefined && arg !== undefined) {
-        const value = heldArgumentValue(
-          ce,
-          arg,
-          definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope
-        );
+        const scope =
+          definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope;
+        const values = args
+          .slice(i, end)
+          .map((x) => heldArgumentValue(ce, x, scope));
         // An argument that stores into a local of the caller is the value
         // of the call, as on the route with no bound variable.
-        if (HELD_STORE_ERRORS.has(value)) return value;
-        substitutions[name] = value;
+        const refused = values.find((value) => HELD_STORE_ERRORS.has(value));
+        if (refused !== undefined) return refused;
+        substitutions[name] =
+          i === restIndex ? ce.function('List', values) : values[0];
         continue;
       }
       keptParams.push(params[i]);
       keptPositions.push(i);
       keptHeld.push(held);
-      if (arg !== undefined) {
-        keptArgs.push(arg);
-        keptSources.push(options.exactSources?.[i]);
+      for (let k = i; k < end; k++) {
+        keptArgs.push(args[k]);
+        keptSources.push(options.exactSources?.[k]);
       }
     }
     if (Object.keys(substitutions).length === 0)

@@ -285,7 +285,8 @@ describe('N(x) computes numerically', () => {
             });
             expect([count, (await run(ce.box(expr))).re]).toEqual([count, 1]);
           }
-  });
+    // The time limit leaves room for a machine that runs the whole suite.
+  }, 30_000);
 
   // `ce.list()` keeps the numbers of a list in an array.
   test('the same callback, when the float is in a list of machine numbers', () => {

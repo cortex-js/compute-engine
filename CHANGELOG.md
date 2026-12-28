@@ -230,6 +230,11 @@
 
 ### Resolved Issues
 
+- **A function with a `bind` parameter and a rest parameter keeps every argument.**
+  With `function z(hold e, bind v, ...p) { p }`, `z(w^2, w, 1, 2, 3)` was `[1]`
+  and is now `[1,2,3]`. A held rest parameter had the first argument in place of
+  the list of the arguments (CE-5417).
+
 - **A definite integral that calls a function checks the body of the function for
   a pole.** With `g(t) = 1/t^2`, `Integrate(g(x), Limits(x, -1, 1))` was `-2`. It
   is now `+oo`, as when `1/x^2` is written in the integral. `N()`, `NIntegrate`
