@@ -41,6 +41,12 @@ looks disproportionate, flag the tradeoff and a simpler rule separately from
 defect findings for the author to raise with the user. Stay within the review
 scope above. See [Assumption review](../AGENTS.md#assumption-review).
 
+For a behavioral change, can you derive the expected result from the
+documented rule? Check the original failure and a nearby control. Look
+for lost independent coverage, assertions that preserve an incidental
+implementation detail and branches that the rule makes redundant.
+See [Test behavior from the rule first](../AGENTS.md#test-behavior-from-the-rule-first).
+
 ## Automated trap scan
 
 Run this once on the changed files under `src/`. It is a read-only search, not a

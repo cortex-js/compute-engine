@@ -85,7 +85,7 @@ in memory while a separate session ran tests. No priority change is proposed.
 
 ### One call, two accounts of its effects
 
-For [CE-4549](../../issues/CE-4549.md), use the first two typed definitions
+For CE-4549, use the first two typed definitions
 above and replace `f` with `function f(x: real) { x + Random() }`.
 Before evaluating `g(1)`, `ce.box(['g',1]).isPure` was true and the type
 of `g` was `(u: real) -> real`. The new `f(1)` was impure. With the
@@ -97,7 +97,7 @@ informative result type are distinct checks.
 
 ### When the assignment is checked matters
 
-For [CE-3661](../../issues/CE-3661.md), start with `let x = (n) => n + 1`
+For CE-3661, start with `let x = (n) => n + 1`
 and `let g = (n: integer) => x(n)`. Replace `x` with `let x = (n) => "a"`,
 then run `let s = "b"`, `s = g(1)`, `s`.
 
@@ -114,7 +114,7 @@ static check and execution for live bindings unresolved.
 
 ### Alias installation and later lookup are different
 
-For [CE-4809](../../issues/CE-4809.md) add `function k(x: real) { x * 7 }`
+For CE-4809 add `function k(x: real) { x * 7 }`
 to the two typed definitions. Apply each edit as its own cell, then read
 `[f(1),g(1),k(1)]` in a fresh cell. Preserve the result of the edit itself.
 

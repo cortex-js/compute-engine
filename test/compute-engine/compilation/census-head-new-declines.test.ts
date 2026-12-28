@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression.js';
 
 //
 // Rows of the Tycho code-generation census that compiled at CE 0.171.0 and
@@ -325,16 +325,15 @@ describe('neyret/ndqj7hupta: a recursive function after an evaluation on interva
     expect(general().type.toString()).toBe('number');
     ce.box(['Block', ['Assign', 'q', 2], ['R', 'q', 'x', 'y']]).evaluate();
     expect(general().type.toString()).toBe('number');
-    // A declaration moves the definition version, so the derivation during
-    // the next evaluation does not reuse the earlier result, and the body
-    // reads a wider type until the next derivation (CE-2457). The
-    // compilation derives the signature again and types the body `number`.
+    // An unrelated local declaration cannot change the type of R's body.
+    // Read it before another compilation can infer the signature again.
     ce.box([
       'Block',
       ['Declare', 'q', "'integer'"],
       ['Assign', 'q', 2],
       ['R', 'q', 'x', 'y'],
     ]).evaluate();
+    expect(general().type.toString()).toBe('number');
     const result = compile(ce.box(['Add', ['R', 20, 'x', 'y'], -4]), {
       to: 'interval-js',
       fallback: false,

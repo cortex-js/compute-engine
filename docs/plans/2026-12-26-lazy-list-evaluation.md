@@ -48,7 +48,7 @@ two draws both exactly and numerically. Two independently boxed random
 maps summed separately give [0.1875, 0.4375] with four draws in both modes,
 as required. Evaluating the map alone with either route makes zero draws.
 
-For [CE-4883](../../issues/CE-4883.md), run this in Epsil interpretation
+For CE-4883, run this in Epsil interpretation
 with the same draw sequence.
 
 ```epsil

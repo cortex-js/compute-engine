@@ -89,6 +89,38 @@ substantial expansion whose sole purpose is to preserve the questioned
 distinction. Follow the existing witness and issue rules below. An assumption
 review alone neither files a defect nor changes its priority.
 
+## Test behavior from the rule first
+
+For a bug fix or a change in behavior, work in this order.
+
+1. **Find the rule.** Name the observable result and its home in the
+   architecture or a focused model. Reuse an existing rule. If it is
+   missing or ambiguous, clarify it there with a small example. Apply
+   [Assumption review](#assumption-review) when the rule itself is costly.
+   Keep an approved rule and its tests in force until the user changes it.
+2. **Choose the examples.** Write down the expected result before running
+   the implementation. Include a nearby control that distinguishes the rule
+   from a plausible alternative. For example, reading one saved sample
+   twice reuses its draws, while two calls produce independent samples.
+   Check effects and their order when the answer alone cannot tell.
+3. **See the failure.** Use an existing test if it already expresses the
+   rule. Otherwise add the smallest test that does. Run it before changing
+   the implementation and check that it fails for the intended reason.
+   If it passes, investigate the witness and the test before editing code.
+   For a refactor that preserves behavior, start with passing controls.
+4. **Make the rule pass and simplify.** Apply the rule at the shared
+   decision point. Remove obsolete branches, duplicated checks and
+   reconstruction made unnecessary by the change. Rerun the examples and
+   the affected tests, including other execution paths the rule covers.
+
+An old test records an expectation. If it conflicts with the rule, resolve
+the conflict before preserving either behavior in code. Replace superseded
+expectations, consolidate duplicates and retain independent coverage in
+mixed tests. Explain any changed snapshot from the rule. Report the failing
+example, the passing checks and what was simplified. Say when a failure
+could not be reproduced. Documentation and tooling edits that do not
+change behavior need only their relevant checks.
+
 ## Working rules
 
 - Preserve other sessions' edits. Do not commit or publish without explicit user

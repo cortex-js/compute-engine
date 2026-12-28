@@ -43,8 +43,8 @@ at zero. Counts are calls to the callback, independent of machine load.
 | `permutations(F)` | six permutations, 12 | [[2,3],[3,2]], 3 |
 | `union(F,[9])` | {1,2,3,9}, 13 | {2,3,9}, 3 |
 | `N(F)` | [1,2], 6 | [2,3], 3 |
-| [CE-4788](../../issues/CE-4788.md) running totals, positions 2 through 4 | [3,12,30], 9 | [3,6,10], 5 |
-| [CE-5151](../../issues/CE-5151.md) reverse of range ending at `f()+1` | [5,4,3,2,1], 4 | [2,1], 1 |
+| CE-4788 running totals, positions 2 through 4 | [3,12,30], 9 | [3,6,10], 5 |
+| CE-5151 reverse of range ending at `f()+1` | [5,4,3,2,1], 4 | [2,1], 1 |
 
 The last row also works just by naming the range. Evaluate bounds and
 source calls once before inspecting shape. A pure range can then stay
@@ -66,7 +66,7 @@ the same result. A literal of three calls gave [0.375,0.9375] on six
 draws. With `CE_CACHE_OFF=element` in a separate process all four gave
 the six-draw result. This isolates dependence on the element memo.
 It also rules out adding a materialization call as a sufficient fix
-for [CE-4883](../../issues/CE-4883.md). Disabling that memo globally
+for CE-4883. Disabling that memo globally
 loses the existing shared sample for low-level readers.
 
 ## Decisions to approve together
