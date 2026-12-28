@@ -257,6 +257,7 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
     ['Greater', 'x', 0],
     ['List', 1, 2],
   ];
+  const heldList: MathJsonExpression = ['If', ['Less', 0, 'x'], ['List', 1, 2]];
   const lengths: MathJsonExpression = [
     'Error',
     "'incompatible-dimensions'",
@@ -356,6 +357,161 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
       assigned.assign('x', -1);
       expect((await assigned.box(json)[route]()).json).toEqual('Missing');
     }
+  });
+
+  // A reduction that reads the elements of a restricted list keeps the
+  // restriction whole, so that the list is absent where the condition fails,
+  // and not a list of `NaN` cells (CE-5017).
+  test.each<[MathJsonExpression, MathJsonExpression, number]>([
+    [['Max', 'L'], ['Max', heldList], 2],
+    [['Min', 'L', 5], ['Min', 5, heldList], 1],
+    [['Supremum', 'L'], ['Supremum', heldList], 2],
+    [['Max', ['List', restricted, 3]], ['Max', 3, heldList], 3],
+    [['GCD', 'L', 4], ['GCD', 4, heldList], 1],
+    [['LCM', 'L'], ['LCM', heldList], 2],
+    [['Sum', ['F', 'x']], ['If', ['Less', 0, 'x'], 3, 'Missing'], 3],
+    [['Product', ['F', 'x']], ['If', ['Less', 0, 'x'], 2, 'Missing'], 2],
+    [['Sum', ['Rest', ['F', 'x']]], ['If', ['Less', 0, 'x'], 2, 'Missing'], 2],
+    [
+      ['Sum', 'k', ['Element', 'k', 'L']],
+      ['Sum', 'k', ['Element', 'k', 'L']],
+      3,
+    ],
+    [
+      ['Product', 'k', ['Element', 'k', ['F', 'x']]],
+      ['Product', 'k', ['Element', 'k', ['F', 'x']]],
+      2,
+    ],
+    // The elements of the restricted list are 1 and 2, not a range.
+    [
+      ['Sum', ['Power', 'k', 2], ['Element', 'k', ['Reverse', 'L']]],
+      ['Sum', ['Power', 'k', 2], ['Element', 'k', ['Reverse', 'L']]],
+      5,
+    ],
+  ])(
+    '%j is Missing when the condition becomes false',
+    async (json, held, present) => {
+      for (const route of ['evaluate', 'evaluateAsync'] as const) {
+        const engine = () => {
+          const ce = new ComputeEngine();
+          ce.assign('L', ce.box(restricted));
+          ce.assign(
+            'F',
+            ce.box([
+              'Function',
+              ['If', ['Greater', 't', 0], ['List', 1, 2]],
+              't',
+            ])
+          );
+          return ce;
+        };
+        const ce = engine();
+        const value = await ce.box(json)[route]();
+        expect(value.json).toEqual(held);
+        ce.assign('x', -1);
+        expect((await value[route]()).json).toEqual('Missing');
+        ce.assign('x', 1);
+        expect((await value[route]()).json).toEqual(present);
+
+        const assigned = engine();
+        assigned.assign('x', -1);
+        expect((await assigned.box(json)[route]()).json).toEqual('Missing');
+      }
+    }
+  );
+
+  test('the sum of a local that holds a restricted list is Missing when the condition becomes false', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const ce = new ComputeEngine();
+      const value = await ce
+        .box([
+          'Block',
+          ['Declare', 'm', "'unknown'"],
+          ['Assign', 'm', restricted],
+          ['Sum', 'm'],
+        ])
+        [route]();
+      expect(value.json).toEqual(['If', ['Less', 0, 'x'], 3, 'Missing']);
+      ce.assign('x', -1);
+      expect((await value[route]()).json).toEqual('Missing');
+    }
+  });
+
+  test('a restricted element makes a reduction NaN, not Missing', async () => {
+    const list: MathJsonExpression = [
+      'List',
+      ['If', ['Greater', 'x', 0], 1],
+      2,
+    ];
+    for (const route of ['evaluate', 'evaluateAsync'] as const)
+      for (const json of [
+        ['Max', list],
+        ['Sum', list],
+        ['Sum', 'k', ['Element', 'k', list]],
+      ] as MathJsonExpression[]) {
+        const ce = new ComputeEngine();
+        const value = await ce.box(json)[route]();
+        ce.assign('x', -1);
+        expect((await value[route]()).json).toEqual('NaN');
+      }
+  });
+
+  test('a NaN beside an undecided list does not decide the reduction', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const)
+      for (const json of [
+        ['Max', 'NaN', 'L'],
+        ['Min', ['List', 'NaN', restricted], 3],
+        ['GCD', 'L', 'NaN'],
+        ['LCM', ['List', 'NaN', restricted]],
+      ] as MathJsonExpression[])
+        for (const [x, expected] of [
+          [-1, 'Missing'],
+          [1, 'NaN'],
+        ] as const) {
+          const ce = new ComputeEngine();
+          ce.assign('L', ce.box(restricted));
+          const value = await ce.box(json)[route]();
+          ce.assign('x', x);
+          expect((await value[route]()).json).toEqual(expected);
+          expect((await ce.box(json)[route]()).json).toEqual(expected);
+        }
+  });
+
+  test('the filter of an index over an undecided list is not evaluated', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const) {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('Accept', {
+        signature: '(number) -> boolean',
+        pure: false,
+        evaluate: () => {
+          calls += 1;
+          return ce.True;
+        },
+      });
+      ce.assign('L', ce.box(restricted));
+      const value = await ce
+        .box(['Sum', 'k', ['Element', 'k', 'L', ['Accept', 'k']]])
+        [route]();
+      expect(calls).toBe(0);
+      ce.assign('x', 1);
+      expect((await value[route]()).json).toEqual(3);
+      expect(calls).toBe(2);
+    }
+  });
+
+  test('a reduction of an absent collection is Missing', async () => {
+    for (const route of ['evaluate', 'evaluateAsync'] as const)
+      for (const json of [
+        ['Sum', 'k', ['Element', 'k', 'Missing']],
+        ['Product', 'k', ['Element', 'k', 'Missing']],
+        ['GCD', 'Missing', 4],
+        ['LCM', 6, 'Missing'],
+        ['GCD', ['List', 'NaN', 'Missing']],
+      ] as MathJsonExpression[])
+        expect((await new ComputeEngine().box(json)[route]()).json).toEqual(
+          'Missing'
+        );
   });
 
   test('a list of conditions restricts the cells, not the collection', async () => {

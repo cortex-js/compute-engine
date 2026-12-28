@@ -303,6 +303,25 @@ export function isRestriction(expr: Expression | null | undefined): boolean {
   return restrictionParts(expr) !== undefined;
 }
 
+/**
+ * The parts of `expr` when it is a collection restricted as a whole:
+ * `If(c, [1, 2])`, which is `Missing` where `c` fails. A list of conditions
+ * restricts each cell, not the collection, so it is not one.
+ *
+ * The collection handlers of an `If` give the elements `If(c, 1)`,
+ * `If(c, 2)`. Each of them is `NaN` where `c` fails, so a reduction that
+ * walks them loses the absence of the collection. A reduction calls this
+ * function on an evaluated operand before it walks it.
+ */
+export function wholeRestriction(
+  expr: Expression
+): { value: Expression; condition: Expression } | undefined {
+  const parts = restrictionParts(expr);
+  return parts?.value.isCollection && !isListCondition(parts.condition)
+    ? parts
+    : undefined;
+}
+
 /** The operators whose value is never absent although an operand can be:
  * `AssertPresent` raises an error on an absent operand, and `IsMissing` gives
  * a boolean. `Coalesce` is not one of them: its value is absent when every

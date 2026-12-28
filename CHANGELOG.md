@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **A sum or a product whose index runs over a list under a condition stays
+  unevaluated until the condition is decided** (CE-5017). With `L` assigned
+  `If(x > 0, [1, 2])` and `x` not assigned, `Sum(k, Element(k, L))` was
+  `If(0 < x, 3)`, which is `NaN` when `x > 0` is false. It is `3` after `x := 1`
+  and `Missing` after `x := -1`. With an index over `Missing`, a sum or a product
+  is `Missing`, where it stayed unevaluated, and so are `GCD(Missing, 4)` and
+  `LCM(Missing, 4)`.
+
 - **`NDSolve` and `NDSolveFunction` stay unevaluated when a block in the
   equation assigns a name that is not declared**, as the block alone is an error
   (CE-5306). `ndSolve(D(y(t), t) == (do {q = y(t); 2q}), y, (t, 0, 1), 1, 1)`
@@ -92,6 +100,15 @@
   CE-5125, CE-5127, CE-5129, CE-5283).
 
 ### Resolved Issues
+
+- **The maximum of a list under a condition, the sum of a function call that gives
+  such a list, and a sum whose index runs over one are `Missing` when the condition
+  becomes false** (CE-5017). With `L` assigned `If(x > 0, [1, 2])` and `x` not
+  assigned, `Max(L)` evaluated to `Max(If(0 < x, 1), If(0 < x, 2))`, which is `NaN`
+  after `x := -1`; it is now `Max(If(0 < x, [1, 2]))`, which is `Missing` there.
+  With `f(t) = If(t > 0, [1, 2])`, `Sum(f(x))` was `If(0 < x, 3)` and is now
+  `If(0 < x, 3, Missing)`. `Min`, `Supremum`, `Infimum`, `GCD`, `LCM` and `Product`
+  are corrected in the same way.
 
 - **A recursive function with a `bind` parameter gives its value when it passes
   on the variable, or an expression in it, such as a derivative** (CE-4961).
