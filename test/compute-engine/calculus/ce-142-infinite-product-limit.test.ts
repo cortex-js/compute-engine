@@ -79,6 +79,14 @@ describe('CE-142.2 and CE-142.7 infinite products with a 0 or infinite limit', (
   test('a product whose factors alternate in sign stays unevaluated', () => {
     expect(evaluate('\\prod_{k=1}^\\infty (-k)')).toBe('prod_(k=1)^(+oo)(-k)');
   });
+
+  // The factor is 0 as a double from `k = 171`. The walk went on with exact
+  // factorials up to 32768 factors, for more than 20 seconds.
+  test('the walk stops at a factor that is 0 as a double', () => {
+    const start = Date.now();
+    expect(N('\\prod_{k=1}^\\infty \\frac{1}{k!}')).toContain('prod');
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
 });
 
 // The shifted-factorial rule of `simplify()`, `Π_{k=1}^n (k + c) =

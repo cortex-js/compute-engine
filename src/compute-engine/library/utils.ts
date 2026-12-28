@@ -3938,6 +3938,7 @@ function acceleratedInfiniteProductWalk(
   let overflow = false;
   const tailSamples = new DoublingSamples();
   const partialLogSum = (x: number): number => {
+    if (invalid) return NaN;
     let j = Math.round(x);
     if (j < 0) return 0;
     if (j > MAX_TERMS) {
@@ -3950,6 +3951,10 @@ function acceleratedInfiniteProductWalk(
     }
     for (let i = cachedJ + 1; i <= j; i++) {
       cachedLogSum += logTerm(termIndexAt(i));
+      // The product is then declined: the walk stops, as the sum's does. The
+      // factor `1/k!` is 0 as a double from `k = 171`, and the walk computed
+      // the exact factorials up to `MAX_TERMS`.
+      if (invalid) return NaN;
       tailSamples.record(i, cachedLogSum);
       // The walk to `MAX_TERMS` honors the engine deadline, as the sum's does.
       if ((i & 0xff) === 0) checkDeadline(ce._deadlineFrame);

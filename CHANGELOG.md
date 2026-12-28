@@ -54,6 +54,8 @@
   0 at once. `2·0·x + 1` is now `[1, 1, 1]` when `x` gets a list of three numbers
   after the formula is written; it was 1. `0·2·{1, 2}` is now a type error, as
   `0·{1, 2}` is; it was 0.
+- **`N()` of the infinite product of `1/k!` answers at once.** It computed for more
+  than 20 seconds before it left the product unevaluated.
 - **`expr.mul(0)` gives the same result as `expr.mul(ce.Zero)`.** For a function
   expression, `mul(0)` was always the number `0`. It is now `[0, 0]` for
   `[2, 1]`, `(0, 0)` for `(1, 2)`, `NaN` for `ln(∞·x)`, the error for an error,
