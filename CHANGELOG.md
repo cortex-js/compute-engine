@@ -310,12 +310,11 @@
   `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
   it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
 
-- **Under `.N()`, a search in a written list of fractions gives its value, not a
-  type error.** `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
+- **Under `.N()`, a search in a collection of fractions gives its value, not a
+  type error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
   `incompatible-type` error and is now `1`. The same is true for `Position`,
-  `Find`, `IndexWhere`, `Partition` and `GroupBy`, for a variable that holds the
-  list, and for `Range(1, 2)/3`. A set, a `Map` and a list that a function
-  computes still give the error (CE-5163): write `N(Evaluate(...))`.
+  `Find`, `IndexWhere`, `Partition`, `ChunkBy` and `GroupBy`, for a set, a `Map`,
+  a `Filter`, a variable that holds the list and a list that a function computes.
   `Filter` and `Map` also use the exact elements of a list that a function with an
   annotated parameter computes.
 
@@ -708,6 +707,14 @@
   has no type. Also, the result of a structured program that tests a type holds
   a string for each character: `let c = "ab"[1]` and `[c, c is character]` gave
   an internal object in place of `"a"`.
+
+- **`N()` of `Scan`, `Differences` and `Iterate` gives decimals**
+  (CE-5396). `Scan([1/3, 2], Add).N()` was `[1/3, 7/3]` and is now
+  `[0.333…, 2.333…]`.
+
+- **`N(f(x))` has a value when `f` returns a comprehension over a local
+  variable** (CE-5480). With `function f(m) { let q = m; [2 * t for t in q] }`,
+  each element of `N(f([1/3]))` was a `read-before-initialization` error.
 
 - **`N()` of an element read from a filtered list or a comprehension is a
   decimal** (CE-5299, CE-5217). `N(max(filter([1/3, sin(1)], w => w < 5)))` was

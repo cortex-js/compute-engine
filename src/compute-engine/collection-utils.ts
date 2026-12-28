@@ -129,6 +129,11 @@ import {
   sym,
   hasInferredType as hasInferredNameType,
 } from './boxed-expression/type-guards.js';
+import {
+  hasLazyViewRecord,
+  lazyViewActivationOf,
+  shareLazyViewRecord,
+} from './boxed-expression/lazy-view-context.js';
 import { restrictionParts } from './boxed-expression/conditional-value.js';
 import {
   holdsIndexReadTuple,
@@ -7018,13 +7023,16 @@ function isViewWithoutCallback(value: Expression & FunctionInterface): boolean {
 }
 
 /** The lazy operators whose elements are computed exactly when they are read,
- * also under a numeric request: a predicate must read the exact element, and
- * the statements of a comprehension run exactly. */
+ * also under a numeric request: a predicate or a reducer reads the exact
+ * element, and the statements of a comprehension run exactly. */
 const EXACT_ELEMENT_OPERATORS: ReadonlySet<string> = new Set([
   'Comprehension',
+  'Differences',
   'DropWhile',
   'Filter',
+  'Iterate',
   'ParallelComprehension',
+  'Scan',
   'TakeWhile',
 ]);
 
@@ -7102,9 +7110,26 @@ export function onlyRoundsElements(xs: Expression): boolean {
 }
 
 /** The collection of the exact elements of `xs`: the source of a map that only
- * rounds them (`onlyRoundsElements()`), and `xs` otherwise. */
+ * rounds them (`onlyRoundsElements()`), and `xs` otherwise.
+ *
+ * The evaluation that made the map recorded the activation of the call on the
+ * map, and the source reads the local variables of the call through it. The
+ * source can be a node of the body of the function, which every call reads, so
+ * a copy of it gets the record. */
 export function withoutRounding(xs: Expression): Expression {
-  return isFunction(xs) && onlyRoundsElements(xs) ? xs.ops[1] : xs;
+  if (!isFunction(xs) || !onlyRoundsElements(xs)) return xs;
+  const source = xs.ops[1];
+  if (
+    !isFunction(source) ||
+    lazyViewActivationOf(xs) == null ||
+    hasLazyViewRecord(source)
+  )
+    return source;
+  const copy = xs.engine._fn(source.operator, source.ops, {
+    scope: source.localScope,
+  });
+  shareLazyViewRecord(xs, copy);
+  return copy;
 }
 
 /**

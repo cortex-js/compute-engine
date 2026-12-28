@@ -268,15 +268,16 @@ one (`ARCHITECTURE.md`, "What `.N()` promises"). A source that is a collection
 value already, such as a list literal of exact numbers, is not evaluated, and its
 elements stay exact.
 
-The elements of `Filter`, `TakeWhile`, `DropWhile` and a comprehension, and of a
-view over one of them (`Reverse(Filter(xs, p))`), are computed when they are
-read, so they can be exact also under a numeric request
-(`givesExactElements()`). The request applies to what is given back:
+The elements of `Filter`, `TakeWhile`, `DropWhile`, `Scan`, `Differences`,
+`Iterate` and a comprehension, and of a view over one of them
+(`Reverse(Filter(xs, p))`), are computed when they are read, so they can be exact
+also under a numeric request (`givesExactElements()`). The request applies to what is given back:
 
 - An element that an operator gives as its value is approximated:
   `Max(Filter([1/3, Sin(1)], p)).N()` is `0.841…` (`_approximatedRead()`).
 - When the collection is itself the value, the value is
-  `Map(_1 ↦ NumericApproximation(_1), xs)` (`approximatedElements()`).
+  `Map(_1 ↦ NumericApproximation(_1), xs)` (`approximatedElements()`). A lazy
+  operator that has this map as its source reads `xs` (`withoutRounding()`).
 
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot

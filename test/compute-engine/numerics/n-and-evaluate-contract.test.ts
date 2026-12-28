@@ -221,6 +221,10 @@ describe('N(x) computes numerically', () => {
       ['Reverse', ['Filter', ['List', R(1, 2), R(1, 3)], POSITIVE]],
     ],
     ['a map', ['Map', fn(['Divide', 'k', 6], 'k'), ['List', 2, 3]]],
+    // CE-5396
+    ['a scan', ['Scan', ['List', R(1, 3), R(1, 6)], 'Add']],
+    ['differences', ['Differences', ['List', 0, R(1, 3), 1]]],
+    ['an iteration', ['Take', ['Iterate', fn(['Divide', 'k', 3], 'k'), 1], 3]],
     ['a list with a number', ['Divide', ['List', 2, 3], 6]],
     ['solve', ['Solve', ['Equal', ['Multiply', 6, 'z'], 2], 'z']],
     ['simplify', ['Simplify', ['Divide', 2, 6]]],
@@ -342,7 +346,55 @@ describe('N(x) computes numerically', () => {
   });
 });
 
-describe('N(x) of a comprehension over a parameter has a value', () => {
+// CE-5163
+describe('N(x) applies the function of a search to the elements of any collection', () => {
+  const SOURCES: [name: string, xs: Json][] = [
+    ['a list', ['List', R(1, 3), R(2, 3)]],
+    ['a Map', ['Map', fn(['Divide', 'q', 3], 'q'), ['Range', 1, 2]]],
+    ['a Filter', ['Filter', ['List', R(1, 3), R(2, 3)], POSITIVE]],
+    ['a call', ['thirds', 1]],
+  ];
+  const SEARCHES: [operator: string, value: string][] = [
+    ['CountIf', '1'],
+    ['Find', '1/3'],
+    ['Position', '[1]'],
+    ['IndexWhere', '1'],
+    ['Partition', '[[1/3],[2/3]]'],
+    ['ChunkBy', '[[1/3],[2/3]]'],
+    ['GroupBy', '{"True" -> [1/3], "False" -> [2/3]}'],
+  ];
+  const make = () =>
+    engine(21, {
+      thirds: fn(
+        ['List', ['Divide', 'y', 3], ['Divide', ['Multiply', 2, 'y'], 3]],
+        'y'
+      ),
+    });
+  const isSmall = fn(['Less', 'c', R(1, 2)], 'c');
+
+  test.each(SOURCES)('%s', async (_name, xs) => {
+    for (const [operator, value] of SEARCHES) {
+      const search: Json = [operator, xs, isSmall];
+      const exact = make().box(search).evaluate();
+      expect([operator, exact.toString()]).toEqual([operator, value]);
+      const rounded = exact.N().toString();
+      for (const [name, text] of Object.entries(
+        await byRoute(NUMERIC_ROUTES, make, search)
+      ))
+        expect([operator, name, text]).toEqual([operator, name, rounded]);
+    }
+  });
+
+  test('a set', async () => {
+    const count: Json = ['CountIf', ['Set', R(1, 3), R(2, 3)], isSmall];
+    for (const text of Object.values(
+      await byRoute(NUMERIC_ROUTES, make, count)
+    ))
+      expect(text).toBe('1');
+  });
+});
+
+describe('N(x) of a comprehension over a parameter or a local variable has a value', () => {
   const ROWS = '[(1, 1/3), (2, 1/7), (1, 1/2)]';
   const CASES: [name: string, body: string, value: string][] = [
     [
@@ -359,6 +411,22 @@ describe('N(x) of a comprehension over a parameter has a value', () => {
       'the numerator of each sum: its function reads the exact elements',
       '[numerator(sum([t[2] for t in m if t[1] == r])) for r in 1..2]',
       '[5,1]',
+    ],
+    // CE-5480
+    [
+      'a local variable that holds a filter',
+      'let q = m |> filter(t => t[1] > 1)\n [2 * t[2] for t in q]',
+      '[2/7]',
+    ],
+    [
+      'a local variable that holds a list',
+      'let q = [(1, 1/3)]\n [2 * t[2] for t in q]',
+      '[2/3]',
+    ],
+    [
+      'two calls that each hold a list in a local variable',
+      'function g(k) { let q = [(1, k/3)]\n [2 * t[2] for t in q] }\n [...g(1), ...map(x => numerator(x), g(5))]',
+      '[2/3,10]',
     ],
   ];
   const make = (body: string) => () => {

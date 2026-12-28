@@ -15521,7 +15521,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (comp !== null) {
         const limit = setCaptureLimit(comp);
         const elements = enumerateSetComprehension(
-          comp, { numericApproximation, materialization }, limit
+          comp,
+          { numericApproximation, materialization },
+          limit
         );
         return elements === undefined
           ? setBuilderOverRunValues(ce, ops, expression)
@@ -15569,7 +15571,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const comp = parseSetComprehension(ops);
       if (comp !== null) {
         const limit = setCaptureLimit(comp);
-        const elements = await enumerateSetComprehensionAsync(comp, options, limit);
+        const elements = await enumerateSetComprehensionAsync(
+          comp,
+          options,
+          limit
+        );
         return elements === undefined
           ? // After an `await`, the variables are read on the stack of this
             // evaluation.
@@ -17865,7 +17871,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ) {
           const limit = engine.iterationLimit;
           const f = overWrittenElements(
-            applicable(filtered.op2),
+            filtered.op2,
             writtenElements(xs, options)
           );
           try {
@@ -24645,10 +24651,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       canonicalFunctionSlot(engine, 'IndexWhere', ops, 1, PER_ELEMENT_SUPPLY),
     evaluate: ([xs, fn], options) => {
       const ce = options.engine;
-      const f = overWrittenElements(
-        applicable(fn),
-        writtenElements(xs, options)
-      );
+      const f = overWrittenElements(fn, writtenElements(xs, options));
       if (!f) return ce.Zero;
       // An element-valued predicate failure, or an undecided verdict, ends
       // the search (see `indexWhereTest`). Kept here rather than thrown:
@@ -24670,10 +24673,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // It walks the source with `each()` (`indexWhereAsyncWalk`), not with
     // the `indexWhere` collection handler, whose predicate is synchronous.
     evaluateAsync: ([xs, fn], options) => {
-      const f = overWrittenElements(
-        applicable(fn),
-        writtenElements(xs, options)
-      );
+      const f = overWrittenElements(fn, writtenElements(xs, options));
       if (!f) return Promise.resolve(options.engine.Zero);
       return runWalkAsync(
         indexWhereAsyncWalk(
@@ -34742,7 +34742,7 @@ function* groupByWalk(
   written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (!isWalkableWhenCounted(xs)) return undefined;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return undefined;
 
   // No prototype: `constructor` and `__proto__` are ordinary keys.
@@ -34982,7 +34982,7 @@ function* partitionWalk(
   if (isSymbol(arg, 'Missing')) return ce.typeError('integer', arg.type, arg);
 
   // Partition(collection, predicate)
-  const fn = overWrittenElements(applicable(arg), written);
+  const fn = overWrittenElements(arg, written);
   if (!fn) return undefined;
 
   const trueGroup: Expression[] = [];
@@ -35074,7 +35074,7 @@ function* chunkByWalk(
     // The walk below could stop at its bound, and the walk of the view would
     // then call the callbacks of the source again.
     return undefined;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return undefined;
 
   // A run, or the error of an element whose key a function literal refused
@@ -35599,6 +35599,8 @@ function findReadType(expression: Expression | undefined): Type | undefined {
  * collection, where there is one: see `writtenElements()`. */
 type WrittenElements = ((index: number) => Expression | undefined) | undefined;
 
+const NO_WRITTEN_ELEMENT = (): undefined => undefined;
+
 /**
  * Under `.N()`, the written elements behind the approximated elements of `xs`,
  * the first operand of `expression`, a call with `count` evaluated operands.
@@ -35614,6 +35616,8 @@ type WrittenElements = ((index: number) => Expression | undefined) | undefined;
  * constants only (`hasOnlyExactNumbers()`) and its exact value is not much
  * larger than its approximation (`exactSizeWithin()`). Another computed list
  * keeps its floats.
+ *
+ * The result is `undefined` for an exact request only.
  */
 function writtenElements(
   xs: Expression,
@@ -35622,13 +35626,13 @@ function writtenElements(
 ): WrittenElements {
   if (numericApproximation !== true) return undefined;
   if (!xs.isIndexedCollection || xs.isFiniteCollection !== true)
-    return undefined;
+    return NO_WRITTEN_ELEMENT;
   const source = exactOperandSource(expression, count, 0);
-  if (source === undefined || source === xs) return undefined;
+  if (source === undefined || source === xs) return NO_WRITTEN_ELEMENT;
   const list = isSymbol(source) ? source.value : source;
-  if (list === undefined || list === xs) return undefined;
+  if (list === undefined || list === xs) return NO_WRITTEN_ELEMENT;
   // An integer is not rounded to another number (`mayBeRounded()`).
-  if (list.type.matches('collection<integer>')) return undefined;
+  if (list.type.matches('collection<integer>')) return NO_WRITTEN_ELEMENT;
   const sourceOf = (element: Expression | undefined) =>
     element === undefined || (isNumber(element) && element.isInteger)
       ? undefined
@@ -35636,7 +35640,7 @@ function writtenElements(
   if (isFunction(list, 'List')) {
     // The elements of a list of machine numbers are exact already.
     if (list._numericStore !== undefined || list.nops !== xs.count)
-      return undefined;
+      return NO_WRITTEN_ELEMENT;
     return (i) => sourceOf(list.ops[i]);
   }
   if (
@@ -35645,7 +35649,7 @@ function writtenElements(
     hasAsyncOnlyApplication(list, true) ||
     list.count !== xs.count
   )
-    return undefined;
+    return NO_WRITTEN_ELEMENT;
   let elements: Iterator<Expression> | undefined;
   // `overWrittenElements()` asks for the elements in order, each one once.
   return () => {
@@ -35655,19 +35659,30 @@ function writtenElements(
   };
 }
 
-/** The function `f` applied to the elements of a collection in order, one for
- * each call: each call gets the written element too (`writtenElements()`). */
+/** The function `fn` applied to the elements of a collection in order, one for
+ * each call. Under a numeric request, each call gets the written element too
+ * (`writtenElements()`). An element with no written element can be a float, which
+ * is not of the type that inference gave to the parameter of `fn` (`rational`
+ * for a source of fractions, `withApproximatedInferredParams()`). */
 function overWrittenElements(
-  f: ReturnType<typeof applicable>,
+  fn: Expression,
   written: WrittenElements
 ): ReturnType<typeof applicable> {
+  const f = applicable(fn);
   if (written === undefined) return f;
+  const approximatedFn = withApproximatedInferredParams(fn.engine, fn);
+  const approximated = approximatedFn === fn ? f : applicable(approximatedFn);
   let index = 0;
   return (args, options) => {
     const source = written(index++);
-    return source === undefined
-      ? f(args, options)
-      : f(args, { ...options, exactSources: [source] });
+    if (source !== undefined)
+      return f(args, { ...options, exactSources: [source] });
+    // A symbol or a string is not rounded, and the type can refuse it: `Nothing`
+    // in a list of numbers.
+    const isRounded = args.some((x) =>
+      isNumber(x) ? !x.isExact : isFunction(x)
+    );
+    return (isRounded ? approximated : f)(args, options);
   };
 }
 
@@ -35686,7 +35701,7 @@ function* findWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Find', xs);
   if (refused) return refused;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return absenceMarker(ce, xs, readType);
   // A source that cannot be enumerated has no first match to report AND no
   // grounds for the NOT-FOUND answer — stay inert (see
@@ -35732,7 +35747,7 @@ function* countIfWalk(
   route: CallbackRoute = undefined,
   written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return ce.Zero;
   // Stay inert on non-finite or unknown-length input: a count requires
   // totality (walking every element).
@@ -35789,7 +35804,7 @@ function* positionWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Position', xs);
   if (refused) return refused;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return ce.function('List', []);
   // Stay inert on non-finite or unknown-length input: reporting positions
   // requires totality (walking every element).
