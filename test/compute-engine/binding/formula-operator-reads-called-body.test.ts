@@ -1900,6 +1900,105 @@ k(7)`)
       }
     );
   });
+
+  describe('CE-5301: a name that the body of a local function writes', () => {
+    test.each([
+      ['D(m(1), x)', '8'],
+      ['limit(m(1), x, 2)', '16'],
+      ['integrate(m(1), (x, 0, 1))', '4'],
+    ])('the witness: %s', (expr, value) => {
+      expect(
+        values(
+          `function g(y) { let m = z => z*x*y; if q > 0 { ${expr} } else { 0 } }`,
+          'g(8)'
+        )
+      ).toEqual(both(value));
+    });
+
+    test('the witness: a formula beside an earlier local function', () => {
+      expect(
+        values(
+          'function g(x) { let f = z => z^2*x; let m = z => z*x; if q > 0 { D(m(1)^2, x) } else { 0 } }',
+          'g(x + 1)'
+        )
+      ).toEqual(both('2(x + 1)'));
+    });
+
+    test.each([
+      ['D(D(m(1)^2, x), x)', '128'],
+      ['integrate(m(1), x)', '4x^2'],
+      ['solve(m(x) == 32, x)', '[2,-2]'],
+      ['D(sum(m(k), (k, 1, 2)), x)', '24'],
+      ['D(limit(m(t)*t, t, 2), x)', '32'],
+      ['limit(D(m(1)*x, x), x, 2)', '32'],
+      ['jacobianMatrix([m(1), x], [x])', '[[8],[1]]'],
+      ['D(n(1)^2, x)', '128x'],
+      ['D(do { let u = 3; m(1)*u }, x)', '24'],
+      // The operator is below a binder of its variable.
+      ['map(x => D(m(1), x), [1, 2])', '[8,8]'],
+      ['map(x => x + D(m(1), x), [1, 2])', '[9,10]'],
+      ['[D(m(1), x) for x in [1, 2]]', '[8,8]'],
+      ['sum(D(m(1), x), (x, 1, 2))', '16'],
+      ['sum(limit(m(1), x, x), (x, 1, 2))', '24'],
+      // The index is not the variable of a formula.
+      ['sum(m(1), (x, 1, 3))', '24x'],
+      ['map(x => m(1) + x, [1, 2])', '[8x + 1,8x + 2]'],
+    ])('%s', (expr, value) => {
+      expect(
+        values(
+          `function g(y) { let m = z => z*x*y; let n = z => m(z); if q > 0 { ${expr} } else { 0 } }`,
+          'g(8)'
+        )
+      ).toEqual(both(value));
+    });
+
+    // The index `t` is not the `t` of the function.
+    test.each([
+      ['sum(D(m(1), x), (t, 1, 2))', '16t'],
+      ['D(sum(m(1), (t, 1, 2)), x)', '16t'],
+    ])('a name that an index would capture: %s', (expr, value) => {
+      expect(
+        values(
+          `function g(y) { let m = z => z*x*y*t; if q > 0 { ${expr} } else { 0 } }`,
+          'g(8)'
+        )
+      ).toEqual(both(value));
+    });
+
+    test('a derivative that a local variable holds', () => {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(
+        ce,
+        'function g(y) { let m = z => z*x*y; let r = if q > 0 { D(m(1), x) } else { 0 }; r + 1 }\ng(8)'
+      );
+      ce.assign('q', 1);
+      expect(value!.evaluate().toString()).toBe('9');
+    });
+
+    // The `x` of the argument `t => t + x` is a name of the caller, also when a
+    // local function calls the argument.
+    test.each([
+      ['let m = z => f(z)*y', '16(x + 1)'],
+      ['let h = f; let m = z => h(z)*y', '16(x + 1)'],
+      ['let n = z => f(z); let m = z => n(z)*y', '16(x + 1)'],
+    ])('a function of the caller: %s', (locals, value) => {
+      const ce = new ComputeEngine();
+      const { value: result } = executeEpsil(
+        ce,
+        `function g(f, y) { ${locals}; if q > 0 { limit(m(1)*x, x, 2) } else { 0 } }\ng(t => t + x, 8)`
+      );
+      ce.assign('q', 1);
+      expect(result!.evaluate().toString()).toBe(value);
+    });
+
+    test('a formula of the caller in an ordinary function', () => {
+      const { value } = executeEpsil(
+        new ComputeEngine(),
+        'function g(p) { x => p + x }\ng(x^2)(3)'
+      );
+      expect(value!.toString()).toBe('x^2 + 3');
+    });
+  });
 });
 
 describe('the name of a function as the formula (CE-5185)', () => {

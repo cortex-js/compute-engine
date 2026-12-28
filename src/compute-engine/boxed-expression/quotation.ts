@@ -2146,7 +2146,7 @@ export function holdsFunction(value: Expression): boolean {
 
 /** The values that the lists, the tuples and the dictionaries of `value` hold, at
  * any depth, or `value` itself when it is not one of these. */
-function heldValues(value: Expression): readonly Expression[] {
+export function heldValues(value: Expression): readonly Expression[] {
   const result: Expression[] = [];
   const seen = new Set<Expression>();
   const pending = [value];

@@ -22,6 +22,7 @@ import {
   solverDomain,
   spliceNestedFormulas,
   atIndexes,
+  heldValues,
   holdsFunction,
   isFunctionOfCaller,
   namesOfCaller,
@@ -6163,43 +6164,51 @@ export function snapshotRunVariables(
           ...(isCalculus ? formulaVariableNames(e.operator, e.ops) : []),
         ])
       : NO_NAMES;
-    // The names of the caller in each function that `over` puts in place, which
-    // rename the variables of the operator.
-    const callerNames = isCalculus
-      ? new Map<Expression, ReadonlySet<string>>()
-      : undefined;
-    const over = (held: Expression, def?: BoxedValueDefinition): Expression => {
+    // The names in each function that `over` puts in place that rename a variable
+    // of `e`.
+    const callerNames = new Map<Expression, ReadonlySet<string>>();
+    // The variables of the operators in `e` around each part (`formulaVariablesIn()`).
+    let variablesIn: ReadonlyMap<Expression, ReadonlySet<string>> | undefined;
+    const over = (
+      held: Expression,
+      def?: BoxedValueDefinition,
+      occurrence?: Expression
+    ): Expression => {
       const next = heldInCall(held, def);
-      if (ownVariables.size === 0) return next;
       if (isOfAnotherCall(held, def)) {
-        callerNames?.set(next, freeNamesOfArgument(next));
+        if (ownVariables.size > 0)
+          callerNames.set(next, freeNamesOfArgument(next));
         return next;
       }
-      if (next === held || localFunctionSource(next) === held) return next;
+      const isLocal = localFunctionSource(next) !== undefined;
+      let variables = ownVariables;
+      if (isLocal && occurrence) {
+        variablesIn ??= formulaVariablesIn(e);
+        const inner = variablesIn.get(occurrence);
+        if (inner?.size) variables = new Set([...ownVariables, ...inner]);
+      }
+      if (variables.size === 0 || (next === held && !isLocal)) return next;
       // A solver holds raw calls, and so does another operator whose formula has
       // the value of a parameter. closeFormula inserts their functions before
       // the operand walk reaches them. A name left in place by the formula
       // belongs to the operator and must not cause it to rename its variable.
-      const isLocal = localFunctionSource(next) !== undefined;
       if (
-        callerNames &&
         isFunction(e) &&
         (isLocal || isSolverHead(e.operator)) &&
         isFunction(held, 'Function')
       ) {
         const kept = overScope(
           held,
-          new Set([...variablesAround, ...ownVariables])
+          new Set([...variablesAround, ...variables])
         );
         const local = isLocal ? asLocalFunction(kept) : kept;
-        // In g(a) with f(z) = z + a, calling g(x) introduces x through a
-        // formula. In g(x) with f(z) = z + x, the ordinary closure replaces
-        // x. Only names free in both versions can belong to the caller, and
-        // not the x of g, which stays in both versions below an operator in x.
-        const written = freeNamesOfOthers(overScopeWithoutFormulas(held), held);
+        // Another name than a variable of the formula is captured by a binder.
+        const captured = [...freeNamesOf(local)].filter(
+          (name) => !variables.has(name)
+        );
         callerNames.set(
           local,
-          new Set([...freeNamesOf(next)].filter((name) => written.has(name)))
+          new Set([...callerNamesOf(held, overScope), ...captured])
         );
         return local;
       }
@@ -6211,11 +6220,13 @@ export function snapshotRunVariables(
     // the call that names a variable of `e`.
     let readsArgument = false;
     const valueAt = (sym: Expression & { symbol: string }) => {
-      const value = current(sym, over);
+      const value = current(sym, (held, def) => over(held, def, sym));
       return value === sym ? undefined : value;
     };
     const callValueAt = (app: Expression) => {
-      const value = isFunction(app) ? headValue(app, over) : undefined;
+      const value = isFunction(app)
+        ? headValue(app, (held, def) => over(held, def, app))
+        : undefined;
       return value?.type.matches('function') ? value : undefined;
     };
     let renamed = isCalculus
@@ -10534,34 +10545,89 @@ function freeNamesOf(
   return names;
 }
 
-/** The free names of `expr`, a copy of the function value `fn` with the functions
- * it calls in place, less the names that are only variables of the calls around
- * `fn`. */
-function freeNamesOfOthers(
-  expr: Expression,
-  fn: Expression
+/**
+ * The names of the caller in the function value `fn`, a local function: the free
+ * names of the functions that it reads and that the call which declares them did
+ * not make (an argument of the call). `close` gives such a function with the values
+ * of its variables in place. A name that the body of `fn`, or of another local
+ * function that it reads, writes is not a name of the caller: in a calculus
+ * operator it is the variable (`docs/SCOPING-MODEL.md`, "The arguments of a call").
+ */
+function callerNamesOf(
+  fn: Expression,
+  close: (value: Expression) => Expression
 ): ReadonlySet<string> {
-  const others = new Set<string>();
-  const variables = new Set<string>();
-  const isVariableAround = (name: string, def: BoxedValueDefinition) => {
-    let s = isFunction(fn) ? fn.op1.localScope?.parent : undefined;
-    for (; s; s = s.parent) {
-      const binding = s.bindings.get(name);
-      if (binding === undefined || !('value' in binding)) continue;
-      if (activationValuesOf(s) === undefined) continue;
-      if (sameBindingDef(binding.value, def)) return true;
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending = [fn];
+  for (let f = pending.pop(); f; f = pending.pop()) {
+    if (seen.has(f)) continue;
+    seen.add(f);
+    for (const name of freeNamesOfArgument(f)) {
+      let scope = capturedActivationOf(f);
+      while (scope && !scope.bindings.has(name))
+        scope = scope.parent ?? undefined;
+      const binding = scope?.bindings.get(name);
+      if (!scope || !binding || !('value' in binding)) continue;
+      const def = binding.value;
+      const activation = activationValuesOf(scope);
+      const held = activation?.has(def)
+        ? (activation.get(def) as Expression | undefined)
+        : def.storedValue;
+      if (held === undefined || !holdsFunction(held)) continue;
+      for (const value of heldValues(held)) {
+        if (isMadeInCallOf(value, def, scope)) pending.push(value);
+        else
+          for (const free of freeNamesOfArgument(close(value))) names.add(free);
+      }
     }
-    return false;
+  }
+  return names;
+}
+
+/**
+ * The variables of the symbolic calculus operators and of the solvers in `expr` that
+ * the name of a part denotes, for each part in the formula of one: in
+ * `x ↦ m(1) + D(m(2), x)`, `x` for `m(2)` and none for `m(1)`. A binder below the
+ * operator hides its variable. A node in several places has the variables that all of
+ * them have.
+ */
+function formulaVariablesIn(
+  expr: Expression
+): ReadonlyMap<Expression, ReadonlySet<string>> {
+  const result = new Map<Expression, ReadonlySet<string>>();
+  const visit = (
+    e: Expression,
+    variables: ReadonlySet<string>,
+    isFormula = false
+  ): void => {
+    const known = result.get(e);
+    if (known) {
+      const common = [...known].filter((name) => variables.has(name));
+      if (common.length === known.size) return;
+      variables = new Set(common);
+    }
+    result.set(e, variables);
+    if (isDictionary(e)) {
+      for (const value of e.values) visit(value, variables);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
+    const own = isFormulaHead(e.operator) ? calculusVariablesOf(e) : undefined;
+    let below = variables;
+    if (own) below = new Set([...variables, ...own]);
+    else if (!isFormula && variables.size > 0) {
+      const bound = valueBinderNames(e, boundVariableNames(e));
+      if (bound.some((name) => variables.has(name)))
+        below = new Set([...variables].filter((name) => !bound.includes(name)));
+    }
+    e.ops.forEach((op, i) => {
+      if (own) visit(op, i === 0 ? below : variables, i === 0);
+      else visit(op, below);
+    });
   };
-  const free = freeNamesOf(expr, true, false, (sym) => {
-    const def = sym.valueDefinition;
-    if (def !== undefined && isVariableAround(sym.symbol, def))
-      variables.add(sym.symbol);
-    else others.add(sym.symbol);
-  });
-  return new Set(
-    [...free].filter((name) => others.has(name) || !variables.has(name))
-  );
+  visit(expr, NO_NAMES);
+  return result;
 }
 
 /**

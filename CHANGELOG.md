@@ -93,6 +93,21 @@
 
 ### Resolved Issues
 
+- **The derivative, the limit, the integral or the equation of a local
+  function's value is right in an `if` that is decided after the call**, also
+  when the body of the function names the variable (CE-5301). With
+  `function g(y) { let m = z => z*x*y; if q > 0 { D(m(1), x) } else { 0 } }`,
+  `g(8)` was 0 once `q` was 1, and is now 8. With `limit(m(1), x, 2)` in place
+  of the derivative, it was `8x` and is now 16. The same applies to an integral
+  that has no exact value: with `let g = t => t + x` in a block,
+  `integrate(max(g(x), sin(x*w)), (x, 0, 1))` is now 1 for `w = 1` and `x = 5`,
+  as with a function of the program, and was 5.5. Some cases are still wrong,
+  for example a local function that names the variable and also calls a function
+  given as an argument that names it, as in `m = z => f(z)*x` with
+  `g(t => t + x)` (CE-5225), `map(x => D(m(1), x) + m(1), [1, 2])`, where a call
+  is outside the derivative (CE-5405), and a derivative in `expand` or in a stage
+  of a pipe (CE-5407).
+
 - **The name of a function in `D(f, x)`, `integrate(f, (x, 0, 1))` and
   `Series(f, x)` is the formula `f(x)`, also when a parameter holds the
   function** (CE-5185). With `function g(f) { D(f, x) }`, `g(z => 5*z)` was 0

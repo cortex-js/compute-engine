@@ -270,6 +270,11 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   value in its formula when the value has a free name that is its variable
   (`isFunctionOfCaller()`, `boxed-expression/quotation.ts`): with
   `f(p) = limit(p[1](3)*x, x, 2)`, `f([t => t*x])` is `6x`.
+- A name that the body of a local function writes is not a name of the caller: with
+  `g(y) = { let m = z => z*x*y; D(m(1), x) }`, `g(8)` is 8. When the value of the
+  call holds the operator (an `if` that is not decided), the function takes the place
+  of `m`, and only the names of the functions of the caller that it reads
+  (`callerNamesOf()`, `function-utils.ts`) rename the variable.
 
 **When the substitution runs.** During the call, a parameter reads its value
 from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
