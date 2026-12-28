@@ -93,6 +93,14 @@
 
 ### Resolved Issues
 
+- **An integral that has no closed form with the name of a constant is computed
+  with the value of the constant** (CE-4881). With `const c = -1`,
+  `Integrate(x^c, Limits(x, 0, 1))` stayed unevaluated and its numeric value was
+  `NaN`. Both are now `+oo`, as with the number `-1`. With `const c = 1`,
+  `Integrate(Sin(x)/x^c, Limits(x, 0, +oo))` stayed unevaluated and is now
+  `1/2 * pi`. An integral that has no closed form for the value either keeps the
+  name of the constant.
+
 - **The derivative, the limit, the integral or the equation of a local
   function's value is right in an `if` that is decided after the call**, also
   when the body of the function names the variable (CE-5301). With
