@@ -209,45 +209,18 @@ const MAX_LAZY_SHAPE_ELEMENTS = 100_000;
 const NUMERIC_OR_OMITTED_TYPE = parseType('number | nothing');
 
 /**
- * The shape of the evaluated operand `xs` of `Shape` and `Rank`, or
- * `undefined` when the operator must stay unevaluated.
+ * Shape and Rank prefer the dimensions in the operand's type. Scalars
+ * (including tuples) have shape `[]`. Return `undefined` to leave the
+ * call unevaluated when the shape is unknown.
  *
- * The `shape` property of an expression is read from its type. The type of
- * an eager `List` has the dimensions, but the type of a lazy collection
- * (`Range(1, 3)` is `range`, `Linspace(0, 1, 3)` is `list<real>`) does not,
- * so `shape` gives `[]`, which is the shape of a scalar. This function gives
- * a finite indexed lazy collection the shape of the eager `List` with the
- * same elements:
+ * Eager lists can supply dimensions missing from the type. For example,
+ * `[[], []]` has shape `[2, 0]` and the ragged `[[1, 2], [3]]` has
+ * only the common dimension `[2]`.
  *
- * - When the elements are scalar numbers, the shape is `[count]` (`[0]` for
- *   an empty collection, as for `[]`). The elements are not computed, so
- *   this also applies when the count is known but the elements cannot be
- *   computed (`Linspace(a, 1, 3)` with a symbolic `a`).
- * - Otherwise the elements are copied into a `List` and the shape of that
- *   list is the result. When the elements cannot be computed, or there are
- *   more than `MAX_LAZY_SHAPE_ELEMENTS` of them, the result is `undefined`.
- *
- * A collection that is infinite or has an unknown count gives `undefined`.
- * A collection that is not indexed (a set, an interval, a dictionary) has no
- * positions, so it has no shape and also gives `undefined`.
- *
- * An operand whose type is a collection but that has no value yet (a symbol
- * `L: list<number>` with no value, or an application `f(1)` that stays
- * unevaluated) also gives `undefined`, unless its type has the dimensions
- * (`vector<3>`). Its shape is not known, and `()` is the shape of a scalar.
- * A tuple-typed operand is an exception: a tuple always has the shape `()`.
- *
- * An eager `List`, a tuple, a string and a value that is not a collection
- * keep the shape that their `shape` property gives, with one exception: an
- * eager `List` that has an empty axis. Its type has no dimensions (`[]` is
- * `list<never>`, `[[], []]` is `list<list<never>>`), so its `shape` property
- * gives `[]`, the shape of a scalar. Its shape is read from the value
- * instead (`emptyAxisListShape`): `[]` has the shape `[0]` and `[[], []]`
- * the shape `[2, 0]`. An eager `List` whose type has no dimensions for
- * another reason (a ragged list, a cell that may be a list) also has its
- * shape read from the value (`eagerListShape`): a ragged list has the axes
- * that its items have in common, `[[1, 2], [3]]` has the shape `[2]`.
- * A lazy collection whose elements are ragged has the shape `[count]` too.
+ * For a finite indexed lazy collection, the count suffices if it is empty
+ * or has numeric scalar elements. Even `Linspace(a, 1, 3)` has shape `[3]`
+ * with symbolic `a`. Otherwise inspect at most MAX_LAZY_SHAPE_ELEMENTS
+ * elements to establish the inner dimensions.
  */
 function shapeOfOperand(
   ce: ComputeEngine,
@@ -2020,45 +1993,14 @@ function tupleTypeComponents(
 }
 
 /**
- * The type of the inner product `Dot(a, b)`, or `undefined` when it cannot be
- * sharpened past the caller's `number`.
+ * Refine the result of a rank-one Dot from the component values or
+ * declared tuple types. Return `undefined` to fall back to `number`.
  *
- * The components are read from the operand's own structure when it has one
- * and from its tuple TYPE otherwise (`tupleTypeComponents`), so a DECLARED
- * point sharpens exactly as a written one does: `Dot(c, d)` for two
- * `tuple<real, real>` symbols is `real`, where it used to stay at the
- * operator's declared `number`.
- *
- * An inner product IS the sum of the component-wise products, so it is typed
- * by asking the arithmetic handlers for the type of that sum rather than by
- * restating their reasoning here. `Multiply`'s numeric ladder alone — the
- * integer/real/rational chain, the imaginary-parity closure (`i·i` is real),
- * the non-finite and NaN cases — is a hundred lines that a copy would drift
- * from the moment either side moved.
- *
- * Without this the operator claimed a flat `number` for every provably numeric
- * pair, which is strictly LOOSER than writing the same arithmetic out:
- * `1·3 + 2·4` is `integer` where `Dot((1, 2), (3, 4))` was `number`. The
- * cost is not cosmetic — `number` includes complex, so no `real`-declared slot
- * accepts it, and `Hypot(Dot(p, p), Dot(q, q))` reported `incompatible-type`
- * on an expression that is real by construction.
- *
- * Nothing is BUILT to get there. `derive` runs `Multiply`'s own type handler
- * over the two component DESCRIPTORS and the products are joined by
- * {@link innerProductSumType}, so a type read allocates no expression,
- * canonicalizes nothing and writes no engine state. Constructing
- * `Multiply(aᵢ, bᵢ)` and one `Add` over them — the earlier shape — canonicalized
- * n+1 applications on every read that a generation change had un-cached, ~44 µs
- * for a three-component `Dot` against ~0.05 µs for a cached one.
- *
- * Dropping the construction drops the FOLDS canonicalization performed, and
- * that changes two answers (user-ruled 2026-08-22, accepted): `Multiply(a, 1)`
- * used to reduce to `a`, so a sum over components declared `real` or `integer`
- * inherited those declared types verbatim. The ladder instead reports the tier
- * directly — the same reading `Multiply(a, b)` already gives for two `real`
- * symbols — so `Dot((a, b), (1, 2))` now types `real`, and its integer twin
- * types `integer`. The fold also carried a `rational` product tier the ladder
- * does not claim, so that row widens to `real`.
+ * A type read must avoid building and canonicalizing expressions. Use
+ * `derive` to apply Multiply's type handler to the component descriptors,
+ * then combine the products with {@link innerProductSumType}. This can
+ * give a wider type than evaluation, which can simplify identities such
+ * as `1 * x`.
  */
 function innerProductType(
   a: OperandDescriptor,
@@ -2512,34 +2454,13 @@ function pointListDotProduct(
 }
 
 /**
- * The inner product when an operand is a list of points that holds
- * restricted or absent points, or `undefined` when no operand is.
+ * Pair points individually when some are absent or have different
+ * conditions. Calling Dot on each pair preserves Missing cells and lets
+ * `threadsConditionals` lift each condition to its product. A condition
+ * shared by all points can already lift to the outer call.
  *
- * A restricted point or a restricted list of points whose condition is not
- * decided moves its condition out of the application before this handler
- * runs (the `threadsConditionals` flag of `Dot`): `Dot((1, 2) {0 < t},
- * (1, 1))` is `3 {0 < t}`, and a restricted list of points, which evaluates to
- * the list of its restricted points `[(1, 2) {0 < t}, (3, 4) {0 < t}]`, is
- * read back as one restricted list. What reaches this function is a list
- * whose cells do NOT all have the same condition: the value of an
- * element-wise restriction (`If([0 < t, t < 0], L)`), or a list where only
- * some points are restricted or absent. `MatrixMultiply` answers an
- * `incompatible-type` error for it, because its cells are not all points.
- *
- * Such a list is taken point by point, one product per point, as a list of
- * points is (see `pointListDotProduct`). A restricted point is applied `Dot`
- * again, and the lift moves its condition to its product. An ABSENT point
- * (`Missing`, such as the point of an element-wise restriction whose
- * condition is false) answers `Missing` at its position: an operator over
- * `Missing` gives `Missing` (`docs/ERROR-MODEL.md`, "`Missing` is a result
- * only — user decision of 2026-11-02"), and the result cell is typed with a
- * `missing` arm (`withAbsentPointCellResults()`, `boxed-function.ts`).
- *
- * Only a list whose every element is a point, a restricted point or an absent
- * value is taken point by point. A restricted VECTOR whose cells have
- * different conditions, such as `If([0 < t, t < 0], [1, 2])`, is a list of
- * restricted cells too, but those cells are numbers, not points, and their inner
- * product is not a list.
+ * Only points pair this way. A vector of restricted numbers still
+ * contributes to a single inner product.
  */
 function pointCellsDotProduct(
   ce: ComputeEngine,
@@ -2723,36 +2644,14 @@ function canEnumerateTensorOperands(expr: Expression): boolean | undefined {
 }
 
 /**
- * The type of a power `A^k` of a square matrix `A`, for the `MatrixPower`
- * type handler. `exponent` tells what is known about `k`:
+ * A square result inherits both dimensions from either known side.
+ * Use the declared result if the operand has the wrong rank, conflicting
+ * dimensions or an impossible type.
  *
- * - `'non-negative-integer'`: the result cells are sums of products of the
- *   entries (the identity matrix when `k = 0`), so the cell type is the
- *   `'ring'` type of `matrixResultCellType()`: an integer matrix has an
- *   integer power, and a rational or real matrix has real entries.
- * - `'integer'`: `k` can be negative, and a negative power is an inverse,
- *   whose cells are also quotients of entries. The cell type is the
- *   `'field'` type of `matrixResultCellType()`: an integer or rational
- *   matrix gives `real` entries, and a real or complex matrix gives
- *   `number`. The type `rational` is not claimed, because a cell typed
- *   `integer` can be a float with an integer value (`2.0`): the inverse of
- *   `[[2.0, 1], [1, 3]]` has float entries.
- * - `'any'`: `k` is not known to be an integer (a half-integer power is a
- *   matrix square root). No element tier is claimed, only `number`.
- *
- * The result has the shape of the operand, and the shape is square: when
- * only one extent is known, the other extent of a power that has a value
- * is the same. The cell tier of the operand is the narrowest of
- * `MATRIX_CELL_TIERS` that holds the entries. An element type that is in no
- * tier (it admits an infinity or NaN, which can give `∞ − ∞`) gives
- * `number`.
- *
- * This DECLINES (returns `undefined`, so the declared result applies) when
- * the operand is not a matrix of known rank 2, or when its two extents are
- * known and not equal. A non-square matrix has no power: the evaluate
- * handlers answer `expected-square-matrix`. The empty bottom type `never`
- * also declines: it is a subtype of every type, so a tier test would let it
- * claim `integer`.
+ * Nonnegative integer powers need only sums and products. Allow division
+ * when the exponent can be a negative integer, since inversion can widen
+ * the cell type. An integer-valued float does not guarantee a rational
+ * inverse. Use `number` for other powers or possibly nonfinite cells.
  */
 function squareMatrixPowerType(
   m: OperandDescriptor | undefined,
@@ -2959,11 +2858,9 @@ function mayHoldNumericCells(t: Type, depth = 0): boolean {
 const MAX_NUMERIC_CELLS_DEPTH = 16;
 
 /**
- * Is `d` an operand that a tier of the type handler of `Dot` reads as
- * numeric: a vector or a matrix of numbers, a numeric tuple, or a rank-free
- * list of numbers? A tuple of numbers and lists of numbers (`(1, [3, 4])`)
- * and a list of points are not: their product with a vector or a matrix
- * stays an unevaluated `Dot`, so they keep the wide `value` (tier 6).
+ * Can Dot treat this operand as numeric when the other rank is unknown?
+ * A list of points or a tuple like `(1, [3, 4])` can leave Dot unevaluated
+ * against a vector or matrix, so the result must stay as wide as `value`.
  */
 function isNumericDotOperand(d: OperandDescriptor): boolean {
   return (
@@ -5099,25 +4996,9 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // out of the application: `Dot((1, 2) {0 < t}, (1, 1))` is `3 {0 < t}`
       // (`threadsConditionals`, see `types-definitions.ts`).
       threadsConditionals: true,
-      // The result is a collection only for matrix-ish and point-list
-      // operands, and the static type can be the wide `value` (tier 6 of
-      // the `type` handler) — which the facet's type fallthrough misread as
-      // a definite `false` while `Dot(m1, m2)` evaluates to a matrix.
-      // Four-case answer:
-      //
-      // - a SHARPENED scalar result (two provable rank-1 numeric operands —
-      //   see the `type` handler) has nothing to walk, definite `false`;
-      // - a matrix product (tier 4 of the `type` handler, two operands that
-      //   `matrixProductOperand` reads) is computed by the tensor kernel, so
-      //   it answers from the operands, as `MatrixMultiply` does (never
-      //   `true`);
-      // - a `broadcastable<number>` result — the point-list case, where the
-      //   value is a number for a point and a list for a point list — cannot
-      //   be decided from the type, so it declines to answer. Reading the
-      //   operands instead would be wrong here: the operands are tuples,
-      //   which are not enumerable collections, while the result is one.
-      // - otherwise answer from the operands like the other tensor products
-      //   (never `true`).
+      // A scalar has no elements. For tensor products, consult the operands
+      // even if the result type is only `value`. A broadcastable point product
+      // is undecided because tuple operands can yield an enumerable list.
       canEnumerate: (expr) => {
         if (!isFunction(expr)) return undefined;
         const t = expr.type.type;
@@ -5127,77 +5008,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         if (isNumberOrNumericCollection(t)) return undefined;
         return canEnumerateTensorOperands(expr);
       },
-      // The claim is made in one of six tiers, from the operand types
-      // alone.
-      //
-      // 1. Two provable rank-1 NUMERIC operands reduce to the inner product,
-      //    a number. A `tuple` operand counts here only when every element is
-      //    provably a number (`isNumericTupleOperand`, strict). A vector
-      //    operand needs the explicit matrix exclusion: `matrix<T^(mxn)>`
-      //    carries its shape in the DIMENSIONS, not the element type, so it
-      //    subtypes `vector` (= `list<number>`) too. With the components in
-      //    hand the claim sharpens from `number` to the type of the inner
-      //    product written out (`innerProductType`).
-      //
-      // 2. Two tuples of the same length whose every component is a number OR
-      //    a collection of numbers — a point list written as a tuple of
-      //    coordinate lists, such as `(1, L)` with `L` a list. The inner
-      //    product of those broadcasts component-wise, so the result is a
-      //    number when every component is a number and a list of numbers when
-      //    some component is a list. That is exactly `broadcastable<number>`,
-      //    and `broadcastableInnerProductType` derives the claim under that
-      //    clamp.
-      //
-      // 3. A LIST OF POINTS against a point, or against another list of
-      //    points. The inner product broadcasts over the list — one number
-      //    per point — so the result is `list<T>`, where `T` is the inner
-      //    product of one element point against the other operand. This is
-      //    the `PointList` spelling of tier 2: `PointList(1, L)` is a list of
-      //    points where `(1, L)` is one point with broadcasting coordinates,
-      //    and the two spellings answer the same list (user ruling of
-      //    2026-09-22). Both element points must be provably numeric, so a
-      //    list of string pairs keeps the wide `value`.
-      //
-      // 4. A matrix against a matrix or a vector whose cells are numbers
-      //    (`matrixProductOperand`), also of unknown extents, such as a
-      //    `list<list<number>>`. The evaluate handler computes it as
-      //    `MatrixMultiply` does, so the claim is the one of
-      //    `MatrixMultiply` (`matrixProductType`): an m×n matrix by an n×p
-      //    matrix is an m×p matrix, by a vector of n cells a vector of m
-      //    cells. Typed `value`, `inverse(dot(a, b))` was refused before the
-      //    program ran.
-      //
-      // 5. An operand of unknown rank (`isUnknownRankType`: an untyped
-      //    parameter, a `list`), beside an operand of unknown rank or a
-      //    numeric operand of the other tiers (`isNumericDotOperand`), gives
-      //    `number | vector | matrix`: the values that a product of numeric
-      //    operands has. An arm of the union fits each parameter of `Dot`,
-      //    so `dot(dot(S, n), n)` with untyped `S` and `n` is accepted, and
-      //    the value is checked when the program runs. Typed `value`, it was
-      //    an `incompatible-type` error before the program ran. As for
-      //    `MatrixMultiply`, whose declared result is the same union, the
-      //    claim holds for operands that are vectors and matrices of
-      //    numbers. An operand of unknown rank can hold a value with no
-      //    product (a tuple of strings, a tuple with a list coordinate
-      //    beside a vector, a list of points beside a matrix), and the `Dot`
-      //    then stays unevaluated; a list of points with an absent
-      //    coordinate gives a list with `Missing`.
-      //    Such a value is refused when a later operation checks it.
-      //
-      // 6. Everything else keeps the wide `value`: a matrix product whose
-      //    inner extents are known and not equal, a vector
-      //    paired with a broadcastable tuple, two tuples of different
-      //    lengths, and above all a tuple with a component the engine cannot
-      //    prove numeric. An undeclared symbol could be a string or a nested
-      //    tuple, and claiming a number on such retractable evidence is how
-      //    `Multiply` once mistyped a point list (Tycho item 158).
+      // Distinguish inner products, pointwise products and matrix products
+      // before falling back to an unknown rank. Matrices can satisfy the
+      // vector subtype check, so exclude them from the scalar case.
+      // Tuples with list coordinates broadcast, while lists of points
+      // produce one product per pair. Keep `value` when numeric components
+      // cannot be established and Dot may stay unevaluated.
       type: ([a0, b0], { derive, engine }) => {
         if (!a0 || !b0)
           return BoxedType.forResult('value', engine._typeResolver);
-        // An operand that may be a number or a vector (`number | vector<2>`,
-        // an index into `g(x)` for `g(t) = [t, 2t]` and `x: any`) is read by
-        // its other arms: the product of a number is an `incompatible-type`
-        // error, a value no type holds.
+        // Ignore scalar number arms of a union. They give a type error
+        // and contribute no value to the product.
         const a = withoutNumberArms(a0);
         const b = withoutNumberArms(b0);
         if (
@@ -5236,11 +5057,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             const product =
               innerProductType(points[0]!, points[1]!, derive) ?? 'number';
             const list: Type = { kind: 'list', elements: product };
-            // When every operand read as a list of points is a
-            // `broadcastable<P>` of points, each may be one point, and the
-            // product of two points is one number: the result is the
-            // product or the list of products. Typed as the list alone, the
-            // product of two points did not match its type.
+            // If each list operand can also be one point, the result
+            // can also be a single number.
             const mayBeOnePoint = [a, b].every(
               (d, i) => !listOfPoints[i] || isBroadcastablePointType(d.type)
             );
@@ -5255,8 +5073,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const product = matrixProductType(a, b);
         if (product !== undefined)
           return BoxedType.forResult(product, engine._typeResolver);
-        // An operand of unknown rank, beside an operand of unknown rank or a
-        // numeric operand (tier 5).
+        // Keep every possible numeric rank for a subsequent Dot.
         if (
           [a, b].some((x) => isUnknownRankType(x.type)) &&
           [a, b].every(
@@ -5273,16 +5090,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // vectors and to the matrix product otherwise — exactly what
       // `MatrixMultiply` already computes.
       evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
-        // An ABSENT operand — the `Missing` symbol, such as
-        // the value of a restricted point or a restricted list of points
-        // whose condition is false — answers the absence marker of the
-        // codomain, read off the application's type (`absentScalarMarker`):
-        // `NaN` for the product of two points, a number, and `Missing` for a
-        // list of points, whose product is a list. The evaluation driver's
-        // absence gate answers that same marker BEFORE this handler runs
-        // (since 2026-09-25 it stands aside beside a collection operand for
-        // a broadcastable operator only, and `Dot` is not one); this arm is
-        // kept for a route that reaches the handler directly.
+        // Direct calls bypass the evaluator's absence check. Propagate
+        // Missing here too, even for the product of two points.
         if (ops.some((op) => isAbsentSymbol(op)))
           return absentScalarMarker(ce, expression);
         // A `Nothing` cell or coordinate is not a number (`nothingCell()`):

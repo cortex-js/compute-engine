@@ -144,9 +144,10 @@ import {
   elementCountOfFiniteSource,
   enumerableFromAllSources,
   enumerableFromSource,
-  holdsConditionalValue,
   isBroadcastableCollection,
   isDeclaredScalarNumber,
+  mayBecomeSame,
+  searchMayStillMatch,
   isEnumerableSource,
   isFiniteBroadcastParticipant,
   isUnresolvedCollectionOperand,
@@ -1239,7 +1240,8 @@ function sequenceSearchOperands(
 }
 
 /**
- * True when `pattern` occurs in `subject` starting at the 0-based `offset`.
+ * True when `pattern` occurs in `subject` starting at the 0-based `offset`,
+ * and `undefined` while that depends on an unknown (`mayBecomeSame()`).
  * The caller has already checked that the window fits.
  *
  * Elements are compared with `isSameValue()` — the exact structural check
@@ -1256,10 +1258,14 @@ function matchesSequenceAt(
   subject: ReadonlyArray<Expression>,
   pattern: ReadonlyArray<Expression>,
   offset: number
-): boolean {
-  for (let k = 0; k < pattern.length; k++)
-    if (!isSameValue(subject[offset + k], pattern[k])) return false;
-  return true;
+): boolean | undefined {
+  let undecided = false;
+  for (let k = 0; k < pattern.length; k++) {
+    if (isSameValue(subject[offset + k], pattern[k])) continue;
+    if (!mayBecomeSame(subject[offset + k], pattern[k])) return false;
+    undecided = true;
+  }
+  return undecided ? undefined : true;
 }
 
 /**
@@ -2772,28 +2778,15 @@ const SLICE_SIGNATURE_TEXT =
  * is the numeric-domain conflation of `docs/ERROR-MODEL.md` §1: a number
  * cannot tell "no datum" from "no answer".
  *
- * A restricted value whose condition is NOT decided, `2{c}` (`If(c, 2)`),
- * stays in the application: these operators do not thread conditional values
- * at this position (`threadsConditionals: [0]`). A threaded value would give
- * `If(c, Contains([1, 2], 2))`, which becomes `Missing` when `c` becomes
- * false, but the answer is then the search for `NaN`. So the application
- * stays unevaluated until `c` is decided. The same is true for a `List`,
- * `Tuple` or `Set` that holds such a value.
+ * While an expression that is not known yet (a variable with no value, an `If`
+ * whose condition is not decided) can still change the answer, the search stays
+ * unevaluated: `mayBecomeSame()`, for `Unique` and `Tally` too
+ * (ARCHITECTURE.md, "An early answer holds later").
  *
  * The collection operand is different: an absent collection makes the answer
  * absent (`Contains(Missing, 2)` is `Missing`, `IndexOf(Missing, 2)` is
  * `NaN`), and a restricted collection is moved out of the application.
- *
- * Returns `'undecided'` for a value that holds a conditional value whose
- * condition is not decided, and `undefined` otherwise.
  */
-function searchedValueStatus(
-  value: Expression | undefined
-): 'undecided' | undefined {
-  if (value === undefined) return undefined;
-  if (holdsConditionalValue(value)) return 'undecided';
-  return undefined;
-}
 
 /**
  * The 1-based index of `value` in an UNBOUNDED `Range` on an integer grid
@@ -2975,7 +2968,6 @@ function countAtLevels(
 ): Expression | undefined {
   if (what === undefined || what.isFunction === true) return undefined;
   if (!isFunction(xs, 'List')) return undefined;
-  if (searchedValueStatus(what) === 'undecided') return undefined;
   const range = levelRange(ce, spec);
   if (range === undefined) return undefined;
   const [from, to] = range;
@@ -2983,7 +2975,10 @@ function countAtLevels(
   let n = 0;
   let visited = 0;
   const walk = (part: Expression, level: number): boolean => {
-    if (level >= from && isSameValue(part, what)) n += 1;
+    if (level >= from) {
+      if (isSameValue(part, what)) n += 1;
+      else if (mayBecomeSame(part, what)) return false;
+    }
     if (level >= to || !isFunction(part, 'List')) return true;
     for (const x of part.ops) {
       if (++visited > limit) return false;
@@ -3008,12 +3003,8 @@ function countOfValue(
   // Only a finite collection has a knowable count; anything else stays
   // symbolic, mirroring the 1-arg form.
   // The emptiness of a collection with an effect is read from the walk
-  // below: the test applies the predicate of a `Filter` one more time. There is
-  // no such walk for a value that is not decided.
-  const isUndecided = searchedValueStatus(what) === 'undecided';
-  if ((isUndecided || !impureCountIsReadByWalk(xs)) && xs.isEmptyCollection)
-    return ce.Zero;
-  if (isUndecided) return undefined;
+  // below: the test applies the predicate of a `Filter` one more time.
+  if (!impureCountIsReadByWalk(xs) && xs.isEmptyCollection) return ce.Zero;
   if (!isFiniteWhenCounted(xs)) return undefined;
   // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
   // finite yet has nothing to walk (see `isEnumerableSource`).
@@ -3022,17 +3013,20 @@ function countOfValue(
   // `Permutations(Range(1, 25))` has 25! elements, which no walk can visit.
   const countOf = xs.baseDefinition?.collection?.countOf;
   if (countOf !== undefined) {
+    if (searchMayStillMatch(xs, what)) return undefined;
     const c = unlessWalkMissedElements(() => countOf(xs, what));
     if (c !== undefined) return ce.number(c);
   }
   let n = 0;
+  let undecided = false;
   for (const x of xs.each()) {
     // A failed cell could hold the value: the count depends on it.
     const failed = failedCellError(x);
     if (failed !== undefined) return failed;
     if (isSameValue(x, what)) n += 1;
+    else undecided ||= mayBecomeSame(x, what);
   }
-  return ce.number(n);
+  return undecided ? undefined : ce.number(n);
 }
 
 /**
@@ -3050,12 +3044,13 @@ function indexOfValue(
   // (`searchIndex`); a finite source is walked instead, so the answer and
   // the walk never disagree.
   if (xs.isFiniteCollection === false && xs.contains(value) === false)
-    return ce.Zero;
+    return searchMayStillMatch(xs, value) ? undefined : ce.Zero;
   // A collection with an `indexOf` facet computes the position with no
   // walk: `Permutations(Range(1, 25))` has 25! elements, which no walk
   // can visit.
   const indexOf = xs.baseDefinition?.collection?.indexOf;
   if (indexOf !== undefined && value !== undefined) {
+    if (searchMayStillMatch(xs, value)) return undefined;
     const position = unlessWalkMissedElements(() => indexOf(xs, value));
     if (position !== undefined) return ce.number(position);
   }
@@ -3065,12 +3060,16 @@ function indexOfValue(
   // the value: a match before the first failed cell decides the
   // position, otherwise the answer is the error of that cell
   // (`IndexOf([1, <error>, 3], 3)`).
-  const seen: { failed?: Expression } = {};
+  // An element that can still become the value leaves the position open.
+  const seen: { failed?: Expression; undecided?: boolean } = {};
   const index = searchIndex(xs, (x) => {
     seen.failed = failedCellError(x);
-    return seen.failed !== undefined || isSameValue(x, value);
+    if (seen.failed !== undefined || isSameValue(x, value)) return true;
+    seen.undecided = mayBecomeSame(x, value);
+    return seen.undecided;
   });
   if (seen.failed !== undefined) return seen.failed;
+  if (seen.undecided) return undefined;
   return index === undefined ? undefined : ce.number(index);
 }
 
@@ -7763,9 +7762,7 @@ function setComprehensionShape(ops: ReadonlyArray<Expression>): {
       (x) =>
         x === membership ||
         memberOf(x) === undefined ||
-        (memberOf(x) === variable &&
-          isFunction(x) &&
-          !x.op2.has(variable))
+        (memberOf(x) === variable && isFunction(x) && !x.op2.has(variable))
     )
   )
     return {
@@ -17400,7 +17397,6 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return ce._fn('Contains', adjusted ?? stripped);
     },
     evaluate: ([operand, value], { engine: ce }) => {
-      if (searchedValueStatus(value) === 'undecided') return undefined;
       const searched = membershipSource(operand, value);
       if (searched === undefined) return undefined;
       // The evaluated operand loses the wrappers that `canonical` strips, as
@@ -17426,7 +17422,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const failed = firstFailedElementError(xs);
       if (failed === 'incomplete') return undefined;
       if (failed !== undefined) return failed;
-      return found === undefined ? undefined : ce.False;
+      if (found === undefined || searchMayStillMatch(xs, value))
+        return undefined;
+      return ce.False;
     },
   },
 
@@ -24220,7 +24218,6 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     },
     evaluate: ([xs, value], { engine: ce }) => {
-      if (searchedValueStatus(value) === 'undecided') return undefined;
       return indexOfValue(ce, xs, value);
     },
   },
@@ -24317,7 +24314,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ]);
       for (let i = start - 1; i + pattern.length <= subject.length; i++) {
         if ((i & 0x3ff) === 0) checkDeadline(ce._deadlineFrame);
-        if (matchesSequenceAt(subject, pattern, i))
+        const found = matchesSequenceAt(subject, pattern, i);
+        if (found === undefined) return undefined;
+        if (found)
           return ce.function('Range', [
             ce.number(i + 1),
             ce.number(i + pattern.length),
@@ -24361,11 +24360,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // an empty needle because it has no representable span to return; a
       // boolean needs no span.
       if (pattern.length === 0) return ce.True;
+      let undecided = false;
       for (let i = 0; i + pattern.length <= subject.length; i++) {
         if ((i & 0x3ff) === 0) checkDeadline(ce._deadlineFrame);
-        if (matchesSequenceAt(subject, pattern, i)) return ce.True;
+        const found = matchesSequenceAt(subject, pattern, i);
+        if (found) return ce.True;
+        undecided ||= found === undefined;
       }
-      return ce.False;
+      return undecided ? undefined : ce.False;
     },
   },
 
@@ -24403,7 +24405,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // unrepresentable-empty-span problem does not arise.
       if (pattern.length === 0) return ce.True;
       if (pattern.length > subject.length) return ce.False;
-      return matchesSequenceAt(subject, pattern, 0) ? ce.True : ce.False;
+      const found = matchesSequenceAt(subject, pattern, 0);
+      return found === undefined ? undefined : found ? ce.True : ce.False;
     },
   },
 
@@ -24437,13 +24440,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const [subject, pattern] = operands;
       if (pattern.length === 0) return ce.True;
       if (pattern.length > subject.length) return ce.False;
-      return matchesSequenceAt(
-        subject,
-        pattern,
-        subject.length - pattern.length
-      )
-        ? ce.True
-        : ce.False;
+      const offset = subject.length - pattern.length;
+      const found = matchesSequenceAt(subject, pattern, offset);
+      return found === undefined ? undefined : found ? ce.True : ce.False;
     },
   },
 
@@ -25438,9 +25437,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (!isWalkableWhenCounted(ops[0])) return undefined;
       const tallied = tally(ops[0]!);
       if (tallied === undefined) return undefined;
-      const [values, counts] = tallied;
+      const { values, counts, undecided } = tallied;
       const failed = failedTallyError(values);
       if (failed !== undefined) return failed;
+      if (undecided) return undefined;
       return ce.tuple(ce.function('List', values), ce.function('List', counts));
     },
   },
@@ -25540,11 +25540,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (ops.length > 1) return uniqueUnderTest(ce, ops[0], ops[1]);
       const tallied = tally(ops[0]!);
       if (tallied === undefined) return undefined;
-      const [values] = tallied;
+      const { values, undecided } = tallied;
       // Whether a failed cell is a duplicate of another element depends on
       // its value, so the answer is its error (`failedTallyError()`).
       const failed = failedTallyError(values);
       if (failed !== undefined) return failed;
+      if (undecided) return undefined;
       // The string arm: `Unique` is eager and has no lazy collection handlers,
       // so the join happens here rather than in
       // `evaluateStringPreservingCollection`. Re-segmentation caveat:
@@ -29886,7 +29887,8 @@ function parseSetComprehension(
     body,
     variable,
     domain: canon(domain),
-    condition: filters.length > 1 ? body.engine._fn('And', filters) : filters[0],
+    condition:
+      filters.length > 1 ? body.engine._fn('And', filters) : filters[0],
   };
 }
 
@@ -30714,12 +30716,18 @@ function uniqueUnderTest(
 
 /** The distinct elements of `collection` and the count of each, or
  * `undefined` when the walk does not give every element (see
- * {@link eagerElementWalk}). */
-function tally(
-  collection: Expression
-): [ReadonlyArray<Expression>, number[]] | undefined {
+ * {@link eagerElementWalk}). `undecided` when two of the distinct elements can
+ * still become the same (`mayBecomeSame()`). */
+function tally(collection: Expression):
+  | {
+      values: ReadonlyArray<Expression>;
+      counts: number[];
+      undecided: boolean;
+    }
+  | undefined {
   const values: Expression[] = [];
   const counts: number[] = [];
+  let undecided = false;
   const walk = eagerElementWalk(collection);
   if (walk === undefined) return undefined;
 
@@ -30733,13 +30741,14 @@ function tally(
     const index = indexOf(op);
     if (index >= 0) counts[index]++;
     else {
+      undecided ||= values.some((v) => mayBecomeSame(v, op));
       values.push(op);
       counts.push(1);
     }
   }
   if (!walk.complete) return undefined;
 
-  return [values, counts];
+  return { values, counts, undecided };
 }
 
 /**

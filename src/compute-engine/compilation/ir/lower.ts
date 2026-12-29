@@ -1,42 +1,18 @@
 /**
- * The lowering of the slice compiler: one walk from a canonical expression
- * to the IR, which types each value as it makes it. It is the only place
- * that declines for a reason of scope. Collections are in
- * `lower-lists.ts`, user functions in `lower-functions.ts`.
+ * Lower a canonical expression to typed IR in one walk. Resolve each
+ * call by binding before interpreting its name as a library operator.
+ * See lower-functions.ts for user functions and lower-lists.ts for
+ * collections.
  *
- * - The head of a call is resolved by its binding first: a user function
- *   (by its definition, `lower-functions.ts`), or the library operator of
- *   its name; any other head declines. Only then is it a construct of the
- *   walk (`If`, `Which`, `Block` with `Declare` and `Assign`, `List`, `At`,
- *   `Length`, `Range`, `Map`, `Filter`, `Reduce`, `Tuple`, `PointList`,
- *   `Comprehension`, `WithRandomSeed`, `Apply` of a function literal, `And`,
- *   `Or`), a reduction (`REDUCTIONS`) or a row of `operators.ts`. A name
- *   bound in the walk's frames is that value, also when it is the name of
- *   a library constant.
- * - A sub-expression whose heads are all rows that are not effectful
- *   (`Mod` may fail, the interpreter does not), constructs
- *   and constants of the slice, with no free name, no name bound in the
- *   frames and no loop is evaluated once by the interpreter, and its value
- *   is a literal (exact rationals and exact constants are exact until then).
- * - A local is renamed at each write (SSA): the walk keeps the value of
- *   each name in a frame, an `Assign` replaces it, and a conditional gives
- *   one result for each name that an arm writes.
- * - A node object that occurs again is the value of its first lowering
- *   when that lowering emitted no effectful instruction, wrote no name
- *   declared outside it, and the names it reads have the same values; so a
- *   tower of shared nodes is linear.
- * - The operands of `And` and `Or` after the first, and the pairs of a
- *   chain after the first, are lowered in an arm: evaluated only when the
- *   values before them do not decide. The `hoist` pass moves a pure one
- *   out of its arm.
- * - A free name with a value in the engine is that value, a literal of the
- *   program (`Program.captures`), when it is a number, or a list or a
- *   tuple of numbers, also in a function body whose occurrence reads the
- *   same binding; any other value is its expression (`expression()`).
- * - A real read where a complex is read is converted there (`widen()`).
+ * Frames track the current value of each name. Each assignment creates
+ * a new SSA value, and a conditional returns a value for each name its
+ * arms write. Short-circuit operands and later comparisons in a chain
+ * belong in conditional arms until hoisting proves them safe to move.
  *
- * Nothing persists between two calls of `lower()`: every cache is made per
- * call.
+ * Fold closed, effect-free expressions that can be evaluated once by the
+ * interpreter. Reuse a shared node's lowering only if it had no effects,
+ * wrote no outer binding and still reads the same values. All caches
+ * belong to one call of `lower()`.
  */
 
 import {
@@ -1189,51 +1165,19 @@ function lowerOnce(
     });
   };
   reach(root);
-  // Whether a list of NaN can stand for the absent list that is the value
-  // of the node `e` of the program (`conditional()`): no discharge,
-  // `Length` or `Rest` reads that value, which they must see as absent.
-  // This holds when each place of `e` in the program is one of these:
-  // - the result of the program: the root (the body of a function
-  //   literal), an arm of such an `If` or `Which`, the last expression of
-  //   such a `Block`;
-  // - the list that a `First`, a `Last`, or an `At` whose indexes are
-  //   numbers, of the library reads: an element of the list of NaN is NaN
-  //   (a point of NaN), the absent value of an element of an absent list;
-  // - the list that an `At` with another index (a list, a `Range`) reads,
-  //   when the value of that `At`, a list of NaN, is itself in such a
-  //   place;
-  // - an operand of `Max`, of `Min`, or of a `Sum` or a `Product` with no
-  //   index, of the library: the value is one number, NaN where the
-  //   interpreter gives `Missing`;
-  // - an operand of an operator row of the library (arithmetic, a function
-  //   of numbers, a comparison) or the body of a `Sum` or a `Product` with
-  //   an index, when the value of that call is itself in such a place: the
-  //   call of a list of NaN gives a list too, which the interpreter gives
-  //   as `Missing`;
-  // - an arm of an `If` or a `Which`, the last expression of a `Block`, or
-  //   the value of a `Typed` (a body of a declared result), whose own value
-  //   is in such a place;
-  // - the body of a user function being lowered, when each call that its IR
-  //   function serves is itself in such a place (`bodies`, `call()` of
-  //   `lower-functions.ts`); the places in the body are known once a call
-  //   of the function is lowered (`reachBody()`);
-  // - the value of a name that the program reads (`expression()`), when
-  //   each occurrence of that name in the program is itself in such a
-  //   place, and no value of another name and no body of a user function
-  //   that the program reaches has the name (`heldAsAbsent()`); the places
-  //   in the value are known once the value is lowered;
-  // - a closed form that is lowered in place of a node (`closedForm()`),
-  //   when that node is itself in such a place (`replaced`);
-  // - the body of a function literal (written, or the closed form of a
-  //   `Derivative`), when each place of the literal is the function of an
-  //   `Apply` that is lowered as its body and never mapped over a list
-  //   argument (`applies`), and whose own value is in such a place
-  //   (`appliedWhole()`).
-  // Any other place (a binding, an argument of a function, an element of a
-  // list or of a tuple, a value of a dictionary, another list operator) can
-  // give the value to a reader that tells an absent list from a list of
-  // NaN. Another node that is not in the program (an expression of a
-  // compile handler) has no known reader.
+  // Can a list of NaNs stand in for an absent list? Every use must
+  // preserve the distinction wherever a reader can observe it. Length,
+  // Rest and absence checks can distinguish the two representations.
+  //
+  // A program result can use the list directly. A scalar index or a
+  // supported reduction can return NaN for an absent value. For slices,
+  // elementwise operations and branches, follow the result to its readers.
+  //
+  // Follow closed forms back to the expressions they replace, held
+  // values to all uses of their names, and function bodies to every
+  // call they serve. A literal applied to a whole argument can inherit
+  // the call's readers. Mapping it over a list breaks that equivalence.
+  // Reject unknown readers, including uses outside the program.
   const bodies = new Map<Expression, { nan: () => boolean; read: boolean }>();
   // For each closed form, the nodes in whose place it is lowered.
   const replaced = new Map<Expression, Expression[]>();
@@ -6337,30 +6281,15 @@ function lowerOnce(
         '`Apply` of a value that is not a function literal of one parameter per argument'
       );
     let applied: Fn = f;
-    // The IR type of each typed parameter, from the literal's signature:
-    // a scalar, or a list or a tuple of numbers, or on JavaScript a list
-    // of lists of two lengths not stated (`rowsParameter()`). A union
-    // (`real | list<real>`) is settled by its argument (below); another
-    // type declines. A type that
-    // settles no shape (`settlesNoShape()`: `collection<any> | tuple`,
-    // the type that the document preparation writes for a parameter
-    // read as a point) is no declaration of a shape: the parameter is
-    // one of no stated type,
-    // as the parameter of a user function (`define()`), and its
-    // argument gives the shape (CE-1909).
+    // Use the declared shape when it determines an IR type. A type like
+    // `collection<any> | tuple` leaves the shape to the argument.
     //
-    // A union of shapes that the program states (`real | list<real>`)
-    // is settled on JavaScript by the argument, as at a parameter of a
-    // named function (CE-2544, CE-2876): the static type of the
-    // argument must prove the union, as the interpreter checks the
-    // argument. The literal is boxed again with the parameter declared
-    // `any` (`retypeApplied()`), so that no node of the body has the
-    // static type of the union: the parameter is one of no stated type,
-    // a list argument binds whole, and `v is real` in the body is
-    // decided by the static type of the argument, so the arm not taken
-    // is not lowered. Where the copy is not the same program, the
-    // literal is lowered as written, with the parameter read as one of
-    // no stated type.
+    // On JavaScript a stated union such as `real | list<real>` requires
+    // static proof that the argument satisfies it. Bind a list whole and
+    // specialize the body to the argument's type. `retypeApplied()` reboxes
+    // the literal with an `any` parameter so a test such as `v is real` can
+    // exclude the unreachable arm. Keep the original if reboxing changes
+    // the program.
     const statedType = (lit: Fn, i: number): Type | undefined => {
       const s = lit.type.type;
       return isFunction(lit.ops[i + 1], 'Typed') &&
@@ -6487,16 +6416,10 @@ function lowerOnce(
           a,
           'a list or a tuple argument of `Apply` (the interpreter may map the function over it)'
         );
-      // A typed scalar parameter takes a scalar, or each element of a
-      // list mapped over it, of its lane. The engine type of the
-      // argument need not prove the declared type: an argument value
-      // outside the type of its parameter is unspecified in compiled
-      // code (user decision 2026-11-19, CE-1503; `docs/COMPILATION-MODEL.md`,
-      // "Caveats of compiled code"), so `a: real | signed_infinity | nan`
-      // binds at `p: real` (CE-1498). A value of the real lane binds at
-      // an `integer` parameter with its own lane (an untyped local, of
-      // the engine type `number`, CE-1485): every integer value gives
-      // the interpreter's number (`mode: 'bigint'` has no real value).
+      // Check the lane of a scalar or each mapped element. The caller is
+      // responsible for the declared value domain, so a real lane can carry
+      // an integer argument. See "Caveats of compiled code" in
+      // docs/COMPILATION-MODEL.md.
       if (d !== undefined && !isSubLane(t.lane, d.lane)) {
         if (t.lane === 'real' && d.lane === 'integer') return raw;
         notDeclared(t.shape.length > 0 ? ' at each element' : '');
@@ -8365,22 +8288,10 @@ function lowerOnce(
     return binding.v;
   };
 
-  /** The input `name` of the type `t`, which a function that `e` calls
-   *  reads in the binding `def`: its binding when it is an input here, or a
-   *  new input (of the entry, or of the function whose body has the call).
-   *  Under a local or an index of that name (the variable of a `Sum` that
-   *  the call is in), the input of the outer frame, when `def` is a
-   *  binding of the name on the scope chain of the compilation
-   *  (`onScopeChain()`), which the local is not (CE-1479). Under a
-   *  parameter of that name of the function whose body has the call, on
-   *  the same condition, an input of that function that the parameter does
-   *  not hide (`capture()`, CE-1502). A positional input of that name at
-   *  the entry, another binding (a `vars` name) or a name with a value
-   *  declines. */
-  /** A name whose value is an array (spec section 10.2): at the entry, the
-   *  input that `run()` reads from the definition of the name at each call
-   *  (`ArrayUse.names`, not a capture); in a function body, an input of the
-   *  function that each call passes. */
+  /**
+   * Read a named array from its definition on each run. Inside a
+   * function, pass the current array as an input at each call.
+   */
   const namedArray = (e: Expression, name: string): V => {
     arrays.heldValue(e, name);
     const h = held(name)!;
@@ -8400,6 +8311,12 @@ function lowerOnce(
     return v;
   };
 
+/**
+ * Resolve a free name read by the callee using its binding. A local,
+ * loop index or parameter of the same name in the caller must not
+ * hide an outer input. Capture that input separately when necessary
+ * and decline if the binding cannot be identified.
+ */
   const free = (
     e: Fn,
     name: string,
@@ -13950,24 +13867,16 @@ function lowerOnce(
   };
 
   /**
-   * The function literal `op`, of the index `k` of `IRType.engine`, reads
-   * the locals and parameters `captures` of the code (CE-1988;
-   * `docs/COMPILATION-MODEL.md`, "Function values"): the code gives the
-   * host a function value over the record of compiled code, one for the
-   * program, which the code makes once when it is loaded. Each name gets a
-   * slot of the record, and the code stores its value there after every
-   * argument of the call that `op` is an argument of, immediately before
-   * the call (`recordStores()`; no other argument writes a captured name).
-   * A function that holds such a literal and is on a cycle of calls
-   * declines (`program()`). A name that the
-   * literal writes is a `let` local of the lane `real`, `integer` or
-   * `boolean`, which the code reads back after the call of the host
-   * `host` (`hostCall()`); a literal given to a user function or a
-   * protocol method (no `host`) writes none. `hostCall()` checks that each
-   * position of the host that the value reaches is declared `keeps: false`.
-   * A literal in a body that is evaluated several times (a callback of
-   * `Map`, the body of a `Sum`) declines: the record holds one value of
-   * each local.
+   * Represent a captured function literal with a single record per
+   * loaded program. Store captured values after evaluating the other
+   * arguments, immediately before the call. The record has only one
+   * slot per name, so reject recursive uses and repeated bodies such
+   * as Map callbacks.
+   *
+   * A host receiving the literal must declare `keeps: false`. Read back
+   * writes to supported scalar locals after the host returns. Literals
+   * passed to user functions or protocol methods cannot write them.
+   * See "Function values" in docs/COMPILATION-MODEL.md.
    */
   const recordLiteral = (
     op: Expression,
@@ -14383,17 +14292,11 @@ function lowerOnce(
     );
   };
 
-  /** Why a value of the IR type `t` (of the tuple mark `mark`) cannot be
-   *  the argument of a function of the host, or `undefined`: a scalar of
-   *  the lane `real`, `integer`, `boolean` or `string`; on JavaScript with
-   *  records also a list or a tuple of such scalars, and a record of a
-   *  named tuple type or of the arguments of a rest parameter whose fields
-   *  are such values or `Nothing` (CE-1652, step 5), and a colour of one
-   *  space (CE-1952). The code makes
-   *  the engine's value of each one before the call (`boxValue()` of
-   *  `print-js.ts`). A record of no names made by a `Tuple` or a `List`
-   *  literal declines: its type does not say which one made it, so the
-   *  engine's value is not known. */
+  /**
+   * Return a reason if the host cannot receive the interpreter's value,
+   * or `undefined` if the argument can be boxed. A heterogeneous record
+   * without a name or head is ambiguous between List and Tuple.
+   */
   const unboxable = (
     t: FieldType,
     mark: number | undefined
@@ -14542,27 +14445,16 @@ function lowerOnce(
     };
   };
 
-  /** The value of `e`, a call of a function that the host declared with an
-   *  `evaluate` function (`isHostDefinition()`, CE-1621): an effectful
-   *  operation that calls the interpreter for the call at run time
-   *  (`_SYS.hosts` of `print-js.ts`), at each evaluation of `e`, in the
-   *  order of the program. Each argument is a scalar of the lane `real`,
-   *  `integer`, `boolean` or `string`, or (`unboxable()`; CE-1652, step 5)
-   *  a list, a tuple or a record, at most `MAX_HOST_ARGUMENTS` of
-   *  them. The static type of the call is `real`, `integer` or `boolean`,
-   *  the lane of the value, or `nothing`, which the code reads only as the
-   *  value of the root function literal or of a user function whose result
-   *  is `nothing` (`nothingPlace()`; NaN there, as the interpreter's
-   *  `Nothing` is). Plain JavaScript only: the shader targets cannot call the host,
-   *  the interval and `bigint` modes have no lane of its values. In a
-   *  function that assigns variables of the engine (`assignedNames()`), the
-   *  code publishes executed assignments before the call and reloads each
-   *  variable afterward (`state.stage`, `state.get`), since the host
-   *  function can read and assign it; the call rebinds each one, as a call
-   *  of a user function that writes it does (`stateWrite()`). A list
-   *  variable declines, and so does a call in a body that is evaluated
-   *  several times (the body of a `Sum`, a callback of `Map`), which carries
-   *  no variable. */
+  /**
+   * Emit an effectful call to the host's evaluator in program order.
+   * Only plain JavaScript supports this. Check that the host can receive
+   * each argument and that the result fits a supported scalar lane.
+   * A Nothing result can be read only where `nothingPlace()` allows it.
+   *
+   * The host can read and write engine variables. Publish assignments
+   * before the call and reload the variables afterward so subsequent
+   * expressions see the host's writes.
+   */
   const hostCall = (e: Fn, want: boolean): V | undefined => {
     const name = e.operator;
     const why = (reason: string, code?: DeclineReason): never =>
@@ -14710,23 +14602,15 @@ function lowerOnce(
     return result === 'nothing' && !want ? undefined : v;
   };
 
-  /** The names that the body of the root function literal `f` assigns (an
-   *  `Assign` or an `AddTo` of the name) where the name is a variable of
-   *  the scope of the compilation, not a local or a parameter of `f`: the
-   *  state that a call of the interpreter changes in the engine (CE-1620).
-   *  Each one is a variable with a declared type of the lane `real`,
-   *  `integer` or `boolean` (`inputType()`), or a list of that lane of no
-   *  stated length (`list<number>`, CE-1662), or a list of lists of
-   *  integers or reals of two lengths not stated (`list<list<number>>`,
-   *  CE-1721) that only an `Assign` that is a statement of the body
-   *  writes, on the plain JavaScript target; another one declines. So
-   *  are the names that a user function that `f` calls assigns, itself or
-   *  through its calls, where the name in its body is that variable: a
-   *  scalar or an array only (CE-1776). Each such function reads and writes
-   *  them as inputs and results (`stateOf()`); one that calls a function of
-   *  the host, itself or through its calls, reads and writes each one that
-   *  is not a list (`hostCall()`). A variable of an array type of machine
-   *  cells is the engine's array, which the code takes and returns. */
+  /**
+   * Collect writes to engine variables by the root literal and the
+   * functions it calls. Exclude parameters and locals by binding.
+   * Thread the affected state through function inputs and results.
+   * A host call can also modify variables indirectly.
+   *
+   * The JavaScript target supports scalar state, restricted list
+   * assignments and engine arrays. Arrays retain their identity.
+   */
   const assignedNames = (f: Fn): Assigned[] => {
     const out: Assigned[] = [];
     // The names that the body reads outside a user function, and whether

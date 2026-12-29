@@ -467,14 +467,13 @@ export function checkUnionArgument(
     );
 }
 
-/** `t` is a union that settles no IR type (`string | nothing`,
- *  `real | nothing`, `string | color | nothing`; not `integer | nan`,
- *  `present()`): a parameter of that type holds the type of its argument,
- *  as one of type `any` does, one function per type (`held()`; CE-1949).
- *  `stated`: the program states the type of the parameter (it is not a
- *  type that the engine inferred from the body); then every such union is
- *  one (`real | dictionary`, `real | tuple<real, real>`; CE-2544), and the
- *  static type of each argument must prove it (`held()`). */
+/**
+ * Does the parameter need a separate specialization for each argument
+ * type? For a declared union with no single IR type, `held()` must
+ * prove the argument belongs to the union. For an inferred union, allow
+ * only the combinations below so that an ambiguous numeric shape still
+ * declines.
+ */
 export function isUnionParam(t: Type, stated = false): boolean {
   const u = present(t);
   if (typeof u !== 'object' || u.kind !== 'union' || inputType(u)) return false;
@@ -716,18 +715,13 @@ function openList(
   return { length: d[0] > 0 ? d[0] : undefined, point };
 }
 
-/** The result type of the function literal `literal` of the declared
- *  result `r`: the static type of its body when that type is narrower than
- *  `r` and `r` settles no IR type (`-> tuple` over a body of type
- *  `tuple<real, real, real>`, `-> collection` over a body of type
- *  `list<real>`), as with no declared result (CE-2716).
- *  In the `bigint` mode, which computes no real value, a declared result
- *  `-> real` or `-> complex` over a body of a numeric type is `number`:
- *  the body decides its lane, as with no declared result (CE-2726), so an
- *  integer body gives the host a `bigint`.
- *  Otherwise `r`: a declared result that settles an IR type (`-> real`,
- *  `-> list<real>`) keeps its lane, and a nominal type (`-> Point`) keeps
- *  its name. */
+/**
+ * Prefer the declared result when it specifies a lane or a nominal type.
+ * For an open result such as `tuple`, use a narrower body type when
+ * available. In bigint mode a numeric body can also determine the lane
+ * under a bare `real` or `complex` declaration, so an integer result
+ * reaches the host as a bigint.
+ */
 function bodyResult(
   literal: Fn,
   r: Type | undefined,
@@ -1287,15 +1281,9 @@ function signatureTypes(
       : ir?.shape.length === 1 || tuple === 1 || matrix
         ? ir
         : undefined;
-  // No stated result, or a tuple of elements of no stated type
-  // (`tuple<unknown, unknown>`): the type of the body, a scalar or a point
-  // of that many numbers (`points`). A `value` result (declared, or a
-  // declared `unknown` that the engine narrowed to the type of a `Dot` of
-  // open parameters) states no shape either: the body decides, as for `any`
-  // (CE-1497). In `strict`, an inferred result, or one written `unknown`,
-  // that the engine refined to a complex scalar states no lane either: the
-  // body decides, so a real body stays real, as it is in place (CE-1588,
-  // CE-3760).
+  // Let the body supply missing shape information, including the
+  // elements of `tuple<unknown, unknown>`. In strict mode an inferred
+  // complex type need not force a real body into the complex lane.
   const refined = r === undefined ? undefined : inputType(r);
   const refinedComplex =
     wide === 'real' &&
@@ -2088,20 +2076,13 @@ export function functionLowering(
         );
       })
       .join('');
-  /** The type of the argument `v` that a parameter of no stated type, of
-   *  type `any` or of a nominal tuple type holds (README, "Records"): a
-   *  record; at a parameter of no stated type or `any`, also a string
-   *  (JavaScript only); at such a parameter or at one declared `color`, on
-   *  every target, a colour with its space and its `mixed` flag
-   *  (`colorType()`); at a parameter of type `any`, also a real
-   *  or an integer whose static type (of the argument `op`) proves its
-   *  lane (CE-1652, step 4b); at one of no stated type, on JavaScript, an
-   *  integer (CE-2050). A string of a known value (`cx.known()`),
-   *  there or at a parameter of type `string`, is a type of its own, which
-   *  holds the value (`IRType.constant`; CE-1652, step 4c): one function
-   *  per value, where the lowering keeps the constant at the parameter
-   *  `place` (`cx.keepKnown()`). Otherwise `undefined`, the rules of
-   *  today. */
+  /**
+   * Choose the argument type to retain when specializing a parameter.
+   * Preserve details the body can observe, such as record fields, colour
+   * space, a proven numeric lane or a known string. A constant string
+   * specializes the function per value. For a union parameter also verify
+   * that the argument belongs to the declared union.
+   */
   const held = (
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined,
@@ -2330,13 +2311,8 @@ export function functionLowering(
         ? { ...t, proven: s }
         : t;
     }
-    // A flat list of numbers at a parameter of type `any`, of a static type
-    // that proves more than its lane (`IRType.proven`; CE-1923): one
-    // function per such type, where `x is T` reads it. The static type of
-    // the argument, of the field of a dictionary literal that it reads, or
-    // of the parameter that it is. A point (a `Tuple` literal of numbers,
-    // tuple mark 0) too, of a static type that proves a tuple of its
-    // length (`(t, 1)`, `tuple<real, integer>`; CE-1968).
+    // At an `any` parameter, preserve a proven list or point type so
+    // `x is T` can distinguish values with the same numeric lane.
     const point =
       cx.tuples.get(v) === 0 && typeof t.shape[0] === 'number'
         ? t.shape[0]
@@ -2406,15 +2382,9 @@ export function functionLowering(
       (('any' in p && p.any) || ('capture' in p && p.capture))
     )
       return { lane: t.lane, shape: [] };
-    // A number at `any`: the lane that its static type proves, or that a
-    // parameter of this kind holds, so that a test of its type in the body
-    // is decided by the lane (`matchesType()` of `lower-match.ts`). At a
-    // parameter of no stated type, a proven integer keeps its lane, so that
-    // the body can give it where an integer is required (a parameter of a
-    // protocol member; CE-2050). A field of
-    // a dictionary literal (`opts[k]` of `opts: dictionary`, whose static
-    // type is `any`) has the lane of its value in the literal, as a test of
-    // the type of the field itself is decided (`matchesType()`; CE-1920).
+    // Preserve the proven numeric lane for type tests and for calls
+    // requiring an integer. A dictionary read typed `any` can still get
+    // its lane from the field's value in the literal.
     const read = b.defs.get(v);
     const dictionaryField =
       read?.op === 'field' && type(read.args[0]).head === 'Dictionary';
@@ -2446,13 +2416,11 @@ export function functionLowering(
       ? { lane: t.lane, shape: [] }
       : undefined;
   };
-  /** The static type of the argument `op`, where a parameter of no stated
-   *  type that holds a real has the type `real` (`cx.staticType()`;
-   *  CE-2104): `t / 100 + 1` of such a `t` proves `real | tuple<real,
-   *  real>`, and `(t / 100 + 1, 2)` proves `tuple<real, real>`, as for
-   *  `t: real` (CE-2748). The static type of `op` itself when it proves
-   *  `target`, so that no static type relies on such a parameter
-   *  (`Lowering.revokeReal()`) where the proof does not need it. */
+  /**
+   * Try the argument's own static type first. Only rely on an
+   * unannotated parameter holding a real when the proof needs it,
+   * since `revokeReal()` can invalidate that assumption.
+   */
   const argType = (op: Expression, target: Type | TypeString): Type => {
     const s = op.type.type;
     return !isUntyped(s) && isSubtype(s, target) ? s : cx.staticType(op);
@@ -2586,29 +2554,19 @@ export function functionLowering(
     hostHandled.set(body, r);
     return r;
   };
-  /** The function literal `literal` of the call `e`, boxed again with each
-   *  parameter of a stated union type declared `any` (CE-2544): its body has
-   *  the static types of the function whose parameter is of type `any`, and
-   *  the function is lowered as that one is, one function per type of
-   *  argument; `held()` checks that each argument proves the union. A node of
-   *  the body that reads such a parameter then has no static type of the
-   *  union, which would prove no type that a field or a parameter requires
-   *  (`k * s.x` with `k: real | tuple<real, real>`).
+  /**
+   * Rebox a declared union parameter as `any` so the body can use the
+   * argument's specific type. For example, a scalar use of `k` in
+   * `k * s.x` needs more information than `real | tuple<real, real>`.
+   * `held()` checks the argument against the original union.
    *
-   *  A parameter of no stated type that binds a flat list of numbers, whose
-   *  own static type proves no such list, gets a copy too when a node of the
-   *  body has a host `compile` handler (CE-3034): the copy keeps the
-   *  parameter undeclared, and only registers it in `cx.handlerTypes`, so
-   *  that the handler sees `list<number>`. A parameter of a stated union
-   *  type is registered there with the type that its argument proves: that
-   *  list, or the type of a scalar (CE-3238).
+   * Host compile handlers read the proven argument types through
+   * `cx.handlerTypes`. An unannotated list parameter can need a copy
+   * for that lookup alone and stays unannotated.
    *
-   *  `undefined`, and the literal is lowered as it is, when there is no
-   *  such parameter, or when the literal
-   *  boxed again is not the same program: its canonical form has another
-   *  structure, or a name that it does not bind has another definition (it
-   *  is boxed in the scope that holds the function, or in the scope of the
-   *  walk). */
+   * Keep the original literal if no copy is needed or if reboxing
+   * changes the canonical structure or the binding of a free name.
+   */
   const asAny = (
     e: Fn,
     key: object,
@@ -2617,13 +2575,8 @@ export function functionLowering(
     params: UserFunction['params']
   ): Fn | undefined => {
     const at = sig.params.map((p) => 'asAny' in p && p.asAny === true);
-    // A host handler can ask for the type of a parameter (`At(a, 1)` in a
-    // dot product, CE-2756; `l[l = l]` of a parameter of no stated type,
-    // CE-3034). Its answer is cached by node, so calls that hold lists at
-    // different positions need separate copies. Keep the body's annotation
-    // `any` for tests that read the held IR type. A parameter of no stated
-    // type keeps it: a copy is made for it only when a node of the body has
-    // a host handler.
+    // Host handlers cache types by node. Calls that specialize different
+    // parameters as lists need separate copies of the body.
     const handled = hasHostHandler(literal.ops[0]);
     if (!handled && !at.some((x) => x)) return undefined;
     const types = params.map((p, i): HandlerType | undefined => {

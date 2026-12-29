@@ -1022,181 +1022,6 @@ export interface Tensor<DT extends TensorDataType> extends TensorData<DT> {
 //
 
 /**
- * :::info[THEORY OF OPERATIONS]
- *
- * The `Expression` interface includes the methods and properties
- * applicable to all kinds of expression. For example it includes `expr.symbol`
- * which only applies to symbols or `expr.ops` which only applies to
- * function expressions.
- *
- * When a property is not applicable to this `Expression` its value is
- * `undefined`. For example `expr.symbol` for a `BoxedNumber` is `undefined`.
- *
- * This convention makes it convenient to manipulate expressions without
- * having to check what kind of instance they are before manipulating them.
- * :::
- *
- * :::info[THEORY OF OPERATIONS]
- * A boxed expression can represent a canonical or a non-canonical
- * expression. A non-canonical expression is a "raw" form of the
- * expression. For example, the non-canonical representation of `\frac{10}{20}`
- * is `["Divide", 10, 20]`. The canonical representation of the same
- * expression is the boxed number `1/2`.
- *
- * The canonical representation of symbols and function expressions are
- * bound to a definition. The definition contains metadata about the symbol
- * or function operator, such as its type, its signature, and other attributes.
- * The value of symbols are tracked in a separate table for each
- * evaluation context.
- *
- * The binding only occurs when the expression is constructed, if it is created
- * as a canonical expression. If the expression is constructed as a
- * non-canonical expression, no binding is done.
- *
- * <!--
- * Rules:
- * - nothing should cause the binding to occur outside of the constructor
- * - if an operation require a canonical expression (e.g. evaluate()),
- *  it should return undefined or throw an error if the expression is not
- *   canonical
- * -->
- *
- *
- * :::
- *
- * :::info[THEORY OF OPERATIONS]
- * The **value** of an expression is a number, a string, a boolean or a tensor.
- *
- * The value of number literals and strings are themselves.
- *
- * A symbol can have a value associated with it, in which case the value
- * of the symbol is the value associated with it.
- *
- * Some symbols (unknowns) are purely symbolic and have no value associated
- * with them.
- *
- * Function expressions do not have a value associated with them.
- * For example, `["Add", 2, 3]` has no value associated with it, it is a
- * symbolic expression.
- *
- * Some properties of a Boxed Expression are only applicable if the expression
- * has a value associated with it. For example, `expr.isNumber` is only
- * applicable if the value of the expression is a number, that is if the
- * expression is a number literal or a symbol with a numeric value.
- *
- * The following properties are applicable to expressions with a value:
- * - `expr.isNumber`
- * :::
- *
- * To create a boxed expression:
- *
- * ### `ce.expr()` and `ce.parse()`
- *
- * Use `ce.expr()` or `ce.parse()`.
- *
- * Use `ce.parse()` to get a boxed expression from a LaTeX string.
- * Use `ce.expr()` to get a boxed expression from a MathJSON expression.
- *
- * By default, the result of these methods is a canonical expression. For
- * example, if it is a rational literal, it is reduced to its canonical form.
- * If it is a function expression:
- *    - the arguments are put in canonical form
- *    - the arguments of commutative functions are sorted
- *    - invisible operators are made explicit
- *    - a limited number of core simplifications are applied,
- *      for example rationals are reduced
- *    - sequences are flattened: `["Add", 1, ["Sequence", 2, 3]]` is
- *      transformed to `["Add", 1, 2, 3]`
- *    - associative functions are flattened: `["Add", 1, ["Add", 2, 3]]` is
- *      transformed to `["Add", 1, 2, 3]`
- *    - symbols are **not** replaced with their values (unless they have
- *       a `holdUntil` flag set to `never`).
- *
- * ### `ce.function()`
- *
- * This is a specialized version of `ce.expr()` for creating a new function
- * expression.
- *
- * The canonical handler of the operator is called.
- *
- *
- * ### Algebraic methods (`expr.add()`, `expr.mul()`, etc...)
- *
- * The boxed expression have some algebraic methods, i.e. `add()`, `mul()`,
- * `div()`, `pow()`, etc. These methods are suitable for
- * internal calculations, although they may be used as part of the public
- * API as well.
- *
- *    - a runtime error is thrown if the expression is not canonical
- *    - the arguments are not evaluated
- *    - the canonical handler (of the corresponding operation) is not called
- *    - some additional simplifications over canonicalization are applied.
- *      For example number literals are combined.
- *      However, the result is exact, and no approximation is made. Use `.N()`
- *      to get an approximate value.
- *      This is equivalent to calling `simplify()` on the expression (but
- *      without simplifying the arguments).
- *    - sequences were already flattened as part of the canonicalization process
- *
- * For 'add()' and 'mul()', which take multiple arguments, separate functions
- * are provided that take an array of arguments. They are equivalent
- * to calling the boxed algebraic method, i.e. `ce.Zero.add(1, 2, 3)` and
- * `add(1, 2, 3)` are equivalent.
- *
- * These methods are not equivalent to calling `expr.evaluate()` on the
- * expression: evaluate will replace symbols with their values, and
- * evaluate the expression.
- *
- * For algebraic functions (`add()`, `mul()`, etc..), use the corresponding
- * canonicalization function, i.e. `canonicalAdd(a, b)` instead of
- * `ce.function('Add', [a, b])`.
- *
- * Another option is to use the algebraic methods directly, i.e. `a.add(b)`
- * instead of `ce.function('Add', [a, b])`. However, the algebraic methods will
- * apply further simplifications which may or may not be desirable. For
- * example, number literals will be combined.
- *
- * ### `ce._fn()`
- *
- * This method is a low level method to create a new function expression which
- * is typically invoked in the canonical handler of an operator definition.
- *
- * The arguments are not modified. The expression is not put in canonical
- * form. The canonical handler is *not* called.
- *
- * A canonical flag can be set when calling this method, but it only
- * asserts that the function expression is canonical. The caller is responsible
- * for ensuring that is the case.
- *
- *
- *
- * ### Canonical Handlers
- *
- * Canonical handlers are responsible for:
- *    - validating the signature: this can involve checking the
- *      number of arguments. It is recommended to avoid checking the
- *      type of non-literal arguments, since the type of symbols or
- *      function expressions may change. Similarly, the canonicalization
- *      process should not rely on the value of or assumptions about non-literal
- *      arguments.
- *    - flattening sequences
- *    - flattening arguments if the function is associative
- *    - sort the arguments (if the function is commutative)
- *    - calling `ce._fn()` to create a new function expression
- *
- * When the canonical handler is invoked, the arguments have been put in
- * canonical form unless the `lazy` flag is set to `true`.
- *
- * Note that the result of a canonical handler should be a canonical expression,
- * but not all arguments need to be canonical. For example, the arguments of
- * `["Declare", "x", 2]` are not canonical, since `x` refers to the name
- * of the symbol, not its value.
- *
- * @category Boxed Expression
- *
- */
-
-/**
  * Lower and upper bounds for a symbol extracted from a domain restriction.
  *
  * `lowerStrict`/`upperStrict` are `true` for strict (`<`, `>`) bounds and
@@ -1242,6 +1067,20 @@ export type IdentityCheck =
     }
   | { readonly result: 'undecided' };
 
+/**
+ * A boxed mathematical expression. Use `ce.expr()` for MathJSON and
+ * `ce.parse()` for LaTeX. Both return canonical expressions by default.
+ * For example, `ce.expr(["Divide", 10, 20])` gives `1/2`. Pass
+ * `{ form: 'raw' }` to keep the original operands and operator.
+ *
+ * Canonicalization binds names to definitions, puts operands in canonical
+ * order where appropriate and simplifies literals. Use `evaluate()` to
+ * compute a value with the current bindings or `N()` for an approximation.
+ *
+ * On a canonical expression, `add()` and `mul()` each take one argument.
+ * Chain calls to combine several terms, as in `ce.Zero.add(1).add(2).add(3)`.
+ * These methods can simplify arithmetic without evaluating symbolic operands.
+ */
 export interface Expression {
   /** @internal */
   readonly _kind: string;
@@ -1259,13 +1098,9 @@ export interface Expression {
    * exactly it carries a compact outward enclosure on the literal's tier
    * (`real<1.4..1.5>` for `√2`), falling back to a sign range
    * (`integer<0..> & !0` for `10⁴⁰⁰`) when the magnitude is
-   * outside the double range. Since ruling O9's second half (2026-08-23)
-   * the PUBLIC `.type` of a number literal is this literal type too;
-   * every handler result is still widened back to ordinary types before
-   * it is stored (`widenValueTypes`, `common/type/widen-value.ts`).
-   *
-   * Ruling O9 (first half), 2026-08-22:
-   * `docs/plans/2026-08-22-type-handlers-on-types.md` §4.3 and §6.
+   * outside the double range. A numeric literal exposes the same type
+   * through `.type`. Before storing a handler result, `widenValueTypes`
+   * widens its literal types to ordinary types.
    * @internal */
   readonly _literalType: Type | undefined;
 
@@ -2293,17 +2128,9 @@ export interface Expression {
    * bindings — including for a binder nested inside another one, whose scope
    * chain would otherwise no longer reach the outer binder's index.
    *
-   * If `options.canonical` is not set, the result is canonical if `this`
-   * is canonical.
-   *
-   * :::info[Note]
-   * Applicable to canonical and non-canonical expressions.
-   *
-   * If this is a function, an empty substitution is given, and the computed value of `canonical`
-   * does not differ from that of this expr.: then a call this method is analagous to requesting a
-   * *clone*.
-   * :::
-   *
+   * Both canonical and non-canonical expressions support substitution.
+   * By default, a canonical expression gives a canonical result.
+   * If nothing changes, `subs({})` can return the original expression.
    */
   subs(
     sub: Substitution<ExpressionInput>,

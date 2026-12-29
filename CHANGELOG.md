@@ -53,6 +53,22 @@
   evaluated.** `Function(D(t * Sum(k, Limits(k, 1, k)), t), k)` applied to 3 is 6.
   It stayed the sum, and the other spellings of the clause were evaluated.
 
+- **A limit or an integral reads the bounds of an inner sum whose index has the
+  name of its variable.** `limit(x => sum(1, (x, 1, floor(x))), 2)` was 2. The sum
+  is 1 below 2 and 2 above, so it has no limit and stays unevaluated, as with
+  another index name. `Integrate(sum(1, (x, 1, 1 + floor(x))), (x, 0, 3))` stayed
+  unevaluated and is now 6.
+
+- **A limit, an integral or a solver reads the body of a function in which an
+  index has the name of the parameter.** With
+  `g(x) = floor(x) + sum(x, (x, 1, 2))`, `limit(x => g(x), 2, -1)` was 5 and is
+  now 4, as with another index name. With `g(x) = x^2 + sum(x, (x, 1, 2))`,
+  `Integrate(g(x), (x, 0, 1))` and `Solve(g(x) == 7, x)` stayed unevaluated and
+  are now 10/3 and `[2, -2]`. A second derivative of nested local functions with
+  the same parameter name is evaluated (CE-5303). With
+  `g(z) = (x => integrate(x*2, (x, 0, x)))(z)`, `limit(x => g(x), 5)` was
+  `10 * x_1_1` and is now 25.
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when
@@ -264,6 +280,19 @@
   CE-5125, CE-5127, CE-5129, CE-5283).
 
 ### Resolved Issues
+
+- **An integral in a function called with a symbol that has the name of another
+  parameter reads the right variable.** With
+  `f(n, b) = Integrate(x^n, Limits(x, 1, b))`, the condition in the value of
+  `f(b, 2)` was `2 != -1` and is now `b != -1`. `f(b, -1)` was `NaN`, and has now
+  the value of `f(c, -1)` with `b` for `c` (CE-5457).
+
+- **`IndexOf`, `Count`, `Contains`, `Unique`, `Tally`, `StartsWith`, `EndsWith`,
+  `ContainsSequence` and `RangeOf` wait while a name with no value can change the
+  answer** (CE-5471). While `c` has no value,
+  `IndexOf([c, 7], 3)` was `0`, also after `c = 3`. It now stays unevaluated, and is
+  `1` after `c = 3`, as `Element(3, [c, 7])` already did. `IndexOf([3, c], 3)` is
+  still `1`. A list of symbols waits too: `Unique([a, b])` stays unevaluated.
 
 - **A Jacobian matrix in a function takes every variable at its value, also
   where an argument of the function has the name of a variable** (CE-5293). With

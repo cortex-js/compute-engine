@@ -266,7 +266,6 @@ describe('IntegerPartitions rank', () => {
     expect(
       run(['IndexOf', ip(4), ['List', ['Rational', 7, 2], ['Rational', 1, 2]]])
     ).toBe('0');
-    expect(run(['IndexOf', ip(4), ['List', 'x']])).toBe('0');
   });
 
   test('every route agrees', () => {

@@ -30,6 +30,7 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withAppliedBodiesReadingVariables,
+  valueDefinitionOfOccurrence,
 } from '../boxed-expression/utils.js';
 import {
   isFunction,
@@ -56,11 +57,12 @@ import {
 import {
   binderBindingOf,
   boundVariableNamesInOperand,
+  freeParts,
+  mapFreeParts,
   markBinderVariable,
   readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
-  valueDefinitionInContext,
 } from '../boxed-expression/binders.js';
 import {
   inFormulaCaller,
@@ -157,6 +159,7 @@ import {
   isRealOnInterval,
   interiorPoleScreen,
   interiorPoleVerdict,
+  occurrenceOf,
   symbolicExponentBaseZeros,
   symbolicPoleMayBeInside,
   type PoleVerdict,
@@ -1054,7 +1057,7 @@ function withConstantValues(
     shadowed: ReadonlySet<string> | undefined
   ): Expression => {
     if (shadowed?.has(s.symbol)) return s;
-    const def = valueDefinitionInContext(ce, s.symbol, s.valueDefinition);
+    const def = valueDefinitionOfOccurrence(s);
     if (def === undefined || def._hasValueProvider) return s;
     const isConstant = def.isConstant;
     if (!isConstant && !readsActivationHalf(def)) return s;
@@ -2224,25 +2227,11 @@ type IntegrandKink = {
   roots: Expression[];
 };
 
-/** Whether operand `index` of `expr` is inside a nested binder of the name
- * `variable`: an inner `Integrate`, `Sum`, function literal, etc. that binds
- * its own variable with that name. There, an occurrence of the name is the
- * inner variable, not the integration variable of the outer integral, and
- * it must be neither collected as a kink nor replaced. In
- * `∫_0^1 (∫_{−a}^{a} |x| cos x dx) dx`, the `|x|` belongs to the inner
- * integral, and replacing it by `x` changed the inner value. */
-function bindsVariableInOperand(
-  expr: Expression,
-  index: number,
-  variable: string
-): boolean {
-  return boundVariableNamesInOperand(expr, index).includes(variable);
-}
-
 /** Collect the kinks of `expr` in `variable` (see `IntegrandKink`). An `Abs`
  * or `Sign` whose argument is not linear in the variable is not collected;
- * its own argument is still searched. The operands of a nested binder of
- * the same name are not searched (see `bindsVariableInOperand`). */
+ * its own argument is still searched. Only the parts where the variable is
+ * free are searched (`freeParts()`): in `∫_0^1 (∫_{−a}^{a} |x| cos x dx) dx`,
+ * the `|x|` belongs to the inner integral. */
 function collectIntegrandKinks(
   expr: Expression,
   variable: string,
@@ -2311,10 +2300,8 @@ function collectIntegrandKinks(
       }
     }
   }
-  expr.ops.forEach((op, i) => {
-    if (!bindsVariableInOperand(expr, i, variable))
-      collectIntegrandKinks(op, variable, out);
-  });
+  for (const part of freeParts(expr, variable))
+    collectIntegrandKinks(part, variable, out);
 }
 
 /** The sign of `value` (`−1`, `0` or `1`), or `undefined` when it cannot be
@@ -2450,9 +2437,7 @@ function integrateAcrossKinks(
           return signs[j] > 0 ? e.op1 : ce.function('Negate', [e.op1]);
         }
       }
-      const ops = e.ops.map((op, n) =>
-        bindsVariableInOperand(e, n, variable) ? op : resolve(op)
-      );
+      const ops = mapFreeParts(e, variable, resolve);
       if (ops.every((op, n) => op === e.ops[n])) return e;
       return ce.function(e.operator, ops);
     };
@@ -2967,7 +2952,11 @@ function powerRuleParameterGuard(
             c1,
           ])
           .evaluate();
-        return ce.function('NotEqual', [ce.symbol(unknowns[0]), at]);
+        // The symbol of the exponent, not a new one: in the body of `f(n, b)`,
+        // the `b` of the argument in `f(b, 2)` is not the parameter `b`.
+        const unknown = occurrenceOf(exponent, unknowns[0]);
+        if (unknown !== undefined)
+          return ce.function('NotEqual', [unknown, at]);
       }
     }
   }

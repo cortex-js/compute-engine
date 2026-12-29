@@ -184,59 +184,15 @@ export function isFiniteIndexedCollection(col: Expression): boolean {
 }
 
 /**
- * True when `col` is a finite collection whose elements can be walked.
+ * Require known finiteness and reject a nonempty source known to be
+ * unreadable. For example, `Linspace(a, 1, 3)` has a length but cannot
+ * supply its elements. Treating the failed walk as empty would lose all
+ * three. An undecided walk may still succeed on evaluation.
  *
- * A finite collection can know its size and still have no computable
- * elements. `Linspace(a, 1, 3)` with a symbolic `a` has `count` 3 and
- * `isFiniteCollection === true`, but its elements are not numbers yet, so it
- * has no iterator and `isEnumerableCollection === false`. The ring
- * `QuotientRing(Integers, 5)` (ℤ/5ℤ) is the same: it has 5 elements, but they
- * are residue classes that the engine does not list. For such a collection
- * `each()` yields nothing, `at()` returns `undefined` and `tally()` is empty.
- * A consumer that gates only on `isFiniteCollection` and then walks the
- * elements reads the collection as EMPTY and gives a wrong answer with no
- * diagnostic (`Union(Linspace(a, 1, 3), Set(1))` gave `Set(1)`).
- *
- * Use this predicate, not `isFiniteCollection`, before a walk of the
- * elements (`each()`, `tally()`, an `at()` loop, a spread, a
- * materialization). When it is `false`, the operator must decline (stay
- * unevaluated). An `isEnumerableCollection` of `undefined` (an eager
- * collection operator that is not evaluated yet) does not decline: the walk
- * evaluates the source itself, which is the behavior these consumers always
- * had.
- *
- * A finite collection that is provably empty (`isEmptyCollection === true`)
- * is always walkable, even if `isEnumerableCollection` is `false`: the walk
- * yields no elements, and that is the correct answer. `Linspace(a, 1, 0)`
- * with a symbolic `a` has no elements, so `Union(Linspace(a, 1, 0), Set(1))`
- * is `Set(1)`.
- *
- * `isEmptyCollection` is read only when `isEnumerableCollection` is `false`.
- * For a lazy view, `isEmptyCollection` can compute the first element: the
- * `isEmpty` handler of `Filter` applies the predicate until one element
- * passes. This predicate is called while an expression is canonicalized
- * (`isFiniteIndexedCollection`, from the argument checks of a numeric
- * operator), where a predicate over a symbol without a value cannot answer
- * and throws. With `C := [1, 2, 3]`, the definition
- * `s(n) := Filter(C, Z ↦ n < |Z|) + s(n - 1)` then did not canonicalize.
- * A collection that cannot be enumerated (`Linspace(a, 1, 3)`) has no
- * elements to compute, so its `isEmptyCollection` is read from its count.
- *
- * The answer is `false` for a prefix whose end only a walk finds,
- * `TakeWhile(Range(1, ∞), x ↦ x^2 < 50)`: a reader that needs every element
- * accepts it with {@link isWalkableWhenCounted}.
- *
- * This predicate is different from {@link isEnumerableSource}. This
- * predicate is cheap: it reads the `isFiniteCollection`,
- * `isEnumerableCollection` and, for a collection that cannot be enumerated,
- * `isEmptyCollection` flags, and never evaluates. It accepts an
- * `isEnumerableCollection` of `undefined`. `isEnumerableSource` evaluates
- * the source to decide that `undefined` case, so it can tell
- * `Characters("abc")` from `Characters(s)` with a valueless `s`. Use this
- * predicate in an evaluate handler, where the operands are already evaluated
- * and a walk of the source evaluates it again. Use `isEnumerableSource` in a
- * lazy collection handler, where the source can still be unevaluated and an
- * incorrect `true` gives an incorrect value.
+ * Check emptiness only when enumeration is ruled out, since the check
+ * can run a filter during canonicalization. Consumers that can establish
+ * finiteness by counting use {@link isWalkableWhenCounted}. Lazy handlers
+ * that need only a source use {@link isEnumerableSource}.
  */
 export function isWalkableFiniteCollection(col: Expression): boolean {
   if (col.isFiniteCollection !== true) return false;
@@ -669,53 +625,18 @@ export function listedByOneWalk(
 }
 
 /**
- * The value of the view `xs` listed by one bounded walk, when `xs` is a
- * `FlatMap` over a finite source and its `isFiniteCollection` is not known,
- * or `undefined` otherwise.
+ * Try a bounded walk of a finite FlatMap source when the callback's
+ * result may be infinite. Only consumers that need the whole result
+ * should request this list. Prefix reads stay lazy.
  *
- * The `isFinite` handler of `FlatMap` answers `true` only when the type of
- * the callback result shows that each inner result is finite. The handler
- * does not apply the callback, so `FlatMap([1, 2], x ↦ Range(1, x))`, whose
- * callback result is typed `list<integer>`, has no known finiteness, and a
- * consumer that needs every element (`ListFrom`, `Count`, `Sum`) declined.
- * Such a consumer calls this function instead. The walk is the one of
- * `evaluate({ materialization: true })` of the view, the `evaluate` handler
- * of `FlatMap`:
- * - the value is a `List` when every inner result is listed and the result
- *   has at most `engine.maxCollectionSize` elements;
- * - the value is the `out-of-range` error "a finite collection" when an
- *   inner result is provably infinite (`x ↦ Range(1, ∞)`). The view is then
- *   infinite, and {@link isInfiniteListing} is `true` for the value. Only
- *   `ListFrom` answers with it; the other consumers do what they do for any
- *   infinite collection (`Count` answers `+∞`, `Sum` stays unevaluated);
- * - the value is another error when the evaluation of the view gives one: a
- *   callback symbol that holds an error value (`w` holding the error of
- *   `Ln("a")`) makes the view evaluate to that error before the walk. Every
- *   consumer answers with that error, as for an operand whose value is an
- *   error;
- * - the value is `undefined` when the walk stops for another reason: too
- *   many elements, an inner result that cannot be walked, or the
- *   `iteration-limit-exceeded` cancellation of a `Filter` with a long run of
- *   rejected elements. Every other exception (a deadline, an abort) is
- *   thrown again.
+ * Return the complete List or propagate the error with its trace frame.
+ * An infinite inner listing has a distinct error so callers such as Count
+ * can recognize it with {@link isInfiniteListing}. Return `undefined` if
+ * listing is undecidable or exceeds the size or iteration limit. Rethrow
+ * cancellation and deadlines.
  *
- * The callback is applied once for each element of the source. Only a
- * consumer that reads the whole collection calls this function: a view that
- * reads a prefix (`Take`, `First`) stays lazy and applies the callback only
- * to the elements that it reads.
- *
- * `frame` names the consumer and the position of `xs` in it. It is added to
- * the trace of an error value, as for an operand whose value is an error.
- *
- * The walk is synchronous. A view whose evaluation applies an operator with
- * only an `evaluateAsync` handler is not listed: the answer is then
- * `undefined` (`appliesAsyncOnlyOperator()`, which examines the source and
- * the callback). The callback is then not applied. A function symbol counts
- * as applied at every position except one known to hold data, such as an
- * element of a `List` in the callback result: there it is not applied, and
- * the view is listed:
- * `Count(FlatMap([1, 2], x ↦ [x, slowF]))` is `4`. An `evaluateAsync` handler
- * calls {@link listedFlatMapViewAsync} instead.
+ * Leave calls to async-only handlers to {@link listedFlatMapViewAsync}.
+ * An async function carried as data does not prevent a synchronous walk.
  */
 export function listedFlatMapView(
   xs: Expression,
@@ -740,49 +661,19 @@ export function listedFlatMapView(
 }
 
 /**
- * The views that one call of a handler listed or walked, kept for a second
- * call of the handler.
+ * Replay walks if a handler declines and evaluation retries. Repeating
+ * a callback could duplicate its effects. Each occurrence of a shared
+ * node still has its own effects, so replay listings in request order.
  *
- * A handler that lists or walks a view and then declines (`ListFrom` with a
- * valueless operand, `Max` of an infinite view) is called again over the
- * listed views (`declinedOverListedFlatMaps()`, `boxed-function.ts`). The
- * listing of the views for the second call, and the second call itself,
- * REPLAY what the first call did, so that each callback of a view runs once
- * for each element of its source in the evaluation of the application, and
- * in the order of the first call:
- * - `listings` holds, for each `FlatMap` node, the values of the listings
- *   that the first call made, in order ({@link listedFlatMapView},
- *   {@link listedFlatMapViewAsync}): a value of
- *   `evaluate({ materialization: true })`, `null` when the walk stopped
- *   with `iteration-limit-exceeded`, or the promise of one of these. During
- *   the replay, each listing of the node takes the first value that is left,
- *   so a node that occurs at two positions is listed twice, as without the
- *   memo. A value that is not a list is kept for the second call, which
- *   meets the same view again.
- * - `walks` holds, for each operand position, the operand that the first
- *   call walked and its elements ({@link walkedElements}). The second call
- *   reads them for the same operand at the same position. A walk that missed
- *   elements or failed is not kept. The first call walks every operand
- *   itself, so the same view at two positions is walked twice, and the
- *   callbacks of the views run from left to right.
+ * {@link listedFlatMapView} and {@link listedFlatMapViewAsync} record
+ * listings per node, including pending promises and a null marker for
+ * the iteration limit. {@link walkedElements} reuses a completed walk
+ * only for the same operand at the same position.
  *
- * The memo of a handler call is put in place by {@link pushListingMemo},
- * before the synchronous call, and removed by {@link popListingMemo}, after
- * it. {@link beginReplay} starts the replay. Each call of a handler has its
- * own memo, so a view whose bindings change between two calls (the body of
- * a loop) is listed again in the next call. The stack is empty whenever no
- * synchronous handler call runs, in particular after an `await`: code that
- * resumes after an `await` reads and writes no memo of another evaluation.
- *
- * Limit: a listing that an `evaluateAsync` handler makes after its first
- * `await` finds no memo in place, and is not kept: the replay lists the
- * view again, and its callback runs a second time. No handler that is
- * called again lists a view after an `await` today: the handlers that do
- * (`Sum`, `Reduce`, `MaxBy`) are `lazy`, and a `lazy` handler is not called
- * again; the handler of `Max`, `Min`, `Supremum` and `Infimum`
- * (`evaluateMinMaxAsync()`, `library/arithmetic.ts`) never answers
- * `undefined`, so it is not called again. A new handler of an operator that
- * is not `lazy` must list its views before its first `await`.
+ * Pair {@link pushListingMemo} and {@link popListingMemo} around the
+ * synchronous part of a handler call. Never keep the memo on the stack
+ * across an await. A handler that can retry must request its listings
+ * before the first await. {@link beginReplay} rewinds the reads.
  */
 export type ListingMemo = {
   replay: boolean;
@@ -6226,51 +6117,15 @@ function localCollectionValue(x: Expression): Expression {
 }
 
 /**
- * Build the lazy `Map` form of an element-wise broadcast of `operator` over the
- * broadcast operands of `ops` (those for which `isBroadcastOperand` is true).
- * Every broadcast operand becomes a source collection of the `Map` and a fresh,
- * non-capturing parameter in the mapping-function body; every other operand
- * (scalars, tuples) is spliced whole into the body. So:
- * - `Add(Range(1,N), 1)` → `Map(_1 ↦ Add(_1, 1), Range(1,N))`
- * - `Add(Range(1,N), Range(1,N))` → `Map((_1,_2) ↦ Add(_1,_2), Range(1,N), Range(1,N))`
- * - `Multiply(Range(1,N), Tuple(2,3))` → `Map(_1 ↦ Multiply(_1, Tuple(2,3)), Range(1,N))`
+ * Build a lazy map over the arguments that broadcast, keeping the
+ * other arguments whole. Use fresh parameter names so the generated
+ * function cannot capture a free name in an operand.
  *
- * The mapping function is a proper canonical `Function` literal (position-bound
- * by `Map`), so the shortest-input / `at` / `count` / lazy-iterator semantics of
- * the multi-collection `Map` carry through. Parameter names are chosen to avoid
- * every free symbol of a spliced operand, so a spliced scalar can never be
- * captured by a parameter.
- *
- * Length-mismatch ruling (`docs/BROADCAST-MODEL.md`): this is the lazify
- * funnel, and the `addN`/`mulN` value paths reach it DIRECTLY (the
- * `isUnknownLengthBroadcast` branch), with no earlier mismatch check — so
- * without the check here, `Add([1,2,3], Cycle(5,6))` zipped to the shortest
- * while `Less` on the same operands errored `3 vs Infinity`. An INFINITE
- * operand has a KNOWN count (`Infinity`) that agrees with no finite sibling;
- * only a count that is genuinely `undefined` is skipped (nothing to compare
- * until it resolves — the ROADMAP "broadcast semantics residue").
- * `strictLengths: false` is for pairing callers only (`PointList`, via
- * `broadcastOverIndexedCollections`), whose shortest-zip is their contract.
- *
- * `callee` is the one-rank ARREST hook for a DECLARED `broadcastable<T>`
- * parameter whose `T` can hold a list
- * (`docs/plans/2026-11-28-parameter-binding-model.md`, section 2b): the body
- * becomes `ApplyWhole(⟨literal⟩, …)` instead of `operator(…)`, and
- * `ApplyWhole` binds every argument WHOLE — so a nested-collection element is
- * passed to the function intact instead of re-entering the broadcast gate by
- * name and descending another rank. (`Apply` would not do: it maps a function
- * literal over a collection argument at its `broadcastable<T>` parameters.)
- * Without it a lazified declared broadcast would disagree with the eager one
- * purely because of the source's SIZE.
- *
- * `paramTypes` is the per-element contract of the same declaration: the mapping
- * function's parameter for operand `i` is DECLARED that type (`_1: number`),
- * so the ordinary application check rejects a violating element loudly —
- * eagerly at the `Map`'s own element evaluation, lazily at access. The check
- * must live on the PARAMETER, not inside the body: an `incompatible-type`
- * raised inside the spliced `Apply(…)` is swallowed by the surrounding
- * application (it degrades to `NaN`/`Missing`), while a parameter violation
- * surfaces as the element's value.
+ * Check known source lengths, including Infinity, unless the operator
+ * supplies its own pairing rule, as PointList does. ApplyWhole keeps a
+ * nested list element from triggering another broadcast. Check
+ * `paramTypes` at each binding so an invalid element raises an error
+ * even when the body would discard it.
  */
 export function lazyBroadcastMap(
   ce: Expression['engine'],
@@ -8794,43 +8649,13 @@ export function isEmptyListArgumentType(arg: Type, param: Type): boolean {
 }
 
 /**
- * Whether an argument of type `arg` is a TENSOR OF POINTS of rank 2 or more,
- * or of a rank that the type does not give, at a user-function parameter
- * declared as the point type `param`: a matrix of points
- * (`matrix<tuple<real, real>^(2x2)>`), a list of lists of points
- * (`list<list<tuple<real, real>>>`), or a tensor of points of unknown rank
- * (`tensor<tuple<real, real>>`). The point cells must be accepted at
- * `param` (`pointFitsParameter`). A list of points of rank 1 is
- * `isPointListArgumentType`, and this predicate answers `false` for it.
+ * Recognize nested lists of points with matching coordinates, including
+ * variable ranks and recursive aliases. Allow missing entries at any
+ * depth. Rank one is handled by `isPointListArgumentType`.
  *
- * Such a call maps to the points at every depth and answers a collection of
- * the same shape (user decision 2026-10-25, ROADMAP CE-448), as `PointX` and
- * `Abs` do. Before, the call was an `incompatible-type` error.
- *
- * The `missing` arms of `arg` are ignored at every level, as in
- * `isPointListArgumentType`. A row or a tensor whose elements are all absent
- * (`matrix<missing^(1x1)>`, the type of `[[Missing]]`, or
- * `list<list<missing^1> | list<tuple<…>^2>>`) is a collection of absent
- * points: each of its cells in the result is `Missing`, as for a list of
- * points of rank 1 (`hasOnlyAbsentElements`). Before, such a value was
- * refused with an `incompatible-type` error.
- *
- * A recursive alias whose self-reference is inside a constructor, such as
- * `type A = list<A> | list<tuple<number, number>>`, gives no fixed rank:
- * a value of `A` can be a list of points, a list of lists of points, and
- * so on. Such a type is a tensor of points when every arm that the walk
- * reads is a nesting of lists of points (`recursivePointNesting`): the
- * call maps over it, and the evaluation reads the depth of each point from
- * the value (user decision 2026-10-26, ROADMAP CE-489). Before, the call
- * was an `incompatible-type` error.
- *
- * A list whose elements can be a point or a list (`list<P | list<P>>`,
- * `type B = list<B> | P`) is accepted in the same way. The type cannot tell
- * such a declaration from the type of a value that mixes points and lists
- * in one list (`[(1, 2), [(3, 4)]]`), which the call refuses: the argument
- * validation and the evaluation read the value for that
- * (`listMixesPointsAndLists`), and the type of the call has an `error` arm
- * (`pointArgumentMayMixDepths`, ROADMAP CE-505).
+ * The type can admit a mixture of points and lists at the same level.
+ * `pointArgumentMayMixDepths` accounts for the error that
+ * `listMixesPointsAndLists` detects at run time.
  */
 export function isPointTensorArgumentType(arg: Type, param: Type): boolean {
   if (!mapsOverPoints(param)) return false;
@@ -9243,15 +9068,9 @@ export function isPointOrPointListArgumentType(
  * True when `x` is a conditional value (`Which`, `If`), or a `List`,
  * `Tuple` or `Set` that holds one at any depth.
  *
- * The search operators (`Contains`, `IndexOf`, `Count`, `Element`,
- * `NotElement`) use it on the value they search for. If that value holds a
- * conditional value whose condition is not decided, the search stays
- * unevaluated, and gives the correct answer once the condition is decided
- * (user decision 2026-09-26). An `If` stays in an evaluated value only when
- * its condition is not decided, as a `Which` does. Before `If` was
- * included, `IndexOf([1, 2], If(0 < t, 1, 3))` with `t` not known compared
- * the `If` node with the elements and gave `0`, and stayed `0` when `t`
- * became positive.
+ * `Element` and `NotElement` stay unevaluated while the value they ask about
+ * holds one. An `If` stays in an evaluated value only when its condition is not
+ * decided, as a `Which` does.
  */
 export function holdsConditionalValue(x: Expression): boolean {
   if (!isFunction(x)) return false;
@@ -9280,9 +9099,9 @@ export function holdsConditionalValue(x: Expression): boolean {
  *   are not read: walking a lazy collection again would run its callbacks
  *   again.
  *
- * This is for mathematical membership (`Element`). The search operators
- * `Contains`, `IndexOf` and `Count` compare structurally, like `===`, so an
- * unknown there is simply a different expression.
+ * `Element` and `Contains` use it, and the other searches for a collection
+ * whose elements they do not walk. A search that walks its elements asks
+ * `mayBecomeSame()` about each one.
  */
 export function searchMayStillMatch(
   xs: Expression,
@@ -9293,11 +9112,10 @@ export function searchMayStillMatch(
     isFunction(xs, 'Set') ||
     isFunction(xs, 'Tuple')
   )
-    return xs.ops.some(
-      (x) =>
-        !isAbsentElement(x) &&
-        !x.isSame(value) &&
-        (x.unknowns.length > 0 || value.unknowns.length > 0)
+    // A list stored as machine numbers has no unknown: do not box its elements.
+    return (
+      (xs._numericStore === undefined || holdsUnknown(value)) &&
+      xs.ops.some((x) => !x.isSame(value) && mayBecomeSame(x, value))
     );
   if (
     isSymbol(xs) ||
@@ -9312,8 +9130,18 @@ export function searchMayStillMatch(
   return value.unknowns.length > 0 || xs.unknowns.length > 0;
 }
 
-function isAbsentElement(x: Expression): boolean {
-  return isSymbol(x, 'Missing');
+/**
+ * True when `a` and `b`, two expressions that are not the same, can become the
+ * same once their unknowns have a value (ARCHITECTURE.md, "An early answer
+ * holds later"). `Missing` is only ever the same as `Missing`.
+ */
+export function mayBecomeSame(a: Expression, b: Expression): boolean {
+  if (isSymbol(a, 'Missing') || isSymbol(b, 'Missing')) return false;
+  return holdsUnknown(a) || holdsUnknown(b);
+}
+
+function holdsUnknown(x: Expression): boolean {
+  return !isNumber(x) && !isString(x) && x.unknowns.length > 0;
 }
 
 /**

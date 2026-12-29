@@ -1,6 +1,6 @@
 import type { Expression, IComputeEngine } from '../global-types.js';
 import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
-import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
+import { freeParts, mapFreeParts } from '../boxed-expression/binders.js';
 import { getPolynomialCoefficients } from '../boxed-expression/polynomials.js';
 import { solveOverDomain } from '../boxed-expression/solve-domain.js';
 import { isExactConstantExpression } from '../boxed-expression/compare.js';
@@ -64,10 +64,6 @@ function extent(e: Expression): -1 | 0 | 1 | undefined {
   return undefined;
 }
 
-function binds(e: Expression, index: number, variable: string): boolean {
-  return boundVariableNamesInOperand(e, index).includes(variable);
-}
-
 /** Integrate real intervals by resolving branches on open cells. An infinite
  * bound is admitted only for an integrand with a piecewise head other than
  * `Abs` and `Sign`; a cell with an infinite end is an improper integral.
@@ -112,8 +108,10 @@ export function integratePiecewise(
     }
     // After a non-affine `Abs` or `Sign`, continue the walk: the infinite
     // bound branch below must know if a switching head also occurs.
-    for (let i = 0; i < e.ops.length && !switches; i++)
-      if (!binds(e, i, variable) && contains(e.ops[i])) found = true;
+    for (const part of freeParts(e, variable)) {
+      if (switches) break;
+      if (contains(part)) found = true;
+    }
     return found;
   };
   if (!contains(integrand)) return exhausted ? 'inert' : undefined;
@@ -430,7 +428,7 @@ export function integratePiecewise(
     }
     if ((e.operator === 'Abs' || e.operator === 'Sign') && e.nops === 1)
       return continuous(e.op1) && zero(e.op1);
-    return e.ops.every((op, i) => binds(e, i, variable) || collect(op));
+    return freeParts(e, variable).every(collect);
   };
   if (!collect(integrand)) return 'inert';
 
@@ -522,12 +520,13 @@ export function integratePiecewise(
       if (s === undefined) return undefined;
       return e.operator === 'Sign' ? ce.number(s) : s < 0 ? e.op1.neg() : e.op1;
     }
-    const operands: Expression[] = [];
-    for (let i = 0; i < e.nops; i++) {
-      const op = binds(e, i, variable) ? e.ops[i] : resolve(e.ops[i], sample);
-      if (op === undefined) return undefined;
-      operands.push(op);
-    }
+    let isResolved = true;
+    const operands = mapFreeParts(e, variable, (part) => {
+      const op = isResolved ? resolve(part, sample) : part;
+      if (op === undefined) isResolved = false;
+      return op ?? part;
+    });
+    if (!isResolved) return undefined;
     return operands.every((op, i) => op === e.ops[i])
       ? e
       : ce.function(e.operator, operands);

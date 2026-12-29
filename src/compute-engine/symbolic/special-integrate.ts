@@ -3,7 +3,7 @@ import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { getPolynomialCoefficients } from '../boxed-expression/polynomials.js';
 import { exactSign } from './contour.js';
 import { isLibraryConstant, shadowsLibraryName } from '../library-shadowing.js';
-import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
+import { freeParts } from '../boxed-expression/binders.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import {
   definiteArithmetic,
@@ -105,10 +105,8 @@ export function polygammaDomainKnown(
       exactSign(ce.function('Subtract', [n.add(1), x])) === 1;
     return inside(a) && inside(b);
   }
-  return fn.ops.every(
-    (op, i) =>
-      boundVariableNamesInOperand(fn, i).includes(variable) ||
-      polygammaDomainKnown(op, variable, lo, hi)
+  return freeParts(fn, variable).every((part) =>
+    polygammaDomainKnown(part, variable, lo, hi)
   );
 }
 

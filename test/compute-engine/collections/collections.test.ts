@@ -356,7 +356,7 @@ describe('COUNT — 2-argument value and predicate forms', () => {
   test('value form counts structurally identical elements', () => {
     expect(count(['List', 1, 1, 2], 1)).toEqual('2');
     expect(count(['List', 1, 1, 2, 1], 1)).toEqual('3');
-    expect(count(['List', 'a', 'b', 'a'], 'a')).toEqual('2');
+    expect(count(['List', "'a'", "'b'", "'a'"], "'a'")).toEqual('2');
   });
 
   test('value form uses `.isSame` semantics, like `===`', () => {
@@ -5587,14 +5587,13 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       [['IsEmpty', 'd'], 'False'],
       [['Contains', 'd', 1], 'True'],
       [['Contains', 'd', 'x'], 'True'],
-      [['Contains', 'd', 2], 'False'],
       [['Contains', 'u', 3], 'True'],
     ])('%j evaluates to %j at once', (input, expected) => {
       expect(local.expr(input).evaluate().json).toEqual(expected);
     });
   });
 
-  // A sum, a product, an extremum and the count of a value do not depend on
+  // A sum, a product and an extremum do not depend on
   // the order of the elements. They read the source of a `Sort` that cannot
   // order its elements, written in the call or held by a symbol.
   describe('an operator that does not depend on the order reads the source of a Sort that cannot order its elements', () => {
@@ -5625,9 +5624,6 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
         ['Max', sorted, 7],
         ['Max', 7, 'x'],
       ],
-      [['Count', sorted, 1], 1],
-      [['Count', sorted, 'x'], 1],
-      [['Count', sorted, 2], 0],
       [
         ['Sum', 'd'],
         ['Add', 'x', 4],
@@ -5644,7 +5640,6 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
         ['Min', 'd'],
         ['Min', 1, 'x'],
       ],
-      [['Count', 'd', 1], 1],
       // A key function does not change the elements.
       [
         [
@@ -5713,8 +5708,10 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
       expect(local.expr(input).evaluate().json).toEqual(input);
     });
 
-    // These results depend on the order, so the `Sort` is kept.
+    // The first three depend on the order, so the `Sort` is kept. The count of
+    // a value depends on `x` (ARCHITECTURE.md, "An early answer holds later").
     test.each<[Expression]>([
+      [['Count', sorted, 1]],
       [['First', sorted]],
       [['At', sorted, 2]],
       [['Reduce', sorted, 'Subtract', 0]],
@@ -5747,7 +5744,6 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
         ['Min', reversed],
         ['Min', 1, 'x'],
       ],
-      [['Count', reversed, 3], 1],
       [['Length', reversed], 3],
       [
         ['Sum', ['Reverse', reversed]],
@@ -6257,8 +6253,7 @@ describe('NaN collection facets stay coherent (review round)', () => {
           .symbol
       ).toBe('True');
       expect(
-        ce.box(['Contains', [op, 'Sz', 'nz'], 99] as Expression).evaluate()
-          .symbol
+        ce.box(['Contains', [op, 'Sz', 2], 99] as Expression).evaluate().symbol
       ).toBe('False');
     }
   });

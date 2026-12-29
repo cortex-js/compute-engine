@@ -650,7 +650,7 @@ describe('A search for a restricted value', () => {
   });
 
   test('an absent value is an element where the same marker sits', () => {
-    for (const x of ['Missing', 'Undefined']) {
+    for (const x of ['Missing', 'NaN']) {
       expect(value(['Element', x, ['List', 1, 2, x]])).toBe('True');
       expect(value(['NotElement', x, ['List', 1, 2, x]])).toBe('False');
       expect(value(['Contains', ['List', 1, 2, x], x])).toBe('True');

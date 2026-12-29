@@ -1213,17 +1213,20 @@ function betaReduceLambda(
   }
 
   // A parameter name that a binder inside the body binds again: decline
-  // (leave the application opaque).
+  // (leave the application opaque), except where `subs` is known to skip the
+  // inner variable (`bindsAgainAsIndex()`).
   // A returned literal keeps the outer parameters in its block scope.
-  // Other scoped bodies, including nested integrals, still need their
-  // parameter bindings when they run at each sample.
-  const returned = isFunction(body, 'Function')
-    ? bodyBinderNames(body)
-    : undefined;
-  const binders = returned
-    ? new Set([...returned.renamable, ...returned.points])
+  const { renamable, points } = bodyBinderNames(body);
+  const binders = isFunction(body, 'Function')
+    ? new Set([...renamable, ...points])
     : collectBinderNames(body);
-  if (Object.keys(substitution).some((name) => binders.has(name)))
+  if (
+    Object.keys(substitution).some(
+      (name) =>
+        binders.has(name) &&
+        (points.has(name) || !bindsAgainAsIndex(body, name))
+    )
+  )
     return undefined;
 
   // The name of a variable that the body binds (the index of a `Sum` of the
@@ -1242,7 +1245,6 @@ function betaReduceLambda(
   // with `dd := a ↦ D(a·x³, x)`, `dd(x)` written in place is `D(x·x³, x)`,
   // and the substitution gives the derivative at `a = x`.
   if (binders.size > 0) {
-    const { renamable, points } = returned ?? bodyBinderNames(body);
     const clash = new Set<string>();
     for (const name of avoid) if (renamable.has(name)) clash.add(name);
     for (const arg of Object.values(substitution))
@@ -1416,6 +1418,56 @@ function appliedLiteral(call: Expression): Expression | undefined {
 }
 
 /**
+ * Whether `body` is a formula in which `name`, a parameter of the function, is
+ * bound again only as the index of a clause (`Sum`, a definite `Integrate`, a
+ * comprehension) or as the parameter of a function literal. `subs` skips such a
+ * variable.
+ *
+ * `false` for a body with statements or a `match`: a local can read the parameter
+ * in its initializer (`let x = x + 1`), and a statement can write it. `false` too
+ * when the inner variable is bound once more inside its own scope, for a name
+ * that starts with `_`, which `subs` replaces as a wildcard, and for a body with a
+ * condition on the elements of a collection: with a formula in place of the
+ * parameter, an element whose condition is not decided is left out (CE-5331).
+ */
+function bindsAgainAsIndex(body: Expression, name: string): boolean {
+  if (name.startsWith('_') || !body.isPure) return false;
+  // A node reached through several operands is walked once in each position.
+  const inside = new Set<Expression>();
+  const outside = new Set<Expression>();
+  const visit = (e: Expression, isInside: boolean): boolean => {
+    if (!isFunction(e) || e._numericStore !== undefined) return true;
+    const seen = isInside ? inside : outside;
+    if (seen.has(e)) return true;
+    seen.add(e);
+    if (
+      e.operator === 'MatchCase' ||
+      e.operator === 'Condition' ||
+      (e.operator === 'Element' && e.nops > 2) ||
+      (e.operator === 'Block' && e.nops !== 1)
+    )
+      return false;
+    const binds = ownBoundNames(e).includes(name);
+    if (binds && isInside) return false;
+    // The scope holds the binding of the parameter itself, which the node reads
+    // when it runs: a nested integral at each sample.
+    if (!binds && !isInside && boundVariableNames(e).includes(name))
+      return false;
+    return e.ops.every((op, i) =>
+      // The integrand of an `Integrate` is a literal whose parameter is the
+      // index of the clause.
+      binds &&
+      i === 0 &&
+      e.operator !== 'Function' &&
+      isFunction(op, 'Function')
+        ? op.ops.every((x) => visit(x, true))
+        : visit(op, isInside || binds)
+    );
+  };
+  return visit(body, false);
+}
+
+/**
  * The names that the binders of `body` bind themselves, split
  * into the variables of a `D`, a `Series` or an indefinite `Integrate`
  * (`points`, `pointVariableNames()`) and the others (`renamable`).
@@ -1426,8 +1478,10 @@ function bodyBinderNames(body: Expression): {
 } {
   const renamable = new Set<string>();
   const points = new Set<string>();
+  const seen = new Set<Expression>();
   const visit = (e: Expression): void => {
-    if (!isFunction(e)) return;
+    if (!isFunction(e) || seen.has(e)) return;
+    seen.add(e);
     const point = pointVariableNames(e);
     for (const name of ownBoundNames(e))
       (point?.has(name) ? points : renamable).add(name);

@@ -85,5 +85,5 @@ _setNamesOfCaller(namesReadThroughValues);
 _setFunctionWithReachableNames(functionWithReachableNames);
 _setMemberLiterals(memberImplementationLiterals);
 _setRenameBinder((node, names, values = []) =>
-  renameCapturingBinder(node, names, values, false)
+  renameCapturingBinder(node, names, values)
 );

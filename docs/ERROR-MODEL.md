@@ -1733,6 +1733,8 @@ which `NaN` equals nothing and `Missing` compared with anything is `Missing`.
   Membership and comparison are different questions: `NaN = NaN` stays
   `False` and `Equal([1, Missing], [1, 5])` stays `False` (it was `Missing`
   before the user decision of 2026-11-02, two-valued comparisons).
+  A search waits while an expression that is not known yet can change its answer
+  (`ARCHITECTURE.md`, "An early answer holds later").
 - **D. Selection keeps only a decided `True`; the quantifiers are
   two-valued.** (Amended by the user decision of 2026-11-02, two-valued
   comparisons: a comparison with an absent cell is `False`, and `Any` and
