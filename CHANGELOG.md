@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **ce-8p4: `solve()` gives all the roots of a factored or rational-root polynomial.**
+  A product of linear factors with constant coefficients, or a polynomial whose
+  roots the polynomial route finds only in part, now gives its full root set, or
+  `[]` when there is no real root. A partial set is no longer returned.
+
 ## 0.239.0 _2026-12-29_
 
 ### Behavior Changes

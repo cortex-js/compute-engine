@@ -3693,15 +3693,17 @@ function solveByLambertW(
  *
  * Operates on the product form directly — CE's polynomial `Factor` does not
  * factor transcendental products — so it complements the polynomial paths.
- * Returns `null` unless `expr` is a `Multiply` of at least two x-containing
- * factors.
+ * The factors are the x-containing operands of a `Multiply`, or `expr` itself
+ * when it is a `Power` containing x. Returns `null` unless there are at least
+ * `minFactors` of them (2 by default: a single factor is solved by the caller).
  *
  * The roots are all the roots of the product only when each factor gives all
  * its roots. A factor that gives no root can have roots that the root finder
  * does not find: `(x - 2)(x + e^x) = 0` gives only `2`, but `x + e^x = 0` has
  * the root `-W(1) ≈ -0.567`. When a factor gives no root and
  * `factorHasNoRoot()` cannot show that it has no root, or a factor gives a
- * part of its roots, `stats.partial` is set to `true`.
+ * part of its roots, `stats.partial` is set to `true`. An empty list (no real
+ * root) is returned only when all the factors are decided; otherwise `null`.
  */
 function solveByZeroProduct(
   expr: Expression,
@@ -3713,12 +3715,16 @@ function solveByZeroProduct(
     undecided?: boolean;
     userRule?: boolean;
     complexRootRemoved?: boolean;
-  }
+  },
+  minFactors = 2
 ): ReadonlyArray<Expression> | null {
   if (depth >= 3) return null; // recursion backstop
-  if (!isFunction(expr, 'Multiply')) return null;
-  const factors = expr.ops!.filter((f) => f.has(x));
-  if (factors.length < 2) return null;
+  const factors = isFunction(expr, 'Multiply')
+    ? expr.ops!.filter((f) => f.has(x))
+    : isFunction(expr, 'Power') && expr.has(x)
+      ? [expr]
+      : [];
+  if (factors.length < minFactors) return null;
 
   let partial = false;
   // A root of a factor was removed by a check that was not decided
@@ -3780,7 +3786,17 @@ function solveByZeroProduct(
       partial = true;
     roots.push(...factorRoots);
   }
-  if (roots.length === 0) return null;
+  // No root: the empty list (no real root) is given only when every factor
+  // was decided, for an unknown that is real.
+  if (
+    roots.length === 0 &&
+    (partial ||
+      undecided ||
+      userRule ||
+      bases.length === 0 ||
+      !isRealUnknown(expr.engine, x))
+  )
+    return null;
   if (partial && stats) stats.partial = true;
   if (undecided && stats) stats.undecided = true;
   if (userRule && stats) stats.userRule = true;
@@ -6147,6 +6163,10 @@ function univariateRoots(
     // power, which the polynomial route solves, thus they cannot give all
     // the roots either.
     let polynomialDeclined = false;
+    // The polynomial route gave some roots only, or none: the zero-product
+    // route below also runs.
+    let polynomialPartial = false;
+    let polynomialIncomplete = false;
     if (
       result.length === 0 &&
       polyExpr !== null &&
@@ -6162,8 +6182,9 @@ function univariateRoots(
         polyStats,
         provenance
       );
-      polynomialDeclined =
-        result.length === 0 && !partialBefore && polyStats.partial === true;
+      polynomialPartial = !partialBefore && polyStats.partial === true;
+      polynomialDeclined = result.length === 0 && polynomialPartial;
+      polynomialIncomplete = result.length === 0 || polynomialPartial;
       // Roots of the original equation itself, all given by closed-form
       // formulas: they are exact by construction (see `validateRoots()`).
       formulaRoots =
@@ -6304,18 +6325,28 @@ function univariateRoots(
 
     // Zero-product: a product of x-containing factors is zero iff one factor is
     // (e.g. `ln(x)·(x − 1) = 0`, or an already-factored `(x+1)·cos³(3x) = 0`).
-    if (result.length === 0) {
+    // It also runs when the polynomial route gave only some of the roots: the
+    // roots of the factors then replace them.
+    if (result.length === 0 || polynomialPartial) {
       const subTrace: RuleSteps | undefined = trace ? [] : undefined;
+      // `stats.partial` set by the polynomial route is about its roots only
+      if (polynomialPartial && stats) stats.partial = false;
       const productRoots = solveByZeroProduct(
         originalExpr,
         x,
         depth,
         subTrace,
-        stats
+        stats,
+        polynomialIncomplete ? 1 : 2
       );
       if (productRoots) {
         trace?.push(...subTrace!);
-        result = [...productRoots];
+        if (productRoots.length === 0) noRoot = true;
+        result = polynomialPartial
+          ? sortRoots([...productRoots])
+          : [...productRoots];
+      } else if (polynomialPartial && stats) {
+        stats.partial = true;
       }
     }
 
