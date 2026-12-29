@@ -1,4 +1,3 @@
-import { bindNestedIntegral } from '../boxed-expression/prepare-quotation.js';
 import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { pointVariableNames } from '../boxed-expression/binding-sites.js';
 import {
@@ -5356,26 +5355,10 @@ function differentiateNode(
   // `differentiateIntegral()`.
   if (expr.operator === 'Integrate') {
     const integral = inFormulaCaller(() =>
-      withValueShield(expr.engine, [v], () => bindNestedIntegral(expr))
+      withValueShield(expr.engine, [v], () => integralOfFormula(expr))
     );
-    // The prepared integral may no longer mention the stored name.
+    // The integral may no longer mention the stored name.
     if (integral !== expr) noteStateReads(symbolDependencies(expr, integral));
-    // A prepared scalar name can remain a symbol. In that case use
-    // the integral's closed form, as for a literal body below.
-    if (
-      integral !== expr &&
-      isFunction(integral, 'Integrate') &&
-      isSymbol(integral.op1)
-    ) {
-      const closed = integral.evaluate();
-      noteStateReads(symbolDependencies(expr, closed));
-      if (
-        closed.isValid &&
-        !containsOperator(closed, 'Integrate') &&
-        !hasNonFiniteNumber(closed)
-      )
-        return differentiate(closed, v, depth + 1, trace);
-    }
     return isFunction(integral, 'Integrate')
       ? differentiateIntegral(integral, v, depth, trace)
       : undefined;
@@ -8883,4 +8866,16 @@ function renameCapturingBinders(
   } finally {
     ce.popScope();
   }
+}
+
+/** The integral `expr` with the formula that each of its names holds in place: `a` in
+ * `Integrate(a, t)`, with `a = t^2`, is a formula in `t`. */
+function integralOfFormula(expr: Expression): Expression {
+  const formulas = expr.symbols.flatMap((name): [string, Expression][] => {
+    const value = expr.engine.symbol(name).value;
+    return value !== undefined && value.unknowns.length > 0
+      ? [[name, value]]
+      : [];
+  });
+  return formulas.length > 0 ? expr.subs(Object.fromEntries(formulas)) : expr;
 }

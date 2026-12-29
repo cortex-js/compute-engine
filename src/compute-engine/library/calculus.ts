@@ -6912,6 +6912,18 @@ function hasKnownEffect(f: Expression): boolean {
   );
 }
 
+/** The limit of the samples of the function `f`, from the two sides when no direction is
+ * given. `undefined` when they give no number. */
+function limitOfSamples(
+  f: Expression,
+  [point, direction]: ReadonlyArray<Expression>
+): Expression | undefined {
+  const callback = numericalCallback(f.engine, f, 'NLimit');
+  return (
+    callback && numericLimitValue(f.engine, callback, point, direction, true)
+  );
+}
+
 /** The handlers of `Limit` and `Series`. */
 function calculusHandlers(
   head: 'Limit' | 'Series',
@@ -6925,7 +6937,9 @@ function calculusHandlers(
       withFunctionForms(
         head,
         calculusEvaluation(...rest),
-        head === 'Limit' ? hasKnownEffect : undefined
+        head === 'Limit'
+          ? { isHeld: hasKnownEffect, limitOfSamples }
+          : undefined
       )
     )
   );
@@ -6952,14 +6966,14 @@ function calculusForms(
     policy?: Parameters<typeof calculusEvaluation>[2],
   ]
 ): ReturnType<typeof calculusEvaluation> {
-  const isHeld = head === 'Integrate' ? hasKnownEffect : undefined;
-  const prepared = withFunctionForms(head, { evaluate }, isHeld).evaluate;
+  const options = head === 'Integrate' ? { isHeld: hasKnownEffect } : undefined;
+  const prepared = withFunctionForms(head, { evaluate }, options).evaluate;
   return namedVariableForms(
     head,
     evaluate,
     withNameOfFunction(
       head,
-      withFunctionForms(head, calculusEvaluation(prepared, ...rest), isHeld)
+      withFunctionForms(head, calculusEvaluation(prepared, ...rest), options)
     )
   );
 }

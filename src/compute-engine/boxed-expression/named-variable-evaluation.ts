@@ -512,14 +512,17 @@ function* namedVariableSteps(
   // value cancel at a point (`legendreP(60, x)` at 0.95). The value of a call that
   // waits for an argument (`p(k)`, with `p(n) = if n <= 0 { 1 } else { x*p(n - 1) }`)
   // is one more step of the recursion each time.
-  const waits = isUndecidedCondition(formula, variables);
+  // A sum up to the variable is a step function, and its closed form is not.
+  const waits =
+    isUndecidedCondition(formula, variables) ||
+    ((head === 'Integrate' || head === 'Limit') && sumsTo(written, names));
   if (isError(formula) && !waits) return formula;
-  if (
+  const isWritten =
     waits ||
     isMostlyRepeated(formula) ||
     callsRecursiveFunction(formula) ||
-    (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS))
-  )
+    (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS));
+  if (isWritten)
     formula = outside(() => formulaWithNames(head, written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
@@ -688,6 +691,20 @@ function* namedVariableSteps(
   const isPaired =
     ![...codeNames.values()].some((n) => formula.has(n)) ||
     !outside(() => isWrittenList(written));
+  // The integral of the formula as it is written, when its value has none: the terms of
+  // `sum(n*x^n, (n, 0, oo))` have integrals, and `If(|x| < 1, x/(1 - x)^2)` has not.
+  const integralOf = (formula: Expression): Expression | undefined => {
+    if (head !== 'Integrate' || isWritten || !isFunction(written))
+      return undefined;
+    const value = valueAt(formula);
+    if (!value.has('Integrate')) return value;
+    const other = inCode(
+      outside(() => formulaWithNames(head, written, variables))
+    );
+    if (other.isSame(formula) || !other.isPure) return value;
+    const integral = valueAt(other);
+    return integral.isValid && !integral.has('Integrate') ? integral : value;
+  };
   const value = outside(() =>
     withValueShield(
       ce,
@@ -707,7 +724,7 @@ function* namedVariableSteps(
               'List',
               formula.ops.map((x) => valueAt(x))
             )
-          : valueAt(formula, point)),
+          : (integralOf(formula) ?? valueAt(formula, point))),
       'variable',
       hidden
     )
@@ -901,6 +918,14 @@ function isUndecidedCondition(
     type.string === 'boolean' &&
     [...variables.values()].some((x) => isSymbol(x) && e.has(x.symbol))
   );
+}
+
+/** Whether `e` holds a sum or a product with a bound that reads one of `names`. */
+function sumsTo(e: Expression, names: ReadonlyArray<string>): boolean {
+  if (!isFunction(e)) return false;
+  if (e.operator === 'Sum' || e.operator === 'Product')
+    if (e.ops.slice(1).some((x) => names.some((n) => x.has(n)))) return true;
+  return e.ops.some((x) => sumsTo(x, names));
 }
 
 /** The operators whose value in a variable is an expanded polynomial. */

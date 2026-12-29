@@ -57,12 +57,12 @@ function isFunctionWithBounds(ops: ReadonlyArray<Expression>): boolean {
   if (bounds.length !== 2 || bounds.some((x) => CLAUSES.has(x.operator)))
     return false;
   if (isFunction(f, 'Function')) return f.nops === 2;
-  // With two names after it, they are the variables of a formula.
-  return (
-    isSymbol(f) ||
-    denotesFunction(f.engine, f) ||
-    !bounds.every((x) => isSymbol(x) && !x.canonical.isConstant)
-  );
+  if (isSymbol(f) || denotesFunction(f.engine, f)) return true;
+  // With two names after a formula, they are its variables. With one that the formula
+  // has, `integrate(sin(x), x, 10)`, it is the variable, and the other bound is missing.
+  const [x, end] = bounds;
+  const isName = (e: Expression) => isSymbol(e) && !e.canonical.isConstant;
+  return !(isName(x) && (isName(end) || f.has((x as any).symbol)));
 }
 
 /** Whether the operator `head`, on the operands `ops`, as written or canonical, is
@@ -241,7 +241,8 @@ function plan(
   f: Expression,
   bounds: ReadonlyArray<Expression>,
   ce: ComputeEngine,
-  numericApproximation: boolean | undefined
+  numericApproximation: boolean | undefined,
+  limitOfSamples: FunctionFormOptions['limitOfSamples']
 ): Plan | Expression | undefined {
   const names = parameterNames(f);
   // A name that holds a formula. With two names after it, they are variables.
@@ -286,8 +287,7 @@ function plan(
         if (!x.has('Limit') && !x.isNaN) return x;
         if (!numericApproximation) return undefined;
         // With no closed form, the limit of the samples of the function.
-        const limit = ce._fn('NLimit', [f, ...bounds]).evaluate();
-        return isNumber(limit) && !limit.isNaN ? limit : undefined;
+        return limitOfSamples?.(f, bounds);
       },
     };
   const formula = call.evaluate();
@@ -343,13 +343,23 @@ function sampledIntegral(
     FunctionInterface;
 }
 
+type FunctionFormOptions = {
+  /** The call stays as it is for a function that `isHeld` accepts: it runs as often as
+   * the operator needs, not once for a formula. */
+  isHeld?: (f: Expression) => boolean;
+  /** The limit of the samples of the function `f` at a point, with a direction. */
+  limitOfSamples?: (
+    f: Expression,
+    bounds: ReadonlyArray<Expression>
+  ) => Expression | undefined;
+};
+
 /** The handlers of the operator `head`, which take a function form themselves and
- * give each other form to `handlers`. The call stays as it is for a function that
- * `isHeld` accepts: it runs as often as the operator needs, not once for a formula. */
+ * give each other form to `handlers`. */
 export function withFunctionForms<T extends Evaluation>(
   head: string,
   handlers: T,
-  isHeld?: (f: Expression) => boolean
+  { isHeld, limitOfSamples }: FunctionFormOptions = {}
 ): T {
   const isPlan = (x: Plan | Expression): x is Plan => 'call' in x;
   const isForm = (ops: ReadonlyArray<Expression>) => isFunctionForm(head, ops);
@@ -383,7 +393,7 @@ export function withFunctionForms<T extends Evaluation>(
       const { engine, numericApproximation } = options;
       const p = isHeld?.(f)
         ? undefined
-        : plan(head, f, bounds, engine, numericApproximation);
+        : plan(head, f, bounds, engine, numericApproximation, limitOfSamples);
       if (p !== undefined && !isPlan(p)) return p;
       const value = p
         ? p.result(p.call.evaluate({ numericApproximation }))
@@ -401,7 +411,14 @@ export function withFunctionForms<T extends Evaluation>(
         if (!f.isValid) return f;
         const p = isHeld?.(f)
           ? undefined
-          : plan(head, f, bounds, options.engine, numericApproximation);
+          : plan(
+              head,
+              f,
+              bounds,
+              options.engine,
+              numericApproximation,
+              limitOfSamples
+            );
         if (p !== undefined && !isPlan(p)) return p;
         const value = p
           ? p.result(

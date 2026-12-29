@@ -3548,7 +3548,10 @@ export function hasFormulaRequests(
   ops: readonly Expression[]
 ): boolean {
   if (!ops.length) return false;
-  if (readsFormulaName(head, ops)) return true;
+  // The slot of `map(limit(_, 2), [f])` waits for the function that takes its place.
+  const [f] = ops;
+  if (isSymbol(f) && f.symbol.startsWith('_') && readsFormulaName(head, ops))
+    return true;
   return hasWrittenRequests(head, ops);
 }
 
