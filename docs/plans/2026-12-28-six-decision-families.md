@@ -1,10 +1,14 @@
 # Six decision families for Epsil and graphs
 
-28 December 2026 · Draft for the Bug Review Board · 26 reports reviewed
+28 December 2026 · Active architecture plan · 26 reports in the original review
 
-**Start with [formula input and output](#2-formula-input-and-output).**
-The prototype restored the missing series term and the indexed derivative.
-It still lost a local variable when a branch also used a caller's formula.
+**Next, complete the function forms for formula operators.** Follow
+[step 3 of the formula plan](2026-12-27-mathematical-expression-semantics.md#plan),
+including numeric operators. Start with the difference between `D(f)`,
+`D(f(x), x)` and `D(f, x)`. Check the interpreter and compiler before
+changing how existing formula arguments are read. The prototype restored
+the missing series term and the indexed derivative. It still lost a local
+variable when a branch also used a caller's formula.
 
 The [proposed rules](#proposed-rules-for-users) describe what programs
 should do. Some examples require changes to the language. The
@@ -21,6 +25,69 @@ determine batch eligibility.
 | What can you infer from a call? | [4. Calls, types and recursion](#4-calls-types-and-recursion) | [Checking calls](#checking-calls) |
 | Which shortcuts can change an answer? | [5. Priority and accuracy](#5-priority-and-accuracy) | [Priorities and measurements](#priorities-and-measurements) |
 | What should happen when you redraw a graph? | [6. Tycho requests](#6-tycho-requests) | [Graph preparation and sampling](#graph-preparation-and-sampling) |
+
+## Decisions and order of work
+
+Use this page to choose the next investigation. Keep the experiments and
+implementation steps in the linked plans. **Approved** records a user
+decision. **Proposed** still needs a decision before changing a contract.
+**Prototyped** describes evidence only. **Implemented** identifies behavior
+already in the engine. Update the affected row when a decision changes or
+work lands. The family numbers are stable references.
+
+| Order | Family and status | Next check and dependencies |
+| --- | --- | --- |
+| 1 | [2 · Formulas](#reading-formulas). R1–R4 approved. The prototype covers part of the change, including the R4 error. The one-unknown shorthand (CE-4092) and waiting for numeric inputs (CE-5445) are separate proposals. | Complete the function forms first, then LaTeX lowering, removal of special letters and migration by operator family. Check the series, replacement and equality examples against their own rules. |
+| 2 | [1 · Delayed evaluation](#preserving-names). Caller bindings are required today. The return-only repair was prototyped and failed the mixed case. The general repair remains open. | Test now with the formula rule on and off. After family 2, isolate remaining failures before adding capture logic. Require `7x` for the local alone and `8x` with the caller's contribution, at either timing. |
+| 3 | [3 · Shapes and absence](#keeping-shape-and-position). Waiting for rank, retaining pending rows and allowing coordinate access beside an error are proposed. Tuple preservation passed the runtime example. | Decide these separately. Compare early and late inputs, an empty row and an unresolved row, direct calls and callbacks. Verify tuple inference independently. No dependency on formula migration. |
+| 4 | [4 · Calls and types](#checking-calls). Matching and constructor equality need checks. Widening inferred types on assignment and bounded symbolic countdowns are proposed changes. | Share the name-capture controls with family 1. Keep fresh declarations separate from assignment. Measure indirect callers and bound recursive output size before changing either policy. |
+| 5 | [5 · Accuracy](#priorities-and-measurements). Independent samples are implemented. Delayed factors remain under investigation. Scaling one product is proposed. | Recheck CE-4561 with families 1 and 2. Measure CE-4733 independently against ordinary products and the existing numerical contract. |
+| Parallel | [6 · Tycho](#graph-preparation-and-sampling). Range reuse, shared sampling work and partial plot recovery are three independent design requests. | Compare reuse with fresh preparation, measure work per picture and check cancellation separately. Keep each host decision and its measurements in the corresponding issue. |
+
+The order is a recommendation. Only the dependencies in the last column
+constrain parallel work. Check the [current issue state](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner)
+before starting a report. The observations below describe the revisions
+tested, including some behaviors that have since changed.
+
+### Completion criteria
+
+For each change, follow [test behavior from the rule first](../../AGENTS.md#test-behavior-from-the-rule-first).
+
+1. Record the approved rule and a distinguishing example in the relevant
+   architecture model. Update affected public references. Name any earlier
+   decision it supersedes.
+2. Derive a test and a contrasting control. Observe the intended failure
+   before implementing a change. Start a behavior-preserving refactor with
+   passing controls. Replace contradictory expectations, keep independent
+   coverage and explain snapshot changes.
+3. Apply the rule at the shared decision point. Report the special cases
+   and code removed or explain why the remaining machinery is needed.
+4. Replay the original examples and affected suites. Compare synchronous,
+   asynchronous and compiled results where applicable. Record declines
+   separately. Measure representative costs against the baseline, including
+   effects and order where they matter.
+5. Reconcile each affected issue against the committed result. Separate
+   verified fixes, superseded expectations and remaining defects. Link the
+   governing model and verification evidence here when marking work complete.
+
+### Coverage of the original audit
+
+The [assumption audit](2026-12-26-assumption-audit.md#order-of-investigation)
+ranked ten questions. The [printing pilot](2026-12-26-collection-printing.md#approved-implementation-and-measurements)
+landed separately. Its 100-element console prefix does not limit evaluation.
+
+| Audit rank and question | Disposition and remaining work |
+| --- | --- |
+| 1 · Repeated collection reads | [Implemented](2026-12-27-collection-notebook-algebra-decisions.md#verification-on-28-december). One bounded effectful result per invocation. Keep the independent-sample control in family 5. |
+| 2 · Notebook redeclaration | [Implemented](2026-12-27-collection-notebook-algebra-decisions.md#rules). Earlier callers keep their bindings. Assignment widening remains in family 4. |
+| 3 · Formula parameters | Families 2 and 1 separate the value passed from the scope of each name. See the [formula decisions](2026-12-27-mathematical-expression-semantics.md#decisions-for-review). |
+| 4 · Domain of an integral | [Domain checks](2026-12-26-shape-specialization.md#a-general-formula-has-a-domain) remain necessary. The exceptional exponent and interior pole examples were fixed (CE-5313, CE-5315, CE-5317). Family 2 must preserve these controls. |
+| 5 · Exact operands under numerical evaluation | [Implemented](2026-12-27-exact-values-under-n.md). Intermediate values may round. Family 5 asks about scale within one product. |
+| 6 · Matrix algebra | [Implemented](2026-12-27-collection-notebook-algebra-decisions.md#where-the-rules-live). Preserve written order and generated cellwise intent. Family 3 covers unknown rank. |
+| 7 · Missing list or missing cells | CE-5017 and CE-5147 addressed the [position of absence](../ERROR-MODEL.md). Family 3 still needs a decision on incomplete pure filters. |
+| 8 · Algebra before rank is known | [Scalar reciprocal implemented](2026-12-27-family-dispositions.md#algebra-and-independent-cases) for undeclared calls. Family 3 asks what to do for declarations that admit collections. |
+| 9 · Compiled inputs | Keep the [current caveats](../COMPILATION-MODEL.md). Defer broader restrictions until a concrete host program warrants reconsideration. |
+| 10 · Ambiguous LaTeX calls | [Retain current syntax](2026-12-27-family-dispositions.md#algebra-and-independent-cases). Handle parser diagnostics separately from family 2's calculus parameters. |
 
 ## Proposed rules for users
 
@@ -71,6 +138,11 @@ polynomial. With `let v = x` and `x` unassigned, `D(x^3, v)` gives
 `3x^2`. With `x = 5`, `D(3x^2, x)` is an error. To differentiate at a
 point, use a function with its own parameter, as in `D(t => t^3)(2)`
 for `12`.
+
+**Pass a function on its own.** With `f = z => 5z^2`, `D(f)` returns a
+function and `D(f)(3)` gives `30`. With `x` unassigned, `D(f(x), x)`
+gives `10x`. Writing `D(f, x)` is an error because `f` already has a
+parameter.
 
 **A function has its own variable.** In LaTeX, the variable in a
 derivative, integral or limit works like a function parameter. A stored
@@ -231,11 +303,16 @@ An unmatched replacement and an unused held argument both made zero draws.
 
 ### Reading formulas
 
-**Approved direction, pending production checks.** The
+**Approved rules, pending production checks.** The
 [formula decisions](2026-12-27-mathematical-expression-semantics.md#decisions-for-review)
 cover ordinary formula calls (R1), local parameters for LaTeX calculus
 (R2) and removal of the special mathematical letters that `factor`
-introduced (R3). The [LaTeX distinction](#2-formula-input-and-output)
+introduced (R3). With R4, pass either a function alone as in `D(f)` or
+a formula and its variable as in `D(f(x), x)`. Passing a function and
+a variable together as in `D(f, x)` is an error. Check that named and
+literal functions agree and that integral and limit bounds survive a
+MathJSON round trip without naming a function parameter twice.
+The [LaTeX distinction](#2-formula-input-and-output)
 was confirmed on 28 December. The trial reproduced all three rows of that table.
 
 An indexing patch would leave `D(p + 1, x)` at zero. Sharing operand
@@ -244,7 +321,8 @@ but would still need to hide assigned values. **Prefer ordinary calls**
 where approved. They could retire the lone-name test, formula-specific
 uses of `withValueShield` and parts of `closeFormula`. The trial still
 uses the existing algorithms. Measure removals and runtime cost after
-the redundant paths are deleted.
+the redundant paths are deleted. The prototype estimated deletions and
+compared nine compiled functions. Complete both checks during migration.
 
 - [CE-4237](../../issues/CE-4237.md). The indexed and doubled derivatives
   changed from `0, 0` to `2r, 4r`. Nested indexing gave `2r` too.
