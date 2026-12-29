@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.239.0 _2026-12-29_
+
 ### Behavior Changes
 
 - **One rule for the operators that take a function.** `D`, `Integrate`, `Limit`,
