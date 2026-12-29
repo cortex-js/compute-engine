@@ -137,6 +137,28 @@ describe('SOLVE NEVER GIVES A PART OF THE ROOTS', () => {
     expect(solve(equation)).toBeNull();
   });
 
+  // No factored form to fall back on, and the polynomial route finds only some
+  // of the roots: the root `0`, or a rational root, but not the other roots
+  test.each([
+    `${product('').replace('=0', '')}=x-1`,
+    `${product('').replace('=0', '')}=2x-4`,
+    '(x-1)(x-2)(x-3)(x-4)(x-5)(x-6)(x-7)(x-8)=x-8',
+    '(x-1)^5(x-2)^5(x-3)^5=(x-1)^5',
+    '(x-1)^6(x+5)^6=(x-1)^6(x+2)',
+    // Root `0` and symbolic coefficients
+    'x^4+ax^2+x=0',
+    'x^5+ax^3+x^2=0',
+    // x^m (x^n + ax + 1), expanded
+    ...[1, 2, 3].flatMap((m) =>
+      [3, 4, 7].map((n) => `x^{${m + n}}+ax^{${m + 1}}+x^{${m}}=0`)
+    ),
+    // (x - r)(x^3 + ax + 1), expanded: the rational root `r`
+    ...[1, 2, 3, 5].map((r) => `x^4-${r}x^3+ax^2+x-${r}ax-${r}=0`),
+  ])('%s is not decided, without factors', (equation) => {
+    for (const type of ['real', 'complex', undefined] as Type[])
+      expect(solve(equation, type)).toBeNull();
+  });
+
   // These have complex roots, thus an empty list is wrong when `x` is not real
   test.each([
     '(e^x+1)(e^x+2)=0',
