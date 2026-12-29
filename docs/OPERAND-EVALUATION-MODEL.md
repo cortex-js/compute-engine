@@ -81,9 +81,10 @@ that distinction. Binding determines which definition a name denotes.
 Only evaluation reads an assigned value under the
 [bound and free variable rule](../ARCHITECTURE.md#bound-variables-free-symbols-and-assigned-values).
 
-With `a = 3` and `x = 5`, `D(a*x^2, x)` gives `2a*x`. Both names
-remain literal in the quoted formula. `D(Evaluate(a)*x^2, x)` gives
-`6x` because the caller supplies the value of `a` before `D` binds `x`.
+An operator that names its variable evaluates its formula with no value for that
+variable. With `a = 3` and `x = 5`, the formula of `D(a*x^2, x)` is `3x^2`, and its
+derivative `6x` is 30 at `x`. See
+[Operators that expect a function](SCOPING-MODEL.md#operators-that-expect-a-function).
 Bounds are value positions and can read outer assignments of the same
 name. See the [scoping model](SCOPING-MODEL.md).
 
@@ -227,12 +228,11 @@ quotation constructs the inner one and calls `tick` once.
   release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
   in a derivative. Differentiating a replacement is a separate case
   (CE-3337).
-- **Mathematical variables (CE-3188).** Symbolic `D`, `Integrate`, `Limit`,
-  `Series` and `JacobianMatrix` prepare escapes in the literal formula and requested names in the
-  caller, then bind once. A bare formula name supplies its stored
-  value. Ordinary parameters also supply their values in compound formulas.
-  A mathematical variable shadows either source (CE-3850). Orders, bounds, points and
-  directions are values. Order zero returns the prepared formula. Keep the `D` node
+- **Mathematical variables (CE-3188).** The formula of `D`, `Integrate`, `Limit`,
+  `Series` and `JacobianMatrix` is a function, or an expression evaluated with no value for
+  the named variable
+  ([Operators that expect a function](SCOPING-MODEL.md#operators-that-expect-a-function)).
+  Orders, bounds, points and directions are values. Keep the `D` node
   until evaluation so `D(random(), [x, 0])` returns a call without a draw.
   An integral, limit, series or derivative that stays symbolic does not
   outlive the names of its call. When a function, a block or an iteration
@@ -288,13 +288,10 @@ names before shielding them during equation reduction.
 
 ### Solver inputs
 
-`Solve` and `NSolve` read a bare first name once in the caller unless
-it names an explicit unknown. The supplied value determines whether the
-input is an equation or a system. Ordinary function parameters supply
-their values even inside written lists and equations. Other coefficients
-stay symbolic. Prepare explicit requests in the equation before requests
-for unknowns. Infer omitted unknowns from the prepared equation.
-`NSolve` approximates solutions while literal coefficients remain symbolic.
+The equation of `Solve` and `NSolve` is a function of the unknowns, or an expression
+evaluated with no value for the named unknowns. With `a = 5`, `solve(x - a, x)` is `[5]`.
+A stored system works as if it were written: `solve(eqs, [x, y])`. Prepare explicit requests in the
+equation before requests for unknowns.
 
 `FindRoot` and `FindFit` read the equation and the model in the same way,
 with one difference: a bare name that a spec binds is the unknown, and its

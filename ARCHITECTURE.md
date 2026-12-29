@@ -561,17 +561,13 @@ evaluation, what matters is whether the operator **binds** a variable:
   sites with the `bound` and `clause` roles of the `operands` handler of
   their definition — see `docs/SCOPING-MODEL.md`. `Minimize`/`Maximize`,
   once listed here, have no library definition and would be a new feature.)
-  That variable is shielded from
-  any same-named global assignment for the whole operation, **including in the
-  result**: with `x := 5`, `D(x², x)` is `2x` and `Integrate(x², x)` is `x³/3`,
-  both left in terms of the still-symbolic `x`. Symbolic `D`, `Integrate`,
-  `Limit`, `Series`, `JacobianMatrix`, `Solve` and `NSolve` take a stored
-  formula from a single name. Ordinary function parameters supply their
-  argument values even inside compound formulas. Other coefficients keep
-  their names. With `a := 3`, `D(a·x², x)` gives `2a·x`. Write
-  `D(Evaluate(a)·x², x)` for `6x`. The caller supplies values before
-  binding. A written variable takes precedence, so with `x := 5`,
-  `D(x, x)` gives `1` and `Solve(x, x)` gives `[0]`.
+  The value of that variable outside is not read in the body, and the other names
+  of the body have their value: with `a := 3`, `D(a·x², x)` is `6x`. A parameter, an
+  index and a quantified variable are separate from an `x` in the value of another
+  name. The variable that `D`, `Integrate`, `Limit`, `Series` or `Solve` names is that
+  name: with `G := x²`, `D(G, x)` is `2x`. The rule is in
+  [Operators that expect a function](docs/SCOPING-MODEL.md#operators-that-expect-a-function),
+  with what the engine does not follow yet.
 - **Non-binder operators** such as `Together`, `Expand`, `Factor` and
   `Simplify` introduce no bindings. Free names in operands they evaluate
   read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.
