@@ -529,6 +529,12 @@ function* namedVariableSteps(
   if (!isNameOfFunction && isFunctionValue(formula, names))
     return ce.error('unexpected-argument', names.join(', '));
 
+  // A formula with no finite value has no derivative, and one with no value has no limit.
+  if (isNumber(formula)) {
+    if (head === 'D' && formula.isFinite === false) return ce.NaN;
+    if (head === 'Limit' && formula.isNaN) return formula;
+  }
+
   // The limit of another name is that name (`N` is a letter here, and not a function).
   if (
     head === 'Limit' &&
@@ -908,12 +914,14 @@ function forEachElement(
     .evaluate();
 }
 
-/** Whether `e` is the error of a condition that a variable decides. */
+/** Whether `e` is the error of a condition or of a loop that a variable decides. */
 function isUndecidedCondition(
   e: Expression,
   variables: ReadonlyMap<string, Expression>
 ): boolean {
-  if (!isFunction(e, 'Error') || !isFunction(e.op1, 'ErrorCode')) return false;
+  if (!isFunction(e, 'Error')) return false;
+  if (isString(e.op1) && e.op1.string === 'unresolved-loop-domain') return true;
+  if (!isFunction(e.op1, 'ErrorCode')) return false;
   const [code, type] = e.op1.ops;
   return (
     isString(code) &&

@@ -6,6 +6,7 @@ import {
 import {
   namesItsVariable,
   variableNamesOf,
+  variableParts,
 } from './boxed-expression/named-variable.js';
 import {
   isConstructedQuotation,
@@ -15236,8 +15237,9 @@ function heldUnreadCallerLocal(
       ? formulaReads('Integrate', x.ops, 0, true, true)
       : activeQuotationOperands(x);
     if (reads !== undefined) {
+      const inFormula = withFormulaVariables(x, hidden);
       for (const arg of reads) {
-        const name = find(arg, hidden, false);
+        const name = find(arg, isFormulaOf(x, arg) ? inFormula : hidden, false);
         if (name !== undefined) return name;
       }
       if (!integral) return undefined;
@@ -15328,6 +15330,23 @@ function heldUnreadCallerLocal(
   }
   return undefined;
 }
+
+/** `names` with the variables that the operator `x` names: its formula reads them. */
+function withFormulaVariables(
+  x: Expression & FunctionInterface,
+  names: ReadonlySet<string>
+): ReadonlySet<string> {
+  const variables = (variableParts(x.operator, x.ops) ?? []).flatMap((v) =>
+    isSymbol(v) ? [v.symbol] : []
+  );
+  return variables.length === 0 ? names : new Set([...names, ...variables]);
+}
+
+/** Whether `e` is the formula of the operator `x`. */
+const isFormulaOf = (
+  x: Expression & FunctionInterface,
+  e: Expression
+): boolean => e === x.op1 || (isFunction(x.op1, 'Function') && e === x.op1.op1);
 
 /**
  * The names that a statement in the node `e`, which is not canonical, can
@@ -15478,7 +15497,9 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
     seen.add(e);
     const reads = activeQuotationOperands(e);
     if (reads !== undefined) {
-      for (const arg of reads) visit(arg, enclosing);
+      const inFormula = withFormulaVariables(e, enclosing);
+      for (const arg of reads)
+        visit(arg, isFormulaOf(e, arg) ? inFormula : enclosing);
       return;
     }
     // A set-builder that is not canonical has no scope: its variables are names

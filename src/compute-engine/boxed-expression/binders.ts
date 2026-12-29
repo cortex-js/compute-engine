@@ -18,6 +18,7 @@ import {
   markValueFreeScope,
   scopeActivationTemplate,
   writtenScopeOf,
+  chainContains,
 } from './ambient-chain.js';
 import {
   externalFactScope,
@@ -1673,6 +1674,15 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
   return key;
 }
 
+/** The binding of `name` on the links from `scope`. */
+function bindingOf(name: string, scope: Scope): unknown {
+  for (let s: Scope | null | undefined = scope; s; s = s.parent) {
+    const binding = s.bindings.get(name);
+    if (binding) return binding;
+  }
+  return undefined;
+}
+
 /**
  * Re-point occurrences of some names at the bindings a binder owns for them —
  * the ONE implementation of *"rebind these names to this scope's bindings"*.
@@ -1750,6 +1760,19 @@ export function rebindToBindings(
       entry.value === own.value
     );
   };
+  // A scope can hold the entry of a scope around it for a name that it reads. It does
+  // not bind that name.
+  const isEntryOfOuter = (node: Expression, name: string): boolean => {
+    const entry = node.localScope?.bindings.get(name);
+    if (entry === undefined || !('value' in entry)) return false;
+    for (let s = node.localScope?.parent; s; s = s.parent) {
+      const outer = s.bindings.get(name);
+      if (outer) return 'value' in outer && outer.value === entry.value;
+    }
+    return false;
+  };
+  const isBoundOutside = (node: Expression, name: string): boolean =>
+    isOwnBinding(node, name) || isEntryOfOuter(node, name);
   return rewriteWithBinders(
     expr,
     (sym, shadowed) => {
@@ -1788,8 +1811,9 @@ export function rebindToBindings(
           });
         }
       : undefined,
-    // `D(k^2, k)` is taken at the value of the `k` around it, which it finds from
-    // the scope where it is written: put in a sum on `k`, it is written there.
+    // An operator that names its variable reads the names in its formula, and the value
+    // of its variable, from the scope where it is written: `D(k^2, k)` put in a sum on
+    // `k`, or `integrate(q(x, y), (x, 0, 1))` put in a function of `y`, is written there.
     (node, shadowed) => {
       const around = node.localScope?.parent;
       if (
@@ -1797,24 +1821,35 @@ export function rebindToBindings(
         around === scope ||
         !node.isCanonical ||
         !isFunction(node) ||
-        ![...(pointVariableNames(node) ?? [])].some(
-          (name) =>
-            replacements.has(name) &&
-            !shadowed?.has(name) &&
-            options?.accept?.(name) !== false
-        )
+        !isFormulaHead(node.operator)
       )
         return undefined;
-      let outer = scope.parent;
-      while (outer && outer !== around) outer = outer.parent;
-      if (!outer) return undefined;
-      return node.engine._inScope(scope, () =>
-        node.engine.function(node.operator, node.ops)
-      );
+      const isReplaced = (name: string) =>
+        replacements.has(name) &&
+        !shadowed?.has(name) &&
+        options?.accept?.(name) !== false;
+      // The value of `D(p, x)` at `x` is still read where `x` is written.
+      const variables = pointVariableNames(node);
+      const isOnLinks = chainContains(scope.parent, around);
+      const free = node.freeVariables;
+      if (variables) {
+        if (!isOnLinks || ![...variables].some(isReplaced)) return undefined;
+      } else if (
+        !free.some(isReplaced) ||
+        // Another name that means something else there keeps the node where it is.
+        (!isOnLinks &&
+          !free.every(
+            (x) => isReplaced(x) || bindingOf(x, around) === bindingOf(x, scope)
+          ))
+      )
+        return undefined;
+      return node.engine._fn(node.operator, node.ops, {
+        scope: { ...node.localScope!, parent: scope },
+      });
     },
     (node, names) =>
-      names.some((name) => isOwnBinding(node, name))
-        ? names.filter((name) => !isOwnBinding(node, name))
+      names.some((name) => isBoundOutside(node, name))
+        ? names.filter((name) => !isBoundOutside(node, name))
         : names,
     {
       copied: (node, copy, shadowed) => {

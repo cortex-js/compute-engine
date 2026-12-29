@@ -139,14 +139,14 @@ describe('List reductions', () => {
       expect(mapped.type.matches('list')).toBe(true);
     });
 
-    test('number arguments keep the chain rule', () => {
+    test('the minimum of two numbers is the one of their list', () => {
       const ce = engine();
-      // `Min` of two numbers has a partial derivative for each argument.
       const result = ce
         .expr(['D', ['Min', x2, shifted], 'x'] as never)
         .evaluate();
-      expect(result.operator).toBe('Add');
-      expect(JSON.stringify(result.json)).toContain('["Derivative","Min",1,0]');
+      expect(result.operator).toBe('At');
+      const ofList = ce.expr(['D', ['Min', list], 'x'] as never).evaluate();
+      expect(result.isSame(ofList)).toBe(true);
     });
 
     test('an element selected by its position keeps its derivative', () => {
@@ -525,7 +525,13 @@ describe('cellwise derivatives with unresolved rank', () => {
     expect(d.evaluate().toString()).toBe('[[1/2,2/5],[3/10,5/26]]');
   });
 
-  test.each(['any', 'tensor<number>', 'number | matrix', 'list', 'broadcastable<number>'])(
+  test.each([
+    'any',
+    'tensor<number>',
+    'number | matrix',
+    'list',
+    'broadcastable<number>',
+  ])(
     'a derivative stored before a %s assignment combines corresponding cells',
     (type) => {
       const ce = new ComputeEngine();
