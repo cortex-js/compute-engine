@@ -3312,7 +3312,10 @@ class Walker {
       if (reads !== undefined) {
         if (reads.unknownRules) this.noteContributorEffects('any');
         if (reads.predicates) this.projectOperands('Rule', reads.predicates, 0);
-        for (const arg of reads) this.visit(arg, ctx);
+        for (const arg of reads)
+          if (reads.literal && arg === reads.literal.op1)
+            this.expandLiteral(reads.literal);
+          else this.visit(arg, ctx);
         return;
       }
     }
@@ -4083,7 +4086,10 @@ class Walker {
 
   /** Contribution of applying the named head `name`. True when the name has no
    * definition. */
-  private applyNamed(name: string | undefined, occurrence?: Expression): boolean {
+  private applyNamed(
+    name: string | undefined,
+    occurrence?: Expression
+  ): boolean {
     if (name === undefined) return false;
 
     // A parameter shadows any same-named operator.
@@ -5589,7 +5595,10 @@ function valueSignatureOf(
   // already had an effect (`random`) read the effects of the arrow as a
   // contract and did not see a `scope` effect that a later conformance of
   // `speak` gave to `g`.
-  if (def.value.inferredType && storedFunctionLiteral(ce, name, def) !== undefined)
+  if (
+    def.value.inferredType &&
+    storedFunctionLiteral(ce, name, def) !== undefined
+  )
     return undefined;
   const t = def.value.type?.type;
   const stated = signatureEffects(t as Type | undefined);
