@@ -19,7 +19,11 @@ import type {
 } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
-import { scopeAroundWritten } from './ambient-chain.js';
+import {
+  savedVariable,
+  scopeActivationTemplate,
+  scopeAroundWritten,
+} from './ambient-chain.js';
 import { inOrdinaryCall, runningVariable } from './hidden-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
@@ -47,7 +51,6 @@ import {
   awaitedOperandOptions,
   userFunctionLiteral,
   withValueShield,
-  symbolAround,
 } from './utils.js';
 
 type Operands = ReadonlyArray<Expression>;
@@ -1381,7 +1384,8 @@ export function withNamedVariable(
     return {
       outside: (run) => ce._inScope(scope, run),
       symbolOf: (name) =>
-        ce._inScope(own.parent ?? undefined, () => symbolAround(ce, own, name)),
+        savedVariable(scopeActivationTemplate(own)?.parent, name) ??
+        ce.symbol(name),
       ...variables,
     };
   };
