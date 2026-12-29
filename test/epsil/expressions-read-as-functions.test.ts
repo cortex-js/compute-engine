@@ -102,6 +102,14 @@ describe('A place that also takes a value', () => {
   ]);
 });
 
+describe('An expression in a system is read as an equation with 0', () => {
+  check([
+    ['solve([x + y - 3, x - y - 1], [x, y])', '[(2, 1)]'],
+    ['solve([x + y == 3, x - y - 1], [x, y])', '[(2, 1)]'],
+    ['solve([x - y - 1, y == 3, x > 2], [x, y])', '[(4, 3)]'],
+  ]);
+});
+
 describe('Another number of names', () => {
   it.each([
     'map(k*x, [1, 2])',
