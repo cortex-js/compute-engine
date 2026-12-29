@@ -1177,10 +1177,10 @@ describe('CE-4263: a part of an undecided branch that reads its variables later'
       '5.5',
     ],
     [
-      'a numerical integral of a formula in its variable',
-      'function g(a) { let c = a; if q > 0 { nIntegrate(x => x + c, 0, 1) } else { 0 } }\ng(x)',
+      'a numerical integral of a function that reads a local',
+      'function g(a) { let c = a; if q > 0 { nIntegrate(x => x + c, 0, 1) } else { 0 } }\ng(5)',
       1,
-      '1',
+      '5.5',
     ],
     [
       'an integral of a local function',
@@ -1233,7 +1233,8 @@ describe('CE-4263: a part of an undecided branch that reads its variables later'
     ['[map(z => z * c + n, [1, 2]) for n in 1..2]', '5', '[[6,11],[7,12]]'],
     ['[f(n) for n in 1..2]', '5', '[5,10]'],
     ['[map(f, [n]) for n in 1..2]', '5', '[[5],[10]]'],
-    ['[nIntegrate(x => x + c * n, 0, 1) for n in 1..2]', 'x', '[1,1.5]'],
+    ['[nIntegrate(x => x + c * n, 0, 1) for n in 1..2]', '5', '[5.5,10.5]'],
+    ['[nIntegrate(x => x + c * n, 0, 1) for n in 1..2]', 'x', '[NaN,NaN]'],
     ['take([c * n for n in 1..oo], 2)', '5', '[5,10]'],
     ['length([c * n for n in 1..c])', '5', '5'],
     ['reverse(1..c)', '3', '[3,2,1]'],
@@ -1262,7 +1263,7 @@ describe('CE-4263: a part of an undecided branch that reads its variables later'
     ['nIntegrate(c, 0, 1)', 'x^2', '0.3333333333333333'],
     ['nIntegrate(c, 0, 1)', 'x', '0.5'],
     ['nIntegrate(2 * c, 0, 1)', 'x^2', '0.6666666666666666'],
-    ['nLimit(x => x + c, 2)', 'x', '4'],
+    ['nLimit(x => x + c, 2)', '5', '7'],
     ['nLimit(f, 2)', '5', '10'],
   ])('%s with the argument %s', (body, argument, expected) => {
     const source = inBranch(body, argument);
@@ -1351,8 +1352,8 @@ describe('CE-4263: a part of an undecided branch that reads its variables later'
     ],
     [
       'the variable of a loop, in a numerical integral',
-      'function g(a) { let r = []; for k in 1..2 { r = [...r, if q > 0 { nIntegrate(x => k * x + a, 0, 1) } else { 0 }] }; r }\ng(x)',
-      '[1,1.5]',
+      'function g(a) { let r = []; for k in 1..2 { r = [...r, if q > 0 { nIntegrate(x => k * x + a, 0, 1) } else { 0 }] }; r }\ng(5)',
+      '[5.5,6]',
     ],
     [
       'a variable of the program',

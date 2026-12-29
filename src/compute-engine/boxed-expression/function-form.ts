@@ -1,0 +1,306 @@
+import type {
+  FunctionInterface,
+  Expression,
+  IComputeEngine as ComputeEngine,
+} from '../global-types.js';
+import { isFunction, isSymbol } from './type-guards.js';
+import { isOperatorDef, isValueDef } from './definition-guards.js';
+import { functionLiteralParameterName } from './function-literal.js';
+
+/**
+ * The function forms: `D(f)`, `Integrate(f)`, `Integrate(f, a, b)`, `Solve(f)`
+ * and `NSolve(f)`. The operator receives a function and names no variable, so
+ * the function is an ordinary argument and its parameter an ordinary local
+ * (`docs/SCOPING-MODEL.md`, "The function forms").
+ *
+ * The other form, `D(e, x)`, has a formula and its variable. Its canonical form
+ * always holds the variable, so the operands alone tell the two apart.
+ */
+
+type Evaluation = {
+  evaluate: (ops: any, options: any) => Expression | undefined;
+  evaluateAsync?: (ops: any, options: any) => Promise<Expression | undefined>;
+};
+
+/** Whether `x` is known to be a function before it is evaluated: a literal, the
+ * name of a function, or an expression with a function type, as `D(f)`. */
+export function denotesFunction(ce: ComputeEngine, x: Expression): boolean {
+  while (isFunction(x, 'Delimiter') && x.nops === 1) x = x.op1;
+  if (isFunction(x, 'Function')) return true;
+  if (isSymbol(x)) {
+    // The canonical form of a name with no definition would declare it.
+    const def = ce.lookupDefinition(x.symbol);
+    return (
+      isOperatorDef(def) ||
+      (isValueDef(def) && def.value.type.matches('function'))
+    );
+  }
+  return isFunction(x) && x.canonical.type.matches('function');
+}
+
+/** The heads of an operand that gives the variable or the bounds of an integral
+ * in one operand: `(x, 0, 1)`, and not `0`. */
+const CLAUSES: ReadonlySet<string> = new Set([
+  'Limits',
+  'Tuple',
+  'Pair',
+  'Triple',
+  'Delimiter',
+  'Hold',
+]);
+
+/** Whether the operands `ops` of `Integrate`, as written or canonical, are a
+ * function and two bounds. What a name holds is known when the integral is
+ * evaluated: with a formula, `integrate(p, x, y)` is an integral over `x` and `y`. */
+function isFunctionWithBounds(ops: ReadonlyArray<Expression>): boolean {
+  const [f, ...bounds] = ops;
+  if (bounds.length !== 2 || bounds.some((x) => CLAUSES.has(x.operator)))
+    return false;
+  if (isFunction(f, 'Function')) return f.nops === 2;
+  return isSymbol(f) || denotesFunction(f.engine, f);
+}
+
+/** Whether the operator `head`, on the operands `ops`, as written or canonical, is
+ * a function form. */
+export function isFunctionForm(
+  head: string,
+  ops: ReadonlyArray<Expression>
+): boolean {
+  if (ops.length === 1)
+    return (
+      (head === 'D' ||
+        head === 'Integrate' ||
+        head === 'Solve' ||
+        head === 'NSolve') &&
+      denotesFunction(ops[0].engine, ops[0])
+    );
+  return head === 'Integrate' && isFunctionWithBounds(ops);
+}
+
+/** The parameters of the function `f`, a value: the names in a literal, or a
+ * name for each argument of a function that has only a signature. */
+export function parameterNames(f: Expression): string[] | undefined {
+  if (isFunction(f, 'Function')) {
+    const names = f.ops.slice(1).map((x) => functionLiteralParameterName(x));
+    return names.includes('') ? undefined : names;
+  }
+  if (!isSymbol(f) || !f.type.matches('function')) return undefined;
+  const type = f.type.type;
+  const count =
+    typeof type === 'object' && type.kind === 'signature'
+      ? (type.args?.length ?? 0)
+      : 0;
+  if (count <= 1) return ['x'];
+  return Array.from({ length: count }, (_, i) => `x_${i + 1}`);
+}
+
+/** A name for a variable that stands for the parameter `name` of `f`, and that
+ * neither `f` nor `others` holds. The slot `_1` of `_^2` gives no name. */
+function variableFor(
+  name: string,
+  f: Expression,
+  ...others: ReadonlyArray<Expression>
+): string {
+  return f.engine.temporaryName(
+    name.startsWith('_') ? 'x' : name,
+    f,
+    ...others
+  );
+}
+
+/** The operands of the function form `Integrate(f, a, b)` as an integral of a
+ * formula in the parameter of `f`, for compiled code, where the names around the
+ * integral are the variables of the program and not formulas of a caller. */
+export function integralWithVariable(
+  ops: ReadonlyArray<Expression>
+): (Expression & FunctionInterface) | undefined {
+  const [f, ...bounds] = ops;
+  const ce = f.engine;
+  const names = parameterNames(f);
+  if (names?.length !== 1 || bounds.length !== 2) return undefined;
+  // The body of a function given by its name can be put in place of the call:
+  // the variable has a name that no program has.
+  const name = isFunction(f, 'Function') ? names[0] : variableFor(names[0], f);
+  const literal = isFunction(f, 'Function')
+    ? f
+    : ce.function('Function', [
+        ce.function('Apply', [f, ce.symbol(name, { canonical: false })]),
+        ce.symbol(name, { canonical: false }),
+      ]);
+  const variable = ce.symbol(name, { canonical: false });
+  const formula = ce._fn('Integrate', [
+    literal,
+    ce._fn('Limits', [variable, ...bounds]),
+  ]);
+  return isFunction(formula) ? formula : undefined;
+}
+
+/** The error of a derivative or an integral of a function of several variables,
+ * which does not say in which one. */
+function variableNotNamed(
+  head: 'D' | 'Integrate',
+  ce: ComputeEngine,
+  names: string[]
+): Expression {
+  const call = `f(${names.join(', ')}), ${names[0]}`;
+  return ce.error([
+    'unexpected-argument',
+    `the function has ${names.length} variables: name one, as in ${head === 'D' ? 'D' : 'integrate'}(${call})`,
+  ]);
+}
+
+/** `value` with the parameters `names` of the function in the place of
+ * `variables`. A name that `value` holds already is another variable of the
+ * caller, so the parameter gets a new name. */
+function withParameterNames(
+  value: Expression,
+  variables: ReadonlyArray<string>,
+  names: ReadonlyArray<string>
+): { value: Expression; names: string[] } {
+  const used = new Set<string>();
+  const chosen = names.map((base) => {
+    let name = base;
+    for (let i = 1; used.has(name) || value.has(name); i++)
+      name = `${base}_${i}`;
+    used.add(name);
+    return name;
+  });
+  const substitution = Object.fromEntries(
+    variables.map((v, i) => [
+      v,
+      value.engine.symbol(chosen[i], { canonical: false }),
+    ])
+  );
+  return {
+    value: value.subs(substitution, { canonical: false }),
+    names: chosen,
+  };
+}
+
+type Plan = {
+  /** The operator on the formula `f(v)`, at a variable `v` that nothing reads. */
+  call: Expression;
+  /** The value of the function form, from the value of `call`. */
+  result: (value: Expression) => Expression | undefined;
+};
+
+function plan(
+  head: string,
+  f: Expression,
+  bounds: ReadonlyArray<Expression>,
+  ce: ComputeEngine
+): Plan | Expression | undefined {
+  const names = parameterNames(f);
+  // A name that holds a formula. With two names after it, they are variables.
+  if (names === undefined && bounds.length === 2) {
+    if (bounds.every((x) => isSymbol(x) && !x.isConstant))
+      return {
+        call: ce.function('Integrate', [
+          f,
+          ...bounds.map((x) => ce.function('Limits', [x])),
+        ]),
+        result: (x) => x,
+      };
+    // The name can receive a function later.
+    if (isSymbol(f) && !f.isConstant) return undefined;
+    return ce.error([
+      'unexpected-argument',
+      `\`${f.toString()}\` is not a function: name its variable, as in integrate(e, (x, a, b))`,
+    ]);
+  }
+  if (names === undefined || names.length === 0) return undefined;
+  if (names.length > 1 && (head === 'D' || head === 'Integrate'))
+    return variableNotNamed(head, ce, names);
+  if (head === 'D')
+    return { call: ce._fn('Derivative', [f, ce.One]), result: (x) => x };
+
+  const spellings: string[] = [];
+  const variables: Expression[] = [];
+  for (const name of names) {
+    const spelling = variableFor(name, f, ...bounds, ...variables);
+    spellings.push(spelling);
+    variables.push(ce.symbol(spelling));
+  }
+  const formula = ce.function('Apply', [f, ...variables]).evaluate();
+  if (head !== 'Integrate')
+    return {
+      call: ce.function(head, [formula, ...variables]),
+      result: (x) =>
+        x.operator === head
+          ? undefined
+          : withParameterNames(x, spellings, names).value.canonical,
+    };
+
+  const [v] = variables;
+  return {
+    call: ce.function('Integrate', [
+      formula,
+      ce.function('Limits', [v, ...bounds]),
+    ]),
+    result: (x) => {
+      if (x.has('Integrate')) return undefined;
+      if (bounds.length > 0) return x.evaluate();
+      // The antiderivative is a function of the written parameter.
+      const body = withParameterNames(x, spellings, names);
+      return ce.function('Function', [
+        body.value,
+        ce.symbol(body.names[0], { canonical: false }),
+      ]);
+    },
+  };
+}
+
+/** The handlers of the operator `head`, which take a function form themselves and
+ * give each other form to `handlers`. */
+export function withFunctionForms<T extends Evaluation>(
+  head: string,
+  handlers: T
+): T {
+  const isPlan = (x: Plan | Expression): x is Plan => 'call' in x;
+  const isForm = (ops: ReadonlyArray<Expression>) => isFunctionForm(head, ops);
+  const { evaluate, evaluateAsync } = handlers;
+  // With no closed form, the call stays on the values of its operands: they are
+  // not evaluated again.
+  const onValues = (
+    ops: ReadonlyArray<Expression>,
+    values: ReadonlyArray<Expression>
+  ): Expression | undefined =>
+    values.every((x, i) => x === ops[i])
+      ? undefined
+      : values[0].engine._fn(head, values);
+  return {
+    ...handlers,
+    evaluate: (ops: ReadonlyArray<Expression>, options: any) => {
+      if (!isForm(ops)) return evaluate(ops, options);
+      const [f, ...bounds] = ops.map((x) => x.evaluate());
+      if (!f.isValid) return f;
+      const p = plan(head, f, bounds, options.engine);
+      if (p !== undefined && !isPlan(p)) return p;
+      const value = p?.result(
+        p.call.evaluate({ numericApproximation: options.numericApproximation })
+      );
+      return value ?? onValues(ops, [f, ...bounds]);
+    },
+    ...(evaluateAsync && {
+      evaluateAsync: async (ops: ReadonlyArray<Expression>, options: any) => {
+        if (!isForm(ops)) return evaluateAsync(ops, options);
+        const { signal, numericApproximation, effects } = options;
+        const values: Expression[] = [];
+        for (const x of ops)
+          values.push(await x.evaluateAsync({ signal, _effects: effects }));
+        const [f, ...bounds] = values;
+        if (!f.isValid) return f;
+        const p = plan(head, f, bounds, options.engine);
+        if (p !== undefined && !isPlan(p)) return p;
+        const value = p?.result(
+          await p.call.evaluateAsync({
+            signal,
+            numericApproximation,
+            _effects: effects,
+          })
+        );
+        return value ?? onValues(ops, values);
+      },
+    }),
+  };
+}

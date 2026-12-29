@@ -546,12 +546,6 @@ export type OpenNumericalOperandsFn = (
   | {
       opened: Expression;
       close: (substituted: Expression) => Expression;
-      /** Whether the substitution must not rename the variable that `node`
-       * binds: the written variable of a numerical operator. */
-      keepsVariable: (node: Expression) => boolean;
-      /** `after` is `before` in a copy of a node around it, made to rename the
-       * variable of that node. */
-      copied: (before: Expression, after: Expression) => void;
     }
   | undefined;
 
@@ -6056,8 +6050,7 @@ export function snapshotRunVariables(
         })
       : undefined;
     if (renamed !== undefined) renamedFrom.set(renamed, e);
-    // The written variable of a numerical operator keeps its name.
-    else if (numerical?.keepsVariable(e) !== true)
+    else
       renamed =
         isFunction(e) && !e.isCanonical && unboundScope !== undefined
           ? renameBinderCapturingValues(e, shadowed, valueAt, callValueAt)
@@ -6071,7 +6064,6 @@ export function snapshotRunVariables(
               {
                 copied: (before, after) => {
                   renamedFrom.set(after, before);
-                  numerical?.copied(before, after);
                 },
                 // A name in the argument of a call is the variable of the
                 // operator, and a name in the value of a local variable is not.
@@ -8816,7 +8808,6 @@ function bindingKeyedSubs(
                 callerNames
               );
           if (closing === 'captured') throw new UnavoidableCapture();
-          if (numerical?.keepsVariable(node)) return undefined;
           const renamed = closing ?? avoidCapture(node, shadowed);
           if (renamed !== undefined)
             keepPendingFormulas(
@@ -8827,7 +8818,6 @@ function bindingKeyedSubs(
                 // The formula of the caller is read in the variable as written.
                 if (!closing && pointVariableNames(before) === undefined)
                   carryParameterFormula(before, after);
-                numerical?.copied(before, after);
               },
               renamedNodes
             );

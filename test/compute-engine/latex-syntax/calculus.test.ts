@@ -454,45 +454,26 @@ describe('ORDER OF THE LIMITS OF A MULTIPLE INTEGRAL', () => {
     expect(ce.parse(expr.latex).evaluate().toString()).toBe('1/2');
   });
 
-  test('the plain-text form of an integral with no limit names the parameters of its integrand', () => {
-    // The plain-text form writes a differential for each parameter,
-    // innermost (the last parameter) first, as it does for limits without a
-    // variable.
-    expect(
-      ce.box(['Integrate', ['Function', ['Square', 'x'], 'x']]).toString()
-    ).toBe('int(x^2 dx)');
-    expect(
-      ce
-        .box(['Integrate', ['Function', ['Multiply', 'x', 'y'], 'x', 'y']])
-        .toString()
-    ).toBe('int(x * y dy  dx)');
+  // The integral of a function has no differential: it names no variable.
+  test.each<[any, string, string]>([
+    [
+      ['Function', ['Block', ['Power', 'x', 2]], 'x'],
+      'Integrate((x) => x^2)',
+      '\\operatorname{Integrate}(x\\mapsto x^2)',
+    ],
+    [
+      ['Function', ['Block', ['Multiply', 'x', 'y']], 'x', 'y'],
+      'Integrate((x, y) => x * y)',
+      '\\operatorname{Integrate}((x, y)\\mapsto xy)',
+    ],
+  ])('the integral of a function: %j', (f, text, latex) => {
+    const expr = ce.box(['Integrate', f]);
+    expect(expr.toString()).toBe(text);
+    expect(expr.latex).toBe(latex);
+    expect(ce.parse(expr.latex).json).toEqual(expr.json);
   });
 
-  test('the LaTeX of an integral with no limit names the parameters of its integrand', () => {
-    // One integral sign and one differential for each parameter, innermost
-    // (the last parameter) first, so that a parse of the LaTeX gets the
-    // variables back.
-    const single = ce.box(['Integrate', ['Function', ['Square', 'x'], 'x']]);
-    expect(single.latex).toMatchInlineSnapshot(
-      `\\int\\!x^2\\, \\differentialD x`
-    );
-    expect(JSON.stringify(ce.parse(single.latex).json)).toBe(
-      '["Integrate",["Function",["Block",["Power","x",2]],"x"],["Limits","x","Nothing","Nothing"]]'
-    );
-
-    const double = ce.box([
-      'Integrate',
-      ['Function', ['Multiply', 'x', 'y'], 'x', 'y'],
-    ]);
-    expect(double.latex).toMatchInlineSnapshot(
-      `\\iint\\!xy\\, \\differentialD y \\differentialD x`
-    );
-    expect(JSON.stringify(ce.parse(double.latex).json)).toBe(
-      '["Integrate",["Function",["Block",["Multiply","x","y"]],"x","y"],["Limits","x","Nothing","Nothing"],["Limits","y","Nothing","Nothing"]]'
-    );
-
-    // A function name as integrand has no parameter: one sign and no
-    // differential.
+  test('the name of a function as the integrand', () => {
     expect(ce.box(['Integrate', 'Sin']).latex).toMatchInlineSnapshot(
       `\\int\\!\\sin`
     );

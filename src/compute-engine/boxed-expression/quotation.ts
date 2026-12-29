@@ -25,6 +25,7 @@ import {
   resultVariableNames,
 } from './binding-sites.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
+import { isFunctionForm } from './function-form.js';
 import { isFunctionSymbolName } from './implicit-variable-rule.js';
 import { expandedTable } from './table-iterators.js';
 import {
@@ -1566,7 +1567,8 @@ function quotationHeadAt(expr: Expression, index: number): string | undefined {
     )
       return undefined;
     head = module.op1.symbol;
-  }
+  } else if (isFunction(expr) && isFunctionForm(head, expr.ops))
+    return undefined;
   switch (head) {
     case 'Hold':
     case 'IsSame':
@@ -1737,6 +1739,13 @@ function formulaLiteral(
   const literal = ops[0];
   if (!literal || !isFunction(literal, 'Function') || literal.nops < 2)
     return undefined;
+  // A function alone is an ordinary argument: no parameter is a variable.
+  if (isFunctionForm(head, ops))
+    return {
+      body: literalFormula(literal),
+      variables: new Set(),
+      parameters: new Set(literalParameters(literal)),
+    };
   const parameters = literal.ops.slice(1);
   let variables = formulaVariableNames(head, ops);
   if (variables.size === 0) {

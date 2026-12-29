@@ -1,7 +1,10 @@
 import { programName } from '../../src/common/program-names.js';
 import { operand } from '../../src/math-json/utils.js';
 import { ComputeEngine } from '../../src/compute-engine.js';
-import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil.js';
+import {
+  executeEpsil,
+  executeEpsilAsync,
+} from '../../src/epsil/execute-epsil.js';
 import { parseEpsil } from '../../src/epsil/parse-epsil.js';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil.js';
 import { definitionSites } from '../../src/epsil/definition-sites.js';
@@ -2139,7 +2142,10 @@ describe('doc comments become the definition description', () => {
 
   test('documentation belongs to one family', () => {
     const ce = new ComputeEngine();
-    executeEpsil(ce, '/// First.\nfunction d(a: integer) { a }\nfunction d(a: string) { 0 }');
+    executeEpsil(
+      ce,
+      '/// First.\nfunction d(a: integer) { a }\nfunction d(a: string) { 0 }'
+    );
     expect(ce.lookupDefinition('d')?.operator?.description).toBe('First.');
     executeEpsil(ce, 'function d(a: string) { 0 }');
     expect(ce.lookupDefinition('d')?.operator?.description).toBeUndefined();
@@ -2570,7 +2576,11 @@ describe('hold: a caller local in a nested held call', () => {
       value(
         'hold id(e) = e; function f(q) { id(id(Integrate(evaluate(g(q, x))))) }; f(2)'
       )
-    ).toEqual(['Integrate', ['g', 2, 'x']]);
+    ).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['g', 2, 'x']], 'x'],
+      ['Limits', 'x', 'Nothing', 'Nothing'],
+    ]);
     expect(
       value(
         'hold id(e) = e; function f(q) { id(id(Sum(g(q, k), k, 1, 2))) }; f(2)'
@@ -2773,10 +2783,7 @@ describe('hold: a caller local in a nested held call', () => {
         H +
           'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
       )
-    ).toEqual([
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 2, 'x']], 'x'],
-    ]);
+    ).toEqual(['Function', ['Block', ['Power', 'x', 2]], 'x']);
     expect(
       value(H + 'function f(p) { id(id(Sum(D(p * k * x^2), k, 1, 2))) }; f(2)')
     ).toEqual(['Multiply', 12, 'x']);
@@ -2868,19 +2875,13 @@ describe('hold: a caller local in a nested held call', () => {
     }
     expect(
       value(H + 'function f(p) { id(id(Integrate(evaluate(p) * x^2))) }; f(2)')
-    ).toEqual([
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 2, ['Power', 'x', 2]]], 'x'],
-    ]);
+    ).toEqual(['Multiply', ['Rational', 2, 3], ['Power', 'x', 3]]);
     expect(
       value(H + 'function f(p) { id(id(Integrate(evaluate(p) * 3))) }; f(2)')
     ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
     expect(
       value(H + 'function f(p) { id(id(Integrate(_ * evaluate(p)))) }; f(2)')
-    ).toEqual([
-      'Integrate',
-      ['Function', ['Block', ['Multiply', 2, '_1']], '_1'],
-    ]);
+    ).toEqual(['Function', ['Block', ['Power', '_1', 2]], '_1']);
   });
 
   // CE-2499: an integral with no limit of a call of a caller local that
@@ -2911,7 +2912,7 @@ describe('hold: a caller local in a nested held call', () => {
       value(
         H + 'function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)'
       )
-    ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
+    ).toEqual(['Multiply', ['Rational', 1, 3], ['Power', 'x', 3]]);
     expect(
       value(
         H +

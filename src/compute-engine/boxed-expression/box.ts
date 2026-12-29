@@ -224,6 +224,7 @@ import {
   functionLiteralParameterType,
   requiredParameterCount,
 } from './function-literal.js';
+import { isFunctionForm } from './function-form.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
@@ -5237,7 +5238,7 @@ function makeCanonicalFunctionCore(
   // phases. Limit binds in its function literal and has no sites itself.
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
-  const head = opDef.lazy && isFormulaHead(name) ? name : undefined;
+  let head = opDef.lazy && isFormulaHead(name) ? name : undefined;
   // An integral that waits for its formula is stored with these operands, so
   // its limits name their variables here too.
   let formula =
@@ -5245,6 +5246,8 @@ function makeCanonicalFunctionCore(
     noteHeldConstants(ce, [
       ...withNamedLimits(ce, head, boxRawOperands(ce, ops)),
     ]);
+  // A function form has no formula to wait for: its operands are ordinary.
+  if (formula && isFunctionForm(name, formula)) head = formula = undefined;
   const slotIsVariable = formula !== undefined && bindsSlot(name, formula);
   // `inSlotFormula`: a formula below this one binds the slots (`bindsSlot()`).
   const isParameter = (

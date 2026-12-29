@@ -1038,10 +1038,15 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       ce.declare('f', 'function');
       ce.declare('h', 'function');
       ce.assign('h', ce.box(['Function', ['Power', 't', 3], 't']));
-      expect(ce.box(['D', 'g']).json).toEqual(['D', ['g']]);
-      expect(ce.box(['D', 'f']).json).toEqual(['D', ['f']]);
-      expect(ce.box(['D', 'h']).json).toEqual(['D', ['h']]);
-      expect(ce.parse('f \\rhd D').evaluate().toString()).toBe('D(f())');
+      expect(ce.box(['D', 'g']).json).toEqual(['D', 'g']);
+      expect(ce.box(['D', 'f']).json).toEqual(['D', 'f']);
+      expect(ce.box(['D', 'h']).json).toEqual(['D', 'h']);
+      expect(ce.box(['D', 'h']).evaluate().json).toEqual(
+        ce.box(['Derivative', 'h', 1]).evaluate().json
+      );
+      expect(ce.parse('f \\rhd D').evaluate().toString()).toBe(
+        'Derivative(f, 1)'
+      );
       expect(ce.box(['D', 'g', 'x']).evaluate().toString()).toBe('2x');
       expect(ce.box(['D', 'f', 'x']).evaluate().toString()).toBe(
         'Apply(Derivative(f, 1), x)'

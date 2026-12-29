@@ -4,6 +4,11 @@ import {
 } from '../boxed-expression/prepare-quotation.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
+  denotesFunction,
+  isFunctionForm,
+  withFunctionForms,
+} from '../boxed-expression/function-form.js';
+import {
   MAX_DERIVATIVE_ORDER,
   deferFormula,
   formulaBinder,
@@ -2859,6 +2864,10 @@ function numericalEvaluation(
     const [operand, ...rest] = ops;
     if (operand === undefined) return evaluate(ops, options);
     const { engine } = options;
+    if (isWrittenOperand(operand) && readsNameOfParameter(engine, operand))
+      return withNamedFunction(engine, operand, (f) =>
+        evaluate([f, ...rest], options)
+      );
     const input = preparedNumericalOperand(engine, operand, options);
     if (input === operand) {
       // With no value, the call stays unevaluated on `operand`: the names can
@@ -2920,6 +2929,59 @@ function withFunctionNameBound(
     : undefined;
 }
 
+/** Three points inside the interval from `a` to `b`, which can be infinite, at
+ * places with no special meaning. */
+function interiorPoints(a: number, b: number): number[] {
+  return [0.2137, 0.5312, 0.8191].map((u) => {
+    if (Number.isFinite(a) && Number.isFinite(b)) return a + u * (b - a);
+    if (Number.isFinite(a)) return a + (Math.sign(b) * u) / (1 - u);
+    if (Number.isFinite(b)) return b + (Math.sign(a) * u) / (1 - u);
+    return Math.tan(Math.PI * (u - 0.5));
+  });
+}
+
+/** Whether a formula that a name in the function literal `f` holds has a name of
+ * the caller with the spelling of the parameter of `f`: with
+ * `g(p) = nIntegrate(t => p*t, 0, 1)`, the `t` of `g(t)` is not the parameter. */
+function readsNameOfParameter(ce: ComputeEngine, f: Expression): boolean {
+  const name = isFunction(f, 'Function') && f.nops === 2 ? sym(f.op2) : '';
+  if (!name || !isFunction(f)) return false;
+  const visit = (e: Expression): boolean => {
+    if (isSymbol(e)) {
+      if (e.symbol === name) return false;
+      // The variable of an operator is bound to that operator. Its value in the
+      // call is the one of the parameter with its name.
+      const here = ce.symbol(e.symbol);
+      return [e, here].some(
+        (s) =>
+          isSymbol(s) && [...formulasBehind(ce, s)].some((x) => x.has(name))
+      );
+    }
+    // `let k = p` holds its value in a dictionary.
+    if (isDictionary(e)) return [...e.values].some(visit);
+    return isFunction(e) && e._numericStore === undefined && e.ops.some(visit);
+  };
+  return visit(f.op1);
+}
+
+/** The value of `run` on a new name that holds the function `f`: the samples are
+ * then ordinary calls of `f`. */
+function withNamedFunction<T>(
+  ce: ComputeEngine,
+  f: Expression,
+  run: (name: Expression) => T
+): T {
+  const name = ce.temporaryName('f');
+  const value = f.evaluate();
+  ce.pushScope();
+  try {
+    ce.declare(name, { type: 'function', value });
+    return run(ce.symbol(name));
+  } finally {
+    ce.popScope();
+  }
+}
+
 /** Whether `node` is a call of the library's `NIntegrate`, `NLimit` or `ND`. */
 function isNumericalOperator(node: Expression): boolean {
   return (
@@ -2946,11 +3008,9 @@ function isNumericalOperator(node: Expression): boolean {
  *
  * A formula that a call puts in the operand of a calculus operator is read in
  * the variable of that operator (`docs/SCOPING-MODEL.md`, "The arguments of a
- * call"). So a written variable is not renamed (`keepsVariable`): with
- * `[NIntegrate(t => k*p, 0, 1) for k in 1..2]`, the call `g(t^2)` integrates
- * `k*t^2` in `t`, and `close` binds the `t` of `t^2` to the written `t`. The
- * free names of a function that the call gives are the names of the caller: the
- * written variable is then renamed, as the parameter of an ordinary function is.
+ * call"). The parameter of a function written in the operand is an ordinary
+ * local: with `[NIntegrate(t => k*p, 0, 1) for k in 1..2]`, the `t` of the call
+ * `g(t^2)` is not that parameter, and the parameter is renamed.
  */
 function openNumericalOperands(
   expr: Expression,
@@ -2963,47 +3023,6 @@ function openNumericalOperands(
   // The variables that nothing reads, with the names in the point or the bounds
   // that are not replaced.
   const placeholders = new Map<string, ReadonlySet<string>>();
-  // The operands with a written variable that the substitution must not rename,
-  // and their scopes, which a rebuilt literal keeps.
-  const writtenLiterals = new Set<Expression>();
-  const writtenScopes = new Set<Scope>();
-  const addWrittenLiterals = (node: Expression): void => {
-    for (const operator of ['NIntegrate', 'NLimit', 'ND'])
-      for (const app of node.getSubexpressions(operator)) {
-        if (!isFunction(app) || !isNumericalOperator(app)) continue;
-        const literal = app.op1;
-        if (!isFunction(literal, 'Function') || literal.nops !== 2) continue;
-        const variable = sym(literal.op2);
-        const scope = literal.op1.localScope;
-        if (variable === undefined || !scope) continue;
-        // `t => p` that a call gives to the parameter `h` of
-        // `NIntegrate(h, 0, b)` is an ordinary function.
-        if (!isWrittenOperand(literal)) continue;
-        // The body of several statements is not one formula.
-        if (liftIntegrand(literal) === literal) continue;
-        // The values of the parameters that this operand reads.
-        const names = new Set([
-          ...literal.unknowns,
-          ...literal.references,
-          ...literal.referencedFunctions,
-        ]);
-        const capturing = [...names]
-          .map((name) =>
-            valueOf(name, scopeOf(literal, name)?.bindings.get(name))
-          )
-          .filter((value) => value !== undefined)
-          .filter((value) =>
-            formulaNames(value, heldValues.has(value)).has(variable)
-          );
-        if (capturing.length === 0 || capturing.some(holdsFunction)) continue;
-        writtenLiterals.add(literal);
-        writtenScopes.add(scope);
-      }
-  };
-  const isWritten = (literal: Expression): boolean =>
-    isFunction(literal, 'Function') &&
-    literal.op1.localScope !== undefined &&
-    writtenScopes.has(literal.op1.localScope);
   // The scopes of the literals that the walk replaced, with their variables: a
   // scope inside still has them around it.
   const replaced = new Map<Scope, string>();
@@ -3028,8 +3047,6 @@ function openNumericalOperands(
       scope = scope.parent;
     return scope ?? undefined;
   };
-  addWrittenLiterals(expr);
-
   const openLiteral = (
     literal: Expression,
     shadowed: ReadonlySet<string> | undefined
@@ -3086,8 +3103,6 @@ function openNumericalOperands(
     );
     if (opened && literal.op1.localScope && variable)
       replaced.set(literal.op1.localScope, variable);
-    // The operators inside are rebuilt with the literal.
-    if (opened) addWrittenLiterals(opened);
     return opened;
   };
 
@@ -3130,7 +3145,7 @@ function openNumericalOperands(
     binds,
     { setBuilders: true, capture: true }
   );
-  if (placeholders.size === 0 && writtenLiterals.size === 0) return undefined;
+  if (placeholders.size === 0) return undefined;
 
   const close = (substituted: Expression): Expression =>
     rewriteWithBinders(
@@ -3143,20 +3158,6 @@ function openNumericalOperands(
         if (!isFunction(app) || !isNumericalOperator(app)) return undefined;
         const [literal, ...bounds] = ops;
         if (!isFunction(literal, 'Function')) return undefined;
-        if (isWritten(literal) && !writtenLiterals.has(literal)) {
-          const operand = ce._inScope(
-            literal.op1.localScope?.parent ?? undefined,
-            () =>
-              canonicalFunctionLiteralArguments(
-                ce,
-                [liftIntegrand(literal), literal.op2],
-                { liftedBody: true }
-              )
-          );
-          if (operand === undefined) return undefined;
-          noteWrittenOperand(operand);
-          return ce._fn(app.operator, [operand, ...bounds]);
-        }
         const kept = placeholders.get(sym(literal.op2) ?? '');
         if (kept === undefined) return undefined;
         const body = liftIntegrand(literal);
@@ -3197,15 +3198,6 @@ function openNumericalOperands(
   return {
     opened,
     close,
-    // The scope of the body binds the variable too.
-    keepsVariable: (node) =>
-      isWritten(node) ||
-      (node.localScope !== undefined && writtenScopes.has(node.localScope)),
-    copied: (before, after) => {
-      if (!isWritten(before) || !isFunction(after, 'Function')) return;
-      writtenScopes.add(after.op1.localScope!);
-      noteWrittenOperand(after);
-    },
   };
 }
 _setOpenNumericalOperands(openNumericalOperands);
@@ -3657,69 +3649,7 @@ volumes
           sample: '2',
         },
       ],
-      type: ([fn], { engine }) => {
-        // A derivative function has the same signature as the function it
-        // derives (same parameters and codomain). Preserving it lets an
-        // application — `Apply(Derivative(f, 1), x)`, the parse of `f'(x)` —
-        // type as the function's return type instead of `any`.
-        const t = fn?.type;
-        const result = t !== undefined ? functionResult(t) : undefined;
-        if (result !== undefined && result !== 'any' && result !== 'unknown')
-          return BoxedType.forResult(engine.type(t!), engine._typeResolver);
-        // A function declared with parameters and the codomain `any`
-        // (`(real) -> any`) says that its value can be anything, a matrix
-        // included: its derivative keeps that codomain, so that a product
-        // with the derivative keeps the order of its factors. A bare
-        // `function` has the variadic signature `(any*) -> any`, which says
-        // nothing and takes the number-valued fallback below.
-        if (
-          result === 'any' &&
-          t !== undefined &&
-          typeof t !== 'string' &&
-          t.kind === 'signature' &&
-          t.variadicArg === undefined
-        )
-          return BoxedType.forResult(engine.type(t), engine._typeResolver);
-        // The DECLARED type is uninformative, but the symbol may nevertheless
-        // hold a function literal whose codomain is known: a head declared as
-        // a bare `function` and only then assigned `(t) ↦ (cos t, sin 2t, t)`
-        // keeps the declared `function` as its contract, so the branch above
-        // sees `unknown` while the assigned lambda types
-        // `(unknown) -> tuple<…>`. Reading the value's own type here is what
-        // stops the fallback below from committing a SCALAR result the
-        // evaluation then contradicts — `f'(0.25)` typed `number` while `.N()`
-        // returned a 3-tuple, and every type-strict consumer (`Cross`, `Dot`)
-        // rejected the call with `incompatible-type` (Tycho item 210).
-        const valueType =
-          fn !== undefined ? heldValueTypeOf(fn, engine) : undefined;
-        if (
-          valueType !== undefined &&
-          typeof valueType !== 'string' &&
-          valueType.kind === 'signature'
-        ) {
-          const valueResult = functionResult(valueType);
-          if (
-            valueResult !== undefined &&
-            valueResult !== 'any' &&
-            valueResult !== 'unknown'
-          )
-            return BoxedType.forResult(
-              engine.type(valueType),
-              engine._typeResolver
-            );
-        }
-        // Neither the declaration nor a held value says what the function
-        // returns (e.g. a symbol declared plain `function` and never
-        // assigned, whose type is `(any*) -> any`). Its derivative is still
-        // scalar-valued in the overwhelmingly common case, so report a
-        // number-valued function — the same compromise as the `D` type
-        // handler below — rather than passing the `any` through, which would
-        // type applications as `any`.
-        return BoxedType.forResult(
-          engine.type('(any*) -> number'),
-          engine._typeResolver
-        );
-      },
+      type: ([fn], { engine }) => derivativeFunctionType(fn, engine),
       canonical: (ops, { engine }) => {
         // The function operand is required: a missing one is the standard
         // `Error("missing")` operand, as `checkArity` pads it, not a crash.
@@ -4250,9 +4180,12 @@ volumes
       operands: operandRolesFrom([RAW_ROLE], BOUND_ROLE),
       lazy: true,
       signature: '(expression, variables:symbol*) -> expression',
-      type: ([body], context) => {
+      type: (ops, context) => {
+        const [body] = ops;
         if (!body) return undefined;
         const { engine } = context;
+        if (ops.length === 1 && isSubtype(body.type, 'function'))
+          return derivativeFunctionType(body, engine);
         // A stored formula stays in the caller until evaluation. Its
         // parameter can supply a number or a point on successive calls.
         // A free name of a top type gets `number | tuple` below (CE-3862).
@@ -4446,6 +4379,10 @@ volumes
             ops = [body, ...ops.slice(1)];
         }
 
+        // A function alone is an ordinary argument (`withFunctionForms()`).
+        if (ops.length === 1 && denotesFunction(ce, ops[0]))
+          return ce._fn('D', [ops[0].canonical], { scope });
+
         // The differentiation variable may be omitted (`D(expr)`, e.g. from
         // `expr |> D`): default to the expression's single symbol, or to `x`
         // when there are several and one of them is `x`. A symbol with an
@@ -4518,7 +4455,8 @@ volumes
 
         return ce._fn('D', [f, ...ops!.slice(1)], { scope });
       },
-      ...calculusEvaluation(
+      ...calculusForms(
+        'D',
         (ops, { engine: ce, expression, numericApproximation }) => {
           // Guard against a malformed `D` with no operand (see the canonical
           // handler above): there is nothing to differentiate, so leave it
@@ -5378,11 +5316,16 @@ volumes
       // `ce.function` route (the `Series` defect, stage 5 of
       // `docs/SCOPING-MODEL.md`). The integrand's
       // own variable stays owned by its `Function` literal.
-      operands: operandRolesFrom([RAW_ROLE], CLAUSE_ROLE),
+      // The bounds after a function name no variable.
+      operands: (ops) =>
+        (isFunctionForm('Integrate', ops)
+          ? operandRolesFrom([], RAW_ROLE)
+          : operandRolesFrom([RAW_ROLE], CLAUSE_ROLE))(ops),
       // A list integrand of any rank gives a tensor of the same shape
       // (`integralTypeOf`): `tensor` admits a vector and a matrix of
       // integrals alike, where `list<number>` admits a vector only.
-      signature: '(function, limits+) -> number | tensor | tuple | list<tuple>',
+      signature:
+        '(function, limits*) -> number | tensor | tuple | list<tuple> | function',
       examples: ['Integrate(x^2, x)', 'Integrate(Sin(x), (x, 0, Pi))'],
       // By position: the limits are a rest parameter.
       parameters: [
@@ -5420,6 +5363,15 @@ volumes
         // any value, and the shape `vector<2>` of the integrand would be
         // lost. An annotated or narrowed parameter keeps its type.
         const integrand = ops[0];
+        // The antiderivative of a function is a function. That of an integer
+        // function has other values: `x => x` gives `x => 1/2 * x^2`.
+        if (ops.length === 1 && isSubtype(integrand.type, 'function')) {
+          const t = integrand.type;
+          if (typeof t !== 'object' || t.kind !== 'signature')
+            return BoxedType.forResult('function', engine._typeResolver);
+          const result = isSubtype(t.result, 'number') ? 'number' : 'any';
+          return BoxedType.forResult({ ...t, result }, engine._typeResolver);
+        }
         const declared = functionResult(integrand?.type);
         const sig = integrand?.type;
         const parameters =
@@ -5505,6 +5457,19 @@ volumes
         const returnError = canonicalWithEscapingReturn(ce, 'Integrate', ops);
         if (returnError) return returnError;
 
+        // A function alone, or with its bounds, is an ordinary argument
+        // (`withFunctionForms()`).
+        if (isFunctionForm('Integrate', ops))
+          return ce._fn(
+            'Integrate',
+            ops.map((x) => x.canonical)
+          );
+        // The variable of a formula may be omitted, as for `D`.
+        if (ops.length === 1) {
+          const v = singleImplicitVariable(ops[0].canonical);
+          if (v !== undefined) ops = [ops[0], ce.symbol(v)];
+        }
+
         const limits = canonicalIntegralLimits(ce, ops.slice(1), scope);
 
         // Bind only the integration variable(s) from the limits, not every
@@ -5571,6 +5536,15 @@ volumes
                   { liftedBody: true }
           );
         if (!f) return null;
+        // With several candidates and none named, the formula stays a formula.
+        if (
+          ops.length === 1 &&
+          isFunction(f, 'Function') &&
+          f.nops > 2 &&
+          !isFunction(withoutParentheses(integrand), 'Function') &&
+          !f.ops.slice(1).some((x) => sym(x)?.startsWith('_'))
+        )
+          return ce._fn('Integrate', [integrand.canonical]);
 
         // When no limit names a variable (`\int_0^1 \sqrt{x}`, with no
         // `dx`), the parameters of the literal are the implicit variables:
@@ -5602,7 +5576,8 @@ volumes
         return ce._fn('Integrate', nameIntegralLimits([f, ...limits]));
       },
 
-      ...calculusEvaluation(
+      ...calculusForms(
+        'Integrate',
         (args, { engine: ce, numericApproximation, expression }) =>
           withSymbolicIntegrand(args, numericApproximation, expression, (ops) =>
             valueOfIntegral(
@@ -5709,6 +5684,18 @@ volumes
         // `numericIntegrandParts` and the `Integrate` numeric path).
         const shield = <T>(run: () => T): T => run();
         const { integrand, compiled } = integrandPartsOf(engine, fn, shield);
+        // An interpreted integrand can take a long time at each sample. When it
+        // has no value at ordinary points, the integral has none: do not take
+        // all the samples to find that out.
+        if (
+          !compiled &&
+          lower !== upper &&
+          isTransitivelyPure(fn) &&
+          interiorPoints(lower, upper).every((x) =>
+            Number.isNaN(integrand.re(x))
+          )
+        )
+          return engine.NaN;
         const halves = endpointHalves(
           engine,
           fn,
@@ -6224,6 +6211,17 @@ volumes
             (isSymbol(operand) || hasDefinedEffect(formula))
           )
             return undefined;
+          // A function given by its name is the function `v => f(v)`. When its
+          // limit has no closed form, the numeric route samples the function.
+          if (isSymbol(operand) && denotesFunction(engine, operand)) {
+            const literal = functionLiteralOfName(engine, operand);
+            const limit =
+              literal &&
+              engine
+                .function('Limit', [literal, x, ...(dir ? [dir] : [])])
+                .evaluate({ numericApproximation });
+            if (limit && !limit.has('Limit')) return limit;
+          }
           const namesToKeep = isSymbol(operand) ? [] : formulaSymbols(formula);
           const variable = isFunction(operand, 'Function')
             ? functionLiteralParameterName(operand.op2)
@@ -6881,6 +6879,84 @@ function hasUnresolvedParameter(body: OperandDescriptor): boolean {
       stack.push(...s.children);
   }
   return false;
+}
+
+/** The type of the derivative of the function `fn`, which is a function. */
+function derivativeFunctionType(
+  fn: OperandDescriptor | undefined,
+  engine: PureEngineView
+): BoxedType {
+  // A derivative function has the same signature as the function it
+  // derives (same parameters and codomain). Preserving it lets an
+  // application — `Apply(Derivative(f, 1), x)`, the parse of `f'(x)` —
+  // type as the function's return type instead of `any`.
+  const t = fn?.type;
+  const result = t !== undefined ? functionResult(t) : undefined;
+  if (result !== undefined && result !== 'any' && result !== 'unknown')
+    return BoxedType.forResult(engine.type(t!), engine._typeResolver);
+  // A function declared with parameters and the codomain `any`
+  // (`(real) -> any`) says that its value can be anything, a matrix
+  // included: its derivative keeps that codomain, so that a product
+  // with the derivative keeps the order of its factors. A bare
+  // `function` has the variadic signature `(any*) -> any`, which says
+  // nothing and takes the number-valued fallback below.
+  if (
+    result === 'any' &&
+    t !== undefined &&
+    typeof t !== 'string' &&
+    t.kind === 'signature' &&
+    t.variadicArg === undefined
+  )
+    return BoxedType.forResult(engine.type(t), engine._typeResolver);
+  // The DECLARED type is uninformative, but the symbol may nevertheless
+  // hold a function literal whose codomain is known: a head declared as
+  // a bare `function` and only then assigned `(t) ↦ (cos t, sin 2t, t)`
+  // keeps the declared `function` as its contract, so the branch above
+  // sees `unknown` while the assigned lambda types
+  // `(unknown) -> tuple<…>`. Reading the value's own type here is what
+  // stops the fallback below from committing a SCALAR result the
+  // evaluation then contradicts — `f'(0.25)` typed `number` while `.N()`
+  // returned a 3-tuple, and every type-strict consumer (`Cross`, `Dot`)
+  // rejected the call with `incompatible-type` (Tycho item 210).
+  const valueType = fn !== undefined ? heldValueTypeOf(fn, engine) : undefined;
+  if (
+    valueType !== undefined &&
+    typeof valueType !== 'string' &&
+    valueType.kind === 'signature'
+  ) {
+    const valueResult = functionResult(valueType);
+    if (
+      valueResult !== undefined &&
+      valueResult !== 'any' &&
+      valueResult !== 'unknown'
+    )
+      return BoxedType.forResult(engine.type(valueType), engine._typeResolver);
+  }
+  // Neither the declaration nor a held value says what the function
+  // returns (e.g. a symbol declared plain `function` and never
+  // assigned, whose type is `(any*) -> any`). Its derivative is still
+  // scalar-valued in the overwhelmingly common case, so report a
+  // number-valued function — the same compromise as the `D` type
+  // handler below — rather than passing the `any` through, which would
+  // type applications as `any`.
+  return BoxedType.forResult(
+    engine.type('(any*) -> number'),
+    engine._typeResolver
+  );
+}
+
+/** The handlers of a calculus operator with a function form. A name that turns
+ * out to hold a function gives one after the operands are prepared. */
+function calculusForms(
+  head: 'D' | 'Integrate',
+  evaluate: Parameters<typeof calculusEvaluation>[0],
+  ...rest: [
+    bounds?: Parameters<typeof calculusEvaluation>[1],
+    policy?: Parameters<typeof calculusEvaluation>[2],
+  ]
+): ReturnType<typeof calculusEvaluation> {
+  const prepared = withFunctionForms(head, { evaluate }).evaluate;
+  return withFunctionForms(head, calculusEvaluation(prepared, ...rest));
 }
 
 /** Whether the body of a function literal, as a type handler sees it, is a

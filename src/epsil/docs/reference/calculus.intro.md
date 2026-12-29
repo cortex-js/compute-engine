@@ -6,11 +6,13 @@ D(x^3 + 2*x, x)
 // ➔ 3x^2 + 2
 ```
 
-Use `derivative` to get a function you can call at different points.
-Here `apply` evaluates the same slope at 2.
+Give `D` a function alone to get a function you can call at different points.
+A function has its own variable, so a value of `x` in your program does not
+matter.
 
 ```epsil
-apply(derivative(x => x^3 + 2*x), 2)
+let x = 5
+D(x => x^3 + 2*x)(2)
 // ➔ 14
 ```
 
@@ -26,6 +28,14 @@ integrate(2*x, x)
 ```epsil
 integrate(2*x, (x, 1, 3))
 // ➔ 8
+```
+
+For a function, supply the bounds alone. The function can be a name.
+
+```epsil
+f(t) = 2*t
+(integrate(f, 1, 3), integrate(x => 2*x, 1, 3))
+// ➔ (8, 8)
 ```
 
 A single name supplies its stored formula. Function parameters also supply

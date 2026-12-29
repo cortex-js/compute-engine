@@ -2,6 +2,24 @@
 
 ### Behavior Changes
 
+- **`D`, `Integrate`, `Solve` and `NSolve` accept a function alone.**
+  `D(x => x^3)(2)` is 12, `integrate(x => x^2, 0, 1)` is 1/3 and
+  `solve(x => x^2 - 4)` is `[2, -2]`. They stayed unevaluated or were an error. The
+  function can be a literal, a name or a parameter, also in `limit(f, a)`. `D` of a
+  function of several variables is an error: use `D(f(a, b), a)`.
+
+- **The parameter of a function given to `NIntegrate`, `NLimit` or `ND` is an
+  ordinary local.** With `g(p) = nIntegrate(t => p*t, 0, 1)`, the `t` of `g(t)` is not
+  the parameter, and the integral is `NaN`, where it was 0.333. To integrate a formula
+  that a name holds, give the formula and no function. With `G = sin(x)`, write
+  `nIntegrate(G, 0, 1)` and not `nIntegrate(x => G, 0, 1)`, which is now `NaN`.
+  When the formula has several names, insert the values of the others with
+  `evaluate`, as in `nIntegrate(evaluate(k*G), 0, 1)`, or name the variable with
+  `N(integrate(evaluate(k*G), (x, 0, 1)))`.
+
+- **`Integrate(x^2)` with no variable is `1/3 * x^3`**, as `D(x^2)` is `2x`. It stayed
+  unevaluated.
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when

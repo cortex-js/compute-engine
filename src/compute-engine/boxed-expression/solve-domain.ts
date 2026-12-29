@@ -1,4 +1,5 @@
 import type { Type } from '../../common/type/types.js';
+import { denotesFunction } from './function-form.js';
 import { foldZeroProducts } from './maybe-zero.js';
 import {
   collectionElementType,
@@ -338,6 +339,8 @@ export function canonicalSolve(
   ops: ReadonlyArray<Expression>
 ): Expression {
   if (ops.length === 1) {
+    // A function alone is an ordinary argument (`withFunctionForms()`).
+    if (denotesFunction(ce, ops[0])) return ce._fn('Solve', [ops[0].canonical]);
     // `Solve([i^2 = k, i ∈ 1..5])` names its unknown: `k` is a coefficient.
     // When another name also has a domain, the evaluation reads the unknowns
     // from the domains, as for `Solve([a + b = 2, a ∈ 1..3, b ∈ 1..3])`: the

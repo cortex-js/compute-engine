@@ -408,16 +408,18 @@ let c = x + 1
 // ➔ (4c, 38/3)
 ```
 
-`nIntegrate`, `nLimit` and `nd` also read the argument in their variable, during
-the call and in a list or a function that the call returns:
+`nIntegrate`, `nLimit` and `nd` also accept a formula, and find its variable,
+during the call and in a list or a function that the call returns:
 
 ```epsil
-function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }
+function g(p) { [nIntegrate(k*p, 0, 1) for k in 1..2] }
 g(t^3)
 // ➔ [0.25, 0.5]
 ```
 
-The parameter of any other function is separate from the names in the argument:
+The parameter of a function is separate from the names in the argument, also when
+the function is given to one of these operators: `nIntegrate(t => p, 0, 1)` does not
+read the `t` of `p`.
 
 ```epsil
 function h(p) { map(t => p + t, [1, 2]) }

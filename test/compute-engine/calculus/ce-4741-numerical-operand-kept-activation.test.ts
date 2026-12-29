@@ -146,11 +146,11 @@ ${last}`;
     expect(numbers(GLOBAL + program('b'))[0]).toBeCloseTo(150, 7);
   });
 
-  test('a name with no value in the caller is still the variable', () => {
+  test('a name with no value in the caller is not the parameter', () => {
     const [x] = numbers(
       'function mk() { let w = 5; [1, 2] |> map(x => x*w*t) }\nfunction g(p) { [nIntegrate(t => sum(p), 0, 1) for k in 1..1] }\ng(mk())'
     );
-    expect(x).toBeCloseTo(7.5, 7);
+    expect(x).toBeNaN();
   });
 
   // The collection reads the `w` of the outer call of the same function.

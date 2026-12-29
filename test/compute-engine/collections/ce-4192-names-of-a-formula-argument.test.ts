@@ -331,15 +331,15 @@ describe('CE-4190: an index does not capture a name of a formula in a calculus o
     expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
   });
 
-  test('an index with the name of the variable of a numerical operator', () => {
+  test('an index with the name of the parameter of a numerical operator', () => {
     const { value, diagnostics } = executeEpsil(
       new ComputeEngine(),
-      'function g(p) { [nIntegrate(t => integrate(p*u, (u, 0, t)), 0, 1) for t in 1..2] }\ng(u*t)'
+      'function g(p) { [nIntegrate(t => integrate(p*u, (u, 0, t)), 0, 1) for t in 1..2] }\ng(u)'
     );
     expect(diagnostics).toEqual([]);
     const elements = [...value!.each()];
     expect(elements).toHaveLength(2);
-    for (const x of elements) expect(x.N().re).toBeCloseTo(1 / 15, 7);
+    for (const x of elements) expect(x.N().re).toBeCloseTo(1 / 12, 7);
   });
 
   test('in a returned function', () => {
@@ -446,7 +446,7 @@ describe('CE-4214: a function literal that the operand of a calculus operator ap
     ['integrate((j => j*t*p)(3), (t, 0, 1))', 't*j', 'j'],
     ['D((j => j*t*p)(3), [t, 2])', 't^2', '18t'],
     ['D(j => (k => k*j*p)(3), j)', 'j', '6j'],
-    ['nIntegrate(t => (j => j*t*p)(3), 0, 1)', 't', '1'],
+    ['nIntegrate(t => (j => j*t*p)(3), 0, 1)', '5', '7.5'],
     // The literal is a stage of a pipe.
     ['limit(3 |> (j => j*t*p), t, 2)', 't*j', '12j'],
     ['limit(p |> (j => j*t*p), t, 2)', 't', '8'],
@@ -1438,7 +1438,7 @@ describe('CE-4427: the function given to an operator or another literal, in a ca
     ['D(sum(map(j => j*t*p, [1, 2])), t)', 't', '6t'],
     ['integrate(sum(map(j => j*t*p, [1, 2])), (t, 0, 1))', 't', '1'],
     ['integrate(map(j => j*t*p, [1, 2]), (t, 0, 1))', 't', '[1/3,2/3]'],
-    ['nIntegrate(t => sum(map(j => j*t*p, [1, 2])), 0, 1)', 't', '1'],
+    ['nIntegrate(t => sum(map(j => j*t*p, [1, 2])), 0, 1)', '2', '3'],
     ['limit(fold((a, j) => a + j*t*p, 0, [1, 2]), t, 2)', 't', '12'],
     ['limit(sum(scan([1, 2], (a, j) => a + j*t*p, 0)), t, 2)', 't', '16'],
     ['limit(sum(flatMap([1, 2], j => [j*t*p, 1])), t, 2)', 't', '14'],
@@ -1501,8 +1501,8 @@ describe('CE-4427: the function given to an operator or another literal, in a ca
     ['(k => limit(sum(map(j => j*k*t*p, [1, 2])), t, 2))(3)', 'k*t', '36k'],
     // The free names of a function argument are not the variable.
     ['limit(t*sum(map(j => p(j), [1, 2])), t, 2)', 'x => x*t', '6t'],
-    // An operator that reads the formula in the parameter of its literal.
-    ['nIntegrate(x => p, 0, 1)', 'x', '0.5'],
+    // The parameter of a function is not a name of the argument.
+    ['nIntegrate(x => p, 0, 1)', 'x', 'NaN'],
   ])('%s with %s', (body, argument, expected) => {
     expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
   });
@@ -1905,7 +1905,7 @@ describe('CE-4411: a list argument in a derivative or an integral', () => {
       ].join('\n')
     );
     expect(diagnostics).toEqual([]);
-    const expected = ['[0,0]', 'D((j) => [1,2] * j)', '[int(j),int(2j dj)]'];
+    const expected = ['[0,0]', '(j) => [1,2]', '(j) => [1/2 * j^2,j^2]'];
     expect(lines).toEqual([...expected, ...expected]);
   });
 
@@ -1921,7 +1921,7 @@ describe('CE-4411: a list argument in a derivative or an integral', () => {
     ['D(D(p*t + j*t, t), j)', '[1,1]'],
     ['D(limit(p*t + j, t, 1), j)', '[1,1]'],
     ['D(integrate(p*t + j, (t, 0, 1)), j)', '[1,1]'],
-    ['integrate(j => D(t => p + t, t)*j)', '[int(j),int(j)]'],
+    ['integrate(j => D(t => p + t, t)*j)', '(j) => [1/2 * j^2,1/2 * j^2]'],
     ['limit(D(p + t, t)*j, j, 2)', '[2,2]'],
     ['integrate(D(p + t, t)*j, (j, 0, 2))', '[2,2]'],
     ['integrate(D(p + t, t)*j, j)', '[1/2 * j^2,1/2 * j^2]'],
@@ -2009,8 +2009,8 @@ describe('CE-4763: the sum of a list argument in a calculus operator', () => {
     expect(lines).toEqual([
       '1/3 * j^3 + j^2',
       '1/3 * j^3 + j^2',
-      'D((j) => j * sum([1,2]))',
-      'D((j) => j * sum([1,2]))',
+      '(j) => sum([1,2])',
+      '(j) => sum([1,2])',
     ]);
   });
 

@@ -3,6 +3,10 @@
 import type { Type } from '../../../common/type/types.js';
 import type { Expression } from '../../global-types.js';
 import {
+  integralWithVariable,
+  isFunctionForm,
+} from '../../boxed-expression/function-form.js';
+import {
   isFunction,
   isNumber,
   isSymbol,
@@ -155,6 +159,12 @@ export function calculusLowering(
       return v;
     });
   const integral = (e: Fn, suppliedBounds?: V[]): V => {
+    if (e.operator === 'Integrate' && isFunctionForm('Integrate', e.ops)) {
+      const formula = integralWithVariable(e.ops);
+      if (formula === undefined)
+        decline(e, 'an integral of a function that is not known here');
+      return integral(formula, suppliedBounds);
+    }
     const [f, limits] = e.ops;
     // The interval mode: an indefinite integral (no bounds, or a bound
     // `Nothing`) is its closed form, as on the earlier interval target;

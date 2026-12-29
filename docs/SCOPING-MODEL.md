@@ -223,8 +223,9 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 | `D(x => 2p, x)`                                 | `4x`                    | the variable of `D`              |
 | `limit(if x > 0 { p } else { 0 }, x, 3)`        | `9`                     | the variable of the limit        |
 | `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
-| `nIntegrate(x => p, 0, 1)`                      | `0.333…`                | the written variable             |
-| `[nIntegrate(x => k*p, 0, 1) for k in 1..2]`    | `[0.333…, 0.666…]`      | the written variable             |
+| `nIntegrate(p, 0, 1)`                           | `0.333…`                | the variable of the integral     |
+| `nIntegrate(x => p, 0, 1)`                      | `NaN`                   | the name of the caller           |
+| `integrate(x => p, 0, 1)`                       | `x^2`                   | the name of the caller           |
 | `x => p + x`, applied to 3                      | `x^2 + 3`               | the name of the caller           |
 | `map(x => p + x, [1, 2])`                       | `[x^2 + 1, x^2 + 2]`    | the name of the caller           |
 | `[p + x for x in 1..2]`                         | `[x^2 + 1, x^2 + 2]`    | the name of the caller           |
@@ -241,9 +242,9 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 - A name belongs to the nearest operator that binds it: in
   `nIntegrate(x => integrate(p, (x, 0, x)), 0, 1)`, the `x` of the formula is the
   variable of the inner integral.
-- The literal `x => …` is the operand of the operator only when it is written
-  there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary function,
-  and the integral is `NaN`. A symbolic operator reads the formula in the
+- In a function form, `x => …` is an ordinary function: see
+  [The function forms](#the-function-forms). `limit(x => p, 3)` still reads the
+  formula in the written parameter. A symbolic operator reads the formula in the
   variables that it names, or in the parameter of the literal when it names none
   and the literal has one parameter (`formulaLiteral()`,
   `boxed-expression/quotation.ts`). A parameter that is not a variable of the
@@ -275,6 +276,28 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   call holds the operator (an `if` that is not decided), the function takes the place
   of `m`, and only the names of the functions of the caller that it reads
   (`callerNamesOf()`, `function-utils.ts`) rename the variable.
+
+#### The function forms
+
+`D(f)`, `integrate(f)`, `integrate(f, a, b)`, `solve(f)`, `nSolve(f)`,
+`nIntegrate(f, a, b)`, `nLimit(f, a)` and `nd(f, a)` receive a function and name no
+variable. The function is an ordinary argument, and its parameter an ordinary
+local: with `g(p) = integrate(x => p*x, 0, 2)`, `g(x)` is `2x`. The three ways to
+give a function agree: a literal, a name, and a parameter that holds one.
+
+- `D(f)` and `integrate(f)` are functions. `D(f)` is `derivative(f)`, except that a
+  function of several variables is an error, because `D` does not say in which one.
+- The operands alone tell a function form from a formula with its variable
+  (`isFunctionForm()`, `boxed-expression/function-form.ts`): the canonical form of
+  a formula always holds the variable. A name followed by two operands,
+  `integrate(p, a, b)`, is decided by the value of `p` when it is evaluated: a
+  function has the bounds `a` and `b`, and a formula is integrated over `a` and `b`.
+- The handler applies the function to a variable with a temporary name, takes the
+  value of the operator on that formula, and makes the result a function again when
+  it is one (`withFunctionForms()`). The numerical operators sample the function
+  itself. When the formula behind a name in a literal written in the call has the name
+  of the parameter, each sample is an ordinary call of the literal
+  (`withNamedFunction()`, `library/calculus.ts`).
 
 **When the substitution runs.** During the call, a parameter reads its value
 from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`

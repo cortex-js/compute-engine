@@ -1813,6 +1813,24 @@ function holdsSymbol(
   return operands(expr).some((arg) => holdsSymbol(arg, names));
 }
 
+/** Whether `expr` is `Integrate(f)` or `Integrate(f, a, b)`, with a function or a
+ * name `f` and no operand that names a variable. */
+function isIntegralOfFunction(expr: MathJsonExpression): boolean {
+  if (operator(expr) !== 'Integrate') return false;
+  const [f, ...bounds] = operands(expr);
+  if (operator(f) !== 'Function' && symbol(f) === null) return false;
+  if (bounds.length === 0) return operator(f) === 'Function';
+  // `Integrate(z, x, y)` with three names is the double integral of `z`.
+  if (operator(f) !== 'Function' && bounds.every((x) => symbol(x) !== null))
+    return false;
+  return (
+    bounds.length === 2 &&
+    !bounds.some((x) =>
+      ['Limits', 'Tuple', 'Pair', 'Triple', 'Hold'].includes(operator(x))
+    )
+  );
+}
+
 function serializeIntegral(command: string) {
   return (serializer: Serializer, expr: MathJsonExpression): string => {
     // Test for ABSENCE, not for falsiness: `operand()` answers `null` when the
@@ -1820,6 +1838,13 @@ function serializeIntegral(command: string) {
     // truthiness test discards the integrand and `\int 0\,dx` serializes to a
     // bare `\int`.
     if (operand(expr, 1) === null) return command;
+
+    // A function, alone or with its bounds, names no variable: it has no
+    // differential, and is written as a call.
+    if (isIntegralOfFunction(expr))
+      return `\\operatorname{Integrate}(${operands(expr)
+        .map((x) => serializer.serialize(x))
+        .join(', ')})`;
 
     // The arguments of the Integrate command are:
     // - the integrand (a function to integrate) as a function literal:

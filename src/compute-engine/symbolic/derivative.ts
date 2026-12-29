@@ -5486,6 +5486,10 @@ function differentiateNode(
     return differentiate(simplified, v, depth + 1, trace);
   }
 
+  // `evaluate(u)` in the body of a function has the value of `u`.
+  if (isFunction(expr, 'Evaluate') && expr.nops === 1)
+    return differentiate(expr.op1, v, depth + 1, trace);
+
   // EvaluateAt - the value of a function at a point: evaluate it first, then
   // differentiate the value. `subs()` of the variable of a `D`, a `Series` or
   // an indefinite `Integrate` gives such a form (`D(x^3, x)` with `x`

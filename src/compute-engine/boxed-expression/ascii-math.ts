@@ -1,3 +1,4 @@
+import { denotesFunction, isFunctionForm } from './function-form.js';
 import { writtenName } from '../../common/program-names.js';
 import { isTagConstructor } from './definition-guards.js';
 import { pendingFormula } from './operand-evaluation.js';
@@ -803,7 +804,15 @@ const FUNCTIONS: Record<
 
   Sum: (expr: Expression, serialize) => bigOp(expr, 'sum', serialize),
   Product: (expr: Expression, serialize) => bigOp(expr, 'prod', serialize),
-  Integrate: (expr: Expression, serialize) => bigOp(expr, 'int', serialize),
+  Integrate: (expr: Expression, serialize, options) =>
+    expr.isCanonical &&
+    isFunction(expr) &&
+    isFunctionForm('Integrate', expr.ops) &&
+    // `Integrate(z, x, y)` is the double integral of `z`.
+    (denotesFunction(expr.engine, expr.op1) ||
+      !expr.ops.every((x) => isSymbol(x)))
+      ? `${callName('Integrate', 'Integrate', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`
+      : bigOp(expr, 'int', serialize),
   Limit: (expr_: Expression, serialize, options) => {
     const expr = expr_ as FnExpr;
     if (!expr.isCanonical || pendingFormula(expr))

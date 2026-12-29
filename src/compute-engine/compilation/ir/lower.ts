@@ -40,6 +40,10 @@
  */
 
 import {
+  isFunctionForm,
+  parameterNames,
+} from '../../boxed-expression/function-form.js';
+import {
   constructVariant,
   equalsEmptyVariant,
   variantType,
@@ -6203,7 +6207,8 @@ function lowerOnce(
     // uses the same stencil. An `Apply` admitted whole passes the
     // admission to the body (`passesWhole()`): a list of rows.
     const wholeValue = passesWhole(e);
-    const [g, ...args] = e.ops;
+    const [g0, ...args] = e.ops;
+    let g = g0;
     if (isFunction(g, 'Field') && g.nops === 2) {
       const member = colorMemberCall(g.ops[0], g.ops[1], args);
       if (member !== undefined) return member;
@@ -6252,6 +6257,12 @@ function lowerOnce(
           fieldArms = outer;
         }
       }
+    }
+    // `D(f)` of a function of one variable is `Derivative(f)`.
+    if (isFunction(g, 'D') && isFunctionForm('D', g.ops)) {
+      if (parameterNames(g.op1)?.length !== 1)
+        decline(g, 'a derivative of a function of several variables');
+      g = ce._fn('Derivative', [g.op1, ce.One]);
     }
     if (isFunction(g, 'Derivative')) {
       const h = g.ops[0];
@@ -12041,10 +12052,15 @@ function lowerOnce(
           const binding = isSymbol(name)
             ? ce.lookupDefinition(name.symbol)
             : undefined;
-          const candidate = binding && ('operator' in binding
-            ? (binding.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
-            : binding.value.value);
-          const installed = isFunction(candidate, 'Function') ? candidate : undefined;
+          const candidate =
+            binding &&
+            ('operator' in binding
+              ? (binding.operator as { _lambdaLiteral?: Expression })
+                  ._lambdaLiteral
+              : binding.value.value);
+          const installed = isFunction(candidate, 'Function')
+            ? candidate
+            : undefined;
           const callsLiteral = (x: Expression, inBody: boolean): boolean => {
             if (!isFunction(x) || x === literal) return true;
             if (isSymbol(name) && x.operator === name.symbol) {
@@ -12060,7 +12076,8 @@ function lowerOnce(
                 // original operands and the scope in which it read them.
                 if (!isFunction(literal, 'Function')) return false;
                 const before =
-                  provisionalLiteral(literal) ?? provisionalLiteral(literal.op1);
+                  provisionalLiteral(literal) ??
+                  provisionalLiteral(literal.op1);
                 const after =
                   provisionalLiteral(called) ?? provisionalLiteral(called.op1);
                 if (
