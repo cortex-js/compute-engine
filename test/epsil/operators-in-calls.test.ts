@@ -36,3 +36,15 @@ describe('A bound reads the call that evaluates the operator', () => {
     ['P(w) = t => 2*integrate(w*s, (s, 0, t))\nP(3)(1)', '3'],
   ]);
 });
+
+describe('An operator with one operand is a function, before the operand is known', () => {
+  const g = (body: string) => `function g(p) { ${body} }\ng(x => x^3)`;
+  check([
+    [g('map(D(p), [1, 2])'), '[3,12]'],
+    [g('nIntegrate(D(p), 0, 1)'), '1'],
+    [g('integrate(D(p), 0, 1)'), '1'],
+    [g('limit(D(p), 1)'), '3'],
+    [g('D(D(p))(2)'), '12'],
+    [g('let q = integrate(p); q(2)'), '4'],
+  ]);
+});

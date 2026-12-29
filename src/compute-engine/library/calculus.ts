@@ -3119,7 +3119,7 @@ volumes
         if (ops.length === 1)
           return isSubtype(body.type, 'function')
             ? derivativeFunctionType(body, engine)
-            : undefined;
+            : engine.type('function');
         // A stored formula stays in the caller until evaluation. Its
         // parameter can supply a number or a point on successive calls.
         // A free name of a top type gets `number | tuple` below (CE-3862).
@@ -4143,9 +4143,9 @@ volumes
         // any value, and the shape `vector<2>` of the integrand would be
         // lost. An annotated or narrowed parameter keeps its type.
         const integrand = ops[0];
-        // The antiderivative of a function is a function. That of an integer
+        // The antiderivative of an operand alone is a function. That of an integer
         // function has other values: `x => x` gives `x => 1/2 * x^2`.
-        if (ops.length === 1 && isSubtype(integrand.type, 'function')) {
+        if (ops.length === 1) {
           const t = integrand.type;
           if (typeof t !== 'object' || t.kind !== 'signature')
             return BoxedType.forResult('function', engine._typeResolver);
@@ -5190,7 +5190,7 @@ volumes
           engine.type(
             ops.length > 1
               ? 'number'
-              : ops[0] && isSubtype(ops[0].type, 'function')
+              : ops.length === 1
                 ? 'function'
                 : 'unknown'
           ),
