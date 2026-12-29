@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { compile } from '../../src/compute-engine/compilation/compile-expression';
+import { isFunction } from '../../src/compute-engine/boxed-expression/type-guards';
 import { executeEpsil } from '../../src/epsil';
 
 // docs/SCOPING-MODEL.md, "Operators that expect a function". An expression with no
@@ -116,6 +117,179 @@ describe('An expression in a system is read as an equation with 0', () => {
     const roots = ce.expr(['Solve', ['Equal', ['Multiply', 2, 'x'], 1], 'x']);
     expect(roots.evaluate().toString()).toBe('[1/2]');
   });
+});
+
+describe('A function runs as often as the operator needs', () => {
+  /** An engine with a handler that computes only numbers, and its number of calls. */
+  function numericEngine() {
+    const ce = new ComputeEngine();
+    const counter = { calls: 0 };
+    ce.declare('Halve', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => {
+        counter.calls += 1;
+        return ce.number(x.re / 2);
+      },
+    });
+    return { ce, counter };
+  }
+  const f = ['Function', ['Halve', 'x'], 'x'];
+
+  test.each([
+    ['a function', ['Integrate', f, 0, 1], 0.25],
+    ['a name', ['Integrate', 'Halve', 0, 1], 0.25],
+    ['a limit', ['Limit', f, 4], 2],
+  ])('a handler that computes numbers: %s', (_, e, expected) => {
+    const { ce } = numericEngine();
+    const value = ce.expr(e as never).N();
+    const number = isFunction(value, 'PlusMinus') ? value.op1.re : value.re;
+    expect(number).toBeCloseTo(expected, 10);
+    // It has no exact value, and NaN is not one.
+    expect(ce.expr(e as never).evaluate().operator).toBe(e[0]);
+  });
+
+  test('a function with an effect does not run for a formula', () => {
+    const ce = new ComputeEngine();
+    const e = ce.expr(['Integrate', ['Function', ['Random'], 'x'], 0, 1]);
+    expect(e.evaluate().operator).toBe('Integrate');
+  });
+});
+
+describe('A formula that is evaluated with an asynchronous handler', () => {
+  const tick = (n: number) => ['Tick', n];
+  test.each([
+    ['D', ['D', ['Multiply', tick(3), 'x'], 'x'], '3'],
+    [
+      'Integrate',
+      ['Integrate', ['Multiply', tick(3), 'x'], ['Limits', 'x', 0, 1]],
+      '3/2',
+    ],
+    ['Limit', ['Limit', ['Multiply', tick(3), 'x'], 'x', 2], '6'],
+    ['Solve', ['Solve', ['Equal', ['Multiply', tick(3), 'x'], 6], 'x'], '[2]'],
+    ['a called function', ['D', ['f', 'x'], 'x'], '5'],
+  ])('%s runs the handler once', async (_, e, expected) => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Tick', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    ce.assign(
+      'f',
+      ce.expr(['Function', ['Multiply', tick(5), 't'], 't'] as never)
+    );
+    expect((await ce.expr(e as never).evaluateAsync()).toString()).toBe(
+      expected
+    );
+    expect(calls).toBe(1);
+  });
+
+  test('a handler that gives no value ends', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('Pass', {
+      signature: '(number) -> number',
+      evaluateAsync: async () => undefined,
+    });
+    const e = await ce.expr(['D', ['Pass', 'x'], 'x']).evaluateAsync();
+    expect(e.has('Derivative')).toBe(true);
+  });
+});
+
+describe('A name alone, and bounds with no variable', () => {
+  const valueWith = (e: unknown, x?: number) => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr(['Function', ['Multiply', ['Power', 'x', 2], 't'], 't'])
+    );
+    if (x !== undefined) ce.assign('x', x);
+    return ce
+      .expr(e as never)
+      .evaluate()
+      .toString();
+  };
+  test.each([
+    ['Integrate', ['Integrate', 'x', ['Limits', 0, 1]]],
+    ['Integrate, with bounds alone', ['Integrate', 'x', 0, 1]],
+    ['Limit', ['Limit', 'x', 0]],
+    ['a constant', ['D', 'Pi']],
+    ['a constant with bounds', ['Integrate', 'Pi', ['Limits', 0, 1]]],
+    ['a constant, sampled', ['NIntegrate', 'Pi', 0, 1]],
+    ['a number', ['Integrate', 2, ['Limits', 0, 1], ['Limits', 0, 2]]],
+  ])('a value that is not a function is a type error: %s', (_, e) => {
+    expect(valueWith(e, 4)).toMatch(/incompatible-type", "function"/);
+  });
+
+  // The `x` of `g` is not the parameter `x` of the function.
+  test.each([[['Limits', 'Nothing', 0, 1]], [['Limits', 0, 1]]])(
+    'the parameter of a function is its own: %j',
+    (limits) => {
+      const f = ['Function', ['g', 2], 'x'];
+      expect(valueWith(['Integrate', f, limits])).toBe('2x^2');
+    }
+  );
+
+  test('a variable can have the name of an operator', () => {
+    const ce = new ComputeEngine();
+    const value = (s: string) => ce.parse(s).evaluate().toString();
+    expect(value('\\int_0^1 N\\,dN')).toBe('1/2');
+    expect(value('\\lim_{x\\to 0} N')).toBe('N');
+  });
+
+  test('the limit of an orthogonal polynomial keeps its digits', () => {
+    const ce = new ComputeEngine();
+    const e = ce.expr(['Limit', ['LegendreP', 60, 'x'], 'x', 0.95]);
+    expect(e.N().re).toBeCloseTo(0.16692319072686865, 12);
+  });
+});
+
+describe('The effects of a formula', () => {
+  test.each([
+    [['D', ['Multiply', ['Random'], 'x'], 'x']],
+    [['Integrate', ['Multiply', ['Random'], 'x'], ['Limits', 'x', 0, 1]]],
+    [['Limit', ['Multiply', ['Random'], 'x'], 'x', 0]],
+    [['Solve', ['Multiply', ['Random'], 'x'], 'x']],
+  ])('%j', (e) => {
+    expect(new ComputeEngine().expr(e as never).effects).toEqual(['random']);
+  });
+});
+
+describe('A list read after a local that it reads changed', () => {
+  const g = (body: string, x: string): Case => [
+    `function g(c) { let t = c; let L = map(j => ${body}, 1..oo); t = 9; L[1] }\ng(4)`,
+    x,
+  ];
+  check([
+    g('sin(t)*j', 'sin(4)'),
+    // A function with no definition computes nothing.
+    g('q(t)*j', 'q(4)'),
+    g('integrate(q(t), t)', '((t) => int(q(t) dt))|_(4)'),
+  ]);
+});
+
+describe('A set of equations with a domain', () => {
+  // The set is not a set-builder: the name is the one that `Solve` names.
+  test.each(['x', 'i', 'e', 'Pi'])('the unknown %s', (v) => {
+    const ce = new ComputeEngine();
+    const items = [
+      ['Equal', ['Power', v, 2], 4],
+      ['Element', v, ['Range', 1, 5]],
+    ];
+    const solve = ce.expr(['Solve', ['Set', ...items], v] as never);
+    expect(solve.evaluate().toString()).toBe('[2]');
+  });
+});
+
+describe('The derivative of the smallest or the largest of several numbers', () => {
+  check([
+    ['D(min([x^2, sin(x)]), x)', 'At([2x,cos(x)], ArgMin([x^2,sin(x)]))'],
+    ['D(min(x^2, sin(x)), x)', 'At([2x,cos(x)], ArgMin([x^2,sin(x)]))'],
+    ['let x = 3\nD(max(x, 1), x)', '1'],
+    ['let x = -3\nD(max(x, 1), x)', '0'],
+  ]);
 });
 
 describe('Another number of names', () => {

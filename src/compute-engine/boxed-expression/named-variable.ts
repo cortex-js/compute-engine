@@ -8,7 +8,7 @@ import type { Expression } from '../global-types.js';
 import { isFunctionForm } from './function-form.js';
 import { isForcedOperand } from './operand-evaluation.js';
 import { isComputedNameCall } from './quotation.js';
-import { isFunction, isString, isSymbol } from './type-guards.js';
+import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 
 type Operands = ReadonlyArray<Expression>;
 const HEADS: ReadonlySet<string> = new Set([
@@ -92,6 +92,10 @@ export function writtenVariable(x: Expression): Expression {
     : x;
 }
 
+/** Whether `x`, the first part of a clause, cannot give the name of a variable. */
+const isBound = (x: Expression): boolean =>
+  isNumber(x) || (isFunction(x) && !isRequest(x) && x.operator !== 'Hold');
+
 /** The parts of the operands `ops` of `head` that give the names of the
  * variables, or `undefined` when `ops` name no variable. */
 export function variableParts(
@@ -112,7 +116,12 @@ export function variableParts(
     for (const spec of specs) {
       if (!isFunction(spec) || isRequest(spec)) parts.push(spec);
       else if (CLAUSES.has(spec.operator) || spec.operator === 'Element')
-        parts.push(spec.op1);
+        // `(0, 1)` holds two bounds and no name.
+        parts.push(
+          head === 'Integrate' && spec.nops === 2 && isBound(spec.op1)
+            ? spec.engine.Nothing
+            : spec.op1
+        );
       else if (head === 'D' && ['List', 'Set'].includes(spec.operator))
         parts.push(spec.op1);
       else if (spec.operator !== 'List') parts.push(spec);

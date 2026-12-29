@@ -109,8 +109,14 @@ function isSameCall(
 }
 
 /** An ordinary argument, to evaluate in the scope around the operator. When it
- * gives a name (`isName`), `symbol(nm)` in it is a symbol, and not its value. */
-type Argument = { argument: Expression; isName?: boolean };
+ * gives a name (`isName`), `symbol(nm)` in it is a symbol, and not its value. A call in
+ * the evaluated formula that has a value only in an asynchronous evaluation
+ * (`isAwaited`) stays as it is in a synchronous one. */
+type Argument = {
+  argument: Expression;
+  isName?: boolean;
+  isAwaited?: boolean;
+};
 /** The scope around an operator: `outside` runs its argument there, and
  * `symbolOf` gives a symbol of that scope, when it is called there. `variableOf` gives
  * the variable of the operator, until `end` runs. */
@@ -123,6 +129,44 @@ type Around = {
 type Steps = Generator<Argument, Expression | undefined, Expression>;
 
 const isError = (x: Expression): boolean => isFunction(x, 'Error');
+
+/** The calls in `e` of an operator that has only an asynchronous handler. */
+function awaitedCalls(e: Expression): Expression[] {
+  if (!isFunction(e) || e.operator === 'Function') return [];
+  const def = e.operatorDefinition;
+  return def?.evaluateAsync && !def.evaluate
+    ? [e]
+    : e.ops.flatMap(awaitedCalls);
+}
+
+/** The evaluated formula `formula` with the value of each of its `awaitedCalls()`,
+ * evaluated again by `evaluate`. */
+function* withAwaitedCalls(
+  formula: Expression,
+  evaluate: (formula: Expression) => Expression
+): Steps {
+  // A call that a value holds is a result: it is not evaluated again.
+  const results: Expression[] = [];
+  for (;;) {
+    const values = new Map<Expression, Expression>();
+    for (const call of awaitedCalls(formula)) {
+      if (results.some((x) => x.isSame(call))) continue;
+      values.set(call, yield { argument: call, isAwaited: true });
+    }
+    if (values.size === 0) return formula;
+    for (const value of values.values()) results.push(...awaitedCalls(value));
+    const replaced = (e: Expression): Expression => {
+      const value = values.get(e);
+      if (value) return value;
+      if (!isFunction(e) || e.operator === 'Function') return e;
+      const ops = e.ops.map(replaced);
+      return ops.every((x, i) => x === e.ops[i])
+        ? e
+        : e.engine.function(e.operator, ops, { scope: e.localScope });
+    };
+    formula = evaluate(replaced(formula));
+  }
+}
 
 /** The operands `ops` with the value of each request for a variable in place. */
 function* withComputedNames(
@@ -200,6 +244,22 @@ function detachedVariable(
   return { symbol, join: () => void (scope.parent = parent) };
 }
 
+/** `withNames()` on the formula of the operator `head`. Each equation of a solver is on
+ * its own: a `Set` with a domain, `{i^2 = 4, i in 1..5}`, reads as a set-builder, which
+ * binds the name. */
+function formulaWithNames(
+  head: string,
+  e: Expression,
+  names: ReadonlyMap<string, Expression>
+): Expression {
+  return isSolverHead(head) && isFunction(e, 'Set')
+    ? e.engine._fn(
+        'Set',
+        e.ops.map((x) => withNames(x, names).canonical)
+      )
+    : withNames(e, names);
+}
+
 /** `e` evaluated with the variables `names` standing for `symbols`. A literal in the
  * formula (`map(t => t*x, L)`) reads the variable, and a function that it calls reads
  * the `x` of the program. An equation stays an equation: `x = x` is one, and not
@@ -232,7 +292,7 @@ function evaluateFormula(
     ce,
     [...variables.keys()],
     () => {
-      let value = valueOf(withNames(e, variables).canonical);
+      let value = valueOf(formulaWithNames(head, e, variables).canonical);
       const written = withHeldFormulas(
         value,
         variables,
@@ -443,21 +503,39 @@ function* namedVariableSteps(
   let formula = isNameOfFunction
     ? written
     : outside(() => evaluateFormula(ce, head, written, variables, hidden));
+  formula = (yield* withAwaitedCalls(formula, (x) =>
+    outside(() => evaluateFormula(ce, head, x, variables, hidden))
+  ))!;
   // The formula stays as it is written, and its value is computed at each point, when
-  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), or when the rules
-  // of the operator would take shared parts again and again. The value of a call that
+  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), when the rules
+  // of the operator would take shared parts again and again, or when the terms of its
+  // value cancel at a point (`legendreP(60, x)` at 0.95). The value of a call that
   // waits for an argument (`p(k)`, with `p(n) = if n <= 0 { 1 } else { x*p(n - 1) }`)
   // is one more step of the recursion each time.
   const waits = isUndecidedCondition(formula, variables);
   if (isError(formula) && !waits) return formula;
-  if (waits || isMostlyRepeated(formula) || callsRecursiveFunction(formula))
-    formula = outside(() => withNames(written, variables));
+  if (
+    waits ||
+    isMostlyRepeated(formula) ||
+    callsRecursiveFunction(formula) ||
+    (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS))
+  )
+    formula = outside(() => formulaWithNames(head, written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
   if (formula.has('Symbol')) return undefined;
   if (!isNameOfFunction && isFunctionValue(formula, names))
     return ce.error('unexpected-argument', names.join(', '));
+
+  // The limit of another name is that name (`N` is a letter here, and not a function).
+  if (
+    head === 'Limit' &&
+    !isNameOfFunction &&
+    isSymbol(formula) &&
+    ![...variables.values()].some((x) => x.isSame(formula))
+  )
+    return formula;
 
   // Each operand, given the function that writes the names of the code: the values of
   // the arguments keep their names.
@@ -536,7 +614,8 @@ function* namedVariableSteps(
   // holds: the `x` of the point in `limit(x^2, x, x + 1)` is not the variable.
   const isKept = (n: string): boolean => {
     const x = outside(() => ce.symbol(n));
-    if (x.isConstant || read.some((value) => value.has(n))) return false;
+    if (x.isConstant || x.operatorDefinition) return false;
+    if (read.some((value) => value.has(n))) return false;
     return (
       x.type.isUnknown ||
       x.valueDefinition?.inferredType !== false ||
@@ -553,7 +632,8 @@ function* namedVariableSteps(
   const inCode: Rename = (x, names = [...codeNames.keys()]) =>
     withoutOwnPoints(
       outside(() =>
-        withNames(
+        formulaWithNames(
+          head,
           x,
           new Map(
             names.flatMap((n): [string, Expression][] => {
@@ -823,6 +903,15 @@ function isUndecidedCondition(
   );
 }
 
+/** The operators whose value in a variable is an expanded polynomial. */
+const EXPANDED_POLYNOMIALS = [
+  'LegendreP',
+  'ChebyshevT',
+  'ChebyshevU',
+  'HermiteH',
+  'LaguerreL',
+];
+
 /** Whether `e` holds the same parts many times, as the value of a function that
  * repeats `c = c*c + x` does: its size doubles at each step. */
 function isMostlyRepeated(e: Expression): boolean {
@@ -1072,8 +1161,9 @@ export function withNamedVariable(
       try {
         let step = steps.next();
         while (!step.done) {
-          const { argument, isName } = step.value;
-          const value = () => argument.canonical.evaluate();
+          const { argument, isName, isAwaited } = step.value;
+          const value = () =>
+            isAwaited ? argument : argument.canonical.evaluate();
           step = steps.next(
             around.outside(() =>
               isName ? readingNames(options.engine, value) : value()

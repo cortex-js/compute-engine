@@ -138,9 +138,9 @@ export function activeQuotationOperands(
   return undefined;
 }
 
-/** Preparation runs in the caller before the mathematical names are bound.
- * Canonical calls that have already been prepared can contain literal escape
- * syntax from a splice. Only the original requests are active. */
+/** The computations that the evaluation of the operator `head` runs: its formula, and
+ * the names, orders, points and bounds, which are ordinary arguments of the caller. A
+ * request for a name is active only until the call has been prepared (`pending`). */
 export function* formulaReads(
   head: FormulaHead,
   ops: readonly Expression[],
@@ -149,7 +149,9 @@ export function* formulaReads(
   references: boolean
 ): Iterable<Expression> {
   const body = ops[start];
-  if (pending && body) yield* activeReads([body], 0, true);
+  // The formula is evaluated, and a function runs as often as the operator needs. The
+  // reference walk visits the formula in the scope of its variable.
+  if (!references && body) yield isFunction(body, 'Function') ? body.op1 : body;
   if (
     pending &&
     isSymbol(body) &&
@@ -290,16 +292,9 @@ function replacementReads(
 
 function* activeReads(
   operands: readonly Expression[],
-  start: number,
-  inFormula = false
+  start: number
 ): Iterable<Expression> {
-  for (let i = start; i < operands.length; i++) {
-    const requests = quotationRequests(
-      operands[i],
-      'scan',
-      undefined,
-      inFormula
-    );
-    for (const request of requests) yield quotationArgument(request);
-  }
+  for (let i = start; i < operands.length; i++)
+    for (const request of quotationRequests(operands[i], 'scan'))
+      yield quotationArgument(request);
 }

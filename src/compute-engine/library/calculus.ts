@@ -4021,8 +4021,8 @@ volumes
             // `Arctan2`, …), or an operator whose definition has a `derivative`
             // key (see `OperatorDerivative`, types-definitions.ts). Apply the
             // operator to one fresh symbol for each argument, differentiate the
-            // application with `D` (which uses the rules of `differentiate()` for
-            // the library operators, and the key when there is one) the requested
+            // application (`differentiate()` has the rules for
+            // the library operators, and reads the key when there is one) the requested
             // number of times in each symbol, then make the result a function
             // literal of fresh parameters. This is the n-argument form of the
             // univariate arm above, which differentiates the application `f(_)`.
@@ -4037,9 +4037,8 @@ volumes
             // canonicalize their own operands, which are ordinary values, and
             // `differentiate()` has the sum and product rules for them.
             //
-            // The fresh symbols are declared in scopes that are discarded
-            // afterwards: the scope of each `D`, and the scope pushed below.
-            // Without these scopes, they were declared in the caller's
+            // The fresh symbols are declared in a scope that is discarded
+            // afterwards. Without this scope, they were declared in the caller's
             // scope, with the type that the first operator applied to them
             // inferred (`real` for the arguments of `Arctan2`). That type then
             // applied to every later use of these names.
@@ -4054,29 +4053,22 @@ volumes
             ) {
               const names = orders.map((_, i) => `_${i + 1}`);
               let body: Expression | undefined;
-              // The partial derivative is computed as the nested `D` expression
-              // `D(…D(D(f(_1, …, _n), _1), _1)…, _n)`, one `D` for each
-              // differentiation, the first symbol innermost. It is boxed from
-              // MathJSON, so each `D` declares its variable in its own scope, and
-              // the free symbols of the inner application refer to those
-              // declarations. The result is then the same as for the nested `D`
-              // that a user writes, and the cost is the same too. Each `D`
-              // evaluates its result before the next `D` differentiates it.
-              //
-              // A chain of `differentiate()` calls on symbols declared in the
-              // scope below gives the same closed form at about 2 to 2.5 times
-              // the cost (`Derivative(Arctan2, 3, 3)`): the
-              // time went to deriving the types of the new intermediate
-              // expressions (union-type reductions and subtype tests), not to the
-              // differentiation rules.
-              let nested: MathJsonExpression = [op.symbol, ...names];
-              for (let i = 0; i < orders.length; i++)
-                for (let d = 0; d < orders[i]; d++)
-                  nested = ['D', nested, names[i]];
+              // Each differentiation reads the call by its rule or its key: `D`
+              // evaluates its formula first, which runs the function. A result that
+              // holds a `Derivative` is not closed, and its value would ask for this
+              // one again.
+              const next = (e: Expression, name: string) => {
+                const d = differentiate(e, name, 0, undefined, true);
+                return d?.has('Derivative') ? undefined : d?.evaluate();
+              };
               ce.pushScope();
               try {
-                const node = ce.box(nested);
-                if (node.isValid) body = node.evaluate();
+                for (const name of names) ce.declare(name, 'unknown');
+                const call = ce.function(op.symbol, names);
+                if (call.isValid) body = call;
+                for (let i = 0; i < orders.length; i++)
+                  for (let d = 0; d < orders[i] && body; d++)
+                    body = next(body, names[i]);
               } finally {
                 ce.popScope();
               }
@@ -5392,6 +5384,16 @@ volumes
         // `\\int_0^1 \\sqrt{x}` has bounds and names no variable.
         const bounds = limits.map(boundsWithNoVariable);
         if (bounds.length === 1 && bounds[0]) return ofFunction(bounds[0]);
+        if (bounds.every((x) => x !== undefined)) {
+          const f = implicitFunction(ops[0], {
+            counts: [bounds.length],
+            takesNumbers: true,
+            operator: 'Integrate',
+          });
+          if (isFunction(f, 'Function'))
+            return ce.function('Integrate', [f, ...ops.slice(1)]);
+          if (f) return ce._fn('Integrate', [f, ...limits]);
+        }
 
         // Bind only the integration variable(s) from the limits, not every
         // free symbol of the integrand: a free coefficient (e.g. `a` in
@@ -6953,13 +6955,14 @@ function calculusForms(
     policy?: Parameters<typeof calculusEvaluation>[2],
   ]
 ): ReturnType<typeof calculusEvaluation> {
-  const prepared = withFunctionForms(head, { evaluate }).evaluate;
+  const isHeld = head === 'Integrate' ? hasKnownEffect : undefined;
+  const prepared = withFunctionForms(head, { evaluate }, isHeld).evaluate;
   return namedVariableForms(
     head,
     evaluate,
     withNameOfFunction(
       head,
-      withFunctionForms(head, calculusEvaluation(prepared, ...rest))
+      withFunctionForms(head, calculusEvaluation(prepared, ...rest), isHeld)
     )
   );
 }

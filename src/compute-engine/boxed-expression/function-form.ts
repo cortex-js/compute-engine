@@ -283,7 +283,7 @@ function plan(
     return {
       call: ce.function('Limit', [call, ...variables, ...bounds]),
       result: (x) => {
-        if (!x.has('Limit')) return x;
+        if (!x.has('Limit') && !x.isNaN) return x;
         if (!numericApproximation) return undefined;
         // With no closed form, the limit of the samples of the function.
         const limit = ce._fn('NLimit', [f, ...bounds]).evaluate();
@@ -291,6 +291,8 @@ function plan(
       },
     };
   const formula = call.evaluate();
+  // A handler that computes only numbers gives no formula in a variable.
+  if (formula.isNaN || formula.has('NaN')) return undefined;
   if (head === 'Solve' || head === 'NSolve')
     return {
       call: ce.function(head, [formula, ...variables]),
@@ -321,9 +323,29 @@ function plan(
   };
 }
 
+/** The integral of the function `f`, whose body has no formula in a variable, as the call
+ * that samples it. */
+function sampledIntegral(
+  f: Expression,
+  bounds: ReadonlyArray<Expression>
+): Expression & FunctionInterface {
+  const ce = f.engine;
+  const isLiteral = isFunction(f, 'Function');
+  const [name = 'x'] = parameterNames(f) ?? [];
+  const v = ce.symbol(isLiteral ? name : variableFor(name, f, ...bounds), {
+    canonical: false,
+  });
+  const literal = isLiteral
+    ? f
+    : ce.function('Function', [ce.function('Apply', [f, v]), v]);
+  const limits = ce._fn('Limits', [v, ...bounds]);
+  return ce._fn('Integrate', [literal, limits]) as Expression &
+    FunctionInterface;
+}
+
 /** The handlers of the operator `head`, which take a function form themselves and
  * give each other form to `handlers`. The call stays as it is for a function that
- * `isHeld` accepts. */
+ * `isHeld` accepts: it runs as often as the operator needs, not once for a formula. */
 export function withFunctionForms<T extends Evaluation>(
   head: string,
   handlers: T,
@@ -341,17 +363,31 @@ export function withFunctionForms<T extends Evaluation>(
     values.every((x, i) => x === ops[i])
       ? undefined
       : values[0].engine._fn(head, values);
+  const sample = (
+    f: Expression,
+    bounds: ReadonlyArray<Expression>,
+    options: any
+  ): Expression | undefined => {
+    if (!options.numericApproximation) return undefined;
+    if (head !== 'Integrate' || bounds.length !== 2) return undefined;
+    if (parameterNames(f)?.length !== 1) return undefined;
+    const expression = sampledIntegral(f, bounds);
+    return evaluate(expression.ops, { ...options, expression });
+  };
   return {
     ...handlers,
     evaluate: (ops: ReadonlyArray<Expression>, options: any) => {
       if (!isForm(ops)) return evaluate(ops, options);
       const [f, ...bounds] = ops.map((x) => x.evaluate());
       if (!f.isValid) return f;
-      if (isHeld?.(f)) return undefined;
       const { engine, numericApproximation } = options;
-      const p = plan(head, f, bounds, engine, numericApproximation);
+      const p = isHeld?.(f)
+        ? undefined
+        : plan(head, f, bounds, engine, numericApproximation);
       if (p !== undefined && !isPlan(p)) return p;
-      const value = p?.result(p.call.evaluate({ numericApproximation }));
+      const value = p
+        ? p.result(p.call.evaluate({ numericApproximation }))
+        : sample(f, bounds, options);
       return value ?? onValues(ops, [f, ...bounds]);
     },
     ...(evaluateAsync && {
@@ -363,16 +399,19 @@ export function withFunctionForms<T extends Evaluation>(
           values.push(await x.evaluateAsync({ signal, _effects: effects }));
         const [f, ...bounds] = values;
         if (!f.isValid) return f;
-        if (isHeld?.(f)) return undefined;
-        const p = plan(head, f, bounds, options.engine, numericApproximation);
+        const p = isHeld?.(f)
+          ? undefined
+          : plan(head, f, bounds, options.engine, numericApproximation);
         if (p !== undefined && !isPlan(p)) return p;
-        const value = p?.result(
-          await p.call.evaluateAsync({
-            signal,
-            numericApproximation,
-            _effects: effects,
-          })
-        );
+        const value = p
+          ? p.result(
+              await p.call.evaluateAsync({
+                signal,
+                numericApproximation,
+                _effects: effects,
+              })
+            )
+          : sample(f, bounds, options);
         return value ?? onValues(ops, values);
       },
     }),
