@@ -24,7 +24,7 @@ import { lazyViewActivationOf } from './lazy-view-activation.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { variableNames } from './operand-evaluation.js';
 import { isSolverHead } from './quotation.js';
-import { withCallableBinding } from './binders.js';
+import { isBorrowedBindingScope, withCallableBinding } from './binders.js';
 import {
   CLAUSES,
   bodyOf,
@@ -158,7 +158,11 @@ function evaluateFormula(
   return withValueShield(
     ce,
     [...own.keys()],
-    () => asWrittenList(valueOf(withNames(e, own).canonical)),
+    () => {
+      const value = valueOf(withNames(e, own).canonical);
+      // A range is not a list of equations: the solver reports it.
+      return isSolver ? value : asWrittenList(value);
+    },
     'variable',
     hidden
   );
@@ -560,7 +564,10 @@ export function withNamedVariable(
     // An operator with no scope of its own has no frame.
     if (!expression?.localScope)
       return { outside: (run) => run(), symbolOf: (name) => ce.symbol(name) };
-    const own = ce.context.lexicalScope;
+    // The handler of a shadowed library operator runs in a scope that lends its
+    // definition, on top of the frame.
+    let own = ce.context.lexicalScope;
+    while (isBorrowedBindingScope(own) && own.parent) own = own.parent;
     const scope = own.parent ?? undefined;
     return {
       outside: (run) => ce._inScope(scope, run),
