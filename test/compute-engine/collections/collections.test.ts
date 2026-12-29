@@ -88,15 +88,8 @@ describe('LIST TENSOR ELIGIBILITY', () => {
     ];
 
     for (const expr of expressions) {
-      // Phase C representation unification: a shape-regular list of tuple cells
-      // IS shape-regular (isTensor may be true), but tuple cells are NOT
-      // kernel-admissible — the value stays a plain List and never enters a
-      // numeric kernel (no `list<number>` / `vector` typing). The SHAPE claim
-      // uses `list<any>`: the `Which` rows have no default clause, so their
-      // elements type `tuple<…> | missing` (no-selection ruling 2026-08-27)
-      // and the values-only bare `list` synonym excludes an
-      // absence-admitting element type by design. A single-branch `If(c, e)`
-      // has the type of `e`, with no `missing` arm.
+      // Uniform dimensions alone do not make tuple cells numeric.
+      // Use `list<any>` because Which without a default can return Missing.
       expect(expr.operator).toBe('List');
       expect(expr.type.matches('list<any>')).toBe(true);
       expect(expr.type.matches('list<number>')).toBe(false);
@@ -173,8 +166,6 @@ describe('LIST TENSOR ELIGIBILITY', () => {
     const vector = ce.box(['List', 1, 2, 3]);
     const matrix = ce.box(['List', ['List', 1, 2], ['List', 3, 4]]);
 
-    // Phase C representation unification: literal lists type honestly
-    // (list<finite_…^dims>).
     expect(isTensor(vector)).toBe(true);
     expect(vector.type.toString()).toBe('vector<integer^3>');
     expect(isTensor(matrix)).toBe(true);
@@ -1396,19 +1387,12 @@ describe('OPERATIONS ON INDEXED COLLECTIONS', () => {
     ));
 
   test('Chained At on a matrix-typed symbol (m[2][1])', () => {
-    // Regression: `At(matrix, i)` must type as a row (a sub-tensor), so that a
-    // chained/nested `At` — the lowering of `m[2][1]` — validates instead of
-    // failing with `incompatible-type`. This exercises the type fall-through
-    // path (symbol operand has no collection `elttype` handler).
+    // A symbol has no collection element handler. Its type must supply
+    // the row type so the second index can select a scalar.
     engine.assign('mtx', engine.box(matrix));
     const m = engine.box('mtx');
-    // Phase C representation unification: literal lists type honestly
-    // (list<finite_…^dims>).
     expect(m.type.toString()).toMatchInlineSnapshot(`matrix<integer^(3x3)>`);
-    // A single index into the matrix yields a row (vector), not a scalar. The
-    // type of `mtx` states three rows, so row 2 exists and the type has no
-    // `| missing` arm (user decision 2026-09-30). A row that is proved not
-    // to exist is typed by the marker alone (CE-42.3).
+    // The dimensions prove row 2 exists and row 7 is absent.
     expect(engine.box(['At', 'mtx', 2]).type.toString()).toMatchInlineSnapshot(
       `vector<integer^3>`
     );
@@ -1420,19 +1404,9 @@ describe('OPERATIONS ON INDEXED COLLECTIONS', () => {
   });
 
   test('Chained At on a flat-list-typed symbol stays sound', () => {
-    // Sanity: a single index into a 1D list yields the scalar element type, so
-    // a second `At` on that scalar does not validate (stays symbolic here).
     engine.assign('vec', engine.box(list));
-    // Phase C representation unification: literal lists type honestly, so a
-    // single index reports the honest element type.
-    // §3.C: `At(list<T>, i) : T | marker(T)` when the access may find
-    // nothing. The marker of a numeric `T` is the `nan` singleton, so the arm
-    // is ADDITIVE and the element tier survives. It used to absorb to a bare
-    // `number` on the reasoning that `NaN ∈ number`; the finite-by-default
-    // lattice flip repealed that premise (`docs/ERROR-MODEL.md` §7, the
-    // 2026-08-28 `markerType` entry). The type of `vec` states its length,
-    // so position 1 exists and is typed `integer` (user decision
-    // 2026-09-30); a position past the end is typed as the marker `nan`.
+    // The length is known, so each position has a definite outcome.
+    // An absent numeric element uses NaN, while an absent row uses Missing.
     expect(engine.box(['At', 'vec', 1]).type.toString()).toMatchInlineSnapshot(
       `integer`
     );
@@ -2061,26 +2035,12 @@ describe('OPERATIONS ON NON-INDEXED COLLECTIONS', () => {
       ])
     ).toMatchInlineSnapshot(`-6`));
 
-  // A SEEDLESS `Reduce` seeds with the FIRST element and folds from the
-  // second (ruled 2026-08-09) — the convention of `Scan` and of the compiled
-  // fast path. It used to fold from a `Nothing` sentinel instead, which only
-  // looked right for a reducer that splices it away (`Add`): subtraction
-  // answered -6 (`((nothing - 1) - 2) - 3`) where `Scan`'s last element is -4,
-  // division 1/32 instead of 2, and a non-splicing reducer leaked the sentinel
-  // into the result (`Power` → `Nothing^12`).
+  // Seedless Reduce uses the first element as its initial value.
+  // Subtraction exposes the difference between this and a zero seed.
   describe('Reduce under .N() on a 21-digit engine', () => {
-    // The compiled fast path folds in doubles, so it is taken at machine
-    // precision only. On the default engine (21 digits) the fold is
-    // interpreted and each step numericized in bignums: the digits are those
-    // of the engine, and a double overflow or underflow cannot happen
-    // (`[10^400, 2]` gave `+oo`, `[10^-400, 10^300]` gave `0`, and
-    // `[Ln(2), 1]` gave `NaN` because the double of `Ln(2)` was read without
-    // an evaluation).
-    //
-    // `BigDecimal.precision` is global and constructing an engine sets it;
-    // the shared `engine` of this file says 100 digits while the global is
-    // whatever the last constructed engine set. A fresh default engine keeps
-    // the two in step (21), and the precision is restored after.
+    // At 21 digits the interpreter must preserve values outside the
+    // range of doubles. Constructing an engine changes the global
+    // BigDecimal precision, so save and restore it around these tests.
     let ce: ComputeEngine;
     let saved: number;
     beforeAll(() => {

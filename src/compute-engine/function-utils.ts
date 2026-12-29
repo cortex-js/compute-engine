@@ -1,4 +1,3 @@
-import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
 import {
   isHiddenAfterCall,
   valueIsHidden,
@@ -88,7 +87,9 @@ import {
   rebindToBindings,
   isBinderVariable,
   readsActivation,
+  rewriteOperandWithOwnScope,
   rewriteWithBinders,
+  shadowedInOperand,
   sameBindingDef,
   boundVariableNames,
   boundVariableNamesInOperand,
@@ -108,16 +109,15 @@ import {
 import {
   binderBoundAt,
   declaredBinders,
-  flatBoundIndexAt,
-  mapOwnIndexClause,
+  mapOperandParts,
+  outsidePartsAt,
   matchCaseCaptureNames,
-  ownIndexClause,
-  ownIndexClauseAt,
-  type OwnIndexClause,
+  type OutsideParts,
+  partsBelow,
   pointVariableNames,
   resultVariableNames,
   setBuilderVariables,
-  someOwnIndexClause,
+  someOperandPart,
 } from './boxed-expression/binding-sites.js';
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
 import { exactSizeWithin } from './boxed-expression/exact-size.js';
@@ -2561,27 +2561,12 @@ function bindParameterOperands(
   return params.map(bindParam);
 }
 
-/** Point every occurrence of this literal's parameter names at the binding the
- * body Block declares for them. See the call site for why an already-canonical
- * body can arrive bound elsewhere.
- *
- * EVERY parameter, named as well as anonymous. The invariant is that a
- * parameter occurrence in the body denotes THIS literal's parameter — and
- * nothing else about the body moves, because only the names this literal binds
- * are targets and only occurrences that resolve elsewhere are touched.
- *
- * This used to be restricted to the anonymous placeholders (`_`, `_1`, …)
- * produced by the shorthand/pipe desugaring, because widening it broke three
- * things. All three were the same latent defect rather than a reason to keep
- * the restriction, and are fixed: `Integrate` handed the antiderivative
- * machinery a body still bound to the literal's Block while that machinery
- * minted the integration variable in the caller's scope (`liftIntegrand`,
- * `library/calculus.ts`), and a BINDING SITE held raw by a lazy operator must
- * not be canonicalized (the raw-occurrence rule of `rebindToBindings`).
- *
- * The walk itself is `rebindToBindings` (`binders.ts`), shared with the binder
- * mechanism's post-phase: this is the same repair, for the one binder that is
- * not definition-driven. */
+/**
+ * Bind named and anonymous parameters to this literal's block. A body
+ * that is already canonical can still refer to an outer binding of the
+ * same name. `rebindToBindings` respects nested binders and leaves raw
+ * binding sites of lazy operators uncanonicalized.
+ */
 function rebindParameters(
   block: Expression,
   params: ReadonlyArray<Expression>
@@ -5329,84 +5314,40 @@ export function resolveEscapingLambda(
 }
 
 /**
- * The value `value` that an `Assign` is about to store, with each symbol that
- * reads a VARIABLE OF THE RUN — a parameter of a call being evaluated, or a
- * local of a block being evaluated — replaced with the value that variable
- * holds now.
+ * Capture the current values of parameters and block locals that an
+ * evaluated value still names. For example, with x = 3 and y free,
+ * `If(x > y, x, 0)` evaluates its condition but holds its branches.
+ * Store `If(y < 3, 3, 0)` so a later assignment to x cannot change the
+ * branch independently of the condition.
  *
- * A plain value is copied at the assignment. An evaluated value can still
- * name such a variable: a held operand (`If(x > y, x, 0)` with `y` free
- * evaluates to `If(y < 3, x, 0)`, its condition read with `x = 3` and its
- * branches held). When the variable is assigned again before
- * the stored value is read, the stored value read the NEW value: with
- * `r := If(x > y, x, 0); x := 100; r` inside `x ↦ …` called with `3`, the
- * call gave `If(y < 3, 100, 0)`, the condition read with one value and the
- * branch with the other. And a block local that the value names leaves the
- * block with it, unbound (`If(y < 3, b, 0)`). The value stored now names
- * the value instead: `If(y < 3, 3, 0)`.
+ * Capture reads in plain values, including dictionary values. Preserve
+ * the following distinctions.
  *
- * Below, `Deferred` stands for a lazy call that can run its operand later.
- * Not replaced:
- * - A function literal, at the root or nested: a closure keeps the
- *   variable, and reads its last value, as a closure over a global or a
- *   block local of the enclosing scope does.
- * - A lazy collection that was evaluated: `assignedValue` lists it, and a lazy
- *   collection that reads a local keeps the activation it was made in
- *   (`lazy-view-context.ts`). One in a part that was not evaluated (a branch of an
- *   undecided `If`) is replaced: `If(c, [k*n for n in 1..3], 0)` stores the
- *   value of `k`.
- * - Inside an operator that binds names (`Sum`, `Product`, a `Block`), an
- *   occurrence of a name that operator binds, in an operand where it is in
- *   scope: there the name is the operator's own variable (`Sum(k·b, k =
- *   1..3)` with a run variable `k` keeps its index `k`). The other names in
- *   its operands are replaced, so `If(c, Sum(b·k, k = 1..3), 0)` stores the
- *   value of `b`, and so is the index in the bounds of its own `Limits`
- *   clause, which read the enclosing variable (`Sum(x, Limits(x, 1, x))`
- *   stores the upper bound `3`). A name bound by a binder stays bound in
- *   the binders nested in it. The value of a `D`, a `Series`, an indefinite
- *   `Integrate` or a `JacobianMatrix` is a function of its variables, so the
- *   node is taken at their values (`calculusAtArgument()`): with `x = 3`,
- *   `If(c, D(x^2, x), 0)` stores `If(c, EvaluateAt(x ↦ D(x^2, x), 3), 0)`.
- * - The target of a storing operator (`STORING_OPERATORS`: `Assign`,
- *   `AddTo`, `Declare`): a name, not a read, so `Assign(b, 4)` keeps
- *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
- *   stores the value of `k`.
- * - Written names in quotations and prepared rule patterns. For example, with `x = 7`,
- *   `r := Rule(x, x + 1)` stores `Rule(x, 7 + 1)`, which still replaces `x`.
- * - A variable with no value, and any other symbol (a global, a constant).
- * - A read after a write in explicitly held code. In
- *   `Deferred(Block(Assign(n, 7), n))`, running the body must read the new
- *   value of `n`. An undecided conditional cannot defer such a write.
- * - A name that the formula of a calculus operator or a solver writes, in the
- *   whole formula: with `c = 0`, `r := Limit(j ↦ {c := 5j; c·j}, 2)` stores the
- *   formula as it is written. The operator can evaluate its formula more than
- *   once.
- * - A symbol bound to a constant definition that is not the binding of its
- *   name in the current scope: the library `Pi` in a result that the engine
- *   built (`Sum(1/n², n, 1, ∞)` is `π²/6`) inside a block whose local is
- *   named `Pi`. The evaluation of such a symbol reads its own constant, not
- *   the local, so the stored value must keep it.
+ * - Closures retain their bindings. An evaluated lazy collection is
+ *   handled separately by `assignedValue` and its activation. A collection
+ *   in a held branch still needs its free variables captured here.
+ * - Respect each binder's scope. In `Sum(x, Limits(x, 1, x))` the upper
+ *   bound reads the outer x. For D, Series, indefinite Integrate and
+ *   JacobianMatrix, `calculusAtArgument()` evaluates the resulting function
+ *   at the parameter's value while preserving its formal variable.
+ * - A store target names a location. Its index is a read, so capture k
+ *   in `AddTo(At(L, k), 7)`. Keep quoted names and prepared rule patterns
+ *   intact. With x = 7, `Rule(x, x + 1)` stores `Rule(x, 7 + 1)`.
+ * - Preserve reads after a write in explicitly held code. A calculus
+ *   operator or solver can run its formula repeatedly, so preserve any
+ *   name it writes throughout the formula.
+ * - Leave globals, constants and variables without values alone. A library
+ *   constant in a computed result keeps its own binding even when a local
+ *   has the same name.
  *
- * The values of a dictionary are read like the operands of a list.
+ * `only` limits capture to locals of a scope that is ending. Walk literals
+ * that are still syntax. For a function value in an unevaluated call,
+ * `functionOverScope()` captures the names in `only.captured`.
+ * `only.closing` marks a function body already being traversed.
  *
- * `assignedValue` applies it, so every store of a plain value does: `Assign`
- * to a name, each leaf of a destructuring `Assign` or `Declare`, and
- * `Declare` with a value.
- *
- * With `only`, the variables replaced are the locals of `only.scope`, the
- * names of `only.locals` (`resultOverRunLocals()`), and a function literal
- * that is not a function value is walked too. A function value that a call which
- * was not made applies or reads (the function of an `Apply`) has the variables
- * `only.captured` of `only.scope` replaced with their values
- * (`functionOverScope()`). With `only.closing`, `value` is a function value and
- * its body is walked, as a part of the replacement `only.closing` in progress.
- *
- * `code` is the code that runs now and whose value is `value`: the right-hand
- * side of an assignment, or a `Rule` with its operands as written. A symbol with
- * no definition in a part of `value` that is a part of `code` (a branch of an
- * undecided `If`) reads the innermost binding of its name, also when it is a
- * parameter of the call. Any other part can come from the caller, where the same
- * name is not that parameter (`bindingInContext()`).
+ * `code` identifies unevaluated parts of the current expression. There an
+ * unbound symbol reads the innermost binding. Elsewhere it can belong to
+ * a formula supplied by the caller (`bindingInContext()`).
  */
 export function snapshotRunVariables(
   ce: ComputeEngine,
@@ -5424,7 +5365,8 @@ export function snapshotRunVariables(
   if (
     (!isSymbol(value) && !isFunction(value) && !isDictionary(value)) ||
     isConstructedQuotation(value) ||
-    value.isLazyCollection ||
+    (value.isLazyCollection &&
+      !(value === code && setBuilderVariables(value))) ||
     (isFunction(value) && value._numericStore !== undefined)
   )
     return value;
@@ -6118,11 +6060,7 @@ export function snapshotRunVariables(
       return rebuilt;
     }
     // The names this operator binds shadow each operand where they are in
-    // scope (`boundVariableNamesInOperand`), as in `rewriteWithBinders`: an
-    // iterator clause's index is not in scope in an earlier clause (except
-    // for the unordered clauses of `Sum` and `Product`), and the bounds of a
-    // `Limits` clause (the collection of an `Element` clause) read the
-    // ENCLOSING binding of the index (`ownIndexClauseAt`).
+    // scope (`shadowedInOperand()`), as in `rewriteWithBinders()`.
     // A deferred replacement can still be raw. Its iterator names are
     // visible in the clauses themselves before the binder has a scope.
     const held = !e.isCanonical && e.localScope === undefined;
@@ -6141,21 +6079,8 @@ export function snapshotRunVariables(
         : held && binders
           ? [...binders.visibleFrom.keys()]
           : names;
-    const shadowedIn = (i: number): ReadonlySet<string> | undefined => {
-      if (binds.length === 0) return shadowed;
-      let here = binds;
-      if (held && binders) {
-        const flat = flatBoundIndexAt(e, i, binders);
-        here = binds.filter(
-          (name) => name !== flat && binderBoundAt(binders, name, i)
-        );
-      } else if (binders)
-        here = boundVariableNamesInOperand(e, i, binders).filter((name) =>
-          names.includes(name)
-        );
-      if (here.length === 0) return shadowed;
-      return new Set(shadowed ? [...shadowed, ...here] : here);
-    };
+    const shadowedIn = (i: number) =>
+      shadowedInOperand(e, i, binds, binders, shadowed);
     const ops = e.ops;
     // Explicitly held code can still run later. An ordered operand sees
     // writes in earlier operands, a loop can see a previous iteration,
@@ -6332,27 +6257,28 @@ export function snapshotRunVariables(
           : formula;
       }
       if (i > 0 && pendingFormula(e)) return snapshotValue(op);
-      if (i === 1 && isLibraryOperator(e, 'Rule'))
-        return walk(op, keep(shadowed, ruleWildcardNames(e.op1)));
       // `Assign(b, 4)` keeps `b`, and `AddTo(b, 4)` too.
       if (i === 0 && STORING_OPERATORS.has(e.operator))
         return target(op, shadowedIn(0));
       const written = writtenBefore(i);
-      const own = ownIndexClauseAt(e, i, binders);
-      if (own !== undefined)
-        return mapOwnIndexClause(
+      const inner = keep(shadowedIn(i), written);
+      return (
+        rewriteOperandWithOwnScope(
+          e,
+          i,
           op,
-          own,
+          { binders, ruleWildcards: true },
           keep(shadowed, written),
-          keep(shadowedIn(i), written),
+          inner,
           (o, s) => walk(o, s)
-        );
-      return walk(
-        op,
-        keep(shadowedIn(i), written),
-        i === 0 &&
-          e.isCanonical &&
-          (isQuotationPosition(e, 0) || isLibraryOperator(e, 'EvaluateAt'))
+        ) ??
+        walk(
+          op,
+          inner,
+          i === 0 &&
+            e.isCanonical &&
+            (isQuotationPosition(e, 0) || isLibraryOperator(e, 'EvaluateAt'))
+        )
       );
     });
     inCall = inherited;
@@ -6649,6 +6575,7 @@ const EVALUATING_OPERATORS: ReadonlySet<string> = new Set([
   'Greater',
   'GreaterEqual',
   'If',
+  'Interval',
   'Less',
   'LessEqual',
   'Limits',
@@ -8627,11 +8554,8 @@ function latexOfWrittenArguments(
  * error.
  *
  * The variables of a set-builder (`setBuilderVariables()`) shadow the walk
- * too, except in the domains of its memberships, which read the parameter
- * (the option `setBuilders` of `rewriteWithBinders`). A `Set` has no scope,
- * so its canonical variable `k` has the binding of a parameter `k`: without
- * the option, `k ↦ Set(k, Condition(k > 0))` applied to `5` gave
- * `Set(5, Condition(5 > 0))`.
+ * too, except in the domains of its memberships, which read the parameter:
+ * `k ↦ Set(k, Condition(k > 0))` applied to `5` keeps its `k`.
  *
  * The substitution is capture-avoiding: a binder that binds a name free in a
  * value, and that holds an occurrence to replace, has that name renamed to a
@@ -8888,7 +8812,6 @@ function bindingKeyedSubs(
     visitBinder,
     binds,
     {
-      setBuilders: true,
       capture: true,
       copied: keepWrittenFormulas(
         substituted.map(([, name]) => name),
@@ -9649,24 +9572,19 @@ function parameterWrites(
             result |= write && i === 0 ? targetReads(op) : walk(op);
             return;
           }
-          const clause = ownIndexClauseAt(e, i, binders);
-          if (
-            clause === undefined ||
-            !clause.names.includes(name) ||
-            !isFunction(op)
-          ) {
-            const bound =
-              own === 'held'
-                ? binderBoundAt(binders, name, i)
-                : boundVariableNamesInOperand(e, i, binders).includes(name);
-            if (!bound) result |= walk(op);
-            return;
-          }
-          // The operands of the clause that are outside the scope of its
-          // index (its bounds, its collection) read the enclosing binding.
-          op.ops.forEach((o, j) => {
-            if (clause.outside(j)) result |= walk(o);
-          });
+          const bound =
+            own === 'held'
+              ? binders === undefined || binderBoundAt(binders, name, i)
+              : boundVariableNamesInOperand(e, i, binders).includes(name);
+          const parts = bound ? outsidePartsAt(e, i, binders) : undefined;
+          if (!bound) result |= walk(op);
+          // The parts of the operand that are outside the scope of the index
+          // (its bounds, its collection) read the enclosing binding.
+          else if (parts !== undefined)
+            someOperandPart(op, parts, undefined, new Set([name]), (o, s) => {
+              if (!s?.has(name)) result |= walk(o);
+              return false;
+            });
         });
       }
       // A function value, or a lazy collection with its callback, keeps the
@@ -12169,7 +12087,7 @@ function withParametersOfBindCalls(
       for (const name of names) known.add(name);
       around.set(e, known);
     });
-  const options = { setBuilders: true, capture: true };
+  const options = { capture: true };
   return rewriteWithBinders(
     expr,
     (sym) => sym,
@@ -12221,9 +12139,7 @@ function withParametersOfBindCalls(
           return undefined;
         },
         undefined,
-        binds,
-        // The formula of a calculus operator below `node` is not an active read.
-        { setBuilders: true }
+        binds
       );
       if (read.size === 0 || keepsWritten || readsUnbound(node, read))
         return undefined;
@@ -12424,7 +12340,7 @@ export function namesReadIn(
  * occurrences are replaced by symbols bound to the new scope, so every other
  * symbol keeps its binding. In the bounds of a `Limits` clause and in the
  * collection of an `Element` clause, the index of the clause is not in
- * scope (`ownIndexClause()`, `binding-sites.ts`), so an occurrence there
+ * scope (`outsidePartsAt()`, `binding-sites.ts`), so an occurrence there
  * with no binding keeps its name.
  *
  * A `Function` literal that is not canonical has no body scope: its names
@@ -12800,17 +12716,20 @@ function renameBoundVariables(
       holder.operator,
       holder.ops.map((op, i) => {
         const here = boundVariableNamesInOperand(holder, i, binders);
-        // The bounds of a `Limits` clause and the collection of an
-        // `Element` clause read the binding outside the binder, not the
-        // index of the clause: `mapOwnIndexClause` takes the index out of
-        // the names in scope there.
-        const own = ownIndexClauseAt(holder, i, binders);
-        if (own !== undefined)
-          return mapOwnIndexClause(op, own, undefined, new Set(here), (o, s) =>
-            reroot(rename(o, (name) => s?.has(name) === true))
-          );
-        return reroot(
-          rename(op, (name) => here.includes(name) || locals.has(name))
+        // The bounds of a `Limits` clause, the collection of an `Element`
+        // clause and the domain of a set-builder read the binding outside
+        // the binder.
+        return (
+          rewriteOperandWithOwnScope(
+            holder,
+            i,
+            op,
+            { binders },
+            undefined,
+            new Set(here),
+            (o, s) => reroot(rename(o, (name) => s?.has(name) === true))
+          ) ??
+          reroot(rename(op, (name) => here.includes(name) || locals.has(name)))
         );
       }),
       {
@@ -12842,7 +12761,8 @@ function renameBoundVariables(
  *   variable of a `Series` and the variable of an indefinite integral,
  *   which the value of the node is a function of (`pointVariableNames()`).
  *   Such a variable is free: an occurrence of it denotes the name of the
- *   enclosing scope, and it is never renamed.
+ *   enclosing scope, and it is never renamed;
+ * - for a set-builder, its variables (`setBuilderVariables()`).
  *
  * A `Function` literal that is not canonical binds its parameters, which
  * `boundVariableNames` reads from its syntax already.
@@ -12994,10 +12914,10 @@ function renameHeldBinder(
         (name) => isBlock || binderBoundAt(binders, name, i)
       )
     );
-    const own = ownIndexClauseAt(node, i, binders);
-    if (own !== undefined)
-      return mapOwnIndexClause(op, own, undefined, here, rename, true);
-    return rename(op, here);
+    const parts = outsidePartsAt(node, i, binders);
+    return parts === undefined
+      ? rename(op, here)
+      : mapOperandParts(op, parts, undefined, here, rename, true);
   });
   if (ops.every((op, i) => op === node.ops[i])) return node;
   return ce.function(node.operator, ops, {
@@ -13945,10 +13865,10 @@ function containsFreeSymbol(
           : shadowed;
       // The bounds of a `Limits` clause and the collection of an `Element`
       // clause are outside the scope of the clause's own index
-      // (`ownIndexClause()`, `binding-sites.ts`).
-      const own = ownIndexClauseAt(expr, i, binders);
-      if (own !== undefined)
-        return someOwnIndexClause(op, own, shadowed, inner, (o, s) =>
+      // (`outsidePartsAt()`, `binding-sites.ts`).
+      const parts = outsidePartsAt(expr, i, binders);
+      if (parts !== undefined)
+        return someOperandPart(op, parts, shadowed, inner, (o, s) =>
           containsFreeSymbol(o, s, memo)
         );
       return containsFreeSymbol(op, inner, memo);
@@ -15188,7 +15108,7 @@ function inlineFrameLocals(
         closed
       ),
     undefined,
-    { setBuilders: true, capture: true }
+    { capture: true }
   );
 }
 
@@ -15216,7 +15136,7 @@ type HeldUnreadNode = { node: Expression; enclosing: ReadonlySet<string> };
  * a scope (`heldStatementTargets()`), each in every operand; and the indexes
  * of the clauses of a binder in each spelling (`heldBoundNames()`), each in
  * the operands where it is in scope (`binderBoundAt()`), so not in a bound
- * of its own clause (`ownIndexClauseAt()`, `flatBoundIndexAt()`): the upper
+ * of its own clause (`outsidePartsAt()`): the upper
  * bound `k` of `Sum(k, Limits(k, 1, k))` reads the enclosing `k`. Nor is a
  * name in an operand that `heldNotReadOperands()` skips (a target, a key, a
  * type), in a `bound` operand, in the key of an entry of a `Dictionary`, or
@@ -15291,7 +15211,6 @@ function heldUnreadCallerLocal(
     const names = [
       ...(isBlock ? heldBoundNames(x) : []),
       ...(pointVariableNames(x) ?? []),
-      ...(setBuilderVariables(x)?.names ?? []),
       ...(root || isScope(x) ? heldStatementTargets(x) : []),
     ];
     // The variable of each `bound` operand: the operand itself, or the first
@@ -15318,22 +15237,13 @@ function heldUnreadCallerLocal(
     const inner = names.length === 0 ? hidden : new Set([...hidden, ...names]);
     // The indexes of the clauses of a binder, each hidden in the operands
     // where it is in scope (`binderBoundAt()`), but not in a bound of its
-    // own clause (`ownIndexClauseAt()`, `flatBoundIndexAt()`), which reads
+    // own clause (`outsidePartsAt()`), which reads
     // the enclosing scope: in `Sum(k, Limits(k, 1, k))`, the upper bound is
     // the enclosing `k`.
     const binders = isBlock ? undefined : declaredBinders(x, 'pre');
     const indexes = isBlock ? [] : heldBoundNames(x);
-    const hiddenAt = (
-      i: number,
-      outside: readonly string[] = []
-    ): ReadonlySet<string> => {
-      const flat = flatBoundIndexAt(x, i, binders);
-      const here = indexes.filter(
-        (name) =>
-          binderBoundAt(binders, name, i) &&
-          name !== flat &&
-          !outside.includes(name)
-      );
+    const hiddenAt = (i: number): ReadonlySet<string> => {
+      const here = indexes.filter((name) => binderBoundAt(binders, name, i));
       return here.length === 0 ? inner : new Set([...inner, ...here]);
     };
     const skip = heldNotReadOperands(x);
@@ -15354,15 +15264,13 @@ function heldUnreadCallerLocal(
         // The key of an entry of a dictionary is not a read.
         name = find(y.op2, inner, false);
       } else {
-        const own = ownIndexClauseAt(x, i, binders);
-        if (own !== undefined && isFunction(y) && !y.isCanonical) {
-          for (let j = 0; j < y.nops && name === undefined; j++)
-            name = find(
-              y.ops[j],
-              hiddenAt(i, own.outside(j) ? own.names : []),
-              false
-            );
-        } else name = find(y, hiddenAt(i), false);
+        const parts = y.isCanonical ? undefined : outsidePartsAt(x, i, binders);
+        if (parts === undefined) name = find(y, hiddenAt(i), false);
+        else
+          someOperandPart(y, parts, inner, hiddenAt(i), (part, names) => {
+            name = find(part, names ?? inner, false);
+            return name !== undefined;
+          });
       }
       if (name !== undefined) return name;
     }
@@ -15527,7 +15435,8 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
       for (const arg of reads) visit(arg, enclosing);
       return;
     }
-    // A set-builder has no scope: its variables are names of its syntax.
+    // A set-builder that is not canonical has no scope: its variables are names
+    // of its syntax.
     const declared = [
       ...(e.localScope?.bindings.keys() ?? []),
       ...(setBuilderVariables(e)?.names ?? []),
@@ -15577,8 +15486,8 @@ function isHoldFunctionDefinition(
  *
  * `hidden` holds the names that a scope around the place binds but that are
  * not in scope there (`boundVariableNamesInOperand()`: the index of a later
- * clause of a comprehension; `own`: the index of a clause in its own
- * bounds, `ownIndexClause()`). A held operand that mentions one of them
+ * clause of a comprehension; `own`: the parts of `e` that are outside the
+ * scope of a variable, `outsidePartsAt()`). A held operand that mentions one of them
  * stays as written, because the scope would bind it to that index. This is
  * the simple sound version: such an operand that reads a caller local is
  * the error `held-argument-reads-caller-local` where the call alone would
@@ -15590,7 +15499,7 @@ function bindHeldOperands(
   scope: Scope | undefined,
   hidden: ReadonlySet<string> = new Set(),
   memos: Map<string, BindHeldMemo> = new Map(),
-  own?: OwnIndexClause
+  own?: OutsideParts
 ): Expression {
   const key = shadowedKey(hidden);
   let memoOf = memos.get(key);
@@ -15637,10 +15546,11 @@ function bindHeldOperands(
   const names = e.localScope === undefined ? [] : boundVariableNames(e);
   const binders = names.length === 0 ? undefined : declaredBinders(e, 'post');
   // The names hidden at operand `i`: a name of `e` that is not in scope
-  // there, the index of the clause `e` in its own bounds (`own`), and the
+  // there, a variable that the operand does not see (`own`), and the
   // names hidden around `e` that `e` does not bind again in scope there.
   const hiddenAt = (i: number): ReadonlySet<string> => {
-    const outside = own?.outside(i) === true ? own.names : [];
+    const isOutside = own?.paths.some((p) => p.length === 1 && p[0] === i);
+    const outside = isOutside ? own!.names : [];
     if (names.length === 0 && outside.length === 0) return hidden;
     const visible =
       names.length === 0 ? [] : boundVariableNamesInOperand(e, i, binders);
@@ -15681,10 +15591,10 @@ function bindHeldOperands(
   let ops: Expression[] | undefined;
   e.ops.forEach((op, i) => {
     const at = hiddenAt(i);
-    const clause =
-      binders !== undefined && isFunction(op)
-        ? ownIndexClause(e.operator, op, i, binders.boundAt)
-        : undefined;
+    const below = own && partsBelow(own.paths, i).filter((p) => p.length > 0);
+    const parts = below?.length
+      ? { names: own!.names, paths: below }
+      : outsidePartsAt(e, i, binders);
     // An escape computes its argument in the caller's scope. Bind that
     // argument now, leaving both the escape and its surrounding syntax intact.
     const bindRequest = (
@@ -15721,7 +15631,7 @@ function bindHeldOperands(
       quoted ??
       (hold && roles?.[i] !== 'bound' && !op.isCanonical
         ? bind(op, at)
-        : bindHeldOperands(ce, op, inner, at, memos, clause));
+        : bindHeldOperands(ce, op, inner, at, memos, parts));
     if (next !== op && ops === undefined) ops = e.ops.slice(0, i);
     ops?.push(next);
   });
@@ -16568,6 +16478,8 @@ function makeLambda(
     for (let i = 0; i < params.length; i++) {
       const name = functionLiteralParameterName(params[i]);
       const arg = args[i];
+      // The rest parameter takes every argument that is left.
+      const end = i === restIndex ? args.length : Math.min(i + 1, args.length);
       const held = holdsArgumentAt(options, i, restIndex);
       if (name !== undefined && bound.has(name)) {
         // No argument at a bound position (partial application) leaves the
@@ -16590,23 +16502,25 @@ function makeLambda(
       // variable. The argument of a parameter that is not held is kept, and
       // the application of the rest of the literal evaluates it.
       if (held && name !== undefined && arg !== undefined) {
-        const value = heldArgumentValue(
-          ce,
-          arg,
-          definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope
-        );
+        const scope =
+          definingScopeOf(ce, bodyFn.localScope!) ?? ce.context.lexicalScope;
+        const values = args
+          .slice(i, end)
+          .map((x) => heldArgumentValue(ce, x, scope));
         // An argument that stores into a local of the caller is the value
         // of the call, as on the route with no bound variable.
-        if (HELD_STORE_ERRORS.has(value)) return value;
-        substitutions[name] = value;
+        const refused = values.find((value) => HELD_STORE_ERRORS.has(value));
+        if (refused !== undefined) return refused;
+        substitutions[name] =
+          i === restIndex ? ce.function('List', values) : values[0];
         continue;
       }
       keptParams.push(params[i]);
       keptPositions.push(i);
       keptHeld.push(held);
-      if (arg !== undefined) {
-        keptArgs.push(arg);
-        keptSources.push(options.exactSources?.[i]);
+      for (let k = i; k < end; k++) {
+        keptArgs.push(args[k]);
+        keptSources.push(options.exactSources?.[k]);
       }
     }
     if (Object.keys(substitutions).length === 0)
@@ -18526,25 +18440,10 @@ function applicationMemoForStore(
 }
 
 /**
- * The value a function application answers with, given what its body
- * evaluated to.
- *
- * A valid result is the answer. A body that evaluated to an `Error` value —
- * or to a tree that embeds one reachable without crossing a selecting
- * operator or a collection literal — answers with that error: a user
- * function bubbles the error values its body produces, exactly as a library
- * operator does — "Error values propagate through ordinary function
- * application" (`docs/LANGUAGE-MODEL.md`), the rule `docs/ERROR-MODEL.md` §3
- * lays out. Any other invalid result is a frozen
- * container (`[1, <error>]`) or an undecided selection (`If(x == 4, 5,
- * <error>)`), and is the answer with its diagnostic in place.
- *
- * Nothing here DECLINES the application. Until 2026-09-03 an invalid result
- * declined it (`result.isValid ? result : undefined`), which left the call
- * inert: `len(5)` for `len := x ↦ Length(x)` answered `len(5)` where
- * `Length(5)` itself is the `incompatible-type` error, and an Epsil
- * function could never return the error values its body produced. The
- * model forbids an inert answer to a decided failure (§1).
+ * A function propagates a demanded error just as its body does. For
+ * `len := x ↦ Length(x)`, `len(5)` returns the error from `Length(5)`.
+ * Keep diagnostics inside collection cells and undecided branches in
+ * place. See `docs/ERROR-MODEL.md` §3.
  */
 function bodyResultValue(result: Expression): Expression {
   if (result.isValid) return result;

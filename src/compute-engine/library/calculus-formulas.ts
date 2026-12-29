@@ -17,6 +17,7 @@ import type {
   FunctionInterface,
   IComputeEngine as ComputeEngine,
   Scope,
+  BoxedValueDefinition,
 } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
 import {
@@ -1859,50 +1860,110 @@ export function withAssignedValues(
   onlyCaptured = false
 ): Expression {
   const values: Record<string, Expression> = {};
-  let found = false;
   const isWholeFormula = singleNameOf(body) !== undefined;
   const apart = apartFromVariables(ce, body, variables);
   const system = ce.contextStack[0]?.lexicalScope;
-  for (const name of body.symbols) {
+  // The value to write in place of the name `name` with the definition `def`,
+  // or `undefined` when the name stays.
+  const valueOf = (
+    name: string,
+    def: BoxedValueDefinition
+  ): Expression | undefined => {
+    const isConstant = def.isConstant === true;
+    const holdsFormula = isWholeFormula || isFunctionLiteralParameter(def);
+    if (!holdsFormula && !def._hasValueProvider) {
+      const stored = isConstant ? def.storedValue : def.value;
+      const separate = stored && apart(stored);
+      if (separate !== stored) return separate;
+    }
+    if (onlyCaptured) return undefined;
+    const library = system?.bindings.get(name);
+    if (isConstant && isValueDef(library) && library.value === def)
+      return undefined;
+    const value = isConstant ? def.storedValue : def.value;
+    if (value === undefined || value === null) return undefined;
+    // The value of a constant can read another constant, hidden or not, in the
+    // scope of its declaration: it is evaluated with the coefficients
+    // visible. A value with an effect (a stored `Random()`) is not read:
+    // the check would run the effect at each sample.
+    const read = !isConstant
+      ? value
+      : inFormulaCaller(() =>
+          isTransitivelyPure(value) ? value.evaluate() : undefined
+        );
+    return read === undefined || holdsFormula ? read : apart(read);
+  };
+
+  const formula = onlyCaptured
+    ? body
+    : withOtherBindingsApart(ce, body, variables, valueOf, values);
+  for (const name of formula.symbols) {
     if (variables.includes(name)) continue;
     const def = ce.lookupDefinition(name);
     if (!isValueDef(def)) continue;
-    const isConstant = def.value.isConstant === true;
-    const holdsFormula =
-      isWholeFormula || isFunctionLiteralParameter(def.value);
-    if (!holdsFormula && !def.value._hasValueProvider) {
-      const stored = isConstant ? def.value.storedValue : def.value.value;
-      const separate = stored && apart(stored);
-      if (separate !== stored) {
-        if (separate === undefined) continue;
-        values[name] = separate;
-        found = true;
-        continue;
-      }
-    }
-    if (onlyCaptured) continue;
-    if (isConstant && def === system?.bindings.get(name)) continue;
-    let value = isConstant ? def.value.storedValue : def.value.value;
-    if (value === undefined || value === null) continue;
-    if (isConstant) {
-      // The value of a constant can read another constant, hidden or not, in the
-      // scope of its declaration: it is evaluated with the coefficients
-      // visible. A value with an effect (a stored `Random()`) is not read:
-      // the check would run the effect at each sample.
-      const stored = value;
-      value = inFormulaCaller(() =>
-        isTransitivelyPure(stored) ? stored.evaluate() : undefined
-      );
-      if (value === undefined) continue;
-    }
-    if (!holdsFormula) {
-      value = apart(value);
-      if (value === undefined) continue;
-    }
-    values[name] = value;
-    found = true;
+    const value = valueOf(name, def.value);
+    if (value !== undefined) values[name] = value;
   }
-  return found ? body.subs(values) : body;
+  return Object.keys(values).length > 0 ? formula.subs(values) : body;
+}
+
+/** A name for the variable `name` of the program that no name of `used` and no
+ * definition has. It is added to `used`. Only the checks for a pole read this
+ * name: it is not in their answer. */
+function programVariableName(
+  ce: ComputeEngine,
+  name: string,
+  used: Set<string>
+): string {
+  for (;;) {
+    const other = freshSymbolName(`ProgramVariable_${name}`, used);
+    used.add(other);
+    if (ce.lookupDefinition(other) === undefined) return other;
+  }
+}
+
+/**
+ * `body` with a new name for each symbol that reads another definition than the
+ * one its name has in the current scope, or that reads none when its name has
+ * one there. The value that `valueOf` gives for the definition is added to
+ * `values` with the new name. The variable of an enclosing binder keeps its
+ * name.
+ *
+ * The body of a called function written in the integrand
+ * (`inlineCallsAtVariables()`) has such symbols. With `a = 1`,
+ * `g(t) = 1/(t - a)^2` and `f(a) = Integrate(g(x), Limits(x, 0, 5))`, the pole of
+ * the integral of `f(7)` is at 1: the `a` of `g` is not the parameter of `f`.
+ */
+function withOtherBindingsApart(
+  ce: ComputeEngine,
+  body: Expression,
+  variables: readonly string[],
+  valueOf: (name: string, def: BoxedValueDefinition) => Expression | undefined,
+  values: Record<string, Expression>
+): Expression {
+  // By definition, and by name for the symbols that read none.
+  const renamed = new Map<BoxedValueDefinition | string, Expression>();
+  let used: Set<string> | undefined;
+  return rewriteWithBinders(body, (s, shadowed) => {
+    const name = s.symbol;
+    if (shadowed?.has(name) || variables.includes(name)) return s;
+    const def = valueDefinitionOfOccurrence(s);
+    const here = ce.lookupDefinition(name);
+    if (sameBindingDef(isValueDef(here) ? here.value : undefined, def))
+      return s;
+    if (def !== undefined && isBinderVariable(def)) return s;
+    const key = def ?? name;
+    let symbol = renamed.get(key);
+    if (symbol === undefined) {
+      used ??= new Set([...namesReadThroughValues(ce, body), ...variables]);
+      const other = programVariableName(ce, name, used);
+      const value = def && valueOf(name, def);
+      if (value !== undefined) values[other] = value;
+      symbol = ce.symbol(other);
+      renamed.set(key, symbol);
+    }
+    return symbol;
+  });
 }
 
 /** The names of the symbols of `e`, and those that their values read. */
@@ -1968,16 +2029,8 @@ function apartFromVariables(
   };
 
   const freshName = (name: string): string => {
-    // Only the checks for a pole read this name: it is not in their answer.
-    used ??= namesReadThroughValues(ce, body);
-    for (const variable of names) used.add(variable);
-    let other = freshSymbolName(`ProgramVariable_${name}`, used);
-    while (ce.lookupDefinition(other) !== undefined) {
-      used.add(other);
-      other = freshSymbolName(`ProgramVariable_${name}`, used);
-    }
-    used.add(other);
-    return other;
+    used ??= new Set([...namesReadThroughValues(ce, body), ...names]);
+    return programVariableName(ce, name, used);
   };
 
   const otherSymbol = (

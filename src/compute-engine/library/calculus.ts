@@ -70,6 +70,8 @@ import {
 import {
   rebindEscaping,
   liftIntegrand,
+  inlineCallsAtVariables,
+  renameBinderCapturingCalls,
   implicitVariableCandidates,
   hasSymbolicTranscendental,
   resolveToList,
@@ -1162,9 +1164,11 @@ function literalWithParameters(
  * `interiorPoleVerdict`), or `undefined` when no pole was proven. With
  * `check` set to `endpointPoleVerdict`, the verdict for a pole AT a bound.
  *
- * - For a one-parameter `Function` literal, the check examines its body. The
- *   parameter is shielded, so that a global value of a symbol with the same
- *   name is not read.
+ * - For a one-parameter `Function` literal, the check examines its body, with
+ *   the bodies of the functions that it calls (`inlineCallsAtVariables()`). The
+ *   parameter gets another name when one of them reads a name of the program
+ *   spelled as it: that name is not the parameter. The parameter is shielded,
+ *   so that a global value of a symbol with the same name is not read.
  * - For a function given by its name (`Tan`, or a user function `g`), the
  *   check examines the call `f(t)`, where `t` is a real variable declared in a
  *   scope of its own. The variable is made with `_bindingSymbol()`, never
@@ -1186,11 +1190,17 @@ function nIntegratePoleVerdict(
 ): PoleVerdict | undefined {
   if (isFunction(f, 'Function')) {
     if (f.nops !== 2) return undefined;
-    const variable = sym(f.op2);
+    const apart = renameBinderCapturingCalls(f);
+    if (!isFunction(apart)) return undefined;
+    const variable = sym(apart.op2);
     if (!variable) return undefined;
+    // A parameter that cannot be renamed leaves the calls as they are.
+    const body = namesReadByCalledFunctions(apart.op1).has(variable)
+      ? apart.op1
+      : inlineCallsAtVariables(apart.op1, [variable]);
     return withValueShield(ce, [variable], () =>
       check(
-        withAssignedValues(ce, f.op1, [variable]),
+        withAssignedValues(ce, body, [variable]),
         variable,
         lower,
         upper,
@@ -3143,7 +3153,7 @@ function openNumericalOperands(
     },
     openLiteral,
     binds,
-    { setBuilders: true, capture: true }
+    { capture: true }
   );
   if (placeholders.size === 0) return undefined;
 
@@ -3193,7 +3203,7 @@ function openNumericalOperands(
       },
       undefined,
       undefined,
-      { setBuilders: true, capture: true }
+      { capture: true }
     );
   return {
     opened,
@@ -6390,11 +6400,12 @@ volumes
               elements?.length === points.length ? elements : undefined;
             // A formula whose value is a list keeps its form, and so does one
             // whose value is a tuple when there is no list to pair. At a row
-            // of a matrix of points, the value is a row.
+            // of a matrix of points, the value is a row. A sum such as
+            // `p + [1, 2]`, with a parameter `p` that can hold a list, is not
+            // written as a list yet, but its value is one.
             const keepsForm = (v: Expression | undefined, i: number) =>
               (v !== undefined &&
-                (isFunction(v, 'List') ||
-                  (readsLists && writesList(v, ['List']))) &&
+                writesList(v, false) &&
                 listElements(points[i]) === undefined) ||
               (!readsLists && isFunction(v, 'Tuple'));
             const limitNode = (point: Expression) =>
@@ -6427,7 +6438,7 @@ volumes
               );
               if (reader?.count !== points.length) return undefined;
               const entry = reader.entryAt(i);
-              return writesList(entry, ['List']) ? undefined : entry;
+              return writesList(entry, false) ? undefined : entry;
             };
             const limits: (Expression | undefined)[] = [];
             let isWhole = false;

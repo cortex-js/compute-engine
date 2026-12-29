@@ -6,6 +6,22 @@ This document records the type-system invariants that implementation code may
 rely on. Public syntax and API behavior belong in `cortexjs.io/docs/compute-engine/08-guide-types.md`; open
 work belongs in `TYPE_SYSTEM_ROADMAP.md` or an active file under `plans/`.
 
+## What a type says
+
+**A type describes successful values.** Any expression can also give an error or an
+absent value, whatever its type, and no type needs to say so. `list<number>` means
+that each element that has a value is a number.
+
+- A check against a declared type tests the good parts of a value. `["a", Missing]`
+  fits `list<string>`, and so does `["a", err]`. `[5, err]` does not.
+- An operation with a declared result type can still give an error or an absent
+  value. Do not read a type as a proof that a value is present.
+- The subtype relation is strict: `error` and `missing` are not subtypes of
+  `number`. Only the check of a value leaves out its failed and absent parts.
+
+A store still refuses a failed element today (CE-5495). What an operation does with
+an error is in [ERROR-MODEL.md](ERROR-MODEL.md), §3.
+
 ## Type algebra and compatibility
 
 - Types are immutable values parsed into the `Type` AST in `src/common/type/`.
@@ -19,7 +35,7 @@ work belongs in `TYPE_SYSTEM_ROADMAP.md` or an active file under `plans/`.
   collections, arrows, and nominal references are reduced without attaching
   mutable provenance to `Type` objects.
 - Absence in a numeric result normalizes to `NaN`. `Missing` remains a
-  non-numeric absence value and comparisons over it use three-valued logic.
+  non-numeric absence value, and a comparison with it is `False`.
 
 ### A store into a declared type: match, or overlap and a test at each read
 
@@ -47,6 +63,10 @@ verdicts (`storeAdmission()` in `boxed-expression/effects-inference.ts`):
   restriction (`2 {a > 0}`), a value at a declared function signature and a
   value at a polymorphic declared type keep their own rules and are not
   admitted on overlap.
+
+A user decision of 2026-12-28 changes one of these rules: a collection or a tuple
+with a failed element is checked by its good elements, and the failed element
+passes (`docs/ERROR-MODEL.md` §3). It is not implemented yet (CE-5495).
 
 Example: with `a: real` and `P: tuple<real, real>`, the value
 `(-sqrt(1 - a^2), a)` is typed `tuple<complex, real>`. The store accepts it; a
@@ -254,9 +274,10 @@ regardless of arity or slot types; `tuple<any>` has exactly one slot. Bare
 `record` accepts every record. This does not make a missing whole collection
 an instance of that family.
 
-Use `list<integer>` for integer elements, `list<expression>` to exclude
-immediate `missing`, `nothing` and `error`, or `list<value>` to exclude
-immediate functions and symbols as well. These restrictions are immediate:
+Use `list<integer>` for integer elements, `list<expression>` for elements that
+are expressions, or `list<value>` to exclude immediate functions and symbols as
+well. None of them promises that each element is present: a variable declared
+`list<value>` takes `[1, Missing]` ("What a type says"). These restrictions are immediate:
 a nested collection is itself a value. Numeric `NaN` remains a numeric
 outcome, even where named absence markers are excluded.
 

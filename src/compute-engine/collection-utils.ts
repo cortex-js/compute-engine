@@ -129,6 +129,11 @@ import {
   sym,
   hasInferredType as hasInferredNameType,
 } from './boxed-expression/type-guards.js';
+import {
+  hasLazyViewRecord,
+  lazyViewActivationOf,
+  shareLazyViewRecord,
+} from './boxed-expression/lazy-view-context.js';
 import { restrictionParts } from './boxed-expression/conditional-value.js';
 import {
   holdsIndexReadTuple,
@@ -1814,139 +1819,52 @@ function valueOfDrawingSource(source: Expression): Expression | undefined {
 }
 
 /**
- * True when `xs`'s elements can actually be ENUMERATED — so that a walk of it
- * that yields nothing means the collection is EMPTY, rather than that there
- * was nothing to walk.
+ * True when the source is available to walk. An empty list and an
+ * unassigned symbol both yield nothing through `each()`. Until xs has
+ * a value, `Filter(xs, p)` must stay symbolic even if xs is declared a list.
  *
- * `each()` answers with an empty sequence for a source it cannot see into: a
- * symbol with no value (`ce.declare('xs', 'list<integer>')` and no assignment,
- * or an undeclared symbol), and an application of an unknown operator
- * (`f(x)`). Neither has collection handlers, and neither is distinguishable
- * from an empty collection by the walk alone. Concluding from that walk is how
- * `Filter(xs, p)` used to answer `[]`, `Any(xs, p)` `False`, `All(xs, p)`
- * `True`, `Find(xs, p)` `Nothing` and `IndexWhere(xs, p)` `0` for such a
- * source — answers a later `xs := [1, 5]` contradicts, and which the rest of
- * the library (`Length`, `Total`, `Sort`, `Map`, `CountIf`, …) has always
- * declined to give by staying inert.
+ * Read `isEnumerableCollection` through the chain of views. Asking for
+ * emptiness or a count can re-enter this check at every level of a
+ * nested Filter and turn a linear walk into exponential work.
  *
- * An EAGER collection operator (`Characters(s)`, `Divisors(n)`, `Eigenvalues`,
- * … — 73 of them, against 47 with collection handlers) has no collection
- * handlers either until it is evaluated, and is the one case
- * `isEnumerableCollection` reports `undefined` for. The evaluated form is
- * consulted for exactly that case — off the hot path, since a source that is
- * already a collection answers on the first test.
+ * Lazy handlers can receive unevaluated sources. If the structural check
+ * is inconclusive, evaluate the source to see whether it produces a
+ * collection. A subsequent walk can evaluate it again, so this fallback
+ * can repeat effects. Nested views over an eager source that remains
+ * symbolic can also repeat the check at each level.
  *
- * **On the discarded evaluation** (measured 2026-08-09, don't re-litigate):
- * the fallback fires only for a source that is not already a collection, and
- * only at the LEAF of a chain — an inner `Filter`/`Map`/`Take` answers `true`
- * on the first test. Measured at nesting depth 6 over `Characters(400)`: 12
- * calls, 2 fallbacks; it does not compound with depth. The evaluated form is
- * also what the subsequent walk materializes, and the lazy-collection evaluate
- * memo keeps that second pass cheap. One case compounds: a chain of views over
- * an eager source that stays unevaluated (`Reverse(Reverse(Sort([3, x, 1])))`)
- * is evaluated again at each level, because each level decides its source by
- * an evaluation. The number of evaluations of the source grows with the
- * square of the depth (measured 2026-11-29 with an eager operator that
- * declines: 12 calls at depth 2, 49 at depth 4, 207 at depth 8, about 7 ms).
- * This path declines, and a source that evaluates to elements answers at the
- * first level.
- *
- * **Why the dedicated facet, and not the emptiness ones.**
- * `isEmptyCollection`/`count` are HONEST about a valueless leaf (both
- * `undefined`), and so is a wrapper over one (`Take(xs, 2)`, `Reverse(xs)`),
- * where `isCollection` answers `true`. But reading them from here is
- * **exponential**: `Filter.isEmpty` would call this, which reads the source's
- * `isEmptyCollection`, which is the inner `Filter.isEmpty`, which calls this
- * again — measured at exactly 2^(d+1) − 2 calls (6/14/30/62/126/254 at depths
- * 2–7), the double-read shape-query class. `isEnumerableCollection` is the
- * O(1) propagating facet that answers instead: a wrapper reads only its
- * source's enumerability (never its own emptiness), so a depth-d chain costs
- * d calls.
- *
- * **On evaluating an IMPURE source.** The fallback evaluates `xs` and throws
- * the result away, so an eager IMPURE producer (`RandomShuffle`) runs one
- * extra time. That is a pre-existing property of these paths rather than
- * something this predicate introduced: counting handler invocations for a
- * 5-element source, `Map(f, RandomShuffle(xs))` — which never reaches this
- * function — evaluates the shuffle **8** times, `Filter(RandomShuffle(xs), p)`
- * 5 (of which this contributes 1), `Any(…)` 2. The results stay correct (a
- * filtered shuffle is still a filtered shuffle); what is not reproducible is
- * the number of draws consumed. Tracked in `ROADMAP.md` as its own defect —
- * fixing it here alone would not make the path reproducible.
- *
- * **Asymmetry with {@link isBroadcastableCollection}** — deliberate. That
- * predicate has no such fallback because it answers a different question at a
- * different place: it is consulted on operands that have ALREADY been
- * evaluated (the broadcast gates run post-evaluation), and it fails CLOSED —
- * a `false` means "do not broadcast", which leaves the expression symbolic.
- * This one is consulted inside LAZY collection handlers, where the source may
- * still be raw, and a wrong answer produces a definite wrong VALUE. Accuracy
- * is worth an evaluation here and is not needed there.
+ * {@link isBroadcastableCollection} runs after evaluation and needs no
+ * fallback.
  */
 export function isEnumerableSource(xs: Expression): boolean {
-  // The facet answers structurally for everything that can be decided without
-  // evaluating: a leaf collection (`true`), a symbolic-bounds `Range` or a
-  // valueless symbol (`false`), and a wrapper over either (propagated).
   const enumerable = xs.isEnumerableCollection;
   if (enumerable !== undefined) return enumerable;
 
-  // Undecidable structurally: an EAGER collection operator has no collection
-  // handlers until it is evaluated, and its declared result type is the same
-  // whether or not the elements are reachable — `Characters("abc")` and
-  // `Characters(s)` for a valueless `s` are both `list<string>` with no
-  // handlers.
-  //
-  // This evaluation does NOT enable the subsequent walk: `each()` materializes
-  // such a source by itself, so dropping this branch still gives
-  // `Filter(Characters("aab"), p)` the right answer. What it buys is
-  // ATTRIBUTION — `each()` yields nothing for `Characters(s)` and three
-  // elements for `Characters("abc")`, and never says which case it was in.
-  // Without it, `Filter(Characters(s), p)` answers `[]` and
-  // `Any(Divisors(n), p)` `False` (probed 2026-08-10), the very bug class this
-  // predicate exists to prevent.
-  //
-  // It is the only branch that pays for an evaluation — see the note above on
-  // its measured cost, and on the impure source it duplicates a draw for
-  // (`each()` is about to evaluate the same expression again; computing the
-  // evaluated form once and threading it through is the ROADMAP follow-up).
+  // The declared result type alone cannot distinguish Characters("abc")
+  // from Characters(s) when s has no value.
   const value = xs.evaluate();
   if (value.isCollection !== true) return false;
   if (!isFunction(value)) return true;
   const enumerableValue = value.isEnumerableCollection;
   if (enumerableValue !== undefined) return enumerableValue;
 
-  // The value is a lazy view whose enumerability is still `undefined`: the
-  // view propagates that state from a source that is an eager operator. The
-  // source can be one that does not evaluate to a collection: `Sort([3, x,
-  // 1])` cannot order `x` and stays unevaluated, so `Reverse(Sort([3, x, 1]))`
-  // walks no element, and `Any` over it gave `False`. A view can also hold
-  // its source unevaluated (`Map` does), so each such operand is decided the
-  // same way, by its own evaluation, and not by its form.
+  // A lazy view can still wrap an unresolved source. For example,
+  // Reverse(Sort([3, x, 1])) has no elements to read until x can be
+  // ordered. Check any operands whose enumerability is still unknown.
   return value.ops.every(
     (op) => op.isEnumerableCollection !== undefined || isEnumerableSource(op)
   );
 }
 
 /**
- * Resolve an eager producer's operand for a `canEnumerate` handler, WITHOUT
- * evaluating — the tri-state at the heart of the adoption recipe
- * (`docs/COLLECTIONS-MODEL.md`):
+ * Inspect an eager producer's operand for `canEnumerate` without
+ * evaluating it. Return a literal or the literal value of a symbol.
+ * An explicit `Nothing` counts as a literal.
  *
- * - an `Expression`: the operand's cheaply-readable ground form — a literal,
- *   or a symbol's assigned value (a symbol dereference is a scope lookup,
- *   not an evaluation).
- * - `null`: definitively unavailable NOW — a missing operand, or a valueless
- *   (or undeclared) symbol: evaluation would receive the bare symbol and
- *   decline. This is the state that maps to `canEnumerate: false`.
- * - `undefined`: undecidable without evaluating — an unevaluated compound
- *   (`Divisors(n + 1)`, `f(x)`) or a symbol whose assigned value is one.
- *   Evaluation may still produce a value, so a `canEnumerate` handler MUST
- *   answer `undefined` here, never `false`.
- *
- * The asymmetry with the evaluate handler's own guard is deliberate: that
- * guard sees the EVALUATED operand, where a still-compound value is a
- * definitive decline; this helper sees the CANONICAL operand, where it is
- * merely not-yet-known.
+ * Return `null` for a missing operand or a symbol with no value, so the
+ * producer can answer false. Return `undefined` for a compound expression,
+ * including one held by a symbol. Evaluation may yet produce a usable
+ * value, so the handler must leave that case undecided.
  */
 export function groundEnumerationOperand(
   op: Expression | undefined
@@ -4780,60 +4698,20 @@ export function isTopTypedBlockLocal(expr: Expression): boolean {
 }
 
 /**
- * True when `expr`'s collection-ness is **not statically visible**, so an
- * element-wise numeric operator (`Add`/`Multiply`) over it must produce a
- * `broadcastable<T>` result — the operand might broadcast at runtime (a
- * list-returning call) or stay scalar. The three triggering shapes are:
+ * Can this operand turn out to be a collection at run time even though
+ * its type does not explicitly say so? Element-wise arithmetic needs to
+ * allow for broadcasting through nested calls such as `2 h(x) - 1`.
  *
- * - an **application** (function expression) with a top type
- *   (`unknown`/`any`/`value`) — a call whose collection-ness is entirely
- *   unknown (e.g. an undeclared function call `h(x)`);
- * - an already-`broadcastable<…>` type — propagation through nested arithmetic
- *   (`Add(Multiply(2, h(x)), -1)`), including a symbol *declared*
- *   `broadcastable<…>`; or
- * - a **union with a `broadcastable<…>` branch** (`number |
- *   broadcastable<number>`) — the operand may hold the collection half of
- *   the lift at runtime, so the scalar reading is not safe. A union whose
- *   collection branch is statically visible (`number | list<number>`) is
- *   NOT this predicate's case: the dedicated union lift
- *   (`scalarOrCollectionUnionBranches`) already types it per branch, more
- *   precisely than a `broadcastable` wrapper could.
+ * A declaration of `any` or `value` permits a collection. An undeclared
+ * symbol in arithmetic is different. Numeric inference can narrow it to
+ * a scalar, so typing `2x` must give the same result before and after
+ * inference. For If and Which, inspect the arms because one undeclared
+ * symbol can make the whole selection's type unknown.
  *
- * A bare **symbol** with a top type is admitted only when the user DECLARED
- * it `any` or `value` (user decision 2026-10-17, Tycho ledger row 379): such
- * a symbol is never refined by inference, and its value may be a list, a
- * point or a matrix (`2·(1, 2, 3)` evaluates to `(2, 4, 6)`), so an
- * element-wise operator over it answers the symbol's own type (the lift
- * reduces `broadcastable<any>` to `any`). An undeclared symbol is EXCLUDED:
- * it types `unknown` only until the surrounding arithmetic's
- * `checkNumericArgs` infers it scalar-numeric, so treating it as
- * possibly-a-collection would be order-dependent (`2x` on a cold engine would
- * type `broadcastable<number>` while a warm one gives `number`) and would
- * mis-route the invisible-operator multiply-vs-Tuple gate (`6n`,
- * `(abc)(xyz)`). An application's top-typed result is never refined by
- * inference, so it genuinely may resolve to a collection at runtime. The
- * predicate also excludes an inferred-`number` symbol: `Add(2, x)` stays
- * `number` and `Multiply(2, x)` stays `number` (see the "non-interference
- * with scalars" pins in `list-broadcast-typing.test.ts`). Statically-visible
- * collection/tuple/tensor operands are handled by the dedicated branches that
- * fire before this predicate is consulted.
- *
- * `options.declaredSymbols: false` restores the scalar reading of a declared
- * `any`/`value` symbol, and reads a top-typed application of a LIBRARY
- * element-wise operator through its operands (`2a + 1` with `a: any` is
- * typed `any` because `a` is, and is read as a scalar here). The compiled
- * lanes pass it: compiled code reads such a symbol as a scalar (`Abs(z)`
- * with `z: any` compiles to `_SYS.absAny(z)`, not to a broadcast of it), and
- * a consumer that declares every parameter `any` would otherwise pay a
- * broadcast wrapper at every arithmetic site. A call of a user function
- * typed `any` keeps its reading: its body may build a list.
- *
- * A top-typed SELECTION (`If`, `Which`) is as collection-shaped as its arms:
- * its value is the value of one arm, and its type is `unknown` as soon as
- * one arm is an undeclared symbol (the `If` type handler does not drop an
- * `unknown` branch from the join). So `If(d < 0, a, 5)` with an undeclared
- * `a` is read through its arms, `a` and `5`, as the bare `a` would be, and
- * `If(d < 0, a, 5) + z` still compiles.
+ * With `declaredSymbols: false`, the compiler treats these host inputs
+ * as scalars and checks the operands of library element-wise calls.
+ * A user function can build a list even from scalar inputs, and a block
+ * local can hold a collection assigned within the program.
  */
 export function isPossiblyCollectionTyped(
   expr: Expression,
@@ -4894,14 +4772,8 @@ export function isPossiblyCollectionTyped(
   // `unknown`. Like a `broadcastable<R>`, its value is a scalar or a
   // collection that only the run-time value decides.
   if (openDepthScalarArms(t) !== undefined) return true;
-  // A `broadcastable<…>` branch inside a union hides its collection-ness the
-  // same way a bare `broadcastable<…>` does: a valueless `b: number |
-  // broadcastable<number>` may hold a list at runtime, so `2b` typed as a
-  // plain scalar was a lie (the enumeration side was already honest —
-  // `Sum(b)` stays inert through `unionMayHoldACollection`). Only the
-  // `broadcastable` branches count here: a statically-visible collection
-  // branch (`number | list<number>`) is typed per branch by the dedicated
-  // union lift instead, which is the sharper answer.
+  // A union can hide a list inside `broadcastable<T>`. Explicit list
+  // arms such as `number | list<number>` are already typed separately.
   if (t.kind !== 'union') return false;
   return t.types.some((branch) => {
     const b = resolveTypeAlias(branch);
@@ -7018,13 +6890,16 @@ function isViewWithoutCallback(value: Expression & FunctionInterface): boolean {
 }
 
 /** The lazy operators whose elements are computed exactly when they are read,
- * also under a numeric request: a predicate must read the exact element, and
- * the statements of a comprehension run exactly. */
+ * also under a numeric request: a predicate or a reducer reads the exact
+ * element, and the statements of a comprehension run exactly. */
 const EXACT_ELEMENT_OPERATORS: ReadonlySet<string> = new Set([
   'Comprehension',
+  'Differences',
   'DropWhile',
   'Filter',
+  'Iterate',
   'ParallelComprehension',
+  'Scan',
   'TakeWhile',
 ]);
 
@@ -7099,6 +6974,29 @@ function mapNumericElements(xs: Expression): Expression {
  * (`mapNumericElements()`). */
 export function onlyRoundsElements(xs: Expression): boolean {
   return ROUNDING_MAPS.has(xs);
+}
+
+/** The collection of the exact elements of `xs`: the source of a map that only
+ * rounds them (`onlyRoundsElements()`), and `xs` otherwise.
+ *
+ * The evaluation that made the map recorded the activation of the call on the
+ * map, and the source reads the local variables of the call through it. The
+ * source can be a node of the body of the function, which every call reads, so
+ * a copy of it gets the record. */
+export function withoutRounding(xs: Expression): Expression {
+  if (!isFunction(xs) || !onlyRoundsElements(xs)) return xs;
+  const source = xs.ops[1];
+  if (
+    !isFunction(source) ||
+    lazyViewActivationOf(xs) == null ||
+    hasLazyViewRecord(source)
+  )
+    return source;
+  const copy = xs.engine._fn(source.operator, source.ops, {
+    scope: source.localScope,
+  });
+  shareLazyViewRecord(xs, copy);
+  return copy;
 }
 
 /**

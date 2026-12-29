@@ -1129,40 +1129,111 @@ re-check whenever new evidence settles.
    operator may stay inert only while a later re-evaluation could still
    change the answer.
 
-## 3. Propagation — Settled, demanded operands included (implemented 2026-08-28)
+## 3. Propagation — rules agreed 2026-12-28, implementation pending where marked
 
-**`Error` is the absorbing element of strict evaluation — over demanded
-operands.** Evaluating an expression that demands an error-carrying
-operand yields the first embedded error, with the traversed frames pushed
-onto its breadcrumb: `err + 1 → err`, `Sin(err) → err`, and a
-user-function application `f(err) → err`. The sanctioned exceptions (the
-first three in `_invalidValue()`,
-`src/compute-engine/boxed-expression/boxed-function.ts`):
+**An error spreads when something needs its value, not when it is only
+stored.** (User decision of 2026-12-28. It replaces the rule that a collection
+keeps a failed cell and every other value does not, with its exceptions for a
+tuple, a dictionary and a view.) In the examples, `err` is an expression whose
+value is an `Error`, such as `numberFrom("bad")`.
+
+1. **An error is the value of the operation that failed.** A value that holds an
+   error is not itself an error: `[1, err]`, `(2, err)` and `{a: 2, b: err}` are
+   a list, a tuple and a dictionary with one failed part. The rule is the same
+   for a set, a record and an object.
+2. **A read of a part needs only that part.** `(2, err)[1]` is `2` and
+   `(2, err)[2]` is the error. A read of the shape needs no part:
+   `Length([1, err])` is `2`.
+3. **An operation that uses the whole value needs every part**, so it gives the
+   error of the first failed part: `Sum([1, err])`, `Norm([3, err])` and
+   `(2, err) + (1, 1)` are the error. An operator over an operand that is an
+   error gives that error: `err + 1` and `Sin(err)` are the error.
+4. **To pass a value to a function is not to use it.** The body runs, and rules 2
+   and 3 apply in it: `(t => t[1])((2, err))` is `2`, and `(t => 1)((2, err))`
+   is `1`. An argument that is an error is the value of the call, and the body
+   does not run: `f(err)` is the error.
+5. **When the good parts settle the answer, that is the answer.** This holds for
+   a selection, a connective, a quantifier, a comparison and a membership test
+   only: `If(True, 5, err)` is `5`, `And(err, False)` is `False`,
+   `Element(2, [2, err])` is `True` and `(2, err) == (1, 3)` is `False`. When the
+   answer depends on a failed part, it is the error: `(2, err) == (2, 1)`.
+   Arithmetic never settles an answer in this way: `0 * err` is the error.
+6. **An operation on each element fails one element at a time.** `[2, err] + 1`
+   is `[3, err]`. A tuple is not a collection
+   (`docs/plans/2026-11-29-tuple-as-value.md`), so it is one element:
+   `[(2, err), (1, 2)] + (1, 1)` is `[err, (2, 3)]`.
+
+An operator that is made to inspect errors (`IsError`, `Type`, `Match`) is the
+one exception: it receives the error as a value.
+
+**A declared type does not mention errors, because any value can be one.** A type
+describes the successful values, and `error` is implicit in it, as `missing` is
+(§4). So a value with a failed part fits a declared type when its good parts fit,
+as `list<string>` already takes `["a", Missing]`. This is the same for a variable,
+a parameter and a field. `[1, err]` fits `list<number>` and does not fit
+`list<string>` or `integer`. `(1, err)` fits `tuple<number, number>` and does not
+fit `tuple<string, number>`. A list with no good element fits every list type.
+The subtype relation stays strict: `error` is not a subtype of `number`, as
+`missing` is not.
+
+**An assignment stores the value, also when the value is an error.** (User
+decision of 2026-12-28.) To assign is to store, not to use. After `let x: number = err`,
+and after `x = err` with an earlier value of `x`, a read of `x` gives the error,
+and the program reports it. A value of the wrong type is still refused: with
+`x: number`, `x = "a"` is an `incompatible-type` error.
+
+The cost of rules 2 and 4 is that a failure in a part that no operation reads
+does not appear in the result. An Epsil program reports an error in a value that
+a statement assigns, also when no later statement reads the failed part.
+
+### Where the engine does not follow these rules yet
+
+Measured on 2026-12-28 at `a41d61d0a90750aaf820f3f66008c7c44635e625`, in the
+interpreter.
+
+| Rule | Program | Today | By the rule | Issue |
+| --- | --- | --- | --- | --- |
+| 4 | `(t => t[1])((2, err))` | not evaluated | `2` | CE-4849 |
+| 4 | `map(t => t[1], [(2, err), (1, 2)])` | `[err, 1]` | `[2, 1]` | CE-4849 |
+| 3 | `(2, err) + (1, 1)` | not evaluated | the error | CE-4849 |
+| 5 | `(2, err) == (2, 1)` | not evaluated | the error | CE-4849 |
+| 3 | `norm([3, err])`, and `dot`, `trace`, `determinant`, `inverse` | the list or the matrix | the error | CE-5491 |
+| 3 | `take([1, 2], err)`, `reverse(err)` | not evaluated | the error | CE-5493 |
+| type | `let x: list<number> = [1, err]` | refused | accepted | CE-5495 |
+| store | `let x: number = err`, then `x` | no value | the error | CE-5497 |
+| store | `let x = 1`, `x = err`, then `x` | `1` | the error | CE-5497 |
+| type | `((n: integer) => 3)(v)`, with `v` an `any` that holds `[err, 2]` | `3` | an `incompatible-type` error | CE-4945 |
+
+CE-4807 (a named function called with a dictionary by an operator) is a
+deviation from rule 4 too.
+
+### The mechanism
+
+Evaluating an expression that demands an operand whose value is an error gives
+the first embedded error, with the traversed frames pushed onto its breadcrumb.
+The cases that do not absorb are the first three exits of `_invalidValue()`
+(`src/compute-engine/boxed-expression/boxed-function.ts`):
 
 - **Observers** — operators flagged `inspectsErrors` run their handler on
   error operands instead of bubbling: `IsError(err) → True`, `Type(err)`
   reports `error`, and `Match` can dispatch on an error subject. Surface
   `match` is the sanctioned recovery boundary in Epsil.
-- **Collections freeze the failed cell.** A collection-headed node (`List`,
-  `Tuple`, `Set`, `Take`, …) never bubbles its operands' errors: an error
-  in an element is a failure of that *cell*, not of the container, so
-  `[1, err, 3]` stays a length-3 iterable list with the error in place.
+- **A constructor stores its operands.** A `List`, `Tuple`, `Set` or dictionary
+  literal keeps a failed part in place, so `[1, err, 3]` stays a length-3
+  iterable list.
   The other cells of a `List` or `Set` literal are evaluated, and each failed
   cell stays as it is: with `a := 5`, `[a, ln("b")]` is
   `[5, ln(Error(…))]`, and `[I, err].N()` approximates the integral `I`. A
   set comprehension with a failed cell stays as it is, and so does a set
   literal of two elements whose second element is an `Element` or a
-  `Condition` (the shape of a comprehension). The exception is keyed on collection-ness (the definition has a
-  `collection` handler block), not on laziness. To be precise about
-  status: the frozen container is *preserved and iterable*, but its tree
+  `Condition` (the shape of a comprehension). The container is preserved, but its tree
   is still **invalid** — `isValid` is `false` for any tree containing an
   `Error` node, container or not (`error-value.ts`). Its type is still a
   collection type: the element type of a list literal leaves the failed cell
   out (`[1, err, 3]` is typed `vector<integer^3>`), so `[1, err, 3]` retains a
   collection type, not the whole-value type `error`, and `ListJoin` splices it
-  as it splices any list. A declared variable still refuses it: assigning
-  `[1, err, 3]` to a variable declared `list<number>` throws, because the
-  assignment checks each cell and `error` is not a subtype of `number`.
+  as it splices any list. Today a variable declared `list<number>` refuses
+  `[1, err, 3]`, against the rule above (CE-5495).
   Giving containers a validity notion distinct from their cells (a valid list
   with invalid cells) is a possible future refinement, not current behavior.
 
@@ -1189,7 +1260,7 @@ first three in `_invalidValue()`,
     broadcast give the cell to the body: `Map(u ↦ u + 1, [1, err, 3])`,
     `[x + 1 for x in [1, err, 3]]`, `[1, err, 3] + 1` and `Sin([1, err, 3])`
     are lists whose second cell is the error. A user function applied to the
-    failed cell is the error (rung 2), so its body does not run for that
+    failed cell is the error (rule 4), so its body does not run for that
     cell. A selection keeps the error of a predicate or a guard in place:
     `Filter([1, err, 3], x ↦ x > 1)` is `[err, 3]`, as is the comprehension
     with the guard `x > 1`. An Epsil loop body that discards a value holding
@@ -1205,7 +1276,7 @@ first three in `_invalidValue()`,
     element is an error. A failed cell that `p` selects is counted:
     `Count([1, err, 3], IsError)` is `1`, and `Count([[2, err], [1]], u ↦
     True)` is `2`. A user function applied to a bare failed cell is the
-    error (rung 2), so `Count([1, err, 3], u ↦ True)` is the error.
+    error (rule 4), so `Count([1, err, 3], u ↦ True)` is the error.
   - **Membership and equality.** An answer that a valid cell decides is
     given; an answer that depends on the value of a failed cell is that
     cell's error. `Element(1, [1, err])`, `Contains([1, err], 1)` and `1 ∈
@@ -1316,12 +1387,10 @@ first three in `_invalidValue()`,
     other operators that call a function literal do the same. The valid
     entries must fit the declared type of the parameter. An operator that
     calls a named function with such a dictionary keeps the call unevaluated
-    (CE-4807). The predicate is `isFrozenArgument()` (`boxed-expression/error-value.ts`).
+    today (CE-4807), and so does a call of any function with a tuple that has
+    a failed part (CE-4849). The predicate is `isFrozenArgument()`
+    (`boxed-expression/error-value.ts`).
 
-  A `Tuple` is not included: it is one value (a point), so a failed
-  coordinate keeps the whole tuple frozen, and `f((1, err))` stays as it is.
-  A `Map` cell whose argument is such a tuple is the tuple's error:
-  `Map(u ↦ 1, [(2, err)])` is `[err]`, not the absence marker `NaN`.
   A lazy operator holds its operands as written: a held `List` or `Set`
   literal with a failed cell is bound when the operator reads it, and so is an
   application whose only errors sit in the cells of such literals
@@ -1334,22 +1403,20 @@ first three in `_invalidValue()`,
   The predicates are `isIterableWithFailedCells` and
   `isInvalidNonCollection` (`boxed-expression/error-value.ts`).
 
-  Absorption looks at operands, not arbitrarily deep through collection
-  values: `Sin([err])` is not the error, it is the list `[err]` (the
-  broadcast gives the cell to `Sin`), while `Sin(err)` bubbles. The operands of
-  a lazy view are cells too: the rule is keyed on the `collection` handler
-  block, so a view such as `Take`, `Reverse` or `Rest` keeps an error in any
-  of its operands in place, its source collection included — with `n := 5`,
-  `Reverse(n)` evaluates to `Reverse(Error(…))`, not to the error. Unlike a
-  collection literal, the view is not opaque to an enclosing operator, which
-  descends into it and bubbles the error: `Sin(Reverse(n))` evaluates to the
-  error with the frames `{Reverse, 1}` and `{Sin, 1}`. The lazy operators
-  that evaluate a held source (`Map`, `Filter`, `Differences` and the other
-  operators listed in `docs/COLLECTIONS-MODEL.md`) are the exception for a
-  source that is not a collection yet: when its value cannot be a collection,
-  the error is the value of the node, so `Filter(n, f)` with `n := 5`
-  evaluates to the error with the frame `{Filter, 1}`, while the literal
-  `Filter(5, f)`, refused at boxing, keeps the error in place.
+  Absorption looks at operands, not arbitrarily deep through stored
+  values: `Sin([err])` is not the error, it is the list `[err]` (rule 6),
+  while `Sin(err)` is the error. By rule 3, a view whose source or count is an
+  error is that error. Today a view (an operator with a `collection` handler
+  block, such as `Take`, `Reverse` or `Rest`) keeps an error in any of its
+  operands in place (CE-5493): with `n := 5`, `Reverse(n)` evaluates to
+  `Reverse(Error(…))`. An enclosing operator descends into it and gives the
+  error: `Sin(Reverse(n))` is the error with the frames `{Reverse, 1}` and
+  `{Sin, 1}`. The lazy operators that evaluate a held source (`Map`, `Filter`,
+  `Differences` and the other operators listed in
+  `docs/COLLECTIONS-MODEL.md`) follow rule 3 when the value of the source
+  cannot be a collection: `Filter(n, f)` with `n := 5` evaluates to the error
+  with the frame `{Filter, 1}`. The literal `Filter(5, f)`, refused at boxing,
+  keeps the error in place.
 - **A non-function callee reports its own problem first** (`a := 5;
   a(err)` reports that `a` is not callable rather than bubbling the
   argument's error).
@@ -1434,8 +1501,8 @@ so a rewrite like `x·0 → 0` could silently launder a malformed input into
 a clean-looking value unless every rule carried its own validity guard.
 Absorption makes "garbage never becomes a plausible value" a locally
 checkable invariant enforced at one choke point. The dividing principle
-for the exceptions above: **absorb where a value was demanded of the
-error; freeze or skip where the error is merely stored or never
+of the rules above: **absorb where a value was demanded of the
+error; keep or skip it where the error is merely stored or never
 demanded** — `Sin(err)` demanded a value, `[1, err, 3]` stores one,
 `If(True, 5, err)` never asks.
 
@@ -1933,10 +2000,12 @@ is mandatory:
    as a declared predicate, or as a check inside the handler routed to
    the matching channel.
 
-**A declared type is a contract on every value the symbol takes — decided
-2026-10-21 (decision P1 of
-`docs/plans/2026-10-21-presence-contracts-and-assertion.md`), reversing the
-rule of 2026-09-09.** From 2026-09-09 to 2026-10-21 an assignment removed the
+**Replaced: a declared type as a contract on every value, absent values
+included.** (Decision P1 of 2026-10-21,
+`docs/plans/2026-10-21-presence-contracts-and-assertion.md`.) A declared type is
+a contract on the successful values. Since 2026-11-02 a declared name takes
+`Missing`, and since 2026-12-28 the rule includes errors (§3). What follows is the
+history of the decision. Its statements about `NaN` still hold. From 2026-09-09 to 2026-10-21 an assignment removed the
 value's `missing` member before the subtype test, so `ce.declare("s",
 "string")` followed by `ce.assign("s", Missing)` bound, and `s` reported
 `string` while evaluating to `Missing`; the rule had been written for a
@@ -3220,7 +3289,8 @@ document's history):
   type of a list or set literal when another element of the same level
   succeeded (user decision 2026-10-22). A level whose elements all failed
   keeps the type `list<unknown>` (`[Sin("a")]`), because a cell type
-  `never` would be read as a type with no value. A symbol with a declared
+  `never` would be read as a type with no value. (The next statement is current behavior. The decision of 2026-12-28, §3,
+  replaces it: a failed part passes a declared type.) A symbol with a declared
   type still refuses such a list unless the declared element type admits
   `error` (`any`, `unknown`, an explicit `error` arm): the declared-type
   check reads the elements of the value, not only its type

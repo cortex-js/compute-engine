@@ -229,9 +229,10 @@ body:
   construct are chosen together. A compiled-code difference with a `crafted`
   witness is a line in the known-limitations list of
   `docs/COMPILATION-MODEL.md`, not an issue; a `crafted` interpreter defect is
-  an issue with `probability: low`. A `crafted` case is never a question for
-  the board: each answer adds a handler for a case that no real program
-  reaches.
+  an issue with `probability: low`. A `crafted` case is a good way to find a
+  rule that is unclear. The question for the board is then about the rule, never
+  about the case
+  ([An example with an unclear answer](../AGENTS.md#an-example-with-an-unclear-answer)).
 
 **The table.**
 
@@ -396,7 +397,12 @@ fix and the control that must keep working. For example, see the
 [family comparisons](plans/2026-12-27-family-dispositions.md). Keep
 independent issues eligible even when they touch the same function.
 
-- Use `needs-decision` when the answer depends on a choice of behavior.
+- Derive the answer from the recorded rules first. When they give one, write it in the
+  issue with the name of the rule and leave the issue `open`. Two possible results of
+  one program are not a question for the board.
+- Use `needs-decision` when a general rule must change, and state the rule. Issues
+  that question the same rule are one question: one issue asks it and the others
+  link to it.
 - Use `needs-design` when implementation depends on board approval of a
   design. State what the design must preserve and link the proposal in
   `docs/plans/` when available. A shared proposal can have separately

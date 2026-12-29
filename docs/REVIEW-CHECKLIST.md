@@ -122,6 +122,13 @@ there.
   arguments, including the case the old `any` existed for, then update the
   pin and mention it in the report. Ask only when a value contradicts the
   narrower type.
+- **A type describes successful values** (`docs/TYPE-SYSTEM.md`, "What a type
+  says"). Does the change refuse a value because a part of it is an error or
+  `Missing`, or take a type as a proof that a value is present? Test one failed and
+  one absent part, for a variable and for a parameter.
+- **An early answer holds later** (`ARCHITECTURE.md`). Evaluate the expression
+  before a name has a value, give the name its value, and evaluate the result
+  again. It must agree with a fresh evaluation.
 - **Operand evaluation.** Check the [operand contract](OPERAND-EVALUATION-MODEL.md)
   for each position. Does a handler change when it reads a value because it
   recognizes a particular accessor, a binding or a name in a rule? Test the

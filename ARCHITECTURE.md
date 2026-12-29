@@ -280,6 +280,32 @@ with `g` declared as above and holding `(x, k) => x * k`, `Map(g, [1])` is
 application of the literal, and `((f) => Map(f, [1]))(g)` is a
 `callback-arity` error.
 
+### An early answer holds later
+
+**While a name has no value, an evaluation gives a result only when the result is
+right for every value that the name can take. Otherwise the expression stays
+unevaluated.** Evaluating early and then giving the name its value agrees with giving
+the value first.
+
+- A name with no declared type stands for an ordinary number that does not depend on
+  the other names. The points where a formula has no value do not count: `x/x` is `1`.
+  The conventions of the next section follow from this.
+- A declared type says which values are possible. `any` and `number | matrix` admit a
+  matrix, so a rule for numbers alone does not apply.
+- `NaN` is a result. It says that there is no value, not that a value is not known yet.
+- An evaluation that has started an effect (a random draw, an assignment, `print`) is
+  not repeated. It reports what it could not decide.
+- A limit on size, depth or time can also leave an expression unevaluated.
+
+| Program, evaluated before the name has a value | Today | By the rule | Issue |
+| --- | --- | --- | --- |
+| `nIntegrate(t => t*x^2, 0, 1)` | `NaN` for good | unevaluated | CE-5445 |
+| `[filter([1, 2, 3], x => x <= n), 1]` | `[[], 1]` for good | the filter stays, as it does outside a list | CE-5331 |
+| `Y / Y`, `0 / Y` and `simplify(Y - Y)`, with `Y: any` | `1`, `0`, `0` | unevaluated | CE-4707 |
+
+Stated on 2026-12-28. The last row changes `docs/SIMPLIFY.md`, "Undefined points and
+collections", when it is implemented.
+
 ### Generic-symbol conventions at canonicalization
 
 Canonicalization applies a small set of algebraic folds to **generic**
@@ -1511,6 +1537,18 @@ semantics:
   `Union`…) use `isSameValue()` (`boxed-expression/same-value.ts`), and `Same`
   uses `sameValue()` (`boxed-expression/compare.ts`): both read two such numbers
   as two values.
+- **A search does not wait for a variable to get a value** (user decision
+  2026-12-28). In `IndexOf`, `Count`, `Contains`, `Unique` and `Tally`, a variable
+  with no value is a different expression from every other one, so the answer is
+  final. With `c` that has no value, `IndexOf([c, 7], 3)` is `0`, and that result
+  stays `0` after `c = 3`. The purpose is that a search over symbols answers:
+  `IndexOf([a, b], b)` is `2`, although `a` can get the value of `b`. A program
+  that needs the answer for the value of `c` assigns `c` before the search.
+  Two cases wait. `Element` and `NotElement` ask a mathematical question, so
+  `Element(3, [c, 7])` stays unevaluated (`searchMayStillMatch()`,
+  `collection-utils.ts`). A value searched for that holds an `If` or a `Which`
+  whose condition is not decided keeps the search unevaluated
+  (`holdsConditionalValue()`).
 
 - **`.is(v, tolerance?)`** — Smart check for external API use. Symmetric:
   `a.is(b)` always equals `b.is(a)`. Tries `.isSame()` first; if that fails and

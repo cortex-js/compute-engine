@@ -278,6 +278,7 @@ import {
   approximatedElements,
   givesExactElements,
   hasCallback,
+  withoutRounding,
   lazyMapNumericApproximation,
   zip,
   zipBroadcast,
@@ -400,17 +401,16 @@ import { realExponentValue } from './imaginary-part.js';
 import {
   scopeForRebuild,
   declaredBinders,
-  ownIndexClauseAt,
-  mapOwnIndexClause,
+  outsidePartsAt,
+  mapOperandParts,
+  someOperandPart,
   binderBoundAt,
   bindsStatementTargets,
   implicitFormulaVariables,
   implicitFormulaParameters,
   writeImplicitVariables,
-  flatBoundIndexAt,
   integralPointVariables,
   rawClauseOrdering,
-  setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
 import {
@@ -1700,70 +1700,28 @@ export class BoxedFunction
     return call;
   }
 
-  /** The definition that the name of this call held when the call was
-   * boxed, and the change counter of that definition then (`_writeVersion`
-   * of the value or operator definition). The construction site (`box.ts`)
-   * sets it on a call of a user function, and on a call through a variable
-   * whose function a later assignment can replace with one that checks the
-   * operands differently.
+  /**
+   * Remember which definition checked this call and how to reconstruct the
+   * original arguments if the definition or its `_writeVersion` changes.
+   * `_reboxedForCallee()` checks the call again and caches the result in
+   * `rechecked`. A named field call tracks the receiver's definition because
+   * assigning to the receiver can change the field's parameter names.
    *
-   * The call was checked, and its named arguments were put in declaration
-   * order, against that definition. When the name holds another definition,
-   * or the same one changed, the call is boxed again against the definition
-   * as it is now, and its type and its value are those of the new call
-   * (`_reboxedForCallee()`). When the definition did not change, the cost is
-   * one comparison of the definition and one of the counter.
+   * - `written` maps each argument in source order to its name and operand
+   *   slot. A replacement function can declare those names in another order.
+   * - `ops` preserves operands before defaults and conversions. For example,
+   *   a string converted to a character may need to remain a string when
+   *   checked against the new signature.
+   * - `filled` holds the operands after inserting defaults but before checking
+   *   them. Comparing by identity reveals conversions that `isSame()` misses.
+   * - `operator` preserves the original name when canonicalization changes
+   *   the call, as when Fold becomes Reduce.
    *
-   * `written` is set for a named call through a variable with an inferred
-   * type, and for a named call of a user function: the name of each written
-   * argument, in written order, and the index of the operand that holds its
-   * value. The call is
-   * boxed again with these names, so that they are matched against the
-   * function that the name holds now.
-   *
-   * `ops` is set when the operands of the call are not the operands as
-   * boxed before the check: the check against the old definition can
-   * replace an operand (a one-cluster string becomes a `character` at a
-   * `character` parameter, a bare operator devolves to a variable). The call is
-   * boxed again from `ops`, so that the new definition checks the operands
-   * as written, not the operands that the old definition replaced. `ops`
-   * is also set when the call received the default value of a parameter
-   * that it leaves out: it is then the written operands, before the
-   * defaults were inserted, so that the call boxed again receives the
-   * defaults of the new definition.
-   *
-   * `filled` is set with `ops` when the call received a default value: it
-   * is the operands after the defaults were inserted and before the check.
-   * When the operands of the call are exactly `filled`, the check replaced
-   * no operand, not even an inserted default.
-   *
-   * `receiver` is set for a named call `Apply(Field(r, "S"), …)` whose
-   * names were matched against the INFERRED type of the receiver `r`: it is
-   * the value definition of `r`, recorded in place of the definition of the
-   * name of the call (`Apply`). An assignment to `r` can give the field
-   * other parameter names, and the call is then boxed again with its names.
-   *
-   * `rechecked` keeps the last new call, with the definition and the counter
-   * it was boxed against, so that the call is boxed again only once for
-   * each change.
-   *
-   * `operator` is set when the call was written with another operator,
-   * which its canonical handler replaced (`Fold(f, x, L)` becomes
-   * `Reduce(L, f, x)`): the call is boxed again with that operator and
-   * `ops`.
-   *
-   * `scope` is the lexical scope in which the call is boxed again: the
-   * scope given by the caller (when `ops` holds an operand that is not
-   * bound, a callback literal as written), else the scope that was current
-   * when the call was boxed. Every record has one, because the definition in
-   * force when the call is boxed again can have a parameter whose default
-   * value is a symbol even when the definition recorded here has none
-   * (`(x, k = 2)` replaced by `(x, k = d)`): that default is inserted when
-   * the call is boxed again, and it must read the binding of `d` at the
-   * place where the call was written, as a written `d` would. Boxed in the
-   * scope where the call is read instead, it could read a parameter of
-   * another function with the same name.
-   * @internal */
+   * Keep the call site's lexical scope even if no default currently needs
+   * it. A new default such as `k = d` must resolve `d` where the call was
+   * written, even when a parameter shadows it where the result is read.
+   * @internal
+   */
   #calleeStamp: CalleeStamp | undefined = undefined;
   get _calleeStamp(): CalleeStamp | undefined {
     return this.#calleeStamp;
@@ -3419,21 +3377,12 @@ export class BoxedFunction
   get isValid(): boolean {
     if (this._isValid !== undefined) return this._isValid;
 
-    // A node is valid when it is not an `Error` and every operand is valid,
-    // which is settled bottom-up with an explicit stack rather than by
-    // recursion: the read is as deep as the expression nests, and a
-    // left-nested chain is as deep as the input is long. Measured 2026-09-22,
-    // reading this on a raw-boxed 5 000-term `1-2-3-…` chain overflowed the
-    // stack. The per-node answer is memoized in `_isValid` as it is settled
-    // (below and above), so the walk visits each node once; the scan position
-    // is kept on the frame so an operator with many operands is not rescanned
-    // from the start after each one.
+    // A left-nested expression can exhaust the call stack. Walk bottom-up,
+    // saving each frame's next operand so wide nodes take linear time.
+    // Cache each result and stop at the first invalid operand in source order.
     //
-    // Operands are settled left to right and the scan stops at the first
-    // invalid one, which is what the `every()` this replaced did. A function
-    // operand is settled by this walk rather than by its own getter, so this
-    // assumes no subclass of `BoxedFunction` overrides `isValid`; none does
-    // today, and none is derived from it at all.
+    // This walk handles function operands directly. It assumes subclasses
+    // do not override `isValid`.
     const stack: { node: BoxedFunction; index: number }[] = [
       { node: this, index: 0 },
     ];
@@ -4565,38 +4514,6 @@ export class BoxedFunction
         scope: scopeForRebuild(x._localScope, this.engine, 'Function', fnOps),
       });
     };
-    // The nodes at `paths` (relative to the operands of `x`) take the
-    // replacements `outer`, every other part of `x` takes `inner`: the
-    // domains of the memberships of a set-builder read the enclosing scope
-    // (`setBuilderVariables()`, `binding-sites.ts`), so in
-    // `{x² | x ∈ 1..x}` with `x` replaced by `3`, only the upper bound
-    // becomes `3`. A node on a path is rebuilt in its own form, raw when the
-    // caller asks for a raw result.
-    const subsWithOuterPaths = (
-      x: Expression,
-      paths: readonly (readonly number[])[],
-      inner: Substitution,
-      outer: Substitution
-    ): Expression => {
-      if (paths.some((p) => p.length === 0)) return subsOperand(x, outer);
-      if (!isFunction(x)) return subsOperand(x, inner);
-      const xs = x.ops.map((o, j) => {
-        const below = paths.filter((p) => p[0] === j).map((p) => p.slice(1));
-        return below.length === 0
-          ? subsOperand(o, inner)
-          : subsWithOuterPaths(o, below, inner, outer);
-      });
-      if (xs.every((o, j) => o === x.ops[j])) return x;
-      // As `mapOwnIndexClause()` rebuilds a clause: a canonical node is not
-      // canonicalized again outside the scope of the `Set`.
-      if (!structuralForm && options!.canonical === false)
-        return this.engine.function(x.operator, xs, { form: 'raw' });
-      return x.isCanonical
-        ? this.engine._fn(x.operator, xs)
-        : this.engine.function(x.operator, xs, {
-            form: x.isStructural ? 'structural' : 'raw',
-          });
-    };
     // An `Assign` keeps each name that it writes (its target, or each leaf
     // of a destructuring target) unless the replacement is the name of a
     // variable (`assignTargetSubstitution()`): the
@@ -4617,19 +4534,14 @@ export class BoxedFunction
           )
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
-            const outer = binderView.outerPaths
-              .filter((p) => p[0] === i)
-              .map((p) => p.slice(1));
-            if (outer.length > 0)
-              return subsWithOuterPaths(x, outer, withoutNames(sub, here), sub);
-            const own = ownIndexClauseAt(this, i, binderView.binders);
-            if (own === undefined) return subsAt(x, withoutNames(sub, here));
+            const parts = outsidePartsAt(this, i, binderView.binders);
+            if (parts === undefined) return subsAt(x, withoutNames(sub, here));
             // The clause's index stays bound in the clause, except in the
             // operands of the clause that are outside the index's scope. The
             // clause is rebuilt raw when the caller asks for a raw result.
-            return mapOwnIndexClause(
+            return mapOperandParts(
               x,
-              own,
+              parts,
               undefined,
               new Set(here),
               (o, shadowed) => subsOperand(o, withoutNames(sub, shadowed)),
@@ -5406,13 +5318,7 @@ export class BoxedFunction
       throw new Error('Not canonical');
     // `||x|| = |x|` — idempotent, so an `Abs` head is already the answer.
     if (this.operator === 'Abs') return this;
-    // `|−x| = |x|`, NOT `−x`. This arm used to return `this`, so
-    // `ce.parse('-x').abs()` answered `-x` and evaluated to −3 at x = 3 — a
-    // wrong value from a public method. It reached `Measurement`, whose
-    // canonical form calls `.abs()` on the error term: `Measurement(5, -e)`
-    // kept `-e` as its error and serialized `5 ± -e`. A NUMERIC negative was
-    // unaffected (`Measurement(5, -3)` normalized to `3`) because the literal
-    // path never reaches here, which is why it survived.
+    // The sign of a symbolic operand can be unknown, so |−x| still needs |x|.
     if (this.operator === 'Negate') return this.op1.abs();
     if (this.isNonNegative) return this;
     if (this.isNonPositive) return this.neg();
@@ -10809,23 +10715,12 @@ export class BoxedFunction
   }
 
   /**
-   * True when an error that appears in an operand only by EVALUATING it —
-   * the node itself was valid at boxing time (`Sin(Length(5))`,
-   * `1 + f(x)` for a user function that fails) — bubbles as this node's
-   * value before the handler runs. `docs/ERROR-MODEL.md` §3 makes no
-   * distinction between an error present at boxing and one produced by
-   * evaluating a demanded operand (`Sin(err) → err`; `Sin(If(False, 5,
-   * err))` is the error "because the selection demanded the failing arm and
-   * the error is then the operand's value"), so the exclusions are the same
-   * as at every other absorption site: an observer (`inspectsErrors`) is
-   * entitled to see the error, a collection head keeps a failed cell in
-   * place, and a selecting operator holds its operands and decides for
-   * itself. An UNBOUND node has no handler to protect.
+   * Propagate an error from a demanded operand before running the handler,
+   * even when the error appears only during evaluation (`Sin(Length(5))`).
    *
-   * Until 2026-09-03 this case was excluded outright ("no error minted
-   * during this evaluation changes its propagation"), which left
-   * `Sin(Length(5))` as the invalid tree `sin(Error(…))` — an inert answer
-   * to a decided failure, which §1 forbids.
+   * Error observers inspect the error, collections keep it in its cell, and
+   * selectors decide which operands to demand. An unbound node has no handler.
+   * See `docs/ERROR-MODEL.md` §3.
    */
   private _absorbsEvaluatedOperandError(): boolean {
     const def = this._def ?? undefined;
@@ -16955,6 +16850,24 @@ function absentOutcome(ce: ComputeEngine, value: Expression): Expression {
   return ce._fn('If', [ce.False, value]).evaluate();
 }
 
+/** The lists found to hold no conditional cell. A loop that appends a row to a
+ * list makes a new list at each turn, with the same rows: each row is read
+ * once, not once for each turn. */
+const UNCONDITIONAL_LISTS = new WeakSet<Expression>();
+
+/** Whether a cell of the list `x`, at any depth of nested lists, is an `If` or
+ * a `Which`. */
+function holdsConditionalCell(x: Expression): boolean {
+  if (isFunction(x, 'If') || isFunction(x, 'Which')) return true;
+  if (!isFunction(x, 'List') || UNCONDITIONAL_LISTS.has(x)) return false;
+  // A list with a numeric store holds numbers only, and a read of its operands
+  // would box each one.
+  if (x._numericStore === undefined && x.ops.some(holdsConditionalCell))
+    return true;
+  UNCONDITIONAL_LISTS.add(x);
+  return false;
+}
+
 /**
  * The list `x` read as one selection between lists when its conditional cells
  * all have the same conditions, or `x` itself otherwise.
@@ -16985,7 +16898,12 @@ function regroupConditionalCells(
 ): Expression {
   // Data holds no conditional cell. The answer is kept with the list, and a loop
   // that appends to a list continues it (`_continueAnswersOf()`).
-  if (!isFunction(x, 'List') || x._isValueData()) return x;
+  if (
+    !isFunction(x, 'List') ||
+    x._isValueData() ||
+    !holdsConditionalCell(x)
+  )
+    return x;
   const memo: OutcomesMemo = { lists: new Map(), repeated: false };
   const outcomes = listOutcomes(ce, x, held, memo);
   if (outcomes === undefined || outcomes.conditions.length === 0) return x;
@@ -27856,14 +27774,19 @@ function needsNumericSourceValue(
 }
 
 /** The value of `source`, a collection operand that the lazy operator `expr`
- * holds, evaluated with `heldSourceOptions()`. */
+ * holds, evaluated with `heldSourceOptions()`.
+ *
+ * The value of a selection under a numeric request is a map that rounds its
+ * elements (`approximatedElements()`). `expr` reads the selection itself: its
+ * function needs the exact elements, and the evaluation of `expr` over the map
+ * would evaluate the selection, get a new map, and not end. */
 function heldSourceValue(
   expr: Expression,
   source: Expression,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   const request = heldSourceOptions(expr, source, options);
-  const value = source.evaluate(request);
+  const value = withoutRounding(source.evaluate(request));
   return needsNumericSourceValue(value, request, options)
     ? value.evaluate(operandOptions(options))
     : value;
@@ -27881,7 +27804,7 @@ async function heldSourceValueAsync(
   const request = ce.withEvaluationContext(options, () =>
     heldSourceOptions(expr, source, options)
   );
-  const value = await source.evaluateAsync(request);
+  const value = withoutRounding(await source.evaluateAsync(request));
   return ce.withEvaluationContext(options, () =>
     needsNumericSourceValue(value, request, options)
   )
@@ -32397,7 +32320,6 @@ function subsBinderView(expr: Expression):
       binders: DeclaredBinders | undefined;
       namesIn: (i: number) => readonly string[];
       readsFunctionBody: boolean;
-      outerPaths: readonly (readonly number[])[];
       outerAssigned: () => readonly string[];
     }
   | undefined {
@@ -32416,7 +32338,6 @@ function subsBinderView(expr: Expression):
           binders: undefined,
           namesIn: () => names,
           readsFunctionBody: false,
-          outerPaths: [],
           outerAssigned: () => [],
         };
   }
@@ -32435,8 +32356,7 @@ function subsBinderView(expr: Expression):
       ? declared
       : rawClauseOrdering(expr);
   const indexVars = new Set<string>(sites?.clauseLocal);
-  const builder = setBuilderVariables(expr);
-  const localVars = new Set<string>(builder?.names);
+  const localVars = new Set<string>();
   // The locals of a `Block` are the names that its statements declare, read
   // as the free-variable walk reads them: each leaf of a destructuring
   // target, and the target of a statement wrapped in `Typed`
@@ -32458,7 +32378,8 @@ function subsBinderView(expr: Expression):
   );
   // The integrand of an indefinite `Integrate` is read by its body too, as
   // the free-variable walk reads it.
-  const readsFunctionBody = indexVars.size > 0 || indefinite !== undefined;
+  const readsFunctionBody =
+    (indexVars.size > 0 && expr.operator !== 'Set') || indefinite !== undefined;
   const names = [...new Set([...indexVars, ...localVars, ...implicit])].filter(
     (n) =>
       notWildcard(n) &&
@@ -32477,14 +32398,9 @@ function subsBinderView(expr: Expression):
           localVars.has(n) ||
           (i === 0 && implicit.has(n)) ||
           (indexVars.has(n) &&
-            (sites === undefined ||
-              (binderBoundAt(sites, n, i) &&
-                flatBoundIndexAt(expr, i, sites) !== n)))
+            (sites === undefined || binderBoundAt(sites, n, i)))
       ),
     readsFunctionBody,
-    // The domains of the memberships of a set-builder read the enclosing
-    // scope, as the free-variable walk reads them (`setBuilderVariables()`).
-    outerPaths: builder?.domains ?? [],
     outerAssigned: () =>
       (outerAssigned ??= blockOuterAssignTargets(expr).filter((n) =>
         names.includes(n)
@@ -32547,19 +32463,19 @@ function capturedNames(
     return free;
   };
   // True when a free occurrence of `key` in operand `i` is in the scope of
-  // the bound name `name`. In the own clause of `name`, only the operands
-  // that are not outside the scope of the index count (`ownIndexClauseAt()`,
-  // `binding-sites.ts`): the index itself, and the condition of an
-  // `Element` clause.
+  // the bound name `name`. In the clause of `name` or a set-builder, only the
+  // parts that are in the scope of the index count (`outsidePartsAt()`).
   const occursInScope = (name: string, key: string, i: number): boolean => {
     const here = view.namesIn(i);
     if (!here.includes(name) || here.includes(key)) return false;
-    const own = ownIndexClauseAt(node, i, view.binders);
-    const op = ops[i];
-    if (own === undefined || !own.names.includes(name) || !isFunction(op))
-      return freeIn(i).has(key);
-    return op.ops.some(
-      (o, j) => !own.outside(j) && freeNamesForSubs(o, false).has(key)
+    const parts = outsidePartsAt(node, i, view.binders);
+    if (parts === undefined) return freeIn(i).has(key);
+    return someOperandPart(
+      ops[i],
+      parts,
+      undefined,
+      new Set([name]),
+      (o, s) => s?.has(name) === true && freeNamesForSubs(o, false).has(key)
     );
   };
   // The replacement of a name of `view.outerAssigned()` goes in a first

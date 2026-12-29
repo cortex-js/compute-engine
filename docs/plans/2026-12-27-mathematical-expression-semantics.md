@@ -160,7 +160,7 @@ lines, 47 added lines in 11 other files, and covers 12 operators: `D`,
 `polynomialDegree`.
 
 **The rule holds with no exception for an operator.** One definition was
-missing, see R4 below.
+missing, and is now R4 below. The counts in this section were taken before R4.
 
 **Application programs.** 50 of 51 programs give the same result, in the same
 time (1,181 s today, 1,179 s with the prototype, summed over the programs). The
@@ -206,12 +206,29 @@ can be deleted: nothing was deleted, and a function that these programs do not
 reach is not counted. `binding-sites.ts` stays, because `sum`, loops and function
 parameters use it.
 
+**Existing tests.** 330 test files with 14,337 tests ran on both versions, and
+the 130 files with a changed test ran again after R4. 2,080 tests fail in those
+130 files. 168 of them show the error of R4, 591 another type error (mostly a
+variable that has a value), 156 `NaN`, and 31 a changed snapshot. A sample was
+read, not every test. Two files stopped on the cost of a full evaluation (see
+below) and are not counted. Step 6 must check each changed test against the rule.
+
+**The LaTeX reading (R2)** was tested with 120 files. 203 tests fail only in that
+run, but some of them show R4, because the files outside the 130 had not run
+since R4. Many others only show the new form of the parsed expression.
+
 **What the prototype does not do yet**
 
 - The numeric operators (`nIntegrate`, `nLimit`, `nd`) still use the old
   handling. `function h(p) { nIntegrate(t => D(p, x), 0, 1) }` with `h(x*t)`
   gives `0.5` in both versions, because the `t` of the caller is taken for the
   parameter. They must follow the same rule.
+- `N()` of a nested integral with no closed form stays unevaluated when it is
+  written in LaTeX: `\int_0^1\int_0^{1-x}\sqrt{x+y^3}\,dy\,dx` is `0.3157`
+  today. The numerical integration must accept a function whose value is an
+  integral.
+- `D((a, b) => a^2*b)` differentiates by the first parameter without a message.
+  Recommended: an error, for the reason of R4.
 - The operand is evaluated in full, so its own cost is paid. `D(sum(xs), j)`
   with 20,000 exact fractions does not finish in the test, and neither does an
   integral of a polynomial of degree 65,536. `sum(xs)` alone has that cost today.
@@ -244,14 +261,12 @@ function, so a stored formula is a constant there. With `p := x^2`,
   under R1. This also removes the source of the `assume` regression described
   in the appendix. Not tested on the current source.
 
-- **R4. A function with a named variable: `D(f, x)` with `f = z => 5z^2`.**
-  Open. Today the result depends on how `f` was written: `10x` by its name, `0`
-  for the literal. The prototype applies the function, so `D(f, x)` is
-  `D(f(x), x)` = `10x` for every operator. That also makes `D(t => t*j, j)` equal
-  to `2j`, where a reader may expect `t`. The other choice is an error that says
-  to write `D(f)` or `D(f(x), x)`. Recommended: the error. It leaves two forms, a
-  formula with its variable and a function alone, and it removes the ambiguity
-  of `limit(f, a, 1)`, where `a` can be the variable or the point.
+- **R4. A function takes no variable. Approved by the user on 28 December 2026.**
+  An operator accepts two forms: a formula with its variable, `D(f(x), x)`, and a
+  function alone, `D(f)`. `D(f, x)` with a function `f` is an error that names
+  both forms, however `f` was defined. Today `D(f, x)` is `10x` for
+  `f = z => 5z^2` by its name and `0` for the literal. The rule also settles
+  `limit(f, a, 1)`: `a` is the point and `1` the direction.
 
 ## Contracts that would change
 
@@ -270,6 +285,10 @@ Only after approval:
   "Binders".
 - Epsil pages on evaluation, calculus and polynomials.
 
+The canonical MathJSON of an integral and a limit also changes. Today it is a
+`Function` with `Limits` that name the variable again. With R4 that is an error:
+the limits of a function have no name.
+
 ## Plan
 
 Each step can be reverted alone.
@@ -284,8 +303,10 @@ Each step can be reverted alone.
 | 6 | Apply the rule, one operator family at a time, with its documents | suites, applications, compiled values, timing within 3% | |
 | 7 | Remove the exceptions in the table, review the 32 issues | | |
 
-Steps 1 and 2 change nothing permanent and decide whether the rest is worth
-doing.
+**Result of steps 1 and 2:** both conditions of step 1 are met, except that the
+differences were classified by kind and sampled. For step 2, the unused code was
+measured and not deleted, and compiled code was compared on nine functions only.
+Recommended: continue with step 3, and include the numeric operators in it.
 
 ## Alternatives
 
