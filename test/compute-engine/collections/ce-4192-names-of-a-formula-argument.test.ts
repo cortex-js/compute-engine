@@ -214,11 +214,11 @@ describe('a function that the formula calls', () => {
 
   test('a recursive call in the argument keeps the chain rule', () => {
     const program = [
-      'function r(t) { t*r(t - 1) }',
-      'function g(c) { let f = z => { let w = z; w + c }; D(f(r(x)), x) }',
+      'function r(t, n) { if n < 1 { 1 } else { t*r(t, n - 1) } }',
+      'function g(c) { let f = z => { let w = z; w + c }; D(f(r(x, 2)), x) }',
       'g(x)',
     ].join('\n');
-    expect(run(program)).toBe('Apply(Derivative(r, 1), x) + 1');
+    expect(run(program)).toBe('2x + 1');
   });
 
   test.each([

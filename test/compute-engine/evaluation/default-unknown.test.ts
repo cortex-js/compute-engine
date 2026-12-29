@@ -113,10 +113,13 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
       // The expression is not a function, and its one name is `a`.
       [
         'D((t => a*t, t => a*t^2))',
-        'Derivative((a) => ((t) => a * t, (t) => a * t^2), 1)',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
       ],
       ['D((t => a*t, t => a*t^2), t)', '(a, 2a * t)'],
-      ['D([j => a*j])', 'Derivative((a) => [(j) => a * j], 1)'],
+      [
+        'D([j => a*j])',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
+      ],
       ['D(D(j => a*j))', '(j) => 0'],
       ['series(D(j => a*j))', '(j) => a'],
       ['D(a^2 * (t => a*t)(3))(2)', '36'],
@@ -142,7 +145,7 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
       // `q` is the parameter of `q => [j => q*j]`, and not the local.
       [
         'function g(p) { let q = p; D([j => q*j]) }\ng(3)',
-        'Derivative((q) => [(j) => j * q], 1)',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(q)`, and name `q`")',
       ],
       ['function g(p) { let q = p; D(D(j => q*j)) }\ng(3)', '(j) => 0'],
       ['[integrate(j => k*j) for k in 1..2]', '[(j) => 1/2 * j^2,(j) => j^2]'],

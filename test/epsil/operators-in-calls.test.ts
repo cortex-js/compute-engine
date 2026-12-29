@@ -58,7 +58,8 @@ describe('D runs the body of the function that it receives', () => {
 });
 
 describe('An error has the name of the parameter as it is written', () => {
-  const error = 'Error("unexpected-argument", "x")';
+  const error =
+    'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")';
   check([
     ['integrate(x => (y => x*y), 0, 1)', error],
     ['D(x => (y => x*y))', error],

@@ -329,13 +329,13 @@ function plan(
     spellings.push(spelling);
     variables.push(ce.symbol(spelling));
   }
-  // The text of an error has the name as it is written.
+  // A value with an error gives that error, which has the name as it is written.
   const orError =
     (result: Plan['result']): Plan['result'] =>
     (x) =>
-      isFunction(x, 'Error')
-        ? withWrittenName(x, spellings[0], names[0])
-        : result(x);
+      x.isValid
+        ? result(x)
+        : withWrittenName(x.errors[0] ?? x, spellings[0], names[0]);
   const call = ce.function('Apply', [f, ...variables]);
   // The limit evaluates its formula itself.
   if (head === 'Limit')
