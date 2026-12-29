@@ -842,6 +842,16 @@ variable of the integral is renamed when it has that name
 (`renamedApartFromLists()`, `library/calculus-formulas.ts`). With `const c = [x, 1]`,
 `Integrate(c*x, Limits(x, 0, 2))` gives `[2x, 2]`. `N()` does the same for a
 variable that holds a list, and for a name that holds a tuple.
+
+A call in the integrand of a definite integral hides the points where the body
+of the function is infinite. The integral is computed with the body in place of
+the call (`inlineCallsAtVariables()`, `boxed-expression/utils.ts`): with
+`g(t) = 1/t^2`, `Integrate(g(x), Limits(x, -1, 1))` is `+oo`. The check for a pole
+reads each name through its own binding (`withAssignedValues()`,
+`library/calculus-formulas.ts`). With `a = 1`, `g(t) = 1/(t - a)^2` and
+`f(a) = Integrate(g(x), Limits(x, 0, 5))`, `f(7)` is `+oo`: the `a` of `g` is not
+the parameter of `f`.
+
 A variable bound by the operation itself takes precedence. With
 `f(p) = D(2p, x)`, calling `f(x²)` with unassigned `x` gives `4x`.
 With `x = 5` the argument has already evaluated to 25 and the result is 0.
@@ -1168,11 +1178,28 @@ lambda parameters, comprehensions, and `HoldValues` all shield their variable
 by the rule below.
 
 A set-builder (`Set(i^2, Element(i, S))`, `Set(i^2, Condition(…))`) is not a
-binder of this kind: `setBuilderVariables()` (`binding-sites.ts`) finds its
-variables, which are names of the enclosing scope. When that scope reads the
-name as a constant that boxing replaces by its value (`i`, `e`), the node gets a
-scope that declares the variable (`constantNamedSetBuilder()`,
-`library/collections.ts`). The domain is read outside that scope.
+binder with these roles: `setBuilderVariables()` (`binding-sites.ts`) finds its
+variables, and `declaredBinders()` gives them as it gives the index of a `Sum`. The canonical node has a scope that declares them
+(`scopedSetBuilder()`, `library/collections.ts`), so a variable is renamed when a
+value would be captured: with `g(p) = Set(p * k, Element(k, Integers))`, `g(k)`
+is `Set(k * k_1, Element(k_1, Integers))`. The domain of a membership is read
+outside that scope. A `Condition` is held as written, so its names are found by
+their spelling. In the first operand of `Solve`, a set of an equation and a
+domain (`{x^2 = 4, x ∈ 1..5}`) is a set of equations and binds nothing.
+
+Some parts of an operand of a binder are outside the scope of its variables: the
+bounds of a clause (the last `k` of `Sum(k, Limits(k, 1, k))`) and the domain of a
+set-builder. `outsidePartsAt()` (`binding-sites.ts`) gives them. A walk that
+tracks the names that a binder shadows visits the operand with
+`mapOperandParts()` or `someOperandPart()`, and does not apply the rule itself:
+the free variables, `subs()`, `isSame()`, `simplify()`, the renames and the check
+of a read before a declaration do so. The walks that replace the parameters and
+the locals of a call by their values at its end use it through
+`rewriteOperandWithOwnScope()` (`binders.ts`), with the replacement of a `Rule`
+and a stage of a `Pipe`. The names that shadow a whole operand are
+in `shadowedInOperand()`. An evaluated set-builder that stays symbolic already
+holds the values that the variables of the running calls and blocks have at its
+evaluation (`setBuilderOverRunValues()`, `library/collections.ts`).
 
 The roles are consumed in a fixed order when an application of a binder is
 canonicalized (`canonicalizeBinder()`, `box.ts`). The roles are read on the

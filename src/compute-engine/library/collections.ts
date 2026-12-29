@@ -42,7 +42,10 @@ import {
   rebindToBindings,
   replacedProgramConstant,
 } from '../boxed-expression/binders.js';
-import { setBuilderVariables } from '../boxed-expression/binding-sites.js';
+import {
+  isWrittenParentheses,
+  setBuilderParts,
+} from '../boxed-expression/binding-sites.js';
 import { isReplacedByValue } from '../boxed-expression/constant-unknown.js';
 import {
   isLibraryOperator,
@@ -251,6 +254,7 @@ import {
   isApplicableDef,
   lookupApplicable,
   exactArgumentSources,
+  snapshotRunVariables,
   type ApplyOptions,
 } from '../function-utils.js';
 // Dynamic import for compile to avoid circular dependency
@@ -465,6 +469,7 @@ import {
   machineListOfCopies,
 } from '../boxed-expression/machine-broadcast.js';
 import {
+  hasLazyViewRecord,
   inLazyViewContext,
   lazyViewActivationOf,
 } from '../boxed-expression/lazy-view-context.js';
@@ -3866,190 +3871,48 @@ function longestListLength(t: Type): number | undefined {
 const FIXPOINT_STEPS = 3;
 
 /**
- * The state of the fold handlers of one engine (`Reduce`, `Fold`, `Scan`)
- * while the outermost of them is running: the fixpoint types that
- * `fixpointLiteral` settled on for the combiners of NESTED folds, keyed by
- * the fold's site (`foldSiteKey`), and the bookkeeping of the sites and of
- * the admission passes. One per engine (`foldRefinementState`), so a
- * canonical handler of a user-defined operator that boxes an expression on
- * ANOTHER engine while a pass runs does not see the pass.
+ * Share nested fold types across passes over the same callback. Each step of
+ * an outer Fold, Reduce or Scan canonicalizes the body again. Starting every
+ * inner fold from its seed on every pass multiplies the work at each level.
+ * Keep records only for the duration of the outermost fold on this engine.
  *
- * A fold nested in a combiner's body is canonicalized with that body: once
- * when the enclosing handler admits its callback, and once more in every
- * step of the enclosing accumulator's fixpoint (`canonicalFoldCombiner`).
- * Each of those canonicalizations refined the nested fold from scratch (its
- * own admission plus two fixpoint steps, so three canonicalizations of ITS
- * body), and the work multiplied by about three at every level of nesting:
- * boxing six nested folds whose accumulators are read by index took 2 s
- * (issue #462). Two measures make the enclosing fold's work grow with the
- * square of the depth instead:
+ * A site identifies a position in the sequence of handler calls. Check the
+ * raw node too. An error or an extra call can shift that sequence, and two
+ * folds with identical text can have different seeds or bindings. The raw
+ * callback body survives parameter annotation. Canonical operands may be
+ * rebuilt on each pass, and unrelated folds can share interned atoms.
  *
- * - While a handler ADMITS its callback (`canonicalCallbackOperand` on the
- *   raw literal, a pass whose only purpose is to find the accumulator's
- *   inferred type for the gate of `canonicalFoldCombiner`), the folds nested
- *   in that callback are held back (`heldBack`): each is admitted and not
- *   refined, so the pass is one canonicalization of the body, nested folds
- *   included. When that pass turns out to be the literal the handler keeps
- *   (a precise accumulator, a fixpoint that does not settle), the callback is
- *   admitted once more with the nested folds refined, which is the literal
- *   the handler returned before. A handler whose admission pass is the
- *   literal it will keep whatever the gate says holds nothing back: a
- *   callback that cannot be refined (an annotated accumulator, a named
- *   function), and a body that uses the accumulator only in arithmetic
- *   (`accumulatorUsedOnlyInArithmetic`), which the gate will call precise.
- *   So a chain of numeric folds costs what it did; a wrong prediction costs
- *   the passes it meant to save, never a type.
- * - In the fixpoint steps, a nested fold that settles records its fixpoint,
- *   and the next step canonicalizes it once, at the recorded type widened by
- *   its seed's (`canonicalFoldCombiner`), with no admission pass of its own.
- *   That one pass finds the records of the folds nested one level further
- *   down, which the previous step wrote, so the whole subtree below a
- *   recorded fold costs one pass per level.
+ * The initial pass checks whether the callback is accepted and infers the
+ * accumulator type. It can defer refinement of folds in the raw callback.
+ * Restrict deferral to those nodes because a user handler can also box an
+ * unrelated fold on the same engine. If we keep a callback whose nested
+ * folds were deferred, check it again with those folds refined.
  *
- * The record lives only as long as the outermost handler, so the type a fold
- * is given depends on the expression alone, never on an earlier boxing of
- * the same literal. A record is written in a fixpoint step and read in a
- * later step of the same enclosing fold, never in or from an admission pass,
- * whose enclosing accumulator has its inferred type, which is not comparable
- * with the seed-derived types of the steps. (One exception, for a rejection
- * only, is described below.) From one step to the next the
- * enclosing accumulator's type only widens, so the recorded type is at or
- * below the fixpoint the next step would reach from the seed, and ONE pass at
- * the recorded type (widened by the seed's) settles on that fixpoint when the
- * body is monotone in the enclosing accumulator; a record at which that pass
- * does not settle is dropped and the fold is refined from the seed. What a
- * hit gives is a type closed under the body that admits the seed, the same
- * one the iteration from the seed reaches when it settles. It can be MORE
- * precise than the type the fold got without the record in two cases: the
- * iteration from the seed under the wider enclosing type would have taken
- * more than `FIXPOINT_STEPS` steps (the fold then kept its admitted
- * literal), or the gate would have called the accumulator's new inferred
- * binding precise (the hit does not read the gate: the binding was imprecise
- * at the previous step for reasons the body alone decides). The gate itself
- * reads the accumulator's binding from the admission pass that held the
- * nested folds back, which is the binding of the pass that refines them
- * unless the accumulator's inferred type depends on the refined type of a
- * nested fold (a use that unifies the accumulator with one). None of these
- * cases has been observed; every nested shape probed gives the type it got
- * before.
+ * During refinement the enclosing accumulator type only widens. For a
+ * monotone body, a previous fixpoint gives a starting type for the next
+ * step after widening it to include the seed. Verify that one pass settles
+ * and leaves the seed type unchanged. Otherwise restart from the seed and
+ * discard descendant records, which may assume a wider accumulator.
  *
- * A fold that starts its iteration from the seed first removes the records
- * under its own site (`forgetRecordsUnder`): the folds nested in it may have
- * recorded fixpoints at an accumulator type above the one the iteration
- * starts from, in the pass that did not settle, in an admission pass that
- * refined them, or in an earlier invocation at this site.
- *
- * A nested fold whose fixpoint is REJECTED (`fixpointLiteral`: the settled
- * type is not admitted by the accumulator's binding, or the body's result is
- * a top type) keeps its admitted literal, as every fold whose fixpoint fails
- * does, and records the rejection with the type of its seed. The next step
- * of the enclosing fold, when the seed's type is the same or wider, then
- * admits it once, with its nested folds refined from scratch
- * (`forgetRecordsUnder` first, as for any admission pass), and does not run
- * its fixpoint. This assumes that the rejection repeats: the seed and the
- * enclosing bindings only widen from one step to the next, and with types
- * that are monotone in them, the settled type only widens and the uses that
- * narrow the binding are the same. The assumption is not checked. When it
- * fails (a type of the body is narrower under a wider binding), the fold
- * keeps its admitted literal where the iteration from the seed would have
- * settled: a less precise type, never an unsound one, since that literal is
- * what every failed fixpoint gives. No shape is known where the assumption
- * fails. It needs, for example, a comparison with an operand that may be an
- * absent collection to have a `missing` arm in its result type
- * (`boundCallType`, `boxed-expression/boxed-function.ts`). A record whose
- * seed type is not below the current one is dropped, and the fold is
- * refined as a new one.
- *
- * Without this record such a fold cost four passes in every step of every
- * enclosing fold (the admission, two fixpoint steps, the admission again
- * with its nested folds refined), and a chain of them multiplied the passes
- * at each level: a fold whose accumulator is joined (`Join(acc, …)`) in the
- * branch of an `If` whose condition may be undecided (a comparison with a
- * collection) settles on a type with a `missing` arm, which the binding that
- * `Join` narrows does not admit (issue #487).
- *
- * A rejection record that is still present after the LAST step of a fold
- * whose own fixpoint fails is also read by the admission pass that follows
- * (`admitted` in `refinedFoldCombiner`: the callback admitted again with its
- * nested folds refined, which is the literal the fold keeps). Such a record
- * was written in that step, or in an earlier one and read again in each
- * later step, under a binding that is at or below the binding of the last
- * step by the widening assumption above. The record is kept only when the
- * binding of the fold's accumulator at the end of the last step is a subtype of
- * its binding at the end of the admission pass that held the nested folds
- * back, and also of its binding at the end of the pass that reads the
- * records. When the second test fails (the accumulator's inferred type
- * depends on the refined type of a nested fold), that literal is dropped and
- * the callback is admitted again with no record of the steps. The nested
- * fold then meets a seed and an enclosing accumulator that are the same or
- * wider, as in a further step, and the assumption above applies. Both tests
- * read the binding at the END of each pass, while a nested fold reads it
- * when it is canonicalized, before the uses that come after it in the body
- * narrow it: this is not checked either. Every other record of the steps is
- * dropped for that pass, as before.
- *
- * A settled record is not kept, because a
- * fixpoint that it starts can settle on a type wider than the one that the
- * iteration from the seed reaches in the admission pass, even when the
- * bindings are ordered as above: the types of a body are not always monotone
- * in the enclosing accumulator. In
+ * A settled type need not be the least fixpoint for a nonmonotone body.
+ * Reuse can also find a fixpoint that a fresh iteration would miss within
+ * the step limit. Never carry a settled type into the final callback check.
+ * For example, in
  * `Fold((a, x) ↦ At(Fold((b, y) ↦ If(y > Count(a), Join(b, [y]),
- * Join(b, [a[y]])), [], 1..Count(a) + 1), 1), [], [4, 5])`, the binding of
- * `a` in the step is a subtype of its binding in the admission pass, and the
- * inner accumulator `b` is `list<unknown>` from the seed and `list` from the
- * record. So the monotonicity that the records between the steps assume can
- * fail too; no expression is known where a record between two steps gives a
- * type that differs from the iteration from the seed.
+ * Join(b, [a[y]])), [], 1..Count(a) + 1), 1), [], [4, 5])`,
+ * starting that check from the record gives `list` for `b`, while starting
+ * from the seed gives `list<unknown>`.
  *
- * In the expression of issue #487 (8 folds, 4 deep), the outer fold and the
- * fold nested in it are both rejected at their first step. Without this
- * exception, the admission pass of the outer fold refined the nested fold
- * again from its seed, so each fold one level further down was refined four
- * times instead of three, and boxing the expression computed 2,272 types for
- * the first time instead of 1,677.
+ * A rejection can be reused when the seed and enclosing bindings only
+ * widen. This assumes that the body still rejects the accumulator. A false
+ * prediction costs precision because we keep the accepted callback without
+ * refining it. Running out of steps alone does not count as rejection.
  *
- * The key is the fold's position in the enclosing passes (`foldSiteKey`), so
- * two folds that spell the same literal at different sites of one body never
- * share a record, whatever their seeds or their enclosing bindings. The
- * collection operand is canonicalized before the handler runs (the
- * contextual solve of the polymorphic signatures of `Fold`, `Reduce` and
- * `Scan`, `annotateCallbacksFromContextualSolve` in
- * `boxed-expression/box.ts`), so a fold in it takes an ordinal of the
- * enclosing pass, as a sibling that comes before the fold. A fold in the
- * seed operand is canonicalized by the handler before the passes over the
- * callback and takes the first ordinals of the handler's children; every
- * pass over the callback numbers the body's folds from the next one
- * (`beginFoldPass`), so a fold of the body never has an operand fold's site.
- * A record also names the raw node that identifies the fold
- * (`foldIdentity`), which must be the same object when the record is read.
- * That node is the BODY of the raw callback literal: the raw tree of a body
- * is canonicalized from the same objects in every pass, and the stamped copy
- * of the callback that the signature-driven annotation of callback slots
- * hands to the handler (`annotateFunctionLiteralParams`,
- * `function-utils.ts`) keeps the body object of the raw literal. The other
- * operands are not reliable: the contextual solve of a polymorphic signature
- * (`Fold`, `Reduce`, `Scan`) replaces the collection operand by its canonical
- * form, a new object in every pass, and an atom (a number, a symbol) or the
- * empty list can be one interned object shared by unrelated expressions. So the
- * identity is a function node with operands, the body when it is one, else
- * such an operand, else none (the fold is then neither recorded nor held
- * back). A pass whose handlers are not those of the previous pass (a
- * canonicalization cut short by an error, an operand canonicalized twice by
- * one handler) gives a miss, not a hit on another fold's record.
- *
- * The state is read by call depth, which assumes that every fold handler of
- * this engine invoked while one of its handlers runs is canonicalizing a
- * fold of that handler's operands. Canonicalization is synchronous, so a
- * handler of another top-level canonicalization cannot interleave. A fold of
- * this engine reached some other way during a pass (one in a definition
- * bound for the first time, say, or one that a user-defined operator's
- * canonical handler boxes and keeps) takes an ordinal of the pass, which can
- * only make a later lookup miss, and is not held back unless its identity
- * (`foldIdentity`) is a node of the callback being admitted, which an
- * expression boxed on the side does not share. The passes that refine (the
- * fixpoint steps, the admission that the handler keeps) run with nothing held
- * back, whatever an enclosing admission holds back, and what a nested fold
- * records during an admission pass is removed after that pass.
+ * After a failed refinement, `refinedFoldCombiner` can retain rejections
+ * for the final callback check only if the last step's binding is a subtype
+ * of both the initial and final bindings. These comparisons use the end of
+ * each pass. They cannot detect a use that narrows the binding after the
+ * nested fold runs.
  */
 type FoldRefinementState = {
   /** The fixpoints of the nested folds, by site key, each with the raw node
@@ -4197,65 +4060,29 @@ function rawNodes(e: Expression, into: Set<Expression>): Set<Expression> {
 }
 
 /**
- * The canonical combiner of a fold: the callback operand admitted
- * (`canonicalCallbackOperand`) with its BARE accumulator typed to the
- * fixpoint of the seed and the body's result (user decision 2026-09-29,
- * option A of the design question recorded for issue #369), or `undefined`
- * when the operand is not accepted.
+ * Check a fold callback and refine its accumulator type when possible.
+ * Return `undefined` if the callback is invalid.
  *
- * The accumulator receives the seed on the first step and the combiner's own
- * result on every later step, so its type is the least `T` with
- * `widen(seed, result of the body with acc: T) <: T`. The iteration
- * (`fixpointLiteral`) starts from the seed's type, re-canonicalizes the RAW
- * literal with the accumulator PRE-DECLARED at the current `T` as an INFERRED
- * type (`inferredParamTypes` of `canonicalFunctionLiteral`), widens `T` by
- * the body's result type, and stops when `T` no longer changes; it settles in
- * two steps for the usual list-building fold (`list<never>`, then
- * `list<integer | nan>`). An inferred type is not an annotation: nothing is
- * enforced at apply time, a use may still widen it, and the printed literal
- * is unchanged, which is what keeps this compatible with the Design D audit
- * that leaves the accumulator's SLOT `unknown` in the operator's signature (a
- * fold's accumulator may change type mid-fold; the fixpoint covers that).
+ * The accumulator receives the seed first and the body's result thereafter.
+ * Look for a type T that includes both the seed and the result of running
+ * the body with an accumulator of type T. For example, starting from `[]`,
+ * `Join(acc, [2 p[i]])` builds a list. Knowing that the result is a list
+ * lets Map and Filter preserve its order.
  *
- * The iteration runs only when the accumulator's inferred type says too
- * little (`accumulatorTypeIsImprecise`): a numeric fold (`(a, x) => a + x`,
- * inferred `number` from `Add`) is not re-canonicalized, so its cost is
- * unchanged. The gate reads the accumulator's BINDING (the canonical
- * parameter operand), not the literal's printed signature, which keeps a
- * scalar bare parameter as `unknown` whatever its binding infers. A fixpoint
- * that does not settle in `FIXPOINT_STEPS` steps, a body whose result type
- * is a top type, an annotated accumulator, a callback that is not a raw
- * `Function` literal (a named function, an already canonical literal) all
- * keep the literal as it was admitted.
+ * Only retry a raw function literal with an unannotated accumulator whose
+ * inferred binding is imprecise. Read the binding because the printed
+ * signature can still say `unknown` for a numeric accumulator. Inference
+ * imposes no new run-time check. Keep the accepted callback if refinement
+ * fails, reaches the step limit or the body assigns to the accumulator.
  *
- * Before this the fold `Fold((acc, i) => Join(acc, [2 p[i]]), [], 1..n)` was
- * typed `collection<any>`, so `Map(f, fold)` and `Filter(fold, …)`
- * materialized as a `Set` on the interpreter (a view over an abstract
- * collection follows the kind of the values its sources hold, and the fold
- * node held none) while the compiled result was an ordered array, and every
- * compiled consumer of the fold needed a run-time array check.
+ * The contextual type check canonicalizes the collection before the fold
+ * handler runs. The handler then canonicalizes the seed. Each pass over the
+ * callback starts numbering nested folds after those in the seed.
  *
- * `ops` is the handler's operand list: the callback `raw` as the handler
- * received it (the stamped raw literal on the box and parse routes), the raw
- * seed, and the collection in canonical form (the contextual solve
- * canonicalizes it before the handler runs). The refined literal goes through
- * the same admission (`arity`) as the original. The handler canonicalizes the
- * seed before it calls this, so the folds it holds have taken their ordinals
- * (`beginFoldPass`); the folds of the collection took theirs in the enclosing
- * pass.
- *
- * `seedType` is read after the admission, as before: a seed that is a
- * valueless symbol is typed by the body's uses of it (`At(v, 1)` types `v`
- * as an indexed collection of numbers), and read earlier it is `unknown`,
- * which keeps the accumulator at its inferred type. It is also read before,
- * for a fold whose fixpoint was recorded in the previous step of the
- * enclosing fold (`FoldRefinementState`): that fold is canonicalized once,
- * with the accumulator pre-declared at the recorded type widened by the
- * seed's, and the admission pass is skipped. The literal is kept when that
- * one pass settles and the seed's type is the same after it; otherwise the
- * record is dropped and the literal is admitted and refined as a new one.
- * While an enclosing handler admits its callback with the nested folds held
- * back (`heldBack`), the operand is only admitted.
+ * Read `seedType()` after checking the callback because the body can reveal
+ * the type of an unassigned seed, for example by indexing it. Reusing a
+ * record requires reading the seed earlier and checking it again afterwards.
+ * See `FoldRefinementState` for the rules on sharing nested results.
  */
 function canonicalFoldCombiner(
   engine: ComputeEngine,
@@ -4354,15 +4181,9 @@ function refinedFoldCombiner(
   // in an earlier invocation at this site, at a type that may be above
   // those, must not start them.
   forgetRecordsUnder(state);
-  // The admission pass. The nested folds are held back (admitted and not
-  // refined), and the pass counts as complete only when none was met, unless
-  // the pass is the literal the handler keeps whatever the gate says: the
-  // callback cannot be refined (no bare accumulator), or the body's uses of
-  // the accumulator say that the gate will call it precise
-  // (`accumulatorUsedOnlyInArithmetic`). The pass then refines the nested
-  // folds and costs what it did before the record existed. A wrong
-  // prediction costs the passes it meant to save, never a type: the gate
-  // decides on the pass's binding either way.
+  // Refine nested folds immediately if we expect to keep this pass. An
+  // arithmetic use usually gives the accumulator a precise numeric type.
+  // The inferred binding still decides whether to refine the outer fold.
   const predictedPrecise =
     accName !== undefined &&
     isFunction(raw) &&
@@ -5092,18 +4913,9 @@ function* iterateAtSteps(
   if (!isFunction(expr)) return undefined;
   const f = applicable(expr.op1);
   if (!f) return undefined;
-  // Element k is `f(k, element(k-1))`, with `element(0)` the initial
-  // value — the contract the head comment and the iterator state. The
-  // loop used to stop one step early, so `at(1)` handed back the INITIAL
-  // value and every `at`-served route (`Take`, indexing,
-  // materialization) was shifted one element against `each()`.
-  //
-  // On the synchronous route, the read starts from the element `index - 1`
-  // when the element memo of `expr` holds it (`elementMemoAt()`), which a
-  // read by position of a pure instance keeps: reading the positions 1 to
-  // `n` in order (`Take(Iterate(f, x0), n)`) then applies `f` `n` times,
-  // not about n²/2 times. The memo holds an element only while it is the
-  // value that the loop would compute.
+  // The seed is element 0. Index 1 applies f once, just as the iterator does.
+  // Reusing the previous element of a pure instance on synchronous reads
+  // keeps a scan of positions 1 through n linear.
   let start = 1;
   let acc = expr.op2 ?? expr.engine.Nothing;
   if (route === undefined && index >= 2) {
@@ -7877,20 +7689,29 @@ function isSetComprehensionShape(
   return mentionsParameter(ops[0], new Map([[variable.name, 0]]));
 }
 
+/** The conditions that `x` joins, without the parentheses around them:
+ * `a \land b \land c` is written as `And(a, And(b, c))`. */
+function conjunctionParts(x: Expression): readonly Expression[] {
+  const inner = withoutWrittenParentheses(x);
+  return isFunction(inner, 'And')
+    ? inner.ops.flatMap(conjunctionParts)
+    : [inner];
+}
+
 /**
- * The body, bound variable and domain of a set-builder, read WITHOUT
- * canonicalizing anything — the shape {@link parseSetComprehension} extracts,
- * minus the canonicalization it performs so that the extracted pieces can be
- * enumerated. A type read must not canonicalize, and the sub-expressions of a
- * canonical `Set` node are canonical already, so nothing is lost here.
+ * The parts of a set-builder, read WITHOUT canonicalizing anything: a type read
+ * must not canonicalize. `null` for the operands of a literal set. The shapes
+ * are listed at {@link parseSetComprehension}, which makes the parts canonical.
  *
  * `variable` or `domain` is `undefined` for a comprehension whose domain the
  * shape does not name (`{x | x > 0}`); the element type is then undecided.
+ * `conditions` are the parts of the filter.
  */
 function setComprehensionShape(ops: ReadonlyArray<Expression>): {
   body: Expression;
   variable: string | undefined;
   domain: Expression | undefined;
+  conditions: readonly Expression[];
 } | null {
   if (ops.length !== 2) return null;
   const [body, spec] = ops;
@@ -7898,63 +7719,71 @@ function setComprehensionShape(ops: ReadonlyArray<Expression>): {
   // Form A: ["Set", body, ["Element", v, domain, cond?]]
   if (isFunction(spec, 'Element') && spec.nops >= 2) {
     if (!isSymbol(spec.op1)) return null;
-    const v = spec.op1.symbol;
-    // The bound variable must occur in the body, else this is a literal set.
-    if (!body.has(v)) return null;
-    return { body, variable: v, domain: spec.op2 };
+    const variable = spec.op1.symbol;
+    // The bound variable must occur in the body, else this is a literal set
+    if (!body.has(variable)) return null;
+    const conditions =
+      spec.nops >= 3 && sym(spec.op3) !== 'Nothing' ? [spec.op3] : [];
+    return { body, variable, domain: spec.op2, conditions };
   }
 
-  if (isFunction(spec, 'Condition') && spec.nops >= 1) {
-    const pred = spec.op1;
+  if (!isFunction(spec, 'Condition') || spec.nops < 1) return null;
+  const pred = spec.op1;
 
-    // Form B: ["Set", ["Element", v, domain], ["Condition", pred]]
-    if (isFunction(body, 'Element') && body.nops === 2 && isSymbol(body.op1))
-      return {
-        body: body.op1,
-        variable: body.op1.symbol,
-        domain: body.op2,
-      };
+  // Form B: ["Set", ["Element", v, domain], ["Condition", pred]]
+  // e.g. `\{k \in S \mid pred\}`: the body is the bound variable itself
+  if (isFunction(body, 'Element') && body.nops === 2 && isSymbol(body.op1))
+    return {
+      body: body.op1,
+      variable: body.op1.symbol,
+      domain: body.op2,
+      conditions: [pred],
+    };
 
-    // Form C: ["Set", body, ["Condition", ["Element", v, domain]]]
-    if (isFunction(pred, 'Element') && pred.nops === 2 && isSymbol(pred.op1)) {
-      const v = pred.op1.symbol;
-      if (body.has(v)) return { body, variable: v, domain: pred.op2 };
-    }
-
-    // Form C': the predicate is a conjunction including exactly one
-    // membership over a variable of the body.
-    if (isFunction(pred, 'And')) {
-      const memberships = pred.ops.filter(
-        (x) =>
-          isFunction(x, 'Element') &&
-          x.nops === 2 &&
-          isSymbol(x.op1) &&
-          body.has(x.op1.symbol)
-      );
-      const membership = memberships.length === 1 ? memberships[0] : undefined;
-      if (
-        membership &&
-        isFunction(membership, 'Element') &&
-        isSymbol(membership.op1)
-      )
-        return {
-          body,
-          variable: membership.op1.symbol,
-          domain: membership.op2,
-        };
-    }
-
-    // An unrecognized `Condition` form is still a comprehension (a
-    // `Condition` is not a value), but over a domain this shape does not
-    // name.
+  // Form C: the predicate is a membership over a variable of the body, or a
+  // conjunction that includes one. The other memberships of the variable are
+  // filters. With memberships of two variables, the domain is unknown, and also
+  // when a filter `k ∈ 2..k` has the name of the variable in its domain: that
+  // `k` is not the variable, and the filter would read it as the variable.
+  // e.g. ["Set", body, ["Condition", ["And", ["Element", v, domain], cond]]]
+  const parts = conjunctionParts(pred);
+  const memberOf = (x: Expression): string | undefined =>
+    isFunction(x, 'Element') &&
+    x.nops === 2 &&
+    isSymbol(x.op1) &&
+    body.has(x.op1.symbol)
+      ? x.op1.symbol
+      : undefined;
+  const membership = parts.find((x) => memberOf(x) !== undefined);
+  const variable = membership && memberOf(membership);
+  if (
+    variable !== undefined &&
+    isFunction(membership) &&
+    parts.every(
+      (x) =>
+        x === membership ||
+        memberOf(x) === undefined ||
+        (memberOf(x) === variable &&
+          isFunction(x) &&
+          !x.op2.has(variable))
+    )
+  )
     return {
       body,
-      variable: isSymbol(body) ? body.symbol : undefined,
-      domain: undefined,
+      variable,
+      domain: membership.op2,
+      conditions: parts.filter((x) => x !== membership),
     };
-  }
 
-  return null;
+  // Unrecognized `Condition` form: still a comprehension (a `Condition` is
+  // not a value), but over an unknown domain — never enumerable, e.g.
+  // `{x | x > 0}`. This keeps it symbolic instead of a 2-element literal.
+  return {
+    body,
+    variable: isSymbol(body) ? body.symbol : undefined,
+    domain: undefined,
+    conditions: [pred],
+  };
 }
 
 /** The type with every INFINITY arm removed — `never` when the type is
@@ -15511,14 +15340,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // Literal elements are evaluated explicitly in the `evaluate` handler.
     lazy: true,
     operands: everyOperand(VALUE_ROLE),
-    evaluate: (ops, { engine: ce, numericApproximation, materialization }) => {
+    evaluate: (
+      ops,
+      { engine: ce, expression, numericApproximation, materialization }
+    ) => {
       const comp = parseSetComprehension(ops);
       if (comp !== null) {
         const limit = setCaptureLimit(comp);
         const elements = enumerateSetComprehension(
-          comp, { numericApproximation, materialization }, limit
+          comp,
+          { numericApproximation, materialization },
+          limit
         );
-        return setComprehensionValue(ce, elements, limit);
+        return elements === undefined
+          ? setBuilderOverRunValues(ce, ops, expression)
+          : setComprehensionValue(ce, elements, limit);
       }
       // Literal set: evaluate each element (matches the default, non-lazy
       // evaluation behavior this operator had before it was marked lazy).
@@ -15539,6 +15375,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       ops,
       {
         engine: ce,
+        expression,
         numericApproximation,
         materialization,
         signal,
@@ -15561,8 +15398,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const comp = parseSetComprehension(ops);
       if (comp !== null) {
         const limit = setCaptureLimit(comp);
-        const elements = await enumerateSetComprehensionAsync(comp, options, limit);
-        return setComprehensionValue(ce, elements, limit);
+        const elements = await enumerateSetComprehensionAsync(
+          comp,
+          options,
+          limit
+        );
+        return elements === undefined
+          ? // After an `await`, the variables are read on the stack of this
+            // evaluation.
+            runWithEvaluationEffects(
+              ce,
+              effects,
+              () => setBuilderOverRunValues(ce, ops, expression),
+              _contextStack,
+              _precisionWindow
+            )
+          : setComprehensionValue(ce, elements, limit);
       }
       // As on the sync route, each finite lazy element is listed.
       return evaluatedSetLiteralAsync(ce, ops, options);
@@ -17847,7 +17698,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ) {
           const limit = engine.iterationLimit;
           const f = overWrittenElements(
-            applicable(filtered.op2),
+            filtered.op2,
             writtenElements(xs, options)
           );
           try {
@@ -24627,10 +24478,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       canonicalFunctionSlot(engine, 'IndexWhere', ops, 1, PER_ELEMENT_SUPPLY),
     evaluate: ([xs, fn], options) => {
       const ce = options.engine;
-      const f = overWrittenElements(
-        applicable(fn),
-        writtenElements(xs, options)
-      );
+      const f = overWrittenElements(fn, writtenElements(xs, options));
       if (!f) return ce.Zero;
       // An element-valued predicate failure, or an undecided verdict, ends
       // the search (see `indexWhereTest`). Kept here rather than thrown:
@@ -24652,10 +24500,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // It walks the source with `each()` (`indexWhereAsyncWalk`), not with
     // the `indexWhere` collection handler, whose predicate is synchronous.
     evaluateAsync: ([xs, fn], options) => {
-      const f = overWrittenElements(
-        applicable(fn),
-        writtenElements(xs, options)
-      );
+      const f = overWrittenElements(fn, writtenElements(xs, options));
       if (!f) return Promise.resolve(options.engine.Zero);
       return runWalkAsync(
         indexWhereAsyncWalk(
@@ -29188,17 +29033,38 @@ function rangeOperandValues(expr: Expression): Expression[] {
  * expression. The `eq` handler of `Interval` reads the end points several
  * times: an end point with an effect (a random draw) must be evaluated once.
  */
-function evaluateIntervalEndpoints(expr: Expression): Expression {
+function evaluateIntervalEndpoints(
+  expr: Expression,
+  options?: Partial<EvaluateOptions>
+): Expression {
   if (!isFunction(expr, 'Interval')) return expr;
   const ce = expr.engine;
   return ce._fn(
     'Interval',
     expr.ops.map((op) =>
       isFunction(op, 'Open') || isFunction(op, 'Closed')
-        ? ce._fn(op.operator, [op.op1.evaluate()])
-        : op.evaluate()
+        ? ce._fn(op.operator, [op.op1.evaluate(options)])
+        : op.evaluate(options)
     )
   );
+}
+
+/** The async twin of `evaluateIntervalEndpoints()`: each end point is awaited
+ * with the options of the evaluation, which hold its context, so a variable of
+ * a running call has its value. */
+async function evaluateIntervalEndpointsAsync(
+  expr: Expression,
+  options: Partial<EvaluateOptions>
+): Promise<Expression> {
+  if (!isFunction(expr, 'Interval')) return expr;
+  const ends: Expression[] = [];
+  for (const op of expr.ops)
+    ends.push(
+      isFunction(op, 'Open') || isFunction(op, 'Closed')
+        ? expr.engine._fn(op.operator, [await op.op1.evaluateAsync(options)])
+        : await op.evaluateAsync(options)
+    );
+  return expr.engine._fn('Interval', ends);
 }
 
 /**
@@ -29725,7 +29591,7 @@ function canonicalSet(
     return engine._fn('SetFrom', [engine.function('Join', segments)]);
   }
 
-  const builder = constantNamedSetBuilder(engine, ops, ctx.scope);
+  const builder = scopedSetBuilder(engine, ops, ctx.scope);
   if (builder !== undefined) return builder;
 
   // Since the `Set` operator is `lazy`, the canonical handler receives raw
@@ -29766,18 +29632,18 @@ function spliceWrittenSequences(ops: ReadonlyArray<Expression>): Expression[] {
   );
 }
 
-/** `x`, not canonical, without the parentheses around a symbol, a membership
- * or a `Condition`, and around the variable of a membership. Any other
+/** `x`, not canonical, without the parentheses around a symbol, a membership,
+ * a conjunction or a `Condition`, and around the variable of a membership. Any other
  * expression is returned as it is. */
 function withoutWrittenParentheses(x: Expression): Expression {
   let inner = x;
-  while (isFunction(inner, 'Delimiter') && inner.nops > 0) {
-    // The canonical form keeps other delimiters, such as those of `[x]`.
-    const delimiters = inner.ops[1];
-    if (isString(delimiters) && !/^(\(.*\))?$/.test(delimiters.string)) break;
-    inner = inner.op1;
-  }
-  if (isSymbol(inner) || isFunction(inner, 'Condition')) return inner;
+  while (isWrittenParentheses(inner)) inner = inner.op1;
+  if (
+    isSymbol(inner) ||
+    isFunction(inner, 'Condition') ||
+    isFunction(inner, 'And')
+  )
+    return inner;
   if (!isFunction(inner, 'Element')) return x;
   const [variable, ...rest] = inner.ops;
   if (!isFunction(variable, 'Delimiter')) return inner;
@@ -29789,23 +29655,21 @@ function withoutWrittenParentheses(x: Expression): Expression {
 }
 
 /**
- * The canonical form of the set-builder with the operands `ops` when one of its
- * variables has a name that boxing replaces by the value of a constant
- * (`isReplacedByValue()`): the `i` of `{i^2 | i ∈ {1, 2, 3}}`. `undefined` for
- * any other set.
+ * The canonical form of the set-builder with the operands `ops`, or `undefined`
+ * for any other set.
  *
- * A set-builder has no scope: its variable is a name of the enclosing scope,
- * which the enumeration replaces by each value of the domain. The enclosing
- * scope reads `i` as the imaginary unit, so this set-builder gets a scope that
- * declares the variable. Its body and its condition are canonicalized there.
- * The domain of a membership is canonicalized in the enclosing scope, where it
- * is evaluated: the last `i` of `{i^2 | i ∈ {1, i}}` is the imaginary unit.
+ * A set-builder has a scope that declares its variables, as a `Sum` has for its
+ * index: a value that holds the name of the caller with the same spelling does
+ * not read the variable, which is renamed. The body is canonicalized in that
+ * scope. The domain of a membership is canonicalized in the enclosing scope,
+ * where it is evaluated: with an `i` that is the imaginary unit there, so is the
+ * last `i` of `{i^2 | i ∈ {1, i}}`.
  *
  * `scope` is the scope of the node when a canonical set-builder is rebuilt. It
  * is used again when it declares the variables, and a new one is made after the
  * variable was renamed.
  */
-function constantNamedSetBuilder(
+function scopedSetBuilder(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   scope: Scope | undefined
@@ -29826,12 +29690,8 @@ function constantNamedSetBuilder(
   )
     return undefined;
 
-  const builder = setBuilderVariables(
-    ce.function('Set', [body, spec], { form: 'raw' })
-  );
-  const names = builder?.names.filter(
-    (name) => scope?.bindings.has(name) || isReplacedByValue(ce, name)
-  );
+  const builder = setBuilderParts(body, spec);
+  const names = builder?.names;
   if (builder === undefined || names === undefined || names.length === 0)
     return undefined;
 
@@ -29843,6 +29703,7 @@ function constantNamedSetBuilder(
           parent: ce.context.lexicalScope,
           bindings: new Map(),
           noAutoDeclare: true,
+          binderNames: new Set(names),
         };
   const variables = new Map<string, Expression>();
   for (const name of names) {
@@ -29874,17 +29735,39 @@ function constantNamedSetBuilder(
       variables
     );
   };
-  // A `Condition` holds its operand as written, but here each part of its
-  // conjunction is made canonical, so that it reads the variable of this scope.
-  // The conjunction itself is kept, because the enumeration looks for the
-  // membership among its parts.
-  const bindHeld = (x: Expression, domains: number[][]): Expression =>
-    isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')
-      ? ce._fn(
-          x.operator,
-          x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)))
-        )
-      : bind(x, domains);
+  // A `Condition` holds its operand as written, except the domains of its
+  // memberships, which are read outside this scope. With a variable that has the
+  // name of a constant, each part of the conjunction is made canonical, so that
+  // it reads the variable. The conjunction itself is kept, because the
+  // enumeration looks for the membership among its parts.
+  const isConstantName = names.some((name) => isReplacedByValue(ce, name));
+  const bindHeld = (x: Expression, domains: number[][]): Expression => {
+    if (isFunction(x) && (x.operator === 'Condition' || x.operator === 'And')) {
+      const ops = x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i)));
+      // A `Condition` checks the number of its operands. A conjunction of
+      // operands as written is not canonical, or a walk that rebuilds it would
+      // bind them to the names around the set.
+      if (x.operator === 'Condition') return ce.function('Condition', ops);
+      return isConstantName
+        ? ce._fn('And', ops)
+        : ce.function('And', ops, { form: 'raw' });
+    }
+    if (isConstantName) return bind(x, domains);
+    if (!isFunction(x) || domains.length === 0) return x;
+    if (x.operator === 'Delimiter')
+      return ce.function(
+        'Delimiter',
+        x.ops.map((op, i) => bindHeld(op, domainsBelow(domains, i))),
+        { form: 'raw' }
+      );
+    return ce.function(
+      x.operator,
+      x.ops.map((op, i) =>
+        domainsBelow(domains, i).length > 0 ? op.canonical : op
+      ),
+      { form: 'raw' }
+    );
+  };
 
   const parts = [
     bind(body, domainsBelow(builder.domains, 0)),
@@ -29892,6 +29775,9 @@ function constantNamedSetBuilder(
       ? bindHeld(spec, domainsBelow(builder.domains, 1))
       : bind(spec, domainsBelow(builder.domains, 1)),
   ];
+  // With a body that no longer has the variable (`1^k` is `1`), the operands
+  // are those of a literal set, which binds nothing.
+  if (parseSetComprehension(parts) === null) return undefined;
   return ce._fn('Set', parts, { scope: own });
 }
 
@@ -29920,6 +29806,30 @@ function setCaptureLimit(comp: SetComprehension): number | undefined {
     (!comp.condition || isTransitivelyPure(comp.condition))
     ? undefined
     : comp.body.engine.maxCollectionSize;
+}
+
+/**
+ * The set-builder of operands `ops`, which stays symbolic, with the values that
+ * the variables of the running calls and blocks hold now, as the other values
+ * that an evaluation makes: with `p` 3 in a call, `Set(k, Condition(k > p))` is
+ * `Set(k, Condition(k > 3))`, also when the call assigns `p` later. The
+ * condition is held as written, so a read of the set after the call would find
+ * no variable `p`.
+ *
+ * `expression` is the node that is evaluated. A set that was evaluated before
+ * (`hasLazyViewRecord()`) stays as it is: its names are the ones of the
+ * evaluation that made it, such as the names of a caller. The result is a new
+ * node for this reason: the evaluation gives it a record.
+ */
+function setBuilderOverRunValues(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  expression: Expression | undefined
+): Expression | undefined {
+  if (expression !== undefined && hasLazyViewRecord(expression))
+    return undefined;
+  const set = ce._fn('Set', [...ops], { scope: expression?.localScope });
+  return snapshotRunVariables(ce, set, undefined, set);
 }
 
 function setComprehensionValue(
@@ -29961,98 +29871,23 @@ function setComprehensionValue(
 function parseSetComprehension(
   ops: ReadonlyArray<Expression>
 ): SetComprehension | null {
-  if (ops.length !== 2) return null;
-  const [body, spec] = ops;
+  const shape = setComprehensionShape(ops);
+  if (shape === null) return null;
+  const { body, variable, domain, conditions } = shape;
+  if (domain === undefined)
+    return { body, variable, domain, condition: conditions[0] };
 
   // The `Condition` operator holds its operands, so the domain/condition
   // extracted from inside it may be non-canonical (unbound). Canonicalize
   // the extracted pieces so they can be enumerated and evaluated.
   const canon = (x: Expression) => (x.isCanonical ? x : x.canonical);
-
-  // Form A: ["Set", body, ["Element", v, domain, cond?]]
-  if (isFunction(spec, 'Element') && spec.nops >= 2) {
-    if (!isSymbol(spec.op1)) return null;
-    const v = spec.op1.symbol;
-    // The bound variable must occur in the body, else this is a literal set
-    if (!body.has(v)) return null;
-    const cond =
-      spec.nops >= 3 && sym(spec.op3) !== 'Nothing' ? spec.op3 : undefined;
-    return { body, variable: v, domain: spec.op2, condition: cond };
-  }
-
-  if (isFunction(spec, 'Condition') && spec.nops >= 1) {
-    const pred = spec.op1;
-
-    // Form B: ["Set", ["Element", v, domain], ["Condition", pred]]
-    // e.g. `\{k \in S \mid pred\}`: the body is the bound variable itself
-    if (isFunction(body, 'Element') && body.nops === 2 && isSymbol(body.op1)) {
-      return {
-        body: body.op1,
-        variable: body.op1.symbol,
-        domain: canon(body.op2),
-        condition: canon(pred),
-      };
-    }
-
-    // Form C: ["Set", body, ["Condition", ["Element", v, domain]]]
-    // e.g. `\{2k \mid k \in S\}`
-    if (isFunction(pred, 'Element') && pred.nops === 2 && isSymbol(pred.op1)) {
-      const v = pred.op1.symbol;
-      if (body.has(v))
-        return {
-          body,
-          variable: v,
-          domain: canon(pred.op2),
-          condition: undefined,
-        };
-    }
-
-    // Form C': the predicate is a conjunction including exactly one
-    // membership over a variable of the body,
-    // e.g. ["Set", body, ["Condition", ["And", ["Element", v, domain], cond]]]
-    if (isFunction(pred, 'And')) {
-      const memberships = pred.ops.filter(
-        (x) =>
-          isFunction(x, 'Element') &&
-          x.nops === 2 &&
-          isSymbol(x.op1) &&
-          body.has(x.op1.symbol)
-      );
-      const membership = memberships.length === 1 ? memberships[0] : undefined;
-      if (
-        membership &&
-        isFunction(membership, 'Element') &&
-        isSymbol(membership.op1)
-      ) {
-        const rest = pred.ops.filter((x) => x !== membership).map(canon);
-        const ce = body.engine;
-        const cond =
-          rest.length === 0
-            ? undefined
-            : rest.length === 1
-              ? rest[0]
-              : ce._fn('And', rest);
-        return {
-          body,
-          variable: membership.op1.symbol,
-          domain: canon(membership.op2),
-          condition: cond,
-        };
-      }
-    }
-
-    // Unrecognized `Condition` form: still a comprehension (a `Condition` is
-    // not a value), but over an unknown domain — never enumerable, e.g.
-    // `{x | x > 0}`. This keeps it symbolic instead of a 2-element literal.
-    return {
-      body,
-      variable: isSymbol(body) ? body.symbol : undefined,
-      domain: undefined,
-      condition: pred,
-    };
-  }
-
-  return null;
+  const filters = conditions.map(canon);
+  return {
+    body,
+    variable,
+    domain: canon(domain),
+    condition: filters.length > 1 ? body.engine._fn('And', filters) : filters[0],
+  };
 }
 
 /**
@@ -30099,7 +29934,7 @@ function enumerateSetComprehension(
     // and is read as a collection.
     const read = evaluatedDomainValues(
       domain,
-      domain.evaluate(options),
+      evaluateIntervalEndpoints(domain.evaluate(options), options),
       extract
     );
     if (read !== undefined)
@@ -30383,7 +30218,10 @@ async function enumerateSetComprehensionAsync(
   else {
     values = evaluatedDomainValues(
       domain,
-      await domain.evaluateAsync(options),
+      await evaluateIntervalEndpointsAsync(
+        await domain.evaluateAsync(options),
+        options
+      ),
       extract
     )?.values;
   }
@@ -34676,7 +34514,7 @@ function* groupByWalk(
   written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (!isWalkableWhenCounted(xs)) return undefined;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return undefined;
 
   // No prototype: `constructor` and `__proto__` are ordinary keys.
@@ -34916,7 +34754,7 @@ function* partitionWalk(
   if (isSymbol(arg, 'Missing')) return ce.typeError('integer', arg.type, arg);
 
   // Partition(collection, predicate)
-  const fn = overWrittenElements(applicable(arg), written);
+  const fn = overWrittenElements(arg, written);
   if (!fn) return undefined;
 
   const trueGroup: Expression[] = [];
@@ -35008,7 +34846,7 @@ function* chunkByWalk(
     // The walk below could stop at its bound, and the walk of the view would
     // then call the callbacks of the source again.
     return undefined;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return undefined;
 
   // A run, or the error of an element whose key a function literal refused
@@ -35533,6 +35371,8 @@ function findReadType(expression: Expression | undefined): Type | undefined {
  * collection, where there is one: see `writtenElements()`. */
 type WrittenElements = ((index: number) => Expression | undefined) | undefined;
 
+const NO_WRITTEN_ELEMENT = (): undefined => undefined;
+
 /**
  * Under `.N()`, the written elements behind the approximated elements of `xs`,
  * the first operand of `expression`, a call with `count` evaluated operands.
@@ -35548,6 +35388,8 @@ type WrittenElements = ((index: number) => Expression | undefined) | undefined;
  * constants only (`hasOnlyExactNumbers()`) and its exact value is not much
  * larger than its approximation (`exactSizeWithin()`). Another computed list
  * keeps its floats.
+ *
+ * The result is `undefined` for an exact request only.
  */
 function writtenElements(
   xs: Expression,
@@ -35556,13 +35398,13 @@ function writtenElements(
 ): WrittenElements {
   if (numericApproximation !== true) return undefined;
   if (!xs.isIndexedCollection || xs.isFiniteCollection !== true)
-    return undefined;
+    return NO_WRITTEN_ELEMENT;
   const source = exactOperandSource(expression, count, 0);
-  if (source === undefined || source === xs) return undefined;
+  if (source === undefined || source === xs) return NO_WRITTEN_ELEMENT;
   const list = isSymbol(source) ? source.value : source;
-  if (list === undefined || list === xs) return undefined;
+  if (list === undefined || list === xs) return NO_WRITTEN_ELEMENT;
   // An integer is not rounded to another number (`mayBeRounded()`).
-  if (list.type.matches('collection<integer>')) return undefined;
+  if (list.type.matches('collection<integer>')) return NO_WRITTEN_ELEMENT;
   const sourceOf = (element: Expression | undefined) =>
     element === undefined || (isNumber(element) && element.isInteger)
       ? undefined
@@ -35570,7 +35412,7 @@ function writtenElements(
   if (isFunction(list, 'List')) {
     // The elements of a list of machine numbers are exact already.
     if (list._numericStore !== undefined || list.nops !== xs.count)
-      return undefined;
+      return NO_WRITTEN_ELEMENT;
     return (i) => sourceOf(list.ops[i]);
   }
   if (
@@ -35579,7 +35421,7 @@ function writtenElements(
     hasAsyncOnlyApplication(list, true) ||
     list.count !== xs.count
   )
-    return undefined;
+    return NO_WRITTEN_ELEMENT;
   let elements: Iterator<Expression> | undefined;
   // `overWrittenElements()` asks for the elements in order, each one once.
   return () => {
@@ -35589,19 +35431,30 @@ function writtenElements(
   };
 }
 
-/** The function `f` applied to the elements of a collection in order, one for
- * each call: each call gets the written element too (`writtenElements()`). */
+/** The function `fn` applied to the elements of a collection in order, one for
+ * each call. Under a numeric request, each call gets the written element too
+ * (`writtenElements()`). An element with no written element can be a float, which
+ * is not of the type that inference gave to the parameter of `fn` (`rational`
+ * for a source of fractions, `withApproximatedInferredParams()`). */
 function overWrittenElements(
-  f: ReturnType<typeof applicable>,
+  fn: Expression,
   written: WrittenElements
 ): ReturnType<typeof applicable> {
+  const f = applicable(fn);
   if (written === undefined) return f;
+  const approximatedFn = withApproximatedInferredParams(fn.engine, fn);
+  const approximated = approximatedFn === fn ? f : applicable(approximatedFn);
   let index = 0;
   return (args, options) => {
     const source = written(index++);
-    return source === undefined
-      ? f(args, options)
-      : f(args, { ...options, exactSources: [source] });
+    if (source !== undefined)
+      return f(args, { ...options, exactSources: [source] });
+    // A symbol or a string is not rounded, and the type can refuse it: `Nothing`
+    // in a list of numbers.
+    const isRounded = args.some((x) =>
+      isNumber(x) ? !x.isExact : isFunction(x)
+    );
+    return (isRounded ? approximated : f)(args, options);
   };
 }
 
@@ -35620,7 +35473,7 @@ function* findWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Find', xs);
   if (refused) return refused;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return absenceMarker(ce, xs, readType);
   // A source that cannot be enumerated has no first match to report AND no
   // grounds for the NOT-FOUND answer — stay inert (see
@@ -35666,7 +35519,7 @@ function* countIfWalk(
   route: CallbackRoute = undefined,
   written: WrittenElements = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return ce.Zero;
   // Stay inert on non-finite or unknown-length input: a count requires
   // totality (walking every element).
@@ -35723,7 +35576,7 @@ function* positionWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Position', xs);
   if (refused) return refused;
-  const f = overWrittenElements(applicable(fn), written);
+  const f = overWrittenElements(fn, written);
   if (!f) return ce.function('List', []);
   // Stay inert on non-finite or unknown-length input: reporting positions
   // requires totality (walking every element).

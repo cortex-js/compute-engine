@@ -1,41 +1,12 @@
 /**
- * Executable conformance suite for `docs/ERROR-MODEL.md`.
+ * Check when the engine reports an Error, returns NaN or Missing, or
+ * leaves an expression unevaluated. See `docs/ERROR-MODEL.md`.
  *
- * The error model describes four response channels — `Error` (an out-of-band
- * diagnostic for a violated language or operation contract), `NaN` (the
- * in-band numeric indeterminacy value and the absence marker inside numeric
- * domains), `Missing` (the position-preserving absent datum for non-numeric
- * domains), and inertness ("not yet", never "no") — plus the rules that say
- * which channel answers which kind of wrongness, when it fires, and how it
- * propagates. ERROR-MODEL.md §7 carries a hand-probed snapshot of that
- * behavior and asks for an executable suite so "conforms" becomes checkable
- * instead of asserted.
+ * Compare construction paths because lazy operators without a canonical
+ * handler can receive unbound operands through `ce.box` and `ce.parse`,
+ * but pre-boxed operands through `ce.function`.
  *
- * WHAT THIS SUITE IS. A regression gate that pins TODAY'S behavior of the
- * canonical error/absence kit, so a later change — the finite-by-default
- * numeric-lattice flip in particular (`docs/TYPE_SYSTEM_ROADMAP.md` §8) — can
- * MEASURE its blast radius instead of estimating it. It is not aspirational:
- * every expectation below passes against the tree as it stands.
- *
- * The block at the bottom held the documented §7 GAPS — rows where the model
- * asked for something the engine did not yet do. The 2026-08-27 rulings
- * settled every one of them that this suite covered, so those rows are now
- * ordinary conformance pins, grouped under the rule that decides each. A new
- * gap, if one is opened again, goes back into a clearly labelled block naming
- * the eventual behavior.
- *
- * THREE CONSTRUCTION ROUTES. Each probe family is built three ways —
- * `ce.box(json)`, `ce.parse(latex)`, and `ce.function(head, preBoxedOps)`.
- * The routes genuinely diverge for lazy operators: a lazy operator with no
- * `canonical` handler receives UNBOUND held operands on the box and parse
- * routes but pre-boxed ones through `ce.function`, so a suite that exercises
- * one route can miss a whole failure class. Route parity is therefore an
- * assertion here, not decoration.
- *
- * ENGINE HYGIENE. Each describe block builds its own `ComputeEngine`.
- * Evaluating a bare symbol in a boolean context retypes it for the engine's
- * lifetime, and assumptions persist, so a shared engine could let one block
- * change another block's answer.
+ * Use separate engines to isolate assumptions and inferred symbol types.
  */
 
 import { ComputeEngine } from '../../../src/compute-engine';
@@ -710,12 +681,8 @@ describe('ERROR-MODEL §5 — ~oo is a definite point with defined arithmetic, n
   });
 
   test('~oo, NaN and the directed infinities all sit outside `complex`', () => {
-    // The finite-by-default numeric flip (roadmap §8.2, ruling L1) replaced the
-    // 2026-08-21 placement this used to pin: the bare numeric names hold only
-    // finite values, so every non-finite value is outside `complex` and its
-    // subtree, and each has a name of its own. The channel taxonomy of
-    // ERROR-MODEL §1 rests on the separation, which is now sharper rather than
-    // weaker.
+    // The type `number` includes finite complex values, infinities and NaN.
+    // Only the finite values belong to `complex`.
     for (const value of [ce.ComplexInfinity, ce.NaN]) {
       expect(value.type.matches('number')).toBe(true);
       expect(value.type.matches('complex')).toBe(false);
@@ -723,8 +690,6 @@ describe('ERROR-MODEL §5 — ~oo is a definite point with defined arithmetic, n
     }
     expect(ce.ComplexInfinity.type.matches('infinity')).toBe(true);
     expect(ce.NaN.type.matches('nan')).toBe(true);
-    // The directed infinities are no longer ordinary values of `real`: they
-    // inhabit `infinity`, through the signed pair `signed_infinity`.
     expect(ce.PositiveInfinity.type.matches('real')).toBe(false);
     expect(ce.PositiveInfinity.type.matches('signed_infinity')).toBe(true);
     expect(ce.PositiveInfinity.type.matches('infinity')).toBe(true);
@@ -3764,34 +3729,11 @@ describe('Euclidean norms: an infinite leg dominates a NaN leg', () => {
   });
 });
 
-//
-// Phase F batch 11 — the arithmetic core
-//
-
 describe('the arithmetic core declares its domains', () => {
-  // Signature flips of 2026-09-02 (Phase F batch 11), decided by the
-  // precedent of the earlier batches:
-  //
-  // - `Divide` and `Negate` take the EXTENDED COMPLEX plane in every slot
-  //   (`complex | infinity`). Every point of that carrier has a value, or
-  //   is an indeterminate FORM whose value is `NaN` (`0/0`, `∞/∞`,
-  //   `~oo/~oo`, `~oo/∞`, `∞/~oo`) — the arrangement `Power` makes for
-  //   `0^0` — so neither head has an off-carrier point and neither flip
-  //   changes any answer. Both declarations are enforced by their
-  //   `canonical` handler's `checkNumericArgs` rather than by the boxing
-  //   signature validation, which a head with a `canonical` handler
-  //   bypasses (with the dispatch-time conformance re-test).
-  // - `Square` is NOT flipped: it canonicalizes to `Power(x, 2)`, so
-  //   `Power`'s own base carrier governs every exceptional point (the
-  //   `Exp` arrangement).
-  // - `Clamp`, `ElementMax` and `ElementMin` take the EXTENDED REAL line
-  //   (`real | signed_infinity`), because an extremum is defined by the
-  //   ORDER of the real line. That is the batch's one behavior change: a
-  //   non-real operand or `~oo` is an `incompatible-type` error at boxing
-  //   where it used to leave the application inert forever, and `NaN` now
-  //   propagates through the framework gate with the sharp `nan` type.
-  //
-  // Every value pin below holds on the box route and the parse route.
+  // Divide and Negate check their arguments in their canonical handlers.
+  // Square inherits the domain of Power. Clamp, ElementMax and ElementMin
+  // require an ordered domain, which includes signed infinities and
+  // excludes complex infinity.
 
   const isNaNv = (ce: ComputeEngine, v: Expression) => isNaNValue(ce, v);
 

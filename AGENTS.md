@@ -54,6 +54,30 @@ a formula argument right or wrong, and before you change a substitution.
 The cases, with examples and the functions that implement them, are in
 [docs/SCOPING-MODEL.md](docs/SCOPING-MODEL.md), "The arguments of a call".
 
+## An example with an unclear answer
+
+An unclear answer to an example means that a rule is unclear. Fix the rule, not
+the example. The answer to one corner case matters less than a result that is
+consistent and easy to predict.
+
+1. Find the general rule that should answer the example. Look for the rule of the
+   whole family (how arguments are evaluated), not of one operator.
+2. If the rule is unclear, reword it so that it answers the example and the others
+   like it. The new wording does not name the example and adds no exception.
+3. If it cannot be reworded without an exception, the rule is probably wrong. Look
+   for a simpler rule, also when some answers change, and propose it to the user
+   as the next section says.
+4. Make the code follow the rule, preferably by removing special cases. The
+   example becomes a test only when it shows the rule better than the existing
+   tests do.
+5. If the rule was clear and the code breaks it, it is an ordinary bug. Fix it
+   where the rule is applied. If the fix needs special handling for the example,
+   do not make it: record the limitation.
+
+Ask the user about a rule, never about the answer to one example. A recorded user
+decision about one example is not a rule: when it needs an exception to a general
+rule, treat it as step 3.
+
 ## Assumption review
 
 The cost of implementing a decision is new evidence about its merits. When a
@@ -155,10 +179,10 @@ change behavior need only their relevant checks.
   not queued in a handoff file or in a report. The Bug Review Board picks the
   work; an agent takes the next item from `node scripts/issues.mjs backlog`. An
   issue with a `crafted` witness is not in that list: fix one only when the fix
-  removes more source code than it adds, or when the board gives it a release. A
-  fix needs a user decision only when no option is clearly sound, or when the
-  fix changes a documented contract; the issue is then `needs-decision` and
-  states the options with an example.
+  removes more source code than it adds, or when the board gives it a release. An
+  issue is `needs-decision` only when a general rule must change ("An example
+  with an unclear answer", step 3): it states the current rule, the simpler rule
+  and an example of each.
 - Compiled code gives the interpreter's value within the caveats of
   `docs/COMPILATION-MODEL.md`, "Caveats of compiled code": the precision of the
   target, and `NaN`, `0`, `±Infinity`, `undefined`, a throw or a decline where
@@ -220,9 +244,8 @@ change behavior need only their relevant checks.
   removed, or a wrong value is fixed with a handler, only for a `corpus` or
   `plausible` witness. A `crafted` witness gets a decline or a
   known-limitations line, and is never a question for the user, in a report,
-  an entry or a review finding: each answer to such a question adds a handler
-  for a case that no real expression reaches. A question to the user names its
-  `corpus` or `plausible` witness, and an unanswered question means "decline".
+  an entry or a review finding. It can show that a rule is unclear: follow "An
+  example with an unclear answer".
   When the agent cannot tell `plausible` from `crafted`, it writes a
   known-limitations line marked `plausible?` with the one-or-two-line program;
   the user sweeps those lines.

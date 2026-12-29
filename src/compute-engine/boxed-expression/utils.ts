@@ -126,8 +126,8 @@ import {
 } from './ambient-chain.js';
 import {
   declaredBinders,
-  mapOwnIndexClause,
-  ownIndexClauseAt,
+  mapOperandParts,
+  outsidePartsAt,
   pointVariableNames,
   scopeForRebuild,
 } from './binding-sites.js';
@@ -2248,19 +2248,26 @@ export function freeSymbolNames(
 }
 
 /** Every name bound by a binder anywhere within `expr` (its own bound names
- * plus those of every descendant), used to keep lambda inlining capture-safe. */
+ * plus those of every descendant), used to keep lambda inlining capture-safe.
+ * `bindsNames` gives the names that a node binds from those of its scope, as the
+ * hook of `rewriteWithBinders()` does. */
 export function collectBinderNames(
   expr: Expression,
   acc: Set<string> = new Set(),
-  seen: Set<Expression> = new Set()
+  seen: Set<Expression> = new Set(),
+  bindsNames?: (
+    node: Expression,
+    names: readonly string[]
+  ) => readonly string[]
 ): Set<string> {
   // A node reached through several operands is walked once, and a numeric store
   // holds only numbers.
   if (!isFunction(expr) || seen.has(expr)) return acc;
   if (expr._numericStore !== undefined) return acc;
   seen.add(expr);
-  for (const n of boundVariableNames(expr)) acc.add(n);
-  for (const op of expr.ops) collectBinderNames(op, acc, seen);
+  const names = boundVariableNames(expr);
+  for (const n of bindsNames?.(expr, names) ?? names) acc.add(n);
+  for (const op of expr.ops) collectBinderNames(op, acc, seen, bindsNames);
   return acc;
 }
 
@@ -2492,6 +2499,31 @@ export function inlineLambdaApplications(
   return inlined[0] !== ops[0] && appliedLiteral(rebuilt) !== undefined
     ? inlineLambdaApplications(rebuilt, budget, enclosing)
     : rebuilt;
+}
+
+/**
+ * The integrand `expr` of a definite integral over `variables`, with each call
+ * of a user function at one of these variables replaced by the body of the
+ * function. The check for a pole reads the divisors of the integrand, and a call
+ * hides those of the body: with `g(t) = 1/t^2`, the integral of `g(x)` over
+ * `[-1, 1]` is the one of `1/x^2`, `+oo`. A call that cannot be written in place
+ * (a recursive function) is kept.
+ */
+export function inlineCallsAtVariables(
+  expr: Expression,
+  variables: readonly string[]
+): Expression {
+  const avoid = new Set(variables);
+  return inlineLambdaApplications(expr, {
+    n: MAX_LAMBDA_INLINE,
+    avoid,
+    only: (call) =>
+      isFunction(call) &&
+      (appliedLiteral(call) ?? userFunctionLiteral(call)) !== undefined &&
+      call.ops.some((arg) =>
+        [...freeSymbolNames(arg)].some((name) => avoid.has(name))
+      ),
+  });
 }
 
 /**
@@ -2956,9 +2988,9 @@ function mapOperandsUnderBinders(
     // The bounds of a `Limits` clause and the collection of an `Element`
     // clause are outside the scope of the clause's own index
     // (`ownIndexClause()`, `binding-sites.ts`).
-    const own = ownIndexClauseAt(expr, i, binders);
-    if (own !== undefined)
-      return mapOwnIndexClause(op, own, binderNames, bindersIn(i), (o, b) =>
+    const parts = outsidePartsAt(expr, i, binders);
+    if (parts !== undefined)
+      return mapOperandParts(op, parts, binderNames, bindersIn(i), (o, b) =>
         f(o, b ?? binderNames)
       );
     return f(op, bindersIn(i));

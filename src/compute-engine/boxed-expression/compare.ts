@@ -69,7 +69,9 @@ import {
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import {
   declaredBinders,
-  ownIndexClauseAt,
+  outsidePartsAt,
+  partsBelow,
+  type OutsideParts,
   type DeclaredBinders,
 } from './binding-sites.js';
 import { isTensorValue } from './tensor-view.js';
@@ -1177,28 +1179,43 @@ function compareOperands(
       i >= (bindersB?.scopeEnd ?? Infinity)
         ? boundB
         : withOuterNames(innerB, boundB, laterNames(bindersB, i));
-    const ownA = ownIndexClauseAt(a, i, bindersA);
-    const ownB = ownIndexClauseAt(b, i, bindersB);
-    if ((!ownA && !ownB) || !isFunction(x) || !isFunction(y))
-      return same(x, y, clauseA, clauseB, syntactic);
-    return (
-      x.operator === y.operator &&
-      x.nops === y.nops &&
-      (headsByName(syntactic) || sameCallHead(x, y, clauseA, clauseB)) &&
-      x.ops.every((op, j) =>
-        same(
-          op,
-          y.ops[j],
-          ownA?.outside(j)
-            ? withOuterNames(clauseA, boundA, ownA.names)
-            : clauseA,
-          ownB?.outside(j)
-            ? withOuterNames(clauseB, boundB, ownB.names)
-            : clauseB,
-          syntactic
-        )
+    const partsA = outsidePartsAt(a, i, bindersA);
+    const partsB = outsidePartsAt(b, i, bindersB);
+    const outsideA = withOuterNames(clauseA, boundA, partsA?.names ?? []);
+    const outsideB = withOuterNames(clauseB, boundB, partsB?.names ?? []);
+    const sameParts = (
+      x: Expression,
+      y: Expression,
+      pathsA: OutsideParts['paths'],
+      pathsB: OutsideParts['paths']
+    ): boolean => {
+      const isOutsideA = pathsA.some((path) => path.length === 0);
+      const isOutsideB = pathsB.some((path) => path.length === 0);
+      const isWhole = pathsA.length === 0 && pathsB.length === 0;
+      if (
+        isOutsideA ||
+        isOutsideB ||
+        isWhole ||
+        !isFunction(x) ||
+        !isFunction(y)
       )
-    );
+        return same(
+          x,
+          y,
+          isOutsideA ? outsideA : clauseA,
+          isOutsideB ? outsideB : clauseB,
+          syntactic
+        );
+      return (
+        x.operator === y.operator &&
+        x.nops === y.nops &&
+        (headsByName(syntactic) || sameCallHead(x, y, clauseA, clauseB)) &&
+        x.ops.every((op, j) =>
+          sameParts(op, y.ops[j], partsBelow(pathsA, j), partsBelow(pathsB, j))
+        )
+      );
+    };
+    return sameParts(x, y, partsA?.paths ?? [], partsB?.paths ?? []);
   });
 }
 

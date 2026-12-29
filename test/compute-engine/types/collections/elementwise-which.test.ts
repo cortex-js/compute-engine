@@ -7,14 +7,6 @@ const ce = new ComputeEngine();
 beforeEach(() => ce.pushScope());
 afterEach(() => ce.popScope());
 
-/**
- * Element-wise `Which`/`If` over list-valued conditions.
- *
- * Spec: `docs/BROADCAST-MODEL.md` (R1–R4 + R4′,
- * ratified 2026-07-27). Witness: Tycho item 102 — the Game-of-Life step
- * `S → {n=3: 1, n=2: S, 0}` over a 900-cell board.
- */
-
 function engine(): ComputeEngine {
   return new ComputeEngine();
 }
@@ -292,9 +284,7 @@ describe('R3 — length policy (strict, lifted regime)', () => {
   });
 
   test('an unbounded condition is refused: it is not a flat list', () => {
-    // Selection rule of 2026-11-02: a condition is a boolean or a flat list
-    // of booleans. A `Cycle` is an unbounded indexed collection, so the
-    // `Which` is a static error (it was a length mismatch at evaluation).
+    // Cycle produces booleans but has no finite length.
     const r = ce
       .box([
         'Which',
@@ -331,8 +321,6 @@ describe('R3 — length policy (strict, lifted regime)', () => {
 
   test('an unknown-length selected arm leaves the expression inert', () => {
     ce.declare('m', 'integer');
-    // The arm is a list of numbers: an arm of booleans is refused under a
-    // list condition (selection rule of 2026-11-02).
     const unknown = [
       'Map',
       ['Function', ['Multiply', 2, '_'], '_'],
@@ -376,18 +364,14 @@ describe('R4 — the no-match cell follows the type of its position', () => {
     expect(cells(r)).toEqual(['NaN', 'NaN', 'NaN']);
   });
 
-  // Selection rule of 2026-11-02: a position that no clause selects is `NaN`
-  // for a number cell and a point of `NaN` coordinates for a point cell. A
-  // string cell has no such value, so a string arm under a list condition is
-  // a static error. This reverses the decision of 2026-10-17, which gave
-  // `Missing` for a point or a string cell.
+  // A string has no marker for an unmatched position.
   test('a string arm under a list condition is a static error', () => {
     const e = ce.box(['Which', ['List', 'True', 'False'], { str: 'hot' }]);
     expect(e.isValid).toBe(false);
     expect(e.evaluate().toString()).toMatch(/incompatible-type/);
   });
 
-  test('a point arm masks to a NaN point; the scalar forms give Missing', () => {
+  test('a false point restriction gives a NaN point while scalar Which gives Missing', () => {
     const cond = ['Less', ['List', 1, 5], 3];
     const which = ce.box(['Which', cond, ['Tuple', 1, 2]]).evaluate();
     const when = ce.box(['If', cond, ['Tuple', 1, 2]]).evaluate();
@@ -399,8 +383,6 @@ describe('R4 — the no-match cell follows the type of its position', () => {
         .evaluate()
         .toString()
     ).toBe('"Missing"');
-    // A false restriction of a point is the point of `NaN` coordinates
-    // (user decision 2026-11-03); a `Which` with no match stays `Missing`.
     expect(
       ce
         .box(['If', ['Less', 5, 3], ['Tuple', 1, 2]])
@@ -419,8 +401,6 @@ describe('R4 — the no-match cell follows the type of its position', () => {
   });
 
   test('a number arm beside a point arm is a static error', () => {
-    // All the arms of a selection under a list condition have one element
-    // kind (selection rule of 2026-11-02).
     const e = ce.box([
       'Which',
       ['Less', ['List', 1, 5, 9], 3],
@@ -441,9 +421,8 @@ describe('R4 — the no-match cell follows the type of its position', () => {
 
 describe('R4′ — a Missing condition', () => {
   test('a written Missing cell in a list condition is a static error', () => {
-    // Selection rule of 2026-11-02: a condition is a boolean or a flat list
-    // of booleans, so a list condition whose type admits a `Missing` cell is
-    // refused. Before, the cell was an error cell at its position.
+    // A literal mask must contain only booleans. A scalar Missing
+    // condition is handled separately.
     for (const json of [
       ['Which', ['List', 'True', 'Missing', 'False'], 1, 'True', 0],
       ['If', ['List', 'Missing', 'True'], 1, 2],
@@ -456,11 +435,7 @@ describe('R4′ — a Missing condition', () => {
   });
 
   test('a lifted SCALAR Missing condition is False at every position', () => {
-    // A scalar condition lifts to every position (R1). An absent condition
-    // is `False` (user decision of 2026-11-02, two-valued comparisons), so
-    // its clause selects no position, and a position that no clause selects
-    // is `NaN` for a number. Before, the position was an absent-condition
-    // error cell.
+    // No clause selects the second position, so it holds NaN.
     const r = ce
       .box(['Which', ['List', 'True', 'False'], 1, 'Missing', 2])
       .evaluate();
@@ -544,12 +519,9 @@ describe('activation gate', () => {
     expect(r.operator).toBe('Which');
   });
 
-  test('a LATER collection-condition with a symbolic cell stays inert — DIFFERENT length', () => {
+  test('known condition lengths must agree even with a symbolic cell', () => {
     ce.declare('x', 'number');
-    // Selection rule of 2026-11-02: the two list conditions have lengths
-    // that their types give (2 and 3), so the selection is the static
-    // `incompatible-dimensions` error. Before, the cell `x = 4` kept the
-    // whole expression inert.
+    // The lengths are known even though x = 4 is undecided.
     const r = ce
       .box([
         'Which',
@@ -565,8 +537,6 @@ describe('activation gate', () => {
   });
 
   test('a PROVABLY INFINITE later condition is refused: it is not a flat list', () => {
-    // Selection rule of 2026-11-02: a `Cycle` is not a flat list of
-    // booleans, so the `Which` is a static error (it was a length mismatch).
     const r = ce
       .box([
         'Which',
@@ -622,16 +592,12 @@ describe('scalar behavior is unchanged', () => {
     expect(ce.box(['Which', 'False', 1, 'True', 2]).evaluate().re).toBe(2);
   });
 
-  test('scalar no-match is the Undefined symbol, not NaN', () => {
+  test('scalar Which returns Missing when no clause matches', () => {
     const r = ce.box(['Which', 'False', 1]).evaluate();
     expect(r.symbol).toBe('Missing');
   });
 
   test('scalar If without an else branch is the absent value of its arm', () => {
-    // An else-less `If` with a false condition answers the absent value of
-    // the domain of its arm: `NaN` for a number, the point of `NaN`
-    // coordinates for a point, `Missing` otherwise (decisions of 2026-11-02,
-    // `docs/plans/2026-11-02-restriction-binding.md`, and 2026-11-03).
     expect(ce.box(['If', 'False', 1]).evaluate().isNaN).toBe(true);
     expect(
       ce
@@ -643,8 +609,6 @@ describe('scalar behavior is unchanged', () => {
   });
 
   test('a scalar Missing condition is False', () => {
-    // User decision of 2026-11-02, two-valued comparisons. Before, it was
-    // the catchable absent-condition error.
     expect(ce.box(['If', 'Missing', 1, 2]).evaluate().toString()).toBe('2');
     expect(
       ce.box(['Which', 'Missing', 1, 'True', 2]).evaluate().toString()
@@ -652,10 +616,7 @@ describe('scalar behavior is unchanged', () => {
   });
 
   test('the scalar typo path is an error operand, not a throw', () => {
-    // `3` can never be a condition, and its type says so at boxing: the
-    // condition is an `incompatible-type` error operand (ruling 2026-09-02),
-    // never a host exception. An undecidable condition of unknown type keeps
-    // its inertness (ruling 2026-08-31).
+    // A free symbol can become a boolean. The literal 3 cannot.
     const boxed = ce.box(['If', 3, 1, 2]);
     expect(boxed.errors).toHaveLength(1);
     expect(boxed.evaluate().operator).toBe('Error');
@@ -703,7 +664,6 @@ describe('elementwise If', () => {
   });
 
   test('a Missing condition cell is a static error', () => {
-    // Selection rule of 2026-11-02 (it was an error cell at its position).
     const r = ce.box(['If', ['List', 'True', 'Missing'], 1, 0]).evaluate();
     expect(r.operator).toBe('Error');
     expect(r.toString()).toMatch(/incompatible-type/);
@@ -788,10 +748,7 @@ describe('type handler', () => {
   });
 
   test('string arms under a list condition are a static error', () => {
-    // Selection rule of 2026-11-02: a string cell has no `NaN`, so a string
-    // arm under a list condition is refused, with or without a default
-    // clause. Before, the types were `list<missing | string>` and
-    // `list<string^2>`.
+    // A default clause cannot make a string arm valid under a mask.
     for (const json of [
       ['Which', ['List', 'True', 'False'], { str: 'hot' }],
       [
@@ -827,8 +784,6 @@ describe('type handler', () => {
   });
 
   test('a condition with Missing cells is a static error', () => {
-    // Selection rule of 2026-11-02: `["True", "Missing"]` types
-    // `list<boolean | missing>`, which is not a flat list of booleans.
     const e = ce.box(['Which', ['List', 'True', 'Missing'], 1, 'True', 0]);
     expect(e.evaluate().operator).toBe('Error');
     expect(e.type.toString()).toBe('error');
@@ -985,13 +940,8 @@ describe('perf smoke', () => {
 });
 
 describe('the selection rule of 2026-11-02: what is a static error', () => {
-  // A condition is a boolean or a flat list of booleans; every arm is a
-  // scalar or a flat list of the length of the condition, and all arms have
-  // one element kind (numbers or points). Anything else is a static error:
-  // the expression is invalid, its type is `error`, its value is the error,
-  // and a compilation declines. These forms selected at every level of a
-  // nested mask, or put a row of an arm at a position, before
-  // (`docs/BROADCAST-MODEL.md`, the entries of 2026-07-27 and 2026-10-22).
+  // A mask selects one cell per position. Neither the condition nor
+  // an arm can supply a nested list there.
   const C = ['List', 'True', 'False', 'True'];
   const ROWS = ['List', ['List', 1], ['List', 2], ['List', 3]];
   const M = ['List', ['List', 1, 2], ['List', 3, 4]];
@@ -1016,10 +966,8 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
   });
 
   test('a boolean arm is accepted, as a relation is', () => {
-    // A relation under a list condition is a region of a plot
-    // (`1 > 0 where (x+2)^2 + y^2 <= (0..0.2..1.6)^2`); a position that is
-    // not selected is `False`: the region is not drawn there (user decision
-    // of 2026-11-02, two-valued comparisons; before, it was `Missing`).
+    // A masked relation describes a plot region. An unselected position
+    // must lie outside the region.
     expect(ce.box(['If', C, 'True', 'False']).evaluate().toString()).toBe(
       '[True,False,True]'
     );
@@ -1028,9 +976,6 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
     expect(e.evaluate().toString()).toBe('[True,False,True]');
   });
 
-  // `list<boolean | missing>` was in this list; a declared type cannot name
-  // `missing` since 2026-11-02 (`docs/ERROR-MODEL.md`, "`Missing` is a
-  // result only").
   test('a declared condition whose type cannot be a flat list', () => {
     for (const type of [
       'list',
@@ -1117,14 +1062,8 @@ describe('the result type of a selection over a broadcastable arm', () => {
     expect(ce.parse(latex).type.toString()).toBe(type);
   });
 
-  test('the type holds the value for a matrix, a vector and a scalar', () => {
+  test('the type inferred before assignment covers a scalar input', () => {
     const values: Array<[unknown, unknown, string]> = [
-      // A matrix value of `B` makes `B < 0` a matrix condition, which the
-      // selection rule of 2026-11-02 refuses (it gave `[[1,2],[3,4]]` and
-      // `[[1,0],[0,4]]`).
-      // A vector value of `B: broadcastable<number>` types `B < 0` as
-      // `tensor<boolean>`, which does not settle a flat list: refused too
-      // (it gave `[1,0]`).
       [['If', ['Less', 'B', 0], ['Negate', 'B'], 'B'], -3, '3'],
     ];
     for (const [expr, value, expected] of values) {
@@ -1141,9 +1080,8 @@ describe('the result type of a selection over a broadcastable arm', () => {
   });
 
   test('a mask of lower rank than the arm is a static error', () => {
-    // With `C := [-1, 1]` and `B := [[1, 2], [3, 4]]`, the arm `B` is a list
-    // whose elements are lists, which the selection rule of 2026-11-02
-    // refuses under a list condition. Before, the value was `[[1, 2], 0]`.
+    // A list mask selects one element per position. A matrix arm would
+    // put an entire row there.
     ce.declare('B', 'broadcastable<number>');
     ce.declare('C', 'broadcastable<number>');
     const expr = ['If', ['Less', 'C', 0], 'B', 0];
@@ -1191,8 +1129,7 @@ describe('the result type when the shape of a condition is not known', () => {
       )
     ).toEqual({
       type: 'list<integer | list<any>>',
-      // Selection rule of 2026-11-02: once `u` holds a matrix, the type of
-      // `u` is a matrix, and the condition is a static error.
+      // Once u holds a matrix, its type rules out a flat mask.
       value: expect.stringContaining('incompatible-type'),
       holds: false,
     });
@@ -1203,8 +1140,7 @@ describe('the result type when the shape of a condition is not known', () => {
         { M: ['List', ['List', 1, 2], ['List', 3, 4]], u: MASK }
       )
     ).toEqual({
-      // `M < 0` over a matrix is not a flat list (selection rule of
-      // 2026-11-02).
+      // The comparison with M produces a matrix of booleans.
       type: 'error',
       value: expect.stringContaining('incompatible-type'),
       holds: true,
@@ -1243,10 +1179,7 @@ describe('the result type when the shape of a condition is not known', () => {
     });
   });
 
-  test('the no-match cell reads the arms of the clauses before the first mask', () => {
-    // Selection rule of 2026-11-02: a string arm of a selection with a list
-    // condition is a static error, also in a clause before the first mask.
-    // Before, the no-match cell was `Missing` (`[1, "Missing"]`).
+  test('a string arm before the first mask is a static error', () => {
     expect(
       typedThenEvaluated(
         { x: 'real' },
@@ -1267,9 +1200,6 @@ describe('the result type when the shape of a condition is not known', () => {
   });
 
   test('a condition that is a scalar or a mask is typed for both outcomes', () => {
-    // The result type is the union of the scalar result and of the
-    // element-wise result. Before, it was the scalar result only, `integer`,
-    // which does not hold `[1, 0]`.
     const declarations = { c: 'boolean | list<boolean>' };
     const LIST = ['List', 'True', 'False'];
     expect(
@@ -1302,9 +1232,8 @@ describe('the result type when the shape of a condition is not known', () => {
 
   test('a union of masks of different ranks is a mask of unknown rank', () => {
     const declarations = { P: 'matrix<boolean^(2x2)> | list<boolean^3>' };
-    // Selection rule of 2026-11-02: the type admits a flat list of booleans,
-    // so it is not refused; a value that is a nested list (the matrix arm)
-    // is refused when the selection is evaluated.
+    // The union permits a flat mask. Only the actual value reveals
+    // whether the condition is a matrix.
     expect(
       typedThenEvaluated(declarations, ['If', 'P', 1, 0], { P: MASK })
     ).toEqual(
@@ -1355,9 +1284,6 @@ describe('a condition whose type cannot be read (CE-22)', () => {
   });
 
   test('a whole-collection comparison with an absent cell is False', () => {
-    // User decision of 2026-11-02, two-valued comparisons. Before, the
-    // comparison was undecided, the selection was `Missing`, and its type
-    // had a `missing` arm.
     ce.assign('L', ce.box(['List', 1, 2]));
     const cond = ['Equal', 'L', ['List', 1, 'Missing']];
     for (const [json, expected] of [
@@ -1373,12 +1299,9 @@ describe('a condition whose type cannot be read (CE-22)', () => {
   });
 
   test('a comparison with one collection operand adds no missing arm', () => {
-    // `At(s, 2)` can be absent, so `At(s, 2) = 0` is typed with a `missing`
-    // arm. That comparison is not a whole-collection comparison: when it is
-    // `Missing`, the `If` is the absent-condition error, not `Missing`.
     ce.declare('s', 'list<list<integer> | integer>');
-    // The element `At(s, 2)` can be a list, which makes the comparison a
-    // mask, so the result can be a list.
+    // A list at position 2 makes the comparison a mask. An absent
+    // element makes it false. Neither outcome adds a missing arm.
     const e = ce.box(['If', ['Equal', ['At', 's', 2], 0], 5, 0]);
     expect(e.type.toString()).toBe('integer | list<integer>');
     ce.assign('s', ce.box(['List', ['List', 1], 0]));
@@ -1390,9 +1313,8 @@ describe('a condition whose type cannot be read (CE-22)', () => {
 
 describe('the selection rule of 2026-11-02: values', () => {
   test('a false scalar condition selects a restricted list whole, for every reader', () => {
-    // Rule 4: a scalar condition selects its arm whole, so the value is the
-    // absent value of the whole list, `Missing`. `\sin` gave `[NaN, NaN,
-    // NaN]`: it mapped the cells of the held restriction.
+    // The scalar condition masks the entire list. Mapping over its
+    // elements first would give a list of NaNs.
     ce.declare('t', 'real');
     ce.assign('t', -1);
     for (const latex of [

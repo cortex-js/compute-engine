@@ -2707,33 +2707,14 @@ export function absentPredicateAnswer(operator: string): boolean | undefined {
 }
 
 /**
- * The value an operator with missing behavior `propagate` answers when
- * {@link hasAbsentScalarOperand} is true for its operands: `Missing`.
+ * When {@link hasAbsentScalarOperand} detects absence, an operator that
+ * propagates it returns `Missing` even for a numeric result. For example,
+ * `Sin(Missing)` is `Missing`. An out-of-range numeric list read gives NaN.
  *
- * `Missing` is a result only, and any operator other than a reader
- * (`IsMissing`, `Coalesce`, `AssertPresent`, a branch, a
- * position-preserving accessor) gives `Missing` for an absent operand:
- * `Missing + 2`, `Sin(Missing)` and `Sort(Missing)` are `Missing`. A
- * numeric operator does not turn the absent value into `NaN`: `NaN` is the
- * value of a read outside a list of numbers, not of an operator over an
- * absent value. When no application node is available the answer is
- * `Missing` too.
- *
- * A boolean predicate of the collection and set libraries
- * ({@link absentPredicateAnswer}) answers a boolean, not `Missing`: such a
- * predicate is two-valued, as a comparison is.
- *
- * A coordinate accessor (`PointX`, `PointY`, `PointZ`) whose application
- * is typed as a number answers `NaN`: a coordinate is a number, and a
- * coordinate of an absent point is `NaN`, as `First` and `At` give for a
- * read with no element. So `PointX(Missing)` and `PointX(If(c, (1, 2)))`
- * after `c := False` are `NaN`, the value that the held form `If(c, 1)`
- * gives there. The coordinates of an absent LIST of points (an application
- * typed as a list) are `Missing`, as the held form `If(c, [1, 3])` gives.
- *
- * Source: `docs/ERROR-MODEL.md`, "`Missing` is a result only — user
- * decision of 2026-11-02", which replaces the reading of 2026-07-24 and
- * 2026-09-25 that a numeric operator over `Missing` is `NaN`.
+ * Collection and set predicates in {@link absentPredicateAnswer} return
+ * a boolean.
+ * A coordinate read from an absent point gives NaN if the result is a
+ * number. A missing list of coordinates stays `Missing`.
  */
 export function absentScalarMarker(
   ce: ComputeEngine,
@@ -4735,56 +4716,27 @@ function isPointListType(t: Type): boolean {
 }
 
 /**
- * PHASE 2 of `docs/INFERENCE_ROADMAP.md` (2026-08-18): distribute a
- * collection parameter's ELEMENT type onto the symbol elements of a
- * List/Tuple LITERAL operand, so `f([a, b])` against `(list<number>) -> …`
- * infers `a: number` and `b: number` — the same write `f(a)` would make,
- * which previously died at the literal's boundary. Conservative: only
- * literal List/Tuple operands, only SYMBOL elements, and only a usable
- * element type (`unknown`/`any` distribute nothing).
+ * Use the parameter's element type to infer unassigned symbols in list
+ * and tuple literals. For example, a matrix parameter makes the entries of
+ * `[[x, y], [z, w]]` numeric. A literal alone imposes no such constraint.
  *
- * An element that is itself a List/Tuple literal receives the element type
- * in the same way: a row of a `matrix` parameter must be a vector, so
- * `PseudoInverse([[x, y], [z, w]])` infers `x`, `y`, `z` and `w` as
- * numbers. Another application keeps its own inference. A literal list does
- * not infer its free symbols by itself (`narrowFreeSymbolCells()`,
- * `canonical-utils.ts`): only a parameter that requires a type of its
- * elements does.
- *
- * A union parameter (`collection<nothing | number> | number` at `Median`)
- * distributes the element type of its one arm that admits a list literal,
- * and nothing when several arms admit one. A tensor parameter of unknown rank
- * (`tensor`, `tensor<integer>`) distributes nothing: its element type
- * `T | tensor<T>` admits a list, so a cell of that type would remove the
- * shape of the literal. A tuple literal at `broadcastable<T>` is one `T`,
- * because a call does not map over a tuple. A valueless symbol cell gets the
- * element type without its `nothing` member, and a symbol cell that holds a
- * value gets no type (`symbolCellType()`).
+ * Recurse only into literals. Other calls infer their own arguments.
+ * Skip unconstrained elements and tensors of unknown rank, whose elements
+ * could themselves be lists. `symbolCellType` excludes `nothing` and leaves
+ * symbols that already hold values alone.
  */
 function distributeLiteralElementInference(op: Expression, param: Type): void {
   if (!isFunction(op, 'List') && !isFunction(op, 'Tuple')) return;
   if (typeof param === 'string') return;
   const resolved = resolveTypeAlias(param);
   if (typeof resolved === 'object' && resolved.kind === 'union') {
-    // A union parameter (`collection<number> | distribution | number` at
-    // `Mean`) has no element type of its own. When exactly one arm admits
-    // a list of any contents, the call is admitted through that arm, and
-    // that arm gives the element type: `Mean([p, q])` infers `p` and `q` as
-    // numbers. The test does not read the type of the literal, which reads a
-    // free symbol as a number cell: `p` and `q` can be lists, and then
-    // `[p, q]` is a matrix, not a vector. So `matrix | vector`
-    // (`MatrixMultiply`) has two arms that admit a list, and it distributes
-    // nothing. A tuple literal is tested against `tuple` in the same way,
-    // but a tuple of symbols without a type is not admitted by its type, so
-    // this pass does not run on it (see the tuple branch below), and
-    // `Mean((w1, w2))` leaves `w1` unknown.
+    // Infer only when one arm accepts the literal. Its current type can
+    // mislead us because a free symbol looks numeric even if it will hold
+    // a list. For example, [p, q] could be a vector or a matrix.
     //
-    // An arm of points (`collection<tuple>` at `Mean`) is skipped when no
-    // element of the literal is a point (a `Tuple` literal or an element
-    // typed as a tuple): a free symbol is read as a number, as `Add` reads
-    // it, so `Mean([p, q])` infers `p` and `q` as numbers. In
-    // `Mean([(a, b), (c, d)])` two arms admit the literal, and nothing is
-    // distributed.
+    // Consider point lists only when an element looks like a point.
+    // This lets Mean([p, q]) infer numbers while leaving the choice open
+    // for Mean([(a, b), (c, d)]).
     const literal = op.operator === 'Tuple' ? 'tuple' : 'list';
     const showsPoint = op.ops.some(
       (el) => isFunction(el, 'Tuple') || el.type.matches('tuple')
@@ -5003,74 +4955,28 @@ function strictTrialRefusesUnheldError(
 }
 
 /**
- * R1 overlap admission (§4.4 of
- * `docs/plans/2026-08-22-type-handlers-on-types.md`) — the verdict for
- * "every other parameter" once the specialized admissions (arrow slots,
- * value components, deferred collections, placeholder signatures) have
- * declined:
+ * Decide whether a call can wait for a run-time argument check.
+ * A concrete value decides directly. For example, a symbol declared
+ * `number` can hold the integer 2. For a symbolic argument, require
+ * overlap with the parameter type and let `runtimeConformanceError`
+ * check the eventual value. Callers mark the position in `deferredIdx`
+ * to avoid narrowing a symbol on provisional evidence.
  *
- * - a CONCRETE argument decides exactly: a held value satisfying the
- *   parameter admits the operand even though its declared type does not
- *   (`n: number` holding `2` at an `integer` slot), and a wrong one keeps
- *   the boxing-time refusal (`FactorInteger("abc")` is still an error at
- *   boxing);
- * - a SYMBOLIC argument admits iff its type OVERLAPS the parameter — the
- *   two share an inhabitant (`number` at a `complex` slot, they share
- *   `complex`) — deferring the decision to the runtime
- *   conformance check at dispatch (`runtimeConformanceError`); `string` at
- *   `integer` shares nothing and still refuses at boxing.
+ * Respect specialized checks for callbacks and collections. For example,
+ * `list<string>` and `list<number>` both admit the empty list, but no
+ * nonempty list satisfies both.
  *
- * Admission is provisional either way — callers record the position in
- * `deferredIdx` so the final `_infer(param)` narrowing does not write on a
- * guess.
- *
- * Two scoping rules, both load-bearing:
- *
- * - The admission applies only at parameters the runtime conformance check
- *   polices (`runtimeCheckExemptParam` is the shared classifier): the
- *   specialized admissions that already declined are the AUTHORITY for
- *   their kinds — re-admitting after `overlapsForDeferredValidation`
- *   refuted a collection would undo D6.2: `typesOverlap` reads
- *   `list<list<string>> ∧ matrix` as inhabited (the empty list is a value
- *   of both), so without this rule `Determinant(lls)` with
- *   `lls: list<list<string>>` is admitted at boxing (measured 2026-10-25,
- *   `broadcast-shape-lift.test.ts`). `typesOverlap(list<number>, matrix)`
- *   is `false` (measured 2026-10-24), so a plain rank mismatch does not
- *   need the rule. Without the rule, the type of a self-referential alias
- *   at a collection parameter also overflows the stack
- *   (`tuple-shape-gates.test.ts`, measured 2026-10-25). Re-admitting after
- *   `arrowSlotAdmission` refused
- *   would undo Design E, and a nested `any` operand (`tuple<any>`) must stay
- *   refused at a tuple parameter (D8 waives a TOP-LEVEL `any` only; a
- *   nested `unknown` is deferred by `overlapsForDeferredValidation` itself
- *   since 2026-09-30 — `admission-gate-parity` pins both routes).
- * - Never inside a FIRST-PASS overload-resolution trial: arm viability
- *   keeps the strict reading, or a narrower arm becomes spuriously viable
- *   and captures the call — `p: ((integer) -> integer) & ((number) ->
- *   number)` applied to a declared `number` must keep selecting the number
- *   arm and type `number` (`overload-trials.test.ts`). When NO arm is
- *   strictly viable, resolution re-runs with the admission active
- *   (`overlapTrial`), and the selected arm's real validation admits — see
- *   the second-pass block in `validateArguments`.
+ * Overload resolution tries strict matches first. Otherwise an integer
+ * overload could capture a call with a declared number even when a
+ * number overload fits. Only retry with overlap if no strict match exists.
  */
-
 function overlapAdmission(op: Expression, param: Type): boolean {
-  // A callable-plus-numeric union parameter is exempt from the classifier
-  // only on account of its callable arm, which is no authority over a
-  // non-callable operand — see `unionOfCallableAndNumericArms`. An operand
-  // that could be callable does not reach this admission: `arrowSlotAdmission`
-  // runs first at such a parameter and returns its own verdict — `admit` or a
-  // minted error — for every operand it cannot prove non-callable.
+  // A callable-or-numeric parameter reaches this check only for a
+  // non-callable operand. The callback check handles the other cases.
   //
-  // A parameter with an `unknown` arm is exempt from the classifier only
-  // because it admits every value. An operand typed `error` that does not
-  // hold an error value (a symbol declared `error` with no value, see
-  // `isErrorTypedWithoutErrorValue()`) is not a subtype of `unknown`, but
-  // its type overlaps every type, so such a parameter admits it, as a
-  // `number` parameter does. Before, a library operator `(unknown) ->
-  // unknown` and a function-literal parameter `a: unknown` refused it, while
-  // a function name declared `(unknown) -> unknown` and a parameter `T`
-  // with `T: unknown` admitted it.
+  // An `unknown` arm accepts a symbol typed `error` that holds no error
+  // value. Its type overlaps every type even though the subtype check
+  // alone would reject it.
   if (
     isErrorTypedWithoutErrorValue(op) &&
     paramArms(param).some((a) => a === 'unknown')
@@ -5083,14 +4989,9 @@ function overlapAdmission(op: Expression, param: Type): boolean {
   // A dictionary is judged by its entries: the type `record{a: real}` of
   // `{a: 1.5}` overlaps `record{a: integer} | string`.
   if (isDictionary(op) && admissionOf(op, param) === 'refute') return false;
-  // A symbol that holds a point is judged by that point, as the point
-  // literal is (`pointComponentRefuted`): `concreteValueOf()` follows a
-  // symbol to a held number, not to a held tuple, so without this test the
-  // overlap of the types alone admits `r` holding `(1.5, 2)` at
-  // `tuple<integer, integer> | string`, while the literal `(1.5, 2)` is
-  // refused there, and `r` is refused at `tuple<integer, integer>` (a
-  // parameter exempt from this admission, which the overlap deferral
-  // decides). The call then failed only when it was evaluated.
+  // Check a point held by a symbol just like a literal. `concreteValueOf`
+  // does not follow symbols to tuples, and type overlap alone would accept
+  // (1.5, 2) where both coordinates must be integers.
   if (pointComponentRefuted(op, param)) return false;
   const opType = op.type.type;
   if (

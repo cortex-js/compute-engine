@@ -1511,6 +1511,18 @@ semantics:
   `Union`…) use `isSameValue()` (`boxed-expression/same-value.ts`), and `Same`
   uses `sameValue()` (`boxed-expression/compare.ts`): both read two such numbers
   as two values.
+- **A search does not wait for a variable to get a value** (user decision
+  2026-12-28). In `IndexOf`, `Count`, `Contains`, `Unique` and `Tally`, a variable
+  with no value is a different expression from every other one, so the answer is
+  final. With `c` that has no value, `IndexOf([c, 7], 3)` is `0`, and that result
+  stays `0` after `c = 3`. The purpose is that a search over symbols answers:
+  `IndexOf([a, b], b)` is `2`, although `a` can get the value of `b`. A program
+  that needs the answer for the value of `c` assigns `c` before the search.
+  Two cases wait. `Element` and `NotElement` ask a mathematical question, so
+  `Element(3, [c, 7])` stays unevaluated (`searchMayStillMatch()`,
+  `collection-utils.ts`). A value searched for that holds an `If` or a `Which`
+  whose condition is not decided keeps the search unevaluated
+  (`holdsConditionalValue()`).
 
 - **`.is(v, tolerance?)`** — Smart check for external API use. Symmetric:
   `a.is(b)` always equals `b.is(a)`. Tries `.isSame()` first; if that fails and

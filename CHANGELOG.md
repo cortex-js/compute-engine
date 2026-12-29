@@ -2,6 +2,39 @@
 
 ### Behavior Changes
 
+- **A set-builder reads the variables of its interval and of its condition.**
+  With `let p = 3`, `Set(2 * k, Element(k, Interval(0, p)))` stayed as it is and
+  is now `Set(0, 2, 4, 6)`. A set-builder that a function or a block returns has
+  the values of the local variables, not their names, as it has the values of the
+  parameters (CE-5398). A later assignment to a variable does not change the set.
+  In an `if` that is not decided, a local with the name of
+  the variable of the set no longer replaces that variable: the result was
+  `Set(6, Condition(Element(3, Interval(0, 5))))` (CE-5400).
+
+- **The variable of a set-builder no longer captures a name of an argument.**
+  With `function g(p) { Set(p * k, Element(k, Integers)) }`, `g(k)` was the set
+  of the squares, `Set(k * k, Element(k, Integers))`. The variable of the set is
+  now renamed, as the index of a sum is: `Set(k * k_1, Element(k_1, Integers))`.
+  An interval in a set-builder that gets a bound that is not a number reports the
+  type error (CE-5476). A set whose domain reads a variable that the block
+  declares later, `{ Set(k, Element(k, 1..k)); let k = 3; k }`, is a
+  `read-before-declaration` error, as it is with a sum. In the formula of `D`,
+  `limit` or `Integrate`, a parameter with the name of the variable of a set no
+  longer replaces that variable: with
+  `function g(k) { limit(x => x + length(Set(k, Element(k, 1..k))), 1) }`, `g(3)`
+  was 3 and is now 4.
+
+- **A set-builder finds its domain in a nested conjunction.** The membership can
+  be anywhere in the condition, also in parentheses:
+  `Set(k, Condition(k in 1..9 && 1 < k && k < 4))` and
+  `\{k \mid 1<k \land k\in\{1,2,3,4,5\} \land k<4\}` are now `Set(2, 3)`. They
+  stayed unevaluated, because the conjunction of three conditions is written as
+  two nested ones.
+
+- **The derivative of a formula with a `Limits` clause that reads a parameter is
+  evaluated.** `Function(D(t * Sum(k, Limits(k, 1, k)), t), k)` applied to 3 is 6.
+  It stayed the sum, and the other spellings of the clause were evaluated.
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when
@@ -226,6 +259,32 @@
   `let c = 5` and `function g(x, y) { jacobianMatrix(c*x*y, [x, y]) }`, `g(7, 8)`
   was `[8c,7c]` and is now `[40,35]`.
 
+- **The derivative of `f(x)` has every term when a function literal in the body of
+  `f` reads the parameter `x`.** With
+  `function f(x) { sum(map(t => t*x^2, [1,2]))+x }`, `D(f(x), x)` was `1` and is now
+  `6x + 1`, as `D(f(u), u)` is `6u + 1`. A derivative of a call with `nIntegrate` or
+  `nd` in the body no longer has a name `x_1` that the program does not have
+  (CE-5439).
+
+- **The derivative of a call of a function that prints or draws a random number is
+  no longer 0 when the body of the function reads the variable.** With
+  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0`. It now stays
+  unevaluated, and so do the entries of a `jacobianMatrix`. Use
+  `D(evaluate(f(1)), x)` to run the function first (CE-5435).
+
+- **A function with a `bind` parameter and a rest parameter keeps every argument.**
+  With `function z(hold e, bind v, ...p) { p }`, `z(w^2, w, 1, 2, 3)` was `[1]`
+  and is now `[1,2,3]`. A held rest parameter had the first argument in place of
+  the list of the arguments (CE-5417).
+
+- **A definite integral that calls a function checks the body of the function for
+  a pole.** With `g(t) = 1/t^2`, `Integrate(g(x), Limits(x, -1, 1))` was `-2`. It
+  is now `+oo`, as when `1/x^2` is written in the integral. `N()`, `NIntegrate`
+  and compiled code give the same answer. The check also reads a name in the
+  body from where the function is defined: with `a = 7` and
+  `g(x) = 1/(x - a)^2`, a function with a parameter `a` that integrates `g(x)`
+  no longer uses that parameter to find the pole (CE-4827).
+
 - **`N()` of `factorInteger` and `isSquareFree` with a fraction** gives the value.
   `N(factorInteger(12/35))` was a type error. The same applies to a function whose
   declared type has a `rational` parameter, such as `f: (rational) -> number`, and
@@ -313,12 +372,11 @@
   `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
   it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
 
-- **Under `.N()`, a search in a written list of fractions gives its value, not a
-  type error.** `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
+- **Under `.N()`, a search in a collection of fractions gives its value, not a
+  type error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
   `incompatible-type` error and is now `1`. The same is true for `Position`,
-  `Find`, `IndexWhere`, `Partition` and `GroupBy`, for a variable that holds the
-  list, and for `Range(1, 2)/3`. A set, a `Map` and a list that a function
-  computes still give the error (CE-5163): write `N(Evaluate(...))`.
+  `Find`, `IndexWhere`, `Partition`, `ChunkBy` and `GroupBy`, for a set, a `Map`,
+  a `Filter`, a variable that holds the list and a list that a function computes.
   `Filter` and `Map` also use the exact elements of a list that a function with an
   annotated parameter computes.
 
@@ -720,6 +778,14 @@
   has no type. Also, the result of a structured program that tests a type holds
   a string for each character: `let c = "ab"[1]` and `[c, c is character]` gave
   an internal object in place of `"a"`.
+
+- **`N()` of `Scan`, `Differences` and `Iterate` gives decimals**
+  (CE-5396). `Scan([1/3, 2], Add).N()` was `[1/3, 7/3]` and is now
+  `[0.333…, 2.333…]`.
+
+- **`N(f(x))` has a value when `f` returns a comprehension over a local
+  variable** (CE-5480). With `function f(m) { let q = m; [2 * t for t in q] }`,
+  each element of `N(f([1/3]))` was a `read-before-initialization` error.
 
 - **`N()` of an element read from a filtered list or a comprehension is a
   decimal** (CE-5299, CE-5217). `N(max(filter([1/3, sin(1)], w => w < 5)))` was

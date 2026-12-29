@@ -2,15 +2,6 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { isSubtype } from '../../../src/common/type/subtype';
 import { parseType } from '../../../src/common/type/parse';
 
-/**
- * Missing-Value Typing — Phase P0 (primitives & lattice).
- *
- * Spec: docs/TYPE-SYSTEM.md (revision 6).
- * P0 is value-behavior-neutral: it introduces the `missing` unit type and the
- * `Missing` symbol, plus the subtype union-self-membership fix. No runtime
- * absence semantics yet (those are P1–P3).
- */
-
 const ce = new ComputeEngine();
 
 describe('P0 — `missing` unit type in the lattice (I3)', () => {
@@ -27,12 +18,10 @@ describe('P0 — `missing` unit type in the lattice (I3)', () => {
     expect(ce.Missing.isNumber).toBe(false);
   });
 
-  test('`missing` is a disjoint unit type (subtype only of any/itself)', () => {
+  test('missing is a subtype of any and unknown but disjoint from value', () => {
     expect(isSubtype('missing', 'missing')).toBe(true);
     expect(isSubtype('missing', 'any')).toBe(true);
-    // Not a subtype of number, value, expression or nothing. It IS a subtype
-    // of `unknown`, a type still to be inferred that restricts nothing (user
-    // decision D1, 2026-10-21).
+    // An unresolved type imposes no constraint on an absent value.
     expect(isSubtype('missing', 'unknown')).toBe(true);
     expect(isSubtype('missing', 'expression')).toBe(false);
     expect(isSubtype('missing', 'number')).toBe(false);
@@ -67,18 +56,12 @@ describe('P0 — subtype union-self-membership fix (prerequisite)', () => {
   test('order is load-bearing: nothing ⊄ expression, but every type <: unknown', () => {
     expect(isSubtype('nothing', 'expression')).toBe(false);
     expect(isSubtype('missing', 'expression')).toBe(false);
-    // `unknown` restricts nothing (user decision D1, 2026-10-21).
     expect(isSubtype('nothing', 'unknown')).toBe(true);
     expect(isSubtype('missing', 'unknown')).toBe(true);
     expect(isSubtype('unknown', 'unknown')).toBe(true);
     expect(isSubtype('unknown', 'nothing')).toBe(false);
   });
 });
-
-/**
- * Phase P1 — `Nothing` erasure, the type-directed absence marker, and the
- * access-operator result types (§3.C, §3.G). BREAKING.
- */
 
 const isMarker = (x: any): boolean =>
   x.isNaN === true || x.symbol === 'Missing';
@@ -109,10 +92,8 @@ describe('P1 — `Nothing` is kept as an element (§3.G)', () => {
     engine.assign('x', 1);
     expect(literal.evaluate().toString()).toBe('[1,"Nothing",3]');
 
-    // A lazy `Map` whose callback answers `Nothing` is not a literal: it has
-    // 3 elements (`Length`, `.at()`, `.each()`), and its printed value keeps
-    // them. Before, it printed `[]`. Turning the view into a list keeps
-    // them, as a list literal does.
+    // Printing and materializing a lazy Map must preserve the same
+    // positions as a literal list, even when every element is Nothing.
     const mapped = ce
       .box(['Map', ['Function', 'Nothing', 'x'], ['List', 1, 2, 3]])
       .evaluate();
@@ -145,13 +126,7 @@ describe('P1 — `Nothing` is kept as an element (§3.G)', () => {
 
 describe('P1 — out-of-band access markers (§3.C)', () => {
   test('At(list<integer^3>, oob) : nan = NaN', () => {
-    // The marker of a numeric element type is the `nan` singleton, so the arm
-    // is ADDITIVE and the element tier survives. It used to absorb to a bare
-    // `number` on the reasoning that `NaN` was a member of `number`; the
-    // finite-by-default lattice flip repealed that premise (see the
-    // 2026-08-28 `markerType` entry in `docs/ERROR-MODEL.md` §7). The
-    // literal is proved NOT to hold position 9, so the type is the marker
-    // alone.
+    // The length rules out position 9, so only the numeric marker remains.
     const e = ce.box(['At', ['List', 10, 20, 30], 9]);
     expect(e.type.toString()).toBe('nan');
     expect(e.evaluate().isNaN).toBe(true);
@@ -251,17 +226,12 @@ describe('P1 — out-of-band access markers (§3.C)', () => {
   });
 
   test('First of a list proved to hold an element : integer', () => {
-    // User decision 2026-09-30: no marker when the access cannot find
-    // nothing. A list literal carries its length in its type.
+    // The literal's length proves the first element exists.
     expect(ce.box(['First', ['List', 1, 2, 3]]).type.toString()).toBe(
       'integer'
     );
   });
 });
-
-// ===========================================================================
-// P2 — behavior & lift
-// ===========================================================================
 
 describe('P2 — missingBehavior resolution (§3.A)', () => {
   test('an all-numeric declared signature resolves to propagate', () => {
@@ -465,10 +435,6 @@ describe('P2 — compile: absence capability & gates (§3.F)', () => {
   });
 });
 
-// ===========================================================================
-// P3 — remaining computed handlers & discharge
-// ===========================================================================
-
 describe('P3 — aggregate absent-datum / empty-input gate (§3.C)', () => {
   const AGGREGATES = [
     'Mean',
@@ -541,15 +507,8 @@ describe('P3 — aggregate absent-datum / empty-input gate (§3.C)', () => {
   });
 
   test('every numeric aggregate admits `nan` in its result type', () => {
-    // The point of this pin is I6 absorption: an absent datum or empty input
-    // makes the answer `NaN`, so no aggregate may claim a result type that
-    // excludes it — a bare `real` would be the unsound claim. It used to be
-    // spelled as "they all type `number`", which the Contract B flip of the
-    // statistics heads (`docs/plans/2026-08-30-error-model-implementation.md`)
-    // made too strong: those results are now the narrowest sound claims
-    // (`real<0..> | nan` for the variance family,
-    // `real | signed_infinity | nan` for the order-based heads), each of which
-    // still carries the `nan` arm this pin is really about.
+    // The aggregates can have different numeric ranges. Their common
+    // guarantee is that the type allows NaN for an undefined result.
     for (const op of AGGREGATES) {
       const t = ce.box([op, ['List', 1, 2, 3]]).type;
       expect(`${op}: ${t.couldMatch('nan')}`).toBe(`${op}: true`);
@@ -711,10 +670,6 @@ describe('P3 — Coalesce (§3.D)', () => {
   });
 });
 
-// A comparison is two-valued (user decision of 2026-11-02, two-valued
-// comparisons): a `Missing` operand is read as `NaN`, so the comparison is
-// `False` (`NotEqual`: `True`). From 2026-07-24 to 2026-11-02 a `Missing`
-// operand made the comparison `Missing` (Kleene).
 describe('P3 — relational absence: IEEE over NaN, and Missing is read as NaN', () => {
   test('Equal: a Missing or a NaN operand makes it False', () => {
     expect(ce.box(['Equal', 2, 'Missing']).evaluate().symbol).toBe('False');
@@ -806,9 +761,6 @@ describe('P3 — compile discharge (§3.F)', () => {
   });
 
   test('numeric Equal is IEEE: NO isNaN guard, false for NaN inputs (interpreter parity)', () => {
-    // Amended 2026-07-24: NaN follows IEEE, so plain `==` IS the semantics and
-    // interpreter/compiled agree by construction — no guard is emitted, and
-    // `NaN == NaN` compiles to `false` (matching the interpreter).
     const e = new ComputeEngine();
     e.declare('a', 'number');
     e.declare('b', 'number');
@@ -822,13 +774,8 @@ describe('P3 — compile discharge (§3.F)', () => {
   });
 
   test('a comparison with an absent numeric operand is False, and compiles on GPU', () => {
-    // User decision 2026-11-02 (two-valued comparisons): a comparison with an
-    // absent operand is `False` (`NotEqual`: `True`), in a numeric slot
-    // (`number | missing`) and in an object slot, and the condition of an
-    // `If` reads it the same way. From 2026-10-23 (ROADMAP CE-93) to
-    // 2026-11-02 it was `Missing`. On a GPU target an absent number is
-    // `NaN`, so the comparison compiles there, guard-free, with the IEEE
-    // reading. A declared name accepts the absence marker as a value.
+    // Check both numeric and string variables. A missing value changes
+    // the comparison's answer without changing its boolean result type.
     const e = new ComputeEngine();
     e.declare('a', 'number');
     e.declare('b', 'number');
@@ -871,11 +818,9 @@ describe('P3 — compile discharge (§3.F)', () => {
       })
     ).toThrow(/Could not compile/);
 
-    // JavaScript: a `NaN` is a value, and the comparison is `false`. The
-    // compiled value with an absent operand (`undefined`) is not specified
-    // (`docs/COMPILATION-MODEL.md`, "Caveats of compiled code", the bullet
-    // "Everything computed from an absent value, except at a discharge"; R4
-    // of `docs/plans/2026-11-01-absent-value-contract.md`).
+    // JavaScript compares NaN as a number. A comparison with undefined
+    // falls outside the guarantees in `docs/COMPILATION-MODEL.md`,
+    // “Caveats of compiled code”.
     const ce2 = new ComputeEngine();
     ce2.declare('a', 'number');
     const js = compile(ce2.box(['Less', 'a', 1]), {
@@ -919,10 +864,6 @@ describe('P3 — compile discharge (§3.F)', () => {
   });
 });
 
-// An absent condition of `If`/`Which` is `False` (user decision of
-// 2026-11-02, two-valued comparisons), as in Desmos, where `\{u<1:5,7\}` is
-// 7 when `u` is undefined. From 2026-07-24 to 2026-11-02 it was a catchable
-// error expression (the "absent-condition error").
 describe('P3 — an absent If/Which condition is False', () => {
   test('a scalar Missing condition takes the else arm', () => {
     const r = ce.box(['If', 'Missing', 1, 2]).evaluate();
@@ -952,14 +893,8 @@ describe('P3 — an absent If/Which condition is False', () => {
   });
 
   test('a not-a-boolean-at-all condition is an error operand, and does not crash the host', () => {
-    // Absence is not the only condition the engine refuses to branch on: a
-    // condition whose TYPE proves it can never be a boolean — the number 3
-    // — is an `incompatible-type` error operand at boxing (ruling
-    // 2026-09-02), propagated as the condition's error at evaluation. This
-    // used to raise a host exception carrying a spell-check hint, then (ruling
-    // 2026-08-31) stayed inert. `Missing` is a decided data state that can
-    // never resolve, so it is an error EXPRESSION at evaluation; a symbol of
-    // unknown type may still become a boolean, so it alone keeps inertness.
+    // The type of 3 rules out a boolean. A free symbol can still become
+    // one, so its conditional stays symbolic.
     const boxed = ce.box(['If', 3, 1, 2]);
     expect(boxed.errors).toHaveLength(1);
     const r = boxed.evaluate();
