@@ -3,7 +3,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isFunction, isString, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { copyContextStack } from './evaluation-epoch.js';
@@ -241,6 +241,22 @@ function withParameterNames(
   };
 }
 
+/** The error `x` with the name `written` in the place of the variable `spelling`. */
+function withWrittenName(
+  x: Expression,
+  spelling: string,
+  written: string
+): Expression {
+  if (isString(x))
+    return x.engine.string(x.string.replaceAll(spelling, written));
+  return isFunction(x)
+    ? x.engine._fn(
+        x.operator,
+        x.ops.map((op) => withWrittenName(op, spelling, written))
+      )
+    : x;
+}
+
 type Plan = {
   /** The operator on the formula `f(v)`, at a variable `v` that nothing reads. */
   call: Expression;
@@ -284,12 +300,19 @@ function plan(
     spellings.push(spelling);
     variables.push(ce.symbol(spelling));
   }
+  // The text of an error has the name as it is written.
+  const orError =
+    (result: Plan['result']): Plan['result'] =>
+    (x) =>
+      isFunction(x, 'Error')
+        ? withWrittenName(x, spellings[0], names[0])
+        : result(x);
   const call = ce.function('Apply', [f, ...variables]);
   // The limit evaluates its formula itself.
   if (head === 'Limit')
     return {
       call: ce.function('Limit', [call, ...variables, ...bounds]),
-      result: (x) => {
+      result: orError((x) => {
         if (!x.has('Limit') && !x.isNaN) return x;
         // One limit for each point of a list, with or without a closed form.
         const [points, ...rest] = bounds;
@@ -309,7 +332,7 @@ function plan(
         if (!numericApproximation) return undefined;
         // With no closed form, the limit of the samples of the function.
         return limitOfSamples?.(f, bounds) ?? (x.isNaN ? x : undefined);
-      },
+      }),
     };
   const formula = call.evaluate();
   // A handler that computes only numbers gives no formula in a variable.
@@ -317,10 +340,11 @@ function plan(
   if (head === 'Solve' || head === 'NSolve')
     return {
       call: ce.function(head, [formula, ...variables]),
-      result: (x) =>
+      result: orError((x) =>
         x.operator === head
           ? undefined
-          : withParameterNames(x, spellings, names).value.canonical,
+          : withParameterNames(x, spellings, names).value.canonical
+      ),
     };
 
   const [v] = variables;
@@ -331,7 +355,7 @@ function plan(
         ? [formula, v]
         : [formula, ce.function('Limits', [v, ...bounds])]
     ),
-    result: (x) => {
+    result: orError((x) => {
       if (x.has(head)) return undefined;
       if (bounds.length > 0) return x.evaluate();
       // The derivative, the antiderivative or the expansion is a function of the written parameter.
@@ -340,7 +364,7 @@ function plan(
         body.value,
         ce.symbol(body.names[0], { canonical: false }),
       ]);
-    },
+    }),
   };
 }
 
