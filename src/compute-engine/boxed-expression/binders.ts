@@ -1838,7 +1838,10 @@ export function rebindToBindings(
         (node === expr ||
           chainContains(around, scope) ||
           !free.every(
-            (x) => isReplaced(x) || bindingOf(x, around) === bindingOf(x, scope)
+            (x) =>
+              isReplaced(x) ||
+              shadowed?.has(x) ||
+              bindingOf(x, around) === bindingOf(x, scope)
           ))
       )
         return undefined;

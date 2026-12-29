@@ -6217,7 +6217,9 @@ function differentiateNode(
   // to each cell. Inside `D(u(x), x)`, with `u` declared
   // `(broadcastable<number>) -> number`, the variable `x` has that type.
   if (
-    expr.operator === 'Abs' &&
+    // The value of `|P|` is `Norm(P)` when the coordinates of `P` are not known.
+    (expr.operator === 'Abs' ||
+      (expr.operator === 'Norm' && isFunction(expr.op1, 'PointList'))) &&
     expr.nops === 1 &&
     expr.op1.isNumber !== true &&
     // The variable is a number when its type is not known.

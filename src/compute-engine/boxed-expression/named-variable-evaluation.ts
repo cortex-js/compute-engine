@@ -781,6 +781,17 @@ function* namedVariableSteps(
     if (!formula.isValid) return undefined;
     const value = valueAt(formula);
     if (!value.has('Integrate')) return value;
+    if (
+      !written.has(['Sum', 'Product']) &&
+      !formula.has(['If', 'Which', 'When'])
+    )
+      return value;
+    // The `p` of `integrate(p, t)` can hold a formula in `t`.
+    const holdsFormula = (n: string) => {
+      const held = names.includes(n) ? undefined : ce.symbol(n).value;
+      return held !== undefined && !isNumber(held);
+    };
+    if (outside(() => written.freeVariables.some(holdsFormula))) return value;
     const other = inCode(
       outside(() => formulaWithNames(head, written, variables))
     );
