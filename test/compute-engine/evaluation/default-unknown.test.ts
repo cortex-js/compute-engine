@@ -97,7 +97,7 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
       ['D(j => 2*j)', '(j) => 2'],
       ['integrate(j => a*j)', '(j) => 1/2 * a * j^2'],
       ['D(j => a*j, j)', 'a'],
-      ['let G = 3\nD(j => G*j)', '(j) => G'],
+      ['let G = 3\nD(j => G*j)', '(j) => 3'],
       ['D(j => a*x*j)', '(j) => a * x'],
       [
         'D((j, k) => a*j*k)',
@@ -128,7 +128,7 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
       ['function g(p) { let q = p; D(j => q*j) }\ng(j)', '("j_1") => j'],
       [
         'function g(p) { let q = p; D(j => sum(m*q*j, (m, 1, 3))) }\ng(m)',
-        '(j) => sum_(m_1=1)^(3)(m * "m_1")',
+        '(j) => 6m',
       ],
       [
         'function g(p) { let q = p; integrate(j => q*j) }\ng(3)',
