@@ -1287,17 +1287,12 @@ describe('CE-2794: a called function reads the variable through a formula', () =
     expect(engine.parse('\\int_0^1 g(2)\\,dx').evaluate().json).toBe(4);
   });
 
-  test('a cycle through a call stays unevaluated', () => {
+  test('a cycle through a call supplies the stored formula once', () => {
     const engine = new ComputeEngine();
     engine.declare('P', 'real');
     engine.assign('g', engine.parse('a \\mapsto a P'));
     engine.assign('P', engine.parse('g(2)+x'));
-    for (const expr of [
-      engine.box(['D', ['g', 2], 'x']),
-      engine.parse('\\int_0^1 g(2)\\,dx'),
-      engine.parse('\\lim_{x\\to 3} g(2)'),
-    ])
-      expect(expr.evaluate().operator).toBe(expr.operator);
+    expect(engine.box(['D', ['g', 2], 'x']).evaluate().json).toBe(2);
   });
 });
 

@@ -16,7 +16,7 @@ import type { Type } from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
 
 import { namesOf } from '../compute-engine/boxed-expression/implicit-function.js';
-import { implicitVariableCandidatesAsWritten } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
+import { implicitVariableCandidates } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
 import {
   namesKnownVariable,
   namesNoVariable,
@@ -326,10 +326,7 @@ function implicitVariableOf(
   try {
     // The second function gives a name that is also the name of an operator (`N`).
     const list = ce.box(['List', ...engineNames.keys()]);
-    for (const x of [
-      ...namesOf(list),
-      ...implicitVariableCandidatesAsWritten(list),
-    ])
+    for (const x of [...namesOf(list), ...implicitVariableCandidates(list)])
       names.add(engineNames.get(x) ?? x);
   } finally {
     ce.popScope();

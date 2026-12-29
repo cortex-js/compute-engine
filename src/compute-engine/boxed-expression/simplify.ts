@@ -17,11 +17,6 @@ import {
   pointVariableNames,
 } from './binding-sites.js';
 import { solvesForConstant } from './constant-unknown.js';
-import {
-  deferFormula,
-  formulaBinder,
-  pendingFormula,
-} from './operand-evaluation.js';
 import { sameSyntactic } from './compare.js';
 import { holdMap } from './hold.js';
 import { holdsSpreadArgument } from './spread-argument.js';
@@ -1307,7 +1302,7 @@ function simplifyBinderBodies(
   if (expr.ops.some((x) => isContinuationOperand(x))) return undefined;
 
   if (!expr.isCanonical && bindsReplacedConstant(expr)) return undefined;
-  if (solvesForConstant(expr) || pendingFormula(expr)) return undefined;
+  if (solvesForConstant(expr)) return undefined;
 
   const ce = expr.engine;
 
@@ -1394,10 +1389,6 @@ function simplifyOperands(
 
   // For scoped functions (Sum, Product, D), use holdMap but simplify non-body operands
   if (def?.scoped === true) {
-    // The operands of a formula that is not bound yet (`Integrate(y, i)`,
-    // whose integrand is a symbol) are raw: simplified alone, its variable `i`
-    // is the imaginary unit.
-    if (pendingFormula(expr) && bindsReplacedConstant(expr)) return expr;
     // Use _fn() to bypass canonicalization - operands are already canonical.
     // This avoids triggering handlers like D's canonicalFunctionLiteralArguments
     // which would add extra Function wrappers.
@@ -1406,10 +1397,7 @@ function simplifyOperands(
     // without it the index in the body is read as a free symbol. With
     // `g(0) = 0.5`, `Sum(k, Limits(k, g(0), 3))` gave `4k`, not 6.
     const build = (o: Expression[]) =>
-      carryPendingFormula(
-        expr,
-        expr.engine._fn(expr.operator, o, { scope: expr.localScope })
-      );
+      expr.engine._fn(expr.operator, o, { scope: expr.localScope });
     const simplifiedOps: Expression[] = [];
     for (let i = 0; i < expr.ops.length; i++) {
       const x = expr.ops[i];
@@ -2212,20 +2200,7 @@ function isBindingOperand(expr: Expression, i: number): boolean {
  * call of the library `Sqrt`.
  */
 function withOperands(expr: Expression, ops: Expression[]): Expression {
-  return carryPendingFormula(
-    expr,
-    withCallableBinding(expr, () => rebuildWithOperands(expr, ops))
-  );
-}
-
-/** Give `copy`, a node rebuilt from `expr`, the record that binds a pending
- * formula (`deferFormula()`), and return it. A formula such as
- * `Integrate(y, i)`, whose integrand is a symbol, is bound when it is
- * evaluated, by the record of its node. */
-function carryPendingFormula(expr: Expression, copy: Expression): Expression {
-  const bind = formulaBinder(expr);
-  if (bind !== undefined && !pendingFormula(copy)) deferFormula(copy, bind);
-  return copy;
+  return withCallableBinding(expr, () => rebuildWithOperands(expr, ops));
 }
 
 function rebuildWithOperands(expr: Expression, ops: Expression[]): Expression {

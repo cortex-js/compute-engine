@@ -38,7 +38,7 @@ export function isReadAsConstant(ce: IComputeEngine, name: string): boolean {
  * those that the equations write with a domain: the `i` of
  * `Solve([i^2 = 4, i ∈ 1..5])`. The operands are read as written.
  */
-export function constantUnknowns(ops: readonly Expression[]): Set<string> {
+function constantUnknowns(ops: readonly Expression[]): Set<string> {
   const [eq, ...specs] = ops;
   if (eq === undefined) return new Set();
   const items =

@@ -56,11 +56,7 @@ import {
   boundIsNotInteger,
   limitsHaveInfinitelyManyTerms,
 } from '../symbolic/simplify-sum.js';
-import {
-  atCapturingPoint,
-  closedValuesFor,
-  keepWrittenFormulas,
-} from '../function-utils.js';
+import { atCapturingPoint, closedValuesFor } from '../function-utils.js';
 import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { implicitCompileNumeric } from '../implicit-compile.js';
 import {
@@ -5567,10 +5563,6 @@ export function substituteBinderValues(
     {
       capture: true,
       keep,
-      copied: keepWrittenFormulas(Object.keys(subs), (sym) => {
-        const value = replace(sym, undefined);
-        return value === sym ? undefined : value;
-      }),
     }
   );
 }

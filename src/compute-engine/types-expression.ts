@@ -1679,11 +1679,6 @@ export interface Expression {
    */
   readonly referencedFunctions: ReadonlyArray<string>;
 
-  /** {@link references}, with the names of the constants that the expression
-   * reads.
-   * @internal */
-  readonly _referencesWithConstants: ReadonlyArray<string>;
-
   /**
    * The symbols this expression **references** but does not itself define:
    * every user name it reads, as a value or as an applied function

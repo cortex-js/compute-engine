@@ -569,19 +569,6 @@ export function endCallVariables(
   endedCalls.add(values);
 }
 
-/** What the variable `def` of a call that has ended stands for
- * (`endCallVariables()`), read from the scope `from`, or `undefined` when no
- * activation on the links from `from` holds `def` as such a variable. */
-export function endedCallVariable(
-  def: object,
-  from: Scope | null | undefined
-): unknown {
-  const values = activationRecordOf(def, from);
-  return values !== undefined && endedCalls.has(values)
-    ? values.get(def)
-    : undefined;
-}
-
 /**
  * The scope that the boxing made for the activation `from` (the template of
  * an activation, the body scope of a call frame, or `from` itself), or

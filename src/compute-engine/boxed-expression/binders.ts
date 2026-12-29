@@ -2,13 +2,9 @@ import {
   LAZY_VIEW_RECORDS,
   lazyViewActivationOf,
 } from './lazy-view-activation.js';
-import { carryImplicitLiteral } from './implicit-variable-rule.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
-  canonicalRequest,
-  captureFormulaRequest,
   isFormulaHead,
-  pendingFormula,
   preserveConstruction,
   rewriteQuotedOperand,
 } from './quotation.js';
@@ -1039,33 +1035,6 @@ export function parameterActivation(
 }
 
 /**
- * The value a running function call gave to the parameter that the operator
- * of the application `app` denotes (the `f` of `f(x)`, with `f` a parameter
- * that holds a function), or `undefined` when the operator is not such a
- * parameter. The binding is read as `parameterActivationValue` reads the
- * binding of a symbol. An operator bound to an operator definition (a user
- * function `w(x) := …`, a library function) is not a parameter.
- */
-export function calledParameterValue(
-  ce: ComputeEngine,
-  app: Expression
-): Expression | undefined {
-  if (!isFunction(app)) return undefined;
-  const own = app.valueDefinition;
-  if (own === undefined && app.operatorDefinition !== undefined)
-    return undefined;
-  // A free call head (`isFreeCallHead()`) was boxed outside the call: it
-  // never denotes a parameter.
-  if (isFreeCallHead(app)) return undefined;
-  const def =
-    own === undefined
-      ? binderBindingOf(ce, app.operator)
-      : valueDefinitionInContext(ce, app.operator, own);
-  if (def === undefined || !isActivation(def)) return undefined;
-  return def.value;
-}
-
-/**
  * The binding a BINDER holds for `name`, looked up from `scope` outward, or
  * `undefined` when the innermost binding of the name is not a binder's
  * variable.
@@ -1280,13 +1249,8 @@ export function rewriteOperandWithOwnScope(
 }
 
 /** Called by `rewriteWithBinders()` with each function node that the walk
- * copied, its copy, and the names shadowed at the node. It is not called for a
- * node that `visitBinder` replaced. */
-export type CopiedNode = (
-  node: Expression,
-  copy: Expression,
-  shadowed: ReadonlySet<string> | undefined
-) => void;
+ * copied, and its copy. It is not called for a node that `visitBinder` replaced. */
+type CopiedNode = (node: Expression, copy: Expression) => void;
 
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
@@ -1528,28 +1492,13 @@ export function rewriteWithBinders(
         return isSymbol(name) ? name : op;
       }
       if (options?.capture) {
-        const quoted = rewriteQuotedOperand(
-          expr,
-          i,
-          op,
-          (request, bound = []) => {
-            const next = rewrite(
-              pendingFormula(expr) ? canonicalRequest(request, bound) : request,
-              bound.length === 0
-                ? shadowed
-                : new Set([...(shadowed ?? []), ...bound])
-            );
-            return pendingFormula(expr)
-              ? captureFormulaRequest(request, next)
-              : next;
-          },
-          (value, unknowns) =>
-            rewrite(
-              value,
-              unknowns === undefined
-                ? shadowed
-                : new Set([...(shadowed ?? []), ...unknowns])
-            )
+        const quoted = rewriteQuotedOperand(expr, i, op, (part, bound = []) =>
+          rewrite(
+            part,
+            bound.length === 0
+              ? shadowed
+              : new Set([...(shadowed ?? []), ...bound])
+          )
         );
         if (quoted !== undefined) return quoted;
       }
@@ -1642,9 +1591,8 @@ export function rewriteWithBinders(
   }
   if (expr !== result) {
     preserveConstruction(expr, result);
-    if (isFunction(expr, 'Function')) carryImplicitLiteral(expr, result);
     if (replacement === undefined || replacement === expr)
-      options?.copied?.(expr, result, shadowed);
+      options?.copied?.(expr, result);
   }
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);
@@ -1734,8 +1682,6 @@ function bindingOf(name: string, scope: Scope): unknown {
  * With `calls`, a canonical application whose operator is a name of
  * `replacements` is boxed again in the current scope, which must be `scope`,
  * so that its operator is bound to the definition of that name in `scope`.
- * `copied` is the option of `rewriteWithBinders`: `rebindWrittenFormulas()`
- * (`function-utils.ts`), so that a copy of a calculus node keeps its formula.
  */
 export function rebindToBindings(
   expr: Expression,
@@ -1745,7 +1691,6 @@ export function rebindToBindings(
     skipRootBinds?: boolean;
     accept?: (name: string) => boolean;
     calls?: boolean;
-    copied?: CopiedNode;
   }
 ): Expression {
   if (replacements.size === 0) return expr;
@@ -1855,12 +1800,11 @@ export function rebindToBindings(
         ? names.filter((name) => !isBoundOutside(node, name))
         : names,
     {
-      copied: (node, copy, shadowed) => {
+      copied: (node, copy) => {
         // A lazy collection that a call returned reads the locals of that call.
         const activation = lazyViewActivationOf(node);
         if (activation && !lazyViewActivationOf(copy))
           LAZY_VIEW_RECORDS.set(copy, activation);
-        options?.copied?.(node, copy, shadowed);
       },
     }
   );

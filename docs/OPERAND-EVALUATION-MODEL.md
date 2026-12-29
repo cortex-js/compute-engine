@@ -305,7 +305,7 @@ request to write.
 
 ### Other operators checked
 
-In contrast, `isUnindexedCollectionValue()` and the restriction checks
+In contrast, the restriction checks
 in `control-structures.ts` inspect a value to decide its shape. The
 operand already has a value role. They do not choose between a name and
 a value. Quotation, branches and loops still own when their contents run.

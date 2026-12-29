@@ -11,11 +11,13 @@ import {
   canonicalFunctionLiteralArguments,
 } from '../function-utils.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
-import { denotesFunction } from './function-form.js';
+import { denotesFunction, withFunctionForms } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
-import { bodyOf, namesNoVariable } from './named-variable.js';
+import { bodyOf, isSlot } from './named-variable.js';
+import { withNamedVariable } from './named-variable-evaluation.js';
 import { hasQuotationRequests } from './quotation.js';
 import { isFunction, isString, isSymbol } from './type-guards.js';
+import { awaitedOperandOptions } from './utils.js';
 
 /** The operator that receives the function. */
 export type FunctionPlace = {
@@ -187,7 +189,7 @@ export function asFunction(
 
 /** The value of a name in the place of a function: `G` in `map(G, L)`. */
 function valueOfName(f: Expression | undefined): Expression | undefined {
-  if (!isSymbol(f) || f.symbol.startsWith('_')) return undefined;
+  if (!isSymbol(f)) return undefined;
   if (denotesFunction(f.engine, f)) return undefined;
   return f.canonical.evaluate();
 }
@@ -214,7 +216,7 @@ type Evaluate = (
 
 /** The handlers of the operator `head`, for a call that names no variable: a name
  * in the place of the function gives its value first. */
-export function withNameOfFunction<
+function withNameOfFunction<
   T extends {
     evaluate: Evaluate;
     evaluateAsync?: (
@@ -227,13 +229,15 @@ export function withNameOfFunction<
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
   const withFunction = (ops: Operands): Operands | Expression => {
-    if (!namesNoVariable(head, ops)) return ops;
     const [f, ...rest] = ops;
     const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
     if (value === undefined) return ops;
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
     if (isKnown) return [value, ...rest];
+    // A slot can hold an expression, which is read as one that is written.
+    if (isSymbol(f) && f.symbol.startsWith('_') && !isSymbol(value))
+      return f.engine.function(head, [value, ...rest]).evaluate();
     // `integrate(p, x, y)` with a formula `p` names two variables.
     if (
       head === 'Integrate' &&
@@ -242,6 +246,14 @@ export function withNameOfFunction<
     )
       return ops;
     return notAFunction(f, value) ?? ops;
+  };
+  /** The call with the expression that takes the place of its slot, or `undefined` for a
+   * slot that has none yet: `limit(_, 2)`. */
+  const withValueOfSlot = ([slot, ...rest]: Operands) => {
+    const value = valueOfName(slot);
+    return value === undefined || isSlot(value)
+      ? undefined
+      : slot.engine.function(head, [value, ...rest]);
   };
   const isError = (x: Operands | Expression): x is Expression => 'engine' in x;
   /** The call on `args`, when its canonical form names a variable for each limit of the
@@ -255,9 +267,11 @@ export function withNameOfFunction<
   return {
     ...handlers,
     evaluate: (ops: Operands, options: EvaluateHandlerOptions) => {
+      const { numericApproximation } = options;
+      if (isSlot(ops[0]))
+        return withValueOfSlot(ops)?.evaluate({ numericApproximation });
       const args = withFunction(ops);
       if (isError(args)) return args;
-      const { numericApproximation } = options;
       return (
         withLimits(ops, args)?.evaluate({ numericApproximation }) ??
         evaluate(args, options)
@@ -265,11 +279,42 @@ export function withNameOfFunction<
     },
     ...(evaluateAsync && {
       evaluateAsync: async (ops: Operands, options: EvaluateHandlerOptions) => {
-        const args = options.engine.withEvaluationContext(options, () =>
-          withFunction(ops)
-        );
+        const inContext = <T>(run: () => T): T =>
+          options.engine.withEvaluationContext(options, run);
+        if (isSlot(ops[0]))
+          return inContext(() => withValueOfSlot(ops))?.evaluateAsync(
+            awaitedOperandOptions(options)
+          );
+        const args = inContext(() => withFunction(ops));
         return isError(args) ? args : evaluateAsync(args, options);
       },
     }),
   };
+}
+
+/**
+ * The handlers of the operator `head`, which expects a function
+ * (`docs/SCOPING-MODEL.md`, "Operators that expect a function"). `evaluate`
+ * computes it on a formula and a variable. `options` is for the function forms.
+ */
+export function functionOperatorHandlers(
+  head: string,
+  evaluate: Evaluate,
+  options?: Parameters<typeof withFunctionForms>[2]
+): ReturnType<typeof withNamedVariable> {
+  const handlers = {
+    evaluate,
+    evaluateAsync: async (
+      ops: ReadonlyArray<Expression>,
+      options: EvaluateHandlerOptions
+    ) =>
+      options.engine.withEvaluationContext(options, () =>
+        evaluate(ops, options)
+      ),
+  };
+  return withNamedVariable(
+    head,
+    evaluate,
+    withNameOfFunction(head, withFunctionForms(head, handlers, options))
+  );
 }

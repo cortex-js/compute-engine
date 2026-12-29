@@ -1,11 +1,9 @@
-import { withFunctionForms } from '../boxed-expression/function-form.js';
 import {
   asFunction,
   isNameCountError,
   implicitFunction,
-  withNameOfFunction,
+  functionOperatorHandlers,
 } from '../boxed-expression/implicit-function.js';
-import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
 import { openPolynomial } from '../boxed-expression/polynomial-value.js';
 import {
   registerResultStorage,
@@ -34,10 +32,8 @@ import {
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
-  solverVariables,
 } from '../boxed-expression/quotation.js';
 import {
-  formulaEvaluation,
   prepareQuotation,
   prepareQuotationAsync,
 } from '../boxed-expression/prepare-quotation.js';
@@ -186,7 +182,6 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
-  solverApartFromCallees,
   withWrittenScope,
   viewOverSavedValues,
   type ApplyOptions,
@@ -351,11 +346,8 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
-  isRestrictedUnknown,
-  solveForConstants,
   solveUnknownNames,
 } from '../boxed-expression/solve-domain.js';
-import { readCoefficientsOfCalls } from '../symbolic/derivative.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
   isImportView,
@@ -444,9 +436,7 @@ import {
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
-import {
-  scopeForRebuild,
-} from '../boxed-expression/binding-sites.js';
+import { scopeForRebuild } from '../boxed-expression/binding-sites.js';
 import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
   isLibraryOperator,
@@ -478,7 +468,6 @@ import {
   callsImpureHostOperator,
   formulaSymbols,
   withDecidedJuxtapositions,
-  withBodiesReadingUnknowns,
   needsNumericResult,
   numericResult,
   withNumericResult,
@@ -14194,20 +14183,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
-      ...solverForms(
-        'Solve',
-        (ops, options) =>
-          numericResult(
-            solvePrepared(
-              options.engine,
-              ops,
-              false,
-              options.expression?.localScope
-            ),
-            options
-          ),
-        undefined,
-        { exactInputs: true }
+      ...functionOperatorHandlers('Solve', (ops, options) =>
+        numericResult(solvePrepared(options.engine, ops), options)
       ),
     },
 
@@ -14341,12 +14318,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      ...solverForms(
-        'NSolve',
-        (ops, { engine, expression }) =>
-          solvePrepared(engine, ops, true, expression?.localScope),
-        undefined,
-        { exactInputs: true }
+      ...functionOperatorHandlers('NSolve', (ops, { engine }) =>
+        solvePrepared(engine, ops, true)
       ),
     },
 
@@ -15290,7 +15263,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // a name that the program computes. The value of that symbol can be of
       // any type, so `Symbol(nm) + 1` is valid, as `x + 1` is. In the formula
       // of `D`, `Integrate` or `Solve`, such a call is a request that runs
-      // in the caller (`requestComputedNames()`), so the formula reads the
+      // in the caller (`withComputedNames()`), so the formula reads the
       // symbol as its variable, not as a constant or as its value.
       type: (args, context) => {
         if (args.length === 0)
@@ -15324,7 +15297,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // where the call is written. The value is the value of the symbol
         // that the name makes, as for the name written out: with `x = 5`
         // and `nm = "x"`, `Symbol(nm) + 1` is 6. A formula operator reads
-        // the call by its name (`symbolOfNameCall()`, `formulaParts()`).
+        // the call by its name (`symbolOfNameCall()`).
         // The symbol is made in the current context, so the name is
         // resolved as if dynamically scoped:
         // let x = 5;
@@ -21495,70 +21468,9 @@ function* declareValueSteps(
 function solvePrepared(
   ce: ComputeEngine,
   ops: readonly Expression[],
-  numeric = false,
-  scope?: Scope
+  numeric = false
 ): Expression {
   if (!ops[0]) return evaluateSolve(ce, ops);
-  const head = numeric ? 'NSolve' : 'Solve';
-  // Before the canonical form of the equation, which reads the constant.
-  const solved = solveForConstants(ce, head, ops, scope, (renamed) =>
-    solvePrepared(ce, renamed, numeric, scope)
-  );
-  if (solved !== undefined) return solved;
-  // Before the reduction of the equation, which writes the body of a called
-  // function in place of its call.
-  const node = ce._fn(head, [...ops], { scope });
-  const unknowns = new Set(solverVariables(node).flatMap((x) => sym(x) ?? []));
-  const { eq, isComplete } = withBodiesReadingUnknowns(ops[0], unknowns);
-  const apart = solverApartFromCallees(
-    eq === ops[0] ? node : ce._fn(head, [eq, ...ops.slice(1)], { scope })
-  );
-  if (apart === null || (apart && !isComplete)) return node;
-  if (apart && isFunction(apart)) {
-    // The solver reads the declared type of an unknown, and the assumptions about
-    // it, by its name. The new name can also be a declared one.
-    const renamed = new Set(
-      solverVariables(apart).flatMap((x) => sym(x) ?? [])
-    );
-    for (const name of new Set([...unknowns, ...renamed]))
-      if (
-        !(unknowns.has(name) && renamed.has(name)) &&
-        isRestrictedUnknown(ce, name)
-      )
-        return node;
-    ops = apart.ops;
-  }
-  return solveWithUnknownsApart(ce, ops, numeric);
-}
-
-/** The handlers of a solver with a function form. A name that turns out to hold a
- * function gives one after the operands are prepared. */
-function solverForms(
-  head: 'Solve' | 'NSolve',
-  evaluate: Parameters<typeof formulaEvaluation>[0],
-  ...rest: [
-    bounds?: Parameters<typeof formulaEvaluation>[1],
-    policy?: Parameters<typeof formulaEvaluation>[2],
-  ]
-): ReturnType<typeof formulaEvaluation> {
-  const prepared = withFunctionForms(head, { evaluate }).evaluate;
-  return withNamedVariable(
-    head,
-    evaluate,
-    withNameOfFunction(
-      head,
-      withFunctionForms(head, formulaEvaluation(prepared, ...rest))
-    )
-  );
-}
-
-/** `solvePrepared()` for an equation whose called functions have no free name
- * with the spelling of an unknown, except the functions called by their name. */
-function solveWithUnknownsApart(
-  ce: ComputeEngine,
-  ops: readonly Expression[],
-  numeric: boolean
-): Expression {
   const [written, ...rawSpecs] = ops;
   // A domain whose unknown read as a constant is held as written
   // (`canonicalSolve()`). Here the name is a variable: the parameter `i` of a
@@ -21612,17 +21524,6 @@ function solveWithUnknownsApart(
         )
       )
         return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      // The reduction of the equation writes a called body in place of its
-      // call. A value that the body reads must be read before that, when the
-      // equation has a coefficient of the same name.
-      const read = readCoefficientsOfCalls(
-        formula,
-        [...unknowns],
-        coefficients
-      );
-      if (read === null)
-        return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-      eq = read ?? eq;
       const result = evaluateSolve(ce, [eq, ...specs]);
       if (!numeric) return result;
       return isFunction(result, 'Solve')

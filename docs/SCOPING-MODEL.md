@@ -904,16 +904,9 @@ branch that is not decided is kept, and so is an operator over the call of a
 function literal that was not made (`holdsLiteralCall()`), because its variable
 cannot be told from a name of the function.
 
-The replacement alone gives no value where the closed form for a general index
-divides by zero: `sin(k*r)/k` is not the integral of `cos(k*r)` for `k = 0`. When
-the closed form of an `Integrate` has no finite value for the values of the
-indices, the locals and the program constants that it reads
-(`lacksValueAtConstants()`, `library/integrate.ts`), the integral is computed again
-with these values in the integrand, so `[integrate(cos(k*r), r) for k in 0..1]` is
-`[r, sin(r)]`. In every other case a coefficient is a symbol during the
-integration. A variable of the program stays a symbol in the result, and so does a
-name that is the variable of an operator around the integral: with a local
-`k = 0`, `D(integrate(exp(k*r), r), k)` is not the derivative of `r`.
+The formula is evaluated during the call, so a coefficient has its value before the
+integration: `[integrate(cos(k*r), r) for k in 0..1]` is `[r, sin(r)]`. A coefficient with no
+value is a symbol, and so is a name that is the variable of an operator around the integral.
 
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds
@@ -1192,8 +1185,7 @@ The forms that are not canonical keep their limits as written, and
 `implicitIntegralVariables()` in `binding-sites.ts` reads their variables.
 
 The bounds of an integral are evaluated once, in the scope where they are
-written, before a method of integration is chosen (`prepareIntegralInputs()` in
-`library/integrate.ts`). A name that the integral binds is the variable of an
+written, before a method of integration is chosen. A name that the integral binds is the variable of an
 enclosing limit and stays a symbol. Any other name is read in the caller, also
 when it is spelled as a variable: with `x := 5`, the integral of `[1, 2x]` from 0
 to `x` is `[5, 25]`. A method of integration reads the values and evaluates no
@@ -1209,12 +1201,6 @@ from 0 to `a` is `1/2`, also after `x := 5`. A function in the bound runs as usu
 `top := x ↦ 1 - x`, the bound `top(x)` gives `1/2`; with `h := t ↦ x + t`, the bound `h(x)` gives 1
 when `x` has no value, and `11/2` with `x := 5`.
 
-An integral that has no value, also one left in a list or a tuple, keeps its
-bounds as written (`withWrittenBounds()`): with `a := 5`, `∫₁ᵃ xˣ dx` stays
-`∫₁ᵃ xˣ dx`. A bound with an effect keeps its value there, so that the effect
-does not run again. When a bound is a list, the integral for each of its
-elements has the values of the bounds.
-
 A parameter can have the name of a constant
 (`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). In the scope of the
 integral, `i` is the variable (`canonicalIntegralLimits()` in
@@ -1229,11 +1215,9 @@ stays unevaluated.
 
 A root of `Solve` or `NSolve` does not hold the unknown, so it has a value also
 when the name of the unknown is read as a constant (`i`, `e`, `Pi`):
-`Solve(i^2 = 4, i)` is `[2, -2]`. The unknown gets a new name in the equation as
-written, before the canonical form reads the constant (`solveForConstants()` in
-`boxed-expression/solve-domain.ts`). The operator stays unevaluated when the
-answer holds the unknown (`Solve([i + y = 3], [y, i])`), when a function that the
-equation calls reads the name, or when the equation has a `Parse`. The solution
+`Solve(i^2 = 4, i)` is `[2, -2]`. The unknown has another name while the equation
+is evaluated and solved. The operator stays unevaluated when the answer holds the
+unknown (`Solve([i + y = 3], [y, i])`). The solution
 of `DSolve` holds its variable, so `DSolve` follows the rule of `D`. An unknown
 function of `DSolve` or `RSolve` with the name of a constant leaves the operator
 unevaluated.
@@ -1319,12 +1303,10 @@ The scope of a pending formula (`Integrate(y, Limits(x, 0, i))`, whose
 integrand is a symbol) declares no variable: the variable is declared when the
 formula is known. A rebuild passes that scope too, and when the new operands
 make the formula known, the node is bound in the scope where it was written,
-in a new scope with the same parent (`isUnboundPendingScope()`,
-`operand-evaluation.ts`). The pending node keeps its empty scope, because each
+in a new scope with the same parent. The pending node keeps its empty scope, because each
 later call binds its own formula. The names of a replacement are names of the
 caller: `subs()`, `map()` and `replace()` bind a name of a replacement in the current
-scope first when it has another definition where the formula was written
-(`boundInCaller()`, `function-utils.ts`).
+scope first when it has another definition where the formula was written.
 
 A pass that runs BEFORE any scope exists — the partial `CanonicalForm[]`
 pipeline — cannot preserve a scope, so it owes the bound variables the
@@ -1865,8 +1847,7 @@ locals around the node, and the formula that `x` receives later is read in the `
 of the literal. The end of a call does the same with a parameter.
 
 A node that has no closed form is taken at the value of its variable when it is
-evaluated, where a closed form gets that value (`calculusNodesAtValues()`,
-`function-utils.ts`): with `f(t) = integrate(q(t), t)`, `f(5)` is
+evaluated, where a closed form gets that value: with `f(t) = integrate(q(t), t)`, `f(5)` is
 `EvaluateAt(t ↦ Integrate(q(t), t), 5)`. The end of the call would be too late: with
 `f(t, y) = y - integrate(q(t), t)`, `f(5, integrate(q(t), t))` would be 0, because
 the integral of the caller has the same spelling. The variable is a parameter, an
@@ -1875,8 +1856,7 @@ that the caller gives for `y` is not taken at 5. A variable of the program stays
 symbol, as it does in a closed form.
 
 When the variable holds a list, the value is the list of the values at each element,
-paired with the elements of the other lists that the formula reads
-(`openValueForEachElement()`, `library/calculus.ts`). A formula that writes a list
+paired with the elements of the other lists that the formula reads. A formula that writes a list
 keeps the whole list as its point. The [same pairing](BROADCAST-MODEL.md#nested-calculus-points)
 applies when an inner integral or derivative supplies an implicit point.
 In a function with a `bind`
@@ -1945,8 +1925,7 @@ configures the engine.
   `Derivative` of a library operator whose name the program shadows also stays
   unevaluated (CE-3881): `Derivative` reads its operator by name when it is
   evaluated, after the handler returns. `Integrate` and `Series` run the same
-  test, in the wrapper that the four handlers share (`calculusEvaluation()`,
-  `calculus-formulas.ts`). With a user `Zeta` and `Gamma`, the derivative of a
+  test. With a user `Zeta` and `Gamma`, the derivative of a
   `Zeta(x)` made before the definitions stays unevaluated, and that of a
   `Gamma(x)` made before them is `Gamma(x)·Digamma(x)`, with the library
   `Gamma`. The rules of `D` also build their results with `libraryFunction()`,

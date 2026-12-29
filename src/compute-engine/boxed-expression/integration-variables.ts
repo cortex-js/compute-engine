@@ -22,8 +22,7 @@ import { isOperatorDef, isValueDef } from './definition-guards.js';
  * its symbol is the variable of the first limit that names no variable. The
  * canonical form does not write it, because the symbol can hold a formula when
  * the integral is evaluated. A bare symbol with a value stands for that value:
- * `Integrate` replaces it before it calls this function (`formulaParts()`,
- * `prepare-quotation.ts`), so with `x := 5`, `\int_0^1 x` is 5. A limit that
+ * `Integrate` replaces it before it calls this function, so with `x := 5`, `\int_0^1 x` is 5. A limit that
  * names the symbol makes it the variable: `\int_0^1 x dx` is 1/2. A constant
  * (`Pi`) is not a variable (`isImplicitVariableCandidate()`).
  *

@@ -3,6 +3,7 @@ import { provablyDisjoint } from '../../common/type/subtype.js';
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
+import { isWaitingCall } from './named-variable.js';
 import { isVariableRequest, quotationOperator } from './operand-evaluation.js';
 import {
   type FormulaHead,
@@ -17,7 +18,6 @@ import {
   readsFormulaName,
   solverDomain,
   variableItems,
-  pendingFormula,
   quotationArgument,
   quotationRequests,
 } from './quotation.js';
@@ -87,7 +87,7 @@ export function activeQuotationOperands(
   }
   if (head === 'IsSame') return activeReads(expr.ops, start);
   if (isFormulaHead(head)) {
-    const pending = start !== 0 || !expr.isCanonical || pendingFormula(expr);
+    const pending = start !== 0 || !expr.isCanonical || isWaitingCall(expr);
     const body = expr.ops[start];
     return Object.assign(
       formulaReads(head, expr.ops, start, pending, reference !== undefined),

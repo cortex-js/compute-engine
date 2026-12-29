@@ -1,4 +1,4 @@
-import { isForcedOperand } from './operand-evaluation.js';
+import { isForcedOperand, isComputedNameCall } from './operand-evaluation.js';
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import {
@@ -19,7 +19,6 @@ import {
   formulaParameters,
   formulaVariableNames,
   hasMeaning,
-  isComputedNameCall,
   isFormulaHead,
 } from './quotation.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';
@@ -63,7 +62,6 @@ import {
 import { _BoxedValueDefinition } from './boxed-value-definition.js';
 import { _BoxedExpression } from './abstract-boxed-expression.js';
 import {
-  isFreeName,
   isNumber,
   isFunction,
   isString,
@@ -111,11 +109,8 @@ import {
   callableBindingInContext,
   isBinderVariable,
   isBorrowedBindingScope,
-  pointDefinition,
-  readsActivation,
   rewriteWithBinders,
   withCallableBinding,
-  calledParameterValue,
 } from './binders.js';
 import {
   isActivatedDefinition,
@@ -698,7 +693,7 @@ export function callsImpureHostOperator(
  * constant (`D(v(1)^2, x1)` with `v(k) := Symbol("x", k)` would be `0`). The
  * call that is written in the formula and reads only values of the caller is
  * computed before the operator binds its variables
- * (`requestComputedNames()`), and is no longer in the formula here.
+ * (`withComputedNames()`), and is no longer in the formula here.
  *
  * The value of a constant that a host value provider computes is not read:
  * after a precision change, the read would run the provider. The rules of a
@@ -1578,67 +1573,6 @@ function callsAnyOf(expr: Expression, names: ReadonlySet<string>): boolean {
 }
 
 /**
- * The equation `eq` of a solver with the body of each function that is called by
- * its name, and that reads one of the `unknowns`, in place of its call. The name
- * in such a body is the unknown, so an unknown can get another name only after
- * this. A call of a function that a parameter of the running call holds stays: its
- * names are those of the caller.
- *
- * `isComplete` is false when such a body is still read by a call, or through the
- * value of a variable: an unknown then cannot get another name.
- */
-export function withBodiesReadingUnknowns(
-  eq: Expression,
-  unknowns: ReadonlySet<string>
-): { eq: Expression; isComplete: boolean } {
-  const readsUnknown = (call: Expression): boolean => {
-    if (calledParameterValue(eq.engine, call) !== undefined) return false;
-    const literal = userFunctionLiteral(call);
-    if (literal === undefined) return false;
-    const read = namesReadThroughValues(literal);
-    return [...unknowns].some((name) => read.has(name));
-  };
-  const written = eq.canonical;
-  if (!someCall(written, readsUnknown)) return { eq, isComplete: true };
-  const inlined = inlineLambdaApplications(written, {
-    n: MAX_LAMBDA_INLINE,
-    avoid: unknowns,
-    only: readsUnknown,
-  });
-  // A variable that holds a formula in the unknown is a coefficient where the
-  // equation writes its name, and that formula in a body.
-  const holdsUnknown = [...freeSymbolNames(inlined)].some((name) => {
-    const def = eq.engine.lookupDefinition(name);
-    const value = isValueDef(def) ? def.value.value : undefined;
-    if (value === undefined) return false;
-    const read = namesReadThroughValues(value);
-    return [...unknowns].some((x) => read.has(x));
-  });
-  return {
-    eq: inlined,
-    isComplete: !holdsUnknown && !someCall(inlined, readsUnknown),
-  };
-}
-
-/** Whether `test` is true for a function expression in `expr`. A node that occurs
- * more than once is tested once. */
-function someCall(
-  expr: Expression,
-  test: (call: Expression) => boolean
-): boolean {
-  const seen = new Set<Expression>();
-  const pending: Expression[] = [expr];
-  for (let e = pending.pop(); e; e = pending.pop()) {
-    if (!isFunction(e) || seen.has(e)) continue;
-    seen.add(e);
-    if (test(e)) return true;
-    // A store-backed list holds numbers only.
-    if (e._numericStore === undefined) pending.push(...e.ops);
-  }
-  return false;
-}
-
-/**
  * The `Function` literal that `call` applies when `call` is a call of a user
  * function defined by a function literal, or `undefined` otherwise.
  *
@@ -2131,33 +2065,6 @@ export function readValuesAndCalls(
   return null;
 }
 
-/**
- * Whether `expr` holds a function literal whose body reads one of the
- * `names` both as a free symbol of its own and through a call of a function
- * whose body reads it: `q ↦ q·x·g(1)`, with `g := a ↦ a·x²`. The symbol of
- * the literal keeps the binding of the operand, and the symbol of the
- * inlined body is a free name: the operator built again on the inlined
- * operand binds only the second to its variable, so the two symbols of one
- * name would denote two variables (`∫₀¹ Σ Map(q ↦ q·x·g(1), [1, 2]) dx`).
- * `Integrate` and `Limit` decline such an operand; `Solve` gives the value
- * of the operand written in place, and does not make this test.
- */
-export function holdsLiteralReadingTwice(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): boolean {
-  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
-  // A literal that is not canonical (in the held operand of `Pipe`) has
-  // symbols with no binding: they are bound by name when it is made
-  // canonical, in the operator built again.
-  if (expr.operator === 'Function' && expr.isCanonical) {
-    const free = freeSymbolNames(expr);
-    const read = namesReadByCalledFunctions(expr.op1);
-    if (names.some((name) => free.has(name) && read.has(name))) return true;
-  }
-  return expr.ops.some((op) => holdsLiteralReadingTwice(op, names));
-}
-
 /** The solve() method, unlike Solve, receives the original equation.
  * Check host coefficients for errors even without a transformer. */
 function needsReduction(expr: Expression, solveMethod: boolean): boolean {
@@ -2244,7 +2151,7 @@ export function collectBinderNames(
  * `exprs` must not get (`formulaLiteralApart()`): the names that the binders of
  * `exprs` bind, and those that `exprs` read, also through a called function or the
  * value of a name. */
-export function namesInUse(exprs: ReadonlyArray<Expression>): Set<string> {
+function namesInUse(exprs: ReadonlyArray<Expression>): Set<string> {
   const names = new Set<string>();
   const seen = new Set<Expression>();
   for (const expr of exprs) {
@@ -2531,7 +2438,7 @@ export function renameBinderCapturingCalls(expr: Expression): Expression {
  * parameters with no literal around them: the value of `D(t => t*j, j)` is `t`.
  * `undefined` when there is no such parameter.
  */
-export function leavingParameters(
+function leavingParameters(
   operator: string,
   ops: ReadonlyArray<Expression>
 ): { parameters: Set<string>; variables: Set<string> } | undefined {
@@ -2710,20 +2617,6 @@ export function valueDefinitionOfOccurrence(
   )._readDefinition?.();
   if (read !== undefined) return isValueDef(read) ? read.value : undefined;
   return sym.valueDefinition;
-}
-
-/**
- * True when the symbol occurrence `sym` is a free name, or is bound to a
- * definition that is not a parameter, the variable of a binder or a local. A
- * search by name in a running call could find a parameter or a local with its
- * spelling: `valueDefinitionOfOccurrence()` gives the definition that it reads.
- */
-export function isBoundOutsideActivations(
-  sym: Expression & { symbol: string }
-): boolean {
-  if (isFreeName(sym)) return true;
-  const def = sym.valueDefinition;
-  return def !== undefined && !readsActivation({ value: def });
 }
 
 /**
@@ -4394,132 +4287,6 @@ export function withValueShield<T>(
     mode,
     symbols
   );
-}
-
-/**
- * The values of the coefficients `names` of `formula`:
- *
- * - `definitions`: the definitions of the coefficients that have a value;
- * - `valued`: `formula` with each value in place of its coefficient, when there
- *   is a value and each one is a number literal, and `undefined` otherwise.
- *
- * A binder that computes a formula with these definitions hidden
- * (`withValueShield()`) can compute `valued` when the formula has no closed form
- * in the symbols.
- *
- * Each symbol is read through the binding of its occurrence
- * (`valueDefinitionOfOccurrence()`), not by its name in the current scope: with
- * `g(p) = { let k = 3; limit(p, t, 1) }`, the `k` of `g(k*t)` is the name of the
- * caller, and it has no value. A name that is not a symbol of `formula` (one
- * that the body of a called function reads) is read in the current scope.
- */
-export function coefficientValues(
-  formula: Expression,
-  names: Iterable<string>
-): {
-  definitions: ReadonlySet<object>;
-  valued: Expression | undefined;
-} {
-  const ce = formula.engine;
-  const coefficients = new Set(names);
-  const definitions = new Set<object>();
-  if (coefficients.size === 0) return { definitions, valued: undefined };
-
-  let allNumbers = true;
-  // The value to put in place of a coefficient with the definition `def`.
-  const read = (
-    def: BoxedValueDefinition,
-    valueOf: () => Expression | undefined
-  ): Expression | undefined => {
-    // A constant with a value provider is computed at the current precision:
-    // it is not a coefficient with a value of its own.
-    const value = def._hasValueProvider ? undefined : valueOf();
-    if (!def._hasValueProvider) {
-      if (value === undefined || value === null) return undefined;
-      if (
-        isFunction(value, 'Function') ||
-        (isSymbol(value) && value.type.matches('function'))
-      )
-        return undefined;
-    }
-    definitions.add(def);
-    if (value !== undefined && isNumber(value)) return value;
-    allNumbers = false;
-    return undefined;
-  };
-
-  const readSymbol = (
-    symbol: Expression & { symbol: string }
-  ): Expression | undefined => {
-    const def = valueDefinitionOfOccurrence(symbol);
-    if (def === undefined) return undefined;
-    if (def.isConstant && isSystemConstant(symbol, def)) return undefined;
-    return read(def, () => (symbol.isCanonical ? symbol.value : def.value));
-  };
-
-  // The value of each name, `undefined` for a name with no value.
-  const values = new Map<string, Expression | undefined>();
-  // The names whose occurrences do not all have the same value.
-  const mixed = new Set<string>();
-  const note = (name: string, value: Expression | undefined): void => {
-    if (!values.has(name)) values.set(name, value);
-    else {
-      const other = values.get(name);
-      if (value !== other && !(value && other?.isSame(value))) mixed.add(name);
-    }
-  };
-  const replaced = rewriteWithBinders(
-    formula,
-    (symbol, shadowed) => {
-      const name = symbol.symbol;
-      if (!coefficients.has(name) || shadowed?.has(name)) return symbol;
-      const value = readSymbol(symbol);
-      note(name, value);
-      return value ?? symbol;
-    },
-    undefined,
-    false,
-    undefined,
-    undefined,
-    // The variable of a `D`, a `Series` or an indefinite `Integrate`: the value
-    // of the node is a function of the variable of that name around the node.
-    (node, shadowed) => {
-      const home = node.localScope?.parent;
-      for (const name of (home && pointVariableNames(node)) ?? []) {
-        if (!coefficients.has(name) || shadowed?.has(name)) continue;
-        const def = pointDefinition(home!, name);
-        if (def === undefined || !('value' in def)) continue;
-        // `read()` does not request the value of a value provider.
-        if (def._hasValueProvider || def.value !== undefined)
-          note(
-            name,
-            read(def, () => def.value)
-          );
-      }
-      return undefined;
-    }
-  );
-  for (const name of coefficients) {
-    if (values.has(name)) continue;
-    const def = assignedBindingOutsideBinders(ce, name, 'formula');
-    if (isValueDef(def))
-      values.set(
-        name,
-        read(def.value, () => def.value.value)
-      );
-  }
-  if (definitions.size === 0 || !allNumbers)
-    return { definitions, valued: undefined };
-
-  // `subs()` also takes the value of a `D`, a `Series` or an indefinite
-  // `Integrate` in a coefficient at the value of the coefficient.
-  const sameValue: Record<string, Expression> = {};
-  for (const [name, value] of values)
-    if (value !== undefined && !mixed.has(name)) sameValue[name] = value;
-  return {
-    definitions,
-    valued: (mixed.size > 0 ? replaced : formula).subs(sameValue),
-  };
 }
 
 /** The first binding of `name` up the current scope chain that is not the

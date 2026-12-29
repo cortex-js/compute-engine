@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { implicitVariableCandidatesAsWritten } from '../../../src/compute-engine/boxed-expression/implicit-variable-rule';
+import { implicitVariableCandidates } from '../../../src/compute-engine/boxed-expression/implicit-variable-rule';
 import { binderSitesOf, parseEpsil } from '../../../src/epsil';
 import { documentBindings } from '../../../src/epsil/occurrences';
 import { operand } from '../../../src/math-json/utils';
@@ -113,10 +113,7 @@ describe('The names of an expression with no variable', () => {
 
   test('a name that holds a formula is a name of the expression', () => {
     const ce = engineWithG();
-    expect(implicitVariableCandidatesAsWritten(ce.parse('G + t'))).toEqual([
-      'G',
-      't',
-    ]);
+    expect(implicitVariableCandidates(ce.parse('G + t'))).toEqual(['G', 't']);
   });
 });
 

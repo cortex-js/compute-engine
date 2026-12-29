@@ -221,8 +221,8 @@ describe('a function that the formula calls', () => {
 
   test.each([
     [{}, '2'],
-    // `evaluate()` keeps this constant as a symbol.
-    [{ holdUntil: 'N' as const }, '1'],
+    // Also a constant that `evaluate()` keeps as a symbol.
+    [{ holdUntil: 'N' as const }, '2'],
   ])('a constant of a host, with %j', (options, expected) => {
     const ce = new ComputeEngine();
     const value = ce.symbol('x');

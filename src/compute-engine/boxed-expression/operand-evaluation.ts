@@ -1,6 +1,6 @@
-import type { Expression, Scope, SymbolInterface } from '../global-types.js';
+import type { Expression, SymbolInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 
 /** Recognize quotation operators in direct calls and raw std:: calls.
  * Inspect only the head so the arguments remain as written. */
@@ -81,38 +81,27 @@ export function variableNames(
   return { error: value.engine.error('incompatible-type', value.toString()) };
 }
 
-/** A pending formula has no binder scope yet. Its continuation creates a
- * fresh one after the caller has supplied the formula and variable names. The
- * parent of that scope is `written`, by default the scope where the formula was
- * written. */
-type BindFormula = (ops: readonly Expression[], written?: Scope) => Expression;
-const pending = new WeakMap<Expression, BindFormula>();
-const pendingScopes = new WeakSet<Scope>();
-
-export function deferFormula(call: Expression, bind: BindFormula): Expression {
-  pending.set(call, bind);
-  if (call.localScope) pendingScopes.add(call.localScope);
-  return call;
-}
-
 /**
- * Whether `scope` is the scope of a pending formula and holds no variable: the
- * variables of the formula are not declared yet.
- *
- * A copy of the node that has its formula is bound in a new scope with the same
- * parent, not in `scope`. A pending formula can be in the body of a function,
- * and a variable in its scope would bind the name in each later call: the second
- * call of `f(e) = { let L = map(j => D(e, t), 1..oo); L[1] }` would read the `t`
- * of its argument as another name than the variable of the `D`.
+ * Whether `x` is a `Symbol` call that computes its name, also when it is
+ * qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`). A call whose
+ * name is written out with strings and integers is the symbol itself (the
+ * canonical form of `Symbol`), and is not one.
  */
-export function isUnboundPendingScope(scope: Scope): boolean {
-  return pendingScopes.has(scope) && scope.bindings.size === 0;
-}
-
-export function pendingFormula(expr: Expression): boolean {
-  return pending.has(expr);
-}
-
-export function formulaBinder(expr: Expression): BindFormula | undefined {
-  return pending.get(expr);
+export function isComputedNameCall(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  const qualified =
+    x.operator === 'Apply' &&
+    isFunction(x.op1, 'Module') &&
+    x.op1.nops === 1 &&
+    isSymbol(x.op1.op1) &&
+    x.op1.op1.symbol === 'Symbol';
+  if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
+    return false;
+  const parts = qualified ? x.ops.slice(1) : x.ops;
+  return (
+    parts.length > 0 &&
+    !parts.every(
+      (op) => isString(op) || (isNumber(op) && op.isInteger === true)
+    )
+  );
 }
