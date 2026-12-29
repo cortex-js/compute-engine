@@ -57,6 +57,16 @@ describe('D runs the body of the function that it receives', () => {
   ]);
 });
 
+describe('An error has the name of the parameter as it is written', () => {
+  const error = 'Error("unexpected-argument", "x")';
+  check([
+    ['integrate(x => (y => x*y), 0, 1)', error],
+    ['D(x => (y => x*y))', error],
+    ['limit(x => (y => x*y), 1)', error],
+    ['solve(x => (y => x*y))', error],
+  ]);
+});
+
 describe('An asynchronous operand is awaited', () => {
   it.each<Case>([
     ['D(evaluate(af())*x)', '(x) => 3'],
