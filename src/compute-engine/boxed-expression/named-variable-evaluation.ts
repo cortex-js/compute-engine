@@ -87,6 +87,31 @@ const evaluated = new WeakSet<object>();
  * formula. */
 let unresolved: Set<string> | undefined;
 
+/** Whether the current integral was declined because of a pole that the ranges of the
+ * integrals around it do not exclude: with other ranges, the call is tried again. */
+let declinedInRanges = false;
+/** Record that the integral that is evaluated is declined for the `enclosingRanges`. */
+export function declineInRanges(): undefined {
+  declinedInRanges = true;
+}
+// The ranges are in `library/calculus-formulas.ts`, a layer above this one.
+let enclosingRanges: (
+  ce: ComputeEngine
+) => ReadonlyArray<{
+  name: string;
+  lower: Expression;
+  upper: Expression;
+}> = () => [];
+/** @internal */
+export function _setEnclosingRanges(fn: typeof enclosingRanges): void {
+  enclosingRanges = fn;
+}
+/** The key of a call that is declined in the `enclosingRanges`. */
+const keyInRanges = (e: Expression): string =>
+  `${callKey(e)} in ${enclosingRanges(e.engine)
+    .map((x) => `${x.name}:${callKey(x.lower)}:${callKey(x.upper)}`)
+    .join()}`;
+
 /** `e` as text, with the operands of a commutative operator sorted: their order can
  * change with the name of a variable. */
 const callKey = (e: Expression): string => {
@@ -1365,7 +1390,8 @@ export function withNamedVariable(
       if (
         unresolved?.size &&
         isRecorded &&
-        unresolved.has(callKey(expression)) &&
+        (unresolved.has(callKey(expression)) ||
+          unresolved.has(keyInRanges(expression))) &&
         around.outside(() =>
           expression.freeVariables.every(
             (n) => around.symbolOf(n).value === undefined
@@ -1375,6 +1401,8 @@ export function withNamedVariable(
         return undefined;
       const outer = unresolved;
       const calls = (unresolved ??= new Set());
+      const outerDeclined = declinedInRanges;
+      declinedInRanges = false;
       const steps = namedVariableSteps(head, ops, options, around);
       try {
         let step = steps.next();
@@ -1389,10 +1417,13 @@ export function withNamedVariable(
           );
         }
         const value = step.value ?? expression;
-        if (isRecorded && isFunction(value, head)) calls.add(callKey(value));
+        if (!isFunction(value, head)) declinedInRanges = false;
+        else if (isRecorded)
+          calls.add(declinedInRanges ? keyInRanges(value) : callKey(value));
         return step.value;
       } finally {
         unresolved = outer;
+        declinedInRanges ||= outerDeclined;
         around.end();
       }
     },

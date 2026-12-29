@@ -45,6 +45,7 @@ import {
   mapFreeParts,
   rewriteWithBinders,
 } from '../boxed-expression/binders.js';
+import { declineInRanges } from '../boxed-expression/named-variable-evaluation.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
@@ -4996,7 +4997,7 @@ function integralFromAntiderivative(
       limit.ranges
     )
   )
-    return undefined;
+    return declineInRanges();
 
   // The closed form of a polynomial of degree above 8 times exp, sin or cos
   // (`unstableClosedForms`) is exact, but its terms at a bound other than 0 or
