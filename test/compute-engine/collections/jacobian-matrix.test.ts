@@ -198,7 +198,8 @@ describe('JacobianMatrix: system detection is semantic', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 5);
     const literal = ce.box(['JacobianMatrix', ['Multiply', 'a', 'x']]);
-    expect(literal.evaluate().toString()).toBe('[x,5]');
+    // The names are the parameters of a function: their values are not read.
+    expect(literal.evaluate().toString()).toBe('[x,a]');
     const parsed = ce.parse(
       '\\operatorname{JacobianMatrix}(\\operatorname{Evaluate}(a)x,x)'
     );

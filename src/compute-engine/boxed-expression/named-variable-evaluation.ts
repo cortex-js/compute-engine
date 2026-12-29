@@ -338,6 +338,39 @@ function evaluateFormula(
   );
 }
 
+/** The value of `e` that `evaluate` gives, where each call of a recursive function
+ * stays a call, on the values of its arguments. `e` itself when such a call is in the
+ * body of another function or reads a name that a part of `e` binds. */
+function withRecursiveCalls(
+  e: Expression,
+  evaluate: (e: Expression) => Expression
+): Expression {
+  const calls: [name: string, call: Expression][] = [];
+  const open = (x: Expression): Expression => {
+    if (!isFunction(x) || x.localScope || !callsRecursiveFunction(x)) return x;
+    const ops = x.ops.map(open);
+    if (ops.some(callsRecursiveFunction)) return x;
+    const call = x.engine.function(x.operator, ops);
+    if (!callsRecursiveFunction(call)) return call;
+    const name = x.engine.temporaryName('call', e);
+    calls.push([
+      name,
+      x.operatorDefinition?.lazy
+        ? call
+        : x.engine.function(x.operator, ops.map(evaluate)),
+    ]);
+    return x.engine.symbol(name);
+  };
+  const opened = open(e.canonical);
+  if (calls.length === 0 || callsRecursiveFunction(opened)) return e;
+  const value = evaluate(opened);
+  if (!value.isValid || callsRecursiveFunction(value)) return e;
+  return calls.reduceRight(
+    (value, [name, call]) => value.subs({ [name]: call }),
+    value
+  );
+}
+
 /** `e` with the name that each `symbol(nm)` in it gives. */
 function withResolvedNames(
   e: Expression,
@@ -585,10 +618,15 @@ function* namedVariableSteps(
   const isWritten =
     waits ||
     isMostlyRepeated(formula) ||
-    callsRecursiveFunction(formula) ||
     (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS));
   if (isWritten)
     formula = outside(() => formulaWithNames(head, written, variables));
+  else if (callsRecursiveFunction(formula))
+    formula = outside(() =>
+      withRecursiveCalls(formulaWithNames(head, written, variables), (x) =>
+        evaluateFormula(ce, head, x, variables, hidden)
+      )
+    );
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
