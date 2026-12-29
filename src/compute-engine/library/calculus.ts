@@ -2019,7 +2019,7 @@ function descriptorHoldsRequest(d: OperandDescriptor): boolean {
 function numericalEvaluation(
   operator: NumericalOperator,
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
-): NonNullable<EvaluateHandlerOptions['inherited']> {
+): ReturnType<typeof withNamedVariable> {
   const compute = evaluate;
   // A name with no value has no number: the call waits for one.
   evaluate = (ops, options) => {
@@ -2074,8 +2074,21 @@ function numericalEvaluation(
   };
   return withNamedVariable(operator, withLibraryNames(ofFormula), {
     evaluate: ofFunction,
-    evaluateAsync: async (ops, options) => ofFunction(ops, options),
-  }).evaluate;
+    evaluateAsync: async (ops, options) => {
+      const args: Expression[] = [];
+      for (const x of ops)
+        args.push(
+          args.length === 0 && (isSymbol(x) || isFunction(x, 'Function'))
+            ? x
+            : await x.evaluateAsync(
+                awaitedOperandOptions(options, { numericApproximation: false })
+              )
+        );
+      return options.engine.withEvaluationContext(options, () =>
+        ofFunction(args, options)
+      );
+    },
+  });
 }
 
 /**
@@ -3118,7 +3131,7 @@ volumes
         if (ops.length === 1)
           return isSubtype(body.type, 'function')
             ? derivativeFunctionType(body, engine)
-            : undefined;
+            : engine.type('function');
         // A stored formula stays in the caller until evaluation. Its
         // parameter can supply a number or a point on successive calls.
         // A free name of a top type gets `number | tuple` below (CE-3862).
@@ -3539,7 +3552,7 @@ volumes
         const x = checkOperandType(engine, ops[1]?.canonical, 'number');
         return engine._fn('ND', [fn, x]);
       },
-      evaluate: numericalEvaluation('ND', ([input, x], { engine }) => {
+      ...numericalEvaluation('ND', ([input, x], { engine }) => {
         // The same stencil as `Apply(Derivative(f), x).N()` and as the
         // compiled `_SYS.nd`, component by component for a point- or
         // list-valued function (`stencilDerivativeAt`).
@@ -4142,9 +4155,9 @@ volumes
         // any value, and the shape `vector<2>` of the integrand would be
         // lost. An annotated or narrowed parameter keeps its type.
         const integrand = ops[0];
-        // The antiderivative of a function is a function. That of an integer
+        // The antiderivative of an operand alone is a function. That of an integer
         // function has other values: `x => x` gives `x => 1/2 * x^2`.
-        if (ops.length === 1 && isSubtype(integrand.type, 'function')) {
+        if (ops.length === 1) {
           const t = integrand.type;
           if (typeof t !== 'object' || t.kind !== 'signature')
             return BoxedType.forResult('function', engine._typeResolver);
@@ -4422,7 +4435,7 @@ volumes
           checkOperandType(engine, upper, 'number'),
         ]);
       },
-      evaluate: numericalEvaluation('NIntegrate', ([input, a, b], options) => {
+      ...numericalEvaluation('NIntegrate', ([input, a, b], options) => {
         const { engine, expression } = options;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the integral is the `expected-function` error that the same
@@ -5139,7 +5152,7 @@ volumes
         if (dir === undefined) return engine._fn('NLimit', [fn, x.canonical]);
         return engine._fn('NLimit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: numericalEvaluation('NLimit', ([f, x, dir], options) => {
+      ...numericalEvaluation('NLimit', ([f, x, dir], options) => {
         const { engine, expression } = options;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the limit is the `expected-function` error that the same
@@ -5201,7 +5214,7 @@ volumes
           engine.type(
             ops.length > 1
               ? 'number'
-              : ops[0] && isSubtype(ops[0].type, 'function')
+              : ops.length === 1
                 ? 'function'
                 : 'unknown'
           ),

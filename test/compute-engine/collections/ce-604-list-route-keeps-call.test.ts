@@ -179,8 +179,8 @@ describe('CE-604: an integral of a call with a list', () => {
       );
       // `a` receives the list whole (P1). The call with a symbolic `t` is
       // held, because the value of the inner call is not a part of its
-      // arguments, and so is the integral. It is the same with the scalar 3 in
-      // place of the list. With the scalar 2, the value of the inner call
+      // arguments. It is the same with the scalar 3 in place of the list. The
+      // integral is the one of each element. With the scalar 2, the value of the inner call
       // `r(x,1)` is its argument `x`, so the call gives its value (CE-3162).
       const integral = ce
         .parse(String.raw`\int_0^1 r(x,\operatorname{Evaluate}(E))\,dx`)
@@ -197,7 +197,7 @@ describe('CE-604: an integral of a call with a list', () => {
         2,
         'x',
       ]);
-      expect(integral.operator).toBe('Integrate');
+      expect(integral.toString()).toBe('[1/2,1]');
       expect(ce.parse(String.raw`r(3,E)`).evaluate().json).toEqual([
         'List',
         3,

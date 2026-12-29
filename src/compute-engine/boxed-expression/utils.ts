@@ -2477,7 +2477,7 @@ function leavingParameters(
  * `undefined` when no parameter needs another name, and `null` when one cannot
  * get another name (`renameCapturingBinder()`, `function-utils.ts`).
  */
-export function formulaLiteralApart(
+function formulaLiteralApart(
   operator: string,
   ops: ReadonlyArray<Expression>,
   moreNames?: (literal: Expression) => Iterable<string>,

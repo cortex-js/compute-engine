@@ -161,6 +161,14 @@ describe('A function and a named variable', () => {
     expect(valueOf(literal)).toMatch(error);
   });
 
+  it.each([
+    ['findRoot(f, 1)', '`f(x)`, and name its variable `x`'],
+    ['findRoot(f, (x, 1))', '`f(x)`, and name `x`'],
+    ['solve(f, x)', '`f(x)`, and name `x`'],
+  ])('%s says what to write', (call, text) => {
+    expect(valueOf(`let f = t => t^2 - 4\n${call}`)).toContain(text);
+  });
+
   it('is the formula f(x) for the name of a function', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('z \\mapsto z^2'));
@@ -608,6 +616,44 @@ describe('A formula reads the names of its place, and its operator the variable'
   ]);
 });
 
+describe('The variable of an operator in a list, a matrix or a local function', () => {
+  check([
+    [
+      'function g(p) { [jacobianMatrix(p*x, [x, y]) for x in 2..3] }\ng(x)',
+      '[[4,0],[6,0]]',
+    ],
+    [
+      'function mk(c) { (x, y) => [c*x*y, x] }\nlet f = mk(x)\nfunction g(x, y) { jacobianMatrix(f, [x, y]) }\ng(2, 3)',
+      '[[12,4],[1,0]]',
+    ],
+    [
+      'function k(q, z) { limit(q*t, t, z) }\nfunction g(p, x) { limit(k(p, x)*u, u, x) }\ng([1, 2], [3, 4])',
+      '[9,32]',
+    ],
+    [
+      'function g(m) { [integrate(k*t*z*s, (t, 0, 1), (s, 0, m)) for k in 1..2] }\ng(t)',
+      '[1/8 * z,1/4 * z]',
+    ],
+    [
+      'function i(p) { integrate(if u > 1/2 { p*u } else { p }, (u, 0, 1)) }\ni([1, 2])',
+      '[7/8,7/4]',
+    ],
+    // The local function runs with the `x` of `g`, which is 7.
+    [
+      'function g(x) { let f = z => x^2*z; let r = x => D(f(1)*x, x); r }\ng(7)(2)',
+      '49',
+    ],
+    [
+      'function g(c) { let f = z => { let w = z; D(w*x^3*c, x) }; D(f(x), x) }\ng(m)',
+      '12m * x^2',
+    ],
+    [
+      'function g(p) { (f => [D(f(k*t*p), t) for k in 1..2])(z => t*z) }\ng(t)',
+      '[3t^2,6t^2]',
+    ],
+  ]);
+});
+
 // A branch that the variable decides is not evaluated.
 describe('Every other name has its value, also in a part that is not decided', () => {
   check([
@@ -696,5 +742,43 @@ describe('An integral with no other form is tried once in the integral around it
     expect(executeEpsil(ce, source).value.operator).toBe('Integrate');
     // Two for each integral, and two to read the one in its formula.
     expect(calls).toBeLessThanOrEqual(14);
+  });
+});
+
+describe('A function or a formula that a function receives', () => {
+  const evaluated = (source: string, u?: number) => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, source);
+    if (u === undefined) return value.toString();
+    ce.assign('u', u);
+    return value.evaluate().toString();
+  };
+
+  // The name that the program gives for `v` is the variable of `D`, and its value is the
+  // one of the binder.
+  it.each([
+    ['sum(D(e, v), (v, 1, 3))', '12'],
+    ['product(D(e, v), (v, 1, 3))', '48'],
+    ['[D(e, v) for v in 1..3]', '[2,4,6]'],
+    ['[integrate(e, v) for v in 1..3]', '[1/3,8/3,9]'],
+  ])('a binder of the variable around the operator: %s', (body, value) => {
+    expect(evaluated(`hold q(e, bind v) = ${body}\nq(t^2, t)`)).toBe(value);
+  });
+
+  it.each([
+    ['D(p)(a)', '10'],
+    ['integrate(p)(a)', '125/3'],
+    ['solve(p)', '[0]'],
+  ])(
+    'a function in a branch that is decided after the call: %s',
+    (body, value) => {
+      const source = `f(p, a) = if u > 0 { ${body} } else { 0 }\nf(t => t^2, 5)`;
+      expect(evaluated(source, 1)).toBe(value);
+    }
+  );
+
+  it('the derivative of a function is a function', () => {
+    expect(evaluated('g(f) = D(D(f))(2)\ng(t => t^3)')).toBe('12');
+    expect(evaluated('D(D(x^3))')).toBe('(x) => 6x');
   });
 });

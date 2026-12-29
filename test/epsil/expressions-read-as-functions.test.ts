@@ -96,8 +96,25 @@ describe('A slot is the parameter of the function', () => {
   ]);
 });
 
+describe('An element or a field of a name', () => {
+  check([
+    ['map(x[1], [(1, 2), (3, 4)])', '[1,3]'],
+    ['[(1, 2), (3, 4)] |> map(x[2])', '[2,4]'],
+    ['map(p.x, [{x: 1}, {x: 3}])', '[1,3]'],
+    ['let x = [7, 8]\nmap(x[1], [(1, 2), (3, 4)])', '[1,3]'],
+    // An element that is a function is that function.
+    ['let fs = [t => t^2]\nmap(fs[1], [2, 3])', '[4,9]'],
+    ['function g(o) { map(o.f, [2, 3]) }\ng({f: t => t^2})', '[4,9]'],
+  ]);
+});
+
 describe('A place that also takes a value', () => {
   check([
+    // A condition on a name is a function, and any other operand a value.
+    ['count([1, 2, 3], x > 1)', '2'],
+    ['let x = 2\ncount([1, 2, 3], x > 1)', '2'],
+    ['let x = 2\ncount([1, 2, 2], x)', '2'],
+    ['let b = [true, false]\ncount(b, b[1])', '1'],
     ['let k = 1\npartition([1, 2, 3, 4], k + 1)', '[[1,2],[3,4]]'],
     ['let x = 1\npartition([1, 2, 3, 4], x > 2)', '[[3,4],[1,2]]'],
     [
@@ -482,6 +499,21 @@ function compiledValue(setup: string, body: string): number | undefined {
     return undefined;
   }
 }
+
+describe('The name of a parameter that holds a function does not change the result', () => {
+  it.each([
+    ['a', 'b'],
+    ['f', 'f'],
+  ])('%s and %s', (a, b) => {
+    const source = [
+      'function g(f) { D(f(x), x) }',
+      `function k(${a}) { h(z => ${a}(z) + 1) }`,
+      `function h(${b}) { g(z => ${b}(z) + 1) }`,
+      'k(z => z^2)',
+    ].join('\n');
+    expect(valueOf(source)).toBe('2x');
+  });
+});
 
 describe('Compiled code gives the same value', () => {
   it.each([

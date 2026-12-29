@@ -3,7 +3,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isFunction, isString, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { copyContextStack } from './evaluation-epoch.js';
@@ -36,8 +36,20 @@ export function denotesFunction(ce: ComputeEngine, x: Expression): boolean {
       (isValueDef(def) && def.value.type.matches('function'))
     );
   }
-  return isFunction(x) && x.canonical.type.matches('function');
+  // `D(f)` is a function also when the type of `f` is not known.
+  return (
+    isFunction(x) &&
+    ((x.nops === 1 && FUNCTION_VALUED.has(x.operator)) ||
+      x.canonical.type.matches('function'))
+  );
 }
+
+/** The operators whose value is a function when they have one operand. */
+const FUNCTION_VALUED: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
+  'Series',
+]);
 
 /** The heads of an operand that gives the variable or the bounds of an integral
  * in one operand: `(x, 0, 1)`, and not `0`. */
@@ -74,12 +86,9 @@ export function isFunctionForm(
 ): boolean {
   if (ops.length === 1)
     return (
-      (head === 'D' ||
-        head === 'Integrate' ||
-        head === 'Series' ||
-        head === 'Solve' ||
-        head === 'NSolve') &&
-      denotesFunction(ops[0].engine, ops[0])
+      (FUNCTION_VALUED.has(head) || head === 'Solve' || head === 'NSolve') &&
+      // A name alone is the name of a function.
+      (isSymbol(ops[0]) || denotesFunction(ops[0].engine, ops[0]))
     );
   // `Limit(x ↦ e, a)`. With a fourth operand, the limit names its variable
   // (`namedLimit()`).
@@ -213,6 +222,22 @@ export function variableNotNamed(
   ]);
 }
 
+/** The error of a function in the place of a formula in the variables `names`, which are
+ * named beside it: `solve(f, x)`. No name is there in `findRoot(f, 1)`. */
+export function functionWithVariable(
+  ce: ComputeEngine,
+  names: ReadonlyArray<string>
+): Expression {
+  const [call, variables] =
+    names.length === 0
+      ? ['f(x)', 'its variable `x`']
+      : [`f(${names.join(', ')})`, `\`${names.join('`, `')}\``];
+  return ce.error(
+    'unexpected-argument',
+    `the operand is a function: write its value, as in \`${call}\`, and name ${variables}`
+  );
+}
+
 /** `value` with the parameters `names` of the function in the place of
  * `variables`. A name that `value` holds already is another variable of the
  * caller, so the parameter gets a new name. */
@@ -241,26 +266,24 @@ function withParameterNames(
   };
 }
 
-/** The function `f` with the parameters `names`, and the values of its other names. */
-function functionWithParameters(
-  f: Expression,
-  names: ReadonlyArray<string>,
-  withValues: WithValues
-): Expression {
-  if (!isFunction(f, 'Function') || f.nops !== 2) return f;
-  const v = variableFor(names[0], f);
-  const ce = f.engine;
-  const value = withValues(ce.function('Apply', [f, ce.symbol(v)]).evaluate());
-  if (!value.isValid || value.isNaN) return f;
-  const body = withParameterNames(value, [v], names);
-  return ce.function('Function', [
-    body.value,
-    ce.symbol(body.names[0], { canonical: false }),
-  ]);
-}
-
 /** A value with the values of the names that it still reads (`held-values.ts`). */
 type WithValues = (value: Expression) => Expression;
+
+/** The error `x` with the name `written` in the place of the variable `spelling`. */
+function withWrittenName(
+  x: Expression,
+  spelling: string,
+  written: string
+): Expression {
+  if (isString(x))
+    return x.engine.string(x.string.replaceAll(spelling, written));
+  return isFunction(x)
+    ? x.engine._fn(
+        x.operator,
+        x.ops.map((op) => withWrittenName(op, spelling, written))
+      )
+    : x;
+}
 
 type Plan = {
   /** The operator on the formula `f(v)`, at a variable `v` that nothing reads. */
@@ -298,11 +321,6 @@ function plan(
   }
   if (names === undefined || names.length === 0) return undefined;
   if (names.length > 1) return variableNotNamed(head, ce, names);
-  if (head === 'D')
-    return {
-      call: ce._fn('Derivative', [f, ce.One]),
-      result: (x) => functionWithParameters(x, names, withValues),
-    };
 
   const spellings: string[] = [];
   const variables: Expression[] = [];
@@ -311,12 +329,19 @@ function plan(
     spellings.push(spelling);
     variables.push(ce.symbol(spelling));
   }
+  // A value with an error gives that error, which has the name as it is written.
+  const orError =
+    (result: Plan['result']): Plan['result'] =>
+    (x) =>
+      x.isValid
+        ? result(x)
+        : withWrittenName(x.errors[0] ?? x, spellings[0], names[0]);
   const call = ce.function('Apply', [f, ...variables]);
   // The limit evaluates its formula itself.
   if (head === 'Limit')
     return {
       call: ce.function('Limit', [call, ...variables, ...bounds]),
-      result: (x) => {
+      result: orError((x) => {
         if (!x.has('Limit') && !x.isNaN) return x;
         // One limit for each point of a list, with or without a closed form.
         const [points, ...rest] = bounds;
@@ -336,7 +361,7 @@ function plan(
         if (!numericApproximation) return undefined;
         // With no closed form, the limit of the samples of the function.
         return limitOfSamples?.(f, bounds) ?? (x.isNaN ? x : undefined);
-      },
+      }),
     };
   const formula = withValues(call.evaluate());
   // A handler that computes only numbers gives no formula in a variable.
@@ -344,30 +369,31 @@ function plan(
   if (head === 'Solve' || head === 'NSolve')
     return {
       call: ce.function(head, [formula, ...variables]),
-      result: (x) =>
+      result: orError((x) =>
         x.operator === head
           ? undefined
-          : withParameterNames(x, spellings, names).value.canonical,
+          : withParameterNames(x, spellings, names).value.canonical
+      ),
     };
 
   const [v] = variables;
   return {
     call: ce.function(
       head,
-      head === 'Series'
+      head === 'D' || head === 'Series'
         ? [formula, v]
         : [formula, ce.function('Limits', [v, ...bounds])]
     ),
-    result: (x) => {
+    result: orError((x) => {
       if (x.has(head)) return undefined;
       if (bounds.length > 0) return x.evaluate();
-      // The antiderivative or the expansion is a function of the written parameter.
+      // The derivative, the antiderivative or the expansion is a function of the written parameter.
       const body = withParameterNames(x, spellings, names);
       return ce.function('Function', [
         body.value,
         ce.symbol(body.names[0], { canonical: false }),
       ]);
-    },
+    }),
   };
 }
 

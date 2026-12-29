@@ -19,11 +19,7 @@ import type {
 } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
-import {
-  savedVariable,
-  scopeActivationTemplate,
-  scopeAroundWritten,
-} from './ambient-chain.js';
+import { scopeAroundWritten } from './ambient-chain.js';
 import { runningVariable } from './hidden-values.js';
 import {
   isLongList,
@@ -33,7 +29,7 @@ import {
 } from './held-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
-import { isFunctionForm } from './function-form.js';
+import { functionWithVariable, isFunctionForm } from './function-form.js';
 import { lazyViewActivationOf } from './lazy-view-activation.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { variableNames } from './operand-evaluation.js';
@@ -51,6 +47,7 @@ import {
   awaitedOperandOptions,
   userFunctionLiteral,
   withValueShield,
+  symbolAround,
 } from './utils.js';
 
 type Operands = ReadonlyArray<Expression>;
@@ -411,8 +408,7 @@ export function evaluatedFormula(
   try {
     const value = evaluateFormula(ce, 'Solve', e, variables, hidden);
     // A function has its own variables.
-    if (isFunctionValue(value, names))
-      return ce.error('unexpected-argument', names.join(', '));
+    if (isFunctionValue(value, names)) return functionWithVariable(ce, names);
     return withNames(value, new Map(names.map((n) => [n, ce.symbol(n)])));
   } finally {
     for (const { join } of own) join();
@@ -497,7 +493,7 @@ function* namedVariableSteps(
       .slice(1)
       .some((x) => !names.includes(functionLiteralParameterName(x)))
   )
-    return ce.error('unexpected-argument', names.join(', '));
+    return functionWithVariable(ce, names);
 
   // A name with no value is a formula, also when it is declared.
   const definitionsOf = (names: string[]) =>
@@ -566,7 +562,7 @@ function* namedVariableSteps(
     formula = outside(() => withResolvedNames(formula, variables));
   if (formula.has('Symbol')) return undefined;
   if (!isNameOfFunction && isFunctionValue(formula, names))
-    return ce.error('unexpected-argument', names.join(', '));
+    return functionWithVariable(ce, names);
 
   // A formula with no finite value has no derivative, and one with no value has no limit.
   if (isNumber(formula)) {
@@ -1314,8 +1310,7 @@ export function withNamedVariable(
     return {
       outside: (run) => ce._inScope(scope, run),
       symbolOf: (name) =>
-        savedVariable(scopeActivationTemplate(own)?.parent, name) ??
-        ce.symbol(name),
+        ce._inScope(own.parent ?? undefined, () => symbolAround(ce, own, name)),
       ...variables,
     };
   };

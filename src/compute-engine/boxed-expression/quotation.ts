@@ -481,7 +481,7 @@ export function quotationArgument(request: Call): Expression {
  *
  * The literal writes its own variable: the free names of `j => a*j` are
  * coefficients, never the variable of `D(j => a*j)`. */
-export function writesOwnVariable(formula: Expression): boolean {
+function writesOwnVariable(formula: Expression): boolean {
   while (
     isFunction(formula) &&
     formula.nops === 1 &&
@@ -966,7 +966,7 @@ export function hasMeaning(ce: ComputeEngine, name: string): boolean {
 
 /** Whether `def` is a function, a parameter or a variable with a value
  * (`hasMeaning()`). */
-export function isMeaning(def: BoxedDefinition): boolean {
+function isMeaning(def: BoxedDefinition): boolean {
   return (
     !isValueDef(def) ||
     isFunctionLiteralParameter(def.value) ||
@@ -1063,7 +1063,7 @@ export function holdsFunction(value: Expression): boolean {
 
 /** The values that the lists, the tuples and the dictionaries of `value` hold, at
  * any depth, or `value` itself when it is not one of these. */
-export function heldValues(value: Expression): readonly Expression[] {
+function heldValues(value: Expression): readonly Expression[] {
   const result: Expression[] = [];
   const seen = new Set<Expression>();
   const pending = [value];

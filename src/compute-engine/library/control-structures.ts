@@ -37,7 +37,6 @@ import {
   programBindings,
   markCallableHome,
   notePrecedingDefinition,
-  noteReplacedVariable,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
 import {
@@ -6175,7 +6174,6 @@ function canonicalSequence(
           ? keptDefinition(existing)
           : detachedDefinition(existing)
       );
-      noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
     // earlier program: its initializer reads it, and a failed declaration

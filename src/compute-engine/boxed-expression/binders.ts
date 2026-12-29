@@ -569,21 +569,6 @@ export function unresolvedFreeHome(
   return isFreeName(occurrence) ? o._homeScope : o._freeHeadScope;
 }
 
-/** The engines on which a program declared again a variable of an earlier
- * program (`noteReplacedVariable()`). */
-const enginesWithReplacedVariables = new WeakSet<ComputeEngine>();
-
-/** Record that a program of `ce` replaces the definition of a variable of an
- * earlier program: a call boxed before can keep the replaced definition. */
-export function noteReplacedVariable(ce: ComputeEngine): void {
-  enginesWithReplacedVariables.add(ce);
-}
-
-/** Whether a call can be bound to a previous program variable. */
-export function hasReplacedVariables(ce: ComputeEngine): boolean {
-  return enginesWithReplacedVariables.has(ce);
-}
-
 /** Definitions introduced by a Program, as opposed to host declarations. */
 export const programBindings = new WeakSet<BoxedDefinition>();
 
