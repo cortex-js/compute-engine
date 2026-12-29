@@ -10440,7 +10440,7 @@ function isNamedOperator(node: Expression): boolean {
  * `Sum(k·D(x^2, x), k = 1..2)` is renamed. `callerNames`, when given, gives the
  * free names of some values.
  */
-export function renameBinderCapturingValues(
+function renameBinderCapturingValues(
   node: Expression,
   shadowed: ReadonlySet<string> | undefined,
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,

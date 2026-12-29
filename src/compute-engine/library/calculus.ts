@@ -258,6 +258,7 @@ import {
   resultOfBinder,
   holdsHiddenLibraryDerivative,
   definitionOf,
+  isFormulaOperator,
   withAssignedValues,
   listIntegrandShape,
   threadedListIntegrands,
@@ -2116,6 +2117,8 @@ function interiorPoints(a: number, b: number): number[] {
 /** Whether `e` holds a name of the caller, which has no value, where another name with
  * its spelling has one: the `x` of `g(a*x^2, 3)` with `g(p, x) = nd(p*x, a, 1)`. */
 function holdsNameOfCaller(e: Expression | undefined): boolean {
+  // The name can be the variable of an operator: `D(q^2, evaluate(v))`.
+  if (!e || isFormulaOperator(e)) return false;
   if (isFunction(e))
     return e._numericStore === undefined && e.ops.some(holdsNameOfCaller);
   if (!isSymbol(e) || !isFreeName(e)) return false;

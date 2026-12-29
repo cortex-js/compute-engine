@@ -1,7 +1,6 @@
 /** What the calculus operators share: the variables and the formulas of an
  *  operand, the lists it reads, and the calls it holds. Used by `calculus.ts`
  *  and `integrate.ts`; imports neither. */
-import { isFormulaHead } from '../boxed-expression/quotation.js';
 import type {
   BoxedDefinition,
   Expression,
@@ -19,15 +18,12 @@ import {
   rebindEscapingCurrentScope,
   namesReadByCalledFunctions,
   namesReadThroughValues as namesReadByFunction,
-  rebuildCall,
-  formulaLiteralApart,
   valueDefinitionOfOccurrence,
   isOperatorDef,
   isValueDef,
   reduceParseHeads,
 } from '../boxed-expression/utils.js';
 import {
-  isDictionary,
   isFunction,
   isSymbol,
   sym,
@@ -50,11 +46,7 @@ import {
 } from '../boxed-expression/binders.js';
 import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import {
-  isApplicableDef,
-  renameBinderCapturingValues,
-  valueBinderNames,
-} from '../function-utils.js';
+import { isApplicableDef } from '../function-utils.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   typeCouldBeCollection,
@@ -175,36 +167,6 @@ export function resultOfBinder(
     : rebindEscapingCurrentScope(ce, result);
 }
 
-/** The names that the values read which a rewrite puts in `expr`: `valueAt` gives
- * the value of a symbol, and `callValueAt` the function that takes the place of
- * the operator of a call. */
-function namesOfValuesIn(
-  expr: Expression,
-  valueAt: FormulaValueAt,
-  callValueAt?: (app: Expression) => Expression | undefined
-): ReadonlySet<string> {
-  const names = new Set<string>();
-  const add = (value: Expression | undefined): void => {
-    if (value !== undefined)
-      for (const name of namesReadByFunction(value)) names.add(name);
-  };
-  rewriteWithBinders(
-    expr,
-    (s, shadowed) => {
-      if (!shadowed?.has(s.symbol)) add(valueAt(s));
-      return s;
-    },
-    undefined,
-    false,
-    undefined,
-    (app, _ops, shadowed) => {
-      if (!shadowed?.has(app.operator)) add(callValueAt?.(app));
-      return undefined;
-    }
-  );
-  return names;
-}
-
 /**
  * True when `expr` holds a `Derivative` of a symbol that is bound to the
  * library definition of its name, and a call of that name built in the
@@ -254,203 +216,9 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
   'NLimit',
 ]);
 
-/** The value that a rewrite of a formula puts in place of a symbol, where the
- * names `shadowed` are shadowed, or `undefined` to keep the symbol. */
-type FormulaValueAt = (
-  s: Expression & { symbol: string },
-  shadowed?: ReadonlySet<string>
-) => Expression | undefined;
-
-/**
- * Avoid capture when inserting stored formulas or applying closures.
- * With `G := sin(x)`, a sum over x in a numerical callback becomes
- * `Sum(sin(x), Limits(x_1, 1, 3))`. The callback keeps its parameter x.
- *
- * A literal that is the first operand of a calculus operator keeps its
- * names (`addFormulaLiterals`). The walk rewrites a node once for each set
- * of shadowed names, so a rename cannot depend on the occurrence of the
- * node. A literal that is such an operand and also another operand (the
- * same node, not a copy: `Apply(f, 2) + NIntegrate(f, 0, 1)`) is copied at
- * each operand of a calculus operator before the walk
- * (`unshareFormulaLiterals`): the copy keeps its names, and the literal of
- * the call is renamed. The literals are read before the walk, because the
- * hook `visitApplication` of the walk can evaluate a call.
- *
- * `valueAt` gets the names that shadow the symbol that it replaces. The search
- * for the binders that capture a name of a value calls it without them.
- * `options.shadowed` holds the names that already shadow `expr`, and
- * `options.rewriteOperator` can rewrite a calculus operator with its operands:
- * the walk does not enter its result, which is the operator itself when nothing
- * changes.
- */
-export function rewriteFormula(
-  expr: Expression,
-  valueAt: FormulaValueAt,
-  visitApplication?: (
-    app: Expression,
-    ops: ReadonlyArray<Expression>,
-    shadowed: ReadonlySet<string> | undefined
-  ) => Expression | undefined,
-  callValueAt?: (app: Expression) => Expression | undefined,
-  options?: {
-    shadowed?: ReadonlySet<string>;
-    rewriteOperator?: (
-      node: Expression,
-      shadowed: ReadonlySet<string> | undefined
-    ) => Expression | undefined;
-  }
-): Expression {
-  // The literals of the calculus operators of `root` and of the renamed
-  // binders.
-  let literals = new Set<Expression>();
-  let seen = new Set<Expression>();
-  const others = new Set<Expression>();
-  addFormulaLiterals(expr, literals, seen, others);
-  let root = expr;
-  if ([...literals].some((literal) => others.has(literal))) {
-    root = unshareFormulaLiterals(expr);
-    literals = new Set();
-    seen = new Set();
-    addFormulaLiterals(root, literals, seen);
-  }
-  // `keep` and `visitBinder` read the result of the same rewrite.
-  const rewriteOperator = options?.rewriteOperator;
-  const rewritten = new Set<Expression>();
-  const operators = new Map<Expression, Map<string, Expression | undefined>>();
-  const operatorAt = (
-    node: Expression,
-    shadowed: ReadonlySet<string> | undefined
-  ): Expression | undefined => {
-    if (!rewriteOperator || !isFormulaHead(node.operator)) return undefined;
-    const key = JSON.stringify([...(shadowed ?? [])].sort());
-    let results = operators.get(node);
-    if (!results) operators.set(node, (results = new Map()));
-    if (!results.has(key)) results.set(key, rewriteOperator(node, shadowed));
-    return results.get(key);
-  };
-  return rewriteWithBinders(
-    root,
-    (s, shadowed) =>
-      shadowed?.has(s.symbol) ? s : (valueAt(s, shadowed ?? NO_NAMES) ?? s),
-    options?.shadowed,
-    false,
-    undefined,
-    visitApplication,
-    (node, shadowed) => {
-      const operator = operatorAt(node, shadowed);
-      if (operator !== undefined) {
-        rewritten.add(operator);
-        return operator;
-      }
-      if (isFormulaOperator(node) && isFunction(node)) {
-        // A parameter that is not a variable of the operator captures a name of
-        // a value, as an index does.
-        const literal = formulaLiteralApart(
-          node.operator,
-          node.ops,
-          (f) => namesOfValuesIn(f, valueAt, callValueAt),
-          () => shadowed ?? NO_NAMES
-        );
-        if (!literal) return undefined;
-        const apart = rebuildCall(node, [literal, ...node.ops.slice(1)]);
-        addFormulaLiterals(apart, literals, seen);
-        return apart;
-      }
-      const isLiteral = isFunction(node, 'Function');
-      if (isLiteral && (node === root || literals.has(node))) return undefined;
-      const renamed = renameBinderCapturingValues(
-        node,
-        shadowed,
-        valueAt,
-        callValueAt
-      );
-      if (renamed === undefined) return undefined;
-      // The rename copies the nodes below the binder.
-      addFormulaLiterals(renamed, literals, seen);
-      return renamed;
-    },
-    valueBinderNames,
-    rewriteOperator && {
-      keep: (node, shadowed) =>
-        rewritten.has(node) || operatorAt(node, shadowed) === node,
-    }
-  );
-}
-
-/**
- * `expr` with each `Function` literal that is the first operand of a
- * calculus operator (`isFormulaOperator`) replaced there by a copy, a node
- * of its own with the same operands. An occurrence of the literal in
- * another operand keeps the literal.
- */
-function unshareFormulaLiterals(expr: Expression): Expression {
-  const ce = expr.engine;
-  return rewriteWithBinders(
-    expr,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    (app, ops) => {
-      if (!isFormulaOperator(app) || !isFunction(ops[0], 'Function'))
-        return undefined;
-      const literal = ops[0];
-      const copy = ce._fn('Function', [...literal.ops], {
-        canonical: literal.isCanonical,
-      });
-      // The copy keeps the definition of the call, also where the current
-      // scope binds its name to another function.
-      return withCallableBinding(app, () =>
-        ce._fn(app.operator, [copy, ...ops.slice(1)], {
-          canonical: app.isCanonical,
-          scope: app.localScope,
-        })
-      );
-    }
-  );
-}
-
-/** Adds to `literals` each `Function` literal that is the first operand of
- * a calculus operator of `expr` (`isFormulaOperator`), and to `others`,
- * when given, each `Function` literal that is another operand of a node of
- * `expr`. `seen` holds the nodes that an earlier call read. */
-function addFormulaLiterals(
-  expr: Expression,
-  literals: Set<Expression>,
-  seen: Set<Expression>,
-  others?: Set<Expression>
-): void {
-  if (seen.has(expr)) return;
-  if (isDictionary(expr)) {
-    seen.add(expr);
-    for (const key of expr.keys) {
-      const value = expr.get(key)!;
-      if (isFunction(value, 'Function')) others?.add(value);
-      addFormulaLiterals(value, literals, seen, others);
-    }
-    return;
-  }
-  // A store-backed list and written-out data hold no operator.
-  if (
-    !isFunction(expr) ||
-    expr._numericStore !== undefined ||
-    expr._isLiteralData()
-  )
-    return;
-  seen.add(expr);
-  const formula = isFormulaOperator(expr);
-  expr.ops.forEach((op, i) => {
-    if (isFunction(op, 'Function')) {
-      if (formula && i === 0) literals.add(op);
-      else others?.add(op);
-    }
-    addFormulaLiterals(op, literals, seen, others);
-  });
-}
-
 /** True when `node` is a call of a calculus operator of the library
  * (`FORMULA_OPERATORS`), not of a user function of the same name. */
-function isFormulaOperator(
+export function isFormulaOperator(
   node: Expression
 ): node is Expression & { op1: Expression } {
   return (

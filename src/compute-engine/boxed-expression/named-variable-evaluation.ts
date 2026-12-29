@@ -326,7 +326,7 @@ function evaluateFormula(
       const written = withHeldFormulas(
         value,
         variables,
-        head === 'D' || head === 'JacobianMatrix'
+        ['D', 'JacobianMatrix', 'Integrate'].includes(head)
       );
       if (written !== value) value = valueOf(written);
       // A range is not a list of equations: the solver reports it.
@@ -393,8 +393,8 @@ function withResolvedNames(
 
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
  * that it reads. The rules of the operator need the value of a name that holds the
- * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative the one of a
- * list, whose derivative is a list too (`withLists`). The name of a local
+ * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative or an integral
+ * the one of a list, which gives a list too (`withLists`). The name of a local
  * can also be a name of the caller, so each symbol is read by its own binding. */
 function withHeldFormulas(
   e: Expression,
