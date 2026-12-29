@@ -1536,3 +1536,17 @@ describe('guarded Fungrim postprocessing', () => {
       expect(simplifyAntiderivative(e)).toBe(e);
   });
 });
+
+describe('An integrand whose value holds another function', () => {
+  // The value of `Gamma(1/2, z)` is `sqrt(pi)*Erfc(sqrt(z))`: the rules are tried on
+  // the value, then on the integrand as it is written.
+  test('integrates as it is written when its value has no integral', () => {
+    const ce = rubiEngine();
+    const f = ce.expr(['Multiply', ['Gamma', ['Rational', 1, 2], 'x'], ['Power', 'x', 2]]);
+    const F = ce.expr(['Integrate', f, 'x']).evaluate();
+    expect(F.has('Integrate')).toBe(false);
+    const at = (e: Expression, x: number) => e.subs({ x }).N().re;
+    for (const x of [0.7, 2])
+      expect((at(F, x + 1e-4) - at(F, x - 1e-4)) / 2e-4).toBeCloseTo(at(f, x), 6);
+  });
+});
