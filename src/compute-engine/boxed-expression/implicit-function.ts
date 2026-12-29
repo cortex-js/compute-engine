@@ -13,7 +13,12 @@ import {
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import { denotesFunction } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
-import { bodyOf, namesNoVariable } from './named-variable.js';
+import {
+  bodyOf,
+  isSlot,
+  namesNoVariable,
+  waitsForFunction,
+} from './named-variable.js';
 import { hasQuotationRequests } from './quotation.js';
 import { isFunction, isString, isSymbol } from './type-guards.js';
 
@@ -187,7 +192,7 @@ export function asFunction(
 
 /** The value of a name in the place of a function: `G` in `map(G, L)`. */
 function valueOfName(f: Expression | undefined): Expression | undefined {
-  if (!isSymbol(f) || f.symbol.startsWith('_')) return undefined;
+  if (!isSymbol(f)) return undefined;
   if (denotesFunction(f.engine, f)) return undefined;
   return f.canonical.evaluate();
 }
@@ -227,10 +232,11 @@ export function withNameOfFunction<
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
   const withFunction = (ops: Operands): Operands | Expression => {
-    if (!namesNoVariable(head, ops)) return ops;
+    if (!namesNoVariable(head, ops) && !waitsForFunction(head, ops)) return ops;
     const [f, ...rest] = ops;
     const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
-    if (value === undefined) return ops;
+    // A slot that has no function yet: `limit(_, 2)`.
+    if (value === undefined || isSlot(value)) return ops;
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
     if (isKnown) return [value, ...rest];
@@ -256,6 +262,7 @@ export function withNameOfFunction<
     ...handlers,
     evaluate: (ops: Operands, options: EvaluateHandlerOptions) => {
       const args = withFunction(ops);
+      if (!isError(args) && isSlot(args[0])) return undefined;
       if (isError(args)) return args;
       const { numericApproximation } = options;
       return (
@@ -268,7 +275,8 @@ export function withNameOfFunction<
         const args = options.engine.withEvaluationContext(options, () =>
           withFunction(ops)
         );
-        return isError(args) ? args : evaluateAsync(args, options);
+        if (isError(args)) return args;
+        return isSlot(args[0]) ? undefined : evaluateAsync(args, options);
       },
     }),
   };

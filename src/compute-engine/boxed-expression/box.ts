@@ -1,22 +1,9 @@
-import { activationOnLinks } from './ambient-chain.js';
 import {
-  deferFormula,
-  noteNestedFormula,
-  markNestedFormulas,
-  formulaOrder,
-  MAX_DERIVATIVE_ORDER,
-  canonicalParameterFormula,
-  hasFormulaRequests,
-  bindsSlot,
   isFormulaHead,
   isConstructedQuotation,
   isConstructedRule,
   markConstructedRule,
   preserveConstruction,
-  requestComputedNames,
-  withoutTableIterators,
-  readsFormulaName,
-  isUnboundPendingScope,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -220,17 +207,19 @@ import {
   resolvedValueDefinition,
 } from './type-guards.js';
 import {
-  isFunctionLiteralParameter,
   functionLiteralParameterType,
   requiredParameterCount,
 } from './function-literal.js';
-import { namesKnownVariable, namesNoVariable } from './named-variable.js';
+import {
+  waitsForFunction,
+  waitsForVariable,
+  withWrittenVariables,
+} from './named-variable.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
   nameIntegralLimits,
   ownIndexClause,
-  isScalarBinderDefinition,
   recordScalarBinderNames,
   siteVisibleFrom,
   symbolAtSite,
@@ -5233,159 +5222,26 @@ function makeCanonicalFunctionCore(
   // agree about which binding the variable denotes.
   // See `docs/SCOPING-MODEL.md`
   const sites = opDef.bindingSites;
-  // An escape can disappear during canonicalization (0 * Evaluate(f()))
-  // or read the very name the binder is about to shadow. Delay both
-  // phases. Limit binds in its function literal and has no sites itself.
-  // A `Symbol` call that computes its name is such an escape
-  // (`requestComputedNames()`).
-  let head = opDef.lazy && isFormulaHead(name) ? name : undefined;
-  // An integral that waits for its formula is stored with these operands, so
-  // its limits name their variables here too.
-  let formula =
-    head &&
-    noteHeldConstants(ce, [
-      ...withNamedLimits(ce, head, boxRawOperands(ce, ops)),
-    ]);
-  // With no variable, the operand is a function, which waits for nothing.
-  // An operator that names its variable evaluates its formula itself
-  // (`named-variable.ts`): it waits only for a name that is computed.
-  if (
-    formula &&
-    (namesNoVariable(name, formula) || namesKnownVariable(name, formula))
-  )
-    head = formula = undefined;
-  const slotIsVariable = formula !== undefined && bindsSlot(name, formula);
-  // `inSlotFormula`: a formula below this one binds the slots (`bindsSlot()`).
-  const isParameter = (
-    op: Expression & { symbol: string },
-    inSlotFormula = false
-  ): boolean => {
-    // A value of the caller that is already in the formula can have a free name
-    // with the spelling of a parameter. A free name never denotes a parameter.
-    if (isFreeName(op)) return false;
-    // A delayed operand (e.g. inside Hold(Evaluate(...))) can be
-    // boxed after the parameter declaration frame has gone away.
-    const binding = ce.lookupDefinition(op.symbol);
-    const local = isValueDef(binding) ? binding.value : undefined;
-    if (
-      isScalarBinderDefinition(op.valueDefinition) ||
-      isScalarBinderDefinition(local)
-    )
-      return false;
-    if (ce._isShadowedParameter(op.symbol))
-      return (
-        ce._isArgumentParameter(op.symbol) &&
-        !(
-          (slotIsVariable || inSlotFormula) &&
-          ce._isLiftedBodyParameter(op.symbol)
-        )
-      );
-    return isFunctionLiteralParameter(op.valueDefinition ?? local);
-  };
-  if (head && formula) {
-    const opened = withoutTableIterators(formula);
-    if (opened !== formula) ops = formula = opened;
-  }
-  const raw =
-    head && formula && requestComputedNames(head, formula, isParameter);
-  const nested = raw && markNestedFormulas(name, raw, isParameter);
-  if (raw && nested) raw[0] = nested;
-  // Makes the canonical call on prepared operands, in the scope `caller` where
-  // it was written, or in `written` for a copy of the call.
-  const bindIn =
-    (caller: Scope) =>
-    (args: readonly Expression[], written = caller) => {
-      const parent = activationOnLinks(ce.context.lexicalScope, written);
-      // A binder that names no variable, as `Integrate(j => i*j, (0, 1))`, is
-      // canonicalized in the current scope, so `parent` must be that scope.
-      return ce._inScope(parent, () =>
-        sites
-          ? canonicalizeBinder(
-              ce,
-              name,
-              args,
-              metadata,
-              { parent, bindings: new Map() },
-              opDef,
-              sites
-            )
-          : applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
-      );
-    };
-  if (raw && hasFormulaRequests(name, raw)) {
-    const caller = scope?.parent ?? ce.context.lexicalScope;
-    // Bind a held name in its lexical scope for the result type, without
-    // reading the value that the caller will supply at evaluation.
-    if (
-      isSymbol(raw[0]) &&
-      readsFormulaName(name, raw) &&
-      (ce._isShadowedParameter(raw[0].symbol) ||
-        ce.lookupDefinition(raw[0].symbol))
-    )
-      raw[0] = raw[0].canonical;
-    // Keep the canonical spelling of a positive literal order even when
-    // the formula itself has to wait for evaluation. A computed order or
-    // variable must still run exactly once.
-    if (name === 'D') {
-      for (let i = raw.length - 1; i > 0; i--) {
-        const spec = raw[i];
-        const order = formulaOrder(spec);
-        if (
-          order &&
-          isNumber(order) &&
-          order.isInteger &&
-          order.isPositive &&
-          order.re <= MAX_DERIVATIVE_ORDER &&
-          isFunction(spec) &&
-          isSymbol(spec.op1)
-        )
-          raw.splice(i, 1, ...Array(order.re).fill(spec.op1));
-      }
+  // An operator that expects a function and whose variable is computed,
+  // `D(e, evaluate(v))`, gets its canonical form at its evaluation, when the name is
+  // known (`named-variable-evaluation.ts`).
+  if (opDef.lazy && isFormulaHead(name)) {
+    const written = boxRawOperands(ce, ops);
+    const raw = withNamedLimits(ce, name, withWrittenVariables(written));
+    if (raw !== written) ops = raw;
+    if (waitsForVariable(name, raw) || waitsForFunction(name, raw)) {
+      const call = ce._fn(name, noteHeldConstants(ce, [...raw]), {
+        metadata,
+        scope: scope ?? {
+          parent: ce.context.lexicalScope,
+          bindings: new Map(),
+        },
+      });
+      if (isLibraryOperator(call)) return call;
     }
-    const call = ce._fn(name, raw, {
-      metadata,
-      scope: scope ?? { parent: caller, bindings: new Map() },
-    });
-    if (isLibraryOperator(call)) {
-      const bind = bindIn(caller);
-      return (
-        canonicalParameterFormula(name, raw, bind, () =>
-          bind(boxRawOperands(ce, ops))
-        ) ?? deferFormula(call, bind)
-      );
-    }
-  }
-  // A copy of a pending formula (`deferFormula()`), given its scope, whose
-  // operands now make its formula known. It is bound in the scope where the
-  // formula was written, in a new scope of its own (`isUnboundPendingScope()`).
-  // Bound in the current scope, the bound `i` of
-  // `Sum(Integrate(y, Limits(x, 0, i)), Limits(i, 1, 3))` with `y` replaced by
-  // `2` would be the imaginary unit.
-  const home =
-    scope !== undefined && isUnboundPendingScope(scope)
-      ? scope.parent
-      : undefined;
-  if (home) {
-    const bind = bindIn(home);
-    const call = bind(raw ?? boxRawOperands(ce, ops));
-    if (raw && nested && isFunction(call, name))
-      noteNestedFormula(call, raw, bind);
-    return call;
   }
   if (sites !== undefined && scope !== undefined) {
-    const call = canonicalizeBinder(
-      ce,
-      name,
-      ops,
-      metadata,
-      scope,
-      opDef,
-      sites,
-      raw
-    );
-    if (raw && nested && scope.parent)
-      noteNestedFormula(call, raw, bindIn(scope.parent));
-    return call;
+    return canonicalizeBinder(ce, name, ops, metadata, scope, opDef, sites);
   }
 
   if (opDef.scoped && scope !== undefined)
@@ -5405,16 +5261,9 @@ function makeCanonicalFunctionCore(
     metadata,
     scope,
     opDef,
-    raw,
+    undefined,
     checked
   );
-  // A `Limit` has no scope of its own.
-  if (raw && nested && isFunction(result, name))
-    noteNestedFormula(
-      result,
-      raw,
-      bindIn(scope?.parent ?? ce.context.lexicalScope)
-    );
   // An assignment can replace a user function (`h := (u: real) ↦ 7`) after
   // the call was checked against it. The call records the definition, so
   // that its type and its value are those of the same call boxed against

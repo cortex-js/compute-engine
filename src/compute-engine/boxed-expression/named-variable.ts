@@ -34,6 +34,15 @@ export const CLAUSES: ReadonlySet<string> = new Set([
   'Triple',
 ]);
 
+/** The operands that hold the name of a variable. */
+const HOLDS_VARIABLE: ReadonlySet<string> = new Set([
+  ...CLAUSES,
+  'Element',
+  'List',
+  'Set',
+  'To',
+]);
+
 /**
  * The fourth operand of a canonical `Limit` whose variable is named. The canonical
  * form of `Limit(p, x, 3)` is `Limit(Function(p, x), 3, Nothing, "variable")` and
@@ -92,6 +101,21 @@ export function writtenVariable(x: Expression): Expression {
     : x;
 }
 
+/** The operands `ops` as written, with the name that each `symbol("x")` in the place of
+ * a variable gives (`writtenVariable()`). */
+export function withWrittenVariables(ops: Operands): Operands {
+  const named = (x: Expression, inClause = false): Expression => {
+    if (!isFunction(x) || x.operator === 'Symbol') return writtenVariable(x);
+    if (inClause || !HOLDS_VARIABLE.has(x.operator)) return x;
+    const parts = x.ops.map((op) => named(op, x.operator !== 'List'));
+    return parts.every((op, i) => op === x.ops[i])
+      ? x
+      : x.engine._fn(x.operator, parts, { canonical: false });
+  };
+  const result = ops.map((op, i) => (i === 0 ? op : named(op)));
+  return result.every((op, i) => op === ops[i]) ? ops : result;
+}
+
 /** Whether `x`, the first part of a clause, cannot give the name of a variable. */
 const isBound = (x: Expression): boolean =>
   isNumber(x) || (isFunction(x) && !isRequest(x) && x.operator !== 'Hold');
@@ -147,13 +171,17 @@ export function variableNamesOf(
   return names.size > 0 ? [...names] : undefined;
 }
 
+/** Whether `x` is a slot, `_` or `_1`. */
+export const isSlot = (x: Expression | undefined): boolean =>
+  isSymbol(x) && x.symbol.startsWith('_');
+
 /** Whether the operands `ops` of `head`, as written, name no variable: the
  * first one is a function, or is read as one (`implicit-function.ts`). A slot
  * alone, `limit(_, 2)`, waits for the function that takes its place. */
 export function namesNoVariable(head: string, ops: Operands): boolean {
   return (
     HEADS.has(head) &&
-    !(isSymbol(ops[0]) && ops[0].symbol.startsWith('_')) &&
+    !isSlot(ops[0]) &&
     (isFunctionForm(head, ops) ||
       variableParts(head, ops)?.every((x) => isSymbol(x, 'Nothing')) !== false)
   );
@@ -169,6 +197,20 @@ export function namesItsVariable(node: Expression): boolean {
     !isFunctionForm(node.operator, node.ops) &&
     variableParts(node.operator, node.ops) !== undefined
   );
+}
+
+/** Whether the operands `ops` of `head`, as written, compute the name of a variable:
+ * `D(e, evaluate(v))`, `Solve(e, [...vars])`. */
+export function waitsForVariable(head: string, ops: Operands): boolean {
+  if (!HEADS.has(head) || isFunctionForm(head, ops)) return false;
+  const parts = variableParts(head, ops) ?? [];
+  return parts.some((x) => isRequest(x) || isFunction(x, 'Spread'));
+}
+
+/** Whether the operands `ops` of `head`, as written, are the ones of an operator on a
+ * slot, `limit(_, 2)`: it waits for the function that takes the place of the slot. */
+export function waitsForFunction(head: string, ops: Operands): boolean {
+  return HEADS.has(head) && isSlot(ops[0]) && !namesKnownVariable(head, ops);
 }
 
 /** Whether the operands `ops` of `head`, as written, name a variable, and none

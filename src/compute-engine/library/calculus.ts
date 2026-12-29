@@ -6381,11 +6381,7 @@ volumes
           const value = limitAt(x);
           return value && readsLists ? pair(value) : value;
         },
-        function* (ops) {
-          const [f, point, direction] = ops;
-          if (!point) return ops;
-          return [f, yield point, ...(direction ? [yield direction] : [])];
-        },
+        undefined,
         { exactInputs: true }
       ),
     },

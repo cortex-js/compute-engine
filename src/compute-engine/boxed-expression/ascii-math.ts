@@ -2,7 +2,7 @@ import { closedValue } from './ambient-chain.js';
 import { denotesFunction, isFunctionForm } from './function-form.js';
 import { writtenName } from '../../common/program-names.js';
 import { isTagConstructor } from './definition-guards.js';
-import { pendingFormula } from './operand-evaluation.js';
+import { isSlot } from './named-variable.js';
 import type {
   Expression,
   FunctionInterface,
@@ -816,7 +816,7 @@ const FUNCTIONS: Record<
       : bigOp(expr, 'int', serialize),
   Limit: (expr_: Expression, serialize, options) => {
     const expr = expr_ as FnExpr;
-    if (!expr.isCanonical || pendingFormula(expr))
+    if (!expr.isCanonical || isSlot(expr.op1))
       return `${callName('Limit', 'Limit', options)}(${expr.ops.map((op) => serialize(op)).join(', ')})`;
     const [fn, val] = expr.ops;
 
