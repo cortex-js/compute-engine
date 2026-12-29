@@ -9059,7 +9059,11 @@ function savedView(
   // The sources first: each one reads its variables in its own activation.
   let complete = true;
   let depth = 0;
-  const hasEffect = hasListingEffect(view) && !onlyDrawsRandomNumbers(view);
+  // A call of a function with no definition computes nothing.
+  const hasEffect =
+    hasListingEffect(view) &&
+    !onlyDrawsRandomNumbers(view) &&
+    !isPureBesideUndefinedCalls(view);
   const sources = new Set<Expression>();
   const ops = view.ops.map((op) => {
     if (!hasEffect && isFunction(op, 'Function') && keepsActivation(op)) {

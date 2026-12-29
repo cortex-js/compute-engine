@@ -5441,6 +5441,16 @@ volumes
         // `\\int_0^1 \\sqrt{x}` has bounds and names no variable.
         const bounds = limits.map(boundsWithNoVariable);
         if (bounds.length === 1 && bounds[0]) return ofFunction(bounds[0]);
+        if (bounds.every((x) => x !== undefined)) {
+          const f = implicitFunction(ops[0], {
+            counts: [bounds.length],
+            takesNumbers: true,
+            operator: 'Integrate',
+          });
+          if (isFunction(f, 'Function'))
+            return ce.function('Integrate', [f, ...ops.slice(1)]);
+          if (f) return ce._fn('Integrate', [f, ...limits]);
+        }
 
         // Bind only the integration variable(s) from the limits, not every
         // free symbol of the integrand: a free coefficient (e.g. `a` in

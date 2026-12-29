@@ -4501,9 +4501,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // a function is that function, whose limit is taken at `a`. A constant in
       // the second operand of `Limit` is a point.
       const name = symbol(expr);
+      // A bare `N` or `D` in a formula is a letter: the value of the function
+      // `x => N`.
+      const isLetter = name === 'N' || name === 'D';
       const isNameOfFunction =
         name !== null &&
         name !== limitVar &&
+        !isLetter &&
         (parser.isLibraryFunction(name) ||
           parser.resolveSymbol(name)?.type.matches('function') === true);
       if (
@@ -4512,6 +4516,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
         symbol(operand(base, 1)) !== null &&
         !['Pi', 'ExponentialE', 'ImaginaryUnit'].includes(limitVar) &&
         operator(expr) !== 'Function' &&
+        (!isLetter || name === limitVar) &&
         !isNameOfFunction
       )
         return direction === undefined

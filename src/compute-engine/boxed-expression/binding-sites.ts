@@ -1693,6 +1693,15 @@ export function nameIntegralLimits(
     written.push([op]);
   }
   if (!limits.some((l) => isAbsent(l.index))) return ops;
+  // The function of one variable and its bounds: `integrate(x => e, 0, 1)`.
+  const [{ lower, upper }] = limits;
+  if (
+    limits.length === 1 &&
+    f.nops === 2 &&
+    !isAbsent(lower) &&
+    !isAbsent(upper)
+  )
+    return [ops[0], lower!, upper!];
   const ce = f.engine;
   const symbol = (name: string) => ce.symbol(name, { canonical: false });
   const names = parametersNoLimitNames(f, limits);

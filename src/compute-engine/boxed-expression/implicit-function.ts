@@ -11,7 +11,7 @@ import {
   canonicalFunctionLiteralArguments,
 } from '../function-utils.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
-import { denotesFunction } from './function-form.js';
+import { denotesFunction, isFunctionForm } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
 import { bodyOf, variableParts } from './named-variable.js';
 import { hasQuotationRequests } from './quotation.js';
@@ -198,7 +198,9 @@ export function notAFunction(
   f: Expression | undefined,
   value: Expression | undefined = valueOfName(f)
 ): Expression | undefined {
-  if (!f || value === undefined || isSymbol(value)) return undefined;
+  if (!f || value === undefined) return undefined;
+  // A name with no value can have one later.
+  if (isSymbol(value) && !value.isConstant) return undefined;
   if (isFunction(value, 'Error')) return value;
   return provablyDisjoint(value.type.type, 'function')
     ? f.engine.typeError('function', value.type, f)
@@ -225,7 +227,8 @@ export function withNameOfFunction<
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
   const withFunction = (ops: Operands): Operands | Expression => {
-    if (variableParts(head, ops) !== undefined) return ops;
+    if (!isFunctionForm(head, ops) && variableParts(head, ops) !== undefined)
+      return ops;
     const [f, ...rest] = ops;
     const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
     if (value === undefined) return ops;

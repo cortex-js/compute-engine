@@ -462,11 +462,16 @@ function* namedVariableSteps(
     outside(() => evaluateFormula(ce, head, x, variables, hidden))
   ))!;
   // The formula stays as it is written, and its value is computed at each point, when
-  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), or when the rules
-  // of the operator would take shared parts again and again.
+  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), when the rules
+  // of the operator would take shared parts again and again, or when the terms of its
+  // value cancel at a point (`legendreP(60, x)` at 0.95).
   const waits = isUndecidedCondition(formula, variables);
   if (isError(formula) && !waits) return formula;
-  if (waits || isMostlyRepeated(formula))
+  if (
+    waits ||
+    isMostlyRepeated(formula) ||
+    (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS))
+  )
     formula = outside(() => formulaWithNames(head, written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
@@ -474,6 +479,15 @@ function* namedVariableSteps(
   if (formula.has('Symbol')) return undefined;
   if (!isNameOfFunction && isFunctionValue(formula, names))
     return ce.error('unexpected-argument', names.join(', '));
+
+  // The limit of another name is that name (`N` is a letter here, and not a function).
+  if (
+    head === 'Limit' &&
+    !isNameOfFunction &&
+    isSymbol(formula) &&
+    ![...variables.values()].some((x) => x.isSame(formula))
+  )
+    return formula;
 
   // Each operand, given the function that writes the names of the code: the values of
   // the arguments keep their names.
@@ -544,7 +558,8 @@ function* namedVariableSteps(
   // holds: the `x` of the point in `limit(x^2, x, x + 1)` is not the variable.
   const isKept = (n: string): boolean => {
     const x = outside(() => ce.symbol(n));
-    if (x.isConstant || read.some((value) => value.has(n))) return false;
+    if (x.isConstant || x.operatorDefinition) return false;
+    if (read.some((value) => value.has(n))) return false;
     return (
       x.type.isUnknown ||
       x.valueDefinition?.inferredType !== false ||
@@ -802,6 +817,15 @@ function isUndecidedCondition(
     [...variables.values()].some((x) => isSymbol(x) && e.has(x.symbol))
   );
 }
+
+/** The operators whose value in a variable is an expanded polynomial. */
+const EXPANDED_POLYNOMIALS = [
+  'LegendreP',
+  'ChebyshevT',
+  'ChebyshevU',
+  'HermiteH',
+  'LaguerreL',
+];
 
 /** Whether `e` holds the same parts many times, as the value of a function that
  * repeats `c = c*c + x` does: its size doubles at each step. */

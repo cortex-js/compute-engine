@@ -198,6 +198,78 @@ describe('A formula that is evaluated with an asynchronous handler', () => {
   });
 });
 
+describe('A name alone, and bounds with no variable', () => {
+  const valueWith = (e: unknown, x?: number) => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr(['Function', ['Multiply', ['Power', 'x', 2], 't'], 't'])
+    );
+    if (x !== undefined) ce.assign('x', x);
+    return ce
+      .expr(e as never)
+      .evaluate()
+      .toString();
+  };
+  test.each([
+    ['Integrate', ['Integrate', 'x', ['Limits', 0, 1]]],
+    ['Integrate, with bounds alone', ['Integrate', 'x', 0, 1]],
+    ['Limit', ['Limit', 'x', 0]],
+    ['a constant', ['D', 'Pi']],
+    ['a constant with bounds', ['Integrate', 'Pi', ['Limits', 0, 1]]],
+    ['a constant, sampled', ['NIntegrate', 'Pi', 0, 1]],
+    ['a number', ['Integrate', 2, ['Limits', 0, 1], ['Limits', 0, 2]]],
+  ])('a value that is not a function is a type error: %s', (_, e) => {
+    expect(valueWith(e, 4)).toMatch(/incompatible-type", "function"/);
+  });
+
+  // The `x` of `g` is not the parameter `x` of the function.
+  test.each([[['Limits', 'Nothing', 0, 1]], [['Limits', 0, 1]]])(
+    'the parameter of a function is its own: %j',
+    (limits) => {
+      const f = ['Function', ['g', 2], 'x'];
+      expect(valueWith(['Integrate', f, limits])).toBe('2x^2');
+    }
+  );
+
+  test('a variable can have the name of an operator', () => {
+    const ce = new ComputeEngine();
+    const value = (s: string) => ce.parse(s).evaluate().toString();
+    expect(value('\\int_0^1 N\\,dN')).toBe('1/2');
+    expect(value('\\lim_{x\\to 0} N')).toBe('N');
+  });
+
+  test('the limit of an orthogonal polynomial keeps its digits', () => {
+    const ce = new ComputeEngine();
+    const e = ce.expr(['Limit', ['LegendreP', 60, 'x'], 'x', 0.95]);
+    expect(e.N().re).toBeCloseTo(0.16692319072686865, 12);
+  });
+});
+
+describe('The effects of a formula', () => {
+  test.each([
+    [['D', ['Multiply', ['Random'], 'x'], 'x']],
+    [['Integrate', ['Multiply', ['Random'], 'x'], ['Limits', 'x', 0, 1]]],
+    [['Limit', ['Multiply', ['Random'], 'x'], 'x', 0]],
+    [['Solve', ['Multiply', ['Random'], 'x'], 'x']],
+  ])('%j', (e) => {
+    expect(new ComputeEngine().expr(e as never).effects).toEqual(['random']);
+  });
+});
+
+describe('A list read after a local that it reads changed', () => {
+  const g = (body: string, x: string): Case => [
+    `function g(c) { let t = c; let L = map(j => ${body}, 1..oo); t = 9; L[1] }\ng(4)`,
+    x,
+  ];
+  check([
+    g('sin(t)*j', 'sin(4)'),
+    // A function with no definition computes nothing.
+    g('q(t)*j', 'q(4)'),
+    g('integrate(q(t), t)', '((t) => int(q(t) dt))|_(4)'),
+  ]);
+});
+
 describe('A set of equations with a domain', () => {
   // The set is not a set-builder: the name is the one that `Solve` names.
   test.each(['x', 'i', 'e', 'Pi'])('the unknown %s', (v) => {
