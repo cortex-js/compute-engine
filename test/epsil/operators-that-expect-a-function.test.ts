@@ -435,6 +435,18 @@ describe('A function in a formula reads the names of its place, whenever the ope
     expect(later.evaluate().toString()).toBe(value);
   });
 
+  it('a local function around a function of the caller', () => {
+    const ce = new ComputeEngine();
+    const later = executeEpsil(
+      ce,
+      `function f(h) { let g = z => h(z); if u > 0 { integrate(g(1)*x, (x, 0, 1)) } else { 0 } }
+function k(x) { f(z => z + x) }
+k(7)`
+    ).value;
+    ce.assign('u', 1);
+    expect(later.evaluate().toString()).toBe('4');
+  });
+
   // The `x` that is left in the value of the call is the variable.
   it.each([
     '[if u > 0 { integrate(g(x), (x, 0, 1)) } else { 0 } for g in [t => t*x]][1]',

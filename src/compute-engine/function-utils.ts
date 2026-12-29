@@ -6239,7 +6239,18 @@ export function snapshotRunVariables(
       selected ??
       (isCalculus ? atPointValues(e, next, shadowed) : undefined) ??
       (head !== undefined && head.type.matches('function')
-        ? ce.function('Apply', [head, ...next], { form })
+        ? ce.function(
+            'Apply',
+            [
+              // A name that a variable around the call would capture.
+              isFunction(head, 'Function') &&
+              readsName(head, [...formulaVariables])
+                ? closedSymbol(e.operator, head)
+                : head,
+              ...next,
+            ],
+            { form }
+          )
         : next.every((op, i) => op === ops[i])
           ? e
           : // Where a variable was the domain of an `Element` clause, its
