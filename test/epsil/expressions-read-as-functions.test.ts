@@ -483,6 +483,21 @@ function compiledValue(setup: string, body: string): number | undefined {
   }
 }
 
+describe('The name of a parameter that holds a function does not change the result', () => {
+  it.each([
+    ['a', 'b'],
+    ['f', 'f'],
+  ])('%s and %s', (a, b) => {
+    const source = [
+      'function g(f) { D(f(x), x) }',
+      `function k(${a}) { h(z => ${a}(z) + 1) }`,
+      `function h(${b}) { g(z => ${b}(z) + 1) }`,
+      'k(z => z^2)',
+    ].join('\n');
+    expect(valueOf(source)).toBe('2x');
+  });
+});
+
 describe('Compiled code gives the same value', () => {
   it.each([
     ['', 'integrate(x^2, 0, u)', 1.125],

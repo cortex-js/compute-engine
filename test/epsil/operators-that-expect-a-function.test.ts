@@ -706,3 +706,41 @@ describe('Every other name has its value, also in a part that is not decided', (
     expect(F.evaluate().toString()).toBe('15/2');
   });
 });
+
+describe('A function or a formula that a function receives', () => {
+  const evaluated = (source: string, u?: number) => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, source);
+    if (u === undefined) return value.toString();
+    ce.assign('u', u);
+    return value.evaluate().toString();
+  };
+
+  // The name that the program gives for `v` is the variable of `D`, and its value is the
+  // one of the binder.
+  it.each([
+    ['sum(D(e, v), (v, 1, 3))', '12'],
+    ['product(D(e, v), (v, 1, 3))', '48'],
+    ['[D(e, v) for v in 1..3]', '[2,4,6]'],
+    ['[integrate(e, v) for v in 1..3]', '[1/3,8/3,9]'],
+  ])('a binder of the variable around the operator: %s', (body, value) => {
+    expect(evaluated(`hold q(e, bind v) = ${body}\nq(t^2, t)`)).toBe(value);
+  });
+
+  it.each([
+    ['D(p)(a)', '10'],
+    ['integrate(p)(a)', '125/3'],
+    ['solve(p)', '[0]'],
+  ])(
+    'a function in a branch that is decided after the call: %s',
+    (body, value) => {
+      const source = `f(p, a) = if u > 0 { ${body} } else { 0 }\nf(t => t^2, 5)`;
+      expect(evaluated(source, 1)).toBe(value);
+    }
+  );
+
+  it('the derivative of a function is a function', () => {
+    expect(evaluated('g(f) = D(D(f))(2)\ng(t => t^3)')).toBe('12');
+    expect(evaluated('D(D(x^3))')).toBe('(x) => 6x');
+  });
+});
