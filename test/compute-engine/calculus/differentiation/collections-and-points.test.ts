@@ -896,7 +896,9 @@ describe('The derivative of a symbol of numbers (CE-3848)', () => {
       ['Function', ['List', 't', ['Square', 't']], 't'],
       'u',
     ]);
-    expect(d.evaluate().toString()).toBe('Error("unexpected-argument", "u")');
+    expect(d.evaluate().toString()).toBe(
+      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(u)`, and name `u`")'
+    );
   });
 
   test('a number or a point: the derivative declines', () => {

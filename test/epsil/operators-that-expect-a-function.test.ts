@@ -161,6 +161,14 @@ describe('A function and a named variable', () => {
     expect(valueOf(literal)).toMatch(error);
   });
 
+  it.each([
+    ['findRoot(f, 1)', '`f(x)`, and name its variable `x`'],
+    ['findRoot(f, (x, 1))', '`f(x)`, and name `x`'],
+    ['solve(f, x)', '`f(x)`, and name `x`'],
+  ])('%s says what to write', (call, text) => {
+    expect(valueOf(`let f = t => t^2 - 4\n${call}`)).toContain(text);
+  });
+
   it('is the formula f(x) for the name of a function', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('z \\mapsto z^2'));

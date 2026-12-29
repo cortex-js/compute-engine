@@ -143,7 +143,9 @@ describe('the parameter of a function is not a name of the argument', () => {
           new ComputeEngine(),
           `function g(p) { ${body} }\ng(j)`
         ).value!.toString()
-      ).toBe('Error("unexpected-argument", "j")');
+      ).toBe(
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(j)`, and name `j`")'
+      );
   });
 });
 

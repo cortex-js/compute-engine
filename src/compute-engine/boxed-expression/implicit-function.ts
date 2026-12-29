@@ -9,6 +9,7 @@ import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
+  isQualifiedProtocolMember,
 } from '../function-utils.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import { denotesFunction, withFunctionForms } from './function-form.js';
@@ -112,6 +113,19 @@ export function namesOf(
   return [...names].sort();
 }
 
+/** Whether `e` is an element or a field of a name, `x[1]` or `p.x`, that is not a
+ * variable which can hold functions. */
+function isElementOfParameter(e: Expression): boolean {
+  let base = e;
+  while (isFunction(base, 'At') || isFunction(base, 'Field')) base = base.op1;
+  if (base === e || !isSymbol(base) || isQualifiedProtocolMember(e))
+    return false;
+  return (
+    e.engine.lookupDefinition(base.symbol) === undefined ||
+    provablyDisjoint(e.canonical.type.type, 'function')
+  );
+}
+
 /**
  * The expression `e`, read as a function: a function literal, or the error of an
  * expression whose names are not as many as the arguments of the function. An
@@ -149,8 +163,14 @@ export function implicitFunction(
 
   const f = canonicalFunctionLiteral(e, { liftedBody: place.takesNumbers });
   if (f === undefined) return undefined;
-  // A call of a function that has no definition yet, `h(x)`, can give a function.
-  if (!isFunction(f, 'Function') && !place.takesNumbers) return undefined;
+  // A call of a function that has no definition yet, `h(x)`, can give a function, and
+  // so can an element of a variable, `fs[1]`.
+  if (
+    !isFunction(f, 'Function') &&
+    !place.takesNumbers &&
+    !isElementOfParameter(e)
+  )
+    return undefined;
   const parameters = isFunction(f, 'Function') ? f.ops.slice(1) : [];
   if (
     parameters.some((x) => !isSymbol(x) || ANONYMOUS_SLOT_NAMES.has(x.symbol))

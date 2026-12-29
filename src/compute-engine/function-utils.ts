@@ -3446,7 +3446,7 @@ function isHeldCallee(
  * not `.canonical`, so an undeclared protocol name is not auto-declared as a
  * side effect of asking.)
  */
-function isQualifiedProtocolMember(e: Expression): boolean {
+export function isQualifiedProtocolMember(e: Expression): boolean {
   if (!isFunction(e, 'Field')) return false;
   const base = sym(e.op1);
   const member = isString(e.op2) ? e.op2.string : undefined;

@@ -222,6 +222,22 @@ export function variableNotNamed(
   ]);
 }
 
+/** The error of a function in the place of a formula in the variables `names`, which are
+ * named beside it: `solve(f, x)`. No name is there in `findRoot(f, 1)`. */
+export function functionWithVariable(
+  ce: ComputeEngine,
+  names: ReadonlyArray<string>
+): Expression {
+  const [call, variables] =
+    names.length === 0
+      ? ['f(x)', 'its variable `x`']
+      : [`f(${names.join(', ')})`, `\`${names.join('`, `')}\``];
+  return ce.error(
+    'unexpected-argument',
+    `the operand is a function: write its value, as in \`${call}\`, and name ${variables}`
+  );
+}
+
 /** `value` with the parameters `names` of the function in the place of
  * `variables`. A name that `value` holds already is another variable of the
  * caller, so the parameter gets a new name. */
