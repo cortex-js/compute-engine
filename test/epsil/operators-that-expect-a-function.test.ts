@@ -736,6 +736,29 @@ describe('A function or a formula that a function receives', () => {
   });
 
   it.each([
+    // The names around the call of a `hold` function are those of its caller.
+    ['hold id(e) = e; function f(x) { id(D(x^2, x)) }; f(5)', '10'],
+    [
+      'hold s(e) = sum(e, (x, 1, 2)); function f(x) { s(D(x^2, x)) }; f(5)',
+      '20',
+    ],
+    [
+      'function f(t) { hold q(e, bind v) = sum(D(e, v), (v, 1, 3)) + D(e, v); q(t^2, t) }; f(5)',
+      '22',
+    ],
+    // An integral that a local holds is not taken at the parameter `x`.
+    [
+      'function f(x) { let r = x^2; r + 1 }; f(integrate(sin(sin(x)), x))',
+      'int(sin(sin(x)) dx)^2 + 1',
+    ],
+  ])(
+    'the names of an argument are those of the caller: %s',
+    (source, value) => {
+      expect(evaluated(source)).toBe(value);
+    }
+  );
+
+  it.each([
     ['D(p)(a)', '10'],
     ['integrate(p)(a)', '125/3'],
     ['solve(p)', '[0]'],

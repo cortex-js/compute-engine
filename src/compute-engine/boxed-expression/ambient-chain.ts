@@ -320,7 +320,9 @@ export function scopeAroundWritten(
     parent: written,
     bindings: new Map(),
   });
-  return scope === written && !chainContains(from, written)
+  return scope === written &&
+    !activationValues.has(written) &&
+    !chainContains(from, written)
     ? from
     : (scope ?? from);
 }
