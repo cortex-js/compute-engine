@@ -178,4 +178,74 @@ describe('SOLVE A FACTORED POLYNOMIAL WITH REPEATED FACTORS', () => {
     }
     expect(failures).toEqual([]);
   }, 200_000);
+
+  // A symbol with an assigned value is not in `unknowns`: a factor that is zero
+  // makes the equation 0 = 0, so no finite set of roots is the answer
+  const solveWith = (latex: string, a: number, b = 0) => {
+    const ce = new ComputeEngine();
+    // Before parsing, so that `a(...)` is a product
+    ce.assign('a', a);
+    ce.assign('b', b);
+    return ce.parse(latex).solve('x') as ReadonlyArray<any> | null;
+  };
+
+  test.each([
+    'a(x-1)^2(x-2)=0',
+    'a(x-6)^3=0',
+    'a(x+2)^2(x-4)^4(x+3)^2=0',
+    '(ax^2-a)(x-2)=0',
+    'ax(x-1)^{40}(x-2)^{40}=0',
+    '-a(x-1)^3(x-2)^3=0',
+    'a^2(x-1)^3(x-2)^3=0',
+    '\\frac{a(x-1)^3(x-2)^3}{3}=0',
+    '(a-b)(x-1)^3(x-2)^3=0',
+    '(x-1)^3(ax-a)^3=0',
+    '(x-1)^{40}(x-2)^{40}(ax+bx-bx)=0',
+    '\\sin(a)(x-1)^3(x-2)^3=0',
+    '\\ln(a+1)(x-1)^3(x-2)^3=0',
+    '\\sin(\\pi)(x-1)^3(x-2)^3=0',
+    // Not defined with a = 0
+    '\\frac{(x-1)^{40}(x-2)^{40}}{a}=0',
+  ])('%s with a = b = 0 is null', (latex) => {
+    expect(solveWith(latex, 0)).toBeNull();
+  });
+
+  test.each<[string, Root[]]>([
+    ['a(x-1)^3(x-2)^3=0', reals(1, 2)],
+    ['\\frac{(x-1)^{40}(x-2)^{40}}{a}=0', reals(1, 2)],
+    ['(x-1)^3(ax-a)^3=0', reals(1)],
+    ['(x-b)^3(x-1)^3=0', reals(1, 5)],
+    ['(a-b)(x-1)^3(x-2)^3=0', reals(1, 2)],
+  ])('%s with a = 2, b = 5', (latex, expected) => {
+    expectRoots(solveWith(latex, 2, 5), expected);
+  });
+
+  test('random factored polynomials with a factor that is zero (seeded)', () => {
+    let seed = 20261229;
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const bases = ['(x-1)', '(x+3)', '(x-20)', '(2x-1)', '(x^2-2)', '(x^2+1)'];
+    // Each is zero when a = 0
+    const zeros = ['a', 'a^2', '(2a)', '(ax-a)', '(ax^2+ax)'];
+
+    const failures: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const pool = [...bases];
+      const factors: string[] = [];
+      for (let k = 1 + random(3); k > 0; k--) {
+        const [base] = pool.splice(random(pool.length), 1);
+        factors.push(`${base}^{${random(5) === 0 ? 30 : 2 + random(5)}}`);
+      }
+      factors.splice(
+        random(factors.length + 1),
+        0,
+        zeros[random(zeros.length)]
+      );
+      const latex = `${[1, 3, -3, 7][random(4)]}${factors.join('')}=0`;
+      if (solveWith(latex, 0) !== null) failures.push(latex);
+    }
+    expect(failures).toEqual([]);
+  }, 200_000);
 });
