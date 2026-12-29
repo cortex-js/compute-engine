@@ -13,6 +13,7 @@ import {
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import { denotesFunction, withFunctionForms } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
+import { withHeldValues } from './held-values.js';
 import { bodyOf, isSlot } from './named-variable.js';
 import { withNamedVariable } from './named-variable-evaluation.js';
 import { hasQuotationRequests } from './quotation.js';
@@ -300,7 +301,7 @@ function withNameOfFunction<
 export function functionOperatorHandlers(
   head: string,
   evaluate: Evaluate,
-  options?: Parameters<typeof withFunctionForms>[2]
+  options?: Parameters<typeof withFunctionForms>[3]
 ): ReturnType<typeof withNamedVariable> {
   const handlers = {
     evaluate,
@@ -315,6 +316,9 @@ export function functionOperatorHandlers(
   return withNamedVariable(
     head,
     evaluate,
-    withNameOfFunction(head, withFunctionForms(head, handlers, options))
+    withNameOfFunction(
+      head,
+      withFunctionForms(head, handlers, (x) => withHeldValues(x), options)
+    )
   );
 }
