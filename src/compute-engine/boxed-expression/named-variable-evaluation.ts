@@ -675,7 +675,10 @@ function* namedVariableSteps(
         return home && ce._inScope(home, () => make(value.ops));
       }
       // The call itself keeps the scope where it was written.
-      return expression?.isSame(value) ? expression : make(value.ops);
+      if (expression?.isSame(value)) return expression;
+      const kept = make(value.ops);
+      lastCalls.set(kept, value);
+      return kept;
     }
     const points = symbols.map((x, i) =>
       names[i] === x ? (x.value ?? x) : names[i]
@@ -841,9 +844,11 @@ function elementsOf(x: Expression): ReadonlyArray<Expression> | undefined {
     !x.isIndexedCollection
   )
     return undefined;
-  return isWalkableFiniteCollection(x) && x.count! <= MAX_WRITTEN_ELEMENTS
-    ? [...x.each()]
-    : undefined;
+  if (!isWalkableFiniteCollection(x) || x.count! > MAX_WRITTEN_ELEMENTS)
+    return undefined;
+  // The walk of `[...sort([x, 2]), x]` misses the elements that wait for `x`.
+  const elements = [...x.each()];
+  return elements.length === x.count ? elements : undefined;
 }
 
 /** `x`, written as a `List` when it is a lazy list: the elements of `p*x`, with a
