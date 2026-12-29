@@ -34,7 +34,13 @@ import {
   variableNamesOf,
   variableParts,
 } from './named-variable.js';
-import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isNumber,
+  isString,
+  isSymbol,
+} from './type-guards.js';
 import { awaitedOperandOptions, withValueShield } from './utils.js';
 
 type Operands = ReadonlyArray<Expression>;
@@ -186,7 +192,11 @@ function evaluateFormula(
     [...variables.keys()],
     () => {
       let value = valueOf(withNames(e, variables).canonical);
-      const written = withHeldFormulas(value, variables);
+      const written = withHeldFormulas(
+        value,
+        variables,
+        head === 'D' || head === 'JacobianMatrix'
+      );
       if (written !== value) value = valueOf(written);
       // A range is not a list of equations: the solver reports it.
       return isSolver ? value : asWrittenList(value);
@@ -208,11 +218,13 @@ const FOLDED_CONSTANTS: ReadonlySet<string> = new Set([
 
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
  * that it reads. The rules of the operator need the value of a name that holds the
- * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`) or a list. The name of a local
+ * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative the one of a
+ * list, whose derivative is a list too (`withLists`). The name of a local
  * can also be a name of the caller, so each symbol is read by its own binding. */
 function withHeldFormulas(
   e: Expression,
-  variables: ReadonlyMap<string, Expression>
+  variables: ReadonlyMap<string, Expression>,
+  withLists: boolean
 ): Expression {
   const ce = e.engine;
   const names = [...variables.values()].map((x) =>
@@ -229,7 +241,8 @@ function withHeldFormulas(
         : inOrdinaryCall(() => x.value && x.evaluate());
     if (!x.value) return undefined;
     const formula = x.evaluate();
-    return isFunction(formula, 'List') || names.some((n) => formula.has(n))
+    return (withLists && isFunction(formula, 'List')) ||
+      names.some((n) => formula.has(n))
       ? formula
       : undefined;
   };
@@ -240,6 +253,19 @@ function withHeldFormulas(
       const name = ce.temporaryName(x.symbol, e);
       formulas.set(name, formula);
       return ce.symbol(name);
+    }
+    if (isDictionary(x)) {
+      // The value of a declaration: `let w = x*c`.
+      const values = x.keys.map((key) => x.get(key)!);
+      const marked = values.map(mark);
+      return marked.every((value, i) => value === values[i])
+        ? x
+        : ce.function(
+            'Dictionary',
+            x.keys.map((key, i) =>
+              ce._fn('KeyValuePair', [ce.string(key), marked[i]])
+            )
+          );
     }
     if (!isFunction(x) || lazyViewActivationOf(x) !== undefined) return x;
     const ops = x.ops.map(mark);
@@ -372,7 +398,13 @@ function* namedVariableSteps(
   let formula = isNameOfFunction
     ? written
     : outside(() => evaluateFormula(ce, head, written, variables, hidden));
-  if (isError(formula)) return formula;
+  // The formula stays as it is written, and its value is computed at each point, when
+  // a statement in it waits for the variable (`if x < 1 { c = 2 }`), or when the rules
+  // of the operator would take shared parts again and again.
+  const waits = isUndecidedCondition(formula, variables);
+  if (isError(formula) && !waits) return formula;
+  if (waits || isMostlyRepeated(formula))
+    formula = outside(() => withNames(written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
@@ -689,6 +721,36 @@ function forEachElement(
       ce.function('Range', [ce.One, ce.number(formula.count!)]),
     ])
     .evaluate();
+}
+
+/** Whether `e` is the error of a condition that a variable decides. */
+function isUndecidedCondition(
+  e: Expression,
+  variables: ReadonlyMap<string, Expression>
+): boolean {
+  if (!isFunction(e, 'Error') || !isFunction(e.op1, 'ErrorCode')) return false;
+  const [code, type] = e.op1.ops;
+  return (
+    isString(code) &&
+    code.string === 'incompatible-type' &&
+    isString(type) &&
+    type.string === 'boolean' &&
+    [...variables.values()].some((x) => isSymbol(x) && e.has(x.symbol))
+  );
+}
+
+/** Whether `e` holds the same parts many times, as the value of a function that
+ * repeats `c = c*c + x` does: its size doubles at each step. */
+function isMostlyRepeated(e: Expression): boolean {
+  const parts = new Set<Expression>();
+  let size = 0;
+  const visit = (x: Expression): boolean => {
+    size += 1;
+    parts.add(x);
+    if (size > 100 * parts.size) return true;
+    return isFunction(x) && x.ops.some(visit);
+  };
+  return visit(e) || (size > 100 && size > 3 * parts.size);
 }
 
 function holdsNaN(e: Expression): boolean {
