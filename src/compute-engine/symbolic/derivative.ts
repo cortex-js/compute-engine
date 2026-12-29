@@ -84,8 +84,6 @@ import {
   isClosedFormCandidate,
   isTransformerCall,
   reduceClosedFormCall,
-  ownBoundNames,
-  renameBinderCapturingCalls,
   withValueShield,
   functionLiteralOfSymbol,
   isImpureHostDefinition,
@@ -1392,63 +1390,6 @@ function heldCallValue(call: Expression, v: string): Expression | undefined {
 }
 
 /**
- * `expr` with each call of a user function that reads one of the `names`
- * replaced by its value, with the `names` shielded. The value holds the values
- * of the parameters and the locals that the function reads, also when its body
- * has several statements and cannot be written in place of the call: with
- * `g(c) = { let f = z => { let w = z; w*c }; D(f(x), x) }`, the `f(x)` of
- * `g(x)` is `x*x`.
- *
- * The variable of a derivative inside `expr` is shielded too, and does not
- * capture a name of the value: the `x` of the value is that variable, as in
- * `D(D(f(x), x), x)`.
- *
- * `enclosing` holds the names bound around `expr`.
- *
- * A call is kept when its function is recursive, not pure or has no function
- * literal, and when its value holds a function: that function reads the
- * locals of the call. It is also kept when a name of an argument is the
- * variable of a derivative or an indefinite integral of the function, as in
- * `dd(x)` with `dd(a) = D(a*x^3, x)`: the two variables cannot be told apart.
- */
-export function withEvaluatedCalls(
-  expr: Expression,
-  names: ReadonlyArray<string>,
-  enclosing?: ReadonlySet<string>
-): Expression {
-  const ce = expr.engine;
-  const inner = innerPointVariables(expr);
-  const shielded = [...new Set([...names, ...inner])];
-  return rewriteWithBinders(
-    expr,
-    (s) => s,
-    enclosing,
-    false,
-    undefined,
-    (app, args, shadowed) => {
-      const read = namesReadByCalledFunctions(app);
-      if (!shielded.some((name) => read.has(name))) return undefined;
-      // A binder that was not renamed would capture a name of the value.
-      if (
-        shadowed &&
-        [...read].some((name) => shadowed.has(name) && !inner.has(name))
-      )
-        return undefined;
-      return withCallableBinding(app, () => {
-        const fn = ce.symbol(app.operator);
-        if (!isUserFunction(fn) || isRecursiveUserFunction(fn))
-          return undefined;
-        // A protocol member and a host function have no literal.
-        if (userFunctionLiteral(fn) === undefined) return undefined;
-        const call = ce.function(app.operator, [...args]);
-        return shieldedCallValue(call, fn, args, shielded);
-      });
-    },
-    renamedCapturingBinder
-  );
-}
-
-/**
  * The value of `call`, a call of the function `fn` with the arguments `args`,
  * with the names `shielded` and the variables `definitions` kept as names.
  * `undefined` when the value cannot be put in the place of the call: see
@@ -1616,65 +1557,6 @@ function callsRecursiveReader(
   );
 }
 
-/** `node` with new names for the variables that would capture a name read by a
- * call below it, or `undefined` when there is none. The variable of a calculus
- * operator is not renamed: it is the name that the call reads. */
-function renamedCapturingBinder(node: Expression): Expression | undefined {
-  if (isFormulaHead(node.operator)) return undefined;
-  const renamed = renameBinderCapturingCalls(node);
-  return renamed === node ? undefined : renamed;
-}
-
-/**
- * `expr` with {@link withEvaluatedCalls} applied to each `D` inside it, as in
- * `integrate(D(f(x), x), (x, 0, 1))`.
- */
-export function withEvaluatedCallsInDerivatives(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): Expression {
-  return rewriteWithBinders(
-    expr,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    undefined,
-    (node, shadowed) => {
-      if (node.operator !== 'D') return renamedCapturingBinder(node);
-      const evaluated = withEvaluatedCalls(node, names, shadowed);
-      return evaluated === node ? undefined : evaluated;
-    }
-  );
-}
-
-/** The variables of the derivatives and the indefinite integrals written in
- * `expr`, without a name that another binder of `expr` (a `Sum`, a function
- * literal) binds too: that binder can capture the name. */
-function innerPointVariables(expr: Expression): ReadonlySet<string> {
-  const points = new Set<string>();
-  const others = new Set<string>();
-  const visited = new Set<Expression>();
-  const formulas = new Set<Expression>();
-  const pending: Expression[] = [expr];
-  while (pending.length > 0) {
-    const e = pending.pop()!;
-    if (visited.has(e)) continue;
-    visited.add(e);
-    if (!isFunction(e) || e._numericStore !== undefined) continue;
-    const point = pointVariableNames(e);
-    for (const name of point ?? []) points.add(name);
-    if (point !== undefined && isFunction(e.op1, 'Function'))
-      formulas.add(e.op1).add(e.op1.op1);
-    if (!formulas.has(e))
-      for (const name of ownBoundNames(e))
-        if (!point?.has(name)) others.add(name);
-    pending.push(...e.ops);
-  }
-  for (const name of others) points.delete(name);
-  return points;
-}
-
 /** Whether `expr` holds a function literal that is not the formula of a
  * calculus operator. */
 function holdsFunctionValue(expr: Expression): boolean {
@@ -1698,7 +1580,7 @@ function holdsFunctionValue(expr: Expression): boolean {
 
 /**
  * Whether the definition of the user function `fn` calls `fn` again: the
- * body of its literal reaches the function (`reachesUserFunction()`), as in
+ * body of its literal reaches the function (`reaches()`), as in
  * `f(x) := x·f(x − 1)`, two functions that call each other, or
  * `F(x) := G(F, x)`. Such a function is not expanded in a derivative: its
  * derivative would hold `f(x − 1)` too, and the final evaluation of the
@@ -1715,8 +1597,20 @@ function isRecursiveUserFunction(fn: Expression): boolean {
   const literal = userFunctionLiteral(fn) ?? holdFunctionLiteral(fn);
   if (name === undefined || literal === undefined || !isFunction(literal))
     return false;
-  return reachesUserFunction(literal.op1, name);
+  // Another function can have the same name: the parameter `f` of two functions.
+  const definition = definitionOfCallee(fn);
+  return reaches(
+    literal.op1,
+    () => false,
+    (callee) =>
+      callee.symbol === name && definitionOfCallee(callee) === definition
+  );
 }
+
+/** The definition that the name `callee` of a function is bound to, or the name
+ * when it has none. */
+const definitionOfCallee = (callee: Expression): unknown =>
+  callee.operatorDefinition ?? callee.valueDefinition ?? sym(callee);
 
 /** Whether `expr` has a subexpression that is the same as `node`. */
 function containsSame(expr: Expression, node: Expression): boolean {
@@ -6372,21 +6266,6 @@ function containsOperator(expr: Expression, op: string): boolean {
   return expr.operator === op || expr.ops.some((x) => containsOperator(x, op));
 }
 
-/**
- * Whether `expr` can call the user function `name`: it names `name`, as the
- * operator of a call or as a symbol (a function passed as an argument,
- * `G(f, x)`), or it names a user function whose literal can call `name`, at
- * any depth (`f` calls `g`, which calls `f`). Each function literal is
- * walked once.
- */
-function reachesUserFunction(expr: Expression, name: string): boolean {
-  return reaches(
-    expr,
-    (e) => (isFunction(e) ? e.operator : sym(e)) === name,
-    (callee) => callee.symbol === name
-  );
-}
-
 /** Whether `test` accepts a node of `expr`, or of the literal of a user function
  * that `expr` names, at any depth, or whether `testCallee` accepts the symbol of
  * a function that is called there. */
@@ -6422,8 +6301,7 @@ function reaches(
     else if (isDictionary(e)) pending.push(...e.values);
     if (callee === undefined || !isSymbol(callee)) continue;
     if (testCallee?.(callee)) return true;
-    const definition =
-      callee.operatorDefinition ?? callee.valueDefinition ?? callee.symbol;
+    const definition = definitionOfCallee(callee);
     if (followed.has(definition)) continue;
     followed.add(definition);
     if (!isUserFunction(callee)) continue;
