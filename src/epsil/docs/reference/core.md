@@ -907,8 +907,6 @@ MathJSON `Evaluate` · `(any) -> unknown`
 
 Evaluate an expression.
 
-In scalar polynomial arithmetic, resolve the mathematical letters of a factorization in the current scope. Each request opens one layer.
-
 Inside `Hold` or `isSame`, insert the value at that position. For example, `isSame(evaluate(1 + 1), 2)` is True.
 
 ```epsil

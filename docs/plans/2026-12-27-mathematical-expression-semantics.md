@@ -313,6 +313,12 @@ function form with a point. `integrate(t => t^2, t, b)`, where the first bound
 has the name of the parameter, is still read as an integral in `t` and `b`: R4
 removes this reading in step 6.
 
+**Result of step 5:** done. The letters are removed, with the part of `Evaluate`
+that opened them. The `assume` program gives `0` and `-1`
+(`test/compute-engine/symbolic/polynomial/factor-stored-value.test.ts`). Until
+step 6, a stored `factor(k + 1, k)` reads the value of `k`, as a stored `k + 1`
+does.
+
 **Result of steps 1 and 2:** both conditions of step 1 are met, except that the
 differences were classified by kind and sampled. For step 2, the unused code was
 measured and not deleted, and compiled code was compared on nine functions only.

@@ -21,7 +21,6 @@ import {
   variantType,
 } from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
-import { isMathematicalLetter } from '../../mathematical-scope.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import { localProof, loweredTypeOf } from './declared-type.js';
 import type { Type } from '../../../common/type/types.js';
@@ -7999,8 +7998,6 @@ function lowerOnce(
     e: Expression & { symbol: string },
     want: boolean
   ): V | undefined => {
-    if (isMathematicalLetter(e))
-      decline(e, 'a mathematical letter without explicit evaluation');
     const search = searchRead === e;
     searchRead = undefined;
     const admitted = rowsRead === e;

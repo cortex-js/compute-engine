@@ -1347,15 +1347,6 @@ await code.runAsync({ n: 100000 }, { onLoop: (r) => console.log(r) });
 
 ## The scope a compilation reads
 
-IR lowering declines a mathematical letter left in a factored polynomial.
-Reading a program input by spelling would give the letter a value without
-an explicit request. Evaluate the polynomial in the intended scope first.
-
-The Epsil rewrite machine can carry the boxed polynomial. It records
-the explicit variables of two-argument `Factor` calls. At `Evaluate` it
-supplies lexical reads for those names to the same arithmetic walk as
-the interpreter. Only a mathematical occurrence invokes a read.
-
 A compilation reads each name from the scope the expression was boxed in,
 as its evaluation does (`docs/SCOPING-MODEL.md`). It does not read the scope
 that is current when `compile()` is called.

@@ -14,9 +14,8 @@ describe('Factor with certified rational polynomial fallback', () => {
     const f = ce.parse(source),
       result = ce.box(['Factor', f, 'x']).evaluate();
     expect(result.operator).toBe('Multiply');
-    // Compare the output and the original source in the same scope.
-    expect(ce.rebind(result).isSame(ce.parse(target))).toBe(true);
-    expect(ce.rebind(ce.box(['Expand', result]).evaluate()).isSame(f)).toBe(true);
+    expect(result.isSame(ce.parse(target))).toBe(true);
+    expect(ce.box(['Expand', result]).evaluate().isSame(f)).toBe(true);
   });
   test('does not invent a coefficient field for symbolic or irrational inputs', () => {
     expect(rationalPolynomialCoefficients(ce.parse('x^2+a'), 'x')).toBeNull();
@@ -66,7 +65,7 @@ describe('Factor with certified rational polynomial fallback', () => {
             : { numerator: 1n, denominator: large }
         );
         const result = engine.box(['Factor', input, 'x']).evaluate();
-        expect(engine.rebind(engine.box(['Expand', result]).evaluate()).isSame(input)).toBe(
+        expect(engine.box(['Expand', result]).evaluate().isSame(input)).toBe(
           true
         );
       }
@@ -85,14 +84,14 @@ describe('Factor with certified rational polynomial fallback', () => {
       denominator: 1n,
     });
     const result = ce.box(['Factor', input, 'x']).evaluate();
-    expect(ce.rebind(ce.box(['Expand', result]).evaluate()).isSame(input)).toBe(true);
+    expect(ce.box(['Expand', result]).evaluate().isSame(input)).toBe(true);
   });
   test('reads an expanded high-degree binomial within the reader budget', () => {
     const target = ce.parse('(x+1)^{100}');
     const input = ce.box(['Expand', target]).evaluate();
     expect(rationalPolynomialCoefficients(input, 'x')).toHaveLength(101);
     const result = ce.box(['Factor', input, 'x']).evaluate();
-    expect(ce.rebind(result).isSame(target)).toBe(true);
+    expect(result.isSame(target)).toBe(true);
   });
   test.each([
     ['3x^{72}-5x^{71}-2x^{70}-3x^3+2x^2+7x+2', '(3x+1)(x-2)(x^{70}-x-1)'],
@@ -103,8 +102,8 @@ describe('Factor with certified rational polynomial fallback', () => {
       const input = ce.parse(source);
       const result = ce.box(['Factor', input, 'x']).evaluate();
       expect(result.operator).toBe('Multiply');
-      expect(ce.rebind(result).isSame(ce.parse(target))).toBe(true);
-      expect(ce.rebind(ce.box(['Expand', result]).evaluate()).isSame(input)).toBe(true);
+      expect(result.isSame(ce.parse(target))).toBe(true);
+      expect(ce.box(['Expand', result]).evaluate().isSame(input)).toBe(true);
     }
   );
   test('partial fractions tolerate a large exact denominator coefficient', () => {
