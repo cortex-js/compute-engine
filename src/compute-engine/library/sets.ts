@@ -81,6 +81,8 @@ import {
   isTextAtom,
   isValuelessCollectionTyped,
   MAX_SIZE_EAGER_COLLECTION,
+  holdsUnknown,
+  mayBecomeSame,
   searchMayStillMatch,
   isWalkableFiniteCollection,
   membershipSource,
@@ -2442,12 +2444,9 @@ function intersection(
   if ((walked.count ?? Infinity) > MAX_SIZE_EAGER_COLLECTION) return undefined;
 
   // Keep the elements that every other operand contains (`memberOf`). An
-  // undecided membership in another finite set whose elements can be walked
-  // drops the element, so different symbols are different elements:
-  // `Intersection(Set(a, b), Set(b, c))` is `Set(b)`. An undecided
-  // membership in an infinite operand, or in an operand whose elements cannot
-  // be computed, is not an absence: `x` may be an integer, so
-  // `Intersection(Set(1, x), Integers)` stays unevaluated. A decided
+  // undecided membership is not an absence: `x` may be an integer, so
+  // `Intersection(Set(1, x), Integers)` stays unevaluated, and so does
+  // `Intersection(Set(x, 7), Set(3, 7))`. A decided
   // membership in such an operand is used: an integer is not an element of
   // `QuotientRing(Integers, 5)`, so `Intersection(Set(1),
   // QuotientRing(Integers, 5))` is `EmptySet`.
@@ -2976,12 +2975,8 @@ function setMinus(
   if (values.some(isValuelessCollectionTyped)) return undefined;
 
   // An element is removed when a value excludes it (`setMinusExcludes`). An
-  // undecided membership in a finite set whose elements can be walked keeps
-  // the element, so different symbols are different elements:
-  // `SetMinus(Set(1, x), Set(1))` is `Set(x)`. An undecided membership in an
-  // infinite set (`Integers`), or in a collection whose elements cannot be
-  // computed (`QuotientRing(Integers, 5)`, `Range(1, n)`), is not an
-  // absence: `x` may be an integer, so `SetMinus(Set(1, x), Integers)` stays
+  // undecided membership is not an absence: `x` may be 1 or an integer, so
+  // `SetMinus(Set(7, x), Set(1))` and `SetMinus(Set(1, x), Integers)` stay
   // unevaluated.
   //
   // A source that is not a set (a symbol that holds a list or a string) can
@@ -3026,8 +3021,11 @@ function symmetricDifference(
     return undefined;
 
   const elements: Expression[] = [];
-  for (const elem of a.each())
-    if (b.contains(elem) !== true) elements.push(elem);
+  for (const elem of a.each()) {
+    const member = memberOf(b, elem);
+    if (member === undefined) return undefined;
+    if (!member) elements.push(elem);
+  }
   // Each element of `b` is compared with the elements kept so far: group
   // those by hash, so that only elements with the same hash are compared.
   const kept = new Map<number, Expression[]>();
@@ -3036,9 +3034,11 @@ function symmetricDifference(
     if (bucket === undefined) kept.set(e.hash, [e]);
     else bucket.push(e);
   }
-  for (const elem of b.each())
-    if (a.contains(elem) !== true)
-      pushDistinct(elements, kept, elem, isMergeable);
+  for (const elem of b.each()) {
+    const member = memberOf(a, elem);
+    if (member === undefined) return undefined;
+    if (!member) pushDistinct(elements, kept, elem, isMergeable);
+  }
 
   if (elements.length === 0) return ce.symbol('EmptySet');
   return literalSet(ce, elements);
@@ -3352,26 +3352,26 @@ function* symmetricDifferenceIterator(
  * Whether the operand `op` of a set operator contains `elem`, for the walks
  * and the `count` handlers of the set operators.
  *
- * An undecided membership in a finite collection whose elements can be
- * walked (a `Set` literal) is read as "not a member": different symbols are
- * different elements, as in the evaluate handlers of the set operators
- * (`intersection()`, `setMinus()`, `symmetricDifference()`). For any other
- * operand (an infinite set such as `Integers`, a collection whose elements
- * cannot be computed, a held set operation that cannot be walked), an
- * undecided membership stays `undefined`.
+ * A membership stays `undefined` while an unknown can still make it true
+ * (`searchMayStillMatch()`), and for a collection whose elements cannot be
+ * walked. The elements of a finite collection that can be walked and holds no
+ * unknown decide every other case.
  */
 function memberOf(op: Expression, elem: Expression): boolean | undefined {
   const result = op.contains(elem);
   if (result !== undefined) return result;
-  return isWalkableFiniteCollection(op) ? false : undefined;
+  return isWalkableFiniteCollection(op) && !searchMayStillMatch(op, elem)
+    ? false
+    : undefined;
 }
 
 /**
- * True when every membership test against `op` is decided (see `memberOf`):
- * `op` is a finite collection whose elements can be walked.
+ * True when `op` is a finite collection whose elements can be walked and that
+ * holds no unknown: a membership test between two such collections is decided
+ * (see `memberOf`).
  */
 function decidesMembership(op: Expression): boolean {
-  return isWalkableFiniteCollection(op);
+  return isWalkableFiniteCollection(op) && op.unknowns.length === 0;
 }
 
 /** Three-valued: is `elem` in every operand of `ops`? */
@@ -3542,7 +3542,7 @@ function intersectionIsEnumerable(expr: Expression): boolean {
   // When every other operand decides its memberships, no walk is needed to
   // know that the walk is decided. Otherwise the count (computed once and
   // kept) walks the operand.
-  if (ops.every((op) => op === walked || decidesMembership(op))) return true;
+  if (ops.every(decidesMembership)) return true;
   return expr.count !== undefined;
 }
 
@@ -3622,10 +3622,12 @@ function differenceIsEnumerable(
   const decided = values.every(
     (val) =>
       decidesMembership(val) ||
-      (excludes === setMinusExcludes && !isCollectionValue(val))
+      (excludes === setMinusExcludes &&
+        !isCollectionValue(val) &&
+        !holdsUnknown(val))
   );
   if (isWalkableFiniteCollection(col))
-    return decided || expr.count !== undefined;
+    return (decided && decidesMembership(col)) || expr.count !== undefined;
   return (
     col.isFiniteCollection === false &&
     col.isEnumerableCollection === true &&
@@ -3661,7 +3663,8 @@ function setMinusExcludes(
   elem: Expression
 ): boolean | undefined {
   if (val.isCollection && !isTextAtom(val)) return memberOf(val, elem);
-  return isSameValue(val, elem);
+  if (isSameValue(val, elem)) return true;
+  return mayBecomeSame(val, elem) ? undefined : false;
 }
 
 /**
@@ -3707,7 +3710,10 @@ function symmetricDifferenceIsEnumerable(expr: Expression): boolean {
   if (a === undefined || b === undefined) return false;
   const aWalkable = isWalkableFiniteCollection(a);
   const bWalkable = isWalkableFiniteCollection(b);
-  if (aWalkable && bWalkable) return true;
+  if (aWalkable && bWalkable)
+    return (
+      (decidesMembership(a) && decidesMembership(b)) || expr.count !== undefined
+    );
   const [finite, infinite] = aWalkable ? [a, b] : [b, a];
   if (!isWalkableFiniteCollection(finite)) return false;
   if (

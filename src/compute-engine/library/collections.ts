@@ -133,6 +133,8 @@ import { computeBroadcastCell } from '../boxed-expression/broadcast-cell-widenin
 import {
   basicIndexedCollectionHandlers,
   countWithPrefixWalk,
+  holdsUnknown,
+  setMayShrink,
   isFiniteWhenCounted,
   isWalkableWhenCounted,
   readingTailOperands,
@@ -15809,6 +15811,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // mutation makes observable. `count` alone already answers 0 for an
       // empty collection; emptiness is consulted only for a collection that
       // knows it is empty without knowing its size.
+      if (setMayShrink(xs)) return undefined;
       const n = countWithPrefixWalk(xs);
       // An infinite collection has length `+oo`, whatever its kind: an
       // unbounded `Range`, a number set (`Integers`), `Repeat(5)`, an
@@ -17725,6 +17728,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // 1-arg cardinality form. An indeterminate count (e.g. a set-builder
       // over a symbolic domain) stays symbolic.
       if (what === undefined) {
+        if (setMayShrink(xs)) return undefined;
         const n = countWithPrefixWalk(xs);
         if (n !== undefined) return engine.number(n);
         if (xs.isEmptyCollection) return engine.Zero;
@@ -25536,7 +25540,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       'Counts(["a", "b", "a", "c", "a"])  // {"a": 3, "b": 1, "c": 1}',
     ],
     description:
-      'Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). The keys of a dictionary are strings: as for `GroupBy`, the key of an element is its text, a string or a character as it is, a symbol by its name and another value by its text (`Counts([1, 2, 1])` is `{"1": 2, "2": 1}`), so two elements with the same text are counted together. An empty collection gives an empty dictionary. Unlike `Tally`, the result is read by key: `Counts(xs)["a"]`.',
+      'Return a dictionary from each distinct element of the collection to the number of times it occurs, in the order of first occurrence (as in every dictionary, keys that read as non-negative integers come first, in increasing order). The keys of a dictionary are strings: as for `GroupBy`, the key of an element is its text, a string or a character as it is, a constant by its name and another value by its text (`Counts([1, 2, 1])` is `{"1": 2, "2": 1}`), so two elements with the same text are counted together. A collection that holds an unknown stays unevaluated. An empty collection gives an empty dictionary. Unlike `Tally`, the result is read by key: `Counts(xs)["a"]`.',
     complexity: 8200,
     // A restricted collection is threaded whole, as for `Tally`.
     threadsConditionals: true,
@@ -25560,16 +25564,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // A `Map` keeps the order of first occurrence; the keys of a plain
       // object that read as integers come first, in numeric order.
       const counts = new Map<string, number>();
+      // The key of an element that has an unknown changes with its value.
+      let undecided = false;
       for (const x of walk) {
         // A dictionary has no position to hold the error of a failed cell:
         // the error is the value of the call, as for a key error of
         // `GroupBy`.
         const failed = failedCellError(x);
         if (failed !== undefined) return failed;
+        undecided ||= holdsUnknown(x);
         const key = dictionaryKeyText(x);
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
-      if (!walk.complete) return undefined;
+      if (undecided || !walk.complete) return undefined;
       return ce.function(
         'Dictionary',
         [...counts].map(([k, n]) =>
@@ -34614,6 +34621,8 @@ function* groupByWalk(
 
   // No prototype: `constructor` and `__proto__` are ordinary keys.
   const groups: Record<string, Expression[]> = Object.create(null);
+  // A key that has an unknown changes with its value.
+  let undecided = false;
 
   // The groups hold every element: the source is walked with the bound
   // of an eager operator (`eagerElementWalk()`).
@@ -34668,6 +34677,7 @@ function* groupByWalk(
         }
       }
 
+      undecided ||= holdsUnknown(keyExpr);
       const key = dictionaryKeyText(keyExpr);
 
       if (!(key in groups)) groups[key] = [];
@@ -34676,7 +34686,7 @@ function* groupByWalk(
   } finally {
     walk.close();
   }
-  if (!walk.complete) return undefined;
+  if (undecided || !walk.complete) return undefined;
 
   return ce.function(
     'Dictionary',

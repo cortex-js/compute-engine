@@ -38,9 +38,9 @@ describe('Counts', () => {
 
   // As in every dictionary, a key that reads as a non-negative integer comes
   // first: `3` before `[1,2]`.
-  test('a symbol is keyed by its name, a list by its text', () => {
-    expect(value(['Counts', ['List', 'x', 'y', 'x']])).toBe(
-      '{"dict":{"x":2,"y":1}}'
+  test('a constant is keyed by its name, a list by its text', () => {
+    expect(value(['Counts', ['List', 'Pi', 'ExponentialE', 'Pi']])).toBe(
+      '{"dict":{"Pi":2,"ExponentialE":1}}'
     );
     expect(value(['Counts', ['List', ['List', 1, 2], ['List', 1, 2], 3]])).toBe(
       '{"dict":{"3":1,"[1,2]":2}}'
