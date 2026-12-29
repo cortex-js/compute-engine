@@ -27,8 +27,8 @@
     "simplify": 1490
   },
   "sampleKinds": {
-    "numeric": 96,
-    "symbolic": 1394
+    "numeric": 89,
+    "symbolic": 1401
   },
   "headBuckets": {
     "Multiply": 310,
@@ -755,7 +755,7 @@
     {
       "id": "d316bc",
       "reason": "unorientable",
-      "detail": "canonical match collapses to \"NaN\""
+      "detail": "canonical match collapses to 1"
     },
     {
       "id": "d3cfc2",
@@ -895,7 +895,7 @@
     {
       "id": "f7a866",
       "reason": "box-error",
-      "detail": "invalid rhs: Which(chi == DirichletCharacter(q, 1, Error(\"missing\")), Totient(q) / q, \"True\", 0)"
+      "detail": "invalid rhs: Which(chi == DirichletCharacter(q, 1, Error(\"missing\")), Totient(q) / q, True, 0)"
     },
     {
       "id": "f8d280",
