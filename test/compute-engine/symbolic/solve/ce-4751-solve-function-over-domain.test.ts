@@ -17,9 +17,12 @@ describe('a function and a domain (CE-4751)', () => {
     ['solve((x, y) => x + y == 4, x in 1..2, y in 1..5)', '[(1, 3),(2, 2)]'],
     [
       'f(x) = 2*x == 4\nsolve(f, x in 1..5)',
-      'Error("unexpected-argument", "x")',
+      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")',
     ],
-    ['solve(Sin, x in 1..5)', 'Error("unexpected-argument", "x")'],
+    [
+      'solve(Sin, x in 1..5)',
+      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")',
+    ],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);
   });

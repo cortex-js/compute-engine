@@ -244,6 +244,7 @@ import {
 import {
   holdsNames,
   implicitFunction,
+  namesOf,
   type FunctionPlace,
 } from '../boxed-expression/implicit-function.js';
 import {
@@ -2888,11 +2889,11 @@ function searchIndex(
 const ANONYMOUS_PARAMETER_RE = /^_\d?$/;
 
 /**
- * A boolean-shaped operand carrying at least one anonymous parameter — the
- * bare shorthand for a predicate (`_ > 5`). Used by `Count`, whose second
- * operand is overloaded between a VALUE to match and a PREDICATE to apply:
- * the wildcard is what tells the two apart, so a plain boolean value
- * (`Count(xs, True)`) is still a value.
+ * A boolean-shaped expression carrying at least one parameter — the
+ * bare shorthand for a predicate (`_ > 5`, `x > 5`). Used by `Count`, whose
+ * second operand is overloaded between a VALUE to match and a PREDICATE to
+ * apply: the parameter is what tells the two apart, so a plain boolean value
+ * (`Count(xs, True)`) and a name alone are still values.
  *
  * A comparison over an operand that may be a collection is typed
  * `broadcastable<boolean>`, not `boolean` (`_ > P` with `P` declared
@@ -2902,7 +2903,12 @@ const ANONYMOUS_PARAMETER_RE = /^_\d?$/;
 function isPredicateShorthand(op: Expression): boolean {
   return (
     isBooleanOrBroadcastableBooleanType(op.type.type) &&
-    op.symbols.some((x) => ANONYMOUS_PARAMETER_RE.test(x))
+    (op.symbols.some((x) => ANONYMOUS_PARAMETER_RE.test(x)) ||
+      // `bs[1]` is a value to match, as `bs` is.
+      (!isSymbol(op) &&
+        !isFunction(op, 'At') &&
+        !isFunction(op, 'Field') &&
+        namesOf(op).length > 0))
   );
 }
 
@@ -17646,7 +17652,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // shorthand predicate (`Count(xs, _ > 5)`) is boolean-typed, so without
       // this it dispatched as a VALUE and counted occurrences of the inert
       // `_ > 5`. Desugar it to a function literal here, BEFORE the dispatch.
-      // The wildcard is what distinguishes it: a plain boolean value
+      // The parameter is what distinguishes it: a plain boolean value
       // (`Count([True, False, True], True)`) has none and still counts as a
       // value.
       if (ops.length === 2 && isPredicateShorthand(ops[1])) {
