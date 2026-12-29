@@ -4,7 +4,9 @@ import {
   enterOrdinaryCall,
 } from './boxed-expression/hidden-values.js';
 import {
+  isWaitingCall,
   namesItsVariable,
+  withWrittenVariables,
   variableNamesOf,
   variableParts,
 } from './boxed-expression/named-variable.js';
@@ -27,6 +29,7 @@ import {
   preserveConstruction,
   rewriteQuotedOperand,
   isFormulaWithoutVariable,
+  quotationArgument,
 } from './boxed-expression/quotation.js';
 import {
   activeQuotationOperands,
@@ -5878,6 +5881,12 @@ export function snapshotRunVariables(
       const value = isFunction(app) ? headValue(app, over) : undefined;
       return value?.type.matches('function') ? value : undefined;
     };
+    const named = withKnownVariable(e, (v) => {
+      if (shadowed?.has(v.symbol)) return undefined;
+      const held = v.canonical as typeof v;
+      return valueAt(held) ?? (held.value === undefined ? held : undefined);
+    });
+    if (named) return walk(named, shadowed, isFormula);
     const renamed =
       isFunction(e) && !e.isCanonical && unboundScope !== undefined
         ? renameBinderCapturingValues(e, shadowed, valueAt, callValueAt)
@@ -6078,11 +6087,15 @@ export function snapshotRunVariables(
       const snapshotValue = (
         value: Expression,
         unknowns: readonly string[] = []
-      ) =>
-        walk(
-          value,
+      ) => {
+        // The operands of a call that waits for its variable are as written.
+        const bound = isWaitingCall(e) ? value.canonical : value;
+        const result = walk(
+          bound,
           keep(keep(shadowedIn(i), writtenBefore(i)), new Set(unknowns))
         );
+        return result === bound ? value : result;
+      };
       const quoted = rewriteQuotedOperand(e, i, op, snapshotValue);
       // `Limit(f, 2)` and `D(f)` take the function that `f` names. `D(f, x)` is
       // the derivative of `f(x)`.
@@ -6098,6 +6111,7 @@ export function snapshotRunVariables(
         if (fn !== op && isFunction(fn, 'Function')) return fn;
       }
       if (quoted !== undefined) return quoted;
+      if (i > 0 && isWaitingCall(e)) return snapshotValue(op);
       if (i === 0 && isNumericalCalculus && isSymbol(op)) {
         const formula = walk(op, keep(shadowedIn(0), writtenBefore(0)));
         // A symbol alone is read as the name of a function: the formula `x` is
@@ -10989,6 +11003,25 @@ function eachNodeOnce(
   walk(expr);
 }
 
+/** The call `e`, which waits for the name of its variable (`isWaitingCall()`), with
+ * the name that `valueOf` gives for the `v` of `evaluate(v)`. Its other names are
+ * those of the scope where it is written. `undefined` when the name is not known. */
+function withKnownVariable(
+  e: Expression,
+  valueOf: (sym: Expression & { symbol: string }) => Expression | undefined
+): Expression | undefined {
+  if (!isWaitingCall(e)) return undefined;
+  const ce = e.engine;
+  const ops = withWrittenVariables(e.ops, (x) => {
+    const v = quotationOperator(x) && quotationArgument(x as typeof e);
+    const value = isSymbol(v) ? valueOf(v) : undefined;
+    return isSymbol(value) ? ce.symbol(value.symbol, { canonical: false }) : x;
+  });
+  if (ops === e.ops) return undefined;
+  const home = e.localScope?.parent ?? ce.context.lexicalScope;
+  return ce._inScope(home, () => ce.function(e.operator, ops));
+}
+
 /**
  * `expr`, in which a rewrite puts values in place of names, where each call of a
  * function with `bind` parameters that reads a parameter receives it as an
@@ -11027,12 +11060,37 @@ function withParametersOfBindCalls(
 ): Expression {
   const calls = new Map<Expression, readonly string[]>();
   const calculus = new Map<Expression, readonly string[]>();
+  let waits = false;
   eachNodeOnce(expr, (e) => {
+    waits ||= isWaitingCall(e);
     const names = callBoundNames(e);
     if (names.length > 0) calls.set(e, names);
     const variables = calculusVariablesOf(e);
     if (variables && variables.length > 0) calculus.set(e, variables);
   });
+  if (waits) {
+    const named = rewriteWithBinders(
+      expr,
+      (sym) => sym,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      (node, shadowed) =>
+        withKnownVariable(node, (v) => {
+          const sym = formulaNameSymbol(node, v.symbol);
+          return sym && valueOf(sym, shadowed);
+        })
+    );
+    if (named !== expr)
+      return withParametersOfBindCalls(
+        named,
+        valueOf,
+        callValueOf,
+        binds,
+        kept
+      );
+  }
   if (calls.size === 0) return expr;
   // The variables of the calculus operators around each call.
   const around = new Map<Expression, Set<string>>();
@@ -14472,6 +14530,8 @@ function bindHeldOperands(
     let quoted = rewriteQuotedOperand(e, i, op, bindRequest, (value) =>
       bind(value, at)
     );
+    // A bound, a point or an order of a call that waits for its variable.
+    if (i > 0 && isWaitingCall(e)) quoted ??= bind(op, at);
     if (i === 0 && isLibraryOperator(e, 'CanonicalForm')) {
       const head = quotationOperator(op);
       if (head === 'Hold') quoted = bind(op, at);

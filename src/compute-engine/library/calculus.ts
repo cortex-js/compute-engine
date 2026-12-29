@@ -294,7 +294,6 @@ import {
   integralTypeOf,
   canonicalIntegralLimits,
   integrandWithOuterSlots,
-  implicitLiteralParameters,
   IntegralCall,
   valueOfIntegral,
 } from './integrate.js';
@@ -4489,7 +4488,7 @@ volumes
           integrand =
             callOfFormulaName('Integrate', [integrand, ...vars]) ?? integrand;
 
-        let f =
+        const f =
           integrandWithOuterSlots(ce, integrand, vars) ??
           canonicalFunctionLiteral(
             integrand,
@@ -4510,21 +4509,6 @@ volumes
           !f.ops.slice(1).some((x) => sym(x)?.startsWith('_'))
         )
           return ce._fn('Integrate', [integrand.canonical]);
-
-        // When no limit names a variable (`\int_0^1 \sqrt{x}`, with no
-        // `dx`), the parameters of the literal are the implicit variables:
-        // the first symbols of the integrand in sorted order, one for each
-        // limit. A symbol with an assigned value is a candidate too
-        // (`implicitVariableCandidates`), and as a parameter it is a bound
-        // variable that hides the value. So after `x := 4`, `∫₀¹ √x` is
-        // 2/3, as it is when `x` gets its value after boxing. The other
-        // symbols of the integrand stay free: a parameter that no limit
-        // binds would be read as a constant by compiled code and as a
-        // symbol by the interpreter.
-        if (vars.length === 0) {
-          const implicit = implicitLiteralParameters(ce, integrand, f, limits);
-          if (implicit) f = implicit;
-        }
 
         // The parameters of the integrand are the integration variables:
         // each takes one real number at a time. A call in the body at a

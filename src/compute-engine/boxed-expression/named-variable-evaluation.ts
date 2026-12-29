@@ -142,6 +142,17 @@ type Steps = Generator<Argument, Expression | undefined, Expression>;
 
 const isError = (x: Expression): boolean => isFunction(x, 'Error');
 
+/** `e` with the operands that `change` gives, or `e` itself when they are the same. */
+function withOperands(
+  e: Expression & FunctionInterface,
+  change: (x: Expression) => Expression
+): Expression {
+  const ops = e.ops.map((x) => change(x));
+  return ops.every((x, i) => x === e.ops[i])
+    ? e
+    : e.engine.function(e.operator, ops, { scope: e.localScope });
+}
+
 /** The calls in `e` of an operator that has only an asynchronous handler. */
 function awaitedCalls(e: Expression): Expression[] {
   if (!isFunction(e) || e.operator === 'Function') return [];
@@ -171,10 +182,7 @@ function* withAwaitedCalls(
       const value = values.get(e);
       if (value) return value;
       if (!isFunction(e) || e.operator === 'Function') return e;
-      const ops = e.ops.map(replaced);
-      return ops.every((x, i) => x === e.ops[i])
-        ? e
-        : e.engine.function(e.operator, ops, { scope: e.localScope });
+      return withOperands(e, replaced);
     };
     formula = evaluate(replaced(formula));
   }
@@ -352,10 +360,7 @@ function withResolvedNames(
     const name = ce.function('Symbol', parts);
     return isSymbol(name) ? (variables.get(name.symbol) ?? name) : e;
   }
-  const ops = e.ops.map((x) => withResolvedNames(x, variables));
-  return ops.every((x, i) => x === e.ops[i])
-    ? e
-    : ce.function(e.operator, ops, { scope: e.localScope });
+  return withOperands(e, (x) => withResolvedNames(x, variables));
 }
 
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
@@ -411,10 +416,7 @@ function withHeldFormulas(
           );
     }
     if (!isFunction(x) || lazyViewActivationOf(x) !== undefined) return x;
-    const ops = x.ops.map(mark);
-    return ops.every((op, i) => op === x.ops[i])
-      ? x
-      : ce.function(x.operator, ops, { scope: x.localScope });
+    return withOperands(x, mark);
   };
   const marked = mark(e);
   return formulas.size === 0 ? e : marked.subs(Object.fromEntries(formulas));
@@ -463,10 +465,7 @@ function withNames(
       views.set(name, x);
       return ce.symbol(name);
     }
-    const ops = x.ops.map(withoutViews);
-    return ops.every((op, i) => op === x.ops[i])
-      ? x
-      : ce.function(x.operator, ops, { scope: x.localScope });
+    return withOperands(x, withoutViews);
   };
   const renamed = withoutViews(e).subs(Object.fromEntries(names));
   return views.size === 0 ? renamed : renamed.subs(Object.fromEntries(views));
@@ -951,10 +950,7 @@ function withoutOwnPoints(e: Expression): Expression {
     isSymbol(e.op2, functionLiteralParameterName(e.op1.op2))
   )
     return withoutOwnPoints(bodyOf(e.op1));
-  const ops = e.ops.map(withoutOwnPoints);
-  return ops.every((op, i) => op === e.ops[i])
-    ? e
-    : e.engine.function(e.operator, ops);
+  return withOperands(e, withoutOwnPoints);
 }
 
 /** Whether `e` holds a call of a function of the program. */
@@ -1193,11 +1189,7 @@ function withFractions(
   }
   const rewrite = (x: Expression): Expression => {
     if (isNumber(x)) return fractionOf(x) ?? x;
-    if (!isFunction(x)) return x;
-    const ops = x.ops.map(rewrite);
-    return ops.every((op, i) => op === x.ops[i])
-      ? x
-      : x.engine.function(x.operator, ops);
+    return isFunction(x) ? withOperands(x, rewrite) : x;
   };
   return rewrite(
     fractions.size > 0 ? e.subs(Object.fromEntries(fractions)) : e
@@ -1240,10 +1232,7 @@ function withOperatorsAt(
       operators.set(name, operatorAt(x));
       return ce.symbol(name);
     }
-    const ops = x.ops.map(visit);
-    return ops.every((op, i) => op === x.ops[i])
-      ? x
-      : ce.function(x.operator, ops);
+    return withOperands(x, visit);
   };
   const named = visit(e);
   return named.subs(

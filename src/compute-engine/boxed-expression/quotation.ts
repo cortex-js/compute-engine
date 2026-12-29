@@ -14,6 +14,7 @@ import {
 } from './binding-sites.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { isFunctionForm } from './function-form.js';
+import { isWaitingCall } from './named-variable.js';
 import { isFunctionSymbolName } from './implicit-variable-rule.js';
 import {
   functionLiteralParameterName,
@@ -669,7 +670,7 @@ export function rewriteQuotedOperand(
     const qualified = expr.operator === 'Apply';
     // In an already prepared formula a splice can have inserted
     // literal escape syntax, which does not become a new request.
-    if (!qualified && expr.isCanonical) {
+    if (!qualified && expr.isCanonical && !isWaitingCall(expr)) {
       // The order of a derivative is an ordinary argument.
       const order =
         head === 'D' && index > 0 ? formulaOrder(operand) : undefined;

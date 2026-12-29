@@ -17,6 +17,7 @@ import { bodyOf, isSlot } from './named-variable.js';
 import { withNamedVariable } from './named-variable-evaluation.js';
 import { hasQuotationRequests } from './quotation.js';
 import { isFunction, isString, isSymbol } from './type-guards.js';
+import { awaitedOperandOptions } from './utils.js';
 
 /** The operator that receives the function. */
 export type FunctionPlace = {
@@ -230,8 +231,7 @@ function withNameOfFunction<
   const withFunction = (ops: Operands): Operands | Expression => {
     const [f, ...rest] = ops;
     const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
-    // A slot that has no function yet: `limit(_, 2)`.
-    if (value === undefined || isSlot(value)) return ops;
+    if (value === undefined) return ops;
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
     if (isKnown) return [value, ...rest];
@@ -243,6 +243,14 @@ function withNameOfFunction<
     )
       return ops;
     return notAFunction(f, value) ?? ops;
+  };
+  /** The call with the expression that takes the place of its slot, or `undefined` for a
+   * slot that has none yet: `limit(_, 2)`. */
+  const withValueOfSlot = ([slot, ...rest]: Operands) => {
+    const value = valueOfName(slot);
+    return value === undefined || isSlot(value)
+      ? undefined
+      : slot.engine.function(head, [value, ...rest]);
   };
   const isError = (x: Operands | Expression): x is Expression => 'engine' in x;
   /** The call on `args`, when its canonical form names a variable for each limit of the
@@ -256,10 +264,11 @@ function withNameOfFunction<
   return {
     ...handlers,
     evaluate: (ops: Operands, options: EvaluateHandlerOptions) => {
-      const args = withFunction(ops);
-      if (!isError(args) && isSlot(args[0])) return undefined;
-      if (isError(args)) return args;
       const { numericApproximation } = options;
+      if (isSlot(ops[0]))
+        return withValueOfSlot(ops)?.evaluate({ numericApproximation });
+      const args = withFunction(ops);
+      if (isError(args)) return args;
       return (
         withLimits(ops, args)?.evaluate({ numericApproximation }) ??
         evaluate(args, options)
@@ -267,11 +276,14 @@ function withNameOfFunction<
     },
     ...(evaluateAsync && {
       evaluateAsync: async (ops: Operands, options: EvaluateHandlerOptions) => {
-        const args = options.engine.withEvaluationContext(options, () =>
-          withFunction(ops)
-        );
-        if (isError(args)) return args;
-        return isSlot(args[0]) ? undefined : evaluateAsync(args, options);
+        const inContext = <T>(run: () => T): T =>
+          options.engine.withEvaluationContext(options, run);
+        if (isSlot(ops[0]))
+          return inContext(() => withValueOfSlot(ops))?.evaluateAsync(
+            awaitedOperandOptions(options)
+          );
+        const args = inContext(() => withFunction(ops));
+        return isError(args) ? args : evaluateAsync(args, options);
       },
     }),
   };

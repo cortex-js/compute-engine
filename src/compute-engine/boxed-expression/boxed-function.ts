@@ -409,8 +409,6 @@ import {
   binderBoundAt,
   bindsStatementTargets,
   implicitFormulaVariables,
-  implicitFormulaParameters,
-  writeImplicitVariables,
   integralPointVariables,
   rawClauseOrdering,
   type DeclaredBinders,
@@ -4292,36 +4290,6 @@ export class BoxedFunction
     }
     if (binderView !== undefined && capture !== 'insert') {
       const captured = capturedNames(this, sub, binderView);
-      // A non-canonical `Limit`, `NLimit`, `ND`, `NIntegrate` or
-      // `Integrate` that writes no variable binds the variables that it
-      // chooses from its formula (`implicitFormulaParameters()`,
-      // `binding-sites.ts`). The rename cannot rename a variable that the
-      // node does not write, so the node writes its variables first
-      // (`writeImplicitVariables()`), and the substitution is done into that
-      // node, whose function literal renames its parameter:
-      // `Limit(y·z, 1)` with `z` replaced by `y` is
-      // `Limit(Function(y_1·y, y_1), 1)`, whose value is `y`. A node that
-      // cannot be written (`undefined`) goes on to the rename below.
-      const params =
-        captured === undefined || this.isCanonical
-          ? undefined
-          : implicitFormulaParameters(this);
-      if (
-        params !== undefined &&
-        captured!.names.some((name) => params.includes(name))
-      ) {
-        const structural =
-          options?.canonical === undefined && this.isStructural;
-        // The node is rebuilt with the function it was written with
-        // (`withCallableBinding()`), as below.
-        const result = withCallableBinding(this, () =>
-          writeImplicitVariables(this, structural ? 'structural' : 'raw')?.subs(
-            sub,
-            structural ? { canonical: undefined } : options
-          )
-        );
-        if (result !== undefined) return result;
-      }
       if (captured !== undefined) {
         const renamed = renameCapturingBinder(
           this,
@@ -4559,30 +4527,6 @@ export class BoxedFunction
               !structuralForm && options!.canonical === false
             );
           });
-
-    // A non-canonical `Limit`, `NLimit`, `ND`, `NIntegrate` or `Integrate`
-    // that writes no variable chooses its variables from the candidates of
-    // its formula in sorted order (`implicitFormulaParameters()`,
-    // `binding-sites.ts`). A replacement can bring in a candidate that sorts
-    // before them: `Limit(y·z, 1)` with `z` replaced by `a` would choose `a`
-    // in `y·a`. The node then writes its variables first
-    // (`writeImplicitVariables()`), and the substitution is done into that
-    // node: `Limit(Function(y·a, y), 1)`, whose value is `a`. The variable of
-    // an indefinite limit, which the node does not bind, is written in its
-    // limit, so that its replacement is applied at a point, as for
-    // `Integrate(f, Limits(y, Nothing, Nothing))`.
-    // The node is rebuilt with the function it was written with, as below
-    // (`withCallableBinding()`).
-    if (!this.isCanonical && ops[0] !== undefined && ops[0] !== this._ops[0]) {
-      const written = withCallableBinding(this, () => {
-        const node = writtenImplicitVariables(this, ops, structuralForm);
-        return node?.subs(
-          sub,
-          structuralForm ? { canonical: undefined } : options
-        );
-      });
-      if (written !== undefined) return written;
-    }
 
     const form = structuralForm
       ? 'structural'
@@ -32218,34 +32162,6 @@ function withProvedAbsentDomains(
     result[i] = domain;
   });
   return result;
-}
-
-/**
- * The non-canonical node `node` with the variables that it chooses from its
- * formula written (`writeImplicitVariables()`, `binding-sites.ts`), when the
- * node rebuilt from the substituted operands `ops` would choose other
- * variables (`implicitFormulaParameters()`), or `undefined`. `Limit(y·z, 1)`
- * with `z` replaced by `a` gives `Limit(Function(y·z, y), 1)`, into which
- * `subs()` then substitutes. The node is raw, or structural for a structural
- * `node`.
- */
-function writtenImplicitVariables(
-  node: Expression,
-  ops: ReadonlyArray<Expression>,
-  structural: boolean
-): Expression | undefined {
-  const params = implicitFormulaParameters(node);
-  if (params === undefined || !isFunction(node)) return undefined;
-  const rebuilt = implicitFormulaParameters(
-    node.engine.function(node.operator, [...ops], { form: 'raw' })
-  );
-  if (
-    rebuilt !== undefined &&
-    rebuilt.length === params.length &&
-    rebuilt.every((p, i) => p === params[i])
-  )
-    return undefined;
-  return writeImplicitVariables(node, structural ? 'structural' : 'raw');
 }
 
 /**

@@ -35,7 +35,6 @@ import {
   sym,
 } from '../boxed-expression/type-guards.js';
 import {
-  ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
   functionLiteralParameterName,
   functionLiteralParameterNames,
@@ -44,7 +43,6 @@ import {
 import { hasDefinedEffect } from '../boxed-expression/effects-of.js';
 import { indefiniteIntegralVariables } from '../boxed-expression/binding-sites.js';
 import { continuousDistributionClosedForms } from './distributions.js';
-import { implicitVariableCandidates } from '../boxed-expression/implicit-variable-rule.js';
 import {
   conditionalValue,
   restrictionParts,
@@ -67,7 +65,6 @@ import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
   applicable,
-  canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
 } from '../function-utils.js';
 import { tailReachesInfinity } from '../numerics/divergent-tail.js';
@@ -4807,65 +4804,6 @@ export function integrandWithOuterSlots(
   if (isSymbol(body)) return body.canonical;
   return canonicalFunctionLiteralArguments(ce, [body, ...vars], {
     liftedBody: true,
-  });
-}
-
-/**
- * The function literal of the integrand of `Integrate` when no limit names
- * a variable (`Integrate(√x, Limits(Nothing, 0, 1))`), or `undefined` to
- * keep `fn`, the literal that `canonicalFunctionLiteral()` made from the
- * unknowns of `integrand`.
- *
- * The parameters are the implicit variables: the first symbols of the body
- * in sorted order (`implicitVariableCandidates`), one for each limit that
- * names no variable. A symbol with an assigned value is a candidate, so the
- * order of boxing and assignment does not change the variables: after
- * `x := 4`, the parameter of `√x` is `x`, and the integral is 2/3. When
- * nothing has a value and there is one symbol for each limit, the
- * parameters are those of `fn`. The other symbols are free, as in the
- * implicit form of `Limit`: with `Function(x·y, x, y)` and one limit, `y`
- * was a parameter that the integral never binds, and compiled code read the
- * value of `y` where the interpreter kept the symbol `y`.
- *
- * A bare-symbol integrand, a `Function` literal and a literal with
- * anonymous slots (`_`) keep `fn`, because they name their own parameters
- * or are not a literal. An integral with no limits keeps `fn` too, so a
- * symbol with an assigned value is not one of its variables: after
- * `x := 5`, `Integrate(x^2)` has no parameter (`docs/SCOPING-MODEL.md`).
- */
-export function implicitLiteralParameters(
-  ce: ComputeEngine,
-  integrand: Expression,
-  fn: Expression,
-  limits: ReadonlyArray<Expression>
-): Expression | undefined {
-  if (
-    isSymbol(integrand) ||
-    isFunction(integrand, 'Function') ||
-    !isFunction(fn, 'Function')
-  )
-    return undefined;
-  const params = fn.ops.slice(1).map((p) => functionLiteralParameterName(p));
-  if (params.some((p) => p === '' || ANONYMOUS_SLOT_NAMES.has(p)))
-    return undefined;
-  const count = limits.filter(
-    (l) => isFunction(l, 'Limits') && sym(l.op1) === 'Nothing'
-  ).length;
-  if (count === 0) return undefined;
-  const chosen = implicitVariableCandidates(fn.op1).slice(0, count);
-  if (
-    chosen.length === params.length &&
-    chosen.every((v, i) => v === params[i])
-  )
-    return undefined;
-  // No candidate (every symbol of the body cannot hold a number, as `L` in
-  // `Length(L)` with `L: list<integer>`): the literal has no parameter, and
-  // its symbols keep their values. `canonicalFunctionLiteral()` reads an
-  // empty parameter list as "infer the parameters", and would bind `L`.
-  if (chosen.length === 0)
-    return canonicalFunctionLiteralArguments(ce, [integrand]);
-  return canonicalFunctionLiteral(integrand, {
-    params: chosen.map((v) => ce.symbol(v, { canonical: false })),
   });
 }
 

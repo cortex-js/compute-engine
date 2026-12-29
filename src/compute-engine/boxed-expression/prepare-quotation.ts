@@ -1,6 +1,5 @@
 import { boundVariableNames } from './binders.js';
 import { evaluatedFormula } from './named-variable-evaluation.js';
-import { nameReadingStack } from './evaluation-epoch.js';
 import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
@@ -8,14 +7,10 @@ import { CancellationError } from '../../common/interruptible.js';
 import { isFunction } from './type-guards.js';
 import { isVariableRequest } from './operand-evaluation.js';
 import { awaitedOperandOptions, withDecidedJuxtapositions } from './utils.js';
-import { readingNames } from './computed-name.js';
 import { quotationArgument, quotationRequests } from './quotation.js';
 
-/** An expression to evaluate for the generator. `formula` is evaluated while
- * the names are read as syntax, and `exact` is evaluated exactly, also under
- * `N()`. */
-type Request = Expression | { formula: Expression } | { exact: Expression };
-type Requests<T> = Generator<Request, T, Expression>;
+/** Yields each expression to evaluate, and gets its value. */
+type Requests<T> = Generator<Expression, T, Expression>;
 type Prepared<T = Expression> = { value: T } | { error: Expression };
 
 /** The options of an exact evaluation, also under `N()`. The formula of a
@@ -32,13 +27,7 @@ function prepare<T>(
 ): Prepared<T> {
   let step = walk.next();
   while (!step.done) {
-    const request = step.value;
-    const value =
-      'formula' in request
-        ? readingNames(options.engine, () => request.formula.evaluate(options))
-        : 'exact' in request
-          ? request.exact.evaluate(exactly(options))
-          : request.evaluate(options);
+    const value = step.value.evaluate(options);
     if (isFunction(value, 'Error')) return { error: value };
     step = walk.next(value);
   }
@@ -54,21 +43,9 @@ async function prepareAsync<T>(
   let step = context(() => walk.next());
   const pacer = new EventLoopPacer();
   while (!step.done) {
-    const request = step.value;
-    const input = awaitedOperandOptions(
-      'exact' in request ? exactly(options) : options
+    const value = await step.value.evaluateAsync(
+      awaitedOperandOptions(options)
     );
-    if ('formula' in request)
-      input._contextStack = nameReadingStack(
-        options._contextStack ?? options.engine._evalContextStack
-      );
-    const value = await (
-      'formula' in request
-        ? request.formula
-        : 'exact' in request
-          ? request.exact
-          : request
-    ).evaluateAsync(input);
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
     if (options.signal?.aborted)

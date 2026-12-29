@@ -4,7 +4,7 @@
  * `NSolve(e, x)`, `JacobianMatrix(e, [x, y])` (`docs/SCOPING-MODEL.md`, "Operators
  * that expect a function"). `named-variable-evaluation.ts` evaluates these calls.
  */
-import type { Expression } from '../global-types.js';
+import type { Expression, FunctionInterface } from '../global-types.js';
 import { isFunctionForm } from './function-form.js';
 import { isForcedOperand } from './operand-evaluation.js';
 import { isComputedNameCall } from './quotation.js';
@@ -101,11 +101,15 @@ export function writtenVariable(x: Expression): Expression {
     : x;
 }
 
-/** The operands `ops` as written, with the name that each `symbol("x")` in the place of
- * a variable gives (`writtenVariable()`). */
-export function withWrittenVariables(ops: Operands): Operands {
+/** The operands `ops` as written, with the name that `nameOf` gives for each call in the
+ * place of a variable: `symbol("x")` is the name `x`. */
+export function withWrittenVariables(
+  ops: Operands,
+  nameOf: (x: Expression) => Expression = writtenVariable
+): Operands {
   const named = (x: Expression, inClause = false): Expression => {
-    if (!isFunction(x) || x.operator === 'Symbol') return writtenVariable(x);
+    if (!isFunction(x) || x.operator === 'Symbol' || isRequest(x))
+      return nameOf(x);
     if (inClause || !HOLDS_VARIABLE.has(x.operator)) return x;
     const parts = x.ops.map((op) => named(op, x.operator !== 'List'));
     return parts.every((op, i) => op === x.ops[i])
@@ -206,6 +210,13 @@ export function waitsForVariable(head: string, ops: Operands): boolean {
   const parts = variableParts(head, ops) ?? [];
   return parts.some((x) => isRequest(x) || isFunction(x, 'Spread'));
 }
+
+/** Whether `e` is a call that waits for the name of its variable. Its operands are
+ * as written. */
+export const isWaitingCall = (
+  e: Expression
+): e is Expression & FunctionInterface =>
+  isFunction(e) && waitsForVariable(e.operator, e.ops);
 
 /** Whether the operands `ops` of `head`, as written, are the ones of an operator on a
  * slot, `limit(_, 2)`: it waits for the function that takes the place of the slot. */
