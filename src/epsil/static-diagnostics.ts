@@ -3743,6 +3743,7 @@ export const OPTIONAL_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
   'D',
   'Discriminant',
   'Factor',
+  'Integrate',
   'JacobianMatrix',
   'NSolve',
   'PartialFraction',

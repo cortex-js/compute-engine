@@ -200,8 +200,9 @@ describe('CE-3482: a formula with a pending request takes the values', () => {
     ],
     [
       'a called parameter',
+      // The `x` that is left in the value of `g(x)` is the variable: `3x^2`.
       `function f(g, n) { ${branch('D(g(x)*x, [x, n])')} }\nf(t => t*x, 1)`,
-      2,
+      3,
     ],
   ])('%s', (_, source, expected) => {
     expect(later(source, { x: 1 }).re).toBeCloseTo(expected, 8);

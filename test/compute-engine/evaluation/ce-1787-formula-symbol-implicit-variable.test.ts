@@ -82,16 +82,15 @@ describe('A formula that reads a symbol that holds a formula', () => {
   });
 
   test('a literal with a written parameter and a limit that names none', () => {
-    // Supply the formula of `G` explicitly, and the integral with
-    // the formula in place keeps `x` as its variable: its candidates are `a`
-    // and `x`, and `a` is first in sorted order.
+    // The parameter `x` is the name of the function. The formula of `G` has the `x`
+    // of the program, which is a constant of the function.
     const ce = engineWithG();
     const integral = ce.expr([
       'Integrate',
       ['Function', ['Add', ['Evaluate', 'G'], 'a'], 'x'],
       ['Limits', 'Nothing', 0, 1],
     ]);
-    expect(integral.evaluate().toString()).toBe('a + 1 - cos(1)');
+    expect(integral.evaluate().toString()).toBe('a + sin(x)');
   });
 });
 

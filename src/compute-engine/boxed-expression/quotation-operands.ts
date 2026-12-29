@@ -93,7 +93,10 @@ export function activeQuotationOperands(
       formulaReads(head, expr.ops, start, pending, reference !== undefined),
       {
         formula: head,
-        literal: isFunction(body, 'Function') ? body : undefined,
+        literal:
+          isFunction(body, 'Function') && body.has('Declare')
+            ? body
+            : undefined,
       } as const
     );
   }

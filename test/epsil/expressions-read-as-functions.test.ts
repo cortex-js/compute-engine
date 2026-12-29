@@ -43,6 +43,10 @@ describe('An expression with no named variable is a function', () => {
     ['nLimit((x^2 - 1)/(x - 1), 1)', '2'],
     ['x^2 |> D', '(x) => 2x'],
     ['x^2 |> limit(2)', '4'],
+    // The bounds are not the function, so the pipe gives it.
+    ['x^2 |> integrate((x, 0, 1))', '1/3'],
+    ['x^2 |> integrate(0, 1)', '1/3'],
+    ['5 |> integrate(x^2)', '125/3'],
   ]);
 });
 

@@ -9230,7 +9230,7 @@ const MAX_SERIALIZED_DERIVATIVE_ORDER = 1000;
  *
  * An integer order `n` from 1 to `MAX_SERIALIZED_DERIVATIVE_ORDER` gives `n`
  * copies of `v`: `\partial_x^3 f` is `["D", "f", "x", "x", "x"]`. Any other
- * order gives the order pair `["Set", v, order]`, which the canonical form
+ * order gives the order pair `["List", v, order]`, which the canonical form
  * of `D` reads:
  * - a symbolic order (`\partial_x^n f` is `D(f, {x, n})`) and an integer
  *   order above the maximum stay inert;
@@ -9255,7 +9255,7 @@ export function derivativeOrder(
     n <= MAX_SERIALIZED_DERIVATIVE_ORDER
   )
     return Array.from({ length: n }, () => v);
-  return [['Set', v, order]];
+  return [['List', v, order]];
 }
 
 /**

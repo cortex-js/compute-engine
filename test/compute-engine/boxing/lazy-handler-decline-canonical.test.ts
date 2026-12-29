@@ -112,14 +112,15 @@ describe('A LAZY HANDLER THAT GIVES UP', () => {
       expect(failedAssertions).toEqual([]);
     });
   }
-  // The check refuses no operand: `Series(1)` declines because it has no
-  // variable, and the call is canonical and inert.
-  test('`1 + Series(1)` is canonical and inert', () => {
+  // The number 1 is not a function.
+  test('`1 + Series(1)` is canonical, and its value is an error', () => {
     const ce = new ComputeEngine();
     const e = ce.box(['Add', 1, ['Series', 1]]);
     const inner = e.ops!.find((x) => x.operator === 'Series')!;
     expect(inner.isCanonical).toBe(true);
-    expect(e.evaluate().toString()).toBe('1 + Series(1)');
+    expect(e.evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "function", "1"), 1)'
+    );
     e.N();
     expect(failedAssertions).toEqual([]);
   });
@@ -179,20 +180,20 @@ describe('A LAZY HANDLER THAT GIVES UP', () => {
     expect(failedAssertions).toEqual([]);
   });
 
-  // With `ce.strict` false, a declined call is inert: its `evaluate`
-  // handler is not run on operands that the canonical handler refused.
-  for (const call of [
-    ['Integrate', "'s'", 'x'],
-    ['Limit', "'s'", 'x', 1],
-  ]) {
-    test(`with \`ce.strict\` false, \`${call[0]}("s", …)\` evaluates to itself`, async () => {
+  // With `ce.strict` false, no operand is refused: an integral of a string has no
+  // value, and the limit of a constant is the constant.
+  for (const [call, expected] of [
+    [['Integrate', "'s'", 'x'], ['Integrate', "'s'", 'x']],
+    [['Limit', "'s'", 'x', 1], "'s'"],
+  ] as [any, any][]) {
+    test(`with \`ce.strict\` false, \`${call[0]}("s", …)\``, async () => {
       const ce = new ComputeEngine();
       ce.strict = false;
-      const e = ce.box(call as Parameters<typeof ce.box>[0]);
+      const e = ce.box(call);
       expect(e.isCanonical).toBe(true);
-      expect(e.evaluate()).toBe(e);
-      expect(e.N()).toBe(e);
-      expect(await e.evaluateAsync()).toBe(e);
+      expect(e.evaluate().json).toEqual(ce.box(expected).json);
+      expect(e.N().json).toEqual(ce.box(expected).json);
+      expect((await e.evaluateAsync()).json).toEqual(ce.box(expected).json);
       expect(failedAssertions).toEqual([]);
     });
   }

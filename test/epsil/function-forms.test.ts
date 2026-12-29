@@ -55,7 +55,10 @@ describe('THE THREE WAYS TO GIVE A FUNCTION AGREE', () => {
     expect(run('let p = x*y\nintegrate(p, x, y)')).toBe(
       run('integrate(x*y, x, y)')
     );
-    expect(run('let p = x^2\nintegrate(p, 0, 1)')).toMatch(/not a function/);
+    // A name alone is the name of a function.
+    expect(run('let p = x^2\nintegrate(p, 0, 1)')).toMatch(
+      /incompatible-type.*function/
+    );
   });
 
   test('a library function', () => {

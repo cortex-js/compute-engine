@@ -693,17 +693,15 @@ describe('Pipe', () => {
   test('N() numericizes the applied result', () =>
     expect(engine.box(['Pipe', 5, 'Sin']).N().re).toBeCloseTo(Math.sin(5), 10));
 
-  test('a pipe into an operator that expects a function is its call', () => {
+  test('a pipe gives an operator that expects a function the value of its topic', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('x \\mapsto x^2'));
     expect(ce.box(['Pipe', 'f', 'D']).evaluate().toString()).toBe('(x) => 2x');
-    // A stored formula is a value, not a function: `D(g)` is an error.
+    // The name `g` alone is the name of a function, and `evaluate(g)` is a formula.
     ce.assign('g', ce.parse('x^2'));
     const direct = ce.box(['D', 'g']).evaluate();
     expect(direct.operator).toBe('Error');
-    expect(ce.box(['Pipe', 'g', 'D']).evaluate().op1.json).toEqual(
-      direct.op1.json
-    );
+    expect(ce.box(['Pipe', 'g', 'D']).evaluate().toString()).toBe('(x) => 2x');
   });
 
   test('a named function retains its body through a formula pipe', () => {

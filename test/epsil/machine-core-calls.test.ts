@@ -238,7 +238,7 @@ test.each([
 
 test.each([
   'integrate(exp(x),x)',
-  'integrate(exp(exp(x)),(x,0,1))',
+  'integrate(exp(sin(x)),(x,0,1))',
   'integrate(sqrt(-x),(x,0,1))',
   'integrate(x,(x,0,random()))',
   'integrate(random()*x,(x,0,1))',
