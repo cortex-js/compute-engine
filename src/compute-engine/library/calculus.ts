@@ -2793,6 +2793,13 @@ function numericalEvaluation(
     const [operand, ...rest] = ops;
     if (operand === undefined) return evaluate(ops, options);
     const { engine } = options;
+    // A parameter that holds a name: the operand is that name.
+    const held = isSymbol(operand) ? operand.value : undefined;
+    if (isSymbol(held) && !held.isSame(operand))
+      return (
+        ofFunction([held, ...rest], options) ??
+        engine._fn(operator, [held, ...rest])
+      );
     const refused = notAFunction(operand);
     if (refused) return refused;
     if (!isSymbol(operand) && !isFunction(operand, 'Function')) {
@@ -6859,11 +6866,21 @@ function namedVariableForms(
   );
 }
 
-/** Whether a variable that `e` reads has no value. */
+/** Whether a variable that `e`, or a function that `e` names or calls, reads has no
+ * value. */
 function readsNameWithNoValue(e: Expression): boolean {
-  return [...e.unknowns].some((name) => {
+  const f = (isSymbol(e) && resolveDerivativeFunctionLiteral(e)) || e;
+  const parameters = isFunction(f, 'Function')
+    ? f.ops.slice(1).flatMap((x) => functionLiteralParameterNames(x))
+    : [];
+  const names = [...f.symbols, ...namesReadByCalledFunctions(f)].filter(
+    (name) => !parameters.includes(name)
+  );
+  return names.some((name) => {
     const x = e.engine.symbol(name);
-    return x.value === undefined && !x.type.matches('function');
+    if (x.value === undefined) return !x.type.matches('function');
+    // A name that holds a formula in a name with no value.
+    return x.value.unknowns.some((n) => e.engine.symbol(n).value === undefined);
   });
 }
 
