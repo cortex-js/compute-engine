@@ -6239,7 +6239,18 @@ export function snapshotRunVariables(
       selected ??
       (isCalculus ? atPointValues(e, next, shadowed) : undefined) ??
       (head !== undefined && head.type.matches('function')
-        ? ce.function('Apply', [head, ...next], { form })
+        ? ce.function(
+            'Apply',
+            [
+              // A name that a variable around the call would capture.
+              isFunction(head, 'Function') &&
+              readsName(head, [...formulaVariables])
+                ? closedSymbol(e.operator, head)
+                : head,
+              ...next,
+            ],
+            { form }
+          )
         : next.every((op, i) => op === ops[i])
           ? e
           : // Where a variable was the domain of an `Element` clause, its
@@ -8340,31 +8351,64 @@ type ParameterSub = readonly [
   freeBinding?: BoxedDefinition,
 ];
 
-/** `subs` with each function value that reads a name which an operator in `expr` names
- * as its variable replaced by a symbol that has the function as its value. A call of
- * the function then reads the `t` of the program, as it does during the call: put in
- * `D(f(t), t)`, the literal `z => t*z` would read the variable. */
+/** `subs` with the values that `closedValuesFor()` gives. */
 function withClosedFunctions(
   expr: Expression,
   subs: ReadonlyArray<ParameterSub>
 ): ReadonlyArray<ParameterSub> {
   if (!subs.some(([, , value]) => isFunction(value, 'Function'))) return subs;
-  const variables = new Set<string>();
-  eachNodeOnce(expr, (e) => {
-    if (!isFunction(e) || !namesItsVariable(e)) return;
-    for (const name of variableNamesOf(e.operator, e.ops) ?? [])
-      variables.add(name);
+  const close = closedValuesFor(expr);
+  return subs.map(([binding, name, value, ambiguous, free]): ParameterSub => [
+    binding,
+    name,
+    close(name, value),
+    ambiguous,
+    free,
+  ]);
+}
+
+/** The value to put in `expr` for a name with a value. A function that reads a name
+ * which an operator in `expr` names as its variable is replaced by a symbol that has
+ * the function as its value. A call of the function then reads the `t` of the program,
+ * as it does during the call: put in `D(f(t), t)`, the literal `z => t*z` would read
+ * the variable. Any other value is returned as it is. */
+export function closedValuesFor(
+  expr: Expression
+): (name: string, value: Expression) => Expression {
+  let variables: string[] | undefined;
+  return (name, value) => {
+    if (!isFunction(value, 'Function')) return value;
+    if (variables === undefined) {
+      const names = new Set<string>();
+      eachNodeOnce(expr, (e) => {
+        if (!isFunction(e) || !namesItsVariable(e)) return;
+        for (const name of variableNamesOf(e.operator, e.ops) ?? [])
+          names.add(name);
+      });
+      variables = [...names];
+    }
+    return variables.length > 0 && readsName(value, variables)
+      ? closedSymbol(name, value)
+      : value;
+  };
+}
+
+/** Whether the function `f`, or a function value that it calls, reads one of `names`. */
+function readsName(
+  f: Expression,
+  names: string[],
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (seen.has(f)) return false;
+  seen.add(f);
+  if (hasReferencedName(f, names)) return true;
+  let found = false;
+  eachNodeOnce(f, (e) => {
+    const value =
+      !found && isFunction(e) ? e.valueDefinition?.value : undefined;
+    if (isFunction(value, 'Function')) found = readsName(value, names, seen);
   });
-  if (variables.size === 0) return subs;
-  return subs.map((sub): ParameterSub => {
-    const [binding, name, value, ambiguous, free] = sub;
-    if (
-      !isFunction(value, 'Function') ||
-      !hasReferencedName(value, [...variables])
-    )
-      return sub;
-    return [binding, name, closedSymbol(name, value), ambiguous, free];
-  });
+  return found;
 }
 
 /** A symbol `name` with the value `value`, in a scope of its own. */
@@ -15049,13 +15093,18 @@ function inlineFrameLocals(
     }
   }
   const closed = new Set<Expression>();
+  const close = closedValuesFor(expr);
+  const closedFrameValue: typeof frameValue = (name, own, shadowed) => {
+    const value = frameValue(name, own, shadowed);
+    return value && close(name, value);
+  };
   const parameterValue = (
     name: string,
     own: BoxedValueDefinition | undefined,
     shadowed: ReadonlySet<string> | undefined
   ) =>
     isFunctionLiteralParameter(own)
-      ? frameValue(name, own, shadowed)
+      ? closedFrameValue(name, own, shadowed)
       : undefined;
   return rewriteWithBinders(
     withParametersOfBindCalls(
@@ -15066,14 +15115,18 @@ function inlineFrameLocals(
         parameterValue(app.operator, app.valueDefinition, shadowed)
     ),
     (sym, shadowed) =>
-      frameValue(sym.symbol, sym.valueDefinition, shadowed) ?? sym,
+      closedFrameValue(sym.symbol, sym.valueDefinition, shadowed) ?? sym,
     undefined,
     false,
     new Map(),
     // A call whose head is such a binding (`g(k)` with `g` a local that
     // holds a function) applies its value.
     (app, ops, shadowed) => {
-      const value = frameValue(app.operator, app.valueDefinition, shadowed);
+      const value = closedFrameValue(
+        app.operator,
+        app.valueDefinition,
+        shadowed
+      );
       return value === undefined
         ? undefined
         : ce.function('Apply', [value, ...ops]);
@@ -15082,8 +15135,8 @@ function inlineFrameLocals(
       atCapturingPoint(
         node,
         shadowed,
-        (sym) => frameValue(sym.symbol, sym.valueDefinition, undefined),
-        (app) => frameValue(app.operator, app.valueDefinition, undefined),
+        (sym) => closedFrameValue(sym.symbol, sym.valueDefinition, undefined),
+        (app) => closedFrameValue(app.operator, app.valueDefinition, undefined),
         closed
       ),
     undefined,

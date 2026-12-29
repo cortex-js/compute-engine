@@ -1698,12 +1698,14 @@ export function nameIntegralLimits(
   const parameters = parametersNoLimitNames(f, limits);
   // A bound is an argument, so the `x` in it is not the parameter `x` of the function:
   // the parameter has another name in `Integrate((x, y) => x*y, (0, 1), (0, x))`.
-  // Only the variable of an earlier limit is visible in a bound.
+  // Where the call names a variable, a bound is a formula in the variables before it.
   const unnamed = limits.flatMap((l, i) => (isAbsent(l.index) ? [i] : []));
-  const taken = parameters.filter((name, k) =>
-    limits
-      .slice((unnamed[k] ?? limits.length) + 1)
-      .some((l) => l.lower?.has(name) || l.upper?.has(name))
+  const taken = parameters.filter(
+    (name, k) =>
+      unnamed.length === limits.length &&
+      limits
+        .slice((unnamed[k] ?? limits.length) + 1)
+        .some((l) => l.lower?.has(name) || l.upper?.has(name))
   );
   const fresh = new Map(
     taken.map((name) => [name, ce.temporaryName(name, ...ops)])

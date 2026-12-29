@@ -806,16 +806,6 @@ function integrateLongLists(
   const valueOf = (e: Expression) =>
     numericApproximation ? e.N() : e.evaluate();
 
-  // Each element of a list has an integral of its own, over all the bounds.
-  if (
-    isFunction(formula, 'List') &&
-    limits.some((l) => isFunction(l) && l.ops.slice(1).some(isListBound))
-  )
-    return ce.function(
-      'List',
-      formula.ops.map((e) => valueOf(componentIntegral(ce, e, limits)))
-    );
-
   const isWritten = isFunction(formula, 'List') || isFunction(formula, 'Tuple');
   const holdsNoLongList = isWritten
     ? formula.ops.every((e) => split(e, []) === undefined)

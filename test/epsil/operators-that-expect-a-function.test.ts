@@ -184,10 +184,10 @@ describe('A limit keeps its form', () => {
 describe('Lists', () => {
   check([
     // `[1, 2]*x` at `x = [3, 4]`, as outside the operator.
-    ['limit([1, 2]*x, x, [3, 4])', '[[3,4],[6,8]]'],
-    ['let p = [1, 2]\nlimit(p*x, x, [3, 4])', '[[3,4],[6,8]]'],
-    ['let x = [3, 4]\nD([1, 2]*x^2, x)', '[[6,8],[12,16]]'],
-    ['let p = [1, 2]\nintegrate(p*x, (x, 0, [3, 4]))', '[[9/2,8],[9,16]]'],
+    ['limit([1, 2]*x, x, [3, 4])', '[3,8]'],
+    ['let p = [1, 2]\nlimit(p*x, x, [3, 4])', '[3,8]'],
+    ['let x = [3, 4]\nD([1, 2]*x^2, x)', '[6,16]'],
+    ['let p = [1, 2]\nintegrate(p*x, (x, 0, [3, 4]))', '[9/2,16]'],
     // The elements of a written list are formulas of their own.
     ['limit([x, x^2], x, [3, 4])', '[[3,4],[9,16]]'],
     [
@@ -415,5 +415,106 @@ describe('A formula that waits for its variable is used as it is written', () =>
     const result = executeEpsil(ce, program).value;
     ce.assign('u', 1);
     expect(result.evaluate().toString()).toBe('15');
+  });
+});
+
+describe('A function in a formula reads the names of its place, whenever the operator runs', () => {
+  // `f` reads the parameter `x`, which is 7: `f(z)` is `z + 7`.
+  const inBranch = (body: string) =>
+    `function g(x) { let f = z => z + x; if u > 0 { ${body} } else { 0 } }`;
+  it.each([
+    ['D(f(1)*x, x)', '8'],
+    ['integrate(f(1), (x, 0, 1))', '8'],
+    ['nIntegrate(f(1), (x, 0, 1))', '8'],
+    ['limit(f(x), x, 0)', '7'],
+  ])('%s gives %s', (body, value) => {
+    expect(valueOf(`let u = 1\n${inBranch(body)}\ng(7)`)).toBe(value);
+    const ce = new ComputeEngine();
+    const later = executeEpsil(ce, `${inBranch(body)}\ng(7)`).value;
+    ce.assign('u', 1);
+    expect(later.evaluate().toString()).toBe(value);
+  });
+
+  it('a local function around a function of the caller', () => {
+    const ce = new ComputeEngine();
+    const later = executeEpsil(
+      ce,
+      `function f(h) { let g = z => h(z); if u > 0 { integrate(g(1)*x, (x, 0, 1)) } else { 0 } }
+function k(x) { f(z => z + x) }
+k(7)`
+    ).value;
+    ce.assign('u', 1);
+    expect(later.evaluate().toString()).toBe('4');
+  });
+
+  // The `x` that is left in the value of the call is the variable.
+  it.each([
+    '[if u > 0 { integrate(g(x), (x, 0, 1)) } else { 0 } for g in [t => t*x]][1]',
+    'function f(g) { if u > 0 { integrate(g(x), (x, 0, 1)) } else { 0 } }\nf(t => t*x)',
+  ])('%s gives 1/3', (source) => {
+    const ce = new ComputeEngine();
+    const later = executeEpsil(ce, source).value;
+    ce.assign('u', 1);
+    expect(later.evaluate().toString()).toBe('1/3');
+  });
+
+  check([
+    [
+      'hold function id(e) { e }\nfunction f(g) { id(D(g(x)*x, x)) }\nf(t => t*x)',
+      '3x^2',
+    ],
+    // An error in a branch that is not taken is not the value.
+    [
+      'function r(n) { if n <= 0 { 1 } else { x*r(n - 1) } }\nD(r(3), x)',
+      '3x^2',
+    ],
+  ]);
+});
+
+describe('The bounds of an integral', () => {
+  check([
+    // The parameters of a function are its own: the bound reads the `x` outside.
+    ['let x = 2\nintegrate((x, y) => x*y, (0, 1), (0, x))', '1'],
+    ['let x = 2\nintegrate((s, t) => s*t, (0, 1), (0, x))', '1'],
+    // A bound is a formula in the variables before it.
+    ['integrate(x*y, (x, 0, 1), (y, 0, x))', '1/8'],
+    ['let a = x\nintegrate(1, (x, 0, 1), (y, 0, a))', '1/2'],
+    ['g(t) = x\nintegrate(1, (x, 0, 1), (y, 0, g(0)))', '1/2'],
+    ['let x = 7\nlet y = 2\nintegrate(1, (x, 0, 1), (y, 0, x + y))', '5/2'],
+  ]);
+});
+
+describe('A value at a list is the one of the formula with the list in its place', () => {
+  check([
+    ['limit(t => [t^2, t], [1, 2])', '[[1,4],[1,2]]'],
+    ['let p = [t, 2*t]\nlimit(p, t, [3, 4])', '[[3,4],[6,8]]'],
+    ['let p = [x, 1]\nintegrate(p, (x, 0, [3, 4]))', '[[9/2,8],[3,4]]'],
+    ['let p = [1, 2]\nintegrate(x*p, (x, 0, p))', '[1/2,4]'],
+    // The formula reads the whole list.
+    [
+      'function f(t) { D(mean(t), t) }\nf([1, 2, 6])',
+      '((t) => D(Mean(t), t))|_([1,2,6])',
+    ],
+  ]);
+});
+
+describe('An operator with no closed form keeps its point', () => {
+  check([
+    ['let t = 2\nintegrate(q(t) + t, t)', '((t) => int(q(t) dt))|_(2) + 2'],
+    [
+      'function h(t) { t*x^2 }\nD(nIntegrate(h, 0, 1)*x, x)',
+      'x * D(NIntegrate(h, 0, 1), x) + NIntegrate(h, 0, 1)',
+    ],
+    ['D([...sort([x, 2]), x], x)', 'D(ListJoin(Sort([x,2]), [x]), x)'],
+    ['let k = 0\nlimit(t*ln(k), t, 0)', 'lim_(t -> 0) {-oo * t}'],
+  ]);
+
+  it('does not keep a value that was read under another variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', ce.expr(['Multiply', 'x', 'y']));
+    ce.assign('y', 3);
+    ce.expr(['D', 'a', 'x', 'y']).evaluate();
+    const integral = ['Integrate', 'a', ['Tuple', 't', 0, 1]];
+    expect(ce.expr(['D', integral, 'x', 'y'] as any).evaluate().json).toBe(1);
   });
 });

@@ -197,9 +197,11 @@ import {
   LIMIT_PROBE_ITERATION_BUDGET,
 } from '../numerics/numeric.js';
 import {
+  callsRecursiveFunction,
   derivative,
   differentiate,
   withScalarVariables,
+  withZeroOfShape,
   derivativeKeyUseCount,
   isDifferentiating,
   isEngineAuthoredDefinition,
@@ -287,7 +289,10 @@ import {
   notAFunction,
   withNameOfFunction,
 } from '../boxed-expression/implicit-function.js';
-import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
+import {
+  _setCallsRecursiveFunction,
+  withNamedVariable,
+} from '../boxed-expression/named-variable-evaluation.js';
 // Self-registers the `expr.explain('D')` driver (see explain.ts)
 import '../symbolic/explain-derivative.js';
 import {
@@ -2823,6 +2828,13 @@ function numericalEvaluation(
     const [operand, ...rest] = ops;
     if (operand === undefined) return evaluate(ops, options);
     const { engine } = options;
+    // A parameter that holds a name: the operand is that name.
+    const held = isSymbol(operand) ? operand.value : undefined;
+    if (isSymbol(held) && !held.isSame(operand))
+      return (
+        ofFunction([held, ...rest], options) ??
+        engine._fn(operator, [held, ...rest])
+      );
     const refused = notAFunction(operand);
     if (refused) return refused;
     if (!isSymbol(operand) && !isFunction(operand, 'Function')) {
@@ -3157,6 +3169,7 @@ function openNumericalOperands(
   };
 }
 _setOpenNumericalOperands(openNumericalOperands);
+_setCallsRecursiveFunction(callsRecursiveFunction);
 
 /**
  * `expr`, which holds `formulas` of the caller, with each free name of the
@@ -4495,6 +4508,9 @@ volumes
                       f = differentiate(f, variable, 0, undefined, true);
                       if (f === undefined) break;
                     }
+                    // The derivative of a constant point is the zero point.
+                    if (f && body.type.matches('tuple'))
+                      f = withZeroOfShape(body, f, variables[0]);
                     f = f?.canonical;
                     // Avoid recursive evaluation
                     if (f?.operator === 'D') return f;
@@ -6867,11 +6883,21 @@ function namedVariableForms(
   );
 }
 
-/** Whether a variable that `e` reads has no value. */
+/** Whether a variable that `e`, or a function that `e` names or calls, reads has no
+ * value. */
 function readsNameWithNoValue(e: Expression): boolean {
-  return [...e.unknowns].some((name) => {
+  const f = (isSymbol(e) && resolveDerivativeFunctionLiteral(e)) || e;
+  const parameters = isFunction(f, 'Function')
+    ? f.ops.slice(1).map((x) => functionLiteralParameterName(x))
+    : [];
+  const names = [...f.symbols, ...namesReadByCalledFunctions(f)].filter(
+    (name) => !parameters.includes(name)
+  );
+  return names.some((name) => {
     const x = e.engine.symbol(name);
-    return x.value === undefined && !x.type.matches('function');
+    if (x.value === undefined) return !x.type.matches('function');
+    // A name that holds a formula in a name with no value.
+    return x.value.unknowns.some((n) => e.engine.symbol(n).value === undefined);
   });
 }
 

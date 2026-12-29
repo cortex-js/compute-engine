@@ -5054,6 +5054,14 @@ export function checkType(
 
   if (arg.type.matches(type)) return arg;
 
+  // A name with no declared type can have a value of any type.
+  if (
+    isSymbol(arg) &&
+    arg.type.isUnknown &&
+    arg.valueDefinition?.inferredType !== false
+  )
+    return arg;
+
   // A one-cluster string literal at a `character` parameter narrows.
   const narrowed = narrowCharacterLiteral(ce, arg, type);
   if (narrowed !== undefined) return narrowed;

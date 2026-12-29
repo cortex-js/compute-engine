@@ -56,7 +56,11 @@ import {
   boundIsNotInteger,
   limitsHaveInfinitelyManyTerms,
 } from '../symbolic/simplify-sum.js';
-import { atCapturingPoint, keepWrittenFormulas } from '../function-utils.js';
+import {
+  atCapturingPoint,
+  closedValuesFor,
+  keepWrittenFormulas,
+} from '../function-utils.js';
 import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { implicitCompileNumeric } from '../implicit-compile.js';
 import {
@@ -5424,6 +5428,10 @@ export function substituteBinderValues(
   keep?: (node: Expression) => boolean
 ): Expression {
   const ce = expr.engine;
+  const close = closedValuesFor(expr);
+  subs = Object.fromEntries(
+    Object.entries(subs).map(([name, value]) => [name, close(name, value)])
+  );
   // The binder binding of each substituted name, resolved once.
   const bindings = new Map<string, BoxedValueDefinition | undefined>();
   for (const name of Object.keys(subs))

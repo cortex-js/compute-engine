@@ -1519,6 +1519,12 @@ export function rewriteWithBinders(
     const ops = expr.ops;
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(expr, i, op)) return op;
+      // The variable of `NIntegrate(e, Limits(x, a, b))` is a name: the function
+      // before it binds that name, and the operator has no scope of its own.
+      if (i === 0 && isFunction(expr, 'Limits') && isSymbol(op)) {
+        const name = rewrite(op, shadowed);
+        return isSymbol(name) ? name : op;
+      }
       if (options?.capture) {
         const quoted = rewriteQuotedOperand(
           expr,
