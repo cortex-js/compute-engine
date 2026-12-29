@@ -28,7 +28,7 @@
 // `+`, `-`, a space or a diff header, so none is a trailer at the start of a
 // line or the footer.
 //
-// The check is local: `git commit --no-verify`, `HUSKY=0`, or a clone where
+// The check is local: `git commit --no-verify`, or a clone where
 // `npm install` did not set up the hooks skip it.
 //
 // Usage: node scripts/check-commit-attribution.mjs <commit message file>

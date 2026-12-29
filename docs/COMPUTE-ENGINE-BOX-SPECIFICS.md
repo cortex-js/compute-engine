@@ -194,7 +194,8 @@ tree that contains it.
 
 No commit hook formats the source; the release formats it and commits the
 result (`scripts/release-format.sh`, BUILD.md). Do not run Prettier on a shared file: it
-rewraps lines of other sessions, which then show in your diff. Husky owns `core.hooksPath` (`.husky/_`);
+rewraps lines of other sessions, which then show in your diff. `npm install`
+sets `core.hooksPath` to the tracked directory `.husky`, which every worktree has;
 `.husky/post-commit` forwards to the common Git directory's local post-commit
 hook for queue cleanup. Integrate additional hooks without replacing that path.
 
