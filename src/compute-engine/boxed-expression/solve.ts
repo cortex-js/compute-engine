@@ -5595,6 +5595,26 @@ function stepUnivariateRoots(
  */
 let solvingInexactEquation = false;
 
+/**
+ * True when `expr` evaluates to 0 for any value of `x`, with the values that
+ * are assigned in the current scope. `x` is replaced by a fresh unknown with
+ * no value (declared in a new scope, see `temporaryUnknownName()`), so that
+ * an assigned value of `x` does not apply.
+ */
+function isZeroForEveryValue(expr: Expression, x: string): boolean {
+  const ce = expr.engine;
+  const name = temporaryUnknownName(expr, x);
+  if (name === undefined) return false;
+  ce.pushScope();
+  try {
+    ce.declare(name, 'unknown');
+    const value = expr.subs({ [x]: ce.symbol(name) }).evaluate();
+    return value.is(0) === true;
+  } finally {
+    ce.popScope();
+  }
+}
+
 /** The roots of `expr` for `x`: see `findUnivariateRoots()`. */
 function univariateRoots(
   expr: Expression,
@@ -5653,6 +5673,21 @@ function univariateRoots(
   // operands is equal. The steps below read only the first two operands.
   if (isFunction(expr, 'Equal') && expr.nops > 2)
     return chainedEqualityRoots(expr, x, depth, stats);
+
+  // An equation that the assigned values make true for every `x` (`a(x-1)=0`
+  // with `a := 0`) has no finite set of roots: the answer is null, not `[]`.
+  // The difference is evaluated with a fresh unknown in place of `x`, so that
+  // an assigned value of `x` is not read. The test is skipped when the
+  // difference has no `x` (`x = x` is an identity with an arbitrary root).
+  {
+    const difference = isFunction(expr, 'Equal')
+      ? expr.op1.sub(expr.op2)
+      : expr;
+    if (difference.has(x) && isZeroForEveryValue(difference, x)) {
+      if (stats) stats.undecided = true;
+      return [];
+    }
+  }
 
   // An integer-valued float exponent is a degree: `x^{2.0} + 3x + 2 = 0` is
   // solved as `x^2 + 3x + 2 = 0`, which has the same roots (see
