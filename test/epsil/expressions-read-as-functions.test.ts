@@ -454,14 +454,20 @@ describe('The effects of a formula leave out its locals', () => {
     expect(valueOf(`${definition}\n${call}`)).toBe(value);
   });
 
-  it('a write to a variable around the formula needs the scope effect', () => {
-    const ce = new ComputeEngine();
-    const { diagnostics } = executeEpsil(
-      ce,
-      'function g(p) { let c = 0; limit(x => { c = x; c*x }, 2) }'
-    );
-    expect(diagnostics.map((x) => x.code)).toEqual(['scope-not-declared']);
-  });
+  // The formula runs during the call: `c` in the function is a local of the call.
+  it.each([
+    ['function g(p) { let c = 0; limit(x => { c = x; c*x }, 2) }', []],
+    [
+      'let c = 0\nfunction g(p) { limit(x => { c = x; c*x }, 2) }',
+      ['scope-not-declared'],
+    ],
+  ])(
+    'a write needs the scope effect when it leaves the call: %s',
+    (source, codes) => {
+      const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+      expect(diagnostics.map((x) => x.code)).toEqual(codes);
+    }
+  );
 });
 
 // The value of the body of `h(u)` at 1.5, compiled to JavaScript, or `undefined` when

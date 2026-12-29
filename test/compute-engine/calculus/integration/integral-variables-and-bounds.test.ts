@@ -58,20 +58,6 @@ describe('the canonical form names the variable of each limit', () => {
       ['y', 'x'],
     ],
     [
-      'a typed parameter',
-      [
-        'Integrate',
-        literal(['Sqrt', 'x'], ['Typed', 'x', "'real'"]),
-        limits(NONE, 0, 1),
-      ],
-      ['x'],
-    ],
-    [
-      'bounds in a Range',
-      ['Integrate', literal(['Sqrt', 'x'], 'x'), ['Range', 0, 1]],
-      ['x'],
-    ],
-    [
       'more limits than parameters',
       ['Integrate', literal('x', 'x'), limits(NONE, 0, 1), limits(NONE, 0, 2)],
       ['x', NONE],
@@ -98,13 +84,35 @@ describe('the canonical form names the variable of each limit', () => {
     }
   );
 
+  // The parameters of a function are its own: the bounds stay beside it.
+  test.each([
+    [
+      'a typed parameter',
+      ['Typed', 'x', "'real'"],
+      limits(NONE, 0, 1),
+      'Integrate((x: real) => sqrt(x), 0, 1)',
+    ],
+    [
+      'bounds in a Range',
+      'x',
+      ['Range', 0, 1],
+      'Integrate((x) => sqrt(x), 0, 1)',
+    ],
+  ])('a function with bounds: %s', (_, parameter, bounds, expected) => {
+    const e = box(['Integrate', literal(['Sqrt', 'x'], parameter), bounds]);
+    expect(e.toString()).toBe(expected);
+    expect(e.isSame(e.engine.box(e.json))).toBe(true);
+    expect(e.evaluate().toString()).toBe('2/3');
+  });
+
   test('an integral that waits for the value of a parameter', () => {
     const e = box([
       'Function',
       ['Integrate', literal(['Multiply', 'c', 't'], 't'), limits(NONE, 0, 1)],
       'c',
     ]);
-    expect(JSON.stringify(e.json)).toContain('["Limits","t",0,1]');
+    expect(e.toString()).toBe('(c) => Integrate((t) => c * t, 0, 1)');
+    expect(e.engine.function('Apply', [e, 6]).evaluate().toString()).toBe('3');
   });
 
   test('a user definition of Integrate keeps its operands', () => {

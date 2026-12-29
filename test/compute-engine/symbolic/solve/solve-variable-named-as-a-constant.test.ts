@@ -210,10 +210,8 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
         ['List', equation],
         ['List', 'y', v],
       ] as any);
-      // Limitation: the name in `(3 - i, i)` is the unknown, and reads as the constant.
-      expect(e.evaluate().op1.op2.json).toEqual(
-        new ComputeEngine().box(v).json
-      );
+      // The free unknown is named as a constant: no answer can show it.
+      expect(e.evaluate().operator).toBe('Solve');
       expect(evaluated(['Solve', ['List', equation], ['List', v, 'y']])).toBe(
         '[(3 - y, y)]'
       );
@@ -259,7 +257,7 @@ describe('an unknown with the name of a constant (CE-4303)', () => {
     ce.assign('g', ce.box(['Function', ['Multiply', 'a', 'Pi'], 'a']));
     const e = ce.box(['Solve', ['Equal', ['g', 'Pi'], 4], 'Pi']);
     const roots = e.evaluate();
-    expect(roots.toString()).toBe('[2,-2]');
+    expect(roots.toString()).toBe('[4 / pi]');
   });
 
   test('in a program', () => {

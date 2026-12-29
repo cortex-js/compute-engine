@@ -15498,8 +15498,11 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
     const reads = activeQuotationOperands(e);
     if (reads !== undefined) {
       const inFormula = withFormulaVariables(e, enclosing);
+      // The equation of a solver is written, but its names are read in the caller.
+      const isWritten = isSolverHead(e.operator);
       for (const arg of reads)
-        visit(arg, isFormulaOf(e, arg) ? inFormula : enclosing);
+        if (!isFormulaOf(e, arg)) visit(arg, enclosing);
+        else if (!isWritten) visit(arg, inFormula);
       return;
     }
     // A set-builder that is not canonical has no scope: its variables are names

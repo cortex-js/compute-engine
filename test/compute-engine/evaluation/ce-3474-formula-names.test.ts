@@ -50,6 +50,11 @@ describe('CE-3474: an unsolved equation takes the values of its scope', () => {
       'Solve(h(x) == 4, x)',
     ],
     [
+      'a held argument with a solution',
+      'hold function id(e) { let p = 100; e }\nfunction f(p) { id(solve(x^2 == p, x)) }\nf(4)',
+      '[2,-2]',
+    ],
+    [
       'an argument with the name of the unknown',
       'function f(a) { solve(h(x) == a, x) }\nf(x + 1)',
       'Solve(h(x) == x + 1, x)',
