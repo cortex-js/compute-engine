@@ -1,5 +1,9 @@
 import { evaluatePreparedValue } from '../document-preparation/value-pass.js';
-import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
+import {
+  activationRecordOf,
+  closedValue,
+  isActivatedDefinition,
+} from './ambient-chain.js';
 import { isDeclaredLocal } from './declared-local.js';
 import {
   runningVariable,
@@ -636,6 +640,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   get json(): MathJsonExpression {
+    const closed = closedValue(this);
+    if (closed) return closed.json;
     const name = matchesSymbol(this._id) ? this._id : { sym: this._id };
     // A symbol bound to the library definition of its name, in a scope where
     // the name reads another definition (`Pi` assigned `3` in a block), is

@@ -5899,15 +5899,20 @@ export function snapshotRunVariables(
     // The names in each function that `over` puts in place that rename a variable
     // of `e`.
     const callerNames = new Map<Expression, ReadonlySet<string>>();
+    const namesOfInnerVariables = (): string[] => {
+      const bound = boundVariableNames(e);
+      return bound.length === 0
+        ? []
+        : namedVariablesIn(e).filter((name) => bound.includes(name));
+    };
     const over = (held: Expression, def?: BoxedValueDefinition): Expression => {
       const next = overScope(held);
-      // A function that is called in `e` does not read a variable of `e`, nor one
-      // of an operator around it.
+      // A function that a formula calls does not read the variable of the operator.
+      // In `map(x => D(f(1), x), L)`, the name `x` of the operator stays.
       if (isFunction(next, 'Function')) {
         const variables = [
           ...variablesAround,
-          ...(shadowed ?? []),
-          ...(holdsFormula ? ownVariables : boundVariableNames(e)),
+          ...(holdsFormula ? ownVariables : namesOfInnerVariables()),
         ];
         return variables.length > 0 && hasReferencedName(next, variables)
           ? closedSymbol('f', next)
@@ -6249,7 +6254,7 @@ export function snapshotRunVariables(
             [
               // A name that a variable around the call would capture.
               isFunction(head, 'Function') &&
-              readsName(head, [...formulaVariables, ...(shadowed ?? [])])
+              readsName(head, [...formulaVariables])
                 ? closedSymbol(e.operator, head)
                 : head,
               ...next,
@@ -8383,19 +8388,22 @@ export function closedValuesFor(
   let variables: string[] | undefined;
   return (name, value) => {
     if (!isFunction(value, 'Function')) return value;
-    if (variables === undefined) {
-      const names = new Set<string>();
-      eachNodeOnce(expr, (e) => {
-        if (!isFunction(e) || !namesItsVariable(e)) return;
-        for (const name of variableNamesOf(e.operator, e.ops) ?? [])
-          names.add(name);
-      });
-      variables = [...names];
-    }
+    variables ??= namedVariablesIn(expr);
     return variables.length > 0 && readsName(value, variables)
       ? closedSymbol(name, value)
       : value;
   };
+}
+
+/** The names that the operators in `expr` give to their variables. */
+function namedVariablesIn(expr: Expression): string[] {
+  const names = new Set<string>();
+  eachNodeOnce(expr, (e) => {
+    if (!isFunction(e) || !namesItsVariable(e)) return;
+    for (const name of variableNamesOf(e.operator, e.ops) ?? [])
+      names.add(name);
+  });
+  return [...names];
 }
 
 /** Whether the function `f`, or a function value that it calls, reads one of `names`. */
