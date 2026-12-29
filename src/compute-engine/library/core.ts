@@ -1,11 +1,9 @@
-import { withFunctionForms } from '../boxed-expression/function-form.js';
 import {
   asFunction,
   isNameCountError,
   implicitFunction,
-  withNameOfFunction,
+  functionOperatorHandlers,
 } from '../boxed-expression/implicit-function.js';
-import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
 import { openPolynomial } from '../boxed-expression/polynomial-value.js';
 import {
   registerResultStorage,
@@ -37,7 +35,6 @@ import {
   solverVariables,
 } from '../boxed-expression/quotation.js';
 import {
-  formulaEvaluation,
   prepareQuotation,
   prepareQuotationAsync,
 } from '../boxed-expression/prepare-quotation.js';
@@ -444,9 +441,7 @@ import {
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
-import {
-  scopeForRebuild,
-} from '../boxed-expression/binding-sites.js';
+import { scopeForRebuild } from '../boxed-expression/binding-sites.js';
 import { isTensorProductOperand } from '../boxed-expression/order.js';
 import {
   isLibraryOperator,
@@ -14194,20 +14189,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       canonical: (ops, { engine: ce, scope }) =>
         withWrittenScope(canonicalSolve(ce, ops), scope),
-      ...solverForms(
-        'Solve',
-        (ops, options) =>
-          numericResult(
-            solvePrepared(
-              options.engine,
-              ops,
-              false,
-              options.expression?.localScope
-            ),
-            options
+      ...functionOperatorHandlers('Solve', (ops, options) =>
+        numericResult(
+          solvePrepared(
+            options.engine,
+            ops,
+            false,
+            options.expression?.localScope
           ),
-        undefined,
-        { exactInputs: true }
+          options
+        )
       ),
     },
 
@@ -14341,12 +14332,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      ...solverForms(
-        'NSolve',
-        (ops, { engine, expression }) =>
-          solvePrepared(engine, ops, true, expression?.localScope),
-        undefined,
-        { exactInputs: true }
+      ...functionOperatorHandlers('NSolve', (ops, { engine, expression }) =>
+        solvePrepared(engine, ops, true, expression?.localScope)
       ),
     },
 
@@ -21529,27 +21516,6 @@ function solvePrepared(
     ops = apart.ops;
   }
   return solveWithUnknownsApart(ce, ops, numeric);
-}
-
-/** The handlers of a solver with a function form. A name that turns out to hold a
- * function gives one after the operands are prepared. */
-function solverForms(
-  head: 'Solve' | 'NSolve',
-  evaluate: Parameters<typeof formulaEvaluation>[0],
-  ...rest: [
-    bounds?: Parameters<typeof formulaEvaluation>[1],
-    policy?: Parameters<typeof formulaEvaluation>[2],
-  ]
-): ReturnType<typeof formulaEvaluation> {
-  const prepared = withFunctionForms(head, { evaluate }).evaluate;
-  return withNamedVariable(
-    head,
-    evaluate,
-    withNameOfFunction(
-      head,
-      withFunctionForms(head, formulaEvaluation(prepared, ...rest))
-    )
-  );
 }
 
 /** `solvePrepared()` for an equation whose called functions have no free name

@@ -1,16 +1,7 @@
 /** What the calculus operators share: the variables and the formulas of an
  *  operand, the lists it reads, and the calls it holds. Used by `calculus.ts`
  *  and `integrate.ts`; imports neither. */
-import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
-import type { EvaluateHandlerOptions } from '../types-definitions.js';
-import {
-  formulaParameters,
-  formulaVariableNames as formulaOperatorVariables,
-  isFormulaHead,
-  isMeaning,
-} from '../boxed-expression/quotation.js';
-import { freeNameHomeScope } from '../binding-unit.js';
-import { sameSyntactic } from '../boxed-expression/compare.js';
+import { isFormulaHead } from '../boxed-expression/quotation.js';
 import type {
   BoxedDefinition,
   Expression,
@@ -35,8 +26,6 @@ import {
   namesReadThroughValues as namesReadByFunction,
   rebuildCall,
   formulaLiteralApart,
-  leavingParameters,
-  namesInUse,
   valueDefinitionOfOccurrence,
   withValueShield,
   isOperatorDef,
@@ -68,7 +57,6 @@ import {
   callableBindingInContext,
   isBinderVariable,
   parameterActivationValue,
-  readsActivation,
   readsActivationHalf,
   rewriteWithBinders,
   sameBindingDef,
@@ -81,20 +69,12 @@ import {
   isEnclosingCoefficient,
   withVisibleValues,
 } from '../boxed-expression/hidden-values.js';
-import { inScopeContext } from '../boxed-expression/lazy-view-context.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
-  isTransitivelyPure,
-  repeatsWithoutEffect,
-} from '../boxed-expression/transitive-purity.js';
-import {
-  renamedApartFromCalls,
   functionWithReachableNames,
   isApplicableDef,
   renameBinderCapturingValues,
   valueBinderNames,
-  calculusNodesAtValues,
-  calculusPointValues,
-  OPERATORS_WITH_POINT,
 } from '../function-utils.js';
 import {
   expandHiddenReads,
@@ -110,12 +90,7 @@ import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal
 import {
   asWrittenList,
   isLongList,
-  listElements,
-  nestedListLength,
   rebuildWithBinding,
-  withParameterLists,
-  readsListWhole,
-  writesList,
 } from './parameter-lists.js';
 import { implicitIntegrationVariable } from '../boxed-expression/integration-variables.js';
 import {
@@ -124,7 +99,6 @@ import {
   libraryNamesShadowedIn,
   libraryRuleBlocked,
   shadowsLibraryOperator,
-  withLibraryBindings,
 } from '../library-shadowing.js';
 
 /** `list<any>`, parsed once when the module loads, so the list tests below
@@ -364,315 +338,6 @@ function endedCallVariableValue(
   return result;
 }
 
-/**
- * The evaluation `evaluate` of a calculus operator, with the variable of the
- * formula renamed when a function that the formula calls through a parameter
- * holds a free symbol of that name. That symbol is the one of the caller:
- * with `f(g) = integrate(max(g(x), sin(x*w)), (x, 0, 1))`, the integrand of
- * `f(t => t + x)` is `max(x_1 + x, sin(x_1*w))`, in the variable `x_1`.
- *
- * The value of a `D`, a `Series` or an indefinite integral is a function of
- * its variable, so it gets the written name back.
- *
- * The variable of a definite integral is renamed too when a list that its
- * integrand reads holds its name (`capturingListReader()`).
- *
- * The body of a function called by its own name is read by name instead
- * (`docs/SCOPING-MODEL.md`): with `g := a ↦ a·x²`, `D(g(2), x)` is `4x`.
- */
-function apartFromCallees(
-  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
-): NonNullable<EvaluateHandlerOptions['inherited']> {
-  const separate: typeof evaluate = (ops, options) => {
-    const outer = runningOperators;
-    runningOperators = { ce: options.engine, ops, outer };
-    try {
-      return separateHere(ops, options);
-    } finally {
-      runningOperators = outer;
-    }
-  };
-  const separateHere: typeof evaluate = (ops, options) => {
-    const { engine: ce, expression, numericApproximation } = options;
-    const apart =
-      expression && withParametersApart(ce, expression.operator, ops);
-    if (apart === null) return undefined;
-    if (expression && apart) {
-      const node = ce._fn(expression.operator, apart, {
-        scope: expression.localScope,
-      });
-      const value = separate(apart, { ...options, expression: node });
-      return value === node ? undefined : value;
-    }
-    const hidden = expression && hiddenParameters(ce, expression.operator, ops);
-    if (hidden === null) return undefined;
-    if (expression && hidden) {
-      const node = ce._fn(expression.operator, hidden.ops, {
-        scope: expression.localScope,
-      });
-      const value = separate(hidden.ops, { ...options, expression: node });
-      return value === undefined || value === node
-        ? undefined
-        : hidden.restore(value);
-    }
-    const renamed =
-      expression &&
-      renamedApartFromCallees(ce, expression, ops, numericApproximation);
-    if (renamed === null) return undefined;
-    if (!expression || !renamed) return evaluate(ops, options);
-    const value = renamed.evaluate({ numericApproximation });
-    const written = [...(pointVariableNames(expression) ?? [])];
-    const fresh = [...(pointVariableNames(renamed) ?? [])];
-    const back: Record<string, Expression> = {};
-    written.forEach((name, i) => {
-      if (fresh[i] !== undefined && fresh[i] !== name)
-        back[fresh[i]] = ce.symbol(name);
-    });
-    if (Object.keys(back).length === 0) return value;
-    return rebindEscapingBinderResult(
-      ce,
-      value.subs(back),
-      written,
-      numericApproximation,
-      expression
-    );
-  };
-  return separate;
-}
-
-/**
- * The operands `ops` of the calculus operator `operator`, with a name that has no
- * meaning in the current scopes for each parameter of the function literal written
- * as the formula that has one, and `restore`, which gives the written names back to
- * the value of the operator, as free names.
- *
- * The value of `D(t => t*j, j)` is `t`, with no literal around it, and the symbolic
- * rules make that `t` by its name: in `g(t) = D(t => t*j, j)`, it would be the
- * parameter of `g`. The rules also read its type, so the name is hidden before the
- * evaluation: with `g(t: real<0..10>) = D(t => abs(t)*j, j)`, the value is `|t|`.
- *
- * `undefined` when no parameter has a meaning, and `null` when one cannot get
- * another name.
- */
-function hiddenParameters(
-  ce: ComputeEngine,
-  operator: string,
-  ops: readonly Expression[]
-):
-  | { ops: readonly Expression[]; restore: (value: Expression) => Expression }
-  | null
-  | undefined {
-  const written = [...(leavingParameters(operator, ops)?.parameters ?? [])];
-  const homes = new Map<string, Scope>();
-  for (const name of written) {
-    const home = scopeAboveMeanings(ce, name);
-    if (home) homes.set(name, home);
-  }
-  if (homes.size === 0) return undefined;
-  const literal = formulaLiteralApart(
-    operator,
-    ops,
-    () => homes.keys(),
-    () => namesAroundOperators(ce, ops)
-  );
-  if (!literal) return null;
-  const renamed = [literal, ...ops.slice(1)];
-  const fresh = [...(leavingParameters(operator, renamed)?.parameters ?? [])];
-  const names = new Map(fresh.map((name, i) => [name, written[i]]));
-  return {
-    ops: renamed,
-    restore: (value) => {
-      // An operator with no closed form keeps the literal as written.
-      if (isFunction(value, operator) && sameSyntactic(value.op1, literal))
-        return rebuildCall(value, [ops[0], ...value.ops.slice(1)]);
-      const writtenName = (id: string, shadowed?: ReadonlySet<string>) => {
-        const name = names.get(id);
-        const home = name !== undefined ? homes.get(name) : undefined;
-        return name === undefined ||
-          home === undefined ||
-          shadowed?.has(id) ||
-          shadowed?.has(name)
-          ? undefined
-          : { name, home };
-      };
-      return rewriteWithBinders(
-        value,
-        (s, shadowed) => {
-          const free = writtenName(s.symbol, shadowed);
-          return free ? ce._moduleSymbol(free.name, free.home) : s;
-        },
-        undefined,
-        false,
-        undefined,
-        // The literal can call its parameter: `D(t => t(2)*j, j)`.
-        (app, args, shadowed) => {
-          const free = writtenName(app.operator, shadowed);
-          if (!free) return undefined;
-          // The home can bind the name to a variable that has no value yet.
-          return (
-            ce._moduleCall(free.name, args, free.home) ??
-            ce._inScope(free.home, () => ce.function(free.name, [...args]))
-          );
-        }
-      );
-    },
-  };
-}
-
-/**
- * The home scope of a free name `name` that must not denote what `name` is in the
- * current scopes: the scope above the outermost one where `name` is a parameter, a
- * local, an index, a function or a variable with a value. `undefined` when there is
- * none, and `null` when the library defines the name too, so that no scope is above
- * its meanings, or when the name is a library constant.
- */
-function scopeAboveMeanings(
-  ce: ComputeEngine,
-  name: string
-): Scope | null | undefined {
-  let home: Scope | undefined;
-  let scope = ce.context.lexicalScope;
-  while (scope.parent) {
-    const def = scope.bindings.get(name);
-    if (def && (isMeaning(def) || readsActivation(def))) home = scope.parent;
-    scope = scope.parent;
-  }
-  const library = scope.bindings.get(name);
-  // Boxing reads the name of a library constant as the constant.
-  if (home === undefined) return isValueDef(library) ? null : undefined;
-  return library ? null : freeNameHomeScope(home);
-}
-
-/**
- * The operands of the calculus operators that are being evaluated, innermost
- * first. An operator in the body of a function that the formula of another one
- * calls is evaluated without the binders around the call: with
- * `q() = D(t => h(j)*t, j)`, the new name of `t` in `D(sum(q(), (t_1, 1, 3)), j)`
- * must not be the index `t_1`.
- */
-type RunningOperators = {
-  ce: ComputeEngine;
-  ops: readonly Expression[];
-  outer: RunningOperators | undefined;
-};
-let runningOperators: RunningOperators | undefined;
-
-/**
- * The operands `ops` of the calculus operator `operator`, with another name for
- * each parameter of the function literal written as its formula, or as the formula
- * of an operator nested in it, that has the name of a symbol of a function called
- * in the literal (`formulaLiteralApart()`). The function can be the value of a
- * parameter of the running call. A parameter of a nested literal gets another name
- * too when a binder around it in the formula binds its name: with the same name, the
- * value of the inner operator of `D(t => D(t => t*j^2, j)*t, j)` would read the
- * parameter of the outer literal.
- *
- * The literals of the nested operators are renamed here, before one of them is
- * evaluated, because the binders around it are known here: the value of the inner
- * operator of `D(sum(D(t => h(j)*t, j), (t_1, 1, 3)), j)` holds the parameter, and
- * its new name must not be the index `t_1`.
- *
- * `undefined` when no parameter needs another name, and `null` when one cannot
- * get it: the operator then stays unevaluated.
- */
-function withParametersApart(
-  ce: ComputeEngine,
-  operator: string,
-  ops: readonly Expression[]
-): readonly Expression[] | null | undefined {
-  if (!ops[0]) return undefined;
-  const rootHasParameters = formulaParameters(operator, ops).size > 0;
-  if (!rootHasParameters && !holdsLiteralParameters(ops[0])) return undefined;
-  const valuesIn = (expr: Expression) => namesOfCalledParameters(ce, expr);
-  let names: ReadonlySet<string> | undefined;
-  const around = () => (names ??= namesAroundOperators(ce, ops));
-  const apart = (
-    head: string,
-    operands: readonly Expression[],
-    binders: ReadonlySet<string> = NO_NAMES
-  ) =>
-    formulaLiteralApart(
-      head,
-      operands,
-      (literal) => [
-        ...valuesIn(literal),
-        ...binders,
-        // The value cannot hold a free name that the library defines.
-        ...[...formulaParameters(head, operands)].filter(
-          (name) => scopeAboveMeanings(ce, name) === null
-        ),
-      ],
-      around
-    );
-  let refused = false;
-  let formula = rewriteWithBinders(
-    ops[0],
-    (s) => s,
-    formulaOperatorVariables(operator, ops),
-    false,
-    undefined,
-    undefined,
-    (node, binders) => {
-      if (!isFormulaOperator(node) || !isFunction(node)) return undefined;
-      const literal = apart(node.operator, node.ops, binders);
-      if (literal === null) refused = true;
-      return literal
-        ? rebuildCall(node, [literal, ...node.ops.slice(1)])
-        : undefined;
-    }
-  );
-  if (refused) return null;
-  const literal = apart(operator, [formula, ...ops.slice(1)]);
-  if (literal === null) return null;
-  formula = literal ?? formula;
-  return formula === ops[0] ? undefined : [formula, ...ops.slice(1)];
-}
-
-/** The names bound or read in the operands `ops` of a calculus operator and in those
- * of the operators around it (`runningOperators`). */
-function namesAroundOperators(
-  ce: ComputeEngine,
-  ops: readonly Expression[]
-): ReadonlySet<string> {
-  const operands = [...ops];
-  // A host function that one engine calls can evaluate in another one.
-  for (let r = runningOperators; r; r = r.outer)
-    if (r.ce === ce) operands.push(...r.ops);
-  const names = namesInUse(operands);
-  for (const op of operands)
-    for (const name of namesOfCalledParameters(ce, op)) names.add(name);
-  return names;
-}
-
-/** The names that the functions read that `expr` calls through a parameter of the
- * running call. */
-function namesOfCalledParameters(
-  ce: ComputeEngine,
-  expr: Expression
-): ReadonlySet<string> {
-  return namesOfValuesIn(
-    expr,
-    () => undefined,
-    (app) => functionParameterValue(ce, app)
-  );
-}
-
-/** Whether `expr` holds a calculus operator whose formula is a function literal
- * with a parameter that is not a variable of the operator. */
-function holdsLiteralParameters(expr: Expression): boolean {
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): boolean => {
-    if (!isFunction(e) || seen.has(e) || e._numericStore !== undefined)
-      return false;
-    seen.add(e);
-    return (
-      (isFormulaOperator(e) && formulaParameters(e.operator, e.ops).size > 0) ||
-      e.ops.some(visit)
-    );
-  };
-  return visit(expr);
-}
-
 /** The names that the values read which a rewrite puts in `expr`: `valueAt` gives
  * the value of a symbol, and `callValueAt` the function that takes the place of
  * the operator of a call. */
@@ -701,272 +366,6 @@ function namesOfValuesIn(
     }
   );
   return names;
-}
-
-/**
- * The value of the calculus operator `expression` on its prepared operands
- * `ops`, computed for each element of its lists, when an operator nested in its
- * formula has a list at its bound or its point (`nestedListLength()`).
- * `undefined` when there is no such operator, or when the lists cannot be put in.
- *
- * A variable of the result that holds a list in the running call is hidden while
- * an element is computed. It then takes its own element.
- *
- * `length` is the length of the lists when the caller has checked that the
- * operator is computed for each element (`openValueForEachElement()`).
- */
-function valueForEachElement(
-  ops: readonly Expression[],
-  options: EvaluateHandlerOptions,
-  length?: number
-): Expression | undefined {
-  const { engine: ce, expression, numericApproximation } = options;
-  if (!isFunction(expression) || !ops[0]) return undefined;
-  const call = ops.every((op, i) => op === expression.ops[i])
-    ? expression
-    : ce._fn(expression.operator, [...ops], { scope: expression.localScope });
-  if (!isFunction(call)) return undefined;
-  // The lists are read only for a formula with a nested operator.
-  if (
-    length === undefined &&
-    !call.op1.has(['D', 'Limit', 'Series', 'Integrate'])
-  )
-    return undefined;
-  const points = listsAtVariables(expression);
-  const outer = new Set(points.keys());
-  // A nested derivative or indefinite integral can have its own point.
-  // Shield it with the outer points until the formula is computed, then
-  // apply the same index to all of them, including an unsolved integral.
-  let canPair = true;
-  const nestedPoints = (node: Expression): number | undefined => {
-    let size: number | undefined;
-    for (const [name, value] of calculusPointValues(node)) {
-      if (points.has(name)) continue;
-      if (!value.isIndexedCollection || isFunction(value, 'Tuple')) continue;
-      const elements = isTransitivelyPure(value)
-        ? listElements(value)
-        : undefined;
-      if (!elements) {
-        canPair = false;
-        continue;
-      }
-      points.set(name, elements);
-      size ??= elements.length;
-    }
-    return size;
-  };
-  const count = length ?? nestedListLength(ce, call, outer, nestedPoints);
-  if (count === undefined || !canPair) return undefined;
-  if (points.size > outer.size) {
-    if (
-      !repeatsWithoutEffect([call], new Set()) ||
-      readsListWhole(call.op1, new Set(points.keys()))
-    )
-      return undefined;
-    for (const elements of points.values())
-      if (
-        elements.some((x) => x.isIndexedCollection && !isFunction(x, 'Tuple'))
-      )
-        return undefined;
-  } else if (length === undefined && !isTransitivelyPure(call))
-    return undefined;
-  for (const elements of points.values())
-    if (elements.length !== count)
-      return ce.error(
-        'incompatible-dimensions',
-        `${elements.length} vs ${count}`
-      );
-  const scope = ce.context.lexicalScope;
-  const around = (expression.localScope && scope.parent) ?? scope;
-  // A formula with no list of its own is the same node for each element: its value
-  // in the variable is computed once.
-  const values = new Map<Expression, Expression>();
-  const openValue = (element: Expression): Expression => {
-    let value = values.get(element);
-    if (value === undefined) values.set(element, (value = element.evaluate()));
-    return value;
-  };
-  let index = 0;
-  return withParameterLists(ce, call, count, {
-    scope: expression.localScope,
-    each: true,
-    compute: (element) => {
-      const i = index++;
-      // The element is a node of the scope around `expression`. The parent of
-      // the scope on top of the stack is the activation of that scope, which
-      // holds the values of the locals of the running call.
-      return inScopeContext(ce, around, () => {
-        if (points.size === 0)
-          return element.evaluate({ numericApproximation });
-        const at: Record<string, Expression> = Object.create(null);
-        for (const [name, elements] of points) at[name] = elements[i];
-        return withValueShield(ce, points.keys(), () =>
-          openValue(element).subs(at).evaluate({ numericApproximation })
-        );
-      });
-    },
-  });
-}
-
-/** The elements of the list that each variable of the calculus operator
- * `expression` holds in the running call. */
-function listsAtVariables(
-  expression: Expression
-): Map<string, ReadonlyArray<Expression>> {
-  const lists = new Map<string, ReadonlyArray<Expression>>();
-  for (const [name, value] of calculusPointValues(expression)) {
-    const elements = listElements(value);
-    if (elements !== undefined) lists.set(name, elements);
-  }
-  return lists;
-}
-
-/** The names of the variables of the calculus operator `node` that hold a list in
- * the running call. The elements are not read: that can have an effect. */
-function namesOfListVariables(node: Expression): string[] {
-  return calculusPointValues(node)
-    .filter(
-      ([, value]) =>
-        value.isIndexedCollection === true && !isFunction(value, 'Tuple')
-    )
-    .map(([name]) => name);
-}
-
-/** True when a calculus operator in `formula` has a variable, not one of `names`,
- * that holds a list in the running call: the inner integral of
- * `integrate(integrate(t*s, t), s)` with lists at `t` and `s`. Its value for an
- * element of `s` would be the list of its values for all the elements of `t`. */
-function holdsListAtInnerVariable(
-  formula: Expression,
-  names: ReadonlySet<string>
-): boolean {
-  if (!isFunction(formula)) return false;
-  return (
-    namesOfListVariables(formula).some((name) => !names.has(name)) ||
-    formula.ops.some((op) => holdsListAtInnerVariable(op, names))
-  );
-}
-
-/** True when the value of `formula` at the lists of its variables `names` is not
- * the list of its values at the elements: in `D(q(t) + mean(t), t)`, the mean is not
- * the one of an element. The operator then keeps the whole lists as its point. */
-function needsWholeLists(
-  formula: Expression,
-  names: ReadonlySet<string>
-): boolean {
-  return (
-    readsListWhole(formula, names) || holdsListAtInnerVariable(formula, names)
-  );
-}
-
-/** True when `value`, the value of `expression` at whole lists, is a list with an
- * operator left in its elements that needs these lists whole. Each element holds
- * that operator at the whole list, so its later value would add a level:
- * `integrate(q(t) + t + mean(t), t)` once `q` has a definition. An operator at no
- * list, as `integrate(exp(u^3), u, 0, 1)`, is a number in each element. */
-function isSplitTooEarly(value: Expression, expression: Expression): boolean {
-  if (!isFunction(expression) || !expression.localScope) return false;
-  if (!value.isIndexedCollection || !value.has(OPERATORS_WITH_POINT))
-    return false;
-  const names = new Set(namesOfListVariables(expression));
-  const isAtList = (e: Expression): boolean =>
-    isFunction(e) &&
-    ([...(pointVariableNames(e) ?? [])].some((name) => names.has(name)) ||
-      e.ops.some(isAtList));
-  return (
-    names.size > 0 && isAtList(value) && needsWholeLists(expression.op1, names)
-  );
-}
-
-/**
- * The value of the calculus operator on the operands `ops` at each element of the
- * lists that its variables hold in the running call, when `value`, its value for
- * the whole lists (`undefined` when it has none), holds an operator with no closed
- * form. `undefined` otherwise, for a matrix, for a formula that writes a list, and
- * when an evaluation can have an effect. It is `undefined` also when the formula
- * needs a whole list (`needsWholeLists()`).
- *
- * With `f(t) = integrate(q(t) + t, t)`, the `t^2/2` of the value is a list for
- * `f([1, 2])`, and the operator left in the value has one point for each element
- * of it: 1 in the first and 2 in the second.
- */
-function openValueForEachElement(
-  value: Expression | undefined,
-  ops: readonly Expression[],
-  options: EvaluateHandlerOptions
-): Expression | undefined {
-  const { expression } = options;
-  if (!isFunction(expression) || !expression.localScope) return undefined;
-  if (value !== undefined && !value.has(OPERATORS_WITH_POINT)) return undefined;
-  // The value of `[q(t), t]` is the list of the values of `q(t)` and of `t`.
-  if (writesList(expression.op1)) return undefined;
-  // Asked before the elements are read.
-  if (
-    needsWholeLists(expression.op1, new Set(namesOfListVariables(expression)))
-  )
-    return undefined;
-  const lists = listsAtVariables(expression);
-  const [first] = lists.values();
-  if (first === undefined) return undefined;
-  // The power of a matrix is not the one of its elements.
-  for (const elements of lists.values())
-    if (elements.some((x) => x.isIndexedCollection && !isFunction(x, 'Tuple')))
-      return undefined;
-  // The operator is evaluated again for each element.
-  if (!repeatsWithoutEffect([expression, ...ops], new Set())) return undefined;
-  return valueForEachElement(ops, options, first.length);
-}
-
-/** `formulaEvaluation()` for an operator that binds the variable of its
- * formula (`apartFromCallees()`). The symbolic code runs with the library
- * definitions of the names that the program shadows
- * (`withLibraryBindings()`): it builds its results by name.
- *
- * The node stays unevaluated when its value holds a `Derivative` of a
- * library operator whose name the current scope hides
- * ({@link holdsHiddenLibraryDerivative}). */
-export function calculusEvaluation(
-  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
-  ...rest: [
-    bounds?: Parameters<typeof formulaEvaluation>[1],
-    policy?: Parameters<typeof formulaEvaluation>[2],
-  ]
-) {
-  const separate = apartFromCallees(evaluate);
-  return formulaEvaluation(
-    (ops, options) => {
-      const value =
-        valueForEachElement(ops, options) ??
-        withLibraryBindings(options.engine, ops, () => separate(ops, options));
-      const { expression } = options;
-      const elements = openValueForEachElement(value, ops, options);
-      if (elements !== undefined) return elements;
-      if (
-        value !== undefined &&
-        value !== expression &&
-        !holdsHiddenLibraryDerivative(value) &&
-        !(expression !== undefined && isSplitTooEarly(value, expression))
-      )
-        // Done after the handler, which hides the values of the names of the
-        // formula while it runs.
-        return expression?.localScope === undefined
-          ? value
-          : calculusNodesAtValues(value, expression.localScope);
-      // With no value, the node stays as it is written, at the value of its
-      // variable. It is this node: another node, made in the current scope, would
-      // take the variable of a derivative that the caller passed for a parameter of
-      // the running call. A node that holds an error declines: the error is then
-      // its value (`D(If(x), x)`).
-      if (
-        expression?.localScope === undefined ||
-        !expression.isValid ||
-        pointVariableNames(expression) === undefined
-      )
-        return undefined;
-      return calculusNodesAtValues(expression, expression.localScope);
-    },
-    ...rest
-  );
 }
 
 /**
@@ -1003,91 +402,6 @@ export function holdsHiddenLibraryDerivative(expr: Expression): boolean {
       return true;
   }
   return expr.ops.some(holdsHiddenLibraryDerivative);
-}
-
-/** The calculus node `expression` on the operands `ops` with its variable
- * renamed, or `undefined` when no function that a parameter holds, and no list
- * that the integrand of a definite integral reads, has a free symbol of that
- * name (`apartFromCallees()`). `null` when a list has one and the variable cannot
- * be renamed: the node then stays unevaluated. */
-function renamedApartFromCallees(
-  ce: ComputeEngine,
-  expression: Expression,
-  ops: readonly Expression[],
-  numericApproximation: boolean | undefined
-): Expression | null | undefined {
-  const apart = (node: Expression) =>
-    renameBinderCapturingValues(
-      node,
-      undefined,
-      () => undefined,
-      (app) => functionParameterValue(ce, app)
-    );
-  // The function literal of a limit binds its variable.
-  const limitApart = (limit: readonly Expression[]) => {
-    const formula = limit[0] && apart(limit[0]);
-    return formula && ce._fn('Limit', [formula, ...limit.slice(1)]);
-  };
-  // An operator nested in the formula applies the same function, and is evaluated
-  // where the call is already replaced by its value: the variable of the `D` of
-  // `limit(D(u*f(t), u), t, 2)` gets another name here.
-  const nested = nestedApartFromCallees(ce, ops[0], (inner) =>
-    inner.operator === 'Limit' && isFunction(inner)
-      ? limitApart(inner.ops)
-      : apart(inner)
-  );
-  const separated = nested !== undefined;
-  if (nested) ops = [nested, ...ops.slice(1)];
-  if (expression.operator === 'Limit')
-    return (
-      limitApart(ops) ?? (separated ? ce._fn('Limit', [...ops]) : undefined)
-    );
-  const node = ce._fn(expression.operator, [...ops], {
-    scope: expression.localScope,
-  });
-  const separate = apart(node);
-  const renamed = renamedApartFromLists(
-    ce,
-    separate ?? node,
-    numericApproximation
-  );
-  if (renamed === null) return null;
-  const outer = renamed ?? separate ?? (separated ? node : undefined);
-  if (!numericApproximation || !isDefiniteIntegral(node)) return outer;
-  const inLists = nestedApartFromLists(ce, outer ?? node, numericApproximation);
-  return inLists === undefined ? outer : inLists;
-}
-
-/**
- * The formula `formula` of a calculus operator with `apart` applied to each
- * calculus operator in it (`renamedApartFromCalls()`), or `undefined` when
- * `apart` renames nothing.
- */
-function nestedApartFromCallees(
-  ce: ComputeEngine,
-  formula: Expression | undefined,
-  apart: (node: Expression) => Expression | undefined
-): Expression | undefined {
-  if (!formula?.has([...FORMULA_OPERATORS])) return undefined;
-  const result = rewriteWithBinders(
-    formula,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    undefined,
-    (node, shadowed) =>
-      isFormulaOperator(node)
-        ? renamedApartFromCalls(
-            node,
-            shadowed,
-            (s) => parameterActivationValue(ce, s),
-            (app) => functionParameterValue(ce, app),
-            apart
-          )
-        : undefined
-  );
-  return result === formula ? undefined : result;
 }
 
 /**
@@ -1175,42 +489,6 @@ export function renamedApartFromLists(
   return rename(withIntegrand(inlined)) ?? null;
 }
 
-/** `node` with the variables of each definite integral below it renamed
- * (`renamedApartFromLists()`), `undefined` when there is nothing to rename, and
- * `null` when a variable cannot be renamed.
- * `N()` integrates over the nested integrals by quadrature, and reads the lists
- * by name. */
-function nestedApartFromLists(
-  ce: ComputeEngine,
-  node: Expression,
-  numericApproximation: boolean | undefined
-): Expression | null | undefined {
-  if (!isFunction(node) || !node.ops.some((op) => op.has('Integrate')))
-    return undefined;
-  let refused = false;
-  const renamed = rewriteWithBinders(
-    node,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    undefined,
-    (e, shadowed) => {
-      if (e === node) return undefined;
-      const inner = renamedApartFromLists(
-        ce,
-        e,
-        numericApproximation,
-        shadowed
-      );
-      if (inner === null) refused = true;
-      return inner ?? undefined;
-    }
-  );
-  if (refused) return null;
-  return renamed === node ? undefined : renamed;
-}
-
 /** The name of the variable of the limit `l`, or `undefined` when it names
  * none. */
 function limitName(l: Expression): string | undefined {
@@ -1248,7 +526,7 @@ function capturingListReader(
 
 /** The variable of the limit at index `i` of `Integrate(...ops)` before the
  * evaluation writes the variable of an integrand that is a single name. */
-export function variableOfLimit(
+function variableOfLimit(
   ops: readonly Expression[],
   i: number
 ): string | undefined {

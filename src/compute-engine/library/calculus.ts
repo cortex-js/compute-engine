@@ -1,9 +1,7 @@
-import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
   denotesFunction,
   isFunctionForm,
-  withFunctionForms,
 } from '../boxed-expression/function-form.js';
 import {
   MAX_DERIVATIVE_ORDER,
@@ -285,7 +283,7 @@ import {
 import {
   implicitFunction,
   notAFunction,
-  withNameOfFunction,
+  functionOperatorHandlers,
 } from '../boxed-expression/implicit-function.js';
 import {
   _setCallsRecursiveFunction,
@@ -298,7 +296,6 @@ import {
   LIST_OF_ANY_TYPE,
   evaluateOpenExpression,
   rebindEscapingBinderResult,
-  calculusEvaluation,
   holdsHiddenLibraryDerivative,
   withParameterCalls,
   type FormulaValueAt,
@@ -329,8 +326,6 @@ import {
   LIST_OF_LISTS_TYPE,
   LIST_OF_LISTS_OF_LISTS_TYPE,
   EMPTY_LIST_TYPE,
-  prepareIntegralInputs,
-  writtenLimits,
   withSymbolicIntegrand,
   integralTypeOf,
   canonicalIntegralLimits,
@@ -355,18 +350,6 @@ const DERIVATIVE_ORDER = parseType('integer<0..>');
  * 64. `Multiply`, whose high partials are 0, is the exception.
  */
 const MAX_NESTED_PARTIAL_ORDER = 64;
-
-/** The point and order are values in the caller. Read them in order
- * before the symbolic pass hides the assignments of the coefficients. */
-function* prepareSeriesInputs(
-  ops: readonly Expression[]
-): Generator<Expression, readonly Expression[], Expression> {
-  const [body, variable, point, order] = ops;
-  if (!point || !order) return ops;
-  const at = isNumber(point) ? point : yield point;
-  const n = isNumber(order) ? order : yield order;
-  return [body, variable, at, n];
-}
 
 /**
  * Read a stored formula for a numerical callback. With `G := sin(x)`,
@@ -2861,7 +2844,7 @@ function numericalEvaluation(
     const points = limits.ops.slice(1).filter((x) => !isSymbol(x, 'Nothing'));
     return evaluate([f, ...points], options);
   };
-  return namedVariableForms(operator, ofFormula, {
+  return withNamedVariable(operator, withLibraryNames(ofFormula), {
     evaluate: ofFunction,
     evaluateAsync: async (ops, options) => ofFunction(ops, options),
   }).evaluate;
@@ -4391,7 +4374,7 @@ volumes
 
         return ce._fn('D', [ops[0].canonical, ...ops.slice(1)], { scope });
       },
-      ...calculusForms(
+      ...calculusHandlers(
         'D',
         (ops, { engine: ce, expression, numericApproximation }) => {
           // Guard against a malformed `D` with no operand (see the canonical
@@ -4809,7 +4792,7 @@ volumes
         );
       },
 
-      ...jacobianHandlers((ops, options) => {
+      ...calculusHandlers('JacobianMatrix', (ops, options) => {
         const { engine: ce, expression, numericApproximation } = options;
         let target = ops[0]?.canonical;
         if (target === undefined || !target.isValid) return undefined;
@@ -5498,7 +5481,7 @@ volumes
         return ce._fn('Integrate', nameIntegralLimits([f, ...limits]));
       },
 
-      ...calculusForms(
+      ...calculusHandlers(
         'Integrate',
         (args, { engine: ce, numericApproximation, expression }) =>
           withSymbolicIntegrand(args, numericApproximation, expression, (ops) =>
@@ -5511,8 +5494,7 @@ volumes
               )
             )
           ),
-        prepareIntegralInputs,
-        { unevaluatedOperands: writtenLimits }
+        { isHeld: hasKnownEffect }
       ),
     },
 
@@ -6381,12 +6363,7 @@ volumes
           const value = limitAt(x);
           return value && readsLists ? pair(value) : value;
         },
-        function* (ops) {
-          const [f, point, direction] = ops;
-          if (!point) return ops;
-          return [f, yield point, ...(direction ? [yield direction] : [])];
-        },
-        { exactInputs: true }
+        { isHeld: hasKnownEffect, limitOfSamples }
       ),
     },
     Residue: {
@@ -6681,8 +6658,7 @@ volumes
             }
           }
           return expansionAt(x0);
-        },
-        prepareSeriesInputs
+        }
       ),
     },
 
@@ -6865,23 +6841,29 @@ function derivativeFunctionType(
   );
 }
 
-/** The handlers of a calculus operator that can name its variable. Its code
- * builds its results by the names of the library operators. */
-function namedVariableForms(
+/** The handlers of the calculus operator `head`, whose code is `evaluate`. That code
+ * builds its results by the names of the library operators
+ * (`withLibraryBindings()`). */
+type Handler = NonNullable<EvaluateHandlerOptions['inherited']>;
+
+function calculusHandlers(
   head: string,
-  evaluate: Parameters<typeof calculusEvaluation>[0],
-  handlers: ReturnType<typeof calculusEvaluation>
-): ReturnType<typeof calculusEvaluation> {
-  return withNamedVariable(
-    head,
-    (ops, options) => {
-      const value = withLibraryBindings(options.engine, ops, () =>
-        evaluate(ops, options)
-      );
-      return value && holdsHiddenLibraryDerivative(value) ? undefined : value;
-    },
-    handlers
-  );
+  evaluate: Handler,
+  options?: Parameters<typeof functionOperatorHandlers>[2]
+): ReturnType<typeof functionOperatorHandlers> {
+  return functionOperatorHandlers(head, withLibraryNames(evaluate), options);
+}
+
+/** `evaluate` with the library definitions of the names that the program shadows. The
+ * call has no value when its result holds a derivative of such an operator
+ * (`holdsHiddenLibraryDerivative()`). */
+function withLibraryNames(evaluate: Handler): Handler {
+  return (ops, options) => {
+    const value = withLibraryBindings(options.engine, ops, () =>
+      evaluate(ops, options)
+    );
+    return value && holdsHiddenLibraryDerivative(value) ? undefined : value;
+  };
 }
 
 /** Whether a variable that `e`, or a function that `e` names or calls, reads has no
@@ -6925,60 +6907,6 @@ function limitOfSamples(
   const callback = numericalCallback(f.engine, f, 'NLimit');
   return (
     callback && numericLimitValue(f.engine, callback, point, direction, true)
-  );
-}
-
-/** The handlers of `Limit` and `Series`. */
-function calculusHandlers(
-  head: 'Limit' | 'Series',
-  ...rest: Parameters<typeof calculusEvaluation>
-): ReturnType<typeof calculusEvaluation> {
-  return namedVariableForms(
-    head,
-    rest[0],
-    withNameOfFunction(
-      head,
-      withFunctionForms(
-        head,
-        calculusEvaluation(...rest),
-        head === 'Limit'
-          ? { isHeld: hasKnownEffect, limitOfSamples }
-          : undefined
-      )
-    )
-  );
-}
-
-/** The handlers of `JacobianMatrix`. */
-function jacobianHandlers(
-  evaluate: Parameters<typeof formulaEvaluation>[0]
-): ReturnType<typeof formulaEvaluation> {
-  return namedVariableForms(
-    'JacobianMatrix',
-    evaluate,
-    withNameOfFunction('JacobianMatrix', formulaEvaluation(evaluate))
-  );
-}
-
-/** The handlers of a calculus operator with a function form. A name that turns
- * out to hold a function gives one after the operands are prepared. */
-function calculusForms(
-  head: 'D' | 'Integrate',
-  evaluate: Parameters<typeof calculusEvaluation>[0],
-  ...rest: [
-    bounds?: Parameters<typeof calculusEvaluation>[1],
-    policy?: Parameters<typeof calculusEvaluation>[2],
-  ]
-): ReturnType<typeof calculusEvaluation> {
-  const options = head === 'Integrate' ? { isHeld: hasKnownEffect } : undefined;
-  const prepared = withFunctionForms(head, { evaluate }, options).evaluate;
-  return namedVariableForms(
-    head,
-    evaluate,
-    withNameOfFunction(
-      head,
-      withFunctionForms(head, calculusEvaluation(prepared, ...rest), options)
-    )
   );
 }
 

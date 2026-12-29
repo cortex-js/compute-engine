@@ -1,7 +1,6 @@
 /** The evaluation of `Integrate`: the preparation of its bounds, the steps that
  *  give its value (`INTEGRAL_STEPS`), and the exact and numeric methods. The
  *  definition of the operator is in `calculus.ts`. */
-import { pendingFormula } from '../boxed-expression/quotation.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import type {
   Expression,
@@ -23,8 +22,6 @@ import {
   hasSymbolicTranscendental,
   inlineLambdaApplications,
   holdsLiteralReadingTwice,
-  namesReadByCalledFunctions,
-  userFunctionLiteral,
   withValueShield,
   isValueDef,
   callsImpureHostOperator,
@@ -58,10 +55,8 @@ import {
   boundVariableNamesInOperand,
   freeParts,
   mapFreeParts,
-  markBinderVariable,
   readsActivationHalf,
   rewriteWithBinders,
-  sameBindingDef,
 } from '../boxed-expression/binders.js';
 import {
   inFormulaCaller,
@@ -74,7 +69,6 @@ import {
   applicable,
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
-  renameBinderCapturingValues,
 } from '../function-utils.js';
 import { tailReachesInfinity } from '../numerics/divergent-tail.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
@@ -164,7 +158,6 @@ import {
   type PoleVerdict,
 } from '../symbolic/interior-pole.js';
 import { symbolicLimit } from '../symbolic/limit.js';
-import { freshSymbolName } from '../symbolic/solver-utils.js';
 import { canonicalLimitsSequence } from './utils.js';
 import {
   asWrittenList,
@@ -192,7 +185,6 @@ import {
   rebindVariablesOfResult,
   rebindEscapingBinderResult,
   renamedApartFromLists,
-  variableOfLimit,
   integrationVariableNames,
   constantListReader,
   withParameterCalls,
@@ -228,272 +220,6 @@ import {
 export const LIST_OF_LISTS_TYPE = parseType('list<list<any>>');
 export const LIST_OF_LISTS_OF_LISTS_TYPE = parseType('list<list<list<any>>>');
 export const EMPTY_LIST_TYPE = parseType('list<never>');
-
-/** The operands of `Integrate` with each bound replaced by its value, in the
- * scope where the bound is written (`boundValueInCaller()`). The bounds are
- * evaluated here only: the reductions and the quadrature read the values, and
- * hide the names of the integration variables, which the values do not read.
- * The values are exact also under `N()`, except those of a sum, a product or an
- * integral: a bound `2π` selects the residue method, and the quadrature takes
- * the decimal value of an exact number.
- *
- * The integral stays unevaluated when the value of a bound cannot be told
- * apart from an integration variable. That bound is then left as written, so
- * its effects run again when the result is evaluated. The other bounds with an
- * effect keep their values. */
-export function* prepareIntegralInputs(
-  ops: readonly Expression[]
-): Generator<
-  Expression | { exact: Expression },
-  readonly Expression[] | { unevaluated: readonly Expression[] },
-  Expression
-> {
-  let prepared: Expression[] | undefined;
-  // A derivative that still awaits a formula can give a list even though
-  // its result type is scalar until the requests are resolved. When it is
-  // the whole integrand, resolve it once before selecting a route.
-  const f = ops[0];
-  if (isFunction(f, 'Function')) {
-    const statement = f.op1;
-    const body =
-      isFunction(statement, 'Block') && statement.nops === 1
-        ? statement.op1
-        : statement;
-    if (isFunction(body, 'D') && pendingFormula(body)) {
-      const value = yield body;
-      if (value !== body) {
-        prepared = [...ops];
-        prepared[0] = f.engine.function('Function', [value, ...f.ops.slice(1)]);
-      }
-    }
-  }
-  const variables = integrationVariableNames(ops);
-  // After an ambiguous bound, the others are still evaluated: each effect
-  // runs once. `unevaluated` holds the values of the bounds with an effect.
-  let ambiguous = false;
-  const unevaluated = [...(prepared ?? ops)];
-  for (let i = 1; i < ops.length; i++) {
-    const limit = ops[i];
-    if (!isFunction(limit, 'Limits')) continue;
-    let parts: Expression[] | undefined;
-    let kept: Expression[] | undefined;
-    for (let j = 1; j < limit.nops; j++) {
-      const bound = limit.ops[j];
-      const value = yield* boundValueInCaller(ops, i - 1, bound, variables);
-      if (value === undefined) ambiguous = true;
-      else if (value !== bound.canonical) {
-        (parts ??= [...limit.ops])[j] = value;
-        if (hasDefinedEffect(bound)) (kept ??= [...limit.ops])[j] = value;
-      }
-    }
-    if (parts) (prepared ??= [...ops])[i] = limit.engine._fn('Limits', parts);
-    if (kept) unevaluated[i] = limit.engine._fn('Limits', kept);
-  }
-  return ambiguous ? { unevaluated } : (prepared ?? ops);
-}
-
-/**
- * The value of the bound `bound` of the limit at index `k` of
- * `Integrate(...ops)`, with the integration variables `variables`, computed
- * once in the caller. A name in the bound that the integral binds is the
- * variable of an enclosing limit and stays a symbol; any other name is read in
- * the caller, also when it is spelled as a variable: with `x := 5`, the upper
- * bound of `∫₀ˣ 2x dx` is `5`.
- *
- * A function that the bound calls can read a global by the name of a variable
- * that is also in the arguments of the call: with `x := 5` and `h := t ↦ x +
- * t`, the bound `h(x)` of `Limits(y, 0, h(x))` after `Limits(x, 0, 1)` is `5 +
- * x`, where `5` is the global `x` and `x` is the variable. The two are told
- * apart by name here: the occurrences of the variable in the bound are renamed
- * to a fresh symbol, the bound is computed, and the fresh symbol is renamed
- * back.
- *
- * The fresh symbol is bound in a scope that is never pushed. The evaluation
- * of a request can throw or be asynchronous, and no context is then left on
- * the stack.
- *
- * `undefined` when the value holds a global with no value that has the name
- * of the variable of an enclosing limit (one before the index `k`): with no
- * value for `x` in the example above, the value is `x + x`, where only one `x`
- * is the variable.
- */
-function* boundValueInCaller(
-  ops: readonly Expression[],
-  k: number,
-  bound: Expression,
-  variables: ReadonlyArray<string>
-): Generator<
-  Expression | { exact: Expression },
-  Expression | undefined,
-  Expression
-> {
-  const written = bound.canonical;
-  if (isNumber(written) || sym(written) === 'Nothing') return written;
-  const effectful = hasDefinedEffect(bound);
-  const read = namesReadByCalledFunctions(written);
-  const ce = written.engine;
-  const limits = ops.slice(1);
-
-  // A symbol of the bound is a variable of the integral when it has the binding
-  // of a variable that a limit names, or the name of a variable that an outer
-  // limit takes from an integrand that is a single name. Another symbol of the
-  // same name (the upper bound of `∫₀ᵏ k dk`) is read in the caller.
-  const implicit = limits
-    .slice(0, k)
-    .map((l, i) => (limitVariable(l) ? undefined : variableOfLimit(ops, i)));
-  const named = new Map<string, Expression['valueDefinition']>();
-  for (const l of limits)
-    if (isFunction(l) && isSymbol(l.op1))
-      named.set(l.op1.symbol, l.op1.valueDefinition);
-
-  const scope: Scope = {
-    parent: ce.context.lexicalScope,
-    bindings: new Map(),
-  };
-  const fresh = new Map<string, Expression>();
-  const original = new Map<string, Expression>();
-  const used = new Set([
-    ...written.symbols,
-    ...namesReadByCalledFunctions(written, true),
-  ]);
-  const freshFor = (s: Expression & { symbol: string }): Expression => {
-    const known = fresh.get(s.symbol);
-    if (known) return known;
-    let name = freshSymbolName(`${s.symbol}_1`, used);
-    while (ce.lookupDefinition(name) !== undefined) {
-      used.add(name);
-      name = freshSymbolName(`${s.symbol}_1`, used);
-    }
-    used.add(name);
-    // The value of the variable is not known: only its type is given.
-    ce._inScope(scope, () => ce.declare(name, s.type.type));
-    markBinderVariable(scope, name);
-    const symbol = ce._bindingSymbol(name, scope)!;
-    fresh.set(s.symbol, symbol);
-    original.set(name, s);
-    return symbol;
-  };
-  const renamed = rewriteWithBinders(written, (s, shadowed) => {
-    if (shadowed?.has(s.symbol) || !variables.includes(s.symbol)) return s;
-    if (implicit.includes(s.symbol)) return freshFor(s);
-    // An effect can show its operand (a print, a host function): a variable
-    // keeps its name there unless a called function reads that name.
-    if (effectful && !read.has(s.symbol)) return s;
-    const def = s.valueDefinition;
-    return def !== undefined && sameBindingDef(def, named.get(s.symbol))
-      ? freshFor(s)
-      : s;
-  });
-
-  // The exact value of a long sum can take much more time than its decimal
-  // value, and no route needs it under `N()`. A function with an effect can
-  // have a value under `N()` only, and must not run again for each route.
-  const result = yield effectful || renamed.has(['Sum', 'Product', 'Integrate'])
-    ? renamed
-    : { exact: renamed };
-  let value = withCallerValues(withListsWrittenOut(ce, result), variables);
-  // The names of the enclosing variables, without one that keeps its name in
-  // a bound with an effect. Each occurrence of the others was renamed, so one
-  // of these names in `value` is the symbol of the caller, and it has no
-  // value. It comes from the body of a called function, or from the value of a
-  // name: with `a := x`, `a` and `k(a)` hold the global `x`.
-  const outer = [...limits.keys()]
-    .slice(0, k)
-    .map((i) => variableOfLimit(ops, i))
-    .filter(
-      (v): v is string =>
-        v !== undefined &&
-        (!effectful || read.has(v) || !holdsFreeSymbol(written, [v]))
-    );
-  const readsOuter = (e: Expression) => {
-    if (outer.length === 0) return false;
-    if (holdsFreeSymbol(e, outer)) return true;
-    const names = namesReadByCalledFunctions(e);
-    return outer.some((v) => names.has(v));
-  };
-  // A call in a branch that the evaluation did not select (the condition
-  // reads the variable) is still there. Its body is inlined, and the globals
-  // that the body reads are replaced by their values. Nothing is evaluated:
-  // the branch may never be selected.
-  const readsVariable = (e: Expression) => {
-    const names = namesReadByCalledFunctions(e);
-    return variables.some((v) => names.has(v));
-  };
-  if (readsVariable(value))
-    value = withCallerValues(inlineLambdaApplications(value), variables);
-  // A function with several statements is not inlined: the literal, with the
-  // values of the globals in place, is applied instead of the name.
-  if (readsVariable(value))
-    value = rewriteWithBinders(
-      value,
-      (s) => s,
-      undefined,
-      false,
-      undefined,
-      (app, args) => {
-        const literal = userFunctionLiteral(app);
-        // The inner call of a recursive function would still read the global.
-        if (literal === undefined || literal.has(app.operator))
-          return undefined;
-        const closed = withCallerValues(literal, variables);
-        return closed === literal || readsVariable(closed)
-          ? undefined
-          : ce.function('Apply', [closed, ...args]);
-      }
-    );
-  // A global with no value stays a symbol, and the integral would take it for
-  // the enclosing variable of the same name. A symbol with the name of the
-  // variable of this limit, or of a later one, is not taken for it: the
-  // integral over that variable is computed before the bound is put in.
-  if (readsOuter(value)) return undefined;
-  if (fresh.size === 0) return value;
-
-  const restore = (s: Expression & { symbol: string }) =>
-    original.get(s.symbol);
-  return rewriteWithBinders(
-    value,
-    (s) => restore(s) ?? s,
-    undefined,
-    false,
-    undefined,
-    undefined,
-    // A function that the bound calls can bind the name of the variable
-    // (the index of a `Sum`): that binder is renamed first.
-    (node, shadowed) => renameBinderCapturingValues(node, shadowed, restore)
-  );
-}
-
-/**
- * `expr`, a value computed in the caller that holds no variable of the
- * integral, with each free symbol that has the name of one of the
- * `variables` replaced by its value. Such a symbol comes from the body of a
- * called function, in a branch that the evaluation did not select: with
- * `x := 5` and `f := t ↦ If(t > 0, x + t, 1)`, `f(u)` is
- * `If(u > 0, x + u, 1)`, where `x` is `5`. A symbol with no value stays.
- */
-function withCallerValues(
-  expr: Expression,
-  variables: ReadonlyArray<string>
-): Expression {
-  return rewriteWithBinders(expr, (s, shadowed) =>
-    shadowed?.has(s.symbol) || !variables.includes(s.symbol) ? s : s.evaluate()
-  );
-}
-
-/** Whether `expr` holds a symbol with one of the `names` that no binder of
- * `expr` binds. */
-function holdsFreeSymbol(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): boolean {
-  if (!expr.symbols.some((s) => names.includes(s))) return false;
-  let found = false;
-  rewriteWithBinders(expr, (s, shadowed) => {
-    if (names.includes(s.symbol) && !shadowed?.has(s.symbol)) found = true;
-    return s;
-  });
-  return found;
-}
 
 /** The bounds of each of the `limits`, whose values are computed
  * (`prepareIntegralInputs()`), with a list written out. `undefined` for an
@@ -531,7 +257,7 @@ function limitsAtElement(
 
 /** The prepared operands `ops` of the integral `expression` with its bounds as
  * written, except a bound with an effect, which keeps its value. */
-export function writtenLimits(
+function writtenLimits(
   ops: ReadonlyArray<Expression>,
   expression: Expression | undefined
 ): ReadonlyArray<Expression> {
@@ -614,27 +340,6 @@ function withWrittenBounds(
     if (limit !== ops[i + 1]) written.push({ form: formOf(ops[i + 1]), limit });
   });
   return restore(value, written);
-}
-
-/** `value` with each list in it written out, when it is not too long: the
- * elements of a lazy list (`Map(g, Range(1, 3))`) are computed here. A list of
- * more than `MAX_SIZE_EAGER_COLLECTION` elements stays lazy, because the
- * integral over it is a lazy list too (`integrateLongLists()`), unless it has an
- * effect, which must run once. */
-function withListsWrittenOut(ce: ComputeEngine, value: Expression): Expression {
-  if (
-    !isFunction(value, 'List') &&
-    isListBound(value) &&
-    (value.count ?? 0) > MAX_SIZE_EAGER_COLLECTION &&
-    isTransitivelyPure(value)
-  )
-    return value;
-  const list = asWrittenList(ce, value);
-  if (!isFunction(list, 'List')) return value;
-  const rows = list.ops.map((x) => withListsWrittenOut(ce, x));
-  return rows.every((x, i) => x === list.ops[i])
-    ? list
-    : ce.function('List', rows);
 }
 
 /**
