@@ -303,7 +303,6 @@ the value first.
 
 | Program, evaluated before the name has a value | Today | By the rule | Issue |
 | --- | --- | --- | --- |
-| `nIntegrate(t => t*x^2, 0, 1)` | `NaN` for good | unevaluated | CE-5445 |
 | `[filter([1, 2, 3], x => x <= n), 1]` | `[[], 1]` for good | the filter stays, as it does outside a list | CE-5331 |
 | `Y / Y`, `0 / Y` and `simplify(Y - Y)`, with `Y: any` | `1`, `0`, `0` | unevaluated | CE-4707 |
 
@@ -567,7 +566,8 @@ evaluation, what matters is whether the operator **binds** a variable:
   name. The variable that `D`, `Integrate`, `Limit`, `Series` or `Solve` names is that
   name: with `G := x²`, `D(G, x)` is `2x`. The rule is in
   [Operators that expect a function](docs/SCOPING-MODEL.md#operators-that-expect-a-function),
-  with what the engine does not follow yet.
+  with what the engine does not follow yet. An expression with no named variable is a
+  function: `D(x²)` is `x ↦ 2x`.
 - **Non-binder operators** such as `Together`, `Expand`, `Factor` and
   `Simplify` introduce no bindings. Free names in operands they evaluate
   read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.
