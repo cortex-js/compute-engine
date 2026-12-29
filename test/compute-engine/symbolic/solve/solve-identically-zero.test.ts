@@ -90,7 +90,7 @@ describe('SOLVE: equations that are not zero for every x keep their result', () 
     ['\\frac{a+x}{x}=0', zero, []],
     ['\\sqrt{x}=2', zero, ['4']],
     ['x^2+1=0', zero, ['-i', 'i']],
-    ['ax^3+x^2-1=0', zero, null],
+    ['ax^3+x^2-1=0', zero, ['-1', '1']],
     ['(a+b+1)x=2', zero, ['2']],
     ['\\sin^2 x+\\cos^2 x-1=0', zero, null],
     ['x=x+1', zero, []],
@@ -187,4 +187,16 @@ describe('SOLVE: a small nonzero residual is not zero', () => {
     }
     expect(failures).toEqual([]);
   }, 200_000);
+});
+
+describe('SOLVE: a leading coefficient whose value is 0', () => {
+  test.each<[string, string[]]>([
+    ['ax^2+x-2=0', ['2']],
+    ['ax^3+x^2-4=0', ['-2', '2']],
+    ['ax^2+x-2=x', []],
+    ['ax^2+bx+x-3=0', ['3']],
+    ['ax+1=0', []],
+  ])('%s', (latex, expected) => {
+    expect(solve(latex, zero)).toEqual(expected);
+  });
 });

@@ -30,6 +30,7 @@ import {
 } from './arbitrary-constants.js';
 import {
   polynomialDegree,
+  reducedPolynomialDegree,
   getPolynomialCoefficients,
   fromCoefficients,
   polynomialDivide,
@@ -5617,6 +5618,17 @@ function isZeroForEveryValue(expr: Expression, x: string): boolean {
   }
 }
 
+/** `expr` with 0 for each symbol other than `x` whose assigned value is 0. */
+function withAssignedZeros(expr: Expression, x: string): Expression {
+  const values: Record<string, Expression> = {};
+  for (const name of expr.symbols) {
+    if (name === x) continue;
+    const value = expr.engine.symbol(name).valueDefinition?.storedValue;
+    if (value?.isSame(0)) values[name] = value;
+  }
+  return Object.keys(values).length === 0 ? expr : expr.subs(values).canonical;
+}
+
 /** The roots of `expr` for `x`: see `findUnivariateRoots()`. */
 function univariateRoots(
   expr: Expression,
@@ -5689,6 +5701,23 @@ function univariateRoots(
       if (stats) stats.undecided = true;
       return [];
     }
+  }
+
+  // A value of 0 assigned to a leading coefficient lowers the degree, and the
+  // formula with the name of the coefficient divides by it: `a x^2 + x - 2 = 0`
+  // with `a := 0` is `x - 2 = 0`. Solve the equation with these zeros put in.
+  // Other equations keep the names (and `(x-1)^2/a = 0` its root).
+  const zeroed = withAssignedZeros(expr, x);
+  if (zeroed !== expr) {
+    const degree = (e: Expression) =>
+      reducedPolynomialDegree(
+        isFunction(e, 'Equal') ? e.op1.sub(e.op2) : e,
+        x
+      );
+    const before = degree(expr);
+    const after = degree(zeroed);
+    if (before !== undefined && after !== undefined && after > 0 && after < before)
+      return univariateRoots(zeroed, x, depth, trace, stats);
   }
 
   // An integer-valued float exponent is a degree: `x^{2.0} + 3x + 2 = 0` is
