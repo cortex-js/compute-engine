@@ -99,10 +99,10 @@ hypotenuse(3, 4)
 ```
 
 Function literals use `=>`. They are especially useful for a small
-transformation passed to a collection operator:
+transformation in a pipeline. Here `|>` passes each integer to the function.
 
 ```epsil
-map(n => n^2, 1..5)
+1..5 |> n => n^2
 // ➔ [1, 4, 9, 16, 25]
 ```
 
@@ -162,18 +162,17 @@ and `setFrom([…])` a set.
 // ➔ [4, 16, 36, 64, 100]
 ```
 
-For work whose purpose is changing a binding — an accumulator, for example —
-use a loop:
+A comprehension can be lazy. Change the upper bound to infinity (`oo`)
+and ask for just the first three even squares. `take` limits the sequence
+before `listFrom` collects it.
 
 ```epsil
-let total = 0
-for n in 1..100 { total = total + n }
-total
-// ➔ 5050
+[n^2 for n in 1..oo if n % 2 == 0] |> take(_, 3) |> listFrom
+// ➔ [4, 16, 36]
 ```
 
-Use `map`, `filter`, and `reduce` for value-producing iteration; use `for` and
-`while` when performing a sequence of updates is the clearest model.
+Use `for` or `while` for effects such as printing each item, or when a
+step depends on the state left by the previous one.
 
 ## Types document important boundaries
 

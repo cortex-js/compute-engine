@@ -445,7 +445,7 @@ function is expected:
 protocol Negatable { function negated(self: Self) -> Self }
 type number is Negatable { function negated(self) -> number { -self } }
 
-map(Negatable.negated, [1, 2, 3])
+[1, 2, 3] |> map(Negatable.negated)
 // ➔ [-1, -2, -3]
 ```
 

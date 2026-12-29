@@ -32,10 +32,11 @@ names are units. In `36 km / h` the divisor is a variable. Use one factor
 after the slash, with an integer power if needed, or a group of units in
 parentheses. Write `9.81 m/s^2` or `9.81 m/s²` for acceleration, and
 `8.314 J/(mol*K)` for a molar heat capacity. In `2 m^2` the power applies to the unit.
-To square the quantity, write `(2 m)^2`.
+To square the quantity, write `(2 m)^2`. To convert a quantity, pipe it
+into the target unit.
 
 ```epsil
-unitConvert(36 km/h, "m/s")
+36 km/h |> m/s
 // ➔ 10 m/s
 ```
 
@@ -93,17 +94,17 @@ Use `inch` or `inches` after a number. The word `in` in `2 in [1, 2]`
 still tests membership. You can also use an alias as a target unit.
 
 ```epsil
-unitConvert(2 feet, inches)
+2 feet |> inches
 // ➔ 24 in
 ```
 
 ```epsil
-unitConvert(60 mph, "km/h")
+60 mph |> km/h
 // ➔ 96.56064 km/h
 ```
 
 ```epsil
-unitConvert(1 rpm, "deg/s")
+1 rpm |> deg/s
 // ➔ 6 deg/s
 ```
 
@@ -147,7 +148,7 @@ A quantity whose magnitude is a fraction is written with `quantity()`,
 because `205/9 degC` is 205 divided by `9 degC`.
 
 ```epsil
-unitConvert(10 deltaC, deltaF)
+10 deltaC |> deltaF
 // ➔ 18 deltaF
 ```
 
@@ -228,12 +229,12 @@ means a million bytes. Decimal multiples start at `k` (1000) and
 binary multiples start at `Ki` (1024). Use `MiB` for 1024² bytes.
 
 ```epsil
-unitConvert(1 MiB, MB)
+1 MiB |> MB
 // ➔ 1.048576 MB
 ```
 
 ```epsil
-unitConvert(100 Mbit/s, "MB/s")
+100 Mbit/s |> MB/s
 // ➔ 12.5 MB/s
 ```
 
@@ -256,7 +257,7 @@ Radians (`rad`) and daltons (`Da`) accept SI prefixes. Case matters.
 For example, `mrad` means milliradians and `Mrad` means megaradians.
 
 ```epsil
-unitConvert(1000 mrad, rad)
+1000 mrad |> rad
 // ➔ 1 rad
 ```
 
@@ -271,7 +272,7 @@ sin(quantity(500 * pi, mrad))
 Use `kDa` for kilodaltons, a unit of mass.
 
 ```epsil
-unitConvert(1 kDa, Da)
+1 kDa |> Da
 // ➔ 1000 Da
 ```
 
@@ -282,12 +283,12 @@ The names `gal` and `gallon` mean the US liquid gallon. Use `galImp`
 for the imperial gallon.
 
 ```epsil
-unitConvert(128 flOzUS, gal)
+128 flOzUS |> gal
 // ➔ 1 gal
 ```
 
 ```epsil
-unitConvert(1 galImp, L)
+1 galImp |> L
 // ➔ 4.54609 L
 ```
 
@@ -296,13 +297,16 @@ unitConvert(1 galImp, L)
 Use `lbf` (pound-force) and `kgf` (kilogram-force) for the weight of one
 pound or one kilogram under standard gravity. Use `lb` and `kg` for mass.
 
+Quote `"N"` for newtons. A bare `N` after a pipe calls the function
+that gives a numerical approximation.
+
 ```epsil
-unitConvert(1 lbf, N)
+1 lbf |> "N"
 // ➔ 4.4482216152605 N
 ```
 
 ```epsil
-unitConvert(1 kgf, N)
+1 kgf |> "N"
 // ➔ 9.80665 N
 ```
 
@@ -310,7 +314,7 @@ For pounds-force per square inch, use `inch` in a literal because `in`
 tests membership.
 
 ```epsil
-unitConvert(1 lbf/inch^2, psi)
+1 lbf/inch^2 |> psi
 // ➔ 1 psi
 ```
 
@@ -321,12 +325,12 @@ charge. Both take SI prefixes, and case matters. A milliwatt-hour is
 `mWh`, while a megawatt-hour is `MWh`.
 
 ```epsil
-unitConvert(1 MWh, "kWh")
+1 MWh |> kWh
 // ➔ 1000 kWh
 ```
 
 ```epsil
-unitConvert(2500 mAh, Ah)
+2500 mAh |> Ah
 // ➔ 2.5 Ah
 ```
 
@@ -334,7 +338,7 @@ To compute energy from charge at a constant voltage, multiply by the
 voltage before converting to watt-hours.
 
 ```epsil
-unitConvert(2500 mAh * 4 V, Wh)
+2500 mAh * 4 V |> Wh
 // ➔ 10 Wh
 ```
 

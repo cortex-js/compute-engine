@@ -32,12 +32,11 @@ For text and structured data, try [counting words](#strings),
 A few idioms these programs rely on (the [Style Guide](/epsil/style/)
 collects them all, with the reasons):
 
-- Loops (`for`, `while`) are evaluated **for effect** — accumulate into a
-  variable (a number, or a list built up with `join`/`append`), or use
-  `map`/`filter`/`reduce` for value-producing iteration.
-- `1..n` is the **inclusive** range from 1 to n, and `x |> f` pipes a value
-  into a function — when the function takes several arguments, `_` marks the
-  piped value's slot (`xs |> map(f, _)`).
+- Use a comprehension such as `[k^2 for k in 1..5]` to produce values.
+  Use a loop for effects or when each step updates the state for the next.
+- `1..n` includes both endpoints. In `1..n |> _^2 |> sum`, `_` stands for
+  each element. In a call such as `xs |> take(_, 3)`, it marks the argument
+  that receives the whole collection.
 - `a if c else b` is the conditional expression — the same `If` as
   `if c { a } else { b }`, without the braces.
 - Collection **literals** evaluate their elements; lazy **operators**
@@ -52,15 +51,11 @@ collects them all, with the reasons):
 
 ## Iteration and Accumulation
 
-**Sum of the multiples of 3 or 5 below 100.** A `for` loop over a range,
-accumulating into a variable:
+**Sum of the multiples of 3 or 5 below 100.** The comprehension tests
+each number once, so a multiple of both, like 15, contributes only once.
 
 ```epsil
-let total = 0
-for k in 1..99 {
-  if k % 3 == 0 or k % 5 == 0 { total = total + k }
-}
-total
+[k for k in 1..99 if k % 3 == 0 or k % 5 == 0] |> sum
 // ➔ 2318
 ```
 
@@ -104,17 +99,12 @@ a
 // ➔ 21
 ```
 
-**Collecting values in a loop.** A list grows by spreading the old one into
-a new literal; each literal snapshots the loop variable's current value. (A
-`join(xs, [k])` on every turn would nest a lazy recipe once per turn and
-slow to a crawl by a thousand elements — see the
-[Style Guide](/epsil/style/#building-a-list-one-element-at-a-time).)
+**Take the first three squares.** The comprehension can generate squares
+indefinitely. `take` limits the result before `listFrom` builds the list.
 
 ```epsil
-let xs = []
-for k in 1..3 { xs = [...xs, k] }
-xs
-// ➔ [1, 2, 3]
+[k^2 for k in 1..oo] |> take(_, 3) |> listFrom
+// ➔ [1, 4, 9]
 ```
 
 **Iterative Fibonacci.** The same pair-carrying step — `(a, b) := (b, a + b)`
@@ -142,27 +132,17 @@ isPrime(n: integer) = if n < 2 { False } else {
   }
   prime
 }
-let count = 0
-for k in 2..99 { if isPrime(k) { count = count + 1 } }
-count
+2..99 |> filter(isPrime) |> length
 // ➔ 25
 ```
 
 ## Control Flow and Predicates
 
-**Nested loops.** Each `while` owns its own block-scoped counter; the inner
-loop re-runs in full for every pass of the outer one. Here Σ i·j over
-1 ≤ i, j ≤ 3 is (1+2+3)² = 36:
+**All pairs.** The second index runs from 1 to 3 for each value of the
+first. Summing the nine products gives (1 + 2 + 3)².
 
 ```epsil
-let i = 1
-let total = 0
-while i <= 3 {
-  let j = 1
-  while j <= 3 { total = total + i * j; j = j + 1 }
-  i = i + 1
-}
-total
+[i * j for i in 1..3, j in 1..3] |> sum
 // ➔ 36
 ```
 
@@ -180,7 +160,7 @@ let y = 5
 to each pair, and `p[1]` and `p[2]` read its two components:
 
 ```epsil
-[(True, True), (True, False), (False, True), (False, False)] 
+[(True, True), (True, False), (False, True), (False, False)]
   |> map(p => p[1] and p[2])
 // ➔ [true, false, false, false]
 ```
@@ -192,7 +172,7 @@ ONE parameter taking a pair, rather than two parameters:
 
 ```epsil
 [(True, True), (True, False), (False, True), (False, False)]
-  |> map(((p, q)) => p and q, _)
+  |> map(((p, q)) => p and q)
 // ➔ [true, false, false, false]
 ```
 
@@ -228,7 +208,8 @@ pair carried in a two-element list literal, stays exact all the way to F(200)
 — far past the 2⁵³ limit of floating point:
 
 ```epsil
-fold((p, _) => [p[2], p[1] + p[2]], [0, 1], 1..200)[1]
+let pair = 1..200 |> fold((p, _) => [p[2], p[1] + p[2]], [0, 1])
+pair[1]
 // ➔ 280571172992510140037611932413038677189525
 ```
 
@@ -254,7 +235,7 @@ fact(10)
 fib(0) = 0
 fib(1) = 1
 fib(n: integer) = fib(n - 1) + fib(n - 2)
-map(fib, 1..10)
+1..10 |> map(fib)
 // ➔ [1, 1, 2, 3, 5, 8, 13, 21, 34, 55]
 ```
 
@@ -347,39 +328,35 @@ let b = makeCounter()
 
 ## Numeric Methods
 
-**Newton's method for √2.** The iteration runs exactly (each `x` is a
-rational number); `N(…)` converts the final result to a float:
+**Newton's method for √2.** Start at 1 and use `fold` to feed each
+estimate into the next step. All six steps use exact fractions. Only
+the final `N` converts the result to a decimal.
 
 ```epsil
-let x = 1
-for k in 1..6 { x = (x + 2/x) / 2 }
-N(x)
+1..6 |> fold((x, k) => (x + 2/x) / 2, 1) |> N
 // ➔ 1.4142135623730950488
 ```
 
-**Trapezoidal integration** of x² over [0, 1]:
+**Trapezoidal integration** of x² over [0, 1]. Each interior sample
+gets full weight and the two endpoints get half weight each.
 
 ```epsil
 g(x) = x^2
 let n = 100
 let h = 1/n
-let area = (g(0) + g(1)) / 2
-for k in 1..n - 1 { area = area + g(k * h) }
-N(area * h)
+let interior = [g(k * h) for k in 1..(n - 1)] |> sum
+let endpoints = (g(0) + g(1)) / 2
+(interior + endpoints) * h |> N
 // ➔ 0.33335
 ```
 
-**Monte Carlo estimate of π.** `random()` returns a uniform value in [0, 1):
+**Monte Carlo estimate of π.** Draw 500 points in the unit square.
+The fraction inside the quarter circle estimates π/4.
 
 ```epsil
-let inside = 0
 let total = 500
-for k in 1..total {
-  let px = random()
-  let py = random()
-  if px^2 + py^2 < 1 { inside = inside + 1 }
-}
-N(4 * inside / total)
+let inside = [1 for k in 1..total if random()^2 + random()^2 < 1] |> sum
+4 * inside / total |> N
 // ➔ ≈ 3.14 (varies by run)
 ```
 
@@ -432,13 +409,11 @@ series(sin(x), x, 0)
 
 ## Units and Measurements
 
-Units and measured quantities enter through `$…$` LaTeX islands and carry
-through the computation.
-
-**Unit conversion.** Convert a posted 30 km/h speed limit to SI m/s:
+**Unit conversion.** Pipe a speed into the target unit, then into `N`
+for a decimal approximation.
 
 ```epsil
-N(UnitConvert($30\,\mathrm{km/h}$, $\mathrm{m/s}$))
+30 km/h |> m/s |> N
 // ➔ 8.33333333333333333333 m/s
 ```
 
@@ -472,11 +447,10 @@ $e^{i\pi/3}$
 // ➔ 1/2 + sqrt(3)/2 * i
 ```
 
-**A product of complex numbers** taken over a mapped `Range` keeps its
-imaginary part: (1+i)(2+i)(3+i) = 10i:
+**A product of complex numbers.** Multiply (1+i)(2+i)(3+i).
 
 ```epsil
-product(map(k => k + i, Range(1, 3)))
+[k + i for k in 1..3] |> product
 // ➔ 10i
 ```
 
@@ -486,13 +460,11 @@ These examples show what sets Epsil apart from a conventional language: the
 values flowing through a program are mathematical expressions, so arithmetic
 is exact and results can be symbolic.
 
-**Exact rationals.** The 20th harmonic number, accumulated in a loop, stays
-an exact rational — no floating-point drift:
+**Exact rationals.** Sum the first 20 reciprocals to get the 20th
+harmonic number as an exact fraction.
 
 ```epsil
-let h = 0
-for k in 1..20 { h = h + 1/k }
-h
+[1 / k for k in 1..20] |> sum
 // ➔ 55835135/15519504
 ```
 
@@ -534,11 +506,10 @@ expression. Here, forty steps of the continued fraction 1 + 1/x against the
 closed form of the golden ratio:
 
 ```epsil
-let x = 2
-for k in 1..40 { x = 1 + 1/x }
+let x = 1..40 |> fold((x, k) => 1 + 1/x, 2)
 let phi = $\frac{1 + \sqrt{5}}{2}$
-N(Abs(x - phi))
-// ➔ ≈ 6.24e-18
+x - phi |> abs |> N
+// ➔ ≈ 6.23e-18
 ```
 
 **Trailing zeros of 100!, two ways.** Legendre's formula counts the factors of
@@ -577,7 +548,7 @@ sum(exp(2*pi*i*k/5), k in 0..4)
 an exact rational — the 10th harmonic number:
 
 ```epsil
-fold((a, k) => a + 1/k, 0, 1..10)
+1..10 |> fold((a, k) => a + 1/k, 0)
 // ➔ 7381/2520
 ```
 
@@ -644,7 +615,7 @@ characters (grapheme clusters); `tally` counts them:
 
 ```epsil
 let freq = "mississippi" |> characters |> tally
-let d = dictionaryFrom(zip(freq[1], freq[2]))
+let d = zip(freq[1], freq[2]) |> dictionaryFrom
 (d["m"], d["i"], d["s"], d["p"])
 // ➔ (1, 4, 4, 2)
 ```
@@ -673,9 +644,10 @@ characters agree; a word is a palindrome when its characters equal their
 reverse:
 
 ```epsil
-let anagram = sort(characters("listen")) == sort(characters("silent"))
-let s = "racecar"
-let palindrome = characters(s) == reverse(characters(s))
+signature(word) = word |> characters |> sort
+let anagram = signature("listen") == signature("silent")
+let letters = characters("racecar")
+let palindrome = letters == reverse(letters)
 (anagram, palindrome)
 // ➔ (true, true)
 ```
@@ -693,19 +665,19 @@ let t = transpose(m)
 // ➔ (5, 1, 1)
 ```
 
-**Descriptive statistics**, exact:
+**Descriptive statistics.** Each function in the tuple receives the same list.
 
 ```epsil
 let xs = [4, 8, 15, 16, 23, 42]
-(mean(xs), median(xs), max(xs), variance(xs))
+xs |> (mean, median, max, variance)
 // ➔ (18, 31/2, 42, 182)
 ```
 
-**Filter and reduce** with function literals, chained into a pipeline —
-`_` is the piped value:
+**Select and sum.** The brackets keep the even numbers. The pipe passes
+them to `sum`.
 
 ```epsil
-1..10 |> filter(n => n % 2 == 0) |> reduce((acc, n) => acc + n)
+(1..10)[_ % 2 == 0] |> sum
 // ➔ 30
 ```
 
@@ -744,11 +716,11 @@ list: a function that returns a boolean filters, and any other function maps.
 The sum of the squares of the primes below 100:
 
 ```epsil
-1..100 |> isPrime |> x => x^2 |> sum
+1..100 |> isPrime |> _^2 |> sum
 // ➔ 65796
 
-// The same as:
-sum(map(x => x^2, filter(1..100, isPrime)))
+// Equivalently, with a comprehension
+[p^2 for p in 1..100 if isPrime(p)] |> sum
 ```
 
 A function that takes the list as one value (`sum`, `length`, a parameter
@@ -771,7 +743,7 @@ dot(...p, ...q)
 explicit initial value:
 
 ```epsil
-fold((acc, n) => acc + n^2, 0, 1..5)
+1..5 |> fold((acc, n) => acc + n^2, 0)
 // ➔ 55
 ```
 
@@ -829,19 +801,15 @@ product:
 
 A dictionary maps keys to values; index it with `d[key]`.
 
-**A lookup table.** Decode the Roman numeral MCMXCIV, using a dictionary as a
-symbol-value table and the subtractive rule:
+**A lookup table.** Pipe the letters of MCMXCIV into a dictionary to
+look up their values. Subtract a digit when the next digit is larger.
 
 ```epsil
 let value = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
-let s = ["M","C","M","X","C","I","V"]
-let n = length(s)
-let total = 0
-for i in 1..n {
-  let cur = value[s[i]]
-  total = total - cur if i < n and cur < value[s[i + 1]] else total + cur
-}
-total
+let digits = "MCMXCIV" |> characters |> value
+let n = length(digits)
+[-digits[k] if k < n and digits[k] < digits[k + 1] else digits[k]
+  for k in 1..n] |> sum
 // ➔ 1994
 ```
 
@@ -853,7 +821,7 @@ dictionary:
 ```epsil
 let words = ["red","blue","red","green","blue","red","blue"]
 let t = tally(words)
-let freq = dictionaryFrom(zip(t[1], t[2]))
+let freq = zip(t[1], t[2]) |> dictionaryFrom
 (freq["red"], freq["blue"], freq["green"])
 // ➔ (3, 3, 1)
 ```
@@ -862,18 +830,15 @@ let freq = dictionaryFrom(zip(t[1], t[2]))
 
 ```epsil
 let scores = {"alice": 90, "bob": 85, "carol": 95}
-(keys(scores), max(values(scores)))
+(keys(scores), scores |> values |> max)
 // ➔ (["alice", "bob", "carol"], 95)
 ```
 
-**A lookup in arithmetic.** A value read with `d[key]` is an ordinary number,
-usable directly in an expression — here summing the values over the keys:
+**Sum the values.** `values` collects the numbers without their keys.
 
 ```epsil
 let d = {"a": 1, "b": 2, "c": 3}
-let s = 0
-for k in keys(d) { s = s + d[k] }
-s
+d |> values |> sum
 // ➔ 6
 ```
 
@@ -1003,7 +968,7 @@ function scanString(cs: list<character>, i: integer) -> tuple<string, integer> {
       j = j + 1
     }
   }
-  (stringJoin(listFrom(out)), j + 1)
+  (out |> listFrom |> stringJoin, j + 1)
 }
 
 // String: cs[i] is the opening quote
@@ -1051,7 +1016,7 @@ function parseObject(cs: list<character>, i: integer) -> tuple<json, integer> {
     }
     j = j + 1
   }
-  (dictionaryFrom(zip(listFrom(keys), listFrom(vals))), j)
+  (zip(listFrom(keys), listFrom(vals)) |> dictionaryFrom, j)
 }
 
 // Any JSON value, dispatched on its first character
