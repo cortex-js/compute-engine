@@ -5122,12 +5122,16 @@ function realFunction(
   rootFree: (lo: number, hi: number) => boolean;
 } {
   const rootFree = cellHasNoRootProof(ce, body, unknown);
-  const run = implicitCompileNumeric(ce, body, 'periodic-roots');
+  const run = implicitCompileNumeric(
+    ce,
+    ofRealVariable(body, unknown),
+    'periodic-roots'
+  ) as ((x: number) => number) | undefined;
   if (run !== undefined) {
     return {
       f: (x) => {
         try {
-          return run({ [unknown]: x });
+          return run(x);
         } catch {
           return NaN;
         }
@@ -5144,6 +5148,18 @@ function realFunction(
     compiled: false,
     rootFree,
   };
+}
+
+/** The function `x ↦ body` of a real `x`, to compile: the unknown of an equation can
+ * have no type, and the compiler refuses an input with no type. */
+function ofRealVariable(body: Expression, x: string): Expression {
+  const ce = body.engine;
+  return ce.function('Function', [
+    body,
+    ce._fn('Typed', [ce.symbol(x, { canonical: false }), ce.string('real')], {
+      canonical: false,
+    }),
+  ]);
 }
 
 /**
@@ -5380,16 +5396,19 @@ function intervalFunction(
   body: Expression,
   unknown: string
 ): ((lo: number, hi: number) => CellEnclosure | undefined) | undefined {
-  const compiled = implicitCompile(ce, body, 'interval-proof', {
-    to: 'interval-js',
-  });
+  const compiled = implicitCompile(
+    ce,
+    ofRealVariable(body, unknown),
+    'interval-proof',
+    { to: 'interval-js' }
+  );
   if (!compiled?.success || typeof compiled.run !== 'function')
     return undefined;
-  const run = compiled.run as (vars: Record<string, unknown>) => unknown;
+  const run = compiled.run as (x: unknown) => unknown;
   return (lo, hi) => {
     let r: unknown;
     try {
-      r = run({ [unknown]: { lo, hi } });
+      r = run({ lo, hi });
     } catch {
       return undefined;
     }

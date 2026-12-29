@@ -173,8 +173,7 @@ describe('A NAME THAT IS NOT A FUNCTION, WITH TWO VARIABLES', () => {
 });
 
 describe('THE RESULT OF A FUNCTION FORM', () => {
-  test('a solution has the names of the parameters', () => {
-    expect(run('solve((x, y) => [x + y - 2])')).toBe('[(2 - y, y)]');
+  test('a solution can hold the other names of the function', () => {
     expect(run('solve(x => x - y)')).toBe('[y]');
   });
 

@@ -146,6 +146,7 @@ export const RELATION_NOTATIONS: ReadonlySet<string> = new Set([
  * written in a program.
  */
 export const ENGINE_INTERNAL_NAMES: ReadonlySet<string> = new Set([
+  'AsFunction',
   'BuiltinFunction',
   'ContinuationPlaceholder',
   'ErrorCode',

@@ -3,6 +3,8 @@ import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
   denotesFunction,
   isFunctionForm,
+  parameterNames,
+  variableNotNamed,
   withFunctionForms,
 } from '../boxed-expression/function-form.js';
 import {
@@ -2835,6 +2837,9 @@ function numericalEvaluation(
       );
     const refused = notAFunction(operand);
     if (refused) return refused;
+    const names = parameterNames(operand);
+    if (names && names.length > 1)
+      return variableNotNamed(operator, engine, names);
     if (!isSymbol(operand) && !isFunction(operand, 'Function')) {
       // An ordinary argument: a call that gives a function.
       const f = operand.evaluate();

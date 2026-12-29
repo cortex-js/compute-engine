@@ -193,12 +193,15 @@ export function headingSlug(heading: string): string {
 export type Row = { entry: DocEntry; examples: string[] };
 export type Section = { name: string; title: string; rows: Row[] };
 
+/** Operators that only the engine writes, in the canonical form of a call. */
+const UNDOCUMENTED_NAMES: ReadonlySet<string> = new Set(['AsFunction']);
+
 /**
  * Every documented definition of the standard library, grouped by library in
  * the engine's loading order, each library's rows in codepoint order of the
  * MathJSON name (a locale collation may differ between machines, and a
  * regenerated page must not reorder rows without a change of content). An
- * internal name (`__unit__`) is not part of the documented surface.
+ * internal name (`__unit__`, `UNDOCUMENTED_NAMES`) is not part of the documented surface.
  */
 export function librarySections(engine: ComputeEngine): Section[] {
   const sections: Section[] = [];
@@ -212,7 +215,7 @@ export function librarySections(engine: ComputeEngine): Section[] {
     const rows: Row[] = [];
     for (const block of blocks) {
       for (const [name, def] of Object.entries(block)) {
-        if (name.startsWith('_')) continue;
+        if (name.startsWith('_') || UNDOCUMENTED_NAMES.has(name)) continue;
         const entry = describeName(engine, name);
         if (entry === undefined) continue;
         const raw = (def as { examples?: string | string[] }).examples;
