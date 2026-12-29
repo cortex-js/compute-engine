@@ -130,7 +130,7 @@ describe('CE-617 a derivative in an integrand leaves the differential to the int
     ce2.assign('E', ce2.box(['List', 1, 2]));
     expect(
       ce2.parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot E\\,dx').evaluate().toString()
-    ).toBe('E');
+    ).toBe('[1,2]');
     expect(
       ce2.parse('\\int_0^1 \\frac{d}{dx}x^3 \\cdot [1,2]\\,dx').evaluate().toString()
     ).toBe('[1,2]');

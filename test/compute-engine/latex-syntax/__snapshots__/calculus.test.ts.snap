@@ -3,15 +3,15 @@
 exports[` 1`] = `
 \\lim_{x\\to\\infty}f(x)
 lim_(x -> +oo) {f(x)}
-["Limit", ["Function", ["f", "x"], "x"], "PositiveInfinity"]
+["Limit", ["f", "x"], "x", "PositiveInfinity"]
 `;
 
-exports[` 2`] = `["Limit", ["Function", ["Divide", ["Sin", "x"], "x"], "x"], 0]`;
+exports[` 2`] = `["Limit", ["Divide", ["Sin", "x"], "x"], "x", 0]`;
 
 exports[` 3`] = `
 \\lim_{x\\to\\infty}f(x)
 lim_(x -> +oo) {f(x)}
-["Limit", ["Function", ["f", "x"], "x"], "PositiveInfinity"]
+["Limit", ["f", "x"], "x", "PositiveInfinity"]
 `;
 
 exports[`DEFINITE INTEGRAL Lower and upper bounds 1`] = `
@@ -27,9 +27,9 @@ int_(0)^(1)(sin(x) dx)
 `;
 
 exports[`DEFINITE INTEGRAL Lower and upper bounds with no index 1`] = `
-\\int_{0}^{1}\\!\\sin(x)\\, \\differentialD x
-int_(0)^(1)(sin(x) dx)
-["Integrate", ["Function", ["Sin", "x"], "x"], ["Limits", "x", 0, 1]]
+\\operatorname{Integrate}(x\\mapsto\\sin(x), 0, 1)
+Integrate((x) => sin(x), 0, 1)
+["Integrate", ["Function", ["Sin", "x"], "x"], 0, 1]
 `;
 
 exports[`DEFINITE INTEGRAL Lower bound only (malformed) 1`] = `
@@ -370,15 +370,11 @@ int(sin(x) dx) + 1 == 2
 `;
 
 exports[`INDEFINITE INTEGRAL No index 1`] = `
-\\int\\!\\sin(x)+1\\, \\differentialD x=2
-int(sin(x) + 1 dx) == 2
+\\operatorname{Integrate}(x\\mapsto\\sin(x)+1)=2
+Integrate((x) => sin(x) + 1) == 2
 [
   "Equal",
-  [
-    "Integrate",
-    ["Function", ["Add", ["Sin", "x"], 1], "x"],
-    ["Limits", "x", "Nothing", "Nothing"]
-  ],
+  ["Integrate", ["Function", ["Add", ["Sin", "x"], 1], "x"]],
   2
 ]
 `;

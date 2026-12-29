@@ -34,6 +34,10 @@ describe('quotation construction', () => {
       ['Series', 'x', request],
       ['Series', 'x', 'x', draw],
       ['Series', 'x', 'x', 0, draw],
+      // The formula is evaluated, so its effects are those of the operator.
+      ['D', ['Multiply', draw, 'x'], 'x'],
+      ['Integrate', ['Multiply', draw, 'x'], ['Limits', 'x', 0, 1]],
+      ['Limit', ['Multiply', draw, 'x'], 'x', 0],
     ]) {
       expect(ce.box(body, { form: 'raw' }).effects).toEqual(['random']);
       expect(ce.box(body).effects).toEqual(['random']);
@@ -52,7 +56,7 @@ describe('quotation construction', () => {
       const limit = (...ops: unknown[]) =>
         ce.box(['Limit', ...ops] as never, { form });
       expect(limit(literal, 'x', 'z').freeVariables).toEqual(['a', 'z']);
-      expect(limit(caller, 'x', 'z').references).toEqual(['a', 'x', 'z']);
+      expect(limit(caller, 'x', 'z').references).toEqual(['a', 'z']);
       const pending = ['Multiply', 'x', ['Evaluate', 'y']];
       expect(limit(pending, 'x', 0).freeVariables).toEqual(['y']);
       expect(limit(literal, ['To', 'x', 'x']).freeVariables).toEqual(['a', 'x']);
@@ -77,15 +81,15 @@ describe('quotation construction', () => {
     }
   });
 
-  test('formula escapes read the caller even when a limit binds that name', () => {
+  test('an `Evaluate` in the formula reads the variable', () => {
     const ce = new ComputeEngine();
     const limit = ['Limits', 'x', 0, 'z'];
     const formula = ['Multiply', 'a', 'x', ['Evaluate', 'x']];
     const body = ['Integrate', formula, limit];
     for (const form of ['canonical', 'raw'] as const) {
       const e = ce.box(body, { form });
-      expect(e.freeVariables).toEqual(['a', 'x', 'z']);
-      expect(e.references).toEqual(['a', 'x', 'z']);
+      expect(e.freeVariables).toEqual(['a', 'z']);
+      expect(e.references).toEqual(['a', 'z']);
       const literal = ce.box(['Integrate', ['Multiply', 'a', 'x'], limit], { form });
       expect(literal.freeVariables).toEqual(['a', 'z']);
     }
@@ -108,7 +112,7 @@ describe('quotation construction', () => {
         form: 'raw',
       });
     expect(integral(['Multiply', 'a', 'x']).freeVariables).toEqual(['a']);
-    expect(integral(['Evaluate', 'x']).references).toEqual(['x']);
+    expect(integral(['Evaluate', 'x']).references).toEqual([]);
     const inner = ['Integrate', 'y', ['Limits', 'y', 0, 1]];
     const nested = ['Apply', ['Module', 'Integrate'], inner, ['Limits', 'x', 0, 1]];
     const implicit = ['Apply', ['Module', 'Integrate'], ['Multiply', 'a', 'x'], ['Limits', 0, 1]];
@@ -118,7 +122,7 @@ describe('quotation construction', () => {
     }
   });
 
-  test('only explicit formula reads and value operands demand async work', () => {
+  test('the formula and the value operands demand async work', () => {
     const ce = new ComputeEngine();
     ce.declare('Slow', {
       signature: '() -> number',
@@ -128,7 +132,7 @@ describe('quotation construction', () => {
     for (const head of ['D', 'Integrate', 'Limit', 'Series']) {
       const args = head === 'Integrate' ? [['Limits', 'x', 0, 1]]
         : head === 'Limit' ? ['x', 0] : ['x'];
-      expect(hasAsyncOnlyApplication(ce.box([head, slow, ...args]))).toBe(false);
+      expect(hasAsyncOnlyApplication(ce.box([head, slow, ...args]))).toBe(true);
       const read = ce.box([head, ['Evaluate', slow], ...args]);
       expect(hasAsyncOnlyApplication(read)).toBe(true);
     }

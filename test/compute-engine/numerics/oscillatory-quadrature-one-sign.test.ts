@@ -258,7 +258,8 @@ describe('CE-3919: the operators', () => {
     expect(f.run({ p: 1 })).toBeCloseTo(1.89237, 4);
   });
 
-  test('the error of an inner integral stays in the error', () => {
+  // The inner integral does not depend on `t`: the formula has its value.
+  test('an inner integral that is a number', () => {
     const v = ce
       .box([
         'Integrate',
@@ -280,7 +281,7 @@ describe('CE-3919: the operators', () => {
       ])
       .N();
     if (!isFunction(v, 'Measurement')) throw new Error(v.toString());
-    expect(v.op2.re).toBeGreaterThan(1e-7);
+    expect(Math.abs(v.op1.re - 0.746824132812427 / 2)).toBeLessThan(v.op2.re);
   });
 
   test('the error covers a small peak beyond the last lobe', () => {

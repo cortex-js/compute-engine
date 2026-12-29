@@ -250,7 +250,7 @@ describe('hold: Latex reads a held argument as written (CE-3872)', () => {
   test('with a `bind` parameter', () => {
     expect(
       latex('hold f(e, bind v) = [Latex(e), Latex(D(e, v))]; f(a * x^2, x)')
-    ).toEqual(['ax^2', '2ax']);
+    ).toEqual(['ax^2', '6x']);
     // The index of a comprehension of the body is not the argument.
     expect(
       latex('hold f(e, bind i) = [Latex(i) for i in 1..2]; f(1, a)')
@@ -1700,10 +1700,8 @@ function g(x) { h(x^2, x) }`);
     ).toBe(src);
   });
 
-  // The Gaussian curvature of a torus (CE-3938). `torus[2][2]` in the formula
-  // of `D` keeps the name `torus`, so its derivative is 0, as `D(2p, x)` is
-  // with `p = x^2` (`src/epsil/docs/evaluation.md`). `evaluate` inserts the
-  // element.
+  // The Gaussian curvature of a torus (CE-3938). The formula of `D` is about the
+  // name `u`, also in the element `torus[2][2]`.
   const curvature = (E: string, G: string) => `assume(rho > 0)
 assume(c > rho)
 assume(-pi < u <= pi)
@@ -1726,7 +1724,7 @@ let K1 = orthogonalCurvature(torus[1][1], torus[2][2], u, v)
     };
     const { diagnostics } = run(`${curvature('E', 'G')}print(K1)`);
     expect(diagnostics).toEqual([]);
-    expect(lines).toEqual(['0']);
+    expect(lines).toEqual(['cos(u) / (rho * (c + rho * cos(u)))']);
   });
 
   test('`evaluate` of the held arguments gives the curvature', () => {
@@ -2428,21 +2426,18 @@ describe('hold: a caller local in a nested held call', () => {
         'hold id(e) = e; function f(y) { id(id([y * 2 for y in [1, 2]])) }; f(10)'
       )
     ).toEqual(['List', 2, 4]);
-    // The variable of `D` and of an indefinite integral is the variable of
-    // the result.
+    // The result of `D` and of an indefinite integral is taken at the value of
+    // the variable in the caller.
     expect(
       value('hold id(e) = e; function f(x) { id(id(D(x^3, x))) }; f(5)')
-    ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    ).toBe(75);
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x, x))) }; f(5)')
-    ).toEqual(['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]]);
-    // Without a written variable, insert the argument before inference.
+    ).toEqual(['Rational', 25, 2]);
+    // Without a written variable, the names of the formula are parameters.
     expect(
       value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
-    ).toEqual(value('D(125)'));
-    // The parameters of an integral with no limit are those of its canonical
-    // form in the caller, where the caller local `x` has a value and is not
-    // a parameter, as in `id(Integrate(x^2))` (CE-2479, CE-2497).
+    ).toEqual(['Function', ['Block', ['Multiply', 3, ['Power', 'x', 2]]], 'x']);
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x^2))) }; f(5)')
     ).toEqual(
@@ -2574,7 +2569,7 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual(['Add', 1, ['g', 2]]);
     expect(
       value(
-        'hold id(e) = e; function f(q) { id(id(Integrate(evaluate(g(q, x))))) }; f(2)'
+        'hold id(e) = e; function f(q) { id(id(Integrate(g(q, x), x))) }; f(2)'
       )
     ).toEqual([
       'Integrate',
@@ -2616,9 +2611,9 @@ describe('hold: a caller local in a nested held call', () => {
     ).toBe(18);
     expect(
       value(
-        'hold id(e) = e; function f(p) { id(id(do { function g(x) { D(p * x^2) }; g(3) })) }; f(2)'
+        'hold id(e) = e; function f(p) { id(id(do { function g(x) { D(p * x^2, x) }; g(3) })) }; f(2)'
       )
-    ).toEqual(value('D(18)'));
+    ).toBe(12);
     expect(
       value(
         'hold id(e) = e; function f(p) { id(id(do { g(x) = p * x; g(3) })) }; f(2)'
@@ -2689,236 +2684,50 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value('hold id(e) = e; function f(x) { id(id(Limit(x, x, x))) }; f(2)')
     ).toBe(2);
-    // The implicit variable is the first candidate in sorted order, `a`,
-    // as in the argument of a call that is not nested.
-    expect(
-      value('hold id(e) = e; function f(z) { id(id(Limit(a * z, 2))) }; f(3)')
-    ).toBe(6);
   });
 
-  test('a caller local in a calculus node that writes no variable', () => {
-    const { value } = fresh();
-    expect(
-      value('hold id(e) = e; function f(p) { id(id(D(p * x^3))) }; f(2)')
-    ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
-    expect(
-      value(
-        'hold id(e) = e; function f(p) { id(id(Series(p * Exp(x)))) }; f(2)'
-      )
-    ).toEqual(
-      value('hold id(e) = e; function f(p) { id(Series(p * Exp(x))) }; f(2)')
-    );
-    // The parameter supplies 2. The integrand is the constant 6.
-    expect(
-      value(
-        'hold id(e) = e; function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)'
-      )
-    ).toBe(12);
-    expect(
-      value(
-        'hold id(e) = e; function f(z) { id(id(Integrate(a * z, Limits(Nothing, 0, 2)))) }; f(3)'
-      )
-    ).toBe(6);
-    // The variable is chosen from the canonical formula, as outside a nested
-    // call: in `x/x · p · y^2` it is `y`, not `x`, and the derivative is not
-    // 0, the derivative in `x`.
-    expect(
-      value(
-        'hold id(e) = e; function f(p) { id(id(D(x/x * evaluate(p) * y^2))) }; f(2)'
-      )
-    ).toEqual(['Multiply', 4, 'y']);
-    // In a held block, a node that does not mention a local of the block is
-    // read. One that mentions it is not: the local `x` is the variable,
-    // where the constant `x` of the caller is not a candidate, and the node
-    // does not give 2, the derivative in `y`.
-    expect(
-      value(
-        'hold id(e) = e; function f(p) { id(id(do { let q = p; D(evaluate(q) * x^3) })) }; f(2)'
-      )
-    ).toEqual(['Multiply', 6, ['Power', 'x', 2]]);
-    expect(
-      value(
-        'hold id(e) = e; function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
-      )
-    ).not.toBe(2);
+  // The nested call gives the value of the single one.
+  test.each([
+    ['D(p * x^3, x)', '6x^2'],
+    ['D(x => p * x^3)', '(x) => 6x^2'],
+    ['D(evaluate(p) * y^2)', '(y) => 4y'],
+    ['D(p * y, y) + D(p * z, z)', '4'],
+    ['Limit(x => p * x, 1)', '2'],
+    ['Integrate(x => p * 3, 0, 2)', '12'],
+    ['Integrate(evaluate(p) * x^2)', '(x) => 2/3 * x^3'],
+    ['Integrate(Integrate(p * x * y, x), y)', '1/2 * x^2 * y^2'],
+    ['Sum(D(p * k * x^2, x), k, 1, 2)', '12x'],
+    ['do { let q = p; D(evaluate(q) * x^3) }', '(x) => 6x^2'],
+    ['do { let x = 3; 1 + D(p * x^2, x) }', '13'],
+    ['do { let x = 3; Integrate(x => evaluate(p) * x) }', '(x) => x^2'],
+    ['do { let g = (x) => D(p * x^2, x); g(3) }', '12'],
+    ['do { let G = Sin(t); D(p * G, t) }', '2cos(t)'],
+  ])('a caller local in a held calculus operator: %s', (body, expected) => {
+    for (const call of [`id(${body})`, `id(id(${body}))`])
+      expect(
+        String(
+          fresh().run(`hold id(e) = e; function f(p) { ${call} }; f(2)`).value
+        )
+      ).toBe(expected);
   });
 
-  // CE-2493: a calculus node that writes no variable and mentions a name
-  // that a node around it in the held operand binds or declares chooses its
-  // variable in its place in the operand, where that name is declared.
-  test('a calculus node that names a local of a held block', () => {
-    const { value } = fresh();
-    const H = 'hold id(e) = e; ';
-    for (const [params, body, arg] of [
-      ['p', 'do { let x = 3; D(p * x^2) }', '2'],
-      ['p', 'do { let x = 3; 1 + D(p * x^2) }', '2'],
-      ['p', 'do { let x = 3; Integrate(x => evaluate(p) * x) }', '2'],
-      ['p', 'do { let x = 3; Integrate(Integrate(p * x * y)) }', '2'],
-      ['p', 'do { let x = 3; Limit(p * x * y, 1) }', '2'],
-      ['p', 'Sum(D(p * k * x^2), k, 1, 2)', '2'],
-      ['p', 'do { let x = 3; id(D(p * x^2)) }', '2'],
-      ['', 'do { let x = 2; D(x * y) }', ''],
-      // A function literal in a local of the block.
-      ['p', 'do { let g = (x) => D(p * x^2); g(3) }', '2'],
-      ['p', 'do { let x = 3; let g = (y) => D(p * x^2 * y); g(1) }', '2'],
-    ]) {
-      const nested = value(
-        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
-      );
-      expect(nested).toEqual(
-        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
-      );
-    }
+  test('a caller local that is a function, in a held calculus operator', () => {
+    for (const body of [
+      'Integrate(p(x), x)',
+      'Integrate(Integrate(p(x), x), x)',
+    ])
+      expect(
+        fresh().value(
+          `hold id(e) = e; function f(p) { id(id(${body})) }; f((t) => t^2)`
+        )
+      ).toEqual(fresh().value(body.replace(/p\(x\)/, 'x^2')));
     expect(
-      value(H + 'function f(p) { id(id(do { let x = 3; D(p * x^2) })) }; f(2)')
-    ).toBe(12);
-    expect(
-      value(
-        H +
-          'function f(p) { id(id(do { let g = (x) => D(p * x^2); g(3) })) }; f(2)'
+      String(
+        fresh().run(
+          'hold id(e) = e; function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)'
+        ).value
       )
-    ).toEqual(value('D(18)'));
-    expect(
-      value(
-        H +
-          'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
-      )
-    ).toEqual(['Function', ['Block', ['Power', 'x', 2]], 'x']);
-    expect(
-      value(H + 'function f(p) { id(id(Sum(D(p * k * x^2), k, 1, 2))) }; f(2)')
-    ).toEqual(['Multiply', 12, 'x']);
-    // A caller constant `x` is not the variable: the local `x` of the block
-    // is.
-    expect(
-      value(
-        H +
-          'function f() { const x = 5; id(id(do { let x = 2; D(x * y) })) }; f()'
-      )
-    ).toEqual(
-      value(
-        H + 'function f() { const x = 5; id(do { let x = 2; D(x * y) }) }; f()'
-      )
-    );
-  });
-
-  // CE-2507: variable inference sees the formula after explicit reads.
-  // A nested held call must supply the same formula as a single call.
-  test('a calculus node whose candidates include a caller local', () => {
-    const { value } = fresh();
-    const H = 'hold id(e) = e; ';
-    for (const [params, body, arg] of [
-      ['p', 'D(evaluate(p) * y)', '2'],
-      ['p', 'D(evaluate(p) * t^2 + Length("ab"))', '2'],
-      ['p', 'do { let G = Sin(t); D(p * G) }', '2'],
-      ['p', 'D(x/x * evaluate(p) * y^2)', '2'],
-      ['p, q', 'D(p * q * y)', '2, 3'],
-      ['p', 'D(p(y))', '(t) => t^2'],
-      ['p', 'D(p * y, y) + D(p * z)', '2'],
-      ['p', 'Series(p * Exp(y))', '2'],
-      // No variable is chosen: the locals are read, and the derivative
-      // stays as outside a nested call.
-      ['p', 'D(evaluate(p) * y * z)', '2'],
-      ['p', 'Series(p * y * z)', '2'],
-      ['p', 'do { let y = 3; D(p * y * t) }', '2'],
-    ]) {
-      const nested = value(
-        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
-      );
-      expect(nested).toEqual(
-        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
-      );
-    }
-    expect(
-      value(H + 'function f(p) { id(id(D(evaluate(p) * y))) }; f(2)')
-    ).toBe(2);
-    expect(
-      value(
-        H +
-          'function f(p) { id(id(D(evaluate(p) * t^2 + Length("ab")))) }; f(2)'
-      )
-    ).toEqual(['Multiply', 4, 't']);
-    expect(
-      value(H + 'function f(p) { id(id(D(evaluate(p) * y * z))) }; f(2)')
-    ).toEqual(['D', ['Multiply', 2, 'y', 'z']]);
-  });
-
-  // CE-2479: an integrand with no limit infers its parameters from the
-  // supplied formula. An escape can read a caller local before inference.
-  test('a caller local in an integral with no limit', () => {
-    const { value } = fresh();
-    const H = 'hold id(e) = e; ';
-    for (const [params, body, arg] of [
-      ['p', 'Integrate(evaluate(p) * x^2)', '2'],
-      ['p', 'Integrate(evaluate(p) * 3)', '2'],
-      ['z', 'Integrate(a * z)', '3'],
-      ['p', 'Integrate(p * x * y)', '2'],
-      ['x', 'Integrate(x * y)', '2'],
-      ['p', 'Integrate((p * x))', '2'],
-      ['p', 'Integrate(Sin(p * x))', '2'],
-      ['p', 'Integrate(evaluate(p) * x) + Integrate(p * y)', '2'],
-      ['p', 'Integrate(Integrate(p * x * y))', '2'],
-      // A `Function` integrand binds its own parameters.
-      ['p', 'Integrate((x) => p * x)', '2'],
-      ['x', 'Integrate(Function(p * x, x))', '2'],
-      // A shorthand integrand: its parameter `_1` binds the `_` (CE-2495).
-      ['p', 'Integrate(_ * evaluate(p))', '2'],
-      ['p', 'Integrate(_ * p * x)', '2'],
-      ['p', 'Integrate(_ * p + _2)', '2'],
-      ['p', 'Integrate(_1 * p + _2)', '2'],
-    ]) {
-      const nested = value(
-        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
-      );
-      expect(nested).toEqual(
-        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
-      );
-    }
-    expect(
-      value(H + 'function f(p) { id(id(Integrate(evaluate(p) * x^2))) }; f(2)')
-    ).toEqual(['Multiply', ['Rational', 2, 3], ['Power', 'x', 3]]);
-    expect(
-      value(H + 'function f(p) { id(id(Integrate(evaluate(p) * 3))) }; f(2)')
-    ).toEqual(['Integrate', ['Function', ['Block', 6]]]);
-    expect(
-      value(H + 'function f(p) { id(id(Integrate(_ * evaluate(p)))) }; f(2)')
-    ).toEqual(['Function', ['Block', ['Power', '_1', 2]], '_1']);
-  });
-
-  // CE-2499: an integral with no limit of a call of a caller local that
-  // holds a function chooses its variables from the value of its integrand,
-  // so its integrand is read, as outside a nested call.
-  test('an integral with no limit of a call of a caller local', () => {
-    const { value } = fresh();
-    const H = 'hold id(e) = e; ';
-    for (const [params, body, arg] of [
-      ['p', 'Integrate(evaluate(p(x)))', '(t) => t^2'],
-      ['p', 'Integrate(evaluate(p(x)))', '(t) => t^2 + y'],
-      ['p', 'Integrate(evaluate(p(x)))', '(t) => a * t^2'],
-      ['p', 'Integrate(evaluate(p(y)))', '(t) => t * x'],
-      ['p', 'Integrate(evaluate(p(x))) + 1', '(t) => t^2'],
-      ['p, q', 'Integrate(evaluate(p(q, x)))', '(s, t) => s * t^2, 2'],
-      ['p', 'Integrate(Integrate(evaluate(p(x))))', '(t) => t^2'],
-      ['p', 'do { let x = 3; Integrate(evaluate(p(x))) }', '(t) => t^2'],
-      ['p', 'do { let g = p; Integrate(evaluate(g(x))) }', '(t) => t^2'],
-    ]) {
-      const nested = value(
-        `${H}function f(${params}) { id(id(${body})) }; f(${arg})`
-      );
-      expect(nested).toEqual(
-        value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
-      );
-    }
-    expect(
-      value(
-        H + 'function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)'
-      )
-    ).toEqual(['Multiply', ['Rational', 1, 3], ['Power', 'x', 3]]);
-    expect(
-      value(
-        H +
-          'function f(p) { id(id(do { let x = 3; Integrate(evaluate(p(x))) })) }; f((t) => t^2)'
-      )
-    ).toEqual(['Integrate', ['Function', ['Block', 9]]]);
+    ).toBe('(x) => 1/3 * x^3');
   });
 
   // CE-2401: the variable of a set-builder, with a caller local of the same
@@ -3214,9 +3023,9 @@ describe('hold: a held argument that calls a hold function', () => {
     // A held argument forwarded to another hold function.
     ['hold p1(e) = e; hold p3(x) = p1(x); p3(p3(y + 1))', ['Add', 'y', 1]],
     ['hold twice(e) = e + e; twice(twice(x))', ['Multiply', 4, 'x']],
-    ['hold id(e) = e; function f(p) { id(id(Limit(p * x, 1))) }; f(2)', 2],
+    ['hold id(e) = e; function f(p) { id(id(Limit(x => p * x, 1))) }; f(2)', 2],
     [
-      'hold id(e) = e; function f(p) { id(id(Integrate(p * x^2, Limits(Nothing, 0, 1)))) }; f(3)',
+      'hold id(e) = e; function f(p) { id(id(Integrate(x => p * x^2, 0, 1))) }; f(3)',
       1,
     ],
   ];
@@ -3326,11 +3135,9 @@ describe('hold: the derivative of a call', () => {
     expect(text(`${t}D(Sum(j*t(3, k^2, k), (j, 1, 2)), x)`)).toBe('18k');
     // The variable is in the bound of the sum.
     expect(text(`${t}D(Sum(j, (j, 1, t(3, k^2, k))), x)`)).toContain('D(');
-    // When every parameter is held, the derivative of the call has no value.
+    // Also when every parameter is held.
     const all = 'hold t(f, bind v) = x*D(f, v)\n';
-    expect(text(`${all}D(Sum(j*t(k^2, k), (j, 1, 2)), x)`)).toBe(
-      '3D(t(k^2, k), x)'
-    );
+    expect(text(`${all}D(Sum(j*t(k^2, k), (j, 1, 2)), x)`)).toBe('6k');
   });
 
   // CE-5305: the elements and the derivatives that are stored depend on the
@@ -3359,7 +3166,7 @@ let r = L[2]\na = 5\n[r, L[2]]`);
     const ce = new ComputeEngine();
     ce.assign('r', ce.box(['Random']));
     const source = 'function t(e, hold f) { r*e*f }\nD(t(3, x^2), x)';
-    expect(String(executeEpsil(ce, source).value)).toBe('D(t(3, x^2), x)');
+    expect(String(executeEpsil(ce, source).value)).toMatch(/^[\d.]+ \* x$/);
   });
 
   // The body reads its own variable, not the local of the caller with that name.
@@ -3381,7 +3188,7 @@ w()`
     };
     for (const body of ['r*e*f', 'q(e)*f', 'qh(e, 1)*f', 'qq(e)*f']) {
       expect(inCaller('2', 'Hold(Random())', body)).toBe('12x');
-      expect(inCaller('Random()', '7', body)).toBe('D(t(3, x^2), x)');
+      expect(inCaller('Random()', '7', body)).toMatch(/^[\d.]+ \* x$/);
     }
   });
 
@@ -3397,13 +3204,13 @@ w()`
     expect(text(`let q = z => do { let u = 2z; u }\n${t}D(t(3, x^2), x)`)).toBe(
       '12x'
     );
-    // A write of a variable of the program is an effect.
+    // The call runs once, with its effect.
     const count = 'let c = 0\nfunction q(z) scope { c = c + 1; z }\n';
     expect(
       text(
         `${count}function t(e, hold f) scope { q(e)*f }\n[D(t(3, x^2), x), c]`
       )
-    ).toBe('[D(t(3, x^2), x),0]');
+    ).toBe('[6x,1]');
   });
 
   test('a held operand that the body does not differentiate', () => {
@@ -3414,15 +3221,16 @@ w()`
     );
   });
 
-  test('stays unevaluated: every parameter held, an effect, a recursion with no end', () => {
+  test('every parameter held, an effect, a recursion', () => {
     expect(
       text('hold function th(f, bind v) { 3*D(f, v) }\nD(th(k^2*x, k), x)')
-    ).toBe('D(th(k^2 * x, k), x)');
+    ).toBe('6k');
     const count = 'let c = 0\nfunction t(e, hold f) scope { c = c + 1; e*f }\n';
-    expect(text(`${count}[D(t(3, x^2), x), c]`)).toBe('[D(t(3, x^2), x),0]');
+    expect(text(`${count}[D(t(3, x^2), x), c]`)).toBe('[6x,1]');
     const q = 'function q(hold e, n) { if n > 0 { q(e, n - 1) } else { e } }\n';
-    expect(text(`${q}D(q(w^3, m), w)`)).toBe('D(q(w^3, m), w)');
     expect(text(`${q}D(q(w^3, 1), w)`)).toBe('3w^2');
+    // A recursion that does not end has no closed form, and no error.
+    expect(text(`${q}D(q(w^3, m), w)`)).not.toContain('Error');
   });
 });
 

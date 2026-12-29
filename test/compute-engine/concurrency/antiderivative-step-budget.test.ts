@@ -69,7 +69,9 @@ describe('ANTIDERIVATIVE STEP BUDGET', () => {
         v,
       ])
       .evaluate();
-    expect(result.operator).toBe('Integrate');
+    // The unevaluated integral, taken at the value of the constant.
+    expect(result.operator).toBe('EvaluateAt');
+    expect(result.has('Integrate')).toBe(true);
     expect(antiderivativeStats.spent).toBe(true);
     expect(
       withBudget.mock.calls.filter(([limit]) => limit.steps === 100).length

@@ -12,8 +12,8 @@ describe('CE-4228: a local whose value has a symbol with its name', () => {
     ['D(t^2, t)', 't + 1', '2(t + 1)'],
     ['D(t^2, t)', 't^2', '2t^2'],
     ['D(D(t^3, t), t)', 't + 1', '6(t + 1)'],
-    ['D(t*u^2, u)', 't + 1', '2u * (t + 1)'],
-    ['integrate(t*u, (u, 0, 1))', 't + 1', '1/2 * (t + 1)'],
+    ['D(t*u^2, u)', 't + 1', '2t * u + 2u'],
+    ['integrate(t*u, (u, 0, 1))', 't + 1', '1/2 * t + 1/2'],
     ['limit(t*u, u, 2)', 't + 1', '2(t + 1)'],
     ['series(t*u, u)', 't + 1', 'u * (t + 1)'],
     ['solve(t*u == 2, u)', 't + 1', '[2 / (t + 1)]'],
@@ -28,10 +28,10 @@ describe('CE-4228: a local whose value has a symbol with its name', () => {
 
   test('a call in the value with the name of the local', () => {
     expect(run('function g(c) { let f = c; D(f*u^2, u) }\ng(f(x) + 1)')).toBe(
-      '2u * (f(x) + 1)'
+      '2u + 2u * f(x)'
     );
     expect(run('function g(c) { let Add = c; D(Add*u^2, u) }\ng(x + 1)')).toBe(
-      '2u * (x + 1)'
+      '2u * x + 2u'
     );
   });
 
@@ -46,7 +46,7 @@ describe('CE-4228: a local whose value has a symbol with its name', () => {
       run(
         'function g(c) { let k = c; let r = D(k*u^2, u); k = 9; r }\ng(k + 1)'
       )
-    ).toBe('2u * (k + 1)');
+    ).toBe('2k * u + 2u');
     expect(
       run(
         'function g(c) { let k = c; let L = map(j => k*j, 1..oo); k = 9; L[2] }\ng(k + 1)'

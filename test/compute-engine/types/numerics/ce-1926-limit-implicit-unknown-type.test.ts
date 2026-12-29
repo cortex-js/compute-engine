@@ -46,10 +46,10 @@ describe('CE-1926: implicit limit of an operand of unknown type', () => {
     );
   });
 
-  test('the variable is the first candidate in sorted order', () => {
-    expect(evaluated(['Limit', ['If', ['Less', 'y', 0], 'x', 5], 0])).toBe(
-      'If(y < 0, 0, 5)'
-    );
+  test('two names are an error, also in a condition', () => {
+    const body = ['If', ['Less', 'y', 0], 'x', 5];
+    expect(evaluated(['Limit', body, 0])).toContain('callback-arity');
+    expect(evaluated(['Limit', body, 'x', 0])).toBe('If(y < 0, 0, 5)');
   });
 
   test('a call of an undeclared function is the body', () => {

@@ -1425,11 +1425,8 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     const numeric = (latex: string) => engine.parse(latex).N().re.toFixed(6);
     const limitOfNX = [
       'Limit',
-      [
-        'Function',
-        ['Divide', ['InvisibleOperator', 'n', 'x'], ['Add', 'n', 1]],
-        'n',
-      ],
+      ['Divide', ['InvisibleOperator', 'n', 'x'], ['Add', 'n', 1]],
+      'n',
       'PositiveInfinity',
     ];
     const limit = '\\int_0^1 \\lim_{n\\to\\infty} \\frac{n x}{n+1} \\, dx';
@@ -1494,11 +1491,8 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
     // Outside an integral, the body reads the `d` and the `x`
     expect(raw('\\lim_{n\\to\\infty} \\frac{n}{n+1} dx')).toEqual([
       'Limit',
-      [
-        'Function',
-        ['InvisibleOperator', ['Divide', 'n', ['Add', 'n', 1]], 'd', 'x'],
-        'n',
-      ],
+      ['InvisibleOperator', ['Divide', 'n', ['Add', 'n', 1]], 'd', 'x'],
+      'n',
       'PositiveInfinity',
     ]);
     expect(raw('\\operatorname{max}_{k\\in\\{1,2,3\\}} k x \\, dx')).toEqual([
@@ -1518,7 +1512,8 @@ describe('THE DIFFERENTIAL OF AN INTEGRAL AFTER THE BODY OF A BIG OPERATOR', () 
       'Integrate',
       [
         'Limit',
-        ['Function', ['InvisibleOperator', 'd', ['Power', 'x', 'n']], 'n'],
+        ['InvisibleOperator', 'd', ['Power', 'x', 'n']],
+        'n',
         'PositiveInfinity',
       ],
       ['Tuple', 'x', 0, 1],

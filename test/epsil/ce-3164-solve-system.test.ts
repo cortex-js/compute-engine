@@ -102,12 +102,12 @@ describe('CE-3164 A SYSTEM HELD BY A NAME', () => {
     expect(run('let e = [x^2 - 4]\nsolve(e, x)')).toBe('[2,-2]');
   });
 
-  // The unknown is chosen from the system, not from the name.
-  test('no unknown written', () => {
-    expect(run('let e = [x^2 == 4]\nsolve(e)')).toBe('[2,-2]');
+  // A name alone is the name of a function.
+  test('no unknown written: a type error', () => {
+    expect(run('let e = [x^2 == 4]\nsolve(e)')).toContain('incompatible-type');
     const ce = new ComputeEngine();
     ce.assign('E', ce.box(['List', ['Equal', ['Power', 'x', 2], 4]]));
-    expect(ce.box(['Solve', 'E']).evaluate().toString()).toBe('[2,-2]');
+    expect(ce.box(['Solve', 'E']).evaluate().operator).toBe('Error');
   });
 
   // The equations of the system are reduced as when the list is written in
