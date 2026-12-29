@@ -1,5 +1,4 @@
 import type { Type } from '../../common/type/types.js';
-import { denotesFunction } from './function-form.js';
 import { foldZeroProducts } from './maybe-zero.js';
 import {
   collectionElementType,
@@ -33,7 +32,7 @@ import {
   isRestriction,
   restrictionParts,
 } from './conditional-value.js';
-import { implicitVariableCandidatesAsWritten } from './implicit-variable-rule.js';
+import { implicitFunction } from './implicit-function.js';
 import {
   namesReadByCalledFunctions,
   readValuesAndCalls,
@@ -318,14 +317,6 @@ export interface SolveSpec {
   condition?: Expression;
 }
 
-// Infer from the prepared equation. Stored values of coefficients do
-// not contribute additional names.
-function implicitSolveUnknown(eq: Expression): string | undefined {
-  const names = implicitVariableCandidatesAsWritten(eq);
-  if (names.length === 1) return names[0];
-  return names.includes('x') ? 'x' : undefined;
-}
-
 /**
  * Canonicalize the operands of a `Solve` expression.
  *
@@ -336,29 +327,26 @@ function implicitSolveUnknown(eq: Expression): string | undefined {
  */
 export function canonicalSolve(
   ce: ComputeEngine,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  head: 'Solve' | 'NSolve' = 'Solve'
 ): Expression {
   if (ops.length === 1) {
-    // A function alone is an ordinary argument (`withFunctionForms()`).
-    if (denotesFunction(ce, ops[0])) return ce._fn('Solve', [ops[0].canonical]);
-    // `Solve([i^2 = k, i ∈ 1..5])` names its unknown: `k` is a coefficient.
-    // When another name also has a domain, the evaluation reads the unknowns
-    // from the domains, as for `Solve([a + b = 2, a ∈ 1..3, b ∈ 1..3])`: the
-    // other name can be a parameter, which has a value by then.
-    const names = constantUnknowns(ops);
-    if (names.size > 0) {
-      const others = bundledUnknowns(ops[0]).some((x) => {
-        const name = sym(x);
-        return name !== undefined && !names.has(name);
-      });
-      if (others) return ce._fn('Solve', ops);
-      const unknowns = [...names].map((x) =>
-        ce.symbol(x, { canonical: false })
-      );
-      return ce._fn('Solve', [ops[0], ...unknowns]);
-    }
-    const unknown = implicitSolveUnknown(ops[0]);
-    return ce._fn('Solve', unknown ? [ops[0], ce.symbol(unknown)] : ops);
+    // `Solve([i^2 = k, i ∈ 1..5])` names its unknown.
+    const bundled = new Set(
+      bundledUnknowns(ops[0]).flatMap((x) => sym(x) ?? [])
+    );
+    if (bundled.size > 0)
+      return ce._fn('Solve', [
+        ops[0],
+        ...[...bundled].map((x) => ce.symbol(x, { canonical: false })),
+      ]);
+    // With no unknown, the operand is a function (`withFunctionForms()`).
+    const f = implicitFunction(ops[0], {
+      operator: head,
+      counts: [1],
+      takesNumbers: true,
+    });
+    return ce._fn('Solve', [f ?? ops[0].canonical]);
   }
 
   if (ops.length < 2) {
@@ -1134,22 +1122,9 @@ function solveReducedOperands(
     }
   }
 
-  // A deferred stage can still contain the topic placeholder. Resolve
-  // it before inferring an unknown from the reduced equation.
-  if (specs.length === 0) {
-    if (ceq.has('_')) {
-      const resolved = ceq.evaluate();
-      if (resolved.has('_')) return undefined; // still unresolved → inert
-      const equation = reduceSolveEquation(resolved.canonical);
-      if (equation === undefined) return undefined;
-      ceq = equation;
-    }
-    const unknown = implicitSolveUnknown(ceq);
-    if (unknown === undefined) return undefined;
-    specs = [{ unknown }];
-  }
+  // A call that names no unknown is a function (`withFunctionForms()`).
+  if (specs.length === 0) return undefined;
 
-  // The `_` placeholder resolved above can give a new `List` of equations.
   ceq = plainItemsAsEquations(ce, ceq);
 
   // Written coefficients stay shielded. Inlined functions and host calls

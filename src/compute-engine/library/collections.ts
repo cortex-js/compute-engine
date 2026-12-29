@@ -242,6 +242,11 @@ import {
   type CallbackSupply,
 } from '../boxed-expression/callback-arity.js';
 import {
+  holdsNames,
+  implicitFunction,
+  type FunctionPlace,
+} from '../boxed-expression/implicit-function.js';
+import {
   extractFiniteDomainWithReason,
   filterValuesWithCondition,
   substituteElement,
@@ -3261,6 +3266,29 @@ function reportUndecidedVerdict(
   element.engine._epsilUndecidedPredicateHook?.(operator, element, verdict);
 }
 
+/** How `operator` calls its callback, for `implicitFunction()`. */
+function functionPlace({
+  operator,
+  supply,
+}: {
+  operator: string;
+  supply: CallbackSupply | ReadonlyArray<CallbackSupply>;
+}): FunctionPlace {
+  const supplies = Array.isArray(supply) ? supply : [supply as CallbackSupply];
+  return { operator, counts: supplies.map((x) => x.count) };
+}
+
+/** `implicitFunction()` for the operand `op` of an eager operator. A value that is not a
+ * function is reported by the signature, which can take it (`Partition(xs, 2)`). */
+function implicitCallback(
+  op: Expression | undefined,
+  place: FunctionPlace
+): Expression | undefined {
+  if (op === undefined || op.type.matches('function')) return undefined;
+  if (!holdsNames(op)) return undefined;
+  return implicitFunction(op, place);
+}
+
 /**
  * A function operand written in the wrapper-free shorthand form
  * (`["Greater", "_", 5]` instead of `["Function", ["Greater", "_", 5]]`),
@@ -4444,6 +4472,7 @@ export function canonicalCallbackOperand(
   }
 ): Expression | undefined {
   if (op === undefined) return undefined;
+  const implicit = arity && implicitFunction(op, functionPlace(arity));
   // An accepted callback, with the arity check applied when the caller wired
   // one. The check declines (returns `undefined`) whenever the operand's
   // parameter count is not statically readable.
@@ -4460,6 +4489,8 @@ export function canonicalCallbackOperand(
     if (arityErr !== undefined) return arityErr;
     return callbackCompatibilityError(fn, arity) ?? fn;
   };
+  if (isFunction(implicit, 'Function')) return accept(implicit);
+  if (implicit) return implicit;
   const fn = canonicalFunctionLiteral(op);
   // The operand a canonical handler REJECTS is replaced by the error, which is
   // how such a handler reports one, so the diagnostic matches the eager
@@ -4613,6 +4644,25 @@ const BUILTIN_FOLD_HEADS: ReadonlySet<string> = new Set([
   'Max',
 ]);
 
+/** Whether `op` can be the value that the parameter `index` of `sig` takes in place of
+ * a function: `partition(xs, 2 * k)` has the size `2 * k`, and
+ * `partition(xs, x > 2)` a predicate. */
+function isValueOfSlot(
+  sig: Type | undefined,
+  index: number,
+  op: Expression
+): boolean {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return false;
+  const slot = sig.args?.[index]?.type;
+  if (typeof slot !== 'object' || slot.kind !== 'union') return false;
+  const values = slot.types.filter((t) => !isSubtype(t, 'function'));
+  return (
+    values.length > 0 &&
+    !isFunction(op, 'Function') &&
+    values.some((t) => !provablyDisjoint(op.type.type, t))
+  );
+}
+
 /**
  * Canonical handler for an EAGER operator with a `function` parameter slot at
  * `index`: desugar a shorthand function operand (see
@@ -4640,17 +4690,21 @@ function canonicalFunctionSlot(
   supply?: CallbackSupply | ReadonlyArray<CallbackSupply>
 ): Expression {
   const xs = flatten(ops);
-  const fn =
-    xs[index] && isOrderingType(xs[index].type.type)
-      ? undefined
-      : shorthandFunctionOperand(xs[index]);
-  const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
-
   // The declared signature, read from the definition rather than restated
   // here, so the two can't drift apart.
   const def = ce.lookupDefinition(operator);
   const opDef = def && 'operator' in def ? def.operator : undefined;
   const sig = opDef ? opDef.signature.type : undefined;
+  const place = supply && functionPlace({ operator, supply });
+  const fn =
+    xs[index] &&
+    (isOrderingType(xs[index].type.type) ||
+      isValueOfSlot(sig, index, xs[index]))
+      ? undefined
+      : ((place && implicitCallback(xs[index], place)) ??
+        shorthandFunctionOperand(xs[index]));
+  const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
+
   // The strip-before-validate policy (§3.B of the missing-value typing
   // design) is read from the SAME definition as the signature, so this seam
   // decides an operand carrying a `missing` arm exactly as the default

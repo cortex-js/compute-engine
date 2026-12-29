@@ -314,20 +314,21 @@ ordinary call and runs with the function.
 A function of the program is not in this list. `f(g: function)` receives an ordinary
 argument, evaluated in the caller, so `f(x^2)` is a type error: write `f(x => x^2)`.
 
+**The numerical operators** name a variable in the same way: `nIntegrate(e, (x, a, b))`,
+`nLimit(e, x, a)` and `nd(e, x, a)`. The parameters of `findRoot(e, (x, x0))` and of
+`findFit` are such variables. `nLimit(f, a, 1)`, with a function `f`, is its limit at `a`
+from above.
+
+**In the code**, `implicitFunction()` (`boxed-expression/implicit-function.ts`) reads an
+expression as a function, for each operator of the list. The canonical form holds the
+function: `D(x^2)` is `D(x => x^2)`. An expression with `evaluate(e)` is held in a call of
+`AsFunction`, which gives the function when the operator is evaluated.
+
 **Where the engine does not follow this yet**
 
-- `D`, `integrate`, `limit`, `series`, `solve`, `nIntegrate`, `nLimit` and `nd` choose a
-  variable when the expression has several names. With `k = 2`,
-  `integrate(k*x, (0, 1))` is `1/2 * x`: the variable was `k`. See "Binders", the
-  implicit variable candidates.
-- `D(3*G, x)` is `0` with `G = x^2`: only a name alone, or a parameter, gives its formula.
-- `integrate(x => p, 0, 1)` reads the formula of a parameter `p` in the written `x`, and
-  `nIntegrate(G, 0, 1)` has a value.
-- The same operators keep a global coefficient as a name (`D(a*x^2, x)` is `2a*x` with
-  `a = 3`), and `D(x^2, x)` is `2x` with `x = 5`.
-- `D(x^2)` is `2x`. By the rule it is a function, `x => 2x`.
-- `map(evaluate(k)*x, [1, 2])` counts `k` as a parameter. `evaluate(e)` is replaced only
-  when it is the whole expression.
+- `map(h(x), L)` and a pipe stage `h(x)`, where `h` has no definition: the call `h(x)` is
+  taken for a function that has no value yet. `D` and the other operators whose variable
+  is a number read it as `x => h(x)`.
 
 ### What the code does for the earlier rule
 
@@ -1076,12 +1077,10 @@ Each of `Solve(x, x)`, `Solve(x + 0, x)` and
 `Solve(ReleaseHold(Hold(x)), x)` gives `[0]`. The written root determines
 the rule before simplification. A name inserted by a splice stays literal.
 
-When the unknown is omitted, choose the single candidate of the prepared
-equation, or `x` among several candidates. With `p := x^2 - 4`, `Solve(p)`
-chooses `x` and `Solve(p + 1)` chooses `p`. The bare call keeps its one
-operand until evaluation, so boxing it before assignment and copying it
-through MathJSON preserve the request. A bundled system can also supply
-its unknowns through `Element` constraints.
+When the unknown is omitted, the equation is a function of the one name written in
+it: `Solve(x^2 - 1)`. With `p := x^2 - 4`, `Solve(p)` is a type error and
+`Solve(p, x)` is `[2, −2]`. A bundled system can also supply its unknowns through
+`Element` constraints.
 
 The body of a called user function is read in the same way by `D`,
 `Integrate`, `Limit`, `Solve`, `NSolve` and the `solve()` method of an
@@ -1472,55 +1471,8 @@ declared, not in the scope of the operator that reads it. With the key
 unit. The literal of `evaluate` is bound at the declaration, and one of
 `derivative` each time it is used (`_derivativeScope`).
 
-- `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
-  order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
-  `NIntegrate` and `ND`, the names bound around the call (a function parameter,
-  an index of `Sum`, of a comprehension or of a loop, the variable of `D` or
-  `Integrate`) come after the other candidates (`boundNamesLast()`): the
-  variable is `x` in
-  `g(a) := NIntegrate(a·x, 0, 1)`, so `g(3)` is 1.5, and also in
-  `g(x) := NIntegrate(x^2, 0, 1)`, which has no other name. A bound name written
-  in the point or in a bound keeps the sorted order: with `y := 5`,
-  `slope(x) := ND(x^2·y, x)` is the derivative in `x`, and `slope(3)` is 30.
-  A local (`let a = 3`) and the variable of a set-builder keep the sorted
-  order, and so does a name that only a stored formula has: with `F := a·t^2`,
-  the `a` of `2F` is not the index `a` of a sum around the call.
-  `NLimit`, `NIntegrate` and `ND` make the choice again at evaluation when a
-  name of the operand got, lost or changed a formula after the call was boxed
-  (`staleImplicitOperand()`), so the call has the value of the same call boxed
-  at that point. An Epsil program needs this: it boxes
-  `nIntegrate(D(F, t), 0, 1)` before `let F = t^3` runs. The variable stays
-  while a symbolic operator around the call hides the value of a name. The
-  canonical form does not change, and the compilation of such a call declines.
-  A parameter to which the running call gives a formula is read as that formula
-  (`parameterFormula()`): with `g(p) := NIntegrate(D(p, t), 0, 1)`, the call
-  `g(t^3)` is 1. A name of the caller that is also a parameter or a local of the
-  function with a value is another variable (`capturedNames()`): with
-  `g(p, x) := NIntegrate(p·x, 0, 1)`, `g(x^2, 3)` and `g(t^2, 3)` are both 1.
-  A list or a function that leaves the call can hold a numerical operator that
-  is evaluated after the call ends. The formulas of the parameters are put in
-  its operand, and its variable is chosen again, when the call ends
-  (`openNumericalOperands()`): with
-  `function g(p) { [nIntegrate(a*p, 0, 1) for a in 1..2] }`, `g(t^2)` is the
-  list `1/3, 2/3`. An operand with a written variable (`t => a*p`) keeps it. A
-  name of the operand is the parameter only when it has the definition of the
-  parameter: the `p` of a list or a callback that is given to `g(p)` is another
-  variable. The samples of a numerical operator read a free name of the caller
-  by its own definition (`ownNameValue()`), not by the parameter with the
-  same name.
-- `Integrate` gives each limit that names no variable the next candidate in
-  sorted order, when no limit names a variable. A candidate that no limit takes
-  stays a free symbol.
-- `D` and `Series` take the single candidate, or `x` when there are several
-  candidates and one of them is `x`. With several candidates and no `x`, there
-  is no variable at boxing time.
-
-  An ambiguous inner derivative stays ambiguous. With `y = 3`,
-  `D(D(y*t^3), t)` stays unevaluated. Use `D(D(y*t^3, t), t)` for
-  `6t·y` or `D(D(Evaluate(y)*t^3), t)` for `18t`.
-
-Symbolic `D`, `Integrate`, `Limit` and `Series` use `implicitVariableCandidatesAsWritten()`
-on the prepared operand. Other forms use `implicitVariableCandidates()`.
+A call that names no variable receives a function: the names written in its
+expression are the parameters ("Operators that expect a function").
 
 A form that writes its variable binds it also when the node is not canonical.
 A `Limit` that is a raw or structural node, or held content, writes its

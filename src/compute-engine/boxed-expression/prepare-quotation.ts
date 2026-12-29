@@ -4,6 +4,7 @@ import {
   parameterActivationValue,
   readsActivation,
 } from './binders.js';
+import { evaluatedFormula } from './named-variable-evaluation.js';
 import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
 import { repeatsWithoutEffect } from './transitive-purity.js';
@@ -296,27 +297,23 @@ export interface SolverOperands {
   names: (spec: Expression) => readonly string[];
 }
 
-/** Prepare the formula, then the specs. A formula that is written as a bare
- * name supplies its value, as for `Solve`. It is read last, because a name
- * that a spec binds is an unknown and its assigned value is not read. */
+/** Prepare the specs, then evaluate the formula with no value for the names that
+ * they bind (`docs/SCOPING-MODEL.md`, "Operators that expect a function"). */
 function* solverRequests(
   ops: readonly Expression[],
-  operands: SolverOperands
+  { formula, specs, names }: SolverOperands
 ): Parts {
-  const { formula, specs, names } = operands;
   if (ops.length <= Math.max(formula, ...specs)) return ops;
   const args = [...ops];
-  const root = ops[formula];
-  if (!isSymbol(root)) args[formula] = yield* syntaxRequests(root, 'construct');
   for (const i of specs) {
     args[i] = yield* specRequests(ops[i]);
     if (isFunction(args[i], 'Error')) return args[i];
   }
-  if (
-    isSymbol(root) &&
-    !specs.some((i) => names(args[i]).includes(root.symbol))
-  )
-    args[formula] = yield root.canonical;
+  args[formula] = evaluatedFormula(
+    ops[formula],
+    specs.flatMap((i) => names(args[i]))
+  );
+  if (isFunction(args[formula], 'Error')) return args[formula];
   return args;
 }
 

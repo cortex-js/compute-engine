@@ -251,6 +251,30 @@ function withHeldFormulas(
   return formulas.size === 0 ? e : marked.subs(Object.fromEntries(formulas));
 }
 
+/** The equations or the model `e` of a numerical solver, evaluated with no value for
+ * its variables `names`. */
+export function evaluatedFormula(
+  e: Expression,
+  names: ReadonlyArray<string>
+): Expression {
+  const ce = e.engine;
+  const own = names.map((n) => detachedVariable(ce, n));
+  const variables = new Map(names.map((n, i) => [n, own[i].symbol]));
+  const hidden = names.flatMap((n) => {
+    const def = ce.symbol(n).valueDefinition;
+    return def && !def.isConstant ? [def] : [];
+  });
+  try {
+    const value = evaluateFormula(ce, 'Solve', e, variables, hidden);
+    // A function has its own variables.
+    if (isFunctionValue(value, names))
+      return ce.error('unexpected-argument', names.join(', '));
+    return withNames(value, new Map(names.map((n) => [n, ce.symbol(n)])));
+  } finally {
+    for (const { join } of own) join();
+  }
+}
+
 /** `e` with each name that is a key of `names` replaced by its symbol.
  *
  * A lazy list that a call returned reads the locals of that call. A copy of it would

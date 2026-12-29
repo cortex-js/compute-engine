@@ -11,7 +11,6 @@
  * `subs()` treat as bound are the same, for a canonical and for a
  * non-canonical `Integrate`.
  */
-import { valueIsHidden } from './hidden-values.js';
 import type {
   BoxedDefinition,
   BoxedValueDefinition,
@@ -177,9 +176,7 @@ export function isOpaqueConstant(
  *
  * Limitation: a formula is known only when the symbol holds it. An
  * expression that is boxed before `G := sin(x)` has the candidate `G` for
- * `2G`, and a canonical form made then keeps `G` as its variable. The
- * evaluation of `NIntegrate`, `ND` and `NLimit` chooses it again
- * (`staleImplicitOperand()`).
+ * `2G`, and a canonical form made then keeps `G` as its variable.
  *
  * Limitation: the type of a symbol with no declaration is known only when
  * it gets a value. So the two orders can still give different variables for
@@ -900,51 +897,6 @@ export function carryImplicitLiteral(
   if (known === undefined || IMPLICIT_LITERALS.has(copy)) return;
   if (JSON.stringify(literal.json) === JSON.stringify(copy.json))
     IMPLICIT_LITERALS.set(copy, known);
-}
-
-/**
- * The operand as written of the numerical operator whose canonical operand is
- * `literal`, when a name in it got, lost or changed its formula after the
- * variable of `literal` was chosen; otherwise `undefined`.
- *
- * An Epsil program boxes `nIntegrate(D(F, t), 0, 1)` before it runs
- * `let F = t^3`. `F` holds no formula then, so it is the variable of the
- * literal, and the integral of `D(F, t)` over `F` is 0. The evaluation reads
- * the operand again, as a call that is boxed after the `let`, and the variable
- * is `t`. A literal with a written parameter is never read again.
- *
- * The operand is also read again when the running call gives a formula to a
- * parameter in it: the caller puts it in place (`parameterValues()`). In the
- * call `g(t^3)` of `g(p) := NIntegrate(D(p, t), 0, 1)`, the operand is
- * `D(t^3, t)`.
- *
- * The variable stays while the value of a name is hidden: a symbolic operator
- * around the call (`Limit`, `Integrate`, `D`, `Series`) hides the values of
- * the names while it evaluates its body, and a name whose formula is hidden
- * would be read as a plain symbol, and taken as the variable.
- */
-export function staleImplicitOperand(literal: Expression):
-  | {
-      written: Expression;
-      inBounds: ReadonlySet<string>;
-    }
-  | undefined {
-  const known = IMPLICIT_LITERALS.get(literal);
-  if (known === undefined) return undefined;
-  const { written, formulas, inBounds } = known;
-  const hidden = written.symbols.some((name) => {
-    const def = written.engine.lookupDefinition(name);
-    return (
-      isValueDef(def) &&
-      valueIsHidden(def.value) &&
-      def.value.storedValue !== undefined
-    );
-  });
-  if (hidden) return undefined;
-  return parameterValues(written, literal) === undefined &&
-    heldFormulas(written) === formulas
-    ? undefined
-    : { written, inBounds };
 }
 
 /** The names of `expr` that were boxed outside the function (`isFreeName()`): a
