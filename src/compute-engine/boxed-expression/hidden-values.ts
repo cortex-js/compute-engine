@@ -20,6 +20,9 @@ type Shield = {
   /** The values are hidden after the end of their call too
    * (`isHiddenAfterCall()`). */
   ended: boolean;
+  /** The symbol of each variable that an operator names, while its formula is
+   * evaluated (`runningVariable()`). */
+  symbols?: ReadonlyMap<string, object>;
 };
 const hidden: Shield[] = [];
 
@@ -42,6 +45,21 @@ export function inOrdinaryCall<T>(run: () => T): T {
     hidden.length = 0;
     hidden.push(...outer);
   }
+}
+
+/** The symbol that `name`, which reads the definition `def`, stands for while the
+ * formula of an operator that names it is evaluated: the variable of that operator.
+ * `undefined` when no operator that is evaluated names it. */
+export function runningVariable(
+  name: string,
+  def: object | undefined
+): object | undefined {
+  for (let i = hidden.length - 1; i >= 0; i--) {
+    const symbol = hidden[i].symbols?.get(name);
+    if (symbol && (def === undefined || hidden[i].defs.includes(def)))
+      return symbol;
+  }
+  return undefined;
 }
 
 /** True when the value of the definition `def` is hidden. */
@@ -98,10 +116,12 @@ export function hiddenVariableNames(ce: object): Set<string> {
 export function withHiddenValues<T>(
   defs: ReadonlyArray<object>,
   fn: () => T,
-  mode?: ShieldMode
+  mode?: ShieldMode,
+  symbols?: ReadonlyMap<string, object>
 ): T {
   hidden.push({
     defs,
+    symbols,
     formula: mode === 'formula' || mode === 'equation',
     equation: mode === 'equation',
     held: mode === 'held',

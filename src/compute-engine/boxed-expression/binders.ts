@@ -1,3 +1,7 @@
+import {
+  LAZY_VIEW_RECORDS,
+  lazyViewActivationOf,
+} from './lazy-view-activation.js';
 import { carryImplicitLiteral } from './implicit-variable-rule.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
@@ -1774,7 +1778,15 @@ export function rebindToBindings(
       names.some((name) => isOwnBinding(node, name))
         ? names.filter((name) => !isOwnBinding(node, name))
         : names,
-    { copied: options?.copied }
+    {
+      copied: (node, copy, shadowed) => {
+        // A lazy collection that a call returned reads the locals of that call.
+        const activation = lazyViewActivationOf(node);
+        if (activation && !lazyViewActivationOf(copy))
+          LAZY_VIEW_RECORDS.set(copy, activation);
+        options?.copied?.(node, copy, shadowed);
+      },
+    }
   );
 }
 

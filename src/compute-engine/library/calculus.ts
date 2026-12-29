@@ -6988,8 +6988,12 @@ function namedVariableForms(
 ): ReturnType<typeof calculusEvaluation> {
   return withNamedVariable(
     head,
-    (ops, options) =>
-      withLibraryBindings(options.engine, ops, () => evaluate(ops, options)),
+    (ops, options) => {
+      const value = withLibraryBindings(options.engine, ops, () =>
+        evaluate(ops, options)
+      );
+      return value && holdsHiddenLibraryDerivative(value) ? undefined : value;
+    },
     handlers
   );
 }

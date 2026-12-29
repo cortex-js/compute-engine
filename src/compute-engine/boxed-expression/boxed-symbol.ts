@@ -1,7 +1,7 @@
 import { evaluatePreparedValue } from '../document-preparation/value-pass.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { isDeclaredLocal } from './declared-local.js';
-import { valueIsHidden } from './hidden-values.js';
+import { runningVariable, valueIsHidden } from './hidden-values.js';
 import { isBeingDefined } from './declared-parameter-result.js';
 import { anyMacroDeclared, expandMacro } from './macro.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -276,6 +276,14 @@ interface StoredValueMemo {
 type StoredValueRoute = 0 | 1 | 2;
 
 const NUMERIC_APPROXIMATION = { numericApproximation: true } as const;
+
+/** True for the scope of the variable of an operator that is evaluated: its chain
+ * does not end at the system scope, which has definitions. */
+function isDetached(scope: Scope): boolean {
+  let root = scope;
+  while (root.parent) root = root.parent;
+  return root.bindings.size === 0;
+}
 
 /** The last resolution of a symbol (`BoxedSymbol._resolution`). */
 type SymbolResolution = {
@@ -1547,11 +1555,11 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     let cached = this._cachedResolution(version);
     if (cached === undefined) {
       const found = freeNameBindingAndScope(this.engine, this._id, home);
-      cached = this._resolution = {
-        version,
-        def: found?.def,
-        scope: found?.scope,
-      };
+      cached = { version, def: found?.def, scope: found?.scope };
+      // The scope of the variable of an operator is joined to the scope around the
+      // operator at its end (`named-variable-evaluation.ts`): the name can have a
+      // definition then.
+      if (found || !isDetached(home)) this._resolution = cached;
     } else if (RESOLUTION_PARANOID) {
       const fresh = freeNameBindingAndScope(this.engine, this._id, home);
       // A declaration can install its binding before sending its state event.
@@ -2976,11 +2984,21 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // (`binding-unit.ts`).
     if (this._isFreeName) {
       const resolved = this._resolvedFreeSymbol();
-      if (resolved === undefined) return this;
+      if (resolved === undefined)
+        return (
+          (runningVariable(this._id, undefined) as Expression | undefined) ??
+          this
+        );
       return this._orFreeName(resolved, resolved.evaluate(options));
     }
     const canonical = this._canonicalToEvaluate();
     if (canonical) return canonical.evaluate(options);
+
+    // The variable of an operator that evaluates its formula.
+    if (isValueDef(this._def)) {
+      const variable = runningVariable(this._id, this._def.value);
+      if (variable) return variable as Expression;
+    }
 
     const def = this.valueDefinition;
     if (!def) return this._asFunctionValue();

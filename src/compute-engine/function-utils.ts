@@ -3,7 +3,10 @@ import {
   valueIsHidden,
   inOrdinaryCall,
 } from './boxed-expression/hidden-values.js';
-import { namesItsVariable } from './boxed-expression/named-variable.js';
+import {
+  namesItsVariable,
+  variableNamesOf,
+} from './boxed-expression/named-variable.js';
 import {
   isConstructedQuotation,
   isConstructedRule,
@@ -5915,6 +5918,7 @@ export function snapshotRunVariables(
       isFormulaHead(e.operator) &&
       isLibraryOperator(e, e.operator);
     if (isCalculus && isFunction(e.op1, 'Function')) formulaLiterals.add(e.op1);
+    isNamedOperator(e);
     const holdsFormula = isCalculus || formulaLiterals.has(e);
     const ownVariables: ReadonlySet<string> = holdsFormula
       ? new Set([
@@ -10143,10 +10147,26 @@ function captureAvoidingBinderVisitor(
     const names: string[] = [];
     for (const name of bound) if (capturesIn(name)) names.push(name);
     if (names.length === 0) return undefined;
+    // A function that is put in the node keeps its names, also in a formula.
+    const functions = subs.filter(([, , value]) =>
+      isFunction(value, 'Function')
+    );
+    if (!held && !isNamed && !substitutesIn(node, functions, shadowed, binds)) {
+      // The formula of `D(a*x^3, x)` takes the `x` of a value of `a`. The rest of
+      // the node does not: `x` gets another name there, and the operator is taken
+      // at that name.
+      const apart = names.filter((name) => {
+        const rest = withoutFormulasIn(node, name);
+        return rest === node || substitutesIn(rest, subs, shadowed, binds);
+      });
+      if (apart.length === 0) return undefined;
+      node = atOwnVariables(node, apart);
+      names.splice(0, names.length, ...apart);
+    }
     used ??= namesIn([expr, ...subs.map(([, , value]) => value)]);
     if (!isLibraryOperator(node, 'Integrate')) {
       const renamed = renameBoundVariables(node, names, used);
-      return renamed && callBoundNames(node).length > 0
+      return renamed && (isNamed || callBoundNames(node).length > 0)
         ? atWrittenPoint(node, renamed)
         : renamed;
     }
@@ -10156,8 +10176,65 @@ function captureAvoidingBinderVisitor(
     const renamed = renameBoundVariables(node, names, used, chosen);
     return renamed === undefined
       ? undefined
-      : renameIntegrandParameters(renamed, names, used, chosen);
+      : atWrittenPoint(
+          node,
+          renameIntegrandParameters(renamed, names, used, chosen)
+        );
   };
+}
+
+/** `node` without the formula of each operator in it that names the variable
+ * `name`: only the other operands of the operator are left. */
+function withoutFormulasIn(node: Expression, name: string): Expression {
+  return rewriteOperatorsNaming(node, name, (inner) =>
+    inner.engine._fn('List', inner.ops.slice(1), { canonical: false })
+  );
+}
+
+/** `node` with each operator in it whose value is a formula in one of `names` taken
+ * at that name: `D(e, x)` is `EvaluateAt(x ↦ D(e, x), x)`. A rename of `x` in `node`
+ * then changes the point and not the formula. */
+function atOwnVariables(
+  node: Expression,
+  names: ReadonlyArray<string>
+): Expression {
+  for (const name of names)
+    node = rewriteOperatorsNaming(node, name, (inner) =>
+      pointVariableNames(inner)?.has(name)
+        ? // In the scope of the operator, whose formula can read a local around it.
+          inner.engine._inScope(
+            inner.localScope?.parent ?? undefined,
+            () => atIndexes(inner, [name], [name]).canonical
+          )
+        : undefined
+    );
+  return node;
+}
+
+function rewriteOperatorsNaming(
+  node: Expression,
+  name: string,
+  rewrite: (inner: Expression & FunctionInterface) => Expression | undefined
+): Expression {
+  return rewriteWithBinders(
+    node,
+    (sym) => sym,
+    undefined,
+    true,
+    undefined,
+    undefined,
+    (inner, shadowed) =>
+      inner !== node &&
+      isFunction(inner) &&
+      !shadowed?.has(name) &&
+      namesItsVariable(inner) &&
+      variableNamesOf(inner.operator, inner.ops)?.includes(name)
+        ? rewrite(inner)
+        : undefined,
+    // The scope of the body of a literal holds the parameters of the literal.
+    (inner, names) =>
+      isFunction(node, 'Function') && inner === node.op1 ? [] : names
+  );
 }
 
 /** Whether the substitution takes the calculus node `app`, below binders that
@@ -10629,6 +10706,18 @@ type PointValuesOf = (
   shadowed: ReadonlySet<string> | undefined
 ) => ReadonlyArray<Expression>;
 
+/** The literals that are the formula of an operator that names their parameter. */
+const namedFormulas = new WeakSet<Expression>();
+
+/** Whether `node` is an operator that names its variable. Its formula is recorded in
+ * `namedFormulas`: a walk meets the operator before the formula. */
+function isNamedOperator(node: Expression): boolean {
+  if (!namesItsVariable(node)) return false;
+  if (isFunction(node) && isFunction(node.op1, 'Function'))
+    namedFormulas.add(node.op1);
+  return true;
+}
+
 /**
  * The binder `node` with each bound name renamed to a fresh name that would
  * capture a free name of a value that a rewrite puts below it
@@ -10696,28 +10785,47 @@ export function renameBinderCapturingValues(
     for (const name of bound)
       if (here.has(name) && free.has(name)) captured.add(name);
   };
-  rewriteWithBinders(
-    node,
-    (sym, here) => {
-      if (here !== undefined && !here.has(sym.symbol)) note(valueAt(sym), here);
-      return sym;
-    },
-    shadowed,
-    false,
-    undefined,
-    callValueAt === undefined && pointValuesOf === undefined
-      ? undefined
-      : (app, _ops, here) => {
-          if (here === undefined) return undefined;
-          if (!here.has(app.operator)) note(callValueAt?.(app), here);
-          for (const value of pointValuesOf?.(app, here) ?? [])
-            note(value, here);
-          return undefined;
-        },
-    undefined,
-    valueBinderNames
-  );
+  const noteValuesIn = (e: Expression) =>
+    rewriteWithBinders(
+      e,
+      (sym, here) => {
+        if (here !== undefined && !here.has(sym.symbol))
+          note(valueAt(sym), here);
+        return sym;
+      },
+      shadowed,
+      false,
+      undefined,
+      callValueAt === undefined && pointValuesOf === undefined
+        ? undefined
+        : (app, _ops, here) => {
+            if (here === undefined) return undefined;
+            if (!here.has(app.operator)) note(callValueAt?.(app), here);
+            for (const value of pointValuesOf?.(app, here) ?? [])
+              note(value, here);
+            return undefined;
+          },
+      undefined,
+      valueBinderNames
+    );
+  noteValuesIn(node);
   if (captured.size === 0) return undefined;
+  // The formula of an operator in `node` that names the variable takes the name
+  // (`captureAvoidingBinderVisitor()`).
+  if (![...values.keys()].some((value) => isFunction(value, 'Function'))) {
+    if (isNamedOperator(node) || namedFormulas.has(node)) return undefined;
+    const names = [...captured].filter((name) => {
+      const rest = withoutFormulasIn(node, name);
+      if (rest === node) return true;
+      captured.clear();
+      noteValuesIn(rest);
+      return captured.has(name);
+    });
+    if (names.length === 0) return undefined;
+    node = atOwnVariables(node, names);
+    captured.clear();
+    for (const name of names) captured.add(name);
+  }
   return renameCapturingBinder(node, [...captured], [...values.keys()]);
 }
 

@@ -264,3 +264,91 @@ describe('The routes agree', () => {
     expect(ce.box(['D', ['Power', 'x', 3], 'x']).N().re).toBeCloseTo(75);
   });
 });
+
+describe('A variable has its written name everywhere', () => {
+  check([
+    // An effect of the formula stores the variable by its name.
+    ['let c = 0\n[D(do { c = 5*j; c*j }, j), c]', '[10j,5j]'],
+    ['let c = 0\n[limit(do { c = 5*j; c*j }, j, 2), c]', '[20,5j]'],
+    // It is the `j` of the program after that.
+    ['let c = 0\nlet r = D(do { c = 5*j; c*j }, j)\nlet d = c\nD(d, j)', '5'],
+    // The function reads the `x` of the program, and its argument the variable.
+    ['let x = 5\nlet g = t => x*t\n[D(g(x), x), D(g(x^2), x)]', '[5,50]'],
+    ['let x = 2\nD(x*D(x^3, x), x)', '36'],
+    ['let x = [1, 2]\nD(x^2, x)', '[2,4]'],
+  ]);
+
+  it('gives a host function the name that is written', () => {
+    const ce = new ComputeEngine();
+    const seen: string[] = [];
+    ce.declare('show', {
+      signature: '(number) -> number',
+      effects: 'any',
+      lazy: true,
+      evaluate: ([x]) => {
+        seen.push(x.toString());
+        return ce.One;
+      },
+    });
+    ce.box(['D', ['Multiply', 'x', ['show', 'x']], 'x']).evaluate();
+    expect(seen).toEqual(['x']);
+  });
+});
+
+describe('The formula of a value is in the variable, whenever the operator runs', () => {
+  it.each([
+    [
+      'function h(a) { (x => if u > 0 { D(a*x^3, x) } else { 0 })(2) }\nh(x)',
+      '32',
+    ],
+    [
+      'function h(a) { (x => if u > 0 { D(a*x^3, x) + a } else { 0 })(2) }\nh(x)',
+      'x + 32',
+    ],
+    ['function h(a) { x => D(a*x^3, x) }\nh(x)(2)', '32'],
+    ['do { let a = x; (x => if u > 0 { D(a*x^3, x) } else { 0 })(2) }', '32'],
+    ['do { let a = x; if u > 0 { limit(a*x^3, x, 2) } else { 0 } }', '16'],
+    [
+      'do { let a = x; if u > 0 { integrate(a*x^3, (x, 0, 1)) } else { 0 } }',
+      '1/5',
+    ],
+  ])('%s gives %s', (source, value) => {
+    const ce = new ComputeEngine();
+    const result = executeEpsil(ce, source).value;
+    ce.assign('u', 1);
+    expect(result.evaluate().toString()).toBe(value);
+  });
+
+  it('keeps the variable of an integral in a list that is read later', () => {
+    expect(
+      valueOf(
+        'function g(c) { let t = c; let L = map(j => integrate(q(t), t), 1..oo); t = 9; L[1] }\ng(t)'
+      )
+    ).toBe('int(q(t) dt)');
+  });
+});
+
+describe('Lists', () => {
+  check([
+    // An integral with no closed form is taken at each point.
+    [
+      'function f(t) { integrate(q(t) + t, t) }\nf([1, 2])',
+      '[((t) => int(q(t) dt))|_(1) + 1/2,((t) => int(q(t) dt))|_(2) + 2]',
+    ],
+    // A long list is not written out.
+    ['integrate(1/(x - (1..10001))^2, (x, 0, 5))[9]', '5/36'],
+    ['let x = 7\nD((1..10001)*x^2, x)[3]', '42'],
+    // A list that a call returned reads the locals of that call.
+    [
+      'function mk(xs) { let m = length(xs); [x*j for j in 1..m] }\nfunction r(G) { [D(G[j], x) for j in 1..2] }\nr(mk([x, y]))',
+      '[1,2]',
+    ],
+  ]);
+});
+
+describe('The value of the formula has the solutions of the formula', () => {
+  check([
+    ['solve(ln(x^(2/3)) == 1, x)', '[-(e^(3/2)),e^(3/2)]'],
+    ['integrate(ln(x^2), x)', '-2x + 2x * ln(|x|)'],
+  ]);
+});

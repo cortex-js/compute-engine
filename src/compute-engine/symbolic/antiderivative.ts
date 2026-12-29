@@ -5223,6 +5223,16 @@ function establishedAntiderivativeInRadians(
     return ce.expr(['Sin', ce.symbol(index)]);
   }
 
+  // ∫ln|x| dx = x·ln|x| - x, also for a negative x
+  if (
+    isFunction(fn, 'Ln') &&
+    isFunction(fn.op1, 'Abs') &&
+    sym(fn.op1.op1) === index
+  ) {
+    const x = ce.symbol(index);
+    return x.mul(fn).sub(x);
+  }
+
   if (isFunction(fn, 'Ln') && sym(fn.op1) === index) {
     // ∫ln(x) dx = x*ln(x) - x
     return ce.expr([

@@ -4456,7 +4456,9 @@ export function withValueShield<T>(
   mode?: ShieldMode,
   // Definitions to hide too, such as one that the name of a parameter or of a
   // local of the current scope hides from the search by name.
-  definitions: Iterable<object> = []
+  definitions: Iterable<object> = [],
+  // The symbols of the variables of an operator (`runningVariable()`).
+  symbols?: ReadonlyMap<string, Expression>
 ): T {
   const found = new Set<object>(definitions);
   for (const name of new Set(names)) {
@@ -4467,8 +4469,13 @@ export function withValueShield<T>(
     );
     if (def !== undefined && 'value' in def) found.add(def.value);
   }
-  if (found.size === 0) return fn();
-  return withHiddenValues([...found], () => ce._withValueShieldKey(fn), mode);
+  if (found.size === 0 && !symbols) return fn();
+  return withHiddenValues(
+    [...found],
+    () => ce._withValueShieldKey(fn),
+    mode,
+    symbols
+  );
 }
 
 /**

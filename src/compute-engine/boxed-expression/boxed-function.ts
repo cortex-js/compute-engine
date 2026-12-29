@@ -1379,6 +1379,16 @@ function holdsUnboundedElementMemo(
 type ResultErrorRule =
   'selecting' | 'operand' | 'invalid-node' | 'refused-source';
 
+/** Whether `exp` is a fraction with an even numerator and an odd denominator. */
+function isEvenOverOdd(exp: Expression): boolean {
+  return (
+    isNumber(exp) &&
+    exp.isRational === true &&
+    exp.numerator.isEven === true &&
+    exp.denominator.isOdd === true
+  );
+}
+
 /** What `BoxedFunction._prepareHandlerCall()` computed for the call of the
  * `evaluate` handler of a node. */
 class PreparedHandlerCall {
@@ -5572,7 +5582,11 @@ export class BoxedFunction
       // the fail-open bug (`2·ln(b)` instead of `2·ln|b|`). Independent of the
       // branch cut. Requires a real-eligible base (bail on a declared-complex
       // one, SYM P0-4 / D4).
-      if (exp.isEven === true && isEligibleRealRewrite(b))
+      // `b^(2/3)` is `(∛b)^2`, which is not negative either.
+      if (
+        (exp.isEven === true || isEvenOverOdd(exp)) &&
+        isEligibleRealRewrite(b)
+      )
         return exp.mul(this.engine._fn('Abs', [b]).ln(base));
       // ln(bⁿ) → n·ln(b) for a non-even exponent: the documented generic-real
       // convention (D4) — fire for a real-eligible base unless it is provably on
