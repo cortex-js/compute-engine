@@ -49,6 +49,14 @@ describe('An operator with one operand is a function, before the operand is know
   ]);
 });
 
+describe('D runs the body of the function that it receives', () => {
+  check([
+    ['A(f) = t => D(f)(t)\nD(A(sin))(1)', '-sin(1)'],
+    ['D(x => 1/0)', '(x) => NaN'],
+    ['D(x => k(x))', '(x) => Apply(Derivative(k, 1), x)'],
+  ]);
+});
+
 describe('An asynchronous operand is awaited', () => {
   it.each<Case>([
     ['D(evaluate(af())*x)', '(x) => 3'],
