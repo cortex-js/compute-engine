@@ -10,35 +10,32 @@ date: Last Modified
 # Epsil
 
 <Intro>
-A programming language for scientific computing
+Epsil is a programming language for scientific computing. You can work
+with fractions, formulas and measurements in the same program.
 </Intro>
 
-:::warning[Experimental]
-Epsil is still being developed. Its syntax and semantics may change between 
-releases while the language is being exercised by early adopters. Your feedback
-can help shape its direction.
-:::
-
-Epsil is embedded from JavaScript through the
-`@cortex-js/compute-engine/epsil` entry point:
-
-```js
-import { ComputeEngine, executeEpsil } from "@cortex-js/compute-engine/epsil";
-
-const ce = new ComputeEngine();
-const { value, diagnostics } = executeEpsil(ce, "1 + 2");
-```
-
-Here is "Hello World" in Epsil. Edit the code and press **Run** (or
-<kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd>) — the result is the value of the last
-statement.
+Try adding two square roots. Press **Run** or <kbd>⌘/Ctrl</kbd>+<kbd>Enter</kbd>.
 
 ```epsil-live
-"Hello World"
+sqrt(8) + sqrt(2)
 ```
 
-Epsil is **symbolic by default**: expressions stay exact unless you ask for a
-numeric approximation with `N()`.
+The result is `3 * sqrt(2)`. Epsil simplifies the expression and keeps the
+square root exact. Wrap the whole expression in `N(…)` for a decimal, or
+change `8` to `18` and predict the new coefficient.
+
+[Why Epsil?](/why-epsil/) explains what the language adds to a math
+library. To solve a specific problem, pick a recipe from the
+[cookbook](/cookbook/).
+
+:::warning[Experimental]
+Epsil is in development. Its syntax and behavior may change between releases.
+:::
+
+## Work with formulas
+
+An unassigned name like `x` can stand for a variable in a formula.
+Here `simplify` collects like terms.
 
 ```epsil-live
 simplify(2 + 3x^3 + 2x^2 + x^3 + 1)
@@ -70,8 +67,8 @@ math, functions, collections, control flow, and types.
 </ReadMore>
 
 <ReadMore path="/epsil/getting-started/">
-Follow **Getting Started** — install Epsil, try the REPL, run a source file,
-and embed the language in JavaScript.
+Follow **Getting Started** to run your first program in the browser, in a
+terminal or from JavaScript.
 </ReadMore>
 
 <ReadMore path="/epsil/examples/">
@@ -104,6 +101,19 @@ pipelines, building lists, errors as values, effects, and pattern matching.
 </ReadMore>
 
 ## Tools and Integrations
+
+To embed Epsil in JavaScript, create a Compute Engine and give it an
+Epsil program. The value of the last statement is the program's result.
+
+```js
+import { ComputeEngine, executeEpsil } from "@cortex-js/compute-engine/epsil";
+
+const ce = new ComputeEngine();
+const { value, diagnostics } = executeEpsil(ce, "1 + 2");
+```
+
+[Getting Started](/epsil/getting-started/#embed-epsil-in-javascript)
+shows how to inspect the result and report errors.
 
 <ReadMore path="/epsil/for-agents/">
 Writing Epsil with an LLM? Give it the **language card for AI agents** — a

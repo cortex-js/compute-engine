@@ -8,11 +8,26 @@ date: Last Modified
 ---
 # Examples
 
-Complete Epsil programs, from simple iteration to symbolic computation.
-Every example on this page is executable as written. The documentation test
-executes each code fence directly through `executeEpsil`, while
-`test/epsil/programs.test.ts` provides deeper assertions for representative
-results and runtime behavior.
+Pick a problem or browse the programs by language feature below.
+Each program stands on its own. Use **Open in playground** on a code
+block to change the inputs and run it.
+
+## Find an example
+
+| Topic | Try a [cookbook recipe](/cookbook/) | Explore the technique |
+| --- | --- | --- |
+| Physics | [Find when a ball reaches its peak](/cookbook/#peak) | [Derivatives and integrals](#calculus) |
+| Measurements | [Propagate uncertainty through an area calculation](/cookbook/#uncertainty) | [Units and measurements](#units-and-measurements) |
+| Statistics | [Fit a curve to experimental data](/cookbook/#curve-fit) | [Work with collections](#collections) |
+| Finance | [Compare two pricing plans](/cookbook/#break-even) | [Solve equations](#exact-and-symbolic-computation) |
+| Geometry | [Find the area of a triangle from its vertices](/cookbook/#triangle) | [Vector products](#linear-algebra) |
+| Simulation | [Estimate the odds of rolling a seven](/cookbook/#dice) | [Monte Carlo methods](#numeric-methods) |
+
+For text and structured data, try [counting words](#strings),
+[building a frequency table](#dictionaries) or
+[parsing JSON](#a-complete-program-parsing-json).
+
+## Reading the programs
 
 A few idioms these programs rely on (the [Style Guide](/epsil/style/)
 collects them all, with the reasons):
