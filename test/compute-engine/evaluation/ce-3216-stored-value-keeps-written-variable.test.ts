@@ -307,7 +307,11 @@ describe('CE-4745: a stored calculus operator keeps the names that its formula w
       'limit(j => { let g = (x => { c = x; 0 }); g(5*j); c*j }, 2)',
       'lim_(j -> 2) { Declare(g, {"value" -> (x) => { Assign(c, x); 0 }}); g(5j); c * j }',
     ],
-    ['0', 'D(j => { c = 5*j; c*j })', 'D((j) => { Assign(c, 5j); c * j })'],
+    [
+      '0',
+      'D(j => { c = 5*j; c*j })',
+      'Derivative((j) => { Assign(c, 5j); c * j }, 1)',
+    ],
     [
       '0',
       'D(do { c = c + 5*j; c*j }, j)',

@@ -3434,7 +3434,16 @@ function pipeStep(
     // value that is still of unknown type leaves the pipe
     // unevaluated, where `apply()` would answer an inert `Apply`.
     const held = lifted === f && !isFunction(f, 'Function') && f.type.isUnknown;
-    if ((isFunction(lifted, 'Function') && lifted.nops === 1) || held)
+    // A call that gives a function, as `D(x => x^2)`: its value is the function.
+    const givesFunction =
+      lifted === f &&
+      f.type.matches('function') &&
+      freeAnonymousSlots(f).size === 0;
+    if (
+      (isFunction(lifted, 'Function') && lifted.nops === 1) ||
+      held ||
+      givesFunction
+    )
       return dynamic();
   }
   // The name of a function takes the piped value as a unary function

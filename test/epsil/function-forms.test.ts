@@ -239,6 +239,16 @@ describe('THE NUMERIC OPERATORS', () => {
   });
 });
 
+describe('A PIPE INTO A FUNCTION FORM', () => {
+  test.each([
+    ['3 |> D(j => a*j^2)', '6a'],
+    ['3 |> integrate(j => 2*j)', '9'],
+    ['f(j) = 2*j^2\n3 |> D(f)', '12'],
+    ['3 |> derivative(j => a*j)', 'a'],
+    ['[1, 2] |> D(j => j^2)', '[2,4]'],
+  ])('%s', (source, expected) => expect(run(source)).toBe(expected));
+});
+
 describe('A NUMERIC OPERATOR SAMPLES A FUNCTION BY CALLING IT', () => {
   // The same value as with `let f = t => …`, for a formula with a `t`.
   test.each([
