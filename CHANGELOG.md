@@ -247,6 +247,12 @@
 
 ### Resolved Issues
 
+- **A stack overflow no longer leaves the engine in a root construction.** After
+  a `simplify()` overflowed the stack, every later boxing treated itself as nested
+  and never cleaned up its units, so solving `x + 1 = foo(1)` gave `-1 + foo(1)`
+  instead of no roots. The cleanup of a root construction now resets its state before
+  it calls anything, so the engine is left clean at any stack depth (ce-cix).
+
 - **A Jacobian matrix in a function takes every variable at its value, also
   where an argument of the function has the name of a variable** (CE-5293). With
   `function g(x, p) { jacobianMatrix([p*y, 1+x], [x, y]) }`, `g(3, x^2)` was
