@@ -1021,8 +1021,7 @@ function renamedApartFromCallees(
       node,
       undefined,
       () => undefined,
-      (app) => functionParameterValue(ce, app),
-      node.operator === 'Integrate'
+      (app) => functionParameterValue(ce, app)
     );
   // The function literal of a limit binds its variable.
   const limitApart = (limit: readonly Expression[]) => {
@@ -1120,9 +1119,7 @@ export function renamedApartFromLists(
   const hidden = <T>(fn: () => T): T => withValueShield(ce, variables, fn);
   const listAt = capturingListReader(ce, numericApproximation);
   const apart = (e: Expression) =>
-    hidden(() =>
-      renameBinderCapturingValues(e, shadowed, listAt, undefined, true)
-    );
+    hidden(() => renameBinderCapturingValues(e, shadowed, listAt));
   const limits = node.ops.slice(1);
   const written = limits.flatMap((l) => limitName(l) ?? []);
   const rename = (integral: Expression): Expression | undefined => {

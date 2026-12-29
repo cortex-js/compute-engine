@@ -4310,8 +4310,7 @@ export class BoxedFunction
         const renamed = renameCapturingBinder(
           this,
           captured.names,
-          captured.values,
-          binderView.readsFunctionBody
+          captured.values
         );
         // A rename that leaves a capturing name (a name that the rename
         // does not see as bound) is not used: the substitution into it

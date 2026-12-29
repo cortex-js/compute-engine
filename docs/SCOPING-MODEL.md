@@ -1081,7 +1081,10 @@ read as a function through its own binding: the index of
 the function `g`, and `∫_0^1 Σ_{g=1}^{3} g·x dx` is `3`. These calls are not
 inlined: a body of several statements, a recursive function, a call with
 another number of arguments than the function has parameters, a call whose
-body calls a parameter or binds a parameter name again, a call of a protocol
+body calls a parameter or binds a parameter name again (except as the index of a
+sum, of a definite integral or of a comprehension, or as the parameter of an inner
+function, in a body with no statements, no `match` and no condition on the elements
+of a collection), a call of a protocol
 member with a symbol in its operands, a function passed as an argument or
 through a pipe (`ap(g, 2)`, `2 |> g`), and a call under a binder, or with a
 binder in its body, that cannot be renamed. When such a call can read the

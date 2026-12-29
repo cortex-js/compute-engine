@@ -10523,8 +10523,7 @@ function namesIn(exprs: ReadonlyArray<Expression>): Set<string> {
 export function renameCapturingBinder(
   node: Expression,
   names: ReadonlyArray<string>,
-  values: ReadonlyArray<Expression>,
-  readsFunctionBody: boolean
+  values: ReadonlyArray<Expression>
 ): Expression | undefined {
   const held = !(
     node.isCanonical ||
@@ -10539,7 +10538,7 @@ export function renameCapturingBinder(
     const used = namesIn([node, ...values]);
     const chosen = new Map<string, string>();
     const renamed = renameBoundVariables(node, names, used, chosen);
-    if (!readsFunctionBody || renamed === undefined) return renamed;
+    if (renamed === undefined) return undefined;
     return renameIntegrandParameters(renamed, names, used, chosen);
   } catch (e) {
     if (e instanceof UnavoidableCapture) return undefined;
@@ -10638,7 +10637,6 @@ export function renameBinderCapturingValues(
   shadowed: ReadonlySet<string> | undefined,
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
   callValueAt?: (app: Expression) => Expression | undefined,
-  readsFunctionBody = false,
   pointValuesOf?: PointValuesOf,
   callerNames?: ReadonlyMap<Expression, ReadonlySet<string>>
 ): Expression | undefined {
@@ -10687,12 +10685,7 @@ export function renameBinderCapturingValues(
     valueBinderNames
   );
   if (captured.size === 0) return undefined;
-  return renameCapturingBinder(
-    node,
-    [...captured],
-    [...values.keys()],
-    readsFunctionBody
-  );
+  return renameCapturingBinder(node, [...captured], [...values.keys()]);
 }
 
 /**
@@ -11483,13 +11476,7 @@ function closeFormula(
           return undefined;
         }
         if (closing !== undefined) return atWrittenPoint(inner, closing);
-        return renameBinderCapturingValues(
-          inner,
-          here,
-          valueOf,
-          functionOf,
-          isLibraryOperator(inner, 'Integrate')
-        );
+        return renameBinderCapturingValues(inner, here, valueOf, functionOf);
       },
       formulaBinds
     );
@@ -11728,7 +11715,6 @@ export function atCapturingPoint(
     shadowed,
     valueAt,
     callValueAt,
-    isLibraryOperator(node, 'Integrate'),
     pointValuesOf,
     callerNames
   );
@@ -16609,12 +16595,10 @@ function makeLambda(
             // The fresh name avoids every name of the body too: the
             // substitution replaces a parameter by its name everywhere, also
             // outside this binder (a parameter `j_1` and an index `j`).
-            const renamed = renameCapturingBinder(
-              node,
-              capturing,
-              [...values, body],
-              false
-            );
+            const renamed = renameCapturingBinder(node, capturing, [
+              ...values,
+              body,
+            ]);
             if (renamed === undefined) throw new UnavoidableCapture();
             return renamed;
           }

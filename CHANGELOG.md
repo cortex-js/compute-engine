@@ -41,6 +41,16 @@
   another index name. `Integrate(sum(1, (x, 1, 1 + floor(x))), (x, 0, 3))` stayed
   unevaluated and is now 6.
 
+- **A limit, an integral or a solver reads the body of a function in which an
+  index has the name of the parameter.** With
+  `g(x) = floor(x) + sum(x, (x, 1, 2))`, `limit(x => g(x), 2, -1)` was 5 and is
+  now 4, as with another index name. With `g(x) = x^2 + sum(x, (x, 1, 2))`,
+  `Integrate(g(x), (x, 0, 1))` and `Solve(g(x) == 7, x)` stayed unevaluated and
+  are now 10/3 and `[2, -2]`. A second derivative of nested local functions with
+  the same parameter name is evaluated (CE-5303). With
+  `g(z) = (x => integrate(x*2, (x, 0, x)))(z)`, `limit(x => g(x), 5)` was
+  `10 * x_1_1` and is now 25.
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when
