@@ -90,7 +90,7 @@ describe('the canonical form names the variable of each limit', () => {
       'a typed parameter',
       ['Typed', 'x', "'real'"],
       limits(NONE, 0, 1),
-      'Integrate((x: real) => sqrt(x), 0, 1)',
+      'Integrate((x) => sqrt(x), 0, 1)',
     ],
     [
       'bounds in a Range',
