@@ -17,15 +17,15 @@ function expectNumbers(source: string, expected: number[]): void {
 
 describe('CE-4056: a numerical operator in a list that leaves a function', () => {
   test.each([
-    ['[nIntegrate(2p, 0, 1) for a in 1..2]', 'g(t^2)', [2 / 3, 2 / 3]],
-    ['[nIntegrate(a*p, 0, 1) for a in 1..2]', 'g(t^2)', [1 / 3, 2 / 3]],
-    ['[nIntegrate(a*D(p, t), 0, 1) for a in 1..2]', 'g(t^3)', [1, 2]],
-    ['[nLimit(2p, 1) for a in 1..2]', 'g(t^2)', [2, 2]],
-    ['[nd(a*p, 1) for a in 1..2]', 'g(t^2)', [2, 4]],
-    ['map(a => nIntegrate(2p, 0, 1), [1, 2])', 'g(t^2)', [2 / 3, 2 / 3]],
-    ['map(k => nIntegrate(k*p, 0, 1), [1, 2])', 'g(t^3)', [0.25, 0.5]],
+    ['[nIntegrate(2p, (t, 0, 1)) for a in 1..2]', 'g(t^2)', [2 / 3, 2 / 3]],
+    ['[nIntegrate(a*p, (t, 0, 1)) for a in 1..2]', 'g(t^2)', [1 / 3, 2 / 3]],
+    ['[nIntegrate(a*D(p, t), (t, 0, 1)) for a in 1..2]', 'g(t^3)', [1, 2]],
+    ['[nLimit(2p, t, 1) for a in 1..2]', 'g(t^2)', [2, 2]],
+    ['[nd(a*p, t, 1) for a in 1..2]', 'g(t^2)', [2, 4]],
+    ['map(a => nIntegrate(2p, (t, 0, 1)), [1, 2])', 'g(t^2)', [2 / 3, 2 / 3]],
+    ['map(k => nIntegrate(k*p, (t, 0, 1)), [1, 2])', 'g(t^3)', [0.25, 0.5]],
     [
-      'let r = [nIntegrate(a*p, 0, 1) for a in 1..2]; r',
+      'let r = [nIntegrate(a*p, (t, 0, 1)) for a in 1..2]; r',
       'g(t^2)',
       [1 / 3, 2 / 3],
     ],
@@ -33,24 +33,24 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
     expectNumbers(`function g(p) { ${body} }\n${call}`, expected)
   );
 
-  test('a name of the caller is not the index of the same name', () =>
+  test('the variable of the operator can have the name of the index', () =>
     expectNumbers(
-      'function g(p) { [nIntegrate(a*p, 0, 1) for a in 1..2] }\ng(a^2)',
-      [1 / 3, 2 / 3]
+      'function g(p) { [nIntegrate(b*p, (a, 0, 1)) for a in 1..2, b in 1..2] }\ng(a^2)',
+      [1 / 3, 2 / 3, 1 / 3, 2 / 3]
     ));
 
-  test.each(['x^2', 't^2'])(
-    'a name of the caller is not the parameter in the bound: g(%s, 3)',
-    (formula) =>
+  test.each(['x', 't'])(
+    'the bound is the value of the parameter `x`, with the variable %s',
+    (v) =>
       expectNumbers(
-        `function g(p, x) { [nIntegrate(a*p, 0, x) for a in 1..2] }\ng(${formula}, 3)`,
+        `function g(p, x) { [nIntegrate(a*p, (${v}, 0, x)) for a in 1..2] }\ng(${v}^2, 3)`,
         [9, 18]
       )
   );
 
   test('nested functions', () =>
     expectNumbers(
-      'function g(p) { [nIntegrate(a*p, 0, 1) for a in 1..2] }\n' +
+      'function g(p) { [nIntegrate(a*p, (t, 0, 1)) for a in 1..2] }\n' +
         'function h(q) { g(3q) }\nh(t^2)',
       [1, 2]
     ));
@@ -60,10 +60,10 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
   test.each(['p', 'q'])(
     'the operand of a callback or a list of the caller, with a parameter %s',
     (name) => {
-      const list = '[nIntegrate(k*p, 0, 1) for k in 1..2]';
+      const list = '[nIntegrate(k*p, (p, 0, 1)) for k in 1..2]';
       expectNumbers(
         `function u(f, ${name}) { map(f, [1, 2]) }\n` +
-          'function g(p) { u(k => nIntegrate(k*p, 0, 1), 3t) }\ng(t^2)',
+          'function g(p) { u(k => nIntegrate(k*p, (t, 0, 1)), 3t) }\ng(t^2)',
         [1 / 3, 2 / 3]
       );
       expectNumbers(
@@ -79,12 +79,16 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
   );
 
   test.each([
-    ['[nIntegrate(p, 0, 1) for z in 1..1]', [0.5]],
-    ['[nLimit(p, 2) for z in 1..1]', [2]],
-    ['map(k => k*nIntegrate(p, 0, 1), [1, 2])', [0.5, 1]],
-  ])('%s with a name as the argument', (body, expected) => {
-    expectNumbers(`function g(p) { ${body} }\ng(t)`, expected);
-    expectNumbers(`function g(p) { ${body} }\ng(z)`, expected);
+    ['[nIntegrate(p, (v, 0, 1)) for z in 1..1]', [0.5]],
+    ['[nLimit(p, v, 2) for z in 1..1]', [2]],
+    ['map(k => k*nIntegrate(p, (v, 0, 1)), [1, 2])', [0.5, 1]],
+  ])('%s with the variable `v` as the argument', (body, expected) => {
+    // `z` is also the name of the index.
+    for (const v of ['t', 'z'])
+      expectNumbers(
+        `function g(p) { ${body.replaceAll('v', v)} }\ng(${v})`,
+        expected
+      );
   });
 
   test('a name of the caller keeps its name and reads a later value', () => {
@@ -96,7 +100,7 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
           'Function',
           [
             'Comprehension',
-            ['NIntegrate', ['Multiply', 'k', 'p'], 0, 1],
+            ['NIntegrate', ['Multiply', 'k', 'p'], ['Limits', 'a', 0, 1]],
             ['Element', 'k', ['Range', 1, 2]],
           ],
           'p',
@@ -112,7 +116,7 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
 
     const { value } = executeEpsil(
       new ComputeEngine(),
-      'function g(p, x) { nd(p*x, 1) }\ng(a*x^2, 3)'
+      'function g(p, x) { nd(p*x, a, 1) }\ng(a*x^2, 3)'
     );
     value!.engine.assign('x', 2);
     expect(value!.evaluate().re).toBeCloseTo(12, 7);
@@ -121,21 +125,23 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
   test('the parameter of a returned function keeps its binding', () => {
     const { value } = executeEpsil(
       new ComputeEngine(),
-      'function g(p) { k => nIntegrate(k*p, 0, s) }\n(g(t^3))(2)'
+      'function g(p) { k => nIntegrate(k*p, (t, 0, s)) }\n(g(t^3))(2)'
     );
-    expect(value!.toString()).toBe('NIntegrate((t) => 2t^3, 0, s)');
+    expect(value!.operator).toBe('NIntegrate');
+    expect(value!.subs({ s: 1 }).evaluate().re).toBeCloseTo(0.5, 7);
   });
 
   // The operator gives the same value in a list, in a `map` and in a returned
   // function as directly in the function, for each name that the caller uses.
   test.each([
-    'nIntegrate(2p, 0, 1)',
-    'nIntegrate(p*x, 0, 1)',
-    'nIntegrate(p, 0, x)',
-    'nLimit(p + x, 1)',
-    'nd(p*x, 1)',
-    'nIntegrate(p*c, 0, 1)',
-    'nIntegrate(sum(p*j, (j, 1, 2)), 0, 1)',
+    'nIntegrate(2p, (t, 0, 1))',
+    'nIntegrate(p*x, (t, 0, 1))',
+    'nIntegrate(p*x, (x, 0, 1))',
+    'nIntegrate(p, (t, 0, x))',
+    'nLimit(p + x, t, 1)',
+    'nd(p*x, t, 1)',
+    'nIntegrate(p*c, (c, 0, 1))',
+    'nIntegrate(sum(p*j, (j, 1, 2)), (t, 0, 1))',
     'nIntegrate(u => p*u, 0, 1)',
   ])('%s has its direct value', (body) => {
     const value = (result: string, args: string): string => {
@@ -187,7 +193,7 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
             ['Assign', 't', 5],
             [
               'Comprehension',
-              ['NIntegrate', ['Multiply', 2, 'p'], 0, 1],
+              ['NIntegrate', ['Multiply', 2, 'p'], ['Limits', 't', 0, 1]],
               ['Element', 'k', ['Range', 1, 2]],
             ],
           ],
@@ -203,11 +209,11 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
 
   test('nested numerical operators', () => {
     expectNumbers(
-      'function g(p) { [nIntegrate(p*nIntegrate(a*p, 0, 1), 0, 1) for a in 1..2] }\ng(t^2)',
+      'function g(p) { [nIntegrate(p*nIntegrate(a*p, (t, 0, 1)), (t, 0, 1)) for a in 1..2] }\ng(t^2)',
       [1 / 9, 2 / 9]
     );
     expectNumbers(
-      'function g(p) { [nIntegrate(D(p, t)*nIntegrate(2p, 0, 1), 0, 1) for a in 1..2] }\ng(t^3)',
+      'function g(p) { [nIntegrate(D(p, t)*nIntegrate(2p, (t, 0, 1)), (t, 0, 1)) for a in 1..2] }\ng(t^3)',
       [0.5, 0.5]
     );
   });
@@ -216,14 +222,14 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
     const apply = (name: string) => {
       const { value } = executeEpsil(
         new ComputeEngine(),
-        `function g(p) { k => nIntegrate(k*p, 0, 1) }\n(g(a*${name}))(2)`
+        `function g(p) { k => nIntegrate(k*p, (a, 0, 1)) }\n(g(a*${name}))(2)`
       );
       return value!.re;
     };
     expect(apply('k')).toBeNaN();
     expect(apply('m')).toBeNaN();
     expectNumbers(
-      'function g(p) { map(q => nIntegrate(p*q, 0, 1), [q, 2q]) }\ng(q)',
+      'function g(p) { map(r => nIntegrate(p*r, (q, 0, 1)), [q, 2q]) }\ng(q)',
       [1 / 3, 2 / 3]
     );
   });
@@ -238,7 +244,7 @@ describe('CE-4056: a numerical operator in a list that leaves a function', () =>
 
   test('a number is not a formula', () =>
     expectNumbers(
-      'function g(p) { [nIntegrate(p*x, 0, 1) for a in 1..2] }\ng(5)',
+      'function g(p) { [nIntegrate(p*x, (x, 0, 1)) for a in 1..2] }\ng(5)',
       [2.5, 2.5]
     ));
 });

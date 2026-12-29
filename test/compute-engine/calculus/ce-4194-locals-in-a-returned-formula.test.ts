@@ -46,7 +46,7 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
       '[j,2j]',
     ],
     ['function g(x) { let k = z; z => D(k*t, t) }\ng(3)(1)', 'z'],
-    ['function g(p) { let k = p; z => D(k*t, t) }\ng(m*t)(1)', 'm * t'],
+    ['function g(p) { let k = p; z => D(k*t, t) }\ng(m*t)(1)', '2m * t'],
     // The function reads the last value of the local.
     [
       'function g(x) { let k = 2; let f = z => D(k*t, t); k = 5; f }\ng(3)(1)',
@@ -226,8 +226,8 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     ['let a = [(x => [x, x][i]) for i in 3..3]\na[1](1)', 'NaN'],
     ['let a = [(x => [1, x][i]) for i in 3..3]\na[1]("s")', '"Missing"'],
     ['let a = [(x => [x][i]) for i in 2..2]\na[1]((1, 2))', '(NaN, NaN)'],
-    // The element stays a formula: the value of `r` is not read.
-    ['let r = 3\n[D([1, r^2][i], r) for i in 1..2]', '[0,2r]'],
+    // The derivative is taken at the value of `r`.
+    ['let r = 3\n[D([1, r^2][i], r) for i in 1..2]', '[0,6]'],
     // A list whose other elements have an effect is not selected from.
     [
       '[(x => [random(), 7][i] + x) for i in 2..2]',
@@ -261,10 +261,10 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     // The value of the index decides a condition of the formula.
     ['[D(if k > 0 {r^2} else {r}, r) for k in 0..1]', '[1,2r]'],
     ['[limit(sin(k)*r, r, a) for k in 0..1]', '[0,a * sin(1)]'],
-    // The derivative stays a formula: the values of `r` and `a` are not read.
-    ['let r = 3\n[D(k*r^2, r) for k in 1..2]', '[2r,4r]'],
-    ['let r = 3\nlet a = 5\n[D(a*k*r^2, r) for k in 1..2]', '[2a * r,4a * r]'],
-    ['let r = 3\nfunction f() { let k = 2; D(k*r^2, r) }\nf()', '4r'],
+    // The derivative is taken at the value of `r`, and `a` has its value.
+    ['let r = 3\n[D(k*r^2, r) for k in 1..2]', '[6,12]'],
+    ['let r = 3\nlet a = 5\n[D(a*k*r^2, r) for k in 1..2]', '[30,60]'],
+    ['let r = 3\nfunction f() { let k = 2; D(k*r^2, r) }\nf()', '12'],
     // A function is not evaluated again, and an integral can have no closed form.
     ['[(x => k*x) for k in 0..1]', '[(x) => 0 * x,(x) => x]'],
     [
@@ -279,14 +279,14 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
   );
 
   test.each([
-    ['function f(r) { let k = 2; D(k*s^2, s) + h() }\nf(7)', '2r + 4s'],
+    ['function f(r) { let k = 2; D(k*s^2, s) + h() }\nf(7)', '4s + 6'],
     [
       'function f() { let r = 1; let k = 2; D(k*s^2, s) * h() + r }\nf()',
-      '8r * s + 1',
+      '24s + 1',
     ],
-    ['[D(k*s^2, s) * h() for r in 1..1, k in 2..2]', '[8r * s]'],
+    ['[D(k*s^2, s) * h() for r in 1..1, k in 2..2]', '[24s]'],
   ])(
-    'CE-4357: a global of a formula stays a symbol where a variable has its name: %s',
+    'CE-4357: a called function reads its global where a variable has the same name: %s',
     (source, expected) => {
       const h = 'let r = 3\nfunction h() { D(r^2, r) }\n';
       expect(run(h + source)).toBe(expected);
@@ -295,19 +295,18 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
 
   test.each([
     // The witnesses, as written.
-    ['let r = 3\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
+    ['let r = 3\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(3)]'],
     ['let w = 3\nD(0*w*x + sin(0)*w*x, x)', '0'],
-    // The value of the variable is not read, also when it is `NaN`.
-    ['let r = NaN\n[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
-    ['let r = 3\n[D(k*2.5*sin(r), r) for k in 0..1]', '[0,2.5 * cos(r)]'],
-    ['let r = 3\n[D(k*[r, r^2], r) for k in 0..1]', '[[0,0],[1,2r]]'],
+    // `0*sin(r)` is 0 before `r` has its value, also when that value is `NaN`.
+    ['let r = NaN\n[D(k*sin(r), r) for k in 0..1]', '[0,NaN]'],
+    ['let r = 3\n[D(k*[r, r^2], r) for k in 0..1]', '[[0,0],[1,6]]'],
     ['let r = 3\nfunction f() { let k = 0; D(k*sin(r), r) }\nf()', '0'],
-    ['let w = 3\n[limit(k*w*x, x, 1) for k in 0..1]', '[0,w]'],
-    ['let r = 3\n[integrate(k*sin(r), r) for k in 0..1]', '[0,-cos(r)]'],
-    ['let w = 3\n[integrate(k*w*x, (x, 0, 1)) for k in 0..1]', '[0,1/2 * w]'],
-    ['let w = 3\nintegrate(exp(w*x), (x, 0, 1))', '-1 / w + e^w / w'],
+    ['let w = 3\n[limit(k*w*x, x, 1) for k in 0..1]', '[0,3]'],
+    ['let r = 3\n[integrate(k*sin(r), r) for k in 0..1]', '[0,-cos(3)]'],
+    ['let w = 3\n[integrate(k*w*x, (x, 0, 1)) for k in 0..1]', '[0,3/2]'],
+    ['let w = 3\nintegrate(exp(w*x), (x, 0, 1))', '-1/3 + 1/3 * e^3'],
   ])(
-    'CE-4621: a product with 0 is 0 where a variable with a value is a symbol: %s',
+    'CE-4621: a product with 0 is 0 where the variable has a value: %s',
     (source, expected) => {
       expect(run(source)).toBe(expected);
     }
@@ -319,10 +318,10 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
       '[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
       '[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]',
     ],
-    // The variable has a value, which is not read.
+    // The value of the variable decides the condition of the derivative.
     [
       'let r = 3\n[D(if r > 0 {k*sin(r)} else {k*r}, r) for k in 0..1]',
-      '[If(0 < r, 0, 0),If(0 < r, cos(r), 1)]',
+      '[0,cos(3)]',
     ],
     [
       'function f() { let k = 0; D(if r > 0 {k*sin(r)} else {k*r}, r) }\nf()',
@@ -442,8 +441,9 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
       'function f(r) { [integrate([1, r^2][i], r) for i in 1..2] }\nf(7)',
       '[7,343/3]',
     ],
-    // The value of the variable is not read, and the value of a bound is.
-    ['let r = 3\n[integrate([1, r^2][i], r) for i in 1..2]', '[r,1/3 * r^3]'],
+    // The antiderivative is taken at the value of the variable. The unknown of an
+    // equation has no value, and a bound has its value.
+    ['let r = 3\n[integrate([1, r^2][i], r) for i in 1..2]', '[3,9]'],
     [
       'let r = 3\n[solve([r - 1, r^2 - 4][i] == 0, r) for i in 1..2]',
       '[[1],[2,-2]]',
@@ -452,15 +452,9 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
       'let a = 5\n[integrate([1, r^2][i], (r, 0, a)) for i in 1..2]',
       '[5,125/3]',
     ],
-    // An element that the list does not have, or that is random, stays.
-    [
-      '[integrate([1, r^2][i], r) for i in 2..3]',
-      '[1/3 * r^3,int(At([1,r^2], 3) dr)]',
-    ],
-    [
-      '[integrate([random(), r^2][i], r) for i in 2..2]',
-      '[int(At([Random(),r^2], 2) dr)]',
-    ],
+    // The value of an element that the list does not have is `NaN`.
+    ['[integrate([1, r^2][i], r) for i in 2..3]', '[1/3 * r^3,NaN]'],
+    ['[integrate([random(), r^2][i], r) for i in 2..2]', '[1/3 * r^3]'],
     // An integral in a branch that is not decided is not computed.
     [
       '[Which(q > 0, integrate(k*r^2, r), True, D(k*r, r)) for k in 2..2]',
@@ -473,20 +467,16 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     }
   );
 
-  test('CE-4355: an operator over a call that was not made stays', () => {
+  test('an operator over a call reads the value of the call', () => {
     const f = 'let f = z => { let w = z; t => t*w*c }';
-    expect(run(`function g(c) { ${f}; integrate(f(x)(3), x) }\ng(m)`)).toMatch(
-      /^int\(Apply/
+    expect(run(`function g(c) { ${f}; integrate(f(x)(3), x) }\ng(m)`)).toBe(
+      '3/2 * m * x^2'
     );
-  });
-
-  test('CE-4355: an integral over a call that was not made, in a local, stays', () => {
-    const f = 'let f = z => { let w = z; t => t*w*c }';
     expect(
       run(
         `function g(c) { ${f}; let k = integrate(f(x)(3), x); D(k*sin(r), r) }\ng(m)`
       )
-    ).toMatch(/int\(Apply/);
+    ).toBe('3/2 * m * cos(r) * x^2');
   });
 
   test('CE-4355: a condition after one that is not decided is not evaluated', () => {
@@ -562,8 +552,10 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     expect(folded.json).toBe(0);
   });
 
-  test('CE-4357: a random factor is not drawn again', () => {
-    expect(run('[D(random()*k*r, r) for k in 2..2]')).toBe('[2Random()]');
+  test('a random factor of a formula has a value', () => {
+    const value = Number(run('D(random()*r, r)'));
+    expect(value).toBeGreaterThanOrEqual(0);
+    expect(value).toBeLessThan(1);
   });
 
   test('the asynchronous route gives the same values', async () => {
