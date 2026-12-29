@@ -90,7 +90,6 @@ import {
   functionLiteralArity,
   functionLiteralParameterName,
   isFunctionLiteralParameter,
-  localFunctionSource,
   isRestParameter,
   literalBroadcastElements,
   literalMappedParameters,
@@ -118,7 +117,6 @@ import {
   calledParameterValue,
 } from './binders.js';
 import {
-  functionValueTemplateOf,
   isActivatedDefinition,
   isCallVariablesScope,
   savedVariable,
@@ -1619,87 +1617,6 @@ export function withBodiesReadingUnknowns(
     eq: inlined,
     isComplete: !holdsUnknown && !someCall(inlined, readsUnknown),
   };
-}
-
-/**
- * The formula `expr` of a calculus operator with the variables `names`, where
- * each application of a function value that reads a variable is replaced by the
- * body of the function. The variable is one of `names`, or the variable of an
- * operator inside `expr` that holds the application.
- *
- * A call of a local function has this form when it is held after the function
- * that declares the local has ended (`betaReduceLambda()`). The name in the body
- * is the variable of the operator, but the evaluation of the application would
- * read the variable of the function that has ended: with `x = 7` there,
- * `Apply(z ↦ z + x, 1)` is 8, and the formula of `∫₀¹ f(1) dx` is `x + 1`. Only
- * a function of `asLocalFunction()` is replaced: another one can be an argument,
- * which reads its own `x`.
- *
- * `undefined` when such a body cannot be written in the formula (it has several
- * statements, or it calls itself).
- *
- * With `nestedOnly`, the only applications replaced are the ones inside a calculus
- * operator of `expr` whose function reads one of `names`. That operator reads its
- * own variables in the function, and not the ones of the operator around it.
- */
-export function withAppliedBodiesReadingVariables(
-  expr: Expression,
-  names: ReadonlyArray<string>,
-  nestedOnly = false
-): Expression | undefined {
-  let found = 0;
-  const outer: ReadonlySet<string> = new Set(names);
-  const budget: InlineBudget = {
-    n: MAX_LAMBDA_INLINE,
-    avoid: outer,
-    only: (call, variables, nested) => {
-      if (nestedOnly) {
-        if (!nested) return false;
-        variables = outer;
-      }
-      const literal = appliedLiteral(call);
-      if (literal === undefined) return false;
-      if (localFunctionSource(literal) === undefined) return false;
-      if (!readsInOwnCode(literal, variables)) return false;
-      found += 1;
-      return true;
-    },
-  };
-  // An application in the body of another one can be replaced first, and the
-  // outer one only after it.
-  for (let current = expr; budget.n > 0;) {
-    found = 0;
-    const next = inlineLambdaApplications(current, budget);
-    if (found === 0) return next;
-    if (next === current) return undefined;
-    current = next;
-  }
-  return undefined;
-}
-
-/** True when the local function `literal` reads one of `names` outside the
- * functions of other calls that it holds: in `z => h(z)`, the names of the
- * argument `h` are names of the caller. */
-function readsInOwnCode(
-  literal: Expression,
-  names: ReadonlySet<string>
-): boolean {
-  const visit = (e: Expression): boolean => {
-    if (![..._freeNames(e)].some((name) => names.has(name))) return false;
-    if (!isFunction(e)) return true;
-    if (names.has(e.operator)) return true;
-    if (e !== literal && isFunction(e, 'Function')) {
-      const body = e.op1.localScope;
-      if (
-        body &&
-        functionValueTemplateOf(body) !== undefined &&
-        localFunctionSource(e) === undefined
-      )
-        return false;
-    }
-    return e.ops.some(visit);
-  };
-  return visit(literal);
 }
 
 /** Whether `test` is true for a function expression in `expr`. A node that occurs

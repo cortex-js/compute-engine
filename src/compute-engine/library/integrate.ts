@@ -29,7 +29,6 @@ import {
   isValueDef,
   callsImpureHostOperator,
   formulaSymbols,
-  withAppliedBodiesReadingVariables,
   valueDefinitionOfOccurrence,
 } from '../boxed-expression/utils.js';
 import {
@@ -5446,13 +5445,8 @@ function integralInItsOwnVariable(call: IntegralCall): IntegralAnswer {
  * parameter. Other names in the formula stay literal.
  */
 function integralWithParameterCalls(call: IntegralCall): IntegralAnswer {
-  const inlined = withAppliedBodiesReadingVariables(
-    call.lifted,
-    integrationVariableNames(call.ops)
-  );
-  if (inlined === undefined) return 'unevaluated';
   const replaced = new Set<string>();
-  const applied = withParameterCalls(call.ce, inlined, replaced, true);
+  const applied = withParameterCalls(call.ce, call.lifted, replaced, true);
   return applied === call.lifted
     ? undefined
     : withOperandBindings(call.ce, applied, replaced, () =>

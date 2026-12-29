@@ -46,6 +46,7 @@ import {
   isSymbol,
 } from './type-guards.js';
 import { awaitedOperandOptions, withValueShield } from './utils.js';
+import { callsRecursiveFunction } from '../symbolic/derivative.js';
 
 type Operands = ReadonlyArray<Expression>;
 type Handler = (
@@ -211,8 +212,10 @@ function evaluateFormula(
   );
 }
 
-/** The constants that are not a symbol in a canonical expression that holds them. */
+/** The constants that a rule of evaluation reads by their name (`ln(e)` is 1), or that
+ * are not a symbol in a canonical expression that holds them. */
 const FOLDED_CONSTANTS: ReadonlySet<string> = new Set([
+  'ExponentialE',
   'ImaginaryUnit',
   'NaN',
   'PositiveInfinity',
@@ -404,10 +407,12 @@ function* namedVariableSteps(
     : outside(() => evaluateFormula(ce, head, written, variables, hidden));
   // The formula stays as it is written, and its value is computed at each point, when
   // a statement in it waits for the variable (`if x < 1 { c = 2 }`), or when the rules
-  // of the operator would take shared parts again and again.
+  // of the operator would take shared parts again and again. The value of a call that
+  // waits for an argument (`p(k)`, with `p(n) = if n <= 0 { 1 } else { x*p(n - 1) }`)
+  // is one more step of the recursion each time.
   const waits = isUndecidedCondition(formula, variables);
   if (isError(formula) && !waits) return formula;
-  if (waits || isMostlyRepeated(formula))
+  if (waits || isMostlyRepeated(formula) || callsRecursiveFunction(formula))
     formula = outside(() => withNames(written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
@@ -535,7 +540,8 @@ function* namedVariableSteps(
           ? [operands[0], point!, ...operands.slice(2)]
           : operands;
     const call = make([formula, ...args]);
-    if (!call.isValid) return call;
+    // An error in a branch that is not taken is not an error of the operator.
+    if (!call.isValid && formula.isValid) return call;
     evaluated.add(call);
     const result = call.evaluate({ numericApproximation });
     return isExact || result.operator === head ? result : result.N();
@@ -571,6 +577,12 @@ function* namedVariableSteps(
       x.subs(
         Object.fromEntries(names.map((n, i) => [codeNames.get(n)!, values[i]]))
       );
+    // A solution in another unknown: `[(3 - i, i)]`.
+    const unknowns = isSolverHead(head)
+      ? [...codeNames.keys()].filter((n) => value.has(codeNames.get(n)!))
+      : [];
+    if (unknowns.length > 0 && !isFunction(value, head))
+      return at(value, unknowns, unknowns.map(symbolOf));
     const free = open.filter((n) => value.has(codeNames.get(n)!));
     // A parameter `x` of the current call can hold the `x` of the caller.
     const symbols = free.map(symbolOf).map((x) => {
@@ -610,7 +622,9 @@ function* namedVariableSteps(
       // The call itself keeps the scope where it was written.
       return expression?.isSame(value) ? expression : make(value.ops);
     }
-    const points = symbols.map((x, i) => x.value ?? names[i]);
+    const points = symbols.map((x, i) =>
+      names[i] === x ? (x.value ?? x) : names[i]
+    );
     // A formula in another name, which has no value, is evaluated already, unless it
     // holds that name too: `2t*x` at `t = x` is `2x^2`.
     if (
@@ -634,7 +648,7 @@ function* namedVariableSteps(
           points
         ),
         free,
-        symbols
+        names
       ).evaluate({ numericApproximation })
     );
   });
@@ -767,10 +781,16 @@ function holdsNaN(e: Expression): boolean {
   return isNumber(e) ? e.isNaN === true : isFunction(e) && e.ops.some(holdsNaN);
 }
 
-/** The elements of the value `x`, when it is a finite list. */
+/** The elements of the value `x`, when it is a finite list. A branch that is not
+ * decided is not one: `if x > 1 { [x, x^2] }` can have no value. */
 function elementsOf(x: Expression): ReadonlyArray<Expression> | undefined {
   if (isFunction(x, 'List')) return x.ops;
-  if (!isFunction(x) || x.operator === 'Tuple' || !x.isIndexedCollection)
+  if (
+    !isFunction(x) ||
+    x.operator === 'Tuple' ||
+    x.operatorDefinition?.selectsOperands === true ||
+    !x.isIndexedCollection
+  )
     return undefined;
   return isWalkableFiniteCollection(x) && x.count! <= MAX_WRITTEN_ELEMENTS
     ? [...x.each()]

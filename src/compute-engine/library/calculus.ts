@@ -85,7 +85,6 @@ import {
   callsImpureHostOperator,
   holdsComputedName,
   formulaSymbols,
-  withAppliedBodiesReadingVariables,
   withDecidedJuxtapositions,
 } from '../boxed-expression/utils.js';
 import {
@@ -202,7 +201,6 @@ import {
   differentiate,
   withScalarVariables,
   derivativeKeyUseCount,
-  withRecursiveCallValues,
   isDifferentiating,
   isEngineAuthoredDefinition,
   literalBodyOverHoles,
@@ -364,37 +362,6 @@ function* prepareSeriesInputs(
   const at = isNumber(point) ? point : yield point;
   const n = isNumber(order) ? order : yield order;
   return [body, variable, at, n];
-}
-
-/** The operators that the differentiation of a formula evaluates before it takes
- * the derivative of their value. */
-const NESTED_FORMULA_HEADS: string[] = [
-  'D',
-  'EvaluateAt',
-  'Integrate',
-  'JacobianMatrix',
-  'Limit',
-  'Series',
-];
-
-/**
- * The formula `formula` of a derivative in the variables `names` with the bodies of
- * the local functions that it applies inside an operator that is evaluated before
- * the differentiation written in place (`withAppliedBodiesReadingVariables()`): that
- * operator would read `names` in the activation of the function. An application of
- * a function that calls itself is replaced by its value. `undefined` when such a body
- * cannot be written in place. The differentiation reads the other bodies.
- */
-function withLocalBodiesInNestedFormulas(
-  formula: Expression,
-  names: ReadonlyArray<string>
-): Expression | undefined {
-  if (!formula.has(NESTED_FORMULA_HEADS)) return formula;
-  return withAppliedBodiesReadingVariables(
-    withRecursiveCallValues(formula, names),
-    names,
-    true
-  );
 }
 
 /**
@@ -4457,28 +4424,6 @@ volumes
             if (n) diffVars.push(n);
           }
 
-          // The names of a local function applied in the formula are the
-          // variables. An operator below this one is evaluated before the
-          // differentiation, and would read them in the activation of the
-          // function. The new node binds the names of the inlined body.
-          const inlined = withLocalBodiesInNestedFormulas(operand, diffVars);
-          if (inlined === undefined) return undefined;
-          if (inlined !== operand) {
-            const value = ce
-              .function('D', [inlined, ...ops.slice(1)])
-              .evaluate({ numericApproximation });
-            // The node as written stays, so that each evaluation of a derivative
-            // with no value gives the same expression.
-            if (value.operator === 'D') return undefined;
-            return rebindEscapingBinderResult(
-              ce,
-              value,
-              diffVars,
-              numericApproximation,
-              expression
-            );
-          }
-
           // A derivative is not worked out again while nothing it depends on
           // changed (see `withDerivativeMemo`): a derivative with no closed
           // form is its own node, and a closed form is the recorded one,
@@ -4876,24 +4821,6 @@ volumes
             paramDefault = system.params;
           }
         }
-
-        // The names of a local function applied in the system are the written
-        // variables, not those of the call that made the function.
-        const written = [
-          ...formulaOperatorVariables('JacobianMatrix', [
-            target,
-            ...ops.slice(1),
-          ]),
-        ];
-        const system = isFunction(target, 'List')
-          ? undefined
-          : withAppliedBodiesReadingVariables(target, written);
-        const prepared = withLocalBodiesInNestedFormulas(
-          isFunction(system, 'List') ? system : target,
-          written
-        );
-        if (prepared === undefined) return undefined;
-        target = prepared;
 
         // Inline a call that returns a system before choosing the row
         // orientation. A stored system has already supplied its rows.

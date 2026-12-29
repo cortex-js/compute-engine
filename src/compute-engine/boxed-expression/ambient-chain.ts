@@ -308,8 +308,13 @@ export function scopeAroundWritten(
   written: Scope | null | undefined
 ): Scope | undefined {
   if (!written) return from;
-  const scope = activationOnLinks(from, written);
-  return scope === written && activatedTemplates.has(written) ? from : scope;
+  const scope = definingActivation(from, {
+    parent: written,
+    bindings: new Map(),
+  });
+  return scope === written && activatedTemplates.has(written)
+    ? from
+    : (scope ?? from);
 }
 
 /**

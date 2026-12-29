@@ -49,6 +49,7 @@ export function inOrdinaryCall<T>(run: () => T): T {
 
 /** The symbol that `name`, which reads the definition `def`, stands for while the
  * formula of an operator that names it is evaluated: the variable of that operator.
+ * A constant is no exception: `e` is the variable in `limit(D(e^3, e), e, 2)`.
  * `undefined` when no operator that is evaluated names it. */
 export function runningVariable(
   name: string,
@@ -56,7 +57,12 @@ export function runningVariable(
 ): object | undefined {
   for (let i = hidden.length - 1; i >= 0; i--) {
     const symbol = hidden[i].symbols?.get(name);
-    if (symbol && (def === undefined || hidden[i].defs.includes(def)))
+    if (
+      symbol &&
+      (def === undefined ||
+        (def as { isConstant?: boolean }).isConstant === true ||
+        hidden[i].defs.includes(def))
+    )
       return symbol;
   }
   return undefined;

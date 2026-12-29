@@ -69,7 +69,6 @@ import {
   functionLiteralParameterName,
   isDestructuringParameter,
   isScalarType,
-  localFunctionSource,
 } from '../boxed-expression/function-literal.js';
 import {
   POINT_ACCESSOR_SLOT,
@@ -1504,7 +1503,7 @@ function recursiveCallValue(
   // The variables of the enclosing call that a local function reads.
   const own = new Map<string, object>();
   // Whether that call has ended, as in a function that it returned.
-  let ownHasEnded = false;
+  let hasEnded = false;
   // Each variable with one of the names. A function that the body calls can read
   // another one than the body does, such as the global variable.
   const definitions = new Set<object>();
@@ -1516,14 +1515,13 @@ function recursiveCallValue(
       if (isValueDef(binding)) {
         if (isNearest && isActivatedDefinition(binding.value)) {
           own.set(name, binding.value);
-          ownHasEnded ||= !isRunningVariable(ce, binding.value);
+          hasEnded ||= !isRunningVariable(ce, binding.value);
         }
         if (!binding.value.isConstant) definitions.add(binding.value);
       }
       isNearest = false;
     }
   }
-  const hasEnded = localFunctionSource(fn) !== undefined || ownHasEnded;
   let value: Expression | undefined;
   try {
     value = shieldedCallValue(call, fn, args, names, definitions, hasEnded);
@@ -1578,78 +1576,13 @@ function differentiateRecursiveCall(
   return differentiate(value, v, depth + 1, trace);
 }
 
-/**
- * The derivative formula `expr` in the variables `names` with each application of
- * a recursive local function that reads one of the variables replaced by its value
- * ({@link recursiveCallValue}). The variables of the derivatives inside `expr` are
- * kept as names too. An application with no such value is kept, and so are all of
- * them when `expr` has a binder other than a derivative ({@link derivativeNames}).
- */
-export function withRecursiveCallValues(
-  expr: Expression,
-  names: ReadonlyArray<string>
-): Expression {
-  const inner = derivativeNames(expr);
-  if (inner === undefined) return expr;
-  const variables = [...new Set([...names, ...inner])];
-  return rewriteWithBinders(
+/** Whether `expr` can call a user function that calls itself. */
+export function callsRecursiveFunction(expr: Expression): boolean {
+  return reaches(
     expr,
-    (s) => s,
-    undefined,
-    false,
-    undefined,
-    (app, args) => {
-      if (!isLocalApplication(app)) return undefined;
-      const [fn, ...rest] = args;
-      return isFunction(fn, 'Function') &&
-        callsRecursiveReader(fn.op1, variables)
-        ? recursiveCallValue(app, fn, rest, variables)
-        : undefined;
-    }
+    () => false,
+    (callee) => isUserFunction(callee) && isRecursiveUserFunction(callee)
   );
-}
-
-/** Whether `expr` applies a local function whose call has ended. */
-function isLocalApplication(expr: Expression): boolean {
-  return (
-    isFunction(expr, 'Apply') && localFunctionSource(expr.op1) !== undefined
-  );
-}
-
-/**
- * The variables of the derivatives in `expr`, also of one taken at a point, as in
- * `EvaluateAt(x ↦ D(f, x), 7)`. `undefined` when `expr` has another binder: a
- * function that is applied below it can read a name that this binder has too (the
- * variable of an integral), or one that is not a variable (the index of a `Sum`).
- * The binders in the local functions that `expr` applies do not count.
- */
-function derivativeNames(expr: Expression): ReadonlySet<string> | undefined {
-  const points = new Set<string>();
-  const bound = new Set<string>();
-  const formulas = new Set<Expression>();
-  const pending: Expression[] = [expr];
-  const visited = new Set<Expression>();
-  for (let e = pending.pop(); e; e = pending.pop()) {
-    if (visited.has(e) || !isFunction(e) || e._numericStore !== undefined)
-      continue;
-    visited.add(e);
-    const isPoint = e.operator === 'D';
-    if (isPoint)
-      for (const name of pointVariableNames(e) ?? []) points.add(name);
-    if (
-      (isPoint || e.operator === 'EvaluateAt') &&
-      isFunction(e.op1, 'Function')
-    ) {
-      formulas.add(e.op1).add(e.op1.op1);
-      for (const name of ownBoundNames(e.op1)) bound.add(name);
-    }
-    if (!formulas.has(e))
-      for (const name of ownBoundNames(e))
-        if (!isPoint || !points.has(name)) return undefined;
-    for (const op of isLocalApplication(e) ? e.ops.slice(1) : e.ops)
-      pending.push(op);
-  }
-  return [...bound].every((name) => points.has(name)) ? points : undefined;
 }
 
 /** Whether `expr` can call a recursive user function that reads one of the
@@ -1912,7 +1845,7 @@ function holdsFunctionValue(expr: Expression): boolean {
  */
 function isRecursiveUserFunction(fn: Expression): boolean {
   const name = sym(fn);
-  const literal = userFunctionLiteral(fn);
+  const literal = userFunctionLiteral(fn) ?? holdFunctionLiteral(fn);
   if (name === undefined || literal === undefined || !isFunction(literal))
     return false;
   return reachesUserFunction(literal.op1, name);
@@ -4714,8 +4647,7 @@ function chainRuleProduct(
       if (trace) trace.length = recorded;
       return undefined;
     }
-    if (trace?.[recorded])
-      trace[recorded].template = build(dPlaceholder(g, v));
+    if (trace?.[recorded]) trace[recorded].template = build(dPlaceholder(g, v));
     return result;
   };
 
@@ -5840,7 +5772,12 @@ function differentiateNode(
         : libraryFn(ce, 'Ln', [base]);
       const outer = expr.mul(lnBase);
       const product = chainRuleProduct(
-        outer, exponent, gPrime, v, trace, recorded
+        outer,
+        exponent,
+        gPrime,
+        v,
+        trace,
+        recorded
       );
       return product && simplifyDerivative(product);
     }
@@ -6456,10 +6393,18 @@ function differentiateNode(
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-  const product = chainRuleProduct(derivFormula, g, gPrime, v, trace, recorded, {
-    operator: expr.operator,
-    formula: h,
-  });
+  const product = chainRuleProduct(
+    derivFormula,
+    g,
+    gPrime,
+    v,
+    trace,
+    recorded,
+    {
+      operator: expr.operator,
+      formula: h,
+    }
+  );
   return product && simplifyDerivative(product);
 }
 
