@@ -108,6 +108,14 @@ describe('An expression in a system is read as an equation with 0', () => {
     ['solve([x + y == 3, x - y - 1], [x, y])', '[(2, 1)]'],
     ['solve([x - y - 1, y == 3, x > 2], [x, y])', '[(4, 3)]'],
   ]);
+
+  // The type of a value says nothing about the unknown.
+  test('the unknown has a value that a host assigned', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const roots = ce.expr(['Solve', ['Equal', ['Multiply', 2, 'x'], 1], 'x']);
+    expect(roots.evaluate().toString()).toBe('[1/2]');
+  });
 });
 
 describe('Another number of names', () => {

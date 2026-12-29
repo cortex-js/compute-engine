@@ -18381,7 +18381,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           isCallbackShaped(last)
         )
           return engine._fn('Map', [
-            engine.typeError('function', first.type, first),
+            // An error stays the first error when the call is read again.
+            isFunction(first, 'Error')
+              ? first
+              : engine.typeError('function', first.type, first),
             ...ops.slice(1).map((c) => c.canonical),
           ]);
         return null;
