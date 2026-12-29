@@ -210,6 +210,20 @@ const MAX_DIFFERENTIATION_DEPTH = 100;
  */
 const MAX_DERIVATIVE_NODES = 25_000;
 
+/** The list of the numbers that the arguments `ops` of `Min` or `Max` give: the one
+ * list, or the numbers and the elements of the written lists. */
+function listOfNumbers(ops: ReadonlyArray<Expression>): Expression | undefined {
+  if (ops.length === 1)
+    return ops[0].type.matches('list<number>') ? ops[0] : undefined;
+  const elements = ops.flatMap((x) => (isFunction(x, 'List') ? x.ops : [x]));
+  // A name with no type is read as a number, as in the other rules.
+  const isNumber = (x: Expression) =>
+    x.type.matches('number') || (isSymbol(x) && x.type.isUnknown);
+  return elements.length > 0 && elements.every(isNumber)
+    ? ops[0].engine._fn('List', elements)
+    : undefined;
+}
+
 /**
  * The largest value, in nodes, of the derivative of `Min` or `Max` of a
  * list, `At(L′, ArgMin(L))`: the two lists written out.
@@ -4714,8 +4728,7 @@ function chainRuleProduct(
       if (trace) trace.length = recorded;
       return undefined;
     }
-    if (trace?.[recorded])
-      trace[recorded].template = build(dPlaceholder(g, v));
+    if (trace?.[recorded]) trace[recorded].template = build(dPlaceholder(g, v));
     return result;
   };
 
@@ -5246,7 +5259,8 @@ function differentiateNode(
     return accessorOfContainerDerivative(expr, dContainer);
   }
 
-  // `Min` or `Max` of one list of numbers is the element at the position
+  // `Min` or `Max` of a list `L` of numbers, or of several numbers, which are
+  // read as the list of them, is the element at the position
   // of the smallest or the largest element, so its derivative is the
   // derivative of that element:
   //
@@ -5277,14 +5291,12 @@ function differentiateNode(
   // `differentiateApplied()`.
   //
   // The generic chain rule has no correct form for a list argument
-  // (`isUnmappedCollectionDerivative()`). `Min` or `Max` with several
-  // arguments is left to it: it declines when one of them is a list.
-  if (
-    (expr.operator === 'Min' || expr.operator === 'Max') &&
-    expr.nops === 1 &&
-    expr.op1.type.matches('list<number>')
-  ) {
-    const list = expr.op1;
+  // (`isUnmappedCollectionDerivative()`).
+  const list =
+    expr.operator === 'Min' || expr.operator === 'Max'
+      ? listOfNumbers(expr.ops)
+      : undefined;
+  if (list !== undefined) {
     if (!dependsOnVariable(list, v)) return ce.Zero;
     if (!list.isPure || list.getSubexpressions('Function').length > 0)
       return undefined;
@@ -5840,7 +5852,12 @@ function differentiateNode(
         : libraryFn(ce, 'Ln', [base]);
       const outer = expr.mul(lnBase);
       const product = chainRuleProduct(
-        outer, exponent, gPrime, v, trace, recorded
+        outer,
+        exponent,
+        gPrime,
+        v,
+        trace,
+        recorded
       );
       return product && simplifyDerivative(product);
     }
@@ -6456,10 +6473,18 @@ function differentiateNode(
   );
   const gPrime =
     differentiate(g, v, depth + 1, trace) ?? ce._fn('D', [g, ce.symbol(v)]);
-  const product = chainRuleProduct(derivFormula, g, gPrime, v, trace, recorded, {
-    operator: expr.operator,
-    formula: h,
-  });
+  const product = chainRuleProduct(
+    derivFormula,
+    g,
+    gPrime,
+    v,
+    trace,
+    recorded,
+    {
+      operator: expr.operator,
+      formula: h,
+    }
+  );
   return product && simplifyDerivative(product);
 }
 

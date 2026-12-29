@@ -118,6 +118,15 @@ describe('An expression in a system is read as an equation with 0', () => {
   });
 });
 
+describe('The derivative of the smallest or the largest of several numbers', () => {
+  check([
+    ['D(min([x^2, sin(x)]), x)', 'At([2x,cos(x)], ArgMin([x^2,sin(x)]))'],
+    ['D(min(x^2, sin(x)), x)', 'At([2x,cos(x)], ArgMin([x^2,sin(x)]))'],
+    ['let x = 3\nD(max(x, 1), x)', '1'],
+    ['let x = -3\nD(max(x, 1), x)', '0'],
+  ]);
+});
+
 describe('Another number of names', () => {
   it.each([
     'map(k*x, [1, 2])',
