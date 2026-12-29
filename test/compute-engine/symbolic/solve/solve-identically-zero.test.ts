@@ -145,3 +145,46 @@ describe('SOLVE: a factor `a` in front of a product (seeded)', () => {
     expect(failures).toEqual([]);
   }, 200_000);
 });
+
+describe('SOLVE: a small nonzero residual is not zero', () => {
+  test.each<[string, Values]>([
+    ['ax=10^{-12}', { a: 0 }],
+    ['ax+10^{-20}=0', { a: 0 }],
+    ['ax=-10^{-30}', { a: 0 }],
+    ['a(x-1)^2=10^{-15}', { a: 0 }],
+    ['ax=\\frac{1}{10^{25}}', { a: 0 }],
+    ['ax+10^{-12}', { a: 0 }],
+    // Constants that are not number literals
+    ['ax=\\frac{\\pi}{10^{40}}', { a: 0 }],
+    ['ax=-\\frac{\\pi}{10^{40}}', { a: 0 }],
+    ['ax=e^{-100}', { a: 0 }],
+    ['ax=\\sqrt{2}\\cdot 10^{-30}', { a: 0 }],
+    ['ax=b', { a: 0, b: 1e-12 }],
+  ])('%s with %j', (latex, values) => {
+    expect(solve(latex, values)).toEqual([]);
+  });
+
+  test('a product equal to a small constant (seeded)', () => {
+    // Degree 1 or 2 only: a higher degree, `|x-k|` and `sin x` already gave null
+    // before the change.
+    let seed = 12;
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const k = () => random(7) - 3;
+    const factors = [() => 'x', () => `(x-(${k()}))^{${1 + random(2)}}`];
+
+    const failures: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const c = ['', '-', '7\\cdot ', '\\pi\\cdot ', '\\sqrt{3}\\cdot '][
+        random(5)
+      ];
+      const latex = `a${factors[random(factors.length)]()}=${c}10^{-${11 + random(30)}}`;
+      const roots = solve(latex, { a: 0 });
+      if (roots === null || roots.length !== 0)
+        failures.push(`${latex} -> ${JSON.stringify(roots)}`);
+    }
+    expect(failures).toEqual([]);
+  }, 200_000);
+});
