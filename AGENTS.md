@@ -37,16 +37,19 @@ a formula argument right or wrong, and before you change a substitution.
 
 1. An argument is evaluated in the caller, before the call. With `x = 5`,
    `f(x^2)` passes 25. Only a `hold` parameter receives the argument as written.
-2. An argument that still has a name with no value is a formula. The parameter
-   stands for that formula everywhere in the body, as if it were written there:
-   with `f(p) = D(2p, x)`, `f(x^2)` is `4x`.
-3. In the operand of a calculus operator or a solver (`D`, `Integrate`, `Limit`,
-   `Series`, `Solve`, `NIntegrate`, `NLimit`, `ND`, …), a name of the formula
-   that is the variable of the operator **is** that variable. Do not rename the
-   variable to keep the two apart.
-4. Everywhere else, a name of the formula stays the name of the caller. It is
-   never the parameter of an ordinary function, a local or a loop variable with
-   the same spelling: with `g(p) = (x => p + x)`, `g(x^2)(3)` is `x^2 + 3`.
+2. An argument that still has a name with no value is a formula, an ordinary value.
+   Its names stay names of the caller. They are never the parameter of a function, a
+   local or an index with the same spelling: with `g(p) = (x => p + x)`,
+   `g(x^2)(3)` is `x^2 + 3`.
+3. An operator that names its variable (`D(e, x)`, `integrate(e, (x, a, b))`,
+   `limit(e, x, a)`, `solve(e, x)`, …) is about the name `x`: every `x` in `e`, and in
+   the formulas that `e` reads, is the variable. With `g(p) = D(2p, x)`, `g(x^2)` is
+   `4x`. The other names have their values, and a function that `e` calls runs as usual.
+4. Where a library operator expects a function (`map`, `nIntegrate`, `D`, …) and no
+   variable is named, an expression that is not a function is not evaluated: it is
+   read as a function. Its parameters are the names written in it, except constants,
+   whether or not they have a value. When their number is not the one that the
+   operator needs, the call is an error. A name alone is the name of a function.
 5. The result does not depend on when the body runs. An element of a list, a
    `map` or a function that the call returns has the value it has during the
    call.

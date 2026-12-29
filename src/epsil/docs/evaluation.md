@@ -385,67 +385,60 @@ let r = Rule(x, x + 1)
 // ➔ (Rule(x, 7 + 1), 64)
 ```
 
-`D`, `integrate`, `limit`, `series`, `jacobianMatrix`, `solve` and `nSolve`
-use the same rules for formulas.
+### Expressions as functions
 
-- The mathematical variable keeps its name even if it has a value.
-- A function parameter supplies its argument anywhere in the formula.
-- A single name supplying the whole formula gives its stored value.
-- Inside a larger formula, other names stay symbolic. Use `evaluate`
-  to insert a value.
-
-With `let p = x^2`, `D(p, x)` gives `2x` and `D(2*p, x)` gives `0`.
-In `function f(v) { D(2*v, x) }`, the call `f(x^2)` gives `4x` when
-`x` is unassigned. If `x` is 5, the function receives 25 and gives 0.
-
-A definite integral follows the same rule, also when the value of the name
-holds the variable of the integral. The `x` in the value of `c` is the `x` of
-the program:
+`map`, `filter`, `D`, `integrate`, `limit`, `solve`, `nIntegrate` and other operators
+expect a function. You can always write one:
 
 ```epsil
-let c = x + 1
-(Integrate(c*x, Limits(x, 1, 3)), Integrate(evaluate(c)*x, Limits(x, 1, 3)))
-// ➔ (4c, 38/3)
+(map(x => x^2, [1, 2]), integrate(x => x^2, 0, 1))
+// ➔ ([1, 4], 1/3)
 ```
 
-`nIntegrate`, `nLimit` and `nd` also read the argument in their variable, during
-the call and in a list or a function that the call returns:
+For short formulas you can leave out the `x =>`. An expression that is not a function
+is then read as one, and its parameter is the name in it. The expression is not
+evaluated first, so it does not matter whether the name has a value:
 
 ```epsil
-function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }
-g(t^3)
-// ➔ [0.25, 0.5]
+let x = 7
+(map(x^2, [1, 2]), nIntegrate(x^2, 0, 1))
+// ➔ ([1, 4], 0.3333333333333333)
 ```
 
-The parameter of any other function is separate from the names in the argument:
+An expression with several names does not say which one is the parameter, and is an
+error. Constants such as `pi` do not count. Write the function, or name the variable:
 
 ```epsil
-function h(p) { map(t => p + t, [1, 2]) }
-h(t^2)
-// ➔ [t^2 + 1, t^2 + 2]
+let k = 2
+(map(x => k*x, [1, 2]), integrate(k*x, (x, 0, 1)), D(k*x^2, x))
+// ➔ ([2, 4], 1, 4x)
 ```
 
-Here the first derivative keeps both symbols,
-the second uses the value of the coefficient, and the third differentiates
-the number `75`.
+When you name the variable, the operator is about that name: every `x` in the formula is
+the variable, also in a formula that another name holds. The other names have their
+value:
 
 ```epsil
-let a = 3
-let x = 5
-(D(a*x^2, x), D(evaluate(a)*x^2, x), D(evaluate(a*x^2), x))
-// ➔ (2*a*x, 6*x, 0)
+let G = x^2
+(D(G, x), D(3*G, x), integrate(G, (x, 0, 1)))
+// ➔ (2x, 6x, 1/3)
 ```
 
-The result stays symbolic until another operation evaluates it. To keep
-the formula for later use, wrap the calculation in `Hold` and request its
-value inside the quotation.
+A function that the formula calls runs as usual, with the values that its own names have.
+
+The result of `D(e, x)` is a formula in `x`. With `x = 5`, `D(x^2, x)` is 10.
+
+The parameter of a function is different. It is separate from a name with the same
+spelling anywhere else:
 
 ```epsil
-let a = 3
-let x = 5
-Hold(evaluate(D(a*x^2, x)))
-// ➔ Hold(2*a*x)
+let G = x^2
+(map(x => G, [1, 2]), integrate(x => G, 0, 1))
+// ➔ ([x^2, x^2], x^2)
 ```
+
+To use a formula many times, name its variable each time, or store a function:
+`let G = x => x^2`.
 
 The variable of `D`, `integrate`, `limit`, `series` and polynomial operations
 such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
@@ -453,17 +446,13 @@ such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 variable is bound and must yield a symbol. In an order specification,
 write `D(x^3, [Evaluate(v), 2])` for `6x`.
 
-With `let g = [x*y, x+y]`, `jacobianMatrix(g, [x,y])` gives
-`[[y,x],[1,1]]`. The pipe `g |> jacobianMatrix` also supplies the value.
-A named function supplies its body and its declared parameter order.
+A stored formula or system works as if you wrote it there. With
+`let g = [x*y, x+y]`, `jacobianMatrix(g, [x,y])` gives `[[y,x],[1,1]]`.
+With `let eqs = [x+y == 3, x-y == 1]`, `solve(eqs, [x,y])` gives
+`[(2, 1)]`. A named function supplies its body and its declared parameter order.
 
-In `solve` and `nSolve`, a bare first name supplies its value. With
-`let eqs = [x+y == 3, x-y == 1]`, both `solve(eqs, [x,y])` and
-`solve(evaluate(eqs), [x,y])` give `[(2, 1)]`.
-
-Inside a written equation or list, ordinary coefficients stay symbolic. With `let a = 5`,
-`solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
-After `let a: real`, with no value, `solve(x-a, x)` is the error
+The other names of an equation have their value. With `let a = 5`, `solve(x-a, x)`
+gives `[5]`. After `let a: real`, with no value, it is the error
 `read-before-initialization`.
 To keep an equation intact when `x` has a value, store
 `let h = Hold(x^2 == 4)` and use `solve(ReleaseHold(h), x)`.

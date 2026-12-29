@@ -210,71 +210,132 @@ in the receiving scope, as does explicit host rebinding.
 ## The arguments of a call
 
 The rule is in `AGENTS.md`, "What a call does with its arguments". This section
-gives the cases. In each row, the caller passes `x^2` and `x` has no value.
+gives the cases.
 
-| Body of `g(p)`                                  | `g(x^2)`                | The `x` of the formula is        |
-| ----------------------------------------------- | ----------------------- | -------------------------------- |
-| `D(2p, x)`                                      | `4x`                    | the variable of `D`              |
-| `integrate(p, (x, 0, 1))`                       | `1/3`                   | the variable of the integral     |
-| `limit(p, x, 3)`                                | `9`                     | the variable of the limit        |
-| `limit(x => p, 3)`                              | `9`                     | the written variable             |
-| `D((j => j*p)(3), x)`                           | `6x`                    | the variable of `D`              |
-| `limit(map(j => j*p, [1, 2]), x, 3)`            | `[9, 18]`               | the variable of the limit        |
-| `D(x => 2p, x)`                                 | `4x`                    | the variable of `D`              |
-| `limit(if x > 0 { p } else { 0 }, x, 3)`        | `9`                     | the variable of the limit        |
-| `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
-| `nIntegrate(x => p, 0, 1)`                      | `0.333…`                | the written variable             |
-| `[nIntegrate(x => k*p, 0, 1) for k in 1..2]`    | `[0.333…, 0.666…]`      | the written variable             |
-| `x => p + x`, applied to 3                      | `x^2 + 3`               | the name of the caller           |
-| `map(x => p + x, [1, 2])`                       | `[x^2 + 1, x^2 + 2]`    | the name of the caller           |
-| `[p + x for x in 1..2]`                         | `[x^2 + 1, x^2 + 2]`    | the name of the caller           |
-| `sum(p, (x, 1, 3))`                             | `3x^2`                  | the name of the caller           |
-| `let x = 3; p + x`                              | `x^2 + 3`               | the name of the caller           |
+A formula that a call receives is a value. Its names are names of the caller. A
+parameter, a local and an index are separate from them. An operator that names its
+variable is about the name, so it finds the variable in the formula. In
+each row, the caller passes `x^2` and `x` has no value.
 
-- With `x = 5`, the argument is 25 before the call, and `D(2p, x)` is 0.
-- An evaluated argument can still read a name that has a value in the caller: a
-  lazy collection computes its elements later. That name is not the variable:
-  with `x = 5` and `g(p) = nIntegrate(x => sum(p), 0, 1)`,
-  `g([1, 2] |> map(y => y*x))` is 15. The argument of a `hold` parameter is as
-  written, and its `x` is the variable (`formulaNames()`,
-  `boxed-expression/implicit-variable-rule.ts`).
-- A name belongs to the nearest operator that binds it: in
-  `nIntegrate(x => integrate(p, (x, 0, x)), 0, 1)`, the `x` of the formula is the
-  variable of the inner integral.
-- The literal `x => …` is the operand of the operator only when it is written
-  there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary function,
-  and the integral is `NaN`. A symbolic operator reads the formula in the
-  variables that it names, or in the parameter of the literal when it names none
-  and the literal has one parameter (`formulaLiteral()`,
-  `boxed-expression/quotation.ts`). A parameter that is not a variable of the
-  operator does not read the formula: with `g(p) = D(t => p*t, j)`, `g(j)` is `t`,
-  and in `g(t*j)` the parameter gets another name, so the value is `t*t_1`. It gets
-  another name too when it has the name of a symbol that a called function, or the
-  value of a name in the literal, reads (`formulaLiteralApart()`,
-  `boxed-expression/utils.ts`): with `h(x) = x^2*t`, `D(t => h(j)*t, j)` is
-  `2j*t*t_1`. So does a parameter that has a name of a bound, or the name of a
-  binder around the operator in the formula of another one: `integrate(t => t*j,
-  (j, 0, t))` is `1/2*t_1*t^2`. The operator stays unevaluated when the parameter
-  cannot be renamed. In the value of the operator, the parameter is a free name that
-  denotes nothing around the operator (`hiddenParameters()`,
-  `library/calculus-formulas.ts`): with `g(t) = D(t => t*j, j)`, `g(5)` is `t`, and it is `t`
-  too with a local, an index or a variable `t` that has a value.
-- The variable of the operator can have the name of another parameter. The
-  formula is still read in it, and a value that is a function of the variable is
-  taken at the argument: with `f(p, x) = D(p*x, x)`, `f(x, 7)` is 14, and with
-  `f(p, x) = limit(p*x, x, 2)`, it is 4. Every other name of the formula is not
-  the parameter: with `f(p, q) = nIntegrate(t => p, 0, 1)`, `f(q*t, 3)` is `NaN`.
-- An argument that is a function, or a list, a tuple or a dictionary that holds
-  one, is not a formula. Its free names are names of the caller: with `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in
-  `f(t => t + x)` is not the variable. A symbolic operator does not put such a
-  value in its formula when the value has a free name that is its variable
-  (`isFunctionOfCaller()`, `boxed-expression/quotation.ts`): with
-  `f(p) = limit(p[1](3)*x, x, 2)`, `f([t => t*x])` is `6x`.
-- A name that the body of a local function writes is not a name of the caller: with
-  `g(y) = { let m = z => z*x*y; D(m(1), x) }`, `g(8)` is 8. When the value of the
-  call holds the operator (an `if` that is not decided), the function takes the place
-  of `m`, and only the names of the functions of the caller that it reads
-  (`callerNamesOf()`, `function-utils.ts`) rename the variable.
+| Body of `g(p)`                | `g(x^2)`             |
+| ----------------------------- | -------------------- |
+| `(x => p + x)(3)`             | `x^2 + 3`            |
+| `map(x => p + x, [1, 2])`     | `[x^2 + 1, x^2 + 2]` |
+| `[p + x for x in 1..2]`       | `[x^2 + 1, x^2 + 2]` |
+| `sum(p, (x, 1, 3))`           | `3x^2`               |
+| `let x = 3; p + x`            | `x^2 + 3`            |
+| `integrate(x => p, 0, 1)`     | `x^2`                |
+| `limit(x => p, 3)`            | `x^2`                |
+| `integrate(p, (x, 0, 1))`     | `1/3`                |
+| `limit(p, x, 3)`              | `9`                  |
+| `D(2p, x)`                    | `4x`                 |
+| `solve(p == 4, x)`            | `[2, -2]`            |
+
+With `x = 5`, the argument is 25 before the call.
+
+### Operators that expect a function
+
+These operators have a parameter that is a function: `map`, `filter`, `fold`,
+`table` and the other operators with a callback, a stage of a pipe, `D`,
+`integrate`, `limit`, `series`, `solve`, `nSolve`, `findRoot`, `findFit`,
+`jacobianMatrix`, `nIntegrate`, `nLimit` and `nd`. The same rule applies to all of them.
+
+> **A function is an ordinary argument.** It can be a literal, a name, or an
+> expression whose value is a function. It is evaluated in the caller, and its
+> parameters are its own.
+>
+> **An expression with a named variable is about that name.** In `D(e, x)`, every `x` in
+> `e`, and in the formulas that `e` reads, is the variable. A function that `e` calls runs
+> as usual.
+>
+> **An expression with no named variable is read as a function.** It is held: it is not
+> evaluated in the caller. Its parameters are the names written in it.
+
+**A named variable.** The operator names it after the expression: `integrate(e, (x, a, b))`,
+`integrate(e, x)`, `D(e, x)`, `limit(e, x, a)`, `series(e, x, a)`, `solve(e, x)`. The
+formula is evaluated with no value for `x`, and the operator works on the `x` of the
+result. The value outside is not read, and the other names have their value. With `a = 3`,
+`D(a*x^2, x)` is `6x`.
+
+The result of `D(e, x)`, `integrate(e, x)` and `series(e, x, a)` is a formula in `x`, and
+`x` is an ordinary name in it: with no value for `x`, `D(x^2, x)` is `2x`; with `x = 5`, it
+is 10. The bounds, the point of a limit and the center of a series are ordinary arguments.
+
+A formula and a function differ only in the names that come from a value. With `G = x^2`:
+
+| Program                      | Result | Reason                                    |
+| ---------------------------- | ------ | ----------------------------------------- |
+| `D(G, x)`                    | `2x`   | the `x` of `G` is the name `x`            |
+| `D(x => G)(x)`               | `0`    | the parameter is not the `x` of `G`       |
+| `integrate(G, (x, 0, 1))`    | `1/3`  | the `x` of `G` is the name `x`            |
+| `integrate(x => G, 0, 1)`    | `x^2`  | the parameter is not the `x` of `G`       |
+
+A function that the formula calls is an ordinary call. Its body has the names of the place
+where the function was written, with their values, and an `x` that is left in its result is
+the variable. With `g(t) = x + t` and `x = 5`, `integrate(g(x), (x, 0, 1))` is the integral of
+`5 + x`, so `11/2`.
+
+The index of `sum(e, (k, 1, n))`, `product` and a comprehension is not such a variable. It
+takes the values of a range, as the variable of a loop does, and is separate from the `k` of
+a stored formula.
+
+**Implicit parameters.** With no variable named, the parameters are the names in the
+expression, in alphabetical order. This does not count:
+
+- a constant: `pi`, or `c` after `const c = 3`;
+- the name of a function that the expression calls: `f` in `f(x)`;
+- a name that the expression binds: `k` in `sum(k*x, (k, 1, 3))`.
+
+A name alone, with no variable named, is the name of a function: `map(f, [1, 2])` is
+`[f(1), f(2)]`, also when `f` has no value yet. It is a type error when its value is not a
+function. With a variable named, it is an expression: `D(x, x)` is 1.
+
+A name counts whether or not it has a value, so an assignment elsewhere in the program
+does not change what an expression means. When the number of names is not the number of
+arguments that the operator gives to the function, the call is an error, which says to
+write the function or name the variable. The operator does not choose one of the names.
+
+| Program                                  | Result                              |
+| ---------------------------------------- | ----------------------------------- |
+| `map(x^2, [1, 2])`                       | `[1, 4]`, also with `x = 7`         |
+| `nIntegrate(x^2, 0, 1)`                  | `0.333…`, also with `x = 7`         |
+| `map(k*x, [1, 2])`, with `k = 2`         | error: two parameters, `k` and `x`  |
+| `nIntegrate(k*x, 0, 1)`, with `k = 2`    | error: two parameters, `k` and `x`  |
+| `nIntegrate(x => k*x, 0, 1)`             | `1.0`                               |
+
+**A stored formula** is a value, not a function. With `G = sin(x)`, `x => G` does not use
+its parameter, and `map(G, [1, 2])` and `nIntegrate(G, 0, 1)` are type errors, because no
+variable is named. Name it, as in `nIntegrate(G, (x, 0, 1))`, or store a function,
+`let G = x => sin(x)`. In an expression that is read as a function, `evaluate(e)` is
+replaced by the value of `e` before the parameters are found: `nIntegrate(evaluate(2*G), 0, 1)`
+is `nIntegrate(2*sin(x), 0, 1)`. In a function that you write, `x => evaluate(2*G)`, it is an
+ordinary call and runs with the function.
+
+A function of the program is not in this list. `f(g: function)` receives an ordinary
+argument, evaluated in the caller, so `f(x^2)` is a type error: write `f(x => x^2)`.
+
+**Where the engine does not follow this yet**
+
+- `D`, `integrate`, `limit`, `series`, `solve`, `nIntegrate`, `nLimit` and `nd` choose a
+  variable when the expression has several names. With `k = 2`,
+  `integrate(k*x, (0, 1))` is `1/2 * x`: the variable was `k`. See "Binders", the
+  implicit variable candidates.
+- `D(3*G, x)` is `0` with `G = x^2`: only a name alone, or a parameter, gives its formula.
+- `integrate(x => p, 0, 1)` reads the formula of a parameter `p` in the written `x`, and
+  `nIntegrate(G, 0, 1)` has a value.
+- The same operators keep a global coefficient as a name (`D(a*x^2, x)` is `2a*x` with
+  `a = 3`), and `D(x^2, x)` is `2x` with `x = 5`.
+- `D(x^2)` is `2x`. By the rule it is a function, `x => 2x`.
+- `D`, `integrate` and `solve` do not accept a function alone.
+- `map(evaluate(k)*x, [1, 2])` counts `k` as a parameter. `evaluate(e)` is replaced only
+  when it is the whole expression.
+
+### What the code does for the earlier rule
+
+The rest of this section describes code that reads the caller's formula in the variable
+of an operator. It goes away for `D`, `integrate`, `limit`, `series`, `solve` and the
+numerical operators when they follow the rule above, which evaluates the formula
+before the operator looks for its variable.
 
 **When the substitution runs.** During the call, a parameter reads its value
 from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
