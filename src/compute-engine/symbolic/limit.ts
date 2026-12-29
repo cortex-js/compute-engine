@@ -303,8 +303,7 @@ function hasIndeterminateProduct(
   point: Expression,
   ce: ComputeEngine
 ): boolean {
-  // The limit of a list is the one of each element.
-  if (!body.has('Multiply') || body.operator === 'List') return false;
+  if (!body.has('Multiply')) return false;
   return body.getSubexpressions('Multiply').some((product) => {
     const factors = oo(product) ?? [];
     if (!product.has(x) || !factors.some((f) => isNumber(f) && f.isInfinity))

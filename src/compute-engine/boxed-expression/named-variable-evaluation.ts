@@ -25,7 +25,12 @@ import {
   scopeAroundWritten,
 } from './ambient-chain.js';
 import { runningVariable } from './hidden-values.js';
-import { withHeldValues, withOperands } from './held-values.js';
+import {
+  isLongList,
+  MAX_WRITTEN_ELEMENTS,
+  withHeldValues,
+  withOperands,
+} from './held-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
 import { functionWithVariable, isFunctionForm } from './function-form.js';
@@ -76,6 +81,20 @@ const GIVES_FORMULA: ReadonlySet<string> = new Set([
 
 /** Calls of an operator on an evaluated formula: its own code runs on them. */
 const evaluated = new WeakSet<object>();
+
+/** The calls that have no other form, while the operator around them is evaluated: the
+ * integral in the formula of an integral is one again each time that its code reads the
+ * formula. */
+let unresolved: Set<string> | undefined;
+
+/** `e` as text, with the operands of a commutative operator sorted: their order can
+ * change with the name of a variable. */
+const callKey = (e: Expression): string => {
+  if (!isFunction(e)) return isSymbol(e) ? e.symbol : JSON.stringify(e.json);
+  const keys = e.ops.map(callKey);
+  if (e.operatorDefinition?.commutative) keys.sort();
+  return `${e.operator}(${keys.join()})`;
+};
 
 // The test is in `symbolic/derivative.ts`, a layer above this one.
 let callsRecursiveFunction: (e: Expression) => boolean = () => false;
@@ -756,8 +775,9 @@ function* namedVariableSteps(
     const value = valueAt(formula);
     if (!value.has('Integrate')) return value;
     if (
-      !formula.has(['If', 'Which', 'When']) &&
-      !losesFunction(written, formula, names)
+      written.has('Integrate') ||
+      (!formula.has(['If', 'Which', 'When']) &&
+        !losesFunction(written, formula, names))
     )
       return value;
     // The `p` of `integrate(p, t)` can hold a formula in `t`.
@@ -981,17 +1001,6 @@ function freeName(ce: ComputeEngine, name: string, avoid: Operands): string {
     i += 1;
   return `${hint}_${i}`;
 }
-
-/** A lazy list with more elements is not written out. */
-const MAX_WRITTEN_ELEMENTS = 10_000;
-
-const isLongList = (x: Expression): boolean =>
-  isFunction(x) &&
-  x.operator !== 'List' &&
-  x.operator !== 'Tuple' &&
-  x.isIndexedCollection === true &&
-  x.isFiniteCollection === true &&
-  x.count! > MAX_WRITTEN_ELEMENTS;
 
 /** The number of elements of the list `x`. A tuple is a point. */
 const elementCount = (x: Expression): number | undefined =>
@@ -1346,7 +1355,26 @@ export function withNamedVariable(
       if (options.expression && evaluated.has(options.expression))
         return compute(ops, options);
       if (!isNamed(ops)) return handlers.evaluate(ops, options);
+      const { expression, numericApproximation } = options;
       const around = aroundOperator(options);
+      const isRecorded =
+        expression !== undefined &&
+        !numericApproximation &&
+        !isMostlyRepeated(expression);
+      // With no value for its names, the call is the same one.
+      if (
+        unresolved?.size &&
+        isRecorded &&
+        unresolved.has(callKey(expression)) &&
+        around.outside(() =>
+          expression.freeVariables.every(
+            (n) => around.symbolOf(n).value === undefined
+          )
+        )
+      )
+        return undefined;
+      const outer = unresolved;
+      const calls = (unresolved ??= new Set());
       const steps = namedVariableSteps(head, ops, options, around);
       try {
         let step = steps.next();
@@ -1360,8 +1388,11 @@ export function withNamedVariable(
             )
           );
         }
+        const value = step.value ?? expression;
+        if (isRecorded && isFunction(value, head)) calls.add(callKey(value));
         return step.value;
       } finally {
+        unresolved = outer;
         around.end();
       }
     },
