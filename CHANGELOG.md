@@ -35,6 +35,12 @@
   evaluated.** `Function(D(t * Sum(k, Limits(k, 1, k)), t), k)` applied to 3 is 6.
   It stayed the sum, and the other spellings of the clause were evaluated.
 
+- **A limit or an integral reads the bounds of an inner sum whose index has the
+  name of its variable.** `limit(x => sum(1, (x, 1, floor(x))), 2)` was 2. The sum
+  is 1 below 2 and 2 above, so it has no limit and stays unevaluated, as with
+  another index name. `Integrate(sum(1, (x, 1, 1 + floor(x))), (x, 0, 3))` stayed
+  unevaluated and is now 6.
+
 - **Products preserve the written order of factors that can be matrices.**
   Untyped function parameters can receive matrices in interpreted and
   structured Epsil programs. Cellwise derivatives keep their meaning when

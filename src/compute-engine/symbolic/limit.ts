@@ -34,7 +34,7 @@ import {
 } from './series.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import { isLibraryConstantName, withVariableRenamed } from './solver-utils.js';
-import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
+import { freeParts, mapFreeParts } from '../boxed-expression/binders.js';
 import { expand, expandAll } from '../boxed-expression/expand.js';
 import { contextAssumptions } from '../boxed-expression/constraint-subject.js';
 import { rationalPartsAsWritten } from '../boxed-expression/rational-body.js';
@@ -1137,9 +1137,7 @@ function jumpAt(
  * of a sum can have the name `x` too, and it is another variable. */
 function holdsJump(e: Expression, x: string): boolean {
   if (!isFunction(e) || !e.has(x) || !e.has(JUMP_FNS)) return false;
-  const free = e.ops.filter(
-    (_, i) => !boundVariableNamesInOperand(e, i).includes(x)
-  );
+  const free = freeParts(e, x);
   return JUMP_FNS.includes(e.operator)
     ? free.some((op) => op.has(x))
     : free.some((op) => holdsJump(op, x));
@@ -1175,9 +1173,7 @@ function withoutJumps(
   const visit = (e: Expression): Expression => {
     if (!isFunction(e) || !holdsJump(e, x)) return e;
     if (e.operator === 'Function') return unresolved(e);
-    const ops = e.ops.map((op, i) =>
-      boundVariableNamesInOperand(e, i).includes(x) ? op : visit(op)
-    );
+    const ops = mapFreeParts(e, x, visit);
     const f = ops.every((op, i) => op === e.ops[i])
       ? e
       : ce.function(e.operator, ops);
@@ -1390,9 +1386,8 @@ const PIECEWISE_FNS = ['Which', 'If', 'Boole'];
 
 /**
  * The first outermost `PIECEWISE_FNS` term of `e` whose condition reads `x`
- * where `x` is free: the walk does not enter an operand that binds `x` (the
- * index of a `Sum`, the parameter of a `Function`), as the `x` there is
- * another variable. A term inside a selected branch is read after the
+ * where `x` is free (`freeParts()`): the `x` that a `Sum` or a `Function`
+ * binds is another variable. A term inside a selected branch is read after the
  * rewrite, and a term inside a condition by the limit of the condition, so
  * a term in a branch that does not hold is never read.
  *
@@ -1413,9 +1408,8 @@ function freePiecewiseTerm(
     const selected = constantBranch(e);
     if (selected !== undefined) return freePiecewiseTerm(selected, x);
   }
-  for (let i = 0; i < e.ops.length; i++) {
-    if (boundVariableNamesInOperand(e, i).includes(x)) continue;
-    const found = freePiecewiseTerm(e.ops[i], x);
+  for (const part of freeParts(e, x)) {
+    const found = freePiecewiseTerm(part, x);
     if (found !== 'none') return found;
   }
   return 'none';
@@ -1457,14 +1451,12 @@ function replaceFreeSubterm(
 ): Expression {
   if (e.isSame(target)) return replacement;
   if (!isFunction(e)) return e;
-  let changed = false;
-  const next = e.ops.map((op, i) => {
-    if (boundVariableNamesInOperand(e, i).includes(x)) return op;
-    const r = replaceFreeSubterm(op, target, replacement, x);
-    if (r !== op) changed = true;
-    return r;
-  });
-  return changed ? e.engine.function(e.operator, next) : e;
+  const next = mapFreeParts(e, x, (part) =>
+    replaceFreeSubterm(part, target, replacement, x)
+  );
+  return next.every((op, i) => op === e.ops[i])
+    ? e
+    : e.engine.function(e.operator, next);
 }
 
 /** The conditions of a `PIECEWISE_FNS` term, or `undefined` for a form that

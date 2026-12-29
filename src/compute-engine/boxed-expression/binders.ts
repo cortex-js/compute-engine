@@ -165,6 +165,44 @@ export function boundVariableNamesInOperand(
 }
 
 /**
+ * The operands of `expr`, a canonical node, with each part where `name` is not
+ * bound by `expr` replaced by `f(part)`. A part is an operand, or a part of a
+ * clause that is outside the scope of its variable (`outsidePartsAt()`): in
+ * `Sum(x, Limits(x, 1, Floor(x)))`, the bounds read the enclosing `x`.
+ */
+export function mapFreeParts(
+  expr: Expression & FunctionInterface,
+  name: string,
+  f: (part: Expression) => Expression
+): readonly Expression[] {
+  if (!boundVariableNames(expr).includes(name)) return expr.ops.map(f);
+  const binders = declaredBinders(expr, 'post');
+  const visit = (part: Expression, bound?: ReadonlySet<string>) =>
+    bound?.has(name) ? part : f(part);
+  return expr.ops.map((op, i) => {
+    const bound = new Set(boundVariableNamesInOperand(expr, i, binders));
+    const parts = outsidePartsAt(expr, i, binders);
+    return parts === undefined
+      ? visit(op, bound)
+      : mapOperandParts(op, parts, undefined, bound, visit);
+  });
+}
+
+/** The parts of `expr` where `name` is not bound by `expr`
+ * (`mapFreeParts()`). */
+export function freeParts(
+  expr: Expression & FunctionInterface,
+  name: string
+): readonly Expression[] {
+  const parts: Expression[] = [];
+  mapFreeParts(expr, name, (part) => {
+    parts.push(part);
+    return part;
+  });
+  return parts;
+}
+
+/**
  * Whether `def` is a parameter of a `Function` literal, whose value a call
  * frame holds. A `let` local of the body, a binder index and a top-level
  * symbol are not.
