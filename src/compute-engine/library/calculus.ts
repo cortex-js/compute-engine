@@ -201,6 +201,7 @@ import {
   derivative,
   differentiate,
   withScalarVariables,
+  withZeroOfShape,
   derivativeKeyUseCount,
   isDifferentiating,
   isEngineAuthoredDefinition,
@@ -4502,6 +4503,9 @@ volumes
                       f = differentiate(f, variable, 0, undefined, true);
                       if (f === undefined) break;
                     }
+                    // The derivative of a constant point is the zero point.
+                    if (f && body.type.matches('tuple'))
+                      f = withZeroOfShape(body, f, variables[0]);
                     f = f?.canonical;
                     // Avoid recursive evaluation
                     if (f?.operator === 'D') return f;

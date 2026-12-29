@@ -3511,7 +3511,11 @@ function zeroOfType(
  * `(1, 2)` gives `(0, 0)`. Otherwise `d` stays the scalar `0`, and a
  * selector that reads the list declines (`withZeroPoints()`).
  */
-function withZeroOfShape(op: Expression, d: Expression, v: string): Expression {
+export function withZeroOfShape(
+  op: Expression,
+  d: Expression,
+  v: string
+): Expression {
   if (!d.isSame(0)) return d;
   if (typeContainsMissing(op.type.type)) {
     if (dependsOnVariable(op, v)) return d;
