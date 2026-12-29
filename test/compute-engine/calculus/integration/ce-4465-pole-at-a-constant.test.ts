@@ -688,12 +688,12 @@ describe('CE-4823, CE-4829: A FORMULA THAT HOLDS THE NAME OF THE VARIABLE', () =
       );
   });
 
-  test('a variable that is declared and has no value', () => {
+  test('a constant that reads a variable with no value is the error of its declaration', () => {
     expect(
       run(
         'let x: real\nconst c = x + 1\nIntegrate(1/(x - c)^2, Limits(x, 0, 3))'
       ).toString()
-    ).toBe('3');
+    ).toBe('Error(ErrorCode("read-before-initialization", "x"))');
   });
 
   test('constants that read each other have no known value', () => {

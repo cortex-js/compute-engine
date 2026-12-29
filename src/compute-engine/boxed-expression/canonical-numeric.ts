@@ -18,7 +18,10 @@ import { checkArity, checkNumericArgs } from './validate.js';
 import { isExpression, isFunction, isNumber } from './type-guards.js';
 import { registerNumericCanonicalHandler } from './numeric-canonical-registry.js';
 import { readJuxtaposition } from './invisible-operator.js';
-import { isTensorProductOperand, productMayHaveMatrix } from './matrix-operand.js';
+import {
+  isTensorProductOperand,
+  productMayHaveMatrix,
+} from './matrix-operand.js';
 import {
   shadowsLibraryNameInOperand,
   withCallsBoundByName,

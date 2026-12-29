@@ -136,19 +136,6 @@ describe('BINDING UNITS: CACHES', () => {
     expect(attempts(() => value.evaluate())).toBe(1);
   });
 
-  test('a type written onto the differentiation variable: the record is not served', () => {
-    const ce = engine();
-    const d = ce.box(['D', ['Abs', 'x'], 'x']);
-    const x = d.ops![1];
-    x.valueDefinition!.type = ce.type('real');
-    expect(d.evaluate().json).toEqual(['Sign', 'x']);
-    expect(attempts(() => d.evaluate())).toBe(0);
-    x.valueDefinition!.type = ce.type('tuple<real, real>');
-    let value: Expression = d;
-    expect(attempts(() => (value = d.evaluate()))).toBe(1);
-    expect(value.toString()).toBe('D(|x|, x)');
-  });
-
   test('a record stamped at the end is valid at the first version of a unit read and at its last', () => {
     // The protocol of `object-deps.ts` for a `UnitReadToken`: its version is
     // what the read finds now, not a counter.

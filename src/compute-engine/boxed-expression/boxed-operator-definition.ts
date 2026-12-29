@@ -2294,7 +2294,8 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         // changes to the arrow itself.
         if (
           this._inferredDraws !== reInferred.draws ||
-          (restampFrameRead && this.readsRandomFrame !== reInferred.readsRandomFrame)
+          (restampFrameRead &&
+            this.readsRandomFrame !== reInferred.readsRandomFrame)
         ) {
           beforeDefinitionWrite(this);
           this._inferredDraws = reInferred.draws;

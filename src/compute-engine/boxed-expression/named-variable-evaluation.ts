@@ -772,7 +772,7 @@ function* namedVariableSteps(
   // `[1, 2]*x` at `[3, 4]` is `[3, 8]`, and `[x, x^2]` is `[[3, 4], [9, 16]]`.
   const isPaired =
     ![...codeNames.values()].some((n) => formula.has(n)) ||
-    !outside(() => isWrittenList(written));
+    !outside(() => writtenListOf(written));
   // The integral of the formula as it is written, when its value has none: the terms of
   // `sum(n*x^n, (n, 0, oo))` have integrals, and `If(|x| < 1, x/(1 - x)^2)` has not.
   const integralOf = (formula: Expression): Expression | undefined => {
@@ -781,6 +781,17 @@ function* namedVariableSteps(
     if (!formula.isValid) return undefined;
     const value = valueAt(formula);
     if (!value.has('Integrate')) return value;
+    if (
+      !written.has(['Sum', 'Product']) &&
+      !formula.has(['If', 'Which', 'When'])
+    )
+      return value;
+    // The `p` of `integrate(p, t)` can hold a formula in `t`.
+    const holdsFormula = (n: string) => {
+      const held = names.includes(n) ? undefined : ce.symbol(n).value;
+      return held !== undefined && !isNumber(held);
+    };
+    if (outside(() => written.freeVariables.some(holdsFormula))) return value;
     const other = inCode(
       outside(() => formulaWithNames(head, written, variables))
     );
@@ -886,12 +897,27 @@ function* namedVariableSteps(
       )
     )
       return free.length > 0 ? at(value, free, points) : value;
-    return (
-      (isPaired &&
-        atEachElement(value, points, (x, values) =>
-          at(x, free, values).evaluate({ numericApproximation })
-        )) ||
-      withPoints(value, points, names).evaluate({ numericApproximation })
+    // Each element of a list that is written is a formula of its own:
+    // `[[1, 2]*x, x^2]`.
+    const valueOfPart = (x: Expression, source?: Expression): Expression => {
+      const parts = isPaired ? undefined : source && writtenListOf(source);
+      if (parts && isFunction(x, 'List') && x.nops === parts.length)
+        return ce.function(
+          'List',
+          x.ops.map((part, i) => valueOfPart(part, parts[i]))
+        );
+      return (
+        (!parts &&
+          atEachElement(x, points, (part, values) =>
+            at(part, free, values).evaluate({ numericApproximation })
+          )) ||
+        withPoints(x, points, names).evaluate({ numericApproximation })
+      );
+    };
+    const hasListPoint = points.some((x) => elementsOf(x) !== undefined);
+    return valueOfPart(
+      value,
+      hasListPoint && head !== 'JacobianMatrix' ? written : undefined
     );
   });
 }
@@ -1113,27 +1139,27 @@ function atEachElement(
   );
 }
 
-/** Whether the value of `e` is a list that is written, in `e`, in a value that `e` names
- * or in the body of a function that `e` calls: `[x, x^2]`, and not `[1, 2]*x`. */
-function isWrittenList(e: Expression, depth = 0): boolean {
-  if (isFunction(e, 'List')) return true;
-  if (depth > 8) return false;
+/** The list that `e` writes, that a value that `e` names writes, or that the body of a
+ * function that `e` calls writes: `[x, x^2]`. `undefined` for `[1, 2]*x`. */
+function writtenListOf(e: Expression, depth = 0): Operands | undefined {
+  if (isFunction(e, 'List')) return e.ops;
+  if (depth > 8) return undefined;
   if (
     isFunction(e, 'Function') ||
     isFunction(e, 'Apply') ||
     (isFunction(e, 'Block') && e.nops === 1)
   )
-    return isWrittenList(e.op1, depth + 1);
+    return writtenListOf(e.op1, depth + 1);
   if (isSymbol(e)) {
     const { valueDefinition } = e.valueDefinition
       ? e
       : e.engine.symbol(e.symbol);
     const value = valueDefinition?.value;
-    return value !== undefined && isWrittenList(value, depth + 1);
+    return value && writtenListOf(value, depth + 1);
   }
-  if (!isFunction(e)) return false;
+  if (!isFunction(e)) return undefined;
   const body = userFunctionLiteral(e);
-  return isFunction(body) && isWrittenList(body.op1, depth + 1);
+  return isFunction(body) ? writtenListOf(body.op1, depth + 1) : undefined;
 }
 
 /** A number that `e` holds as a decimal, as a fraction: `0.1` is `1/10`. The terms of

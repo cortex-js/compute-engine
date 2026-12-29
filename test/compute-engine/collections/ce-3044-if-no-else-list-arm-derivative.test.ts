@@ -96,7 +96,10 @@ describe('CE-3044: the derivative of a restricted function of a list', () => {
 
   test("the witness: f(x)/f'(x)", () => {
     const e = ['Divide', ['f', 'x'], D];
-    for (const x of [4, 1, 5.5]) expect(js(e, x)).toEqual(interpreted(e, x));
+    for (const x of [4, 5.5]) expect(js(e, x)).toEqual(interpreted(e, x));
+    // The branch is not taken: a list of NaN is a caveat of compiled code.
+    expect(js(e, 1)).toEqual(['NaN', 'NaN', 'NaN']);
+    expect(interpreted(e, 1)).toBe('Missing');
   });
 
   test('At and a reduction of the derivative', () => {

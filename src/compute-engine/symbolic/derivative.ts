@@ -5161,6 +5161,20 @@ function differentiateNode(
   // `Last([(0, 0), Missing])`, which is `Missing`. When the value is not
   // known, the zero is built from the type, and the derivative declines if
   // the type says that a value can be absent.
+  // `map(p => p[2], take(P, ceil(u)))`, the value of `PointY(take(P, ceil(u)))`, is
+  // constant between the jumps of its list.
+  if (
+    isFunction(expr, 'Map') &&
+    expr.nops === 2 &&
+    isFunction(expr.op1, 'Function') &&
+    !dependsOnVariable(expr.op1, v)
+  ) {
+    let zero = differentiate(expr.op2, v, depth + 1, trace);
+    while (isFunction(zero) && ELEMENT_SELECTOR_ARITY[zero.operator])
+      zero = zero.op1;
+    if (zero && isZeroValue(zero)) return zeroOfConstantValue(expr, false);
+  }
+
   const selection = selectorKind(expr, v, depth);
   if (selection === 'variable') return undefined;
   if (selection === 'keyed') {
@@ -6217,9 +6231,13 @@ function differentiateNode(
   // to each cell. Inside `D(u(x), x)`, with `u` declared
   // `(broadcastable<number>) -> number`, the variable `x` has that type.
   if (
-    expr.operator === 'Abs' &&
+    // The value of `|P|` is `Norm(P)` when the coordinates of `P` are not known.
+    (expr.operator === 'Abs' ||
+      (expr.operator === 'Norm' && isFunction(expr.op1, 'PointList'))) &&
     expr.nops === 1 &&
     expr.op1.isNumber !== true &&
+    // The variable is a number when its type is not known.
+    !(isSymbol(expr.op1, v) && expr.op1.type.isUnknown) &&
     !mapsAsScalar(expr.op1.type.type)
   ) {
     // A norm that does not mention `v` is constant in `v`, whatever its

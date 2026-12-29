@@ -75,6 +75,11 @@ describe('the canonical form names the variable of each limit', () => {
     [['Sin', 'x'], [NONE, NONE], 'Integrate((x) => sin(x))'],
     [['Power', '_', 2], [0, 1], 'Integrate((_) => _^2, 0, 1)'],
     ['x', [0, 1], 'Integrate(x, 0, 1)'],
+    [
+      literal(['Sqrt', 'x'], ['Typed', 'x', "'real'"]),
+      [0, 1],
+      'Integrate((x) => sqrt(x), 0, 1)',
+    ],
   ])(
     'one limit with no variable: %j is read as a function',
     (body, bounds, expected) => {

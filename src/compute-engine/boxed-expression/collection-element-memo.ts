@@ -272,7 +272,10 @@ function bodyNodes(body: Expression): ReadonlySet<Expression> {
 
 type SampleKeys = WeakMap<Expression, object>;
 const samples = new WeakMap<Scope, SampleKeys>();
-const repetitions = new WeakMap<Scope, { body: Expression; keys: SampleKeys }>();
+const repetitions = new WeakMap<
+  Scope,
+  { body: Expression; keys: SampleKeys }
+>();
 
 /**
  * Repeat evaluates its operand synchronously in the caller's scope.

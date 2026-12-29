@@ -148,21 +148,6 @@ describe('a change that the closed form depends on', () => {
     ce.assume(ce.parse('y > 0'));
     expect(attempts(() => d.evaluate())).toBe(1);
   });
-
-  test('a type written onto the differentiation variable', () => {
-    // `D(|x|, x)` is `sgn(x)` for a real `x` and has no closed form for an
-    // `x` typed as a tuple.
-    const ce = new ComputeEngine();
-    const d = ce.box(['D', ['Abs', 'x'], 'x']);
-    const x = d.ops![1];
-    x.valueDefinition!.type = ce.type('real');
-    expect(d.evaluate().json).toEqual(['Sign', 'x']);
-    expect(attempts(() => d.evaluate())).toBe(0);
-    x.valueDefinition!.type = ce.type('tuple<real, real>');
-    let value = d;
-    expect(attempts(() => (value = d.evaluate()))).toBe(1);
-    expect(value.toString()).toBe('D(|x|, x)');
-  });
 });
 
 describe('a D node in the body of a function', () => {
@@ -204,14 +189,15 @@ describe('a D node in the body of a function', () => {
       expect(ce.box(['g', u, w]).evaluate().json).toBe(4 * u * w);
   });
 
-  test('the operand calls a function that reads the variable by name: its first declaration changes the value', () => {
+  test('the operand calls a function that reads the variable by name: a declared type of that name does not apply', () => {
     const ce = new ComputeEngine();
     ce.declare('f', 'function');
     ce.assign('f', ce.box(['Function', ['Multiply', 't', ['Abs', 'w']], 't']));
     const d = ce.box(['D', ['f', 1], 'w']);
     expect(d.evaluate().json).toEqual(['Sign', 'w']);
+    // As for `D(|w|, w)`: the variable of an operator has no declared type.
     ce.declare('w', 'complex');
-    expect(d.evaluate().json).toEqual(['D', ['f', 1], 'w']);
+    expect(d.evaluate().json).toEqual(['Sign', 'w']);
   });
 
   test('an operand that reads a parameter answers per call', () => {

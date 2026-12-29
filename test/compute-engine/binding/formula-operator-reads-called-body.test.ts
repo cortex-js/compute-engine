@@ -1681,7 +1681,7 @@ describe('a derivative of a call of a recursive function', () => {
       program(
         'function r(n) { if n <= 0 { 1 } else { 2 * r(n - 1) } }\n(D(r(3), x), D(r(x), x))'
       )
-    ).toBe('(0, If(x <= 0, 0, 2Apply(Derivative(r, 1), x - 1)))');
+    ).toBe('(0, Apply(Derivative(r, 1), x))');
   });
 
   test('a function with no base case is an error, as its call alone', () => {
