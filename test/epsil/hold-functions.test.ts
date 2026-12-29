@@ -3315,17 +3315,16 @@ ev(w^2, w, 0, 4)`,
     expect(await text(source)).toBe(expected);
   });
 
-  test.each([
-    [
-      'a value that grows with a name of the caller',
-      'function s(hold e, bind v, q, n) { if n > 0 { q + s(e, v, q, n - 1) } else { q } }\ns(w^2, w, z, 2)',
-    ],
-    [
-      'a recursion with no end',
-      'function s(hold e, bind v, p, n) { s(e, v, v, n + 1) }\ns(w^2, w, 0, 1)',
-    ],
-  ])('%s still declines', async (_, source) => {
-    expect(await text(source)).toMatch(/^Apply\(/);
+  test('a value that grows with a name of the caller', async () => {
+    const source =
+      'function s(hold e, bind v, q, n) { if n > 0 { q + s(e, v, q, n - 1) } else { q } }\ns(w^2, w, z, 2)';
+    expect(await text(source)).toBe('3z');
+  });
+
+  test('a recursion with no end is an error', async () => {
+    const source =
+      'function s(hold e, bind v, p, n) { s(e, v, v, n + 1) }\ns(w^2, w, 0, 1)';
+    expect(await text(source)).toContain('recursion-depth-exceeded');
   });
 });
 
