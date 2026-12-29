@@ -212,21 +212,3 @@ export function decidedFormula(
     scope: expression.localScope,
   });
 }
-
-/** The handlers of an operator that `evaluate` computes. */
-export function formulaEvaluation(
-  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
-  _bounds?: (ops: readonly Expression[]) => unknown,
-  _policy?: object
-) {
-  return {
-    evaluate,
-    evaluateAsync: async (
-      ops: readonly Expression[],
-      options: EvaluateHandlerOptions
-    ) =>
-      options.engine.withEvaluationContext(options, () =>
-        evaluate(ops, options)
-      ),
-  };
-}

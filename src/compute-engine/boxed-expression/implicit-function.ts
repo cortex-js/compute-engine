@@ -11,14 +11,10 @@ import {
   canonicalFunctionLiteralArguments,
 } from '../function-utils.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
-import { denotesFunction } from './function-form.js';
+import { denotesFunction, withFunctionForms } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
-import {
-  bodyOf,
-  isSlot,
-  namesNoVariable,
-  waitsForFunction,
-} from './named-variable.js';
+import { bodyOf, isSlot } from './named-variable.js';
+import { withNamedVariable } from './named-variable-evaluation.js';
 import { hasQuotationRequests } from './quotation.js';
 import { isFunction, isString, isSymbol } from './type-guards.js';
 
@@ -219,7 +215,7 @@ type Evaluate = (
 
 /** The handlers of the operator `head`, for a call that names no variable: a name
  * in the place of the function gives its value first. */
-export function withNameOfFunction<
+function withNameOfFunction<
   T extends {
     evaluate: Evaluate;
     evaluateAsync?: (
@@ -232,7 +228,6 @@ export function withNameOfFunction<
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
   const withFunction = (ops: Operands): Operands | Expression => {
-    if (!namesNoVariable(head, ops) && !waitsForFunction(head, ops)) return ops;
     const [f, ...rest] = ops;
     const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
     // A slot that has no function yet: `limit(_, 2)`.
@@ -280,4 +275,31 @@ export function withNameOfFunction<
       },
     }),
   };
+}
+
+/**
+ * The handlers of the operator `head`, which expects a function
+ * (`docs/SCOPING-MODEL.md`, "Operators that expect a function"). `evaluate`
+ * computes it on a formula and a variable. `options` is for the function forms.
+ */
+export function functionOperatorHandlers(
+  head: string,
+  evaluate: Evaluate,
+  options?: Parameters<typeof withFunctionForms>[2]
+): ReturnType<typeof withNamedVariable> {
+  const handlers = {
+    evaluate,
+    evaluateAsync: async (
+      ops: ReadonlyArray<Expression>,
+      options: EvaluateHandlerOptions
+    ) =>
+      options.engine.withEvaluationContext(options, () =>
+        evaluate(ops, options)
+      ),
+  };
+  return withNamedVariable(
+    head,
+    evaluate,
+    withNameOfFunction(head, withFunctionForms(head, handlers, options))
+  );
 }

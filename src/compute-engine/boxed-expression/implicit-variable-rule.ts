@@ -193,56 +193,6 @@ export function implicitVariableCandidates(
 }
 
 /**
- * The candidates `names` of `body`, the operand of `NIntegrate`, `NLimit` or
- * `ND`, with the
- * names bound around the call after the others: the parameters of functions,
- * and the variables of operators (an index of `Sum`, of a comprehension or of
- * a loop, the variable of `D` or `Integrate`). In
- * `g(a) := NIntegrate(a·x, 0, 1)`, the caller gives `a` its value, so the
- * variable is `x`. In `g(x) := NIntegrate(x^2, 0, 1)`, there is no other name
- * and the variable is `x`. In `Sum(NIntegrate(a·x, 0, 1), Limits(a, 1, 2))`,
- * the variable is `x` too.
- *
- * A bound name of `inBounds`, the names written in the point or the bounds of
- * the call, keeps its place in the sorted order: in `slope(x) := ND(x^2·y, x)`,
- * the derivative is in `x`, at `x`. A name that only a stored formula has is
- * not the bound name: with `F := a·t^2`, the `a` of `2F` is not the index `a`
- * of a sum around the call.
- *
- * `isBound` tells whether a name is bound around the call when the caller knows
- * it, and is `undefined` for the other names. In a list that leaves the call
- * `g(x^2, 3)` of `g(p, x)`, the `x` of the operand is a name of the caller,
- * not the parameter `x` that the scope holds.
- *
- * Limitation: a node that is not canonical does not know the names bound around
- * it, so its free names are read with the sorted order (`implicitLimitVariable()`,
- * `binding-sites.ts`).
- */
-export function boundNamesLast(
-  body: Expression,
-  names: string[],
-  inBounds: ReadonlySet<string>,
-  isBound?: (name: string) => boolean | undefined
-): string[] {
-  const engine = body.engine;
-  const isLast = (name: string): boolean => {
-    if (inBounds.has(name) || !body.has(name)) return false;
-    const known = isBound?.(name);
-    if (known !== undefined) return known;
-    // While the body of the function is canonicalized, its parameter can
-    // have no definition yet.
-    if (engine._isFunctionLiteralParameter(name)) return true;
-    const def = engine.lookupDefinition(name);
-    if (isValueDef(def) && isFunctionLiteralParameter(def.value)) return true;
-    // An index: `binderNames` is known before the body is canonicalized.
-    let scope: Scope | null = engine.context.lexicalScope;
-    while (scope && !scope.bindings.has(name)) scope = scope.parent;
-    return scope?.binderNames?.has(name) === true;
-  };
-  return [...names.filter((name) => !isLast(name)), ...names.filter(isLast)];
-}
-
-/**
  * The candidates of `implicitVariableCandidates()` for `exprs` when no
  * symbol is read as its formula: a symbol that holds a formula is a
  * candidate itself. For a caller that knows that the names of `exprs` do
@@ -625,40 +575,6 @@ function limitParts(l: Expression): { index?: string; definite: boolean } {
 }
 
 /**
- * The formula that the symbol `name` holds, when a lone `name` is the
- * operand of the implicit form of a calculus operator whose variable is not
- * written (`NLimit`, `ND`, `NIntegrate`); otherwise `undefined`.
- *
- * Such an operand is read as its value, and the variable is chosen from the
- * symbols of the value with the rule of the implicit form: with
- * `G := sin(x)`, `NLimit(G, 0)` is the limit of `sin(x)` as x → 0.
- *
- * A symbol holds a formula when it is a user symbol with a value
- * definition, a variable or a constant (`isOpaqueConstant()`), and its value is
- * not a function and has a candidate for the variable
- * (`implicitVariableCandidates()`). A symbol that
- * names a function (`Sin`, `g(t) := t^2`, a value of function type) keeps
- * its reading: its parameter is the variable. A symbol with no value, or
- * whose value has no candidate (`c := 5`), stays a constant.
- *
- * A value that is itself a lone symbol is read again: with `G := H` and
- * `H := sin(x)`, the formula of `G` is `sin(x)`; with `G := x` and `x` with
- * no value, it is `x`. A cycle of such values (`G := H`, `H := G`) has no
- * formula.
- *
- * A parameter of a function literal is not read through the argument of a
- * running call: in `f(t) := \int_0^1 t`, the integral is `∫₀¹ t dt` at
- * definition, and a call `f(sin(x))` does not change its variable. The
- * numerical operators read it with `parameterFormula()`.
- */
-export function loneSymbolFormula(
-  engine: ComputeEngine,
-  name: string
-): Expression | undefined {
-  return formulaAndCandidates(engine, name, newFormulaRead())?.formula;
-}
-
-/**
  * The formula that the running call gives to the parameter `name` of a
  * function, or `undefined`: `t^3` for `p` in the call `g(t^3)` of
  * `g(p) := NIntegrate(D(p, t), 0, 1)`. A number, a function and a value with
@@ -687,24 +603,6 @@ export function isFormulaValue(value: Expression, isHeld: boolean): boolean {
   return isHeld
     ? value.unknowns.length > 0 || implicitVariableCandidates(value).length > 0
     : namesOfEvaluatedArgument(value).size > 0;
-}
-
-/**
- * The names of `value`, the value of a parameter, that can be the variable of
- * the operator that reads it as a formula.
- *
- * The argument of a `hold` parameter (`isHeld`) is as written: any of its names
- * is one, also a name that has a value in the caller. Any other argument was
- * evaluated in the caller: with `t := 5`, the `t` that `Map(x ↦ x·t, [1, 2])`
- * still reads is 5, and is not the variable of `NIntegrate(t ↦ Sum(p), 0, 1)`.
- */
-export function formulaNames(
-  value: Expression,
-  isHeld: boolean
-): ReadonlySet<string> {
-  return isHeld
-    ? new Set([...value.unknowns, ...value.references])
-    : namesOfEvaluatedArgument(value);
 }
 
 /**
@@ -817,77 +715,10 @@ export function capturedNames(
   return names;
 }
 
-/** The function literals whose variable was chosen by the rule of the
- * implicit form, with the operand as written and the formulas that its names
- * held then (`heldFormulas()`). */
-const IMPLICIT_LITERALS = new WeakMap<
-  Expression,
-  {
-    written: Expression;
-    formulas: string;
-    inBounds: ReadonlySet<string>;
-  }
->();
-
-/** The names of `written` that hold a formula now, each with the candidates of
- * its formula: the variable of the implicit form of `written` can change only
- * when this text changes. */
-function heldFormulas(written: Expression): string {
-  const read = newFormulaRead();
-  return written.symbols
-    .flatMap((name) => {
-      const held = formulaAndCandidates(written.engine, name, read);
-      return held ? [`${name}:${[...held.candidates].sort().join(',')}`] : [];
-    })
-    .join(';');
-}
-
-/**
- * Record that the canonical form of the operand `written` of a numerical
- * operator is `literal`, whose variable is not written in `written`.
- * `inBounds` are the names in the other operands (`boundNamesLast()`).
- *
- * Limitation: a literal rebuilt with other names or values has no record. With
- * `e = NIntegrate(a·D(F, t), 0, 1)`, `e.subs({a: 2})` keeps the variable that
- * was chosen for `e`, also when `F` gets a formula afterwards.
- */
-export function noteImplicitLiteral(
-  literal: Expression,
-  written: Expression,
-  inBounds: ReadonlySet<string>
-): void {
-  const formulas = heldFormulas(written);
-  IMPLICIT_LITERALS.set(literal, { written, formulas, inBounds });
-}
-
-/** The operand as written of `literal`, and the names in the other operands of its
- * call, when its variable was chosen by the rule of the implicit form. */
-export function implicitLiteralRecord(literal: Expression):
-  | {
-      written: Expression;
-      inBounds: ReadonlySet<string>;
-    }
-  | undefined {
-  return IMPLICIT_LITERALS.get(literal);
-}
-
-/** Give `copy`, a literal rebuilt from `literal`, the record of how the variable of
- * `literal` was chosen (`noteImplicitLiteral()`) when only the bindings of its names
- * changed. */
-export function carryImplicitLiteral(
-  literal: Expression,
-  copy: Expression
-): void {
-  const known = IMPLICIT_LITERALS.get(literal);
-  if (known === undefined || IMPLICIT_LITERALS.has(copy)) return;
-  if (JSON.stringify(literal.json) === JSON.stringify(copy.json))
-    IMPLICIT_LITERALS.set(copy, known);
-}
-
 /** The names of `expr` that were boxed outside the function (`isFreeName()`): a
  * formula that a call put in an operand holds the names of the caller. A name
  * as written in the function is not one of them. */
-export function freeNamesIn(expr: Expression): ReadonlySet<string> {
+function freeNamesIn(expr: Expression): ReadonlySet<string> {
   const names = new Set<string>();
   const visit = (node: Expression): void => {
     if (isSymbol(node)) {
