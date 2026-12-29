@@ -248,6 +248,7 @@ import {
 } from '../boxed-expression/implicit-function.js';
 import {
   _setCallsRecursiveFunction,
+  _setEnclosingRanges,
   _setReadsListWhole,
   withNamedVariable,
 } from '../boxed-expression/named-variable-evaluation.js';
@@ -266,6 +267,7 @@ import {
   shadowedCallsIn,
   inlineShadowedCalls,
   withoutParentheses,
+  enclosingRanges,
 } from './calculus-formulas.js';
 import {
   exactDivergenceValue,
@@ -2198,6 +2200,7 @@ function withNamedFunction<T>(
 
 _setCallsRecursiveFunction(callsRecursiveFunction);
 _setReadsListWhole(readsListWhole);
+_setEnclosingRanges(enclosingRanges);
 
 /**
  * The direction of the numeric two-sided limit at the finite point `x` of a

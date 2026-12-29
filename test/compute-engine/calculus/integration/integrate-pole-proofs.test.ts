@@ -228,6 +228,19 @@ describe('NESTED INTEGRALS ON THE PARSE ROUTE', () => {
     );
   });
 
+  test('the range of y is the one of an integral that is not next to it', () => {
+    const ce = new ComputeEngine();
+    const value = evaluated(
+      ce,
+      '\\int_5^{10}\\int_0^1\\int_3^4 z(y-x)^{-2}\\,dx\\,dz\\,dy'
+    );
+    expect(value.has('Integrate')).toBe(false);
+    expect(value.N().re).toBeCloseTo(
+      (Math.log(2) + Math.log(6) - Math.log(7)) / 2,
+      9
+    );
+  });
+
   test('the inner pole is inside for some values: unevaluated', () => {
     const ce = new ComputeEngine();
     expect(
@@ -379,7 +392,7 @@ describe('evaluate() AND N() AGREE ON A POLE WITH A CONSTANT FACTOR', () => {
   });
 });
 
-describe("Locating exponential divisor poles", () => {
+describe('Locating exponential divisor poles', () => {
   // A divisor `k·bᵘ + c` with `u` linear in the integration variable is zero at
   // one point (`eᵗ − 1` at `t = 0`). The interior-pole detection of definite
   // integration (`symbolic/interior-pole.ts`) did not know this family, so the
@@ -396,9 +409,9 @@ describe("Locating exponential divisor poles", () => {
     });
 
     test('∫₀² eˣ/(eˣ − 1) dx: the pole AT the lower bound is an endpoint singularity, +∞', () => {
-      expect(evaluate('\\int_{0}^{2} \\frac{e^{x}}{e^{x}-1} dx').toString()).toBe(
-        '+oo'
-      );
+      expect(
+        evaluate('\\int_{0}^{2} \\frac{e^{x}}{e^{x}-1} dx').toString()
+      ).toBe('+oo');
     });
 
     test('∫₁² eˣ/(eˣ − 1) dx: the pole is outside the bounds, the closed form stands', () => {
@@ -435,13 +448,13 @@ describe("Locating exponential divisor poles", () => {
 
     test('a negated exponential: 1 − eˣ and 3 − 2eˣ have their zero inside the bounds', () => {
       // 1 − eˣ canonicalizes to Add(Negate(eˣ), 1); its zero is at x = 0.
-      expect(
-        evaluate('\\int_{-1}^{1} \\frac{e^{x}}{1-e^{x}} dx').isNaN
-      ).toBe(true);
+      expect(evaluate('\\int_{-1}^{1} \\frac{e^{x}}{1-e^{x}} dx').isNaN).toBe(
+        true
+      );
       // 3 − 2eˣ is zero at x = ln(3/2) ≈ 0.405, inside (−1, 1).
-      expect(
-        evaluate('\\int_{-1}^{1} \\frac{e^{x}}{3-2e^{x}} dx').isNaN
-      ).toBe(true);
+      expect(evaluate('\\int_{-1}^{1} \\frac{e^{x}}{3-2e^{x}} dx').isNaN).toBe(
+        true
+      );
     });
 
     test('∫₁² eˣ/(1 − eˣ) dx: the zero of 1 − eˣ is outside the bounds, the closed form stands', () => {
@@ -472,7 +485,9 @@ describe('A POLE WHOSE POSITION IS A FREE SYMBOL', () => {
   test('a declared type that puts the pole outside: the closed form', () => {
     const ce = new ComputeEngine();
     ce.declare('c', 'real<..<0>');
-    const value = boxedIntegral(ce, inverseSquare('c'), [['y', 0, 4]]).evaluate();
+    const value = boxedIntegral(ce, inverseSquare('c'), [
+      ['y', 0, 4],
+    ]).evaluate();
     expect(value.has('Integrate')).toBe(false);
     // ∫₀⁴ (y + 1)⁻² dy = 0.8
     expect(value.subs({ c: -1 }).N().re).toBeCloseTo(0.8, 12);
@@ -481,7 +496,9 @@ describe('A POLE WHOSE POSITION IS A FREE SYMBOL', () => {
   test('an assumption that puts the pole outside: the closed form', () => {
     const ce = new ComputeEngine();
     ce.assume(ce.parse('b > 4'));
-    const value = boxedIntegral(ce, inverseSquare('b'), [['y', 0, 4]]).evaluate();
+    const value = boxedIntegral(ce, inverseSquare('b'), [
+      ['y', 0, 4],
+    ]).evaluate();
     expect(value.has('Integrate')).toBe(false);
     // ∫₀⁴ (y − 5)⁻² dy = 0.8
     expect(value.subs({ b: 5 }).N().re).toBeCloseTo(0.8, 12);
@@ -517,8 +534,11 @@ describe('A POLE WHOSE POSITION IS A FREE SYMBOL', () => {
     ).toBe('Integrate');
     // The poles of tan(t − a) are at a + π/2 + kπ.
     expect(
-      boxedIntegral(ce, ['Tan', ['Subtract', 't', 'a']], [['t', 0, 1]]).evaluate()
-        .operator
+      boxedIntegral(
+        ce,
+        ['Tan', ['Subtract', 't', 'a']],
+        [['t', 0, 1]]
+      ).evaluate().operator
     ).toBe('Integrate');
     // 1/ln(t − a) has a pole at t = a + 1.
     expect(
@@ -606,7 +626,9 @@ describe('AN INTEGRAL WITH NO VALUE: NaN', () => {
       ['Divide', 1, 't'],
       ['Divide', c, ['Subtract', 1, 't']],
     ];
-    expect(boxedIntegral(ce, body(1), [['t', 0, 1]]).evaluate().isNaN).toBe(true);
+    expect(boxedIntegral(ce, body(1), [['t', 0, 1]]).evaluate().isNaN).toBe(
+      true
+    );
     const float = boxedIntegral(ce, body(1.5), [['t', 0, 1]]).evaluate();
     expect(float.isNaN).toBe(true);
   });
