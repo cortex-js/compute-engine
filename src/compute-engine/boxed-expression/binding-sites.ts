@@ -1,8 +1,4 @@
-import {
-  isForcedOperand,
-  isUnboundPendingScope,
-  pendingFormula,
-} from './operand-evaluation.js';
+import { isForcedOperand } from './operand-evaluation.js';
 import type { Type, TypeString } from '../../common/type/types.js';
 import type {
   BoxedOperatorDefinition,
@@ -1031,8 +1027,7 @@ const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
  * written reads that type from definitions (`limitTakesFormula()`).
  */
 function heldLimitVariable(expr: Expression): string | undefined {
-  if (!isFunction(expr, 'Limit') || (expr.isCanonical && !pendingFormula(expr)))
-    return undefined;
+  if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
   const [f, second] = expr.ops;
   if (f === undefined || isFunction(f, 'Function')) return undefined;
   const count = expr.ops.length;
@@ -1505,7 +1500,7 @@ function implicitLimitVariable(
 ): string | undefined {
   if (
     !isFunction(expr) ||
-    (expr.isCanonical && !pendingFormula(expr)) ||
+    expr.isCanonical ||
     !IMPLICIT_LIMIT_OPERATORS.has(expr.operator)
   )
     return undefined;
@@ -1802,7 +1797,7 @@ function implicitIntegralNames(
   else if (isSymbol(f) && !named.has(f.symbol)) {
     // A single name supplies the formula. The variable is chosen only
     // after that read, so subs() can replace the name up to that point.
-    if (pendingFormula(expr) || !expr.isCanonical) return undefined;
+    if (!expr.isCanonical) return undefined;
     // The same rule as `implicitVariableCandidates()`: an operator name, a
     // constant (`Pi`), a library symbol and a symbol that cannot hold a
     // number are not variables.
@@ -2018,7 +2013,7 @@ function heldIndefiniteIntegralVariables(
  * The variables of the indefinite integrals of the `Integrate` node `expr`,
  * in any form: `indefiniteIntegralVariables()` for a canonical node, whose
  * clauses are `Limits` clauses, and `heldIndefiniteIntegralVariables()` for
- * a structural or raw node and for a pending formula (`pendingFormula()`),
+ * a structural or raw node,
  * whose clauses can have any spelling that the canonical form accepts
  * (`Integrate(x, Tuple(x))`, `Integrate(x, Hold(x))`, `Integrate(y, x, 0, k)`).
  * `undefined` when `expr` is not an `Integrate` or has no such variable.
@@ -2031,7 +2026,7 @@ export function integralPointVariables(
   expr: Expression
 ): ReadonlySet<string> | undefined {
   if (!isFunction(expr, 'Integrate')) return undefined;
-  return expr.isCanonical && !pendingFormula(expr)
+  return expr.isCanonical
     ? indefiniteIntegralVariables(expr)
     : heldIndefiniteIntegralVariables(expr);
 }
@@ -2539,12 +2534,6 @@ export function declaredBinderNamesOf(
  * still reachable by its holder. So a rename gets a fresh scope: the rebuilt
  * node is self-consistent and the original is left untouched.
  *
- * The scope of a pending formula (`pendingFormula()`) is kept although it does
- * not bind the variable: the variable is not declared yet, so its absence is not
- * a rename. The canonicalization reads the scope where the formula was written
- * from it, and declares the variable in a new scope (`isUnboundPendingScope()`,
- * `operand-evaluation.ts`).
- *
  * This is the one guarantee the `rewriteWithBinders` precedent gets for free —
  * its visitor contract returns a shadowed occurrence unchanged, so its rebuilt
  * operands can never rename a site.
@@ -2556,7 +2545,6 @@ export function scopeForRebuild(
   ops: ReadonlyArray<Expression>
 ): Scope | undefined {
   if (scope === undefined) return undefined;
-  if (isUnboundPendingScope(scope)) return scope;
   for (const name of declaredBinderNamesOf(engine, operator, ops))
     if (!scope.bindings.has(name)) return undefined;
   return scope;

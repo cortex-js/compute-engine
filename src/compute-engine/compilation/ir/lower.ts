@@ -80,7 +80,6 @@ import { hasDefinedEffect } from '../../boxed-expression/effects-of.js';
 import {
   hasWrittenRequests,
   isFormulaHead,
-  pendingFormula,
 } from '../../boxed-expression/quotation.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
@@ -1136,7 +1135,7 @@ function lowerOnce(
       e.nops > 0 &&
       isLibraryLowering(e as never, e.operator)
     ) {
-      if (pendingFormula(e) || hasWrittenRequests(e.operator, e.ops))
+      if (hasWrittenRequests(e.operator, e.ops))
         decline(e, 'a symbolic formula with a construction request');
       // The symbolic operator itself can be pure while its quoted body
       // contains a draw. A numeric kernel would execute the quoted call.

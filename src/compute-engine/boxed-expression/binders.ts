@@ -4,10 +4,7 @@ import {
 } from './lazy-view-activation.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
-  canonicalRequest,
-  captureFormulaRequest,
   isFormulaHead,
-  pendingFormula,
   preserveConstruction,
   rewriteQuotedOperand,
 } from './quotation.js';
@@ -1279,13 +1276,8 @@ export function rewriteOperandWithOwnScope(
 }
 
 /** Called by `rewriteWithBinders()` with each function node that the walk
- * copied, its copy, and the names shadowed at the node. It is not called for a
- * node that `visitBinder` replaced. */
-export type CopiedNode = (
-  node: Expression,
-  copy: Expression,
-  shadowed: ReadonlySet<string> | undefined
-) => void;
+ * copied, and its copy. It is not called for a node that `visitBinder` replaced. */
+type CopiedNode = (node: Expression, copy: Expression) => void;
 
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
@@ -1527,28 +1519,13 @@ export function rewriteWithBinders(
         return isSymbol(name) ? name : op;
       }
       if (options?.capture) {
-        const quoted = rewriteQuotedOperand(
-          expr,
-          i,
-          op,
-          (request, bound = []) => {
-            const next = rewrite(
-              pendingFormula(expr) ? canonicalRequest(request, bound) : request,
-              bound.length === 0
-                ? shadowed
-                : new Set([...(shadowed ?? []), ...bound])
-            );
-            return pendingFormula(expr)
-              ? captureFormulaRequest(request, next)
-              : next;
-          },
-          (value, unknowns) =>
-            rewrite(
-              value,
-              unknowns === undefined
-                ? shadowed
-                : new Set([...(shadowed ?? []), ...unknowns])
-            )
+        const quoted = rewriteQuotedOperand(expr, i, op, (part, bound = []) =>
+          rewrite(
+            part,
+            bound.length === 0
+              ? shadowed
+              : new Set([...(shadowed ?? []), ...bound])
+          )
         );
         if (quoted !== undefined) return quoted;
       }
@@ -1642,7 +1619,7 @@ export function rewriteWithBinders(
   if (expr !== result) {
     preserveConstruction(expr, result);
     if (replacement === undefined || replacement === expr)
-      options?.copied?.(expr, result, shadowed);
+      options?.copied?.(expr, result);
   }
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);
@@ -1732,8 +1709,6 @@ function bindingOf(name: string, scope: Scope): unknown {
  * With `calls`, a canonical application whose operator is a name of
  * `replacements` is boxed again in the current scope, which must be `scope`,
  * so that its operator is bound to the definition of that name in `scope`.
- * `copied` is the option of `rewriteWithBinders`: `rebindWrittenFormulas()`
- * (`function-utils.ts`), so that a copy of a calculus node keeps its formula.
  */
 export function rebindToBindings(
   expr: Expression,
@@ -1743,7 +1718,6 @@ export function rebindToBindings(
     skipRootBinds?: boolean;
     accept?: (name: string) => boolean;
     calls?: boolean;
-    copied?: CopiedNode;
   }
 ): Expression {
   if (replacements.size === 0) return expr;
@@ -1853,12 +1827,11 @@ export function rebindToBindings(
         ? names.filter((name) => !isBoundOutside(node, name))
         : names,
     {
-      copied: (node, copy, shadowed) => {
+      copied: (node, copy) => {
         // A lazy collection that a call returned reads the locals of that call.
         const activation = lazyViewActivationOf(node);
         if (activation && !lazyViewActivationOf(copy))
           LAZY_VIEW_RECORDS.set(copy, activation);
-        options?.copied?.(node, copy, shadowed);
       },
     }
   );

@@ -3898,7 +3898,7 @@ volumes
           if (
             !f.isValid ||
             (!isSymbol(f) && f.isCollection === true) ||
-            hasQuotationRequests(f, true) ||
+            hasQuotationRequests(f) ||
             callsImpureHostOperator(f, new Set(formulaSymbols(f)))
           )
             return undefined;

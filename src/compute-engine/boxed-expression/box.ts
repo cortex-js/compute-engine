@@ -184,7 +184,6 @@ import {
   annotateFunctionLiteralParams,
   bindWrittenLiteral,
   lookupApplicable,
-  rebindWrittenFormulas,
   shadowsQualifiedName,
   writtenUntypedFunctionLiteral,
 } from '../function-utils.js';
@@ -6715,10 +6714,7 @@ function bindBindingSites(
       m >= firstClause ? ownIndexClause(name, op, m, boundAt) : undefined;
     const rewritten =
       own === undefined
-        ? rebindToBindings(op, scope, bound, {
-            accept,
-            copied: rebindWrittenFormulas(bound, accept),
-          })
+        ? rebindToBindings(op, scope, bound, { accept })
         : withOwnBoundsUnbound(ce, op, own, scope, bound, accept);
     if (rewritten !== op) changed = true;
     return rewritten;
@@ -6800,18 +6796,12 @@ function withOwnBoundsUnbound(
   let changed = false;
   const ops = op.ops.map((b, j) => {
     if (!own.outside(j)) {
-      const rebound = rebindToBindings(b, scope, bound, {
-        accept,
-        copied: rebindWrittenFormulas(bound, accept),
-      });
+      const rebound = rebindToBindings(b, scope, bound, { accept });
       if (rebound !== b) changed = true;
       return rebound;
     }
     const isEarlier = (n: string) => !names.includes(n) && accept(n);
-    const rebound = rebindToBindings(b, scope, bound, {
-      accept: isEarlier,
-      copied: rebindWrittenFormulas(bound, isEarlier),
-    });
+    const rebound = rebindToBindings(b, scope, bound, { accept: isEarlier });
     const result = rewriteWithBinders(
       rebound,
       (s, shadowed) => {
@@ -6834,18 +6824,7 @@ function withOwnBoundsUnbound(
         }
         return outer;
       },
-      undefined,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        copied: (node, copy, shadowed) =>
-          rebindWrittenFormulas(
-            new Map(names.map((name) => [name, enclosingSymbol(name)]))
-          )(node, copy, shadowed),
-      }
+      undefined
     );
     if (result !== b) changed = true;
     return result;
