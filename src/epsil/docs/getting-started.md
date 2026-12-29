@@ -15,12 +15,13 @@ is press **Run**.
 
 ```epsil-live
 square(x) = x^2
-map(square, 1..5)
+1..5 |> square
 ```
 
-The first line defines a function. The second applies it to every integer
-from 1 through 5, giving `[1, 4, 9, 16, 25]`. Change `5` to `10` and run it
-again. What happens if you change the exponent to `3`?
+The first line defines a function. The second pipes the range `1..5` into
+`square`. Here `|>` applies the function to each integer, giving
+`[1, 4, 9, 16, 25]`. Change `5` to `10` and run it again.
+What happens if you change the exponent to `3`?
 
 Choose **Open in playground** to keep experimenting with your version,
 or [take the tour](/epsil/tour/) for more examples. To run the same
@@ -68,7 +69,7 @@ Save the original program from the top of this page as `squares.epsil`.
 
 ```epsil
 square(x) = x^2
-map(square, 1..5)
+1..5 |> square
 ```
 
 Run it:

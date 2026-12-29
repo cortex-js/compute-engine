@@ -165,15 +165,13 @@ setFrom([n % 3 for n in 1..10])            // ➔ Set(0, 1, 2)
 [(x, y) for x in 1..3, y in 1..x]
 ```
 
-There is no bare generator expression: `sum(n**2 for n in …)` is written with
-brackets, `sum([n^2 for n in 1..10 if n % 2 == 1])`, with an indexing set,
-`sum(n^2, n in 1..10 if n % 2 == 1)`, or as a pipeline. A list
-comprehension is lazy like a Python generator, so the brackets cost nothing
-until the list is read. The pipeline operator `|>` with `filter`/`map` remains
-available; `_` is the placeholder for the piped value.
+To translate `sum(n**2 for n in …)`, pipe a comprehension into `sum`,
+as in `[n^2 for n in 1..10 if n % 2 == 1] |> sum`. For a short test,
+use brackets to select the odd numbers, then square and sum them.
+Here `_` stands for each element in turn.
 
 ```epsil
-1..10 |> filter(_, n => n % 2 == 1) |> map(n => n^2, _) |> sum
+(1..10)[_ % 2 == 1] |> _^2 |> sum
 // ➔ 165
 ```
 
@@ -213,14 +211,12 @@ elements of a given time, list them then (`listFrom(take(g, 3))`).
 | `try/except` | *(none)* — errors are ordinary values |
 | `# comment` | `// comment` or `/* … */` |
 
-Loops run **for effect**: their value is `nothing`. Accumulate into a variable
-declared outside the loop, or use `map`/`filter`/`reduce`/`fold` when you want
-a value.
+Loops run **for effect** and return `nothing`. To compute a value,
+prefer a comprehension or pipeline. Here each multiple of 3 or 5
+contributes once, even when both conditions hold.
 
 ```epsil
-let total = 0
-for k in 1..100 { if k % 3 == 0 or k % 5 == 0 { total = total + k } }
-total
+[k for k in 1..100 if k % 3 == 0 or k % 5 == 0] |> sum
 // ➔ 2418
 ```
 
@@ -244,7 +240,7 @@ classify(n) = match n {
   k if k > 0 => "positive"
   _ => "negative"
 }
-map(classify, [-2, 0, 5])
+[-2, 0, 5] |> map(classify)
 // ➔ ["negative", "zero", "positive"]
 ```
 
@@ -297,7 +293,7 @@ is the one numeric answer that differs on values you are likely to type:
 Arithmetic broadcasts over a list elementwise, without anything like NumPy:
 
 ```epsil
-([1, 2, 3] + 1, [1, 2, 3] * [4, 5, 6], sum(map(k => k^2, 1..4)))
+([1, 2, 3] + 1, [1, 2, 3] * [4, 5, 6], 1..4 |> _^2 |> sum)
 // ➔ ([2,3,4], [4,10,18], 30)
 ```
 
@@ -356,7 +352,7 @@ There are no exceptions. A runtime problem becomes an ordinary
 not abort the rest of the work:
 
 ```epsil
-map(x => sqrt(x), [16, -4, "banana", 81])
+[16, -4, "banana", 81] |> x => sqrt(x)
 // ➔ [4, 2i, Error(ErrorCode("incompatible-type", "complex | infinity", "string"), "banana"), 9]
 ```
 

@@ -181,7 +181,7 @@ Unit symbols use the same Unicode NFC normalization as other names.
 For example, both `1 Ω` and `1 Ω` denote one ohm.
 
 ```epsil
-unitConvert(36 km/h, "m/s")
+36 km/h |> m/s
 // ➔ 10 m/s
 ```
 

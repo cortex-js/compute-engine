@@ -597,7 +597,7 @@ a recursive sequence with a function:
 
 ```epsil
 function fib(n) { if n < 3 { 1 } else { fib(n - 1) + fib(n - 2) } }
-let fibs = map(fib, 1..oo)
+let fibs = 1..oo |> map(fib)
 fibs[6]
 // ➔ 8
 ```
@@ -627,7 +627,7 @@ To store the elements of a part of an infinite collection, list them with
 
 ```epsil
 let k = 3
-let firsts = listFrom(take(filter(1..oo, c => c > k), 3))
+let firsts = [c for c in 1..oo if c > k] |> take(_, 3) |> listFrom
 firsts
 // ➔ [4, 5, 6]
 ```

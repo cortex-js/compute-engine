@@ -183,16 +183,17 @@ a stored coefficient. For a formula stored with `Hold`, use
 `ReleaseHold(expr)` in the same position.
 
 ```epsil
-sum(table(k^2, (k, 5)))
+table(k^2, (k, 5)) |> sum
 // ➔ 55
 ```
 
-`table` is a lazy generator, so the value above is materialized by `sum`. When
-you want an ordinary list, index it, aggregate it, or build it with `map`:
+`table` produces its values on demand as `sum` consumes them. The same
+pipeline works with a function literal. Here `g` acts on each element of
+`1..4` and `sum` combines the results.
 
 ```epsil
 let g = x => x^2 + 1
-(g(3), sum(map(g, 1..4)))
+(g(3), 1..4 |> g |> sum)
 // ➔ (10, 34)
 ```
 
@@ -220,7 +221,7 @@ classify(z) = match z {
   n if n > 0 => "positive"
   _ => "negative"
 }
-map(classify, [-2, 0, 5])
+[-2, 0, 5] |> map(classify)
 // ➔ ["negative", "zero", "positive"]
 ```
 
