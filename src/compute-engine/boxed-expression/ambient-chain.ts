@@ -283,6 +283,19 @@ export function activationOnLinks(
   return scope;
 }
 
+/** The scope around a node that was written in the scope `written` and is evaluated
+ * on the links from `from`: the activation of `written`, or `from` when it has none on
+ * these links. A value that a call receives or that a variable holds was written
+ * outside the frame that reads it. */
+export function scopeAroundWritten(
+  from: Scope | undefined,
+  written: Scope | null | undefined
+): Scope | undefined {
+  if (!written) return from;
+  const scope = activationOnLinks(from, written);
+  return scope === written && activatedTemplates.has(written) ? from : scope;
+}
+
 /**
  * The parent of a call frame of the function literal whose body scope is
  * `bodyScope`, for a call made while `from` is the lexical scope: the

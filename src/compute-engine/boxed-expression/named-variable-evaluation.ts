@@ -17,7 +17,11 @@ import type {
 } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
-import { savedVariable, scopeActivationTemplate } from './ambient-chain.js';
+import {
+  savedVariable,
+  scopeActivationTemplate,
+  scopeAroundWritten,
+} from './ambient-chain.js';
 import { inOrdinaryCall, runningVariable } from './hidden-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
@@ -472,7 +476,7 @@ function* namedVariableSteps(
       const written: Rename = (x) => withNames(x, symbols);
       const args = specs.map((spec) => spec(written));
       if (head === 'Limit') args.unshift(symbols.get(names[0])!);
-      return forEachElement(written(formula), args, make);
+      return forEachElement(head, written(formula), args);
     });
 
   // The code of the operator runs on the names as written, except the name of a
@@ -603,7 +607,8 @@ function* namedVariableSteps(
         )._resolutionScope?.();
         return home && ce._inScope(home, () => make(value.ops));
       }
-      return expression?.isSame(value) ? undefined : make(value.ops);
+      // The call itself keeps the scope where it was written.
+      return expression?.isSame(value) ? expression : make(value.ops);
     }
     const points = symbols.map((x, i) => x.value ?? names[i]);
     // A formula in another name, which has no value, is evaluated already, unless it
@@ -696,11 +701,11 @@ const isLongList = (x: Expression): boolean =>
 
 /** The value of an operator on a list that is not written out: the lazy list of its
  * values on each element. An argument that is a list of the same length gives its
- * elements too. `make` gives the operator on its operands. */
+ * elements too. */
 function forEachElement(
+  head: string,
   formula: Expression,
-  args: Operands,
-  make: (args: Operands) => Expression
+  args: Operands
 ): Expression {
   const ce = formula.engine;
   const k = ce.symbol(freeName(ce, 'k', [formula, ...args]), {
@@ -715,7 +720,12 @@ function forEachElement(
   return ce
     .function('Map', [
       ce.function('Function', [
-        make([ce.function('At', [formula, k]), ...args.map(at)]),
+        // Canonical in the scope of the literal, whose parameter it reads.
+        ce.function(
+          head,
+          [ce.function('At', [formula, k], { form: 'raw' }), ...args.map(at)],
+          { form: 'raw' }
+        ),
         k,
       ]),
       ce.function('Range', [ce.One, ce.number(formula.count!)]),
@@ -917,7 +927,10 @@ export function withNamedVariable(
     // definition, on top of the frame.
     let own = ce.context.lexicalScope;
     while (isBorrowedBindingScope(own) && own.parent) own = own.parent;
-    const scope = own.parent ?? undefined;
+    const scope = scopeAroundWritten(
+      own.parent ?? undefined,
+      expression.localScope.parent
+    );
     return {
       outside: (run) => ce._inScope(scope, run),
       symbolOf: (name) =>
