@@ -225,7 +225,6 @@ import {
   listElements,
   readsListWhole,
   rebuildWithBinding,
-  writesList,
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
@@ -5004,7 +5003,10 @@ volumes
           // The symbolic path first: it gives a closed form (`sin x/x → 1`).
           // An operand that denotes a function (`InverseFunction(Sin)`) has no
           // body and no variable, and takes the numeric route.
-          const limitAt = (x: Expression): Expression | undefined => {
+          const limitAt = (
+            operand: Expression,
+            x: Expression
+          ): Expression | undefined => {
             // A direction of -2 is the limit from below.
             const side =
               dir && !Number.isNaN(dir.re) ? Math.sign(dir.re) : undefined;
@@ -5018,29 +5020,38 @@ volumes
               : symbolic;
             return limit && foldFiniteZeroProducts(limit);
           };
-          // One limit for each point of a list: the whole list in the place of
-          // the variable would give `NaN` for the limit of `sin(x)/x` at the
-          // element 0 of `[0, 1]`. The limit of a formula that writes a list or a
-          // tuple has its form.
-          const points = listElements(x);
-          if (!points || !variable || !formula.has(variable)) return limitAt(x);
-          if (writesList(isFunction(formula, 'Block') ? formula.op1 : formula))
-            return limitAt(x);
-          const limits = points.map(limitAt);
-          return limits.some((v) => v !== undefined)
-            ? engine.function(
-                'List',
-                limits.map(
-                  (v, i) =>
-                    v ??
-                    engine._fn('Limit', [
-                      operand,
-                      points[i],
-                      ...(dir ? [dir] : []),
-                    ])
-                )
+          // The limit of a list or of a tuple is the one of each element, and there is
+          // one limit for each point of a list.
+          const limitOf = (
+            operand: Expression,
+            x: Expression
+          ): Expression | undefined => {
+            if (!variable || !isFunction(operand, 'Function'))
+              return limitAt(operand, x);
+            const { op1, op2: parameter } = operand;
+            const body =
+              isFunction(op1, 'Block') && op1.nops === 1 ? op1.op1 : op1;
+            const isWritten =
+              isFunction(body, 'List') || isFunction(body, 'Tuple');
+            const points = body.has(variable) ? listElements(x) : undefined;
+            if (!isWritten && !points) return limitAt(operand, x);
+            const calls: [Expression, Expression][] = isWritten
+              ? body.ops.map((e) => [
+                  engine.function('Function', [e, parameter]),
+                  x,
+                ])
+              : points!.map((point) => [operand, point]);
+            const limits = calls.map(([f, point]) => limitOf(f, point));
+            if (limits.every((v) => v === undefined)) return undefined;
+            return engine.function(
+              isWritten ? body.operator : 'List',
+              limits.map(
+                (v, i) =>
+                  v ?? engine._fn('Limit', [...calls[i], ...(dir ? [dir] : [])])
               )
-            : undefined;
+            );
+          };
+          return limitOf(operand, x);
         },
         { isHeld: hasKnownEffect, limitOfSamples }
       ),
