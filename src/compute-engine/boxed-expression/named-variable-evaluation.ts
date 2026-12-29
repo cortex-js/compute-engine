@@ -900,14 +900,14 @@ function* namedVariableSteps(
     // Each element of a list that is written is a formula of its own:
     // `[[1, 2]*x, x^2]`.
     const valueOfPart = (x: Expression, source?: Expression): Expression => {
-      const parts = source && writtenListOf(source);
+      const parts = isPaired ? undefined : source && writtenListOf(source);
       if (parts && isFunction(x, 'List') && x.nops === parts.length)
         return ce.function(
           'List',
           x.ops.map((part, i) => valueOfPart(part, parts[i]))
         );
       return (
-        ((!parts || isPaired) &&
+        (!parts &&
           atEachElement(x, points, (part, values) =>
             at(part, free, values).evaluate({ numericApproximation })
           )) ||
