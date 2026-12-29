@@ -26,6 +26,30 @@ let describe = n => {
 describe(3).label
 ```
 
+**Write coefficients next to their variables and leave a space before
+units.** `2m` means twice the value of `m`. The space in `2 m` makes it
+two metres. Parentheses determine whether a power applies to the whole
+quantity or just the unit.
+
+```epsil
+let m = 3
+(2m, 2 m, (2 m)^2, 2 m^2)
+// ➔ (6, 2 m, 4 m^2, 2 m^2)
+```
+
+Keep `*` between names. For example, write `2pi * r` for a circumference.
+See [Invisible multiplication](/epsil/operators/#invisible-multiplication)
+and [Quantities](/epsil/literals/#quantities).
+
+**Keep exact inputs as fractions.** When a recipe calls for a third of
+a cup, write `1/3`. Ask for a decimal with `N` when you need one.
+
+```epsil
+let cups = 5 * (1/3)
+(cups, N(cups, 3))
+// ➔ (5/3, 1.67)
+```
+
 ## Declarations
 
 **`const` for what is fixed, `let` for what varies.** A `const` reports an

@@ -142,7 +142,7 @@ size([1, 2, 3])   // 3
 function w(v) { let u = v; mean(u) }
 w([1, 2, 3])      // 2
 
-function double(x: broadcastable<real>) { 2 * x }
+function double(x: broadcastable<real>) { 2x }
 double([1, 2, 3]) // [2,4,6]
 double((1, 2))    // incompatible-type
 
@@ -615,7 +615,7 @@ body still returns the payload:
 
 ```epsil-live
 type pt = tuple<x: real, y: real>
-function pt(r: real) -> pt { (r, 2 * r) }
+function pt(r: real) -> pt { (r, 2r) }
 pt(3)
 // ➔ pt(3, 6)
 ```

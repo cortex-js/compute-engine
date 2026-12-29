@@ -21,6 +21,7 @@ block to change the inputs and run it.
 | Statistics | [Fit a curve to experimental data](/cookbook/#curve-fit) | [Work with collections](#collections) |
 | Finance | [Compare two pricing plans](/cookbook/#break-even) | [Solve equations](#exact-and-symbolic-computation) |
 | Geometry | [Find the area of a triangle from its vertices](/cookbook/#triangle) | [Vector products](#linear-algebra) |
+| Number theory | [Find twin primes](/cookbook/#twin-primes) | [Work with integers](#integers-and-number-theory) |
 | Simulation | [Estimate the odds of rolling a seven](/cookbook/#dice) | [Monte Carlo methods](#numeric-methods) |
 
 For text and structured data, try [counting words](#strings),
@@ -203,13 +204,13 @@ let (q, r) = divmod(2026, 7)
 // ➔ (289, 3)
 ```
 
-**Arbitrary-precision integers.** The iterative Fibonacci, with the running
-pair carried in a two-element list literal, stays exact all the way to F(200)
-— far past the 2⁵³ limit of floating point:
+**Arbitrary-precision integers.** Start with the pair (0, 1). Each step
+of `fold` unpacks the pair into `a` and `b` and returns the next pair.
+After 200 steps the first member is F(200), still exact.
 
 ```epsil
-let pair = 1..200 |> fold((p, _) => [p[2], p[1] + p[2]], [0, 1])
-pair[1]
+let (result, _) = 1..200 |> fold(((a, b), _) => (b, a + b), (0, 1))
+result
 // ➔ 280571172992510140037611932413038677189525
 ```
 
@@ -417,16 +418,16 @@ for a decimal approximation.
 // ➔ 8.33333333333333333333 m/s
 ```
 
-**Uncertainty propagation.** `measurement(value, error)` carries an absolute
-uncertainty that `*` propagates in quadrature. For a plot measured
-L = 10 ± 0.1 m by W = 20 ± 0.2 m, the area error is
-√(20²·0.1² + 10²·0.2²) = √8 ≈ 2.83:
+**Uncertainty propagation.** A plot measures 10 ± 0.1 m by 20 ± 0.2 m.
+Each measurement gives its unit and an absolute uncertainty in that unit.
+For independent measurements the two contributions to the area uncertainty
+combine in quadrature, giving √(2² + 2²) ≈ 2.83 m².
 
 ```epsil
-let L = measurement(10, 0.1)
-let W = measurement(20, 0.2)
-N(L * W)
-// ➔ 200.0 ± 2.8
+let L = measurement(10 m, 0.1)
+let W = measurement(20 m, 0.2)
+L * W |> N
+// ➔ (200.0 ± 2.8) m^2
 ```
 
 ## Complex Numbers
@@ -538,7 +539,7 @@ count
 pentagon on the unit circle; their vector sum is exactly zero:
 
 ```epsil
-sum(exp(2*pi*i*k/5), k in 0..4)
+sum(exp(2pi * i * k / 5), k in 0..4)
 // ➔ 0
 ```
 
@@ -614,8 +615,8 @@ n	n^2	n^3
 characters (grapheme clusters); `tally` counts them:
 
 ```epsil
-let freq = "mississippi" |> characters |> tally
-let d = zip(freq[1], freq[2]) |> dictionaryFrom
+let (letters, counts) = "mississippi" |> characters |> tally
+let d = zip(letters, counts) |> dictionaryFrom
 (d["m"], d["i"], d["s"], d["p"])
 // ➔ (1, 4, 4, 2)
 ```
@@ -625,7 +626,8 @@ whitespace (with a separator string, it splits on each occurrence):
 
 ```epsil
 let words = stringSplit("the quick brown fox the lazy dog the")
-(length(words), tally(words)[2])
+let (_, counts) = tally(words)
+(length(words), counts)
 // ➔ (8, [3, 1, 1, 1, 1, 1])
 ```
 
@@ -820,8 +822,8 @@ dictionary:
 
 ```epsil
 let words = ["red","blue","red","green","blue","red","blue"]
-let t = tally(words)
-let freq = zip(t[1], t[2]) |> dictionaryFrom
+let (names, counts) = tally(words)
+let freq = zip(names, counts) |> dictionaryFrom
 (freq["red"], freq["blue"], freq["green"])
 // ➔ (3, 3, 1)
 ```
@@ -912,7 +914,7 @@ function parseDigits(cs: list<character>, i: integer) -> tuple<integer, integer>
   let j = i
   let n = 0
   while j <= length(cs) and isDigit(cs[j]) {
-    n = 10 * n + indexOf(digits, cs[j]) - 1
+    n = 10n + indexOf(digits, cs[j]) - 1
     j = j + 1
   }
   (n, j)
