@@ -36,15 +36,24 @@ export type ShieldMode = 'formula' | 'equation' | 'held' | 'ended' | 'variable';
 /** Run the body of a function of the program: `D(f(3), x)` does not hide the
  * `x` that `f` reads. */
 export function inOrdinaryCall<T>(run: () => T): T {
-  if (!hidden.some((shield) => shield.variable)) return run();
-  const outer = hidden.splice(0);
-  hidden.push(...outer.filter((shield) => !shield.variable));
+  const leave = enterOrdinaryCall();
   try {
     return run();
   } finally {
+    leave?.();
+  }
+}
+
+/** `inOrdinaryCall()` with no frame of its own on the stack of a recursion. The result
+ * ends it. */
+export function enterOrdinaryCall(): (() => void) | undefined {
+  if (!hidden.some((shield) => shield.variable)) return undefined;
+  const outer = hidden.splice(0);
+  hidden.push(...outer.filter((shield) => !shield.variable));
+  return () => {
     hidden.length = 0;
     hidden.push(...outer);
-  }
+  };
 }
 
 /** The symbol that `name`, which reads the definition `def`, stands for while the

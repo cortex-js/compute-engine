@@ -13309,6 +13309,18 @@ function readsEmptyRowsAsPointRows(t: Type): boolean {
   return isNestedPointCollectionType(t) || isBroadcastablePointType(t);
 }
 
+// Whether `e`, which is not evaluated further, can still be a point: its type is not
+// known, or is one that a sum of a point and an unknown operand has.
+const couldBePoint = (e: Expression): boolean =>
+  !isFunction(e, 'List') &&
+  e.isValid &&
+  !isAbsentSymbol(e) &&
+  (e.type.isUnknown || (!e.type.matches('number') && holdsTuple(e.type.type)));
+
+const holdsTuple = (t: Type): boolean =>
+  isTupleShapedType(t) ||
+  (typeof t === 'object' && t.kind === 'union' && t.types.some(holdsTuple));
+
 // The element that decides how a point accessor reads the collection `xs`:
 // the first present element (`firstPresentElement`) that is not an empty row
 // (`isEmptyRow`), or the first present element when every element is an
@@ -13323,7 +13335,18 @@ function readsEmptyRowsAsPointRows(t: Type): boolean {
 // in `compilation/javascript-runtime.ts`).
 function firstDecidingElement(xs: Expression): Expression | undefined {
   const first = firstPresentElement(xs);
-  if (first === undefined || !isEmptyRow(unrestricted(first))) return first;
+  if (first === undefined) return first;
+  if (!isEmptyRow(unrestricted(first))) {
+    // An element that is not known to be a point, `(1 - t)*p + t*q`, is one when the
+    // list holds a point: `[(1 - t)*p + t*q, (5, 6)]`.
+    if (
+      !isFunction(xs, 'List') ||
+      isPointLike(unrestricted(first)) ||
+      !couldBePoint(first)
+    )
+      return first;
+    return xs.ops.find((x) => isTupleShapedType(x.type.type)) ?? first;
+  }
   for (const e of xs.each()) {
     if (isAbsentSymbol(e) || !e.isValid) continue;
     if (!isEmptyRow(unrestricted(e))) return e;
@@ -13477,7 +13500,7 @@ function pointComponentOf(
   // a scalar `5` in `[(1, 2), 5]` has no coordinate to stay symbolic about,
   // and wrapping it as `PointY(5)` would plant an invalid application in the
   // coordinate list where the absence marker belongs.
-  if (!isPointLike(e)) return absenceMarker(ce, e);
+  if (!isPointLike(e) && !couldBePoint(e)) return absenceMarker(ce, e);
   // The arity of a point that may be absent is that of its tuple arm (see
   // `isPointLike`).
   const arity = staticPointArity(stripMissingFromType(e.type.type));

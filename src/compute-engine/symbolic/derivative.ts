@@ -6237,6 +6237,8 @@ function differentiateNode(
     expr.operator === 'Abs' &&
     expr.nops === 1 &&
     expr.op1.isNumber !== true &&
+    // The variable is a number when its type is not known.
+    !(isSymbol(expr.op1, v) && expr.op1.type.isUnknown) &&
     !mapsAsScalar(expr.op1.type.type)
   ) {
     // A norm that does not mention `v` is constant in `v`, whatever its

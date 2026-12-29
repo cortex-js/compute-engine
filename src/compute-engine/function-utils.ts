@@ -1,7 +1,7 @@
 import {
   isHiddenAfterCall,
   valueIsHidden,
-  inOrdinaryCall,
+  enterOrdinaryCall,
 } from './boxed-expression/hidden-values.js';
 import {
   namesItsVariable,
@@ -18268,25 +18268,29 @@ function makeLambda(
   // frame of that function is large, and it has left the JavaScript stack
   // when the body runs, so that a recursion can go deeper before the stack is
   // full (`EngineRuntimeState.enterRecursion()`).
-  const run = (
+  const invoke = (
     args: ReadonlyArray<Expression>,
     options?: ApplyOptions,
     iterationStatements?: ReadonlyArray<Expression>
   ): Expression | undefined => {
-    const prepared = prepareInvocation(args, options, iterationStatements);
-    if (!(prepared instanceof PreparedBody)) return prepared;
+    const leave = enterOrdinaryCall();
     try {
-      prepared.settle(
-        evaluateStatements(ce, prepared.statements, prepared.request)
-      );
-    } catch (e) {
-      throw prepared.failure(e);
+      const prepared = prepareInvocation(args, options, iterationStatements);
+      if (!(prepared instanceof PreparedBody)) return prepared;
+      try {
+        prepared.settle(
+          evaluateStatements(ce, prepared.statements, prepared.request)
+        );
+      } catch (e) {
+        throw prepared.failure(e);
+      } finally {
+        prepared.cleanup();
+      }
+      return prepared.conclude();
     } finally {
-      prepared.cleanup();
+      leave?.();
     }
-    return prepared.conclude();
   };
-  const invoke: typeof run = (...args) => inOrdinaryCall(() => run(...args));
 
   // `invoke` applies `lambda` again when an application waited for another
   // one (see `asyncInFlight`), so that the recursion guards count it.
