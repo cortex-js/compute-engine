@@ -198,6 +198,19 @@ describe('A formula that is evaluated with an asynchronous handler', () => {
   });
 });
 
+describe('A set of equations with a domain', () => {
+  // The set is not a set-builder: the name is the one that `Solve` names.
+  test.each(['x', 'i', 'e', 'Pi'])('the unknown %s', (v) => {
+    const ce = new ComputeEngine();
+    const items = [
+      ['Equal', ['Power', v, 2], 4],
+      ['Element', v, ['Range', 1, 5]],
+    ];
+    const solve = ce.expr(['Solve', ['Set', ...items], v] as never);
+    expect(solve.evaluate().toString()).toBe('[2]');
+  });
+});
+
 describe('The derivative of the smallest or the largest of several numbers', () => {
   check([
     ['D(min([x^2, sin(x)]), x)', 'At([2x,cos(x)], ArgMin([x^2,sin(x)]))'],

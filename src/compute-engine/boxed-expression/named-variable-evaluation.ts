@@ -203,6 +203,22 @@ function detachedVariable(
   return { symbol, join: () => void (scope.parent = parent) };
 }
 
+/** `withNames()` on the formula of the operator `head`. Each equation of a solver is on
+ * its own: a `Set` with a domain, `{i^2 = 4, i in 1..5}`, reads as a set-builder, which
+ * binds the name. */
+function formulaWithNames(
+  head: string,
+  e: Expression,
+  names: ReadonlyMap<string, Expression>
+): Expression {
+  return isSolverHead(head) && isFunction(e, 'Set')
+    ? e.engine._fn(
+        'Set',
+        e.ops.map((x) => withNames(x, names).canonical)
+      )
+    : withNames(e, names);
+}
+
 /** `e` evaluated with the variables `names` standing for `symbols`. A literal in the
  * formula (`map(t => t*x, L)`) reads the variable, and a function that it calls reads
  * the `x` of the program. An equation stays an equation: `x = x` is one, and not
@@ -235,7 +251,7 @@ function evaluateFormula(
     ce,
     [...variables.keys()],
     () => {
-      let value = valueOf(withNames(e, variables).canonical);
+      let value = valueOf(formulaWithNames(head, e, variables).canonical);
       const written = withHeldFormulas(
         value,
         variables,
@@ -451,7 +467,7 @@ function* namedVariableSteps(
   const waits = isUndecidedCondition(formula, variables);
   if (isError(formula) && !waits) return formula;
   if (waits || isMostlyRepeated(formula))
-    formula = outside(() => withNames(written, variables));
+    formula = outside(() => formulaWithNames(head, written, variables));
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
@@ -545,7 +561,8 @@ function* namedVariableSteps(
   const inCode: Rename = (x, names = [...codeNames.keys()]) =>
     withoutOwnPoints(
       outside(() =>
-        withNames(
+        formulaWithNames(
+          head,
           x,
           new Map(
             names.flatMap((n): [string, Expression][] => {
