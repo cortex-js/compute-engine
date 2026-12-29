@@ -1,13 +1,3 @@
-/**
- * Contract B declaration surface (`docs/ERROR-MODEL.md` §4, ratified
- * 2026-08-27 as ruling R-A): the `nanBehavior` / `partiality` /
- * `definedWhen` / `requires` fields of an operator definition, and their
- * RESOLUTION math. These pins cover Phase A of
- * `docs/plans/2026-08-30-error-model-implementation.md` — declaration and
- * resolution only; the runtime gates that read the resolved policies are
- * Phase B and have their own pins.
- */
-
 import { ComputeEngine } from '../../../src/compute-engine';
 
 describe('Contract B — resolvedNanBehaviorAt derivation', () => {
@@ -279,12 +269,8 @@ describe('Contract B — the NaN gates on a precise-carrier pilot (Phase B)', ()
   });
 
   test('a shipped precise-carrier operator now binds the derived policy: Degrees(NaN) → NaN', () => {
-    // `Degrees: (real) -> real` predates this change. Under the ratified
-    // §4 derived default its slot is `propagate`, so a NaN argument is
-    // admitted past the carrier and the application answers NaN — where it
-    // used to be refused as incompatible-type. This pin records that the
-    // change in behavior is INTENDED: the ratified contract binding for
-    // operators that already declare precise carriers.
+    // A real parameter and a numeric result give Degrees the default
+    // NaN propagation policy.
     const e = new ComputeEngine();
     const expr = e.box(['Degrees', 'NaN']);
     expect(expr.isValid).toBe(true);
@@ -292,17 +278,9 @@ describe('Contract B — the NaN gates on a precise-carrier pilot (Phase B)', ()
   });
 
   test('an EXTENDED-REAL carrier derives reject, so Hypot declares handle explicitly', () => {
-    // The trap this pins: `real | signed_infinity` is NOT a subtype of
-    // `complex` (bare `complex` is finite since the lattice flip), and the
-    // mechanical §4 propagate test asks exactly that — so the DERIVED
-    // default for an extended-real carrier is `reject`, and `Hypot(NaN, 1)`
-    // would become an Error. `Hypot` therefore declares its policy
-    // explicitly. It declares `handle`, not `propagate`, because the
-    // generic gate answers a propagating `NaN` BEFORE the handler runs,
-    // which would lose the infinity precedence: an infinite leg makes the
-    // hypotenuse infinite whatever the other leg is, `NaN` included
-    // (`Math.hypot(Infinity, NaN)` is `Infinity`, and the compiled lane
-    // emits `Math.hypot`). With `handle` the handler owns both answers.
+    // The domain includes infinities, so the default would reject NaN.
+    // Propagating NaN before calling Hypot would also be wrong because
+    // an infinite leg takes precedence. The handler must see both legs.
     const e = new ComputeEngine();
     const def = e.lookupDefinition('Hypot')!.operator!;
     expect(def.resolvedNanBehaviorAt(0)).toBe('handle');
@@ -531,16 +509,9 @@ describe('Contract B — partiality channels at runtime (Phase D, minimal)', () 
   });
 
   test('Mod leaves a complex or infinite operand to its carrier', () => {
-    // A complex or infinite operand is OUTSIDE the carrier `(real, real)`,
-    // and the carrier — not the partiality condition — refuses it: the
-    // application is an `incompatible-type` error at boxing. The
-    // predicate answers `undefined` there (it used to answer `false`),
-    // because the partiality gate runs before the dispatch conformance
-    // re-test and a `false` would put the NaN marker where the carrier
-    // error belongs for a value that arrives through a symbol. The one
-    // condition it decides is the zero modulus: a non-zero modulus answers
-    // `true` whatever the dividend, and the carrier still refuses an
-    // infinite dividend (CE-2412).
+    // The domain check rejects non-real or infinite operands. Returning
+    // false from definedWhen first would hide that error behind NaN.
+    // Only a zero modulus with a valid dividend warrants false (CE-2412).
     const e = new ComputeEngine();
     const def = e.lookupDefinition('Mod')!.operator!;
     const i = e.box(['Complex', 0, 1]).evaluate();

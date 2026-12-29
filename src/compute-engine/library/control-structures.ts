@@ -2476,30 +2476,13 @@ function isNumericValueType(t: Type): boolean {
 }
 
 /**
- * The value a false restriction answers for `expr`: the absence marker of
- * the value's own type, `NaN` for a number, a point of `NaN` coordinates
- * for a point (a tuple of numbers, `pointArity()`), and `Missing`
- * otherwise (user decisions 2026-09-25 and 2026-11-03). One rule for
- * absence, then: every operator answers the marker of its codomain for an
- * absent operand (`docs/ERROR-MODEL.md`, §2 rule 4), and a restriction
- * answers the marker of its value. Before, a restriction masked every value
- * to `Missing`, so a masked NUMBER read as `Missing` on the route that held
- * the restriction and as `NaN` on the route that evaluated it fresh
- * (`2·x{c}` versus `2·Missing`).
- *
- * A boolean value (a relation, a region of a plot) masks to `False`: the
- * logic is two-valued, so the absent boolean is `False`, as the cell of a
- * relation arm under a list of conditions is (`unmatchedCell()`), and
- * `If(c, x > 0)` in a condition reads as `c ∧ x > 0` (user decision
- * 2026-11-02, two-valued comparisons; corpus row neyret/xhlkk7k9aq, whose
- * condition is `If(c_2 < 1, 0 < If(c_1 < 1, 1))`).
+ * A false scalar restriction masks the whole value. Numbers give NaN,
+ * points keep their arity with NaN coordinates, and booleans give False.
+ * Thus `If(c, x > 0)` in a condition behaves like `c ∧ x > 0`.
+ * Other values, including whole lists, give Missing.
  */
 function maskedValue(ce: ComputeEngine, expr: Expression): Expression {
   if (isNumericValueType(expr.type.type)) return ce.NaN;
-  // A point (a tuple of numbers) masks to the point of `NaN` coordinates of
-  // its arity, the absent value of the domain of a point
-  // (`docs/ERROR-MODEL.md`, "`Missing` is a result only", rule 2), as a
-  // read out of range of a list of points gives.
   const n = pointArity(expr.type.type);
   if (n !== undefined) return nanPoint(ce, n);
   return unmatchedCellKind(expr.type.type) === 'boolean'
@@ -2516,20 +2499,10 @@ function nanPointType(n: number): Type {
 }
 
 /**
- * The value of a POSITION that an element-wise selection or a mask does not
- * select, from the type `t` of the value at that position: `NaN` for a
- * number, a point whose coordinates are all `NaN` for a point (a plotter
- * skips such a point, as Desmos skips an undefined element), `False` for a
- * boolean (a relation arm is a region of a plot, and the region is not
- * drawn there), the colour `Rgb(NaN, NaN, NaN)` for a colour (a plotter
- * reads a colour with a channel that is not finite as "no colour here"),
- * and `Missing` otherwise. A position is never `undefined` and never needs
- * `IsMissing` or `Coalesce` to be read (selection rule of 2026-11-02,
- * `docs/BROADCAST-MODEL.md`, which reverses the decision of 2026-10-18 that
- * a point cell with no match is absent; the boolean and colour cells are
- * from the two-valued comparisons of 2026-11-02, Tycho item 189 for the
- * colour). A scalar condition that is false selects no arm WHOLE, and gives
- * `maskedValue()` instead.
+ * Keep a position even when no clause selects it. Plotters skip points
+ * with NaN coordinates and colors with nonfinite channels. A masked
+ * relation is false at that position. A scalar restriction instead masks
+ * the whole value with `maskedValue()`.
  */
 function unmatchedCell(ce: ComputeEngine, t: Readonly<Type>): Expression {
   if (isNumericValueType(t as Type)) return ce.NaN;
@@ -2851,35 +2824,14 @@ function listConditionOfAction(
 }
 
 /**
- * The canonical form of an `If`/`Which` condition: the condition itself, or
- * an `incompatible-type` error operand when its static type PROVES it is
- * not a boolean.
+ * Check an If or Which condition at boxing. A known invalid condition,
+ * such as the number 3, becomes an error operand. Keep an unresolved
+ * symbol or comparison because it can still become a boolean.
  *
- * A condition that is a number, a string, or a symbol declared with a type
- * disjoint from `boolean` (`If(10, a, b)`, `Which("banana", 1, True, 2)`,
- * `If(n, a, b)` for `n: integer`) can never select a branch, so the mistake
- * is reported at boxing, exactly as a wrong-typed argument to `Sin` is: the
- * condition becomes `Error(incompatible-type, boolean, <type>)`, which the
- * evaluate handlers then propagate as the condition's error, because the
- * condition is a demanded operand (`docs/ERROR-MODEL.md` §3 "Propagation").
- *
- * Everything that is NOT proven non-boolean is left alone, because it may
- * still resolve: a symbol of unknown type (an undeclared `Tru` is a free
- * variable that may be assigned later), a relation with free variables, a
- * `missing`-admitting type (an absent condition is a catchable runtime
- * error, not a boxing error), and a collection or possibly-collection type
- * whose cells could be condition values (a flat list of booleans selects
- * element-wise, `docs/BROADCAST-MODEL.md` §"The rule").
- *
- * The element-wise carrier is narrow — an indexed or broadcastable
- * collection whose cells are `True`/`False`/`Missing` (`conditionCells`) —
- * so a collection type is exempt only when its cell type could overlap
- * `boolean | missing`. A tuple (a point binds whole and never selects), a
- * set, a dictionary or a record, a string (its cells are characters), and an
- * indexed collection with provably non-boolean cells (`list<number>`,
- * `range`, `number | list<number>`) are refused like a scalar. A type that
- * is only a collection and is not an ordered collection of booleans
- * (`FLAT_MASK_TYPE`) is refused with that type as the expected type.
+ * Scalar Missing counts as false. A list condition must be a finite,
+ * flat list of booleans. A literal such as [True, Missing] fails that
+ * check. If the type leaves the rank open, check the actual cells when
+ * the condition is evaluated.
  */
 function conditionOperand(ce: ComputeEngine, cond: Expression): Expression {
   const t = cond.type;
@@ -2915,12 +2867,8 @@ function conditionOperand(ce: ComputeEngine, cond: Expression): Expression {
       provablyDisjoint(cell, 'missing')
     )
       return refuse();
-    // A condition that is a collection is a flat list of booleans, and
-    // nothing else (selection rule of 2026-11-02, `docs/BROADCAST-MODEL.md`).
-    // A collection type that cannot be one is refused
-    // (`isNeverFlatMaskType()`), except the type of a comparison that is one
-    // boolean when a parameter receives a collection
-    // (`mayCompareWholeCollections()`): `x == [[1, 2], [3, 4]]`.
+    // A comparison such as x == [[1, 2], [3, 4]] can compare two whole
+    // collections and produce one boolean when x receives a collection.
     if (
       isSubtype(type, COLLECTION_SHAPE_TYPE) &&
       isNeverFlatMaskType(type) &&
@@ -3172,21 +3120,10 @@ type MaskCell = 'True' | 'False' | MaskList;
 type MaskList = { value: Expression; cells: MaskCell[] };
 
 /**
- * The materialized cells of a condition that activates the ELEMENT-WISE
- * selection path, or `undefined` when it does not.
- *
- * The gate (§3 of `docs/BROADCAST-MODEL.md`) is
- * deliberately narrow: an indexed collection (never a `Set`, never a tuple —
- * tuples are points, not lists) of statically known finite length whose cells
- * are ALL condition values (`True`, `False` or `Missing`; an
- * absent cell reads as `False`) or themselves such
- * collections. A nested mask is read here so that the selection can refuse
- * it (`evaluateElementwiseSelection()`): a condition is a boolean or a flat
- * list of booleans. A collection with a symbolic or non-boolean cell at any depth, or
- * one whose length is not yet known, does not activate it — the conditional
- * then keeps its existing behavior (inert, or the spell-check throw), so every
- * symbolic `Which` PRODUCER (Solve validity guards, the conditional-value
- * adopters) keeps round-tripping unreduced.
+ * Read a finite condition into cells, or return `undefined` when the
+ * length or a cell is undecided. Preserve nested lists so the caller
+ * can report an invalid mask. An absent cell encountered during
+ * evaluation counts as false.
  */
 function conditionCells(condition: Expression): MaskList | undefined {
   if (!isBroadcastableCollection(condition)) return undefined;
@@ -3202,8 +3139,6 @@ function conditionCells(condition: Expression): MaskList | undefined {
       cells.push(s);
       continue;
     }
-    // An absent cell is read as `False`: the logic is two-valued (user
-    // decision 2026-11-02, two-valued comparisons).
     if (isAbsentSymbol(cell)) {
       cells.push('False');
       continue;
@@ -3216,41 +3151,17 @@ function conditionCells(condition: Expression): MaskList | undefined {
 }
 
 /**
- * Element-wise conditional selection: `np.select` semantics, ruled 2026-07-27
- * (`docs/BROADCAST-MODEL.md`).
+ * Select the first true clause at each position. Scalar conditions apply
+ * everywhere. All list conditions and selected list arms must agree in
+ * length. Reuse the caller's first mask and materialize each later mask
+ * once. See `docs/BROADCAST-MODEL.md`, “Selection”.
  *
- * `clauses[0]`'s condition has already been evaluated and materialized by the
- * caller (that is what activated the gate) and arrives as `first`; it is never
- * drained twice. Per position `j` the selected clause is the first whose
- * condition is `True` at `j`; a scalar `True`/`False` condition lifts to every
- * position (R1). Arms are evaluated at most once, WHOLE, and only when
- * selection reaches them (R2); a list-valued arm is then indexed at `j`, a
- * scalar arm lifts. All list-valued participants — conditions and selected
- * arms — must share one length, checked with the same
- * `broadcastLengthMismatch` as `Add` (R3). A position no clause matches is
- * `NaN` for a number, a point whose coordinates are `NaN` for a point, and
- * `Missing` for any other value (R4, `noMatchCell`); a position whose condition cell is `Missing` is the same
- * catchable "condition is absent" error the scalar form produces (R4′).
+ * Decide which arms are needed before evaluating any of them. Evaluate
+ * each selected arm once as a whole, even if several positions use it.
+ * This keeps effects in clause order and skips unreachable arms.
  *
- * A condition is a boolean or a flat list of booleans. A condition whose
- * value is a list with a list cell (`M < 3` over a matrix `M`, or
- * `[[True], [False, True]]`) is the `incompatible-type` error, so the result
- * is always a flat `List`.
- *
- * The zip is EAGER — conditions are materialized once into plain arrays and
- * the selection is computed in a JS loop — never a stack of lazy broadcast
- * `Map`s. Each cell of a lazy broadcast `Map` is a function application: on a
- * minified production bundle, draining `n = 3` over 900 elements costs about
- * 3 µs per element, and the whole selection `Which(n = 3, 1, n = 2, S, True,
- * 0)` about 5.4 µs per element, which is close to the cost of draining its
- * two conditions. The loop itself adds little; most of the cost is the
- * computation of the cells of each condition, once.
- * (Measured 2026-11-07 at commit 3105a22eac761583374d0006b2bf9031f7ba9ba7.)
- *
- * Returns `undefined` when the expression must stay inert. `evaluatedArms`,
- * when given, then holds the value of each arm that was evaluated, at the index
- * of its clause in `clauses`: a caller puts these values in the held node, so
- * that an effect of an arm does not run again when the held node is evaluated.
+ * Return `undefined` if the selection must stay symbolic. The caller can
+ * reuse `evaluatedArms` by clause index to avoid repeating effects.
  */
 function evaluateElementwiseSelection(
   ce: ComputeEngine,
@@ -3287,8 +3198,6 @@ function evaluateElementwiseSelection(
               : undefined
           );
     const s = sym(c);
-    // An absent condition (`Missing`) is read as `False`: the
-    // logic is two-valued (user decision 2026-11-02).
     if (s === 'False' || s === 'Missing') continue;
     if (s === 'True') {
       selectors.push('True');
@@ -3391,14 +3300,9 @@ function evaluateElementwiseSelection(
     values[k] = cells;
   }
 
-  // 4/ Assemble the result. A list arm gives its element at the position,
-  // a scalar arm gives itself (it lifts). A position that no clause selects
-  // holds the absence marker of the type of that position (`noMatchCell`):
-  // `NaN` when every arm puts a number there, a `NaN` point when every arm
-  // puts a point there, `Missing` otherwise, as a restriction masks a cell
-  // by the type of its value. `noMatchArmTypes`, when given, replaces the
-  // types of the arms of `clauses`: a `Which` whose first mask comes after
-  // a scalar clause passes the types of all its reachable arms.
+  // 4/ A scalar arm supplies the same value at every selected position.
+  // When the first mask follows scalar clauses, Which supplies the types
+  // of all reachable arms so unmatched positions keep the right marker.
   const armTypes = noMatchArmTypes ?? clauses.map(({ arm }) => arm.type.type);
   let noMatch: Expression | undefined;
   const result = selection.map((k, j) => {
@@ -3846,18 +3750,10 @@ function possiblyElementwiseResultType(
 }
 
 /**
- * The value of a position that no clause of an element-wise selection
- * selects, given the types of all the arms of the selection: the
- * `unmatchedCell()` of the type of the position, `NaN` when every arm puts
- * a number there, a point whose coordinates are `NaN` when every arm puts a
- * point there, and `Missing` otherwise (a boolean, a value that is not
- * provably numeric). A list arm puts its element there, a scalar or a point
- * arm puts itself (`armElementType`). This is the rule a restriction applies
- * to a cell it masks, so `Which([1, 5] < 3, (1, 2))` and
- * `If([1, 5] < 3, (1, 2))` are both `[(1, 2), (NaN, NaN)]`, and
- * `Which([1, 5] < 3, 7)` and `If([1, 5] < 3, 7)` are both `[7, NaN]`
- * (selection rule of 2026-11-02, `docs/BROADCAST-MODEL.md`). The rule reads the types of the arms and not
- * their values: an arm that no position reaches is not evaluated.
+ * Choose the marker from the arm types. Inspecting the values would
+ * evaluate arms that no position selects. For example, both Which and
+ * If give [(1, 2), (NaN, NaN)] for the mask [True, False] and point
+ * (1, 2) with no default.
  */
 function noMatchCell(ce: ComputeEngine, arms: ReadonlyArray<Type>): Expression {
   return unmatchedCell(ce, noMatchPositionType(arms));
@@ -4122,27 +4018,10 @@ function evaluateIf(
         ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? x),
       ]);
   }
-  // With pure arms, every other condition leaves the `If` UNEVALUATED. That covers an
-  // undecided boolean — a relation with free variables (`x = 4` stays
-  // symbolic under evaluate()), a symbol with no value — and equally a
-  // condition that is not a boolean at all (the number 10, a misspelled
-  // symbol, a list of numbers). An undecidable conditional is a symbolic
-  // expression, not a program defect: it may become decidable once its
-  // variables are bound, and a host exception thrown from here escapes
-  // past every caller that only asked for a value. (User ruling
-  // 2026-08-31, shared with `evaluateWhich` so the two cannot diverge.)
-  //
-  // The node is rebuilt around the EVALUATED condition (the held arms
-  // untouched): `If` is `lazy`, and a lazy handler that returns
-  // `undefined` hands the framework the ORIGINAL node, discarding the
-  // condition's evaluation — `If(C = U[1], …)` kept `U[1]` where its
-  // condition had already read `10`, and inside a big operator's loop
-  // the condition kept the INDEX symbol rather than the value the loop
-  // had assigned (see `evaluateBigOpTerm`, `library/utils.ts`). The
-  // `isSame` guard keeps this a fixpoint: an unchanged condition returns
-  // `undefined` as before, so the rebuilt node evaluates to itself.
-  // With two arms that are lists of one length, the held `If` is a list of
-  // `If`s, one for each position (see `distributeOverListArms`).
+  // Keep the arms of an undecided If unevaluated. Rebuild only when the
+  // condition changed so a loop index retains the value read during this
+  // iteration. With a scalar guard and two equal-length list arms, each
+  // position can hold its own conditional.
   if (
     ifTrue !== undefined &&
     ifFalse !== undefined &&
@@ -4210,46 +4089,22 @@ function distributeOverListArms(
 }
 
 /**
- * The value of the restriction `expr\{c\}`, the single-branch `If(c, expr)`
- * whose arm is a value, for a condition `c` that is already evaluated and
- * that is not an error, not `True` and not `False` (`evaluateIf()` answers
- * these; an absent condition is read as `False` there).
- * A restriction that cannot be decided now is held, spelled `If(c, e)`.
+ * Evaluate a single-branch If after `evaluateIf` has handled errors and
+ * decided scalar conditions.
  *
- * - A finite collection of conditions (a mask) restricts element by element.
- *   A mask with a list of conditions in it (`M < 0` over a matrix `M`) is
- *   the `incompatible-type` error (`evaluateElementwiseSelection()`): a
- *   condition is a boolean or a flat list of booleans. A flat mask zips a
- *   collection value with the mask, to the shorter of the two lengths, and restricts a scalar value whole at each position. A cell
- *   whose condition is `True` is the element, a cell whose condition is
- *   `False` is its absent value (`maskedValue`: `NaN` for a number,
- *   `Missing` otherwise), and any other cell is the held `If(c_i, elem_i)`.
- *   A tuple and a string are one value each and are never zipped. A carrier
- *   whose static type is ordered (`isOrderedCarrierType`) is zipped whatever
- *   its length, and only the first `k` elements are read
- *   (`orderedCarrierPrefix`), so an infinite carrier is never materialized
- *   (user decision 2026-09-29): `If([True, False], Range(1, ∞))` is
- *   `[1, NaN]`. When the elements of the carrier cannot be read (a valueless
- *   symbol declared `list<number>`, `Range(1, n)`), or a finite carrier has
- *   elements that cannot be computed (`QuotientRing(Integers, 5)`), the
- *   whole restriction is held.
- * - A condition that evaluates to `Missing` has no value, and gives the
- *   absent value of `expr`.
- * - Any other condition is undecided, and the restriction is held. Over a
- *   collection value that is not a tuple or a string, the collection is
- *   evaluated, and the held `If(c, L)` presents as the collection of its
- *   restricted cells (`restrictionCollectionHandlers()`, Tycho item 66). The
- *   cells are not copied into a `List` of `If`s (user decision 2026-09-25): a
- *   copy forgot that its cells came from one restriction. A condition that
- *   is collection-typed but has no value yet (a valueless `B:
- *   list<boolean>`) is a mask that cannot be read yet, and the collection is
- *   not evaluated (Tycho item 221). A collection whose value is not a finite
- *   collection (an error, an infinite range) is held as it was written.
+ * A flat mask pairs positions up to the shorter length. For an ordered
+ * collection, read only the prefix the mask can select. For example,
+ * `If([True, False], Range(1, ∞))` gives `[1, NaN]`. A scalar or point
+ * supplies the whole value at each position. Keep undecided cells as
+ * conditionals and hold the restriction if the elements are unavailable.
  *
- * `deferArm` is for the asynchronous route. When it is given, the collection
- * under an undecided condition is not evaluated here: `deferArm` receives
- * the function that gives the held restriction from the value of `expr`, and
- * the caller awaits that value.
+ * An unresolved mask leaves its arm unevaluated. For an undecided scalar
+ * condition, a finite collection can expose its cells through
+ * `restrictionCollectionHandlers`. Keep one If around the collection so
+ * a later false condition can mask the entire list to Missing.
+ *
+ * On the asynchronous path, `deferArm` lets the caller await the arm
+ * before constructing the held restriction.
  */
 function evaluateRestriction(
   ce: ComputeEngine,
@@ -4490,29 +4345,17 @@ function evaluateWhich(
     // The guard is evaluated with the numeric request of the `Which`, as the
     // selected arm is (see `evaluateIf`).
     const evaluated = evaluateCondition(args[i], options.numericApproximation);
-    // A guard `Which` reaches is DEMANDED, so an error in it propagates —
-    // the same obligation `If` discharges for its condition (see the comment
-    // there): a lazy operator owns propagation for what it demands, and an
-    // error left to reach the typo throw below would escape as a host
-    // exception rather than as a value.
+    // Propagate a condition's error as soon as Which reaches that clause.
     const condError = errorValue(evaluated);
     if (condError !== undefined) return condError;
     const cond = sym(evaluated);
     if (cond === 'True') {
-      // A selected clause with no arm has no value to answer: `Missing`, the
-      // position-preserving absent datum (no-selection ruling 2026-08-27).
       if (!args[i + 1]) return options.engine.Missing;
       return args[i + 1].evaluate(selectedArmOptions(options));
     } else if (cond !== 'False') {
-      // An absent guard (`Missing`) never reaches this point:
-      // `evaluateCondition` reads it as `False`, and the next clause is
-      // tried (`Which(Missing, 1, True, 2)` is `2`).
-      // A LIST-VALUED condition selects element-wise (§3 of
-      // `docs/BROADCAST-MODEL.md`). Every earlier
-      // clause fell through (its condition was a scalar `False`),
-      // so it can never select and the remaining clauses carry the whole
-      // selection. An arm of those clauses with an action needs a boolean
-      // condition: a list is then an error (`listConditionOfAction`).
+      // Earlier scalar conditions evaluated to false, including Missing.
+      // Only the remaining clauses participate in element-wise selection.
+      // An arm with an action requires a scalar condition.
       const actionError = listConditionOfAction(
         options.engine,
         evaluated,
@@ -4572,32 +4415,13 @@ function evaluateWhich(
         }
         if (sym(args[k]) === 'True') break;
       }
-      // With pure arms, every other condition leaves the WHOLE `Which` unevaluated: an
-      // undecided boolean (`x = 4` with a free `x`, which stays symbolic under
-      // evaluate()), and equally a condition that is not a boolean at all (a
-      // number, a misspelled symbol, a list of numbers). Picking a later
-      // branch would be wrong once the condition becomes decidable, and an
-      // undecidable conditional is a symbolic expression rather than a program
-      // defect — never a host exception. (User ruling 2026-08-31, shared with
-      // the `If` handler so the two cannot diverge.)
+      // Keep the evaluated guard and leave the arms untouched. A later
+      // clause cannot win until this guard is known to be false.
       //
-      // Rebuilt around the EVALUATED condition, arms and later clauses
-      // untouched — same reason as `If`: `Which` is `lazy`, and returning
-      // `undefined` would hand back the ORIGINAL node with the condition's
-      // evaluation discarded (`Which(C = U[1], …)` kept `U[1]` where the
-      // condition had read `10`; in a big-op loop it kept the index symbol
-      // in place of the assigned value). The earlier clauses (already decided
-      // `False`) are carried over AS WRITTEN: the held node stays
-      // a faithful copy of the original conditional, so nothing is lost if the
-      // undecided condition later resolves. Fixpoint-guarded with `isSame`.
-      //
-      // When the `Which` has a default clause (a literal `True` condition)
-      // and every arm up to and including it is a list of one length, the
-      // held `Which` is a list of `Which`s, one for each position
-      // (`distributeOverListArms`). The clauses after the default clause
-      // are never read, so they are dropped. Without a default clause the
-      // `Which` is held whole: when no condition holds its value is
-      // `Missing`, and a list of `Missing` cells is not that value.
+      // With scalar guards, equal-length list arms and a default, each
+      // position can hold its own Which. Without a default, no match gives
+      // one Missing for the entire expression. Distributing would instead
+      // give a list of missing cells.
       if (isScalarGuard(evaluated)) {
         let dflt = -1;
         for (let k = i + 2; k < args.length - 1; k += 2)
@@ -4643,8 +4467,7 @@ function evaluateWhich(
     i += 2;
   }
 
-  // No clause selected: `Missing`, the position-preserving absent datum
-  // (no-selection ruling 2026-08-27, shared with the else-less `If`).
+  // A scalar Which with no match returns Missing regardless of arm type.
   return options.engine.Missing;
 }
 

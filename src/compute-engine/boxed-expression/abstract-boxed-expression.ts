@@ -83,7 +83,6 @@ import {
   declaredBinders,
   implicitFormulaVariables,
   integralPointVariables,
-  nodeAtPath,
   outsidePartsAt,
   someOperandPart,
   rawClauseOrdering,

@@ -1268,50 +1268,9 @@ function dimensionsCouldMatch(a: number[] | null, b: number[] | null): boolean {
   return a.every((d, i) => d === -1 || b[i] === -1 || d === b[i]);
 }
 
-/**
- * True when *some* value inhabits both `a` and `b` — "could a value of type
- * `a` be a `b`?".
- *
- * This is the predicate to use when classifying a value by shape ("might this
- * be a point, a point list, a matrix"). `isSubtype` answers a different
- * question — "is EVERY value of `a` a `b`" — and the two diverge on unions,
- * which are the steady state for a variable declared with more than one
- * admissible shape. `A | B` is a subtype of `B` only if `A` is too, so the
- * subtype reading answers `false` for a union whose members include exactly
- * what was asked about.
- *
- * `couldMatch` distributes over unions at *every* depth, so it is not fooled
- * by a union nested inside a parameter (`list<integer | tuple<number,
- * number>>` could be a `list<tuple<number, number>>` — witness `[(1,2)]`).
- *
- * The relation is symmetric, and strictly more permissive than assignability
- * in either direction, with one deliberate exception: `never` has no
- * inhabitants, so nothing could be a `never` — where `isSubtype` treats it as
- * a subtype of everything.
- *
- * Two PLAIN lists could always match: `[]` types `list<never>`, a value of
- * both, and their meet is `list<never>`, which is not empty
- * (`meetListTypes`; user decision of 2026-10-21, which aligned this
- * predicate with the meet). So `list<integer>.couldMatch('list<string>')`
- * and `list<integer>.couldMatch('list<list<integer>>')` are `true`. A tensor
- * with a fixed, positive first axis holds no empty list, so against a plain
- * list its cells must match the list's elements; two tensors could match
- * when their shapes could be equal and their cells could match, or when
- * both admit the empty shape. Other collection kinds (`set`, `collection`,
- * `indexed_collection`) keep the element-wise reading.
- *
- * It is *not* the negation of {@linkcode provablyDisjoint}: that predicate is
- * conservative (unproven ⇒ "may overlap"), which makes it answer `true` for
- * shapes that plainly cannot coincide, such as a `tuple<number, number>` and a
- * `list<tuple<number, number>>`. `couldMatch` is decisive for the composite
- * shapes it models and falls back to assignability elsewhere.
- */
 /** The unrestricted structural expansion of each bare collection family,
  * used by `couldMatch` before the structural overlap probes. */
-// Null-prototype, matching the module convention for string-keyed lookups
-// (`Object.create(null)` — see `readTypeVariablesAsBounds`'s bindings): the
-// keys reaching it are parser-produced primitive names today, but an `in`
-// probe on a plain literal would also answer `true` for `'__proto__'`.
+// The `in` check must ignore inherited keys such as `__proto__`.
 const BARE_COLLECTION_EXPANSIONS: Partial<Record<string, Type>> = Object.assign(
   Object.create(null),
   {
@@ -1630,6 +1589,21 @@ const MAX_COULD_MATCH_STEPS = 100_000;
  * the answer is `true`, "may match". */
 const MAX_COULD_MATCH_DEPTH = 512;
 
+/**
+ * Check whether the types can share a value. Subtyping asks whether
+ * every value of the first type belongs to the second. For example,
+ * `list<integer | tuple<number, number>>` can hold a list of points
+ * because the check distributes over nested unions. The empty type
+ * `never` shares no value with any type.
+ *
+ * Two plain lists always share `[]`, even with disjoint element types.
+ * Use `couldMatchNonEmpty` when a shared empty list is insufficient.
+ * Fixed positive dimensions rule out that empty case.
+ *
+ * The check compares supported structures directly and otherwise falls
+ * back to assignability. Negating {@linkcode provablyDisjoint} also accepts
+ * pairs for which disjointness is merely unproven.
+ */
 export function couldMatch(a: Type, b: Type): boolean {
   // The question holds the interning table, and with it the memo of
   // `inhabitation()`, for all its recursive probes: the emptiness test
@@ -3334,31 +3308,13 @@ function isSubtypeRules(
   // primitive rhs so a composite rhs (e.g. `integer | missing`) falls through.
   if (lhs === 'missing' && typeof rhs === 'string') return false;
 
-  // 'unknown' is only a subtype of `any` (handled above) and of itself; gate
-  // on a primitive rhs so `unknown <: unknown | integer` falls through to the
-  // union handler. An unresolved type never proves a contract: `unknown <:
-  // integer` is false, and the engine admits an `unknown` operand by its own
-  // gate (`validateArguments`), decided when the program runs.
+  // An unresolved type cannot prove a specific primitive contract.
+  // Otherwise `unknown` would be mutually assignable with every type,
+  // making union reduction order-dependent and letting an unknown value
+  // dispatch to matrix operations. Refine placeholders at declaration time.
   //
-  // ⚠️ Do NOT make this true for every rhs. TRIED AND REVERTED (2026-08-15).
-  // If `unknown <: T` and `T <: unknown` both held for every `T`,
-  // antisymmetry is gone — `unknown` becomes lattice-EQUIVALENT to every
-  // type, and union subsumption and `meet2`'s subtype-based tie-breaks stop
-  // being order-independent. That is not a bug to fix in the callers; it is
-  // the partial order ceasing to be one. The empirical witness, for scale:
-  // `matches()` doubles as the engine's dispatch predicate, and within one
-  // probe of the flip an element access typed `unknown` "matched" `matrix`,
-  // so `P[1]^2` canonicalized as `MatrixPower`, broadcast decisions flipped,
-  // and even undeclared-function definitions went inert. (`unknown` and `any`
-  // being mutual subtypes is a different, harmless thing: they are the same
-  // set of values, so the order merges two spellings of one point, as it
-  // does for bare `list` and `list<any>`.) The placeholder semantics users
-  // need lives at the DECLARATION boundary instead: `refineDeclaredPlaceholders`
-  // (compute-engine/boxed-expression/effects-inference.ts) replaces declared
-  // `unknown` slots with the definition's inferred slots, and
-  // `refineConstructorPlaceholder` (boxed-value-definition.ts) does the same
-  // for an element slot. Full record: the placeholder-signature entry in
-  // ROADMAP.md (ruled 2026-08-15).
+  // Equality and `any` are handled above. Let the union check below handle
+  // cases such as `unknown <: unknown | integer`.
   if (lhs === 'unknown' && typeof rhs === 'string') return false;
 
   //
@@ -5015,18 +4971,9 @@ function widen2(a: Readonly<Type>, b: Readonly<Type>): Readonly<Type> {
   if (a === 'nothing') return b;
   if (b === 'nothing') return a;
 
-  // `unknown` is NEUTRAL in this join, like `never`: `widen('unknown',
-  // 'integer')` is `integer`. The engine's inference joins read `unknown` as
-  // "no information yet" (the seed of a recursion fixpoint, the result of a
-  // call whose callee is not derived yet, a lambda parameter before its
-  // first use), and a join that kept it as an arm spread `| unknown`
-  // through every derived signature (measured 2026-10-21: about 60 tests
-  // in 20 suites). A join of types DERIVED FROM A VALUE, where an `unknown`
-  // slot is a cell whose contents are not resolved, keeps the arm instead:
-  // `joinUnresolvedArm()` below, used by `collectionElementType` for tuple
-  // slots and by the `ListJoin` element join (user decision D4, 2026-10-21,
-  // `docs/plans/2026-10-21-unknown-inference-marker.md`, narrowed to the
-  // value-derived joins by that measurement).
+  // In inference, `unknown` means we have no evidence yet, so widening
+  // it with an integer gives an integer. Use `joinUnresolvedArm` for
+  // existing cells whose values are unresolved.
   if (a === 'unknown') return b;
   if (b === 'unknown') return a;
 
@@ -5369,30 +5316,14 @@ export function widen(...types: Readonly<Type>[]): Readonly<Type> {
 }
 
 /**
- * The join of types DERIVED FROM A VALUE, where an `unknown` member is a
- * cell whose contents are not resolved rather than "no information yet":
- * `widenAll` of the members, with an `unknown` member kept as an arm of the
- * result (user decision D4, 2026-10-21,
- * `docs/plans/2026-10-21-unknown-inference-marker.md`). The ordinary
- * `widen` drops it, as the inference joins need (see `widen2`), so the
- * slots of `tu: tuple<unknown, missing>` joined to `missing` and `Filter(tu,
- * p)` was typed `list<missing>` for the value `[1]`; here they join to
- * `missing | unknown`. A top (`any`) absorbs the arm: a contract that
- * admits everything has nothing left to infer. The union is built without
- * reduction, as the other unions of this join are; the reducer absorbs a
- * value arm into `unknown` and keeps an absence arm beside it
- * (`reduceUnionType`, `reduce.ts`), so a reduced result is `unknown` or
- * `missing | unknown`. A union with an `error` arm reduces to `error` (the
- * reducer's standing rule), so an `error` member absorbs the arm too.
+ * Join the types of cells in a value. An unresolved cell can still hold
+ * a value, so `tuple<unknown, missing>` contributes `missing | unknown`.
+ * Ordinary inference would discard `unknown` and mark every cell absent.
+ * The types `any` and `error` already absorb the extra arm.
  *
- * With `besideMarkersOnly`, the arm is kept only when the other members
- * are all absence markers. The slots of a tuple literal are read that way:
- * a free symbol in a point, `(1, x)`, is an `unknown` slot, and the
- * engine's generic-symbol convention reads such a point as numeric
- * (`Third((1, x))` out of range is `NaN`, the numeric marker), which the
- * arm would turn into a non-numeric domain. Beside markers only, as in
- * `tuple<unknown, missing>`, the arm is kept, since `missing` alone would
- * claim that every cell is absent.
+ * For tuple literals, `besideMarkersOnly` keeps `unknown` only alongside
+ * `missing` or `nothing`. This preserves the numeric reading of a point
+ * such as `(1, x)`, where an out-of-range read gives NaN.
  */
 export function joinUnresolvedArm(
   types: ReadonlyArray<Readonly<Type>>,
