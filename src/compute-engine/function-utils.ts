@@ -10365,7 +10365,7 @@ function writtenScope(node: Expression): Scope | undefined {
  * The definition that `name`, written in the formula of the calculus node
  * `node`, denotes in the scope where the node was written, as a symbol bound
  * to it; `undefined` when it is not a parameter, a local or the variable of a
- * binder. A pending formula and a formula that is one name are kept as
+ * binder. A formula that is not canonical and one that is a name alone are kept as
  * written, so their symbols carry no binding.
  */
 function formulaNameSymbol(

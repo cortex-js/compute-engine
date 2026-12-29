@@ -1285,8 +1285,8 @@ export function bindsStatementTargets(expr: Expression): boolean {
 
 /**
  * The operators whose implicit form (`Limit(f, a)`, `NLimit(f, a)`,
- * `ND(f, a)`, `NIntegrate(f, a, b)`) chooses its variable from the symbols
- * of its formula (`canonicalImplicitLimitFunction()`, `library/calculus.ts`).
+ * `ND(f, a)`, `NIntegrate(f, a, b)`) names no variable: the variable is the
+ * name written in its formula (`implicitVariableCandidates()`).
  */
 const IMPLICIT_LIMIT_OPERATORS: ReadonlySet<string> = new Set([
   'Limit',
@@ -1747,8 +1747,7 @@ export function indefiniteIntegralVariables(
  *
  * A non-canonical integrand that is neither a literal nor a symbol
  * (`Integrate(y·z, Limits(Nothing, Nothing, Nothing))` in the raw form)
- * gives no variable here: `subs()` writes the variable of its canonical
- * form in each limit first (`writeImplicitVariables()`).
+ * gives no variable here.
  *
  * There is no variable either, so that no name is read wrongly, when a
  * clause has a spelling that `implicitIntegralNames()` does not read (a flat

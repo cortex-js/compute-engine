@@ -1538,8 +1538,7 @@ function isUntypedFree(
   if (def === undefined) {
     const occurrence = occurrenceOf(expr, name);
     // A symbol bound to a definition that the current scope does not hold
-    // stands for a declared symbol of the program (`apartFromVariables()`,
-    // `library/calculus-formulas.ts`).
+    // stands for a declared symbol of the program.
     if (occurrence?.valueDefinition?.inferredType === false) return false;
     const type = occurrence?.type;
     if (type === undefined || type.isUnknown) return true;

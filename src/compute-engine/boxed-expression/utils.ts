@@ -693,7 +693,7 @@ export function callsImpureHostOperator(
  * constant (`D(v(1)^2, x1)` with `v(k) := Symbol("x", k)` would be `0`). The
  * call that is written in the formula and reads only values of the caller is
  * computed before the operator binds its variables
- * (`requestComputedNames()`), and is no longer in the formula here.
+ * (`withComputedNames()`), and is no longer in the formula here.
  *
  * The value of a constant that a host value provider computes is not read:
  * after a precision change, the read would run the provider. The rules of a

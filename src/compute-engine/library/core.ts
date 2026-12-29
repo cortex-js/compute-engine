@@ -15263,7 +15263,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // a name that the program computes. The value of that symbol can be of
       // any type, so `Symbol(nm) + 1` is valid, as `x + 1` is. In the formula
       // of `D`, `Integrate` or `Solve`, such a call is a request that runs
-      // in the caller (`requestComputedNames()`), so the formula reads the
+      // in the caller (`withComputedNames()`), so the formula reads the
       // symbol as its variable, not as a constant or as its value.
       type: (args, context) => {
         if (args.length === 0)
@@ -15297,7 +15297,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // where the call is written. The value is the value of the symbol
         // that the name makes, as for the name written out: with `x = 5`
         // and `nm = "x"`, `Symbol(nm) + 1` is 6. A formula operator reads
-        // the call by its name (`symbolOfNameCall()`, `formulaParts()`).
+        // the call by its name (`symbolOfNameCall()`).
         // The symbol is made in the current context, so the name is
         // resolved as if dynamically scoped:
         // let x = 5;

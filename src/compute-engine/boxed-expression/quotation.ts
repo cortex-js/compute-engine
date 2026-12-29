@@ -201,8 +201,7 @@ function childPositions(
  * `Apply(Function(j*t, j), 3)`, and `3 |> (j => j*t)` is
  * `Pipe(3, Function(j*t, j))`. A formula of the caller is read in the body of
  * such a literal as in the rest of the formula, except that the parameters of
- * the literal are not its names. `isFormulaLiteral()` finds the other literals
- * that are a part of the formula.
+ * the literal are not its names.
  */
 function appliedLiteral(node: Expression): Call | undefined {
   if (!isFunction(node) || node.isCanonical) return undefined;
