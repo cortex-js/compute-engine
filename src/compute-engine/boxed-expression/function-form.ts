@@ -244,12 +244,13 @@ function withParameterNames(
 /** The function `f` with the parameters `names`, and the values of its other names. */
 function functionWithParameters(
   f: Expression,
-  names: ReadonlyArray<string>
+  names: ReadonlyArray<string>,
+  withValues: WithValues
 ): Expression {
   if (!isFunction(f, 'Function') || f.nops !== 2) return f;
   const v = variableFor(names[0], f);
   const ce = f.engine;
-  const value = ce.function('Apply', [f, ce.symbol(v)]).evaluate();
+  const value = withValues(ce.function('Apply', [f, ce.symbol(v)]).evaluate());
   if (!value.isValid || value.isNaN) return f;
   const body = withParameterNames(value, [v], names);
   return ce.function('Function', [
@@ -257,6 +258,9 @@ function functionWithParameters(
     ce.symbol(body.names[0], { canonical: false }),
   ]);
 }
+
+/** A value with the values of the names that it still reads (`held-values.ts`). */
+type WithValues = (value: Expression) => Expression;
 
 type Plan = {
   /** The operator on the formula `f(v)`, at a variable `v` that nothing reads. */
@@ -271,6 +275,7 @@ function plan(
   bounds: ReadonlyArray<Expression>,
   ce: ComputeEngine,
   numericApproximation: boolean | undefined,
+  withValues: WithValues,
   limitOfSamples: FunctionFormOptions['limitOfSamples']
 ): Plan | Expression | undefined {
   const names = parameterNames(f);
@@ -296,7 +301,7 @@ function plan(
   if (head === 'D')
     return {
       call: ce._fn('Derivative', [f, ce.One]),
-      result: (x) => functionWithParameters(x, names),
+      result: (x) => functionWithParameters(x, names, withValues),
     };
 
   const spellings: string[] = [];
@@ -333,7 +338,7 @@ function plan(
         return limitOfSamples?.(f, bounds) ?? (x.isNaN ? x : undefined);
       },
     };
-  const formula = call.evaluate();
+  const formula = withValues(call.evaluate());
   // A handler that computes only numbers gives no formula in a variable.
   if (formula.isNaN || formula.has('NaN')) return undefined;
   if (head === 'Solve' || head === 'NSolve')
@@ -402,6 +407,7 @@ type FunctionFormOptions = {
 export function withFunctionForms<T extends Evaluation>(
   head: string,
   handlers: T,
+  withValues: WithValues,
   { isHeld, limitOfSamples }: FunctionFormOptions = {}
 ): T {
   const isPlan = (x: Plan | Expression): x is Plan => 'call' in x;
@@ -436,7 +442,15 @@ export function withFunctionForms<T extends Evaluation>(
       const { engine, numericApproximation } = options;
       const p = isHeld?.(f)
         ? undefined
-        : plan(head, f, bounds, engine, numericApproximation, limitOfSamples);
+        : plan(
+            head,
+            f,
+            bounds,
+            engine,
+            numericApproximation,
+            withValues,
+            limitOfSamples
+          );
       if (p !== undefined && !isPlan(p)) return p;
       const value = p
         ? p.result(p.call.evaluate({ numericApproximation }))
@@ -467,7 +481,15 @@ export function withFunctionForms<T extends Evaluation>(
         const p = context(() =>
           isHeld?.(f)
             ? undefined
-            : plan(head, f, bounds, ce, numericApproximation, limitOfSamples)
+            : plan(
+                head,
+                f,
+                bounds,
+                ce,
+                numericApproximation,
+                withValues,
+                limitOfSamples
+              )
         );
         if (p !== undefined && !isPlan(p)) return p;
         const result = p && (await valueOf(p.call, numericApproximation));
