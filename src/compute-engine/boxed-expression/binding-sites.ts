@@ -15,7 +15,6 @@ import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import {
   implicitVariableCandidates,
-  implicitVariableCandidatesAsWritten,
   isImplicitVariableCandidate,
 } from './implicit-variable-rule.js';
 import {
@@ -1325,10 +1324,7 @@ export function implicitFormulaVariables(
     return implicitIntegralVariables(expr, candidatesOf);
   const name = implicitLimitVariable(
     expr,
-    candidatesOf ??
-      (expr.operator === 'Limit'
-        ? implicitVariableCandidatesAsWritten
-        : implicitVariableCandidates)
+    candidatesOf ?? implicitVariableCandidates
   );
   return name === undefined ? undefined : new Set([name]);
 }
@@ -1366,10 +1362,7 @@ function implicitFormulaChoice(expr: Expression):
     }
   | undefined {
   if (isFunction(expr, 'Integrate')) {
-    const implicit = implicitIntegralNames(
-      expr,
-      implicitVariableCandidatesAsWritten
-    );
+    const implicit = implicitIntegralNames(expr, implicitVariableCandidates);
     if (
       implicit?.fromFormula !== true ||
       implicit.names.length < implicit.limits.length
@@ -1380,12 +1373,7 @@ function implicitFormulaChoice(expr: Expression):
     const limits = implicit.limits.filter((l) => l !== undefined);
     return { names: implicit.names.slice(0, limits.length), limits };
   }
-  const name = implicitLimitVariable(
-    expr,
-    expr.operator === 'Limit'
-      ? implicitVariableCandidatesAsWritten
-      : implicitVariableCandidates
-  );
+  const name = implicitLimitVariable(expr, implicitVariableCandidates);
   return name === undefined ? undefined : { names: [name] };
 }
 
@@ -1581,14 +1569,12 @@ function isConstantSymbol(x: Expression & { symbol: string }): boolean {
  * A non-canonical `Integrate` whose integrand is neither a function literal
  * nor a symbol, and whose limits name no variable, binds the variables that
  * its canonical form would choose: the candidates of the integrand in sorted
- * order (`implicitVariableCandidatesAsWritten()`). So `subs()` replaces the same
+ * order (`implicitVariableCandidates()`). So `subs()` replaces the same
  * symbols in the two forms.
  */
 function implicitIntegralVariables(
   expr: Expression,
-  candidatesOf: (
-    integrand: Expression
-  ) => string[] = implicitVariableCandidatesAsWritten
+  candidatesOf: (integrand: Expression) => string[] = implicitVariableCandidates
 ): ReadonlySet<string> | undefined {
   const implicit = implicitIntegralNames(expr, candidatesOf);
   if (implicit === undefined) return undefined;

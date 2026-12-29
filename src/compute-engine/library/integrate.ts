@@ -44,7 +44,7 @@ import {
 import { hasDefinedEffect } from '../boxed-expression/effects-of.js';
 import { indefiniteIntegralVariables } from '../boxed-expression/binding-sites.js';
 import { continuousDistributionClosedForms } from './distributions.js';
-import { implicitVariableCandidatesAsWritten } from '../boxed-expression/implicit-variable-rule.js';
+import { implicitVariableCandidates } from '../boxed-expression/implicit-variable-rule.js';
 import {
   conditionalValue,
   restrictionParts,
@@ -4852,7 +4852,7 @@ export function implicitLiteralParameters(
     (l) => isFunction(l, 'Limits') && sym(l.op1) === 'Nothing'
   ).length;
   if (count === 0) return undefined;
-  const chosen = implicitVariableCandidatesAsWritten(fn.op1).slice(0, count);
+  const chosen = implicitVariableCandidates(fn.op1).slice(0, count);
   if (
     chosen.length === params.length &&
     chosen.every((v, i) => v === params[i])

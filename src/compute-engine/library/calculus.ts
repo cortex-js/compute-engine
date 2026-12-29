@@ -99,7 +99,7 @@ import {
 } from './operand-roles.js';
 import { continuousDistributionClosedForms } from './distributions.js';
 import {
-  implicitVariableCandidatesAsWritten,
+  implicitVariableCandidates,
   isFunctionSymbolName,
   isOpaqueConstant,
 } from '../boxed-expression/implicit-variable-rule.js';
@@ -3943,7 +3943,7 @@ volumes
         } else if (paramDefault) {
           names = paramDefault;
         } else {
-          names = implicitVariableCandidatesAsWritten(...fs);
+          names = implicitVariableCandidates(...fs);
         }
         if (names.length === 0) return undefined;
 
