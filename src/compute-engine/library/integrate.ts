@@ -2852,21 +2852,8 @@ function nIntegrateMultiple(
     boundFns.push([lower, upper]);
   }
 
-  let fnExpr =
+  const fnExpr =
     f.operator === 'Function' ? f : ce.expr(['Function', f, ...vars]);
-
-  // The values of the variables of the program that have the name of an
-  // integration variable are hidden here. A name of the integrand whose value
-  // reads one of them (`c` with `c := x + 1` and `x := 1`) gets its number, so
-  // that the samples have a value.
-  if (isFunction(fnExpr, 'Function')) {
-    const written = withAssignedValues(ce, fnExpr.op1, vars, true);
-    if (written !== fnExpr.op1) {
-      if (transitiveUnknowns(written, new Set(vars)).length > 0)
-        return undefined;
-      fnExpr = ce.function('Function', [written, ...fnExpr.ops.slice(1)]);
-    }
-  }
 
   // Map each integration variable to its parameter slot: a user-supplied
   // `Function` may list its parameters in a different order than the limits.
