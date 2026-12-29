@@ -3789,6 +3789,93 @@ function solveByZeroProduct(
 }
 
 /**
+ * The polynomial bases of a product `expr` in the unknown `x`, for
+ * `solveByFactors()`: the factors of `Multiply`, the base of a `Power` with a
+ * positive integer exponent and the operand of a `Negate` or of a `Divide` by
+ * an `x`-free denominator are peeled, and each other sub-expression with `x`
+ * is a base. A factor free of `x` has no root; it is dropped only when it has
+ * no unknown (`a·p(x)` is zero for each `x` when `a = 0`). Returns `false` when
+ * such a factor has an unknown.
+ */
+function factorBases(
+  expr: Expression,
+  x: string,
+  bases: Expression[]
+): boolean {
+  if (!expr.has(x)) return expr.unknowns.length === 0;
+  if (isFunction(expr, 'Multiply'))
+    return expr.ops!.every((f) => factorBases(f, x, bases));
+  if (isFunction(expr, 'Negate')) return factorBases(expr.op1, x, bases);
+  if (isFunction(expr, 'Divide') && !expr.op2.has(x))
+    return expr.op2.unknowns.length === 0 && factorBases(expr.op1, x, bases);
+  if (
+    isFunction(expr, 'Power') &&
+    !expr.op2.has(x) &&
+    expr.op2.isInteger === true &&
+    expr.op2.isPositive === true
+  )
+    return factorBases(expr.op1, x, bases);
+  bases.push(expr);
+  return true;
+}
+
+/**
+ * The roots of a product `expr` in `x`, solved factor by factor, for a
+ * factored polynomial that the polynomial route gave up (`stats.partial`): the
+ * degree is too high for the numeric root finder, or a factor is not a
+ * polynomial with a closed form. Each base of `factorBases()` is solved alone,
+ * with the root templates and the polynomial route. The union of the roots of
+ * the bases is the answer, when no base is partial or undecided and each base
+ * that gives no root is shown to have none (`factorHasNoRoot()`). Each root is
+ * valid for its own base, and a root of a base is a root of the product, thus
+ * the union is not checked against the product. Returns `null` when a base is
+ * not solved completely, or when the product is a single base.
+ */
+function solveByFactors(
+  expr: Expression,
+  x: string,
+  depth: number
+): {
+  roots: Expression[];
+  bases: Expression[];
+  stats: Required<RootStats>;
+} | null {
+  if (depth >= 3) return null; // recursion backstop
+  const bases: Expression[] = [];
+  if (!factorBases(expr, x, bases) || bases.length === 0) return null;
+  if (bases.length === 1 && bases[0] === expr) return null;
+
+  const stats = childStats();
+  const roots: Expression[] = [];
+  for (const base of bases) {
+    const factorStats = childStats();
+    const factorRoots = stepUnivariateRoots(
+      base,
+      x,
+      depth + 1,
+      undefined,
+      factorStats
+    );
+    if (factorStats.partial || factorStats.undecided) return null;
+    if (factorRoots.length === 0 && !factorHasNoRoot(base, x, factorStats))
+      return null;
+    if (factorStats.userRule) stats.userRule = true;
+    if (factorStats.complexRootRemoved) stats.complexRootRemoved = true;
+    for (const root of factorRoots)
+      if (
+        !roots.some(
+          (other) =>
+            other.isSame(root) ||
+            ((other.isExact === false || root.isExact === false) &&
+              other.is(root))
+        )
+      )
+        roots.push(root);
+  }
+  return { roots, bases, stats };
+}
+
+/**
  * True when `expr` has a `Sin` or a `Cos` of `n·x`, for an integer `n` with
  * `|n| ≥ 2`.
  */
@@ -6148,13 +6235,37 @@ function univariateRoots(
       const polyStats = stats ?? childStats();
       const partialBefore = polyStats.partial === true;
       const provenance = { closedForm: false };
+      // Its steps are kept apart: the factor route below replaces them.
+      const polyTrace: RuleSteps | undefined = trace ? [] : undefined;
       result = solvePolynomialByCoefficients(
         polyExpr,
         x,
-        trace,
+        polyTrace,
         polyStats,
         provenance
       );
+      // A factored product that the route gave up: its factors are solved
+      // alone. On success, the union of their roots is the answer.
+      const factored =
+        !partialBefore &&
+        polyStats.partial === true &&
+        polyExpr === originalExpr
+          ? solveByFactors(originalExpr, x, depth)
+          : null;
+      if (factored) {
+        polyStats.partial = false;
+        adoptChildStats(stats, factored.stats);
+        traceStep(
+          trace,
+          'solve.factor-zero-product',
+          ce.function(
+            'List',
+            factored.bases.map((b) => asEquation(b, x))
+          )
+        );
+        return filterRootsByType(ce, x, factored.roots, trace, stats, inexact);
+      }
+      trace?.push(...polyTrace!);
       polynomialDeclined =
         result.length === 0 && !partialBefore && polyStats.partial === true;
       // Roots of the original equation itself, all given by closed-form
