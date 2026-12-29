@@ -249,9 +249,11 @@ function withNameOfFunction<
   const { evaluate, evaluateAsync } = handlers;
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
-  const withFunction = (ops: Operands): Operands | Expression => {
+  const withFunction = (
+    ops: Operands,
+    value: Expression | undefined
+  ): Operands | Expression => {
     const [f, ...rest] = ops;
-    const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
     if (value === undefined) return ops;
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
@@ -291,7 +293,11 @@ function withNameOfFunction<
       const { numericApproximation } = options;
       if (isSlot(ops[0]))
         return withValueOfSlot(ops)?.evaluate({ numericApproximation });
-      const args = withFunction(ops);
+      const f = ops[0];
+      const args = withFunction(
+        ops,
+        isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f)
+      );
       if (isError(args)) return args;
       return (
         withLimits(ops, args)?.evaluate({ numericApproximation }) ??
@@ -306,7 +312,13 @@ function withNameOfFunction<
           return inContext(() => withValueOfSlot(ops))?.evaluateAsync(
             awaitedOperandOptions(options)
           );
-        const args = inContext(() => withFunction(ops));
+        const f = ops[0];
+        const value = isFunction(f, 'AsFunction')
+          ? await f.evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            )
+          : inContext(() => valueOfName(f));
+        const args = inContext(() => withFunction(ops, value));
         return isError(args) ? args : evaluateAsync(args, options);
       },
     }),

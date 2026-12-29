@@ -266,24 +266,6 @@ function withParameterNames(
   };
 }
 
-/** The function `f` with the parameters `names`, and the values of its other names. */
-function functionWithParameters(
-  f: Expression,
-  names: ReadonlyArray<string>,
-  withValues: WithValues
-): Expression {
-  if (!isFunction(f, 'Function') || f.nops !== 2) return f;
-  const v = variableFor(names[0], f);
-  const ce = f.engine;
-  const value = withValues(ce.function('Apply', [f, ce.symbol(v)]).evaluate());
-  if (!value.isValid || value.isNaN) return f;
-  const body = withParameterNames(value, [v], names);
-  return ce.function('Function', [
-    body.value,
-    ce.symbol(body.names[0], { canonical: false }),
-  ]);
-}
-
 /** A value with the values of the names that it still reads (`held-values.ts`). */
 type WithValues = (value: Expression) => Expression;
 
@@ -323,11 +305,6 @@ function plan(
   }
   if (names === undefined || names.length === 0) return undefined;
   if (names.length > 1) return variableNotNamed(head, ce, names);
-  if (head === 'D')
-    return {
-      call: ce._fn('Derivative', [f, ce.One]),
-      result: (x) => functionWithParameters(x, names, withValues),
-    };
 
   const spellings: string[] = [];
   const variables: Expression[] = [];
@@ -379,14 +356,14 @@ function plan(
   return {
     call: ce.function(
       head,
-      head === 'Series'
+      head === 'D' || head === 'Series'
         ? [formula, v]
         : [formula, ce.function('Limits', [v, ...bounds])]
     ),
     result: (x) => {
       if (x.has(head)) return undefined;
       if (bounds.length > 0) return x.evaluate();
-      // The antiderivative or the expansion is a function of the written parameter.
+      // The derivative, the antiderivative or the expansion is a function of the written parameter.
       const body = withParameterNames(x, spellings, names);
       return ce.function('Function', [
         body.value,
