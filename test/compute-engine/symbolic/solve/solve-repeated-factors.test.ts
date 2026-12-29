@@ -318,7 +318,7 @@ describe('SOLVE A FACTORED POLYNOMIAL WITH REPEATED FACTORS', () => {
     expect(ce.parse('a(x-1)^2(x-2)=0').solve('x')).toBeNull();
   });
 
-  test('a(x-1) = 0 with a := 0 is unchanged', () => {
-    expect(solveWith('a(x-1)=0', 0)).toEqual([]);
+  test('a(x-1) = 0 with a := 0 is true for every x', () => {
+    expect(solveWith('a(x-1)=0', 0)).toBeNull();
   });
 });
