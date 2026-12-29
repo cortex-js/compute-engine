@@ -310,6 +310,10 @@
 
 ### Resolved Issues
 
+- **`nIntegrate(f, a, b)` of a function with a long loop is fast.** The check for a
+  pole computed a formula with one more term at each step of the loop. With 400
+  steps, it took about 10 seconds.
+
 - **CE-5447: the numeric value of a double integral that overflows no longer runs
   for minutes.** `N()` of the integral of `e^(x - y)` over `0 < y < x` gives `+oo`
   in about a second. Where the integrand is too large for a float on a part of a

@@ -7,6 +7,7 @@ import { isFunction, isString, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { copyContextStack } from './evaluation-epoch.js';
+import { withSmallOpenValues } from './open-values.js';
 
 /**
  * The function forms: `D(f)`, `Integrate(f)`, `Integrate(f, a, b)`, `Solve(f)`
@@ -389,7 +390,13 @@ function plan(
         return limitOfSamples?.(f, bounds) ?? (x.isNaN ? x : undefined);
       }),
     };
-  const formula = withValues(call.evaluate());
+  // An integral that needs only a number samples a function whose value is too large.
+  const value =
+    head === 'Integrate' && numericApproximation && call.isPure
+      ? withSmallOpenValues(spellings, () => call.evaluate())
+      : call.evaluate();
+  if (value === undefined) return undefined;
+  const formula = withValues(value);
   // A handler that computes only numbers gives no formula in a variable.
   if (formula.isNaN || formula.has('NaN')) return undefined;
   if (head === 'Solve' || head === 'NSolve')

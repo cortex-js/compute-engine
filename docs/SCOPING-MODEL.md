@@ -287,6 +287,11 @@ write the function or name the variable. The operator does not choose one of the
 | `nIntegrate(k*x, 0, 1)`, with `k = 2`    | error: two parameters, `k` and `x`  |
 | `nIntegrate(x => k*x, 0, 1)`             | `1.0`                               |
 
+An operator that needs only a number (`N(integrate(e, (x, 0, 1)))`, `nIntegrate`) stops
+the evaluation of its formula when the values in `x` that a loop builds become too large,
+and calls the function at each sample (`withSmallOpenValues()`,
+`boxed-expression/open-values.ts`).
+
 **A stored formula** is a value, not a function. With `G = sin(x)`, `x => G` does not use
 its parameter, and `map(G, [1, 2])` and `nIntegrate(G, 0, 1)` are type errors, because no
 variable is named. Name it, as in `nIntegrate(G, (x, 0, 1))`, or store a function,

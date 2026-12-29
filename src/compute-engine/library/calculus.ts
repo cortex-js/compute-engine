@@ -220,6 +220,7 @@ import {
 } from './utils.js';
 import { isLibraryConstantName } from '../symbolic/solver-utils.js';
 import { accurateLimit } from './accurate-limit.js';
+import { withSmallOpenValues } from '../boxed-expression/open-values.js';
 import { limitWithJumps } from './jump-limit.js';
 import {
   listElements,
@@ -571,13 +572,13 @@ function nIntegratePoleVerdict(
       ce
     );
     if (verdict !== undefined) return verdict;
-    let evaluated: Expression;
+    let evaluated: Expression | undefined;
     try {
-      evaluated = call.evaluate();
+      evaluated = withSmallOpenValues([variable], () => call.evaluate());
     } catch {
       return undefined;
     }
-    if (evaluated.isSame(call)) return undefined;
+    if (!evaluated || evaluated.isSame(call)) return undefined;
     return check(
       withAssignedValues(ce, evaluated, [variable]),
       variable,

@@ -842,3 +842,37 @@ describe('A function or a formula that a function receives', () => {
     expect(evaluated('D(D(x^3))')).toBe('(x) => 6x');
   });
 });
+
+describe('A numerical value of a function with a long loop', () => {
+  // With no value for `x`, the loop gives a sum of 800 terms, one more at each step.
+  // An operator that needs only a number calls the function at each sample instead.
+  const S =
+    'function S(x) { let s = 0; for k in 1..800 { s = s + sin(k*x)/k^2 }; s }\n';
+  let expected = 0;
+  for (let k = 1; k <= 800; k++) expected += (1 - Math.cos(k)) / k ** 3;
+
+  it.each([
+    'N(integrate(S, 0, 1))',
+    'N(integrate(S(x), (x, 0, 1)))',
+    'nIntegrate(S, 0, 1)',
+    'nIntegrate(S(x), (x, 0, 1))',
+  ])('%s', (call) => {
+    const start = Date.now();
+    const { value } = executeEpsil(new ComputeEngine(), S + call);
+    // The sum takes more than 20 s, and the samples less than 1 s.
+    expect(Date.now() - start).toBeLessThan(10_000);
+    expect(value.re).toBeCloseTo(expected, 8);
+  });
+
+  it('a short loop still gives a formula', () => {
+    const f = 'function f(x) { let s = 0; for k in 1..3 { s = s + k*x }; s }\n';
+    expect(valueOf(`${f}integrate(f, 0, 1)`)).toBe('3');
+    expect(valueOf(`${f}integrate(f(x), (x, 0, 1))`)).toBe('3');
+  });
+
+  it('a function with an effect runs as often as with no limit on the size', () => {
+    const f =
+      'let n = 0\nfunction f(x) scope { n = n + 1; let s = 0; for k in 1..200 { s = s + sin(k*x) }; s }\n';
+    expect(valueOf(`${f}N(integrate(f(x), (x, 0, 1)))\nn`)).toBe('1');
+  });
+});
