@@ -4,8 +4,8 @@
  * `Derivative(Sin, 1)`. The evaluate handler and the LaTeX serializer read
  * the operands of such an operand as the body and the variable of a
  * literal: `Limit(InverseFunction(Sin), 0)` was the function name `Sin`.
- * Now the symbolic route takes only a literal, and the numeric route samples
- * the function: its samples are numeric values, also at an integer argument.
+ * A function of any form is applied to a variable, and the limit is that of its
+ * value.
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
 
@@ -20,9 +20,13 @@ function numeric(json: unknown): number {
 }
 
 describe('CE-1951: limit of an operand that denotes a function', () => {
-  test('the witness: the exact limit stays unevaluated', () => {
-    for (const f of [arcsin, sinCos, cosine])
-      expect(ce.box(['Limit', f, 0]).evaluate().operator).toBe('Limit');
+  test('the exact limit is that of the value of the function', () => {
+    for (const [f, expected] of [
+      [arcsin, '0'],
+      [sinCos, 'sin(1)'],
+      [cosine, '1'],
+    ])
+      expect(ce.box(['Limit', f, 0]).evaluate().toString()).toBe(expected);
   });
 
   test('the numeric value is the limit of the function', () => {
@@ -67,11 +71,15 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
       const e = ce.box(json as any);
       expect(ce.parse(e.latex).isSame(e)).toBe(true);
     }
+  });
+
+  test('a stored formula is not a function', () => {
     const scoped = new ComputeEngine();
     scoped.assign('G', scoped.parse('\\sin(x)'));
-    const latex = scoped.box(['Limit', 'G', 2]).latex;
-    expect(latex).toBe('\\operatorname{Limit}(G, 2)');
-    expect(scoped.parse(latex).N().re).toBeCloseTo(Math.sin(2), 10);
+    const byName = scoped.box(['Limit', 'G', 2]);
+    expect(byName.latex).toBe('\\operatorname{Limit}(G, 2)');
+    expect(byName.evaluate().operator).toBe('Error');
+    expect(scoped.box(['Limit', 'G', 'x', 2]).N().re).toBeCloseTo(Math.sin(2), 10);
     expect(scoped.box(['Limit', ['Evaluate', 'G'], 2]).N().re).toBeCloseTo(Math.sin(2), 10);
   });
 });

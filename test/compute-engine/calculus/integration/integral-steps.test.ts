@@ -216,15 +216,3 @@ describe('the integral that is written back is a function of its own variable', 
     }
   });
 });
-
-test('a parameter that no limit names stays a parameter of the integral', () => {
-  const ce = new ComputeEngine();
-  ce.assign('q', 5);
-  const expr = ce.expr([
-    'Integrate',
-    ['Function', ['Power', ['Add', 'x', 'q'], 'x'], 'x', 'q'],
-    ['Limits', 'x', 0, 1],
-  ]);
-  expect(expr.N().operator).toBe('Integrate');
-  expect(expr.evaluate().N().operator).toBe('Integrate');
-});

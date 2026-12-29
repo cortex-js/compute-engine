@@ -182,8 +182,8 @@ describe('THE RESULT OF A FUNCTION FORM', () => {
     );
   });
 
-  test('several candidates for an omitted variable: no value', () => {
-    expect(run('integrate(a*b)')).toBe('int(a * b)');
+  test('two names and no variable: an error', () => {
+    expect(run('integrate(a*b)')).toContain('callback-arity');
     expect(run('integrate((a, b) => a*b)')).toMatch(
       /integrate\(f\(a, b\), a\)/
     );
@@ -221,21 +221,26 @@ describe('A SHORTHAND FUNCTION', () => {
 
 describe('THE NUMERIC OPERATORS', () => {
   test.each([
-    ['nIntegrate(t => p*t, 0, 1)', '1.5', 'NaN'],
-    ['nLimit(t => p*t, 2)', '6', 'NaN'],
-    ['nIntegrate(t => D(p*x, x), 0, 1)', '3', 'NaN'],
+    ['nIntegrate(t => p*t, 0, 1)', '1.5', /^NIntegrate\(/],
+    ['nLimit(t => p*t, 2)', '6', /^NLimit\(/],
+    ['nIntegrate(t => D(p*x, x), 0, 1)', '3', /^NIntegrate\(/],
   ])('%s', (body, atThree, atT) => {
     const g = `function g(p) { ${body} }\n`;
     expect(run(`${g}g(3)`)).toBe(atThree);
     // The `t` of the caller has no value: it is not the parameter.
-    expect(run(`${g}g(t)`)).toBe(atT);
-    expect(run(`function g(p) { [${body} for k in 1..1] }\ng(t)[1]`)).toBe(atT);
+    expect(run(`${g}g(t)`)).toMatch(atT);
+    expect(run(`function g(p) { [${body} for k in 1..1] }\ng(t)[1]`)).toMatch(
+      atT
+    );
     // With a value, it is read before the call.
     expect(run(`let t = 3\n${g}g(t)`)).toBe(atThree);
   });
 
-  test('control: a formula is read in the variable of the operator', () => {
-    expect(run('function g(p) { nIntegrate(p, 0, 1) }\ng(t)')).toBe('0.5');
+  test('control: a formula needs the name of its variable', () => {
+    const g = (body: string) => run(`function g(p) { ${body} }\ng(t)`);
+    expect(g('nIntegrate(p, (t, 0, 1))')).toBe('0.5');
+    // `t` alone is the name of a function that has no value.
+    expect(g('nIntegrate(p, 0, 1)')).toBe(run('nIntegrate(t, 0, 1)'));
   });
 });
 

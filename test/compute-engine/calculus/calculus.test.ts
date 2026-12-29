@@ -194,64 +194,51 @@ describe('DOUBLY-INFINITE SUMS', () => {
     expect(overZ(['Power', 2, 'n']).operator).toBe('Sum'));
 });
 
-// Binder value-shield convention (ARCHITECTURE.md, "Bound variables, free
-// symbols, and assigned values"): a variable bound by `D`/`Integrate`/`Limit`
-// is a pure symbol — a same-named GLOBAL assignment (`x := 5`) must not leak
-// into the operation OR its result. Any OTHER symbol is free and resolves
-// normally. Each case uses a fresh engine (`assign` mutates the engine).
-describe('binder value-shield: D / Integrate / Limit keep the bound variable symbolic', () => {
-  test('D result stays symbolic in the differentiation variable (box + parse)', () => {
+// The formula of `D`, `Integrate` and `Limit` is evaluated with no value for the
+// variable. The other names have their value. The result of `D` and of an indefinite
+// `Integrate` is a formula in the variable, taken at its value
+// (`docs/SCOPING-MODEL.md`, "Operators that expect a function"). Each case uses a
+// fresh engine (`assign` mutates the engine).
+describe('D / Integrate / Limit with a variable that has a value', () => {
+  test('D is taken at the value of the variable (box + parse)', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    // Was `10` (differentiated to `2x`, then evaluated at `x := 5`).
     expect(
       ce
         .box(['D', ['Power', 'x', 2], 'x'])
         .evaluate()
         .toString()
-    ).toBe('2x');
-    expect(ce.parse('\\frac{d}{dx}x^2').evaluate().toString()).toBe('2x');
+    ).toBe('10');
+    expect(ce.parse('\\frac{d}{dx}x^2').evaluate().toString()).toBe('10');
     // The global value is intact after the operation.
     expect(ce.box('x').evaluate().toString()).toBe('5');
   });
 
-  test('D preserves written coefficients', () => {
+  test('a coefficient of D has its value', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 3);
-    ce.assign('x', 5);
-    // Was `30`; the free coefficient `a` resolves, the bound `x` stays symbolic.
     expect(
       ce
         .box(['D', ['Multiply', 'a', ['Power', 'x', 2]], 'x'])
         .evaluate()
         .toString()
-    ).toBe('2a * x');
+    ).toBe('6x');
   });
 
-  test('Integrate: indefinite result stays symbolic in the integration variable', () => {
-    const clean = new ComputeEngine();
-    const expected = clean
-      .box(['Integrate', ['Power', 'x', 2], 'x'])
-      .evaluate()
-      .toString();
+  test('an indefinite Integrate is taken at the value of the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    // Was `125/3` (antiderivative `x³/3` evaluated at `x := 5`).
+    // `x³/3`.
     expect(
       ce
         .box(['Integrate', ['Power', 'x', 2], 'x'])
         .evaluate()
         .toString()
-    ).toBe(expected);
+    ).toBe('125/3');
     expect(ce.box('x').evaluate().toString()).toBe('5');
   });
 
-  test('Integrate: a nested transformer head does not fold the bound variable', () => {
-    const clean = new ComputeEngine();
-    const expected = clean
-      .box(['Integrate', ['Power', 'x', 2], 'x'])
-      .evaluate()
-      .toString();
+  test('Integrate: a nested transformer head does not read the value of the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     // Was `25x` (`Simplify(x²)` folded to `25` before integrating).
@@ -260,7 +247,7 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
         .box(['Integrate', ['Simplify', ['Power', 'x', 2]], 'x'])
         .evaluate()
         .toString()
-    ).toBe(expected);
+    ).toBe('125/3');
   });
 
   test('Integrate: definite value is independent of the bound variable value', () => {
@@ -275,17 +262,16 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
     ).toBe('1/3');
   });
 
-  test('Integrate preserves written coefficients', () => {
+  test('a coefficient of Integrate has its value', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 3);
-    ce.assign('x', 5);
-    // ∫ a·x dx = (a/2)·x² = (3/2)·x², with the bound `x` symbolic.
+    // ∫ a·x dx = (a/2)·x² = (3/2)·x²
     expect(
       ce
         .box(['Integrate', ['Multiply', 'a', 'x'], 'x'])
         .evaluate()
         .toString()
-    ).toBe('1/2 * a * x^2');
+    ).toBe('3/2 * x^2');
   });
 
   test('Limit stays symbolic through a nested transformer (box + parse)', () => {

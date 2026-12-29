@@ -11,12 +11,8 @@ describe('STEFNOTCH #9', () => {
       [
         "Integrate",
         ["Function", ["Multiply", 3, "x"], "x"],
-        [
-          "Limits",
-          "x",
-          ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]],
-          ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]]
-        ]
+        ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]],
+        ["Error", "expected-closing-delimiter", ["LatexString", "{⬚}"]]
       ]
     `);
   });
@@ -77,7 +73,7 @@ describe('STEFNOTCH #10', () => {
 
   test('7/ \\lim_{n\\to\\infty}3', () => {
     expect(parse('\\lim_{n\\to\\infty}3')).toMatchInlineSnapshot(
-      `["Limit", ["Function", 3, "n"], "PositiveInfinity"]`
+      `["Limit", 3, "n", "PositiveInfinity"]`
     );
   });
 

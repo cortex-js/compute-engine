@@ -2,11 +2,10 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
 
 /**
- * The value of `D`, of `Series` and of an indefinite `Integrate` is an
- * expression in the variable of the caller. When the name of the variable is
- * a constant that boxing replaces by its value (`i`, `e`), no expression of
- * the caller can hold the variable, and the operator stays unevaluated
- * (`docs/SCOPING-MODEL.md`, "Binders").
+ * The value of `D`, of `Series` and of an indefinite `Integrate` is a formula in
+ * the variable, taken at the value that the name has around the operator. The name
+ * of a constant (`i`, `e`) has that constant for its value: `D(i^3, i)` is `3i^2`,
+ * so -3 (`docs/SCOPING-MODEL.md`, "Operators that expect a function").
  */
 
 function evaluated(json: unknown, setup?: (ce: ComputeEngine) => void): string {
@@ -28,20 +27,18 @@ const fn = (body: unknown, ...params: string[]) => [
 
 describe('a variable with the name of a constant (CE-4089)', () => {
   test('the witness of CE-4089, as written', () => {
-    const ce = new ComputeEngine();
-    const e = ce.box([
-      'Integrate',
-      ['Function', ['Multiply', 2, 'i'], 'i'],
-      ['Limits', 'i', 'Nothing', 'Nothing'],
-    ]);
-    expect(e.evaluate().isSame(e)).toBe(true);
-    expect(e.N().isSame(e)).toBe(true);
-    expect(
-      ce
-        .box(['Integrate', ['Multiply', 2, 'i'], 'i'])
-        .evaluate()
-        .isSame(e)
-    ).toBe(true);
+    for (const json of [
+      [
+        'Integrate',
+        ['Function', ['Multiply', 2, 'i'], 'i'],
+        ['Limits', 'i', 'Nothing', 'Nothing'],
+      ],
+      ['Integrate', ['Multiply', 2, 'i'], 'i'],
+    ]) {
+      const e = new ComputeEngine().box(json as any);
+      expect(e.evaluate().json).toBe(-1);
+      expect(e.N().json).toBe(-1);
+    }
   });
 
   test('the witness of CE-4301, as written', () => {
@@ -68,33 +65,47 @@ describe('a variable with the name of a constant (CE-4089)', () => {
   test('the asynchronous evaluation', async () => {
     const ce = new ComputeEngine();
     const e = ce.box(['Integrate', double('i'), 'i']);
-    expect((await e.evaluateAsync()).isSame(e)).toBe(true);
+    expect((await e.evaluateAsync()).json).toBe(-1);
   });
 
   describe.each(['i', 'e'])('the variable %s', (v) => {
-    test.each([
+    // The value, as a formula in `v`.
+    test.each<[string, unknown, unknown]>([
+      ['a constant integrand', ['Integrate', 5, v], ['Multiply', 5, v]],
       [
-        'a limit that names no variable',
-        ['Integrate', fn(double(v), v), ['Limits', 'Nothing', 'Nothing']],
+        'a list integrand',
+        ['Integrate', ['List', double(v), 1], v],
+        ['List', ['Power', v, 2], v],
       ],
-      ['a constant integrand', ['Integrate', 5, v]],
-      ['a list integrand', ['Integrate', ['List', double(v), 1], v]],
-      ['an iterated integral', ['Integrate', ['Multiply', v, 'y'], 'y', v]],
-      ['a derivative', ['D', cube(v), v]],
-      ['a second derivative', ['D', cube(v), v, v]],
-      ['the derivative of an integral', ['D', ['Integrate', double(v), v], v]],
-      ['a series', ['Series', ['Sin', v], v, 0, 3]],
-    ])('%s stays unevaluated', (_, json) => {
+      [
+        'an iterated integral',
+        ['Integrate', ['Multiply', v, 'y'], 'y', v],
+        ['Multiply', ['Rational', 1, 4], ['Power', v, 2], ['Power', 'y', 2]],
+      ],
+      ['a derivative', ['D', cube(v), v], ['Multiply', 3, ['Power', v, 2]]],
+      ['a second derivative', ['D', cube(v), v, v], ['Multiply', 6, v]],
+      [
+        'the derivative of an integral',
+        ['D', ['Integrate', double(v), v], v],
+        ['Multiply', 2, v],
+      ],
+      [
+        'a series',
+        ['Normal', ['Series', ['Sin', v], v, 0, 3]],
+        ['Add', v, ['Multiply', ['Rational', -1, 6], cube(v)]],
+      ],
+    ])('%s is taken at the constant', (_, json, formula) => {
       const ce = new ComputeEngine();
       const e = ce.box(json as any);
-      expect(e.evaluate().isSame(e)).toBe(true);
-      expect(e.N().isSame(e)).toBe(true);
+      const expected = ce.box(formula as any).evaluate();
+      expect(e.evaluate().isSame(expected)).toBe(true);
     });
 
     test('a coefficient with a value', () => {
-      const json = ['Integrate', ['Multiply', 'a', v], v];
-      const setup = (ce: ComputeEngine) => ce.assign('a', 2);
-      expect(evaluated(json, setup)).toBe(`int(a * ${v} d${v})`);
+      const ce = new ComputeEngine();
+      ce.assign('a', 2);
+      const value = ce.box(['Integrate', ['Multiply', 'a', v], v]).evaluate();
+      expect(value.isSame(ce.box(['Power', v, 2]).evaluate())).toBe(true);
     });
 
     test('a value that does not hold the variable is computed', () => {
@@ -132,16 +143,29 @@ describe('a variable with the name of a constant (CE-4089)', () => {
     });
 
     test.each(['Expand', 'Factor', 'Simplify'])(
-      'simplify() of a %s does not read the variable as the constant',
+      'simplify() of a %s gives the same value',
       (head) => {
-        for (const json of [
-          ['D', cube(v), v],
-          ['Integrate', double(v), v],
-          ['Integrate', cube(v), ['Limits', v, 0, 'n']],
+        const ce = new ComputeEngine();
+        for (const [json, formula] of [
+          [
+            ['D', cube(v), v],
+            ['Multiply', 3, ['Power', v, 2]],
+          ],
+          [
+            ['Integrate', double(v), v],
+            ['Power', v, 2],
+          ],
         ]) {
-          const e = new ComputeEngine().box([head, json] as any);
-          expect(e.simplify().json).toEqual(e.json);
+          const value = ce.box([head, json] as any).simplify();
+          const expected = ce.box(formula as any).evaluate();
+          expect(value.evaluate().isSame(expected)).toBe(true);
         }
+        // The variable of a definite integral is not the constant.
+        const e = ce.box([
+          head,
+          ['Integrate', cube(v), ['Limits', v, 0, 'n']],
+        ] as any);
+        expect(e.simplify().has('n')).toBe(true);
       }
     );
 

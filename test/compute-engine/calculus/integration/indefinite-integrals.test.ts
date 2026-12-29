@@ -1677,7 +1677,7 @@ describe('INTEGRATE: an antiderivative called with two lists pairs the elements 
     expect(call(body, [X, ['List', -1, 1]])).toBe('[0,2]');
   });
 
-  test('a global coefficient is literal in the integral, and read at a point', () => {
+  test('a global coefficient has its value in the integral', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 5);
     const ax = ['Multiply', 'a', 'x'];
@@ -1686,16 +1686,16 @@ describe('INTEGRATE: an antiderivative called with two lists pairs the elements 
         .box(expr as never)
         .evaluate()
         .toString();
-    expect(value(['Integrate', ax, 'x'])).toBe('1/2 * a * x^2');
+    expect(value(['Integrate', ax, 'x'])).toBe('5/2 * x^2');
     ce.assign('F', ce.box(['Function', ['Integrate', ax, 'x'], 'x'] as never));
     expect(value(['F', 2])).toBe('10');
-    // The logarithmic case is not selected from the value of the exponent.
+    // The value of the exponent selects the logarithm.
     ce.assign('n', -1);
     ce.assign(
       'G',
       ce.box(['Function', ['Integrate', ['Power', 'x', 'n'], 'x'], 'x'])
     );
-    expect(value(['G', 1])).toBe('~oo');
+    expect(value(['G', 1])).toBe('0');
   });
 
   test('a list read by an operator that does not map', () => {

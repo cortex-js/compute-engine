@@ -24,7 +24,7 @@ const cases: [body: string, argument: string, expected: string][] = [
   ['limit(limit(2*u*t*p, u, 3), t, 2)', 't', '24'],
   ['limit(limit(2*u*t*p, u, 3), t, 2)', 'u*t', '72'],
   ['integrate(limit(p*t, t, 2)*x, (x, 0, 1))', 't*x', '4/3'],
-  ['series(D(u*t*p, u), t, 0, 3)', 't', 't^2 + BigO(t^4)'],
+  ['series(D(u*t*p, u), t, 0, 3)', 't', 't^2'],
   ['solve(D(u*t*p, u) == 4, t)', 't', '[2,-2]'],
   ['D([D(u*t*p, u), p], t)', 't', '[2t,1]'],
   // A solver inside another operator.
@@ -34,11 +34,7 @@ const cases: [body: string, argument: string, expected: string][] = [
     't',
     '(1/2, 1/2)',
   ],
-  [
-    'integrate(first(solve(2*u == p, u)), (t, 0, 1))',
-    't',
-    'int_(0)^(1)(First(Solve(2u == t, u)) dt)',
-  ],
+  ['integrate(first(solve(2*u == p, u)), (t, 0, 1))', 't', '1/4'],
   // The argument does not have the variable of the outer operator.
   ['D(D(2*u*t*p, u), t)', '5', '10'],
   ['D(D(2*u*t*p, u), t)', 'm', '2m'],

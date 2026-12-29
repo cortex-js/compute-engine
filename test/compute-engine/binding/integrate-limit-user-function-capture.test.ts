@@ -1,15 +1,11 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { rewriteWithBinders } from '../../../src/compute-engine/boxed-expression/binders';
 
-// `Integrate`, `Limit` and `Solve` read the body of a called user function by
-// name, as `D` does (`docs/SCOPING-MODEL.md`, "The variable of a formula"): a
-// free symbol of the body with the name of the variable or of the unknown IS
-// the variable or the unknown, whether or not the symbol has a value. With
-// `g := a ↦ a·k·x`, the integral `∫₀¹ g(k) dk` is `∫₀¹ k·k·x dk = x/3`, and
-// with `h := a ↦ a − k`, `Solve(h(k) = 1, k)` is the equation `k − k = 1`,
-// which has no solution. With another variable, `∫₀¹ g(t) dt`, the `k` of
-// the body is the global `k`. `Sum` and `Product` keep the lexical reading:
-// their index never reads a symbol of a called body.
+// A user function that the formula of `Integrate`, `Limit` or `Solve` calls runs as
+// usual (`docs/SCOPING-MODEL.md`, "Operators that expect a function"): with `k := 2`
+// and `g := a ↦ a·k·x`, `g(k)` is `2·k·x`, where `k` is the variable, and `∫₀¹ g(k) dk`
+// is `x`. The name of the variable makes no difference. When `k` has no value, a `k`
+// that is left in the result of the call is the variable.
 //
 // Two definition shapes hold the function literal: a name assigned with no
 // declaration has an operator definition, and a name declared with a
@@ -36,13 +32,13 @@ describe.each([
 ] as const)('a user function %s', (_, shape) => {
   describe('that reads the global k := 2', () => {
     test.each([
-      // ∫₀¹ k·k·x dk = x/3
-      ['\\int_0^1 g(k)\\,dk', '1/3 * x'],
-      // ∫₀¹ 2·t·x dt = x
+      // ∫₀¹ 2·k·x dk
+      ['\\int_0^1 g(k)\\,dk', 'x'],
       ['\\int_0^1 g(t)\\,dt', 'x'],
-      ['\\int g(k)\\,dk', '1/3 * x * k^3'],
+      // k²·x at k = 2
+      ['\\int g(k)\\,dk', '4x'],
       ['\\int g(t)\\,dt', 'x * t^2'],
-      ['\\lim_{k\\to 1} g(k)', 'x'],
+      ['\\lim_{k\\to 1} g(k)', '2x'],
       ['\\lim_{t\\to 1} g(t)', '2x'],
       ['\\sum_{k=1}^{5} g(k)', '30x'],
     ])('%s = %s', (latex, expected) => {
@@ -51,7 +47,7 @@ describe.each([
 
     test('the numeric limit', () => {
       const ce = engine(shape, true);
-      expect(ce.parse('\\lim_{k\\to 1} g(k)').N().toString()).toBe('x');
+      expect(ce.parse('\\lim_{k\\to 1} g(k)').N().toString()).toBe('2x');
     });
   });
 
@@ -74,17 +70,16 @@ describe.each([
     });
   });
 
-  // With `k := 2`, `h(t) = 1` is `t − 2 = 1`. With the unknown `k`, the
-  // `k` of the body of `h` is the unknown: `k − k = 1` has no solution.
-  test('Solve reads the unknown in the body', () => {
+  // With `k := 2`, `h(t) = 1` is `t − 2 = 1`, for any name of the unknown.
+  test('Solve calls the function', () => {
     const ce = engine(shape, true);
     ce.assign('h', ce.parse('a \\mapsto a - k'));
-    expect(evaluate(ce, '\\operatorname{Solve}(h(k)=1, k)')).toBe('[]');
+    expect(evaluate(ce, '\\operatorname{Solve}(h(k)=1, k)')).toBe('[3]');
     expect(evaluate(ce, '\\operatorname{Solve}(h(t)=1, t)')).toBe('[3]');
   });
 
   // With `k` valueless, `h(t) = 1` is `t − k = 1`, so `t = k + 1`.
-  test('Solve reads the unknown in the body, valueless global k', () => {
+  test('Solve with a k that has no value', () => {
     const ce = engine(shape, false);
     ce.assign('h', ce.parse('a \\mapsto a - k'));
     expect(evaluate(ce, '\\operatorname{Solve}(h(k)=1, k)')).toBe('[]');
@@ -101,7 +96,7 @@ describe('the routes that build the expression', () => {
         .box(['Integrate', ['g', 'k'], ['Limits', 'k', 0, 1]])
         .evaluate()
         .toString()
-    ).toBe('1/3 * x');
+    ).toBe('x');
   });
 
   test('Integrate from boxed operands', () => {
@@ -113,7 +108,7 @@ describe('the routes that build the expression', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('1/3 * x');
+    ).toBe('x');
   });
 
   test('Limit from MathJSON', () => {
@@ -122,7 +117,7 @@ describe('the routes that build the expression', () => {
         .box(['Limit', ['Function', ['g', 'k'], 'k'], 1])
         .evaluate()
         .toString()
-    ).toBe('x');
+    ).toBe('2x');
   });
 
   test('Limit from boxed operands', () => {
@@ -131,7 +126,7 @@ describe('the routes that build the expression', () => {
         .function('Limit', [ce.box(['g', 'k']), ce.symbol('k'), ce.number(1)])
         .evaluate()
         .toString()
-    ).toBe('x');
+    ).toBe('2x');
   });
 
   test('Solve inlines a function declared with a function type', () => {
@@ -164,35 +159,32 @@ describe('the routes that build the expression', () => {
     }
   );
 
-  // ∫₀¹ k·k·x + 1 dk = x/3 + 1
+  // ∫₀¹ 2·k·x + 1 dk
   test('a function that calls the function', () => {
     ce.assign('p', ce.parse('b \\mapsto g(b) + 1'));
-    expect(evaluate(ce, '\\int_0^1 p(k)\\,dk')).toBe('1/3 * x + 1');
+    expect(evaluate(ce, '\\int_0^1 p(k)\\,dk')).toBe('x + 1');
   });
 });
 
 // The bounds of an integral and the point of a limit are outside the scope of
-// the variable: a symbol in them keeps its binding. Each value is checked by
-// hand: with `k := 2`, `g(k)` is `k·k·x` with the variable `k`, and `g(t)` is
-// `2·t·x`.
+// the variable: a symbol in them keeps its binding. With `k := 2`, `g(k)` is
+// `2·k·x`, where the last `k` is the variable.
 describe('the bounds and the point keep their symbols', () => {
   test.each([
-    // ∫₀^{k_1} k²·x dk = x·k_1³/3
-    ['\\int_0^{k_1} g(k)\\,dk', '1/3 * x * "k_1"^3'],
+    // ∫₀^{k_1} 2·k·x dk = x·k_1²
+    ['\\int_0^{k_1} g(k)\\,dk', 'x * "k_1"^2'],
     // ∫₀^{k_1} 2·t·x dt = x·k_1²
     ['\\int_0^{k_1} g(t)\\,dt', 'x * "k_1"^2'],
-    // lim_{k→k_1} k²·x = k_1²·x
-    ['\\lim_{k\\to k_1} g(k)', 'x * "k_1"^2'],
+    ['\\lim_{k\\to k_1} g(k)', '2 * "k_1" * x'],
     // lim_{t→k_1} 2·t·x = 2·k_1·x
     ['\\lim_{t\\to k_1} g(t)', '2 * "k_1" * x'],
-    // ∫₀² k²·x dk = 8x/3: the bound is the global `k`
-    ['\\int_0^k g(k)\\,dk', '8/3 * x'],
+    // ∫₀² 2·k·x dk = 4x: the bound is the global `k`
+    ['\\int_0^k g(k)\\,dk', '4x'],
     // ∫₀² 2·t·x dt = 4x
     ['\\int_0^k g(t)\\,dt', '4x'],
-    // Σ_{j=1}^{2} ∫₀^j t²·x dt = Σ_{j=1}^{2} j³·x/3 = 3x: the bound is the
+    // Σ_{j=1}^{2} ∫₀^j 2·t·x dt = Σ_{j=1}^{2} j²·x = 5x: the bound is the
     // index of the sum
-    ['\\sum_{k=1}^{2} \\int_0^k g(k)\\,dk', '3x'],
-    // Σ_{j=1}^{2} ∫₀^j 2·t·x dt = Σ_{j=1}^{2} j²·x = 5x
+    ['\\sum_{k=1}^{2} \\int_0^k g(k)\\,dk', '5x'],
     ['\\sum_{k=1}^{2} \\int_0^k g(t)\\,dt', '5x'],
   ])('%s = %s', (latex, expected) => {
     const ce = engine('assigned', true);
@@ -201,8 +193,7 @@ describe('the bounds and the point keep their symbols', () => {
   });
 
   test.each([
-    // ∫₀^{k_1} k² dk = k_1³/3
-    ['Integrate(g(k), Limits(k, 0, k_1))', 'k', '1/3 * "k_1"^3'],
+    ['Integrate(g(k), Limits(k, 0, k_1))', 'k', '"k_1"^2'],
     // ∫₀^{k_1} 2·t dt = k_1²
     ['Integrate(g(t), Limits(t, 0, k_1))', 't', '"k_1"^2'],
   ])('%s with g := a ↦ a·k', (_, v, expected) => {
@@ -229,8 +220,7 @@ describe('the bounds and the point keep their symbols', () => {
   });
 
   test.each([
-    // ∫₀⁵ t²·x dt = 125x/3
-    ['k ↦ ∫₀^k g(k) dk', 'R := k \\mapsto \\int_0^k g(k)\\,dk', '125/3 * x'],
+    ['k ↦ ∫₀^k g(k) dk', 'R := k \\mapsto \\int_0^k g(k)\\,dk', '25x'],
     // ∫₀⁵ 2·t·x dt = 25x
     ['k ↦ ∫₀^k g(t) dt', 'R := k \\mapsto \\int_0^k g(t)\\,dt', '25x'],
   ])('a function parameter as the bound: %s', (_, definition, expected) => {
@@ -240,8 +230,7 @@ describe('the bounds and the point keep their symbols', () => {
   });
 
   test.each([
-    // ∫₀¹ ∫₀^k k² dy dk = ∫₀¹ k³ dk = 1/4
-    ['k', 'y', '1/4'],
+    ['k', 'y', '2/3'],
     // ∫₀¹ ∫₀^t 2·t dy dt = ∫₀¹ 2·t² dt = 2/3 (a triangle)
     ['t', 'y', '2/3'],
   ])(
@@ -269,8 +258,7 @@ describe('the bounds and the point keep their symbols', () => {
 
 describe('the other routes of an integral of a called function', () => {
   test.each([
-    // With `w := a ↦ a·k`: ∫₀¹ k² dk = 1/3
-    ['k', 1 / 3],
+    ['k', 1],
     // With `k := 2`: ∫₀¹ 2·t dt = 1
     ['t', 1],
   ])('the numeric value of ∫₀¹ w(%s)', (v, expected) => {
@@ -284,16 +272,15 @@ describe('the other routes of an integral of a called function', () => {
     );
   });
 
-  // With `w := a ↦ 1/(a² + k²)`, `w(k)` is `1/(2k²)`, whose integral over
-  // the real line diverges at 0.
+  // The variable `k` gives the same value as `t` below.
   test('an integral over the real line in k', () => {
     const ce = new ComputeEngine();
     ce.declare('k', 'real');
     ce.assign('k', 2);
     ce.assign('w', ce.parse('a \\mapsto \\frac{1}{a^2+k^2}'));
     const integral = ce.parse('\\int_{-\\infty}^{\\infty} w(k)\\,dk');
-    expect(integral.evaluate().toString()).toBe('+oo');
-    expect(integral.N().toString()).toBe('+oo');
+    expect(integral.evaluate().toString()).toBe('1/2 * pi');
+    expect(integral.N().re).toBeCloseTo(Math.PI / 2, 12);
   });
 
   // With `k := 2`: ∫_{−∞}^{∞} dt/(t² + 4) = [arctan(t/2)/2]_{−∞}^{∞} = π/2
@@ -313,10 +300,9 @@ describe.each([
   ['declared, then assigned', 'declared'],
 ] as const)('Solve with a bundled domain, %s', (_, shape) => {
   // With `k := 2` and `h := a ↦ a − k`: `h(t) = 1` is `t − 2 = 1`, so `t = 3`,
-  // which is in 1..3. With the unknown `k`, the `k` of the body of `h` is the
-  // unknown, and `k − k = 1` has no solution.
+  // which is in 1..3.
   test.each([
-    ['k', '[]'],
+    ['k', '[3]'],
     ['t', '[3]'],
   ])('Solve({h(%s) = 1, %s ∈ 1..3})', (v, expected) => {
     const ce = new ComputeEngine();
@@ -330,17 +316,15 @@ describe.each([
         ['List', ['Equal', ['h', v], 1], ['Element', v, ['Range', 1, 3]]],
       ])
       .evaluate();
-    if (expected === undefined) expect(result.operator).toBe('Solve');
-    else expect(result.toString()).toBe(expected);
+    expect(result.toString()).toBe(expected);
   });
 });
 
-// The unknown is read in the body in each shape of the operands of `Solve`: a
-// spec with a domain, and a system with a list of unknowns. With
-// `h := a ↦ a − k`, whether or not `k` has a value: `h(k) = 0` over 1..3 is
-// `k − k = 0`, which every candidate satisfies, and the system
-// `h(k) + y = 1, k − y = 0` is `y = 1, k = y`.
-describe('Solve reads the unknown in the body in its spec shapes', () => {
+// Two shapes of the operands of `Solve`: a spec with a domain, and a system with a
+// list of unknowns. With `h := a ↦ a − k` and `k := 2`, `h(k) = 0` is `k − 2 = 0`, and
+// the system `h(k) + y = 1, k − y = 0` is `k = y = 3/2`. When `k` has no value, `h(k)`
+// is `k − k`: every candidate satisfies the first equation, and `y = 1`.
+describe('Solve with a called function in its spec shapes', () => {
   function solveEngine(valued: boolean) {
     const ce = new ComputeEngine();
     ce.declare('k', 'real');
@@ -370,7 +354,7 @@ describe('Solve reads the unknown in the body in its spec shapes', () => {
         .box(domain as never)
         .evaluate()
         .toString()
-    ).toBe('[1,2,3]');
+    ).toBe('[2]');
   });
 
   test('a system, k := 2', () => {
@@ -380,7 +364,7 @@ describe('Solve reads the unknown in the body in its spec shapes', () => {
         .box(system as never)
         .evaluate()
         .toString()
-    ).toBe('[(1, 1)]');
+    ).toBe('[(3/2, 3/2)]');
   });
 
   test('a domain spec, valueless k', () => {
@@ -403,7 +387,7 @@ describe('Solve reads the unknown in the body in its spec shapes', () => {
     ).toBe('[(1, 1)]');
   });
 
-  // `k − k = 1` has no solution.
+  // `k − 2 = 1`
   test('NSolve', () => {
     const ce = solveEngine(true);
     expect(
@@ -411,7 +395,7 @@ describe('Solve reads the unknown in the body in its spec shapes', () => {
         .box(['NSolve', ['Equal', ['h', 'k'], 1], 'k'] as never)
         .evaluate()
         .toString()
-    ).toBe('[]');
+    ).toBe('[3]');
   });
 
   test('the global k keeps its value and no other name is declared', () => {
@@ -449,8 +433,9 @@ describe('a bound with the name of the variable reads the enclosing k', () => {
     expect(ce.parse('\\int_0^k k\\,dk').N().re).toBeCloseTo(2, 12);
   });
 
-  test('the indefinite integral is a function of the variable', () => {
-    expect(ce.parse('\\int k\\,dk').evaluate().toString()).toBe('1/2 * k^2');
+  // k²/2 at k = 2
+  test('the indefinite integral is taken at the value of the variable', () => {
+    expect(ce.parse('\\int k\\,dk').evaluate().toString()).toBe('2');
   });
 
   test('the bound is the global k in the canonical form', () => {
@@ -460,7 +445,7 @@ describe('a bound with the name of the variable reads the enclosing k', () => {
   });
 });
 
-// The unknown that the body of a called function reads keeps its
+// An unknown that is left in the result of a called function keeps its
 // assumptions and its type. A type inferred from the uses of a symbol with no
 // value restricts the solutions.
 describe('Solve with an unknown read in the body keeps its constraints', () => {
@@ -671,7 +656,11 @@ describe('D and Integrate over a function parameter', () => {
     const ce = new ComputeEngine();
     expect(
       ce
-        .box(['Apply', ['Function', ['D', ['Evaluate', 'f'], 'x'], 'f'], ['Power', 'x', 2]])
+        .box([
+          'Apply',
+          ['Function', ['D', ['Evaluate', 'f'], 'x'], 'f'],
+          ['Power', 'x', 2],
+        ])
         .evaluate()
         .toString()
     ).toBe('2x');
@@ -689,7 +678,9 @@ describe('D and Integrate over a function parameter', () => {
 
   test('a parameter that does not depend on the variable stays constant', () => {
     const ce = new ComputeEngine();
-    ce.parse('g(f) := \\frac{d}{dx} (\\operatorname{Evaluate}(f) x)').evaluate();
+    ce.parse(
+      'g(f) := \\frac{d}{dx} (\\operatorname{Evaluate}(f) x)'
+    ).evaluate();
     expect(ce.parse('g(3)').evaluate().toString()).toBe('3');
     ce.parse('h(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
     expect(ce.parse('h(5)').evaluate().toString()).toBe('0');

@@ -183,17 +183,15 @@ describe('a call in the held operand of another operator (CE-3770)', () => {
     );
   });
 
-  test('solve reads a call up to the degree 20', () => {
-    const roots = (n: number) =>
-      new ComputeEngine()
-        .box(['Solve', ['ChebyshevT', n, 'x'], 'x'])
-        .evaluate();
-    const r = [...roots(20).each()].map((e) => e.re).sort((a, b) => b - a);
-    expect(r).toHaveLength(20);
+  test.each([20, 21])('solve gives the roots of the degree %i', (n) => {
+    const roots = new ComputeEngine()
+      .box(['Solve', ['ChebyshevT', n, 'x'], 'x'])
+      .evaluate();
+    const r = [...roots.each()].map((e) => e.re).sort((a, b) => b - a);
+    expect(r).toHaveLength(n);
     r.forEach((v, k) =>
-      expect(v).toBeCloseTo(Math.cos(((2 * k + 1) * Math.PI) / 40), 10)
+      expect(v).toBeCloseTo(Math.cos(((2 * k + 1) * Math.PI) / (2 * n)), 10)
     );
-    expect(roots(21).operator).toBe('Solve');
   });
 
   // The index of the sum has no value where the operand is prepared: the

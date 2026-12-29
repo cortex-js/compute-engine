@@ -176,8 +176,9 @@ describe('a copy that replaces a handler shadows the library operator', () => {
     const ce = engineWithCopy('Add', { lazy: false });
     expect((ce.lookupDefinition('Add') as any).operator.lazy).toBe(false);
     const expr = ['Add', ['Sin', 'x'], ['Multiply', 'x', 'x']];
+    // The copy runs in the formula, and its value is a sum.
     const d = ce.box(['D', expr, 'x']).evaluate();
-    expect(d.has('Derivative')).toBe(true);
+    expect(at(ce, d)).toBeCloseTo(Math.cos(0.7) + 1.4, 10);
     const f = compiled(ce, expr);
     expect(f.success).toBe(false);
     expect(f.run({ x: 0.7 })).toBeCloseTo(Math.sin(0.7) + 0.49, 10);

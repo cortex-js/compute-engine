@@ -156,9 +156,11 @@ describe('a sum whose index has the name of a constant (CE-4305)', () => {
     const ce = new ComputeEngine();
     for (const v of ['i', 'e']) {
       const s = ce.box(['Integrate', 'y', v]);
-      expect(s.simplify().json).toEqual(['Integrate', 'y', v]);
-      expect(s.simplify().evaluate().json).toEqual(s.evaluate().json);
-      expect(s.evaluate().operator).toBe('Integrate');
+      expect(s.simplify().json).toEqual(s.json);
+      // The value is a formula in the name, which is a constant outside.
+      const value = ce.box(['Multiply', v, 'y']).evaluate();
+      expect(s.evaluate().isSame(value)).toBe(true);
+      expect(s.simplify().evaluate().isSame(value)).toBe(true);
     }
     for (const v of ['k', 'i', 'e'])
       expect([
@@ -254,12 +256,6 @@ describe('a rewrite of an integral of a symbol below a binder (CE-4519)', () => 
       '56',
     ],
     [
-      'limits that name no variable',
-      sum((v) => ['Integrate', 'y', limits('Nothing', 0, v)]),
-      2,
-      '12',
-    ],
-    [
       'an integral in the bound of an integral',
       sum((v) => [
         'Integrate',
@@ -312,12 +308,11 @@ describe('a rewrite of an integral of a symbol below a binder (CE-4519)', () => 
   });
 
   test.each(['i', 'e', 'k'])('the point of a limit, with index %s', (v) => {
-    // `y` is the variable of `Limit(y, v)`, which writes none, so `subs()`
-    // does not replace it, and `replace()` does.
+    // `y` is the name of a function in `Limit(y, v)`, and `2x` is read as one.
     const ce = new ComputeEngine();
     const s = ce.box(['Sum', ['Limit', 'y', v], limits(v)]);
     const twice = ce.box(['Multiply', 2, 'x']);
-    expect(s.subs({ y: twice }).evaluate().toString()).toBe('6');
+    expect(s.subs({ y: twice }).evaluate().toString()).toBe('12');
     const r = s.replace({ match: 'y', replace: twice }, { recursive: true })!;
     expect(r.evaluate().toString()).toBe('12');
   });

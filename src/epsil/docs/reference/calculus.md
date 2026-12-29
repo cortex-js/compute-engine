@@ -42,46 +42,45 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
-A single name supplies its stored formula. Function parameters also supply
-their arguments inside compound formulas. Other coefficients stay symbolic
-unless you insert their values with `evaluate`. The mathematical variable
-keeps its name.
+The formula is about the name `x`, also in the formulas that it reads. The
+other names have their values.
 
 ```epsil
 let p = x^2
-(D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
-// ➔ (2x, 2x, 1/3 * x^3, 1/3 * x^3)
+let a = 3
+(D(p, x), D(a*p, x), integrate(p, x))
+// ➔ (2x, 6x, 1/3 * x^3)
 ```
 
 The point a limit approaches, the center of a series and its order are
-values. The first argument remains a formula in each case.
+values.
 
 ```epsil
 let p = x^2
 let a = 3
 let n = 2
-(limit(p, x, a), limit(evaluate(p), x, a),
- series(p, x, 0, n), series(evaluate(p), x, 0, n))
-// ➔ (9, 9, x^2, x^2)
+(limit(p, x, a), series(p, x, 0, n))
+// ➔ (9, x^2)
 ```
 
-When you omit the variable, `D` infers it from the formula after processing
-the stored formula. Both calls below differentiate with respect to `x`.
+When you omit the variable, the expression is a function of the name written in
+it, and `D` gives a function. A stored formula is not a function: use
+`evaluate` to put it in the expression.
 
 ```epsil
 let p = x^2
-(D(p), D(evaluate(p)))
-// ➔ (2x, 2x)
+(D(x^2), D(evaluate(p)))
+// ➔ ((x) => 2x, (x) => 2x)
 ```
 
-Use `ReleaseHold` to insert a quoted formula without evaluating it. Here
-the stored formula and both results keep `x` symbolic.
+The derivative and the antiderivative are formulas in `x`, so they have the
+value of `x` when it has one. `ReleaseHold` inserts a quoted formula.
 
 ```epsil
 let p = Hold(x^2)
 let x = 5
 (D(ReleaseHold(p), x), integrate(ReleaseHold(p), x))
-// ➔ (2x, 1/3 * x^3)
+// ➔ (10, 125/3)
 ```
 
 A limit asks what a function approaches. The quotient below is undefined

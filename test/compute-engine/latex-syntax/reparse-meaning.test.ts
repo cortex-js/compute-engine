@@ -102,7 +102,7 @@ describe('row 388: a big operator and what follows it', () => {
     // puts `y` first, where no parentheses are needed).
     const json = [
       'Multiply',
-      ['Limit', ['Function', ['Sin', 'x'], 'x'], 0],
+      ['Limit', ['Sin', 'x'], 'x', 0],
       'y',
     ];
     const latex = ce.box(json as any, { form: 'raw' } as any).latex;
@@ -123,7 +123,7 @@ describe('row 388: a big operator and what follows it', () => {
     ],
     [
       '\\cos\\lim_{x\\to0}\\sin x',
-      ['Cos', ['Limit', ['Function', ['Sin', 'x'], 'x'], 0]],
+      ['Cos', ['Limit', ['Sin', 'x'], 'x', 0]],
     ],
     [
       '\\sin\\sum_{i=1}^{3} i !',
@@ -222,32 +222,9 @@ describe('row 391: the derivative of a function literal', () => {
         'x',
       ],
     ],
-    // A symbol body keeps the function literal `x ↦ f`, the constant
-    // function, whose derivative is 0. `f` is declared a function in the
-    // engine of this file, so the body is written in parentheses,
-    // `\frac{\mathrm{d}\left(f\right)}{\mathrm{d}x}`, which reads back as
-    // the same literal. The spelling without parentheses,
-    // `\frac{\mathrm{d}f}{\mathrm{d}x}`, reads back as the derivative of
-    // `f(x)`.
-    [['D', ['Function', ['Block', 'f'], 'x'], 'x']],
   ])('%j round-trips', (json) => {
     const e = ce.box(json as any);
     expect(ce.parse(e.latex).json).toEqual(e.json);
-  });
-
-  // Parentheses keep the name literal inside the function. Each spelling reads back with the same value, 0.
-  test('the spelling of the derivative of a constant function', () => {
-    const local = new ComputeEngine();
-    local.declare('f', 'function');
-    for (const [name, latex] of [
-      ['f', '\\frac{\\mathrm{d}\\left(f\\right)}{\\mathrm{d}x}'],
-      ['y', '\\frac{\\mathrm{d}\\left(y\\right)}{\\mathrm{d}x}'],
-    ]) {
-      const e = local.box(['D', ['Function', ['Block', name], 'x'], 'x']);
-      expect(e.latex).toBe(latex);
-      expect(local.parse(latex).json).toEqual(e.json);
-      expect(local.parse(latex).evaluate().toString()).toBe('0');
-    }
   });
 
   test('the canonical form is the derivative of the body, with the same value', () => {

@@ -834,16 +834,16 @@ describe('CE-3112 FindRoot / FindFit operands in a variable', () => {
     expect(param(fit, 'a')).toBeCloseTo(2, 8);
   });
 
+  test('the equation reads a stored formula', () => {
+    const root = run('let G = x^2 - 2\nfindRoot(G + 1, [(x, 2)])');
+    expect(param(root, 'x')).toBeCloseTo(1, 8);
+  });
+
   test('an error says which request to write', () => {
     expect(
       run('let ps = [(x, 1)]\nfindRoot(x^2 - 2, ps)').toString()
     ).toMatchInlineSnapshot(
       `"Error("unexpected-argument", "FindRoot: \`ps\` is read as a name; write \`Evaluate(ps)\` to use its value")"`
-    );
-    expect(
-      run('let G = x^2 - 2\nfindRoot(G + 1, [(x, 1)])').toString()
-    ).toMatchInlineSnapshot(
-      `"Error("unexpected-argument", "FindRoot: the value of \`G\` is an expression; write \`Evaluate(G)\` to use it in the equation")"`
     );
     expect(
       run('findRoot(sqrt(x), [(x, -1)])').toString()

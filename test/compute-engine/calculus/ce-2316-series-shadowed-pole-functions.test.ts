@@ -47,12 +47,8 @@ describe('CE-2316: a series at a pole reads the binding of the call', () => {
 
   test('an extension of Gamma that replaces evaluate', () => {
     const ce = new ComputeEngine();
-    ce.declare(
-      'Gamma',
-      { evaluate: () => ce.number(42) },
-      { extend: true }
-    );
-    expect(series(ce, ['Gamma', 'x'], 0, 2)).toBe('42 + BigO(x^5)');
+    ce.declare('Gamma', { evaluate: () => ce.number(42) }, { extend: true });
+    expect(series(ce, ['Gamma', 'x'], 0, 2)).toBe('42');
   });
 
   test('a user Beta gets no Gamma-quotient expansion', () => {
@@ -64,11 +60,8 @@ describe('CE-2316: a series at a pole reads the binding of the call', () => {
     ]);
     // It was the Laurent series of `Gamma(x) Gamma(2) / Gamma(x + 2)`.
     expect(
-      ce
-        .expr(['Series', ['Beta', 'x', 2], 'x', 0, 2])
-        .evaluate()
-        .operator
-    ).toBe('Series');
+      ce.expr(['Series', ['Beta', 'x', 2], 'x', 0, 2]).evaluate().json
+    ).toBe(42);
   });
 
   test('a user Root gets no root expansion', () => {
@@ -79,9 +72,7 @@ describe('CE-2316: a series at a pole reads the binding of the call', () => {
       'b',
     ]);
     // It was `1 + 1/3 * x - 1/9 * x^2 + BigO(x^3)`, the series of the cube root.
-    expect(series(ce, ['Root', ['Add', 1, 'x'], 3], 0, 2)).toBe(
-      '42 + BigO(x^3)'
-    );
+    expect(series(ce, ['Root', ['Add', 1, 'x'], 3], 0, 2)).toBe('42');
   });
 
   test('the library functions keep their Laurent series', () => {

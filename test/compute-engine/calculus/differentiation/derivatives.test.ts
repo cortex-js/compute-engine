@@ -884,7 +884,8 @@ describe('Multi-argument function derivatives', () => {
     it('d/dx log_2(x^2) = 2/(x*ln(2)) via chain rule', () => {
       const expr = engine.expr(['D', ['Log', ['Square', 'x'], 2], 'x']);
       const result = expr.evaluate();
-      expect(result.toString()).toMatchInlineSnapshot(`2 / (x * ln(2))`);
+      for (const x of [3, -3])
+        expect(result.subs({ x }).N().re).toBeCloseTo(2 / (x * Math.LN2), 10);
     });
 
     it('d/dx log_2(constant) = 0', () => {
@@ -2493,9 +2494,8 @@ describe('D over a piecewise definition (Which / If)', () => {
       expect(valueAt(result, x)).toBeCloseTo(centralDifference(f, x), 5);
   });
 
-  // The differentiation variable is bound by `D`, so a same-named global
-  // assignment must not substitute into an arm.
-  it('does not substitute an assigned value for the bound variable', () => {
+  // The derivative is a formula in `x`, taken at the value of `x`.
+  it('takes the derivative of the selected arm at the value of the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     const result = ce
@@ -2511,7 +2511,7 @@ describe('D over a piecewise definition (Which / If)', () => {
         'x',
       ])
       .evaluate();
-    expect(result.toString()).toEqual('Which(x < 0, 2x, True, 3x^2)');
+    expect(result.toString()).toEqual('75');
   });
 });
 
@@ -2523,7 +2523,7 @@ describe('D of a limit (CE-4351)', () => {
     ['D(limit((1 + x/n)^n, n, oo), x)', 'e^x'],
     ['D(limit(x^2, x, 2), x)', '0'],
     ['D(limit(q*x^3, q, 2), [x, 2])', '12x'],
-    ['let a = 7\nD(limit(q*a*x^2, q, 2), x)', '4a * x'],
+    ['let a = 7\nD(limit(q*a*x^2, q, 2), x)', '28x'],
   ])('%s', (source, expected) => {
     expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
       expected
@@ -2629,17 +2629,19 @@ describe('A calculus operator over a call with a computed spread (CE-4313)', () 
     expect(value(source)).toBe(expected);
   });
 
-  it('reads the variables as symbols, and the other names as values', () => {
+  it('reads the other names as values', () => {
     expect(
       value('let x = 5\nlet n = 2\nD(Multiply(...take([x, y, x], n)), x)')
     ).toBe('y');
-    // `y` is a coefficient of the formula as written.
+    // The `x` of a value is the variable.
     expect(value('let y = x^2\nD(f(...take([x, y], 2)), x)')).toBe(
+      value('D(f(x, x^2), x)')
+    );
+    expect(value('let xs = [x, y]\nD(f(...xs), x)')).toBe(
       'Apply(Derivative(f, 1, 0), x, y)'
     );
-    expect(value('let xs = [x, y]\nD(f(...xs), x)')).toBe('0');
     expect(value('let xs = [x, 4]\nD(f(x, ...xs), x)')).toBe(
-      'Apply(Derivative(f, 1, 0, 0), x, At("xs", 1), At("xs", 2))'
+      value('D(f(x, x, 4), x)')
     );
     expect(value('let xs = [3, 4]\nD(Multiply(x, ...xs), x)')).toBe('12');
   });
@@ -2667,13 +2669,6 @@ describe('A calculus operator over a call with a computed spread (CE-4313)', () 
     }
   );
 
-  it('keeps a coefficient that has a value as a symbol', () => {
-    expect(value('let a = 3\nD(Multiply(...take([x, a], 2)), x)')).toBe('a');
-    expect(value('let a = 3\nlet n = 2\nD(f(...take([x, a, y], n)), x)')).toBe(
-      'Apply(Derivative(f, 1, 0), x, a)'
-    );
-  });
-
   it.each([
     ['D(Add(...[j*x for j in 1..4 if j < a]), x)', '3'],
     ['integrate(Add(...[j*x for j in 1..4 if j < a]), x)', '3/2 * x^2'],
@@ -2683,14 +2678,10 @@ describe('A calculus operator over a call with a computed spread (CE-4313)', () 
     expect(value(`let a = 3\n${source}`)).toBe(expected);
   });
 
-  it('reads a product that spreads a list that holds the variable as written', () => {
+  it('reads the variable in a list that is spread', () => {
     const xs = 'let xs = [x, 3]\n';
-    expect(value(`${xs}D(Multiply(x, ...xs), x)`)).toBe(
-      value(`${xs}D(x * xs[1] * xs[2], x)`)
-    );
-    expect(value(`${xs}integrate(Multiply(x, ...xs), x)`)).toBe(
-      '1/2 * At("xs", 1) * At("xs", 2) * x^2'
-    );
+    expect(value(`${xs}D(Multiply(x, ...xs), x)`)).toBe('6x');
+    expect(value(`${xs}integrate(Multiply(x, ...xs), x)`)).toBe('x^3');
   });
 
   it.each([
@@ -2719,12 +2710,25 @@ describe('A calculus operator over a call with a computed spread (CE-4313)', () 
     'D(max(...h(x)), x)',
     'D(Tuple(1, ...xs), x)',
     'D(x * Multiply(...xs), x)',
-    'D(Multiply(...take([x * random(), y], 2)), x)',
-    'let k = 2\nD(sum(Multiply(...take([x, x, x], k)), k in 1..3), x)',
-    'let k = 2\nD(sum(x * max(...take([1, 2, 3], k)), k in 1..3), x)',
-    'r() = random()\nD(max(...take([x * r(), y], 2)), x)',
   ])('stays unevaluated when the elements are not known: %s', (source) => {
     expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe('D');
+  });
+
+  // The `k` of the count is the index: x + x^2 + x^3, and x + 2x + 3x.
+  it.each([
+    ['D(sum(Multiply(...take([x, x, x], k)), k in 1..3), x)', 17],
+    ['D(sum(x * max(...take([1, 2, 3], k)), k in 1..3), x)', 6],
+  ])('a count that is an index: %s at 2', (source, expected) => {
+    const d = executeEpsil(new ComputeEngine(), `let k = 2\n${source}`).value;
+    expect(d.subs({ x: 2 }).N().re).toBe(expected);
+  });
+
+  it('draws a random coefficient once', () => {
+    const random = 'random()';
+    const d = 'D(Multiply(...take([x * random(), 1], 2)), x)';
+    expect(value(`withRandomSeed(7, ${d})`)).toBe(
+      value(`withRandomSeed(7, ${random})`)
+    );
   });
 
   it('gives the same value with evaluateAsync()', async () => {
@@ -2800,8 +2804,8 @@ describe('A calculus operator on a rewritten formula, at a point (CE-4651)', () 
     ['f(p, t) = D(t^2 * max(...p), t)\nf([3, 4], [1, 2])', '[8,16]'],
     ['let xs = [3, 4]\n[D(t^2 * max(...xs), t) for t in 1..3]', '[8,16,24]'],
     ['f(t) = D(t * Multiply(...take([t, y], 2)), t)\nf(3)', '6y'],
-    // With no point, the value is an expression in the variable.
-    ['let xs = [3, 4]\nlet t = 2\nD(t^2 * max(...xs), t)', '8t'],
+    // The point is the value of the variable.
+    ['let xs = [3, 4]\nlet t = 2\nD(t^2 * max(...xs), t)', '16'],
   ])('%s is %s', (source, expected) => {
     expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
       expected

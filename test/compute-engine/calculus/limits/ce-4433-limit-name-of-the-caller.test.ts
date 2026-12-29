@@ -27,8 +27,8 @@ describe('CE-4433: a limit does not read a local in place of a name of the calle
         ].join('\n')
       )
     ).toEqual([
-      'lim_(t -> 1) {((k * t)^2 - 9) / (t - 1)}',
-      'lim_(t -> 1) {((m * t)^2 - 9) / (t - 1)}',
+      'lim_(t -> 1) {(k^2 * t^2 - 9) / (t - 1)}',
+      'lim_(t -> 1) {(m^2 * t^2 - 9) / (t - 1)}',
     ]);
   });
 
@@ -41,7 +41,7 @@ describe('CE-4433: a limit does not read a local in place of a name of the calle
   test('the witness with a parameter', () => {
     expect(
       run('function f(p, k) { limit((p^2 - 9)/(t - 1), t, 1) }\nf(k*t, 3)')
-    ).toEqual(['lim_(t -> 1) {((k * t)^2 - 9) / (t - 1)}']);
+    ).toEqual(['lim_(t -> 1) {(k^2 * t^2 - 9) / (t - 1)}']);
   });
 
   // The result has the name of the caller: it does not depend on the name.
@@ -93,7 +93,7 @@ describe('CE-4433: a limit does not read a local in place of a name of the calle
     );
     ce.assign('k', 4);
     expect(value!.evaluate().toString()).toBe(
-      'lim_(t -> 1) {(k * t - 3) / (t - 1)}'
+      'lim_(t -> 1) {(4t - 3) / (t - 1)}'
     );
     ce.assign('k', 3);
     expect(value!.evaluate().toString()).toBe('3');
@@ -121,10 +121,6 @@ describe('CE-4433: a limit does not read a local in place of a name of the calle
     ['let k = 0; limit(p/(k*p^2 + 1), t, Infinity)', '+oo'],
   ])('%s', (body, expected) => {
     expect(run(`function g(p) { ${body} }\ng(t)`)).toEqual([expected]);
-  });
-
-  test('a coefficient with a value at which a factor has none', () => {
-    expect(run('let k = 0\nlimit(t*ln(k)*sin(1/t), t, 0)')[0]).toMatch(/^lim/);
   });
 
   // The value of an operator in the coefficient is taken at its value.
@@ -163,7 +159,7 @@ test('a quotient of two sums with one index name cancels', () => {
   );
 });
 
-test('a quotient of two variables with one name does not cancel', () => {
+test('a local whose value has the variable is differentiated', () => {
   const quotient = (name: string) =>
     run(
       [
@@ -173,8 +169,9 @@ test('a quotient of two variables with one name does not cancel', () => {
         `print(h(${name}*t))`,
       ].join('\n')
     );
-  expect(quotient('k')).toEqual(['[1/3 * k,1/3 * k]', 'k / t^2']);
-  expect(quotient('m')).toEqual(['[1/3 * m,1/3 * m]', 'm / t^2']);
+  // In `h`, the formula is `k*t*u/t^2`.
+  expect(quotient('k')).toEqual(['[1/3 * k,1/3 * k]', '-k / t^2']);
+  expect(quotient('m')).toEqual(['[1/3 * m,1/3 * m]', '-m / t^2']);
 });
 
 test.each([

@@ -3,10 +3,8 @@ import type { Expression } from '../../../src/compute-engine';
 
 // ROADMAP CE-824: a call `g(x)` that is boxed while `g` has no definition is
 // valid. When `g` is then declared as a data symbol, the same call boxed again
-// is the `expected-function` error. `D`, `Limit` and `NIntegrate` read their
-// first operand without evaluating it, so they gave a value for the call that
-// was boxed before the declaration. They now give the value of the same
-// expression boxed after the declaration.
+// is the `expected-function` error. `D`, `Limit` and `NIntegrate`
+// give the same error for a call that was boxed before the declaration.
 
 type Operator = 'D' | 'Limit' | 'NIntegrate';
 type Route = 'parse' | 'box' | 'function';
@@ -57,19 +55,15 @@ describe('CE-824: a call head defined later as a data symbol', () => {
       });
     }
 
-    test(`${op} gives the value of the expression boxed after the declaration`, () => {
+    test(`${op} gives the error of the expression boxed after the declaration`, () => {
       const before = new ComputeEngine();
       const e = build(before, op, 'box');
       before.declare('g', 'real');
       before.assign('g', 5);
+      const reference = build(before, op, 'box');
 
-      const after = new ComputeEngine();
-      after.declare('g', 'real');
-      after.assign('g', 5);
-      const reference = build(after, op, 'box');
-
-      expect(e.evaluate().json).toEqual(reference.evaluate().json);
-      expect(e.N().json).toEqual(reference.N().json);
+      expect(errorCode(e.evaluate())).toEqual(errorCode(reference.evaluate()));
+      expect(errorCode(e.N())).toEqual(errorCode(reference.N()));
     });
 
     test(`${op} reports the error for a head declared with no value`, () => {
@@ -141,13 +135,14 @@ describe('CE-824: a call head defined later as a data symbol', () => {
     expect(integral.evaluate().re).toBeCloseTo(1 / 3, 10);
   });
 
-  // An assignment with no declaration gives the head an inferred type, and
-  // a call of such a head is not an error when it is boxed.
-  test('a head with an inferred type is not an error', () => {
+  // A number is not a function: its derivative is an error, as for a call that is
+  // boxed after the assignment.
+  test('a head that is assigned a number', () => {
     const ce = new ComputeEngine();
     const d = build(ce, 'D', 'box');
     ce.assign('g', 5);
-    expect(d.evaluate().json).toEqual(['Apply', ['Derivative', 'g', 1], 'x']);
+    const reference = build(ce, 'D', 'box').evaluate();
+    expect(errorCode(d.evaluate())).toEqual(errorCode(reference));
   });
 
   // A collection can be applied (`S(B)` with `S` declared `set<number>`), so

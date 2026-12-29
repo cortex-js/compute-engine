@@ -1069,12 +1069,11 @@ describe('AN ASSUMPTION DOES NOT APPLY TO A BOUND VARIABLE OF THE SAME NAME', ()
 
   test('the result of a derivative or of an antiderivative is simplified with the assumptions of its variable', () => {
     // The variable of `D` and of an indefinite integral is bound while the
-    // operator works, as it is for a symbol with a declared type
-    // (`x: real<0<..>`). The result is an expression of the symbol `x`.
+    // operator works. The result is an expression of the symbol `x`, which is
+    // evaluated with what is known of it.
     const ce = positive('x');
     const derivative = ce.expr(['D', ['Abs', 'x'], 'x']).evaluate();
-    expect(derivative.json).toEqual(['Sign', 'x']);
-    expect(derivative.simplify().json).toEqual(1);
+    expect(derivative.json).toEqual(1);
     const antiderivative = ce
       .expr(['Integrate', ['Divide', 1, 'x'], 'x'])
       .evaluate();

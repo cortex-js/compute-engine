@@ -38,8 +38,10 @@ describe('CE-659: a Series result does not depend on earlier zero tests', () => 
   });
 });
 
-describe('CE-659: a coefficient that is not pure is not tested', () => {
-  const engine = (flags: { pure?: boolean }) => {
+// The names and the calls in the formula have their value: the formula is evaluated
+// once, before the series is computed.
+describe('CE-659: a coefficient that calls host code', () => {
+  const engine = (flags: { pure?: boolean } = {}) => {
     const ce = new ComputeEngine();
     const counter = { calls: 0 };
     ce.declare('h', {
@@ -50,112 +52,32 @@ describe('CE-659: a coefficient that is not pure is not tested', () => {
       },
       ...flags,
     });
+    return { ce, counter };
+  };
+
+  test.each([{}, { pure: false }])('a call runs once, with %j', (flags) => {
+    const { ce, counter } = engine(flags);
     const s = ce
       .box(['Series', ['Multiply', ['h', 2], 'x'], 'x', 0, 3])
       .evaluate();
-    return { s: s.toString(), calls: counter.calls };
-  };
-
-  test('a host call declared with an effect does not run', () => {
-    const { s, calls } = engine({ pure: false });
-    expect(s).toContain('h(2)');
-    expect(calls).toBe(0);
+    expect(s.toString()).toBe('3x');
+    expect(counter.calls).toBe(1);
   });
 
-  // CE-2758: `Series` reads a host call with no symbol in its operands as
-  // its value, once, as `Solve` and `Integrate` do. An operator that states
-  // nothing counts as pure.
-  test('a host call with no purity statement is read as its value', () => {
-    const { s, calls } = engine({});
-    expect(s).toBe('3x');
-    expect(calls).toBe(1);
-  });
-});
-
-describe('CE-659: a coefficient that reads a symbol value is not tested', () => {
-  test('a symbol whose value calls host code does not run it', () => {
-    const ce = new ComputeEngine();
-    let calls = 0;
-    ce.declare('h', {
-      signature: '(number) -> number',
-      evaluate: ([x], { engine }) => {
-        calls += 1;
-        return engine.number(x.re + 1);
-      },
-    });
-    ce.declare('a', { value: ce.box(['Hold', ['h', 2]]).ops![0] });
-    const before = calls;
-    ce.box(['Series', ['Multiply', ['Sin', 'a'], 'x'], 'x', 0, 3]).evaluate();
-    expect(calls - before).toBe(0);
-  });
-});
-
-describe('CE-659: a constant whose value calls host code is not tested', () => {
-  test.each(['Series', 'D', 'Integrate', 'Limit'])(
-    '%s does not request a hidden constant after a precision change',
-    (op) => {
-      const ce = new ComputeEngine();
-      let calls = 0;
-      ce.declare('k', {
-        isConstant: true,
-        type: 'number',
-        value: (engine) => {
-          calls++;
-          return engine.number(5);
-        },
-      });
-      const formula = ce.box([
-        op,
-        ['Multiply', ['Sin', 'k'], 'x'],
-        'x',
-        ...(op === 'Limit' ? [1] : []),
-      ]);
-      ce.precision += 1;
-      const before = calls;
-      const value = formula.evaluate();
-      expect(value.has('k')).toBe(true);
-      expect(value.operator).not.toBe(op);
-      expect(calls).toBe(before);
+  test.each([false, true])(
+    'a name whose value is a call reads it once, constant: %s',
+    (isConstant) => {
+      const { ce, counter } = engine();
+      const value = ce.box(['Hold', ['h', 2]]).ops![0];
+      ce.declare('a', { isConstant, value });
+      const before = counter.calls;
+      const s = ce
+        .box(['Series', ['Multiply', ['Sin', 'a'], 'x'], 'x', 0, 3])
+        .evaluate();
+      expect(s.isSame(ce.box(['Multiply', ['Sin', 3], 'x']))).toBe(true);
+      expect(counter.calls - before).toBe(1);
     }
   );
-
-  test('D does not request a hidden constant through an alias after a precision change', () => {
-    const ce = new ComputeEngine();
-    let calls = 0;
-    ce.declare('k', {
-      isConstant: true,
-      type: 'number',
-      value: (engine) => {
-        calls++;
-        return engine.number(5);
-      },
-    });
-    ce.declare('a', { type: 'number', value: ce.box('k', { form: 'raw' }) });
-    const formula = ce.box(['D', ['Multiply', ['Sin', 'a'], 'x'], 'x']);
-    ce.precision += 1;
-    const before = calls;
-    formula.evaluate();
-    expect(calls).toBe(before);
-  });
-
-  test('a host constant with a host call value does not run it', () => {
-    const ce = new ComputeEngine();
-    let calls = 0;
-    ce.declare('h', {
-      signature: '(number) -> number',
-      evaluate: ([x], { engine }) => {
-        calls += 1;
-        return engine.number(x.re + 1);
-      },
-    });
-    ce.declare('k', {
-      isConstant: true,
-      value: ce.box(['Hold', ['h', 2]]).ops![0],
-    });
-    const before = calls;
-    ce.box(['Series', ['Multiply', ['Sin', 'k'], 'x'], 'x', 0, 3]).evaluate();
-    expect(calls - before).toBe(0);
-  });
 });
 
 describe('CE-659: the zero tests of one Series call', () => {
@@ -221,36 +143,5 @@ describe('CE-659: the zero tests of one Series call', () => {
     expect(run(new ComputeEngine(), expr)).toBe(
       'sin(1) + x * (sin(1) + cos(1)) + cos(1) * x^2 + (-1/3 * sin(1) + 1/3 * cos(1)) * x^3 + BigO(x^4)'
     );
-  });
-
-  test('a coefficient whose symbol holds a draw is not tested, and draws nothing', () => {
-    // `sin(r)` with `r := Random()` is pure by `isPure`, which does not
-    // follow the value of `r`. The coefficient is not tested for 0 (its
-    // value changes at each draw) and stays in the result. Before, each test
-    // of `sin(r)` drew once, and a verdict kept for the call made two
-    // coefficients share one draw. The number of draws is read from the
-    // seeded stream: the draw that follows the series is the first draw of
-    // the seed when the series drew nothing.
-    const ce = new ComputeEngine();
-    ce.assign('r', ce.box(['Random']));
-    const seriesExpr = [
-      'Series',
-      [
-        'Add',
-        ['Multiply', ['Sin', 'r'], 'x'],
-        ['Multiply', ['Sin', 'r'], ['Power', 'x', 2]],
-      ],
-      'x',
-      0,
-      2,
-    ];
-    expect(run(ce, seriesExpr)).toBe('sin(r) * x^2 + x * sin(r)');
-    const firstDraw = run(ce, ['WithRandomSeed', 7, ['Random']]);
-    const afterSeries = run(ce, [
-      'WithRandomSeed',
-      7,
-      ['Block', seriesExpr, ['Random']],
-    ]);
-    expect(afterSeries).toBe(firstDraw);
   });
 });

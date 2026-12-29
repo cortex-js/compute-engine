@@ -4,15 +4,15 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
 describe('List reductions', () => {
   /**
    * The derivative of a number that an operator computes from a whole list
-   * (`Mean`, `Norm`, `Variance` of a list) stays a `D`: the chain rule
+   * (`Mean`, `Variance` of a list) stays a `D`: the chain rule
    * `F′(g)·g′` has no correct form when `g` is a list, because the partial
    * derivative is a gradient and the product a dot product. The `Multiply` of
    * the chain rule multiplies each element, and would give a list for the
    * derivative of a number.
    *
-   * `Min` and `Max` of one list have a rule of their own, the derivative of
-   * the selected element (`derivative-min-max-of-list.test.ts`). It declines
-   * for a list written with a function, as in the corpus form below.
+   * The formula is evaluated first, so an operator that has a value for a list
+   * of formulas (`Norm`, `MatrixMultiply`) is differentiated in that value.
+   * `Min` and `Max` are in `derivative-min-max-of-list.test.ts`.
    *
    * Corpus: the Desmos document `neyret/lwuwgb9ic5` (Tycho) draws
    * `|m_2 - m| / sqrt((d/dx (m_2 - m))^2 + (d/dy (m_2 - m))^2)`, where `m` and
@@ -33,7 +33,7 @@ describe('List reductions', () => {
   }
 
   describe('CE-1602: the derivative of a number computed from a list', () => {
-    test.each(['Mean', 'Median', 'Norm', 'Variance', 'StandardDeviation'])(
+    test.each(['Mean', 'Median', 'Variance', 'StandardDeviation'])(
       '%s of a list stays a D, and a number',
       (op) => {
         const ce = engine();
@@ -43,11 +43,25 @@ describe('List reductions', () => {
       }
     );
 
-    test('a list among several arguments declines the whole call', () => {
+    test('the norm of a list is a number, and so is its derivative', () => {
+      const ce = engine();
+      const result = ce.expr(['D', ['Norm', list], 'x'] as never).evaluate();
+      expect(result.type.matches('number')).toBe(true);
+      // d/dx √(x⁴ + (x-1)⁴) = 2(x³ + (x-1)³) / √(x⁴ + (x-1)⁴)
+      for (const x of [-0.4, 0.7, 2])
+        expect(result.subs({ x }).N().re).toBeCloseTo(
+          (2 * (x ** 3 + (x - 1) ** 3)) / Math.hypot(x ** 2, (x - 1) ** 2),
+          10
+        );
+    });
+
+    test('a list among several arguments of Min', () => {
       const ce = engine();
       const result = ce.expr(['D', ['Min', x2, list], 'x'] as never).evaluate();
-      expect(result.operator).toBe('D');
       expect(result.type.matches('number')).toBe(true);
+      // The smallest is `(x - 1)^2` at 0.7, and `x^2` at 0.2.
+      expect(result.subs({ x: 0.7 }).N().re).toBeCloseTo(-0.6, 10);
+      expect(result.subs({ x: 0.2 }).N().re).toBeCloseTo(0.4, 10);
     });
 
     test('a function declared with a list parameter and a number result', () => {
@@ -101,8 +115,8 @@ describe('List reductions', () => {
         ce
           .expr([
             'List',
-            ['Multiply', 2, 'x', ['Cos', x2]],
-            ['Multiply', 2, ['Add', 'x', -1], ['Cos', shifted]],
+            ['D', ['Sin', x2], 'x'],
+            ['D', ['Sin', shifted], 'x'],
           ] as never)
           .evaluate().json
       );
@@ -214,10 +228,10 @@ describe('Collection-valued arguments that bind whole', () => {
   }
 
   describe('CE-1608: the derivative of a call that does not map over a collection', () => {
-    test('MatrixMultiply of two lists stays a D', () => {
+    test('MatrixMultiply of two lists is the derivative of their dot product', () => {
       const ce = engine();
       const result = derivative(ce, ['MatrixMultiply', list, list]);
-      expect(result.operator).toBe('D');
+      expect(result.toString()).toBe('4x^3 + 4(x - 1)^3');
     });
 
     test('Min of a union with a list stays a D, and a number', () => {
@@ -264,7 +278,7 @@ describe('Collection-valued arguments that bind whole', () => {
       expect(result.operator).toBe('D');
     });
 
-    test('a derivative key that declines does not fall back to the body', () => {
+    test('a function with a body and a derivative key runs as usual', () => {
       const ce = engine();
       ce.declare('K', {
         signature: '(list<number>) -> list<number>',
@@ -272,7 +286,7 @@ describe('Collection-valued arguments that bind whole', () => {
         derivative: [['Function', 42, 'z']],
       });
       const result = derivative(ce, ['K', ['Multiply', 'x', 'V']]);
-      expect(result.operator).toBe('D');
+      expect(result.toString()).toBe('3V^3 * x^2');
     });
 
     test('a function of unknown type of a union with a list stays a D', () => {
@@ -486,16 +500,17 @@ describe('Broadcasting over lists', () => {
       );
     });
 
-    test('a tuple is a norm, and a list or a complex operand stays unevaluated', () => {
+    test('a tuple is a norm, a list maps, and a complex operand stays unevaluated', () => {
       const host = new ComputeEngine();
       host.declare('W', 'broadcastable<complex>');
       expect(dHost(host, ['Abs', ['Multiply', 'W', 'x']])).toBe(
         'D(|W * x|, x)'
       );
-      expect(dHost(host, ['Abs', ['List', 'x', x2]])).toBe('D(|[x,x^2]|, x)');
-      expect(dHost(host, ['Abs', ['Tuple', 'x', 2]])).toBe(
-        'Real(Conjugate(x)) / sqrt(|x|^2 + 4)'
+      expect(dHost(host, ['Abs', ['List', 'x', x2]])).toBe(
+        '[Sign(x),2x * Sign(x^2)]'
       );
+      const norm = host.box(['D', ['Abs', ['Tuple', 'x', 2]], 'x']).evaluate();
+      expect(norm.subs({ x: 1.5 }).N().re).toBeCloseTo(0.6, 10);
     });
   });
 });
@@ -598,22 +613,25 @@ describe('CE-5025: a function applied to each element of a matrix', () => {
     ['sin(t*m)', Math.cos(1)],
     ['exp(t*m)', Math.exp(1)],
     ['ln(sin(t*m))', 1 / Math.tan(1)],
-  ] as const)('an inferred list stays a name in D(%s, t)', (formula, cell) => {
+  ] as const)('an inferred list has its value in D(%s, t)', (formula, cell) => {
     const ce = new ComputeEngine();
     const d = executeEpsil(ce, m + `D(${formula}, t)`).value;
-    expect(d.toString()).toContain('m * t');
+    expect(d.has('m')).toBe(false);
     ce.assign('t', 1);
     expect(d.N().at(1)?.at(1)?.re).toBeCloseTo(cell, 12);
   });
 
-  test('a declared matrix uses HadamardProduct throughout the explanation', () => {
+  test('a declared matrix uses HadamardProduct in the rules of the explanation', () => {
     const ce = new ComputeEngine();
     ce.declare('A', 'matrix');
     ce.assign('A', ce.box(['List', ['List', 1, 2], ['List', 3, 5]]));
     for (const f of ['\\sin(tA)', '\\exp(tA)']) {
       const steps = ce.parse(f).explain('D', { variable: 't' }).steps;
       expect(steps.length).toBeGreaterThan(0);
-      for (const step of steps)
+      // The last step gives the value, where `A` has its value.
+      const rules = steps.filter((x) => x.id !== 'derivative.simplify');
+      expect(rules.length).toBeGreaterThan(0);
+      for (const step of rules)
         expect(step.value.toString()).toMatch(/^HadamardProduct\(/);
     }
   });
@@ -631,7 +649,6 @@ describe('CE-5025: a function applied to each element of a matrix', () => {
       const late = d();
       const { steps } = ce.box(formula).explain('D', { variable: 't' });
       expect(steps.length).toBeGreaterThan(0);
-      for (const step of steps) expect(step.value.operator).toBe('Apply');
       ce.assign('t', 1);
       const literal = ce.box(['D', ['Sin', ['Multiply', 't', rows]], 't']);
       const expected = literal.evaluate().N().toString();
@@ -647,21 +664,17 @@ describe('CE-5025: a function applied to each element of a matrix', () => {
     );
   });
 
-  test('other calls without a scalar rule stay a D', () => {
-    expect(run(m + 'D(BesselJ(2, t*m), t)')).toBe('D(BesselJ(2, m * t), t)');
-    expect(run(m + 'D(t / m, t)')).toBe('D(t / m, t)');
-    expect(run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(h(t*m), t)')).toBe(
-      'D(h(m * t), t)'
+  test('a name that holds the matrix is read in any call', () => {
+    const h = 'h(x: broadcastable<number>) = x^2 + 1; ';
+    expect(run(m + 'D(BesselJ(2, t*m), t)')).toBe(
+      run('D(BesselJ(2, [[t, 2t], [3t, 5t]]), t)')
     );
-    expect(
-      run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(sin(h(t*m)), t)')
-    ).toBe('D(sin(h(m * t)), t)');
-  });
-
-  test('a call that does not depend on the variable is a constant', () => {
-    expect(run(m + 'h(x: broadcastable<number>) = x^2 + 1; D(t*h(m), t)')).toBe(
-      'h(m)'
+    expect(run(m + 'D(t / m, t)')).toBe('[[1,1/2],[1/3,1/5]]');
+    expect(run(m + h + 'D(h(t*m), t)')).toBe('[[2t,8t],[18t,50t]]');
+    expect(run(m + h + 'D(sin(h(t*m)), t)')).toBe(
+      '[[2t * cos(t^2 + 1),8t * cos(4t^2 + 1)],[18t * cos(9t^2 + 1),50t * cos(25t^2 + 1)]]'
     );
+    expect(run(m + h + 'D(t*h(m), t)')).toBe('[[2,5],[10,26]]');
   });
 
   test('the derivative of each cell equals a central difference', () => {

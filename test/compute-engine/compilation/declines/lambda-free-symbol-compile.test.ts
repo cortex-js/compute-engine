@@ -23,7 +23,7 @@ describe('a lambda body with an unbound free symbol', () => {
     expect(() => integral.N()).not.toThrow();
     // Nothing to integrate numerically: stay symbolic, as the equivalent
     // inline integrand `∫(q + x)dx` already did.
-    expect(integral.N().toString()).toContain('n(x, 0.5)');
+    expect(integral.N().toString()).toBe('int_(-1)^(1)(q + x + 0.5 dx)');
   });
 
   test('sees a free symbol reachable only through an assigned value', () => {
@@ -32,13 +32,13 @@ describe('a lambda body with an unbound free symbol', () => {
     ce.assign('n', ce.parse('x \\mapsto b + x'));
     const integral = ce.parse('\\int_{-1}^{1} n(x)\\mathrm{d}x');
     expect(() => integral.N()).not.toThrow();
-    expect(integral.N().toString()).toContain('n(x)');
+    expect(integral.N().toString()).toBe('int_(-1)^(1)(c + x + 1 dx)');
   });
 
   test('a symbol of the callee named like the integration variable', () => {
     const ce = new ComputeEngine();
-    // The integral reads the body of `n` by name: its `x` is the integration
-    // variable, so the integrand is `x + x` and `∫_{-1}^{1} 2x dx = 0`.
+    // The call gives `x + x`, where each `x` is the name of the variable, so
+    // the integral is `∫_{-1}^{1} 2x dx = 0`.
     ce.assign('n', ce.parse('t \\mapsto x + t'));
     const integral = ce.parse('\\int_{-1}^{1} n(x)\\mathrm{d}x');
     expect(integral.evaluate().toString()).toBe('0');

@@ -821,21 +821,22 @@ describe('distribution operators', () => {
       );
     });
 
-    test('an integral of a closed form that does not evaluate keeps its integrand', () => {
+    test('an integral that has no closed form keeps the value of its integrand', () => {
       expect(
         ev([
           'Integrate',
           ['CDF', normal, 'x'],
           ['Limits', 'x', 'NegativeInfinity', 0],
         ])
-      ).toBe('int_(-oo)^(0)(CDF(NormalDistribution(0, 1), x) dx)');
+      ).toBe('int_(-oo)^(0)(1/2 * Erfc(-sqrt(2)/2 * x) dx)');
     });
 
-    test('a discrete distribution keeps its applications', () => {
-      // The mass is 0 off the integers: the closed form, which holds at the
-      // integers only, is not differentiated or integrated.
+    test('a discrete distribution', () => {
+      // The distribution function is constant between the integers. The mass is 0
+      // off the integers: the closed form, which holds at the integers only, is
+      // not integrated.
       expect(ev(['D', ['CDF', ['PoissonDistribution', 2], 'x'], 'x'])).toBe(
-        'Apply(Derivative("CDF", 0, 1), PoissonDistribution(2), x)'
+        'Which(x < 0, 0, True, 0)'
       );
       expect(
         ev([
@@ -843,7 +844,9 @@ describe('distribution operators', () => {
           ['PDF', ['PoissonDistribution', 2], 'x'],
           ['Limits', 'x', 0, 1],
         ])
-      ).toBe('int_(0)^(1)(PDF(PoissonDistribution(2), x) dx)');
+      ).toBe(
+        'int_(0)^(1)(Which(floor(x) == x && 0 <= x, 2^x / (x! * e^2), True, 0) dx)'
+      );
     });
   });
 

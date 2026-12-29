@@ -430,60 +430,19 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
     ]);
   });
 
-  test('a formula that is not a number makes the symbol the point', () => {
+  test('a formula that is a list binds the variable too', () => {
     for (const form of ['raw', 'structural', 'canonical'] as const) {
-      const list = new ComputeEngine().expr(['Limit', ['List', 1, 2], 'x', 1], {
-        form,
-      });
-      expect(list.freeVariables).toEqual(['x']);
+      const list = new ComputeEngine().expr(
+        ['Limit', ['List', ['Add', 'x', 1], 2], 'x', 1],
+        { form }
+      );
+      expect(list.freeVariables).toEqual([]);
       const engine = new ComputeEngine();
-      engine.declare('g', 'function');
-      const g = engine.expr(['Limit', 'g', 'x', 1], { form });
-      expect(g.freeVariables).toEqual(['g', 'x']);
-      const inverse = new ComputeEngine().expr(
-        ['Limit', ['InverseFunction', 'Sin'], 'x', 1],
-        { form }
-      );
-      expect(inverse.freeVariables).toEqual(['x']);
-      // `Sin` of a list broadcasts: the formula is a list.
-      const broadcast = new ComputeEngine().expr(
-        ['Limit', ['Sin', ['List', 0, 1]], 'x', 1],
-        { form }
-      );
-      expect(broadcast.freeVariables).toEqual(['x']);
-      // The declared result of `h` is a list.
-      const declared = new ComputeEngine();
-      declared.declare('h', '(real) -> list<real>');
-      expect(
-        declared.expr(['Limit', ['h', 2], 'x', 1], { form }).freeVariables
-      ).toEqual(['x']);
+      engine.declare('L', 'list<real>');
+      const held = engine.expr(['Limit', 'L', 'x', 1], { form });
+      expect(held.freeVariables).toEqual(['L']);
+      expect(held.subs({ x: 2 }).json).toEqual(held.json);
     }
-    // The canonical form reads a macro as its body, and the type of `If`
-    // from its branches: the node as written does not bind `x`.
-    const macro = new ComputeEngine();
-    macro.declare('F', { macro: 'Sin' });
-    expect(
-      macro.expr(['Limit', 'F', 'x', 1], { form: 'raw' }).freeVariables
-    ).toContain('x');
-    expect(
-      new ComputeEngine().expr(
-        ['Limit', ['If', 'True', 'True', 'False'], 'x', 1],
-        {
-          form: 'raw',
-        }
-      ).freeVariables
-    ).toContain('x');
-    // A structural formula keeps the definition it was boxed with.
-    const engine = new ComputeEngine();
-    engine.declare('L', 'list<real>');
-    const held = engine.expr(['Limit', 'L', 'x', 1], { form: 'structural' });
-    engine.pushScope();
-    engine.declare('L', 'real');
-    expect(held.freeVariables).toEqual(['L', 'x']);
-    engine.popScope();
-    expect(written(['Limit', ['List', 1, 2], 'x', 1], { x: 2 }, 'raw')).toEqual(
-      ['Limit', ['List', 1, 2], 2, 1]
-    );
   });
 
   test('the symbol after a function name is the point', () => {
@@ -550,9 +509,8 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
 
 describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', () => {
   // `Limit(f, a)`, `NLimit(f, a)`, `ND(f, a)` and `NIntegrate(f, a, b)` write
-  // no variable: the canonical form binds the first candidate of the
-  // formula. The raw and structural forms bind the same name, in the
-  // formula only.
+  // no variable: the name of the formula is the parameter, in each form, and in
+  // the formula only.
   const forms = ['raw', 'structural', 'canonical'] as const;
   const sinc: any = ['Divide', ['Sin', 'y'], 'y'];
 
@@ -592,29 +550,29 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
     check(['NIntegrate', ['Power', 'y', 2], 0, 1], { y: 3 }, [], 1 / 3);
   });
 
-  test('the other symbols of the formula are free', () => {
-    // The variable is the first candidate in sorted order: `b` in `b·x`.
-    const json = ['NIntegrate', ['Multiply', 'x', 'b'], 0, 'x'];
-    check(json, { x: 2, b: 5 }, ['x'], 4);
-    expect(
-      new ComputeEngine().expr(json, { form: 'raw' }).subs({ x: 2, b: 5 }).json
-    ).toEqual(['NIntegrate', ['Multiply', 2, 'b'], 0, 2]);
+  test('a formula with two names is an error', () => {
+    for (const json of [
+      ['NIntegrate', ['Multiply', 'x', 'b'], 0, 1],
+      ['Limit', ['Multiply', 'x', 'b'], 2],
+      ['Limit', ['Delimiter', ['Multiply', 'x', 'b']], 2],
+      ['Limit', ['Multiply', 'x', 'b'], ['To', 2, 1]],
+      ['ND', ['Multiply', 'x', 'b'], 1],
+    ] as any[])
+      for (const form of forms) {
+        const value = new ComputeEngine().expr(json, { form }).evaluate();
+        expect(value.toString()).toContain('callback-arity');
+      }
   });
 
   test('the point reads the enclosing variable of the same name', () => {
-    // `Limit(y·z, y)`: the variable `y` is bound in the formula, and the
+    // `Limit(y^2, y)`: the parameter `y` is bound in the formula, and the
     // point `y` is free.
     for (const form of ['raw', 'structural'] as const) {
-      const e = new ComputeEngine().expr(
-        ['Limit', ['Multiply', 'y', 'z'], 'y'],
-        { form }
-      );
-      expect(e.freeVariables).toEqual(['y', 'z']);
-      expect(e.subs({ y: 3, z: 2 }).json).toEqual([
-        'Limit',
-        ['Multiply', 'y', 2],
-        3,
-      ]);
+      const e = new ComputeEngine().expr(['Limit', ['Power', 'y', 2], 'y'], {
+        form,
+      });
+      expect(e.freeVariables).toEqual(['y']);
+      expect(e.subs({ y: 3 }).json).toEqual(['Limit', ['Power', 'y', 2], 3]);
     }
   });
 
@@ -647,11 +605,10 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
       forms.map(
         (form) => new ComputeEngine().expr(json, { form }).freeVariables
       );
-    // A parenthesized formula binds its first candidate.
-    expect(free(['Limit', ['Delimiter', ['Multiply', 'y', 'z']], 0])).toEqual([
-      ['z'],
-      ['z'],
-      ['z'],
+    expect(free(['Limit', ['Delimiter', ['Power', 'y', 2]], 0])).toEqual([
+      [],
+      [],
+      [],
     ]);
     // A parenthesized literal names its own parameter.
     expect(
@@ -662,8 +619,12 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
         1,
       ])
     ).toEqual([['z'], ['z'], ['z']]);
-    // A parenthesized lone symbol is a lone symbol.
-    expect(free(['Limit', ['Delimiter', 'y'], 0])).toEqual([[], [], []]);
+    // A parenthesized name is a name alone: the name of a function, free.
+    expect(free(['Limit', ['Delimiter', 'y'], 0])).toEqual([
+      ['y'],
+      ['y'],
+      ['y'],
+    ]);
   });
 
   test('an operand that denotes a function binds nothing', () => {
@@ -679,14 +640,13 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
   });
 
   test('a To point with no variable is the point of the implicit form', () => {
-    // `To(2, 1)` names no variable: the limit binds `y`, as the canonical
-    // form does.
+    // `To(2, 1)` names no variable.
     for (const form of forms) {
       const e = new ComputeEngine().expr(
-        ['Limit', ['Multiply', 'y', 'z'], ['To', 2, 1]],
+        ['Limit', ['Power', 'y', 2], ['To', 2, 1]],
         { form }
       );
-      expect(e.freeVariables).toEqual(['z']);
+      expect(e.freeVariables).toEqual([]);
     }
   });
 
@@ -703,151 +663,27 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
   });
 });
 
-describe('RAW IMPLICIT FORM: A REPLACEMENT DOES NOT CHANGE THE VARIABLE', () => {
-  // A replacement that brings in a candidate that sorts before the variable
-  // (`a` before `y`) would change the variable that the rebuilt node
-  // chooses. The node writes its variables instead: the formula of a `Limit`
-  // becomes the function literal of its variable, as the canonical form
-  // holds it, and each limit of an `Integrate` names its variable.
-  const forms = ['raw', 'structural', 'canonical'] as const;
-
-  // In each form, `z` replaced by `a`, then `a` replaced by `3`, gives the
-  // value `value`: `a` is not the variable of the node, so the second
-  // substitution replaces it.
-  const at = (json: any, value: number) => {
-    for (const form of forms) {
-      const e = new ComputeEngine()
-        .expr(json, { form })
-        .subs({ z: 'a' })
-        .subs({ a: 3 });
-      expect(e.evaluate().N().re).toBeCloseTo(value, 6);
-    }
-  };
-
-  test('Limit: the variable stays y', () => {
-    const e = raw(['Limit', ['Multiply', 'y', 'z'], 1]).subs({ z: 'a' });
-    expect(e.json).toEqual([
-      'Limit',
-      ['Function', ['Multiply', 'y', 'a'], 'y'],
-      1,
-    ]);
-    expect(e.evaluate().json).toEqual('a');
-    at(['Limit', ['Multiply', 'y', 'z'], 2], 6);
-  });
-
-  test('NLimit, ND and NIntegrate: the variable stays y', () => {
-    at(['NLimit', ['Multiply', 'y', 'z'], 2], 6);
-    at(['ND', ['Multiply', 'y', 'y', 'z'], 1], 6);
-    at(['NIntegrate', ['Multiply', 'y', 'z'], 0, 1], 1.5);
-  });
-
-  test('Integrate with limits that name no variable: the variable stays y', () => {
-    const json = [
-      'Integrate',
-      ['Multiply', 'y', 'z'],
-      ['Limits', 'Nothing', 0, 1],
-    ];
-    const e = raw(json).subs({ z: 'a' });
-    expect(e.json).toEqual([
-      'Integrate',
-      ['Function', ['Multiply', 'y', 'a'], 'y'],
-      ['Limits', 'Nothing', 0, 1],
-    ]);
-    expect(e.evaluate().toString()).toEqual(
-      ce.expr(['Multiply', ['Rational', 1, 2], 'a']).toString()
-    );
-    // A limit written `Range(0, 1)` is kept as written.
-    expect(
-      raw(['Integrate', ['Multiply', 'y', 'z'], ['Range', 0, 1]]).subs({
-        z: 'a',
-      }).json
-    ).toEqual([
-      'Integrate',
-      ['Function', ['Multiply', 'y', 'a'], 'y'],
-      ['Range', 0, 1],
-    ]);
-    // Two limits: the variables stay `w` and `y`.
-    const two = raw([
-      'Integrate',
-      ['Multiply', 'y', 'z', 'w'],
-      ['Limits', 'Nothing', 0, 1],
-      ['Limits', 'Nothing', 0, 1],
-    ]).subs({ z: 'a' });
-    expect(two.json[1]).toEqual([
-      'Function',
-      ['Multiply', 'y', 'a', 'w'],
-      'w',
-      'y',
-    ]);
-    expect(two.subs({ a: 4 }).evaluate().json).toEqual(1);
-  });
-
-  test('a bound that reads the name of a variable reads the enclosing value', () => {
-    // The variables `x` and `y` are bound in the integrand only: the `x` of
-    // the upper bound of the second limit is free, and becomes `2`. The
-    // value is `a·(1/2)·(2²/2) = a`.
+describe('RAW IMPLICIT INTEGRAL: LIMITS THAT NAME NO VARIABLE', () => {
+  test('two limits and two names', () => {
+    // ∫₀¹ ∫₀² y·w
     const e = raw([
       'Integrate',
-      ['Multiply', 'x', 'y', 'z'],
+      ['Multiply', 'y', 'w'],
+      ['Limits', 'Nothing', 0, 1],
+      ['Limits', 'Nothing', 0, 2],
+    ]);
+    expect(e.subs({ y: 5, w: 7 }).evaluate().json).toEqual(1);
+  });
+
+  test('a bound that reads the name of a parameter reads the enclosing value', () => {
+    const e = raw([
+      'Integrate',
+      ['Multiply', 'x', 'y'],
       ['Limits', 'Nothing', 0, 1],
       ['Limits', 'Nothing', 0, 'x'],
-    ]).subs({ z: 'a', x: 2 });
+    ]).subs({ x: 2 });
     expect(e.json[3]).toEqual(['Limits', 'Nothing', 0, 2]);
-    expect(e.evaluate().json).toEqual('a');
-  });
-
-  test('a replacement that keeps the variable keeps the formula', () => {
-    // `y·zz` still chooses `y`: the node is rebuilt as written.
-    expect(
-      raw(['Limit', ['Multiply', 'y', 'z'], 1]).subs({ z: 'zz' }).json
-    ).toEqual(['Limit', ['Multiply', 'y', 'zz'], 1]);
-  });
-
-  test('the variable of an indefinite limit stays free', () => {
-    // `∫ y·z` in `y`, with `z` replaced by `a`: `a·y²/2`. The variable is
-    // written in the limit, and a later substitution of `y` applies the
-    // antiderivative at a point: `a·b²/2`.
-    const json = [
-      'Integrate',
-      ['Multiply', 'y', 'z'],
-      ['Limits', 'Nothing', 'Nothing', 'Nothing'],
-    ];
-    const e = raw(json).subs({ z: 'a' });
-    expect(e.json).toEqual([
-      'Integrate',
-      ['Multiply', 'y', 'a'],
-      ['Limits', 'y', 'Nothing', 'Nothing'],
-    ]);
-    const value = (x: any, y: Record<string, number>) =>
-      x.subs(y).evaluate().N().re;
-    expect(value(e.subs({ y: 'b' }), { a: 3, b: 2 })).toBeCloseTo(6, 6);
-    // Replacing the variable itself: `z·b²/2`, not `∫ b·z db` in another
-    // variable.
-    expect(value(raw(json).subs({ y: 'b' }), { z: 3, b: 2 })).toBeCloseTo(6, 6);
-  });
-
-  test('a bound of an indefinite integral reads its own variable outside', () => {
-    // `∫_0^x (∫ x·y·z dy) dx` with `z` replaced by `a` and the outer `x` by
-    // `2`: the inner value is `x·a·y²/2`, and `∫_0^2 x dx = 2`, so `a·y²`.
-    const e = raw([
-      'Integrate',
-      ['Multiply', 'x', 'y', 'z'],
-      ['Limits', 'Nothing', 0, 'x'],
-      ['Limits', 'Nothing', 'Nothing', 'Nothing'],
-    ]).subs({ z: 'a', x: 2 });
-    expect(e.subs({ a: 3, y: 2 }).evaluate().N().re).toBeCloseTo(12, 6);
-  });
-
-  test('a definite variable stays bound when an indefinite one is replaced', () => {
-    // `∫∫ x·y·z dx dy`, `x` from 0 to 1 and `y` indefinite: `z·y²/4`, so
-    // `y` replaced by `w` gives `z·w²/4`.
-    const e = raw([
-      'Integrate',
-      ['Multiply', 'x', 'y', 'z'],
-      ['Limits', 'Nothing', 0, 1],
-      ['Limits', 'Nothing', 'Nothing', 'Nothing'],
-    ]).subs({ y: 'w' });
-    expect(e.subs({ w: 2, z: 3 }).evaluate().N().re).toBeCloseTo(3, 6);
+    expect(e.evaluate().json).toEqual(1);
   });
 
   test('a user definition of Integrate keeps its operand', () => {
@@ -866,95 +702,5 @@ describe('RAW IMPLICIT FORM: A REPLACEMENT DOES NOT CHANGE THE VARIABLE', () => 
       ['Multiply', 'y', 'a'],
       ['Limits', 'Nothing', 0, 1],
     ]);
-  });
-});
-
-describe('RAW IMPLICIT FORM: THE VARIABLE DOES NOT CAPTURE A REPLACEMENT', () => {
-  // The node binds the variable that it chooses from its formula (`y` in
-  // `y·z`). A replacement of `z` that holds `y` must read the outer `y`:
-  // the node writes its variable, and the function literal renames its
-  // parameter, as in the canonical form.
-  const forms = ['raw', 'structural', 'canonical'] as const;
-
-  // In each form, `z` replaced by `y`, then `y` replaced by `3`, gives the
-  // value `value`.
-  const at = (json: any, value: number) => {
-    for (const form of forms) {
-      const e = new ComputeEngine()
-        .expr(json, { form })
-        .subs({ z: 'y' })
-        .subs({ y: 3 });
-      expect(e.evaluate().N().re).toBeCloseTo(value, 6);
-    }
-  };
-
-  test('Limit: the replacement reads the outer y', () => {
-    const e = raw(['Limit', ['Multiply', 'y', 'z'], 1]).subs({ z: 'y' });
-    expect(e.json).toEqual([
-      'Limit',
-      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
-      1,
-    ]);
-    expect(e.evaluate().json).toEqual('y');
-    at(['Limit', ['Multiply', 'y', 'z'], 2], 6);
-  });
-
-  test('NLimit, ND and NIntegrate: the replacement reads the outer y', () => {
-    at(['NLimit', ['Multiply', 'y', 'z'], 2], 6);
-    at(['ND', ['Multiply', 'y', 'y', 'z'], 1], 6);
-    at(['NIntegrate', ['Multiply', 'y', 'z'], 0, 1], 1.5);
-  });
-
-  test('Integrate with limits that name no variable', () => {
-    const e = raw([
-      'Integrate',
-      ['Multiply', 'y', 'z'],
-      ['Limits', 'Nothing', 0, 1],
-    ]).subs({ z: 'y' });
-    expect(e.json).toEqual([
-      'Integrate',
-      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
-      ['Limits', 'Nothing', 0, 1],
-    ]);
-    expect(e.subs({ y: 4 }).evaluate().json).toEqual(2);
-  });
-
-  test('the decline mode substitutes instead of declining', () => {
-    const e = subsIfCaptureFree(raw(['Limit', ['Multiply', 'y', 'z'], 1]), {
-      z: ce.symbol('y'),
-    });
-    expect(e?.json).toEqual([
-      'Limit',
-      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
-      1,
-    ]);
-  });
-});
-
-describe('RAW IMPLICIT FORM: THE WRITTEN NODE KEEPS ITS FUNCTION', () => {
-  test('ND substituted in a scope that declares another ND', () => {
-    // The structural node is bound to the library `ND`. The node that writes
-    // its variable is rebuilt with that function, not with the `ND` of the
-    // scope where the substitution runs.
-    const engine = new ComputeEngine();
-    const e = engine.expr(['ND', ['Multiply', 'y', 'z'], 1], {
-      form: 'structural',
-    });
-    engine.pushScope();
-    engine.declare('ND', 'function');
-    engine.assign('ND', engine.expr(['Function', 100, 'f', 'p']));
-    // The library `ND`, shadowed here, is serialized as `Apply(Module(ND),
-    // …)`.
-    const r = e.subs({ z: 'y' });
-    expect(r.json).toEqual([
-      'Apply',
-      ['Module', 'ND'],
-      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
-      1,
-    ]);
-    engine.popScope();
-    // The derivative of `y_1 ↦ y_1·y` is `y`: `3` with `y` replaced by `3`.
-    // The inner `ND` gives `100`.
-    expect(r.subs({ y: 3 }).N().re).toBeCloseTo(3, 6);
   });
 });

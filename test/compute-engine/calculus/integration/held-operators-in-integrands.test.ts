@@ -17,7 +17,11 @@ describe('CE-616: a definite integral evaluates a held Sum, Product or D', () =>
   test('a D in the integrand (MathJSON)', () => {
     const ce = new ComputeEngine();
     check(
-      ce.box(['Integrate', ['D', ['Power', 'x', 3], 'x'], ['Limits', 'x', 0, 1]]),
+      ce.box([
+        'Integrate',
+        ['D', ['Power', 'x', 3], 'x'],
+        ['Limits', 'x', 0, 1],
+      ]),
       1,
       1
     );
@@ -64,11 +68,7 @@ describe('CE-616: a definite integral evaluates a held Sum, Product or D', () =>
 
   test('a Sum times a constant', () => {
     const ce = new ComputeEngine();
-    check(
-      ce.parse('\\int_0^1 2\\left(\\sum_{k=1}^3 kx\\right)dx'),
-      6,
-      6
-    );
+    check(ce.parse('\\int_0^1 2\\left(\\sum_{k=1}^3 kx\\right)dx'), 6, 6);
   });
 
   test('a Product in the integrand', () => {
@@ -100,7 +100,11 @@ describe('CE-616: a definite integral evaluates a held Sum, Product or D', () =>
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     check(
-      ce.box(['Integrate', ['D', ['Power', 'x', 3], 'x'], ['Limits', 'x', 0, 1]]),
+      ce.box([
+        'Integrate',
+        ['D', ['Power', 'x', 3], 'x'],
+        ['Limits', 'x', 0, 1],
+      ]),
       1,
       1
     );
@@ -128,7 +132,9 @@ describe('CE-616: a definite integral evaluates a held Sum, Product or D', () =>
     ce.assign('E', ce.box(['List', 1, 2]));
     expect(
       ce
-        .parse('\\int_0^1 \\left(\\sum_{k=1}^3 kx\\right) f(x, \\operatorname{Evaluate}(E))\\,dx')
+        .parse(
+          '\\int_0^1 \\left(\\sum_{k=1}^3 kx\\right) f(x, \\operatorname{Evaluate}(E))\\,dx'
+        )
         .evaluate().json
     ).toEqual(['List', ['Rational', 9, 2], ['Rational', 15, 2]]);
   });
@@ -167,11 +173,7 @@ describe('CE-616: a definite integral evaluates a held Sum, Product or D', () =>
     check(bounded(['D', 'x', 'x']), ['Rational', 1, 2], 0.5);
     // A bound with `x` bound inside a nested sum: Σ_{x=1}^{2} 1 is 2, and
     // ∫_0^1 (x + 2x) dx is 3/2.
-    check(
-      bounded(['Sum', 1, ['Limits', 'x', 1, 2]]),
-      ['Rational', 3, 2],
-      1.5
-    );
+    check(bounded(['Sum', 1, ['Limits', 'x', 1, 2]]), ['Rational', 3, 2], 1.5);
   });
 
   test('a Sum or a D in a Hold stays held', () => {
@@ -320,56 +322,34 @@ describe('N() of an integral with a held D whose variable is free', () => {
     expect(I.N().re).toBeCloseTo(13, 6);
   });
 
-  test('a free symbol outside the held operators: the Sum is not evaluated', () => {
-    // `a` is outside the Sum, so no evaluation of the Sum can remove it. The
-    // integral stays symbolic, with the Sum as it was written.
+  test('a free symbol next to a Sum', () => {
     const value = dz([
       'Multiply',
       'a',
       ['Sum', ['Multiply', 'k', 'z'], ['Limits', 'k', 1, 3]],
-    ]).N();
-    expect(value.operator).toBe('Integrate');
-    expect(value.has('Sum')).toBe(true);
+    ]);
+    expect(value.evaluate().toString()).toBe('3a');
+    // `N()` has no number for `a`.
+    expect(value.N().operator).toBe('Integrate');
   });
 
-  test('an integrand with an effect is not evaluated before the quadrature', () => {
-    // `a` is free and the Sum calls `Random()`: the integral stays symbolic,
-    // and the Sum keeps its `Random()`.
-    const value = dz([
-      'Add',
-      'a',
-      ['Sum', ['Random'], ['Limits', 'k', 1, 2]],
-    ]).N();
-    expect(value.operator).toBe('Integrate');
-    expect(value.has('Random')).toBe(true);
-  });
-
-  test('an effect in the value of a symbol is not run before the quadrature', () => {
-    // `r` holds `Random()`: the Sum is impure through `r`, though `isPure`
-    // of the integrand is true. `a` is free and inside the Sum, so only an
-    // evaluation of the Sum could show whether it stays: the Sum is not
-    // evaluated, and no number is drawn.
+  test('an integrand with an effect is evaluated once', () => {
     const ce = new ComputeEngine();
-    ce.declare('r', { value: ce.box(['Random'], { form: 'raw' }) });
-    let draws = 0;
-    const random = Math.random;
-    Math.random = () => {
-      draws += 1;
-      return random();
-    };
-    try {
-      const value = ce
-        .box([
-          'Integrate',
-          ['Sum', ['Add', 'a', ['Multiply', 'k', 'r']], ['Limits', 'k', 1, 2]],
-          ['Limits', 'z', 0, 1],
-        ])
-        .N();
-      expect(value.operator).toBe('Integrate');
-    } finally {
-      Math.random = random;
-    }
-    expect(draws).toBe(0);
+    let calls = 0;
+    ce.declare('c', {
+      signature: '() -> number',
+      effects: 'any',
+      evaluate: () => ce.number(++calls),
+    });
+    const value = ce.box([
+      'Integrate',
+      ['Add', 'z', ['c']],
+      ['Limits', 'z', 0, 1],
+    ]);
+    expect(value.evaluate().toString()).toBe('3/2');
+    expect(calls).toBe(1);
+    expect(value.N().re).toBeCloseTo(2.5, 10);
+    expect(calls).toBe(2);
   });
 
   test('a Sum and a D in one integrand', () => {

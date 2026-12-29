@@ -3,8 +3,7 @@ import type { Expression } from '../../../src/compute-engine';
 
 /**
  * CE-5061. The type of a symbol can give the length of a list whose elements
- * are not known: a value that `D`, `Integrate`, `Series` and `HoldValues` hide,
- * or a symbol declared `vector<2>` with no value. A view of that symbol
+ * are not known: a value that `HoldValues` hides, or a symbol declared `vector<2>` with no value. A view of that symbol
  * (`Reverse(xs)`) then has a count, and no elements. A read inside the count is
  * not a read of an absent element: it stays unevaluated.
  */
@@ -21,47 +20,23 @@ function engine(): ComputeEngine {
 const evaluate = (ce: ComputeEngine, e: Json): Expression =>
   ce.box(e).evaluate();
 
+// An operator that names its variable reads the values of the other names.
+test('the derivative, the integral and the series of t * Reverse(xs)[2]', () => {
+  const ce = engine();
+  const f: Json = ['Multiply', 't', R];
+  expect(evaluate(ce, ['D', f, 't']).json).toBe(3);
+  expect(evaluate(ce, ['Integrate', f, 't']).toString()).toBe('3/2 * t^2');
+  expect(evaluate(ce, ['Series', f, 't']).toString()).toBe('3t');
+  const joined: Json = ['At', ['ListJoin', 'xs'], 2];
+  expect(evaluate(ce, ['D', ['Multiply', 't', joined], 't']).json).toBe(4);
+});
+
 describe('CE-5061: an element of a view of a list whose value is hidden', () => {
-  test('the derivative of t * Reverse(xs)[2]', () => {
-    const ce = engine();
-    const d = evaluate(ce, ['D', ['Multiply', 't', R], 't']);
-    expect(d.json).toEqual(R);
-    expect(d.evaluate().json).toBe(3);
-    ce.assign('xs', ce.box(['List', 5, 6]));
-    expect(d.evaluate().json).toBe(5);
-  });
-
-  test('the integral and the series of t * Reverse(xs)[2]', () => {
-    const ce = engine();
-    const i = evaluate(ce, ['Integrate', ['Multiply', 't', R], 't']);
-    expect(i.json).toEqual([
-      'Multiply',
-      ['Rational', 1, 2],
-      R,
-      ['Power', 't', 2],
-    ]);
-    expect(
-      i
-        .evaluate()
-        .isSame(ce.box(['Divide', ['Multiply', 3, ['Square', 't']], 2]))
-    ).toBe(true);
-    const s = evaluate(ce, ['Series', ['Multiply', 't', R], 't']);
-    expect(s.json).toEqual(['Multiply', 't', R]);
-  });
-
   test('HoldValues keeps the read', () => {
     const ce = engine();
     expect(evaluate(ce, ['HoldValues', R]).json).toEqual(R);
     const first: Json = ['First', ['Reverse', 'xs']];
     expect(evaluate(ce, ['HoldValues', first]).json).toEqual(first);
-  });
-
-  test('the derivative with an element of [...xs]', () => {
-    const ce = engine();
-    const read: Json = ['At', ['ListJoin', 'xs'], 2];
-    const d = evaluate(ce, ['D', ['Multiply', 't', read], 't']);
-    expect(d.json).toEqual(read);
-    expect(d.evaluate().json).toBe(4);
   });
 
   // Each view of `xs`, with the value of its first element.

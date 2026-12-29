@@ -303,11 +303,11 @@ describe('the scope of a set-builder', () => {
     ]);
   });
 
-  test('an invalid set of equations is printed as it is written', () => {
+  test('an invalid equation in a set is an error', () => {
     const result = value(
       'Solve(Set(x^2 + "a" == 3, Element(x, 1..5)), x)'
-    ) as unknown[][];
-    expect(result[1][0]).toEqual('Set');
+    ) as unknown[];
+    expect(result[0]).toEqual('Error');
   });
 });
 

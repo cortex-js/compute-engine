@@ -97,6 +97,7 @@ describe('CE-2386: a held operand that reads an element', () => {
       ['expand(x * ((1..3)[-1] + 1))', '4x'],
       ['expand(x * ([1..3, 4..6][1, 2] + 1))', '3x'],
       ['expand(x * ([k * pi for k in 1..2][2] + 1))', 'x + 2pi * x'],
+      ['let c = 1..2\nsolve(c[2] * x == 3, x)', '[3/2]'],
     ])('%s', (source, expected) => {
       expect(text(source)).toBe(expected);
     });
@@ -118,8 +119,6 @@ describe('CE-2386: a held operand that reads an element', () => {
         'function h(k) { let r = random(); r * k }\nexpand(x * [h(k) for k in 1..2][1])',
         'x * At(Comprehension(h(k), Element(k, 1..2)), 1)',
       ],
-      // `solve` keeps the name of a variable that has a value.
-      ['let c = 1..2\nsolve(c[2] * x == 3, x)', '[3 / At(c, 2)]'],
     ])('stays as it is: %s', (source, expected) => {
       expect(text(source)).toBe(expected);
     });

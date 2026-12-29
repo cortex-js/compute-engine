@@ -77,7 +77,12 @@ describe('CE-1455: a symbol of a stored value is not the parameter of the same n
     // `x·y` is `2·(x + 1)²`: the first `x` is the parameter.
     expect(
       run(Y_IS_SQUARE, defineF(['Expand', ['Multiply', 'x', 'y']]), ['f', 2])
-    ).toEqual(['Add', ['Multiply', 2, ['Power', 'x', 2]], ['Multiply', 4, 'x'], 2]);
+    ).toEqual([
+      'Add',
+      ['Multiply', 2, ['Power', 'x', 2]],
+      ['Multiply', 4, 'x'],
+      2,
+    ]);
   });
 
   test('the free variable of the body of a function that the operand calls', () => {
@@ -111,9 +116,9 @@ describe('CE-1455: a symbol of a stored value is not the local of the same name'
   });
 
   test('an operand that names the local reads the local', () => {
-    expect(
-      run(...inBlock(['Expand', ['Power', ['Add', 'x', 1], 2]]))
-    ).toEqual(9);
+    expect(run(...inBlock(['Expand', ['Power', ['Add', 'x', 1], 2]]))).toEqual(
+      9
+    );
   });
 });
 
@@ -214,10 +219,12 @@ describe('CE-1455: the values that the change must keep', () => {
       // The same equation solved in a function: the value of `w` is hidden
       // on the definition that the `w` of the value of `s` reads.
       expect(
-        run(s, w, ['Assign', 'f', ['Function', ['Solve', equation, 'w'], 'q']], [
-          'f',
-          3,
-        ])
+        run(
+          s,
+          w,
+          ['Assign', 'f', ['Function', ['Solve', equation, 'w'], 'q']],
+          ['f', 3]
+        )
       ).toEqual(['List', 1, -1]);
     }
   });

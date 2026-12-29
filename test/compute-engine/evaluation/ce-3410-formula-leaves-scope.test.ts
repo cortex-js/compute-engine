@@ -10,28 +10,26 @@ function run(source: string) {
 
 describe('CE-3410: a symbolic formula takes the values of the scope it leaves', () => {
   test.each([
-    ['an index', `[${I('m')} for m in [x + 1]][1]`, 6],
-    ['a local', `do { let p = x^2; ${I('p')} }`, 25],
-    ['a stored local', `do { let k = x; let r = ${I('k')}; k = 7; r }`, 5],
+    ['an index', `[${I('m')} for m in [x + 1]][1]`, 1.5],
+    // The integral of the larger of `x^2` and `sin(x)`.
+    ['a local', `do { let p = x^2; ${I('p')} }`, 0.46903084],
+    ['a stored local', `do { let k = x; let r = ${I('k')}; k = 7; r }`, 0.5],
     ['a parameter', `function f(a) { ${I('a')} }\nf(x)`, 0.5],
     [
       'a held argument',
       `hold function id(e) { e }\nfunction f(a) { id(${I('a')}) }\nf(x)`,
       0.5,
     ],
-  ])(
-    '%s: only ordinary arguments supply x before the integral binds it',
-    (_, src, n) => {
-      const { ce, value } = run(src);
-      expect(value.has(['a', 'k', 'm', 'p'])).toBe(false);
-      ce.assign('x', 5);
-      ce.assign('w', 1);
-      expect(value.N().re).toBeCloseTo(n, 8);
-    }
-  );
+  ])('%s: the x that it holds is the variable of the integral', (_, src, n) => {
+    const { ce, value } = run(src);
+    expect(value.has(['a', 'k', 'm', 'p'])).toBe(false);
+    ce.assign('x', 5);
+    ce.assign('w', 1);
+    expect(value.N().re).toBeCloseTo(n, 8);
+  });
 
   test.each([
-    ['an index', '[if u > 0 { D(m*x^2, x) } else {0} for m in [x]][1]', 50],
+    ['an index', '[if u > 0 { D(m*x^2, x) } else {0} for m in [x]][1]', 75],
     [
       'a local',
       'function f(a) { let p = x^2; if u > 0 { D(p, x) } else {0} }\nf(1)',
@@ -40,7 +38,7 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
     [
       'a stored local',
       'do { let k = x; let r = if u > 0 { D(k*x^2, x) } else {0}; k = 7; r }',
-      50,
+      75,
     ],
   ])('%s: a derivative is taken at the x of the value', (_, src, n) => {
     const { ce, value } = run(src);
@@ -61,23 +59,24 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
   });
 
   test.each([
-    ['an index', `[${I('g(x)')} for g in [t => t + x]][1]`, 5.5],
+    ['an index', `[${I('g(x)')} for g in [t => t + x]][1]`, 1],
     [
       'an index in a branch',
       '[if u > 0 { integrate(g(x), (x, 0, 1)) } else {0} for g in [t => t*x]][1]',
-      2.5,
+      1 / 3,
     ],
     [
       'a held derivative',
       'hold function id(e) { e }\nfunction f(g) { id(D(g(x)*x, x)) }\nf(t => t*x)',
-      50,
+      75,
     ],
     [
       'a held limit',
       'hold function id(e) { e }\nfunction f(g) { id(limit(g(x) + 1, x, 0)) }\nf(t => t + x)',
-      6,
+      1,
     ],
-  ])('%s: a function that the formula calls keeps its x', (_, src, n) => {
+    // The function is called when `x` has no value: its `x` is the variable.
+  ])('%s: the x in the value of a call is the variable', (_, src, n) => {
     const { ce, value } = run(src);
     ce.assign('u', 1);
     const result = value.evaluate();

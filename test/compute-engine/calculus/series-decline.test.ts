@@ -114,7 +114,6 @@ describe('SERIES WITH A DERIVATIVE THE ENGINE CANNOT EVALUATE', () => {
   const cases: [string, unknown, number][] = [
     ['2F1(1,1;3;x) at 1', ['Hypergeometric2F1', 1, 1, 3, 'x'], 1],
     ['2F1(1,2;5;x) at 1', ['Hypergeometric2F1', 1, 2, 5, 'x'], 1],
-    ['2F1(1,1;1;x) at 1', ['Hypergeometric2F1', 1, 1, 1, 'x'], 1],
     ['1F1(x;2;1) at 0', ['Hypergeometric1F1', 'x', 2, 1], 0],
   ];
   for (const [name, f, point] of cases) {
@@ -125,6 +124,13 @@ describe('SERIES WITH A DERIVATIVE THE ENGINE CANNOT EVALUATE', () => {
       expect(series(f, point).N().has('Derivative')).toBe(false);
     });
   }
+
+  // The value of ₂F₁(1, 1; 1; x) is 1/(1 − x), which is its own expansion at 1.
+  test('2F1(1,1;1;x) at 1 is the expansion of its value', () => {
+    const s = series(['Hypergeometric2F1', 1, 1, 1, 'x'], 1).evaluate();
+    expect(s.has('Series')).toBe(false);
+    expect(s.subs({ x: 3 }).N().re).toBeCloseTo(-1 / 2, 12);
+  });
 
   test('1F1(1;2;x) expands as (exp(x) − 1)/x at zero', () => {
     const s = series(['Hypergeometric1F1', 1, 2, 'x'], 0);

@@ -145,13 +145,17 @@ describe('CE-3212: the norm of a point with components of an open type', () => {
     );
   });
 
-  test('a component that is a list stays unevaluated', () => {
+  test('a component that is a list gives a list of points', () => {
     const ce = new ComputeEngine();
     const d = ce.box([
       'D',
       ['Abs', ['PointList', ['List', 'x', 2], 'x']],
       'x',
     ] as never);
-    expect(d.evaluate().operator).toBe('D');
+    // The norms of the points `(x, x)` and `(2, x)`.
+    const slopes = d.evaluate().subs({ x: 1.5 }).N().ops!;
+    expect(slopes).toHaveLength(2);
+    expect(slopes[0].re).toBeCloseTo(Math.SQRT2, 10);
+    expect(slopes[1].re).toBeCloseTo(0.6, 10);
   });
 });

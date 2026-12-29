@@ -163,18 +163,16 @@ describe('a Return in the body of an operator that takes an expression', () => {
   test('a call of a parameter named Return gives no `nothing` result', () => {
     expect(
       ce.box(['Function', ['Add', 1, ['Return']], 'Return']).type.toString()
-    ).toBe('(Return: unknown) -> list<list<any> | number | tuple> | number | tuple');
+    ).toBe(
+      '(Return: unknown) -> list<list<any> | number | tuple> | number | tuple'
+    );
     // The call is in a nested literal, and calls the parameter of the
     // enclosing one. The nested literal reads `Return` from its own scope
     // chain: an unannotated parameter, optimistically pure
     // (`docs/EFFECTS-MODEL.md`, "Inference").
     expect(
       ce
-        .box([
-          'Function',
-          ['Function', ['Add', 1, ['Return']], 'x'],
-          'Return',
-        ])
+        .box(['Function', ['Function', ['Add', 1, ['Return']], 'x'], 'Return'])
         .type.toString()
     ).toBe(
       '(Return: unknown) -> (x: unknown) -> list<list<any> | number | tuple> | number | tuple'
@@ -253,10 +251,10 @@ describe('Limit of a function literal whose body is a Return (CE-400)', () => {
     ).toBe('1');
   });
 
-  test('the LaTeX route gives the same value', () => {
+  test('a formula is not the body of a function', () => {
     expect(
       ce.parse('\\lim_{x\\to 0}\\operatorname{Return}(x)').evaluate().toString()
-    ).toBe('0');
+    ).toContain('return-in-expression-body');
   });
 
   test('a Return in a branch is not read: the limit stays', () => {
