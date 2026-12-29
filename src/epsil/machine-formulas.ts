@@ -751,8 +751,7 @@ export function planFormulas(
     }
     // Only a final result may approximate a closed expression. Print
     // and structural uses inside the program still need its exact form.
-    if (outputs.has(n) && !isNumber(x) && !x.freeVariables.length)
-      x = x.N();
+    if (outputs.has(n) && !isNumber(x) && !x.freeVariables.length) x = x.N();
     if (isNumber(x) && x.im === 0 && Number.isFinite(x.re)) return x.re;
     // Keep argument expressions in source order, even when successive
     // substitutions permute the same variables. A missing rule would

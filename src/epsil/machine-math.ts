@@ -71,8 +71,11 @@ function numeric(x: unknown): x is Scalar {
 
 function matrix(x: unknown[]): x is Scalar[][] {
   const first = x[0];
-  return list(first) && x.every(
-    (row) => list(row) && row.length === first.length && row.every(numeric)
+  return (
+    list(first) &&
+    x.every(
+      (row) => list(row) && row.length === first.length && row.every(numeric)
+    )
   );
 }
 
@@ -88,8 +91,12 @@ function broadcast(
     // A floating exponent 2.0 and an integer 2 give different matrix
     // operations. The machine number alone cannot distinguish them.
     if (
-      head === 'Power' && power !== 'cell' && list(a) &&
-      number(b) && Number.isInteger(b) && matrix(a)
+      head === 'Power' &&
+      power !== 'cell' &&
+      list(a) &&
+      number(b) &&
+      Number.isInteger(b) &&
+      matrix(a)
     ) {
       if (!power)
         throw new TypeError('Cannot determine the matrix power operation.');

@@ -789,7 +789,10 @@ export function checkViewEffects({
     if (CALLBACK_VIEWS.has(operator(n)) && hasEffect(pending(n))) {
       const bound = sizeOf(n);
       if (Number.isFinite(bound) && bound > MAX_LISTED_SIZE)
-        fail(n, 'This collection can exceed the automatic materialization limit.');
+        fail(
+          n,
+          'This collection can exceed the automatic materialization limit.'
+        );
     }
     switch (operator(n)) {
       case '':
