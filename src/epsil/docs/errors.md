@@ -302,7 +302,7 @@ A name after a pipe is a function when the program or the library defines it, an
 
 ## `pipe-into-variable`
 
-A pipe adds the piped value to a call only when a required argument is missing. The variable of `solve`, `D`, `factor`, `series` and the other operators on polynomials can be left out (`solve(x^2 == 4)` finds its unknown), so `solve(x)` is a complete call about the expression `x`, and the pipe does not add the value to it. As a result, `x^2 == 4 |> solve(x)` and `x^3 |> D(x)` are type errors, and `x^2-1 |> factor(x)` gives `(x^2 - 2) * x^2`.
+A pipe adds the piped value to a call only when a required argument is missing. The variable of `solve`, `D`, `factor`, `series` and the other operators on polynomials can be left out (`solve(x^2 == 4)` finds its unknown), so `solve(x)` is a complete call about the expression `x`, and the pipe does not add the value to it. As a result, `x^2 == 4 |> solve(x)` is a type error, `x^3 |> D(x)` stays unevaluated (`D(x)` is the derivative of a function named `x`), and `x^2-1 |> factor(x)` gives `(x^2 - 2) * x^2`.
 
 Write `_` where the piped value goes: `x^2 == 4 |> solve(_, x)` gives `[2, -2]`, and `x^3 |> D(_, x)` gives `3x^2`. When the variable can be left out, name the function alone: `x^2 == 4 |> solve`. It is a warning: the program still runs.
 

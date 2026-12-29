@@ -595,23 +595,6 @@ function* namedVariableSteps(
   if (!isNameOfFunction && isFunctionValue(formula, names))
     return functionWithVariable(ce, names);
 
-  // A formula with no finite value has no derivative, and one with no value has no limit.
-  if (isNumber(formula)) {
-    if (head === 'D' && formula.isFinite === false) return ce.NaN;
-    if (head === 'Limit' && formula.isNaN) return formula;
-  }
-
-  // The limit of another name is that name (`N` is a letter here, and not a function).
-  if (
-    head === 'Limit' &&
-    !isNameOfFunction &&
-    isSymbol(formula) &&
-    ![...variables.values()].some(
-      (x) => isSymbol(x) && isSymbol(formula, x.symbol)
-    )
-  )
-    return formula;
-
   // Each operand, given the function that writes the names of the code: the values of
   // the arguments keep their names. A bound that is a formula in `names` is evaluated
   // already: an `e` in it is the constant, and not a variable `e`.
@@ -647,19 +630,15 @@ function* namedVariableSteps(
       const values: { value: Expression; names: string[] }[] = [];
       for (const bound of ownBounds) {
         const names = isNumber(bound) ? [] : [...earlier];
+        const valueOf = (x: Expression) =>
+          outside(() =>
+            evaluateFormula(ce, head, x, symbolsOf(names), definitionsOf(names))
+          );
         const value = isSymbol(bound, 'Nothing')
           ? bound
           : names.length === 0
             ? (yield* argument(bound))!
-            : outside(() =>
-                evaluateFormula(
-                  ce,
-                  head,
-                  bound,
-                  symbolsOf(names),
-                  definitionsOf(names)
-                )
-              );
+            : (yield* withAwaitedCalls(valueOf(bound), valueOf))!;
         values.push({ value, names });
         bounds.push(value);
       }
@@ -676,6 +655,23 @@ function* namedVariableSteps(
   }
   const failed = read.find(isError);
   if (failed) return failed;
+
+  // A formula with no finite value has no derivative, and one with no value has no limit.
+  if (isNumber(formula)) {
+    if (head === 'D' && formula.isFinite === false) return ce.NaN;
+    if (head === 'Limit' && formula.isNaN) return formula;
+  }
+
+  // The limit of another name is that name (`N` is a letter here, and not a function).
+  if (
+    head === 'Limit' &&
+    !isNameOfFunction &&
+    isSymbol(formula) &&
+    ![...variables.values()].some(
+      (x) => isSymbol(x) && isSymbol(formula, x.symbol)
+    )
+  )
+    return formula;
 
   const longList =
     isSolverHead(head) || head === 'JacobianMatrix'
@@ -1217,7 +1213,7 @@ function writtenListOf(e: Expression, depth = 0): Operands | undefined {
 function fractionOf(e: Expression): Expression | undefined {
   if (!isNumber(e) || e.isExact || e.isFinite !== true || e.im !== 0)
     return undefined;
-  const match = /^(-?)(\d*)\.?(\d*)$/.exec(e.re.toString());
+  const match = /^(-?)(\d*)\.?(\d*)$/.exec((e.bignumRe ?? e.re).toString());
   if (!match || match[2].length + match[3].length > 15) return undefined;
   const [, sign, whole, decimals] = match;
   return e.engine.number([

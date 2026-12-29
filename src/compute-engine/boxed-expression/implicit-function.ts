@@ -306,6 +306,7 @@ function withNameOfFunction<
     },
     ...(evaluateAsync && {
       evaluateAsync: async (ops: Operands, options: EvaluateHandlerOptions) => {
+        const { numericApproximation } = options;
         const inContext = <T>(run: () => T): T =>
           options.engine.withEvaluationContext(options, run);
         if (isSlot(ops[0]))
@@ -319,7 +320,13 @@ function withNameOfFunction<
             )
           : inContext(() => valueOfName(f));
         const args = inContext(() => withFunction(ops, value));
-        return isError(args) ? args : evaluateAsync(args, options);
+        if (isError(args)) return args;
+        const call = inContext(() => withLimits(ops, args));
+        return call
+          ? call.evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation })
+            )
+          : evaluateAsync(args, options);
       },
     }),
   };

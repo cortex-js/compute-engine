@@ -5424,6 +5424,14 @@ function hasUnresolvedParameter(body: OperandDescriptor): boolean {
   return false;
 }
 
+/** The type `t` of a function without the numeric range of its result: `Abs(x)` is
+ * `real<0..>`, and its derivative can be -1. */
+function withoutResultRange(t: Type | undefined): Type | undefined {
+  return t !== undefined && typeof t !== 'string' && t.kind === 'signature'
+    ? { ...t, result: stripNumericRangesThroughAliases(t.result) }
+    : t;
+}
+
 /** The type of the derivative of the function `fn`, which is a function. */
 function derivativeFunctionType(
   fn: OperandDescriptor | undefined,
@@ -5433,7 +5441,7 @@ function derivativeFunctionType(
   // derives (same parameters and codomain). Preserving it lets an
   // application — `Apply(Derivative(f, 1), x)`, the parse of `f'(x)` —
   // type as the function's return type instead of `any`.
-  const t = fn?.type;
+  const t = withoutResultRange(fn?.type);
   const result = t !== undefined ? functionResult(t) : undefined;
   if (result !== undefined && result !== 'any' && result !== 'unknown')
     return BoxedType.forResult(engine.type(t!), engine._typeResolver);
@@ -5461,7 +5469,9 @@ function derivativeFunctionType(
   // evaluation then contradicts — `f'(0.25)` typed `number` while `.N()`
   // returned a 3-tuple, and every type-strict consumer (`Cross`, `Dot`)
   // rejected the call with `incompatible-type` (Tycho item 210).
-  const valueType = fn !== undefined ? heldValueTypeOf(fn, engine) : undefined;
+  const valueType = withoutResultRange(
+    fn !== undefined ? heldValueTypeOf(fn, engine) : undefined
+  );
   if (
     valueType !== undefined &&
     typeof valueType !== 'string' &&
