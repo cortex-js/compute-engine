@@ -280,6 +280,32 @@ with `g` declared as above and holding `(x, k) => x * k`, `Map(g, [1])` is
 application of the literal, and `((f) => Map(f, [1]))(g)` is a
 `callback-arity` error.
 
+### An early answer holds later
+
+**While a name has no value, an evaluation gives a result only when the result is
+right for every value that the name can take. Otherwise the expression stays
+unevaluated.** Evaluating early and then giving the name its value agrees with giving
+the value first.
+
+- A name with no declared type stands for an ordinary number that does not depend on
+  the other names. The points where a formula has no value do not count: `x/x` is `1`.
+  The conventions of the next section follow from this.
+- A declared type says which values are possible. `any` and `number | matrix` admit a
+  matrix, so a rule for numbers alone does not apply.
+- `NaN` is a result. It says that there is no value, not that a value is not known yet.
+- An evaluation that has started an effect (a random draw, an assignment, `print`) is
+  not repeated. It reports what it could not decide.
+- A limit on size, depth or time can also leave an expression unevaluated.
+
+| Program, evaluated before the name has a value | Today | By the rule | Issue |
+| --- | --- | --- | --- |
+| `nIntegrate(t => t*x^2, 0, 1)` | `NaN` for good | unevaluated | CE-5445 |
+| `[filter([1, 2, 3], x => x <= n), 1]` | `[[], 1]` for good | the filter stays, as it does outside a list | CE-5331 |
+| `Y / Y`, `0 / Y` and `simplify(Y - Y)`, with `Y: any` | `1`, `0`, `0` | unevaluated | CE-4707 |
+
+Stated on 2026-12-28. The last row changes `docs/SIMPLIFY.md`, "Undefined points and
+collections", when it is implemented.
+
 ### Generic-symbol conventions at canonicalization
 
 Canonicalization applies a small set of algebraic folds to **generic**

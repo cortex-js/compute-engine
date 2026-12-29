@@ -47,6 +47,11 @@ import {
 import { makeTensor } from '../tensor/tensors.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isListReceivingParameter } from './function-literal.js';
+import {
+  inFormulaCaller,
+  noteHiddenValueRead,
+  valueIsHidden,
+} from './hidden-values.js';
 
 import {
   isFunction,
@@ -437,11 +442,22 @@ export function readsPossibleList(x: Expression): boolean {
  * As `readsPossibleList()`, for a symbol that has no value yet: `x + [5, 6]`
  * with `x: any` waits for the value of `x`. A symbol that has a value counts
  * only when that value reads such a symbol: a parameter that holds 3 is a
- * number. A type that the uses of a name gave it does not count: `q` is a number
- * after `Mean(q)`, as is any name that is not declared.
+ * number. A coefficient of a derivative or a limit has a value, which is hidden
+ * (`coefficientValue()`): it counts when that value can be a list, because the
+ * list is paired later. A type that the uses of a name gave it does not count: `q`
+ * is a number after `Mean(q)`, as is any name that is not declared.
  */
 export function awaitsPossibleList(x: Expression): boolean {
   return visitsPossibleList(x, true);
+}
+
+/** The value of the symbol `x` that is hidden while a formula that reads `x` is
+ * computed (`inFormulaCaller()`), or `undefined` when no value is hidden. */
+function coefficientValue(x: Expression): Expression | undefined {
+  const def = x.valueDefinition;
+  if (def === undefined || !valueIsHidden(def)) return undefined;
+  noteHiddenValueRead();
+  return inFormulaCaller(() => (isSymbol(x) ? x.value : undefined));
 }
 
 function visitsPossibleList(x: Expression, valuelessOnly: boolean): boolean {
@@ -449,7 +465,10 @@ function visitsPossibleList(x: Expression, valuelessOnly: boolean): boolean {
   let seen: Set<object> | undefined;
   const visit = (e: Expression): boolean => {
     if (isSymbol(e)) {
-      const value = valuelessOnly ? e.value : undefined;
+      const coefficient = valuelessOnly ? coefficientValue(e) : undefined;
+      if (coefficient !== undefined && mayHoldList(coefficient.type.type))
+        return true;
+      const value = coefficient ?? (valuelessOnly ? e.value : undefined);
       if (value !== undefined && !isSymbol(value, e.symbol)) {
         // The values of two symbols can read each other.
         const def = e.valueDefinition ?? e;
@@ -491,13 +510,21 @@ function visitsPossibleList(x: Expression, valuelessOnly: boolean): boolean {
 function mayHoldRows(x: Expression, valuelessOnly: boolean): boolean {
   if (valuelessOnly) {
     const names = new Set<string>();
-    while (isSymbol(x) && x.value !== undefined && !names.has(x.symbol)) {
+    while (isSymbol(x) && !names.has(x.symbol)) {
+      const coefficient = coefficientValue(x);
+      if (coefficient !== undefined && mayHaveRows(coefficient)) return true;
+      const value = coefficient ?? x.value;
+      if (value === undefined) break;
       names.add(x.symbol);
-      x = x.value;
+      x = value;
     }
   }
   if (!isSymbol(x) || !readsPossibleList(x)) return false;
-  if (x.valueDefinition?.inferredType === true) return true;
+  return x.valueDefinition?.inferredType === true || mayHaveRows(x);
+}
+
+/** Whether the type of `x` admits a list whose elements are lists. */
+function mayHaveRows(x: Expression): boolean {
   const element = collectionElementType(x.type.type);
   return element === undefined || mayHoldList(element);
 }

@@ -272,7 +272,10 @@ as `[...vs, z]` already requests a collection. A computed result is
 validated once and never treated as a new request.
 
 The Jacobian prepares the formula once for the whole matrix, then
-prepares the columns in order. A stored list supplies a system,
+prepares the columns in order. In a function, each derivative is computed in
+variables of the matrix, then all of them are taken at the values around it, as
+the variable of a `D` is. With `g(x, p) = jacobianMatrix([p*y, 1+x], [x, y])`,
+`g(3, x^2)` is `[[6y,9],[1,0]]`. A stored list supplies a system,
 and a scalar supplies a gradient. A named
 function supplies its body and its declared parameter order.
 

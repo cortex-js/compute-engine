@@ -140,6 +140,7 @@ import {
 import {
   callableBindingInContext,
   hasReplacedVariables,
+  markBinderVariable,
   replacedProgramConstant,
   withBorrowedBinding,
   ownBindingRewriteCount,
@@ -165,7 +166,9 @@ import {
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
 import {
+  hiddenValueReadCount,
   inFormulaCaller,
+  noteHiddenValueRead,
   withZeroProductsKept,
 } from '../boxed-expression/hidden-values.js';
 import {
@@ -200,8 +203,6 @@ import {
   differentiate,
   withScalarVariables,
   derivativeKeyUseCount,
-  hiddenValueReadCount,
-  noteHiddenValueRead,
   withRecursiveCallValues,
   isDifferentiating,
   isEngineAuthoredDefinition,
@@ -262,6 +263,7 @@ import {
   holdsRows,
   listElements,
   listLengthError,
+  mappedEntryReader,
   readsGlobalList,
   readsParameterList,
   rebuildWithBinding,
@@ -1457,6 +1459,37 @@ function conditionNames(d: Expression): string[] {
         : e.ops.filter((_, i) => i % 2 === 0);
     })
     .flatMap((condition) => condition.symbols);
+}
+
+/**
+ * `run` on the formula `f`, with `names` bound to variables of a new scope, which
+ * is the current scope during the call.
+ *
+ * A derivative in one variable of a Jacobian matrix reads the other variables
+ * in the scope around it. In the new scope they are symbols with no value, and
+ * not the parameters or the locals of the function that contains the matrix. A
+ * name that an argument of that function supplies is the same variable.
+ */
+function withMatrixVariables<T>(
+  f: Expression,
+  names: ReadonlyArray<string>,
+  run: (f: Expression) => T
+): T {
+  const ce = f.engine;
+  const scope: Scope = { parent: ce.context.lexicalScope, bindings: new Map() };
+  return ce._inScope(scope, () => {
+    const variables = new Map<string, Expression>();
+    for (const name of new Set(names)) {
+      ce.declare(name, { type: 'unknown', inferred: true });
+      markBinderVariable(scope, name);
+      variables.set(name, ce._bindingSymbol(name, scope) ?? ce.symbol(name));
+    }
+    return run(
+      rewriteWithBinders(f, (s, shadowed) =>
+        shadowed?.has(s.symbol) ? s : (variables.get(s.symbol) ?? s)
+      )
+    );
+  });
 }
 
 /**
@@ -4925,7 +4958,8 @@ volumes
         );
       },
 
-      ...formulaEvaluation((ops, { engine: ce }) => {
+      ...formulaEvaluation((ops, options) => {
+        const { engine: ce, expression, numericApproximation } = options;
         let target = ops[0]?.canonical;
         if (target === undefined || !target.isValid) return undefined;
 
@@ -5007,7 +5041,7 @@ volumes
             names.push(name);
           }
           // Rename a bare function's parameters to the given variables.
-          if (paramDefault) {
+          if (paramDefault && paramDefault.join() !== names.join()) {
             if (paramDefault.length !== names.length) return undefined;
             const rename = Object.fromEntries(
               paramDefault.map((p, i) => [p, ce.symbol(names[i])])
@@ -5038,16 +5072,55 @@ volumes
         if (names.length === 0) return undefined;
 
         // D owns the symbolic value shield for each prepared row.
-        const row = (f: Expression): Expression[] =>
-          names.map((n) => {
-            const v = ce.symbol(n);
-            // A component of a system is already a formula, even if it
-            // simplified to a single name. Do not read that name again.
-            const body = isSymbol(f)
-              ? (canonicalFunctionLiteralArguments(ce, [f, v]) ?? f)
-              : f;
-            return ce.function('D', [body, v]).evaluate();
+        const derivative = (f: Expression, n: string): Expression => {
+          const v = ce.symbol(n);
+          // A component of a system is already a formula, even if it
+          // simplified to a single name. Do not read that name again.
+          const body = isSymbol(f)
+            ? (canonicalFunctionLiteralArguments(ce, [f, v]) ?? f)
+            : f;
+          return ce.function('D', [body, v]).evaluate();
+        };
+
+        // In a function or a block, the derivatives are computed in variables
+        // of their own, then read at the variables around the matrix. A
+        // derivative that stays a `D` has no formula to read there: it is
+        // computed around the matrix, and keeps the point of the call.
+        const row = (f: Expression): Expression[] | undefined => {
+          if (expression?.localScope === undefined)
+            return names.map((n) => derivative(f, n));
+          const open = new Set<number>();
+          const cells = withMatrixVariables(f, names, (own) => {
+            const cells = names.map((n) => derivative(own, n));
+            cells.forEach((d, i) => {
+              if (isFunction(d, 'D')) open.add(i);
+            });
+            // A variable that is not a parameter or a local of the call stays
+            // a symbol, also when the program gave it a value.
+            const around = ce.context.lexicalScope.parent ?? undefined;
+            const free = names.filter((name) => {
+              const v = ce._inScope(around, () => ce.symbol(name));
+              return (
+                isSymbol(v) && parameterActivationValue(ce, v) === undefined
+              );
+            });
+            const values = withValueShield(ce, free, () =>
+              cells.map((d) =>
+                rebindEscapingBinderResult(
+                  ce,
+                  d,
+                  names,
+                  numericApproximation,
+                  expression
+                )
+              )
+            );
+            return values.every((x) => x !== undefined) ? values : undefined;
           });
+          return cells?.map((d, i) =>
+            open.has(i) ? derivative(f, names[i]) : d
+          );
+        };
 
         const matrix = (rows: ReadonlyArray<Expression>[]): Expression =>
           ce.function(
@@ -5055,7 +5128,10 @@ volumes
             rows.map((r) => ce.function('List', r))
           );
 
-        const results = fs.map((f) => jacobianRowsOfFormula(f, names, row(f)));
+        const results = fs.map((f) => {
+          const cells = row(f);
+          return cells && jacobianRowsOfFormula(f, names, cells);
+        });
         if (!isSystem) {
           const result = results[0];
           if (result === undefined) return undefined;
@@ -6334,32 +6410,61 @@ volumes
                 writesList(v, false) &&
                 listElements(points[i]) === undefined) ||
               (!readsLists && isFunction(v, 'Tuple'));
-            const limits: (Expression | undefined)[] = [];
-            for (const [i, point] of points.entries()) {
-              const v = known?.[i];
-              const n = v?.N();
-              limits.push(
-                n && isNumber(n) && n.isFinite === true ? v : limitAt(point)
+            const limitNode = (point: Expression) =>
+              engine._fn(
+                'Limit',
+                dir ? [operand, point, dir] : [operand, point]
               );
-              if (keepsForm(limits[i], i)) break;
+            // The limit at point `i` can hold a list that the formula writes,
+            // beside a parameter list: `p·x + [2, 4]`. Entry `i` of that list
+            // goes with the point. An entry that is a row is not taken: the
+            // product of a parameter list and a matrix is not made of rows.
+            // A formula that is a list has one limit for each entry.
+            const isListFormula = isFunction(
+              isFunction(formula, 'Block') && formula.nops === 1
+                ? formula.op1
+                : formula,
+              'List'
+            );
+            const ownEntry = (v: Expression | undefined, i: number) => {
+              if (
+                !readsLists ||
+                isListFormula ||
+                isFunction(v, 'List') ||
+                listElements(points[i]) !== undefined
+              )
+                return undefined;
+              const reader = mappedEntryReader(
+                engine,
+                v ?? limitNode(points[i])
+              );
+              if (reader?.count !== points.length) return undefined;
+              const entry = reader.entryAt(i);
+              return writesList(entry, false) ? undefined : entry;
+            };
+            const limits: (Expression | undefined)[] = [];
+            let isWhole = false;
+            for (const [i, point] of points.entries()) {
+              let v = known?.[i];
+              const n = v?.N();
+              if (!(n && isNumber(n) && n.isFinite === true))
+                v = limitAt(point);
+              const entry = ownEntry(v, i);
+              limits.push(entry ?? v);
+              if (entry === undefined && keepsForm(v, i)) {
+                isWhole = true;
+                break;
+              }
             }
             if (
-              limits.length === points.length &&
-              !limits.some(keepsForm) &&
+              !isWhole &&
               (readsLists ||
                 whole !== undefined ||
                 limits.some((v) => v !== undefined))
             ) {
               const list = engine.function(
                 'List',
-                limits.map(
-                  (v, i) =>
-                    v ??
-                    engine._fn(
-                      'Limit',
-                      dir ? [operand, points[i], dir] : [operand, points[i]]
-                    )
-                )
+                limits.map((v, i) => v ?? limitNode(points[i]))
               );
               return readsLists ? pair(list, points) : list;
             }

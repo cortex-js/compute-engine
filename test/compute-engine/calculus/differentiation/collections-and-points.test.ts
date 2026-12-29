@@ -1186,9 +1186,9 @@ print(D(sin([1, 2]) + j, j))`
     // A number that is read from a list does not give the shape of a list.
     ['let w = [3, 4]; N(D([1, 2] + j*max(w), j))', '[max(w),max(w)]'],
     ['let w = [3, 4]; D(abs([1, 2]) + j*max(w), j)', '[max(w),max(w)]'],
-    // `w[1]` can be a row, so it is not copied to each cell before `w` has a
-    // value (CE-5375).
-    ['f(w) = D([1, 2] + j*w[1], j); f([3, 4])', '[0,0] + At([3,4], 1)'],
+    // `w` holds a list of numbers, so `w[1]` is not a row and is copied to each
+    // cell (CE-5375).
+    ['f(w) = D([1, 2] + j*w[1], j); f([3, 4])', '[At([3,4], 1),At([3,4], 1)]'],
     // A list is added to each row of a matrix.
     ['D([[1, 2], [3, 4]] + [j, j^2], j)', '[[1,1],[2j,2j]]'],
     ['D(abs([[1, 2], [3, 4]]) + [j, j^2], j)', '[[1,1],[2j,2j]]'],

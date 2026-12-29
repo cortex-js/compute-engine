@@ -154,13 +154,14 @@ export function isDimensionError(value: Expression): boolean {
   );
 }
 
-/** The entries of the value of `e`, when a mapped operand of `e` is a written
- * list: `1·Max(p)` and `2·Max(p)` for `[1, 2]·Max(p)`. `undefined` when `e` has
- * no such list, or has two of different lengths. */
-function mappedEntries(
+/** The number of entries of the value of `e`, and a function that gives one of
+ * them, when a mapped operand of `e` is a written list: `1·Max(p)` and `2·Max(p)`
+ * for `[1, 2]·Max(p)`. `undefined` when `e` has no such list, or has two of
+ * different lengths. */
+export function mappedEntryReader(
   ce: ComputeEngine,
   e: Expression
-): Expression[] | undefined {
+): { count: number; entryAt: (k: number) => Expression } | undefined {
   let count: number | undefined;
   let sameLength = true;
   const find = (x: Expression): void => {
@@ -184,7 +185,18 @@ function mappedEntries(
       ? x
       : rebuildWithBinding(ce, x, ops);
   };
-  return Array.from({ length: count }, (_, k) => entry(e, k));
+  return { count, entryAt: (k) => entry(e, k) };
+}
+
+/** All the entries that `mappedEntryReader()` gives. */
+function mappedEntries(
+  ce: ComputeEngine,
+  e: Expression
+): Expression[] | undefined {
+  const reader = mappedEntryReader(ce, e);
+  return (
+    reader && Array.from({ length: reader.count }, (_, k) => reader.entryAt(k))
+  );
 }
 
 /** The names shadowed in the operands of `e`.

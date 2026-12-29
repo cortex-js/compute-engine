@@ -1139,3 +1139,72 @@ f([-1, 2], 2)`)
     expect(run(`${definition}; ${call}`)).toBe(expected);
   });
 });
+
+// The value of a coefficient is hidden while a derivative or a limit is
+// computed. A sum with a written list reads whether that value is a list.
+describe('a list that the formula writes beside a coefficient', () => {
+  const run = (source: string, ce = new ComputeEngine()) =>
+    String(executeEpsil(ce, source).value);
+
+  test.each([
+    ['limit(p*t + [1, 2], t, x)', '[101,22]'],
+    ['limit(p*t + [1, 2]*max(p), t, x)', '[200,220]'],
+    ['limit(p*t + [1, 2]*p[1], t, x)', '[200,220]'],
+    ['p*x + [1, 2]*p[1]', '[200,220]'],
+    ['limit(p*t*[1, 2], t, x)', '[100,40]'],
+    // A sum adds a number to each row, and a product is the matrix product.
+    ['limit(p*t + [[1, 2], [3, 4]], t, x)', '[[101,102],[23,24]]'],
+    ['limit(p*t*[[1, 2], [3, 4]], t, x)', '[160,280]'],
+    ['p*x*[[1, 2], [3, 4]]', '[160,280]'],
+    ['limit(p*t + [1, 2, 3], t, x)', 'Error("incompatible-dimensions", "2 vs 3")'],
+  ])('%s pairs the lists', (body, expected) => {
+    expect(run(`f(x, p) = ${body}; f([1, 2], [100, 10])`)).toBe(expected);
+  });
+
+  // The whole list of points in place of `t` would divide 0 by 0.
+  test.each([
+    ['p*t + [2, 4] + sin(t)/t', '[1, 0]', '[102 + sin(1),5]'],
+    ['p*t + [2, 4] + sin(t)/t', '[0, 1]', '[3,14 + sin(1)]'],
+    ['p*sin(t)/t + [1, 2]*max(p)', '[1, 0]', '[100 + 100sin(1),210]'],
+    ['p*sin(t)/t + [p[1], 2*p[1]]', '[0, 1]', '[200,200 + 10sin(1)]'],
+    // The limit at 0 has no value.
+    [
+      'p*sin(1/t) + [1, 2]',
+      '[0, 1]',
+      '[lim_(t -> 0) {100sin(1 / t) + 1},2 + 10sin(1)]',
+    ],
+  ])('the limit of %s at %s, where a point is singular', (body, x, expected) => {
+    expect(run(`f(x, p) = limit(${body}, t, x); f(${x}, [100, 10])`)).toBe(
+      expected
+    );
+  });
+
+  test.each([
+    ['w', '3', '[7, 1]', '[w + 3,w + 8]', 'w + [3,8]'],
+    [
+      'w[1]',
+      '[5, 6]',
+      '[[1, 2], [3, 4]]',
+      '[At(w, 1) + 3,At(w, 1) + 8]',
+      'At(w, 1) + [3,8]',
+    ],
+  ])(
+    'the derivative with the coefficient %s follows an assignment',
+    (coefficient, scalar, list, split, whole) => {
+      const start = (value: string) => {
+        const ce = new ComputeEngine();
+        run(
+          `let w: any = ${value}; g() = D(j*[3, 8] + ${coefficient}*j, j)`,
+          ce
+        );
+        return ce;
+      };
+      const ce = start(scalar);
+      expect(run('g()', ce)).toBe(split);
+      expect(run(`w = ${list}; g()`, ce)).toBe(whole);
+      const other = start(list);
+      expect(run('g()', other)).toBe(whole);
+      expect(run(`w = ${scalar}; g()`, other)).toBe(split);
+    }
+  );
+});
