@@ -13342,17 +13342,7 @@ const holdsTuple = (t: Type): boolean =>
 function firstDecidingElement(xs: Expression): Expression | undefined {
   const first = firstPresentElement(xs);
   if (first === undefined) return first;
-  if (!isEmptyRow(unrestricted(first))) {
-    // An element that is not known to be a point, `(1 - t)*p + t*q`, is one when the
-    // list holds a point: `[(1 - t)*p + t*q, (5, 6)]`.
-    if (
-      !isFunction(xs, 'List') ||
-      isPointLike(unrestricted(first)) ||
-      !couldBePoint(first)
-    )
-      return first;
-    return xs.ops.find((x) => isTupleShapedType(x.type.type)) ?? first;
-  }
+  if (!isEmptyRow(unrestricted(first))) return first;
   for (const e of xs.each()) {
     if (isAbsentSymbol(e) || !e.isValid) continue;
     if (!isEmptyRow(unrestricted(e))) return e;
@@ -13746,6 +13736,16 @@ function pointComponentAt(
     // not decide it either when a later element is not empty (see
     // `firstDecidingElement`).
     const first = firstDecidingElement(xs);
+    // `[u, (5, 6)]` is a list of points when `u` is one, and is read by index when
+    // `u` is a number: the read waits for `u`.
+    if (
+      first !== undefined &&
+      isFunction(xs, 'List') &&
+      !isPointLike(unrestricted(first)) &&
+      couldBePoint(first) &&
+      xs.ops.some((x) => isTupleShapedType(x.type.type))
+    )
+      return undefined;
     if (first !== undefined) {
       // When every element is an empty row (`[[], []]`), the value does not
       // tell the readings apart. The declared type of `raw` then decides, as

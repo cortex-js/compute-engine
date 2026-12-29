@@ -193,6 +193,15 @@ describe('CE-4465: A POLE WHOSE POSITION IS A CONSTANT OF THE PROGRAM', () => {
         'Integrate(Which(False, 1..10001, x > 0, x, True, 0), Limits(x, 0, 1))',
         '1/2',
       ],
+      // The poles are the ones in the interval where the arm is taken.
+      [
+        'At(Integrate(If(x > 1, 1/(x - (1..10001))^2, 0), Limits(x, 0, 5)), 3)',
+        '+oo',
+      ],
+      [
+        'At(Integrate(If(x > 1, 1/(x - (1..10001))^2, 0), Limits(x, 0, 5)), 9)',
+        '1/8',
+      ],
       // The condition is a list.
       ['At(Integrate(If((1..10001) > 3, x, 0), Limits(x, 0, 1)), 5)', '1/2'],
       ['At(Integrate(If((1..10001) > 3, x, 0), Limits(x, 0, 1)), 2)', '0'],

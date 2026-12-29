@@ -5,7 +5,8 @@
  * that expect a function"). `named-variable-evaluation.ts` evaluates these calls.
  */
 import type { Expression, FunctionInterface } from '../global-types.js';
-import { isFunctionForm } from './function-form.js';
+import { denotesFunction, isFunctionForm } from './function-form.js';
+import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
 import { isComputedNameCall, isForcedOperand } from './operand-evaluation.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 
@@ -24,7 +25,12 @@ const HEADS: ReadonlySet<string> = new Set([
 ]);
 
 /** Their canonical form names the variable in one operand, `Limits(x, …)`. */
-const NUMERICAL: ReadonlySet<string> = new Set(['ND', 'NIntegrate', 'NLimit']);
+export type NumericalOperator = 'ND' | 'NIntegrate' | 'NLimit';
+export const NUMERICAL: ReadonlySet<string> = new Set<NumericalOperator>([
+  'ND',
+  'NIntegrate',
+  'NLimit',
+]);
 
 export const CLAUSES: ReadonlySet<string> = new Set([
   'Limits',
@@ -119,6 +125,35 @@ export function withWrittenVariables(
   return result.every((op, i) => op === ops[i]) ? ops : result;
 }
 
+/** The variable and the points that the operands `ops` of `operator`, as written or
+ * canonical, name: `x, a, b` in `NIntegrate(e, (x, a, b))` and `x, a` in `ND(e, x, a)`. */
+export function numericalClause(
+  operator: NumericalOperator,
+  ops: ReadonlyArray<Expression>
+): Expression[] | undefined {
+  const [e, spec] = ops;
+  if (e === undefined || spec === undefined) return undefined;
+  let clause: ReadonlyArray<Expression>;
+  if (isFunction(spec) && CLAUSES.has(spec.operator)) {
+    if (ops.length !== 2) return undefined;
+    clause = spec.ops.filter((x) => !isSymbol(x, 'Nothing'));
+  } else if (operator === 'NIntegrate' || ops.length < 3) return undefined;
+  else clause = ops.slice(1);
+  if (clause.length < (operator === 'NIntegrate' ? 3 : 2)) return undefined;
+  const x = writtenVariable(clause[0]);
+  if (!isRequest(x)) {
+    if (!isSymbol(x) || x.canonical.isConstant) return undefined;
+    // `NLimit(f, a, 1)` is the limit of the function `f` at `a`, from above.
+    if (
+      operator === 'NLimit' &&
+      !isFunction(spec) &&
+      denotesFunction(e.engine, e)
+    )
+      return undefined;
+  }
+  return [x, ...clause.slice(1)];
+}
+
 /** Whether `x`, the first part of a clause, cannot give the name of a variable. */
 const isBound = (x: Expression): boolean =>
   isNumber(x) || (isFunction(x) && !isRequest(x) && x.operator !== 'Hold');
@@ -137,7 +172,8 @@ export function variableParts(
     else if (ops.length >= 3 && isRequest(ops[1])) parts.push(ops[1]);
     else if (isFunction(ops[1], 'To')) parts.push(ops[1].op1);
   } else if (NUMERICAL.has(head)) {
-    if (isFunction(specs[0], 'Limits')) parts.push(specs[0].op1);
+    const clause = numericalClause(head as NumericalOperator, ops);
+    if (clause) parts.push(clause[0]);
   } else if (head === 'Series') parts.push(...specs.slice(0, 1));
   else
     for (const spec of specs) {
@@ -176,7 +212,7 @@ export function variableNamesOf(
 
 /** Whether `x` is a slot, `_` or `_1`. */
 export const isSlot = (x: Expression | undefined): boolean =>
-  isSymbol(x) && x.symbol.startsWith('_');
+  isSymbol(x) && ANONYMOUS_SLOT_NAMES.has(x.symbol);
 
 /** Whether the operands `ops` of `head`, as written, name no variable: the
  * first one is a function, or is read as one (`implicit-function.ts`). A slot

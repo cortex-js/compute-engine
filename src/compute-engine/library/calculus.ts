@@ -235,11 +235,11 @@ import {
   withLibraryBindings,
 } from '../library-shadowing.js';
 import {
-  CLAUSES,
   isNamedLimit,
-  isRequest,
-  writtenVariable,
   namedLimit,
+  writtenVariable,
+  numericalClause,
+  type NumericalOperator,
 } from '../boxed-expression/named-variable.js';
 import {
   implicitFunction,
@@ -1920,37 +1920,6 @@ function functionOperand(
   return fn;
 }
 
-type NumericalOperator = 'ND' | 'NIntegrate' | 'NLimit';
-
-/** The variable and the points that the operands `ops` of `operator`, as written or
- * canonical, name: `x, a, b` in `NIntegrate(e, (x, a, b))` and `x, a` in `ND(e, x, a)`. */
-function numericalClause(
-  operator: NumericalOperator,
-  ops: ReadonlyArray<Expression>
-): Expression[] | undefined {
-  const [e, spec] = ops;
-  if (e === undefined || spec === undefined) return undefined;
-  let clause: ReadonlyArray<Expression>;
-  if (isFunction(spec) && CLAUSES.has(spec.operator)) {
-    if (ops.length !== 2) return undefined;
-    clause = spec.ops.filter((x) => !isSymbol(x, 'Nothing'));
-  } else if (operator === 'NIntegrate' || ops.length < 3) return undefined;
-  else clause = ops.slice(1);
-  if (clause.length < (operator === 'NIntegrate' ? 3 : 2)) return undefined;
-  const x = writtenVariable(clause[0]);
-  if (!isRequest(x)) {
-    if (!isSymbol(x) || x.canonical.isConstant) return undefined;
-    // `NLimit(f, a, 1)` is the limit of the function `f` at `a`, from above.
-    if (
-      operator === 'NLimit' &&
-      !isFunction(spec) &&
-      denotesFunction(e.engine, e)
-    )
-      return undefined;
-  }
-  return [x, ...clause.slice(1)];
-}
-
 /** The operand roles of `operator`: a named variable is a binder, as in `Integrate`. The
  * operands are `undefined` when the operator is declared. */
 const numericalRoles =
@@ -2036,22 +2005,35 @@ function numericalEvaluation(
       ? undefined
       : value;
   };
-  const ofFunction: typeof evaluate = (ops, options) => {
+  // The error of an operand that is not a function of one variable.
+  const refusal = (operand: Expression): Expression | undefined => {
+    const refused = notAFunction(operand);
+    if (refused) return refused;
+    const names = parameterNames(operand);
+    return names && names.length > 1
+      ? variableNotNamed(operator, operand.engine, names)
+      : undefined;
+  };
+  const ofFunction = (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptions,
+    read: ReadonlyArray<string> = []
+  ): Expression | undefined => {
     const [operand, ...rest] = ops;
     if (operand === undefined) return evaluate(ops, options);
     const { engine } = options;
     // A parameter that holds a name: the operand is that name.
     const held = isSymbol(operand) ? operand.value : undefined;
-    if (isSymbol(held) && !held.isSame(operand))
+    if (isSymbol(operand) && isSymbol(held) && !held.isSame(operand)) {
+      // Names that hold each other have no function.
+      if (read.includes(held.symbol)) return undefined;
       return (
-        ofFunction([held, ...rest], options) ??
+        ofFunction([held, ...rest], options, [...read, operand.symbol]) ??
         engine._fn(operator, [held, ...rest])
       );
-    const refused = notAFunction(operand);
+    }
+    const refused = refusal(operand);
     if (refused) return refused;
-    const names = parameterNames(operand);
-    if (names && names.length > 1)
-      return variableNotNamed(operator, engine, names);
     if (!isSymbol(operand) && !isFunction(operand, 'Function')) {
       // An ordinary argument: a call that gives a function.
       const f = operand.evaluate();
@@ -2078,7 +2060,10 @@ function numericalEvaluation(
     evaluate: ofFunction,
     evaluateAsync: async (ops, options) => {
       const args: Expression[] = [];
-      for (const x of ops)
+      for (const x of ops) {
+        // An error of the function comes before the effects of the other operands.
+        const refused = args.length === 1 ? refusal(args[0]) : undefined;
+        if (refused) return refused;
         args.push(
           args.length === 0 && (isSymbol(x) || isFunction(x, 'Function'))
             ? x
@@ -2086,6 +2071,7 @@ function numericalEvaluation(
                 awaitedOperandOptions(options, { numericApproximation: false })
               )
         );
+      }
       return options.engine.withEvaluationContext(options, () =>
         ofFunction(args, options)
       );

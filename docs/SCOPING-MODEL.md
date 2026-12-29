@@ -337,6 +337,8 @@ Known limitations (crafted, each with the result by the rule, then the result no
   out an element whose condition is not decided.
 - `function h(c) { let L = map(j => sum(D(c^2*s, c, s), (s, 1, 3)), 1..oo); c = 9; L[1] }`,
   `h(s)`: `6s`; 54.
+- `let x = 2; D(evaluate(x)*x)`, a request and the parameter with one spelling: the value
+  is `x => 2`, and a rename of the first `x` in the editor does not change `evaluate(x)`.
 - `r(n) = if n < 1 { 1 } else { 2*r(n - 1) }; integrate(r(x), (x, 0, 1))`: 1; unevaluated.
   `N` of it is 1.
 - `r(n) = 2*r(n-1); D(r(1), x)`, a recursion that does not end: unevaluated; the recursion

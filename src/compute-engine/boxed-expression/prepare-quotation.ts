@@ -105,7 +105,7 @@ function* solverRequests(
     args[i] = yield* specRequests(ops[i]);
     if (isFunction(args[i], 'Error')) return args[i];
   }
-  args[formula] = evaluatedFormula(
+  args[formula] = yield* evaluatedFormula(
     ops[formula],
     specs.flatMap((i) => names(args[i]))
   );

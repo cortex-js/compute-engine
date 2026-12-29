@@ -5741,7 +5741,7 @@ export class ComputeEngine implements IComputeEngine {
     // Code that builds an expression by the names of another one, such as `Expand`,
     // reads the variable of the operator whose formula is evaluated.
     if (options?.canonical === false || !hasRunningVariable()) return symbol;
-    const variable = runningVariable(name, symbol.valueDefinition);
+    const variable = runningVariable(this, name, symbol.valueDefinition);
     return (variable as Expression | undefined) ?? symbol;
   }
 

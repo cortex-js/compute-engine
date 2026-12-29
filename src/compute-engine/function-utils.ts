@@ -10202,7 +10202,8 @@ type PointValuesOf = (
 const namedFormulas = new WeakSet<Expression>();
 
 /** Whether `node` is an operator that names its variable. Its formula is recorded in
- * `namedFormulas`: a walk meets the operator before the formula. */
+ * `namedFormulas` until the walk meets the formula, which is after the operator: the
+ * same literal can be the function of another call. */
 function isNamedOperator(node: Expression): boolean {
   if (!namesItsVariable(node)) return false;
   if (isFunction(node) && isFunction(node.op1, 'Function'))
@@ -10304,7 +10305,7 @@ function renameBinderCapturingValues(
   // The formula of an operator in `node` that names the variable takes the name
   // (`captureAvoidingBinderVisitor()`).
   if (![...values.keys()].some((value) => isFunction(value, 'Function'))) {
-    if (isNamedOperator(node) || namedFormulas.has(node)) return undefined;
+    if (isNamedOperator(node) || namedFormulas.delete(node)) return undefined;
     const names = [...captured].filter((name) => {
       const rest = withoutFormulasIn(node, name);
       if (rest === node) return true;

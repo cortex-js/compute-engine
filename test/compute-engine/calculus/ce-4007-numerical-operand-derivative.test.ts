@@ -187,6 +187,8 @@ print(nd((F, 2F), t, 1))
 print(nd([F, 2F], t, 1))
 function g(p) { nd(2p, t, 1) }
 print(g((t, t^2)))`);
+    // A point gives a point, and a list a list.
+    expect(lines.map((x) => x[0])).toEqual(['(', '[', '(']);
     const values = lines.map((x) => x.match(/[\d.]+/g)!.map(Number));
     for (const [first, second] of values) {
       expect(first).toBeCloseTo(2, 7);

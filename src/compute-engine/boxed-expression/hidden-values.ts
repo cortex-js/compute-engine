@@ -61,8 +61,9 @@ export function enterOrdinaryCall(): (() => void) | undefined {
 /** The symbol that `name`, which reads the definition `def`, stands for while the
  * formula of an operator that names it is evaluated: the variable of that operator.
  * A constant is no exception: `e` is the variable in `limit(D(e^3, e), e, 2)`.
- * `undefined` when no operator that is evaluated names it. */
+ * `undefined` when no operator that `engine` evaluates names it. */
 export function runningVariable(
+  engine: object,
   name: string,
   def: object | undefined
 ): object | undefined {
@@ -70,6 +71,7 @@ export function runningVariable(
     const symbol = hidden[i].symbols?.get(name);
     if (
       symbol &&
+      (symbol as { engine?: object }).engine === engine &&
       (def === undefined ||
         (def as { isConstant?: boolean }).isConstant === true ||
         hidden[i].defs.includes(def))

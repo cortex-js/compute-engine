@@ -25,6 +25,7 @@ import {
 import { tuplePatternNames } from './tuple-pattern.js';
 import { collectCaptures } from './pattern-utils.js';
 import { isAssignedLocal } from './declared-local.js';
+import { NUMERICAL, variableParts } from './named-variable.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
@@ -1400,7 +1401,9 @@ function implicitLimitVariable(
   // for a raw operand there; a `Field` can be a protocol member, and binds
   // nothing here either.
   if (FUNCTION_VALUED_OPERATORS.has(f.operator)) return undefined;
-  if (expr.operator === 'Limit') {
+  if (NUMERICAL.has(expr.operator)) {
+    if (variableParts(expr.operator, expr.ops)) return undefined;
+  } else if (expr.operator === 'Limit') {
     if (
       expr.nops === 2 &&
       isFunction(second, 'To') &&

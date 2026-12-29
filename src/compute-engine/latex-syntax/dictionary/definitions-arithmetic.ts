@@ -3214,6 +3214,19 @@ const parseNegate = numberListHandler(
   }
 );
 
+/** Whether `body` reads a name other than `variable` that can hold a formula. The
+ * operator of a call is not one: a function runs with its own variables. */
+function readsAnotherName(
+  body: MathJsonExpression | null,
+  variable: string | null
+): boolean {
+  if (body === null) return false;
+  const name = symbol(body);
+  if (name !== null)
+    return name !== variable && !ALWAYS_DECLARED_CONSTANTS.has(name);
+  return operands(body).some((x) => readsAnotherName(x, variable));
+}
+
 /** The LaTeX of the limit of `body` as `variable` tends to `point`. A direction
  * (1 or -1) is a `^{+}` or `^{-}` marker on the point. */
 function serializeLimit(
@@ -3231,7 +3244,8 @@ function serializeLimit(
     '\\to',
     serializer.serialize(point) + marker,
     '}',
-    serializer.serialize(body),
+    // The body of the notation stops at a sum.
+    serializer.wrap(body, MULTIPLICATION_PRECEDENCE),
   ]);
 }
 
@@ -4552,13 +4566,9 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (operator(fn) !== 'Function')
         return serializer.serializeFunction(expr);
       const fnVar = operand(fn, 2);
-      // The literal has its own binding. A bare name in limit notation
-      // would read its assignment on the next parse.
-      const body = operand(fn, 1);
-      const name = symbol(
-        operator(body) === 'Block' && nops(body) === 1 ? operand(body, 1) : body
-      );
-      if (name && name !== symbol(fnVar))
+      // The parameter of the literal is a variable of its own. The notation names its
+      // variable, which is also the `x` of a formula that another name holds.
+      if (readsAnotherName(operand(fn, 1), symbol(fnVar)))
         return serializer.serializeFunction(expr);
       return serializeLimit(
         serializer,

@@ -306,7 +306,7 @@ function detachedVariable(
   const scope: Scope = { parent: null, bindings: new Map() };
   const symbol = ce._moduleSymbol(name, scope);
   // An operator in the formula of another one that names the same variable.
-  const outer = runningVariable(name, ce.symbol(name).valueDefinition);
+  const outer = runningVariable(ce, name, ce.symbol(name).valueDefinition);
   const parent =
     (outer as { _homeScope?: Scope } | undefined)?._homeScope ??
     ce.context.lexicalScope;
@@ -424,11 +424,11 @@ function withResolvedNames(
 }
 
 /** The equations or the model `e` of a numerical solver, evaluated with no value for
- * its variables `names`. */
-export function evaluatedFormula(
+ * its variables `names`. A call that must be awaited is a step. */
+export function* evaluatedFormula(
   e: Expression,
   names: ReadonlyArray<string>
-): Expression {
+): Generator<Expression, Expression, Expression> {
   const ce = e.engine;
   const own = names.map((n) => detachedVariable(ce, n));
   const variables = new Map(names.map((n, i) => [n, own[i].symbol]));
@@ -437,7 +437,12 @@ export function evaluatedFormula(
     return def && !def.isConstant ? [def] : [];
   });
   try {
-    const value = evaluateFormula(ce, 'Solve', e, variables, hidden);
+    const valueOf = (x: Expression) =>
+      evaluateFormula(ce, 'Solve', x, variables, hidden);
+    const steps = withAwaitedCalls(valueOf(e), valueOf);
+    let step = steps.next();
+    while (!step.done) step = steps.next(yield step.value.argument);
+    const value = step.value!;
     // A function has its own variables.
     if (isFunctionValue(value, names)) return functionWithVariable(ce, names);
     return withNames(value, new Map(names.map((n) => [n, ce.symbol(n)])));
@@ -673,10 +678,15 @@ function* namedVariableSteps(
   )
     return formula;
 
+  formula = outside(() =>
+    withListsOfBranches(formula, [...variables.values()])
+  );
   const longList =
     isSolverHead(head) || head === 'JacobianMatrix'
       ? undefined
-      : [formula, ...bounds].find(isLongList);
+      : [formula, ...bounds]
+          .map((x) => longListIn(x, [...variables.values()]))
+          .find((x) => x !== undefined);
   if (longList)
     return outside(() => {
       const symbols = new Map(names.map((n) => [n, ce.symbol(n)]));
@@ -687,7 +697,8 @@ function* namedVariableSteps(
         head,
         written(formula),
         args,
-        Number(longList.count)
+        Number(longList.count),
+        [...symbols.values()]
       );
     });
 
@@ -870,7 +881,8 @@ function* namedVariableSteps(
     });
     // The `x` of an operator around this one that names it too.
     const names = symbols.map(
-      (x, i) => (runningVariable(free[i], x.valueDefinition) as Expression) ?? x
+      (x, i) =>
+        (runningVariable(ce, free[i], x.valueDefinition) as Expression) ?? x
     );
     // A constant is written by its name: `pi`.
     const valueOf = (x: Expression) => (x.isConstant ? undefined : x.value);
@@ -1021,6 +1033,37 @@ function freeName(ce: ComputeEngine, name: string, avoid: Operands): string {
   return `${hint}_${i}`;
 }
 
+/** Whether `x` has a value in each branch: its condition reads one of `variables`.
+ * With another condition, its value is one of the branches. */
+const isPiecewise = (
+  x: Expression,
+  variables: Operands
+): x is Expression & FunctionInterface =>
+  isFunction(x) &&
+  (x.operator === 'If' || x.operator === 'Which') &&
+  variables.some((v) => isSymbol(v) && x.op1.has(v.symbol));
+
+/** `x` with the value of each branch that is a long list: a branch is evaluated only
+ * when its condition is decided, and `x * (1..10001)` is not a list before that. */
+function withListsOfBranches(x: Expression, variables: Operands): Expression {
+  if (Number(x.count) > MAX_WRITTEN_ELEMENTS && !isLongList(x) && x.isPure)
+    return x.evaluate();
+  if (!isPiecewise(x, variables)) return x;
+  return withOperands(x, (op) => withListsOfBranches(op, variables));
+}
+
+/** The list that is not written out in `x`: `x`, or a branch of it. */
+function longListIn(
+  x: Expression,
+  variables: Operands
+): Expression | undefined {
+  if (isLongList(x)) return x;
+  if (!isPiecewise(x, variables)) return undefined;
+  return x.ops
+    .map((op) => longListIn(op, variables))
+    .find((op) => op !== undefined);
+}
+
 /** The number of elements of the list `x`. A tuple is a point. */
 const elementCount = (x: Expression): number | undefined =>
   isFunction(x) && x.operator !== 'Tuple' && x.isIndexedCollection
@@ -1034,7 +1077,8 @@ function forEachElement(
   head: string,
   formula: Expression,
   args: Operands,
-  count: number
+  count: number,
+  variables: Operands
 ): Expression {
   const ce = formula.engine;
   if (head === 'Integrate') {
@@ -1049,8 +1093,8 @@ function forEachElement(
     canonical: false,
   });
   const at = (x: Expression): Expression =>
-    isFunction(x, 'Limits')
-      ? ce._fn('Limits', x.ops.map(at))
+    isFunction(x, 'Limits') || isPiecewise(x, variables)
+      ? ce._fn(x.operator, x.ops.map(at))
       : elementCount(x) === count
         ? ce.function('At', [x, k], { form: 'raw' })
         : x;

@@ -84,6 +84,7 @@ export function isFunctionForm(
   head: string,
   ops: ReadonlyArray<Expression>
 ): boolean {
+  if (ops.length === 0) return false;
   if (ops.length === 1)
     return (
       (FUNCTION_VALUED.has(head) || head === 'Solve' || head === 'NSolve') &&

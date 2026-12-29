@@ -3009,8 +3009,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
       const resolved = this._resolvedFreeSymbol();
       if (resolved === undefined)
         return (
-          (runningVariable(this._id, undefined) as Expression | undefined) ??
-          this
+          (runningVariable(this.engine, this._id, undefined) as
+            Expression | undefined) ?? this
         );
       return this._orFreeName(resolved, resolved.evaluate(options));
     }
@@ -3020,7 +3020,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // The variable of an operator that evaluates its formula. The base that `Exp`
     // makes is a constant also when the variable is `e`.
     if (isValueDef(this._def) && !isQualifiedName(this)) {
-      const variable = runningVariable(this._id, this._def.value);
+      const variable = runningVariable(this.engine, this._id, this._def.value);
       if (variable) return variable as Expression;
     }
 
