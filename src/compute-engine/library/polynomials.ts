@@ -71,7 +71,7 @@ import {
   symbolOfNameCall,
 } from '../boxed-expression/computed-name.js';
 import { withCallableBinding } from '../boxed-expression/binders.js';
-import { isComputedNameCall } from '../boxed-expression/quotation.js';
+import { isComputedNameCall } from '../boxed-expression/operand-evaluation.js';
 import {
   isCollected,
   isExpanded,

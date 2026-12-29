@@ -1,4 +1,4 @@
-import { isForcedOperand } from './operand-evaluation.js';
+import { isForcedOperand, isComputedNameCall } from './operand-evaluation.js';
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import {
@@ -19,7 +19,6 @@ import {
   formulaParameters,
   formulaVariableNames,
   hasMeaning,
-  isComputedNameCall,
   isFormulaHead,
 } from './quotation.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';

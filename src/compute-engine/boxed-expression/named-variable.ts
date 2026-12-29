@@ -6,8 +6,7 @@
  */
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { isFunctionForm } from './function-form.js';
-import { isForcedOperand } from './operand-evaluation.js';
-import { isComputedNameCall } from './quotation.js';
+import { isComputedNameCall, isForcedOperand } from './operand-evaluation.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 
 type Operands = ReadonlyArray<Expression>;

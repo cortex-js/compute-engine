@@ -26,13 +26,7 @@ import {
   statementDeclaredNames,
   typedStatement,
 } from './tuple-pattern.js';
-import {
-  isDictionary,
-  isFunction,
-  isNumber,
-  isString,
-  isSymbol,
-} from './type-guards.js';
+import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 import {
   isForcedOperand,
   isVariableRequest,
@@ -1223,29 +1217,4 @@ function hasVariableRequests(
       return true;
   }
   return false;
-}
-
-/**
- * Whether `x` is a `Symbol` call that computes its name, also when it is
- * qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`). A call whose
- * name is written out with strings and integers is the symbol itself (the
- * canonical form of `Symbol`), and is not one.
- */
-export function isComputedNameCall(x: Expression): boolean {
-  if (!isFunction(x)) return false;
-  const qualified =
-    x.operator === 'Apply' &&
-    isFunction(x.op1, 'Module') &&
-    x.op1.nops === 1 &&
-    isSymbol(x.op1.op1) &&
-    x.op1.op1.symbol === 'Symbol';
-  if (!qualified && !(x.operator === 'Symbol' && isLibraryOperator(x)))
-    return false;
-  const parts = qualified ? x.ops.slice(1) : x.ops;
-  return (
-    parts.length > 0 &&
-    !parts.every(
-      (op) => isString(op) || (isNumber(op) && op.isInteger === true)
-    )
-  );
 }
