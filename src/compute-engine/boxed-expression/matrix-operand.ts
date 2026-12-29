@@ -65,9 +65,13 @@ export function keepProductGroup(
   left: readonly Expression[],
   right: readonly Expression[]
 ): boolean {
-  return left.some(isTensorProductOperand) &&
+  return (
+    left.some(isTensorProductOperand) &&
     right.filter(isTensorProductOperand).length > 1 &&
-    [...left, ...right].some((x) => isTensorProductOperand(x) && !x.type.facts.matrix);
+    [...left, ...right].some(
+      (x) => isTensorProductOperand(x) && !x.type.facts.matrix
+    )
+  );
 }
 
 /**

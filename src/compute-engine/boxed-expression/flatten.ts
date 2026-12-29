@@ -116,7 +116,10 @@ export function flatten<T extends ReadonlyArray<Expression> | Expression[]>(
         keepProductGroup(ys, x.ops)
       ) {
         ys.push(x);
-      } else if (isFunction(x) && (x.operator === 'Sequence' || isCallOf(x, operator)))
+      } else if (
+        isFunction(x) &&
+        (x.operator === 'Sequence' || isCallOf(x, operator))
+      )
         for (const y of flatten(x.ops, operator, canonicalize)) ys.push(y);
       else ys.push(x);
     }

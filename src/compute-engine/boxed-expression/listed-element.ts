@@ -981,7 +981,9 @@ export function listedBroadcastOperands(
   isHeld: (i: number) => boolean = () => false
 ): ReadonlyArray<Expression> {
   const active = (x: Expression, i: number) =>
-    !isHeld(i) && x.operator !== 'If' && x.operator !== 'Which' &&
+    !isHeld(i) &&
+    x.operator !== 'If' &&
+    x.operator !== 'Which' &&
     suppliesCells(x, i);
   if (!ops.some((x, i) => active(x, i) && hasListingEffect(symbolValue(x))))
     return ops;
