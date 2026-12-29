@@ -1026,16 +1026,20 @@ describe('the walk of the raw operands of a lazy call', () => {
     });
   });
 
-  test('the second operand of NLimit is the point, an occurrence', () => {
+  test('NLimit: a name after a formula is its variable, and hides the macro', () => {
     const ce = new ComputeEngine();
     ce.declare('A', { macro: ['Power', 'q', 7] });
-    expect(ce.box(['NLimit', ['Add', 'A', 1], 'A', 0]).json).toEqual(
-      new ComputeEngine().box([
-        'NLimit',
-        ['Add', ['Power', 'q', 7], 1],
-        ['Power', 'q', 7],
-        0,
-      ]).json
+    const limit = ['NLimit', ['Add', 'A', 1], 'A', 0];
+    expect(ce.box(limit).json).toEqual(new ComputeEngine().box(limit).json);
+    expect(ce.box(limit).evaluate().re).toBeCloseTo(1);
+  });
+
+  test('NLimit: a name after a function is the point, an occurrence', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', { macro: ['Power', 'q', 7] });
+    const f = ['Function', ['Add', 't', 1], 't'];
+    expect(ce.box(['NLimit', f, 'A']).json).toEqual(
+      new ComputeEngine().box(['NLimit', f, ['Power', 'q', 7]]).json
     );
   });
 

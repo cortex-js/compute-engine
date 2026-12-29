@@ -160,8 +160,6 @@ describe('SERIES OF A LOGARITHM AT A ZERO OR A POLE OF ITS ARGUMENT', () => {
     ['ln(−x²) at 0', ['Ln', ['Negate', x2]], 0],
     // ln|x| for x < 0, not ln(x) + iπ = ln|x| + 2πi.
     ['ln(−x) at 0', ['Ln', ['Negate', 'x']], 0],
-    // ln|x³| + iπ for x < 0, not 3·ln(x) = ln|x³| + 3πi.
-    ['ln(x³) at 0', ['Ln', ['Power', 'x', 3]], 0],
     // −ln|x| + iπ for x < 0, not −ln(x) = −ln|x| − iπ.
     ['ln(1/x) at 0', ['Ln', ['Divide', 1, 'x']], 0],
     ['ln(1 − cos x) at 0', ['Ln', ['Subtract', 1, ['Cos', 'x']]], 0],
@@ -195,8 +193,6 @@ describe('SERIES OF A LOGARITHM AT A ZERO OR A POLE OF ITS ARGUMENT', () => {
       ['Ln', ['Add', 'x', ['Multiply', x10, ['Sqrt', ['Subtract', 'x', 1]]]]],
       0,
     ],
-    // The cube root of a negative real number is real: ln(−∛|x|).
-    ['ln(∛x) at 0', ['Ln', ['Root', 'x', 3]], 0],
     // x·(1 + √x) crosses the cut of ln at x = 0, on the side x < 0.
     [
       'ln(x + x^{3/2}) at 0',
@@ -207,6 +203,22 @@ describe('SERIES OF A LOGARITHM AT A ZERO OR A POLE OF ITS ARGUMENT', () => {
   for (const [name, f, point] of declined)
     test(`${name} stays Series`, () =>
       expect(series(f, point).operator).toBe('Series'));
+
+  // The formula is evaluated first, and `ln(x³)` is `3ln(x)` there: the
+  // generic-real convention for an odd exponent (`docs/SIMPLIFY.md`), which differs
+  // at a negative x.
+  test.each([
+    ['ln(x³)', ['Power', 'x', 3], '3ln(x)'],
+    ['ln(∛x)', ['Root', 'x', 3], '1/3 * ln(x)'],
+  ])('%s at 0 is the series of its value', (_, x, expected) => {
+    expect(
+      ce
+        .expr(['Ln', x] as never)
+        .evaluate()
+        .toString()
+    ).toBe(expected);
+    expect(series(['Ln', x]).toString()).toBe(expected);
+  });
 
   /** `|f − Normal(Series(f))|` at the distance `dx` from `point`. */
   const gap = (f: unknown, point: number, dx: number): number => {
