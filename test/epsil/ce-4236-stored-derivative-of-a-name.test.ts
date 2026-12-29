@@ -930,6 +930,18 @@ print(m([1, 2], [3, 4]))`)
     ).toEqual(['[9,32]', '[11,36]', '[91,168]', '[29/2,98]', '[6,16]']);
   });
 
+  // The derivative is a formula in `t`, taken at the list and not at each
+  // element: the mean of an element is another number.
+  test.each(['D(mean(t), t)', 'D(norm(t)^2, t)'])(
+    'the derivative of a function of the whole list is not split: %s',
+    (body) => {
+      const [value] = printed(`function f(t) { ${body} }
+print(f([1, 2, 6]))`);
+      for (const element of ['_(1)', '_(2)', '_(6)'])
+        expect(value).not.toContain(element);
+    }
+  );
+
   // No element holds the operator at the whole list: a later value would be a
   // table.
   test('a formula that reads its whole list is not split', () => {

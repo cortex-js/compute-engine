@@ -676,6 +676,41 @@ describe('CE-4605: an equation that reads a constant with a random value', () =>
     expect(grid.evaluate().toString()).toBe('[7,8,9,10]');
   });
 
+  test('`Solve` over a grid of two unknowns reads the constant once', () => {
+    const ce = withConstant(['Range', 1, 2]);
+    const range = ['Range', 0, 3] as any;
+    for (let i = 0; i < 10; i++) {
+      const pairs = ce
+        .box([
+          'Solve',
+          ['Equal', ['Add', 'x', 'y'], 'c'],
+          ['Element', 'x', range],
+          ['Element', 'y', range],
+        ])
+        .evaluate()
+        .toString();
+      // `c` is 3 or 4.
+      expect([
+        '[(0, 3),(1, 2),(2, 1),(3, 0)]',
+        '[(1, 3),(2, 2),(3, 1)]',
+      ]).toContain(pairs);
+    }
+  });
+
+  test('the names in the domain and in its condition have their values', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 1);
+    ce.assign('b', 5);
+    const solve = (...spec: any[]) =>
+      ce
+        .box(['Solve', ce.parse('x^2 = 4'), ['Element', 'x', ...spec]])
+        .evaluate()
+        .toString();
+    expect(solve(['Range', 'a', 'b'])).toBe('[2]');
+    expect(solve(['Interval', ['Negate', 'b'], 'a'])).toBe('[-2]');
+    expect(solve('RealNumbers', ['Less', 'x', 'a'])).toBe('[-2]');
+  });
+
   test('a draw in the equation, or in the value of a variable', () => {
     const engine = new ComputeEngine();
     engine.declare('p', { value: engine.box(['Random']) });

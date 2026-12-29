@@ -1045,6 +1045,32 @@ describe('Function call frames are activations of the literal binding', () => {
     expect(ce.expr(['bm_g', 10]).evaluate().re).toEqual(13);
   });
 
+  test('a literal that Integrate makes from an expression is sampled in its own frame', () => {
+    const ce = new ComputeEngine();
+    const frames: unknown[] = [];
+    ce.declare('BmIntProbe', {
+      signature: '(number) -> number',
+      evaluate: () => {
+        const binding = ce.context.lexicalScope?.bindings.get('x');
+        frames.push(binding && 'value' in binding ? binding.value : undefined);
+        return ce.number(Number.NaN);
+      },
+    });
+    const integral: any = ce.box([
+      'NIntegrate',
+      ['Add', ['Power', 'x', 2], ['BmIntProbe', 'x']],
+      0,
+      1,
+    ]);
+    const literal = integral.op1;
+    expect(literal.operator).toBe('Function');
+    const binding: any = literal.op1.localScope!.bindings.get('x');
+    integral.N();
+    expect(frames.length).toBeGreaterThan(1);
+    // Compared as a boolean: Jest cannot send a definition to its parent process.
+    expect(frames[0] === binding.value).toBe(true);
+  });
+
   test('an Integrate-derived literal binds its parameter to the Block binding', () => {
     // The parameter operand of the literal is bound to the body Block's own
     // binding.

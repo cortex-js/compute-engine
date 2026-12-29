@@ -511,6 +511,8 @@ describe('CE-3451: an equation that reads a variable with no value', () => {
       'a',
     ],
     ['let a: real\nSolve(u == 2 and u == a, Element(u, 1..3))', 'a'],
+    // The equations are evaluated before the elements are tried.
+    ['let a: real\nSolve(u == 7 and u == a, Element(u, 1..3))', 'a'],
     ['let a: real\nSolve([u == 4, Element(u, 0..a)], u)', 'a'],
   ])('%s', async (source, name) => {
     for (const execute of [executeEpsil, executeEpsilAsync]) {

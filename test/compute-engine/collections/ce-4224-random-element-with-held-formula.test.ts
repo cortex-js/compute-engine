@@ -249,25 +249,27 @@ describe('CE-4437: a type that an earlier read wrote does not end a set of draws
     });
   });
 
-  test('an impure list keeps its elements without the type that an earlier read wrote', () => {
-    const ce = new ComputeEngine();
-    ce.assign(
-      'f',
-      ce.box([
-        'Function',
-        ['Add', ['Random'], integral(['Power', 'x', 2])],
-        'k',
-      ])
-    );
-    const l = ce.box(['Map', 'f', range]);
-    const m = ce.box(['Map', 'f', ['Range', 1, 3]]);
-    ce.function('List', [
-      ce.function('Sum', [l]),
-      ce.function('Sum', [m]),
-    ]).evaluate();
-    expect(peekElementMemo(l)?.complete).toBe(true);
-    expect(peekElementMemo(m)?.complete).toBe(true);
-  });
+  test.each([
+    ['an impure list keeps its elements', ['Random'], true],
+    ['a pure list does not keep its elements', 'k', false],
+  ] as [string, MathJsonExpression, boolean][])(
+    '%s without the type that an earlier read wrote',
+    (_name, term, kept) => {
+      const ce = new ComputeEngine();
+      ce.assign(
+        'f',
+        ce.box(['Function', ['Add', term, integral(['Power', 'x', 2])], 'k'])
+      );
+      const l = ce.box(['Map', 'f', range]);
+      const m = ce.box(['Map', 'f', ['Range', 1, 3]]);
+      ce.function('List', [
+        ce.function('Sum', [l]),
+        ce.function('Sum', [m]),
+      ]).evaluate();
+      expect(peekElementMemo(l)?.complete).toBe(true);
+      expect(peekElementMemo(m)?.complete).toBe(kept ? true : undefined);
+    }
+  );
 
   test('a type that another part of the reader requires', () => {
     const ce = new ComputeEngine();

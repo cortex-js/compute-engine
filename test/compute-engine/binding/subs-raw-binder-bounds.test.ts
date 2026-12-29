@@ -1,5 +1,4 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { subsIfCaptureFree } from '../../../src/compute-engine/boxed-expression/subs-capture-mode';
 
 // The bounds of a `Limits` clause (the collection of an `Element` clause) of
 // a `Sum`, `Product` or `Integrate` are read in the scope that encloses the
@@ -684,6 +683,35 @@ describe('RAW IMPLICIT INTEGRAL: LIMITS THAT NAME NO VARIABLE', () => {
     ]).subs({ x: 2 });
     expect(e.json[3]).toEqual(['Limits', 'Nothing', 0, 2]);
     expect(e.evaluate().json).toEqual(1);
+  });
+
+  test('ND substituted in a scope that declares another ND', () => {
+    // The structural node is bound to the library `ND`. The node that writes
+    // its variable is rebuilt with that function, not with the `ND` of the
+    // scope where the substitution runs.
+    const engine = new ComputeEngine();
+    const e = engine.expr(
+      ['ND', ['Function', ['Multiply', 'y', 'z'], 'y'], 1],
+      {
+        form: 'structural',
+      }
+    );
+    engine.pushScope();
+    engine.declare('ND', 'function');
+    engine.assign('ND', engine.expr(['Function', 100, 'f', 'p']));
+    // The library `ND`, shadowed here, is serialized as `Apply(Module(ND),
+    // …)`.
+    const r = e.subs({ z: 'y' });
+    expect(r.json).toEqual([
+      'Apply',
+      ['Module', 'ND'],
+      ['Function', ['Multiply', 'y_1', 'y'], 'y_1'],
+      1,
+    ]);
+    engine.popScope();
+    // The derivative of `y_1 ↦ y_1·y` is `y`: `3` with `y` replaced by `3`.
+    // The inner `ND` gives `100`.
+    expect(r.subs({ y: 3 }).N().re).toBeCloseTo(3, 6);
   });
 
   test('a user definition of Integrate keeps its operand', () => {

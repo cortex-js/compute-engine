@@ -3868,6 +3868,16 @@ describe.each(['Solve', 'NSolve'])(
       }
     });
 
+    test('an empty list names no variable', () => {
+      const ce = new ComputeEngine();
+      const p = ce.box(['Subtract', ['Square', 'x'], 4]);
+      ce.assign('p', p);
+      const solve = (body: any) => ce.box([head, body, ['List']]).evaluate();
+      expect(solve(p).toString()).toBe('[2,-2]');
+      // A name alone is the name of a function.
+      expect(solve('p').operator).toBe('Error');
+    });
+
     test('a stored system, a requested system and a literal agree', async () => {
       const ce = new ComputeEngine();
       const system = ce.box([

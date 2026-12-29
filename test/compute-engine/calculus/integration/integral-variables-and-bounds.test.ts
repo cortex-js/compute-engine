@@ -34,7 +34,7 @@ describe('the canonical form names the variable of each limit', () => {
   test.each([
     [
       'a formula of two variables',
-      ['Integrate', xy, limits(NONE, 0, 1), limits(NONE, 0, 'x')],
+      ['Integrate', xy, limits(NONE, 0, 1), limits(NONE, 0, 2)],
       ['x', 'y'],
     ],
     [
@@ -43,7 +43,7 @@ describe('the canonical form names the variable of each limit', () => {
         'Integrate',
         literal(xy, 'y', 'x'),
         limits(NONE, 0, 1),
-        limits(NONE, 0, 'y'),
+        limits(NONE, 0, 2),
       ],
       ['y', 'x'],
     ],
@@ -200,18 +200,17 @@ test('a bound with another binding is another integral', () => {
 });
 
 describe('the scope of an integral binds a variable that no limit wrote', () => {
-  test('in the bound of a later limit', () => {
-    const json = [
-      'Integrate',
-      literal(xy, 'x', 'y'),
-      limits(NONE, 0, 1),
-      limits(NONE, 0, 'x'),
-    ];
-    expect(box(json).freeVariables).toEqual([]);
-    for (const values of [{}, { x: 5, y: 7 }]) {
-      expect(box(json, values).evaluate().json).toEqual(['Rational', 1, 8]);
-      expect(box(json, values).N().re).toBeCloseTo(1 / 8);
-    }
+  // The parameters of a function are its own, and a bound is an ordinary
+  // argument: the names of the parameters do not change the value.
+  test.each([
+    ['a function', literal(xy, 'x', 'y')],
+    ['a function with other names', literal(['Multiply', 's', 't'], 's', 't')],
+    ['an expression read as a function', xy],
+  ])('and not in the bound of a later limit: %s', (_, f) => {
+    const json = ['Integrate', f, limits(NONE, 0, 1), limits(NONE, 0, 'x')];
+    expect(box(json).freeVariables).toEqual(['x']);
+    expect(box(json, { x: 2, y: 7 }).evaluate().json).toBe(1);
+    expect(box(json, { x: 5, y: 7 }).N().re).toBeCloseTo(25 / 4);
   });
 
   // CE-4091: the bound was read as the variable of the inner limit.

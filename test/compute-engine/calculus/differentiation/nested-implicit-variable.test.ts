@@ -22,11 +22,21 @@ describe('an implicit variable in a nested derivative', () => {
     const ce = new ComputeEngine();
     ce.assign('t', 17);
     ce.assign('y', 3);
-    const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]], 't'], 't']);
+    const d = ce.box([
+      'D',
+      ['D', ['Multiply', 'y', ['Power', 't', 3]], 't'],
+      't',
+    ]);
     // The derivative `6t*y`, taken at the values.
     expect(String(d.evaluate())).toBe('306');
     ce.assign('y', 5);
     expect(String(d.evaluate())).toBe('510');
+  });
+
+  test('the second derivative of an absolute value has no value at zero', () => {
+    const second = 'let y = 3; let g = (t) => D(D(y * Abs(t), t), t);';
+    expect(run(`${second} g(2)`)).toBe('0');
+    expect(run(`${second} g(0)`)).not.toBe('0');
   });
 
   test('a branch uses the coefficient when the branch is taken', () => {

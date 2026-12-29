@@ -316,6 +316,9 @@ describe('CE-4745: a stored calculus operator keeps the names that its formula w
     ['0', 'D(do { c = c + 5*j; c*j }, j)', '10j'],
     ['0', 'integrate(do { c = 5*j; c*j }, (j, 0, 1))', '5/3'],
     ['4', 'solve(do { c = 5*j; c*j - k }, j)', '[sqrt(35)/5,-sqrt(35)/5]'],
+    // The value of a name in the domain is read.
+    ['4', 'solve(j^2 == 16, j in [c, -4, 1])', '[4,-4]'],
+    ['3', 'solve(j^2 == 16, j in [c, -4, 1])', '[-4]'],
     // A name that the formula does not write has its value, and so has one that
     // is written only as a local of a block in the formula.
     ['2', 'limit(j => c*j*q(j), 2)', '4q(2)'],

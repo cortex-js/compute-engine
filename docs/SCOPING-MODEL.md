@@ -255,7 +255,8 @@ These operators have a parameter that is a function: `map`, `filter`, `fold`,
 `integrate(e, x)`, `D(e, x)`, `limit(e, x, a)`, `series(e, x, a)`, `solve(e, x)`. The
 formula is evaluated with no value for `x`, and the operator works on the `x` of the
 result. The value outside is not read, and the other names have their value. With `a = 3`,
-`D(a*x^2, x)` is `6x`.
+`D(a*x^2, x)` is `6x`. In the equations of `solve`, a domain `k in 1..10` names `k` as an
+unknown.
 
 The result of `D(e, x)`, `integrate(e, x)` and `series(e, x, a)` is a formula in `x`, and
 `x` is an ordinary name in it: with no value for `x`, `D(x^2, x)` is `2x`; with `x = 5`, it
@@ -976,7 +977,7 @@ the derivative at 3 (`calculusAtArgument()`, `function-utils.ts`). When the repl
 element selector (`At`, `First`, `PointX`, …) a written-out list and a known
 position, the element takes the place of the selector and is not evaluated
 (`selectionOverValues()`, `boxed-expression/literal-selection.ts`): the element
-2 of `[D([1, r^2][i], r) for i in 1..2]` is `2r`, also when `r` has a value.
+2 of `[D([1, r^2][i], r) for i in 1..2]` is `2r`, and 6 with `r = 3`.
 
 When an index or a local leaves its scope, each part of the value that the
 replacement changed is evaluated again, with the values of its remaining names

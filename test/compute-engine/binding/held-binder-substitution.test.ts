@@ -326,6 +326,15 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     expect(released(ce, r.json)).toEqual('k');
   });
 
+  test('D: the variable of the formula that the parameter stands for', () => {
+    const ce = deferredEngine();
+    // `D(y·y, y)`: every `y` in the formulas that the expression reads is the
+    // variable.
+    const r = apply(ce, ['D', ['Multiply', 'k', 'y'], 'y'], 'k', 'y');
+    expect(r.operator).toBe('Deferred');
+    expect(released(ce, r.json)).toEqual(['Multiply', 2, 'y']);
+  });
+
   // Each spelling of a clause with no bounds that `Integrate` accepts makes
   // an indefinite integral, whose variable is free.
   test.each([

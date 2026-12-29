@@ -88,9 +88,10 @@ describe('CE-3044: the derivative of a restricted function of a list', () => {
     const expected = I.map(() => plain(0.5 * Math.sin(4)));
     expect(js(D, 4)).toEqual(expected);
     expect(interpreted(D, 4)).toEqual(expected);
-    // The derivative is a list of the derivatives, and none has a value.
+    // The branch is not taken, so the derivative is `Missing`, as `f(1)` is. Compiled
+    // code gives a list of NaN (a caveat).
     expect(js(D, 1)).toEqual(['NaN', 'NaN', 'NaN']);
-    expect(interpreted(D, 1)).toEqual(['NaN', 'NaN', 'NaN']);
+    expect(interpreted(D, 1)).toBe('Missing');
   });
 
   test("the witness: f(x)/f'(x)", () => {

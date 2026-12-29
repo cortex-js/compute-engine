@@ -160,6 +160,8 @@ describe('SERIES OF A LOGARITHM AT A ZERO OR A POLE OF ITS ARGUMENT', () => {
     ['ln(−x²) at 0', ['Ln', ['Negate', x2]], 0],
     // ln|x| for x < 0, not ln(x) + iπ = ln|x| + 2πi.
     ['ln(−x) at 0', ['Ln', ['Negate', 'x']], 0],
+    // ln|x³| + iπ for x < 0, not 3·ln(x) = ln|x³| + 3πi.
+    ['ln(x³) at 0', ['Ln', ['Power', 'x', 3]], 0],
     // −ln|x| + iπ for x < 0, not −ln(x) = −ln|x| − iπ.
     ['ln(1/x) at 0', ['Ln', ['Divide', 1, 'x']], 0],
     ['ln(1 − cos x) at 0', ['Ln', ['Subtract', 1, ['Cos', 'x']]], 0],
@@ -193,6 +195,8 @@ describe('SERIES OF A LOGARITHM AT A ZERO OR A POLE OF ITS ARGUMENT', () => {
       ['Ln', ['Add', 'x', ['Multiply', x10, ['Sqrt', ['Subtract', 'x', 1]]]]],
       0,
     ],
+    // The cube root of a negative real number is real: ln(−∛|x|).
+    ['ln(∛x) at 0', ['Ln', ['Root', 'x', 3]], 0],
     // x·(1 + √x) crosses the cut of ln at x = 0, on the side x < 0.
     [
       'ln(x + x^{3/2}) at 0',
