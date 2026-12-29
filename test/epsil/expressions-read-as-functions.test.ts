@@ -484,7 +484,6 @@ describe('Compiled code gives the same value', () => {
     ['', 'nd(u*x^3, x, 2)', 18],
     ['let k = 2', 'D(k*u^2, u)', 6],
     ['', 'D(x^2)(u)', 3],
-    ['let k = 2', 'integrate(evaluate(k)*x, 0, u)', 2.25],
   ])('%s: %s', (setup, body, value) => {
     expect(compiledValue(setup, body)).toBeCloseTo(value, 8);
   });
@@ -493,6 +492,8 @@ describe('Compiled code gives the same value', () => {
     ['let G = x^2', 'nIntegrate(x => G, 0, u)'],
     ['let G = x^2', 'nd(x => G, u)'],
     ['let G = x^2', 'nIntegrate(G, 0, u)'],
+    // A computation in the formula runs in the program, and not at compile time.
+    ['let k = 2', 'integrate(evaluate(k)*x, 0, u)'],
   ])('or declines, %s: %s', (setup, body) => {
     expect(compiledValue(setup, body)).toBeUndefined();
   });

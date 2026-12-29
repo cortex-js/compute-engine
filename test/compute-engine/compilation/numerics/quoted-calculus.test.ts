@@ -66,7 +66,8 @@ describe.each(heads)('%s formula compilation', (head) => {
     const ce = new ComputeEngine();
     ce.declare('x', 'real');
     const formula = ce.box([head, ['Multiply', ['Random'], 'x'], ...args]);
-    expect(formula.isPure).toBe(true);
+    // The formula is evaluated, so the draw is an effect of the operator.
+    expect(formula.isPure).toBe(false);
     expect(() => compile(formula, { fallback: false })).toThrow(
       /a derivative with no closed form|an integrand with an effect|a symbolic formula with an effect/
     );
