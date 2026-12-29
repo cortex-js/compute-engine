@@ -3,6 +3,7 @@ import { foldZeroProducts } from '../boxed-expression/maybe-zero.js';
 import { factorInMathScope } from '../boxed-expression/polynomial-value.js';
 import {
   computedSymbol,
+  isComputedNameCall,
   isForcedOperand,
 } from '../boxed-expression/operand-evaluation.js';
 import {
@@ -71,7 +72,6 @@ import {
   symbolOfNameCall,
 } from '../boxed-expression/computed-name.js';
 import { withCallableBinding } from '../boxed-expression/binders.js';
-import { isComputedNameCall } from '../boxed-expression/operand-evaluation.js';
 import {
   isCollected,
   isExpanded,

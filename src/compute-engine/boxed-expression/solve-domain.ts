@@ -16,7 +16,6 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
   RuleSteps,
-  Scope,
 } from '../global-types.js';
 import { isFunction, isNumber, isSymbol, sym } from './type-guards.js';
 import {
@@ -82,11 +81,7 @@ import { halfTurnAngle } from './trigonometry.js';
 import { searchMayStillMatch } from '../collection-utils.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
 import { solverDomain, variableItems } from './quotation.js';
-import {
-  bundledUnknowns,
-  constantUnknowns,
-  isReadAsConstant,
-} from './constant-unknown.js';
+import { bundledUnknowns, isReadAsConstant } from './constant-unknown.js';
 
 /**
  * Inequality relational operators. A univariate `Solve` of one of these is
@@ -406,89 +401,6 @@ export function canonicalSolve(
   return ce._fn('Solve', [eq, ...specs]);
 }
 
-/**
- * The value of a `Solve` or an `NSolve` (`head`) with an unknown whose name is
- * read as a constant in the current scope (`constantUnknowns()`), or
- * `undefined` when it has no such unknown.
- *
- * The solver finds an unknown by its name, and the canonical form of
- * `i^2 = 4` is `-1 = 4`, so each such unknown gets a new name first, in the
- * operands `ops`, as written. `solve` gives the value for the new operands. A
- * root does not hold the unknown: `Solve(i^2 = 4, i)` is `[2, -2]`.
- *
- * The operator stays unevaluated, on its operands as written, when it has no
- * answer, or when the answer holds an unknown (`Solve([i + y = 3], [y, i])` is
- * `y = 3 - i`), because no expression of the caller can stand for it. It also
- * stays unevaluated when a function that the equation calls reads the name: it
- * reads the constant, and the solver reads the unknown there. An equation with
- * a `Parse` is not solved, because the names of its text are not known here.
- *
- * `written` is the scope where the call was written (`withWrittenScope()`): the
- * operands of an unevaluated call are not canonical, and their names, such as a
- * local of the function that returns the call, are resolved there.
- */
-export function solveForConstants(
-  ce: ComputeEngine,
-  head: 'Solve' | 'NSolve',
-  ops: ReadonlyArray<Expression>,
-  written: Scope | undefined,
-  solve: (ops: ReadonlyArray<Expression>) => Expression
-): Expression | undefined {
-  const names = constantUnknowns(ops);
-  if (names.size === 0) return undefined;
-  const [eq, ...specs] = ops;
-  const unevaluated = (first: Expression) =>
-    ce._fn(head, [first, ...specs], { scope: written });
-  if (eq.has('Parse')) return unevaluated(eq);
-
-  // The free names of the equation are declared around this scope, so that
-  // the roots can leave it.
-  const scope: Scope = {
-    parent: ce.context.lexicalScope,
-    bindings: new Map(),
-    noAutoDeclare: true,
-  };
-  return ce._inScope(scope, () => {
-    const renamed: Record<string, Expression> = {};
-    const original: Record<string, Expression> = {};
-    for (const name of names) {
-      const unknown = ce.temporaryName(name, eq, ...specs);
-      ce.declare(unknown, 'unknown');
-      renamed[name] = ce.symbol(unknown, { canonical: false });
-      original[unknown] = ce.symbol(name, { canonical: false });
-    }
-    // Each equation on its own: a `Set` with a domain, `{i^2 = 4, i ∈ 1..5}`,
-    // reads as a set-builder, which binds the name.
-    const equation = isFunction(eq, 'Set')
-      ? ce.function(
-          'Set',
-          eq.ops.map((op) => op.subs(renamed)),
-          { form: 'raw' }
-        )
-      : eq.subs(renamed);
-    const read = namesReadByCalledFunctions(equation.canonical);
-    if ([...names].some((name) => read.has(name))) return unevaluated(eq);
-
-    const result = solve([
-      equation,
-      ...specs.map((spec) => {
-        const x = spec.subs(renamed);
-        return isFunction(x, 'Element') ? x.canonical : x;
-      }),
-    ]);
-    if (isFunction(result, head)) {
-      // An operand that is not an equation is in the result with its error.
-      const first = result.op1;
-      return unevaluated(
-        first.isValid ? eq : first.subs(original, { canonical: false })
-      );
-    }
-    return Object.keys(original).some((unknown) => result.has(unknown))
-      ? unevaluated(eq)
-      : result;
-  });
-}
-
 /** Validate/canonicalize a single `Solve` spec operand. */
 function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
   if (sym(spec) !== undefined) return spec;
@@ -496,7 +408,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
   // Keep the name raw until evaluation, including under a domain.
   if (isFunction(spec, 'Element')) {
     // The canonical form of `i ∈ 1..5` holds the imaginary unit: it is made
-    // when the unknown has another name (`solveForConstants()`).
+    // when the unknown has another name.
     const name = sym(solverDomain(spec)?.op1);
     if (name !== undefined && isReadAsConstant(ce, name)) return spec;
     const c = spec.canonical;
@@ -515,7 +427,7 @@ function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
  * `number` (`x: integer`), the same types that `filterRootsByType()` in
  * `solve.ts` checks.
  */
-export function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
+function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
   const type = unknownType(ce, x).type;
   if (typeof type !== 'string' || (type !== 'number' && type !== 'unknown'))
     return true;

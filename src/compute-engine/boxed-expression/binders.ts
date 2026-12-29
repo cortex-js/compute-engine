@@ -1035,33 +1035,6 @@ export function parameterActivation(
 }
 
 /**
- * The value a running function call gave to the parameter that the operator
- * of the application `app` denotes (the `f` of `f(x)`, with `f` a parameter
- * that holds a function), or `undefined` when the operator is not such a
- * parameter. The binding is read as `parameterActivationValue` reads the
- * binding of a symbol. An operator bound to an operator definition (a user
- * function `w(x) := …`, a library function) is not a parameter.
- */
-export function calledParameterValue(
-  ce: ComputeEngine,
-  app: Expression
-): Expression | undefined {
-  if (!isFunction(app)) return undefined;
-  const own = app.valueDefinition;
-  if (own === undefined && app.operatorDefinition !== undefined)
-    return undefined;
-  // A free call head (`isFreeCallHead()`) was boxed outside the call: it
-  // never denotes a parameter.
-  if (isFreeCallHead(app)) return undefined;
-  const def =
-    own === undefined
-      ? binderBindingOf(ce, app.operator)
-      : valueDefinitionInContext(ce, app.operator, own);
-  if (def === undefined || !isActivation(def)) return undefined;
-  return def.value;
-}
-
-/**
  * The binding a BINDER holds for `name`, looked up from `scope` outward, or
  * `undefined` when the innermost binding of the name is not a binder's
  * variable.

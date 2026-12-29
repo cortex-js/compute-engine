@@ -1093,30 +1093,6 @@ export function _setNamesOfCaller(fn: typeof _namesOfCaller): void {
   _namesOfCaller = fn;
 }
 
-/** The names that `value`, the value of a parameter, reads: its free names, with
- * those of the functions that it calls and those of the values of these names. */
-export function namesOfCaller(value: Expression): ReadonlySet<string> {
-  return _namesOfCaller(value);
-}
-
-/** Whether `value`, the value of a parameter, holds a function and has one of
- * the variables `variables` of a calculus operator as a free name, also in the
- * body of a function that it names or calls and in the value of a name that it
- * reads. The parameter of `x => x^2` is not
- * a free name. Such a value is not a formula: its names are names of the caller, not the variables, so it is not
- * put in the formula. With `g(p) = limit(p[1](3)*j, j, 2)`, the value of
- * `g([z => z*j])` is `6j`. */
-export function isFunctionOfCaller(
-  value: Expression,
-  variables: ReadonlySet<string>
-): boolean {
-  if (variables.size === 0 || !holdsFunction(value)) return false;
-  return heldValues(value).some((x) => {
-    const names = _namesOfCaller(x);
-    return [...variables].some((name) => names.has(name));
-  });
-}
-
 /** The names that the statements of the block `node`, which is not canonical,
  * declare: the targets of its `Declare` statements and the names of its
  * function statements. An assignment declares nothing: it writes a name that is

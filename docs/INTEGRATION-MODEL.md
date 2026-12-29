@@ -21,10 +21,10 @@ none of the other three.
 
 ## The steps
 
-1. `prepareIntegralInputs()` evaluates the bounds once.
-2. Under `evaluate()`, `withSymbolicIntegrand()` hides the values of the
-   coefficients, so that the closed form is a formula, and gives them back after.
-3. `valueOfIntegral()` runs the steps of `INTEGRAL_STEPS` in order.
+1. The integrand and the bounds are evaluated
+   (`boxed-expression/named-variable-evaluation.ts`).
+2. `valueOfIntegral()` runs the steps of `INTEGRAL_STEPS` in order
+   (`integralValue()`).
 
 A step is a function that receives an `IntegralCall` and does not change it. It
 returns one of three answers:
@@ -36,13 +36,9 @@ returns one of three answers:
 **The order is part of the behavior.** A step relies on what the steps before it
 refused. A new step goes where the steps before it have refused what it cannot read.
 
-**Six steps change the integrand** (a block, a variable that is not written, a called
-parameter, a distribution, a called function, a user function with a library name).
-Each one evaluates a new integral, which goes through all the steps again. This
-repeats almost no work, because these steps come first.
-`integralWithInlinedCalls()` runs the steps on the new integral itself, and not
-through `valueWith()`: with `k := 2` and `g := t ↦ 2k·x`, `∫₀¹ Σₖ g(k) dx` over 3
-terms would be `3k`, not 6.
+**Two steps change the integrand** (a block, a distribution). Each one evaluates a
+new integral, which goes through all the steps again. This repeats almost no work,
+because these steps come first.
 
 **The exact method is a loop over the limits**, from the last to the first
 (`integralByAntiderivative()`). The value over a limit is the integrand of the next
@@ -60,15 +56,9 @@ An integral with a list bound is the list of the integrals over its elements
 tests for a pole and for the value at a bound read one bound, not a list.
 
 - A matrix gives one integral for each entry, row by row.
-- A list that the integrand reads (a constant, a variable of the program, a
-  parameter, a local) is paired with the bound: element `i` with element `i`. This
-  is done before the integral is computed, and not in the closed form
-  (`integralsOverPairedLists()`).
+- A list integrand is paired with the bound: element `i` with element `i`
+  (`integrateListIntegrand()`).
 - Lists of different lengths are one `incompatible-dimensions` error.
-- In the list, the condition of an element (`If(0 < s, …)`) is decided with the
-  current values when it is true (`withDecidedElements()`). A false condition stays:
-  the closed form is not the one for these values.
-- The exact value costs one integral for each element. A bound with more than 100
-  elements gives a lazy list, whose elements are computed when they are read
-  (`integrateLongLists()`), except when one closed form is correct for every element
-  (`hasOneClosedForm()`) or a parameter holds a list to pair with the bound.
+- A list of more than 10,000 elements, as the integrand or as a bound, gives a lazy
+  list, whose elements are computed when they are read (`forEachElement()`,
+  `boxed-expression/named-variable-evaluation.ts`).

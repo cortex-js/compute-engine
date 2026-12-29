@@ -334,7 +334,7 @@ function evaluateFormula(
       const written = withHeldFormulas(
         value,
         variables,
-        head === 'D' || head === 'JacobianMatrix'
+        ['D', 'JacobianMatrix', 'Integrate'].includes(head)
       );
       if (written !== value) value = valueOf(written);
       // A range is not a list of equations: the solver reports it.
@@ -343,6 +343,39 @@ function evaluateFormula(
     'variable',
     hidden,
     variables
+  );
+}
+
+/** The value of `e` that `evaluate` gives, where each call of a recursive function
+ * stays a call, on the values of its arguments. `e` itself when such a call is in the
+ * body of another function or reads a name that a part of `e` binds. */
+function withRecursiveCalls(
+  e: Expression,
+  evaluate: (e: Expression) => Expression
+): Expression {
+  const calls: [name: string, call: Expression][] = [];
+  const open = (x: Expression): Expression => {
+    if (!isFunction(x) || x.localScope || !callsRecursiveFunction(x)) return x;
+    const ops = x.ops.map(open);
+    if (ops.some(callsRecursiveFunction)) return x;
+    const call = x.engine.function(x.operator, ops);
+    if (!callsRecursiveFunction(call)) return call;
+    const name = x.engine.temporaryName('call', e);
+    calls.push([
+      name,
+      x.operatorDefinition?.lazy
+        ? call
+        : x.engine.function(x.operator, ops.map(evaluate)),
+    ]);
+    return x.engine.symbol(name);
+  };
+  const opened = open(e.canonical);
+  if (calls.length === 0 || callsRecursiveFunction(opened)) return e;
+  const value = evaluate(opened);
+  if (!value.isValid || callsRecursiveFunction(value)) return e;
+  return calls.reduceRight(
+    (value, [name, call]) => value.subs({ [name]: call }),
+    value
   );
 }
 
@@ -365,8 +398,8 @@ function withResolvedNames(
 
 /** A part of a value that is not decided, such as a sum or a branch, keeps the names
  * that it reads. The rules of the operator need the value of a name that holds the
- * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative the one of a
- * list, whose derivative is a list too (`withLists`). The name of a local
+ * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative or an integral
+ * the one of a list, which gives a list too (`withLists`). The name of a local
  * can also be a name of the caller, so each symbol is read by its own binding. */
 function withHeldFormulas(
   e: Expression,
@@ -379,7 +412,14 @@ function withHeldFormulas(
   );
   const formulas = new Map<string, Expression>();
   const heldBy = (x: Expression & { symbol: string }) => {
-    if (x.isConstant) return undefined;
+    if (x.isConstant) {
+      // A constant that keeps its name until an approximation (`holdUntil`).
+      const def = x.valueDefinition;
+      const held = def?._hasValueProvider ? undefined : def?.storedValue;
+      return held && names.some((n) => held.has(n))
+        ? held.evaluate()
+        : undefined;
+    }
     const variable = variables.get(x.symbol);
     // In the branch of a function that the formula calls, `x` is the one of the
     // program.
@@ -577,10 +617,15 @@ function* namedVariableSteps(
   const isWritten =
     waits ||
     isMostlyRepeated(formula) ||
-    callsRecursiveFunction(formula) ||
     (head === 'Limit' && written.has(EXPANDED_POLYNOMIALS));
   if (isWritten)
     formula = outside(() => formulaWithNames(head, written, variables));
+  else if (callsRecursiveFunction(formula))
+    formula = outside(() =>
+      withRecursiveCalls(formulaWithNames(head, written, variables), (x) =>
+        evaluateFormula(ce, head, x, variables, hidden)
+      )
+    );
   // An equation that has no value while its unknown has none can have one later.
   if (isSolverHead(head) && holdsNaN(formula)) return undefined;
   // A branch that is not decided can still compute a name.
@@ -670,13 +715,22 @@ function* namedVariableSteps(
   const failed = read.find(isError);
   if (failed) return failed;
 
-  if (isLongList(formula) && !isSolverHead(head) && head !== 'JacobianMatrix')
+  const longList =
+    isSolverHead(head) || head === 'JacobianMatrix'
+      ? undefined
+      : [formula, ...bounds].find(isLongList);
+  if (longList)
     return outside(() => {
       const symbols = new Map(names.map((n) => [n, ce.symbol(n)]));
       const written: Rename = (x) => withNames(x, symbols);
       const args = specs.map((spec) => spec(written));
       if (head === 'Limit') args.unshift(symbols.get(names[0])!);
-      return forEachElement(head, written(formula), args);
+      return forEachElement(
+        head,
+        written(formula),
+        args,
+        Number(longList.count)
+      );
     });
 
   // The code of the operator runs on the names as written, except the name of a
@@ -984,36 +1038,47 @@ const isLongList = (x: Expression): boolean =>
   x.isFiniteCollection === true &&
   x.count! > MAX_WRITTEN_ELEMENTS;
 
-/** The value of an operator on a list that is not written out: the lazy list of its
- * values on each element. An argument that is a list of the same length gives its
- * elements too. */
+/** The number of elements of the list `x`. A tuple is a point. */
+const elementCount = (x: Expression): number | undefined =>
+  isFunction(x) && x.operator !== 'Tuple' && x.isIndexedCollection
+    ? Number(x.count)
+    : undefined;
+
+/** The value of an operator on a list of `count` elements that is not written out:
+ * the lazy list of its values on each element. An argument that is a list of the same
+ * length gives its elements too. */
 function forEachElement(
   head: string,
   formula: Expression,
-  args: Operands
+  args: Operands,
+  count: number
 ): Expression {
   const ce = formula.engine;
+  if (head === 'Integrate') {
+    const other = args
+      .flatMap((x) => (isFunction(x) ? x.ops : []))
+      .concat(formula)
+      .find((x) => elementCount(x) !== undefined && x.count !== count);
+    if (other)
+      return ce.error('incompatible-dimensions', `${count} vs ${other.count}`);
+  }
   const k = ce.symbol(freeName(ce, 'k', [formula, ...args]), {
     canonical: false,
   });
   const at = (x: Expression): Expression =>
     isFunction(x, 'Limits')
       ? ce._fn('Limits', x.ops.map(at))
-      : isFunction(x) && x.isIndexedCollection && x.count === formula.count
-        ? ce.function('At', [x, k])
+      : elementCount(x) === count
+        ? ce.function('At', [x, k], { form: 'raw' })
         : x;
   return ce
     .function('Map', [
       ce.function('Function', [
         // Canonical in the scope of the literal, whose parameter it reads.
-        ce.function(
-          head,
-          [ce.function('At', [formula, k], { form: 'raw' }), ...args.map(at)],
-          { form: 'raw' }
-        ),
+        ce.function(head, [formula, ...args].map(at), { form: 'raw' }),
         k,
       ]),
-      ce.function('Range', [ce.One, ce.number(formula.count!)]),
+      ce.function('Range', [ce.One, ce.number(count)]),
     ])
     .evaluate();
 }

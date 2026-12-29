@@ -12,7 +12,6 @@
  * non-canonical `Integrate`.
  */
 import type {
-  BoxedDefinition,
   BoxedValueDefinition,
   IComputeEngine as ComputeEngine,
   Expression,
@@ -187,6 +186,25 @@ export function implicitVariableCandidatesFrom(
       !functions.has(s) &&
       isImplicitVariableCandidate(engine, s, unknowns.has(s))
   );
+}
+
+/**
+ * The free names of `formulas`, which come from the caller, that have a value
+ * in the running call: the parameter or the local of the function that has
+ * the same name is another variable. A free name of an argument has no value
+ * in the caller.
+ */
+export function capturedNames(
+  engine: ComputeEngine,
+  formulas: Iterable<Expression>
+): Set<string> {
+  const names = new Set<string>();
+  for (const formula of formulas)
+    for (const name of formula.unknowns) {
+      const def = engine.lookupDefinition(name);
+      if (isValueDef(def) && def.value.value !== undefined) names.add(name);
+    }
+  return names;
 }
 
 /**
