@@ -1,4 +1,4 @@
-import type { Scope } from '../global-types.js';
+import type { Scope } from '../types-kernel-evaluation.js';
 
 /**
  * The value definitions whose value is hidden for the extent of a call (the
