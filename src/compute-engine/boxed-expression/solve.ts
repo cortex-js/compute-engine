@@ -32,6 +32,8 @@ import {
   polynomialDegree,
   getPolynomialCoefficients,
   fromCoefficients,
+  polynomialDivide,
+  polynomialGCD,
 } from './polynomials.js';
 import { asExactSmallInteger, asRational, asSmallInteger } from './numerics.js';
 import type { Complex } from 'complex.js';
@@ -3789,93 +3791,6 @@ function solveByZeroProduct(
 }
 
 /**
- * The polynomial bases of a product `expr` in the unknown `x`, for
- * `solveByFactors()`: the factors of `Multiply`, the base of a `Power` with a
- * positive integer exponent and the operand of a `Negate` or of a `Divide` by
- * an `x`-free denominator are peeled, and each other sub-expression with `x`
- * is a base. A factor free of `x` has no root; it is dropped only when it has
- * no unknown. Returns `false` when such a factor has an unknown. A zero factor
- * with an assigned value is caught by `univariateRoots()` before this.
- */
-function factorBases(
-  expr: Expression,
-  x: string,
-  bases: Expression[]
-): boolean {
-  if (!expr.has(x)) return expr.unknowns.length === 0;
-  if (isFunction(expr, 'Multiply'))
-    return expr.ops!.every((f) => factorBases(f, x, bases));
-  if (isFunction(expr, 'Negate')) return factorBases(expr.op1, x, bases);
-  if (isFunction(expr, 'Divide') && !expr.op2.has(x))
-    return expr.op2.unknowns.length === 0 && factorBases(expr.op1, x, bases);
-  if (
-    isFunction(expr, 'Power') &&
-    !expr.op2.has(x) &&
-    expr.op2.isInteger === true &&
-    expr.op2.isPositive === true
-  )
-    return factorBases(expr.op1, x, bases);
-  bases.push(expr);
-  return true;
-}
-
-/**
- * The roots of a product `expr` in `x`, solved factor by factor, for a
- * factored polynomial that the polynomial route gave up (`stats.partial`): the
- * degree is too high for the numeric root finder, or a factor is not a
- * polynomial with a closed form. Each base of `factorBases()` is solved alone,
- * with the root templates and the polynomial route. The union of the roots of
- * the bases is the answer, when no base is partial or undecided and each base
- * that gives no root is shown to have none (`factorHasNoRoot()`). Each root is
- * valid for its own base, and a root of a base is a root of the product, thus
- * the union is not checked against the product. Returns `null` when a base is
- * not solved completely, or when the product is a single base.
- */
-function solveByFactors(
-  expr: Expression,
-  x: string,
-  depth: number
-): {
-  roots: Expression[];
-  bases: Expression[];
-  stats: Required<RootStats>;
-} | null {
-  if (depth >= 3) return null; // recursion backstop
-  const bases: Expression[] = [];
-  if (!factorBases(expr, x, bases) || bases.length === 0) return null;
-  if (bases.length === 1 && bases[0] === expr) return null;
-
-  const stats = childStats();
-  const roots: Expression[] = [];
-  for (const base of bases) {
-    const factorStats = childStats();
-    const factorRoots = stepUnivariateRoots(
-      base,
-      x,
-      depth + 1,
-      undefined,
-      factorStats
-    );
-    if (factorStats.partial || factorStats.undecided) return null;
-    if (factorRoots.length === 0 && !factorHasNoRoot(base, x, factorStats))
-      return null;
-    if (factorStats.userRule) stats.userRule = true;
-    if (factorStats.complexRootRemoved) stats.complexRootRemoved = true;
-    for (const root of factorRoots)
-      if (
-        !roots.some(
-          (other) =>
-            other.isSame(root) ||
-            ((other.isExact === false || root.isExact === false) &&
-              other.is(root))
-        )
-      )
-        roots.push(root);
-  }
-  return { roots, bases, stats };
-}
-
-/**
  * True when `expr` has a `Sin` or a `Cos` of `n·x`, for an integer `n` with
  * `|n| ≥ 2`.
  */
@@ -5721,21 +5636,6 @@ function univariateRoots(
     expr = stripBaseForm(expr);
   }
 
-  // A left side that is zero for every `x` with the assigned values (`a·p(x)`
-  // at `a = 0`), or that divides by such a zero (`p(x)/a` at `a = 0`), has no
-  // root set: the equation is undecided, not solved.
-  if (
-    isFunction(expr, 'Equal') &&
-    expr.op2.is(0) &&
-    (expr.op1.evaluate().is(0) ||
-      (isFunction(expr.op1, 'Divide') &&
-        !expr.op1.op2.has(x) &&
-        expr.op1.op2.evaluate().is(0)))
-  ) {
-    if (stats) stats.undecided = true;
-    return [];
-  }
-
   // Whether the equation, or the equation that it was made from, holds a
   // float (`solvingInexactEquation`): the list of roots of an unknown of an
   // `integer` or `rational` type is then not complete (`filterRootsByType()`).
@@ -6250,7 +6150,7 @@ function univariateRoots(
       const polyStats = stats ?? childStats();
       const partialBefore = polyStats.partial === true;
       const provenance = { closedForm: false };
-      // Its steps are kept apart: the factor route below replaces them.
+      // Its steps are kept apart: the square-free route below replaces them.
       const polyTrace: RuleSteps | undefined = trace ? [] : undefined;
       result = solvePolynomialByCoefficients(
         polyExpr,
@@ -6259,26 +6159,26 @@ function univariateRoots(
         polyStats,
         provenance
       );
-      // A factored product that the route gave up: its factors are solved
-      // alone. On success, the union of their roots is the answer.
-      const factored =
+      // A factored product with repeated factors that the route gave up: its
+      // square-free part has the same roots, each once.
+      const squareFree =
         !partialBefore &&
         polyStats.partial === true &&
         polyExpr === originalExpr
-          ? solveByFactors(originalExpr, x, depth)
+          ? solveSquareFreePart(polyExpr, x, depth)
           : null;
-      if (factored) {
+      if (squareFree) {
         polyStats.partial = false;
-        adoptChildStats(stats, factored.stats);
-        traceStep(
+        adoptChildStats(stats, squareFree.stats);
+        trace?.push(...squareFree.trace);
+        return filterRootsByType(
+          ce,
+          x,
+          squareFree.roots,
           trace,
-          'solve.factor-zero-product',
-          ce.function(
-            'List',
-            factored.bases.map((b) => asEquation(b, x))
-          )
+          stats,
+          inexact
         );
-        return filterRootsByType(ce, x, factored.roots, trace, stats, inexact);
       }
       trace?.push(...polyTrace!);
       polynomialDeclined =
@@ -6797,6 +6697,85 @@ function realRootsOfAbsEquation(
       )
     );
   return kept;
+}
+
+function bigGcd(a: bigint, b: bigint): bigint {
+  while (b !== BigInt(0)) [a, b] = [b, a % b];
+  return a;
+}
+
+/**
+ * The roots of a polynomial `p` with exact rational coefficients that has a
+ * repeated factor, from its square-free part `q = p / gcd(p, p')`. `q` has
+ * each distinct root of `p` once and no other root, so the roots of `q` are
+ * the roots of `p`. `q` is scaled to primitive integer coefficients and
+ * solved alone; no root is substituted back into `p`. Returns `null` when `p`
+ * is square-free, or when the roots of `q` are not all given.
+ */
+function solveSquareFreePart(
+  polyExpr: Expression,
+  x: string,
+  depth: number
+): {
+  roots: ReadonlyArray<Expression>;
+  stats: Required<RootStats>;
+  trace: RuleSteps;
+} | null {
+  if (depth >= 3) return null; // recursion backstop
+  const ce = polyExpr.engine;
+  // The coefficients with the values assigned to the parameters
+  const raw = getPolynomialCoefficients(polyExpr, x);
+  if (raw === null) return null;
+  const coeffs = raw.map((c) => c.evaluate());
+  while (coeffs.length > 0 && coeffs[coeffs.length - 1].is(0)) coeffs.pop();
+  if (coeffs.length < 3) return null;
+  if (
+    !coeffs.every(
+      (c) => isNumber(c) && c.isExact && asRational(c) !== undefined
+    )
+  )
+    return null;
+
+  const p = fromCoefficients(coeffs, x);
+  const derivative = fromCoefficients(
+    coeffs.slice(1).map((c, i) => c.mul(ce.number(i + 1))),
+    x
+  );
+  const division = polynomialDivide(p, polynomialGCD(p, derivative, x), x);
+  if (division === null || !division[1].is(0)) return null;
+  const q = division[0];
+  if (polynomialDegree(q, x) >= coeffs.length - 1) return null;
+
+  // Primitive integer coefficients: multiply by the lcm of the denominators,
+  // then divide by the gcd of the numerators.
+  const qc = getPolynomialCoefficients(q, x);
+  if (qc === null) return null;
+  const nums: bigint[] = [];
+  const dens: bigint[] = [];
+  for (const c of qc) {
+    const r = asRational(c);
+    if (r === undefined) return null;
+    nums.push(BigInt(r[0]));
+    dens.push(BigInt(r[1]));
+  }
+  let lcm = BigInt(1);
+  for (const d of dens) lcm = (lcm / bigGcd(lcm, d)) * d;
+  const ints = nums.map((n, i) => n * (lcm / dens[i]));
+  let g = BigInt(0);
+  for (const n of ints) g = bigGcd(g, n < BigInt(0) ? -n : n);
+  const scaled = ints.map((n) => ce.number(n / g));
+
+  const trace: RuleSteps = [];
+  const stats = childStats();
+  const roots = stepUnivariateRoots(
+    fromCoefficients(scaled, x),
+    x,
+    depth + 1,
+    trace,
+    stats
+  );
+  if (stats.partial || stats.undecided) return null;
+  return { roots, stats, trace };
 }
 
 /**
