@@ -602,7 +602,9 @@ function* namedVariableSteps(
     head === 'Limit' &&
     !isNameOfFunction &&
     isSymbol(formula) &&
-    ![...variables.values()].some((x) => x.isSame(formula))
+    ![...variables.values()].some(
+      (x) => isSymbol(x) && isSymbol(formula, x.symbol)
+    )
   )
     return formula;
 
