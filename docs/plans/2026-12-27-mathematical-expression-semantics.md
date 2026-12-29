@@ -619,7 +619,8 @@ follow the rule. The gaps that remain are listed there.
   removed): many tests of a repair of names became one test of the rule. 278 failures
   that the update left were defects of the engine. Two reviewers who did not write the
   updates checked 143 of the files.
-- **Rest of the suite.** 59 of about 105,000 tests failed in the other files.
+- **Rest of the suite.** 59 of about 105,000 tests failed in the other files. At the end, all
+  of the 120,025 tests of the suite pass.
 - **Application programs.** 51 of 51 give the same results as before
   (`b359163a329760e65d37dde0cd23f2d25cb96a27`).
 - **Guides.** The examples of the Compute Engine guides and of the library reference on
@@ -630,10 +631,9 @@ follow the rule. The gaps that remain are listed there.
   rule, the witnesses of 6 still give a wrong value: CE-4925, CE-5175, CE-5177, CE-5181,
   CE-5183 and CE-5347. The other witnesses give the value of the rule, or have no value
   or an error by the rule. CE-5445 is also solved.
-
 - **Removal of the old code.** Against `65a893b3d835a1bdcdc728b6ddb30e8b7cfeb8c2`, the
-  TypeScript of `src/` has 5,665 lines added and 16,027 removed, and the tests 7,527 added and
-  11,677 removed. The largest reductions are in `quotation.ts`, `calculus-formulas.ts`,
+  TypeScript of `src/` has 5,733 lines added and 16,031 removed, and the tests 8,178 added and
+  12,029 removed. The largest reductions are in `quotation.ts`, `calculus-formulas.ts`,
   `integrate.ts`, `calculus.ts`, `function-utils.ts` and `prepare-quotation.ts`. The
   functions to remove were found with the coverage of 217 test files of calculus. What is
   left of the quotation code serves `hold` functions, macros, rules and `Hold`.
