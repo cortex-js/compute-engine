@@ -296,6 +296,10 @@ the value first.
 - An evaluation that has started an effect (a random draw, an assignment, `print`) is
   not repeated. It reports what it could not decide.
 - A limit on size, depth or time can also leave an expression unevaluated.
+- A search and an operator that removes duplicates follow the rule as a comparison
+  does. While `c` has no value, `IndexOf([c, 7], 3)`, `Unique([c, 3])` and
+  `Element(3, [c, 7])` stay unevaluated, and `IndexOf([3, c], 3)` is `1`. The shared
+  test is `mayBecomeSame()` (`collection-utils.ts`).
 
 | Program, evaluated before the name has a value | Today | By the rule | Issue |
 | --- | --- | --- | --- |
@@ -1537,16 +1541,6 @@ semantics:
   `Union`…) use `isSameValue()` (`boxed-expression/same-value.ts`), and `Same`
   uses `sameValue()` (`boxed-expression/compare.ts`): both read two such numbers
   as two values.
-- **A search does not wait for a variable to get a value** (user decision
-  2026-12-28). In `IndexOf`, `Count`, `Contains`, `Unique` and `Tally`, a variable
-  with no value is a different expression from every other one, so the answer is
-  final. With `c` that has no value, `IndexOf([c, 7], 3)` is `0`, and that result
-  stays `0` after `c = 3`. The purpose is that a search over symbols answers:
-  `IndexOf([a, b], b)` is `2`, although `a` can get the value of `b`. A program
-  that needs the answer for the value of `c` assigns `c` before the search.
-  The same holds for every expression that is not known yet, such as an `If` whose
-  condition is not decided. `Element` and `NotElement` are not searches: they ask
-  whether a mathematical statement is true, and stay unevaluated until it is known.
 
 - **`.is(v, tolerance?)`** — Smart check for external API use. Symmetric:
   `a.is(b)` always equals `b.is(a)`. Tries `.isSame()` first; if that fails and

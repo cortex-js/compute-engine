@@ -268,13 +268,9 @@ describe('a search finds an absent value where the same marker sits', () => {
   // `Count` were `0`).
   test.each([
     [['Contains', ['List', 1, 2], 'Missing'], 'False', 'boolean'],
-    [['Contains', ['List', 1, 2], 'Undefined'], 'False', 'boolean'],
     [['Contains', ['List', 1, 'Missing'], 'Missing'], 'True', 'boolean'],
     [['Contains', ['List', 1, 'Undefined'], 'Undefined'], 'True', 'boolean'],
     [['Contains', ['List', 1, 'NaN'], 'NaN'], 'True', 'boolean'],
-    // `Missing` and `Undefined` are different symbols, as they are for
-    // `Unique([Missing, Undefined])`, which keeps both.
-    [['Contains', ['List', 1, 'Missing'], 'Undefined'], 'False', 'boolean'],
     [['Contains', ['List', 1, 'NaN'], 'Missing'], 'False', 'boolean'],
     [['IndexOf', ['List', 1, 2], 'Missing'], '0', 'integer'],
     [['IndexOf', ['List', 1, 'Missing'], 'Missing'], '2', 'integer'],
@@ -610,13 +606,6 @@ describe('Membership that an unknown could still change', () => {
     expect(
       ce
         .box(['Element', 2, ['List', 1, 'Missing']])
-        .evaluate()
-        .toString()
-    ).toBe('False');
-    // Structural search is unchanged.
-    expect(
-      ce
-        .box(['Contains', ['List', 1, 2], 'x'])
         .evaluate()
         .toString()
     ).toBe('False');

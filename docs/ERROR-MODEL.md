@@ -1733,9 +1733,8 @@ which `NaN` equals nothing and `Missing` compared with anything is `Missing`.
   Membership and comparison are different questions: `NaN = NaN` stays
   `False` and `Equal([1, Missing], [1, 5])` stays `False` (it was `Missing`
   before the user decision of 2026-11-02, two-valued comparisons).
-  What a search does with an expression that is not known yet, and how `Element`
-  differs, is in `ARCHITECTURE.md`, "A search does not wait for a variable to get
-  a value".
+  A search waits while an expression that is not known yet can change its answer
+  (`ARCHITECTURE.md`, "An early answer holds later").
 - **D. Selection keeps only a decided `True`; the quantifiers are
   two-valued.** (Amended by the user decision of 2026-11-02, two-valued
   comparisons: a comparison with an absent cell is `False`, and `Any` and
@@ -3211,7 +3210,8 @@ document's history):
   marker IS found where the same marker sits (`IndexOf([1, NaN], NaN)` is
   `2`, `Contains([NaN], NaN)` is `True`). The function this entry cites,
   `isAbsentSearchedValue`, was deleted with the reversal. What survives of
-  this entry is the absent-collection rule.
+  this entry is the held undecided restriction (`Contains([1, 2], 2{c})`
+  stays unevaluated while `c` is not known) and the absent-collection rule.
   The original text: When
   the value that `Contains`, `IndexOf`, `Count`, `Element` or `NotElement`
   searches for is absent, the answer is the "not found" answer of the

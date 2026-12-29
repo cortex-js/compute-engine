@@ -251,6 +251,8 @@ import {
   walkedElements,
   isBroadcastCollectionType,
   isDrawFreeBroadcast,
+  mayBecomeSame,
+  searchMayStillMatch,
   isFiniteIndexedCollection,
   isFiniteBroadcastParticipant,
   isPointListArgumentType,
@@ -29888,7 +29890,8 @@ function hostSearchRead(
  * cell when an element can be one, otherwise `False`; `IndexOf` gives the
  * position of the first element that is the same value as `target` or is a
  * failed cell (its error then), and `0` at the end. `null` when the walk
- * missed elements or reached `iterationLimit`.
+ * missed elements or reached `iterationLimit`, or when an element can still
+ * become `target` (`mayBecomeSame()`).
  */
 function* hostSearchSteps(
   operator: string,
@@ -29911,8 +29914,10 @@ function* hostSearchSteps(
       hostHandlerOptions(ce, route)
     )) as unknown as boolean | undefined;
     if (found === true) return ce.True;
-    if (found === false)
-      return mayHoldFailedElement(view) ? undefined : ce.False;
+    if (found === false) {
+      if (mayHoldFailedElement(view)) return undefined;
+      return searchMayStillMatch(view, target) ? null : ce.False;
+    }
     return null;
   }
   const walk = view._eachSteps(route);
@@ -29928,6 +29933,7 @@ function* hostSearchSteps(
   };
   let ended = false;
   let failed: Expression | undefined;
+  let undecided = false;
   try {
     for (let i = 1; ; i++) {
       const r = yield* pullElement(walk, step);
@@ -29941,9 +29947,11 @@ function* hostSearchSteps(
       if (operator === 'IndexOf') {
         if (failure !== undefined) return failure;
         if (isSameValue(x, target)) return ce.number(i);
+        if (mayBecomeSame(x, target)) return null;
       } else {
         if (isSameValue(x, target)) return ce.True;
         failed ??= failure;
+        undecided ||= mayBecomeSame(x, target);
       }
     }
   } catch (e) {
@@ -29958,7 +29966,8 @@ function* hostSearchSteps(
     if (!ended) step(() => walk.return?.(undefined));
   }
   if (operator === 'IndexOf') return ce.Zero;
-  return failed !== undefined && mayHoldFailedElement(view) ? failed : ce.False;
+  if (failed !== undefined && mayHoldFailedElement(view)) return failed;
+  return undecided ? null : ce.False;
 }
 
 /** The searches of an element, which are not read on the asynchronous

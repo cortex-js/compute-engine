@@ -9099,9 +9099,9 @@ export function holdsConditionalValue(x: Expression): boolean {
  *   are not read: walking a lazy collection again would run its callbacks
  *   again.
  *
- * This is for mathematical membership (`Element`). The search operators
- * `Contains`, `IndexOf` and `Count` compare structurally, like `===`, so an
- * unknown there is simply a different expression.
+ * `Element` and `Contains` use it, and the other searches for a collection
+ * whose elements they do not walk. A search that walks its elements asks
+ * `mayBecomeSame()` about each one.
  */
 export function searchMayStillMatch(
   xs: Expression,
@@ -9112,11 +9112,10 @@ export function searchMayStillMatch(
     isFunction(xs, 'Set') ||
     isFunction(xs, 'Tuple')
   )
-    return xs.ops.some(
-      (x) =>
-        !isAbsentElement(x) &&
-        !x.isSame(value) &&
-        (x.unknowns.length > 0 || value.unknowns.length > 0)
+    // A list stored as machine numbers has no unknown: do not box its elements.
+    return (
+      (xs._numericStore === undefined || holdsUnknown(value)) &&
+      xs.ops.some((x) => !x.isSame(value) && mayBecomeSame(x, value))
     );
   if (
     isSymbol(xs) ||
@@ -9131,8 +9130,18 @@ export function searchMayStillMatch(
   return value.unknowns.length > 0 || xs.unknowns.length > 0;
 }
 
-function isAbsentElement(x: Expression): boolean {
-  return isSymbol(x, 'Missing');
+/**
+ * True when `a` and `b`, two expressions that are not the same, can become the
+ * same once their unknowns have a value (ARCHITECTURE.md, "An early answer
+ * holds later"). `Missing` is only ever the same as `Missing`.
+ */
+export function mayBecomeSame(a: Expression, b: Expression): boolean {
+  if (isSymbol(a, 'Missing') || isSymbol(b, 'Missing')) return false;
+  return holdsUnknown(a) || holdsUnknown(b);
+}
+
+function holdsUnknown(x: Expression): boolean {
+  return !isNumber(x) && !isString(x) && x.unknowns.length > 0;
 }
 
 /**

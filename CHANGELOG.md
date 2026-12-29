@@ -269,10 +269,11 @@
   `f(b, 2)` was `2 != -1` and is now `b != -1`. `f(b, -1)` was `NaN`, and has now
   the value of `f(c, -1)` with `b` for `c` (CE-5457).
 
-- **`IndexOf`, `Count` and `Contains` always answer when the value searched for is
-  an `If` whose condition is not decided.** It is a different expression from every
-  element, as a variable with no value is: `IndexOf([1, 2], If(0 < t, 1, 3))` is `0`
-  while `t` has no value. It stayed unevaluated before (CE-5471).
+- **`IndexOf`, `Count`, `Contains`, `Unique` and `Tally` wait while a name with no
+  value can change the answer** (CE-5471). While `c` has no value,
+  `IndexOf([c, 7], 3)` was `0`, also after `c = 3`. It now stays unevaluated, and is
+  `1` after `c = 3`, as `Element(3, [c, 7])` already did. `IndexOf([3, c], 3)` is
+  still `1`. A list of symbols waits too: `Unique([a, b])` stays unevaluated.
 
 - **A Jacobian matrix in a function takes every variable at its value, also
   where an argument of the function has the name of a variable** (CE-5293). With

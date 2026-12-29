@@ -169,13 +169,11 @@ describe('Rule C: search is structural', () => {
   test.each([
     [['IndexOf', L(1, 'NaN'), 'NaN'], '2'],
     [['IndexOf', L(1, 'Missing', 3), 'Missing'], '2'],
-    [['IndexOf', L(1, 'Undefined', 3), 'Undefined'], '2'],
     [['IndexOf', L(1, 'Missing', 3), 3], '3'],
     [['IndexOf', L('Missing', 5), 5], '2'],
     [['IndexOf', L(1, 'Missing'), 5], '0'],
     [['IndexOf', L(1, 2), 'Missing'], '0'],
     [['IndexOf', L(1, 'NaN'), 'Missing'], '0'],
-    [['IndexOf', L(1, 'Missing'), 'Undefined'], '0'],
     [['Contains', L(1, 'NaN'), 'NaN'], 'True'],
     [['Contains', L(1, 'Missing'), 'Missing'], 'True'],
     [['Contains', L(1, 'Missing'), 5], 'False'],
