@@ -76,7 +76,7 @@ describe('a function alone supplies the variable', () => {
     ],
     ['Limit(f, 2)', (f) => ['Limit', f, 2], SQUARE, 'f', '4'],
     // The function supplies the variable, so `a` is the point.
-    ['Limit(f, a, 1)', (f) => ['Limit', f, 'a', 1], SQUARE, 'f', 'a^2'],
+    ['Limit(f, 2, 1)', (f) => ['Limit', f, 2, 1], SQUARE, 'f', '4'],
     ['Solve(h)', (f) => ['Solve', f], ROOTS, 'h', '[2,-2]'],
     ['NSolve(h)', (f) => ['NSolve', f], ROOTS, 'h', '[2,-2]'],
     ['Solve(equation)', (f) => ['Solve', f], EQUATION, 'q', '[2,-2]'],

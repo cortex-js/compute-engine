@@ -1870,20 +1870,6 @@ function runnerForShadowedFunction(
   };
 }
 
-/**
- * Whether the first operand `f` of `Limit(f, x, a)` is a bare symbol that
- * names a function: an operator (`Sin`, a function defined by `g(t) := …`)
- * or a symbol of function type (`ce.declare('g', 'function')`). Such an
- * operand has its own parameter, so `x` is the limit point, not the variable.
- * A symbol that holds a formula (`G := sin(x)`) or has no value does not
- * name a function.
- */
-function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
-  if (!isSymbol(f)) return false;
-  if (isOperatorDef(ce.lookupDefinition(f.symbol))) return true;
-  return f.type.matches('function');
-}
-
 const ONE_VARIABLE = { counts: [1], takesNumbers: true };
 
 /** The bounds of the clause `limits` of an integral that names no variable. */
@@ -4926,29 +4912,19 @@ volumes
           (ops.length === 3 || ops.length === 4) &&
           f &&
           isSymbol(x) &&
+          // A constant (`Pi`, `ExponentialE`) is never a variable:
+          // `Limit(1/x, Pi, 1)` is the limit at the point π from above.
+          !x.canonical.isConstant &&
           !isFunction(f, 'Function')
         ) {
-          // The explicit variable can be absent from a literal formula.
-          // A bare symbol that names a function (`Limit(Sin, a, 1)`) keeps
-          // the implicit form: its variable is the parameter of the function,
-          // so the symbol in second position is the point. A symbol that
-          // contains the variable (`Limit(x, x, 0)`) is this form. A constant
-          // (`Pi`, `ExponentialE`) is never a variable: `Limit(1/x, Pi, 1)`
-          // is the limit at the point π from above.
-          const body = f.canonical;
-          if (
-            !x.canonical.isConstant &&
-            (body.has(x.symbol) || !limitOperandNamesFunction(engine, body))
-          ) {
-            const fn = canonicalFunctionLiteralArguments(engine, [f, x], {
-              liftedBody: true,
-            });
-            if (!fn) return null;
-            // The variable of the limit takes one number at a time, as the
-            // integration variable of `Integrate` does.
-            recordScalarBinderParameters(fn, f);
-            return namedLimit(fn, ops[2].canonical, ops[3]?.canonical);
-          }
+          const fn = canonicalFunctionLiteralArguments(engine, [f, x], {
+            liftedBody: true,
+          });
+          if (!fn) return null;
+          // The variable of the limit takes one number at a time, as the
+          // integration variable of `Integrate` does.
+          recordScalarBinderParameters(fn, f);
+          return namedLimit(fn, ops[2].canonical, ops[3]?.canonical);
         }
         const fn = functionOperand(engine, 'Limit', f);
         if (!fn || !x) return null;

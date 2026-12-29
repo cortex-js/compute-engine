@@ -850,11 +850,6 @@ export function* formulaSpecs(head: string, ops: readonly Expression[]) {
       !isFunction(body, 'Function') &&
       (isSymbol(spec) || isForcedOperand(spec))
     ) {
-      // A named function already determines its variable. Its point
-      // and direction are values, including a computed point.
-      const def = isSymbol(body) && body.engine.lookupDefinition(body.symbol);
-      if (def && ('operator' in def || def.value.type.matches('function')))
-        return;
       const point = isSymbol(spec) && spec.engine.lookupDefinition(spec.symbol);
       if (point && 'value' in point && point.value.isConstant) return;
       yield 1;

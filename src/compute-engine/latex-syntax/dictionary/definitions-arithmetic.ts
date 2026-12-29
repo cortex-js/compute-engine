@@ -4510,35 +4510,27 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       const [point, direction] = liftDirectionMarker(operand(base, 2));
       if (limitVar !== null && symbol(operand(base, 1)) === null)
         expr = parser.rebindSubscripts(expr, new Set([limitVar])) ?? expr;
-      // The notation names the variable, as `Limit(e, x, a)` does. The name of
-      // a function is that function, whose limit is taken at `a`. A constant in
+      // The notation names the variable, as `Limit(e, x, a)` does. A constant in
       // the second operand of `Limit` is a point.
       const name = symbol(expr);
       // A bare `N` or `D` in a formula is a letter: the value of the function
       // `x => N`.
       const isLetter = name === 'N' || name === 'D';
-      const isNameOfFunction =
-        name !== null &&
-        name !== limitVar &&
-        !isLetter &&
-        (parser.isLibraryFunction(name) ||
-          parser.resolveSymbol(name)?.type.matches('function') === true);
       if (
         point !== null &&
         limitVar !== null &&
         !['Pi', 'ExponentialE', 'ImaginaryUnit'].includes(limitVar) &&
         operator(expr) !== 'Function' &&
-        (!isLetter || name === limitVar) &&
-        !isNameOfFunction
+        (!isLetter || name === limitVar)
       )
         return direction === undefined
           ? ['Limit', expr, limitVar, point]
           : ['Limit', expr, limitVar, point, direction];
-      const fn = (
-        isNameOfFunction
-          ? expr
-          : ['Function', expr, limitVar ?? operand(base, 1)]
-      ) as MathJsonExpression;
+      const fn: MathJsonExpression = [
+        'Function',
+        expr,
+        limitVar ?? operand(base, 1)!,
+      ];
       if (direction === undefined)
         return ['Limit', fn, point] as MathJsonExpression;
       return ['Limit', fn, point, direction] as MathJsonExpression;

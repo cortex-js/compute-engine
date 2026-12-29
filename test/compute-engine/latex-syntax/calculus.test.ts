@@ -2079,7 +2079,7 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     ]);
     const e = ce.parse('\\partial_x^{2000} f');
     expect(e.json).toEqual(['D', 'f', ['List', 'x', 2000]]);
-    expect(e.evaluate().json).toEqual(['D', 'f', ['List', 'x', 2000]]);
+    expect(e.evaluate().json).toEqual(['D', ['f', 'x'], ['List', 'x', 2000]]);
   });
 
   test('a symbolic order is an order pair, not dropped', () => {

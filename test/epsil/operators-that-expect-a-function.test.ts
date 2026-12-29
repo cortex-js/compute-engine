@@ -141,10 +141,48 @@ describe('The name of a constant, a type and an assumption', () => {
 });
 
 describe('A function and a named variable', () => {
-  it('is an error', () => {
-    expect(valueOf('function g(f, v) { D(f, v) }\ng(z => 5*z^2, t)')).toMatch(
+  it('is an error for a literal', () => {
+    expect(valueOf('D(z => 5*z^2, t)')).toMatch(
       /^Error\("unexpected-argument"/
     );
+  });
+
+  // It does not matter what gives the function.
+  it.each([
+    'D(f, x)',
+    'let g = f; D(g, x)',
+    'let L = [f]; D(L[1], x)',
+    'h(n) = t => t^n; D(h(3), x)',
+    'g(p) = D(p, x); g(f)',
+    'g(p) = D(p, x); g(t => t^3)',
+    'g(p, v) = D(p, v); g(f, x)',
+  ])('is the formula f(x): %s', (source) => {
+    expect(valueOf(`f(t) = t^3\n${source}`)).toBe('3x^2');
+  });
+
+  it.each([
+    ['integrate(p, (x, 0, 1))', '1/4'],
+    ['limit(p, x, 2)', '8'],
+    ['solve(p, x in 0..3)', '[0]'],
+    ['series(p, x, 0)', 'x^3'],
+    ['nIntegrate(p, (x, 0, 1))', '0.25'],
+    ['nLimit(p, x, 2)', '8'],
+  ])('is the formula p(x) in %s', (body, expected) => {
+    expect(valueOf(`f(t) = t^3\ng(p) = ${body}\ng(f)`)).toBe(expected);
+    expect(valueOf(`f(t) = t^3\n${body.replace('(p', '(f')}`)).toBe(expected);
+  });
+
+  it('is an error for a function of more parameters', () => {
+    const f = 'f(a, b) = a*b^2\n';
+    const error = /^Error\("unexpected-argument"/;
+    expect(valueOf(`${f}D(f, x)`)).toMatch(error);
+    expect(valueOf(`${f}g(p) = D(p, x)\ng(f)`)).toMatch(error);
+  });
+
+  it('names the variable of a limit: a literal has its own', () => {
+    expect(valueOf('f(t) = 1/t\nlimit(f, x, 0, 1)')).toBe('+oo');
+    expect(valueOf('let a = 0\nlimit(t => 1/t, a, 1)')).toBe('+oo');
+    expect(valueOf('let a = 0\nf(t) = 1/t\nlimit(f, a, 1)')).toBe('1');
   });
 
   it.each([
@@ -161,13 +199,12 @@ describe('A function and a named variable', () => {
     expect(valueOf(literal)).toMatch(error);
   });
 
-  it.each([
-    ['findRoot(f, 1)', '`f(x)`, and name its variable `x`'],
-    ['findRoot(f, (x, 1))', '`f(x)`, and name `x`'],
-    ['solve(f, x)', '`f(x)`, and name `x`'],
-  ])('%s says what to write', (call, text) => {
-    expect(valueOf(`let f = t => t^2 - 4\n${call}`)).toContain(text);
-  });
+  it.each([['findRoot(f, 1)', '`f(x)`, and name its variable `x`']])(
+    '%s says what to write',
+    (call, text) => {
+      expect(valueOf(`let f = t => t^2 - 4\n${call}`)).toContain(text);
+    }
+  );
 
   it('is the formula f(x) for the name of a function', () => {
     const ce = new ComputeEngine();

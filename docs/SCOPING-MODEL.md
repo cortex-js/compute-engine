@@ -303,8 +303,9 @@ argument, evaluated in the caller, so `f(x^2)` is a type error: write `f(x => x^
 
 **The numerical operators** name a variable in the same way: `nIntegrate(e, (x, a, b))`,
 `nLimit(e, x, a)` and `nd(e, x, a)`. The parameters of `findRoot(e, (x, x0))` and of
-`findFit` are such variables. `nLimit(f, a, 1)`, with a function `f`, is its limit at `a`
-from above.
+`findFit` are such variables. `limit(f, x, 1)` names `x`, and `limit(f, 0, 1)` is the
+limit at 0 from above. With a point that has a name, write `limit(f, x, a, 1)`, or a
+literal, which has its own variable: `limit(t => f(t), a, 1)`.
 
 **In the code**, `implicitFunction()` (`boxed-expression/implicit-function.ts`) reads an
 expression as a function, for each operator of the list. The canonical form holds the
@@ -944,9 +945,11 @@ written, and an `x` with no value that is left in its result is the variable. Wi
 function are run in the same way: with `p(n) = if n <= 0 { 1 } else { x * p(n - 1) }`,
 `D(p(3), x)` is `3x²`. `D(p(k), x)` stays unevaluated, because `k` has no value.
 
-The bare name of a function in `D(f, x)`, `Integrate(f, (x, 0, 1))` and `Series(f, x)` is
-the formula `f(x)`, with one argument for each variable. A function literal with a named
-variable is an error, `D(z ↦ 5z, x)`, also when a parameter holds it.
+A formula whose value is a function is taken at the variable, with one argument for each
+variable: `D(f, x)`, `Integrate(f, (x, 0, 1))` and `Limit(f, x, 2)` are about `f(x)`. It
+does not matter what gives the function, the name of a function, a parameter or a call:
+with `g(p) = D(p, x)`, `g(sin)` is `cos(x)`. Only a function literal that is written there
+is an error, `D(z ↦ 5z, x)`: it names its own variable.
 
 A constant that a program or a host declared is read in the same way as a
 variable (`isFormulaConstant()`, `boxed-expression/utils.ts`). A constant of the

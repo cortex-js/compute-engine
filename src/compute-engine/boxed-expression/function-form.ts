@@ -62,6 +62,10 @@ const CLAUSES: ReadonlySet<string> = new Set([
   'Hold',
 ]);
 
+/** Whether `x` can be the name of a variable. */
+const isVariableName = (x: Expression): boolean =>
+  isSymbol(x) && !x.canonical.isConstant;
+
 /** Whether the operands `ops` of `Integrate`, as written or canonical, are a
  * function and two bounds. What a name holds is known when the integral is
  * evaluated: with a formula, `integrate(p, x, y)` is an integral over `x` and `y`. */
@@ -74,8 +78,10 @@ function isFunctionWithBounds(ops: ReadonlyArray<Expression>): boolean {
   // With two names after a formula, they are its variables. With one that the formula
   // has, `integrate(sin(x), x, 10)`, it is the variable, and the other bound is missing.
   const [x, end] = bounds;
-  const isName = (e: Expression) => isSymbol(e) && !e.canonical.isConstant;
-  return !(isName(x) && (isName(end) || f.has((x as any).symbol)));
+  return !(
+    isVariableName(x) &&
+    (isVariableName(end) || f.has((x as any).symbol))
+  );
 }
 
 /** Whether the operator `head`, on the operands `ops`, as written or canonical, is
@@ -91,14 +97,16 @@ export function isFunctionForm(
       // A name alone is the name of a function.
       (isSymbol(ops[0]) || denotesFunction(ops[0].engine, ops[0]))
     );
-  // `Limit(x ↦ e, a)`. With a fourth operand, the limit names its variable
-  // (`namedLimit()`).
+  // `Limit(x ↦ e, a)`, `Limit(f, a)`. With a fourth operand, the limit names its
+  // variable (`namedLimit()`), and so does `Limit(f, x, a)`: only a literal has its
+  // own variable there.
   if (head === 'Limit')
     return (
       ops.length <= 3 &&
       (isFunction(ops[0], 'Function')
         ? ops[0].nops >= 2
-        : denotesFunction(ops[0].engine, ops[0]))
+        : !(ops.length === 3 && isVariableName(ops[1])) &&
+          denotesFunction(ops[0].engine, ops[0]))
     );
   return head === 'Integrate' && isFunctionWithBounds(ops);
 }

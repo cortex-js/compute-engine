@@ -444,11 +444,11 @@ describe('RAW LIMIT: THE VARIABLE WRITTEN AFTER THE FORMULA IS BOUND', () => {
     }
   });
 
-  test('the symbol after a function name is the point', () => {
+  test('the symbol after a function name is the variable', () => {
     for (const form of ['raw', 'structural'] as const) {
       const e = new ComputeEngine().expr(['Limit', 'Sin', 'a', 1], { form });
-      expect(e.freeVariables).toEqual(['a']);
-      expect(e.subs({ a: 2 }).json).toEqual(['Limit', 'Sin', 2, 1]);
+      expect(e.freeVariables).toEqual([]);
+      expect(e.subs({ a: 2 }).json).toEqual(['Limit', 'Sin', 'a', 1]);
     }
   });
 

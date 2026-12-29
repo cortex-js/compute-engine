@@ -5,7 +5,7 @@
  * that expect a function"). `named-variable-evaluation.ts` evaluates these calls.
  */
 import type { Expression, FunctionInterface } from '../global-types.js';
-import { denotesFunction, isFunctionForm } from './function-form.js';
+import { isFunctionForm } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
 import { isComputedNameCall, isForcedOperand } from './operand-evaluation.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
@@ -141,16 +141,11 @@ export function numericalClause(
   else clause = ops.slice(1);
   if (clause.length < (operator === 'NIntegrate' ? 3 : 2)) return undefined;
   const x = writtenVariable(clause[0]);
-  if (!isRequest(x)) {
-    if (!isSymbol(x) || x.canonical.isConstant) return undefined;
-    // `NLimit(f, a, 1)` is the limit of the function `f` at `a`, from above.
-    if (
-      operator === 'NLimit' &&
-      !isFunction(spec) &&
-      denotesFunction(e.engine, e)
-    )
-      return undefined;
-  }
+  if (!isRequest(x) && (!isSymbol(x) || x.canonical.isConstant))
+    return undefined;
+  // `NLimit(t => e, a, 1)` is the limit of the function at `a`, from above.
+  if (operator === 'NLimit' && ops.length === 3 && isFunction(e, 'Function'))
+    return undefined;
   return [x, ...clause.slice(1)];
 }
 

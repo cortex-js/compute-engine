@@ -409,13 +409,15 @@ describe('JacobianMatrix of a bare function', () => {
   // `k` would be swallowed by the `Sum`'s bound `k`, yielding a wrong
   // derivative. The handler declines rather than corrupt the result — so it
   // stays an unevaluated symbolic `JacobianMatrix`, never a captured answer.
-  test('a rename that an inner binder would capture declines', () => {
+  test('the index of a sum in the function is not the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('F', ce.parse('(x) \\mapsto \\sum_{k=1}^{3} x k'));
     expect(
-      ce.function('JacobianMatrix', [ce.symbol('F'), S(ce, 'k')]).evaluate()
-        .operator
-    ).toBe('JacobianMatrix');
+      ce
+        .function('JacobianMatrix', [ce.symbol('F'), S(ce, 'k')])
+        .evaluate()
+        .toString()
+    ).toBe('[6]');
   });
 
   test('the static type of a bare vector function is a matrix', () => {
@@ -889,12 +891,12 @@ describe('CE-5293: the names of an argument that are variables of the matrix', (
     ).toBe('[[30,9],[1,0]]');
   });
 
-  test('a function together with variables is an error', () => {
+  test('a function is taken at the variables', () => {
     expect(
       run(
         'function F(x, y) { let z = x*y; [z^2, x] }\nfunction g(x, y) { jacobianMatrix(F, [x, y]) }\ng(3, 2)'
       )
-    ).toContain('unexpected-argument');
+    ).toBe('[[24,36],[1,0]]');
   });
 
   test('a variable that the program assigned', () => {

@@ -1732,17 +1732,22 @@ describe('the name of a function as the formula (CE-5185)', () => {
     expect(value(`let q = 1\n${source}`)).toBe('5');
   });
 
-  // A function has its own variable: naming another one is an error.
+  // A literal has its own variable: naming another one is an error.
+  test.each(['D(z => 5*z, x)', 'integrate(z => 5*z, (x, 0, 1))'])(
+    'a function and a variable: %s',
+    (source) => {
+      expect(value(source)).toBe(
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")'
+      );
+    }
+  );
+
   test.each([
-    'D(z => 5*z, x)',
-    'integrate(z => 5*z, (x, 0, 1))',
-    'function g(f) { D(f, x) }\ng(z => 5*z)',
-    'function g(f) { integrate(f, (x, 0, 1)) }\ng(z => 5*z)',
-    'function g(f) { series(f, x) }\ng(z => 5*z)',
-  ])('a function and a variable: %s', (source) => {
-    expect(value(source)).toBe(
-      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")'
-    );
+    ['D(f, x)', '5'],
+    ['integrate(f, (x, 0, 1))', '5/2'],
+    ['series(f, x)', '5x'],
+  ])('a parameter that holds a function: %s', (body, expected) => {
+    expect(value(`function g(f) { ${body} }\ng(z => 5*z)`)).toBe(expected);
   });
 
   test.each([

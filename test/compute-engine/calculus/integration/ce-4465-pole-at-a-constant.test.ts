@@ -205,6 +205,10 @@ describe('CE-4465: A POLE WHOSE POSITION IS A CONSTANT OF THE PROGRAM', () => {
       // The condition is a list.
       ['At(Integrate(If((1..10001) > 3, x, 0), Limits(x, 0, 1)), 5)', '1/2'],
       ['At(Integrate(If((1..10001) > 3, x, 0), Limits(x, 0, 1)), 2)', '0'],
+      [
+        'f(p) = Integrate(If(p > 3, x, 0), Limits(x, 0, 1))\nAt(f(1..10001), 5)',
+        '1/2',
+      ],
       // The arms of a condition that is not known hold no list.
       [
         'At(Integrate(If(b > 3, 1, 2)/(x + (1..10001))^2, Limits(x, 0, 1)), 1)',

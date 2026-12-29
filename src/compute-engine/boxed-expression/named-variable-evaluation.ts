@@ -442,9 +442,10 @@ export function* evaluatedFormula(
     const steps = withAwaitedCalls(valueOf(e), valueOf);
     let step = steps.next();
     while (!step.done) step = steps.next(yield step.value.argument);
-    const value = step.value!;
-    // A function has its own variables.
-    if (isFunctionValue(value, names)) return functionWithVariable(ce, names);
+    let value = step.value!;
+    if (isFunctionValue(value, names))
+      value = atVariables(ce, e, value, variables, valueOf);
+    if (isError(value)) return value;
     return withNames(value, new Map(names.map((n) => [n, ce.symbol(n)])));
   } finally {
     for (const { join } of own) join();
@@ -553,18 +554,13 @@ function* namedVariableSteps(
   const symbolsOf = (names: string[]) =>
     new Map(names.map((n) => [n, variables.get(n)!]));
 
-  // The name of a function in the formula is that function, as in `D(sin, x)`.
   const source = bodyOf(ops[0]);
   const written =
     head === 'Limit' ? outside(() => withFractions(source, names)) : source;
   const isExact = written === source;
-  const isNameOfFunction =
-    isSymbol(written) &&
-    !names.includes(written.symbol) &&
-    written.type.matches('function');
-  let formula = isNameOfFunction
-    ? written
-    : outside(() => evaluateFormula(ce, head, written, variables, hidden));
+  let formula = outside(() =>
+    evaluateFormula(ce, head, written, variables, hidden)
+  );
   formula = (yield* withAwaitedCalls(formula, (x) =>
     outside(() => evaluateFormula(ce, head, x, variables, hidden))
   ))!;
@@ -597,8 +593,14 @@ function* namedVariableSteps(
   if (formula.has('Symbol'))
     formula = outside(() => withResolvedNames(formula, variables));
   if (formula.has('Symbol')) return undefined;
-  if (!isNameOfFunction && isFunctionValue(formula, names))
-    return functionWithVariable(ce, names);
+  if (isFunctionValue(formula, names)) {
+    formula = outside(() =>
+      atVariables(ce, written, formula, variables, (x) =>
+        evaluateFormula(ce, head, x, variables, hidden)
+      )
+    );
+    if (isError(formula)) return formula;
+  }
 
   // Each operand, given the function that writes the names of the code: the values of
   // the arguments keep their names. A bound that is a formula in `names` is evaluated
@@ -670,7 +672,6 @@ function* namedVariableSteps(
   // The limit of another name is that name (`N` is a letter here, and not a function).
   if (
     head === 'Limit' &&
-    !isNameOfFunction &&
     isSymbol(formula) &&
     ![...variables.values()].some(
       (x) => isSymbol(x) && isSymbol(formula, x.symbol)
@@ -1033,21 +1034,34 @@ function freeName(ce: ComputeEngine, name: string, avoid: Operands): string {
   return `${hint}_${i}`;
 }
 
-/** Whether `x` has a value in each branch: its condition reads one of `variables`.
- * With another condition, its value is one of the branches. */
+/** Whether `x` has a value in each branch: its condition reads one of `variables`, or
+ * is a long list. With another condition, its value is one of the branches. */
+const isConditional = (x: Expression): x is Expression & FunctionInterface =>
+  isFunction(x) && (x.operator === 'If' || x.operator === 'Which');
 const isPiecewise = (
   x: Expression,
   variables: Operands
 ): x is Expression & FunctionInterface =>
-  isFunction(x) &&
-  (x.operator === 'If' || x.operator === 'Which') &&
-  variables.some((v) => isSymbol(v) && x.op1.has(v.symbol));
+  isConditional(x) &&
+  (Number(x.op1.count) > MAX_WRITTEN_ELEMENTS ||
+    variables.some((v) => isSymbol(v) && x.op1.has(v.symbol)));
+
+/** `x` with the value of each name that holds a long list (`withHeldValues()`). */
+function withLongLists(x: Expression): Expression {
+  if (isFunction(x)) return withOperands(x, withLongLists);
+  return isSymbol(x) && x.value && isLongList(x.value) ? x.value : x;
+}
 
 /** `x` with the value of each branch that is a long list: a branch is evaluated only
  * when its condition is decided, and `x * (1..10001)` is not a list before that. */
 function withListsOfBranches(x: Expression, variables: Operands): Expression {
   if (Number(x.count) > MAX_WRITTEN_ELEMENTS && !isLongList(x) && x.isPure)
     return x.evaluate();
+  // The value of a parameter in the condition can be a long list.
+  if (isConditional(x)) {
+    const condition = x.op1;
+    x = withOperands(x, (op) => (op === condition ? withLongLists(op) : op));
+  }
   if (!isPiecewise(x, variables)) return x;
   return withOperands(x, (op) => withListsOfBranches(op, variables));
 }
@@ -1333,6 +1347,25 @@ function withOperatorsAt(
       ...operators.entries(),
     ])
   );
+}
+
+/** The value of the formula `written`, whose value `f` is a function, at the variables:
+ * with `g(p) = D(p, x)`, `g(sin)` is the derivative of `sin(x)`. A literal names its
+ * own variables, and a formula that has a variable is taken at it already
+ * (`D(f(x), x)`, with a function `f` of two parameters): these are errors. */
+function atVariables(
+  ce: ComputeEngine,
+  written: Expression,
+  f: Expression,
+  variables: ReadonlyMap<string, Expression>,
+  evaluate: (formula: Expression) => Expression
+): Expression {
+  const names = [...variables.keys()];
+  if (!isFunction(written, 'Function') && !names.some((n) => written.has(n))) {
+    const value = evaluate(ce._fn('Apply', [f, ...variables.values()]));
+    if (!isFunctionValue(value, names)) return value;
+  }
+  return functionWithVariable(ce, names);
 }
 
 function isFunctionValue(x: Expression, names: ReadonlyArray<string>): boolean {

@@ -14,6 +14,8 @@
     `e`, and in the formulas that `e` reads, is the variable. The other names have
     their values. The result is a formula in `x`, so it has the value of `x` when
     `x` has one.
+    A function in `e` is taken at the variable, whatever gives it: `D(f, x)` is about
+    `f(x)`, and with `g(p) = D(p, x)`, `g(sin)` is `cos(x)`.
     With several variables, the bound of a later one is a formula in the earlier ones:
     with `a = 1 - x`, `integrate(1, (x, 0, 1), (y, 0, a))` is `1/2`.
   - *A formula with no named variable* is read as a function of the names written
@@ -36,6 +38,7 @@
   | `D(x^2, x)`, with `x = 5` | `2x` | `10` | `D(x => x^2)` for the function |
   | `integrate(x^2, x)`, with `x = 5` | `1/3 * x^3` | `125/3` | `integrate(x^2)` for the function |
   | `D(f(2), x)`, with `f(a) = a*x^2` and `x = 5` | `4x` | `0`: `f` runs as usual, and `f(2)` is 50 | `f(a, x) = a*x^2` and `D(f(2, x), x)` |
+  | `limit(f, a, 1)`, with a function `f` | the limit at `a` from above | the limit of `f(a)` as `a` tends to 1 | `limit(f, x, a, 1)` or `limit(t => f(t), a, 1)` |
   | `D(t => t^2, x)` | `0` | error: a function and a variable | `D(t => t^2)` or `D(x^2, x)` |
   | `x^2 == 4 \|> solve(x)` | `[0]` | type error | `x^2 == 4 \|> solve(_, x)` or `\|> solve` |
   | `x^3 \|> D(x)` | `1` | unevaluated: `D(x)` is the derivative of a function named `x` | `x^3 \|> D(_, x)` or `\|> D` |
