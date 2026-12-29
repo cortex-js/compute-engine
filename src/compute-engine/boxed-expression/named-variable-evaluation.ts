@@ -19,7 +19,11 @@ import type {
 } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
-import { scopeAroundWritten } from './ambient-chain.js';
+import {
+  savedVariable,
+  scopeActivationTemplate,
+  scopeAroundWritten,
+} from './ambient-chain.js';
 import { runningVariable } from './hidden-values.js';
 import { withHeldValues, withOperands } from './held-values.js';
 import { readingNames } from './computed-name.js';
@@ -29,7 +33,12 @@ import { lazyViewActivationOf } from './lazy-view-activation.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { variableNames } from './operand-evaluation.js';
 import { formulaSpecs, isSolverHead } from './quotation.js';
-import { isBorrowedBindingScope, withCallableBinding } from './binders.js';
+import {
+  isBinderVariable,
+  isBorrowedBindingScope,
+  withCallableBinding,
+} from './binders.js';
+import { isValueDef } from './definition-guards.js';
 import {
   CLAUSES,
   bodyOf,
@@ -42,7 +51,6 @@ import {
   awaitedOperandOptions,
   userFunctionLiteral,
   withValueShield,
-  symbolAround,
 } from './utils.js';
 
 type Operands = ReadonlyArray<Expression>;
@@ -1262,6 +1270,29 @@ function isFunctionValue(x: Expression, names: ReadonlyArray<string>): boolean {
   );
 }
 
+/** The variable `name` of the binder that is evaluated around `own`, when the operator
+ * is written in that binder, in the scope `written`, and `undefined` otherwise. In
+ * `hold q(e, bind v) = sum(D(e, v), (v, 1, 3))`, the variable of the sum has the name
+ * `t` too in `q(t^2, t)`. The names of an argument are not those of a binder of the
+ * function that receives it. */
+function variableOfBinderAround(
+  ce: ComputeEngine,
+  own: Scope,
+  written: Scope | null | undefined,
+  name: string
+): Expression | undefined {
+  let binder = own.parent;
+  while (binder && !binder.bindings.has(name)) binder = binder.parent;
+  const binding = binder?.bindings.get(name);
+  if (!binder || !isValueDef(binding) || !isBinderVariable(binding.value))
+    return undefined;
+  for (let s = written; s && !s.bindings.has(name); s = s.parent)
+    for (const [x, def] of s.bindings)
+      if (binder.bindings.get(x) === def)
+        return ce._bindingSymbol(name, binder);
+  return undefined;
+}
+
 /** The handlers of the operator `head`. `compute` is its code, which receives the
  * operands with the formula evaluated. A call that names no variable goes to
  * `handlers`. */
@@ -1301,7 +1332,9 @@ export function withNamedVariable(
     return {
       outside: (run) => ce._inScope(scope, run),
       symbolOf: (name) =>
-        ce._inScope(own.parent ?? undefined, () => symbolAround(ce, own, name)),
+        variableOfBinderAround(ce, own, expression.localScope?.parent, name) ??
+        savedVariable(scopeActivationTemplate(own)?.parent, name) ??
+        ce.symbol(name),
       ...variables,
     };
   };
