@@ -50,7 +50,6 @@ import {
   userFunctionLiteral,
   withValueShield,
 } from './utils.js';
-import { callsRecursiveFunction } from '../symbolic/derivative.js';
 
 type Operands = ReadonlyArray<Expression>;
 type Handler = (
@@ -75,6 +74,15 @@ const GIVES_FORMULA: ReadonlySet<string> = new Set([
 
 /** Calls of an operator on an evaluated formula: its own code runs on them. */
 const evaluated = new WeakSet<object>();
+
+// The test is in `symbolic/derivative.ts`, a layer above this one.
+let callsRecursiveFunction: (e: Expression) => boolean = () => false;
+/** @internal */
+export function _setCallsRecursiveFunction(
+  fn: (e: Expression) => boolean
+): void {
+  callsRecursiveFunction = fn;
+}
 
 /** The last call that an operator was evaluated with (`evaluated`). The next evaluation
  * uses it again when its formula is the same: a derivative is recorded for its node. */

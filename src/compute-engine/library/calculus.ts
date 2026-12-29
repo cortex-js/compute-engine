@@ -197,6 +197,7 @@ import {
   LIMIT_PROBE_ITERATION_BUDGET,
 } from '../numerics/numeric.js';
 import {
+  callsRecursiveFunction,
   derivative,
   differentiate,
   withScalarVariables,
@@ -287,7 +288,10 @@ import {
   notAFunction,
   withNameOfFunction,
 } from '../boxed-expression/implicit-function.js';
-import { withNamedVariable } from '../boxed-expression/named-variable-evaluation.js';
+import {
+  _setCallsRecursiveFunction,
+  withNamedVariable,
+} from '../boxed-expression/named-variable-evaluation.js';
 // Self-registers the `expr.explain('D')` driver (see explain.ts)
 import '../symbolic/explain-derivative.js';
 import {
@@ -3134,6 +3138,7 @@ function openNumericalOperands(
   };
 }
 _setOpenNumericalOperands(openNumericalOperands);
+_setCallsRecursiveFunction(callsRecursiveFunction);
 
 /**
  * `expr`, which holds `formulas` of the caller, with each free name of the
@@ -6871,7 +6876,7 @@ function namedVariableForms(
 function readsNameWithNoValue(e: Expression): boolean {
   const f = (isSymbol(e) && resolveDerivativeFunctionLiteral(e)) || e;
   const parameters = isFunction(f, 'Function')
-    ? f.ops.slice(1).flatMap((x) => functionLiteralParameterNames(x))
+    ? f.ops.slice(1).map((x) => functionLiteralParameterName(x))
     : [];
   const names = [...f.symbols, ...namesReadByCalledFunctions(f)].filter(
     (name) => !parameters.includes(name)
