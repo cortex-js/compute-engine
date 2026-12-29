@@ -490,6 +490,12 @@ describe('A value at a list is the one of the formula with the list in its place
     ['let p = [t, 2*t]\nlimit(p, t, [3, 4])', '[[3,4],[6,8]]'],
     ['let p = [x, 1]\nintegrate(p, (x, 0, [3, 4]))', '[9/2,4]'],
     ['let p = [1, 2]\nintegrate(x*p, (x, 0, p))', '[1/2,4]'],
+    // Each element of a list that is written is a formula of its own.
+    ['let x = [3, 4]\nD([[1, 2]*x^2, x], x)', '[[6,16],1]'],
+    [
+      'function f(t) { integrate(q(t), t) }\nf([1, 2])',
+      '[((t) => int(q(t) dt))|_(1),((t) => int(q(t) dt))|_(2)]',
+    ],
     // The formula reads the whole list.
     [
       'function f(t) { D(mean(t), t) }\nf([1, 2, 6])',
@@ -517,4 +523,32 @@ describe('An operator with no closed form keeps its point', () => {
     const integral = ['Integrate', 'a', ['Tuple', 't', 0, 1]];
     expect(ce.expr(['D', integral, 'x', 'y'] as any).evaluate().json).toBe(1);
   });
+});
+
+describe('A formula reads the names of its place, and its operator the variable', () => {
+  check([
+    ['let x = 5\nh(t) = x + t\nD(if x > 1/2 { h(x) } else { 1 }, x)', '1'],
+    [
+      'function g(p) { limit(do { let u = p; u = u + p; u*j }, j, 2) }\ng(3)',
+      '12',
+    ],
+    ['let p = 2\nintegrate(evaluate(p)*x, x, 0, p)', '4'],
+    [
+      'function v(y) { x => (t => x + y)(5) }\nv(integrate(q(t), t))(t)',
+      't + int(q(t) dt)',
+    ],
+    // The `x` of the inner function holds a formula in `t`.
+    [
+      'function n(t) { x => integrate(integrate(x, t), t) }\nn(5)(q(t))',
+      '((t) => int(int(q(t) dt) dt))|_(5)',
+    ],
+    // A `bind` parameter is the variable of each level.
+    [
+      'function d(hold e, bind v, p, n) { if n > 0 { d(e, v, D(p, v), n - 1) } else { p } }\nd(w^4, w, w^4, 3)',
+      '24w',
+    ],
+    ['let g = (t) => D(D(Abs(t), t), t)\ng(2)', '0'],
+    ['D(1/0, x)', 'NaN'],
+    ['limit((floor(x)^2 + 3*floor(x))/(2*x^2 + 1), x, oo)', '1/2'],
+  ]);
 });
