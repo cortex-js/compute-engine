@@ -36,8 +36,20 @@ export function denotesFunction(ce: ComputeEngine, x: Expression): boolean {
       (isValueDef(def) && def.value.type.matches('function'))
     );
   }
-  return isFunction(x) && x.canonical.type.matches('function');
+  // `D(f)` is a function also when the type of `f` is not known.
+  return (
+    isFunction(x) &&
+    ((x.nops === 1 && FUNCTION_VALUED.has(x.operator)) ||
+      x.canonical.type.matches('function'))
+  );
 }
+
+/** The operators whose value is a function when they have one operand. */
+const FUNCTION_VALUED: ReadonlySet<string> = new Set([
+  'D',
+  'Integrate',
+  'Series',
+]);
 
 /** The heads of an operand that gives the variable or the bounds of an integral
  * in one operand: `(x, 0, 1)`, and not `0`. */
@@ -74,12 +86,9 @@ export function isFunctionForm(
 ): boolean {
   if (ops.length === 1)
     return (
-      (head === 'D' ||
-        head === 'Integrate' ||
-        head === 'Series' ||
-        head === 'Solve' ||
-        head === 'NSolve') &&
-      denotesFunction(ops[0].engine, ops[0])
+      (FUNCTION_VALUED.has(head) || head === 'Solve' || head === 'NSolve') &&
+      // A name alone is the name of a function.
+      (isSymbol(ops[0]) || denotesFunction(ops[0].engine, ops[0]))
     );
   // `Limit(x ↦ e, a)`. With a fourth operand, the limit names its variable
   // (`namedLimit()`).
