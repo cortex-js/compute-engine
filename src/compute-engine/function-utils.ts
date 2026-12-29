@@ -5901,9 +5901,14 @@ export function snapshotRunVariables(
     const callerNames = new Map<Expression, ReadonlySet<string>>();
     const over = (held: Expression, def?: BoxedValueDefinition): Expression => {
       const next = overScope(held);
-      // A function that a formula calls does not read the variable of the operator.
+      // A function that is called in `e` does not read a variable of `e`, nor one
+      // of an operator around it.
       if (isFunction(next, 'Function')) {
-        const variables = [...variablesAround, ...ownVariables];
+        const variables = [
+          ...variablesAround,
+          ...(shadowed ?? []),
+          ...(holdsFormula ? ownVariables : boundVariableNames(e)),
+        ];
         return variables.length > 0 && hasReferencedName(next, variables)
           ? closedSymbol('f', next)
           : next;
@@ -6244,7 +6249,7 @@ export function snapshotRunVariables(
             [
               // A name that a variable around the call would capture.
               isFunction(head, 'Function') &&
-              readsName(head, [...formulaVariables])
+              readsName(head, [...formulaVariables, ...(shadowed ?? [])])
                 ? closedSymbol(e.operator, head)
                 : head,
               ...next,

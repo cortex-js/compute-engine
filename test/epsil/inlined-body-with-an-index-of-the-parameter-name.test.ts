@@ -57,7 +57,7 @@ test('the derivative in the parameter is taken at the argument', () => {
 // not replace the call: the call is evaluated.
 test.each([
   ['g(x) = x + match 3 { x => x }; limit(t => g(t), 2)', '5'],
-  ['g(x) = sum([x for x in [x, 1] if x > 1]); limit(t => g(t), 5)', '5'],
+  ['g(x) = sum([x + 1 for x in [x, 1]]); limit(t => g(t), 5)', '8'],
   ['g(x) = match x + 1 { x => x^2 }; limit(k => g(k), 2)', '9'],
   ['g(x) = 1 + do { let x = x + 1; x^2 }; limit(k => g(k), 2)', '10'],
   ['g(x) = 1 + do { x += 1; x^2 }; limit(k => g(k), 3)', '17'],

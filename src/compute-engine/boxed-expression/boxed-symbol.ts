@@ -3011,8 +3011,9 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     const canonical = this._canonicalToEvaluate();
     if (canonical) return canonical.evaluate(options);
 
-    // The variable of an operator that evaluates its formula.
-    if (isValueDef(this._def)) {
+    // The variable of an operator that evaluates its formula. The base that `Exp`
+    // makes is a constant also when the variable is `e`.
+    if (isValueDef(this._def) && !isQualifiedName(this)) {
       const variable = runningVariable(this._id, this._def.value);
       if (variable) return variable as Expression;
     }

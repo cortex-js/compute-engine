@@ -57,6 +57,7 @@ import {
   mapOperandParts,
   matchCaseCaptureNames,
   outsidePartsAt,
+  pointVariableNames,
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
@@ -1787,7 +1788,30 @@ export function rebindToBindings(
           });
         }
       : undefined,
-    undefined,
+    // `D(k^2, k)` is taken at the value of the `k` around it, which it finds from
+    // the scope where it is written: put in a sum on `k`, it is written there.
+    (node, shadowed) => {
+      const around = node.localScope?.parent;
+      if (
+        !around ||
+        around === scope ||
+        !node.isCanonical ||
+        !isFunction(node) ||
+        ![...(pointVariableNames(node) ?? [])].some(
+          (name) =>
+            replacements.has(name) &&
+            !shadowed?.has(name) &&
+            options?.accept?.(name) !== false
+        )
+      )
+        return undefined;
+      let outer = scope.parent;
+      while (outer && outer !== around) outer = outer.parent;
+      if (!outer) return undefined;
+      return node.engine._inScope(scope, () =>
+        node.engine.function(node.operator, node.ops)
+      );
+    },
     (node, names) =>
       names.some((name) => isOwnBinding(node, name))
         ? names.filter((name) => !isOwnBinding(node, name))
