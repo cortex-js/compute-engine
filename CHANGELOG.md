@@ -2,23 +2,66 @@
 
 ### Behavior Changes
 
-- **`D`, `Integrate`, `Solve` and `NSolve` accept a function alone.**
-  `D(x => x^3)(2)` is 12, `integrate(x => x^2, 0, 1)` is 1/3 and
-  `solve(x => x^2 - 4)` is `[2, -2]`. They stayed unevaluated or were an error. The
-  function can be a literal, a name or a parameter, also in `limit(f, a)`. `D` of a
-  function of several variables is an error: use `D(f(a, b), a)`.
+- **One rule for the operators that take a function.** `D`, `Integrate`, `Limit`,
+  `Series`, `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`, `NLimit`, `ND`,
+  `Map` and the other operators with a callback now read their first operand in
+  the same way:
+  - *A function* is an ordinary argument: `integrate(x => x^2, 0, 1)`,
+    `limit(f, 2)`, `D(x => x^3)(2)`. Its parameters are its own.
+  - *A formula with a named variable* is about that name: `D(e, x)`,
+    `integrate(e, (x, a, b))`, `limit(e, x, a)`, `solve(e, x)`, and now also
+    `nIntegrate(e, (x, a, b))`, `nLimit(e, x, a)` and `nd(e, x, a)`. Every `x` in
+    `e`, and in the formulas that `e` reads, is the variable. The other names have
+    their values. The result is a formula in `x`, so it has the value of `x` when
+    `x` has one.
+    With several variables, the bound of a later one is a formula in the earlier ones:
+    with `a = 1 - x`, `integrate(1, (x, 0, 1), (y, 0, a))` is `1/2`.
+  - *A formula with no named variable* is read as a function of the names written
+    in it: `D(x^2)` is `x => 2x`. It does not matter whether a name has a value.
+    When the number of names is not the expected one, the error lists the names.
 
-- **The parameter of a function given to `NIntegrate`, `NLimit` or `ND` is an
-  ordinary local.** With `g(p) = nIntegrate(t => p*t, 0, 1)`, the `t` of `g(t)` is not
-  the parameter, and the integral is `NaN`, where it was 0.333. To integrate a formula
-  that a name holds, give the formula and no function. With `G = sin(x)`, write
-  `nIntegrate(G, 0, 1)` and not `nIntegrate(x => G, 0, 1)`, which is now `NaN`.
-  When the formula has several names, insert the values of the others with
-  `evaluate`, as in `nIntegrate(evaluate(k*G), 0, 1)`, or name the variable with
-  `N(integrate(evaluate(k*G), (x, 0, 1)))`.
+  These programs change:
 
-- **`Integrate(x^2)` with no variable is `1/3 * x^3`**, as `D(x^2)` is `2x`. It stayed
-  unevaluated.
+  | Program | Before | Now | Write |
+  | --- | --- | --- | --- |
+  | `D(x^2) + 1` | `2x + 1` | type error: `D(x^2)` is a function | `D(x^2, x) + 1` |
+  | `integrate(x^2)` | unevaluated | `x => 1/3 * x^3` | `integrate(x^2, x)` for a formula |
+  | `D(a*x^2)`, `solve(a*x == 4)` | `2a * x`, `[4 / a]` | error: two names, `a` and `x` | `D(a*x^2, x)`, `solve(a*x == 4, x)` |
+  | `D(G)`, `solve(G)`, `limit(G, 2)`, with a formula in `G` | read the formula | type error: `G` is not a function | `D(G, x)`, `solve(G, x)`, `limit(G, x, 2)` |
+  | `nIntegrate(G, 0, 1)`, with `G = sin(x)` | `0.459…` | type error | `nIntegrate(G, (x, 0, 1))` |
+  | `nIntegrate(x => G, 0, 1)`, with `G = sin(x)` | `0.459…` | unevaluated: the parameter is not the `x` of `G` | `nIntegrate(G, (x, 0, 1))` |
+  | `nIntegrate(k*x, 0, 1)`, with `k = 2` | `NaN` | error: two names, `k` and `x` | `nIntegrate(k*x, (x, 0, 1))` or `x => k*x` |
+  | `D(3*G, x)`, with `G = x^2` | `0` | `6x` | |
+  | `D(a*x^2, x)`, with `a = 3` | `2a * x` | `6x` | `D(a*x^2, x)` before `a` has a value |
+  | `D(x^2, x)`, with `x = 5` | `2x` | `10` | `D(x => x^2)` for the function |
+  | `integrate(x^2, x)`, with `x = 5` | `1/3 * x^3` | `125/3` | `integrate(x^2)` for the function |
+  | `D(f(2), x)`, with `f(a) = a*x^2` and `x = 5` | `4x` | `0`: `f` runs as usual, and `f(2)` is 50 | `f(a, x) = a*x^2` and `D(f(2, x), x)` |
+  | `D(t => t^2, x)` | `0` | error: a function and a variable | `D(t => t^2)` or `D(x^2, x)` |
+  | `x^2 == 4 \|> solve(x)` | `[0]` | type error | `x^2 == 4 \|> solve(_, x)` or `\|> solve` |
+  | `x^3 \|> D(x)` | `1` | type error | `x^3 \|> D(_, x)` or `\|> D` |
+  | `x^3 \|> integrate(x)` | `1/4 * x^4` | type error | `x^3 \|> integrate(_, x)` |
+  | `jacobianMatrix(G)`, with a list in `G` | read the list | type error | `jacobianMatrix(G, [x, y])` |
+
+  A pipe adds its value to a call only when a required argument is missing, and
+  `solve(x)`, `D(x)` and `integrate(x)` are complete calls: they are about the name
+  `x`. To put the value of a name in a formula that is read as a function, use
+  `evaluate`: with `G = sin(x)`, `nIntegrate(evaluate(2*G), 0, 1)` integrates
+  `2*sin(x)`. In LaTeX, write the differential when the integrand is a constant or a
+  single name, or has several names: `\int_0^1 2` and `\int_0^1 xy` are errors, and
+  `\int_0^1 x` is the integral of a function named `x`. `\int_0^1 x \,dx` is `1/2`. When the variable has a
+  list as its value, the result is what the formula gives at that list: with
+  `x = [1, 2]`, `D(x^2, x)` is `[2, 4]`.
+
+- **`D`, `Integrate`, `Limit`, `Solve` and `Series` run the functions that their
+  formula calls**, once, also when a function has an effect. With
+  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` prints and is `y`; it
+  was `0`. A function whose body has several statements no longer needs a
+  `simplify` or an `evaluate` around the call. With a host function declared
+  `pure: false`, these operators stayed unevaluated.
+
+- **`ln(x^(2/3))` is `2/3 * ln(|x|)`.** It was `2/3 * ln(x)`, which is not a real
+  number for a negative `x`. `solve(ln(x^(2/3)) == 1, x)` gives both roots,
+  `[-(e^(3/2)), e^(3/2)]`, in this order.
 
 - **A set-builder reads the variables of its interval and of its condition.**
   With `let p = 3`, `Set(2 * k, Element(k, Interval(0, p)))` stayed as it is and
@@ -265,20 +308,6 @@
   [1, 1]`. Declare the symbol as a number to get `[5a,6a]`. A symbol that is not
   declared is still read as a number.
 
-- **A written `evaluate(...)` that reads a name bound inside the formula of a
-  calculus operator leaves the operator unevaluated.** The names are the index
-  of a `sum`, a `product` or a table, the variable of a `for` loop, the
-  parameter of a function in the formula, a local of a block, and a name that a
-  `match` binds. `D(sum(t*evaluate(x), (x, 1, 2)), t)` was 3 and now has no
-  value; write `t*x`. The same applies to a variable of the program whose value
-  has such a name (`evaluate(a)` with `a = x`), and, below such a binder, to
-  `ReleaseHold(q)` and `2*symbol(nm)`, which can give any name. An
-  `evaluate(...)` that reads only the arguments of the function is not changed:
-  with `function g(p) { D(sum(t*evaluate(p), (x, 1, 2)), t) }`, `g(x)` is `2x`.
-  Several of the cases that now have no value gave a wrong one:
-  `D(sum(t*evaluate(i), (i, 1, 2)), t)` was `2i` (CE-5119, CE-5121, CE-5123,
-  CE-5125, CE-5127, CE-5129, CE-5283).
-
 ### Resolved Issues
 
 - **An integral in a function called with a symbol that has the name of another
@@ -315,9 +344,9 @@
 
 - **The derivative of a call of a function that prints or draws a random number is
   no longer 0 when the body of the function reads the variable.** With
-  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0`. It now stays
-  unevaluated, and so do the entries of a `jacobianMatrix`. Use
-  `D(evaluate(f(1)), x)` to run the function first (CE-5435).
+  `function f(z) { print("run"); z * x * y }`, `D(f(1), x)` was `0` and is now
+  `y`. The function runs once. The same applies to the entries of a
+  `jacobianMatrix` (CE-5435).
 
 - **A function with a `bind` parameter and a rest parameter keeps every argument.**
   With `function z(hold e, bind v, ...p) { p }`, `z(w^2, w, 1, 2, 3)` was `[1]`
@@ -415,9 +444,8 @@
   with no value is a formula, not `NaN`** (CE-5297). With `F` for
   `NIntegrate(t => t*x^2, 0, 1)`, `D(F*x, x)` was `NaN` and is now
   `x * D(F, x) + F`. The same applies to `NLimit`, to a power or a function of the
-  integral, and to the elements of a written list. `F` alone is still `NaN` when
-  `x` has no value, and so is a derivative that adds a list to `F*x` or multiplies
-  it by one. Write `Integrate` to get a closed form: `3/2 * x^2`.
+  integral, and to the elements of a written list. `F` alone was `NaN` when `x` has
+  no value, and now stays unevaluated (CE-5445). Write `Integrate` to get a closed form: `3/2 * x^2`.
 
 - **Under `.N()`, a search in a collection of fractions gives its value, not a
   type error** (CE-5163). `CountIf([1/3, 2/3], c => c < 1/2).N()` was an
@@ -461,9 +489,9 @@
   formula has a value** (CE-5055). After `let w = 3`, `limit(w*t, t, 0)` was
   `0w` and is now `0`, as it is when `w` has no value, and
   `limit(cos(w*t), t, 0)` was `cos(0w)` and is now `1`. The product stays when
-  its value is not a finite number: after `let k = 0`, `limit(t*ln(k), t, 0)` is
-  still `0ln(k)`, because `ln(0)` is infinite. Not fixed: after `let k = 0`,
-  `limit(t*ln(k) + 1, t, 0)` is `1`, although the formula has no value.
+  its value is not a finite number: after `let k = 0`, `limit(t*ln(k), t, 0)` and
+  `limit(t*ln(k) + 1, t, 0)` stay unevaluated, because `ln(0)` is infinite. The
+  second one was `1`.
 
 - **The value of an operator over a nested call holds the value of the call, so
   printing it no longer calls the function again** (CE-5029). With `h` declared
@@ -527,15 +555,11 @@
   of a pipe (CE-5407).
 
 - **The name of a function in `D(f, x)`, `integrate(f, (x, 0, 1))` and
-  `Series(f, x)` is the formula `f(x)`, also when a parameter holds the
-  function** (CE-5185). With `function g(f) { D(f, x) }`, `g(z => 5*z)` was 0
-  and is now 5. The derivative of a local function in an `if` that is decided
-  after the call was also 0. With `let f = z => 5*z`, `integrate(f, (x, 0, 1))`
-  was an `incompatible-type` error and is now `5/2`, `Series(f, x)` was `f`, and
-  `D(f, [x, 2])` was not computed. A function literal written in the operator
-  does not change: `D(z => 5*z, x)` is 0. When the function has more parameters
-  than the operator has variables, the derivative stays as written, as
-  `D(f(x), x)` does.
+  `Series(f, x)` is the formula `f(x)`** (CE-5185). With `let f = z => 5*z`,
+  `integrate(f, (x, 0, 1))` was an `incompatible-type` error and is now `5/2`,
+  `Series(f, x)` was `f` and is now `5x`, and `D(f, [x, 2])` was not computed and is
+  now `0`. When the function is a parameter that can hold a literal, write the call:
+  with `g(f) = D(f(x), x)`, `g(z => 5*z)` is 5.
 
 - **`NDSolve` and `NDSolveFunction` give the right solution when the equation
   holds a double integral whose outer variable also has a value in the program**

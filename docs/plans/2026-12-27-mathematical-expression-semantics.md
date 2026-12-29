@@ -603,3 +603,32 @@ after their variables have gone. A common *fix* is not demonstrated.
   check, compiled comparison or memory measurement was made.
 - One suite did not finish, and 5 of the 50 sampled differences are not
   classified.
+
+## Result of step 3, after the merge
+
+Measured on 28 and 29 December 2026. This replaces the earlier results of step 3 in the
+plan above: a formula with several names now names its variable,
+`nIntegrate(k*G, (x, 0, 1))`. The operators of
+[Operators that expect a function](../SCOPING-MODEL.md#operators-that-expect-a-function)
+follow the rule. The gaps that remain are listed there.
+
+- **Existing tests.** The first complete merge
+  (`f617a301355119bd66e92f1079eb025c2863b5fa`) made 1,833 of 13,051 tests fail, in 161
+  files. Most of them recorded results of the earlier rules. The update of the tests
+  changed 145 files and removed more than it added (4,515 lines added, 11,009
+  removed): many tests of a repair of names became one test of the rule. 278 failures
+  that the update left were defects of the engine. Two reviewers who did not write the
+  updates checked 143 of the files.
+- **Rest of the suite.** 59 of about 105,000 tests failed in the other files.
+- **Application programs.** 51 of 51 give the same results as before
+  (`b359163a329760e65d37dde0cd23f2d25cb96a27`).
+- **Guides.** The examples of the Compute Engine guides and of the library reference on
+  cortexjs.io were run before and after the change. At least 13 of them give another value:
+  all follow from the rule, except one (a `solve` over an interval, reported as a
+  defect).
+- **Issues.** Of the 32 issues that the scoping model listed as defects of the earlier
+  rule, the witnesses of 6 still give a wrong value: CE-4925, CE-5175, CE-5177, CE-5181,
+  CE-5183 and CE-5347. The other witnesses give the value of the rule, or have no value
+  or an error by the rule. CE-5445 is also solved.
+
+<!-- PARENT: numbers of the removal of the old code (lines removed, functions of section 6 removed or kept). -->

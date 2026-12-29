@@ -5988,9 +5988,6 @@ volumes
         'formulas that e reads are formulas in x; the other names have their',
         'values. Limit(f, a) is the limit of a function: Limit(x^2, 3) reads x^2',
         'as x => x^2, and an expression with several names is an error.',
-        'When the limit has no closed form in these names, and each of them',
-        'that has a value has a number as its value, the limit is computed',
-        'with these values.',
         'The point and direction are values in the enclosing scope.',
         'The variable is bound: it never takes the value assigned to a',
         'symbol of the same name.',
@@ -6543,7 +6540,7 @@ volumes
       parameters: [
         {
           description:
-            'The expression as written. Use Evaluate to insert a value or ReleaseHold to splice held syntax.',
+            'The expression. The formulas that it reads are formulas in the variable; the other names have their values.',
           sample: 'sin(x)',
         },
         {
