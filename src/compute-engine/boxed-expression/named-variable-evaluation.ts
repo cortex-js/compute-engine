@@ -374,7 +374,14 @@ function withHeldFormulas(
   );
   const formulas = new Map<string, Expression>();
   const heldBy = (x: Expression & { symbol: string }) => {
-    if (x.isConstant) return undefined;
+    if (x.isConstant) {
+      // A constant that keeps its name until an approximation (`holdUntil`).
+      const def = x.valueDefinition;
+      const held = def?._hasValueProvider ? undefined : def?.storedValue;
+      return held && names.some((n) => held.has(n))
+        ? held.evaluate()
+        : undefined;
+    }
     const variable = variables.get(x.symbol);
     // In the branch of a function that the formula calls, `x` is the one of the
     // program.

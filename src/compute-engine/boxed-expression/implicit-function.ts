@@ -234,6 +234,9 @@ function withNameOfFunction<
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
     if (isKnown) return [value, ...rest];
+    // A slot can hold an expression, which is read as one that is written.
+    if (isSymbol(f) && f.symbol.startsWith('_') && !isSymbol(value))
+      return f.engine.function(head, [value, ...rest]).evaluate();
     // `integrate(p, x, y)` with a formula `p` names two variables.
     if (
       head === 'Integrate' &&

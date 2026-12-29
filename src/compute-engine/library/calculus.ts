@@ -74,6 +74,8 @@ import {
   isSymbol,
   sym,
   readBinding,
+  isFreeName,
+  resolvedValueDefinition,
 } from '../boxed-expression/type-guards.js';
 import {
   ANONYMOUS_SLOT_NAMES,
@@ -97,6 +99,7 @@ import {
 } from './operand-roles.js';
 import { continuousDistributionClosedForms } from './distributions.js';
 import {
+  capturedNames,
   isFunctionSymbolName,
   isOpaqueConstant,
 } from '../boxed-expression/implicit-variable-rule.js';
@@ -2019,7 +2022,13 @@ function numericalEvaluation(
   const compute = evaluate;
   // A name with no value has no number: the call waits for one.
   evaluate = (ops, options) => {
-    const value = compute(ops, options);
+    const [f, ...rest] = ops;
+    if (holdsNameOfCaller(f)) return undefined;
+    const value = readsNameOfCaller(options.engine, f)
+      ? withNamedFunction(options.engine, f, (name) =>
+          compute([name, ...rest], options)
+        )
+      : compute(ops, options);
     return value?.isNaN === true && ops.some(readsNameWithNoValue)
       ? undefined
       : value;
@@ -2047,10 +2056,6 @@ function numericalEvaluation(
           engine._fn(operator, [f, ...rest])
         );
     }
-    if (readsNameOfParameter(engine, operand))
-      return withNamedFunction(engine, operand, (f) =>
-        evaluate([f, ...rest], options)
-      );
     return (
       evaluate(ops, options) ??
       withFunctionNameBound(engine, operator, operand, rest)
@@ -2108,10 +2113,28 @@ function interiorPoints(a: number, b: number): number[] {
   });
 }
 
+/** Whether `e` holds a name of the caller, which has no value, where another name with
+ * its spelling has one: the `x` of `g(a*x^2, 3)` with `g(p, x) = nd(p*x, a, 1)`. */
+function holdsNameOfCaller(e: Expression | undefined): boolean {
+  if (isFunction(e))
+    return e._numericStore === undefined && e.ops.some(holdsNameOfCaller);
+  if (!isSymbol(e) || !isFreeName(e)) return false;
+  const here = e.engine.lookupDefinition(e.symbol);
+  return (
+    isValueDef(here) &&
+    here.value.value !== undefined &&
+    resolvedValueDefinition(e)?.value === undefined
+  );
+}
+
 /** Whether a formula that a name in the function literal `f` holds has a name of
- * the caller with the spelling of the parameter of `f`: with
- * `g(p) = nIntegrate(t => p*t, 0, 1)`, the `t` of `g(t)` is not the parameter. */
-function readsNameOfParameter(ce: ComputeEngine, f: Expression): boolean {
+ * the caller that is another name here: the one of the parameter of `f`, as the `t`
+ * of `g(t)` with `g(p) = nIntegrate(t => p*t, 0, 1)`, or one that has a value in the
+ * running call, as the `q` of `g(q^2, 3)` with `g(p, q) = nIntegrate(t => p, 0, 1)`. */
+function readsNameOfCaller(
+  ce: ComputeEngine,
+  f: Expression | undefined
+): boolean {
   const name = isFunction(f, 'Function') && f.nops === 2 ? sym(f.op2) : '';
   if (!name || !isFunction(f)) return false;
   const visit = (e: Expression): boolean => {
@@ -2120,10 +2143,14 @@ function readsNameOfParameter(ce: ComputeEngine, f: Expression): boolean {
       // The variable of an operator is bound to that operator. Its value in the
       // call is the one of the parameter with its name.
       const here = ce.symbol(e.symbol);
-      return [e, here].some(
-        (s) =>
-          isSymbol(s) && [...formulasBehind(ce, s)].some((x) => x.has(name))
-      );
+      return [e, here].some((s) => {
+        if (!isSymbol(s)) return false;
+        const formulas = formulasBehind(ce, s);
+        return (
+          [...formulas].some((x) => x.has(name)) ||
+          capturedNames(ce, formulas).size > 0
+        );
+      });
     }
     // `let k = p` holds its value in a dictionary.
     if (isDictionary(e)) return [...e.values].some(visit);
@@ -5430,17 +5457,27 @@ function derivativeFunctionType(
   );
 }
 
-/** The handlers of the calculus operator `head`, whose code is `evaluate`. That code
- * builds its results by the names of the library operators
- * (`withLibraryBindings()`). */
 type Handler = NonNullable<EvaluateHandlerOptions['inherited']>;
 
+/** The handlers of the calculus operator `head`, whose code is `evaluate`. That code
+ * builds its results by the names of the library operators
+ * (`withLibraryBindings()`). The formula that it receives is evaluated: a name that is
+ * left in it is not read again, except by the samples of an approximation. */
 function calculusHandlers(
   head: string,
   evaluate: Handler,
   options?: Parameters<typeof functionOperatorHandlers>[2]
 ): ReturnType<typeof functionOperatorHandlers> {
-  return functionOperatorHandlers(head, withLibraryNames(evaluate), options);
+  const onFormula: Handler = (ops, options) =>
+    options.numericApproximation || !ops[0]
+      ? evaluate(ops, options)
+      : withValueShield(
+          options.engine,
+          formulaSymbols(ops[0]),
+          () => evaluate(ops, options),
+          'formula'
+        );
+  return functionOperatorHandlers(head, withLibraryNames(onFormula), options);
 }
 
 /** `evaluate` with the library definitions of the names that the program shadows. The
