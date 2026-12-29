@@ -630,7 +630,7 @@ describe('INTEGRATE: a limit that names no variable', () => {
   test('a bare symbol whose value is a function supplies the variable', () => {
     const ce = new ComputeEngine();
     ce.assign('g', ce.parse('x \\mapsto x^2'));
-    // Not `g·1` (an `incompatible-type` error). The compile declines.
+    // Not `g·1` (an `incompatible-type` error).
     for (const [e, exact, approx] of [
       [ce.parse('\\int_0^1 g'), '1/3', 1 / 3],
       [
@@ -641,9 +641,7 @@ describe('INTEGRATE: a limit that names no variable', () => {
     ] as const) {
       expect(e.evaluate().toString()).toBe(exact);
       expect(e.N().re).toBeCloseTo(approx, 12);
-      expect(() => compile(e, { fallback: false })).toThrow(
-        /Could not compile/
-      );
+      expect(compile(e, { fallback: false }).run!()).toBeCloseTo(approx, 12);
     }
   });
 

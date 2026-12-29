@@ -305,10 +305,10 @@ Each step can be reverted alone.
 
 **Result of step 3:** interpreted, done for `D`, `integrate`, `limit`, `solve`
 and `nSolve`: a literal and a name give the same result
-(`test/compute-engine/calculus/function-forms.test.ts`). Compiled, the
-JavaScript and GLSL targets accept a literal with bounds and a limit at a
-constant point. A named function with bounds, `D(f)(x)`, `integrate(f)(x)`,
-`solve` and a limit at a variable point decline. `series` does not have the
+(`test/compute-engine/calculus/function-forms.test.ts`). Compiled, `D(f)(x)`,
+`integrate(f)(x)`, `integrate(f, a, b)` and a limit at a constant point give the
+value for a literal and for a name. `solve`, a limit at a variable point and an
+antiderivative with no closed form decline. `series` does not have the
 function form with a point. `integrate(t => t^2, t, b)`, where the first bound
 has the name of the parameter, is still read as an integral in `t` and `b`: R4
 removes this reading in step 6.

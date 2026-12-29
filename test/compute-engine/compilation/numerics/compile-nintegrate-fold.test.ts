@@ -37,7 +37,7 @@ describe('a constant NIntegrate folds', () => {
 describe('the price of NIntegrate includes its integrand', () => {
   test('the body of a user function given by its name is priced', () => {
     // `h(u)` is itself an integral: integrating it is an iterated
-    // quadrature, which the estimate declines, as for a nested `Integrate`.
+    // quadrature, which the estimate does not fold, as for a nested `Integrate`.
     // The name `h` is one syntax node: without the body of `h` in the
     // price, the fold would run the iterated quadrature at compile time.
     const ce = new ComputeEngine();
@@ -46,7 +46,9 @@ describe('the price of NIntegrate includes its integrand', () => {
       ce.parse('u \\mapsto \\mathrm{NIntegrate}(x \\mapsto x u, 0, 1)')
     );
     const f = compiled(ce, ['Add', 'y', ['NIntegrate', 'h', 0, 1]]);
-    expect(f.success).toBe(false);
+    // The code holds the quadrature, and gives the interpreter's value.
+    expect(f.code).toContain('irIntegrate');
+    expect(f.run({ y: 1 })).toBeCloseTo(1.25, 12);
   });
 
   test('a nested NIntegrate compiles to an iterated quadrature', () => {

@@ -14,6 +14,8 @@
   `D(f) + 1` is a type error. The integral of an expression with no variable,
   `integrate(x^2)`, reads the expression as `x => x^2`: it stayed unevaluated and
   is now `x => 1/3 * x^3`. A function of several parameters stays unevaluated.
+  Compiled code accepts `D(f)(x)`, `integrate(f)(x)` and `integrate(f, a, b)`, and
+  `nIntegrate(f, a, b)` and `ND(f, x)` with the name of a function.
 
 - **A set-builder reads the variables of its interval and of its condition.**
   With `let p = 3`, `Set(2 * k, Element(k, Interval(0, p)))` stayed as it is and

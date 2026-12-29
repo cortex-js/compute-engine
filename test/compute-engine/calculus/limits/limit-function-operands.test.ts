@@ -21,8 +21,12 @@ function numeric(json: unknown): number {
 
 describe('CE-1951: limit of an operand that denotes a function', () => {
   test('the witness: the exact limit stays unevaluated', () => {
-    for (const f of [arcsin, sinCos, cosine])
+    for (const f of [arcsin, sinCos])
       expect(ce.box(['Limit', f, 0]).evaluate().operator).toBe('Limit');
+  });
+
+  test('the exact limit of a derivative is the limit of the function it is', () => {
+    expect(ce.box(['Limit', cosine, 0]).evaluate().json).toBe(1);
   });
 
   test('the numeric value is the limit of the function', () => {

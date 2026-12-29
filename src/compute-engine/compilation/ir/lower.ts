@@ -249,6 +249,8 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
+import { integralClosedForm } from '../interval-quadrature.js';
+import { isUnivariateFunction } from '../../boxed-expression/function-forms.js';
 import { staleImplicitOperand } from '../../boxed-expression/implicit-variable-rule.js';
 import {
   distributionFormInDoubles,
@@ -4877,7 +4879,7 @@ function lowerOnce(
       case 'Integrate':
       case 'NIntegrate':
         if (staleImplicitOperand(e.op1)) decline(e, STALE_VARIABLE);
-        return integral(e);
+        return integral(withLiteralOperand(e));
       case 'D': {
         // A variable that holds a value (not a `vars` name) is read with it
         // by the engine. With no closed form, JavaScript takes the stencil of
@@ -4911,7 +4913,7 @@ function lowerOnce(
         return distributionApplication(e, want);
       case 'ND':
         if (staleImplicitOperand(e.op1)) decline(e, STALE_VARIABLE);
-        return numericDerivativeCall(e);
+        return numericDerivativeCall(withLiteralOperand(e));
       case 'Limit': {
         // A closed limit only: its value at compile time, the interpreter's
         // (`N()`). Another limit declines: the interpreter computes a
@@ -5562,6 +5564,25 @@ function lowerOnce(
     );
   };
 
+  /** `Integrate(f, Limits(Nothing, a, b))`, `NIntegrate(f, a, b)` or
+   *  `ND(f, x)`, where `f` is a function of one variable that is not written
+   *  as a literal (a name, `D(g)`): the same call of the literal `t ↦ f(t)`.
+   *  A name that the walk binds is not known here. */
+  const withLiteralOperand = (e: Fn): Fn => {
+    const [f, ...rest] = e.ops;
+    if (
+      isFunction(f, 'Function') ||
+      (isSymbol(f) && lookup(f.symbol)) ||
+      (e.operator === 'Integrate' &&
+        !(isFunction(rest[0], 'Limits') && isSymbol(rest[0].op1, 'Nothing'))) ||
+      !isUnivariateFunction(f)
+    )
+      return e;
+    const t = ce.symbol(ce.temporaryName('t', e));
+    const literal = ce.function('Function', [ce.function('Apply', [f, t]), t]);
+    return ce._fn(e.operator, [literal, ...rest]) as Fn;
+  };
+
   const numericDerivativeCall = (e: Fn): V => {
     // `ND(f, x)` of a function literal of one parameter whose body is a
     // pure real number: the stencil of `D` with no closed form
@@ -6132,6 +6153,16 @@ function lowerOnce(
   let fieldArms = 1;
   const MAX_FIELD_ARMS = 256;
 
+  /** A name that the walk binds, and that is not an input. */
+  const localName = (n: string): boolean =>
+    (lookup(n)?.binding.role ?? 'input') !== 'input';
+
+  /** `D(f)` of a function alone, as `Derivative(f, 1)`. */
+  const asDerivative = (g: Expression): Expression =>
+    isFunction(g, 'D') && g.nops === 1 && isLibrary(g)
+      ? ce.function('Derivative', [asDerivative(g.op1), ce.One])
+      : g;
+
   const applyCall = (
     e: Fn,
     want: boolean,
@@ -6147,12 +6178,22 @@ function lowerOnce(
     // uses the same stencil. An `Apply` admitted whole passes the
     // admission to the body (`passesWhole()`): a list of rows.
     const wholeValue = passesWhole(e);
-    const [g, ...args] = e.ops;
+    const [written, ...args] = e.ops;
+    const g = asDerivative(written);
     if (isFunction(g, 'Field') && g.nops === 2) {
       const member = colorMemberCall(g.ops[0], g.ops[1], args);
       if (member !== undefined) return member;
     }
     let f: Expression | undefined = chosen ?? g;
+    // `Apply(Integrate(f), x)`: the antiderivative is a function literal.
+    if (isFunction(g, 'Integrate') && g.nops === 1 && isLibrary(g)) {
+      f = closedForm(
+        g,
+        () => integralClosedForm(g.ops, options.varsTexts ?? {}, localName),
+        true
+      );
+      if (f === undefined) decline(g, 'an antiderivative with no closed form');
+    }
     // A call through a field of a record: Apply binds the arguments as for
     // a literal at this site. Where the field can hold several functions,
     // the code tests its index, and each arm is the call of one function.
@@ -13075,7 +13116,7 @@ function lowerOnce(
       numbers,
       inputShape: (t) => inputIR(t)?.shape,
       boundName: (n) => lookup(n) !== undefined,
-      localName: (n) => (lookup(n)?.binding.role ?? 'input') !== 'input',
+      localName,
       libraryName: (n) => held(n)?.library === true,
     }
   );

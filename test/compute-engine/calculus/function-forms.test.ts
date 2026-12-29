@@ -80,6 +80,15 @@ describe('a function alone supplies the variable', () => {
     ['Solve(h)', (f) => ['Solve', f], ROOTS, 'h', '[2,-2]'],
     ['NSolve(h)', (f) => ['NSolve', f], ROOTS, 'h', '[2,-2]'],
     ['Solve(equation)', (f) => ['Solve', f], EQUATION, 'q', '[2,-2]'],
+    // The operand is a function that is not canonical yet.
+    [
+      'Integrate(D(f), 0, 1)',
+      (f) => ['Integrate', ['D', f], 0, 1],
+      SQUARE,
+      'f',
+      '1',
+    ],
+    ['Solve(D(f))', (f) => ['Solve', ['D', f]], SQUARE, 'f', '[0]'],
   ];
 
   test.each(forms)('%s', async (_name, form, literal, name, expected) => {
@@ -177,26 +186,63 @@ describe('the names of the function', () => {
 
 describe('compiled code gives the value or declines', () => {
   const CUBE: Json = ['Function', ['Power', 't', 3], 't'];
-  test.each<[string, boolean, Json]>([
-    ['bounds after a literal', true, ['Integrate', CUBE, 0, 'x']],
-    ['bounds after a name', false, ['Integrate', 'c', 0, 'x']],
-    ['a derivative that is applied', false, ['Apply', ['D', CUBE], 'x']],
-    [
-      'an antiderivative that is applied',
-      false,
-      ['Apply', ['Integrate', 'c'], 'x'],
-    ],
-    ['a limit', true, ['Multiply', 'x', ['Limit', 'c', 2]]],
-  ])('%s', (_name, compiles, expr) => {
+  // `a` is an input, also where a sum has an index of that name.
+  const LINE: Json = ['Function', ['Multiply', 'a', 't'], 't'];
+  const inputs = { x: 1.5, a: 4 };
+  const setup = () => {
     const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.declare('a', 'real');
     ce.assign('c', ce.box(CUBE));
-    const node = ce.box(expr);
-    const result = compile(node);
-    expect(result.success).toBe(compiles);
-    if (compiles)
-      expect(result.run!({ x: 1.5 })).toBeCloseTo(
-        node.subs({ x: 1.5 }).N().re,
-        10
+    ce.assign('l', ce.box(LINE));
+    return ce;
+  };
+
+  test.each<[string, (f: Json) => Json, number]>([
+    ['D(f)(x)', (f) => ['Apply', ['D', f], 'x'], 6.75],
+    ['D(D(f))(x)', (f) => ['Apply', ['D', ['D', f]], 'x'], 9],
+    ['integrate(f)(x)', (f) => ['Apply', ['Integrate', f], 'x'], 1.265625],
+    ['integrate(f, 0, x)', (f) => ['Integrate', f, 0, 'x'], 1.265625],
+    ['integrate(D(f), 0, x)', (f) => ['Integrate', ['D', f], 0, 'x'], 3.375],
+    ['limit(f, 2)', (f) => ['Multiply', 'x', ['Limit', f, 2]], 12],
+    ['nIntegrate(f, 0, x)', (f) => ['NIntegrate', f, 0, 'x'], 1.265625],
+    ['ND(f, x)', (f) => ['ND', f, 'x'], 6.75],
+  ])('%s, of a literal and of a name', (_name, form, expected) => {
+    for (const f of [CUBE, 'c']) {
+      const node = setup().box(form(f));
+      const result = compile(node, { fallback: false });
+      expect(result.run!(inputs)).toBeCloseTo(expected, 5);
+      expect(result.run!(inputs)).toBeCloseTo(node.subs({ x: 1.5 }).N().re, 10);
+    }
+  });
+
+  test.each(['glsl', 'interval-js'] as const)('on %s', (to) => {
+    for (const expr of [
+      ['Apply', ['D', 'c'], 'x'],
+      ['Apply', ['Integrate', 'c'], 'x'],
+      ['Integrate', 'c', 0, 'x'],
+    ] as Json[])
+      expect(compile(setup().box(expr), { to, fallback: false }).success).toBe(
+        true
       );
+  });
+
+  // The free name `a` of the function is the input, not the index.
+  test('a free name of the function', () => {
+    const value = (expr: Json) =>
+      compile(setup().box(expr), { fallback: false }).run!(inputs);
+    expect(value(['Apply', ['D', 'l'], 'x'])).toBeCloseTo(4, 10);
+    expect(value(['Integrate', 'l', 0, 'x'])).toBeCloseTo(4.5, 10);
+    const sum = (term: Json) => value(['Sum', term, ['Limits', 'a', 1, 3]]);
+    expect(sum(['Integrate', 'l', 0, 'x'])).toBeCloseTo(13.5, 10);
+    expect(() => sum(['Apply', ['D', 'l'], 'x'])).toThrow();
+  });
+
+  test.each<[string, Json]>([
+    ['a random function', ['Function', ['Multiply', 't', ['Random']], 't']],
+    ['no closed form', ['Function', ['Sin', ['Sin', 't']], 't']],
+  ])('an antiderivative declines: %s', (_name, f) => {
+    const node = setup().box(['Apply', ['Integrate', f], 'x']);
+    expect(() => compile(node, { fallback: false })).toThrow();
   });
 });

@@ -50,5 +50,13 @@ export function isUnivariateFunction(f: Expression | undefined): boolean {
       held?.type.type === 'function' ? held.value?.type.type : held?.type.type
     );
   }
-  return isFunction(f) && f.isCanonical && takesOneNumber(f.type.type);
+  if (!isFunction(f)) return false;
+  if (f.isCanonical) return takesOneNumber(f.type.type);
+  // A call as written has no type yet. The derivative or the antiderivative of
+  // a function of one variable is one.
+  return (
+    (f.operator === 'Derivative' ||
+      ((f.operator === 'D' || f.operator === 'Integrate') && f.nops === 1)) &&
+    isUnivariateFunction(f.op1)
+  );
 }
