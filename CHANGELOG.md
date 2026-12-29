@@ -304,6 +304,13 @@
   `let c = 5` and `function g(x, y) { jacobianMatrix(c*x*y, [x, y]) }`, `g(7, 8)`
   was `[8c,7c]` and is now `[40,35]`.
 
+- **`solve` of an equation that is true for every `x` gives `null`.** With
+  `a := 0` assigned, `a(x - 1)^2 = 0` gave `[1]` and `a(x - 1) = 0` gave `[]`;
+  both now give `null`, since every `x` is a solution. An equation that is false
+  for every `x` still gives `[]`. A leading coefficient whose value is 0 no
+  longer gives a wrong result: with `a := 0`, `ax^2 + x - 2 = 0` gave `[]` and
+  now gives `[2]`.
+
 - **`Solve` of a polynomial with repeated factors gives every root.** `7(x-1)^3(x-2)^3(x-3)^3(x-4)^3(x-5)^3(x-6)^3 = 0` gave `null`, and `(x-1)^40(x-2)^40 = 0` gave `null`. The roots are now those of the square-free part of the polynomial, each once.
 - **The derivative of `f(x)` has every term when a function literal in the body of
   `f` reads the parameter `x`.** With

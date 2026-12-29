@@ -5609,7 +5609,9 @@ function isZeroForEveryValue(expr: Expression, x: string): boolean {
   try {
     ce.declare(name, 'unknown');
     const value = expr.subs({ [x]: ce.symbol(name) }).evaluate();
-    return value.is(0) === true;
+    // `.is(0)` reads a small exact value as 0 within the tolerance (`π/10^{40}`,
+    // `10^{-12}`), so the test is exact.
+    return value.isSame(0) === true;
   } finally {
     ce.popScope();
   }
