@@ -30,7 +30,7 @@ import { isFunctionForm } from './function-form.js';
 import { lazyViewActivationOf } from './lazy-view-activation.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { variableNames } from './operand-evaluation.js';
-import { isSolverHead } from './quotation.js';
+import { formulaSpecs, isSolverHead } from './quotation.js';
 import { isBorrowedBindingScope, withCallableBinding } from './binders.js';
 import {
   CLAUSES,
@@ -433,6 +433,21 @@ function withNames(
   return views.size === 0 ? renamed : renamed.subs(Object.fromEntries(views));
 }
 
+/** The operands of `Integrate(f, x, a, b)` as those of `Integrate(f, (x, a, b))`. */
+function withLimits(ops: Operands): Operands {
+  const specs = [...formulaSpecs('Integrate', ops)];
+  if (specs.length === ops.length - 1) return ops;
+  return [
+    ops[0],
+    ...specs.map((i, k) => {
+      const run = ops.slice(i, specs[k + 1]);
+      return run.length === 1
+        ? run[0]
+        : ops[0].engine._fn('Limits', run, { canonical: false });
+    }),
+  ];
+}
+
 function* namedVariableSteps(
   head: string,
   ops: Operands,
@@ -445,7 +460,10 @@ function* namedVariableSteps(
     const build = () => ce.function(head, args);
     return expression ? withCallableBinding(expression, build) : build();
   };
-  const resolved = yield* withComputedNames(head, ops);
+  const resolved = yield* withComputedNames(
+    head,
+    head === 'Integrate' ? withLimits(ops) : ops
+  );
   if (!Array.isArray(resolved)) return resolved as Expression;
   if (
     resolved.some((x, i) => x !== ops[i]) ||

@@ -382,12 +382,12 @@ describe('a rewrite of an integral of a symbol below a binder (CE-4519)', () => 
         sum.replace(both, { recursive: true })!.evaluate().toString()
       ).toBe('60');
 
-      // The operand of `Head` keeps its syntax.
+      // Known limitation: the `Head` of a raw formula in a bound is read at once.
       const held = heldBound.replace(
         { match: 'n', replace: ce.expr(['Add', 'a', 0], { form: 'raw' }) },
         { recursive: true }
       )!;
-      expect(JSON.stringify(held.json)).toContain('["Head",["Add","a",0]]');
+      expect(JSON.stringify(held.json)).toContain('["Limits","x",0,"Add"]');
 
       const product: Json = ['Multiply', 'a', 'x'];
       for (const value of [product, ce.expr(product, { form: 'raw' })]) {

@@ -1828,16 +1828,15 @@ export function rebindToBindings(
         replacements.has(name) &&
         !shadowed?.has(name) &&
         options?.accept?.(name) !== false;
-      // The value of `D(p, x)` at `x` is still read where `x` is written.
-      const variables = pointVariableNames(node);
-      const isOnLinks = chainContains(scope.parent, around);
       const free = node.freeVariables;
-      if (variables) {
-        if (!isOnLinks || ![...variables].some(isReplaced)) return undefined;
-      } else if (
-        !free.some(isReplaced) ||
-        // Another name that means something else there keeps the node where it is.
-        (!isOnLinks &&
+      if (![...(pointVariableNames(node) ?? free)].some(isReplaced))
+        return undefined;
+      // The body of another function: another name that means something else there
+      // keeps the node where it is.
+      if (
+        !chainContains(scope.parent, around) &&
+        (node === expr ||
+          chainContains(around, scope) ||
           !free.every(
             (x) => isReplaced(x) || bindingOf(x, around) === bindingOf(x, scope)
           ))
