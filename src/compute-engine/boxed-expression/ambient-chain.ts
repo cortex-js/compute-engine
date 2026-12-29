@@ -307,6 +307,16 @@ export function closedValue(x: Expression): Expression | undefined {
     : undefined;
 }
 
+/** Whether the values of the names of `scope` are in an activation of it: the scope is
+ * in a function or a block that was evaluated, and is not an activation. The scope of a
+ * program or of a document holds its own values. */
+function isTemplate(scope: Scope): boolean {
+  if (activationValues.has(scope)) return false;
+  for (let s: Scope | null | undefined = scope; s; s = s.parent)
+    if (activationValues.has(s) || activatedTemplates.has(s)) return true;
+  return false;
+}
+
 /** The scope around a node that was written in the scope `written` and is evaluated
  * on the links from `from`: the activation of `written`, or `from` when it has none on
  * these links. A value that a call receives or that a variable holds was written
@@ -321,7 +331,7 @@ export function scopeAroundWritten(
     bindings: new Map(),
   });
   return scope === written &&
-    !activationValues.has(written) &&
+    isTemplate(written) &&
     !chainContains(from, written)
     ? from
     : (scope ?? from);
