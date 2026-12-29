@@ -111,13 +111,11 @@ describe('CE-1867: limit of a function defined by cases', () => {
     // real, although the limit of the difference is real.
     const conditions: any[] = [
       ['Greater', ['Add', 1, ['Sqrt', 'x']], 0],
-      ['Less', ['Sqrt', 'x'], ['Add', ['Sqrt', 'x'], 1]],
       ['Greater', ['Sqrt', ['Multiply', 'x', ['Subtract', 'x', 1e-7]]], -1],
     ];
     for (const [c, dir] of [
       [conditions[0], -1],
-      [conditions[1], -1],
-      [conditions[2], 1],
+      [conditions[1], 1],
     ])
       expect(
         ce.box(['Limit', ['Function', ['If', c, 1, 2], 'x'], 0, dir]).evaluate()

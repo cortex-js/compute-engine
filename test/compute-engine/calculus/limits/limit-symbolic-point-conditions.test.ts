@@ -31,7 +31,8 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
   test('x \\to a+1^+ is x \\to (a+1)^+', () => {
     expect(ce.parse('\\lim_{x\\to a+1^+} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       ['Add', 'a', 1],
       1,
     ]);
@@ -40,7 +41,8 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
   test('x \\to a-1^- is from below', () => {
     expect(ce.parse('\\lim_{x\\to a-1^-} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       ['Subtract', 'a', 1],
       -1,
     ]);
@@ -49,7 +51,8 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
   test('x \\to -1^+ is -1 from above', () => {
     expect(ce.parse('\\lim_{x\\to -1^+} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       ['Negate', 1],
       1,
     ]);
@@ -59,7 +62,8 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
   test('x \\to 2\\pi^- is 2\\pi from below', () => {
     expect(ce.parse('\\lim_{x\\to 2\\pi^-} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       ['InvisibleOperator', 2, 'Pi'],
       -1,
     ]);
@@ -70,16 +74,18 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
     expect(limit('\\lim_{x\\to 1+1^-} \\frac{|x-2|}{x-2}').json).toBe(-1);
   });
 
-  test('the forms that worked before are unchanged', () => {
+  test('a marker on a number or on a group', () => {
     expect(ce.parse('\\lim_{x\\to 0^+} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       0,
       1,
     ]);
     expect(ce.parse('\\lim_{x\\to (a+1)^+} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       ['Delimiter', ['Add', 'a', 1]],
       1,
     ]);
@@ -88,7 +94,8 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
   test('a marker on a term that is not the last one is not a direction', () => {
     expect(ce.parse('\\lim_{x\\to a^+ + 1} x', { form: 'raw' }).json).toEqual([
       'Limit',
-      ['Function', 'x', 'x'],
+      'x',
+      'x',
       ['Add', ['PseudoInverse', 'a'], 1],
     ]);
   });
@@ -103,7 +110,9 @@ describe('A DIRECTION MARKER ON THE LAST TERM OF THE LIMIT POINT', () => {
 
   test('the serialized one-sided limit parses back', () => {
     const e = ce.box(['Limit', ['Function', 'x', 'x'], ['Add', 'a', 1], 1]);
-    expect(ce.parse(e.latex).json).toEqual(e.json);
+    // `\lim` names its variable.
+    expect(ce.parse(e.latex).json).toEqual(['Limit', 'x', 'x', ['Add', 'a', 1], 1]);
+    expect(ce.parse(e.latex).evaluate().isSame(e.evaluate())).toBe(true);
   });
 });
 

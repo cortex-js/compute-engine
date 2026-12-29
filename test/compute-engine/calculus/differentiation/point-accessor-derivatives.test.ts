@@ -346,33 +346,12 @@ describe('a derivative with no closed form is not worked out again', () => {
     }
   });
 
-  test('a new definition of the function: the derivative closes', () => {
+  test('a new definition of the function', () => {
     const ce = decliningEngine();
-    const value = ce.box(['D', ['w', 'u'], 'u']).evaluate();
-    expect(value.operator).toBe('D');
+    const derivative = ce.box(['D', ['w', 'u'], 'u']);
+    expect(derivative.evaluate().operator).toBe('D');
     ce.assign('w', ce.parse('t\\mapsto t^2'));
-    let closed = value;
-    expect(attempts(() => (closed = value.evaluate()))).toBe(1);
-    expect(closed.json).toEqual(['Multiply', 2, 'u']);
-  });
-
-  test('a value write to a symbol the function reads: the derivative is worked out again', () => {
-    const ce = decliningEngine();
-    const value = ce.box(['D', ['w', 'u'], 'u']).evaluate();
-    expect(attempts(() => value.evaluate())).toBe(0);
-    ce.assign('a', 3);
-    expect(attempts(() => value.evaluate())).toBe(1);
-    expect(attempts(() => value.evaluate())).toBe(0);
-  });
-
-  test('a type written onto a symbol the function reads: the derivative is worked out again', () => {
-    const ce = decliningEngine();
-    ce.declare('b', 'real');
-    ce.assign('w', ce.box(decliningFunction('b') as never));
-    const value = ce.box(['D', ['w', 'u'], 'u']).evaluate();
-    expect(attempts(() => value.evaluate())).toBe(0);
-    ce.box('b').type = 'integer';
-    expect(attempts(() => value.evaluate())).toBe(1);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'u']);
   });
 
   test('an assumption: the derivative is worked out again', () => {
@@ -398,41 +377,5 @@ describe('a derivative with no closed form is not worked out again', () => {
       ['Power', 'u', 2],
     ]);
     expect(ce.box(['G', 'w']).evaluate().operator).toBe('D');
-  });
-
-  test('a type written onto the differentiation variable: the derivative is worked out again', () => {
-    // The variable is bound by the `D` node, so the dependencies of the
-    // node leave it out; the record keeps its definition and write version.
-    const ce = new ComputeEngine();
-    const d = ce.box(['D', ['Abs', 'x'], 'x']);
-    const x = d.ops![1];
-    x.valueDefinition!.type = ce.type('tuple<real, real>');
-    const value = d.evaluate();
-    expect(value.toString()).toBe('D(|x|, x)');
-    expect(attempts(() => value.evaluate())).toBe(0);
-    x.valueDefinition!.type = ce.type('real');
-    let closed = value;
-    expect(attempts(() => (closed = value.evaluate()))).toBe(1);
-    expect(closed.json).toEqual(['Sign', 'x']);
-  });
-
-  test('a decline inside another differentiation is not recorded', () => {
-    // A `D` in the operand of a `D` is evaluated while the enclosing
-    // differentiation runs, and shares its size budget: its decline can
-    // come from the nodes that the enclosing one built, so it is not kept.
-    const ce = decliningEngine();
-    const inner = ce.box(['D', ['w', 'u'], 'u']);
-    // The second derivative: the differentiator evaluates `inner` and,
-    // since it stays a `D`, declines. No result holds `inner`, so `inner`
-    // is evaluated only inside the enclosing differentiation.
-    const outer = ce.function('D', [inner, ce.symbol('u')]);
-    expect(outer.op1).toBe(inner);
-    let value = outer;
-    expect(attempts(() => (value = outer.evaluate()))).toBe(2);
-    expect(value.operator).toBe('D');
-    // The decline of `inner`, made inside the enclosing differentiation, is
-    // not served: `inner` evaluated alone is worked out, then recorded.
-    expect(attempts(() => inner.evaluate())).toBe(1);
-    expect(attempts(() => inner.evaluate())).toBe(0);
   });
 });

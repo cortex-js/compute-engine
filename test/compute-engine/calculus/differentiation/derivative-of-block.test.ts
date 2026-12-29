@@ -1,8 +1,7 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 
-// The derivative of a block of several statements is the derivative of its
-// value: the last statement, with each local variable replaced by the value
-// the statements before it assign. It stayed unevaluated before.
+// A block is evaluated as any formula: its statements run once, and the derivative
+// is that of its value (`docs/SCOPING-MODEL.md`, "Operators that expect a function").
 
 function d(ce: ComputeEngine, json: unknown): string {
   return ce
@@ -89,23 +88,38 @@ describe('the derivative of a block with local variables', () => {
     expect(result.at(1)?.toString()).toBe('2sin(2)');
   });
 
-  // The evaluation of the block refuses the first two declarations and the
-  // assignment to a constant.
   test.each([
-    [[['Declare', 'k', "'integer'", { dict: { value: 0.5 } }]]],
-    [[['Declare', 'k', initial(['AssertPresent', 'Missing'])]]],
-    [
-      [
-        ['Declare', 'k', { dict: { value: 2, constant: 'True' } }],
-        ['Assign', 'k', 3],
-      ],
-    ],
-    [[['Declare', 'k', initial(['Random'])]]],
-    [[['Declare', 'k', "'real'", 2, { dict: { value: 3 } }]]],
-  ])('stays unevaluated for the declaration %j', (statements) => {
+    [['Declare', 'k', "'integer'", { dict: { value: 0.5 } }]],
+    [['Declare', 'k', initial(['AssertPresent', 'Missing'])]],
+  ])('the error of the declaration %j', (statement) => {
     const ce = new ComputeEngine();
-    const block = ['Block', ...statements, ['If', ['Less', 'x', 0], 'k', 'x']];
-    expect(ce.box(['D', block, 'x'] as any).evaluate().operator).toBe('D');
+    const block = ['Block', statement, ['If', ['Less', 'x', 0], 'k', 'x']];
+    const error = ce.box(block as any).evaluate();
+    expect(error.operator).toBe('Error');
+    expect(d(ce, ['D', block, 'x'])).toBe(error.toString());
+  });
+
+  test('an assignment to a constant fails as it does in the block alone', () => {
+    const ce = new ComputeEngine();
+    const block = [
+      'Block',
+      ['Declare', 'k', { dict: { value: 2, constant: 'True' } }],
+      ['Assign', 'k', 3],
+      ['Multiply', 'k', 'x'],
+    ];
+    const message = 'Cannot assign a value to the constant `k`';
+    expect(() => d(ce, block)).toThrow(message);
+    expect(() => d(ce, ['D', block, 'x'])).toThrow(message);
+  });
+
+  test('a random local in an arm that is not decided', () => {
+    const ce = new ComputeEngine();
+    const block = [
+      'Block',
+      ['Declare', 'k', initial(['Random'])],
+      ['If', ['Less', 'x', 0], 'k', 'x'],
+    ];
+    expect(d(ce, ['D', block, 'x'])).toBe('If(x < 0, 0, 1)');
   });
 
   test('locals that depend on the variable and on each other', () => {
@@ -210,13 +224,13 @@ describe('the derivative of a block with local variables', () => {
     expect(result.add(ce.box('y')).simplify().toString()).toBe('3y');
   });
 
-  test('stays unevaluated for an assignment to an outer symbol', () => {
+  test('an assignment to an outer symbol runs', () => {
     const ce = new ComputeEngine();
     ce.assign('q', 5);
     const block = ['Block', ['Assign', 'q', 2], ['Multiply', 'q', 'x']];
     const result = ce.box(['D', block, 'x'] as any).evaluate();
-    expect(result.operator).toBe('D');
-    expect(ce.box('q').evaluate().toString()).toBe('5');
+    expect(result.toString()).toBe('2');
+    expect(ce.box('q').evaluate().toString()).toBe('2');
   });
 
   test.each([
@@ -227,6 +241,7 @@ describe('the derivative of a block with local variables', () => {
         ['Declare', 'k', "'unknown'", 2],
         ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 3]],
       ],
+      '6',
     ],
     [
       'a local function called by name',
@@ -235,6 +250,7 @@ describe('the derivative of a block with local variables', () => {
         ['Declare', 'f', "'unknown'", ['Function', ['Power', 't', 2], 't']],
         ['f', 'x'],
       ],
+      '2x',
     ],
     [
       'a declaration with a type',
@@ -243,20 +259,22 @@ describe('the derivative of a block with local variables', () => {
         ['Declare', 'a', "'integer'", ['Sin', 'x']],
         ['Multiply', 'a', 'x'],
       ],
+      'x * cos(x) + sin(x)',
     ],
-    [
-      'a value that is not pure',
-      [
-        'Block',
-        ['Declare', 'a', "'unknown'", ['Random']],
-        ['Multiply', 'a', 'a', 'x'],
-      ],
-    ],
-  ])('stays unevaluated for %s', (_, block) => {
+  ])('the value of a block with %s', (_, block, expected) => {
     const ce = new ComputeEngine();
-    const result = ce.box(['D', block, 'x'] as any).evaluate();
-    expect(result.operator).toBe('D');
-    // The outer symbol is not assigned by the attempt.
-    expect(ce.box('q').evaluate().toString()).toBe('q');
+    expect(d(ce, ['D', block, 'x'])).toBe(expected);
+  });
+
+  test('a local drawn at random has one value', () => {
+    const ce = new ComputeEngine();
+    // The derivative of `a*a*x` is the square of one draw.
+    const block = [
+      'Block',
+      ['Declare', 'a', "'unknown'", ['Random']],
+      ['List', ['Multiply', 'a', 'x'], ['Multiply', 'a', 'a', 'x']],
+    ];
+    const [a, square] = ce.box(['D', block, 'x'] as any).evaluate().ops!;
+    expect(square.N().re).toBeCloseTo(a.N().re ** 2, 12);
   });
 });
