@@ -20,7 +20,11 @@ const valueAt = (e: any, at: Record<string, number>) =>
 
 describe('SUBS OF THE VARIABLE OF AN INDEFINITE LIMIT THAT NAMES NO VARIABLE', () => {
   test('canonical: the antiderivative at the point', () => {
-    const e = ce.box(['Integrate', ['Multiply', 'y', 'z'], NONE]);
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['Multiply', 'y', 'z'], 'y'],
+      NONE,
+    ]);
     expect(e.json).toEqual([
       'Integrate',
       ['Function', ['Block', ['Multiply', 'y', 'z']], 'y'],
@@ -41,7 +45,11 @@ describe('SUBS OF THE VARIABLE OF AN INDEFINITE LIMIT THAT NAMES NO VARIABLE', (
   });
 
   test('the value of the integral is unchanged', () => {
-    const e = ce.box(['Integrate', ['Multiply', 'y', 'z'], NONE]);
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['Multiply', 'y', 'z'], 'y'],
+      NONE,
+    ]);
     expect(valueAt(e, { y: 2, z: 3 })).toBeCloseTo(6, 9);
   });
 

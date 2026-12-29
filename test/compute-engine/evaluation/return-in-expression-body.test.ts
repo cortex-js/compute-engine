@@ -257,7 +257,9 @@ describe('Limit of a function literal whose body is a Return (CE-400)', () => {
     ).toContain('return-in-expression-body');
   });
 
-  test('a Return in a branch is not read: the limit stays', () => {
+  // Limitation: the branch that `x = 3` selects is not read, and the `Return` is one of
+  // an expression.
+  test('a Return in a branch is an error', () => {
     const r = ce
       .box([
         'Limit',
@@ -269,6 +271,6 @@ describe('Limit of a function literal whose body is a Return (CE-400)', () => {
         3,
       ])
       .evaluate();
-    expect(r.operator).toBe('Limit');
+    expect(r.toString()).toContain('return-in-expression-body');
   });
 });

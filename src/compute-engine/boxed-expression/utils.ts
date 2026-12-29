@@ -1,3 +1,4 @@
+import { isForcedOperand } from './operand-evaluation.js';
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import {
@@ -3662,7 +3663,7 @@ function reduceProducerHeads(
   // The value of a producer can hold a symbol that it read from a value
   // (`Expand(p)` with `p := x²`): under a binder of `x`, the producer stays
   // as it is (`capturedUnder()`).
-  if (TRANSFORMER_OPERAND_HEADS.has(expr.operator)) {
+  if (TRANSFORMER_OPERAND_HEADS.has(expr.operator) || isForcedOperand(expr)) {
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }

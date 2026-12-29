@@ -3,10 +3,9 @@ import type { Expression } from '../../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 // The value of a block is its last statement, with the values that the
-// statements before it assign. `Integrate` reduces a block that only assigns
-// local variables to that value. It leaves every other block to the quadrature
-// of `N()`, which runs the block at each sample, and `evaluate()` keeps such an
-// integral unevaluated.
+// statements before it assign. `Integrate` integrates that value. When a
+// statement branches on the variable, the block has no value yet: `evaluate()`
+// keeps the integral, and `N()` runs the block at each sample.
 
 type Json = MathJsonExpression;
 
@@ -213,7 +212,7 @@ describe('Integrate of a block of local assignments', () => {
   });
 });
 
-describe('Integrate of any other block stays unevaluated under evaluate()', () => {
+describe('Integrate of a block that branches on the variable stays unevaluated', () => {
   const expectDeclined = (e: Expression, approximate: number) => {
     expect(e.evaluate().operator).toBe('Integrate');
     expect(numeric(e.N())).toBeCloseTo(approximate);
@@ -246,142 +245,133 @@ describe('Integrate of any other block stays unevaluated under evaluate()', () =
     expect(e.evaluate().operator).toBe('Integrate');
     expect(e.N().operator).toBe('Integrate');
   });
+});
 
-  test('an assignment to a variable outside the block', () => {
-    const ce = new ComputeEngine();
-    ce.assign('c', 5);
-    expect(integral(ce, ['Assign', 'c', 2], CX).evaluate().operator).toBe(
-      'Integrate'
-    );
-    // `evaluate()` runs no statement of the block.
-    expect(ce.box('c').evaluate().toString()).toBe('5');
-  });
+// `docs/SCOPING-MODEL.md`, "Operators that expect a function": the formula is
+// evaluated once, with no value for `x`, as it is outside the operator.
+describe('Integrate of a block that has a value or an error', () => {
+  const errorCode = (e: Expression): unknown => {
+    const v = e.evaluate();
+    return v.operator === 'Error' ? (v.ops![0].json as unknown[])[1] : v.json;
+  };
+  const failing: Json = ['AssertPresent', 'Missing'];
 
-  test('a value that is not pure is not substituted in each use', () => {
-    const e = integral(
-      new ComputeEngine(),
-      ['Declare', 'c', { str: 'unknown' }, ['Random']],
-      ['Add', CX, 'c']
-    );
-    expect(e.evaluate().operator).toBe('Integrate');
-  });
-
-  test('a value that does not have the written type', () => {
-    const e = integral(
-      new ComputeEngine(),
-      ['Declare', 'c', { str: 'integer' }, ['Rational', 1, 2]],
-      CX
-    );
-    expect(e.evaluate().operator).toBe('Integrate');
-  });
-
-  test('an assignment to a local declared with a written type', () => {
-    const e = integral(
-      new ComputeEngine(),
-      ['Declare', 'c', { str: 'real' }, 2],
-      ['Assign', 'c', 3],
-      CX
-    );
-    expect(e.evaluate().operator).toBe('Integrate');
-  });
-
-  test.each(['real<', 'nosuchtype', 'integer | missing'])(
-    'a written type that the declaration refuses: %s',
-    (type) => {
-      const ce = new ComputeEngine();
-      const statements: Json[] = [['Declare', 'c', { str: type }, 2], CX];
-      expect(integral(ce, ...statements).evaluate().operator).toBe('Integrate');
-      const derivative = ce.box(['D', block(...statements), 'x'] as Json);
-      expect(derivative.evaluate().operator).toBe('D');
-    }
-  );
-
-  test('a value that fails and that no statement reads', () => {
-    const ce = new ComputeEngine();
-    const failing: Json = ['AssertPresent', 'Missing'];
-    expect(
-      integral(
-        ce,
-        ['Declare', 'c', { str: 'unknown' }, failing],
-        'x'
-      ).evaluate().operator
-    ).toBe('Integrate');
-    const refused = integral(
-      ce,
-      ['Declare', 'c', { str: 'unknown' }, failing],
-      ['Assign', 'c', 2],
-      CX
-    ).evaluate();
-    // A later use does not make the unknown initialization contract callable.
-    expect(refused.operator).toBe('Integrate');
-    const unread = ce.box([
-      'D',
-      block(['Declare', 'c', { str: 'unknown' }, failing], 'x'),
-      'x',
-    ] as Json);
-    expect(unread.evaluate().operator).toBe('D');
-  });
-
-  test('a value that fails and that only a branch reads', () => {
-    const ce = new ComputeEngine();
-    const statements: Json[] = [
-      ['Declare', 'c', { str: 'unknown' }, ['AssertPresent', 'Missing']],
-      ['If', 'False', 'c', 'x'],
-    ];
-    expect(integral(ce, ...statements).evaluate().operator).toBe('Integrate');
-    const derivative = ce.box(['D', block(...statements), 'x'] as Json);
-    expect(derivative.evaluate().operator).toBe('D');
-  });
-
-  test('a literal that no statement reads is dropped', () => {
-    const ce = new ComputeEngine();
-    expect(
-      integral(ce, ['Declare', 'c', { str: 'unknown' }, 2], 'x')
-        .evaluate()
-        .toString()
-    ).toBe('1/2');
-  });
-
-  test('an assignment to the integration variable', () => {
-    expectDeclined(integral(new ComputeEngine(), ['Assign', 'x', 2], 'x'), 2);
-  });
-
-  test('a local function', () => {
-    expectDeclined(
-      integral(
-        new ComputeEngine(),
+  test.each<[string, Json[], string]>([
+    // ∫ 3x
+    [
+      'an assignment to a local declared with a written type',
+      [['Declare', 'c', { str: 'real' }, 2], ['Assign', 'c', 3], CX],
+      '3/2',
+    ],
+    // ∫ 2x
+    [
+      'a deferred initialization',
+      [['Declare', 'c', { str: 'real' }], ['Assign', 'c', 2], CX],
+      '1',
+    ],
+    [
+      'a literal that no statement reads',
+      [['Declare', 'c', { str: 'unknown' }, 2], 'x'],
+      '1/2',
+    ],
+    // ∫ x + 1
+    [
+      'a local function',
+      [
         [
           'Declare',
           'c',
           { str: 'unknown' },
           ['Function', ['Add', 't', 1], 't'],
         ],
-        ['Apply', 'c', 'x']
-      ),
-      3 / 2
-    );
-  });
-
-  test('a binder with the name of a local', () => {
-    expectDeclined(
-      integral(
-        new ComputeEngine(),
+        ['Apply', 'c', 'x'],
+      ],
+      '3/2',
+    ],
+    // ∫ (1 + 2 + 3)x: the index hides the local.
+    [
+      'a binder with the name of a local',
+      [
         ['Declare', 'k', { str: 'unknown' }, 2],
-        ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 3]]
-      ),
-      3
-    );
+        ['Sum', ['Multiply', 'k', 'x'], ['Limits', 'k', 1, 3]],
+      ],
+      '3',
+    ],
+    // ∫ 2
+    ['an assignment to the variable', [['Assign', 'x', 2], 'x'], '2'],
+    // An error spreads when an operation needs the value.
+    [
+      'a value that fails and that no statement reads',
+      [['Declare', 'c', { str: 'unknown' }, failing], 'x'],
+      '1/2',
+    ],
+    [
+      'a value that fails and that only the other branch reads',
+      [
+        ['Declare', 'c', { str: 'unknown' }, failing],
+        ['If', 'False', 'c', 'x'],
+      ],
+      '1/2',
+    ],
+  ])('%s', (_, statements, expected) => {
+    const e = integral(new ComputeEngine(), ...statements);
+    expect(e.evaluate().toString()).toBe(expected);
+    const [n, d = 1] = expected.split('/').map(Number);
+    expect(numeric(e.N())).toBeCloseTo(n / d);
   });
 
-  test('a deferred initialization uses numerical quadrature', () => {
-    const e = integral(
-      new ComputeEngine(),
-      ['Declare', 'c', { str: 'real' }],
-      ['Assign', 'c', 2],
-      CX
+  test('an assignment to a variable outside the block', () => {
+    const ce = new ComputeEngine();
+    ce.assign('c', 5);
+    expect(integral(ce, ['Assign', 'c', 2], CX).evaluate().toString()).toBe(
+      '1'
     );
-    expect(e.evaluate().operator).toBe('Integrate');
-    expect(numeric(e.N())).toBeCloseTo(1);
+    expect(ce.box('c').evaluate().toString()).toBe('2');
+  });
+
+  test('a value that is not pure is drawn once', () => {
+    let calls = 0;
+    const ce = new ComputeEngine();
+    ce.declare('Draw', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++calls),
+    });
+    // ∫ c·x + c = 3c/2, with c = 1.
+    const e = integral(
+      ce,
+      ['Declare', 'c', { str: 'unknown' }, ['Draw']],
+      ['Add', CX, 'c']
+    );
+    expect(e.evaluate().toString()).toBe('3/2');
+    expect(calls).toBe(1);
+  });
+
+  test.each<[string, Json[], string]>([
+    [
+      'a value that does not have the written type',
+      [['Declare', 'c', { str: 'integer' }, ['Rational', 1, 2]], CX],
+      "'incompatible-type'",
+    ],
+    ...['real<', 'nosuchtype', 'integer | missing'].map(
+      (type): [string, Json[], string] => [
+        `a written type that the declaration refuses: ${type}`,
+        [['Declare', 'c', { str: type }, 2], CX],
+        "'invalid-type-declaration'",
+      ]
+    ),
+    // A later assignment does not repair a declaration whose value failed.
+    [
+      'an assignment after a value that fails',
+      [['Declare', 'c', { str: 'unknown' }, failing], ['Assign', 'c', 2], CX],
+      "'read-before-initialization'",
+    ],
+  ])('an error: %s', (_, statements, code) => {
+    const ce = new ComputeEngine();
+    expect(errorCode(integral(ce, ...statements))).toBe(code);
+    expect(errorCode(ce.box(['D', block(...statements), 'x'] as Json))).toBe(
+      code
+    );
   });
 });
 
@@ -553,12 +543,12 @@ describe('derivative of a block with a written type', () => {
     expect(e.evaluate().toString()).toBe('2');
   });
 
-  test('a value without the written type stays unevaluated', () => {
+  test('a value without the written type is an error', () => {
     const e = new ComputeEngine().box([
       'D',
       block(['Declare', 'c', { str: 'integer' }, ['Rational', 1, 2]], CX),
       'x',
     ] as Json);
-    expect(e.evaluate().operator).toBe('D');
+    expect(e.evaluate().operator).toBe('Error');
   });
 });

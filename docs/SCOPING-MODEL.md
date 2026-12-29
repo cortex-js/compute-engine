@@ -622,8 +622,8 @@ either.
   `bound` or `clause`, a name at an operand that takes a name
   (`isNameOperand()`, `macro.ts`: the signature names the type `symbol` at
   that position, or its table lists the operand, as for the unknowns of
-  `Solve` and the variable of `Limit(f, To(x, a))`, and of `Limit(f, x, a)`
-  when `f` is not a `Function` literal and holds `x`), and a name that the call, or a binder, a `Block` or a lazy call
+  `Solve` and the variable of `Limit(f, To(x, a))`, and of `Limit(f, x, a)` and
+  `NLimit(f, x, a)` when `f` is not a `Function` literal and holds `x`), and a name that the call, or a binder, a `Block` or a lazy call
   inside it, binds or takes as a name. A name that stays a name is replaced
   by a fresh raw symbol of the name that `BoxedSymbol.canonical` does not
   expand (`_keptName`), so the handler can make the operand canonical, put

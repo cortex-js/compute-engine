@@ -826,7 +826,7 @@ describe('CE-4831: a numerical operator reads a formula that a constant holds', 
     for (const operand of ['c*x', 'x => c*x']) {
       const program = `const c = x + 1\nNIntegrate(${operand}, 1, 3)`;
       const { value } = executeEpsil(new ComputeEngine(), program);
-      expect(value!.re).toBeNaN();
+      expect(value!.operator).toBe('NIntegrate');
     }
   });
 

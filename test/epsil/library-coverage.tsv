@@ -106,18 +106,18 @@ calculus	InterpolatingFunction	name:interpolatingFunction	lazy	unlisted	untested
 calculus	JacobianMatrix	name:jacobianMatrix	lazy	unlisted	untested	(fs: any, variables: any?) -> value
 calculus	Limit	name:limit	lazy	unlisted	untested	(function, point: number, direction: number?) -> number
 calculus	Limits	engine-bound:limits	lazy	unlisted	untested	(index: symbol, lower: value, upper: value, step: value?) -> tuple
-calculus	ND	name:nd	lazy	service	untested	(function, at: number) -> list<number> | number | tuple
+calculus	ND	name:nd	roles	service	untested	(function, at: number) -> list<number> | number | tuple
 calculus	NDSolve	name:ndSolve	lazy	unlisted	untested	(equation: expression, dependent: symbol, limits: symbol | tuple, initial: number, steps: number?) -> list
 calculus	NDSolveFunction	name:ndSolveFunction	roles	unlisted	untested	(equation: expression, dependent: symbol, limits: symbol | tuple, initial: number) -> function
-calculus	NIntegrate	name:nIntegrate	lazy	service	untested	(function, lower: number, upper: number) -> number
-calculus	NLimit	name:nLimit	lazy	unlisted	untested	(function, point: number, direction: number?) -> number
+calculus	NIntegrate	name:nIntegrate	roles	service	untested	(function, lower: number, upper: number) -> number
+calculus	NLimit	name:nLimit	roles	unlisted	untested	(function, point: number, direction: number?) -> number
 calculus	Normal	name:normal	lazy	unlisted	untested	(value) -> value
 calculus	PolygonContour	name:polygonContour	eager	unlisted	untested	(vertices: list<complex>, orientation: integer?) -> expression
 calculus	RSolve	name:rSolve	lazy	unlisted	untested	(equation: expression, dependent: symbol, index: symbol) -> expression
 calculus	RealLineContour	name:realLineContour	eager	unlisted	untested	(principalValue: boolean?) -> expression
 calculus	RectangleContour	name:rectangleContour	eager	unlisted	untested	(lowerLeft: complex, upperRight: complex, orientation: integer?) -> expression
 calculus	Residue	name:residue	lazy	unlisted	untested	(expression, variable: symbol, point: value) -> number
-calculus	Series	name:series	roles	unlisted	untested	(expression, variable: symbol?, point: value?, order: number?) -> number
+calculus	Series	name:series	roles	unlisted	untested	(expression, variable: symbol?, point: value?, order: number?) -> function | number
 collections	Adjoin	name:adjoin	eager	unlisted	untested	(set<any>, any+) -> set
 collections	All	name:all	lazy	service	untested	(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T
 collections	Any	name:any	lazy	service	untested	(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T
@@ -290,6 +290,7 @@ core	ApplyWhole	name:applyWhole	eager	unlisted	untested	(name: any, arguments: a
 core	ArbitraryConstant	name:arbitraryConstant	eager	unlisted	untested	(integer) -> number
 core	ArbitraryInteger	name:arbitraryInteger	eager	unlisted	untested	(integer) -> integer
 core	Arc	name:arc	eager	unlisted	untested	(any+) -> number
+core	AsFunction	name:asFunction	lazy	unlisted	untested	(any, string, list<integer>, boolean) -> function
 core	AssertPresent	operator:?!	lazy	service	untested	(any) -> unknown
 core	Assign	operator::=	lazy	unlisted	untested	(expression | symbol, any) scope -> any
 core	Assume	name:assume	lazy	unlisted	untested	(any) scope -> string

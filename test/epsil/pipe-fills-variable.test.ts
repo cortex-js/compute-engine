@@ -45,6 +45,7 @@ describe('A PIPE STAGE WITH ONLY A VARIABLE', () => {
     ['x^3 |> D(x)', 'D', 'x'],
     ['x^3 * y |> D(x, y)', 'D', 'x, y'],
     ['x^3 |> D([x, 2])', 'D', '[x, 2]'],
+    ['x^3 |> integrate(x)', 'integrate', 'x'],
     ['x^2 - y^2 |> factor(x)', 'factor', 'x'],
     ['sin(x) |> series(x)', 'series', 'x'],
     ['sin(x) |> series(x) |> N', 'series', 'x'],
@@ -63,7 +64,8 @@ describe('A PIPE STAGE WITH ONLY A VARIABLE', () => {
     'x^2 == 4 |> solve',
     'x^2 == 4 |> solve(_, x)',
     'solve(x)',
-    'x^3 |> integrate(x)',
+    'x^3 |> integrate(_, x)',
+    'x^3 |> integrate((x, 0, 1))',
     'x^3 |> D(x^2)',
     'f(t) = t^2\n3 |> D(f)',
     '3 |> D(sin)',
@@ -80,7 +82,7 @@ describe('A PIPE STAGE WITH ONLY A VARIABLE', () => {
 // in the set. `Solve` and `NSolve` type and name theirs loosely.
 test('the set covers the operators of the library with an optional variable', () => {
   const ce = new ComputeEngine();
-  const expected = ['NSolve', 'Solve'];
+  const expected = ['Integrate', 'NSolve', 'Solve'];
   for (const { name } of OPERATORS.operators) {
     const def = ce.lookupDefinition(name);
     if (def === undefined || !('operator' in def)) continue;

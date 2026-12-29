@@ -1913,14 +1913,14 @@ function parseFraction(
     // as the element access (`At(n, 0)` from `∂n_{0}` when `n` is a list),
     // because a marker in the numerator gives the differentiand. In the
     // denominator, the term is a variable: the new name `n_0` (see
-    // `Parser.binderSymbol()`), in an order pair (`["Set", v, n]`, see
+    // `Parser.binderSymbol()`), in an order pair (`["List", v, n]`, see
     // `derivativeOrder()`) too.
     const variable = (v: MathJsonExpression): MathJsonExpression => {
-      if (operator(v) !== 'Set') return parser.binderSymbol(v) ?? v;
+      if (operator(v) !== 'List') return parser.binderSymbol(v) ?? v;
       const name = parser.binderSymbol(operand(v, 1)) ?? null;
       return name === null || name === symbol(operand(v, 1))
         ? v
-        : (['Set', name, ...operands(v).slice(1)] as MathJsonExpression);
+        : (['List', name, ...operands(v).slice(1)] as MathJsonExpression);
     };
     const vars: MathJsonExpression[] = [];
     for (let i = 0; i < denomTerms.length; i++) {
@@ -2121,7 +2121,7 @@ function parseFraction(
         n <= MAX_NESTED_DERIVATIVE_ORDER
       )
         for (let i = 1; i < n; i++) vars.push(vars[0]);
-      else vars[0] = ['Set', vars[0], numerOrder];
+      else vars[0] = ['List', vars[0], numerOrder];
     }
 
     if (vars.length > 0) {
@@ -4462,14 +4462,11 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // The body stops at the end of a `cases` or matrix cell, and before
       // the differential of an integral, as for a big operator
       // (`endsTabularCell`, `parseBigOperatorBody()`).
-      const expr = parseBigOperatorBody(
-        parser,
-        operatorStart,
-        (atDifferential) =>
-          parser.parseExpression({
-            minPrec: MULTIPLICATION_PRECEDENCE,
-            condition: (p) => endsTabularCell(p.peek) || atDifferential(p),
-          })
+      let expr = parseBigOperatorBody(parser, operatorStart, (atDifferential) =>
+        parser.parseExpression({
+          minPrec: MULTIPLICATION_PRECEDENCE,
+          condition: (p) => endsTabularCell(p.peek) || atDifferential(p),
+        })
       );
       if (!expr) return null;
       // A variable spelled as a subscript on an indexed collection (`n_{0}`
@@ -4497,6 +4494,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       // the marker of the last term onto the whole point. Only the limit point
       // is read this way: elsewhere, `1^+` keeps its meaning.
       const [point, direction] = liftDirectionMarker(operand(base, 2));
+      if (limitVar !== null && symbol(operand(base, 1)) === null)
+        expr = parser.rebindSubscripts(expr, new Set([limitVar])) ?? expr;
       // The notation names the variable, as `Limit(e, x, a)` does. The name of
       // a function is that function, whose limit is taken at `a`. A constant in
       // the second operand of `Limit` is a point.
@@ -4513,7 +4512,6 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       if (
         point !== null &&
         limitVar !== null &&
-        symbol(operand(base, 1)) !== null &&
         !['Pi', 'ExponentialE', 'ImaginaryUnit'].includes(limitVar) &&
         operator(expr) !== 'Function' &&
         (!isLetter || name === limitVar) &&
@@ -4525,13 +4523,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
       const fn = (
         isNameOfFunction
           ? expr
-          : limitVar !== null && symbol(operand(base, 1)) === null
-            ? [
-                'Function',
-                parser.rebindSubscripts(expr, new Set([limitVar])) ?? expr,
-                limitVar,
-              ]
-            : ['Function', expr, operand(base, 1)]
+          : ['Function', expr, limitVar ?? operand(base, 1)]
       ) as MathJsonExpression;
       if (direction === undefined)
         return ['Limit', fn, point] as MathJsonExpression;

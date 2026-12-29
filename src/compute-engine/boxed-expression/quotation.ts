@@ -3548,7 +3548,19 @@ export function hasFormulaRequests(
   ops: readonly Expression[]
 ): boolean {
   if (!ops.length) return false;
-  if (readsFormulaName(head, ops)) return true;
+  // The slot of `map(limit(_, 2), [f])` waits for the function that takes its place.
+  const [f] = ops;
+  if (isSymbol(f) && f.symbol.startsWith('_') && readsFormulaName(head, ops))
+    return true;
+  return hasWrittenRequests(head, ops);
+}
+
+/** Whether the formula, a variable or an order writes a computation that runs before the
+ * operator: `evaluate(k)*x`, `D(e, [x, n])`. */
+export function hasWrittenRequests(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
   if (hasQuotationRequests(ops[0], true)) return true;
   // The operator does not run a request in an argument that a function holds.
   if (readsBoundName(namesBoundAroundRequests(head, ops))) return true;

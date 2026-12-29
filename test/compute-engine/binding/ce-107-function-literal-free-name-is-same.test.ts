@@ -11,6 +11,8 @@ import { ComputeEngine } from '../../../src/compute-engine';
  * declared.
  */
 const BOXED = ['D', ['Function', ['Block', 'f'], 'x'], 'x'];
+/** The canonical form of `BOXED`: the call names its variable. */
+const CANONICAL = ['D', 'f', 'x'];
 const LATEX = '\\frac{\\mathrm{d}\\left(f\\right)}{\\mathrm{d}x}';
 
 describe('the free name of a function literal', () => {
@@ -20,8 +22,8 @@ describe('the free name of a function literal', () => {
     const ce = new ComputeEngine();
     const boxed = ce.box(BOXED as any);
     const parsed = ce.parse(LATEX);
-    expect(boxed.json).toEqual(BOXED);
-    expect(parsed.json).toEqual(BOXED);
+    expect(boxed.json).toEqual(CANONICAL);
+    expect(parsed.json).toEqual(CANONICAL);
     expect(boxed.isSame(parsed)).toBe(true);
     expect(parsed.isSame(boxed)).toBe(true);
   });

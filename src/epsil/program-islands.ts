@@ -231,12 +231,16 @@ export function bindIslands(
       // Mathematical parameters bind only in the body. Endpoints are
       // evaluated outside, including an endpoint of the same spelling.
       if (
-        ['Sum', 'Product', 'Integrate', 'Function'].includes(head) &&
-        args.length
+        args.length &&
+        (['Sum', 'Product', 'Integrate', 'Function'].includes(head) ||
+          (head === 'Limit' && args.length > 2))
       ) {
         record.unsupported ??= head;
         const inner = new Map(bound);
-        for (const spec of args.slice(1)) {
+        // `Limit(e, x, a, direction)` writes its variable before the point.
+        const isLimit = head === 'Limit';
+        if (isLimit) args.slice(2).forEach((x) => walk(x, bound));
+        for (const spec of isLimit ? [args[1]] : args.slice(1)) {
           const parts = operands(spec);
           const param = symbol(parts[0] ?? spec);
           if (param) inner.set(param, undefined);

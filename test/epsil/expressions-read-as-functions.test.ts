@@ -43,6 +43,10 @@ describe('An expression with no named variable is a function', () => {
     ['nLimit((x^2 - 1)/(x - 1), 1)', '2'],
     ['x^2 |> D', '(x) => 2x'],
     ['x^2 |> limit(2)', '4'],
+    // The bounds are not the function, so the pipe gives it.
+    ['x^2 |> integrate((x, 0, 1))', '1/3'],
+    ['x^2 |> integrate(0, 1)', '1/3'],
+    ['5 |> integrate(x^2)', '125/3'],
   ]);
 });
 
@@ -433,6 +437,33 @@ describe('LaTeX', () => {
   });
 });
 
+// A write to a local of the formula stays in it, as in the function of a `map`.
+describe('The effects of a formula leave out its locals', () => {
+  it.each([
+    [
+      'function g(p) { limit(x => { let u = 1; u = u + 1; u*x }, 2) }',
+      'g(1)',
+      '4',
+    ],
+    [
+      'function g(p) { limit(do { let u = 1; u = u + 1; u*x }, x, 2) }',
+      'g(1)',
+      '4',
+    ],
+  ])('%s', (definition, call, value) => {
+    expect(valueOf(`${definition}\n${call}`)).toBe(value);
+  });
+
+  it('a write to a variable around the formula needs the scope effect', () => {
+    const ce = new ComputeEngine();
+    const { diagnostics } = executeEpsil(
+      ce,
+      'function g(p) { let c = 0; limit(x => { c = x; c*x }, 2) }'
+    );
+    expect(diagnostics.map((x) => x.code)).toEqual(['scope-not-declared']);
+  });
+});
+
 // The value of the body of `h(u)` at 1.5, compiled to JavaScript, or `undefined` when
 // the compilation declines.
 function compiledValue(setup: string, body: string): number | undefined {
@@ -457,7 +488,6 @@ describe('Compiled code gives the same value', () => {
     ['', 'nd(u*x^3, x, 2)', 18],
     ['let k = 2', 'D(k*u^2, u)', 6],
     ['', 'D(x^2)(u)', 3],
-    ['let k = 2', 'integrate(evaluate(k)*x, 0, u)', 2.25],
   ])('%s: %s', (setup, body, value) => {
     expect(compiledValue(setup, body)).toBeCloseTo(value, 8);
   });
@@ -466,6 +496,8 @@ describe('Compiled code gives the same value', () => {
     ['let G = x^2', 'nIntegrate(x => G, 0, u)'],
     ['let G = x^2', 'nd(x => G, u)'],
     ['let G = x^2', 'nIntegrate(G, 0, u)'],
+    // A computation in the formula runs in the program, and not at compile time.
+    ['let k = 2', 'integrate(evaluate(k)*x, 0, u)'],
   ])('or declines, %s: %s', (setup, body) => {
     expect(compiledValue(setup, body)).toBeUndefined();
   });

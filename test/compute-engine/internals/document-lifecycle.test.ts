@@ -3529,7 +3529,8 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
     });
 
     test('the body of the row itself calls the library operator', () => {
-      const expected = { errors: '[]', value: '["Multiply",2,"c"]' };
+      // The derivative `2c` at the value of the row `c`.
+      const expected = { errors: '[]', value: '10' };
       expect(
         inBothOrders(
           { D: [[], ['D', ['Power', 'c', 2], 'c']], c: [[], 5] },

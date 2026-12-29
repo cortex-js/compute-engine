@@ -45,7 +45,6 @@ import type {
   SymbolDefinitions,
 } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
-import type { MathJsonExpression } from '../../math-json/types.js';
 import {
   functionResult,
   isNominalType,
@@ -126,8 +125,6 @@ import {
   isOpaqueConstant,
   loneSymbolFormula,
   noteImplicitLiteral,
-  isWrittenOperand,
-  noteWrittenOperand,
   capturedNames,
   formulaNames,
   freeNamesIn,
@@ -2712,7 +2709,6 @@ function functionOperand(
   // of a later program, and a local of a call that has ended would have no value.
   if (isSymbol(fn)) return fn.canonical;
   if (isFunction(fn, 'Function')) recordScalarBinderParameters(fn, f);
-  if (isFunction(f, 'Function') && !f.isCanonical && fn) noteWrittenOperand(fn);
   return fn;
 }
 
@@ -2849,7 +2845,7 @@ function numericalEvaluation(
           engine._fn(operator, [f, ...rest])
         );
     }
-    if (isWrittenOperand(operand) && readsNameOfParameter(engine, operand))
+    if (readsNameOfParameter(engine, operand))
       return withNamedFunction(engine, operand, (f) =>
         evaluate([f, ...rest], options)
       );
@@ -6919,6 +6915,18 @@ function hasKnownEffect(f: Expression): boolean {
   );
 }
 
+/** The limit of the samples of the function `f`, from the two sides when no direction is
+ * given. `undefined` when they give no number. */
+function limitOfSamples(
+  f: Expression,
+  [point, direction]: ReadonlyArray<Expression>
+): Expression | undefined {
+  const callback = numericalCallback(f.engine, f, 'NLimit');
+  return (
+    callback && numericLimitValue(f.engine, callback, point, direction, true)
+  );
+}
+
 /** The handlers of `Limit` and `Series`. */
 function calculusHandlers(
   head: 'Limit' | 'Series',
@@ -6932,7 +6940,9 @@ function calculusHandlers(
       withFunctionForms(
         head,
         calculusEvaluation(...rest),
-        head === 'Limit' ? hasKnownEffect : undefined
+        head === 'Limit'
+          ? { isHeld: hasKnownEffect, limitOfSamples }
+          : undefined
       )
     )
   );
@@ -6959,14 +6969,14 @@ function calculusForms(
     policy?: Parameters<typeof calculusEvaluation>[2],
   ]
 ): ReturnType<typeof calculusEvaluation> {
-  const isHeld = head === 'Integrate' ? hasKnownEffect : undefined;
-  const prepared = withFunctionForms(head, { evaluate }, isHeld).evaluate;
+  const options = head === 'Integrate' ? { isHeld: hasKnownEffect } : undefined;
+  const prepared = withFunctionForms(head, { evaluate }, options).evaluate;
   return namedVariableForms(
     head,
     evaluate,
     withNameOfFunction(
       head,
-      withFunctionForms(head, calculusEvaluation(prepared, ...rest), isHeld)
+      withFunctionForms(head, calculusEvaluation(prepared, ...rest), options)
     )
   );
 }

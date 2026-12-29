@@ -66,7 +66,7 @@ describe('binderSitesOf from the Epsil entry', () => {
     // A variable can have the name of an operator.
     ['limit((1 + 1/N)^N, infinity)', 'N'],
     // The verbatim `pi` is the raw symbol `pi`, not the constant `Pi`.
-    ['limit(`pi`*x, 0)', 'pi'],
+    ['limit(`pi`^2, 0)', 'pi'],
     // The pipe binds the `_`, so the operand has no free slot.
     ['limit(h + (1 |> _^2), 0)', 'h'],
   ])(

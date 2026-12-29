@@ -1028,7 +1028,7 @@ const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
  * `Limit(G, x, 0)` with `G := sin(x)`), the canonical handler tells a
  * variable `x` from a point `x` (`Limit(Sin, x, 1)` is the limit of the sine
  * at the point `x`) with the type of the canonical formula. The node as
- * written reads that type from definitions (`limitFormulaIsNumeric()`).
+ * written reads that type from definitions (`limitTakesFormula()`).
  */
 function heldLimitVariable(expr: Expression): string | undefined {
   if (!isFunction(expr, 'Limit') || (expr.isCanonical && !pendingFormula(expr)))
@@ -1047,7 +1047,7 @@ function heldLimitVariable(expr: Expression): string | undefined {
   else if ((count === 3 || count === 4) && isSymbol(second)) variable = second;
   else return undefined;
   const name = variable.symbol;
-  if (!f.has(name) && limitFormulaIsNumeric(f) !== true) return undefined;
+  if (!f.has(name) && limitTakesFormula(f) !== true) return undefined;
   // The symbol of a structural node keeps the definition it was boxed with,
   // which the canonical handler reads; a raw symbol has none, and its name
   // is read in the current scope.
@@ -1062,18 +1062,16 @@ function heldLimitVariable(expr: Expression): string | undefined {
  * `undefined` when the definitions do not tell.
  *
  * The handler takes `x` as the variable when the canonical formula does not
- * name a function (`limitOperandNamesFunction()`) and its type is unknown or
- * shares the type `number` in one direction. Here the type is read without
+ * name a function (`limitOperandNamesFunction()`). Here the type is read without
  * a canonical form, which a walk cannot make (it declares the symbols of
  * the formula in the current scope), by `definedType()`. When that type is
  * not known, the symbol stays free, as before the canonical form reads it.
  */
-function limitFormulaIsNumeric(f: Expression): boolean | undefined {
+function limitTakesFormula(f: Expression): boolean | undefined {
   const type = definedType(f);
   if (type === undefined) return undefined;
   if (type === 'unknown') return true;
-  if (isSubtype(type, 'function')) return false;
-  return isSubtype(type, 'number') || isSubtype('number', type);
+  return !isSubtype(type, 'function');
 }
 
 /**
@@ -1528,8 +1526,8 @@ function implicitLimitVariable(
     if (inner === undefined) return undefined;
     f = inner;
   }
-  if (isFunction(f, 'Function') || (isSymbol(f) && expr.operator !== 'Limit'))
-    return undefined;
+  // A name alone is the name of a function.
+  if (isFunction(f, 'Function') || isSymbol(f)) return undefined;
   // An operand that denotes a function (`Derivative(Sin, n)`) is kept by the
   // canonical form as a function value, which binds no symbol of it
   // (`canonicalFunctionLiteral()`). It is recognized from its operator, as

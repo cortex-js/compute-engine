@@ -276,10 +276,10 @@ describe('the derivative of a lazy caller-library operator', () => {
     expect(ce.box(['Derivative', 'Which']).evaluate().operator).toBe(
       'Derivative'
     );
-    // `If(x)` is `If(x, Error("missing"))`, and the error is the value.
-    expect(ce.box(['D', ['If', 'x'], 'x']).evaluate().operator).toBe('Error');
+    // `If(x)` is `If(x, Error("missing"))`, and its condition is not decided.
+    expect(ce.box(['D', ['If', 'x'], 'x']).evaluate().operator).toBe('D');
     expect(ce.box(['Series', ['If', 'x'], 'x']).evaluate().operator).toBe(
-      'Error'
+      'Series'
     );
   });
 
