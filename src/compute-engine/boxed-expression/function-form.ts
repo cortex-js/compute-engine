@@ -124,6 +124,11 @@ export function parameterNames(f: Expression): string[] | undefined {
   return Array.from({ length: count }, (_, i) => `x_${i + 1}`);
 }
 
+/** The names of the variables of the function forms that are evaluated now. A value that
+ * the function of an operator inside them reads can hold one: `x` in
+ * `limit(h => b(2 + h), 0)` with `b(x) = limit(h => x*h, 1)`. */
+const runningNames = new Set<string>();
+
 /** A name for a variable that stands for the parameter `name` of `f`, and that
  * neither `f` nor `others` holds. The slot `_1` of `_^2` gives no name. */
 function variableFor(
@@ -134,6 +139,7 @@ function variableFor(
   return f.engine.temporaryName(
     name.startsWith('_') ? 'x' : name,
     f,
+    runningNames,
     ...others
   );
 }
@@ -301,7 +307,8 @@ function plan(
   ce: ComputeEngine,
   numericApproximation: boolean | undefined,
   withValues: WithValues,
-  limitOfSamples: FunctionFormOptions['limitOfSamples']
+  limitOfSamples: FunctionFormOptions['limitOfSamples'],
+  spellings: string[]
 ): Plan | Expression | undefined {
   const names = parameterNames(f);
   // A name that holds a formula. With two names after it, they are variables.
@@ -324,11 +331,11 @@ function plan(
   if (names === undefined || names.length === 0) return undefined;
   if (names.length > 1) return variableNotNamed(head, ce, names);
 
-  const spellings: string[] = [];
   const variables: Expression[] = [];
   for (const name of names) {
-    const spelling = variableFor(name, f, ...bounds, ...variables);
+    const spelling = variableFor(name, f, ...bounds);
     spellings.push(spelling);
+    runningNames.add(spelling);
     variables.push(ce.symbol(spelling));
   }
   // A value with an error gives that error, which has the name as it is written.
@@ -468,22 +475,28 @@ export function withFunctionForms<T extends Evaluation>(
       const [f, ...bounds] = ops.map((x) => x.evaluate());
       if (!f.isValid) return f;
       const { engine, numericApproximation } = options;
-      const p = isHeld?.(f)
-        ? undefined
-        : plan(
-            head,
-            f,
-            bounds,
-            engine,
-            numericApproximation,
-            withValues,
-            limitOfSamples
-          );
-      if (p !== undefined && !isPlan(p)) return p;
-      const value = p
-        ? p.result(p.call.evaluate({ numericApproximation }))
-        : sample(f, bounds, options);
-      return value ?? onValues(ops, [f, ...bounds]);
+      const spellings: string[] = [];
+      try {
+        const p = isHeld?.(f)
+          ? undefined
+          : plan(
+              head,
+              f,
+              bounds,
+              engine,
+              numericApproximation,
+              withValues,
+              limitOfSamples,
+              spellings
+            );
+        if (p !== undefined && !isPlan(p)) return p;
+        const value = p
+          ? p.result(p.call.evaluate({ numericApproximation }))
+          : sample(f, bounds, options);
+        return value ?? onValues(ops, [f, ...bounds]);
+      } finally {
+        spellings.forEach((name) => runningNames.delete(name));
+      }
     },
     ...(evaluateAsync && {
       evaluateAsync: async (ops: ReadonlyArray<Expression>, options: any) => {
@@ -506,25 +519,31 @@ export function withFunctionForms<T extends Evaluation>(
         for (const x of ops) values.push(await valueOf(x));
         const [f, ...bounds] = values;
         if (!f.isValid) return f;
-        const p = context(() =>
-          isHeld?.(f)
-            ? undefined
-            : plan(
-                head,
-                f,
-                bounds,
-                ce,
-                numericApproximation,
-                withValues,
-                limitOfSamples
-              )
-        );
-        if (p !== undefined && !isPlan(p)) return p;
-        const result = p && (await valueOf(p.call, numericApproximation));
-        const value = context(() =>
-          p ? p.result(result!) : sample(f, bounds, options)
-        );
-        return value ?? onValues(ops, values);
+        const spellings: string[] = [];
+        try {
+          const p = context(() =>
+            isHeld?.(f)
+              ? undefined
+              : plan(
+                  head,
+                  f,
+                  bounds,
+                  ce,
+                  numericApproximation,
+                  withValues,
+                  limitOfSamples,
+                  spellings
+                )
+          );
+          if (p !== undefined && !isPlan(p)) return p;
+          const result = p && (await valueOf(p.call, numericApproximation));
+          const value = context(() =>
+            p ? p.result(result!) : sample(f, bounds, options)
+          );
+          return value ?? onValues(ops, values);
+        } finally {
+          spellings.forEach((name) => runningNames.delete(name));
+        }
       },
     }),
   };

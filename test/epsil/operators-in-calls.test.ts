@@ -31,6 +31,20 @@ describe('A function that uses an operator is composed with itself', () => {
   ]);
 });
 
+// The parameter of a function is its own, also when an argument holds a parameter with the
+// same name.
+describe('Nested functions with parameters of the same name', () => {
+  check([
+    [
+      'b(x) = limit(h => ((x + h)^4 - x^4)/h, 0)\nc(x) = limit(h => (b(x + h) - b(x))/h, 0)\nc(2)',
+      '48',
+    ],
+    ['b(x) = integrate(h => x*h, 0, 1)\nintegrate(h => b(h), 0, 1)', '1/4'],
+    ['b(x) = D(h => x*h^2)\nD(h => b(h)(1))', '(h) => 2'],
+    ['b(x) = integrate(h => x*h^2, 0, 1)\nD(h => b(h^2))', '(h) => 2/3 * h'],
+  ]);
+});
+
 describe('A bound reads the call that evaluates the operator', () => {
   check([
     [

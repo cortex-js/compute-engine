@@ -38,8 +38,8 @@
   | `D(f(2), x)`, with `f(a) = a*x^2` and `x = 5` | `4x` | `0`: `f` runs as usual, and `f(2)` is 50 | `f(a, x) = a*x^2` and `D(f(2, x), x)` |
   | `D(t => t^2, x)` | `0` | error: a function and a variable | `D(t => t^2)` or `D(x^2, x)` |
   | `x^2 == 4 \|> solve(x)` | `[0]` | type error | `x^2 == 4 \|> solve(_, x)` or `\|> solve` |
-  | `x^3 \|> D(x)` | `1` | type error | `x^3 \|> D(_, x)` or `\|> D` |
-  | `x^3 \|> integrate(x)` | `1/4 * x^4` | type error | `x^3 \|> integrate(_, x)` |
+  | `x^3 \|> D(x)` | `1` | unevaluated: `D(x)` is the derivative of a function named `x` | `x^3 \|> D(_, x)` or `\|> D` |
+  | `x^3 \|> integrate(x)` | `1/4 * x^4` | unevaluated, for the same reason | `x^3 \|> integrate(_, x)` |
   | `jacobianMatrix(G)`, with a list in `G` | read the list | type error | `jacobianMatrix(G, [x, y])` |
 
   A pipe adds its value to a call only when a required argument is missing, and
