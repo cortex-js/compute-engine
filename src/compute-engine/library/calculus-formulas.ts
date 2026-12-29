@@ -203,17 +203,12 @@ export function holdsHiddenLibraryDerivative(expr: Expression): boolean {
   return expr.ops.some(holdsHiddenLibraryDerivative);
 }
 
-/**
- * Calculus binders that keep their variable names during capture avoidance.
- */
+/** The operators of calculus that name the variable of their formula. */
 const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
   'D',
   'Integrate',
   'Limit',
   'Series',
-  'ND',
-  'NIntegrate',
-  'NLimit',
 ]);
 
 /** True when `node` is a call of a calculus operator of the library

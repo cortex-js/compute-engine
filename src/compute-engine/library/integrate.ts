@@ -2098,6 +2098,8 @@ function distributedElements(
     };
   }
 
+  if (isFunction(x, 'If') && x.nops === 3)
+    x = ce.function('Which', [x.op1, x.op2, ce.True, x.op3]);
   if (isFunction(x, 'Which') && x.nops >= 2 && x.nops % 2 === 0) {
     for (let i = 0; i < x.nops; i += 2)
       if (mayBeCollection(x.ops[i])) return undefined;
