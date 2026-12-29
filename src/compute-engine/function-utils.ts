@@ -9741,15 +9741,18 @@ function parameterSubBinds(
 ): (node: Expression, names: readonly string[]) => readonly string[] {
   // A formula that is put in `Integrate(e, (x, 0, 1))` reads the variable `x`:
   // the operator and the literal of its formula hide no name of it. The walk
-  // meets the operator first.
+  // meets the operator first. An `x` that is written there is the variable, and not a
+  // parameter `x`.
   const named = new Set<Expression>();
+  const parameters = (names: readonly string[]) =>
+    names.filter((name) => subs.some((sub) => sub[1] === name));
   return (node, names) => {
     if (!foreign?.has(node) && node.isCanonical && namesItsVariable(node)) {
       if (isFunction(node) && isFunction(node.op1, 'Function'))
         named.add(node.op1);
-      return [];
+      return parameters(names);
     }
-    if (named.has(node)) return [];
+    if (named.has(node)) return parameters(names);
     // A node that another call captured binds every parameter for the
     // substitution (see `bindingKeyedSubs`).
     if (foreign?.has(node)) {
