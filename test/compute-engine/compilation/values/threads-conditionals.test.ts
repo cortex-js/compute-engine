@@ -493,43 +493,24 @@ describe('The stored value of Insert and ReplaceAt is not threaded', () => {
 });
 
 describe('A search for a restricted value', () => {
-  // The searched value is not threaded: with `t` free the application stays
-  // unevaluated, and once the condition is decided the search runs on the
-  // VALUE the operand then has, on every route (user decision 2026-09-26).
-  // Before, the held value was `If(c, Contains(…))`, which became `Missing`
-  // (or `NaN` for `IndexOf` and `Count`) when `c` failed, while a fresh
-  // evaluation gave `False` (or `0`).
-  //
-  // A restricted number whose condition fails is `NaN`, and the search is
-  // structural (rule C of
-  // `docs/plans/2026-09-26-absent-values-in-collection-operators.md`): that
-  // `NaN` is found where the list holds `NaN`, as `IndexOf([1, NaN], NaN)`
-  // is `2`. This is the numeric-domain conflation of `docs/ERROR-MODEL.md`
-  // §1, in which a number cannot tell "no datum" from "no answer".
+  // The value searched for is evaluated and compared as it is now
+  // (ARCHITECTURE.md, "A search does not wait for a variable to get a value"):
+  // an `If` whose condition is not decided is a different expression from every
+  // number. `Element` asks a mathematical question and waits.
   const L = ['List', 1, 2, 2];
   const LN = ['List', 1, 'NaN'];
   test.each([
-    [['Contains', L, W(2)], 'Contains([1,2,2], If(0 < t, 2))', 'True', 'False'],
-    [['IndexOf', L, W(2)], 'IndexOf([1,2,2], If(0 < t, 2))', '2', '0'],
-    [['Count', L, W(2)], 'Count([1,2,2], If(0 < t, 2))', '2', '0'],
-    [['Contains', LN, W(1)], 'Contains([1,NaN], If(0 < t, 1))', 'True', 'True'],
-    [
-      ['Contains', LN, W(2)],
-      'Contains([1,NaN], If(0 < t, 2))',
-      'False',
-      'True',
-    ],
-    [['IndexOf', LN, W(2)], 'IndexOf([1,NaN], If(0 < t, 2))', '0', '2'],
-    [['Count', LN, W(2)], 'Count([1,NaN], If(0 < t, 2))', '0', '1'],
+    [['Contains', L, W(2)], 'False', 'True', 'False'],
+    [['IndexOf', L, W(2)], '0', '2', '0'],
+    [['Count', L, W(2)], '0', '2', '0'],
+    [['Contains', LN, W(1)], 'False', 'True', 'True'],
+    [['Contains', LN, W(2)], 'False', 'False', 'True'],
+    [['IndexOf', LN, W(2)], '0', '0', '2'],
+    [['Count', LN, W(2)], '0', '0', '1'],
     // A `Which` with no selected branch is `Missing`, not `NaN`: the two
     // markers are different expressions, so it is not found where `NaN`
     // sits.
-    [
-      ['IndexOf', LN, ['Which', c, 1]],
-      'IndexOf([1,NaN], Which(0 < t, 1))',
-      '1',
-      '0',
-    ],
+    [['IndexOf', LN, ['Which', c, 1]], '0', '1', '0'],
     // `Element` and `NotElement` follow the same rule. Before, an undecided
     // restricted value was compared as a restriction node: `Element(2{c}, L)` was
     // `False` at once, and stayed `False` after `c` became true.
@@ -551,7 +532,7 @@ describe('A search for a restricted value', () => {
     expect(value(json)).toBe(free);
     expect(value(json, 2)).toBe(present);
     expect(value(json, -1)).toBe(absent);
-    // The value held with `t` free answers the same once `t` is assigned.
+    // `Element` waits for `t`; the answer of a search is final.
     for (const [t, expected] of [
       [2, present],
       [-1, absent],
@@ -559,7 +540,8 @@ describe('A search for a restricted value', () => {
       const ce = new ComputeEngine();
       const held = ce.box(json as never).evaluate();
       ce.assign('t', t);
-      expect(held.evaluate().toString()).toBe(expected);
+      const waits = /Element/.test(String(json[0]));
+      expect(held.evaluate().toString()).toBe(waits ? expected : free);
     }
   });
 
@@ -616,16 +598,6 @@ describe('A search for a restricted value', () => {
   ])('a searched value that is %s', (_, json, present, absent) => {
     expect(value(json, 2)).toBe(present);
     expect(value(json, -1)).toBe(absent);
-    for (const [t, expected] of [
-      [2, present],
-      [-1, absent],
-    ] as const) {
-      const ce = new ComputeEngine();
-      const held = ce.box(json as never).evaluate();
-      ce.assign('t', t);
-      expect(held.evaluate().toString()).toBe(expected);
-      expect(held.N().toString()).toBe(expected);
-    }
   });
 
   test('the condition of the searched value is evaluated once', () => {
@@ -661,15 +633,6 @@ describe('A search for a restricted value', () => {
     // An absent collection is not changed by the rule: nothing is found in
     // it (user decision of 2026-11-02, two-valued comparisons).
     expect(value(['Contains', 'Missing', 'Missing'])).toBe('False');
-  });
-
-  test('a searched value that is an undecided If is held', () => {
-    const json = ['IndexOf', ['List', 1, 2], ['If', c, 1, 3]];
-    expect(value(json)).toBe('IndexOf([1,2], If(0 < t, 1, 3))');
-    const ce = new ComputeEngine();
-    const held = ce.box(json as never).evaluate();
-    ce.assign('t', 2);
-    expect(held.evaluate().toString()).toBe('1');
   });
 
   test('the type has no missing arm', () => {

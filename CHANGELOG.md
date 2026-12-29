@@ -253,6 +253,11 @@
 
 ### Resolved Issues
 
+- **`IndexOf`, `Count` and `Contains` always answer when the value searched for is
+  an `If` whose condition is not decided.** It is a different expression from every
+  element, as a variable with no value is: `IndexOf([1, 2], If(0 < t, 1, 3))` is `0`
+  while `t` has no value. It stayed unevaluated before (CE-5471).
+
 - **The derivative of `f(x)` has every term when a function literal in the body of
   `f` reads the parameter `x`.** With
   `function f(x) { sum(map(t => t*x^2, [1,2]))+x }`, `D(f(x), x)` was `1` and is now

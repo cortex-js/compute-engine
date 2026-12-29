@@ -1518,11 +1518,9 @@ semantics:
   stays `0` after `c = 3`. The purpose is that a search over symbols answers:
   `IndexOf([a, b], b)` is `2`, although `a` can get the value of `b`. A program
   that needs the answer for the value of `c` assigns `c` before the search.
-  Two cases wait. `Element` and `NotElement` ask a mathematical question, so
-  `Element(3, [c, 7])` stays unevaluated (`searchMayStillMatch()`,
-  `collection-utils.ts`). A value searched for that holds an `If` or a `Which`
-  whose condition is not decided keeps the search unevaluated
-  (`holdsConditionalValue()`).
+  The same holds for every expression that is not known yet, such as an `If` whose
+  condition is not decided. `Element` and `NotElement` are not searches: they ask
+  whether a mathematical statement is true, and stay unevaluated until it is known.
 
 - **`.is(v, tolerance?)`** — Smart check for external API use. Symmetric:
   `a.is(b)` always equals `b.is(a)`. Tries `.isSame()` first; if that fails and

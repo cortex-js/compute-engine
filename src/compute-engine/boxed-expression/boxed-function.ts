@@ -249,7 +249,6 @@ import {
   countBeforeListing,
   listFiniteUncountedCollection,
   walkedElements,
-  holdsConditionalValue,
   isBroadcastCollectionType,
   isDrawFreeBroadcast,
   isFiniteIndexedCollection,
@@ -29822,7 +29821,6 @@ function awaitsHostCollection(x: Expression): boolean {
  * element that is the same value as the searched value (`isSameValue()`),
  * for a finite collection whose elements can be walked. `undefined` when the
  * search is left to the handler: `view` is not such a collection, the
- * searched value holds a condition (the search is undecided), the
  * collection is not finite, or the host gave a synchronous facet that the
  * handler searches with (`contains` for `Contains`, `indexOf` for
  * `IndexOf`, `indexWhere` for both): the walk would answer differently
@@ -29840,7 +29838,6 @@ function hostSearchRead(
   const handlers = view.operatorDefinition?.collection;
   if (handlers === undefined || isLibraryOperator(view)) return undefined;
   const target = ops[1];
-  if (holdsConditionalValue(target)) return undefined;
   const containsAsync =
     operator === 'Contains' ? handlers.containsAsync : undefined;
   if (containsAsync === undefined) {

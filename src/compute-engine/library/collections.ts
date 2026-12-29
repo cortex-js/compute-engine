@@ -144,7 +144,6 @@ import {
   elementCountOfFiniteSource,
   enumerableFromAllSources,
   enumerableFromSource,
-  holdsConditionalValue,
   isBroadcastableCollection,
   isDeclaredScalarNumber,
   isEnumerableSource,
@@ -2772,28 +2771,15 @@ const SLICE_SIGNATURE_TEXT =
  * is the numeric-domain conflation of `docs/ERROR-MODEL.md` §1: a number
  * cannot tell "no datum" from "no answer".
  *
- * A restricted value whose condition is NOT decided, `2{c}` (`If(c, 2)`),
- * stays in the application: these operators do not thread conditional values
- * at this position (`threadsConditionals: [0]`). A threaded value would give
- * `If(c, Contains([1, 2], 2))`, which becomes `Missing` when `c` becomes
- * false, but the answer is then the search for `NaN`. So the application
- * stays unevaluated until `c` is decided. The same is true for a `List`,
- * `Tuple` or `Set` that holds such a value.
+ * An expression that is not known yet (a variable with no value, an `If` whose
+ * condition is not decided) is a different expression from every other one
+ * (ARCHITECTURE.md, "A search does not wait for a variable to get a value").
+ * `Element` and `NotElement` stay unevaluated for it instead.
  *
  * The collection operand is different: an absent collection makes the answer
  * absent (`Contains(Missing, 2)` is `Missing`, `IndexOf(Missing, 2)` is
  * `NaN`), and a restricted collection is moved out of the application.
- *
- * Returns `'undecided'` for a value that holds a conditional value whose
- * condition is not decided, and `undefined` otherwise.
  */
-function searchedValueStatus(
-  value: Expression | undefined
-): 'undecided' | undefined {
-  if (value === undefined) return undefined;
-  if (holdsConditionalValue(value)) return 'undecided';
-  return undefined;
-}
 
 /**
  * The 1-based index of `value` in an UNBOUNDED `Range` on an integer grid
@@ -2975,7 +2961,6 @@ function countAtLevels(
 ): Expression | undefined {
   if (what === undefined || what.isFunction === true) return undefined;
   if (!isFunction(xs, 'List')) return undefined;
-  if (searchedValueStatus(what) === 'undecided') return undefined;
   const range = levelRange(ce, spec);
   if (range === undefined) return undefined;
   const [from, to] = range;
@@ -3008,12 +2993,8 @@ function countOfValue(
   // Only a finite collection has a knowable count; anything else stays
   // symbolic, mirroring the 1-arg form.
   // The emptiness of a collection with an effect is read from the walk
-  // below: the test applies the predicate of a `Filter` one more time. There is
-  // no such walk for a value that is not decided.
-  const isUndecided = searchedValueStatus(what) === 'undecided';
-  if ((isUndecided || !impureCountIsReadByWalk(xs)) && xs.isEmptyCollection)
-    return ce.Zero;
-  if (isUndecided) return undefined;
+  // below: the test applies the predicate of a `Filter` one more time.
+  if (!impureCountIsReadByWalk(xs) && xs.isEmptyCollection) return ce.Zero;
   if (!isFiniteWhenCounted(xs)) return undefined;
   // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
   // finite yet has nothing to walk (see `isEnumerableSource`).
@@ -7763,9 +7744,7 @@ function setComprehensionShape(ops: ReadonlyArray<Expression>): {
       (x) =>
         x === membership ||
         memberOf(x) === undefined ||
-        (memberOf(x) === variable &&
-          isFunction(x) &&
-          !x.op2.has(variable))
+        (memberOf(x) === variable && isFunction(x) && !x.op2.has(variable))
     )
   )
     return {
@@ -17400,7 +17379,6 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return ce._fn('Contains', adjusted ?? stripped);
     },
     evaluate: ([operand, value], { engine: ce }) => {
-      if (searchedValueStatus(value) === 'undecided') return undefined;
       const searched = membershipSource(operand, value);
       if (searched === undefined) return undefined;
       // The evaluated operand loses the wrappers that `canonical` strips, as
@@ -24220,7 +24198,6 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     },
     evaluate: ([xs, value], { engine: ce }) => {
-      if (searchedValueStatus(value) === 'undecided') return undefined;
       return indexOfValue(ce, xs, value);
     },
   },
@@ -29886,7 +29863,8 @@ function parseSetComprehension(
     body,
     variable,
     domain: canon(domain),
-    condition: filters.length > 1 ? body.engine._fn('And', filters) : filters[0],
+    condition:
+      filters.length > 1 ? body.engine._fn('And', filters) : filters[0],
   };
 }
 

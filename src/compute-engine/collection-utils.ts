@@ -9243,15 +9243,9 @@ export function isPointOrPointListArgumentType(
  * True when `x` is a conditional value (`Which`, `If`), or a `List`,
  * `Tuple` or `Set` that holds one at any depth.
  *
- * The search operators (`Contains`, `IndexOf`, `Count`, `Element`,
- * `NotElement`) use it on the value they search for. If that value holds a
- * conditional value whose condition is not decided, the search stays
- * unevaluated, and gives the correct answer once the condition is decided
- * (user decision 2026-09-26). An `If` stays in an evaluated value only when
- * its condition is not decided, as a `Which` does. Before `If` was
- * included, `IndexOf([1, 2], If(0 < t, 1, 3))` with `t` not known compared
- * the `If` node with the elements and gave `0`, and stayed `0` when `t`
- * became positive.
+ * `Element` and `NotElement` stay unevaluated while the value they ask about
+ * holds one. An `If` stays in an evaluated value only when its condition is not
+ * decided, as a `Which` does.
  */
 export function holdsConditionalValue(x: Expression): boolean {
   if (!isFunction(x)) return false;
