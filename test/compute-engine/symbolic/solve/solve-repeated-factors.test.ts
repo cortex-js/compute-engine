@@ -1,0 +1,181 @@
+import { ComputeEngine } from '../../../../src/compute-engine';
+
+// A factored polynomial is solved factor by factor when the polynomial route
+// cannot give all of its roots.
+
+jest.setTimeout(60_000);
+
+type Root = [re: number, im: number];
+
+function solve(latex: string) {
+  return new ComputeEngine()
+    .parse(latex)
+    .solve('x') as ReadonlyArray<any> | null;
+}
+
+/** `roots` is exactly the set `expected`: nothing missing, extra or repeated */
+function expectRoots(roots: ReadonlyArray<any> | null, expected: Root[]) {
+  expect(roots).not.toBeNull();
+  const actual: Root[] = roots!.map((r) => [r.N().re, r.N().im || 0]);
+  const rest = [...actual];
+  const missing = expected.filter(([re, im]) => {
+    const i = rest.findIndex((r) => Math.hypot(r[0] - re, r[1] - im) < 1e-6);
+    if (i >= 0) rest.splice(i, 1);
+    return i < 0;
+  });
+  expect({ missing, extra: rest }).toEqual({ missing: [], extra: [] });
+}
+
+const reals = (...xs: number[]): Root[] => xs.map((x) => [x, 0]);
+const pair = (re: number, im: number): Root[] => [
+  [re, im],
+  [re, -im],
+];
+const numeric = (latex: string): Root[] =>
+  solve(latex)!.map((r) => [r.N().re, r.N().im || 0]);
+
+const sqrt2 = Math.SQRT2;
+const sqrt3 = Math.sqrt(3);
+const sqrt5 = Math.sqrt(5);
+const golden = reals((1 + sqrt5) / 2, (1 - sqrt5) / 2);
+
+describe('SOLVE A FACTORED POLYNOMIAL WITH REPEATED FACTORS', () => {
+  test.each([3, -3, 5, 1, 2])('%d (x+2)^2 (x-4)^4 (x+3)^2 = 0', (c) => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Equal',
+      [
+        'Multiply',
+        c,
+        ['Power', ['Add', 'x', 2], 2],
+        ['Power', ['Subtract', 'x', 4], 4],
+        ['Power', ['Add', 'x', 3], 2],
+      ],
+      0,
+    ]);
+    expectRoots(e.solve('x') as any, reals(-3, -2, 4));
+  });
+
+  test.each<[string, Root[]]>([
+    ['7(x-1)^3(x-2)^3(x-3)^3(x-4)^3(x-5)^3(x-6)^3=0', reals(1, 2, 3, 4, 5, 6)],
+    ['(x-1)^{40}(x-2)^{40}=0', reals(1, 2)],
+    ['\\frac{(x-1)^{40}(x-2)^{40}}{3}=0', reals(1, 2)],
+    ['(x^2-2)^6(x^2-3)^6(2x-1)=0', reals(0.5, sqrt2, -sqrt2, sqrt3, -sqrt3)],
+    ['7(x-6)^5=0', reals(6)],
+    ['-7(x-6)^6=0', reals(6)],
+    ['7(x-8)^6=0', reals(8)],
+    ['(x^2-x-1)^{40}=0', golden],
+    // irrational and complex roots, and a partial root set that is completed
+    ['5(x^2+x+5)(x-20)^8=0', [...reals(20), ...pair(-0.5, Math.sqrt(19) / 2)]],
+    [
+      '(x-1)(x^2-x-1)^8(x^2+x-1)^8=0',
+      [...reals(1, (-1 + sqrt5) / 2, (-1 - sqrt5) / 2), ...golden],
+    ],
+    ['(x-1)(x^2-x-1)^{40}=0', [...reals(1), ...golden]],
+  ])('%s', (latex, expected) => expectRoots(solve(latex), expected));
+
+  test('3 (x+2)^2 (x-4)^4 (x+3)^2 (x^5-x-1) = 0', () => {
+    const quintic = numeric('x^5-x-1=0');
+    expect(quintic).toHaveLength(5);
+    expectRoots(solve('3(x+2)^2(x-4)^4(x+3)^2(x^5-x-1)=0'), [
+      ...reals(-3, -2, 4),
+      ...quintic,
+    ]);
+  });
+
+  test('4 (x^3-11x+70) (x^3+15x+31)^5 = 0', () => {
+    const a = numeric('x^3-11x+70=0');
+    const b = numeric('x^3+15x+31=0');
+    expect([a.length, b.length]).toEqual([3, 3]);
+    expectRoots(solve('4(x^3-11x+70)(x^3+15x+31)^5=0'), [...a, ...b]);
+  });
+
+  test.each([
+    '(x-2)(x+e^x)=0',
+    '3(x+2)^2(x-4)^4(x+3)^2(x+e^x)=0',
+    '(x-1)(x^2-x-1)^8(x^2+x-1)^8(x+e^x)=0',
+    '3(x-1)^2(x^3+ax+1)=0',
+    '(x-1)^{40}(x^3+ax+1)=0',
+  ])('%s is not fully solved: null, not a subset', (latex) => {
+    expect(solve(latex)).toBeNull();
+  });
+
+  // Results recorded from the code before the change
+  test.each<[string, string[] | null]>([
+    ['(x+2)^2(x-4)^4(x+3)^2=0', ['-2', '-3', '4']],
+    [
+      '(x+2)^2(x-4)^4(x+3)^2(x^5-x-1)=0',
+      [
+        '(-0.7648844336005847 + 0.3524715460317262i)',
+        '(-0.7648844336005847 - 0.3524715460317262i)',
+        '(0.18123244446987535 + 1.0839541013177107i)',
+        '(0.18123244446987535 - 1.0839541013177107i)',
+        '-2',
+        '-3',
+        '1.1673039782614187',
+        '4',
+      ],
+    ],
+    ['3(x^2-2)^4(x-1)=0', ['-sqrt(2)', '1', 'sqrt(2)']],
+    [
+      '(x-1)(x^2-2)^6(x^2-3)^6=0',
+      ['-sqrt(2)', '-sqrt(3)', '1', 'sqrt(2)', 'sqrt(3)'],
+    ],
+    ['3(x^2+1)^4(x-4)^4(x+3)^2=0', ['-3', '-i', '4', 'i']],
+    ['(x^2+1)^{40}(x-1)=0', ['-i', '1', 'i']],
+    ['-(x-6)^6=0', ['6']],
+    ['3(x+2)^2(x-4)^4(x+3)^2(x-a)=0', ['-2', '-3', '4', 'a']],
+    ['(x-1)(x^2-1)(x-a)=0', ['-1', '1', 'a']],
+    ['3(x+2)^2(x-4)^4(x+3)^2=1', null],
+  ])('%s is unchanged', (latex, expected) => {
+    const roots = solve(latex);
+    expect(roots && roots.map((r) => r.toString()).sort()).toEqual(expected);
+  });
+
+  test('random products of powers of distinct factors (seeded)', () => {
+    let seed = 20261229;
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const linear = (r: number) => ({
+      latex: `(x${r < 0 ? '+' : '-'}${Math.abs(r)})`,
+      roots: reals(r),
+    });
+    // The roots of the factors are all different
+    const bases = [
+      ...[-30, -7, -3, -2, 1, 4, 6, 8, 20, 50].map(linear),
+      { latex: '(2x-1)', roots: reals(0.5) },
+      { latex: '(3x+2)', roots: reals(-2 / 3) },
+      ...[2, 3, 5, 7].map((n) => ({
+        latex: `(x^2-${n})`,
+        roots: reals(Math.sqrt(n), -Math.sqrt(n)),
+      })),
+      { latex: '(x^2+x+5)', roots: pair(-0.5, Math.sqrt(19) / 2) },
+      { latex: '(x^2+1)', roots: pair(0, 1) },
+      { latex: '(x^2+2x+3)', roots: pair(-1, sqrt2) },
+    ];
+
+    const failures: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const pool = [...bases];
+      // Every fifth case has a single factor
+      const count = i % 5 === 0 ? 1 : 2 + random(3);
+      let latex = `${[1, 3, -3, 5, 7, -11][random(6)]}`;
+      const expected: Root[] = [];
+      for (let k = 0; k < count; k++) {
+        const [base] = pool.splice(random(pool.length), 1);
+        const multiplicity = random(6) === 0 ? 30 : 1 + random(8);
+        latex += `${base.latex}^{${multiplicity}}`;
+        expected.push(...base.roots);
+      }
+      latex += '=0';
+      try {
+        expectRoots(solve(latex), expected);
+      } catch {
+        failures.push(latex);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 200_000);
+});
