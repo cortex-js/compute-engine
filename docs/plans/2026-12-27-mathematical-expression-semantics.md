@@ -228,7 +228,7 @@ since R4. Many others only show the new form of the parsed expression.
   today. The numerical integration must accept a function whose value is an
   integral.
 - `D((a, b) => a^2*b)` differentiates by the first parameter without a message.
-  Recommended: an error, for the reason of R4.
+  It must be an error (R5).
 - The operand is evaluated in full, so its own cost is paid. `D(sum(xs), j)`
   with 20,000 exact fractions does not finish in the test, and neither does an
   integral of a polynomial of degree 65,536. `sum(xs)` alone has that cost today.
@@ -267,6 +267,10 @@ function, so a stored formula is a constant there. With `p := x^2`,
   both forms, however `f` was defined. Today `D(f, x)` is `10x` for
   `f = z => 5z^2` by its name and `0` for the literal. The rule also settles
   `limit(f, a, 1)`: `a` is the point and `1` the direction.
+- **R5. `D` of a function of several variables is an error. Approved by the user
+  on 28 December 2026.** `D((a, b) => a^2*b)` does not say in which variable.
+  `D(a^2*b, a)` does. `derivative(f)` keeps its present meaning, with an order for
+  each argument.
 
 ## Contracts that would change
 
@@ -284,6 +288,11 @@ Only after approval:
 - `SCOPING-MODEL.md`: "Mathematical letters", "The arguments of a call",
   "Binders".
 - Epsil pages on evaluation, calculus and polynomials.
+
+One documented result changes that this page did not list before. A function
+written in the call is an ordinary function, so with `g(p) = limit(x => p, 3)`,
+`g(x^2)` is `x^2`. "The arguments of a call" gives `9`, and `1/3` for
+`nIntegrate(x => p, 0, 1)`.
 
 The canonical MathJSON of an integral and a limit also changes. Today it is a
 `Function` with `Limits` that name the variable again. With R4 that is an error:
@@ -307,6 +316,16 @@ Each step can be reverted alone.
 differences were classified by kind and sampled. For step 2, the unused code was
 measured and not deleted, and compiled code was compared on nine functions only.
 Recommended: continue with step 3, and include the numeric operators in it.
+
+**Result of step 3** (in a worktree at `50a6b0036ca3620f9a8cc82d4e483d47290cbc34`,
+not yet on `main`): `D`, `integrate`, `solve`, `nSolve` and `limit` accept a function
+alone, interpreted and compiled. A function given to `nIntegrate`, `nLimit` or `nd` is
+an ordinary function: when a value that it reads has the name of its parameter, each
+sample is an ordinary call. 561 test files and the 51 applications have no failure
+that the unmodified commit does not have. Eleven older test files changed their
+expected values. To integrate a formula with several names, the user now writes
+`nIntegrate(evaluate(k*G), 0, 1)`: these operators have no way to name the variable
+of a formula.
 
 ## Alternatives
 

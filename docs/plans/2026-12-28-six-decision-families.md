@@ -4,9 +4,12 @@
 
 **Next, complete the function forms for formula operators.** Follow
 [step 3 of the formula plan](2026-12-27-mathematical-expression-semantics.md#plan),
-including numeric operators. Start with the difference between `D(f)`,
-`D(f(x), x)` and `D(f, x)`. Check the interpreter and compiler before
-changing how existing formula arguments are read. The prototype restored
+including numeric operators. `D(f)`, `integrate(f, a, b)` and `solve(f)`
+are built in a worktree with the numeric operators, tested and reviewed, and are
+not yet on `main`. The error for `D(f, x)`
+has to wait for the LaTeX change, because `\frac{df}{dx}` and the canonical
+form of a derivative are the same tree today. Check the interpreter and
+compiler before changing how existing formula arguments are read. The prototype restored
 the missing series term and the indexed derivative. It still lost a local
 variable when a branch also used a caller's formula.
 
@@ -30,24 +33,49 @@ determine batch eligibility.
 
 Use this page to choose the next investigation. Keep the experiments and
 implementation steps in the linked plans. **Approved** records a user
-decision. **Proposed** still needs a decision before changing a contract.
+decision about a rule. **Settled** means that a rule gives the answer, so
+only the work remains. **Proposed** still needs a rule.
 **Prototyped** describes evidence only. **Implemented** identifies behavior
 already in the engine. Update the affected row when a decision changes or
 work lands. The family numbers are stable references.
 
 | Order | Family and status | Next check and dependencies |
 | --- | --- | --- |
-| 1 | [2 · Formulas](#reading-formulas). R1–R4 approved. The prototype covers part of the change, including the R4 error. The one-unknown shorthand (CE-4092) and waiting for numeric inputs (CE-5445) are separate proposals. | Complete the function forms first, then LaTeX lowering, removal of special letters and migration by operator family. Check the series, replacement and equality examples against their own rules. |
+| 1 | [2 · Formulas](#reading-formulas). R1–R5 approved. The prototype covers part of the change, including the R4 error. The function forms are built in a worktree. The one-unknown shorthand (CE-4092) follows from R1. Waiting for numeric inputs (CE-5445) is settled and independent. | Land the function forms first, then LaTeX lowering with the error for `D(f, x)`, removal of special letters and migration by operator family. Check the series, replacement and equality examples against their own rules. |
 | 2 | [1 · Delayed evaluation](#preserving-names). Caller bindings are required today. The return-only repair was prototyped and failed the mixed case. The general repair remains open. | Test now with the formula rule on and off. After family 2, isolate remaining failures before adding capture logic. Require `7x` for the local alone and `8x` with the caller's contribution, at either timing. |
-| 3 | [3 · Shapes and absence](#keeping-shape-and-position). Waiting for rank, retaining pending rows and allowing coordinate access beside an error are proposed. Tuple preservation passed the runtime example. | Decide these separately. Compare early and late inputs, an empty row and an unresolved row, direct calls and callbacks. Verify tuple inference independently. No dependency on formula migration. |
-| 4 | [4 · Calls and types](#checking-calls). Matching and constructor equality need checks. Widening inferred types on assignment and bounded symbolic countdowns are proposed changes. | Share the name-capture controls with family 1. Keep fresh declarations separate from assignment. Measure indirect callers and bound recursive output size before changing either policy. |
-| 5 | [5 · Accuracy](#priorities-and-measurements). Independent samples are implemented. Delayed factors remain under investigation. Scaling one product is proposed. | Recheck CE-4561 with families 1 and 2. Measure CE-4733 independently against ordinary products and the existing numerical contract. |
+| 3 | [3 · Shapes and absence](#keeping-shape-and-position). Settled: waiting for rank (CE-4707), retaining pending rows (CE-5331), using a good coordinate beside an error (CE-4849) and keeping tuples whole (CE-3909). Open: an [absent argument](#keeping-shape-and-position). | Implement these separately. Compare early and late inputs, an empty row and an unresolved row, direct calls and callbacks. Verify tuple inference independently. No dependency on formula migration. |
+| 4 | [4 · Calls and types](#checking-calls). Settled: matching (CE-4160), constructor equality (CE-4107), widening inferred types on assignment (CE-4291) and bounded symbolic countdowns (CE-3798). | Share the name-capture controls with family 1. Keep fresh declarations separate from assignment. Measure indirect callers and bound recursive output size as part of each change. |
+| 5 | [5 · Accuracy](#priorities-and-measurements). Independent samples are implemented. Delayed factors remain under investigation. Scaling one product (CE-4733) is settled if ordinary products stay fast. | Recheck CE-4561 with families 1 and 2. Measure CE-4733 independently against ordinary products and the existing numerical contract. |
 | Parallel | [6 · Tycho](#graph-preparation-and-sampling). Range reuse, shared sampling work and partial plot recovery are three independent design requests. | Compare reuse with fresh preparation, measure work per picture and check cancellation separately. Keep each host decision and its measurements in the corresponding issue. |
 
 The order is a recommendation. Only the dependencies in the last column
 constrain parallel work. Check the [current issue state](../ISSUE_TRACKING.md#architecture-reviews-and-the-batch-runner)
 before starting a report. The observations below describe the revisions
 tested, including some behaviors that have since changed.
+
+### Rules that settle the examples
+
+Look for the rule before asking about an example. When no rule answers it,
+change the rule for the whole family. Two possible results of one program
+are not a decision for the user.
+
+| Rule | Where it is written | What it settles |
+| --- | --- | --- |
+| An early answer holds later. A result computed before a name has a value must be right for every value the name can take. | [Architecture](../../ARCHITECTURE.md#an-early-answer-holds-later), new on 28 December | CE-5445, CE-5331, CE-4707, and the expected values of family 1 |
+| A type describes successful values. An inferred type is not a contract. | [Types](../TYPE-SYSTEM.md#what-a-type-says) | CE-5495, CE-4945, CE-4291 |
+| An error spreads when a value is needed, not when it is stored or passed. | [Errors](../ERROR-MODEL.md), §3 | CE-4849, CE-5491, CE-5493, CE-5497 |
+| A tuple is one value. | [Collections](../COLLECTIONS-MODEL.md) | CE-3909 |
+| A parameter stands for the formula the caller passes, and a name belongs to the place where it was written. | [Scoping](../SCOPING-MODEL.md#the-arguments-of-a-call) | CE-3798, CE-4160, the expected values of family 1 |
+| A formula operator evaluates its formula, and a function takes no variable (R1, R4). | [Formula plan](2026-12-27-mathematical-expression-semantics.md#decisions-for-review) | CE-4237, CE-4092, CE-4089 |
+| `isSame` compares what you wrote, and `==` compares values. | [Equality](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces) | CE-4126, CE-4107 |
+| A limit is not a value. It stops the calculation. | [Limits](../TIMEOUT-MODEL.md) | The default for CE-4946 |
+
+These answers replace earlier decisions about single cases:
+
+- CE-473 and CE-1015 kept an error after an assignment widened an inferred type.
+- CE-3162 left every recursion that builds on a symbol unevaluated.
+- CE-2064 left an undecided element out of a filter. The warning stays.
+- `docs/SIMPLIFY.md` reduces `0*S` to `0` when `S` may be a list.
 
 ### Completion criteria
 
@@ -80,14 +108,28 @@ landed separately. Its 100-element console prefix does not limit evaluation.
 | --- | --- |
 | 1 · Repeated collection reads | [Implemented](2026-12-27-collection-notebook-algebra-decisions.md#verification-on-28-december). One bounded effectful result per invocation. Keep the independent-sample control in family 5. |
 | 2 · Notebook redeclaration | [Implemented](2026-12-27-collection-notebook-algebra-decisions.md#rules). Earlier callers keep their bindings. Assignment widening remains in family 4. |
-| 3 · Formula parameters | Families 2 and 1 separate the value passed from the scope of each name. See the [formula decisions](2026-12-27-mathematical-expression-semantics.md#decisions-for-review). |
+| 3 · Formula parameters | Families 2 and 1 separate the value passed from the scope of each name. See the [formula decisions](2026-12-27-mathematical-expression-semantics.md#decisions-for-review). They replace the [special letters](2026-12-27-mathematical-expressions-as-values.md) of the earlier trial. |
 | 4 · Domain of an integral | [Domain checks](2026-12-26-shape-specialization.md#a-general-formula-has-a-domain) remain necessary. The exceptional exponent and interior pole examples were fixed (CE-5313, CE-5315, CE-5317). Family 2 must preserve these controls. |
-| 5 · Exact operands under numerical evaluation | [Implemented](2026-12-27-exact-values-under-n.md). Intermediate values may round. Family 5 asks about scale within one product. |
+| 5 · Exact operands under numerical evaluation | [Implemented](2026-12-27-exact-values-under-n.md). Intermediate values may round. An infinity is not a rounding, so family 5 keeps the scale of one product. |
 | 6 · Matrix algebra | [Implemented](2026-12-27-collection-notebook-algebra-decisions.md#where-the-rules-live). Preserve written order and generated cellwise intent. Family 3 covers unknown rank. |
-| 7 · Missing list or missing cells | CE-5017 and CE-5147 addressed the [position of absence](../ERROR-MODEL.md). Family 3 still needs a decision on incomplete pure filters. |
-| 8 · Algebra before rank is known | [Scalar reciprocal implemented](2026-12-27-family-dispositions.md#algebra-and-independent-cases) for undeclared calls. Family 3 asks what to do for declarations that admit collections. |
+| 7 · Missing list or missing cells | CE-5017 and CE-5147 addressed the [position of absence](../ERROR-MODEL.md). Family 3 keeps an incomplete pure filter pending. |
+| 8 · Algebra before rank is known | [Scalar reciprocal implemented](2026-12-27-family-dispositions.md#algebra-and-independent-cases) for undeclared calls. Family 3 waits for declarations that admit collections. |
 | 9 · Compiled inputs | Keep the [current caveats](../COMPILATION-MODEL.md). Defer broader restrictions until a concrete host program warrants reconsideration. |
 | 10 · Ambiguous LaTeX calls | [Retain current syntax](2026-12-27-family-dispositions.md#algebra-and-independent-cases). Handle parser diagnostics separately from family 2's calculus parameters. |
+
+### Related documents
+
+| Document | Use it for |
+| --- | --- |
+| [Semantics of mathematical expressions](2026-12-27-mathematical-expression-semantics.md) | Family 2: the approved rules R1–R5, the prototype results and the steps |
+| [Mathematical expressions as values](2026-12-27-mathematical-expressions-as-values.md) | The earlier trial with special letters. R3 reverts its `factor` part. Its evidence still stands |
+| [What a name carries when an expression moves](2026-12-26-binding-and-scoping.md) | Family 1: the return-only repair, the mixed case and the [questions for the board](2026-12-26-binding-and-scoping.md#design-questions-for-the-board) |
+| [Shapes and specialized formulas](2026-12-26-shape-specialization.md) | Families 2 and 3: domains of integrals and cellwise products |
+| [Products of lists and matrices](2026-12-27-list-matrix-rules.md) | Family 3: the implemented product rules |
+| [Decisions on collections, notebooks and products](2026-12-27-collection-notebook-algebra-decisions.md) | Families 4 and 5: implemented rules and their measurements |
+| [Decisions after the backlog experiments](2026-12-27-family-dispositions.md) | Results of the earlier trials, by issue group |
+| [Assumption audit](2026-12-26-assumption-audit.md) | The ten questions in the table above |
+| [Scoping](../SCOPING-MODEL.md), [operand evaluation](../OPERAND-EVALUATION-MODEL.md), [compilation](../COMPILATION-MODEL.md), [errors](../ERROR-MODEL.md) | The rules in force today |
 
 ## Proposed rules for users
 
@@ -142,7 +184,15 @@ for `12`.
 **Pass a function on its own.** With `f = z => 5z^2`, `D(f)` returns a
 function and `D(f)(3)` gives `30`. With `x` unassigned, `D(f(x), x)`
 gives `10x`. Writing `D(f, x)` is an error because `f` already has a
-parameter.
+parameter. So is `D((a, b) => a^2*b)`, which does not say which of its two
+variables to use. Write `D(a^2*b, a)`. For an integral, give the bounds after
+the function, as in `integrate(f, 0, 1)`.
+
+**The parameter of that function is its own.** With
+`g(p) = integrate(x => p*x, 0, 2)` and `x` unassigned, `g(x)` gives `2x`. The
+`x` you passed is not the parameter, whatever the parameter is called. The
+same holds for `limit`, `nIntegrate`, `nLimit` and `nd`. To integrate a
+formula that `p` holds, name its variable: `integrate(p, (x, 0, 2))`.
 
 **A function has its own variable.** In LaTeX, the variable in a
 derivative, integral or limit works like a function parameter. A stored
@@ -166,7 +216,8 @@ To substitute into the outer expression alone, write
 number stays the same. With `n = 7`, `evaluateAt(n^2 + 1, 3)` still
 gives `10`.
 
-**Numeric integrals and limits wait for missing inputs.** You can save
+**Numeric integrals and limits wait for missing inputs.** `NaN` means that
+there is no value, not that one is still missing. You can save
 `nIntegrate(t => t*x^2, 0, 1)` before `x` has a value and evaluate it
 again at `x = 2` to get `2`. If every sample is `NaN`, the result
 remains `NaN`.
@@ -199,7 +250,12 @@ harmless. Never replay random draws or writes to a variable.
 **You can use a good coordinate beside an error.** For
 `(2, numberFrom("bad"))`, a function reading the first coordinate gets
 `2`. Reading the second, or adding the whole point to another point,
-reports the error.
+reports the error. The same holds for a list: `[1, numberFrom("bad")]` fits
+`list<number>`, its first element is `1` and its sum is the error.
+
+**A variable keeps the error you assign to it.** After
+`let x: number = numberFrom("bad")`, reading `x` shows that error. A failed
+update doesn't leave the old value in place.
 
 **A pair is still one item.** `flatMap([1,2], t => (t,t))` gives
 `[(1,1),(2,2)]`. To join the contents, return a list. With
@@ -309,7 +365,8 @@ cover ordinary formula calls (R1), local parameters for LaTeX calculus
 (R2) and removal of the special mathematical letters that `factor`
 introduced (R3). With R4, pass either a function alone as in `D(f)` or
 a formula and its variable as in `D(f(x), x)`. Passing a function and
-a variable together as in `D(f, x)` is an error. Check that named and
+a variable together as in `D(f, x)` is an error. With R5, so is `D(f)` of a
+function of several variables. Check that named and
 literal functions agree and that integral and limit bounds survive a
 MathJSON round trip without naming a function parameter twice.
 The [LaTeX distinction](#2-formula-input-and-output)
@@ -339,7 +396,8 @@ compared nine compiled functions. Complete both checks during migration.
   current API. For the explicit MathJSON function the trial returned
   `i => i^2`, which gave `9` at `3` even after loading its MathJSON into
   a fresh engine. This avoids exposing a bare `i^2` that reads back as
-  `-1`. Confirm the new function result type before migration.
+  `-1`. In the worktree, `integrate(f)` is typed as a function with the
+  parameters of `f` and the result `number` when `f` gives a number.
 
 **Changes to check before switching.**
 
@@ -348,7 +406,13 @@ compared nine compiled functions. Complete both checks during migration.
   at either timing. Complete the function forms first. The prototype
   interpreter gave `12` for `D(t => t^3)(2)` and `1/3` for
   `integrate(t => t^2, 0, 1)`. Structured compilation [declined](../COMPILATION-MODEL.md#fail-closed)
-  both. These examples still need the interpreter.
+  both in the prototype. The production worktree gives the same values and
+  compiles both.
+- A function written in the call stops reading the caller's formula. In
+  `g(p) = limit(x => p, 3)`, `g(x^2)` is `9` today and `x^2` under R1. The
+  [scope model](../SCOPING-MODEL.md#the-arguments-of-a-call) documents `9`,
+  and the tests of CE-4192 and CE-4052 check it. The numeric operators change
+  with the function forms and `limit` with its own family.
 - Match the evaluated target. With `k = 7`, the replacement above changes
   from `y + 3` to `y + 7`. Keep `y + 3` for unassigned `k`.
 - [Order zero](../../test/compute-engine/calculus/quotation-derivative.test.ts)
@@ -356,18 +420,19 @@ compared nine compiled functions. Complete both checks during migration.
   The trial drew once. Make this consequence of R1 explicit before
   changing the test. `Hold` and an unchosen branch still made no draws.
 
-**Independent choices.** These examples gave the same results with the
+**Independent examples.** These gave the same results with the
 prototype on and off.
 
-- [CE-4092](../../issues/CE-4092.md). **Recommend `11` for one unknown.**
+- [CE-4092](../../issues/CE-4092.md). **`11` for one unknown, from R1.**
   Inline, `evaluateAt(e + 1, 3)` gives `4` in one cell and `n^2 + 2`
   across cells. Saving `let w = e + 1` and using `evaluateAt(w, 3)`
-  gives `11` both ways. That extra assignment is why this review favors
-  reading stored formulas before selecting the input over requiring
-  an explicit function. Keep [CE-4090](../../test/compute-engine/binding/apply-binder-variable-argument.test.ts)
-  for numeric assignments. This proposal leaves multiple inputs and
+  gives `11` both ways. Under R1 the formula is evaluated first, so its
+  only unknown is `n`. One case departs from R1. With `n = 7`,
+  [CE-4090](../../test/compute-engine/binding/apply-binder-variable-argument.test.ts)
+  gives `10` for `evaluateAt(n^2 + 1, 3)`, while `D(n^2 + 1, n)` is an error
+  because `n` has a value. Review that exception when the family migrates. This rule leaves multiple inputs and
   two bounds alone.
-- [CE-5445](../../issues/CE-5445.md). Both the stored integral and a
+- [CE-5445](../../issues/CE-5445.md). **Settled: wait.** Both the stored integral and a
   limit with the same missing coefficient stay `NaN` on a later read.
   Checking for missing inputs in `NIntegrate` and `NLimit` could remove
   defensive checks in derivatives and avoid more in tensor arithmetic.
@@ -380,28 +445,42 @@ prototype on and off.
 
 ### Keeping shape and position
 
-- [CE-4707](../../issues/CE-4707.md). **Change the documented scalar
-  simplifications** for declarations that admit collections. I recommend
-  waiting for both division and subtraction. With `Y: any`, the three
+- [CE-4707](../../issues/CE-4707.md). **Settled: change the documented scalar
+  simplifications** for declarations that admit collections. Wait for both
+  division and subtraction. With `Y: any`, the three
   examples currently collapse to `1, 0, 0`. With `number | matrix`,
   only `Y / Y` preserves the shape. A quotient-only fix costs less but
   leaves the third case wrong after simplification. Keeping `0Y` can
   leave `Y - Y == 0` undecided and needs a separate zero test for
   polynomial coefficients. Check a zero divisor too.
-- [CE-5331](../../issues/CE-5331.md). **Change omission for pure
-  filters in lists and tuples.** Distinguish an interrupted walk from
+- [CE-5331](../../issues/CE-5331.md). **Settled: change omission for pure
+  filters in lists and tuples.** On `a41d61d0a` a filter alone, its count and
+  its conversion to a list already wait. Only a list around it loses
+  elements. Distinguish an interrupted walk from
   a completed empty one. A saved row still gives `[]` after `n = 2`,
   unlike a fresh read. Use `n = 0` as the genuinely empty case.
   Retain [effectful filter behavior](../COLLECTIONS-MODEL.md).
-- [CE-4849](../../issues/CE-4849.md). **Change the [tuple error rule](../ERROR-MODEL.md).**
-  Use the same coordinate access in direct calls and callbacks. A body
-  skipped today may now print or draw. Removing the tuple check alone
-  let a pair pass as an integer in the earlier trial. Validate the
-  parameter type and retain errors for whole-point arithmetic.
+- [CE-4849](../../issues/CE-4849.md). **Settled by the [error rules](../ERROR-MODEL.md),
+  §3.** They replace the tuple exception. Use the same coordinate access in
+  direct calls and callbacks. A body skipped today may now print or draw.
+  Removing the tuple check alone let a pair pass as an integer in the
+  earlier trial, so check the good parts against the parameter type
+  ([CE-4945](../../issues/CE-4945.md)). Related: whole-value operations
+  ([CE-5491](../../issues/CE-5491.md)), views ([CE-5493](../../issues/CE-5493.md)),
+  declared variables ([CE-5495](../../issues/CE-5495.md)) and assignment
+  ([CE-5497](../../issues/CE-5497.md)).
+- **Open: an absent argument.** With `s: string`, a variable accepts `Missing`
+  and a parameter refuses it. A pair with an absent part is refused by a
+  parameter too, but a list with one is accepted. The
+  [ruling of 30 September](../ERROR-MODEL.md) refuses an absent argument, and a
+  type that describes successful values would accept it. Recommended: accept
+  it, as a variable does, and let the operation that needs the value report
+  it. The cost is a later message, and the body then runs. Library operators
+  that need the value still refuse it.
 - [CE-3909](../../issues/CE-3909.md). **Keep tuples intact.** After
   CE-4151, the asynchronous example produces two tuples. The list
   control gives `[1,2,2]` and sums to `5`. Retire the runtime report
-  after confirming the rule and adding the regression check. The
+  after adding the regression check. The
   [incorrect inferred type](../../issues/CE-4155.md) remains separate.
 
 ### Checking calls
@@ -415,17 +494,18 @@ prototype on and off.
   disjoint kinds once a constructor has produced a value. Use a real
   constructor and an available variant name in the tests. An unresolved
   call might still produce `nothing`. Keep that comparison undecided.
-- [CE-4291](../../issues/CE-4291.md). **Revisit CE-473 and CE-1015.**
+- [CE-4291](../../issues/CE-4291.md). **Settled: this replaces CE-473 and CE-1015.**
   The host example rejects decimal pairs unless the list is declared
   broadly. The Epsil scalar example already gives `(1.5, 7)`. Recompute
   inferred results when an assignment widens a type. Include indirect
   readers and compiled callers.
   Simply dropping the check would advertise an integer result for
   decimal values. Measure assignment cost and exclude fresh declarations.
-- [CE-3798](../../issues/CE-3798.md). **Extend the tree rule only for
-  bounded countdowns.** The examples `wrap(2,p)` and
+- [CE-3798](../../issues/CE-3798.md). **Settled: extend the tree rule to
+  bounded countdowns.** The value is `[[p]]`, and leaving the call alone only
+  protects against a large result. The examples `wrap(2,p)` and
   `power(y,3)` remain symbolic today. Try `[[p]]` and `y^3` respectively.
-  Revisit CE-3162 explicitly. One recursive call can still double
+  This replaces the general refusal of CE-3162. One recursive call can still double
   the result at every step if the body uses its answer twice. Bound
   output size as well as depth. Leave branching countdowns symbolic.
 
@@ -443,8 +523,8 @@ prototype on and off.
   gave sums `[0.375,0.9375]` on six draws and `[0.375,0.375]` on three
   for one stored sample. The existing tests count draws, so a chance
   coincidence between two samples cannot hide a failure.
-- [CE-4733](../../issues/CE-4733.md). **Try one coefficient calculation
-  per product.** The example in part one works in Epsil. Boxing the
+- [CE-4733](../../issues/CE-4733.md). **Settled: one coefficient calculation
+  per product.** Rounding is allowed, but an infinity is not a rounding. The example in part one works in Epsil. Boxing the
   factors as machine numbers gave infinity. Combine the scale of all
   coefficients, including those inside quotients, before converting to
   machine range. A complex-only repair misses the `180!` cases. Measure
@@ -473,6 +553,7 @@ cover engine results. The recorded timings come from Tycho's instruments.
   plots. For `P(0) = 0` and `P(k) = P(k - 1) + 1` otherwise, the
   `[0,-1,2]` input currently stops the comprehension. Keep `0` and
   `2` and report the middle position and its depth limit.
-  This could replace Tycho's per-element workaround. A deep terminating
+  The default stays an error, because a limit is not a value. This could
+  replace Tycho's per-element workaround. A deep terminating
   call can hit the same limit. Preserve ordinary cancellation and keep
   a resource failure distinct from a mathematical missing value.
