@@ -1,0 +1,90 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
+
+// docs/SCOPING-MODEL.md, "Operators that expect a function": the functions that a
+// formula calls run as usual, also when they use the same operator.
+
+type Case = [source: string, value: string];
+
+const check = (cases: Case[]) =>
+  it.each(cases)('%s gives %s', (source, value) => {
+    const { value: result } = executeEpsil(new ComputeEngine(), source);
+    expect(result.toString()).toBe(value);
+  });
+
+const PICARD = 'P(f) = t => 1 + integrate(f(s), (s, 0, t))\n';
+
+describe('A function that uses an operator is composed with itself', () => {
+  check([
+    [`${PICARD}P(P(P(P(t => 1))))(1)`, '65/24'],
+    [`${PICARD}let g = t => 1\nfor k in 1..4 { g = P(g) }\ng(1)`, '65/24'],
+    ['L(f) = a => limit(f(x), x, a)\nL(L(L(L(x => x^2))))(3)', '9'],
+    // The recursion has no end, at the variable as at any other name.
+    [
+      'r(n) = n*r(n - 1)\nD(r(x), x)',
+      'Error("Recursion limit exceeded", "recursion-depth-exceeded")',
+    ],
+  ]);
+});
+
+describe('A bound reads the call that evaluates the operator', () => {
+  check([
+    [
+      'P(w) = t => N(integrate(w*s, (s, 0, t)))\nP(3)(1)',
+      '1.5000000000000000 ± 0.0000000000000013',
+    ],
+    ['P(w) = t => 2*integrate(w*s, (s, 0, t))\nP(3)(1)', '3'],
+  ]);
+});
+
+describe('An operator with one operand is a function, before the operand is known', () => {
+  const g = (body: string) => `function g(p) { ${body} }\ng(x => x^3)`;
+  check([
+    [g('map(D(p), [1, 2])'), '[3,12]'],
+    [g('nIntegrate(D(p), 0, 1)'), '1'],
+    [g('integrate(D(p), 0, 1)'), '1'],
+    [g('limit(D(p), 1)'), '3'],
+    [g('D(D(p))(2)'), '12'],
+    [g('let q = integrate(p); q(2)'), '4'],
+  ]);
+});
+
+describe('D runs the body of the function that it receives', () => {
+  check([
+    ['A(f) = t => D(f)(t)\nD(A(sin))(1)', '-sin(1)'],
+    ['D(x => 1/0)', '(x) => NaN'],
+    ['D(x => k(x))', '(x) => Apply(Derivative(k, 1), x)'],
+  ]);
+});
+
+describe('An error has the name of the parameter as it is written', () => {
+  const error =
+    'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")';
+  check([
+    ['integrate(x => (y => x*y), 0, 1)', error],
+    ['D(x => (y => x*y))', error],
+    ['limit(x => (y => x*y), 1)', error],
+    ['solve(x => (y => x*y))', error],
+  ]);
+});
+
+describe('An asynchronous operand is awaited', () => {
+  it.each<Case>([
+    ['D(evaluate(af())*x)', '(x) => 3'],
+    ['integrate(evaluate(af())*x, 0, 1)', '3/2'],
+    ['nIntegrate(x^2, 0, af())', '9'],
+    ['nIntegrate(x^2, (x, 0, af()))', '9'],
+    ['nLimit(x^2, af())', '9'],
+    ['nLimit(x^2, x, af())', '9'],
+    ['round(nd(x^2, af()))', '6'],
+    ['round(nd(x^2, x, af()))', '6'],
+  ])('%s gives %s', async (source, value) => {
+    const ce = new ComputeEngine();
+    ce.declare('af', {
+      signature: '() -> number',
+      evaluateAsync: async () => ce.number(3),
+    });
+    const { value: result } = await executeEpsilAsync(ce, source);
+    expect(result.toString()).toBe(value);
+  });
+});

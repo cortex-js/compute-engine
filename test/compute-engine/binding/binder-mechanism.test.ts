@@ -816,7 +816,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         ce.box(['Derivative', 'h', 1]).evaluate().json
       );
       expect(ce.parse('f \\rhd D').evaluate().toString()).toBe(
-        'Derivative(f, 1)'
+        '(x) => Apply(Derivative(f, 1), x)'
       );
       expect(ce.box(['D', 'g', 'x']).evaluate().toString()).toBe('2x');
       expect(ce.box(['D', 'f', 'x']).evaluate().toString()).toBe(

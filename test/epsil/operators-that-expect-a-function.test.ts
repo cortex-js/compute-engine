@@ -161,6 +161,14 @@ describe('A function and a named variable', () => {
     expect(valueOf(literal)).toMatch(error);
   });
 
+  it.each([
+    ['findRoot(f, 1)', '`f(x)`, and name its variable `x`'],
+    ['findRoot(f, (x, 1))', '`f(x)`, and name `x`'],
+    ['solve(f, x)', '`f(x)`, and name `x`'],
+  ])('%s says what to write', (call, text) => {
+    expect(valueOf(`let f = t => t^2 - 4\n${call}`)).toContain(text);
+  });
+
   it('is the formula f(x) for the name of a function', () => {
     const ce = new ComputeEngine();
     ce.assign('f', ce.parse('z \\mapsto z^2'));
@@ -606,6 +614,105 @@ describe('A formula reads the names of its place, and its operator the variable'
     ['D(1/0, x)', 'NaN'],
     ['limit((floor(x)^2 + 3*floor(x))/(2*x^2 + 1), x, oo)', '1/2'],
   ]);
+});
+
+describe('The variable of an operator in a list, a matrix or a local function', () => {
+  check([
+    [
+      'function g(p) { [jacobianMatrix(p*x, [x, y]) for x in 2..3] }\ng(x)',
+      '[[4,0],[6,0]]',
+    ],
+    [
+      'function mk(c) { (x, y) => [c*x*y, x] }\nlet f = mk(x)\nfunction g(x, y) { jacobianMatrix(f, [x, y]) }\ng(2, 3)',
+      '[[12,4],[1,0]]',
+    ],
+    [
+      'function k(q, z) { limit(q*t, t, z) }\nfunction g(p, x) { limit(k(p, x)*u, u, x) }\ng([1, 2], [3, 4])',
+      '[9,32]',
+    ],
+    [
+      'function g(m) { [integrate(k*t*z*s, (t, 0, 1), (s, 0, m)) for k in 1..2] }\ng(t)',
+      '[1/8 * z,1/4 * z]',
+    ],
+    [
+      'function i(p) { integrate(if u > 1/2 { p*u } else { p }, (u, 0, 1)) }\ni([1, 2])',
+      '[7/8,7/4]',
+    ],
+    // The local function runs with the `x` of `g`, which is 7.
+    [
+      'function g(x) { let f = z => x^2*z; let r = x => D(f(1)*x, x); r }\ng(7)(2)',
+      '49',
+    ],
+    [
+      'function g(c) { let f = z => { let w = z; D(w*x^3*c, x) }; D(f(x), x) }\ng(m)',
+      '12m * x^2',
+    ],
+    [
+      'function g(p) { (f => [D(f(k*t*p), t) for k in 1..2])(z => t*z) }\ng(t)',
+      '[3t^2,6t^2]',
+    ],
+  ]);
+});
+
+// A branch that the variable decides is not evaluated.
+describe('Every other name has its value, also in a part that is not decided', () => {
+  check([
+    [
+      'let r = 0.05\ntax(x) = if x < 100 { 0 } else { r*(x - 100) }\n[integrate(tax(x), (x, 0, 200)), limit(tax(x), x, 200), nIntegrate(tax(x), (x, 0, 200))]',
+      '[250,5,250]',
+    ],
+    [
+      'let r = 0.05\ntax(x) = if x < 100 { 0 } else { r*(x - 100) }\nD(tax(x), x)',
+      'If(x < 100, 0, 0.05)',
+    ],
+    ['let c = 2\nintegrate(if x < c { x } else { c }, (x, 0, 4))', '6'],
+    ['const c = 2\nintegrate(if x < c { x } else { c }, (x, 0, 4))', '6'],
+    [
+      'let c = 2\nlet F = D(if x < c { x } else { c*x }, x)\nc = 3\nF',
+      'If(x < 2, 1, 2)',
+    ],
+    [
+      'let c = 2\nlet F = D(x => if x < c { x } else { c*x })\nc = 3\nF(2.5)',
+      '2',
+    ],
+    ['let c = 2\nlimit(if x < 1 && c > 1 { c*x } else { 0 }, x, 1/2)', '1'],
+    ['let L = [1, 2]\nlimit(if x < 1 { L*x } else { L }, x, 1/2)', '[1/2,1]'],
+    ['let c = 2\nD(sum(c*x^k, (k, 1, n)), x)', 'sum_(k=1)^(n)(2k * x^(k - 1))'],
+    [
+      'let c = 2\nD(map(t => if t < x { c*x } else { c }, [1, 2]), x)',
+      '[If(1 < x, 2, 0),If(2 < x, 2, 0)]',
+    ],
+    [
+      'let c = 2\nsolve(if x < c { c*x } else { x + c } == q, x)',
+      'Solve(If(x < 2, {2x}, {x + 2}) == q, x)',
+    ],
+    // A name that the formula binds is not the one of the program.
+    [
+      'let k = 7\nintegrate(if x < 2 { sum(k*x, (k, 1, 3)) } else { k }, (x, 0, 4))',
+      '26',
+    ],
+    [
+      'let c = 2\nintegrate(if x < 1 { let c = 5; c } else { c }, (x, 0, 2))',
+      '7',
+    ],
+    // The value of an operator in a branch is a formula in its own variable.
+    ['let y = 3\nD(if x < 1 { x*D(y^2, y) } else { 0 }, x)', 'If(x < 1, 6, 0)'],
+    // An assignment in a branch does not run.
+    [
+      'let c = 2\nintegrate(if x < 1 { c = c + 1; c } else { c }, (x, 0, 2))\nc',
+      '2',
+    ],
+  ]);
+
+  it('in an expression of the API', () => {
+    const ce = new ComputeEngine();
+    ce.assign('c', 2);
+    const f = ['If', ['Less', 'x', 'c'], 'x', 'c'];
+    const F = ce.box(['Integrate', f, ['Limits', 'x', 0, 4]]);
+    expect(F.evaluate().toString()).toBe('6');
+    ce.assign('c', 3);
+    expect(F.evaluate().toString()).toBe('15/2');
+  });
 });
 
 describe('A function or a formula that a function receives', () => {

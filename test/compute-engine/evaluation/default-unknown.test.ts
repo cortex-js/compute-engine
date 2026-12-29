@@ -105,15 +105,21 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
       ],
       ['(j => a*j) |> D', '(j) => a'],
       // The derivative of a function is a function: it has no variable `a`.
-      ['D(D(j => a*j), a)', 'Error("unexpected-argument", "a")'],
+      [
+        'D(D(j => a*j), a)',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
+      ],
       ['series(j => a*j)', '(j) => a * j'],
       // The expression is not a function, and its one name is `a`.
       [
         'D((t => a*t, t => a*t^2))',
-        'Derivative((a) => ((t) => a * t, (t) => a * t^2), 1)',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
       ],
       ['D((t => a*t, t => a*t^2), t)', '(a, 2a * t)'],
-      ['D([j => a*j])', 'Derivative((a) => [(j) => a * j], 1)'],
+      [
+        'D([j => a*j])',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
+      ],
       ['D(D(j => a*j))', '(j) => 0'],
       ['series(D(j => a*j))', '(j) => a'],
       ['D(a^2 * (t => a*t)(3))(2)', '36'],
@@ -139,7 +145,7 @@ describe('DEFAULT UNKNOWN INFERENCE', () => {
       // `q` is the parameter of `q => [j => q*j]`, and not the local.
       [
         'function g(p) { let q = p; D([j => q*j]) }\ng(3)',
-        'Derivative((q) => [(j) => j * q], 1)',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(q)`, and name `q`")',
       ],
       ['function g(p) { let q = p; D(D(j => q*j)) }\ng(3)', '(j) => 0'],
       ['[integrate(j => k*j) for k in 1..2]', '[(j) => 1/2 * j^2,(j) => j^2]'],
@@ -182,7 +188,10 @@ print(D(j => 2*j^2, j)(3))`
         'D((x, y) => a*x*y)(3, 4)',
         'Error(ErrorCode("unexpected-argument", "the function has 2 variables: name one, as in D(f(x, y), x)"))',
       ],
-      ['integrate(D(j => a*j), a)(3)', 'Error("unexpected-argument", "a")'],
+      [
+        'integrate(D(j => a*j), a)(3)',
+        'Error("unexpected-argument", "the operand is a function: write its value, as in `f(a)`, and name `a`")',
+      ],
       // A list or a dictionary of functions is not a function.
       ['[D(j => a*j)](3)', '[(j) => a]'],
       ['3 |> D(j => a*j)', 'a'],

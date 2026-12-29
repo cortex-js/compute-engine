@@ -1740,7 +1740,9 @@ describe('the name of a function as the formula (CE-5185)', () => {
     'function g(f) { integrate(f, (x, 0, 1)) }\ng(z => 5*z)',
     'function g(f) { series(f, x) }\ng(z => 5*z)',
   ])('a function and a variable: %s', (source) => {
-    expect(value(source)).toBe('Error("unexpected-argument", "x")');
+    expect(value(source)).toBe(
+      'Error("unexpected-argument", "the operand is a function: write its value, as in `f(x)`, and name `x`")'
+    );
   });
 
   test.each([

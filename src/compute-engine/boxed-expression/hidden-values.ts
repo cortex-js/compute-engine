@@ -1,3 +1,5 @@
+import type { Scope } from '../global-types.js';
+
 /**
  * The value definitions whose value is hidden for the extent of a call (the
  * value shield, `withValueShield()` in `utils.ts`). A read of the value of
@@ -75,6 +77,15 @@ export function runningVariable(
       return symbol;
   }
   return undefined;
+}
+
+/** Whether the symbol `x` is the variable of an operator that is evaluated: its scope
+ * is an empty one that no other scope contains (`detachedVariable()`), or it had such
+ * a scope around it. */
+export function isDetachedVariable(x: object): boolean {
+  let scope = (x as { _homeScope?: Scope })._homeScope;
+  while (scope?.parent) scope = scope.parent;
+  return scope !== undefined && scope.bindings.size === 0;
 }
 
 export function hasRunningVariable(): boolean {

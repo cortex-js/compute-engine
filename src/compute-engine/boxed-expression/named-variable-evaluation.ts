@@ -24,10 +24,11 @@ import {
   scopeActivationTemplate,
   scopeAroundWritten,
 } from './ambient-chain.js';
-import { inOrdinaryCall, runningVariable } from './hidden-values.js';
+import { runningVariable } from './hidden-values.js';
+import { withHeldValues, withOperands } from './held-values.js';
 import { readingNames } from './computed-name.js';
 import { copyContextStack, nameReadingStack } from './evaluation-epoch.js';
-import { isFunctionForm } from './function-form.js';
+import { functionWithVariable, isFunctionForm } from './function-form.js';
 import { lazyViewActivationOf } from './lazy-view-activation.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import { variableNames } from './operand-evaluation.js';
@@ -40,13 +41,7 @@ import {
   variableNamesOf,
   variableParts,
 } from './named-variable.js';
-import {
-  isDictionary,
-  isFunction,
-  isNumber,
-  isString,
-  isSymbol,
-} from './type-guards.js';
+import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
   awaitedOperandOptions,
   userFunctionLiteral,
@@ -141,17 +136,6 @@ type Around = {
 type Steps = Generator<Argument, Expression | undefined, Expression>;
 
 const isError = (x: Expression): boolean => isFunction(x, 'Error');
-
-/** `e` with the operands that `change` gives, or `e` itself when they are the same. */
-function withOperands(
-  e: Expression & FunctionInterface,
-  change: (x: Expression) => Expression
-): Expression {
-  const ops = e.ops.map((x) => change(x));
-  return ops.every((x, i) => x === e.ops[i])
-    ? e
-    : e.engine.function(e.operator, ops, { scope: e.localScope });
-}
 
 /** The calls in `e` of an operator that has only an asynchronous handler. */
 function awaitedCalls(e: Expression): Expression[] {
@@ -331,11 +315,7 @@ function evaluateFormula(
     [...variables.keys()],
     () => {
       let value = valueOf(formulaWithNames(head, e, variables).canonical);
-      const written = withHeldFormulas(
-        value,
-        variables,
-        ['D', 'JacobianMatrix', 'Integrate'].includes(head)
-      );
+      const written = withHeldValues(value, variables);
       if (written !== value) value = valueOf(written);
       // A range is not a list of equations: the solver reports it.
       return isSolver ? value : asWrittenList(value);
@@ -396,72 +376,6 @@ function withResolvedNames(
   return withOperands(e, (x) => withResolvedNames(x, variables));
 }
 
-/** A part of a value that is not decided, such as a sum or a branch, keeps the names
- * that it reads. The rules of the operator need the value of a name that holds the
- * variable (`n` in `sum(k, (k, 1, n))`, with `n = x`), and a derivative or an integral
- * the one of a list, which gives a list too (`withLists`). The name of a local
- * can also be a name of the caller, so each symbol is read by its own binding. */
-function withHeldFormulas(
-  e: Expression,
-  variables: ReadonlyMap<string, Expression>,
-  withLists: boolean
-): Expression {
-  const ce = e.engine;
-  const names = [...variables.values()].map((x) =>
-    isSymbol(x) ? x.symbol : ''
-  );
-  const formulas = new Map<string, Expression>();
-  const heldBy = (x: Expression & { symbol: string }) => {
-    if (x.isConstant) {
-      // A constant that keeps its name until an approximation (`holdUntil`).
-      const def = x.valueDefinition;
-      const held = def?._hasValueProvider ? undefined : def?.storedValue;
-      return held && names.some((n) => held.has(n))
-        ? held.evaluate()
-        : undefined;
-    }
-    const variable = variables.get(x.symbol);
-    // In the branch of a function that the formula calls, `x` is the one of the
-    // program.
-    if (variable)
-      return x.valueDefinition === variable.valueDefinition
-        ? undefined
-        : inOrdinaryCall(() => x.value && x.evaluate());
-    if (!x.value) return undefined;
-    const formula = x.evaluate();
-    return (withLists && isFunction(formula, 'List')) ||
-      names.some((n) => formula.has(n))
-      ? formula
-      : undefined;
-  };
-  const mark = (x: Expression): Expression => {
-    if (isSymbol(x)) {
-      const formula = heldBy(x);
-      if (formula === undefined) return x;
-      const name = ce.temporaryName(x.symbol, e);
-      formulas.set(name, formula);
-      return ce.symbol(name);
-    }
-    if (isDictionary(x)) {
-      // The value of a declaration: `let w = x*c`.
-      const values = x.keys.map((key) => x.get(key)!);
-      const marked = values.map(mark);
-      return marked.every((value, i) => value === values[i])
-        ? x
-        : ce.function(
-            'Dictionary',
-            x.keys.map((key, i) =>
-              ce._fn('KeyValuePair', [ce.string(key), marked[i]])
-            )
-          );
-    }
-    if (!isFunction(x) || lazyViewActivationOf(x) !== undefined) return x;
-    return withOperands(x, mark);
-  };
-  const marked = mark(e);
-  return formulas.size === 0 ? e : marked.subs(Object.fromEntries(formulas));
-}
-
 /** The equations or the model `e` of a numerical solver, evaluated with no value for
  * its variables `names`. */
 export function evaluatedFormula(
@@ -478,8 +392,7 @@ export function evaluatedFormula(
   try {
     const value = evaluateFormula(ce, 'Solve', e, variables, hidden);
     // A function has its own variables.
-    if (isFunctionValue(value, names))
-      return ce.error('unexpected-argument', names.join(', '));
+    if (isFunctionValue(value, names)) return functionWithVariable(ce, names);
     return withNames(value, new Map(names.map((n) => [n, ce.symbol(n)])));
   } finally {
     for (const { join } of own) join();
@@ -564,7 +477,7 @@ function* namedVariableSteps(
       .slice(1)
       .some((x) => !names.includes(functionLiteralParameterName(x)))
   )
-    return ce.error('unexpected-argument', names.join(', '));
+    return functionWithVariable(ce, names);
 
   // A name with no value is a formula, also when it is declared.
   const definitionsOf = (names: string[]) =>
@@ -633,7 +546,7 @@ function* namedVariableSteps(
     formula = outside(() => withResolvedNames(formula, variables));
   if (formula.has('Symbol')) return undefined;
   if (!isNameOfFunction && isFunctionValue(formula, names))
-    return ce.error('unexpected-argument', names.join(', '));
+    return functionWithVariable(ce, names);
 
   // A formula with no finite value has no derivative, and one with no value has no limit.
   if (isNumber(formula)) {
@@ -855,7 +768,7 @@ function* namedVariableSteps(
     const integral = valueAt(other);
     return integral.isValid && !integral.has('Integrate') ? integral : value;
   };
-  const value = outside(() =>
+  const result = outside(() =>
     withValueShield(
       ce,
       [...codeNames.values()],
@@ -868,7 +781,14 @@ function* namedVariableSteps(
       definitionsOf(names.filter((n) => codeNames.get(n) === n))
     )
   );
-  if (!value.isValid) return value;
+  if (!result.isValid) return result;
+  // An operator in the formula can give a formula in its own variable.
+  const value = outside(() =>
+    withHeldValues(
+      result,
+      new Map([...codeNames.values()].map((n) => [n, ce.symbol(n)]))
+    )
+  );
   // The value of `D(e, x)` is a formula in the variable, which has its value here.
   // An `x` in the value of another operator comes from an argument.
   const open = openNames(head, operands, codeNames);

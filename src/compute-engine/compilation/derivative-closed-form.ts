@@ -1,3 +1,5 @@
+import { isSubtype } from '../../common/type/subtype.js';
+import type { Type } from '../../common/type/types.js';
 import type { Expression } from '../global-types.js';
 import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
 import { rewriteAngularUnit } from '../symbolic/angular-unit.js';
@@ -31,7 +33,22 @@ export function derivativeClosedForm(
   try {
     const node = ce.function(operator, args as Expression[]);
     if (!node.isPure) return undefined;
-    const value = node.evaluate();
+    // A name that the evaluation requires to be a number of any kind, as `Erf` does
+    // of its argument, is a number in the program: a real input.
+    const required: [Expression, Type][] = [];
+    const value = ce._boxingState.withTrial(() => {
+      const value = node.evaluate();
+      const visit = (x: Expression): void => {
+        if (isFunction(x)) x.ops.forEach(visit);
+        if (!isSymbol(x)) return;
+        const t = x.type.type;
+        const isNumeric = isSubtype(t, 'number') && !isSubtype(t, 'real');
+        required.push([x, isNumeric ? 'number' : t]);
+      };
+      visit(value);
+      return value;
+    });
+    for (const [x, t] of required) if (x.type.isUnknown) x._infer(() => t);
     if (!value.isValid || value.isSame(node)) return undefined;
     if (['D', 'ND'].some((h) => value.getSubexpressions(h).length))
       return undefined;

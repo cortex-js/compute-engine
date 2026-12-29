@@ -131,9 +131,11 @@ describe('BINDING UNITS: CACHES', () => {
     ce.assign('f', ce.parse('p\\mapsto p.x+p.x+p.x'));
     const call = ce.box(['f', ['Tuple', ['D', ['w', 'u'], 'u'], 0, 0]]);
     expect(attempts(() => call.evaluate())).toBe(1);
-    // A value write to a symbol that the function reads: worked out again.
+    // The value of `D` has the value that `a` had: a later one does not change it.
     ce.assign('a', 3);
-    expect(attempts(() => value.evaluate())).toBe(1);
+    expect(attempts(() => value.evaluate())).toBe(0);
+    // The formula itself is worked out again.
+    expect(attempts(() => d.evaluate())).toBe(1);
   });
 
   test('a record stamped at the end is valid at the first version of a unit read and at its last', () => {

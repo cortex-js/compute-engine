@@ -804,8 +804,11 @@ export function closedFormIntegral(
         // mode: the interpreter's `Integrate` would otherwise rewrite them
         // for the engine's unit a second time (`withRadianConvention`),
         // and the closed form is handed to a radian-based code generator.
+        // What the search requires of a name is not a requirement of the program.
         return engine._withTransientAngularUnit('rad', () =>
-          engine.function('Integrate', ops).evaluate()
+          engine._boxingState.withTrial(() =>
+            engine.function('Integrate', ops).evaluate()
+          )
         );
       }
     );

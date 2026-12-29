@@ -9,10 +9,12 @@ import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
+  isQualifiedProtocolMember,
 } from '../function-utils.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import { denotesFunction, withFunctionForms } from './function-form.js';
 import { ANONYMOUS_SLOT_NAMES } from './function-literal.js';
+import { withHeldValues } from './held-values.js';
 import { bodyOf, isSlot } from './named-variable.js';
 import { withNamedVariable } from './named-variable-evaluation.js';
 import { hasQuotationRequests } from './quotation.js';
@@ -111,6 +113,19 @@ export function namesOf(
   return [...names].sort();
 }
 
+/** Whether `e` is an element or a field of a name, `x[1]` or `p.x`, that is not a
+ * variable which can hold functions. */
+function isElementOfParameter(e: Expression): boolean {
+  let base = e;
+  while (isFunction(base, 'At') || isFunction(base, 'Field')) base = base.op1;
+  if (base === e || !isSymbol(base) || isQualifiedProtocolMember(e))
+    return false;
+  return (
+    e.engine.lookupDefinition(base.symbol) === undefined ||
+    provablyDisjoint(e.canonical.type.type, 'function')
+  );
+}
+
 /**
  * The expression `e`, read as a function: a function literal, or the error of an
  * expression whose names are not as many as the arguments of the function. An
@@ -148,8 +163,14 @@ export function implicitFunction(
 
   const f = canonicalFunctionLiteral(e, { liftedBody: place.takesNumbers });
   if (f === undefined) return undefined;
-  // A call of a function that has no definition yet, `h(x)`, can give a function.
-  if (!isFunction(f, 'Function') && !place.takesNumbers) return undefined;
+  // A call of a function that has no definition yet, `h(x)`, can give a function, and
+  // so can an element of a variable, `fs[1]`.
+  if (
+    !isFunction(f, 'Function') &&
+    !place.takesNumbers &&
+    !isElementOfParameter(e)
+  )
+    return undefined;
   const parameters = isFunction(f, 'Function') ? f.ops.slice(1) : [];
   if (
     parameters.some((x) => !isSymbol(x) || ANONYMOUS_SLOT_NAMES.has(x.symbol))
@@ -228,9 +249,11 @@ function withNameOfFunction<
   const { evaluate, evaluateAsync } = handlers;
   type Operands = ReadonlyArray<Expression>;
   /** The operands with the function that the name holds, or the error of the name. */
-  const withFunction = (ops: Operands): Operands | Expression => {
+  const withFunction = (
+    ops: Operands,
+    value: Expression | undefined
+  ): Operands | Expression => {
     const [f, ...rest] = ops;
-    const value = isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f);
     if (value === undefined) return ops;
     const isKnown =
       isFunction(value, 'Function') || value.type.matches('function');
@@ -270,7 +293,11 @@ function withNameOfFunction<
       const { numericApproximation } = options;
       if (isSlot(ops[0]))
         return withValueOfSlot(ops)?.evaluate({ numericApproximation });
-      const args = withFunction(ops);
+      const f = ops[0];
+      const args = withFunction(
+        ops,
+        isFunction(f, 'AsFunction') ? f.evaluate() : valueOfName(f)
+      );
       if (isError(args)) return args;
       return (
         withLimits(ops, args)?.evaluate({ numericApproximation }) ??
@@ -285,7 +312,13 @@ function withNameOfFunction<
           return inContext(() => withValueOfSlot(ops))?.evaluateAsync(
             awaitedOperandOptions(options)
           );
-        const args = inContext(() => withFunction(ops));
+        const f = ops[0];
+        const value = isFunction(f, 'AsFunction')
+          ? await f.evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            )
+          : inContext(() => valueOfName(f));
+        const args = inContext(() => withFunction(ops, value));
         return isError(args) ? args : evaluateAsync(args, options);
       },
     }),
@@ -300,7 +333,7 @@ function withNameOfFunction<
 export function functionOperatorHandlers(
   head: string,
   evaluate: Evaluate,
-  options?: Parameters<typeof withFunctionForms>[2]
+  options?: Parameters<typeof withFunctionForms>[3]
 ): ReturnType<typeof withNamedVariable> {
   const handlers = {
     evaluate,
@@ -315,6 +348,9 @@ export function functionOperatorHandlers(
   return withNamedVariable(
     head,
     evaluate,
-    withNameOfFunction(head, withFunctionForms(head, handlers, options))
+    withNameOfFunction(
+      head,
+      withFunctionForms(head, handlers, (x) => withHeldValues(x), options)
+    )
   );
 }

@@ -312,6 +312,9 @@ replaced by the value of `e` before the parameters are found: `nIntegrate(evalua
 is `nIntegrate(2*sin(x), 0, 1)`. In a function that you write, `x => evaluate(2*G)`, it is an
 ordinary call and runs with the function.
 
+The second argument of `count` can be a value too. A condition on a name is a function,
+`count(L, x > 1)`; a name alone, an element `b[1]` and any other expression are values.
+
 A function of the program is not in this list. `f(g: function)` receives an ordinary
 argument, evaluated in the caller, so `f(x^2)` is a type error: write `f(x => x^2)`.
 
